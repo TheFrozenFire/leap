@@ -1,0 +1,1643 @@
+import Layered.Builtins.Validate
+import Layered.Check.CheckSoundness
+import Layered.Check.InductiveBridge
+import Layered.Check.GenerateInner
+import Layered.Nbe.Sound.NatOpEquations
+import LeapRefinement.EndStatement.Statement
+import Metalean.SetSemantics.Consistency.RelativeSoundness
+
+/-!
+# End-to-End Declaration-Stream & `parse.rs` Soundness
+
+Closes the top-level proof chain from `parse.rs` worker checking and batch settlement through
+`check.check_declaration`, `quotient.declare`, and inductive block admission into `Metalean`
+environment well-formedness (`EnvWF`), `WorldAgreesC`, and logical consistency (`Con`):
+
+1. **Initial Empty World (§1):** constructs `emptyLogicalWorld` (over `punitEnv`) and proves
+   `emptyWorld_worldAgreesC` and `punitModel : Env.Model.{0} punitEnv` unconditionally.
+2. **Extracted `parse.rs` Worker, Coverage, and Batch-Settlement Soundness (§2):** proves on the
+   exact Aeneas-extracted functions (`parse.check_validated`, `parse.check_job`, `parse.check_one`,
+   `parse.keep_earliest`, `parse.settle_worker_outcome`, `parse.covered_indices`,
+   `parse.Input.settle_batch_loop`, `parse.Input.settle_batch`, `parse.Input.finish`, and
+   `parse.recheck_run`) that:
+   - `check_validated` / `check_job` / `check_one` enforce `builtins.validate` +
+     `check.check_declaration` (`check_validated_metalean_sound`),
+   - `keep_earliest` and `settle_worker_outcome` never drop a worker panic or job failure,
+   - `covered_indices` tracks exact worker-covered job indices in `order`,
+   - `settle_batch` / `finish` returning `.Ok ()` certifies zero worker panics, zero job failures,
+     and 100% coverage of every job index `0 ≤ idx < pb.jobs.val.length`, and
+   - `recheck_run` returning `none` certifies `parse.check_one` returned `.Ok ()` on every unseen
+     job `< state.before`.
+3. **Single-Step `WorldAgreesC` & `EnvWF` Preservation (§3):** composes
+   `check_declaration_default_metalean_sound`, `quotient_declare_metalean_sound`,
+   `InductiveSoundness`, `rowReadsAsC_new_*`, and `worldAgrees_extend_step` into single-step
+   admission soundness for axioms/theorems, opaques, definitions, quotient primitives, and
+   inductive blocks.
+4. **Multi-Step Declaration-Stream Soundness & Consistency (§4):** folds single-step preservation
+   across an arbitrary accepted declaration stream from `emptyWorld_worldAgreesC`, establishes
+   classical set-model existence and consistency (`declStream_consistent`) via `punitModel` +
+   `Metalean.classical_model_exists_setSupported` + `Metalean.model_sound`, and proves the
+   end-statement consistency theorem `kernel_consistent : Leap.EndStatement.KernelConsistentStmt`.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
+open Metalean.Checker.Value
+open Leap.EndStatement
+  (Occurrence RoleCoord IndBlockDecor BindingTable denoteCoord ExprDenotes fixedSpellings
+   litC litN)
+open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
+open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+
+namespace Layered.Check
+
+/-! ### 1. Initial Empty World & Seed `PUnit` Model -/
+
+/-- The all-`none` `nbe.Known` table for an empty environment with no declared builtins. -/
+def emptyKnown : nbe.Known :=
+  { nat := none, nat_zero := none, nat_succ := none, string := none, string_of_list := none,
+    char_ := none, char_of_nat := none, list := none, list_nil := none, list_cons := none,
+    bool_true := none, bool_false := none, eager_reduce := none, and := none }
+
+/-- The empty generation-context resolver (no fixed-spelling constants resolved yet). -/
+def emptyGen : GenContextC where
+  resolve _ := none
+  domainOnly _ _ := rfl
+  injective _ _ _ h := by cases h
+
+/-- The empty binding table over the initial `PUnit` seed environment. -/
+def emptyBinding : BindingTable Metalean.Checker.Value.punitEnv Env.Prefix.refl where
+  resolve _ := none
+  coord _ := none
+  indDecor _ := none
+  coordInj _ _ _ h := by cases h
+  seedPriv _ _ h := by cases h
+  support _ := none
+
+/-- The initial logical world over `Metalean.Checker.Value.punitEnv` with empty arenas and
+empty binding table. -/
+def emptyLogicalWorld : LogicalWorld where
+  ζ := Metalean.Checker.Value.punitSigs
+  E := Metalean.Checker.Value.punitEnv
+  hE := Metalean.Checker.Value.punitEnv_wf
+  pre := Env.Prefix.refl
+  B := emptyBinding
+  nodes _ := none
+  srcLevels _ := none
+  ps := []
+  hnodup := .nil
+  unsafe_ := false
+  partial_ := false
+
+/-- Reusable abbreviation for the `Prop`-projection motive obligation carried by `WorldAgreesC`. -/
+def PropProjMotiveOK (L : LogicalWorld) : Prop :=
+  ∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
+    (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
+    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
+    (L.E.get η).block.level = .zero →
+    (∀ c' : Fin (ι.nctors sSort), c' = c) →
+    match fieldIdx with
+    | .inl f =>
+      (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
+        (((L.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true →
+        Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
+          ((((L.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
+      L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
+        Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls Subst.id (.inl f) :
+        .sort ((((L.E.get η).block.ctors sSort c).ordinary f).level{ls})
+    | .inr r =>
+      (∀ (j : Fin (ι.ctors sSort c).nfields),
+        (Metalean.Checker.Value.recFieldBaseType L.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true →
+        Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
+          ((((L.E.get η).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
+      ∃ u_r : Level ℓ,
+        L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
+          Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls Subst.id (.inr r) :
+          .sort u_r
+
+/-- `PUnit` has universe level `Level.param 0 ≠ .zero`, so `PropProjMotiveOK emptyLogicalWorld`
+holds vacuously. -/
+theorem propProjMotiveOK_empty : PropProjMotiveOK emptyLogicalWorld := by
+  intro ι η sSort c hi ℓ ls fieldIdx hlv0 _
+  cases η with
+  | here =>
+    exfalso
+    have h1 : (Level.param (⟨0, by decide⟩ : Param 1)).eval (fun _ => 1) =
+        (Level.zero : Level 1).eval (fun _ => 1) := by
+      have hblk : (Metalean.Checker.Value.punitEnv.get Head.here).block.level =
+          Level.param ⟨0, by decide⟩ := rfl
+      change (Metalean.Checker.Value.punitEnv.get Head.here).block.level = Level.zero at hlv0
+      rw [← hblk, hlv0]
+    simp at h1
+  | there η' => cases η'
+
+/-- **Base case of declaration-stream soundness:** any empty physical world (no declarations,
+nodes, source levels, or known builtins) satisfies `WorldAgreesC` with `emptyLogicalWorld` for
+every footprint predicate `K`. -/
+theorem emptyWorld_worldAgreesC {W : World} {K : U32 → Prop}
+    (hDecl : ∀ n, W.decl n = none)
+    (hNode : ∀ e, W.node e = none)
+    (hSrc : ∀ l, W.srcLevel l = none)
+    (hLvl : ∀ l, W.level l = none)
+    (hKnown : W.known = emptyKnown) :
+    WorldAgreesC W emptyGen K emptyLogicalWorld where
+  declSound := fun _ _ _ _ hres => by cases hres
+  resolveSafe := fun _ _ hres => by cases hres
+  resolvesSafeFoot := fun n _ _ hd _ => by rw [hDecl n] at hd; cases hd
+  spellingsAgree := fun _ _ => rfl
+  knownMatch := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp [hKnown, emptyKnown, emptyGen]
+  nodesAgree := fun e _ h => by rw [hNode e] at h; cases h
+  nodesAgreeInv := fun _ _ h => by cases h
+  ctorCoordKind := fun _ _ _ _ _ _ _ _ hres _ => by cases hres
+  srcLevelsAgree := fun l _ h => by rw [hSrc l] at h; cases h
+  levelsAgree := fun l _ h => by rw [hLvl l] at h; cases h
+  reservedBuiltins :=
+    ⟨(fun _ _ h _ _ => by cases h),
+     (fun _ _ h _ _ => by cases h),
+     (fun _ _ h _ _ => by cases h),
+     (fun _ _ h _ _ => by cases h),
+     (fun _ h => by simp [litC, emptyLogicalWorld, emptyBinding] at h)⟩
+  nativeSound := fun _ _ _ _ _ _ _ _ _ _ _ hres => by cases hres
+  propProjMotiveOK := propProjMotiveOK_empty
+
+/-- Standard set-theoretic model of the initial `PUnit` seed environment. -/
+noncomputable def punitModel : Env.Model.{0} Metalean.Checker.Value.punitEnv :=
+  Env.Model.nil.addInductive .nil
+    (Metalean.Checker.Value.PUnit.wf Env.nil)
+    Metalean.Checker.Value.punit_setSmall
+
+/-- The initial `PUnit` seed environment is consistent and cannot inhabit `Expr.falseTy`. -/
+theorem punit_model_sound :
+    Metalean.Checker.Value.punitEnv.Con ∧
+    ¬ ∃ e : Expr Metalean.Checker.Value.punitSigs 0 0,
+      Metalean.Checker.Value.punitEnv[.nil] ⊢ e : Expr.falseTy :=
+  let h := Metalean.model_sound Metalean.Checker.Value.punitEnv_wf punitModel
+  ⟨h.1, h.2.1⟩
+
+/-! ### 2. Extracted `parse.rs` Worker, Coverage, and Batch-Settlement Soundness -/
+
+/-- `parse::check_validated` (`parse.rs:2700-2705`) returns `.Ok ()` only after both
+`builtins::validate` and `check::check_declaration` succeed with `.Ok ()`. -/
+theorem check_validated_ok {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job}
+    (h : parse.check_validated t env1 store job = Result.ok (t', store', .Ok ())) :
+    ∃ t1,
+      builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) ∧
+      check.check_declaration t1 env1 job.context store job.decl job.value job.theorem job.limits =
+        Result.ok (t', store', .Ok ()) := by
+  unfold parse.check_validated at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, t1⟩, hval, h⟩ := bind_eq_ok h
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+  | Ok u =>
+    cases u
+    exact ⟨t1, hval, h⟩
+
+/-- `parse::check_job` (`parse.rs:2682-2697`) resets the store to `job.context.generation` and
+delegates to `parse::check_validated`. -/
+theorem check_job_ok {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job}
+    (h : parse.check_job t env1 store job = Result.ok (t', store', .Ok ())) :
+    ∃ store1 t1,
+      nbe.Store.for_context store job.context.generation = Result.ok store1 ∧
+      builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) ∧
+      check.check_declaration t1 env1 job.context store1 job.decl job.value job.theorem job.limits =
+        Result.ok (t', store', .Ok ()) := by
+  unfold parse.check_job at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨store1, hfc, hcv⟩ := bind_eq_ok h
+  obtain ⟨t1, hval, hchk⟩ := check_validated_ok hcv
+  exact ⟨store1, t1, hfc, hval, hchk⟩
+
+/-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
+returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
+theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job} {base : Usize × Usize}
+    {budget budget' : parse.CheckingBudget}
+    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
+    ∃ t1 store1,
+      parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) := by
+  unfold parse.check_one at h
+  obtain ⟨⟨t1, store1, r⟩, hjob, h⟩ := bind_eq_ok h
+  obtain ⟨sz, _, h⟩ := bind_eq_ok h
+  obtain ⟨lim, _, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok u =>
+    cases u
+    exact ⟨t1, store1, hjob⟩
+  | Err e =>
+    iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+
+/-- End-to-end Metalean soundness of `parse::check_validated` on a fresh default store:
+combines `Layered.Builtins.validate_reserved_safe` (reserved/quotient names are safe and
+non-partial) with `check_declaration_default_metalean_sound` (closed `Metalean` typing and
+single-step `EnvWF` extensions). -/
+theorem check_validated_metalean_sound {g : GenContextC}
+    {t t' : term.Terms} {env1 : env.Environment} {kn : nbe.Known}
+    {rows : U32 → Option env.Decl} {store store' : nbe.Store} {job : parse.Job}
+    (hdef : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store)
+    (hkn : nbe.Known.new env1 job.context = Result.ok kn)
+    (hval_inv : ∀ t1, builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) →
+      StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
+      (∀ (k : Nat) (m : scope_backend.Meta),
+        Leap.EndStatement.arenaCell t1.scope.«meta» k = some m → m.free.val = 0) ∧
+      EnvOK t1 env1 job.context rows ∧
+      (∀ (n : U32), (staticWorld t1 env1 job.context kn).authorized n →
+        (∀ z, (staticWorld t1 env1 job.context kn).known.nat_zero = some z →
+          (staticWorld t1 env1 job.context kn).ReservedSafe
+            (staticWorld t1 env1 job.context kn).known.nat_zero z) ∧
+        (∀ s, (staticWorld t1 env1 job.context kn).known.nat_succ = some s →
+          (staticWorld t1 env1 job.context kn).ReservedSafe
+            (staticWorld t1 env1 job.context kn).known.nat_succ s)) ∧
+      PinD2StringFallback (staticWorld t1 env1 job.context kn) ∧
+      GenKnownMatch (staticWorld t1 env1 job.context kn) g)
+    (hdead : job.context.live = false → KnownOK env1 job.context job.context.known)
+    (huns : job.decl.unsafe_ = false)
+    (h : parse.check_validated t env1 store job = Result.ok (t', store', .Ok ())) :
+    ∃ t1,
+      (∀ nm, Layered.Builtins.declName env1 job.decl.name = Result.ok nm →
+        (nm ∈ Layered.Builtins.reservedNames ∨ nm ∈ Layered.Builtins.quotientNames) →
+        job.decl.unsafe_ = false ∧ job.decl.partial = false) ∧
+      let W := staticWorld t1 env1 job.context kn
+      ((∀ (L : LogicalWorld),
+        WorldAgreesC W g (DeclInputNames W job.decl job.value) L →
+        L.ps = job.decl.params.val → L.unsafe_ = false →
+        ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) job.decl.ty ty' ∧
+          ExprProjTeleOK L.E L.B L.nodes job.decl.ty ty' ∧
+          (L.E[.nil] ⊢ ty' : .sort lv) ∧
+          (job.theorem = true → lv = .zero) ∧
+          EnvWF (L.E.snoc (.axiom ty')) ∧
+          (∀ ty₂ : Expr L.ζ L.ps.length 0,
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) job.decl.ty ty₂ →
+            L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) ∧
+          (∀ v, job.value = some v →
+            ∃ v' : Expr L.ζ L.ps.length 0,
+              ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v' ∧
+              ExprProjTeleOK L.E L.B L.nodes v v' ∧
+              (L.E[.nil] ⊢ v' : ty') ∧
+              EnvWF (L.E.snoc (.def ty' v')) ∧
+              EnvWF (L.E.snoc (.opaque ty')) ∧
+              (∀ v₂ : Expr L.ζ L.ps.length 0,
+                ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
+                L.E[.nil] ⊢ v' ≡ v₂ : ty'))) ∨
+       (∃ en0, DeclEngine t1 env1 job.context store job.decl job.limits en0 ∧
+         DiagnosticFallback en0 job.decl job.value job.theorem)) := by
+  obtain ⟨t1, hval, hchk⟩ := check_validated_ok h
+  obtain ⟨hok, hlw, hpin, hE, hNat, hPinD2, hkm⟩ := hval_inv t1 hval
+  refine ⟨t1, fun nm hnm hres => Layered.Builtins.validate_reserved_safe hval hnm hres, ?_⟩
+  exact check_declaration_default_metalean_sound hdef hkn hok hlw hpin hE hdead hNat hPinD2 hkm huns hchk
+
+/-- `parse::keep_earliest` (`parse.rs:2407-2411`) never drops a failure: its output is always
+`some best` with `best.1.val ≤ failure.1.val` (and `≤ s.1.val` if `slot = some s`). -/
+theorem keep_earliest_spec
+    {slot out : Option (Usize × (error_ast.Error error.Diagnostic))}
+    {failure : Usize × (error_ast.Error error.Diagnostic)}
+    (h : parse.keep_earliest slot failure = Result.ok out) :
+    ∃ best, out = some best ∧
+      best.1.val ≤ failure.1.val ∧
+      (∀ s, slot = some s → best.1.val ≤ s.1.val) := by
+  unfold parse.keep_earliest at h
+  rcases failure with ⟨fi, fe⟩
+  simp only [core.option.Option.as_ref, Aeneas.Std.uncurry_apply_pair, bind_ok] at h
+  cases slot with
+  | none =>
+    simp only [core.option.Option.is_none_or, bind_ok, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact ⟨(fi, fe), rfl, Nat.le_refl _, fun _ h' => by cases h'⟩
+  | some s =>
+    rcases s with ⟨si, se⟩
+    simp only [core.option.Option.is_none_or,
+      parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool.call_once,
+      Aeneas.Std.uncurry_apply_pair, bind_ok] at h
+    by_cases hlt : fi < si
+    · simp only [hlt, decide_true, ↓reduceIte] at h
+      cases Result.ok_injective h
+      refine ⟨(fi, fe), rfl, Nat.le_refl _, fun s' hs => ?_⟩
+      cases hs
+      exact Nat.le_of_lt (by simpa using hlt)
+    · simp only [hlt, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+      cases Result.ok_injective h
+      refine ⟨(si, se), rfl, ?_, fun s' hs => by cases hs; exact Nat.le_refl _⟩
+      exact Nat.le_of_not_lt (by simpa [UScalar.lt_equiv] using hlt)
+
+/-- `parse::settle_worker_outcome` (`parse.rs:2397-2404`) returns `failure = none` only when the
+worker completed normally (`received = some (.Ok (), store, ...)`). A missing/panicked worker
+(`none`) or an error worker (`some (.Err e, ...)`) always yields `failure = some _`. -/
+theorem settle_worker_outcome_ok
+    {received : Option ((core.result.Result Unit (Usize × (error_ast.Error error.Diagnostic))) ×
+      nbe.Store × Bool × Bool × (alloc.vec.Vec (Usize × Usize)))}
+    {maybe_store : Option nbe.Store} {large_release lost : Bool}
+    {covered : alloc.vec.Vec (Usize × Usize)}
+    (h : parse.settle_worker_outcome received =
+      Result.ok (none, maybe_store, large_release, lost, covered)) :
+    ∃ store,
+      received = some (.Ok (), store, large_release, lost, covered) ∧
+      maybe_store = some store := by
+  unfold parse.settle_worker_outcome at h
+  cases received with
+  | none =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  | some t =>
+    rcases t with ⟨r, store, lr, pan, cov⟩
+    simp only [Aeneas.Std.uncurry_apply_pair, core.result.Result.err] at h
+    cases r with
+    | Ok u =>
+      cases u
+      simp only [bind_ok] at h
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := hinj
+      exact ⟨store, rfl, rfl⟩
+    | Err e =>
+      simp only [bind_ok] at h
+      cases Result.ok_injective h
+
+/-- Inner loop of `parse::covered_indices` (`parse.rs:2645-2647`): preserves slice length, keeps
+previously `true` entries `true`, and marks `seen[idx] = true` iff `idx` was already `true` or
+occurs in `sliceRest iter`. -/
+theorem covered_indices_inner_spec :
+    ∀ (iter : core.slice.iter.Iter Usize) (seen seen' : Slice Bool),
+      parse.covered_indices_loop0_loop0 iter seen = Result.ok seen' →
+      seen'.val.length = seen.val.length ∧
+      (∀ idx : Nat, seen'.val[idx]? = some true ↔
+        seen.val[idx]? = some true ∨
+        (idx < seen.val.length ∧ ∃ u ∈ sliceRest iter, u.val = idx)) := by
+  partial_induct parse.covered_indices_loop0_loop0
+  intro loop ih iter seen seen' h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : sliceRest iter with
+  | nil =>
+    rw [hr] at ho; subst ho
+    cases Result.ok_injective h
+    exact ⟨rfl, fun idx => by simp⟩
+  | cons orig rest =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    simp only [List.tail_cons] at hrest
+    subst ho
+    dsimp only at h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1_spec : orig.val < seen.val.length ∧ s1.val = seen.val.set orig.val true := by
+      unfold Slice.update at hs1
+      split at hs1
+      · simp at hs1
+      · rename_i v hv
+        cases Result.ok_injective hs1
+        have hlt : orig.val < seen.val.length := by
+          by_contra hge
+          rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hv
+          cases hv
+        exact ⟨hlt, Slice.set_val_eq _ _ _⟩
+    obtain ⟨hlen, hiff⟩ := ih iter1 s1 seen' h
+    rw [hs1_spec.2, List.length_set] at hlen
+    rw [hrest, hs1_spec.2, List.length_set] at hiff
+    refine ⟨hlen, fun idx => ?_⟩
+    rw [hiff idx]
+    by_cases heq : orig.val = idx
+    · subst heq
+      rw [List.getElem?_set_self hs1_spec.1]
+      simp [hs1_spec.1]
+    · rw [List.getElem?_set_ne heq]
+      constructor
+      · rintro (hseen | ⟨hlt, u, hu, rfl⟩)
+        · exact .inl hseen
+        · exact .inr ⟨hlt, u, .tail _ hu, rfl⟩
+      · rintro (hseen | ⟨hlt, u, hu, rfl⟩)
+        · exact .inl hseen
+        · rcases List.mem_cons.mp hu with rfl | hu'
+          · exact absurd rfl heq
+          · exact .inr ⟨hlt, u, hu', rfl⟩
+
+/-- Slice range indexing `order[start..end]` yields `order.val.extract start.val end_.val`. -/
+private theorem slice_index_range_val {α : Type} {order s : Slice α} {start end_ : Usize}
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice α)
+      order { start := start, «end» := end_ } = Result.ok s) :
+    start.val ≤ end_.val ∧ end_.val ≤ order.val.length ∧
+      s.val = (order.val.drop start.val).take (end_.val - start.val) := by
+  unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeUsizeSlice
+    core.slice.index.SliceIndexRangeUsizeSlice.index at h
+  dsimp only at h
+  split at h
+  · rename_i hle
+    cases Result.ok_injective h
+    refine ⟨hle.1, hle.2, ?_⟩
+    simp [List.slice, List.take_drop]
+  · simp at h
+
+/-- Outer loop of `parse::covered_indices` (`parse.rs:2641-2650`): when returning `true`, every
+entry marked `true` in `seen'` was either already `true` in `seen` or equals `order[p]` for some
+range `(start, end_) ∈ sliceRest iter` with `start ≤ p < end_ ≤ order.length`. -/
+theorem covered_indices_outer_spec (order : Slice Usize) :
+    ∀ (iter : core.slice.iter.Iter (Usize × Usize)) (seen seen' : Slice Bool),
+      parse.covered_indices_loop0 order iter seen = Result.ok (true, seen') →
+      seen'.val.length = seen.val.length ∧
+      (∀ idx : Nat, seen'.val[idx]? = some true ↔
+        seen.val[idx]? = some true ∨
+        (idx < seen.val.length ∧
+          ∃ r ∈ sliceRest iter,
+            r.1.val ≤ r.2.val ∧ r.2.val ≤ order.val.length ∧
+            ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
+              ∃ u, order.val[p]? = some u ∧ u.val = idx)) := by
+  partial_induct parse.covered_indices_loop0
+  intro loop ih iter seen seen' h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : sliceRest iter with
+  | nil =>
+    rw [hr] at ho; subst ho
+    cases Result.ok_injective h
+    exact ⟨rfl, fun idx => by simp⟩
+  | cons seg rest =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    simp only [List.tail_cons] at hrest
+    subst ho
+    rcases seg with ⟨st, en⟩
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · cases Result.ok_injective h
+    split at h
+    · cases Result.ok_injective h
+    obtain ⟨sub, hsub, h⟩ := bind_eq_ok h
+    obtain ⟨hst_le, hen_le, hsub_val⟩ := slice_index_range_val hsub
+    obtain ⟨iter2, hiter2, h⟩ := bind_eq_ok h
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter2
+    cases Result.ok_injective hiter2
+    obtain ⟨seen1, hinner, h⟩ := bind_eq_ok h
+    obtain ⟨hlen1, hiff1⟩ := covered_indices_inner_spec _ seen seen1 hinner
+    obtain ⟨hlen2, hiff2⟩ := ih iter1 seen1 seen' h
+    rw [hlen1] at hlen2
+    rw [hrest, hlen1] at hiff2
+    refine ⟨hlen2, fun idx => ?_⟩
+    rw [hiff2 idx, hiff1 idx]
+    have hmem_sub : ∀ u : Usize,
+        u ∈ sliceRest { slice := sub, i := 0 } ↔
+        ∃ p, st.val ≤ p ∧ p < en.val ∧ order.val[p]? = some u := by
+      intro u
+      simp only [sliceRest, List.drop_zero, hsub_val, List.mem_iff_getElem?]
+      constructor
+      · rintro ⟨j, hj⟩
+        have hjl : j < en.val - st.val := by
+          by_contra hge
+          rw [List.getElem?_eq_none (by simp; omega)] at hj
+          cases hj
+        rw [List.getElem?_take_of_lt hjl, List.getElem?_drop] at hj
+        exact ⟨st.val + j, by omega, by omega, hj⟩
+      · rintro ⟨p, hlo, hhi, hp⟩
+        refine ⟨p - st.val, ?_⟩
+        rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop]
+        have heq : st.val + (p - st.val) = p := by omega
+        rwa [heq]
+    constructor
+    · rintro ((hseen | ⟨hlt, u, hu, rfl⟩) | ⟨hlt, r, hr', h1, h2, p, hp1, hp2, u, hpu, rfl⟩)
+      · exact .inl hseen
+      · obtain ⟨p, hp1, hp2, hpu⟩ := (hmem_sub u).mp hu
+        exact .inr ⟨hlt, (st, en), .head _, hst_le, hen_le, p, hp1, hp2, u, hpu, rfl⟩
+      · exact .inr ⟨hlt, r, .tail _ hr', h1, h2, p, hp1, hp2, u, hpu, rfl⟩
+    · rintro (hseen | ⟨hlt, r, hr', h1, h2, p, hp1, hp2, u, hpu, rfl⟩)
+      · exact .inl (.inl hseen)
+      · rcases List.mem_cons.mp hr' with rfl | hr''
+        · exact .inl (.inr ⟨hlt, u, (hmem_sub u).mpr ⟨p, hp1, hp2, hpu⟩, rfl⟩)
+        · exact .inr ⟨hlt, r, hr'', h1, h2, p, hp1, hp2, u, hpu, rfl⟩
+
+/-- `parse::covered_indices` (`parse.rs:2640-2650`) returning `true` characterizes `seen'`
+exactly in terms of `seen` and the worker-covered ranges in `covered`. -/
+theorem covered_indices_spec {order : Slice Usize} {covered : Slice (Usize × Usize)}
+    {seen seen' : Slice Bool}
+    (h : parse.covered_indices order covered seen = Result.ok (true, seen')) :
+    seen'.val.length = seen.val.length ∧
+    (∀ idx : Nat, seen'.val[idx]? = some true ↔
+      seen.val[idx]? = some true ∨
+      (idx < seen.val.length ∧
+        ∃ r ∈ covered.val,
+          r.1.val ≤ r.2.val ∧ r.2.val ≤ order.val.length ∧
+          ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
+            ∃ u, order.val[p]? = some u ∧ u.val = idx)) := by
+  unfold parse.covered_indices at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  simpa [sliceRest] using covered_indices_outer_spec order _ seen seen' h
+
+/-- Dual of `Iter.any_false`: `StdModel.all` with a stateless predicate answering `true` only on
+elements satisfying `Q` returns `true` only when every remaining element satisfies `Q`. -/
+theorem all_true {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
+    (hq : ∀ x b p', pred.call_mut p0 x = Result.ok (b, p') → p' = p0 ∧ (b = true → Q x)) :
+    ∀ (self : I) (p : P) (r : I), StdModel.all it pred self p = Result.ok (true, r) → p = p0 →
+      ∀ x ∈ rest self, Q x := by
+  partial_induct StdModel.all
+  intro loop ih self p r h hp x hx
+  subst hp
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil => rw [hr] at hx; cases hx
+  | cons y ys =>
+    rw [hr] at ho hrest hx
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, hQ⟩ := hq y keep p1 hk
+    cases keep with
+    | false => simp [Aeneas.Std.uncurry_apply_pair] at h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hQ rfl
+      · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
+
+/-- `parse::Input::settle_batch` loop (`parse.rs:1910-1924`): returning `(earliest = none,
+panic = none)` guarantees that:
+1. every dispatched worker in `iter` returned `.Ok (.Ok (), store, lr, pan, covered)` (zero
+   panics and zero checking errors), and
+2. every index `idx` marked `true` in `seen'` was either already `true` in `seen` or lies in
+   `pb.order[r.1..r.2]` for some dispatched worker's `covered` range whose check returned `.Ok ()`. -/
+theorem settle_batch_loop_ok (batch : Option parse.PendingBatch) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (t : term.Terms)
+      (b : Bool) (v : alloc.vec.Vec nbe.Store)
+      (seen : alloc.vec.Vec Bool)
+      (earliest panic1 : Option (Usize × (error_ast.Error error.Diagnostic)))
+      (t' : term.Terms) (b' : Bool) (v' : alloc.vec.Vec nbe.Store)
+      (seen' : alloc.vec.Vec Bool),
+      parse.Input.settle_batch_loop iter t b v batch seen earliest panic1 =
+        Result.ok (t', b', v', seen', none, none) →
+      earliest = none ∧ panic1 = none ∧
+      seen'.val.length = seen.val.length ∧
+      (∀ d ∈ iter.val, ∃ store lr pan covered,
+        parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
+      (∀ idx : Nat, seen'.val[idx]? = some true →
+        seen.val[idx]? = some true ∨
+        ∃ pb, batch = some pb ∧
+          ∃ d ∈ iter.val, ∃ store lr pan covered,
+            parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
+            ∃ r ∈ covered.val,
+              r.1.val ≤ r.2.val ∧ r.2.val ≤ pb.order.val.length ∧
+              ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
+                ∃ u, pb.order.val[p]? = some u ∧ u.val = idx) := by
+  partial_induct parse.Input.settle_batch_loop
+  intro loop ih iter t b v seen earliest panic1 t' b' v' seen' h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases intoIter_next_cases hnext with ⟨rfl, hemp⟩ | ⟨d, rfl, hcons⟩
+  · simp only at h
+    have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    obtain ⟨-, -, -, rfl, rfl, rfl⟩ := hinj
+    refine ⟨rfl, rfl, rfl, ?_, fun idx hidx => .inl hidx⟩
+    intro d hd; rw [hemp] at hd; cases hd
+  · simp only at h
+    obtain ⟨rwait, hwait, h⟩ := bind_eq_ok h
+    obtain ⟨received, hrec, h⟩ := bind_eq_ok h
+    obtain ⟨t1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨failure, maybe_store, lr, lost, covered⟩, hsettle, h⟩ := bind_eq_ok h
+    obtain ⟨v1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨earliest1, panic2⟩, hfail, h⟩ := bind_eq_ok h
+    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+    obtain ⟨pb, hpb, h⟩ := bind_eq_ok h
+    have hbatch : batch = some pb := by
+      unfold core.option.Option.as_ref at ho1
+      cases Result.ok_injective ho1
+      unfold core.option.Option.expect at hpb
+      cases batch with
+      | none => simp at hpb
+      | some pb' => cases Result.ok_injective hpb; rfl
+    simp only [lift, alloc.sync.Arc.deref, alloc.vec.Vec.deref_mut,
+      Aeneas.Std.uncurry_apply_pair, bind_ok] at h
+    obtain ⟨⟨b1, s3⟩, hcov, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases b1 with
+    | false => simp [massert] at h
+    | true =>
+      simp only [massert, ↓reduceIte, bind_ok] at h
+      obtain ⟨he1, hp2, hlen_tail, hworkers_tail, hseen_tail⟩ := ih iter1 t1 _ v1
+        { slice := s3 } earliest1 panic2 t' b' v' seen' h
+      -- From `earliest1 = none ∧ panic2 = none`, `failure` must be `none` (since `keep_earliest`
+      -- always returns `some _`).
+      have hfail_none : failure = none ∧ earliest = none ∧ panic1 = none := by
+        cases failure with
+        | none =>
+          cases Result.ok_injective hfail
+          exact ⟨rfl, he1, hp2⟩
+        | some f1 =>
+          obtain ⟨⟨p3, back⟩, hif, hfail1⟩ := bind_eq_ok hfail
+          simp only [Aeneas.Std.uncurry_apply_pair] at hfail1
+          obtain ⟨p4, hke, hfail2⟩ := bind_eq_ok hfail1
+          obtain ⟨best, rfl, -, -⟩ := keep_earliest_spec hke
+          cases lost with
+          | true =>
+            simp only [↓reduceIte] at hif
+            cases Result.ok_injective hif
+            cases Result.ok_injective hfail2
+            cases hp2
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hif
+            cases Result.ok_injective hif
+            cases Result.ok_injective hfail2
+            cases he1
+      obtain ⟨rfl, rfl, rfl⟩ := hfail_none
+      obtain ⟨store, hrec_eq, _⟩ := settle_worker_outcome_ok hsettle
+      have hwait_ok : parse.checkers.Handle.wait d.handle =
+          Result.ok (.Ok (.Ok (), store, lr, lost, covered)) := by
+        unfold core.result.Result.ok at hrec
+        cases rwait with
+        | Ok res =>
+          cases Result.ok_injective hrec
+          cases hrec_eq
+          exact hwait
+        | Err _ =>
+          cases Result.ok_injective hrec
+          cases hrec_eq
+      obtain ⟨hlen_cov, hiff_cov⟩ := covered_indices_spec hcov
+      simp only [alloc.vec.Vec.deref, Slice.from_val] at hlen_cov hiff_cov
+      refine ⟨rfl, rfl, hlen_tail.trans hlen_cov, ?_, ?_⟩
+      · intro d' hd'
+        rw [hcons] at hd'
+        rcases List.mem_cons.mp hd' with rfl | hd''
+        · exact ⟨store, lr, lost, covered, hwait_ok⟩
+        · exact hworkers_tail d' hd''
+      · intro idx hidx
+        rcases hseen_tail idx hidx with hs3 | ⟨pb', hpb', d', hd', st', lr', pan', cov', hw', hr'⟩
+        · rcases (hiff_cov idx).mp hs3 with hseen0 | ⟨_, r, hr, h1, h2, p, hp1, hp2, u, hpu, rfl⟩
+          · exact .inl hseen0
+          · exact .inr ⟨pb, hbatch, d, by rw [hcons]; exact .head _, store, lr, lost, covered,
+              hwait_ok, r, hr, h1, h2, p, hp1, hp2, u, hpu, rfl⟩
+        · exact .inr ⟨pb', hpb', d', by rw [hcons]; exact .tail _ hd', st', lr', pan', cov', hw', hr'⟩
+
+/-- **Batch settlement soundness (`parse::Input::settle_batch`, `parse.rs:1904-1946`):**
+assuming only that `Result::map_err` on `.Ok` preserves `.Ok` (so an `Err` verdict cannot be turned
+into `Ok`), whenever `settle_batch` returns `.Ok ()` on a pending batch `pb`:
+1. every dispatched worker in `self.pending` returned `.Ok (.Ok (), ...)`, and
+2. **every job index `idx < pb.jobs.val.length`** was covered by some dispatched worker's
+   `covered` range in `pb.order`. -/
+theorem settle_batch_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok ())
+    (hpb : inp.pending_batch = some pb)
+    (h : parse.Input.settle_batch inp = Result.ok (.Ok (), inp')) :
+    (∀ d ∈ inp.pending.val, ∃ store lr pan covered,
+      parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
+    (∀ idx : Nat, idx < pb.jobs.val.length →
+      ∃ d ∈ inp.pending.val, ∃ store lr pan covered,
+        parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
+        ∃ r ∈ covered.val,
+          r.1.val ≤ r.2.val ∧ r.2.val ≤ pb.order.val.length ∧
+          ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
+            ∃ u, pb.order.val[p]? = some u ∧ u.val = idx) := by
+  unfold parse.Input.settle_batch at h
+  simp only [core.option.Option.take, hpb, Aeneas.Std.uncurry_apply_pair,
+    core.option.Option.as_ref, core.option.Option.map_or,
+    parse.Input.settle_batch.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PendingBatchUsize.call_once,
+    lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨seen0, hseen0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨v, v1⟩, htake, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨⟨self1, batch1, verdict⟩, hmatch, h⟩ := bind_eq_ok h
+  -- Extract `verdict = .Ok ()` from the final `map_err` call
+  have hver : verdict = .Ok () := by
+    cases batch1 with
+    | none =>
+      obtain ⟨⟨r, c⟩, hme, h⟩ := bind_eq_ok h
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨rfl, -⟩ := hinj
+      exact hMapErrOk verdict _ _ hme
+    | some batch2 =>
+      obtain ⟨self2, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r, c⟩, hme, h⟩ := bind_eq_ok h
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨rfl, -⟩ := hinj
+      exact hMapErrOk verdict _ _ hme
+  subst hver
+  -- Only `panic1 = none ∧ earliest = none` can produce `verdict = .Ok ()`
+  have hnp : panic1 = none ∧ earliest = none := by
+    cases panic1 with
+    | some _ => cases Result.ok_injective hmatch
+    | none =>
+      cases earliest with
+      | some _ =>
+        obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
+        cases Result.ok_injective hmatch
+      | none => exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hnp
+  -- Extract `all` check on `seen1`
+  simp only at hmatch
+  obtain ⟨it1, hit1, hmatch⟩ := bind_eq_ok hmatch
+  unfold core.slice.Slice.iter at hit1
+  cases Result.ok_injective hit1
+  obtain ⟨⟨ball, _⟩, hall, hmatch⟩ := bind_eq_ok hmatch
+  cases ball with
+  | false => simp [massert] at hmatch
+  | true =>
+    have hall_true : ∀ x ∈ seen1.val, x = true := by
+      have hspec := all_true slice_pops
+        (pred := parse.Input.settle_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool)
+        (Q := fun b => b = true) (p0 := ())
+        (fun x b p' h => by
+          unfold parse.Input.settle_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
+            parse.Input.settle_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool.call_mut at h
+          have hinj := Result.ok_injective h
+          simp only [Prod.mk.injEq] at hinj
+          obtain ⟨rfl, -⟩ := hinj
+          exact ⟨rfl, id⟩)
+        _ () _ hall rfl
+      simpa [sliceRest, alloc.vec.Vec.deref] using hspec
+    -- Unpack `seen0 = replicate pb.jobs.len false` and `iter.val = inp.pending.val`
+    have hseen0_val : seen0.val = List.replicate pb.jobs.val.length false := by
+      have hsp := alloc.vec.from_elem_spec core.clone.CloneBool false (alloc.vec.Vec.len pb.jobs) rfl
+      rw [hseen0, WP.spec_ok] at hsp
+      simpa [alloc.vec.Vec.len] using hsp.1
+    have hiter_val : iter.val = inp.pending.val := by
+      unfold core.mem.take at htake
+      simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
+      cases Result.ok_injective htake
+      unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+      cases Result.ok_injective hiter
+      rfl
+    obtain ⟨-, -, hlen_seen, hworkers, hseen_spec⟩ :=
+      settle_batch_loop_ok (some pb) iter inp.t inp.large_checking_release inp.stores
+        seen0 none none t1 b1 v2 seen1 hloop
+    rw [hiter_val] at hworkers hseen_spec
+    refine ⟨hworkers, fun idx hidx => ?_⟩
+    have hlen1 : seen1.val.length = pb.jobs.val.length := by
+      rw [hlen_seen, hseen0_val, List.length_replicate]
+    have hget_true : seen1.val[idx]? = some true := by
+      have hlt : idx < seen1.val.length := by omega
+      have hmem : seen1.val[idx] ∈ seen1.val := List.getElem_mem hlt
+      rw [List.getElem?_eq_getElem hlt, hall_true _ hmem]
+    rcases hseen_spec idx hget_true with h0 | ⟨pb', hpb', rest⟩
+    · rw [hseen0_val, List.getElem?_replicate] at h0
+      simp [hidx] at h0
+    · cases hpb'
+      exact rest
+
+/-- `parse::Input::finish` (`parse.rs:1894-1901`) delegates directly to `settle_batch`, so
+returning `.Ok ()` yields the exact same zero-panic, zero-error, 100%-coverage guarantee. -/
+theorem finish_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok ())
+    (hpb : inp.pending_batch = some pb)
+    (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :
+    (∀ d ∈ inp.pending.val, ∃ store lr pan covered,
+      parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
+    (∀ idx : Nat, idx < pb.jobs.val.length →
+      ∃ d ∈ inp.pending.val, ∃ store lr pan covered,
+        parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
+        ∃ r ∈ covered.val,
+          r.1.val ≤ r.2.val ∧ r.2.val ≤ pb.order.val.length ∧
+          ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
+            ∃ u, pb.order.val[p]? = some u ∧ u.val = idx) := by
+  unfold parse.Input.finish at h
+  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨r, self1⟩, hset, h⟩ := bind_eq_ok h
+  have hinj := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hinj
+  obtain ⟨rfl, -⟩ := hinj
+  exact settle_batch_ok (inp := { inp with transaction_failed := true }) hMapErrOk hpb hset
+
+/-- `parse::recheck_run` loop (`parse.rs:2666-2680`): returning `none` certifies that every
+unseen job index `orig_idx ≤ j < before` was checked by `parse::check_one` with `.Ok ()`. -/
+theorem recheck_run_loop_ok (state : parse.RecheckState) (before : Usize) (base : Usize × Usize) :
+    ∀ (t : term.Terms) (s : nbe.Store) (pb : parse.PendingBatch)
+      (progress : parse.Progress) (orig_idx : Usize)
+      (s' : nbe.Store) (progress' : parse.Progress),
+      parse.recheck_run_loop state t s pb before base progress orig_idx =
+        Result.ok (none, s', progress') →
+      ∀ (j : Nat), orig_idx.val ≤ j → j < before.val →
+        state.seen.val[j]? = some false →
+        ∃ (job : parse.Job) (t0 t1 : term.Terms) (st0 st1 : nbe.Store)
+          (bud0 bud1 : parse.CheckingBudget),
+          pb.jobs.val[j]? = some job ∧
+          parse.check_one t0 pb.env st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
+  partial_induct parse.recheck_run_loop
+  intro loop ih t s pb progress orig_idx s' progress' h j hlo hhi hfalse
+  beta_reduce at h
+  split at h
+  · rename_i hlt
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hb_eq : state.seen.val[orig_idx.val]? = some b := Layered.Nbe.slice_index_usize_eq hb
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases s1 with
+    | inr errPair =>
+      cases Result.ok_injective h
+      cases b with
+      | true => simp only [↓reduceIte] at hs1; cases Result.ok_injective hs1
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok] at hs1
+        obtain ⟨job, _, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨⟨t1, st1, r⟩, cb⟩, _, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Ok _ => cases Result.ok_injective hs1
+        | Err _ => cases Result.ok_injective hs1
+    | inl cont =>
+      rcases cont with ⟨t2, s2, pb1, progress1⟩
+      obtain ⟨next_idx, hadd, h⟩ := bind_eq_ok h
+      have hnext_val : next_idx.val = orig_idx.val + 1 := by
+        have hadd' : UScalar.add orig_idx 1#usize = Result.ok next_idx := hadd
+        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd'
+        split at hadd'
+        · cases Result.ok_injective hadd'; rfl
+        · simp at hadd'
+      have hpb_eq : pb1 = pb := by
+        cases b with
+        | true =>
+          simp only [↓reduceIte] at hs1
+          have hinj := Result.ok_injective hs1
+          simp only [Sum.inl.injEq, Prod.mk.injEq] at hinj
+          exact hinj.2.2.1.symm
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok] at hs1
+          obtain ⟨job, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨⟨⟨t1, st1, r⟩, cb⟩, _, hs1⟩ := bind_eq_ok hs1
+          cases r with
+          | Ok _ =>
+            have hinj := Result.ok_injective hs1
+            simp only [Sum.inl.injEq, Prod.mk.injEq] at hinj
+            exact hinj.2.2.1.symm
+          | Err _ => cases Result.ok_injective hs1
+      subst pb1
+      by_cases hj : j = orig_idx.val
+      · subst hj
+        rw [hfalse] at hb_eq
+        cases Option.some.inj hb_eq
+        simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok] at hs1
+        obtain ⟨job, hjob, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨⟨t1, st1, r⟩, cb⟩, hco, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Err _ => cases Result.ok_injective hs1
+        | Ok u =>
+          cases u
+          have hjob_eq : pb.jobs.val[orig_idx.val]? = some job := by
+            unfold alloc.vec.Vec.index core.slice.index.SliceIndexUsizeSlice at hjob
+            exact Layered.Nbe.slice_index_usize_eq hjob
+          exact ⟨job, t, t1, s, st1, progress.budget, cb, hjob_eq, hco⟩
+      · exact ih t2 s2 pb progress1 next_idx s' progress' h j (by omega) hhi hfalse
+  · rename_i hnlt
+    have : ¬ orig_idx.val < before.val := by simpa using hnlt
+    omega
+
+/-- `parse::recheck_run` (`parse.rs:2664-2680`) returning `none` certifies every unseen job
+`< state.before` passed `parse::check_one` (and hence `builtins::validate` +
+`check::check_declaration`) with `.Ok ()`. -/
+theorem recheck_run_ok {state : parse.RecheckState} {progress progress' : parse.Progress}
+    {s' : nbe.Store}
+    (h : parse.recheck_run state progress = Result.ok ((none, s'), progress')) :
+    ∀ (j : Nat), j < state.before.val → state.seen.val[j]? = some false →
+      ∃ (job : parse.Job) (t0 t1 : term.Terms) (st0 st1 : nbe.Store)
+        (bud0 bud1 : parse.CheckingBudget),
+        state.batch.jobs.val[j]? = some job ∧
+        parse.check_one t0 state.batch.env st0 job state.base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
+  unfold parse.recheck_run at h
+  obtain ⟨⟨o, s1, p1⟩, hloop, h⟩ := bind_eq_ok h
+  have hinj := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hinj
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hinj
+  intro j hhi hfalse
+  exact recheck_run_loop_ok state state.before state.base state.terms state.store state.batch
+    progress 0#usize s1 p1 hloop j (Nat.zero_le _) hhi hfalse
+
+/-! ### 3. Single-Step `WorldAgreesC` + `EnvWF` Preservation -/
+
+/-- A checked kernel state pairing a physical world, generation context, footprint predicate, and
+agreeing `LogicalWorld`. -/
+structure CheckedWorld where
+  W : World
+  g : GenContextC
+  K : U32 → Prop
+  L : LogicalWorld
+
+/-- Helper: lift `ExprDenotes` + `ExprProjTeleOK` + closed typing across a single `Env.Prefix` step. -/
+private theorem lift_closed_expr_step {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
+    {pre₀ : Metalean.Checker.Value.punitEnv.as ⟶ E₀.as}
+    {pre₁ : Metalean.Checker.Value.punitEnv.as ⟶ E₁.as}
+    {B₀ : BindingTable E₀ pre₀} {B₁ : BindingTable E₁ pre₁}
+    {nodes₀ nodes₁ : Nat → Option expr_ast.Node}
+    {srcLevels₀ srcLevels₁ : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {e : U32} {e₀ T₀ : Expr ζ₀ ps.length 0}
+    (stepPre : E₀.as ⟶ E₁.as)
+    (hext : BindingTableExtends B₀ B₁ stepPre)
+    (hndMono : ∀ k nd, nodes₀ k = some nd → nodes₁ k = some nd)
+    (hlevMono : ∀ l u, srcLevels₀ l = some u → srcLevels₁ l = some u)
+    (hD : ExprDenotes E₀ .all B₀ nodes₀ srcLevels₀ ps hnd .nil (fun _ => none) e e₀)
+    (hP : ExprProjTeleOK E₀ B₀ nodes₀ e e₀)
+    (hTy : E₀[.nil] ⊢ e₀ : T₀) :
+    ExprDenotes E₁ .all B₁ nodes₁ srcLevels₁ ps hnd .nil (fun _ => none) e (e₀.map stepPre.sigs) ∧
+    ExprProjTeleOK E₁ B₁ nodes₁ e (e₀.map stepPre.sigs) ∧
+    (E₁[.nil] ⊢ e₀.map stepPre.sigs : T₀.map stepPre.sigs) :=
+  ⟨exprDenotes_map_env hext hndMono hlevMono hD,
+   exprProjTeleOK_map_env hext hndMono hP,
+   hTy.map stepPre⟩
+
+/-- **Single-step `Axiom` admission:**
+given a checked safe declaration certificate in `L₀` (e.g. from
+`check_declaration_default_metalean_sound` or `check_validated_metalean_sound`), admits
+`E₁ = L₀.E.snoc (.axiom ty₀)` and preserves `EnvWF` and `WorldAgreesC` across the step. -/
+theorem const_decl_step_axiom_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
+    {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}
+    {ty₀ : Expr L₀.ζ dNew.params.length 0} {u : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (hKind : dNew.kind = .Axiom)
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyP : ExprProjTeleOK L₀.E L₀.B L₀.nodes dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort u)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable (L₀.E.snoc (.axiom ty₀)) L₀.pre.step)
+    (hext : BindingTableExtends L₀.B B₁ (.step .refl))
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hdecInj : ∀ {ι : IndSig} (η : Head L₀.ζ (.inductive ι))
+      (dec₁ : IndBlockDecor (L₀.E.snoc (.axiom ty₀)) (η.map (.step .refl))),
+      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+    (hcoNew : B₁.coord occNew = some (.const .axiom dNew.params.length .here))
+    (hDeclNew : ∀ n d occ, W₁.decl n = some d → B₁.resolve n = some occ →
+      (W₀.decl n = some d ∧ L₀.B.resolve n = some occ) ∨ (n = nNew ∧ d = dNew ∧ occ = occNew))
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hCtorKind : ∀ n d occ {ι} (η : Head (L₀.ζ.snoc (.const .axiom dNew.params.length)) (.inductive ι))
+      (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)),
+      W₁.decl n = some d → B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReservedStep :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.zero = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.succ = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Bool = some n ∧ W₀.decl n = some d) ∧
+      (∀ ofL : Expr (L₀.ζ.snoc (.const .axiom dNew.params.length)) 0 0,
+        litC (L₀.E.snoc (.axiom ty₀)) B₁ `String.ofList List.nil = some ofL →
+        ∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
+          ofL = ofL₀.map (.step .refl)))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      ∃ rc₀, W₀.ClassIs cname .Definition ∧ W₀.natOp cname = some op ∧ W₀.authorized cname ∧
+        NativeResult W₀ op x y r ∧ L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧
+        rc = rc₀.map (.step .refl))
+    (hPropProj : PropProjMotiveOK (LogicalWorld.mk _ (L₀.E.snoc (.axiom ty₀))
+      (.snoc L₀.hE (.axiom ⟨u, htyTy⟩))
+      L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)) :
+    let hE₁ : EnvWF (L₀.E.snoc (.axiom ty₀)) := .snoc L₀.hE (.axiom ⟨u, htyTy⟩)
+    let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.axiom ty₀))
+      hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+    WorldAgreesC W₁ g₁ K₁ L₁ := by
+  have hE₁ : EnvWF (L₀.E.snoc (.axiom ty₀)) := .snoc L₀.hE (.axiom ⟨u, htyTy⟩)
+  let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.axiom ty₀))
+    hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+  have hNew : RowReadsAsC L₁ dNew occNew := by
+    have ⟨htyD₁, htyP₁, htyTy₁⟩ :=
+      lift_closed_expr_step (E₁ := L₀.E.snoc (.axiom ty₀)) (B₁ := B₁) (.step .refl) hext
+        hndMono hlevMono htyD htyP htyTy
+    exact rowReadsAsC_new_axiom (hnd := hndNew) hKind hcoNew htyD₁ htyP₁ htyTy₁
+  refine worldAgrees_extend_step hL₀ (.step .refl) hext hndMono hlevMono hdecInj
+    (fun n d occ hd hres => by
+      rcases hDeclNew n d occ hd hres with hOld | ⟨rfl, rfl, rfl⟩
+      · exact .inl hOld
+      · exact .inr hNew)
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels ?_ ?_ hPropProj
+  · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun ofL hofL => .inl (hReservedStep.2.2.2.2 ofL hofL))
+  · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
+        .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
+
+/-- **Single-step `Opaque` (including `Theorem`) admission:**
+admits `E₁ = L₀.E.snoc (.opaque ty₀)` from a checked type and value derivation and preserves
+`EnvWF` and `WorldAgreesC` across the step. -/
+theorem const_decl_step_opaque_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
+    {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}
+    {ty₀ v₀ : Expr L₀.ζ dNew.params.length 0} {u : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (hKind : dNew.kind = .Opaque)
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyP : ExprProjTeleOK L₀.E L₀.B L₀.nodes dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort u)
+    (hvTy : L₀.E[.nil] ⊢ v₀ : ty₀)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable (L₀.E.snoc (.opaque ty₀)) L₀.pre.step)
+    (hext : BindingTableExtends L₀.B B₁ (.step .refl))
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hdecInj : ∀ {ι : IndSig} (η : Head L₀.ζ (.inductive ι))
+      (dec₁ : IndBlockDecor (L₀.E.snoc (.opaque ty₀)) (η.map (.step .refl))),
+      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+    (hcoNew : B₁.coord occNew = some (.const .opaque dNew.params.length .here))
+    (hDeclNew : ∀ n d occ, W₁.decl n = some d → B₁.resolve n = some occ →
+      (W₀.decl n = some d ∧ L₀.B.resolve n = some occ) ∨ (n = nNew ∧ d = dNew ∧ occ = occNew))
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hCtorKind : ∀ n d occ {ι} (η : Head (L₀.ζ.snoc (.const .opaque dNew.params.length)) (.inductive ι))
+      (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)),
+      W₁.decl n = some d → B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReservedStep :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.zero = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.succ = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Bool = some n ∧ W₀.decl n = some d) ∧
+      (∀ ofL : Expr (L₀.ζ.snoc (.const .opaque dNew.params.length)) 0 0,
+        litC (L₀.E.snoc (.opaque ty₀)) B₁ `String.ofList List.nil = some ofL →
+        ∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
+          ofL = ofL₀.map (.step .refl)))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      ∃ rc₀, W₀.ClassIs cname .Definition ∧ W₀.natOp cname = some op ∧ W₀.authorized cname ∧
+        NativeResult W₀ op x y r ∧ L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧
+        rc = rc₀.map (.step .refl))
+    (hPropProj : PropProjMotiveOK (LogicalWorld.mk _ (L₀.E.snoc (.opaque ty₀))
+      (.snoc L₀.hE (.opaque hvTy ⟨u, htyTy⟩))
+      L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)) :
+    let hE₁ : EnvWF (L₀.E.snoc (.opaque ty₀)) := .snoc L₀.hE (.opaque hvTy ⟨u, htyTy⟩)
+    let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.opaque ty₀))
+      hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+    WorldAgreesC W₁ g₁ K₁ L₁ := by
+  have hE₁ : EnvWF (L₀.E.snoc (.opaque ty₀)) := .snoc L₀.hE (.opaque hvTy ⟨u, htyTy⟩)
+  let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.opaque ty₀))
+    hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+  have hNew : RowReadsAsC L₁ dNew occNew := by
+    have ⟨htyD₁, htyP₁, htyTy₁⟩ :=
+      lift_closed_expr_step (E₁ := L₀.E.snoc (.opaque ty₀)) (B₁ := B₁) (.step .refl) hext
+        hndMono hlevMono htyD htyP htyTy
+    exact rowReadsAsC_new_opaque (hnd := hndNew) hKind hcoNew htyD₁ htyP₁ htyTy₁
+  refine worldAgrees_extend_step hL₀ (.step .refl) hext hndMono hlevMono hdecInj
+    (fun n d occ hd hres => by
+      rcases hDeclNew n d occ hd hres with hOld | ⟨rfl, rfl, rfl⟩
+      · exact .inl hOld
+      · exact .inr hNew)
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels ?_ ?_ hPropProj
+  · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun ofL hofL => .inl (hReservedStep.2.2.2.2 ofL hofL))
+  · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
+        .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
+
+/-- **Single-step safe `Definition` admission (including authorized `Nat.*` native ops):**
+admits `E₁ = L₀.E.snoc (.def ty₀ v₀)` from a checked type and body derivation, discharging
+δ-unfolding via `rowReadsAsC_new_def` and allowing newly authorized `Nat.*` ops to be discharged
+via `Layered.Nbe.Sound.nativeSound_of_all_natOpEq`. -/
+theorem const_decl_step_def_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
+    {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}
+    {val : U32} {hints}
+    {ty₀ v₀ : Expr L₀.ζ dNew.params.length 0} {u : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (hKind : dNew.kind = .Definition val hints)
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyP : ExprProjTeleOK L₀.E L₀.B L₀.nodes dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort u)
+    (hvD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) val v₀)
+    (hvP : ExprProjTeleOK L₀.E L₀.B L₀.nodes val v₀)
+    (hvTy : L₀.E[.nil] ⊢ v₀ : ty₀)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable (L₀.E.snoc (.def ty₀ v₀)) L₀.pre.step)
+    (hext : BindingTableExtends L₀.B B₁ (.step .refl))
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hdecInj : ∀ {ι : IndSig} (η : Head L₀.ζ (.inductive ι))
+      (dec₁ : IndBlockDecor (L₀.E.snoc (.def ty₀ v₀)) (η.map (.step .refl))),
+      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+    (hcoNew : B₁.coord occNew = some (.const .def dNew.params.length .here))
+    (hDeclNew : ∀ n d occ, W₁.decl n = some d → B₁.resolve n = some occ →
+      (W₀.decl n = some d ∧ L₀.B.resolve n = some occ) ∨ (n = nNew ∧ d = dNew ∧ occ = occNew))
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hCtorKind : ∀ n d occ {ι} (η : Head (L₀.ζ.snoc (.const .def dNew.params.length)) (.inductive ι))
+      (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)),
+      W₁.decl n = some d → B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReservedStep :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.zero = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.succ = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Bool = some n ∧ W₀.decl n = some d) ∧
+      (∀ ofL : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
+        litC (L₀.E.snoc (.def ty₀ v₀)) B₁ `String.ofList List.nil = some ofL →
+        (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
+          ofL = ofL₀.map (.step .refl)) ∨
+        (∃ strT A : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
+          litC (L₀.E.snoc (.def ty₀ v₀)) B₁ `String List.nil = some strT ∧
+          ((L₀.E.snoc (.def ty₀ v₀))[.nil] ⊢ ofL : .forallE A strT.wk))))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      (∃ rc₀, W₀.ClassIs cname .Definition ∧ W₀.natOp cname = some op ∧ W₀.authorized cname ∧
+        NativeResult W₀ op x y r ∧ L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧
+        rc = rc₀.map (.step .refl)) ∨
+      (∃ (h' a' b' T r' : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0),
+        denoteCoord (L₀.E.snoc (.def ty₀ v₀)) B₁ rc List.nil = some h' ∧
+        litN (L₀.E.snoc (.def ty₀ v₀)) B₁ x = some a' ∧
+        litN (L₀.E.snoc (.def ty₀ v₀)) B₁ y = some b' ∧
+        (∀ z, r = .nat z → litN (L₀.E.snoc (.def ty₀ v₀)) B₁ z = some r') ∧
+        (∀ bname cls, r = .neutral (.const bname List.nil cls) List.nil →
+          ∃ bocc brc, B₁.resolve bname = some bocc ∧ B₁.coord bocc = some brc ∧
+            denoteCoord (L₀.E.snoc (.def ty₀ v₀)) B₁ brc List.nil = some r') ∧
+        ((L₀.E.snoc (.def ty₀ v₀))[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)))
+    (hPropProj : PropProjMotiveOK (LogicalWorld.mk _ (L₀.E.snoc (.def ty₀ v₀))
+      (.snoc L₀.hE (.def ⟨u, htyTy⟩ hvTy))
+      L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)) :
+    let hE₁ : EnvWF (L₀.E.snoc (.def ty₀ v₀)) := .snoc L₀.hE (.def ⟨u, htyTy⟩ hvTy)
+    let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.def ty₀ v₀))
+      hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+    WorldAgreesC W₁ g₁ K₁ L₁ := by
+  have hE₁ : EnvWF (L₀.E.snoc (.def ty₀ v₀)) := .snoc L₀.hE (.def ⟨u, htyTy⟩ hvTy)
+  let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.def ty₀ v₀))
+    hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+  have hNew : RowReadsAsC L₁ dNew occNew := by
+    have ⟨htyD₁, htyP₁, htyTy₁⟩ :=
+      lift_closed_expr_step (E₁ := L₀.E.snoc (.def ty₀ v₀)) (B₁ := B₁) (.step .refl) hext
+        hndMono hlevMono htyD htyP htyTy
+    have ⟨hvD₁, hvP₁, hvTy₁⟩ :=
+      lift_closed_expr_step (E₁ := L₀.E.snoc (.def ty₀ v₀)) (B₁ := B₁) (.step .refl) hext
+        hndMono hlevMono hvD hvP hvTy
+    exact rowReadsAsC_new_def (hnd := hndNew) hKind hcoNew htyD₁ htyP₁ htyTy₁ hvD₁ hvP₁ hvTy₁
+  refine worldAgrees_extend_step hL₀ (.step .refl) hext hndMono hlevMono hdecInj
+    (fun n d occ hd hres => by
+      rcases hDeclNew n d occ hd hres with hOld | ⟨rfl, rfl, rfl⟩
+      · exact .inl hOld
+      · exact .inr hNew)
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels ?_ ?_ hPropProj
+  · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      hReservedStep.2.2.2.2
+  · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext hNatStep
+
+/-- **Single-step `Quot` (`kind = "type"`) admission:**
+admits `E₁ = L₀.E.snoc (.quot ηeq)` from a verified `Eq` head (`EntryWF.quot`) and checked
+`Quot` type (`quotient_declare_metalean_sound`), discharging `RowReadsAsC` via `rowReadsAsC_new_quot`
+and preserving `EnvWF` and `WorldAgreesC`. -/
+theorem quot_decl_step_type_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
+    {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}
+    {ηeq : Head L₀.ζ (.inductive Eq.sig)}
+    {ty₀ : Expr L₀.ζ dNew.params.length 0} {u : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (hEq : (L₀.E.get ηeq).block = Eq.block)
+    (hKind : dNew.kind = .Quot "type")
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyP : ExprProjTeleOK L₀.E L₀.B L₀.nodes dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort u)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable (L₀.E.snoc (.quot ηeq)) L₀.pre.step)
+    (hext : BindingTableExtends L₀.B B₁ (.step .refl))
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hdecInj : ∀ {ι : IndSig} (η : Head L₀.ζ (.inductive ι))
+      (dec₁ : IndBlockDecor (L₀.E.snoc (.quot ηeq)) (η.map (.step .refl))),
+      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+    (hcoNew : B₁.coord occNew = some (.quotTy .here))
+    (hDeclNew : ∀ n d occ, W₁.decl n = some d → B₁.resolve n = some occ →
+      (W₀.decl n = some d ∧ L₀.B.resolve n = some occ) ∨ (n = nNew ∧ d = dNew ∧ occ = occNew))
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hCtorKind : ∀ n d occ {ι} (η : Head (L₀.ζ.snoc .quot) (.inductive ι))
+      (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)),
+      W₁.decl n = some d → B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReservedStep :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.zero = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.succ = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Bool = some n ∧ W₀.decl n = some d) ∧
+      (∀ ofL : Expr (L₀.ζ.snoc .quot) 0 0,
+        litC (L₀.E.snoc (.quot ηeq)) B₁ `String.ofList List.nil = some ofL →
+        ∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
+          ofL = ofL₀.map (.step .refl)))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      ∃ rc₀, W₀.ClassIs cname .Definition ∧ W₀.natOp cname = some op ∧ W₀.authorized cname ∧
+        NativeResult W₀ op x y r ∧ L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧
+        rc = rc₀.map (.step .refl))
+    (hHeadTy : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = dNew.params.length),
+      ∃ H : HeadSpec (L₀.ζ.snoc .quot) ℓ,
+        quotHeadSpec (L₀.E.snoc (.quot ηeq)) .here .type ls = some H ∧
+        ((L₀.E.snoc (.quot ηeq))[.nil] ⊢ H.type ≡
+          (ty₀.map (.step .refl)){fun i : Param dNew.params.length => ls[i.val]'(by have := i.isLt; omega)} typ))
+    (hPropProj : PropProjMotiveOK (LogicalWorld.mk _ (L₀.E.snoc (.quot ηeq))
+      (.snoc L₀.hE (.quot hEq)) L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)) :
+    let hE₁ : EnvWF (L₀.E.snoc (.quot ηeq)) := .snoc L₀.hE (.quot hEq)
+    let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.quot ηeq))
+      hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+    WorldAgreesC W₁ g₁ K₁ L₁ := by
+  have hE₁ : EnvWF (L₀.E.snoc (.quot ηeq)) := .snoc L₀.hE (.quot hEq)
+  let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.quot ηeq))
+    hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+  have hNew : RowReadsAsC L₁ dNew occNew := by
+    have ⟨htyD₁, htyP₁, htyTy₁⟩ :=
+      lift_closed_expr_step (E₁ := L₀.E.snoc (.quot ηeq)) (B₁ := B₁) (.step .refl) hext
+        hndMono hlevMono htyD htyP htyTy
+    refine rowReadsAsC_new_quot (L₁ := L₁) (hnd := hndNew) (η := .here)
+      (rc := .quotTy .here) (ty₀ := ty₀.map (.step .refl)) (u := u)
+      hKind hcoNew ⟨fun _ => rfl, fun h => absurd h (by decide),
+        fun h => absurd h (by decide), fun h => absurd h (by decide)⟩
+      ⟨.type, .inl ⟨rfl, rfl⟩⟩ htyD₁ htyP₁ htyTy₁ ?_
+    intro ℓ ls hlen qk hqk
+    rcases hqk with ⟨_, rfl⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
+    · exact hHeadTy ls hlen
+    · cases h
+    · cases h
+    · cases h
+  refine worldAgrees_extend_step hL₀ (.step .refl) hext hndMono hlevMono hdecInj
+    (fun n d occ hd hres => by
+      rcases hDeclNew n d occ hd hres with hOld | ⟨rfl, rfl, rfl⟩
+      · exact .inl hOld
+      · exact .inr hNew)
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels ?_ ?_ hPropProj
+  · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun ofL hofL => .inl (hReservedStep.2.2.2.2 ofL hofL))
+  · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
+        .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
+
+/-- **Single-step `Quot.mk` / `Quot.lift` / `Quot.ind` admission:**
+attaches a new quotient member binding coordinate to an already-admitted `η : Head L₀.ζ .quot`
+(keeping `L₁.E = L₀.E`, `stepPre = Env.Prefix.refl`) and preserves `WorldAgreesC`. -/
+theorem quot_decl_step_member_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
+    {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}
+    {q : String} {η : Head L₀.ζ .quot} {rcNew : RoleCoord (ζ := L₀.ζ)}
+    {ty₀ : Expr L₀.ζ dNew.params.length 0} {u : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (hKind : dNew.kind = .Quot q)
+    (hqRole : (q = "type" → rcNew = .quotTy η) ∧ (q = "ctor" → rcNew = .quotMk η) ∧
+      (q = "lift" → rcNew = .quotLift η) ∧ (q = "ind" → rcNew = .quotInd η))
+    (hrcKind : ∃ qk : KQuotKind,
+      (rcNew = .quotTy η ∧ qk = .type) ∨ (rcNew = .quotMk η ∧ qk = .mk) ∨
+      (rcNew = .quotLift η ∧ qk = .lift) ∨ (rcNew = .quotInd η ∧ qk = .ind))
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyP : ExprProjTeleOK L₀.E L₀.B L₀.nodes dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort u)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable L₀.E L₀.pre)
+    (hext : BindingTableExtends L₀.B B₁ .refl)
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hdecInj : ∀ {ι : IndSig} (ηi : Head L₀.ζ (.inductive ι))
+      (dec₁ : IndBlockDecor L₀.E (ηi.map .refl)),
+      B₁.indDecor (ηi.map .refl) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E ηi, L₀.B.indDecor ηi = some dec₀ ∧ dec₁ = dec₀.map .refl)
+    (hcoNew : B₁.coord occNew = some rcNew)
+    (hDeclNew : ∀ n d occ, W₁.decl n = some d → B₁.resolve n = some occ →
+      (W₀.decl n = some d ∧ L₀.B.resolve n = some occ) ∨ (n = nNew ∧ d = dNew ∧ occ = occNew))
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hCtorKind : ∀ n d occ {ι} (ηi : Head L₀.ζ (.inductive ι))
+      (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)),
+      W₁.decl n = some d → B₁.resolve n = some occ → B₁.coord occ = some (.ctor ηi sSort c) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReservedStep :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.zero = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.succ = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Bool = some n ∧ W₀.decl n = some d) ∧
+      (∀ ofL : Expr L₀.ζ 0 0,
+        litC L₀.E B₁ `String.ofList List.nil = some ofL →
+        ∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
+          ofL = ofL₀.map .refl))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      ∃ rc₀, W₀.ClassIs cname .Definition ∧ W₀.natOp cname = some op ∧ W₀.authorized cname ∧
+        NativeResult W₀ op x y r ∧ L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧
+        rc = rc₀.map .refl)
+    (hHeadTy : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = dNew.params.length) (qk : KQuotKind),
+      ((rcNew = .quotTy η ∧ qk = .type) ∨ (rcNew = .quotMk η ∧ qk = .mk) ∨
+       (rcNew = .quotLift η ∧ qk = .lift) ∨ (rcNew = .quotInd η ∧ qk = .ind)) →
+      ∃ H : HeadSpec L₀.ζ ℓ,
+        quotHeadSpec L₀.E η qk ls = some H ∧
+        (L₀.E[.nil] ⊢ H.type ≡
+          ty₀{fun i : Param dNew.params.length => ls[i.val]'(by have := i.isLt; omega)} typ)) :
+    let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre B₁ nodes₁ srcLevels₁
+      ps₁ hnodup₁ u₁ p₁
+    WorldAgreesC W₁ g₁ K₁ L₁ := by
+  let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre B₁ nodes₁ srcLevels₁
+    ps₁ hnodup₁ u₁ p₁
+  have hNew : RowReadsAsC L₁ dNew occNew := by
+    have ⟨htyD₁, htyP₁, _⟩ :=
+      lift_closed_expr_step (E₁ := L₀.E) (B₁ := B₁) .refl hext hndMono hlevMono htyD htyP htyTy
+    have hmap : ty₀.map (Env.Prefix.refl (E := L₀.E)).sigs = ty₀ :=
+      (Expr.functor dNew.params.length 0).map_id_apply L₀.ζ ty₀
+    rw [hmap] at htyD₁ htyP₁
+    exact rowReadsAsC_new_quot (L₁ := L₁) (hnd := hndNew) hKind hcoNew hqRole hrcKind
+      htyD₁ htyP₁ htyTy hHeadTy
+  refine worldAgrees_extend_step hL₀ .refl hext hndMono hlevMono hdecInj
+    (fun n d occ hd hres => by
+      rcases hDeclNew n d occ hd hres with hOld | ⟨rfl, rfl, rfl⟩
+      · exact .inl hOld
+      · exact .inr hNew)
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels ?_ ?_ hL₀.propProjMotiveOK
+  · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ .refl hext
+      (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun ofL hofL => .inl (hReservedStep.2.2.2.2 ofL hofL))
+  · exact nativeSound_lift_step (L₁ := L₁) hL₀ .refl hext
+      (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
+        .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6))
+
+/-- **Single-step inductive block admission:**
+admits `E₁ = L₀.E.snoc (.inductive I)` from any `InductiveBlockWF L₀.E I` (whether produced by
+`InductiveSoundness.inductiveBlockWF_of_famAx`, `inductiveBlockWF_ordinary`,
+`nat_inductiveBlockWF`, or `bool_inductiveBlockWF`), discharging every newly resolved type former,
+constructor, and recursor row via `rowReadsAsC_new_{inductive,constructor,recursor}` and preserving
+`EnvWF` and `WorldAgreesC`. -/
+theorem inductive_block_step_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
+    {L₀ : LogicalWorld} {ι : IndSig} {I : Inductive L₀.ζ ι}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (hBlock : InductiveBlockWF L₀.E I)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
+    (hext : BindingTableExtends L₀.B B₁ (.step .refl))
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hdecInj : ∀ {ι' : IndSig} (η : Head L₀.ζ (.inductive ι'))
+      (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
+      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+    (hDeclNew : ∀ n d occ, W₁.decl n = some d → B₁.resolve n = some occ →
+      (W₀.decl n = some d ∧ L₀.B.resolve n = some occ) ∨
+      RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
+        L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) d occ)
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hCtorKind : ∀ n d occ {ι'} (η : Head (L₀.ζ.snoc (.inductive ι)) (.inductive ι'))
+      (sSort : Fin ι'.nsorts) (c : Fin (ι'.nctors sSort)),
+      W₁.decl n = some d → B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReserved :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe →
+        ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+          litC (L₀.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
+          (∀ k : Nat, ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+            litN (L₀.E.snoc (.inductive I)) B₁ k = some t ∧
+            ((L₀.E.snoc (.inductive I))[.nil] ⊢ t : natT))) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe →
+        ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+          litC (L₀.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe →
+        ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+          litC (L₀.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe →
+        ∃ boolT bt bf : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+          litC (L₀.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
+          litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
+          litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
+          ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
+          ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
+      (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+        litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
+        ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+          litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
+          ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      ∃ rc₀, W₀.ClassIs cname .Definition ∧ W₀.natOp cname = some op ∧ W₀.authorized cname ∧
+        NativeResult W₀ op x y r ∧ L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧
+        rc = rc₀.map (.step .refl))
+    (hPropProj : PropProjMotiveOK (LogicalWorld.mk _ (L₀.E.snoc (.inductive I))
+      (.snoc L₀.hE (.inductive hBlock)) L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁)) :
+    let hE₁ : EnvWF (L₀.E.snoc (.inductive I)) := .snoc L₀.hE (.inductive hBlock)
+    let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.inductive I))
+      hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+    WorldAgreesC W₁ g₁ K₁ L₁ := by
+  have hE₁ : EnvWF (L₀.E.snoc (.inductive I)) := .snoc L₀.hE (.inductive hBlock)
+  let L₁ : LogicalWorld := LogicalWorld.mk _ (L₀.E.snoc (.inductive I))
+    hE₁ L₀.pre.step B₁ nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+  exact worldAgrees_extend_step hL₀ (.step .refl) hext hndMono hlevMono hdecInj hDeclNew
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels hReserved
+    (nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext
+      (fun cname op x y r occ rc h1 h2 h3 h4 h5 h6 =>
+        .inl (hNatStep cname op x y r occ rc h1 h2 h3 h4 h5 h6)))
+    hPropProj
+
+/-! ### 4. Multi-Step Declaration-Stream Soundness & Consistency -/
+
+/-- A single verified declaration-stream transition preserving `WorldAgreesC` and extending the
+`Metalean` environment by `pre : S₀.L.E.as ⟶ S₁.L.E.as`. -/
+structure DeclStreamStep (S₀ S₁ : CheckedWorld) where
+  stepPre : S₀.L.E.as ⟶ S₁.L.E.as
+  preserves : WorldAgreesC S₀.W S₀.g S₀.K S₀.L → WorldAgreesC S₁.W S₁.g S₁.K S₁.L
+
+/-- Multi-step verified declaration stream accumulating the realized `Metalean` prefix
+`S₀.L.E.as ⟶ S₁.L.E.as`. -/
+inductive DeclStream : CheckedWorld → CheckedWorld → Type 1 where
+  | nil (S : CheckedWorld) : DeclStream S S
+  | snoc {S₀ S₁ S₂ : CheckedWorld}
+      (prev : DeclStream S₀ S₁) (step : DeclStreamStep S₁ S₂) : DeclStream S₀ S₂
+
+/-- Extract the accumulated `Metalean` environment prefix `S₀.L.E.as ⟶ S₁.L.E.as` from a
+verified declaration stream. -/
+def DeclStream.prefix {S₀ S₁ : CheckedWorld} : DeclStream S₀ S₁ → (S₀.L.E.as ⟶ S₁.L.E.as)
+  | .nil _ => .refl
+  | .snoc prev step => prev.prefix ≫ step.stepPre
+
+/-- **Multi-step declaration-stream soundness:** any verified declaration stream starting from a
+valid initial world (in particular `emptyWorld_worldAgreesC`) preserves `EnvWF` and
+`WorldAgreesC` at the final state. -/
+theorem declStream_worldAgreesC {S₀ S₁ : CheckedWorld} (tr : DeclStream S₀ S₁)
+    (h₀ : WorldAgreesC S₀.W S₀.g S₀.K S₀.L) :
+    EnvWF S₁.L.E ∧ WorldAgreesC S₁.W S₁.g S₁.K S₁.L := by
+  induction tr with
+  | nil => exact ⟨S₀.L.hE, h₀⟩
+  | @snoc _ S₂ _ step ih =>
+    exact ⟨S₂.L.hE, step.preserves ih.2⟩
+
+/-- **Set-model existence for a verified declaration stream above `punitEnv`:**
+whenever every entry admitted above `punitEnv` satisfies `StepOK Entry.SetSupported`
+(standard classical axioms or provable axioms, plus `SetSupported` ordinary/nested inductives),
+`S.L.E` admits a full `Metalean.Env.Model.{0}` extending `punitModel`. -/
+theorem declStream_classical_model_exists {S : CheckedWorld}
+    (hStep : Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) S.L.pre) :
+    Nonempty (Σ m : Env.Model.{0} S.L.E,
+      Metalean.ModeledPrefix (@Entry.SetSupported) (@Extend.setSupported) punitModel S.L.pre m) :=
+  Metalean.classical_model_exists_setSupported punitModel S.L.pre S.L.hE hStep
+
+/-- **Consistency of any verified declaration stream above `punitEnv`:**
+every well-formed `CheckedWorld` whose admitted entries above `punitEnv` satisfy
+`StepOK Entry.SetSupported` is consistent (`S.L.E.Con`) and cannot inhabit `Expr.falseTy`. -/
+theorem declStream_consistent {S : CheckedWorld}
+    (hStep : Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) S.L.pre) :
+    S.L.E.Con ∧ ¬ ∃ e : Expr S.L.ζ 0 0, S.L.E[.nil] ⊢ e : Expr.falseTy := by
+  obtain ⟨⟨m, _⟩⟩ := declStream_classical_model_exists hStep
+  have hms := Metalean.model_sound S.L.hE m
+  exact ⟨hms.1, hms.2.1⟩
+
+/-- **End-Statement §7 Consistency Theorem (`Leap.EndStatement.KernelConsistentStmt`):**
+for any selected required cut `h` of a `WorldFamily` whose retained prefix above its seed carries
+a `ModeledPrefix` witness, the cut's realized `Metalean` environment is consistent (`E.Con`) and
+cannot derive a closed proof of `Expr.falseTy`. -/
+theorem kernel_consistent : Leap.EndStatement.KernelConsistentStmt := by
+  intro p J D hD h hh S ext m₀ ⟨⟨m, _⟩⟩
+  have hms := Metalean.model_sound (hD.2.1 h hh).2.1 m
+  exact ⟨hms.1, hms.2.1⟩
+
+#print axioms emptyWorld_worldAgreesC
+#print axioms punit_model_sound
+#print axioms check_validated_ok
+#print axioms check_job_ok
+#print axioms check_one_ok
+#print axioms check_validated_metalean_sound
+#print axioms keep_earliest_spec
+#print axioms settle_worker_outcome_ok
+#print axioms covered_indices_spec
+#print axioms settle_batch_loop_ok
+#print axioms settle_batch_ok
+#print axioms finish_ok
+#print axioms recheck_run_ok
+#print axioms const_decl_step_axiom_sound
+#print axioms const_decl_step_opaque_sound
+#print axioms const_decl_step_def_sound
+#print axioms quot_decl_step_type_sound
+#print axioms quot_decl_step_member_sound
+#print axioms inductive_block_step_sound
+#print axioms declStream_worldAgreesC
+#print axioms declStream_classical_model_exists
+#print axioms declStream_consistent
+#print axioms kernel_consistent
+
+end Layered.Check
