@@ -5,8 +5,14 @@ structure DanglingInp where
   selector : Nat
   left : Nat
 
+/-- error: Invalid field notation: Identifier or numeral expected -/
+#guard_msgs in
 def danglingField (inp : DanglingInp) : Nat := inp.
 
+/-- error: Invalid field notation: Identifier or numeral expected -/
+#guard_msgs in
 def danglingTerm (inp : DanglingInp) : Nat := (inp).
 
+/-- error: Invalid field notation: Identifier or numeral expected -/
+#guard_msgs in
 #check Nat.
