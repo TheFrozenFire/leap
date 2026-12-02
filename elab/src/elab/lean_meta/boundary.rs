@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::Nat;
+use lean_rt::view::{Array, Nat};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -1669,11 +1669,16 @@ pub(super) fn objs(arr: O) -> Vec<O> {
 fn nat<T: TryFrom<u64>>(o: O) -> R<T> {
     super::nat(o, "index out of range")
 }
+/// The Lean value of store term `e`.
+pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
+    // SAFETY: `handles::expr` gives an `Expr`.
+    unsafe { expr(h, e).cast() }
+}
 /// The store terms of `os`, when the engine has a variable for each they mention (`known_expr`).
-fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
+fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<Vec<Expr>>> {
     let mut v = Vec::with_capacity(os.len());
     for &o in os {
-        match handles::known_expr(&mut rt.host, unsafe { Ref::from_raw(o) })? {
+        match handles::known_expr(&mut rt.host, o.erase())? {
             Some(e) => v.push(e),
             None => return Ok(None),
         }
@@ -1682,50 +1687,30 @@ fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
 }
 /// `instantiate` and its variants: bound variable `i` (past `s`) becomes `subst[i]`, or `subst[n - 1 - i]`
 /// when `rev`.
-fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
-    if subst.is_empty() || handles::expr_range(rt, unsafe { Ref::from_raw(e) })? == 0 {
-        inc(e);
-        return Ok(e as u64);
+fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, lean::Expr>], rev: bool) -> R<Obj<lean::Expr>> {
+    if subst.is_empty() || handles::expr_range(rt, e.erase())? == 0 {
+        return Ok(e.to_owned());
     }
-    if let Some(native) = handles::known_expr(&mut rt.host, unsafe { Ref::from_raw(e) })?
+    if let Some(native) = handles::known_expr(&mut rt.host, e.erase())?
         && let Some(mut values) = known_terms(rt, subst)?
     {
         if !rev { values.reverse(); }
         let r = rt.elab().m.st().instantiate_rev(native, &values);
-        return Ok(expr(&mut rt.host, r).into_raw() as u64);
+        return Ok(lean_expr(&mut rt.host, r));
     }
-    let subst: Vec<Ref<lean_rt::views::Expr>> = subst.iter().map(|&x| unsafe { Ref::from_raw(x).cast() }).collect();
-    Ok(terms::instantiate(rt, unsafe { Ref::from_raw(e).cast() }, 0, &subst, rev)?.into_raw() as u64)
+    terms::instantiate(rt, e, 0, subst, rev)
 }
-pub(super) fn instantiate_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
-    inst_go(rt, a[0] as O, s, false)
-}
-pub(super) fn instantiate1_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    inst_go(rt, a[0] as O, &[a[1] as O], false)
-}
-pub(super) fn instantiate_rev_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
-    inst_go(rt, a[0] as O, s, true)
-}
-pub(super) fn instantiate_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (b, en): (usize, usize) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
-    if b > en || en > s.len() {
-        return trap("instantiateRange: invalid range");
+/// `instantiateRange` and `instantiateRevRange`: `subst[begin..end]`, which must be within it.
+fn inst_range<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, begin: Ref<'_, Nat>, end: Ref<'_, Nat>, subst: Ref<'_, Array<lean::Expr>>, rev: bool) -> R<Obj<lean::Expr>> {
+    let s = subst.as_slice();
+    match (begin.to_machine::<usize>(), end.to_machine::<usize>()) {
+        (Some(b), Some(en)) if b <= en && en <= s.len() => inst_go(rt, e, &s[b..en], rev),
+        (Some(_), Some(_)) => trap(if rev { "instantiateRevRange: invalid range" } else { "instantiateRange: invalid range" }),
+        _ => trap("index out of range"),
     }
-    inst_go(rt, a[0] as O, &s[b..en], false)
-}
-pub(super) fn instantiate_rev_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (b, en): (usize, usize) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
-    if b > en || en > s.len() {
-        return trap("instantiateRevRange: invalid range");
-    }
-    inst_go(rt, a[0] as O, &s[b..en], true)
 }
 /// `abstract`: free variables (or metavariables) `xs` to bound variables, `xs[n - 1]` the innermost.
-fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
+fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_, lean::Expr>]) -> R<Obj<lean::Expr>> {
     let mut all = vec![e];
     all.extend_from_slice(xs);
     if let Some(v) = known_terms(rt, &all)? {
@@ -1738,21 +1723,11 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
             .collect();
         if let Some(ids) = ids {
             let r = rt.elab().m.st().abstract_fvars(v[0], &ids);
-            return Ok(expr(&mut rt.host, r).into_raw() as u64);
+            return Ok(lean_expr(&mut rt.host, r));
         }
     }
     // Lean code's own variables, or metavariables abstracted (`abstractM`).
-    let xs: Vec<Ref<lean_rt::views::Expr>> = xs.iter().map(|&x| unsafe { Ref::from_raw(x).cast() }).collect();
-    Ok(terms::abstract_(rt, unsafe { Ref::from_raw(e).cast() }, &xs)?.into_raw() as u64)
-}
-pub(super) fn abstract_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let xs = objs(a[1] as O);
-    abstract_go(rt, a[0] as O, &xs)
-}
-pub(super) fn abstract_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let xs = objs(a[2] as O);
-    let n = if is_scalar(a[1] as O) { unbx(a[1] as O).min(xs.len()) } else { xs.len() };
-    abstract_go(rt, a[0] as O, &xs[..n])
+    terms::abstract_(rt, e, xs)
 }
 pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = unsafe { arg(a, 0) };
@@ -3318,15 +3293,16 @@ fn projection_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// `Expr.abstract (e : @&) (xs : @&)`.
-    pub(super) fn abstract_[C: Core](rt: H<C>, e: Ref, xs: Ref) -> Obj {
-        owned(abstract_in(rt, &[e.raw() as u64, xs.raw() as u64]))
+    pub(super) fn abstract_[C: Core](rt: H<C>) for lean_rt::overrides::ExprAbstract => (e, xs) -> Obj<lean::Expr> {
+        abstract_go(rt, e, xs.as_slice())
     }
 }
 
 lean_rt::prim! {
     /// `Expr.abstractRange (e : @&) (n : @&) (xs : @&)`.
-    pub(super) fn abstract_range[C: Core](rt: H<C>, e: Ref, n: Ref, xs: Ref) -> Obj {
-        owned(abstract_range_in(rt, &[e.raw() as u64, n.raw() as u64, xs.raw() as u64]))
+    pub(super) fn abstract_range[C: Core](rt: H<C>) for lean_rt::overrides::ExprAbstractRange => (e, n, xs) -> Obj<lean::Expr> {
+        let xs = xs.as_slice();
+        abstract_go(rt, e, &xs[..n.small().map_or(xs.len(), |k| k.min(xs.len()))])
     }
 }
 
@@ -3381,36 +3357,36 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.instantiate (e : @&) (subst : @&)`.
-    pub(super) fn instantiate[C: Core](rt: H<C>, e: Ref, subst: Ref) -> Obj {
-        owned(instantiate_in(rt, &[e.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiate => (e, subst) -> Obj<lean::Expr> {
+        inst_go(rt, e, subst.as_slice(), false)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiate1 (e : @&) (subst : @&)`.
-    pub(super) fn instantiate1[C: Core](rt: H<C>, e: Ref, subst: Ref) -> Obj {
-        owned(instantiate1_in(rt, &[e.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate1[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiate1 => (e, subst) -> Obj<lean::Expr> {
+        inst_go(rt, e, &[subst], false)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiateRange (e : @&) (beginIdx endIdx : @&) (subst : @&)`.
-    pub(super) fn instantiate_range[C: Core](rt: H<C>, e: Ref, begin: Ref, end: Ref, subst: Ref) -> Obj {
-        owned(instantiate_range_in(rt, &[e.raw() as u64, begin.raw() as u64, end.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate_range[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateRange => (e, begin, end, subst) -> Obj<lean::Expr> {
+        inst_range(rt, e, begin, end, subst, false)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiateRev (e : @&) (subst : @&)`.
-    pub(super) fn instantiate_rev[C: Core](rt: H<C>, e: Ref, subst: Ref) -> Obj {
-        owned(instantiate_rev_in(rt, &[e.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate_rev[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateRev => (e, subst) -> Obj<lean::Expr> {
+        inst_go(rt, e, subst.as_slice(), true)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiateRevRange (e : @&) (beginIdx endIdx : @&) (subst : @&)`.
-    pub(super) fn instantiate_rev_range[C: Core](rt: H<C>, e: Ref, begin: Ref, end: Ref, subst: Ref) -> Obj {
-        owned(instantiate_rev_range_in(rt, &[e.raw() as u64, begin.raw() as u64, end.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate_rev_range[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateRevRange => (e, begin, end, subst) -> Obj<lean::Expr> {
+        inst_range(rt, e, begin, end, subst, true)
     }
 }
 
@@ -4170,7 +4146,8 @@ mod expression_tests {
             }
             assert_eq!(rt.elab().m.st.ex.local_len(), before);
             dec(closed_object);
-            let closed_local = inst_go(rt, locals[0], &locals[1..], false).unwrap() as O;
+            let typed: Vec<Ref<lean::Expr>> = locals.iter().map(|&l| unsafe { Ref::from_raw(l).cast() }).collect();
+            let closed_local = inst_go(rt, typed[0], &typed[1..], false).unwrap().into_raw();
             assert_eq!(closed_local, locals[0]);
             dec(closed_local);
             let closed = expr(&mut rt.host, closed).into_raw();

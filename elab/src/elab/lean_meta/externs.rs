@@ -11,8 +11,8 @@ use lean_rt::interp::{Own, Rt};
 pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
     use Model::*;
     vec![
-        t("lean_expr_abstract", "Lean.Expr.abstract", Opaque, boundary::abstract_::<C>()),
-        t("lean_expr_abstract_range", "Lean.Expr.abstractRange", Opaque, boundary::abstract_range::<C>()),
+        ts::<overrides::ExprAbstract, _>("lean_expr_abstract", Opaque, boundary::abstract_::<C>),
+        ts::<overrides::ExprAbstractRange, _>("lean_expr_abstract_range", Opaque, boundary::abstract_range::<C>),
         ts::<overrides::ExprData, _>("lean_expr_data", Definition, boundary::e_data::<C>),
         t("lean_expr_dbg_to_string", "Lean.Expr.dbgToString", Opaque, boundary::dbg_to_string::<C>()),
         ts::<overrides::ExprEqual, _>("lean_expr_equal", Opaque, boundary::equal::<C>),
@@ -20,11 +20,11 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_find_ext_expr", "Lean.Expr.findExtImpl?", Opaque, boundary::find_ext::<C>()),
         t("lean_find_expr", "Lean.Expr.findImpl?", Opaque, boundary::find::<C>()),
         ts::<overrides::ExprHasLooseBVar, _>("lean_expr_has_loose_bvar", Opaque, boundary::has_loose_bvar::<C>),
-        t("lean_expr_instantiate", "Lean.Expr.instantiate", Opaque, boundary::instantiate::<C>()),
-        t("lean_expr_instantiate1", "Lean.Expr.instantiate1", Opaque, boundary::instantiate1::<C>()),
-        t("lean_expr_instantiate_range", "Lean.Expr.instantiateRange", Opaque, boundary::instantiate_range::<C>()),
-        t("lean_expr_instantiate_rev", "Lean.Expr.instantiateRev", Opaque, boundary::instantiate_rev::<C>()),
-        t("lean_expr_instantiate_rev_range", "Lean.Expr.instantiateRevRange", Opaque, boundary::instantiate_rev_range::<C>()),
+        ts::<overrides::ExprInstantiate, _>("lean_expr_instantiate", Opaque, boundary::instantiate::<C>),
+        ts::<overrides::ExprInstantiate1, _>("lean_expr_instantiate1", Opaque, boundary::instantiate1::<C>),
+        ts::<overrides::ExprInstantiateRange, _>("lean_expr_instantiate_range", Opaque, boundary::instantiate_range::<C>),
+        ts::<overrides::ExprInstantiateRev, _>("lean_expr_instantiate_rev", Opaque, boundary::instantiate_rev::<C>),
+        ts::<overrides::ExprInstantiateRevRange, _>("lean_expr_instantiate_rev_range", Opaque, boundary::instantiate_rev_range::<C>),
         t("lean_expr_lift_loose_bvars", "Lean.Expr.liftLooseBVars", Opaque, boundary::lift_loose::<C>()),
         t("lean_expr_lower_loose_bvars", "Lean.Expr.lowerLooseBVars", Opaque, boundary::lower_loose::<C>()),
         ts::<overrides::ExprLt, _>("lean_expr_lt", Opaque, boundary::expr_lt::<C>),

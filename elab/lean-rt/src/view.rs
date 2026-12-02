@@ -214,13 +214,19 @@ impl<'a, T> Ref<'a, Array<T>> {
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
+    /// The elements, borrowed as long as the array is.
+    #[inline(always)]
+    pub fn as_slice(self) -> &'a [Ref<'a, T>] {
+        // SAFETY: the array's elements, each a `T` it holds while borrowed; `Ref` is a transparent object pointer.
+        unsafe { std::slice::from_raw_parts(array_data(self.raw()) as *const Ref<'a, T>, self.len()) }
+    }
     /// Element `i`, when the array has it.
     #[inline(always)]
     pub fn get(self, i: usize) -> Option<Ref<'a, T>> {
-        (i < self.len()).then(|| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        self.as_slice().get(i).copied()
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        (0..self.len()).map(move |i| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        self.as_slice().iter().copied()
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.

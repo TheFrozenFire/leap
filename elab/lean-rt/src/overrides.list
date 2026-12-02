@@ -5,3 +5,10 @@ Lean.Expr.data as ExprData
 Lean.Expr.equal as ExprEqual
 Lean.Expr.eqv as ExprEqv
 Lean.Expr.hasLooseBVar as ExprHasLooseBVar
+Lean.Expr.instantiate as ExprInstantiate
+Lean.Expr.instantiate1 as ExprInstantiate1
+Lean.Expr.instantiateRev as ExprInstantiateRev
+Lean.Expr.instantiateRange as ExprInstantiateRange
+Lean.Expr.instantiateRevRange as ExprInstantiateRevRange
+Lean.Expr.abstract as ExprAbstract
+Lean.Expr.abstractRange as ExprAbstractRange
