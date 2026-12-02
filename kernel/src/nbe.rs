@@ -2414,14 +2414,20 @@ impl<'a> Engine<'a> {
     /// bounds are verified.
     #[inline]
     fn fast_key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
+        let meta = self.view().meta(e);
+        self.fast_key_env_with_meta(env, e, meta)
+    }
+
+    #[inline]
+    fn fast_key_env_with_meta(&mut self, env: EnvId, e: Expr, meta: Meta) -> Result<EnvId> {
         use crate::scope_backend::KeySupport;
-        let (support, mask) = self.view().meta(e).key_support();
+        let (support, mask) = meta.key_support();
         match support {
             KeySupport::Closed => Ok(self.view().root_of(env)),
             KeySupport::Masked => self.masked_key(env, mask),
             KeySupport::Sparse => {
                 let node = self.s.envs[env.0 as usize];
-                if self.view().meta(e).loose() > u64::from(node.len) {
+                if meta.loose() > u64::from(node.len) {
                     return Err("loose bound variable".into());
                 }
                 let complete = is_dense_frame(node.frame_start)
@@ -2447,8 +2453,9 @@ impl<'a> Engine<'a> {
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        if self.view().has_free(e) {
-            if self.view().meta(e).short_bound() != 0 {
+        let meta = self.view().meta(e);
+        if meta.free > 0 {
+            if meta.short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -2460,7 +2467,7 @@ impl<'a> Engine<'a> {
             self.local_eval.insert(key, v);
             return Ok(v);
         }
-        let key = self.fast_key_env(env, e)?;
+        let key = self.fast_key_env_with_meta(env, e, meta)?;
         if key.0 >= self.first_trial_env {
             return self.scoped_eval(key, e);
         }
@@ -4409,8 +4416,9 @@ impl<'a> Engine<'a> {
             }
             _ => {
                 self.heartbeat()?;
-                let cacheable = !self.view().has_free(e);
-                if !cacheable && check && self.view().meta(e).short_bound() == 0 {
+                let meta = self.view().meta(e);
+                let cacheable = meta.free == 0;
+                if !cacheable && check && meta.short_bound() == 0 {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
                     if let Some(t) = self.local_infer.get(key) {
@@ -4420,7 +4428,6 @@ impl<'a> Engine<'a> {
                     self.local_infer.insert(key, t);
                     return Ok(t);
                 }
-                let meta = self.view().meta(e);
                 let closed = meta.short_bound() == 0;
                 // Safe checks of closed, monomorphic terms can share a scope.
                 // Unsafe checks use their own scope, even for these terms.
@@ -4434,7 +4441,7 @@ impl<'a> Engine<'a> {
                 if !cacheable {
                     return self.guarded(|en| en.infer_compound(check, env, e));
                 }
-                let key = self.fast_key_env(env, e)?;
+                let key = self.fast_key_env_with_meta(env, e, meta)?;
                 if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
                     && (!check || s == scope)
                 {
