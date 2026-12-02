@@ -180,13 +180,6 @@ def PosAvoid (ev : env.Environment) (cx : synthetic.Context) (nm : alloc.vec.Vec
 def PosIndep (nodes : verified_arena.Arena expr_ast.Node) (earlier : Slice U32) (a : RawTerm) : Prop :=
   ∀ x ∈ earlier.val, ∀ i, arenaCell nodes x.val = some (.Free i) → ¬ FreeIn i a
 
-/-- A constructor's parameter domain `d` converts with the type of the block's parameter `p`, a checker
-local. -/
-def ParamCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (d p : U32) : Prop :=
-  ∃ (i pt : U32) (o : Option U32) (va vb : CVal), arenaCell en.t.scope.nodes p.val = some (.Free i) ∧
-    en.locals.val[i.val]? = some (pt, o) ∧ Replays W T Δ (.eval CEnv.empty d va) ∧
-    Replays W T Δ (.eval CEnv.empty pt vb) ∧ ConvReplays W T Δ va vb
-
 /-- A constructor field's domain `d` is a type whose sort lies below the block's level `ul`, or the
 block is a proposition. -/
 def FieldCert (W : World) (T : LocalTable) (Δ : Ctx) (d : U32) (ul : Lvl) : Prop :=
