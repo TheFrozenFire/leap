@@ -22,3 +22,4 @@ pub mod tasks;
 pub mod typed;
 pub mod view;
 pub mod views;
+pub mod verified;

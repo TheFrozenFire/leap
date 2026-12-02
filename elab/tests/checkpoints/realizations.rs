@@ -370,3 +370,10 @@ fn imported_partial_fixpoint_eq_def_non_prefix_and_mutual() {
     let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
     assert_eq!(statuses(&out, &stderr).len(), 2, "{stderr}");
 }
+
+/// In a module file, a `congr_simp` theorem the flexible linter's `simp` realizes after the command, in a tactic's
+/// saved context (the proof's, not exporting), is exported with its theorem, as stock exports it, not as an axiom.
+#[test]
+fn linter_realized_congr_simp_is_a_theorem() {
+    check_project(&[("CompPoly", include_str!("../fixtures/flexible_linter_congr_simp.lean"))]);
+}

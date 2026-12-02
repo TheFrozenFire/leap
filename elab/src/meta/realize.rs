@@ -189,6 +189,12 @@ impl Meta {
         }
     }
 
+    /// What an [`environment_checkpoint`](Self::environment_checkpoint) would restore, as one comparable value: two
+    /// equal stamps around a computation mean it changed neither the environment nor its checkpointed metadata.
+    pub(crate) fn environment_stamp(&self) -> (usize, u64, u64, usize) {
+        (self.env.revision(), self.environment_generation, self.entries_version, self.aux.len())
+    }
+
     /// The instance tables or other checkpointed metadata changed without a new generation: checkpoints taken
     /// from now on have their own tables.
     pub(crate) fn entries_changed(&mut self) {

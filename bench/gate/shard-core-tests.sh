@@ -6,6 +6,8 @@
 #   over that set (dependencies.py lean), into OUT/core/{core,lean} (summary.json, status.jsonl).
 # OUT/tests: select.py's tests (tests.txt), each a build of its own (bench/lean-tests/run.py build, its two shards at
 #   once), into OUT/tests/ours-K.jsonl.
+# OUT/stock-olean: the cases of stock .olean reuse (bench/gate/stock-olean.sh), beside the tests, into
+#   OUT/stock-olean/results.jsonl.
 set -uo pipefail
 out=$1
 here=bench/gate
@@ -29,6 +31,8 @@ for k in 0 1; do
   python3 -B bench/lean-tests/run.py build "$out/tests" "$k/2" $(cat "$here/tests.txt") > "$out/tests/shard-$k.log" 2>&1 &
   pids+=($!)
 done
+bash bench/gate/stock-olean.sh "$out/stock-olean" > "$out/stock-olean.log" 2>&1 &
+pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || status=1; done
 rm -rf /tmp/gate-core /tmp/gate-lean
 exit "$status"

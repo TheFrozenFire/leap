@@ -57,6 +57,8 @@ pub trait Core: 'static {
     fn vacant(of: &Meta) -> Self;
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
+    /// Equal stamps around a computation: it changed neither the environment nor its checkpointed metadata.
+    fn environment_stamp(&self) -> (usize, u64, u64, usize);
     /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries;
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries);
@@ -749,6 +751,7 @@ impl Core for Meta {
     fn engine(&mut self) -> &mut Meta { self }
     fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
+    fn environment_stamp(&self) -> (usize, u64, u64, usize) { Meta::environment_stamp(self) }
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }

@@ -99,9 +99,21 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
     /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
     /// realization: one a branch the environment left made is the module's again.
+    /// The command's frontend linters begin: the realizations its asynchronous proofs made, logged since the last
+    /// command's linters ran, are the ones they find (`linter_realized`). The set before, for `end_lint_realized`.
+    pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
+        let made: rustc_hash::FxHashSet<Name> = self.async_log[self.async_linted..].iter().copied().collect();
+        self.async_linted = self.async_log.len();
+        std::mem::replace(&mut self.linter_realized, made)
+    }
+
+    pub(crate) fn end_lint_realized(&mut self, outer: rustc_hash::FxHashSet<Name>) {
+        self.linter_realized = outer;
+    }
+
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
-            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
+            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n));
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
@@ -125,6 +137,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
+            self.async_log.push(n);
         } else if !self.in_example && self.async_realized.remove(&n) {
             self.branch_only_realized.remove(&n);
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
