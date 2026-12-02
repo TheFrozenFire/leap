@@ -11,7 +11,7 @@ support, universe scope, uninterpreted-expression and fingerprint checks) keep t
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 
@@ -413,5 +413,237 @@ theorem mutual_definition_block_outer_eq {inp inp' : parse.Input}
       | inr r =>
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact InputOuterEq.refl _
+
+theorem reserved_shape_axiom_name {a1 : Str} {arity : Usize}
+    (h : builtins.reserved_shape a1 = Result.ok (some (arity, .Axiom))) :
+    a1 = toStr "propext" ∨ a1 = toStr "Classical.choice" ∨
+    a1 = toStr "Quot.sound" ∨ a1 = toStr "Lean.trustCompiler" := by
+  have hEq : ∀ t, Str.Insts.CoreCmpPartialEqStr.eq a1 t = Result.ok true → a1 = t := fun t ht => by
+    have h0 : Str.Insts.CoreCmpEq.partialEqInst.eq a1 t = Result.ok (decide (a1 = t)) := lawfulEq_str a1 t
+    change Str.Insts.CoreCmpEq.partialEqInst.eq a1 t = Result.ok true at ht
+    rw [h0] at ht
+    exact of_decide_eq_true (Result.ok_injective ht)
+  unfold builtins.reserved_shape at h
+  iterate 15 (
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    cases b
+    swap
+    · simp only [↓reduceIte] at h
+      cases (Prod.mk.inj (Option.some.inj (Result.ok_injective h))).2
+    simp only [Bool.false_eq_true, ↓reduceIte] at h)
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  cases b with
+  | true => exact .inl (hEq _ hb)
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | true => exact .inr (.inl (hEq _ hb))
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      cases b with
+      | true => exact .inr (.inr (.inl (hEq _ hb)))
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨b, hb, h⟩ := bind_eq_ok h
+        cases b with
+        | true => exact .inr (.inr (.inr (hEq _ hb)))
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          cases Result.ok_injective h
+
+/-- On any `Definition`, `Opaque`, or non-reserved `Axiom` declaration (i.e., whenever
+`builtins.reserved_shape` does not return `Shape.Axiom`, or `d.kind` is `Definition`/`Opaque`),
+`builtins.validate` leaves the term store `t` identically unchanged (`t' = t`). -/
+theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {d : env.Decl}
+    (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
+      (d.kind = .Axiom ∧ ∀ s, arenaCell ev.names d.name.val = some s →
+        s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
+        s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
+    (hNWF : InMemoryArenaWF ev.names)
+    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    t' = t := by
+  unfold builtins.validate at h
+  simp only [env.Environment.impl.names, lift, bind_ok] at h
+  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+  simp only [alloc.sync.Arc.as_ref] at h
+  obtain ⟨q1, hq1, h⟩ := bind_eq_ok h
+  obtain ⟨sh, hsh, h⟩ := bind_eq_ok h
+  obtain ⟨s0, hs0, hM⟩ := bind_eq_ok h
+  have hCell : arenaCell ev.names d.name.val = some a1 := by
+    have := arena_index_cell hNWF ha1
+    simpa [cast_usize_val] using this
+  cases s0 with
+  | inr p =>
+    dsimp only at hM
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hM)
+    cases q1 with
+    | true => simp only [↓reduceIte] at hs0; cases Result.ok_injective hs0
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs0
+      cases sh with
+      | none =>
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, ↓reduceIte] at hs0
+        exact (Prod.mk.inj (Sum.inr.inj (Result.ok_injective hs0))).2.symm
+      | some _ =>
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, Bool.false_eq_true, ↓reduceIte] at hs0
+        cases Result.ok_injective hs0
+  | inl sh1 =>
+    dsimp only at hM
+    have hsh1Eq : sh1 = sh := by
+      cases q1 with
+      | true =>
+        simp only [↓reduceIte] at hs0
+        exact (Sum.inl.inj (Result.ok_injective hs0)).symm
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs0
+        cases sh with
+        | none =>
+          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, ↓reduceIte] at hs0
+          cases Result.ok_injective hs0
+        | some _ =>
+          simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, Bool.false_eq_true, ↓reduceIte] at hs0
+          exact (Sum.inl.inj (Result.ok_injective hs0)).symm
+    subst hsh1Eq
+    cases hu : d.unsafe_ with
+    | true =>
+      rw [hu] at hM; simp only [↓reduceIte] at hM
+      obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+      obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+      obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+      obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+      obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+      cases (Prod.mk.inj (Result.ok_injective hM)).1
+    | false =>
+      rw [hu] at hM; simp only [Bool.false_eq_true, ↓reduceIte] at hM
+      cases hp : d.«partial» with
+      | true =>
+        rw [hp] at hM; simp only [↓reduceIte] at hM
+        obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+        obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+        obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+        obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+        obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+        cases (Prod.mk.inj (Result.ok_injective hM)).1
+      | false =>
+        rw [hp] at hM; simp only [Bool.false_eq_true, ↓reduceIte] at hM
+        cases sh1 with
+        | none =>
+          dsimp only at hM
+          obtain ⟨b, hb, hM⟩ := bind_eq_ok hM
+          cases b with
+          | true =>
+            simp only [↓reduceIte] at hM
+            exact (Prod.mk.inj (Result.ok_injective hM)).2.symm
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hM
+            obtain ⟨_, _, hM⟩ := bind_eq_ok hM
+            cases (Prod.mk.inj (Result.ok_injective hM)).1
+        | some p =>
+          rcases p with ⟨arity, shape2⟩
+          have hM' : (if (alloc.vec.Vec.len d.params != arity) = true then _ else _) =
+              Result.ok (core.result.Result.Ok (), t') := hM
+          split at hM'
+          · obtain ⟨_, _, hM'⟩ := bind_eq_ok hM'
+            obtain ⟨_, _, hM'⟩ := bind_eq_ok hM'
+            obtain ⟨_, _, hM'⟩ := bind_eq_ok hM'
+            obtain ⟨_, _, hM'⟩ := bind_eq_ok hM'
+            obtain ⟨_, _, hM'⟩ := bind_eq_ok hM'
+            cases (Prod.mk.inj (Result.ok_injective hM')).1
+          · obtain ⟨s1, hs1, hM'⟩ := bind_eq_ok hM'
+            cases s1 with
+            | inr p1 =>
+              dsimp only at hM'
+              have hErr : ∃ e, p1.1 = .Err e := by
+                cases shape2 with
+                | Inductive _ _ _ =>
+                  dsimp only at hs1
+                  rcases hKindOrName with ⟨_, _, hk⟩ | hk | ⟨hk, _⟩ <;>
+                  · rw [hk] at hs1; dsimp only at hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨_, rfl⟩
+                | Constructor _ _ _ =>
+                  dsimp only at hs1
+                  rcases hKindOrName with ⟨_, _, hk⟩ | hk | ⟨hk, _⟩ <;>
+                  · rw [hk] at hs1; dsimp only at hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨_, rfl⟩
+                | Axiom =>
+                  dsimp only at hs1
+                  rcases hKindOrName with ⟨_, _, hk⟩ | hk | ⟨hk, _⟩
+                  · rw [hk] at hs1; dsimp only at hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨_, rfl⟩
+                  · rw [hk] at hs1; dsimp only at hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                    cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨_, rfl⟩
+                  · rw [hk] at hs1; dsimp only at hs1; cases Result.ok_injective hs1
+              obtain ⟨_, hpe⟩ := hErr
+              have hp1 := (Prod.mk.inj (Result.ok_injective hM')).1
+              rw [hpe] at hp1; cases hp1
+            | inl _ =>
+              exfalso
+              cases shape2 with
+              | Inductive _ _ _ =>
+                dsimp only at hs1
+                rcases hKindOrName with ⟨_, _, hk⟩ | hk | ⟨hk, _⟩ <;>
+                · rw [hk] at hs1; dsimp only at hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  cases Result.ok_injective hs1
+              | Constructor _ _ _ =>
+                dsimp only at hs1
+                rcases hKindOrName with ⟨_, _, hk⟩ | hk | ⟨hk, _⟩ <;>
+                · rw [hk] at hs1; dsimp only at hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  cases Result.ok_injective hs1
+              | Axiom =>
+                dsimp only at hs1
+                rcases hKindOrName with ⟨_, _, hk⟩ | hk | ⟨_, hnotRes⟩
+                · rw [hk] at hs1; dsimp only at hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  cases Result.ok_injective hs1
+                · rw [hk] at hs1; dsimp only at hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+                  cases Result.ok_injective hs1
+                · obtain ⟨hn1, hn2, hn3, hn4⟩ := hnotRes _ hCell
+                  rcases reserved_shape_axiom_name hsh with rfl | rfl | rfl | rfl
+                  · exact (hn1 rfl).elim
+                  · exact (hn2 rfl).elim
+                  · exact (hn3 rfl).elim
+                  · exact (hn4 rfl).elim
 
 end Layered.Check
