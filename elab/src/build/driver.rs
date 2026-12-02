@@ -1867,11 +1867,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
     let records = match records {
         Records::Lines(lines) => lines,
-        Records::Stock(images) => {
-            images.install_entries(&mut cx.e, m)?;
-            cx.e.m.entries_changed();
-            images.records(&mut cx.e, m)?
-        }
+        Records::Stock(images) => images.records(&mut cx.e, m)?,
     };
     let meta = &mut cx.e.m;
     // A recursive unsafe block may refer to safe declarations exported between its members.
