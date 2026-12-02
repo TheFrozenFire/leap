@@ -527,4 +527,65 @@ theorem readsBack_pi {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps
   have hB1 := Defeq.snocConv hDD.symm (hbe _ (Defeq.snocConv hDD hBT))
   exact hT_inv.symm.conv (.forallEDF hD2 hB1 (Defeq.snocConv hD2 hB1))
 
+/-! ### Subterms -/
+
+/-- The term `e'` is `e` applied to zero or more arguments. -/
+inductive AppSpineOver (W : Nbe.World) (e : U32) : U32 → Prop where
+  | refl : AppSpineOver W e e
+  | app {f a e'} : W.node e' = some (.App f a) → AppSpineOver W e f → AppSpineOver W e e'
+
+theorem AppSpineOver.mono {W W' : Nbe.World} (hX : WorldExtends W W') {e e' : U32}
+    (h : AppSpineOver W e e') : AppSpineOver W' e e' := by
+  induction h with
+  | refl => exact .refl
+  | app hc _ ih => exact .app (hX.node _ _ hc) ih
+
+theorem AppSpineOver.trans {W : Nbe.World} {e₁ e₂ e₃ : U32} (h₁ : AppSpineOver W e₁ e₂)
+    (h₂ : AppSpineOver W e₂ e₃) : AppSpineOver W e₁ e₃ := by
+  induction h₂ with
+  | refl => exact h₁
+  | app hc _ ih => exact .app hc ih
+
+section
+variable {W : Nbe.World} {ps : List U32} {e : U32}
+
+theorem TermLevelsIn.app_inv {f a : U32} (hc : W.node e = some (.App f a)) (h : TermLevelsIn W ps e) :
+    TermLevelsIn W ps f ∧ TermLevelsIn W ps a := by
+  cases h with
+  | app hc' hf ha => rw [hc] at hc'; cases hc'; exact ⟨hf, ha⟩
+  | _ => simp_all
+
+theorem TermLevelsIn.lam_inv {t b : U32} (hc : W.node e = some (.Lam t b)) (h : TermLevelsIn W ps e) :
+    TermLevelsIn W ps t ∧ TermLevelsIn W ps b := by
+  cases h with
+  | lam hc' ht hb => rw [hc] at hc'; cases hc'; exact ⟨ht, hb⟩
+  | _ => simp_all
+
+theorem TermLevelsIn.pi_inv {t b : U32} (hc : W.node e = some (.Pi t b)) (h : TermLevelsIn W ps e) :
+    TermLevelsIn W ps t ∧ TermLevelsIn W ps b := by
+  cases h with
+  | pi hc' ht hb => rw [hc] at hc'; cases hc'; exact ⟨ht, hb⟩
+  | _ => simp_all
+
+theorem TermLevelsIn.proj_inv {o i s : U32} (hc : W.node e = some (.Proj o i s)) (h : TermLevelsIn W ps e) :
+    TermLevelsIn W ps s := by
+  cases h with
+  | proj hc' hs => rw [hc] at hc'; cases hc'; exact hs
+  | _ => simp_all
+
+theorem TermLevelsIn.const_inv {c : U32} {us : expr_ast.universe_args.UniverseArgs}
+    (hc : W.node e = some (.Const c us)) (h : TermLevelsIn W ps e) :
+    ∀ j ∈ UniverseArgs.toList us, W.LevelUsesOnly j ps := by
+  cases h with
+  | const hc' hu => rw [hc] at hc'; cases hc'; exact hu
+  | _ => simp_all
+
+theorem TermLevelsIn.of_spine {e' : U32} (h : AppSpineOver W e e') (hl : TermLevelsIn W ps e') :
+    TermLevelsIn W ps e := by
+  induction h with
+  | refl => exact hl
+  | app hc _ ih => exact ih (hl.app_inv hc).1
+
+end
+
 end Layered.Check
