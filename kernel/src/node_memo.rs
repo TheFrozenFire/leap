@@ -1,7 +1,7 @@
 //! A memo over the store's node or level handles, sized by what a checker visits rather than by the store: the
 //! handles are grouped in pages, and a page is allocated when one of its handles is first written. A module that
 //! reaches a few regions of a large store holds those pages; one that reaches all of it holds what a vector over the
-//! store would, and a directory of a pointer per page.
+//! store would, and a directory of an entry per page.
 
 const PAGE: usize = 4096;
 
@@ -9,7 +9,7 @@ const PAGE: usize = 4096;
 #[derive(Clone)]
 pub(crate) struct NodeMemo<T> {
     len: usize,
-    pages: Vec<Option<Box<[T]>>>,
+    pages: Vec<Option<Vec<T>>>,
 }
 
 impl<T> Default for NodeMemo<T> {
@@ -48,11 +48,16 @@ impl<T: Copy + Default> NodeMemo<T> {
     pub(crate) fn replace(&mut self, i: usize, value: T) -> T {
         assert!(i < self.len, "node memo write beyond its handles");
         let at = i / PAGE;
-        if self.pages.len() <= at {
-            self.pages.resize_with(at + 1, || None);
+        while self.pages.len() <= at {
+            self.pages.push(None);
         }
-        let page = self.pages[at].get_or_insert_with(|| vec![T::default(); PAGE].into_boxed_slice());
-        std::mem::replace(&mut page[i % PAGE], value)
+        if self.pages[at].is_none() {
+            self.pages[at] = Some(vec![T::default(); PAGE]);
+        }
+        match &mut self.pages[at] {
+            Some(page) => std::mem::replace(&mut page[i % PAGE], value),
+            None => unreachable!("the page was just written"),
+        }
     }
 
     /// Forget the handles from `len` on: covered again, they read the default.
@@ -61,11 +66,17 @@ impl<T: Copy + Default> NodeMemo<T> {
             return;
         }
         self.len = len;
-        let pages = len.div_ceil(PAGE);
-        self.pages.truncate(pages);
-        if let Some(Some(last)) = self.pages.last_mut().filter(|_| len % PAGE != 0) {
-            for value in &mut last[len % PAGE..] {
-                *value = T::default();
+        // The page holding `len` keeps the handles below it; the pages after it go.
+        let at = len / PAGE;
+        let keep = if len % PAGE == 0 { at } else { at + 1 };
+        self.pages.truncate(keep);
+        if len % PAGE != 0 {
+            if let Some(Some(page)) = self.pages.get_mut(at) {
+                let mut k = len % PAGE;
+                while k < PAGE {
+                    page[k] = T::default();
+                    k += 1;
+                }
             }
         }
     }
@@ -127,6 +138,34 @@ mod tests {
         assert!(m.is_empty());
         m.cover(10);
         assert!(!m.get(3));
+    }
+
+    /// A cut past every written page keeps them all, whole: no earlier page is taken for the cut's.
+    #[test]
+    fn truncating_beyond_the_written_pages_keeps_them() {
+        let mut m = NodeMemo::<u8>::default();
+        m.cover(3 * PAGE);
+        m.replace(PAGE - 1, 7);
+        m.truncate(2 * PAGE + 5);
+        assert_eq!(m.get(PAGE - 1), 7);
+        m.cover(3 * PAGE);
+        assert_eq!(m.get(PAGE - 1), 7);
+        assert_eq!(m.get(2 * PAGE + 5), 0);
+    }
+
+    /// Cuts at a page's last handle, at a page boundary and just past it.
+    #[test]
+    fn truncating_at_page_boundaries_keeps_the_handles_below() {
+        for (cut, kept, gone) in [(PAGE - 1, PAGE - 2, PAGE - 1), (PAGE, PAGE - 1, PAGE), (PAGE + 1, PAGE, PAGE + 1)] {
+            let mut m = NodeMemo::<u8>::default();
+            m.cover(3 * PAGE);
+            for i in [PAGE - 2, PAGE - 1, PAGE, PAGE + 1] {
+                m.replace(i, 1);
+            }
+            m.truncate(cut);
+            m.cover(3 * PAGE);
+            assert_eq!((m.get(kept), m.get(gone)), (1, 0), "cut {cut}");
+        }
     }
 
     #[test]

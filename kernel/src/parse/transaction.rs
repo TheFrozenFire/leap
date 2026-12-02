@@ -573,7 +573,8 @@ impl Input {
         self.levels.rollback();
         self.exprs.rollback();
         for i in self.dependency_undo.drain(checkpoint.dependency_undo..) {
-            if i < checkpoint.dependencies && i < self.dependencies.len() {
+            // A mark a view change already cleared needs no undo, nor a page to write `false` into.
+            if i < checkpoint.dependencies && i < self.dependencies.len() && self.dependencies.get(i) {
                 self.dependencies.replace(i, false);
             }
         }
