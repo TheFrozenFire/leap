@@ -78,7 +78,8 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ScopeOnly ck.en.t ck'.en.t ∧ arenaCell ck'.en.t.scope.nodes r.val = some (.Free x) ∧
       ck'.en.env = ck.en.env ∧ ck'.en.context = ck.en.context ∧ ck'.en.known = ck.en.known ∧
-      ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] := by
+      ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+        ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty ty τ) := by
   unfold check.Checker.checked_local at h
   obtain ⟨⟨rr, en1⟩, hi, h⟩ := bind_eq_ok h
   cases rr with
@@ -88,7 +89,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
     obtain ⟨⟨ri, eni⟩, hinf, hi⟩ := bind_eq_ok hi
     have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
     have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
-    obtain ⟨G1, hp1, -⟩ :=
+    obtain ⟨G1, hp1, hinfOut⟩ :=
       engine_infer_sound (engineWorld ck.en) ho.pinD2 hinv hroot CEnv.Below.root hrootA hinf
     cases ri with
     | Err _ =>
@@ -96,6 +97,12 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       cases he
     | Ok val =>
       obtain ⟨-, rfl⟩ := verdict_ok hi
+      obtain ⟨τ, -, -, -, hvEv⟩ := hinfOut
+      have hvEv' : ScopedEvidence (engineWorld ck.en) G1 (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT ty)
+          Δ.scope (.infer .full CEnv.empty ty τ) := hvEv
+      have hR : Replays (engineWorld ck.en) G1.locals Δ (.infer .full CEnv.empty ty τ) :=
+        Replays.of_frames (fun Δ' hf => ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+          (fun _ _ _ h => h) Δ' hf) (evalOrigin_allows_of_env hrootA)
       obtain ⟨ho1, hW1⟩ := ho.of_post hp1
       have hinv1 : Inv (engineWorld en1) G1 Δ en1 := hW1 ▸ hp1.inv
       have hmeta1 : en1.«meta».val = [] := by rw [hp1.sameMeta]; exact hmeta
@@ -115,8 +122,9 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
         ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
           hX2, rfl⟩
+      have hq := (QuotePost.of_engine ho hp1).trans hq2
       refine ⟨x, ?_, ?_, hst, ?_, ?_, hcell, hp1.sameEnv, hp1.sameSynContext, hp1.sameKnown, rfl,
-        G1, (QuotePost.of_engine ho hp1).trans hq2, hmeta1⟩
+        G1, hq, hmeta1, τ, hR.mono hq.wx (fun _ _ _ h => h)⟩
       · rw [hx]; change en1.locals.val.length = _; rw [hp1.sameLocalsVec]
       · change lv.val = _; rw [hlv]; change en1.locals.val ++ _ = _; rw [hp1.sameLocalsVec]
       · change ArenaExtends ck.en.t.scope.nodes t'.scope.nodes; rw [← hp1.sameT]; exact hxt
@@ -309,7 +317,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               cases hro
             | Ok val =>
-              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, -, G2, hq2, hmeta2⟩ :=
+              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, -, G2, hq2, hmeta2, -⟩ :=
                 checked_local_ok hF (ck := { ck1 with gadgets := some g }) hinv1.1 hinv1.2.1 hinv1.2.2 hcl
               obtain ⟨xs1, hpush, hs2⟩ := bind_eq_ok hs2
               have hxs1 := Layered.Nbe.vec_push hpush

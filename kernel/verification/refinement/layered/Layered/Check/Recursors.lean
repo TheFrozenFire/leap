@@ -100,7 +100,7 @@ theorem binder_locals_loop_ok :
       cases r1 with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok val1 =>
-        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, -, G2, hq2, hm2⟩ :=
+        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, -, G2, hq2, hm2, -⟩ :=
           checked_local_ok hF (ck := { ck with gadgets := some g }) hq1.inv hq1.outer hm1 hcl
         have hq2' : QuotePost rows G1 Δ ck.en ck2.en G2 := hq2
         have hloc2' : ck2.en.locals.val = ck.en.locals.val ++ [(a1, none)] := hloc2
@@ -320,7 +320,7 @@ theorem index_locals_loop_ok :
         cases Result.ok_injective hs
         cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok val1 =>
-        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, -, G2, hq2, hm2⟩ :=
+        obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, -, G2, hq2, hm2, -⟩ :=
           checked_local_ok hF (ck := { ck with gadgets := some g }) hq1.inv hq1.outer hm1 hcl
         have hq2' : QuotePost rows G1 Δ ck.en ck2.en G2 := hq2
         have hloc2' : ck2.en.locals.val = ck.en.locals.val ++ [(a1, none)] := hloc2
@@ -449,7 +449,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
     (ras := qsI.map fun q => RawTerm.free q.1)
     (by rw [show (alloc.vec.Vec.deref val1).val = val1.val by simp [alloc.vec.Vec.deref]]; exact varOK_args hrunI1.1)
     hit1
-  obtain ⟨xM, hxM, hlocM, -, hxM3, -, hcellM, -, -, -, -, G3, hq3, hm3⟩ :=
+  obtain ⟨xM, hxM, hlocM, -, hxM3, -, hcellM, -, -, -, -, G3, hq3, hm3, -⟩ :=
     checked_local_ok hF (ck := { ck2 with en := { ck2.en with t := t2 } }) hqA2.inv hqA2.outer
       (by rw [hqA2.meta, hqA1.meta, hqC.meta]; exact hm2) hcl3
   obtain ⟨rM, hrM⟩ : ∃ r, RawTermDenotes (arenaCell t2.scope.nodes) it1 r := ⟨_, hrA2⟩
@@ -505,7 +505,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   cases r3 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok val3 =>
-  obtain ⟨xMo, hxMo, hlocMo, -, hxMo6, -, hcellMo, -, -, -, -, G6, hq6, hm6⟩ :=
+  obtain ⟨xMo, hxMo, hlocMo, -, hxMo6, -, hcellMo, -, -, -, -, G6, hq6, hm6, -⟩ :=
     checked_local_ok hF hqB2.inv hqB2.outer hmB2 hcl6
   have h' := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
