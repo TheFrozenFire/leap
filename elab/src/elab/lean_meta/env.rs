@@ -911,6 +911,15 @@ pub struct Exts {
     scoped_imports: FxHashMap<usize, ScopedImports>,
     scoped_descrs: Option<FxHashMap<usize, O>>,
     dependency_states: FxHashMap<(usize, usize), O>,
+    /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
+    lane_mode: bool,
+    lane_ignore_zygote_deps: bool,
+    lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
+    lane_dependency_states: FxHashMap<(usize, usize), State>,
+    lane_scoped_finalized: FxHashMap<(usize, usize), State>,
+    lane_entry_keys: FxHashMap<(usize, usize), usize>,
+    lane_entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
+    lane_entry_sources: Vec<(usize, O, usize)>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), State>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch and native
@@ -1039,6 +1048,7 @@ impl Exts {
     fn module_name(&self, id: ModuleId) -> std::rc::Rc<str> { self.module_names.names[id.0 as usize].clone() }
 
     pub fn layer_for_lane(&mut self) {
+        self.lane_mode = true;
         self.ir_owners.layer_for_lane();
         self.module_entries.layer_for_lane();
         self.module_entries_content.layer_for_lane();
@@ -1067,7 +1077,41 @@ impl Exts {
     /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
     /// (`advance_import_plan` releases them). Live environments own any other project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
+    fn dependency_state_get(&self, key: (usize, usize)) -> Option<O> {
+        if self.lane_mode {
+            if let Some(v) = self.lane_dependency_states.get(&key) {
+                return Some(v.0);
+            }
+            if self.lane_ignore_zygote_deps || self.lane_invalidated_deps.contains(&key.1) {
+                return None;
+            }
+        }
+        self.dependency_states.get(&key).copied()
+    }
+
+    fn dependency_state_insert(&mut self, key: (usize, usize), value: O) {
+        if self.lane_mode {
+            self.lane_dependency_states.insert(key, State(value));
+        } else {
+            if let Some(old) = self.dependency_states.insert(key, value) { dec(old); }
+        }
+    }
+
+    pub(super) fn entry_source(&self, key: usize) -> (usize, O, usize) {
+        let base = self.entry_sources.len();
+        if key <= base {
+            self.entry_sources[key - 1]
+        } else {
+            self.lane_entry_sources[key - base - 1]
+        }
+    }
+
     fn forget_project_imports(&mut self) {
+        if self.lane_mode {
+            self.lane_dependency_states.clear();
+            self.lane_scoped_finalized.clear();
+            return;
+        }
         self.dependency_states.retain(|&(layer, _), state| {
             if !self.imports.is_project(layer) || self.import_plan.last_reader(layer).is_some() { return true; }
             dec(*state);
@@ -1090,11 +1134,20 @@ impl Exts {
     }
 
     fn cached_entry_key(&self, extension: usize, layer: usize) -> Option<usize> {
+        if self.lane_mode
+            && let Some(&key) = self.lane_entry_keys.get(&(extension, layer))
+        {
+            return Some(key);
+        }
         self.entry_keys.get(&extension)?.get(layer)
     }
 
     fn cache_entry_key(&mut self, extension: usize, layer: usize, key: usize) {
-        self.entry_keys.entry(extension).or_default().insert(layer, key);
+        if self.lane_mode {
+            self.lane_entry_keys.insert((extension, layer), key);
+        } else {
+            self.entry_keys.entry(extension).or_default().insert(layer, key);
+        }
     }
 
     fn persistent_descriptor(&mut self, input: O, index: usize) -> Option<O> {
@@ -1821,10 +1874,10 @@ impl ImportState {
         // dead module view alive for a later publication.
         let previous = scoped_layer
             .and_then(|_| rt.host.exts.scoped_imports[&index].published_layer)
-            .and_then(|layer| rt.host.exts.dependency_states.get(&(layer, index)).copied())
+            .and_then(|layer| rt.host.exts.dependency_state_get((layer, index)))
             .unwrap_or_else(|| bx(0));
         let published = realize::imported_state(rt, &payload, previous)?;
-        if let Some(layer) = scoped_layer {
+        if let Some(layer) = scoped_layer && !rt.host.exts.lane_mode {
             rt.host.exts.scoped_imports.get_mut(&index).expect("scoped imports").published_layer = Some(layer);
         }
         Ok(State(match entries {
@@ -5259,7 +5312,7 @@ fn scoped_descr<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
 /// entries, retain scoped entries, and finalize only the completed import view. Both α and β may differ.
 fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usize, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<O>) -> R<O> {
     let i = ext_idx(unsafe { ctor_get(p, 0) });
-    if let Some(&state) = rt.host.exts.dependency_states.get(&(target, i)) {
+    if let Some(state) = rt.host.exts.dependency_state_get((target, i)) {
         inc(state);
         return Ok(state);
     }
@@ -5302,22 +5355,31 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         rt.host.exts.cache_entry_key(i, layer, key);
         rt.host.exts.plan_project_key(i, layer, key, layer == target);
     }
+    let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    if let Some(state) = rt.host.exts.lane_scoped_finalized.get(&(i, key))
+        .map(|s| s.0)
+        .or_else(|| rt.host.exts.scoped_imports[&i].finalized.get(&key).copied())
+    {
+        inc(state);
+        rt.host.exts.dependency_state_insert((target, i), state);
+        inc(state);
+        return Ok(state);
+    }
     // Keep completed views and the planned branch points, including build-module boundaries. Without a build plan, checkpoint every
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
     let mut pending = Vec::new();
     let mut prefix = key;
     while !rt.host.exts.scoped_imports[&i].states.contains_key(&prefix) {
         pending.push(prefix);
-        prefix = rt.host.exts.entry_sources[prefix - 1].0;
+        prefix = rt.host.exts.entry_source(prefix).0;
     }
     let imports = &rt.host.exts.scoped_imports[&i];
     let (mut state, mut scoped) = imports.states[&prefix];
-    let (descr, insert) = (imports.descr, imports.insert);
+    let (descr, template, insert) = (imports.descr, imports.template, imports.insert);
     inc(state);
     inc(scoped);
-    let in_lane = crate::build::recovery::in_lane();
     for next in pending.into_iter().rev() {
-        let (_, entries, depth) = rt.host.exts.entry_sources[next - 1];
+        let (_, entries, depth) = rt.host.exts.entry_source(next);
         for k in 0..unsafe { array_size(entries) } {
             let entry = unsafe { array_get(entries, k) };
             let global = unsafe { tag(entry) == 0 };
@@ -5336,33 +5398,29 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
                 scoped = helper(rt, insert, &[scoped, ns, beta])?;
             }
         }
-        if next == key || (!in_lane && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
+        if !in_lane && (next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
             inc(state);
             inc(scoped);
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, (state, scoped));
         }
     }
-    dec(state);
-    dec(scoped);
-    if let Some(&state) = rt.host.exts.scoped_imports[&i].finalized.get(&key) {
-        inc(state);
-        rt.host.exts.dependency_states.insert((target, i), state);
-        inc(state);
-        return Ok(state);
-    }
-    let imports = &rt.host.exts.scoped_imports[&i];
-    let (state, scoped) = imports.states[&key];
-    let finalize = unsafe { ctor_get(imports.descr, 5) };
-    let active = unsafe { ctor_get(ctor_get(ctor_get(imports.template, 0), 0), 1) };
-    for o in [state, scoped, finalize, active] { inc(o); }
+    // Pass owned `(state, scoped)` directly into `finalize` (exclusive in lanes so `finalize` can update in place
+    // without retaining the unfinalized accumulator).
+    let finalize = unsafe { ctor_get(descr, 5) };
+    let active = unsafe { ctor_get(ctor_get(ctor_get(template, 0), 0), 1) };
+    for o in [finalize, active] { inc(o); }
     let state = rt.apply(finalize, &[state])?;
     let state = mk(0, &[state, active], 1);
     unsafe { *ctor_scalar(state, 2, 0) = 1 };
     let state = mk(0, &[mk(1, &[state, bx(0)], 0), scoped, bx(0)], 0);
     inc(state);
-    rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state);
+    if in_lane {
+        rt.host.exts.lane_scoped_finalized.insert((i, key), State(state));
+    } else {
+        rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state);
+    }
     inc(state);
-    rt.host.exts.dependency_states.insert((target, i), state);
+    rt.host.exts.dependency_state_insert((target, i), state);
 
     Ok(state)
 }
@@ -5449,7 +5507,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         inc(st);
         st
     } else {
-        if !rt.host.exts.dependency_states.contains_key(&key) {
+        if rt.host.exts.dependency_state_get(key).is_none() {
             // The fold reads a dense table by image index. Only its result is cached. The image
             // mappings and the closed empty-array literal own all the table's fields.
             let fields: Vec<_> = (0..rt.host.im.modules().len()).map(|m| {
@@ -5461,17 +5519,17 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
             inc(ctx);
             let out = rt.apply(add, &[entries.array.clone().into_object(), ctx, bx(0)])?;
             let st = est_value(rt, out, &format!("the state of {name}"))?;
-            rt.host.exts.dependency_states.insert(key, st);
+            rt.host.exts.dependency_state_insert(key, st);
         }
         let mut target = if from_entries { rt.host.exts.entries_layer } else { rt.host.exts.dependency_layer };
         let mut pending = Vec::new();
-        while !rt.host.exts.dependency_states.contains_key(&(target, i)) {
+        while rt.host.exts.dependency_state_get((target, i)).is_none() {
             pending.push(target);
             target = rt.host.exts.imports.node(target).0;
         }
-        let mut st = rt.host.exts.dependency_states[&(target, i)];
+        let mut st = rt.host.exts.dependency_state_get((target, i)).expect("cached dependency state");
         inc(st);
-        let in_lane = crate::build::recovery::in_lane();
+        let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
         let final_layer = pending.first().copied();
         for layer in pending.into_iter().rev() {
             let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
@@ -5485,7 +5543,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
             }
             if !in_lane || Some(layer) == final_layer {
                 inc(st);
-                rt.host.exts.dependency_states.insert((layer, i), st);
+                rt.host.exts.dependency_state_insert((layer, i), st);
             }
         }
         st
@@ -5621,7 +5679,12 @@ fn view_modules<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) -> (FxHashM
 /// Forget the extension states and constant forms computed for the current module.
 /// A persistent extension's import fold may read the Lake setup options through its ImportM context.
 pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
-    for (_, value) in rt.host.exts.dependency_states.drain() { dec(value); }
+    if rt.host.exts.lane_mode {
+        rt.host.exts.lane_ignore_zygote_deps = true;
+        rt.host.exts.lane_dependency_states.clear();
+    } else {
+        for (_, value) in rt.host.exts.dependency_states.drain() { dec(value); }
+    }
     rt.host.exts.imported_states.clear();
     forget_states(rt);
 }
@@ -7776,10 +7839,15 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     let attrs = rt.find_str("Lean.attributeExtension").expect("attributeExtension");
     let p = rt.call(attrs, &[])? as O;
     let i = ext_idx(unsafe { ctor_get(p, 0) });
-    rt.host.exts.dependency_states.retain(|&(_, j), s| {
-        if j == i { dec(*s); }
-        j != i
-    });
+    if rt.host.exts.lane_mode {
+        rt.host.exts.lane_invalidated_deps.insert(i);
+        rt.host.exts.lane_dependency_states.retain(|&(_, j), _| j != i);
+    } else {
+        rt.host.exts.dependency_states.retain(|&(_, j), s| {
+            if j == i { dec(*s); }
+            j != i
+        });
+    }
     rt.host.exts.imported_states.retain(|&(_, j), _| j != i);
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
@@ -9394,5 +9462,52 @@ mod import_tests {
         assert_eq!(owners.zygote.len(), 2);
         assert_eq!(owners.zygote_multi.len(), 1);
         assert_eq!(owners.zygote_multi[0], vec![ModuleId(3), ModuleId(4)]);
+    }
+
+    #[test]
+    fn exts_import_cache_lane_layering() {
+        let mut exts = Exts::default();
+        exts.dependency_state_insert((1, 10), bx(100));
+        exts.dependency_state_insert((2, 20), bx(200));
+        exts.cache_entry_key(10, 1, 7);
+        exts.entry_sources.push((0, bx(1), 1));
+        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(100)));
+        assert_eq!(exts.cached_entry_key(10, 1), Some(7));
+
+        exts.layer_for_lane();
+        // Lane writes go to overlays; zygote tables stay untouched.
+        exts.dependency_state_insert((1, 10), bx(101));
+        exts.dependency_state_insert((3, 10), bx(103));
+        exts.cache_entry_key(10, 2, 9);
+        exts.lane_entry_sources.push((1, bx(2), 2));
+        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(101)));
+        assert_eq!(exts.dependency_state_get((2, 20)), Some(bx(200)));
+        assert_eq!(exts.dependency_state_get((3, 10)), Some(bx(103)));
+        assert_eq!(exts.cached_entry_key(10, 1), Some(7));
+        assert_eq!(exts.cached_entry_key(10, 2), Some(9));
+        assert_eq!(exts.entry_source(1), (0, bx(1), 1));
+        assert_eq!(exts.entry_source(2), (1, bx(2), 2));
+        assert_eq!(exts.dependency_states.len(), 2);
+        assert_eq!(exts.dependency_states[&(1, 10)], bx(100));
+        assert_eq!(exts.entry_sources.len(), 1);
+
+        // Per-extension invalidation hides zygote entries for that extension without mutating zygote.
+        exts.lane_invalidated_deps.insert(20);
+        assert_eq!(exts.dependency_state_get((2, 20)), None);
+        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(101)));
+        assert_eq!(exts.dependency_states.len(), 2);
+
+        // `forget_project_imports` in lane mode clears only lane overlays.
+        exts.forget_project_imports();
+        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(100)));
+        assert_eq!(exts.dependency_state_get((3, 10)), None);
+        assert_eq!(exts.dependency_states.len(), 2);
+
+        // `lane_ignore_zygote_deps` hides all zygote dependency states without mutating zygote.
+        exts.lane_ignore_zygote_deps = true;
+        assert_eq!(exts.dependency_state_get((1, 10)), None);
+        exts.dependency_state_insert((1, 10), bx(300));
+        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(300)));
+        assert_eq!(exts.dependency_states.len(), 2);
     }
 }
