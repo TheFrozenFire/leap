@@ -278,7 +278,7 @@ theorem usize_add_one_val {x y : Usize} (h : x + 1#usize = Result.ok y) : y.val 
   simp only [Result.match.ok] at hs
   simpa using hs.2.1
 
-/-- The binder loop of `open` (`parse/query.rs:60-78`) peels the binders from position `i` to `n`. -/
+/-- The binder loop of `open` (`parse/query.rs:60-80`) peels the binders from position `i` to `n`. -/
 theorem open_loop0_loop0_ok (n q : Usize) :
     ∀ (c : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
       parse.query.open_loop0_loop0 c n locals q e i = Result.ok out → i.val ≤ n.val →
@@ -1543,12 +1543,21 @@ open Layered.Nbe.Physical Leap.Refinement.Levels in
 input satisfying the term-store and environment invariants, for every well-formed telescope read from the
 first operand's peeled binders, any two readings of the peeled bodies typed at a common type are
 definitionally equal in the telescope's context, in every logical world agreeing with the opened checker's
-world on the opened bodies, the opened locals' types and the materialized local frame. -/
+world on the opened bodies, the opened locals' types and the materialized local frame. The opened checker
+keeps the flushed input's environment, context and known constants and extends its term store, which the
+returned input keeps with its invariants. The hypothesis that no scope record of the flushed input has a free
+variable is the one a fresh checker needs (`CheckSoundness.lean:630-631`); for `n ≥ 1` the returned input holds
+`Free` nodes, so the hypothesis does not carry over to a later query. -/
 theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
-    ∃ (inp1 : parse.Input) (ck1 : check.Checker) (ra rb : U32), parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
-      inp' = { inp1 with t := inp'.t } ∧
+    ∃ (inp1 : parse.Input) (s : nbe.Store) (ck ck1 ck' : check.Checker) (ls bs : alloc.vec.Vec U32) (ra rb : U32),
+      parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
+      nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
+      check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
+      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
+      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧
+      inp' = { inp1 with t := ck'.en.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
         (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
@@ -1557,6 +1566,9 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
         PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         a.val < arenaLen inp1.t.scope.nodes → b.val < arenaLen inp1.t.scope.nodes →
+        ck1.en.env = inp1.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+        ArenaExtends inp1.t.scope.nodes ck1.en.t.scope.nodes ∧ ArenaExtends inp1.t.u.levels ck1.en.t.u.levels ∧
+        inp'.t = ck1.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
             ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
@@ -1573,6 +1585,8 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
             (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
             L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
   obtain ⟨inp1, s, ck, ck1, ls, bs, ra, rb, ck', hfl, hs, hck, hrun, hbs, hdef, hout⟩ := is_def_eq_under_frame h
+  refine ⟨inp1, s, ck, ck1, ck', ls, bs, ra, rb, hfl, hs, hck, hrun, hbs, hdef, hout, ?_⟩
+  intro hok hlw hinst hpin hE hK hNat hPinD2 hlta hltb
   cases hrun with
   | @cons _ _ _ _ _ _ q1 c1 ls1 bodyA r1 t1 bs1 _ _ _ hsA hsubA hpushA hqA hrun2 =>
   cases hrun2 with
@@ -1585,11 +1599,9 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
     rw [e1] at e2
     rw [e2] at hbs
     simpa [alloc.vec.Vec.new] using hbs
-  refine ⟨inp1, { c2 with en := { c2.en with t := t2 } }, r1, r2, hfl, by rw [hout], ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 hlta hltb
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
-  obtain ⟨G', Δ, hinv, ho, -, -, hckt, -, -, -, hloc, hmeta, -⟩ :=
+  obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, -⟩ :=
     checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hpin hE hK
       (worldOf_static _ _ _) hNat hPinD2 hst
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlta)
@@ -1616,7 +1628,14 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
     checker_defeq_true _ hpSB.outer.pinD2 hpSB.inv hdef
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hlocs1, hxs, hob⟩ :=
     openSteps_first hF hsA hinv ho hmeta hta hnil hne0 rfl
-  refine ⟨{ Δ with locals := G''.locals Δ.context }, ?_⟩
+  have hpAll : QuotePost rows G' Δ ck.en { c2.en with t := t2 } G' :=
+    (show QuotePost rows G' Δ ck.en c2.en G' by rw [hc2]; exact hpA.trans hpSA).trans hpSB
+  have ht' : inp'.t = t2 := by rw [hout]; exact hpost.sameT
+  refine ⟨hpAll.env.trans hcke, hpAll.context.trans hckc, hpAll.known.trans hckk, hckt ▸ hpAll.xN,
+    hckt ▸ hpAll.xL, ht', ?_, ?_, ?_, { Δ with locals := G''.locals Δ.context }, ?_⟩
+  · rw [ht']; exact hpAll.outer.store
+  · rw [ht']; exact hpAll.outer.levels
+  · rw [ht']; exact hpAll.outer.inst
   intro L hL bs₁ body₁ hpeel1 m Ξ hP hwf bs₂ body₂ hpeel2 e₁ e₂ T hd1 hp1 hd2 hp2 ht1 ht2
   have hnd : ∀ u : U32, (engineWorld { c2 with en := { c2.en with t := t2 } }.en).node u = L.nodes u.val := by
     intro u
