@@ -1082,8 +1082,11 @@ pub struct Heartbeats {
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
 /// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
 /// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
-/// stock's work fits in ours does too.
+/// stock's work fits in ours does too. A `whnf` that performs no reduction (a term already in WHNF, such as a stuck
+/// projection or application) allocates much less in Lean (~7–14 heartbeats vs ~200+ when reducing), so it charges
+/// `WHNF_NOOP_HEARTBEATS` and adds the remainder only when a reduction happens.
 pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
+pub(crate) const WHNF_NOOP_HEARTBEATS: u64 = 5;
 pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

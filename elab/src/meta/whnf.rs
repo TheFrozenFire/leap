@@ -1256,13 +1256,7 @@ impl Meta {
             },
             _ => {}
         }
-        self.charge(super::WHNF_STEP_HEARTBEATS);
-        if !self.tick() {
-            // `whnfImp`'s `checkSystem "whnf"` throws a spent budget; at the recursion limit the term stays unreduced
-            // for the caller's next step to raise it.
-            if matches!(self.hb.timeout, Some(super::Timeout::Core | super::Timeout::Synth)) {
-                return Err(self.limit_error("whnf"));
-            }
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
             return Ok(e);
         }
         // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
@@ -1274,18 +1268,40 @@ impl Meta {
         self.recursion_depth.current -= 1;
         r
     }
+    /// Check the heartbeat budget and stack at `whnf` entry: throws a spent budget, returns `Ok(false)` at stack/cancel.
+    fn check_whnf_budget(&mut self) -> R<bool> {
+        if !self.tick() {
+            // `whnfImp`'s `checkSystem "whnf"` throws a spent budget; at the recursion limit the term stays unreduced
+            // for the caller's next step to raise it.
+            if matches!(self.hb.timeout, Some(super::Timeout::Core | super::Timeout::Synth)) {
+                return Err(self.limit_error("whnf"));
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
     fn whnf_main(&mut self, e: Expr) -> R<Expr> {
         // Free variables are never reused within a declaration and their declarations never change; results for
         // terms with metavariables, or reached through a let value with metavariables, hold while no assignment
         // changes.
         // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
         if self.at_matcher {
+            if !self.check_whnf_budget()? {
+                return Ok(e);
+            }
+            self.charge(super::WHNF_NOOP_HEARTBEATS);
             let e1 = self.whnf_core(e)?;
+            let reduced = e1 != e;
             return if let Some(v) = self.reduce_nat(e1)? {
+                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 Ok(v)
             } else if let Some(e2) = self.unfold_definition_core(e1, false)? {
+                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
                 self.whnf(e2)
             } else {
+                if reduced {
+                    self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
+                }
                 Ok(e1)
             };
         }
@@ -1315,7 +1331,12 @@ impl Meta {
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
             };
             if let Some(&r) = cached {
-                if recomputed { self.charge_recomputed(e); }
+                if recomputed {
+                    self.charge_recomputed(e);
+                    if !self.check_whnf_budget()? {
+                        return Ok(e);
+                    }
+                }
                 return Ok(r);
             }
         }
@@ -1325,16 +1346,23 @@ impl Meta {
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
             self.charge_recomputed(e);
+            if !self.check_whnf_budget()? {
+                return Ok(e);
+            }
             return Ok(Expr(r));
+        }
+        if !self.check_whnf_budget()? {
+            return Ok(e);
         }
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let w0 = self.work();
+        self.charge(super::WHNF_NOOP_HEARTBEATS);
         let r = self.whnf_steps(e);
-        if recomputed && r.is_ok() {
+        let let_mvar = self.whnf_let_mvar;
+        if (recomputed || let_mvar) && r.is_ok() {
             let cost = self.work() - w0;
             self.caches.whnf_cost.insert((e, self.transparency), cost);
         }
-        let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
         let r = r?;
         if use_cache && !let_mvar {
@@ -1351,11 +1379,17 @@ impl Meta {
     /// `whnfImp`'s step: `whnfCore`, then `Nat` reduction or an unfolding and `whnf` again.
     fn whnf_steps(&mut self, e: Expr) -> R<Expr> {
         let e1 = self.whnf_core(e)?;
+        let reduced = e1 != e;
         if let Some(v) = self.reduce_nat(e1)? {
+            self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             Ok(v)
         } else if let Some(e2) = self.unfold_definition(e1)? {
+            self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
             self.whnf(e2)
         } else {
+            if reduced {
+                self.charge(super::WHNF_STEP_HEARTBEATS - super::WHNF_NOOP_HEARTBEATS);
+            }
             Ok(e1)
         }
     }
@@ -1531,11 +1565,12 @@ impl Meta {
         true
     }
 
-    /// Charge again what computing the `whnf` of `e` cost, for a hit Lean's cache would not have; the next tick checks
-    /// the budget, which Lean's computation would have checked along the way.
+    /// Charge again what computing the `whnf` of `e` cost, for a hit Lean's cache would not have; a non-trivial cost
+    /// forces the immediately following `check_whnf_budget` to check the budget, as Lean's computation would have.
     fn charge_recomputed(&mut self, e: Expr) {
-        if let Some(&cost) = self.caches.whnf_cost.get(&(e, self.transparency)) {
-            self.charge(cost);
+        let cost = self.caches.whnf_cost.get(&(e, self.transparency)).copied().unwrap_or(super::WHNF_NOOP_HEARTBEATS);
+        self.charge(cost);
+        if cost >= super::WHNF_STEP_HEARTBEATS {
             self.caches.ticks |= 0xff;
         }
     }
