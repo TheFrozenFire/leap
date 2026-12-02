@@ -21,7 +21,8 @@
 # the candidate over its toolchain set before the guard (deps-sets.sh, hours), which the guard's builds read, and
 # publishes them with the rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
 # checked for silent reverts (reverts.py): a file the push would set back to an earlier version of main, undoing main's
-# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes. Exits nonzero,
+# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes; and for the unsafe
+# ratchet (bench/gate/unsafe-budget.py): a Rust file above its budget stops it. Exits nonzero,
 # saying why, on a merge conflict, a revert, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
@@ -61,6 +62,16 @@ merge() {
     exit 1
   }
   python3 -B "$remote/reverts.py" "$checked" HEAD || exit 1
+  # The unsafe ratchet: no Rust file of the elaborator's crates has more `unsafe` sites or raw-object idioms than main's
+  # budget table gives it (a new file 0); a landing that lowers a count lowers its budget, in a commit of its own.
+  local over
+  over=$(python3 -B "$remote/../gate/unsafe-budget.py" check "$checked") || {
+    echo "land: these files have more Rust \`unsafe\` sites or raw-object idioms (inc(, dec(, as O, .raw(), from_raw(, ctor_get() than their budget in bench/gate/unsafe-budget.tsv, which only the orchestrator raises: use the typed layer (Obj, Ref, views, prim!) instead, or ask the orchestrator for an exception:" >&2
+    echo "$over" >&2
+    exit 1
+  }
+  python3 -B "$remote/../gate/unsafe-budget.py" lower "$checked"
+  git diff --quiet -- bench/gate/unsafe-budget.tsv || git commit -q -m "unsafe budget: lowered to this landing's counts" -- bench/gate/unsafe-budget.tsv
   # A malformed Stock-Cost trailer would credit nothing and say so only in validation's log.
   local bad
   bad=$(cd "$remote/.." && python3 -B -c 'import sys
