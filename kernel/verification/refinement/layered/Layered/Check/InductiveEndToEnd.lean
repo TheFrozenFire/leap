@@ -52,7 +52,7 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
    - `inductive_add_typed_generate_inner`: chains `add_typed_block_ok` → `check_block_generated_ok`
      → `generate_inner_ok` → `recursor_declarations_ok` directly on `inductive.add_typed`,
      exporting every defining equation outside its guards (`nst1.mapping.val = []`, `hpin2`,
-     `hpin7`, `hcl`) and full `out` physical invariants.
+     `hpin7`) and full `out` physical invariants.
    - `inductive_generate_inner_to_metalean` and `inductive_add_typed_metalean_sound`: couple
      `W₀ = staticWorld input.t input.env synthetic.Context.LIVE kn` and
      `W₁ = staticWorld out.t out.env synthetic.Context.LIVE knOut` directly to `input`, `out`,
@@ -74,15 +74,13 @@ On pin `9f5a5d8b4d`, `Checker::local` allocates `Node::Free` into shared `Terms`
 arena-wide zero-free metadata pins `hpin2` (for `np ≠ 0`, whereas `np = 0` reduces `hpin2` to the
 arena-wide zero-free metadata pin on `input1`) and `hpin7` (after phases 1–3 open
 parameters/indices/fields) are kept as explicit isolated guards pending the re-pin `View::has_free`
-cleanup, alongside `hcl` (closed recursor rows from `recursor_declarations`, being discharged in
-`RecursorClosed`) and the outer framing hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`,
-`hccr`, `hfu`, `hNR`). Separately, the pinned `aeneas-pp` model of `Vec.insert` checks `i < len`
-instead of `i ≤ len`, causing `recps.insert(0, n)` to return `fail arrayOutOfBounds` on
-0-universe-param `b = false` blocks (e.g. `Nat`, `Bool`), so `inductive.add_typed … = ok` is
-unsatisfiable on those blocks until the `aeneas-pp` fix. The exported defining equations and
-invariants of `inds`, `ctors`, `recnames`, `nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`,
-`ck8`, `recps`, `kLike`, `elim`, `selfRec`, `decls`, `dsMeta`, and `out` appear directly in the
-conclusion outside subsequent guards.
+cleanup, alongside the outer framing hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`, `hccr`,
+`hfu`, `hNR`). Separately, the pinned `aeneas-pp` model of `Vec.insert` checks `i < len` instead of
+`i ≤ len`, causing `recps.insert(0, n)` to return `fail arrayOutOfBounds` on 0-universe-param
+`b = false` blocks (e.g. `Nat`, `Bool`), so `inductive.add_typed … = ok` is unsatisfiable on those
+blocks until the `aeneas-pp` fix. The exported defining equations and invariants of `inds`, `ctors`,
+`recnames`, `nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`, `ck8`, `recps`, `kLike`, `elim`,
+`selfRec`, `decls`, `dsMeta`, and `out` appear directly in the conclusion outside subsequent guards.
 -/
 
 set_option autoImplicit false
@@ -1584,7 +1582,7 @@ The exported defining equations and invariants (`check_block`, `IndFromBlock`, `
 `np = 0` pin reduction to `input1`, `nested = 0 ∧ generate_inner = ok`, `t7.scope = ck5.en.t.scope
 ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels`, `recursor_declarations_ok` / `DeclOut`, `MetaRow`,
 and full `out` physical invariants including `StoreInv` on `out.checks`/`out.env`) are placed
-outside the subsequent guard implications (`nst1.mapping.val = []`, `hpin2`, `hpin7`, `hcl`). -/
+outside the subsequent guard implications (`nst1.mapping.val = []`, `hpin2`, `hpin7`). -/
 theorem inductive_add_typed_generate_inner
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
@@ -1726,9 +1724,7 @@ theorem inductive_add_typed_generate_inner
                 (b = true → elim = 0#u32 ∧ recps = i0.d.params) ∧
                 (b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
                   recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
-                ((∀ d ∈ decls.val, TermClosed ck8.en.t d.ty ∧ ∀ np ni nm nmin (rules : alloc.vec.Vec env.Rule) k ind,
-                    d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, TermClosed ck8.en.t r.rhs) →
-                  ∃ dsMeta,
+                (∃ dsMeta,
                     let rows4 := decls.val.foldl
                       (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                       (ctors.val.foldl
@@ -1886,8 +1882,8 @@ theorem inductive_add_typed_generate_inner
     obtain ⟨_, _, _, _, _, _, _, rules, hdk, _⟩ := hdo
     exact ⟨_, _, _, _, rules, _, _, hdk⟩
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is,
-    hinv7, hX7, hck7t, hrd, hsn, hsu', hsk, hMinLen, hDeclOut', hkEq, hbt, hbf, fun hcl => ?_⟩
-  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, _, hE4⟩ := hOut4 hcl
+    hinv7, hX7, hck7t, hrd, hsn, hsu', hsk, hMinLen, hDeclOut', hkEq, hbt, hbf, ?_⟩
+  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, _, hE4⟩ := hOut4
   have hindF4 : ∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d := by
     intro i hi
     obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i hi
@@ -3024,9 +3020,7 @@ theorem inductive_add_typed_metalean_sound
                 (b = true → elim = 0#u32 ∧ recps = i0.d.params) ∧
                 (b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
                   recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
-                ((∀ d ∈ decls.val, TermClosed ck8.en.t d.ty ∧ ∀ np ni nm nmin (rules : alloc.vec.Vec env.Rule) k ind,
-                    d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, TermClosed ck8.en.t r.rhs) →
-                  ∃ dsMeta,
+                (∃ dsMeta,
                     let rows4 := decls.val.foldl
                       (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                       (ctors.val.foldl
@@ -3317,9 +3311,9 @@ theorem inductive_add_typed_metalean_sound
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45 hpin7
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-    hinv7, hX7, hck7t, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, fun hcl => ?_⟩
+    hinv7, hX7, hck7t, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsMeta, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
-    hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed hcl
+    hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
   refine ⟨dsMeta, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
   intro g₁ g_ck1 K₁ K_ck1 hnd0 hkm1 hL_ck1 hKctx1 hGadFoot1 dDepth hCleanFormers hParamUnify

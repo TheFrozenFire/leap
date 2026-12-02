@@ -689,16 +689,6 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
 
 /-! ### The telescope walk -/
 
-theorem VarOK.functional {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
-    {v : U32} {q q' : U32 × RawTerm} (h1 : VarOK nodes locals v q) (h2 : VarOK nodes locals v q') : q = q' := by
-  obtain ⟨ty, val, hc, hl, hr⟩ := h1
-  obtain ⟨ty', val', hc', hl', hr'⟩ := h2
-  have h1' : q.1 = q'.1 := by rw [hc] at hc'; simpa using hc'
-  rw [h1', hl'] at hl
-  simp only [Option.some.injEq, Prod.mk.injEq] at hl
-  obtain ⟨rfl, rfl⟩ := hl
-  exact Prod.ext h1' (RawTermDenotes.functional hr hr')
-
 theorem varOK_args {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)} :
     ∀ {vs : List U32} {qs : List (U32 × RawTerm)}, List.Forall₂ (VarOK nodes locals) vs qs →
       List.Forall₂ (RawTermDenotes (arenaCell nodes)) vs (qs.map fun q => RawTerm.free q.1)
