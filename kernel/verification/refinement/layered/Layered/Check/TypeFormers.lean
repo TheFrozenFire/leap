@@ -758,6 +758,44 @@ theorem former_tele_loop_ok :
         cases Result.ok_injective hi1
         exact hil _ rfl
 
+/-- The locals a former's telescope binds are opened in order: binders at or past the parameters are
+ordered after every earlier binder, and the parameter binders are the parameters' locals, which are
+opened in order. -/
+theorem former_pairwise {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {params : alloc.vec.Vec U32}
+    {np : Nat} {xs : List (U32 × U32)} {qs pqs : List (U32 × RawTerm)}
+    (hqs : List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs)
+    (hp : OpenedRun en.t.scope.nodes en.locals params.val pqs)
+    (hbfs : ∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk))
+    (hpw : ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np ≤ k' → k < k' →
+      (qs[k]'hk).1.val < (qs[k']'hk').1.val) :
+    ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' → (qs[k]'hk).1.val < (qs[k']'hk').1.val := by
+  intro k k' hk hk' hkk
+  by_cases hn : np ≤ k'
+  · exact hpw k k' hk hk' hn hkk
+  have hlen : qs.length = xs.length := by simpa using hqs.length_eq.symm
+  have hpar : ∀ j (hj : j < qs.length), j < np → ∃ (hjp : j < pqs.length), (qs[j]'hj).1 = (pqs[j]'hjp).1 := by
+    intro j hj hjn
+    have hjx : j < xs.length := hlen ▸ hj
+    obtain ⟨q, -, hpk, -⟩ := hbfs j hjx
+    have hpj := hpk hjn
+    have hjl : j < params.val.length := (List.getElem?_eq_some_iff.mp hpj).1
+    have hpl : params.val.length = pqs.length := hp.1.length_eq
+    have hjp : j < pqs.length := hpl ▸ hjl
+    have hv1 : VarOK en.t.scope.nodes en.locals (xs[j]'hjx).1 (qs[j]'hj) := by
+      have := (List.forall₂_iff_get.mp hqs).2 j (by simpa using hjx) hj
+      simpa using this
+    have hv2 : VarOK en.t.scope.nodes en.locals (params.val[j]'hjl) (pqs[j]'hjp) := by
+      have := (List.forall₂_iff_get.mp hp.1).2 j hjl hjp
+      simpa using this
+    have hpe : params.val[j]'hjl = (xs[j]'hjx).1 := by
+      rw [List.getElem?_eq_getElem hjl] at hpj; exact Option.some.inj hpj
+    rw [hpe] at hv2
+    exact ⟨hjp, VarOK.idx_eq hv1 hv2 (ArenaExtends.refl _)⟩
+  obtain ⟨hkp, hq⟩ := hpar k hk (by omega)
+  obtain ⟨hkp', hq'⟩ := hpar k' hk' (by omega)
+  rw [hq, hq']
+  exact List.pairwise_iff_getElem.mp hp.2 k k' hkp hkp' hkk
+
 include hF in
 /-- `inductive::type_former_telescope` (`inductive.rs:1407-1451`): the type former reduces to a
 reduct whose telescope walk ends at a non-Π reduct after `cnt` peels. -/
@@ -778,7 +816,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       (∀ k (hk : k < xs.length),
         BinderFact (engineWorld ck'.en) G'.locals Δ ck'.en params' np.val k (xs[k]'hk)) ∧
       ∃ qs, List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs.map (·.1)) qs ∧
-        ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np.val ≤ k' → k < k' →
+        ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' →
           (qs[k]'hk).1.val < (qs[k']'hk').1.val := by
   unfold inductive.type_former_telescope at h
   obtain ⟨⟨r0, ck1⟩, hw, hA⟩ := bind_eq_ok h
@@ -804,9 +842,12 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       have hB' := Result.ok_injective hB
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hB'
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hB'
+      obtain ⟨pqs', hp'⟩ := hpF
       exact ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv,
-        hpF, fun h => hkeep (.inl h), fun h => by simpa using hlen h (Nat.zero_le _), hpre,
-        fun k hk => by simpa using hbfs k hk, qs, hqs, fun k k' hk hk' hnk hkk => hpw k k' hk hk' (by simpa using hnk) hkk⟩
+        ⟨pqs', hp'⟩, fun h => hkeep (.inl h), fun h => by simpa using hlen h (Nat.zero_le _), hpre,
+        fun k hk => by simpa using hbfs k hk, qs, hqs,
+        former_pairwise hqs hp' (fun k hk => by simpa using hbfs k hk)
+          (fun k k' hk hk' hnk hkk => hpw k k' hk hk' (by simpa using hnk) hkk)⟩
 
 /-- What `check_type_formers` certifies for one type former `ty` of arity `n` whose sort is `ul`: the
 type infers to a type whose weak head is a sort; its reduct's telescope walk binds `n` locals and ends
@@ -819,7 +860,7 @@ def FormerCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (params
     LvlEval (arenaCell en.t.u.levels) l ul ∧
     (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) ∧
     ∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
-      ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np ≤ k' → k < k' → (qs[k]'hk).1.val < (qs[k']'hk').1.val
+      ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' → (qs[k]'hk).1.val < (qs[k']'hk').1.val
 
 theorem FormerCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine}
     {params params' : alloc.vec.Vec U32} {np : Nat} {ty : U32} {n : Nat} {ul : Lvl}

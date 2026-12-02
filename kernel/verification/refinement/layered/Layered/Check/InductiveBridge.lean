@@ -2707,7 +2707,7 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
     LvlEval (arenaCell en.t.u.levels) l ul ∧
     (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) ∧
     (∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
-      ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np ≤ k' → k < k' →
+      ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' →
         (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
     (∀ (k : Nat) (hk : k < xs.length),
       ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧

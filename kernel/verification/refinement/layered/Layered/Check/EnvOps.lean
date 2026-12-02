@@ -48,10 +48,12 @@ theorem with_saved_decls_ok {T T1 : Type}
     {inp inp' : parse.Input} {f : T1} {x : T}
     (h : parse.Input.with_saved_decls inst inp f = ok (.Ok x, inp')) :
     ∃ inp0 inp1, inp0.env.decls = inp.env.decls ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
-      inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧ inp0.t = inp.t ∧
+      inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
+      inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧ inp0.t = inp.t ∧
       inp0.checks = inp.checks ∧ inst.call_once f inp0 = ok (.Ok x, inp1) ∧
       inp'.env.decls = inp.env.decls ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
-      inp'.env.name_map = inp1.env.name_map ∧ inp'.t = inp1.t ∧ inp'.checks = inp1.checks := by
+      inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
+      inp'.env.name_intern = inp1.env.name_intern ∧ inp'.t = inp1.t ∧ inp'.checks = inp1.checks := by
   unfold parse.Input.with_saved_decls at h
   obtain ⟨⟨saved, e⟩, hsave, h⟩ := bind_eq_ok h
   unfold env.Environment.save_decls at hsave
@@ -79,7 +81,7 @@ theorem with_saved_decls_ok {T T1 : Type}
   cases Result.ok_injective hres
   obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   cases hr
-  refine ⟨_, inp2, ?_, ?_, ?_, ?_, ?_, ?_, hcall, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rfl
+  refine ⟨_, inp2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hcall, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rfl
 
 /-- `Environment::str_name` interns a structural name. -/
 theorem str_name_interns {ev ev' : env.Environment} {pre n : U32} {part : Str}
