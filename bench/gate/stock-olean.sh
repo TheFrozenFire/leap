@@ -77,9 +77,12 @@ mrow() { grep -h "\"module\":\"$1\"" "$w/mix"/.lake/leap/build/status.jsonl; }
 taken() { [[ $(mrow "$1") == *'"olean":true'* ]]; }
 refused_for() { [[ $(refused mix "$1") == *"$2"* ]]; }
 state() { taken "$1" && echo converted || echo "built: $(refused mix "$1" | sed 's/.*not used: //' | cut -c1-120)"; }
-[ $a = 0 ] && [ $code = 0 ] && ! taken Mix.A && taken Mix.Pos && taken Mix.Thm
-row mix-taken $(( $? == 0 )) "exit $a, $code; Mix.A $(taken Mix.A && echo converted || echo leap-built); Mix.Pos $(state Mix.Pos); Mix.Thm $(state Mix.Thm)"
-grep -q "27, \[2, 3\], 5" "$out/mix.log" && ! taken Mix.Run
+# What Mix.Pos's compiled code calls, in stock's build: A's declaration `scale` and the boxed form `bump._boxed`.
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Pos useScale bumpFns 2>&1)
+[ $a = 0 ] && [ $code = 0 ] && ! taken Mix.A && taken Mix.Pos && taken Mix.Thm \
+  && [[ $uses == *"useScale: #[scale"* && $uses == *"bumpFns: #[bump._boxed]"* ]]
+row mix-taken $(( $? == 0 )) "exit $a, $code; Mix.A $(taken Mix.A && echo converted || echo leap-built); Mix.Pos $(state Mix.Pos), calling ${uses//$'\n'/; }; Mix.Thm $(state Mix.Thm)"
+grep -q "27, \[2, 3\], 5, \[8, 7\]" "$out/mix.log" && ! taken Mix.Run
 row mix-run $(( $? == 0 )) "Mix.Run $(state Mix.Run); $(grep -h 'info: Mix/Run' "$out/mix.log" | head -1)"
 refused_for Mix.Red "leap's compiler made in Mix.A"
 row mix-made $(( $? == 0 )) "Mix.Red $(state Mix.Red)"
