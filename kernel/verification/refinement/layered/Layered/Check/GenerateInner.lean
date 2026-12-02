@@ -1,4 +1,5 @@
 import Layered.Check.RecursorDeclarations
+import Layered.Check.EnvOps
 
 /-!
 # Generating a Block (`inductive.rs`: `generate_inner`)
@@ -1128,5 +1129,245 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
 #print axioms eliminates_only_into_prop_ok
 
 #print axioms checker_is_prop_ok
+
+/-! ### Declaring the recursors and installing their rules -/
+
+/-- A declaration with the rules of a recursor dropped. -/
+def clearRules (d : env.Decl) : env.Decl :=
+  match d.kind with
+  | .Recursor i i1 i2 i3 _ b i4 => { d with kind := .Recursor i i1 i2 i3 (alloc.vec.Vec.new env.Rule) b i4 }
+  | _ => d
+
+theorem clone_decls_val : ∀ (l : List env.Decl) out,
+    List.clone env.Decl.Insts.CoreCloneClone.clone l = ok out → out.val = l := by
+  intro l
+  induction l with
+  | nil => intro out h; cases Result.ok_injective h; rfl
+  | cons d rest ih =>
+    intro out h
+    simp only [List.clone, List.mapM_with_length] at h
+    obtain ⟨tail, htail, h⟩ := bind_eq_ok h
+    obtain ⟨hd, hhd, h⟩ := bind_eq_ok h
+    have h1 := ih _ htail
+    have h2 := decl_clone_eq hhd
+    cases Result.ok_injective h
+    simp only [h1, h2]
+
+theorem without_rules_loop_val (orig : List env.Decl) :
+    ∀ (iter : core.slice.iter.IterMut env.Decl) (back : core.slice.iter.IterMut env.Decl → core.slice.iter.IterMut env.Decl)
+      (out : core.slice.iter.IterMut env.Decl),
+      inductive.without_rules_loop iter back = ok out → iter.slice.val = orig → ∀ expected,
+      (∀ final : core.slice.iter.IterMut env.Decl, final.slice.val.length = orig.length →
+        (∀ j (hj : j < orig.length), iter.i ≤ j → final.slice.val[j]? = some (clearRules (orig[j]'hj))) →
+        (back final).slice.val = expected) →
+      out.slice.val = expected := by
+  partial_induct inductive.without_rules_loop
+  intro loop ih iter back out h hsl expected hk
+  unfold core.slice.iter.IteratorIterMut.next at h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    have hlt' : iter.i < orig.length := by rw [← hsl]; simpa [Slice.len] using hlt
+    try simp only [bind_ok] at h
+    try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    have hx : iter.slice[iter.i] = orig[iter.i]'hlt' := List.getElem_of_eq hsl _
+    have hstep : ∀ final : core.slice.iter.IterMut env.Decl, final.slice.val.length = orig.length →
+        (∀ j (hj : j < orig.length), iter.i + 1 ≤ j → final.slice.val[j]? = some (clearRules (orig[j]'hj))) →
+        ∀ y, y = clearRules (orig[iter.i]'hlt') →
+        (back { final with slice := final.slice.setAtNat iter.i y }).slice.val = expected := by
+      intro final hlen hfin y hy
+      apply hk _ (by simp [Slice.setAtNat, Slice.from_val, hlen])
+      intro j hj hij
+      simp only [Slice.setAtNat, Slice.from_val]
+      by_cases hji : iter.i = j
+      · subst hji; rw [List.getElem?_set_self (by omega), hy]
+      · rw [List.getElem?_set_ne hji]; exact hfin j hj (by omega)
+    revert h
+    cases hk' : iter.slice[iter.i].kind with
+    | Recursor i i1 i2 i3 rules b i4 =>
+      intro h
+      try simp only [alloc.vec.Vec.clear, bind_ok] at h
+      refine ih _ _ out h hsl expected fun final hlen hfin => hstep final hlen hfin _ ?_
+      rw [← hx]
+      simp [clearRules, hk']
+    | _ =>
+      all_goals
+        intro h
+
+        refine ih _ _ out h hsl expected fun final hlen hfin => hstep final hlen hfin _ ?_
+        rw [← hx]
+        simp [clearRules, hk']
+  · rename_i hge
+    try simp only [bind_ok] at h
+    cases Result.ok_injective h
+    apply hk iter (by rw [hsl])
+    intro j hj hij
+    have : iter.i < iter.slice.len := by simp [Slice.len, hsl]; omega
+    exact absurd this hge
+
+/-- `inductive::without_rules` (`inductive.rs:1723-1731`) drops every recursor's rules. -/
+theorem without_rules_val {recs : Slice env.Decl} {out : alloc.vec.Vec env.Decl}
+    (h : inductive.without_rules recs = ok out) : out.val = recs.val.map clearRules := by
+  unfold inductive.without_rules at h
+  obtain ⟨copied, hcopy, h⟩ := bind_eq_ok h
+  unfold alloc.slice.Slice.to_vec Slice.clone at hcopy
+  obtain ⟨sl, hsl, hcopy⟩ := bind_eq_ok hcopy
+  obtain ⟨l, hl, hsl⟩ := bind_eq_ok hsl
+  have hsame := clone_decls_val _ _ hl
+  cases Result.ok_injective hsl
+  cases Result.ok_injective hcopy
+  simp only [MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter,
+    core.slice.Slice.iter_mut, bind_ok] at h
+  try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+  simp only [bind_ok] at h
+  obtain ⟨res, hloop, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have := without_rules_loop_val recs.val _ _ res hloop (by simpa [Slice.from_val] using hsame)
+    (recs.val.map clearRules) (fun final hlen hfin => by
+      apply List.ext_getElem?
+      intro j
+      by_cases hj : j < recs.val.length
+      · rw [hfin j hj (Nat.zero_le _)]; simp [hj]
+      · have h1 : recs.val.length ≤ j := by omega
+        rw [List.getElem?_eq_none (by rw [hlen]; exact h1), List.getElem?_eq_none (by simpa using h1)])
+  simpa [alloc.vec.Vec.val, alloc.vec.Vec.deref, Slice.from_val] using this
+
+theorem RowOK.clear_rules {t : term.Terms} {ev : env.Environment} {d : env.Decl} (h : RowOK t ev d) :
+    RowOK t ev (clearRules d) := by
+  unfold clearRules
+  split
+  · rename_i i i1 i2 i3 rules b i4 hk
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+    refine ⟨h1, ?_, ?_, ?_, ?_, h6, h7, ?_⟩
+    · intro _ _ hk'; cases hk'
+    · intro _ _ _ _ rules' _ _ r hk' hr; cases hk'; simp [alloc.vec.Vec.new] at hr
+    · intro _ _ _ _ _ _ _ _ _ hk'; cases hk'
+    · intro _ _ _ hk'; cases hk'
+    · intro _ hk'; cases hk'
+  · exact h
+
+/-- `inductive::replace` keeps the environment invariant when the new row is admissible. -/
+theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    {inp inp' : parse.Input} {d : env.Decl}
+    (hE : EnvOK t inp.env ctx rows) (h : inductive.replace inp d = ok inp') (hrow : RowOK t inp.env d) :
+    EnvOK t inp'.env ctx (Function.update rows d.name (some d)) ∧ inp' = { inp with env := inp'.env } := by
+  obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed, hquot⟩ := hrow
+  obtain ⟨htab, hnames, hmap, -⟩ := replace_rows hE.table h
+  have hinp : inp' = { inp with env := inp'.env } := by
+    unfold inductive.replace at h
+    obtain ⟨⟨m1, back⟩, -, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+    obtain ⟨m2, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  have hres' : ∀ text, synthetic.resolve inp'.env ctx text = synthetic.resolve inp.env ctx text := by
+    intro text
+    unfold synthetic.resolve
+    simp only [env.Environment.impl.name_map, hmap]
+  have row : ∀ n d', Function.update rows d.name (some d) n = some d' →
+      (n = d.name ∧ d' = d) ∨ rows n = some d' := by
+    intro n d' hn
+    by_cases e : n = d.name
+    · subst e; simp at hn; exact .inl ⟨rfl, hn.symm⟩
+    · rw [Function.update_of_ne e] at hn; exact .inr hn
+  refine ⟨⟨htab, fun n d' hn => ?_, fun n d' val hints hn hk' => ?_,
+    fun n d' np ni nm nmin rules k' ind r hn hk' hm => ?_,
+    fun n d' np ni ctors rec refl nst all res idx hn hk' => ?_, fun n d' parent cparams fields hn hk' => ?_,
+    fun n d' text hn hc ht => ?_, fun text n ht hr => ?_, fun n d' hn => ?_, hnames ▸ hE.namesWF,
+    fun n d' q hn hk' => ?_⟩, hinp⟩
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hty
+    · exact hE.tyClosed n d' e
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hval val hints hk'
+    · exact hE.valueClosed n d' val hints e hk'
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hrhs np ni nm nmin rules k' ind r hk' hm
+    · exact hE.rhsClosed n d' np ni nm nmin rules k' ind r e hk' hm
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hres np ni ctors rec refl nst all res idx hk'
+    · exact hE.resLevel n d' np ni ctors rec refl nst all res idx e hk'
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hfields parent cparams fields hk'
+    · exact hE.ctorFields n d' parent cparams fields e hk'
+  · rw [hnames] at hc
+    rcases row n d' hn with ⟨rfl, rfl⟩ | e
+    · exact hsafe text hc ht
+    · exact hE.reservedSafe n d' text e hc ht
+  · rw [hres'] at hr
+    rw [hnames]
+    exact hE.reservedNamed text n ht hr
+  · rw [hnames]
+    rcases row n d' hn with ⟨rfl, -⟩ | e
+    · exact hnamed
+    · exact hE.rowsNamed n d' e
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hquot q hk'
+    · exact hE.quotKind n d' q e hk'
+
+/-- `inductive::install_rules` loop (`inductive.rs:1734-1739`): the full recursor rows replace their
+rule-free ones, keeping the environment invariant. -/
+theorem install_rules_loop_ok {t : term.Terms} {ctx : synthetic.Context} :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp res : parse.Input),
+      inductive.install_rules_loop iter inp = ok res →
+      ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ sliceRest iter, RowOK t inp.env d) →
+      res = { inp with env := res.env } ∧ res.env.names = inp.env.names ∧
+        EnvOK t res.env ctx ((sliceRest iter).foldl (fun r d => Function.update r d.name (some d)) rows) := by
+  partial_induct inductive.install_rules_loop
+  intro loop ih iter inp res h rows hE hrows
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    simp only at h
+    cases Result.ok_injective h
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    rw [hnil]
+    exact ⟨rfl, rfl, hE⟩
+  | some d =>
+    have hcons : sliceRest iter = d :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
+    simp only at h
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    have := decl_clone_eq hd1
+    subst d1
+    obtain ⟨inp1, hrep, h⟩ := bind_eq_ok h
+    have hrow := hrows d (by rw [hcons]; exact List.mem_cons_self)
+    obtain ⟨hE1, hinp1⟩ := EnvOK.replace hE hrep hrow
+    obtain ⟨-, hnames, -, -⟩ := replace_rows hE.table hrep
+    obtain ⟨hres, hn2, hE2⟩ := ih iter1 inp1 res h _ hE1 (fun d' hd' => by
+      obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hrows d' (by rw [hcons]; exact List.mem_cons_of_mem _ hd')
+      exact ⟨h1, h2, h3, h4, h5, fun text hc ht => h6 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h7,
+        h8⟩)
+    rw [hcons, List.foldl_cons]
+    refine ⟨?_, by rw [hn2, hnames], hE2⟩
+    rw [hres, hinp1]
+
+/-- `inductive::install_rules` (`inductive.rs:1734-1739`): the full recursor rows replace their rule-free
+ones and the checking store is reset. -/
+theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input}
+    {recs : Slice env.Decl} {rows : U32 → Option env.Decl}
+    (h : inductive.install_rules inp recs = ok inp') (hE : EnvOK t inp.env ctx rows)
+    (hrows : ∀ d ∈ recs.val, RowOK t inp.env d) :
+    inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧
+      EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨inp1, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨st, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hres, hn, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
+  exact ⟨by rw [hres], hn, by simpa [sliceRest] using hE2⟩
+
+#print axioms without_rules_val
+#print axioms install_rules_ok
 
 end Layered.Check
