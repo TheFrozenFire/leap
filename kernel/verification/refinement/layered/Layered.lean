@@ -26,6 +26,7 @@ import Layered.Check.Recursors
 import Layered.Check.ReserveNames
 import Layered.Check.Scoping
 import Layered.Check.Stage1Bridge
+import Layered.Check.Strengthen
 import Layered.Check.TypeFormers
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
