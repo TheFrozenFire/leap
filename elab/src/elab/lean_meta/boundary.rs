@@ -270,6 +270,10 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     match enter_caller_view(rt, meta_ctx, ms_ref, core_ctx, cs_ref, exported, outer.clone()) {
         Ok(mut entered) => {
             entered.records = engine.then(|| super::layers::enter(rt));
+            if engine && !rt.elab().async_realized.is_empty() {
+                let held = super::env::async_realized_in(rt, unsafe { ctor_get(*cell_val(cs_ref), 0) })?;
+                entered.caller_realized = Some(std::mem::replace(&mut rt.elab().caller_realized, held));
+            }
             Ok(entered)
         }
         Err(error) => {
@@ -354,7 +358,7 @@ fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(core_ctx));
     Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx, reduction,
-        outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
+        outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None, caller_realized: None })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -442,6 +446,9 @@ pub(super) struct EnteredMeta {
     branch: Option<crate::meta::BranchState>,
     /// Native records that the callback adds to the caller's Core environment.
     records: Option<super::layers::Entered>,
+    /// The caller's asynchronous realizations before the call (`Elab::caller_realized`), for one whose environment
+    /// holds some of the module's.
+    caller_realized: Option<rustc_hash::FxHashSet<crate::name::Name>>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -450,7 +457,7 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
-        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
+        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None, caller_realized: None })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -462,7 +469,10 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roo
 }
 
 /// Publish against the supplied (owned) entry context, even if a callback changed Lean's current context.
-pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr], m: Obj<lean_rt::views::MetavarContext>) -> R<()> {
+pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, mut old: EnteredMeta, roots: &[Expr], m: Obj<lean_rt::views::MetavarContext>) -> R<()> {
+    if let Some(caller_realized) = old.caller_realized.take() {
+        rt.elab().caller_realized = caller_realized;
+    }
     // The call's Meta traces join the caller's at its end, before the caller's next own trace node.
     emit_meta_traces(rt, old.core_ctx)?;
     let mut roots = std::borrow::Cow::Borrowed(roots);
