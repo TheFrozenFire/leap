@@ -1,5 +1,5 @@
-import Layered.Check.QuoteInv
-import Layered.Nbe.Motives
+import Layered.Check.Replays
+import Layered.Nbe.CTermNames
 
 /-!
 # Strengthening Operational Derivations

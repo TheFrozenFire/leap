@@ -23,11 +23,13 @@ import Layered.Check.ParseSoundness
 import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
 import Layered.Check.Recursors
+import Layered.Check.Replays
 import Layered.Check.ReserveNames
 import Layered.Check.Scoping
 import Layered.Check.Stage1Bridge
 import Layered.Check.Strengthen
 import Layered.Check.TypeFormers
+import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
 import Layered.Nbe.Sound.NatOpEquations

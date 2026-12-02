@@ -1,4 +1,4 @@
-import Layered.Nbe.Judgments
+import Layered.Nbe.CTermNames
 import LeapRefinement.EndStatement.Syntax
 import Metalean.Typing.Defs
 import Metalean.Checker.Value.Val
@@ -103,23 +103,6 @@ structure GenKnownMatch (W : World) (g : GenContextC) : Prop where
   eager_reduce : W.known.eager_reduce = g.resolve `eagerReduce
   and_ : W.known.and = g.resolve `And
 
-/-- All declaration names in a term DAG: every `Node::Const` and every `Node::Proj` owner
-(`ideas/kernel-refinement.md:48`, `expr_ast.rs:11-23`). -/
-inductive CTermNames (node : Std.U32 → Option expr_ast.Node) : Std.U32 → Std.U32 → Prop where
-  | const {e cname us} : node e = some (.Const cname us) → CTermNames node e cname
-  | projOwner {e owner idx recv} : node e = some (.Proj owner idx recv) → CTermNames node e owner
-  | projRecv {e owner idx recv c} : node e = some (.Proj owner idx recv) →
-      CTermNames node recv c → CTermNames node e c
-  | appL {e f a c} : node e = some (.App f a) → CTermNames node f c → CTermNames node e c
-  | appR {e f a c} : node e = some (.App f a) → CTermNames node a c → CTermNames node e c
-  | lamDom {e d b c} : node e = some (.Lam d b) → CTermNames node d c → CTermNames node e c
-  | lamBody {e d b c} : node e = some (.Lam d b) → CTermNames node b c → CTermNames node e c
-  | piDom {e d b c} : node e = some (.Pi d b) → CTermNames node d c → CTermNames node e c
-  | piBody {e d b c} : node e = some (.Pi d b) → CTermNames node b c → CTermNames node e c
-  | letTy {e t v b c} : node e = some (.Let t v b) → CTermNames node t c → CTermNames node e c
-  | letVal {e t v b c} : node e = some (.Let t v b) → CTermNames node v c → CTermNames node e c
-  | letBody {e t v b c} : node e = some (.Let t v b) → CTermNames node b c → CTermNames node e c
-
 mutual
   /-- Declaration names reachable from a `CHead`. -/
   inductive CHeadNames (node : Std.U32 → Option expr_ast.Node) : CHead → Std.U32 → Prop where
@@ -159,30 +142,6 @@ def CValListNames (node : Std.U32 → Option expr_ast.Node) (vs : List CVal) (c 
 def CCtxNames (node : Std.U32 → Option expr_ast.Node) (Δ : Ctx) (c : Std.U32) : Prop :=
   ∃ i l, Δ.locals i = some l ∧
     (CValNames node l.ty c ∨ ∃ e, l.value = some e ∧ CTermNames node e c)
-
-/-- Physical row dependency edge `n ⟶ m` (`ideas/kernel-refinement.md:48`):
-`d.ty`; `Kind.Definition.value` **only** when `d.Safe`; `Kind.Recursor.rules` (`ctor` and `rhs`);
-and inductive/constructor/recursor block metadata (`induct`, `ctors`, `all`). -/
-inductive CRowEdge (W : World) : Std.U32 → Std.U32 → Prop where
-  | ty {n d m} : W.decl n = some d → CTermNames W.node d.ty m → CRowEdge W n m
-  | defVal {n d val hints m} : W.decl n = some d → d.Safe →
-      d.kind = .Definition val hints → CTermNames W.node val m → CRowEdge W n m
-  | recRuleCtor {n d p i mot min rules k ind r} :
-      W.decl n = some d → d.kind = .Recursor p i mot min rules k ind → r ∈ rules.val →
-      CRowEdge W n r.ctor
-  | recRuleRhs {n d p i mot min rules k ind r m} :
-      W.decl n = some d → d.kind = .Recursor p i mot min rules k ind → r ∈ rules.val →
-      CTermNames W.node r.rhs m → CRowEdge W n m
-  | ctorInduct {n d ind p f} :
-      W.decl n = some d → d.kind = .Constructor ind p f → CRowEdge W n ind
-  | recInduct {n d p i mot min rules k ind} :
-      W.decl n = some d → d.kind = .Recursor p i mot min rules k ind → CRowEdge W n ind
-  | indCtor {n d p i ctors rec refl nst all res idx c} :
-      W.decl n = some d → d.kind = .Inductive p i ctors rec refl nst all res idx →
-      c ∈ ctors.val → CRowEdge W n c
-  | indAll {n d p i ctors rec refl nst all res idx m} :
-      W.decl n = some d → d.kind = .Inductive p i ctors rec refl nst all res idx →
-      m ∈ all.val → CRowEdge W n m
 
 /-- Static footprint `foot(K)` (`ideas/kernel-refinement.md:48`): least set containing the
 input key names `K` and `g`'s resolved fixed spellings, closed under `CRowEdge`. -/
