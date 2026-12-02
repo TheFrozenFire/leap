@@ -996,7 +996,8 @@ shared_format_check() {
 # one that synced and has not ended; a job still waiting to sync reads nothing). When that job reads another generation
 # than this process pinned, this process takes that generation instead, when SHA reads it (shared_read_check) and its
 # pin was not handed down (REMOTE_SHARED_GENERATION: a validation's or a bisection's jobs read the one generation; a
-# regeneration's, the live working copy); otherwise it waits for the VM's readers to end before its copy is synced.
+# regeneration's, the live working copy); otherwise it waits for the VM's readers to end before its copy is synced, saying
+# why and what holds the VM as a waiting lease does (lease_wait: a submitted job's status and waiting event).
 # vm_readers ID: whether another slot's job on VM ID reads its copy of the shared data: it synced (remote-run's
 # $R/reading/ID.SLOT) and still holds its slot's lock.
 vm_readers() {
@@ -1014,7 +1015,7 @@ vm_readers() {
 }
 
 shared_adopt() {
-  local id=$1 sha=$2 onvm was fd said=
+  local id=$1 sha=$2 onvm was fd since=$SECONDS wait_said= wait_told= waited=
   while vm_readers "$id"; do
     onvm=$(awk '{print $1}' "$R/shared/$id" 2> /dev/null)
     [ -n "$onvm" ] && [ "$onvm" != "$SHARED_PINNED" ] || return 0
@@ -1031,7 +1032,7 @@ shared_adopt() {
       SHARED_PINNED=$was
       echo "$was" > "$R/pins/$$"
     fi
-    [ -n "$said" ] || { say "another job on $id reads generation $onvm of the shared data; waiting for it to end"; said=1; }
+    lease_wait "$id's copy of the shared data" "another job there reads generation $onvm, which ${sha:0:12} cannot read (or this job's pin was handed down); waiting for it to end" "$id"
     sleep 30
   done
 }
