@@ -535,4 +535,34 @@ theorem clique_member_ok {inp inp' : parse.Input} {d : env.Decl} {all : alloc.ve
 
 #print axioms clique_member_ok
 
+/-! ### Fast declarations -/
+
+theorem nodup_of_dup {s : Slice U32} {b : Bool} (h : parse.has_duplicates s = ok b) (hb : ¬b = true) :
+    s.val.Nodup := by
+  cases b
+  · exact has_duplicates_false h
+  · exact absurd rfl hb
+
+/-- `Input::fast_declaration` (`parse.rs:1638-1690`) reads a safe theorem or definition of the common
+layout: its name is a visible constant, its type and value expressions of the record, its universe
+parameters distinct; a theorem is opaque, a definition has the value as its body and no identity. -/
+theorem fast_declaration_ok {inp : parse.Input} {rest : Slice U8} {d : env.Decl} {value : U32} {thm : Bool}
+    {len : Usize} (hT : IngestTablesOK inp) (hV : VisibleOK inp)
+    (h : parse.Input.fast_declaration inp rest = ok (some (d, value, thm, len))) :
+    TermClosed inp.t d.ty ∧ NameOK inp.env d.name ∧ TermClosed inp.t value ∧ d.unsafe_ = false ∧
+      d.«partial» = false ∧ d.params.val.Nodup ∧
+      ((d.kind = .Opaque ∧ thm = true) ∨ ∃ hints, d.kind = .Definition value hints ∧ d.identity = none) := by
+  unfold parse.Input.fast_declaration at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals
+    refine ⟨indexMap_next_ok hT.2.2 (by assumption), hV _ _ (indexMap_next_ok hT.1 (by assumption))
+      (by assumption), indexMap_next_ok hT.2.2 (by assumption), rfl, rfl,
+      by simpa [vec_deref_val] using nodup_of_dup (s := alloc.vec.Vec.deref _) (by assumption) (by assumption), ?_⟩
+  all_goals first
+    | exact .inl ⟨rfl, (by assumption)⟩
+    | exact .inr ⟨_, rfl, rfl⟩
+
+#print axioms fast_declaration_ok
+
 end Layered.Check
