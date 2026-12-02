@@ -1201,11 +1201,10 @@ impl<'v, 'a> View<'v, 'a> {
         SmallVec::from_slice(us)
     }
 
-    /// Whether `e` mentions a local; only an engine with locals evaluates
-    /// such terms.
+    /// Whether `e` mentions a local.
     #[inline]
     fn has_free(self, e: Expr) -> bool {
-        !self.locals.is_empty() && self.free(e) > 0
+        self.free(e) > 0
     }
 
     #[inline]
@@ -7149,5 +7148,16 @@ mod tests {
         })
         .unwrap();
         i.flush().unwrap();
+    }
+
+    #[test]
+    fn view_has_free_detects_free_locals_when_engine_locals_are_empty() {
+        let mut t = Terms::new();
+        let env = Environment::new();
+        let f0 = t.node(Node::Free(0));
+        let mut en = Engine::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        assert!(en.view().has_free(f0));
+        assert!(en.eval_term(f0).is_err());
+        assert!(en.infer_term(true, f0).is_err());
     }
 }
