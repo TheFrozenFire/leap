@@ -29,7 +29,7 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
     (h : inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
       (np, params, c0) (ck, count, a, b) = ok (.Ok o, ck', s'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) :
-    s' = (np, params, c0) ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+    s' = (np, params, c0) ∧ ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (count = np → o = none) ∧ (count ≠ np → ∃ p, params.val[count.val]? = some p ∧ o = some p) := by
   unfold inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h
   change (if count = np then _ else _) = _ at h
@@ -38,7 +38,7 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
     have h' := Result.ok_injective h
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
     obtain ⟨rfl, rfl, rfl⟩ := h'
-    exact ⟨rfl, G, QuotePost.refl hinv ho, fun _ => rfl, fun hne => absurd heq hne⟩
+    exact ⟨rfl, rfl, G, QuotePost.refl hinv ho, fun _ => rfl, fun hne => absurd heq hne⟩
   · rename_i hne
     obtain ⟨p, hp, h⟩ := bind_eq_ok h
     obtain ⟨pt, hpt, h⟩ := bind_eq_ok h
@@ -54,18 +54,18 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
         | Err _ => cases Result.ok_injective hs1
       · cases Result.ok_injective hs1
     | inl ckB =>
-      have hq0 : ∃ G0, QuotePost rows G Δ ck.en ckB.en G0 := by
+      have hq0 : ∃ G0, QuotePost rows G Δ ck.en ckB.en G0 ∧ ckB.gadgets = ck.gadgets := by
         split at hs1
         · obtain ⟨⟨r0, ckI⟩, hinf, hs1'⟩ := bind_eq_ok hs1
           cases r0 with
           | Err _ => cases Result.ok_injective hs1'
           | Ok _ =>
             cases Result.ok_injective hs1'
-            obtain ⟨G0, hq0, -, -⟩ := infer_sort_post hF hinv ho hinf
-            exact ⟨G0, hq0⟩
+            obtain ⟨G0, hq0, hckI, -⟩ := infer_sort_post hF hinv ho hinf
+            exact ⟨G0, hq0, (congrArg check.Checker.gadgets hckI).trans rfl⟩
         · cases Result.ok_injective hs1
-          exact ⟨G, QuotePost.refl hinv ho⟩
-      obtain ⟨G0, hq0⟩ := hq0
+          exact ⟨G, QuotePost.refl hinv ho, rfl⟩
+      obtain ⟨G0, hq0, hgB⟩ := hq0
       simp only at h
       obtain ⟨⟨rd, ckD⟩, hdq, h⟩ := bind_eq_ok h
       try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -82,8 +82,8 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
           have h' := Result.ok_injective h
           simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
           obtain ⟨rfl, rfl, rfl⟩ := h'
-          obtain ⟨G3, -, -, hp3, -, -, -, -⟩ := checker_defeq_true (engineWorld ckB.en) hq0.outer.pinD2 hq0.inv hdq
-          exact ⟨rfl, G3, hq0.trans (QuotePost.of_engine hq0.outer hp3), fun heq => absurd heq hne,
+          obtain ⟨G3, -, -, hp3, hckD, -, -, -⟩ := checker_defeq_true (engineWorld ckB.en) hq0.outer.pinD2 hq0.inv hdq
+          exact ⟨rfl, ((congrArg check.Checker.gadgets hckD).trans rfl).trans hgB, G3, hq0.trans (QuotePost.of_engine hq0.outer hp3), fun heq => absurd heq hne,
             fun _ => ⟨p, Layered.Nbe.slice_index_usize_eq hp, rfl⟩⟩
 
 #print axioms param_domains_closure_ok
@@ -102,7 +102,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
       ∀ rb, RawTermDenotes (arenaCell self.en.t.scope.nodes) body rb →
       ∀ pqs, List.Forall₂ (VarOK self.en.t.scope.nodes self.en.locals) params.val pqs →
       ∀ m, m ≤ params.val.length → values.val = params.val.take m →
-      ∃ G', QuotePost rows G Δ self.en ck'.en G' := by
+      ck'.gadgets = self.gadgets ∧ ∃ G', QuotePost rows G Δ self.en ck'.en G' := by
   partial_induct check.Checker.telescope_loop
   intro loop ih self next values body out h hnext vs rest ck' hout G Δ hinv ho hmeta rb hrb pqs hps m hm hvals
   subst next hout
@@ -144,7 +144,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
     cases r3 with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok o =>
-      obtain ⟨rfl, G1, hq1, hnone, hsome⟩ := param_domains_closure_ok hF ho3c hqS.inv hqS.outer
+      obtain ⟨rfl, hg3, G1, hq1, hnone, hsome⟩ := param_domains_closure_ok hF ho3c hqS.inv hqS.outer
       have hm1 : ck3.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
       cases o with
       | none =>
@@ -158,7 +158,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
         obtain ⟨hqS2, -⟩ := subst_many_post hF hq1.inv hq1.outer hm1
           (fun hne => by obtain ⟨ad, had⟩ := hq01.locals; rw [had]; simp [hloc hne])
           (hrb.mono hq01.xN) (hargs.imp fun _ _ h => h.mono hq01.xN) hsm2
-        exact ⟨G1, hq01.trans hqS2⟩
+        exact ⟨hg3, G1, hq01.trans hqS2⟩
       | some v =>
         simp only at h
         obtain ⟨values1, hv1, h⟩ := bind_eq_ok h
@@ -170,10 +170,10 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
         rw [hlv] at hp
         obtain ⟨hlt, hpe⟩ := List.getElem?_eq_some_iff.mp hp
         have hq01 := hqS.trans hq1
-        obtain ⟨G', hq'⟩ := ih _ _ _ _ _ h rfl vs rest ck' rfl G1 Δ hq1.inv hq1.outer hm1 rb1
+        obtain ⟨hg', G', hq'⟩ := ih _ _ _ _ _ h rfl vs rest ck' rfl G1 Δ hq1.inv hq1.outer hm1 rb1
           (hrb1.mono hq01.xN) pqs (hps.imp fun _ _ hv => hv.grow hq01.xN hq01.locals) (m + 1) (by omega)
           (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpe]; rfl)
-        exact ⟨G', hq01.trans hq'⟩
+        exact ⟨hg'.trans hg3, G', hq01.trans hq'⟩
   | _ =>
     all_goals
       obtain ⟨⟨rest0, t⟩, hsm, h⟩ := bind_eq_ok h
@@ -182,7 +182,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
       obtain ⟨hqS, -⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
-      exact ⟨G, hqS⟩
+      exact ⟨rfl, G, hqS⟩
 
 include hF in
 /-- `inductive::check_ctor_param_domains` loop (`inductive.rs:1131-1150`): every constructor's walk
@@ -195,7 +195,7 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
       (∀ c ∈ sliceRest iter, c.d.ty.val < arenaLen ck.en.t.scope.nodes) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs →
-      ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+      ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
   partial_induct inductive.check_ctor_param_domains_loop
   intro loop ih iter ck out h ck' hout G Δ hinv ho hmeta htys pqs hps
   subst hout
@@ -206,7 +206,7 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
   | none =>
     simp only at h
     cases (Prod.mk.inj (Result.ok_injective h)).2
-    exact ⟨G, QuotePost.refl hinv ho⟩
+    exact ⟨rfl, G, QuotePost.refl hinv ho⟩
   | some c =>
     simp only at h
     obtain ⟨⟨r, ck1⟩, htel, h⟩ := bind_eq_ok h
@@ -222,13 +222,13 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
         | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
       obtain ⟨rc, hrc⟩ := ho.decodes (htys c hc)
       unfold check.Checker.telescope at htel
-      obtain ⟨G1, hq1⟩ := param_domains_tele_loop_ok hF np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
+      obtain ⟨hg1, G1, hq1⟩ := param_domains_tele_loop_ok hF np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
         hmeta rc hrc pqs hps 0 (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
-      obtain ⟨G', hq'⟩ := ih iter1 ck1 _ h ck' rfl G1 Δ hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
+      obtain ⟨hg', G', hq'⟩ := ih iter1 ck1 _ h ck' rfl G1 Δ hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
         (fun c' hc' => lt_of_lt_of_le (htys c' (by rw [hrest] at hc'; exact List.mem_of_mem_tail hc'))
           (arenaLen_le_of_extends ho.store.terms.nodesWF hq1.outer.store.terms.nodesWF hq1.xN))
         pqs (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
-      exact ⟨G', hq1.trans hq'⟩
+      exact ⟨hg'.trans hg1, G', hq1.trans hq'⟩
 
 include hF in
 /-- `inductive::check_ctor_param_domains` (`inductive.rs:1131-1150`) keeps the checker invariant. -/
@@ -238,7 +238,7 @@ theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (htys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+    ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
   unfold inductive.check_ctor_param_domains at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
@@ -259,14 +259,15 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (htys : ∀ ind ∈ inds.val, ind.d.ty.val < arenaLen ck.en.t.scope.nodes)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
-    (hparams : params.val = [])
+    (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.check_formers_and_domains ck inds ctors np params = ok out) :
     ∀ res ils, out.1 = .Ok (res, ils) →
       ∃ G' ul, QuotePost rows G Δ ck.en out.2.1.en G' ∧ LvlEval (arenaCell out.2.1.en.t.u.levels) res ul ∧
         (∀ ind ∈ inds.val,
-          FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.2 np.val
+          FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2 np.val
             ind.d.ty (np.val + ind.indices.val) ul) ∧
         (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs) ∧
+        GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length := by
   intro res ils hout
   unfold inductive.check_formers_and_domains at h
@@ -282,15 +283,17 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     | Err _ => cases Result.ok_injective h; cases hout
     | Ok _ =>
       cases Result.ok_injective h
-      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun⟩, hlen, hils⟩ :=
-        check_type_formers_ok hF hinv ho hmeta htys hparams htf res ils hout
+      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun⟩, hgI1, hmono1, hlen, hils⟩ :=
+        check_type_formers_ok hF hinv ho hmeta htys hparams hgI htf res ils hout
       have hq01 := hq1
-      obtain ⟨G2, hq2⟩ := check_ctor_param_domains_ok hF hpd hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
+      obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hF hpd hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
         (fun c hc => lt_of_lt_of_le (hctys c hc)
           (arenaLen_le_of_extends ho.store.terms.nodesWF hq1.outer.store.terms.nodesWF hq1.xN))
         (by simpa [alloc.vec.Vec.deref] using hrun.1)
       refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
-        hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _), ⟨pqs, hrun.grow hq2.xN hq2.locals⟩, hlen, hils⟩
+        hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
+        ⟨pqs, hrun.grow hq2.xN hq2.locals⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
+        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils⟩
 
 #print axioms check_formers_and_domains_ok
 

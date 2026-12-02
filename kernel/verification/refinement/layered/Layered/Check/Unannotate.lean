@@ -166,24 +166,29 @@ theorem unannotated_loop_ok :
 domain, and only the checker's gadget cache changes. -/
 theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : InMemoryArenaWF ck.en.t.scope.nodes)
     (h : inductive.unannotated ck ty = ok (e, ck')) :
-    ∃ g : inductive.Gadgets, ck' = { ck with gadgets := some g } ∧
+    ∃ g : inductive.Gadgets, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
+      (ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) ∧
       ∀ raw, RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty raw →
         ∃ raw', RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   unfold inductive.unannotated at h
   obtain ⟨⟨g, gadgets⟩, hg, h⟩ := bind_eq_ok h
-  have hgg : gadgets = g := by
+  have hgg : gadgets = g ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
+      (ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) := by
     split at hg
-    · obtain ⟨g1, _, hg⟩ := bind_eq_ok hg
+    · rename_i hn
+      obtain ⟨g1, hf, hg⟩ := bind_eq_ok hg
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
-      rfl
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
-      rfl
+      exact ⟨rfl, fun g0 h0 => (by rw [hn] at h0; cases h0), fun _ => hf⟩
+    · rename_i g1 hs
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
+      exact ⟨rfl, fun g0 h0 => (by rw [hs] at h0; exact Option.some.inj h0), fun h0 => (by rw [hs] at h0; cases h0)⟩
+  obtain ⟨hgg, hsome, hnone⟩ := hgg
   subst hgg
   simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact ⟨gadgets, rfl, fun raw hraw => unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+  exact ⟨gadgets, rfl, hsome, hnone, fun raw hraw => unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
     _ _ _ _ _ hr hw raw hraw⟩
 
 #print axioms unannotated_ok
@@ -359,5 +364,35 @@ theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : ter
     · rw [← hm] at ho3; exact gadget_find_call_ok hrows hwn hwl ho3
 
 #print axioms gadgets_find_ok
+
+/-- The gadgets a checker caches have Lean's canonical definitions over the rows `rows` and the terms `t`. -/
+def GadgetsInv (t : term.Terms) (rows : U32 → Option env.Decl) (gs : Option inductive.Gadgets) : Prop :=
+  ∀ g, gs = some g → GadgetsOK t rows g
+
+theorem GadgetsInv.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs : Option inductive.Gadgets}
+    (h : GadgetsInv t rows gs) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsInv t' rows gs := fun g hg =>
+  let ⟨hu, hb⟩ := h g hg
+  ⟨fun n hm => (hu n hm).mono hn hl (fun _ _ h => h), fun n hm => (hb n hm).mono hn hl (fun _ _ h => h)⟩
+
+/-- `inductive::unannotated` keeps the cached gadgets canonical: a cached gadget set is kept, and a
+missing one is found by `Gadgets::find` over the checker's rows. -/
+theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 → Option env.Decl}
+    (hrows : EnvRows ck.en.env rows) (hwn : InMemoryArenaWF ck.en.t.scope.nodes)
+    (hwl : InMemoryArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (h : inductive.unannotated ck ty = ok (e, ck')) :
+    ∃ g, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
+      GadgetsInv ck.en.t rows (some g) ∧
+      ∀ raw, RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty raw →
+        ∃ raw', RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw' ∧
+          Unannotates g.unary.val g.binary.val raw raw' := by
+  obtain ⟨g, rfl, hsome, hnone, hun⟩ := unannotated_ok hwn h
+  refine ⟨g, rfl, hsome, fun g' hg' => ?_, hun⟩
+  cases Option.some.inj hg'
+  cases hgs : ck.gadgets with
+  | none => exact gadgets_find_ok hrows hwn hwl (hnone hgs)
+  | some g0 => rw [hsome g0 hgs]; exact hg g0 hgs
+
+#print axioms unannotated_gadgets
 
 end Layered.Check

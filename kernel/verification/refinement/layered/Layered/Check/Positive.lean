@@ -306,7 +306,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
             simp only at hs2
             obtain ⟨⟨a1, ckg⟩, hun, hs2⟩ := bind_eq_ok hs2
             simp only [Aeneas.Std.uncurry_apply_pair] at hs2
-            obtain ⟨g, rfl, hunr⟩ := unannotated_ok hok1.terms.nodesWF hun
+            obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hok1.terms.nodesWF hun
             obtain ⟨A1, hA1, hUn⟩ := hunr ra hra
             obtain ⟨⟨r1, ck2⟩, hcl, hs2⟩ := bind_eq_ok hs2
             simp only [Aeneas.Std.uncurry_apply_pair] at hs2

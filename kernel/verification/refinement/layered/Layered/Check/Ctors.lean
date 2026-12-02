@@ -540,7 +540,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
           obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
           obtain ⟨⟨a1, ckC⟩, hun, h⟩ := bind_eq_ok h
           try simp only [Aeneas.Std.uncurry_apply_pair] at h
-          obtain ⟨g, rfl, hunr⟩ := unannotated_ok hqB.outer.store.terms.nodesWF hun
+          obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hqB.outer.store.terms.nodesWF hun
           obtain ⟨⟨x, ckD⟩, hloc, h⟩ := bind_eq_ok h
           try simp only [Aeneas.Std.uncurry_apply_pair] at h
           obtain ⟨ra1, hra1, hUn⟩ := hunr ra (ha.mono hqB.xN)

@@ -2693,7 +2693,7 @@ chosen WHNF reducts `(w, s)` and `TeleStepsClean` walk on binder list `xs` with 
 free-variable/name cleanliness and binder distinctness (without universally quantifying over
 unrelated convertible handles in the arena). -/
 def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
-    (en : nbe.Engine) (params : alloc.vec.Vec U32) (K : U32 → Prop)
+    (en : nbe.Engine) (gs : Option inductive.Gadgets) (params : alloc.vec.Vec U32) (K : U32 → Prop)
     (ty : U32) (np : Nat) (xs : List (U32 × U32)) (ul : Lvl) : Prop :=
   ∃ τ u w tyF s l,
     Replays W T Δ (.infer .full CEnv.empty ty τ) ∧
@@ -2705,7 +2705,7 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
       (∀ c, (CTermNames W.node tyF c ∨ CTermNames W.node s c) → K c))) ∧
     arenaCell en.t.scope.nodes s.val = some (.«Sort» l) ∧
     LvlEval (arenaCell en.t.u.levels) l ul ∧
-    (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) ∧
+    (∀ k (hk : k < xs.length), BinderFact W T Δ en gs params np k (xs[k]'hk)) ∧
     (∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
       ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' →
         (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
@@ -2717,11 +2717,11 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
 
 /-- Every `FormerCertClean` certificate forgets to a `TypeFormers.FormerCert` certificate. -/
 theorem FormerCertClean.toFormerCert {W : World} {T : LocalTable} {Δ : Ctx}
-    {en : nbe.Engine} {params : alloc.vec.Vec U32} {K : U32 → Prop}
+    {en : nbe.Engine} {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {K : U32 → Prop}
     {ty : U32} {np n : Nat} {xs : List (U32 × U32)} {ul : Lvl}
     (hLen : xs.length = n)
-    (h : FormerCertClean W T Δ en params K ty np xs ul) :
-    FormerCert W T Δ en params np ty n ul := by
+    (h : FormerCertClean W T Δ en gs params K ty np xs ul) :
+    FormerCert W T Δ en gs params np ty n ul := by
   obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, hqs, _⟩ := h
   exact ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW.imp id And.left, hTS.toTeleSteps, hLen,
     hS.imp id And.left, hCs, hLv, hBfs, hqs⟩
@@ -2736,7 +2736,7 @@ every `TeleStepsClean.pi`, and final `ensure_sort` `tyF ↦ s`) via
 - `BinderFact` and per-binder `(φ_k, ρ_k, ExprDenotes)` correspondence to
   `Metalean.Ctx.entry Δ_params` (for `mutual_params_ctxEquiv`). -/
 theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx}
-    {en : nbe.Engine} {params : alloc.vec.Vec U32} {np ni : Nat} {ty : U32}
+    {en : nbe.Engine} {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {np ni : Nat} {ty : U32}
     {xs : List (U32 × U32)} {ul : Lvl}
     (hSubW : WorldSubClosed W W (fun _ => false))
     (hkm : GenKnownMatch W g)
@@ -2751,7 +2751,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (hLsrc : ∀ u : U32, L.srcLevels u.val = arenaCell en.t.u.levels u.val)
     (hLen : xs.length = np + ni)
-    (hfc : FormerCertClean W T Δ en params K ty np xs ul)
+    (hfc : FormerCertClean W T Δ en gs params K ty np xs ul)
     (d : Nat)
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → K c)
@@ -2792,7 +2792,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       (∀ k (hk : k < np) (xi : U32),
         arenaCell en.t.scope.nodes (xs[k]'(by omega)).1.val = some (.Free xi) →
         φ_params xi = some ⟨k, hk⟩ ∧ ρ_params.loc xi.val = some (.var ⟨k, hk⟩)) ∧
-      (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) ∧
+      (∀ k (hk : k < xs.length), BinderFact W T Δ en gs params np k (xs[k]'hk)) ∧
       (∀ k (hk : k < np),
         let Δ_pre : Metalean.Ctx L.ζ L.ps.length 0 k :=
           (splitTele0 (p := k) (q := np - k) (Δ_params.castEnd (by omega))).1

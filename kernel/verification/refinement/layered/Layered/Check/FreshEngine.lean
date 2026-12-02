@@ -287,12 +287,13 @@ theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx 
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (h : check.Checker.with_safety t ev ctx s params unsafe_ = ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ nbe.Known.new ev ctx = ok ck.en.known ∧
-      ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧ ck.en.locals.val = [] := by
+      ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧ ck.en.locals.val = [] ∧ ck.gadgets = none := by
   unfold check.Checker.with_safety at h
   obtain ⟨store1, -, h⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact engine_new_fields hnew
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := engine_new_fields hnew
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, rfl⟩
 
 /-- `Checker::with_safety` after earlier work on an engine `M`: over terms and an environment that
 extend `M`'s, the checker's engine satisfies `Inv` and `OuterOK` in a world extending `M`'s. -/
@@ -316,7 +317,7 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
       ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = M.known ∧
       ck.en.locals.val = [] ∧ ck.en.«meta».val = [] ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧
       Δ.partial_ = false ∧ ck.gadgets = none := by
-  obtain ⟨ht, hev, hctx, hknew, -, -, -⟩ := checker_with_safety_fields h
+  obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
   have hkn' : ck.en.known = M.known := Result.ok_injective (hknew.symm.trans hkn)
   have hW : WorldOf t ev M.known (engineWorld ck.en) := fun en ht' hev' hc' hk' =>
     engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)

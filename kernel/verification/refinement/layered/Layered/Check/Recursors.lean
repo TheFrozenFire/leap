@@ -144,7 +144,7 @@ theorem binder_locals_loop_ok :
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, h⟩ := bind_eq_ok h
       try simp only [Aeneas.Std.uncurry_apply_pair] at h
-      obtain ⟨g, rfl, hunr⟩ := unannotated_ok hq1.outer.store.terms.nodesWF hun
+      obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hq1.outer.store.terms.nodesWF hun
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, h⟩ := bind_eq_ok h
       try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -383,7 +383,7 @@ theorem index_locals_loop_ok :
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, hs⟩ := bind_eq_ok hs
       try simp only [Aeneas.Std.uncurry_apply_pair] at hs
-      obtain ⟨g, rfl, hunr⟩ := unannotated_ok hq1.outer.store.terms.nodesWF hun
+      obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hq1.outer.store.terms.nodesWF hun
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, hs⟩ := bind_eq_ok hs
       try simp only [Aeneas.Std.uncurry_apply_pair] at hs
@@ -965,7 +965,7 @@ theorem tele_fields_loop_ok :
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     obtain ⟨⟨a1, ckU⟩, hun, ho3c⟩ := bind_eq_ok ho3c
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
-    obtain ⟨g, rfl, hunr⟩ := unannotated_ok hqS.outer.store.terms.nodesWF hun
+    obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hqS.outer.store.terms.nodesWF hun
     obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     cases r1 with
@@ -1087,7 +1087,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
       scalar_tac
     obtain ⟨⟨a1, ckU⟩, hun, ho3c⟩ := bind_eq_ok ho3c
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
-    obtain ⟨g, rfl, hunr⟩ := unannotated_ok hqS.outer.store.terms.nodesWF hun
+    obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hqS.outer.store.terms.nodesWF hun
     obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
     try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     cases r1 with
