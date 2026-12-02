@@ -1239,6 +1239,86 @@ inductive PeelTeleReads (L : LogicalWorld) :
       ExprProjTeleOK L.E L.B L.nodes v V →
       PeelTeleReads L (bs ++ [.inr (t, v)]) (Ξ.snocLet A V)
 
+theorem rawTermDenotes_congr {n₁ n₂ : Nat → Option expr_ast.Node} (h : ∀ u : U32, n₁ u.val = n₂ u.val)
+    {e : U32} {r : RawTerm} (hr : RawTermDenotes n₁ e r) : RawTermDenotes n₂ e r := by
+  induction hr with
+  | bound hc => exact .bound (by rw [← h]; exact hc)
+  | free hc => exact .free (by rw [← h]; exact hc)
+  | sort hc => exact .sort (by rw [← h]; exact hc)
+  | const hc => exact .const (by rw [← h]; exact hc)
+  | app hc _ _ ih1 ih2 => exact .app (by rw [← h]; exact hc) ih1 ih2
+  | lam hc _ _ ih1 ih2 => exact .lam (by rw [← h]; exact hc) ih1 ih2
+  | pi hc _ _ ih1 ih2 => exact .pi (by rw [← h]; exact hc) ih1 ih2
+  | letE hc _ _ _ ih1 ih2 ih3 => exact .letE (by rw [← h]; exact hc) ih1 ih2 ih3
+  | proj hc _ ih => exact .proj (by rw [← h]; exact hc) ih
+  | natLit hc => exact .natLit (by rw [← h]; exact hc)
+  | strLit hc => exact .strLit (by rw [← h]; exact hc)
+
+theorem OpenedBinders.congr {n₁ n₂ : Nat → Option expr_ast.Node} (h : ∀ u : U32, n₁ u.val = n₂ u.val) :
+    ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
+      {zs : List (U32 × Option U32)},
+      OpenedBinders n₁ args p bs ids zs → OpenedBinders n₂ args p bs ids zs
+  | _, _, [], [], [], _ => trivial
+  | _, _, .inl _ :: _, _ :: _, _ :: _, ⟨hi, ⟨hz, rt, h1, h2⟩, hr⟩ =>
+    ⟨hi, ⟨hz, rt, rawTermDenotes_congr h h1, rawTermDenotes_congr h h2⟩, OpenedBinders.congr h hr⟩
+  | _, _, .inr _ :: _, _ :: _, _ :: _, ⟨hi, ⟨rt, rv, v1, hz, h1, h2, h3, h4⟩, hr⟩ =>
+    ⟨hi, ⟨rt, rv, v1, hz, rawTermDenotes_congr h h1, rawTermDenotes_congr h h2, rawTermDenotes_congr h h3, rawTermDenotes_congr h h4⟩, OpenedBinders.congr h hr⟩
+
+theorem peelWrittenBinders_congr {n₁ n₂ : Nat → Option expr_ast.Node} (h : ∀ u : U32, n₁ u.val = n₂ u.val) :
+    ∀ (k : Nat) (e : U32), peelWrittenBinders n₁ k e = peelWrittenBinders n₂ k e
+  | 0, _ => rfl
+  | k + 1, e => by
+    unfold peelWrittenBinders
+    rw [h e]
+    cases n₂ e.val with
+    | none => rfl
+    | some nd => cases nd <;> simp [peelWrittenBinders_congr h k]
+
+theorem peelWrittenBinders_raw {nodes : Nat → Option expr_ast.Node} :
+    ∀ (k : Nat) {e body : U32} {bs : List (U32 ⊕ (U32 × U32))} {te : RawTerm},
+      peelWrittenBinders nodes k e = some (bs, body) → RawTermDenotes nodes e te →
+      ∃ tb, RawTermDenotes nodes body tb
+  | 0, _, _, _, te, h, he => by
+    simp only [peelWrittenBinders, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    exact ⟨te, he⟩
+  | k + 1, e, body, bs, te, h, he => by
+    unfold peelWrittenBinders at h
+    cases hc : nodes e.val with
+    | none => rw [hc] at h; cases h
+    | some nd =>
+      rw [hc] at h
+      cases nd with
+      | Lam t b =>
+        obtain ⟨⟨q1, q2⟩, hq, hqe⟩ := Option.map_eq_some_iff.mp h
+        obtain ⟨_, _, -, -, hrb⟩ := rtd_lam_of_cell hc he
+        simp only [Prod.mk.injEq] at hqe
+        obtain ⟨-, rfl⟩ := hqe
+        exact peelWrittenBinders_raw k hq hrb
+      | Let t v b =>
+        obtain ⟨⟨q1, q2⟩, hq, hqe⟩ := Option.map_eq_some_iff.mp h
+        obtain ⟨_, _, _, -, -, -, hrb⟩ := rtd_let_of_cell hc he
+        simp only [Prod.mk.injEq] at hqe
+        obtain ⟨-, rfl⟩ := hqe
+        exact peelWrittenBinders_raw k hq hrb
+      | _ => cases h
+
+theorem PeelTeleReads.length {L : LogicalWorld} {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat}
+    {Ξ : LocalTele L.ζ L.ps.length k m} (h : PeelTeleReads L bs Ξ) : bs.length = k := by
+  induction h with
+  | nil => rfl
+  | snocVar _ _ _ ih => simp [ih]
+  | snocLet _ _ _ _ _ ih => simp [ih]
+
+theorem freeArgs_eq {nodes : Nat → Option expr_ast.Node} :
+    ∀ {xs ids : List U32} {fs : List RawTerm},
+      List.Forall₂ (fun (x i : U32) => nodes x.val = some (.Free i)) xs ids →
+      List.Forall₂ (RawTermDenotes nodes) xs fs → fs = ids.map .free
+  | [], [], [], .nil, .nil => rfl
+  | _ :: _, _ :: _, _ :: _, .cons hx hxs, .cons hf hfs => by
+    rw [freeArgs_eq hxs hfs, RawTermDenotes.functional hf (.free hx)]
+    rfl
+
 open Layered.Nbe.Physical in
 /-- The locals `open` creates for a well-formed telescope are valid in the telescope's context: each
 local slot `p` stands for the telescope's variable `p`, a λ entry as a context variable and a let entry
