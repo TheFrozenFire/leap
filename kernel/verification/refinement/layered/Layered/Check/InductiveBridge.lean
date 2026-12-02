@@ -2706,6 +2706,9 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
     arenaCell en.t.scope.nodes s.val = some (.«Sort» l) ∧
     LvlEval (arenaCell en.t.u.levels) l ul ∧
     (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) ∧
+    (∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
+      ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np ≤ k' → k < k' →
+        (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
     (∀ (k : Nat) (hk : k < xs.length),
       ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
         (∀ (j : Nat) (hj : j < k),
@@ -2719,9 +2722,9 @@ theorem FormerCertClean.toFormerCert {W : World} {T : LocalTable} {Δ : Ctx}
     (hLen : xs.length = n)
     (h : FormerCertClean W T Δ en params K ty np xs ul) :
     FormerCert W T Δ en params np ty n ul := by
-  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, _⟩ := h
+  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, hqs, _⟩ := h
   exact ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW.imp id And.left, hTS.toTeleSteps, hLen,
-    hS.imp id And.left, hCs, hLv, hBfs⟩
+    hS.imp id And.left, hCs, hLv, hBfs, hqs⟩
 
 /-- **`FormerCertClean` → `Metalean.TeleWF` + `TypeEq` + Parameter & Index Correspondence:**
 starts from `LocalsPartialOK` on `VarMap.empty`, strengthens every `WhnfCert` step (`ty ↦ w`,
@@ -2809,7 +2812,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
       (L.E[.nil] ⊢ ty' ≡ (Δ_params ++ Δ_idx).pi (.sort lv) typ) := by
   classical
-  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, hxsFresh⟩ := hfc
+  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, -, hxsFresh⟩ := hfc
   have hNilOK : L.E[(.nil : Metalean.Ctx L.ζ L.ps.length 0 0)] ⊢ ok := .nil
   have hSub0 : SubstEquiv L.E .nil Subst.id (varTele (.nil : Metalean.Ctx L.ζ L.ps.length 0 0)).letSubst := by
     rw [varTele_letSubst]; exact fun _ => .inl rfl
