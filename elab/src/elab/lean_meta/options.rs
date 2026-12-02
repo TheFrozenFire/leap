@@ -456,9 +456,6 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     }
     let exporting = rt.elab().replace_exporting(env::exporting(env));
     let held = if engine && !rt.elab().async_realized.is_empty() { env::async_realized_in(rt, env)? } else { Default::default() };
-    if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() && !rt.elab().async_realized.is_empty() {
-        eprintln!("[with_core] engine {engine} async_realized {} held {}", rt.elab().async_realized.len(), held.len());
-    }
     let caller_realized = std::mem::replace(&mut rt.elab().caller_realized, held);
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
