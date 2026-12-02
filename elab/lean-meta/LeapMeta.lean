@@ -3401,9 +3401,15 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
     throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
   -- An environment Lean code went back to, from before some of the records were logged, holds those of them its
   -- entries have.
-  let entries := (← records (e.top e.size)).map (·.1)
+  -- Each held record takes back one of `env`'s entries of it, as many as `env` has: an extension that keeps an
+  -- entry once (`extraModUses`) holds one for records logged twice.
+  let mut entries : Std.HashMap String Nat := {}
+  for (r, _) in ← records (e.top e.size) do
+    entries := entries.insert r (entries.getD r 0 + 1)
   for (r, _) in ← records held do
-    unless entries.contains r do continue
+    let k := entries.getD r 0
+    if k == 0 then continue
+    entries := entries.insert r (k - 1)
     let some i := out.findIdx? (·.1 == r)
       | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
     out := out.eraseIdx! i
