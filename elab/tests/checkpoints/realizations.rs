@@ -377,3 +377,11 @@ fn imported_partial_fixpoint_eq_def_non_prefix_and_mutual() {
 fn linter_realized_congr_simp_is_a_theorem() {
     check_project(&[("CompPoly", include_str!("../fixtures/flexible_linter_congr_simp.lean"))]);
 }
+
+/// A realization the native elaborator replays after Lean code's `evalExpr` added its `_tmp` to the environment after
+/// import (`importEnv?`) and went back extends the declaration's constants epoch, not that dropped branch: the constants
+/// Lean code added before stay in view of the declaration and the kernel.
+#[test]
+fn replay_after_eval_in_import_env() {
+    check_project(&[("CompPoly", include_str!("../fixtures/eval_import_env_replay.lean"))]);
+}
