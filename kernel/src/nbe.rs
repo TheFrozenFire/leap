@@ -4248,13 +4248,30 @@ impl<'a> Engine<'a> {
         if sn != n {
             return Err(self.projection_error(s, n, i, "projection structure name mismatch"));
         }
+        let d = self.view().decl(n)?;
+        if check {
+            if d.unsafe_ && !self.unsafe_ {
+                return Err(format!(
+                    "invalid declaration, it uses unsafe declaration '{}'",
+                    self.view().name(n)
+                )
+                .into());
+            }
+            if d.partial && !self.unsafe_ {
+                return Err(format!(
+                    "invalid declaration, safe declaration must not contain partial declaration '{}'",
+                    self.view().name(n)
+                )
+                .into());
+            }
+        }
         let Kind::Inductive {
             params,
             indices,
             ref ctors,
             result,
             ..
-        } = self.view().decl(n)?.kind
+        } = d.kind
         else {
             return Err(self.projection_error(s, n, i, "projection from non-inductive"));
         };
@@ -7256,5 +7273,81 @@ mod tests {
         assert!(!en.fields_are_proofs(v_bad_tele).unwrap());
         assert!(!en.fields_are_proofs(v_bad_sort).unwrap());
         assert!(en.fields_are_proofs(v_good_tele).unwrap());
+    }
+
+    #[test]
+    fn projection_type_rejects_unsafe_or_partial_owner_in_safe_scope() {
+        for (owner_unsafe, owner_partial) in [(true, false), (false, true)] {
+            let mut t = Terms::new();
+            let mut env = Environment::new();
+            let one = t.succ(0);
+            let type0 = t.node(Node::Sort(one));
+            let ind = env.str_name(0, "BadStruct");
+            let ctor = env.str_name(ind, "mk");
+            let x = env.str_name(0, "x");
+            env.insert(Decl {
+                name: ind,
+                params: vec![],
+                ty: type0,
+                kind: Kind::Inductive {
+                    params: 0,
+                    indices: 0,
+                    ctors: vec![ctor],
+                    recursive: false,
+                    reflexive: false,
+                    nested: 0,
+                    result: one,
+                    block: vec![ind],
+                    index_levels: vec![],
+                },
+                unsafe_: owner_unsafe,
+                partial: owner_partial,
+                identity: None,
+            });
+            let ind_e = t.constant(ind, &[]);
+            let ctor_ty = t.node(Node::Pi(type0, ind_e));
+            env.insert(Decl {
+                name: ctor,
+                params: vec![],
+                ty: ctor_ty,
+                kind: Kind::Constructor { induct: ind, params: 0, fields: 1 },
+                unsafe_: owner_unsafe,
+                partial: owner_partial,
+                identity: None,
+            });
+            env.insert(Decl {
+                name: x,
+                params: vec![],
+                ty: ind_e,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            });
+            let x_e = t.constant(x, &[]);
+            let mut safe_en = Engine::with_safety(
+                t.clone(),
+                &env,
+                &crate::synthetic::Context::LIVE,
+                Store::default(),
+                vec![],
+                false,
+            );
+            let sv = safe_en.eval_term(x_e).unwrap();
+            let stv = safe_en.eval_term(ind_e).unwrap();
+            assert!(safe_en.projection_type(sv, stv, ind, 0, true).is_err());
+
+            let mut unsafe_en = Engine::with_safety(
+                t,
+                &env,
+                &crate::synthetic::Context::LIVE,
+                Store::default(),
+                vec![],
+                true,
+            );
+            let sv = unsafe_en.eval_term(x_e).unwrap();
+            let stv = unsafe_en.eval_term(ind_e).unwrap();
+            assert!(unsafe_en.projection_type(sv, stv, ind, 0, true).is_ok());
+        }
     }
 }
