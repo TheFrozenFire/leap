@@ -95,7 +95,7 @@ def verus(out, failures):
 
 
 STOCK_OLEAN_CASES = ['convert', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
-                     'fault-install', 'mathlib']
+                     'fault-install', 'mathlib', 'lsp-never', 'lsp-always']
 
 
 def stock_olean(out, failures):

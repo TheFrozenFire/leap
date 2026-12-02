@@ -21,6 +21,10 @@ pub struct Plan {
     /// no stand-in and nothing built over one.
     #[serde(default, rename = "leapOnly")]
     pub leap_only: bool,
+    /// Reuse cached artifacts and convert existing up-to-date stock `.olean` files only (`leap build --olean-only`):
+    /// modules without a cache hit or usable stock `.olean` are not elaborated from source.
+    #[serde(default, rename = "oleanOnly")]
+    pub olean_only: bool,
     /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
     #[serde(default, rename = "customTargets")]
     pub custom_targets: Vec<CustomTarget>,

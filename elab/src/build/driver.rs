@@ -280,12 +280,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
-    let (mut settings, leap_only) = match inputs {
-        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false),
+    let (mut settings, leap_only, olean_only) = match inputs {
+        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false, false),
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
             crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            (rows.settings(), rows.leap_only)
+            (rows.settings(), rows.leap_only, rows.olean_only)
         }
     };
     #[derive(serde::Deserialize)]
@@ -769,6 +769,14 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     cache.record(key, &cx.artifacts.hash(k), "", &[], &layout.files[k], &cx.artifacts.dir);
                 }
                 Status::Built { compared: None }
+            } else if olean_only {
+                Status::Failed {
+                    stage: "olean".into(),
+                    command: None,
+                    line: None,
+                    kind: None,
+                    reason: "no up-to-date stock .olean (from-source build disabled)".into(),
+                }
             } else {
                 recovery.enter(m, Phase::Build);
                 // Messages Lean code logged outside a module's commands are not the module's.

@@ -106,3 +106,127 @@ build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 [ $code = 0 ] && [ "$n" -gt 0 ] && [ "$n" = "$all" ]
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted"
+
+# LSP end-to-end on a `lake build`-only workspace: open Tiny/B.lean via `leap serve` and wait for fileProgress.
+lsp_open() {
+  local name=$1 dir=$2 mode=$3 home=$w/home-${HOME_NAME:-$1}
+  mkdir -p "$home/.cache/leap/toolchains"
+  ln -sfn "$set" "$home/.cache/leap/toolchains/leanprover--lean4---v4.35.0"
+  HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    python3 - "$BIN" "$dir" "$mode" > "$out/$name.log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+
+bin_path, ws_dir, mode = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
+b_path = ws_dir / "Tiny" / "B.lean"
+b_uri = b_path.as_uri()
+b_text = b_path.read_text()
+
+proc = subprocess.Popen(
+    ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+    cwd=str(ws_dir),
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
+
+def send(msg):
+    body = json.dumps(msg).encode("utf-8")
+    proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    proc.stdin.flush()
+
+def recv(deadline):
+    rem = deadline - time.time()
+    if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+        return None
+    headers = {}
+    while True:
+        line = proc.stdout.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        k, _, v = line.decode("ascii", "replace").partition(":")
+        headers[k.strip().lower()] = v.strip()
+    n = int(headers.get("content-length", "0"))
+    data = proc.stdout.read(n)
+    return json.loads(data.decode("utf-8"))
+
+send({
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"processId": None, "rootUri": ws_dir.as_uri(), "capabilities": {}},
+})
+deadline = time.time() + 180
+init_ok = False
+while time.time() < deadline:
+    msg = recv(deadline)
+    if msg is None:
+        break
+    if msg.get("id") == 1:
+        init_ok = "result" in msg
+        break
+assert init_ok, "initialize failed"
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+open_params = {
+    "textDocument": {"uri": b_uri, "languageId": "lean4", "version": 1, "text": b_text},
+}
+if mode != "default":
+    open_params["dependencyBuildMode"] = mode
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": open_params})
+
+diags = None
+saw_progress = False
+done = False
+while time.time() < deadline:
+    msg = recv(deadline)
+    if msg is None:
+        break
+    m = msg.get("method")
+    if m == "textDocument/publishDiagnostics" and msg["params"].get("uri") == b_uri:
+        diags = msg["params"].get("diagnostics", [])
+    elif m == "$/lean/fileProgress" and msg["params"].get("textDocument", {}).get("uri") == b_uri:
+        proc_list = msg["params"].get("processing", [])
+        if proc_list:
+            saw_progress = True
+        elif saw_progress or diags is not None:
+            done = True
+            break
+
+send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+send({"jsonrpc": "2.0", "method": "exit", "params": None})
+try:
+    proc.wait(timeout=10)
+except subprocess.TimeoutExpired:
+    proc.kill()
+errs = [d for d in (diags or []) if d.get("severity", 1) == 1]
+if not done:
+    sys.stderr.write(proc.stderr.read().decode("utf-8", "replace")[-2000:])
+print(json.dumps({"done": done, "errors": len(errs), "firstError": errs[0]["message"] if errs else None}))
+sys.exit(0 if done else 1)
+PY
+}
+
+# lsp-never: fresh `lake build`-only workspace converts Tiny.A from stock .olean without from-source elaboration;
+# when Tiny.A.lean is edited (stale .olean), dependencyBuildMode=never refuses to elaborate Tiny.A from source.
+cp -r "$w/base" "$w/lsp-never"
+lsp_open lsp-never "$w/lsp-never" never; code=$?
+n=$(converted "$w/lsp-never")
+errs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-never.log" 2>/dev/null || echo 99)
+cp -r "$w/base" "$w/lsp-never-stale"
+printf '\ndef extraStale : Nat := 7\n' >> "$w/lsp-never-stale/Tiny/A.lean"
+lsp_open lsp-never-stale "$w/lsp-never-stale" never; scode=$?
+stale_built=$(cat "$w/lsp-never-stale"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"module":"Tiny.A","status":"built"' || true)
+stale_built=${stale_built:-0}
+[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $scode = 0 ] && [ "$stale_built" = 0 ]
+row lsp-never $(( $? == 0 )) "exit $code, errors $errs, $n converted; stale exit $scode, built $stale_built"
+
+# lsp-always: fresh `lake build`-only workspace converts Tiny.A from stock .olean, and a second open reuses it.
+cp -r "$w/base" "$w/lsp-always"
+lsp_open lsp-always "$w/lsp-always" always; code=$?
+n=$(converted "$w/lsp-always")
+errs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always.log" 2>/dev/null || echo 99)
+t0=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+HOME_NAME=lsp-always lsp_open lsp-always-again "$w/lsp-always" always; acode=$?
+t1=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+aerrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always-again.log" 2>/dev/null || echo 99)
+[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$aerrs" = 0 ] && [ "$t0" = "$t1" ]
+row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, errors $aerrs, mtime $t0==$t1"
