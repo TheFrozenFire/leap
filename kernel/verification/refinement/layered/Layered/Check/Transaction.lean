@@ -441,4 +441,146 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
 
 #print axioms input_rollback_restores
 
+theorem EnvAgrees.refl (ev : env.Environment) : EnvAgrees ev ev :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem EnvAgrees.symm {ev e : env.Environment} (h : EnvAgrees ev e) : EnvAgrees e ev :=
+  let ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  ⟨h1.symm, h2.symm, h3.symm, h4.symm, h5.symm, h6.symm, h7.symm, h8.symm⟩
+
+theorem EnvAgrees.trans {a b c : env.Environment} (h : EnvAgrees a b) (h' : EnvAgrees b c) : EnvAgrees a c :=
+  let ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  let ⟨g1, g2, g3, g4, g5, g6, g7, g8⟩ := h'
+  ⟨h1.trans g1, h2.trans g2, h3.trans g3, h4.trans g4, h5.trans g5, h6.trans g6, h7.trans g7, h8.trans g8⟩
+
+theorem terms_checkpoint_spec {t : term.Terms} {mark : Usize × Usize}
+    (h : term.Terms.checkpoint t = Result.ok mark) :
+    mark.1.val = arenaLen t.scope.nodes ∧ mark.2.val = arenaLen t.u.levels := by
+  unfold term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
+  simp only [bind_ok] at h
+  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨arena_len_spec hi1, arena_len_spec hi2⟩
+
+/-- `Input::checkpoint` (`parse/transaction.rs:495-521`) flushes, freezes the terms, begins the
+environment's transaction and records the terms' mark, the name-arena length and the enclosing
+transaction. -/
+theorem input_checkpoint_frame {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (h : parse.transaction.Input.checkpoint inp = Result.ok (.Ok cp, inp')) :
+    ∃ inp1, parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
+      term.Terms.freeze inp1.t = Result.ok inp'.t ∧
+      env.Environment.begin_transaction inp1.env = Result.ok (.Ok cp.names, inp'.env) ∧
+      term.Terms.checkpoint inp'.t = Result.ok cp.terms ∧
+      cp.parent = inp1.transaction ∧ inp'.transaction = some cp.owner ∧
+      inp'.pending = inp1.pending ∧ inp'.pending_batch = inp1.pending_batch ∧
+      inp'.transaction_failed = inp1.transaction_failed := by
+  unfold parse.transaction.Input.checkpoint at h
+  obtain ⟨⟨r, self1⟩, hfl, h⟩ := bind_eq_ok h
+  cases r with
+  | Err e =>
+    simp only at h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    cases u
+    simp only at h
+    obtain ⟨a, -, h⟩ := bind_eq_ok h
+    obtain ⟨o, -, h⟩ := bind_eq_ok h
+    obtain ⟨r1, -, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err e =>
+      simp only at h
+      obtain ⟨e1, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      simp only at h
+      obtain ⟨t, hfr, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r2, e⟩, hbg, h⟩ := bind_eq_ok h
+      cases r2 with
+      | Err e1 =>
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+      | Ok val1 =>
+        obtain ⟨im, -, h⟩ := bind_eq_ok h
+        obtain ⟨im1, -, h⟩ := bind_eq_ok h
+        obtain ⟨im2, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨views, mv⟩, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨parent, o1⟩, hrep, h⟩ := bind_eq_ok h
+        obtain ⟨p, hp, h⟩ := bind_eq_ok h
+        obtain ⟨hcp, hinp⟩ := Prod.mk.inj (Result.ok_injective h)
+        simp only [core.option.Option.replace] at hrep
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrep)
+        cases hcp
+        subst hinp
+        exact ⟨self1, hfl, hfr, hbg, hp, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- `Input::commit_checkpoint` (`parse/transaction.rs:529-558`) flushes, restores the partial
+definitions when it closes a module, commits the environment's transaction and reopens the
+enclosing transaction. -/
+theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (h : parse.transaction.Input.commit_checkpoint inp cp = Result.ok (.Ok (), inp')) :
+    ∃ (inp1 inp2 : parse.Input) (closes : Bool), parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
+      (closes = true → inp1.views.current.isSome = true ∧
+        parse.views.Input.restore_partial_definitions inp1 = Result.ok inp2) ∧
+      (closes = false → inp2 = inp1) ∧
+      env.Environment.commit_transaction inp2.env = Result.ok inp'.env ∧ inp'.t = inp2.t ∧
+      inp'.transaction = cp.parent ∧ inp'.transaction_failed = false := by
+  unfold parse.transaction.Input.commit_checkpoint at h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Err e =>
+    simp only at h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    simp only at h
+    obtain ⟨⟨r1, self1⟩, hfl, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err e =>
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u1 =>
+      cases u1
+      obtain ⟨cm, hcm, h⟩ := bind_eq_ok h
+      obtain ⟨self2, hs2, h⟩ := bind_eq_ok h
+      obtain ⟨e, he, h⟩ := bind_eq_ok h
+      obtain ⟨im, -, h⟩ := bind_eq_ok h
+      obtain ⟨im1, -, h⟩ := bind_eq_ok h
+      obtain ⟨im2, -, h⟩ := bind_eq_ok h
+      obtain ⟨mv, -, h⟩ := bind_eq_ok h
+      obtain ⟨self3, hs3, h⟩ := bind_eq_ok h
+      have h3 : self3.t = self2.t ∧ self3.env = e := by
+        split at hs3
+        · unfold parse.Input.clear_dependencies at hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          cases Result.ok_injective hs3
+          exact ⟨rfl, rfl⟩
+        · cases Result.ok_injective hs3
+          exact ⟨rfl, rfl⟩
+      have hfin : inp'.t = self3.t ∧ inp'.env = self3.env ∧ inp'.transaction = cp.parent ∧
+          inp'.transaction_failed = false := by
+        by_cases hc : core.option.Option.is_none cp.parent = true
+        · simp only [hc, ↓reduceIte] at h
+          obtain ⟨v, -, h⟩ := bind_eq_ok h
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨rfl, rfl, rfl, rfl⟩
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨rfl, rfl, rfl, rfl⟩
+      refine ⟨self1, self2, cm, hfl, fun hc => ?_, fun hc => ?_, ?_, hfin.1.trans h3.1,
+        hfin.2.2.1, hfin.2.2.2⟩
+      · subst hc
+        refine ⟨?_, by simpa using hs2⟩
+        by_cases hc : core.option.Option.is_none cp.views.current = true
+        · simp only [hc, ↓reduceIte, parse.views.Input.in_module] at hcm
+          exact Result.ok_injective hcm
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hcm
+          cases Result.ok_injective hcm
+      · subst hc
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        exact (Result.ok_injective hs2).symm
+      · rw [hfin.2.1, h3.2]
+        exact he
+
+#print axioms input_checkpoint_frame
+#print axioms input_commit_frame
+
 end Layered.Check
