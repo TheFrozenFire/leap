@@ -2,6 +2,7 @@
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::{Erased, Lent};
+use crate::view::Array;
 
 /// `Array.binSearchAux` on inclusive bounds, returning the borrowed entry selected by Lean's midpoint order.
 pub unsafe fn bin_search(a: O, mut lo: usize, mut hi: usize, mut compare: impl FnMut(O) -> std::cmp::Ordering) -> Option<O> {
@@ -67,43 +68,42 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn a_size(rt, _t: Erased, a: Ref) -> Obj {
-        Ok(Obj::scalar(a.array_size()))
+    pub(crate) fn a_size(rt, _t: Erased, a: Ref<Array<Any>>) -> Obj {
+        Ok(Obj::scalar(a.len()))
     }
 }
 crate::prim! {
-    pub(crate) fn a_usize(rt, _t: Erased, a: Ref) -> usize {
-        Ok(a.array_size())
+    pub(crate) fn a_usize(rt, _t: Erased, a: Ref<Array<Any>>) -> usize {
+        Ok(a.len())
     }
 }
 crate::prim! {
     /// `Array.getInternal (a : @& Array α) (i : @& Nat) (h)`: the element, owned.
-    pub(crate) fn a_fget(rt, _t: Erased, a: Ref, i: Ref, _h: Erased) -> Obj {
-        Ok(a.array_get(i.unbox()).to_owned())
+    pub(crate) fn a_fget(rt, _t: Erased, a: Ref<Array<Any>>, i: Ref, _h: Erased) -> Obj {
+        Ok(a.get(i.index()).expect("an index its proof bounds").to_owned())
     }
 }
 crate::prim! {
-    pub(crate) fn a_fget_borrowed(rt, _t: Erased, a: Ref, i: Ref, _h: Erased) -> Lent {
-        Ok(Lent::of(a.array_get(i.unbox())))
+    pub(crate) fn a_fget_borrowed(rt, _t: Erased, a: Ref<Array<Any>>, i: Ref, _h: Erased) -> Lent {
+        Ok(Lent::of(a.get(i.index()).expect("an index its proof bounds")))
     }
 }
 crate::prim! {
-    pub(crate) fn a_uget(rt, _t: Erased, a: Ref, i: usize, _h: Erased) -> Obj {
-        Ok(a.array_get(i).to_owned())
+    pub(crate) fn a_uget(rt, _t: Erased, a: Ref<Array<Any>>, i: usize, _h: Erased) -> Obj {
+        Ok(a.get(i).expect("an index its proof bounds").to_owned())
     }
 }
 crate::prim! {
-    pub(crate) fn a_uget_borrowed(rt, _t: Erased, a: Ref, i: usize, _h: Erased) -> Lent {
-        Ok(Lent::of(a.array_get(i)))
+    pub(crate) fn a_uget_borrowed(rt, _t: Erased, a: Ref<Array<Any>>, i: usize, _h: Erased) -> Lent {
+        Ok(Lent::of(a.get(i).expect("an index its proof bounds")))
     }
 }
 /// Stock's message of an `Array.get!`/`Array.set!` out of bounds (`lean_array_get_panic`, `lean_array_set_panic`).
 const OUT_OF_BOUNDS: &str = "Error: index out of bounds";
 /// `Array.get!Internal`'s element `i` of `arr`, or `default` out of bounds.
-fn get_or<'a, H: Host>(rt: &mut Rt<H>, default: Ref<'a>, arr: Ref<'a>, i: Ref<'_>) -> R<Ref<'a>> {
-    let i = i.index();
-    if i < arr.array_size() {
-        Ok(arr.array_get(i))
+fn get_or<'a, H: Host>(rt: &mut Rt<H>, default: Ref<'a>, arr: Ref<'a, Array<Any>>, i: Ref<'_>) -> R<Ref<'a>> {
+    if let Some(v) = arr.get(i.index()) {
+        Ok(v)
     } else {
         super::io::eprintln(rt, OUT_OF_BOUNDS)?;
         Ok(default)
@@ -111,12 +111,12 @@ fn get_or<'a, H: Host>(rt: &mut Rt<H>, default: Ref<'a>, arr: Ref<'a>, i: Ref<'_
 }
 crate::prim! {
     /// `Array.get!Internal {α} [@& Inhabited α] (a : @& Array α) (i : @& Nat)`.
-    pub(crate) fn a_get(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Obj {
+    pub(crate) fn a_get(rt, _t: Erased, default: Ref, arr: Ref<Array<Any>>, i: Ref) -> Obj {
         Ok(get_or(rt, default, arr, i)?.to_owned())
     }
 }
 crate::prim! {
-    pub(crate) fn a_get_borrowed(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Lent {
+    pub(crate) fn a_get_borrowed(rt, _t: Erased, default: Ref, arr: Ref<Array<Any>>, i: Ref) -> Lent {
         Ok(Lent::of(get_or(rt, default, arr, i)?))
     }
 }

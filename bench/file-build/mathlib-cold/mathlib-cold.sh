@@ -3,12 +3,16 @@
 # MODULES lists workspace targets, one per line. The default target is Mathlib.
 # WORKSPACE is a project checkout relative to the shared data directory. PIN is `none` for a workspace without Mathlib,
 # whose MODULES it then takes; its coverage is that of its root package's tracked sources.
-# Usage: mathlib-cold.sh OUT PIN [MODULES [WORKSPACE]]
+# OLEAN `olean` gives the checkout stock's Lake builds of its packages and its root package (the shared checkouts'
+# `.lake/build`, which `lake exe cache get` and `lake build` made), which the build then converts rather than builds.
+# Usage: mathlib-cold.sh OUT PIN [MODULES [WORKSPACE [OLEAN]]]
 set -euo pipefail
 out=$(realpath -m "$1")
 mathlib=$2
 modules=${3:-}
 workspace=${4:-}
+olean=${5:-}
+case "$olean" in ''|olean) ;; *) printf 'OLEAN is `olean` or empty, not %s.\n' "$olean" >&2; exit 1 ;; esac
 repo=$(pwd)
 source "$repo/bench/lean-version.sh"
 shared=$HOME/code/leap-scratch
@@ -65,6 +69,7 @@ case "$workspace" in
   projects/Physlib) reference=physlib ;;
   projects/grh/grh) reference=grh ;;
   projects/formal-mathfin) reference=mathfin ;;
+  projects/kernel-aeneas/kernel/verification/aeneas/lean) reference=kernel-aeneas ;;
   *) printf 'Unknown cold build workspace %s.\n' "$workspace" >&2; exit 1 ;;
 esac
 
@@ -84,8 +89,8 @@ else
   revision=$(git -C "$source_repo" rev-parse HEAD)
   packages=$source/.lake/packages
 fi
-printf 'Leap %s\nMathlib %s\nGeneration %s\nToolchain %s\nWorkspace %s\nProject %s\n' \
-  "$(git rev-parse HEAD)" "$mathlib" "$REMOTE_SHARED_GENERATION" "$key" "$reference" "$revision" |
+printf 'Leap %s\nMathlib %s\nGeneration %s\nToolchain %s\nWorkspace %s\nProject %s\nOleans %s\n' \
+  "$(git rev-parse HEAD)" "$mathlib" "$REMOTE_SHARED_GENERATION" "$key" "$reference" "$revision" "${olean:-none}" |
   tee "$out/inputs.txt"
 git init -q "$project_root"
 git -C "$project_root" fetch -q --depth=1 "$source_repo" "$revision"
@@ -93,13 +98,14 @@ git -C "$project_root" checkout -q --detach FETCH_HEAD
 git -C "$project_root" remote add origin "$(git -C "$source_repo" remote get-url origin)"
 test "$(cat "$project/lean-toolchain")" = "$LEAN_TOOLCHAIN"
 test ! -e "$project/.lake"
-python3 - "$project" "$packages" <<'PACKAGES'
+python3 - "$project" "$packages" "$olean" <<'PACKAGES'
 import json
 from pathlib import Path
 import subprocess
 import sys
 
-project, pinned = map(Path, sys.argv[1:])
+project, pinned = map(Path, sys.argv[1:3])
+olean = sys.argv[3] == "olean"
 
 def git(checkout, *args):
     subprocess.run(["git", "-C", checkout, *args], check=True)
@@ -124,7 +130,19 @@ for package in manifest["packages"]:
     git(checkout, "fetch", "-q", "--depth=1", source, revision)
     git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
     git(checkout, "remote", "add", "origin", package["url"])
+    # Stock's build of the package, hard-linked (the shared data's roots are hidden from the build): nothing writes to it.
+    if olean and (source / ".lake/build").is_dir():
+        (checkout / ".lake").mkdir()
+        subprocess.run(["cp", "-RlL", source / ".lake/build", checkout / ".lake/build"], check=True)
 PACKAGES
+# Stock's build of the root package.
+if [ -n "$olean" ]; then
+  root_build=$shared/$workspace/.lake/build
+  [ -n "$workspace" ] || root_build=$source_repo/.lake/build
+  test -d "$root_build"
+  mkdir -p "$project/.lake"
+  cp -RlL "$root_build" "$project/.lake/build"
+fi
 # The packages' downloaded native inputs (native-inputs.txt), which the build cannot fetch.
 while read -r input_workspace input_package input_path; do
   case "$input_workspace" in ''|'#'*) continue ;; esac
@@ -208,7 +226,7 @@ if [ -s "$state/set/modules.txt" ]; then
   printf '%s\n' "$retained/set" > "$out/artifact-set.txt"
 fi
 if [ -d "$out/.lake/leap" ]; then
-  python3 - "$sources" "$out" "$base/modules.txt" "${modules:+closure}" "$scope_sources" <<'PY'
+  python3 - "$sources" "$out" "$base/modules.txt" "${modules:+closure}" "$scope_sources" "$olean" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
@@ -220,6 +238,7 @@ project, out, base_manifest = map(Path, sys.argv[1:4])
 scope = sys.argv[4] or "all"
 # The sources: Mathlib's (`Mathlib.lean` and `Mathlib/`), or a root package's (its files outside `.lake`).
 kind = sys.argv[5]
+olean = sys.argv[6] == "olean"
 plan = json.loads((out / "plan.json").read_text())
 graph = {row["name"]: row for row in plan["modules"]}
 base = {line.split()[0] for line in base_manifest.read_text().splitlines() if line.strip()}
@@ -300,7 +319,10 @@ coverage = dict(
 )
 counts = Counter(row["status"] for row in rows.values())
 cached = sum(bool(row.get("cached")) for row in rows.values())
-stand_ins = sum(bool(row.get("standIn") or row.get("onStandIns")) for row in rows.values())
+# With stock's builds (OLEAN), the conversions and the modules built over them are the run's: only a stock reference's
+# stand-in counts.
+stand_ins = sum(bool(row.get("standIn") or (row.get("onStandIns") and not olean)) for row in rows.values())
+converted = sum(bool(row.get("olean")) for row in rows.values())
 roots = Counter()
 
 def root(module):
@@ -325,9 +347,9 @@ for module in sorted(names, key=lambda m: (-roots[m], m)):
     if messages is not None and messages.is_file():
         (out / "failures").mkdir(exist_ok=True)
         shutil.copyfile(messages, out / "failures" / messages.name)
-summary = dict(coverage=coverage, counts=counts, cached=cached, standIns=stand_ins, roots=report)
+summary = dict(coverage=coverage, counts=counts, cached=cached, standIns=stand_ins, converted=converted, roots=report)
 (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-print(dict(counts), "cached", cached)
+print(dict(counts), "cached", cached, "converted", converted)
 print(f"plan covers {coverage['planned_sources']}/{coverage['expected_sources']} expected {kind} sources,"
       f" {coverage['recorded']}/{coverage['planned']} unique status rows")
 for row in report:

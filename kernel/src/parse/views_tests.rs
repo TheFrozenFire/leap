@@ -270,7 +270,8 @@ fn generated_names_of_a_copied_type_resolve_per_view() {
     let Kind::Recursor { minors, rules, .. } = &input.env.get(copied).unwrap().kind else { panic!("a recursor") };
     assert_eq!((*minors, rules.len()), (2, 2));
     let copied_mk = resolved(&mut input, 4, &[1], mk);
-    assert_eq!(input.env.names()[copied_mk as usize].as_ref(), "T.mk._leap_copy.#1");
+    assert_eq!(input.env.names()[copied_mk as usize].as_ref(), "T._leap_copy.#1.mk");
+    assert_eq!(input.display_name(copied_mk), mk);
     assert_eq!(resolved(&mut input, 5, &[0], mk), mk);
 }
 
@@ -962,4 +963,236 @@ fn a_rollback_or_an_ownership_starts_a_context_generation() {
     }
     drop(env);
     b.input.env.retire_snapshot(env_lease);
+}
+
+/// Constructors of a copied inductive stay inside the copied inductive's namespace (whether or not
+/// the constructor display name also collides with a hidden declaration), so a later inductive can
+/// nest the copied inductive without failing `replace_prefix`.
+#[test]
+fn copied_inductive_can_be_nested() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    // Module 0 declares `Box : Type → Type` with constructor `Box.mk`.
+    module(&mut input, 0, &[], |input| {
+        let one = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(one));
+        let box_name = input.env.name("Box");
+        let box_mk = input.env.str_name(box_name, "mk");
+        let box_name = input.declaration_name(box_name);
+        let box_mk = input.declaration_name(box_mk);
+        let box_ty = input.t.node(Node::Pi(type0, type0));
+        let b0 = input.t.node(Node::Bound(0));
+        let box_c = input.t.constant(box_name, &[]);
+        let box_a = input.t.app(box_c, b0);
+        let mk_ty = input.t.node(Node::Pi(type0, box_a));
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: box_name, params: vec![], ty: box_ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: box_mk, params: vec![], ty: mk_ty },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()
+    })
+    .unwrap();
+    // Module 1 (not importing 0) declares its own `Box` with constructors `Box.mk` (colliding) and
+    // `Box.val` (non-colliding), then declares `Tree` nesting `Box Tree`.
+    module(&mut input, 1, &[], |input| {
+        let one = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(one));
+        let box_disp = input.env.name("Box");
+        let mk_disp = input.env.str_name(box_disp, "mk");
+        let val_disp = input.env.str_name(box_disp, "val");
+        let box_name = input.declaration_name(box_disp);
+        let box_mk = input.declaration_name(mk_disp);
+        let box_val = input.declaration_name(val_disp);
+        assert_eq!(input.env.names()[box_name as usize].as_ref(), "Box._leap_copy.#1");
+        assert_eq!(input.env.names()[box_mk as usize].as_ref(), "Box._leap_copy.#1.mk");
+        assert_eq!(input.env.names()[box_val as usize].as_ref(), "Box._leap_copy.#1.val");
+        let box_ty = input.t.node(Node::Pi(type0, type0));
+        let b0 = input.t.node(Node::Bound(0));
+        let b1 = input.t.node(Node::Bound(1));
+        let box_c = input.t.constant(box_name, &[]);
+        let box_a0 = input.t.app(box_c, b0);
+        let box_a1 = input.t.app(box_c, b1);
+        let mk_ty = input.t.node(Node::Pi(type0, box_a0));
+        let val_inner = input.t.node(Node::Pi(b0, box_a1));
+        let val_ty = input.t.node(Node::Pi(type0, val_inner));
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: box_name, params: vec![], ty: box_ty },
+                indices: 0,
+                constructors: vec![
+                    Constructor { signature: Signature { name: box_mk, params: vec![], ty: mk_ty }, fields: 0, unsafe_: false },
+                    Constructor { signature: Signature { name: box_val, params: vec![], ty: val_ty }, fields: 1, unsafe_: false },
+                ],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()?;
+        let tree_name = input.env.name("Tree");
+        let node_name = input.env.str_name(tree_name, "node");
+        let tree_c = input.t.constant(tree_name, &[]);
+        let box_tree = input.t.app(box_c, tree_c);
+        let node_ty = input.t.node(Node::Pi(box_tree, tree_c));
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: tree_name, params: vec![], ty: type0 },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: node_name, params: vec![], ty: node_ty },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()
+    })
+    .unwrap();
+}
+
+/// Exact-key installs arriving after a prefix-relocated copy of the same display name still register
+/// in `copies[display]`, so import clashes and partial-axiom masks behave identically in both
+/// installation orders (`B then D` and `D then B`).
+#[test]
+fn exact_key_after_prefix_relocated_copy_tracks_clashes_and_partial_masks() {
+    use crate::declaration::{MutualDefinition, Safety};
+    for b_first in [true, false] {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let prop = input.t.node(Node::Sort(0));
+        let p_type = input.t.node(Node::Pi(prop, prop));
+        let b0 = input.t.node(Node::Bound(0));
+        let p_val = input.t.node(Node::Lam(prop, b0));
+        // Module 0 takes exact `Box`.
+        module(&mut input, 0, &[], |input| {
+            let box_name = input.env.name("Box");
+            let box_name = input.declaration_name(box_name);
+            input.declare(Declaration::Axiom { signature: Signature { name: box_name, params: vec![], ty: prop }, unsafe_: false })?;
+            input.flush()
+        })
+        .unwrap();
+        let declare_b = |input: &mut Input| {
+            let box_disp = input.env.name("Box");
+            let val_disp = input.env.str_name(box_disp, "val");
+            let box_name = input.declaration_name(box_disp);
+            let val_name = input.declaration_name(val_disp);
+            assert_eq!(input.env.names()[box_name as usize].as_ref(), "Box._leap_copy.#1");
+            assert_eq!(input.env.names()[val_name as usize].as_ref(), "Box._leap_copy.#1.val");
+            input.declare(Declaration::Axiom { signature: Signature { name: box_name, params: vec![], ty: prop }, unsafe_: false })?;
+            input.declare(Declaration::Axiom { signature: Signature { name: val_name, params: vec![], ty: p_type }, unsafe_: false })?;
+            input.flush()
+        };
+        let declare_d = |input: &mut Input| {
+            let val_disp = input.env.name("Box.val");
+            let val_name = input.declaration_name(val_disp);
+            if b_first {
+                assert_eq!(val_name, val_disp);
+            }
+            input.declare(Declaration::MutualDefinitions {
+                defs: vec![MutualDefinition {
+                    signature: Signature { name: val_name, params: vec![], ty: p_type },
+                    value: p_val,
+                    hints: crate::env::Hints::Opaque,
+                }],
+                safety: Safety::Partial,
+            })?;
+            input.flush()
+        };
+        if b_first {
+            module(&mut input, 1, &[], declare_b).unwrap();
+            module(&mut input, 2, &[], declare_d).unwrap();
+        } else {
+            module(&mut input, 2, &[], declare_d).unwrap();
+            module(&mut input, 1, &[], declare_b).unwrap();
+        }
+        // Importing both B (1) and D (2) must report an import clash on `Box.val` in both orders.
+        let cp = input.checkpoint().unwrap();
+        let clash = input.enter_module(3, "Clash", &[1, 2]).unwrap_err().to_string();
+        assert!(clash.contains("Box.val"), "b_first={b_first}: {clash}");
+        input.rollback(cp).unwrap();
+        // Importing only D (2) and masking D's partial `Box.val` as a partial axiom must succeed in both orders.
+        let val_disp = input.env.name("Box.val");
+        let cp = input.checkpoint().unwrap();
+        input.enter_module_view(4, "MaskD", &[2], &[(2, val_disp)]).unwrap();
+        let visible = input.visible_constant(val_disp);
+        assert!(matches!(input.env.get(visible).unwrap().kind, Kind::Axiom), "b_first={b_first}");
+        input.rollback(cp).unwrap();
+    }
+}
+
+/// Crafted names containing `_leap_copy` are not prefix-relocated and stay rejected by `screen_copy_name`.
+#[test]
+fn crafted_copy_name_under_copied_prefix_is_rejected() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prop = input.t.node(Node::Sort(0));
+    module(&mut input, 0, &[], |input| {
+        let box_name = input.env.name("Box");
+        let box_name = input.declaration_name(box_name);
+        input.declare(Declaration::Axiom { signature: Signature { name: box_name, params: vec![], ty: prop }, unsafe_: false })?;
+        input.flush()
+    })
+    .unwrap();
+    let error = module(&mut input, 1, &[], |input| {
+        let box_disp = input.env.name("Box");
+        let box_name = input.declaration_name(box_disp);
+        assert_eq!(input.env.names()[box_name as usize].as_ref(), "Box._leap_copy.#1");
+        input.declare(Declaration::Axiom { signature: Signature { name: box_name, params: vec![], ty: prop }, unsafe_: false })?;
+        let crafted = input.env.name("Box._leap_copy.foo");
+        let chosen = input.declaration_name(crafted);
+        assert_eq!(chosen, crafted);
+        input.declare(Declaration::Axiom { signature: Signature { name: chosen, params: vec![], ty: prop }, unsafe_: false })?;
+        input.flush()
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("reserved component '_leap_copy'"), "{error}");
+}
+
+/// Prefix relocation survives an in-view nested rollback that clears `minted`, and falls back to
+/// `._leap_copy.#k` (preserving `display_name`) if the relocated candidate name is already taken.
+#[test]
+fn prefix_relocation_survives_nested_rollback_and_taken_candidate_fallback() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prop = input.t.node(Node::Sort(0));
+    module(&mut input, 0, &[], |input| {
+        let box_name = input.env.name("Box");
+        let box_name = input.declaration_name(box_name);
+        input.declare(Declaration::Axiom { signature: Signature { name: box_name, params: vec![], ty: prop }, unsafe_: false })?;
+        input.flush()
+    })
+    .unwrap();
+    module(&mut input, 1, &[], |input| {
+        let box_disp = input.env.name("Box");
+        let box_name = input.declaration_name(box_disp);
+        assert_eq!(input.env.names()[box_name as usize].as_ref(), "Box._leap_copy.#1");
+        input.declare(Declaration::Axiom { signature: Signature { name: box_name, params: vec![], ty: prop }, unsafe_: false })?;
+        input.flush()?;
+        // Nested rollback clears `views.minted`, but `Box._leap_copy.#1` is still owned by this view.
+        let nested = input.checkpoint()?;
+        let tmp = input.env.name("Tmp");
+        input.declare(Declaration::Axiom { signature: Signature { name: tmp, params: vec![], ty: prop }, unsafe_: false })?;
+        input.rollback(nested)?;
+        let extra_disp = input.env.str_name(box_disp, "extra");
+        let extra = input.declaration_name(extra_disp);
+        assert_eq!(input.env.names()[extra as usize].as_ref(), "Box._leap_copy.#1.extra");
+        assert_eq!(input.display_name(extra), extra_disp);
+        // Reserve candidate `Box._leap_copy.#1.mk` as taken so fallback appends `._leap_copy.#1`.
+        let mk_disp = input.env.str_name(box_disp, "mk");
+        let taken_cand = input.env.str_name(box_name, "mk");
+        input.views.minted.insert(taken_cand, taken_cand);
+        let fallback = input.declaration_name(mk_disp);
+        assert_eq!(input.env.names()[fallback as usize].as_ref(), "Box._leap_copy.#1.mk._leap_copy.#1");
+        assert_eq!(input.display_name(fallback), mk_disp);
+        input.views.minted.remove(&taken_cand);
+        input.flush()
+    })
+    .unwrap();
 }

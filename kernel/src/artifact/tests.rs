@@ -555,11 +555,15 @@ fn generated_names_relocate_independently_of_submitted_names() {
     replayed.enter_module(2, "Consumer", &[1]).unwrap();
     let display = replayed.env.name("Witness");
     let former = replayed.visible_constant(display);
-    let constructor = replayed.env.name("Witness.intro");
+    let constructor_display = replayed.env.name("Witness.intro");
+    let constructor = replayed.visible_constant(constructor_display);
+    let pre_existing = replayed.env.name("Witness.rec_1");
     let recursor = replayed.env.name("Witness.rec");
     let recursor = replayed.visible_constant(recursor);
     assert_ne!(former, display);
     assert_eq!(recursor, replayed.env.str_name(former, "rec"));
+    assert_eq!(constructor, replayed.env.str_name(former, "intro"));
+    assert_eq!(replayed.visible_constant(pre_existing), pre_existing);
     assert!(
         matches!(replayed.env.get(constructor).unwrap().kind, Kind::Constructor { induct, .. } if induct == former)
     );
@@ -2440,4 +2444,317 @@ fn an_import_root_with_the_prelude_has_its_quotients() {
     let keys = root_quotients(&mut root, eq).unwrap();
     assert_eq!(keys[0], quot);
     root.rollback(cp).unwrap();
+}
+
+/// A root input declaring a protected container (`List` with `List.nil` and `List.cons`) gets
+/// prefix-relocated constructors and can nest that copied container in a subsequent inductive.
+#[test]
+fn root_input_can_nest_its_own_copied_protected_container() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[], &[]).unwrap();
+    let one = root.t.succ(0);
+    let type0 = root.t.node(Node::Sort(one));
+    let list_disp = root.env.name("List");
+    let nil_disp = root.env.str_name(list_disp, "nil");
+    let cons_disp = root.env.str_name(list_disp, "cons");
+    let list_name = root.declaration_name(list_disp);
+    let nil_name = root.declaration_name(nil_disp);
+    let cons_name = root.declaration_name(cons_disp);
+    assert_eq!(root.env.names()[list_name as usize].as_ref(), "List._leap_copy.#1");
+    assert_eq!(root.env.names()[nil_name as usize].as_ref(), "List._leap_copy.#1.nil");
+    assert_eq!(root.env.names()[cons_name as usize].as_ref(), "List._leap_copy.#1.cons");
+    let list_ty = root.t.node(Node::Pi(type0, type0));
+    let b0 = root.t.node(Node::Bound(0));
+    let b1 = root.t.node(Node::Bound(1));
+    let b2 = root.t.node(Node::Bound(2));
+    let list_c = root.t.constant(list_name, &[]);
+    let list_a0 = root.t.app(list_c, b0);
+    let list_a1 = root.t.app(list_c, b1);
+    let list_a2 = root.t.app(list_c, b2);
+    let nil_ty = root.t.node(Node::Pi(type0, list_a0));
+    let cons_inner = root.t.node(Node::Pi(list_a1, list_a2));
+    let cons_mid = root.t.node(Node::Pi(b0, cons_inner));
+    let cons_ty = root.t.node(Node::Pi(type0, cons_mid));
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 1,
+        types: vec![Inductive {
+            signature: Signature { name: list_name, params: vec![], ty: list_ty },
+            indices: 0,
+            constructors: vec![
+                Constructor { signature: Signature { name: nil_name, params: vec![], ty: nil_ty }, fields: 0, unsafe_: false },
+                Constructor { signature: Signature { name: cons_name, params: vec![], ty: cons_ty }, fields: 2, unsafe_: false },
+            ],
+            unsafe_: false,
+        }],
+    })).unwrap();
+    root.flush().unwrap();
+    let tree_disp = root.env.name("Tree");
+    let tree_name = root.declaration_name(tree_disp);
+    let node_disp = root.env.name("Tree.node");
+    let node_name = root.declaration_name(node_disp);
+    let tree_c = root.t.constant(tree_name, &[]);
+    let list_tree = root.t.app(list_c, tree_c);
+    let node_ty = root.t.node(Node::Pi(list_tree, tree_c));
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: tree_name, params: vec![], ty: type0 },
+            indices: 0,
+            constructors: vec![Constructor {
+                signature: Signature { name: node_name, params: vec![], ty: node_ty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    })).unwrap();
+    root.flush().unwrap();
+    root.rollback(cp).unwrap();
+}
+
+/// Replaying a container module over a hidden conflicting declaration relocates its constructors
+/// under the copied former so a consumer module importing the replayed section can nest it; and a
+/// bootstrap image restoring a relocated copy before an exact-key install preserves both in `copies`.
+#[test]
+fn replayed_copied_container_nests_and_bootstrap_tracks_later_exact_key() {
+    let box_mod = module(1, "BoxMod", &[]);
+    let mut producer = input();
+    let box_section = {
+        let cp = begin(&mut producer, &box_mod);
+        let one = producer.t.succ(0);
+        let type0 = producer.t.node(Node::Sort(one));
+        let box_disp = producer.env.name("Box");
+        let val_disp = producer.env.str_name(box_disp, "val");
+        let box_name = producer.declaration_name(box_disp);
+        let val_name = producer.declaration_name(val_disp);
+        let box_ty = producer.t.node(Node::Pi(type0, type0));
+        let b0 = producer.t.node(Node::Bound(0));
+        let b1 = producer.t.node(Node::Bound(1));
+        let box_c = producer.t.constant(box_name, &[]);
+        let box_a1 = producer.t.app(box_c, b1);
+        let val_inner = producer.t.node(Node::Pi(b0, box_a1));
+        let val_ty = producer.t.node(Node::Pi(type0, val_inner));
+        producer.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: box_name, params: vec![], ty: box_ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: val_name, params: vec![], ty: val_ty },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        producer.commit_module_artifact(cp, &box_mod, Provenance::Source).unwrap()
+    };
+
+    // Unrelated module A declares exact `Box`; unrelated module D declares exact `Box.val`.
+    let mod_a = module(2, "ModA", &[]);
+    let mod_d = module(3, "ModD", &[]);
+    let mut prod_a = input();
+    let sec_a = {
+        let cp = begin(&mut prod_a, &mod_a);
+        let prop = prod_a.t.node(Node::Sort(0));
+        axiom(&mut prod_a, "Box", prop);
+        prod_a.commit_module_artifact(cp, &mod_a, Provenance::Source).unwrap()
+    };
+    let mut prod_d = input();
+    let sec_d = {
+        let cp = begin(&mut prod_d, &mod_d);
+        let prop = prod_d.t.node(Node::Sort(0));
+        axiom(&mut prod_d, "Box.val", prop);
+        prod_d.commit_module_artifact(cp, &mod_d, Provenance::Source).unwrap()
+    };
+
+    // Replay A, then BoxMod (relocated `Box._leap_copy.#1` + `Box._leap_copy.#1.val`), then D (exact `Box.val`).
+    let mut replayed = input();
+    import(&mut replayed, &mod_a, &sec_a);
+    import(&mut replayed, &box_mod, &box_section);
+    import(&mut replayed, &mod_d, &sec_d);
+
+    // Consumer importing BoxMod can nest `Box`.
+    let cp = replayed.checkpoint().unwrap();
+    replayed.enter_module(4, "Consumer", &[box_mod.index]).unwrap();
+    let box_disp = replayed.env.name("Box");
+    let box_vis = replayed.visible_constant(box_disp);
+    assert_eq!(replayed.env.names()[box_vis as usize].as_ref(), "Box._leap_copy.#1");
+    let one = replayed.t.succ(0);
+    let type0 = replayed.t.node(Node::Sort(one));
+    let tree_disp = replayed.env.name("Tree");
+    let tree_name = replayed.declaration_name(tree_disp);
+    let node_disp = replayed.env.name("Tree.node");
+    let node_name = replayed.declaration_name(node_disp);
+    let box_c = replayed.t.constant(box_vis, &[]);
+    let tree_c = replayed.t.constant(tree_name, &[]);
+    let box_tree = replayed.t.app(box_c, tree_c);
+    let node_ty = replayed.t.node(Node::Pi(box_tree, tree_c));
+    replayed.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: tree_name, params: vec![], ty: type0 },
+            indices: 0,
+            constructors: vec![Constructor {
+                signature: Signature { name: node_name, params: vec![], ty: node_ty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    })).unwrap();
+    replayed.flush().unwrap();
+    replayed.rollback(cp).unwrap();
+
+    // Write and reload a bootstrap image of [A, BoxMod, D] and verify importing BoxMod + D clashes on `Box.val`.
+    let file = BootstrapImageFile::new();
+    let sections = [(mod_a.index, sec_a.hash), (box_mod.index, box_section.hash), (mod_d.index, sec_d.hash)];
+    crate::snapshot::write_bootstrap(&replayed, &file.0, &sections, TOOLCHAIN).unwrap();
+    let mut loaded = crate::snapshot::load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let cp = loaded.checkpoint().unwrap();
+    let clash = loaded.enter_module(5, "ClashBoot", &[box_mod.index, mod_d.index]).unwrap_err().to_string();
+    assert!(clash.contains("Box.val"), "{clash}");
+    loaded.rollback(cp).unwrap();
+}
+
+/// An installer as a base kernel worker is between restages: an image of the foundation's section, then the
+/// dependent's and the holder's sections replayed over it; and the sections in replay order.
+fn epoch_installer(f: &Section, d: &Section, e: &Section) -> (Input, [(u32, Digest); 3]) {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let over_d = [Import { module: 2, hash: d.hash }];
+    let (foundation_module, dependent_module, holder) =
+        (module(1, "Foundation", &[]), module(2, "Dependent", &over_f), module(3, "Holder", &over_d));
+    let mut installer = input();
+    import(&mut installer, &foundation_module, f);
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&installer, &file.0, &[(1, f.hash)], TOOLCHAIN).unwrap();
+    let mut installer = load_bootstrap_mapped(file.backing(|_| {}), &[(1, f.hash)], TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    import(&mut installer, &dependent_module, d);
+    import(&mut installer, &holder, e);
+    (installer, [(1, f.hash), (2, d.hash), (3, e.hash)])
+}
+
+/// The foundation's, the dependent's and the holder's sections, committed by a producer.
+fn epoch_sections() -> (Section, Section, Section) {
+    let mut producer = input();
+    let f = foundation(&mut producer, &module(1, "Foundation", &[]));
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let d = dependent(&mut producer, &module(2, "Dependent", &over_f));
+    let over_d = [Import { module: 2, hash: d.hash }];
+    let e = holds_alias(&mut producer, &module(3, "Holder", &over_d), "AliasHolds");
+    (f, d, e)
+}
+
+/// `thaw(freeze(I))` is the input `load_bootstrap_mapped(write_bootstrap(I))` gives: the same names, levels, terms,
+/// declarations and copies, the same identities, and the same section committed by a module checked over each; and
+/// so is a freeze of a thawed input with a section more.
+#[test]
+fn a_thawed_freeze_is_the_loaded_image() {
+    use crate::snapshot::{freeze, load_bootstrap_mapped, thaw, write_bootstrap};
+    let (f, d, e) = epoch_sections();
+    let (installer, sections) = epoch_installer(&f, &d, &e);
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let checked = module(4, "Checked", &over_e);
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&installer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let frozen = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
+    let mut loaded = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    assert_eq!(contents(&thawed), contents(&loaded));
+    assert_eq!(thawed.count, loaded.count);
+    for name in ["Claim", "Claim.proof", "Alias", "AliasProof", "AliasHolds", "Witness", "Witness.intro", "Witness.rec"] {
+        let (a, b) = (thawed.env.name(name), loaded.env.name(name));
+        let (a, b) = (thawed.visible_constant(a), loaded.visible_constant(b));
+        assert_eq!(thawed.declaration_identity(a).unwrap(), loaded.declaration_identity(b).unwrap(), "{name}");
+    }
+    let from_thawed = holds_alias(&mut thawed, &checked, "AliasAgain");
+    let from_loaded = holds_alias(&mut loaded, &checked, "AliasAgain");
+    assert_eq!((&from_thawed.bytes, from_thawed.hash), (&from_loaded.bytes, from_loaded.hash));
+    assert_eq!(thawed.count, loaded.count);
+
+    // The installer thawed again, the checked section replayed into it, and frozen once more.
+    let mut installer = thaw(&frozen, NonZeroUsize::MIN);
+    let mut twin = thaw(&frozen, NonZeroUsize::MIN);
+    import(&mut installer, &checked, &from_thawed);
+    import(&mut twin, &checked, &from_thawed);
+    let more = [sections[0], sections[1], sections[2], (checked.index, from_thawed.hash)];
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&twin, &file.0, &more, TOOLCHAIN).unwrap();
+    let again = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let loaded = load_bootstrap_mapped(file.backing(|_| {}), &more, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let thawed = thaw(&again, NonZeroUsize::MIN);
+    assert_eq!(contents(&thawed), contents(&loaded));
+    assert_eq!(thawed.count, loaded.count);
+    // The first base still denotes what it froze.
+    let first = thaw(&frozen, NonZeroUsize::MIN);
+    assert_eq!(first.count + 1, thawed.count);
+}
+
+/// Inputs thawed from one base do not observe each other: what one declares and commits, another does not have.
+#[test]
+fn thawed_inputs_are_independent() {
+    use crate::snapshot::{freeze, thaw};
+    let (f, d, e) = epoch_sections();
+    let (installer, _) = epoch_installer(&f, &d, &e);
+    let frozen = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let checked = module(4, "Checked", &over_e);
+    let mut one = thaw(&frozen, NonZeroUsize::MIN);
+    let mut other = thaw(&frozen, NonZeroUsize::MIN);
+    let (count, nodes, names) = (other.count, other.t.nodes.len(), other.env.names().len());
+    holds_alias(&mut one, &checked, "OnlyInOne");
+    assert_eq!(one.count, count + 1);
+    assert_eq!((other.count, other.t.nodes.len(), other.env.names().len()), (count, nodes, names));
+    assert!(other.env.name_map().get("OnlyInOne").is_none());
+    holds_alias(&mut other, &checked, "OnlyInOther");
+    assert!(one.env.name_map().get("OnlyInOther").is_none());
+}
+
+/// Eight threads check modules over inputs thawed from one base, the same display name in each, each module with a
+/// nested checkpoint rolled back: every section is the one a separately loaded image commits.
+#[test]
+fn concurrent_thaws_commit_what_separate_loads_commit() {
+    use crate::snapshot::{freeze, load_bootstrap_mapped, thaw, write_bootstrap};
+    let (f, d, e) = epoch_sections();
+    let (installer, sections) = epoch_installer(&f, &d, &e);
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&installer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let frozen = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let session = |input: &mut Input, i: u32| -> Section {
+        let name = format!("Module{i}");
+        let m = module(10 + i, &name, &over_e);
+        let checkpoint = begin(input, &m);
+        let alias = input.env.name("Alias");
+        let alias = input.visible_constant(alias);
+        let mut ty = input.t.constant(alias, &[]);
+        for _ in 0..i {
+            ty = input.t.node(Node::Pi(ty, ty));
+        }
+        let inner = input.checkpoint().unwrap();
+        axiom(input, "Discarded", ty);
+        input.rollback(inner).unwrap();
+        axiom(input, "Clash", ty);
+        input.commit_module_artifact(checkpoint, &m, Provenance::Source).unwrap()
+    };
+    let committed: Vec<(Vec<u8>, Digest)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8u32)
+            .map(|i| {
+                let (frozen, session) = (&frozen, &session);
+                scope.spawn(move || {
+                    let mut input = thaw(frozen, NonZeroUsize::MIN);
+                    let section = session(&mut input, i);
+                    (section.bytes, section.hash)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for (i, (bytes, hash)) in committed.into_iter().enumerate() {
+        let mut loaded = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+        let expected = session(&mut loaded, i as u32);
+        assert_eq!((bytes, hash), (expected.bytes, expected.hash), "module {i}");
+    }
 }

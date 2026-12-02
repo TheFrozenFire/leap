@@ -12,7 +12,7 @@ lean_rt::prim! {
             let parent_map = goal.borrow().to_goal_state().parents().to_owned();
             let time = goal.borrow().to_goal_state().ematch().gmt().to_owned();
             let mut untouched = Some(goal);
-            let mut writable: Option<(lean::GrindGoalMut, lean::GrindGoalStateMut)> = None;
+            let mut writable: Option<lean::GrindGoalMut> = None;
             let mut list = nodes::entry(parent_map.borrow(), root);
             let mut pending = Vec::new();
             let mut missing = None;
@@ -27,8 +27,8 @@ lean_rt::prim! {
                     continue;
                 };
                 list = Some(tail);
-                let node = if let Some((_, state)) = &writable {
-                    nodes::entry(state.get().enode_map(), parent)
+                let node = if let Some(goal) = &writable {
+                    nodes::entry(goal.get().to_goal_state().enode_map(), parent)
                 } else {
                     nodes::entry(untouched.as_ref().expect("a goal").borrow().to_goal_state().enode_map(), parent)
                 };
@@ -38,26 +38,22 @@ lean_rt::prim! {
                 };
                 if !node.mt().lt(time.borrow()) { continue; }
                 let node = node.copy_ctor();
-                if writable.is_none() {
-                    let mut goal = untouched.take().expect("a goal").into_mut();
-                    let state = goal.take_to_goal_state().into_mut();
-                    writable = Some((goal, state));
-                }
-                let (_, state) = writable.as_mut().expect("a writable goal");
+                let goal = writable.get_or_insert_with(|| untouched.take().expect("a goal").into_mut());
                 let mut node = node.into_mut();
                 node.set_mt(time.clone());
-                let map = nodes::insert_entry(state.take_enode_map(), parent.to_owned(), node.into_obj());
-                state.set_enode_map(map);
+                let node = node.into_obj();
+                goal.update_to_goal_state(|state| {
+                    let mut state = state.into_mut();
+                    state.update_enode_map(|map| nodes::insert_entry(map, parent.to_owned(), node));
+                    state.into_obj()
+                });
                 if let Some(ancestors) = nodes::entry(parent_map.borrow(), parent) {
                     if tail.uncons().is_some() { pending.push(tail); }
                     list = Some(ancestors);
                 }
             }
             let goal = match writable {
-                Some((mut goal, state)) => {
-                    goal.set_to_goal_state(state.into_obj());
-                    goal.into_obj()
-                }
+                Some(goal) => goal.into_obj(),
                 None => untouched.expect("an unchanged goal"),
             };
             (goal, missing)

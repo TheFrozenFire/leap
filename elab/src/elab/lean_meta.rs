@@ -70,6 +70,8 @@ mod terms;
 mod trie;
 #[cfg(test)]
 mod views_current;
+#[cfg(test)]
+mod registrations_bound;
 
 use super::Elab;
 use super::tactic::Goals;
@@ -89,7 +91,6 @@ use rustc_hash::FxHashMap;
 pub struct HostFns {
     run_tactic: u32,
     run_term: u32,
-    native_fixed_term: u32,
     run_command: u32,
     compile_command: u32,
     deriving_command: u32,
@@ -100,7 +101,6 @@ pub struct HostFns {
     is_simproc_decl: u32,
     aux_lemma_cache: [u32; 2],
     simp_callback_env: u32,
-    local_instance_helpers: [u32; 2],
     realization_helpers: [u32; 6],
     find_ir_decl: u32,
     ir_uses: u32,
@@ -126,7 +126,6 @@ pub struct HostFns {
     mk_abort_term_exception: u32,
     mk_abort_command_exception: u32,
     options_empty: u32,
-    option_registry: [u32; 2],
     scope_options: u32,
     changed_native_options: u32,
     core_options: u32,
@@ -137,7 +136,6 @@ pub struct HostFns {
     keyed_decls: u32,
     /// `Leap.cbvData`.
     cbv_data: u32,
-    mk_frame_spec: u32,
     zeta_delta_fvars: u32,
     exception_info: u32,
     messages: messages::Functions,
@@ -148,10 +146,8 @@ pub struct HostFns {
     forwarded_parser_entries_command: u32,
     attribute_application_time: u32,
     set_file: u32,
-    set_command_pos: u32,
     original_kind: u32,
     io_error_to_string: u32,
-    exception_to_string: u32,
     kvmap_eqv: u32,
     core_type_inst: u32,
     check_system: u32,
@@ -334,7 +330,7 @@ pub struct MetaHost<C: Core> {
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
-    options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
     native_lib: Option<std::path::PathBuf>,
     /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
@@ -351,7 +347,7 @@ pub struct MetaHost<C: Core> {
     keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
-    section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), [O; 2])>,
+    section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), (Obj<lean_rt::view::Array<Any>>, Obj<lean_rt::view::Array<lean_rt::views::Name>>))>,
     /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
     outer_scopes: Option<(u64, Obj<lean_rt::view::List<lean_rt::views::CommandScope>>)>,
     scope_frame: Option<scopes::CommandFrame>,
@@ -1614,9 +1610,8 @@ impl<C: Core> Meta<C> {
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { native_fixed_term: fun(&mut rt, "Leap.nativeFixedTerm"), run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), deriving_handlers_are_toolchain: fun(&mut rt, "Leap.derivingHandlersAreToolchain"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), run_erase_attribute: fun(&mut rt, "Leap.runEraseAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_error_at: fun(&mut rt, "Leap.mkErrorAt"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), mk_abort_tactic_exception: fun(&mut rt, "Leap.mkAbortTacticException"), mk_abort_term_exception: fun(&mut rt, "Leap.mkAbortTermException"), mk_abort_command_exception: fun(&mut rt, "Leap.mkAbortCommandException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), set_command_pos: fun(&mut rt, "Leap.setCommandPos"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), take_pending: fun(&mut rt, "Leap.takePending"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), deriving_handlers_are_toolchain: fun(&mut rt, "Leap.derivingHandlersAreToolchain"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), run_erase_attribute: fun(&mut rt, "Leap.runEraseAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_error_at: fun(&mut rt, "Leap.mkErrorAt"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), mk_abort_tactic_exception: fun(&mut rt, "Leap.mkAbortTacticException"), mk_abort_term_exception: fun(&mut rt, "Leap.mkAbortTermException"), mk_abort_command_exception: fun(&mut rt, "Leap.mkAbortCommandException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), take_pending: fun(&mut rt, "Leap.takePending"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
-            option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
             simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
             extra_mod_uses_name: fun(&mut rt, "Leap.extraModUsesName"),
             has_extra_mod_use: fun(&mut rt, "Leap.hasExtraModUse"),
@@ -1635,6 +1630,10 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
+        // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
+        rt.resolve_calls().unwrap_or_else(|e| panic!("meta layer: {e}"));
+        let unresolved = rt.unresolved_calls();
+        assert!(unresolved.is_empty(), "meta layer: no functions {}", unresolved.join(", "));
         // `IO.appPath` locates toolchain programs such as `cadical` beside the executable: on a complete toolchain set
         // (no search path, `LEAP_TOOLCHAIN`), the set's `bin/lean`, beside its `bin/cadical`, as stock's installation
         // has them; on a search path, the installation it names.
@@ -2588,6 +2587,7 @@ pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
     if let Some(mut meta) = Meta::<C>::enter(e) {
         meta.rt.host.names.layer_for_lane();
         meta.rt.host.native_names.layer_for_lane();
+        meta.rt.host.exts.layer_for_lane();
     }
 }
 
@@ -2986,10 +2986,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
-/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR).
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the
+/// messages its build logged, which Lake replays for it, as a build's `M.messages` holds them ([`trace_messages`]).
 pub struct StockFiles {
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
+    pub messages: String,
 }
 
 impl StockFiles {
@@ -3016,8 +3018,30 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir })
+        Ok(StockFiles { olean, ir, messages: trace_messages(&json["log"]) })
     }
+}
+
+/// The messages of a Lake trace's `log`, its infos, warnings and errors in order, as `M.messages` holds a module's
+/// (`LINE:COLUMN: SEVERITY: TEXT`): Lake logs each as `FILE.lean:LINE:COLUMN: TEXT`; one without a position keeps its text.
+fn trace_messages(log: &serde_json::Value) -> String {
+    let mut out = String::new();
+    for entry in log.as_array().into_iter().flatten() {
+        let (Some(level), Some(message)) = (entry["level"].as_str(), entry["message"].as_str()) else { continue };
+        if !matches!(level, "info" | "warning" | "error") { continue; }
+        let position = message.find(".lean:").and_then(|i| {
+            let rest = &message[i + ".lean:".len()..];
+            let (line, rest) = rest.split_once(':')?;
+            let (column, text) = rest.split_once(": ")?;
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            (digits(line) && digits(column)).then(|| (line, column, text))
+        });
+        match position {
+            Some((line, column, text)) => out.push_str(&format!("{line}:{column}: {level}: {text}\n")),
+            None => { out.push_str(message); out.push('\n'); }
+        }
+    }
+    out
 }
 
 /// The toolchain whose stock files a build takes.
@@ -3030,21 +3054,17 @@ const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
 pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
     -> Result<(stock::StockModule, ExportedRegions, StockImages), String>
 {
-    use lean_rt::verified::{Image, Shapes};
+    use lean_rt::verified::Image;
     let read = |files: &[(std::path::PathBuf, u64)]| {
         let files: Vec<(&std::path::Path, u64)> = files.iter().map(|(p, h)| (p.as_path(), *h)).collect();
         Image::read(&files, &STOCK_TOOLCHAIN).map_err(|r| r.0)
     };
     // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
-    let olean: &'static Image = Box::leak(Box::new(read(&files.olean)?));
-    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(Box::leak(Box::new(read(&files.ir)?))) };
+    let olean: &'static Image = read(&files.olean)?.into_immortal();
+    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
     let ir_root = match ir {
-        Some(ir) => {
-            let root = ir.root(files.ir.len() - 1);
-            Shapes::check::<lean_rt::views::ModuleData>(root).map_err(|e| format!("its IR: {e}"))?;
-            Some(root)
-        }
+        Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
     };
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
@@ -3052,13 +3072,11 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let n = files.olean.len();
     let mut stock = stock::read(rt, &olean, n, module)?;
     // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
-    let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i));
-    let ir_data = ir_root.unwrap_or(parts[2]);
-    // SAFETY: checked to be a `ModuleData` (its IR's above, the `.olean`'s by `stock::read`).
-    let ir_view: Ref<'_, lean_rt::views::ModuleData> = unsafe { Ref::from_raw(ir_data).cast() };
+    let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
+    let ir_view = ir_root.unwrap_or(parts[2]);
     stock.compiled = ir_view.entries().iter()
         .any(|pair| lean_rt::name::name_string(pair.fst().raw()) == "Lean.IR.declMapExt" && pair.snd().len() > 0);
-    let (entries_root, ir_root) = env::stock_export(parts, ir_root);
+    let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);
@@ -3084,7 +3102,7 @@ impl StockImages {
         let current = rt.elab().module;
         let env = env::environment(rt, current).map_err(|t| t.0)?;
         let n = self.parts;
-        let levels = [self.olean.root(0), self.olean.root(n.min(2) - 1), self.olean.root(n - 1)];
+        let levels = [0, n.min(2) - 1, n - 1].map(|i| self.olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
         stock_records(rt, env.0, levels, name).map_err(|t| format!("its records: {}", t.0))
     }
 }
@@ -3092,9 +3110,9 @@ impl StockImages {
 /// The records `TermElab.exportMeta` writes for `module`, known from its stock `.olean` data `levels` (exported, server
 /// and private `ModuleData`, borrowed), made by LeapMeta's `stockModuleRecords` in the lane's environment `env`
 /// (borrowed), which has the module's imports, their initializers run, and the module's constants.
-pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
+pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [Ref<'_, lean_rt::views::ModuleData>; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
     let f = fun(rt, "Leap.stockModuleRecords");
-    let levels = lean_rt::prims::array::mk_array(&levels.map(|l| { inc(l); l }));
+    let levels = Obj::array(levels.into_iter().map(|l| l.to_owned().erase()));
     let name = syntax::lean_name_owned(&mut rt.host, module);
     // The simp keys of `no_index` theorems run Lean's `MetaM`, whose contexts extend a frame's base: one of its own,
     // which the engine leaves as it was. A stock module's conversion runs outside any frame.
@@ -3106,16 +3124,15 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], 
     let saved = rt.elab().m.save();
     let stamp = { let e = rt.elab(); (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
     let base = state::record_base(rt);
-    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]));
+    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels.borrow().raw() as u64, name.borrow().raw() as u64, bx(0) as u64]));
     rt.host.sync.clear();
     let e = rt.elab();
     e.m.restore(saved);
     let after = (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len());
+    drop(levels);
     if after != stamp {
-        dec(levels);
         return lean_rt::interp::trap(format!("a stock module's records changed the environment: {stamp:?} to {after:?}"));
     }
-    dec(levels);
     let out = env::est_value(rt, out? as O, "a stock module's records")?;
     let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
     dec(out);
@@ -3263,6 +3280,22 @@ fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io:
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod trace_messages_tests {
+    /// A trace's infos, warnings and errors become the module's messages; its command line (a `trace`) does not.
+    #[test]
+    fn trace_messages() {
+        let log = serde_json::json!([
+            {"level": "trace", "message": ".> LEAN_PATH=/x lean A/B.lean"},
+            {"level": "warning", "message": "A/B.lean:550:10: `if_pos` has been deprecated\n\nHint: replace it"},
+            {"level": "info", "message": "A/B.lean:3:0: 3"},
+            {"level": "error", "message": "no position"},
+        ]);
+        assert_eq!(super::trace_messages(&log),
+            "550:10: warning: `if_pos` has been deprecated\n\nHint: replace it\n3:0: info: 3\nno position\n");
+    }
 }
 
 #[cfg(test)]
@@ -4257,7 +4290,7 @@ impl<C: Core> Elab<C> {
         let tr = |Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into());
         let module = rt.elab().module;
         let env = env::environment(rt, module).map_err(tr)?;
-        let opts = env::State(options::caller(rt).map_err(tr)? as O);
+        let opts = env::State(options::caller(rt).map_err(tr)?.into_raw());
         let stx = env::State(syntax::to_lean(&mut rt.host, header));
         let f = fun(rt, "Leap.runHeaderChecks");
         let args = [env.argument(rt, f, 0), opts.argument(rt, f, 1), stx.argument(rt, f, 2), bx(0) as u64];
@@ -4368,7 +4401,7 @@ impl<C: Core> Elab<C> {
         }
         // Materialize a `Lean.Message` for native-only diagnostics (parse errors, kernel refusals, etc.).
         let rt = &mut meta.rt;
-        let opts = options::caller(rt).map_err(|Trap(t)| t)?;
+        let opts = options::caller(rt).map_err(|Trap(t)| t)?.into_raw() as u64;
         let sev = bx(msg.severity as usize) as u64;
         let text_obj = mk_string(msg.text());
         let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
@@ -4749,7 +4782,7 @@ impl<C: Core> Elab<C> {
         };
         let rt = &mut meta.rt;
         let result = options::caller(rt).map(|opts| {
-            let opts = env::State(opts as O);
+            let opts = env::State(opts.into_raw());
             let mut enabled = 1;
             for key in ["linter.all", option] {
                 let name = rt.elab().m.n(key);
@@ -4945,7 +4978,7 @@ impl<C: Core> Elab<C> {
                 }))?;
             } else {
                 let logged = (|| {
-                    let opts = options::caller(rt)?;
+                    let opts = options::caller(rt)?.into_raw() as u64;
                     let text = mk_string(msg.formatted().expect("a message without structure is native"));
                     let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
                     let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
@@ -4974,7 +5007,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let result = (|| {
-            let opts = options::caller(rt)?;
+            let opts = options::caller(rt)?.into_raw() as u64;
             let sev = bx(severity as usize) as u64;
             let text_obj = mk_string(text);
             let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
@@ -5234,7 +5267,7 @@ impl<C: Core> Elab<C> {
 
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let options = env::State(options::caller(rt).map_err(Ex::trap)? as O);
+        let options = env::State(options::caller(rt).map_err(Ex::trap)?.into_raw());
         let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.0).map_err(Ex::trap)? as O);
         frame::exception(rt, unsafe { ctor_get(error.0, 0) }).map_err(Ex::trap)
     }
@@ -5245,7 +5278,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = (|| {
             let env = env::environment(rt, module)?;
-            let opts = env::State(options::caller(rt)? as O);
+            let opts = env::State(options::caller(rt)?.into_raw());
             let f = fun(rt, "Leap.simpLoopLinterEnabled");
             let result = rt.call_borrowing(f, &[env.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
             Ok(unbx(env::est_value(rt, result, "loopingSimpArgs linter option")?) != 0)
@@ -5608,7 +5641,7 @@ impl<C: Core> Elab<C> {
         let Some(term) = std::iter::once(c.ty).chain(c.value_if_ready()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
         let rt = &mut meta.rt;
-        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)? as O);
+        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)?.into_raw());
         let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
         let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
         Ok(Some((text, info)))

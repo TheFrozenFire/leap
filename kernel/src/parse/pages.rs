@@ -3,7 +3,9 @@
 use super::Input;
 use crate::storage::PageCache;
 
-const LIMIT: usize = 48 << 20;
+/// The decoded image pages an input keeps at a module boundary, and a frozen base's shared caches before a freeze
+/// gives the next base fresh ones (`snapshot::freeze`).
+pub(crate) const LIMIT: usize = 48 << 20;
 
 pub(crate) fn trim_decoded_pages(input: &mut Input) {
     trim(input, LIMIT);
@@ -17,8 +19,12 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
+    /// Count a cache, or trim it to its share of the budget. A cache another input reads through too is pinned:
+    /// `trim` does not evict under a reader.
     pub(crate) fn visit(&mut self, cache: &mut impl PageCache) {
-        if let Some(pages) = cache.pages_mut() {
+        if let Some(pages) = cache.pages_mut()
+            && !pages.is_shared()
+        {
             let bytes = pages.bytes();
             if let Some(keep) = self.keep {
                 // Divide the budget in proportion to each cache's resident bytes.

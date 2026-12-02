@@ -2,7 +2,8 @@
 # bench/gate/stock-olean.sh OUT: the CI's cases of stock .olean reuse (shard-core-tests.sh runs it), each a `leap build`
 # from a fresh HOME over Lake's own build of the project, leap's cache out of reach; OUT/results.jsonl gets a row per
 # case, {case, pass, detail}, which verdict.py checks (every case present and passing).
-#   convert     bench/gate/stock-olean/tiny: every module converted; a rebuild does nothing
+#   convert     bench/gate/stock-olean/tiny: every module converted, stock's messages replayed; a rebuild does nothing
+#   edit        then an edit of Tiny/B.lean: it builds from source, the rest from the cache, without Lake's check
 #   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
@@ -47,8 +48,19 @@ cp -r "$w/base" "$w/convert"
 build convert "$w/convert"; code=$?
 n=$(converted "$w/convert")
 s=$(date +%s%N); HOME_NAME=convert build convert-again "$w/convert"; again=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
-[ $code = 0 ] && [ "$n" = 3 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
-row convert $(( $? == 0 )) "exit $code, $n of 3 converted; rebuild exit $again in $ms ms"
+# Lake's log of the stock build is replayed: Tiny.B's `#eval`.
+grep -q "info: Tiny/B.lean:.*55" "$out/convert.log"; replayed=$?
+[ $code = 0 ] && [ "$n" = 3 ] && [ $replayed = 0 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
+row convert $(( $? == 0 )) "exit $code, $n of 3 converted, messages $([ $replayed = 0 ] && echo replayed || echo missing); rebuild exit $again in $ms ms"
+# An edit over the conversions the cache kept: the edited module builds from source, the others come from the cache,
+# and Lake's check of the stock .olean files does not run (none is both up to date and missing from the cache).
+cp -r "$w/convert" "$w/edit"
+echo '-- an edit' >> "$w/edit/Tiny/B.lean"
+s=$(date +%s%N); HOME_NAME=convert build edit "$w/edit"; code=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
+b=$(grep -h '"module":"Tiny.B"' "$w/edit"/.lake/leap/*/status.jsonl)
+[ $code = 0 ] && ! grep -q "Converting" "$out/edit.log" && [[ $b == *'"status":"built"'* && $b != *'"olean":true'* ]]
+row edit $(( $? == 0 )) "exit $code in $ms ms; $(grep -c Converting "$out/edit.log") Converting lines; Tiny.B: ${b:0:80}"
+
 # `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
 HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?
 n=$(converted "$w/convert"); cached=$(cat "$w/convert"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"cached":true')
