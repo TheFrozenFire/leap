@@ -515,5 +515,9 @@ fn private_sparse_cases_on_cache_privacy() {
 /// at the `mutual` block, as `elabMutualDef` logs it.
 #[test]
 fn class_def_warning_at_command() {
-    check_project(&[("CompPoly", include_str!("../fixtures/class_def_warning_ref.lean"))]);
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/class_def_warning_ref.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    let starts: Vec<&str> = messages.lines().filter(|l| l.contains("of class type is semireducible"))
+        .filter_map(|l| l.split('-').next()).collect();
+    assert_eq!(starts, ["4:0", "8:0", "11:0", "11:0"], "{messages}");
 }
