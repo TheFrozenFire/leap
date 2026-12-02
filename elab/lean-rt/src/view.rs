@@ -119,37 +119,90 @@ impl<T> Obj<T> {
     pub(crate) fn unshared_obj(self) -> Obj<T> {
         unsafe { self.erase().unshared().cast() }
     }
-    /// Object field `i` of an exclusive constructor, a boxed 0 left in its place.
+    /// Replace object field `i` of an exclusive constructor by `v`, giving back the old value.
     #[inline(always)]
-    pub(crate) unsafe fn take_field(&mut self, i: usize) -> Obj {
-        self.untyped().take(i)
+    pub(crate) unsafe fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
+        unsafe { self.untyped().replace_unchecked(i, v) }
+    }
+    /// Run `f` on object field `i` of an exclusive constructor and store what it gives.
+    #[inline(always)]
+    pub(crate) unsafe fn update_field(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
+        unsafe { self.untyped().update_unchecked(i, f) }
+    }
+    /// Run `f` on object field `i` of an exclusive constructor and store the value it gives. On its error the field
+    /// holds a boxed 0, which only a caller that drops the whole value may allow.
+    #[inline(always)]
+    pub(crate) unsafe fn try_update_field<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
+        let old = unsafe { self.untyped().replace_unchecked(i, Obj::scalar(0)) };
+        let new = f(old)?;
+        unsafe { drop(self.untyped().replace_unchecked(i, new)) };
+        Ok(())
     }
     /// Replace object field `i` of an exclusive constructor, releasing the old value.
     #[inline(always)]
     pub(crate) unsafe fn set_field(&mut self, i: usize, v: Obj) {
-        self.untyped().set(i, v)
+        unsafe { self.untyped().set_unchecked(i, v) }
     }
     /// Write `USize` word `i` of an exclusive constructor.
     #[inline(always)]
     pub(crate) unsafe fn set_usize_at(&mut self, i: usize, v: usize) {
-        self.untyped().set_usize_field(i, v)
+        unsafe { self.untyped().set_usize_unchecked(i, v) }
     }
     /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
     #[inline(always)]
     pub(crate) unsafe fn set_scalar_at<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        self.untyped().set_scalar_field(n, off, v)
+        unsafe { self.untyped().set_scalar_unchecked(n, off, v) }
     }
 }
 
 impl<T> Obj<Array<T>> {
-    /// Element `i` of the array, made exclusive, a boxed 0 left in its place.
-    pub fn take(&mut self, i: usize) -> Obj<T> {
+    /// The empty array, the persistent literal `#[]`: a value of every array type that allocates nothing, which a
+    /// field holds while its array is rebuilt.
+    #[inline(always)]
+    pub fn empty() -> Obj<Array<T>> {
+        // SAFETY: the literal is persistent, so the handle owns no count, and an empty array is an `Array T`.
+        unsafe { Obj::from_raw(empty_array_literal()).cast() }
+    }
+    /// Replace element `i` of the array, made exclusive, by `v`, giving back the old value.
+    pub fn replace(&mut self, i: usize, v: Obj<T>) -> Obj<T> {
         assert!(i < self.borrow().len(), "an element of the array");
         let a = std::mem::replace(self.untyped(), Obj::scalar(0));
         let mut a = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
-        let v = a.array_take(i);
+        let old = a.array_replace(i, v.erase());
         *self.untyped() = a;
-        unsafe { v.cast() }
+        unsafe { old.cast() }
+    }
+    /// Element `i` of the array, made exclusive, given to `f`, which gives the new value or an error, which drops the
+    /// whole array.
+    pub fn try_update<E>(mut self, i: usize, f: impl FnOnce(Obj<T>) -> Result<Obj<T>, E>) -> Result<Self, E> {
+        assert!(i < self.borrow().len(), "an element of the array");
+        let a = std::mem::replace(self.untyped(), Obj::scalar(0));
+        let a = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
+        *self.untyped() = a;
+        // SAFETY: `self` is an exclusive array with element `i`, whose type is `T`; on `f`'s error the array, its
+        // element a boxed 0, is dropped with `self`.
+        unsafe {
+            let slot = &mut *array_data(self.borrow().raw()).add(i);
+            let old = Obj::from_raw(std::mem::replace(slot, bx(0))).cast::<T>();
+            *slot = f(old)?.into_raw();
+        }
+        Ok(self)
+    }
+    /// Run `f` on element `i` of the array, made exclusive, and store what it gives.
+    pub fn update(&mut self, i: usize, f: impl FnOnce(Obj<T>) -> Obj<T>) {
+        assert!(i < self.borrow().len(), "an element of the array");
+        let a = std::mem::replace(self.untyped(), Obj::scalar(0));
+        let a = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
+        // SAFETY: `a` is an exclusive array with element `i`, whose type is `T`.
+        unsafe {
+            let slot = &mut *array_data(a.borrow().raw()).add(i);
+            let old = Obj::from_raw(*slot).cast::<T>();
+            // The element holds no value of its type while `f` runs: unwinding out of it would leave the hole behind.
+            let guard = crate::obj::AbortOnUnwind;
+            *slot = f(old).into_raw();
+            std::mem::forget(guard);
+        }
+        *self.untyped() = a;
     }
     /// Replace element `i` of the array, made exclusive.
     pub fn put(&mut self, i: usize, v: Obj<T>) {
@@ -411,7 +464,8 @@ impl<T> Obj<IoResult<T>> {
         assert!(tag <= 1, "an IO result constructor");
         if self.is_exclusive() {
             let mut cell = self.erase();
-            let field = cell.take(0);
+            // SAFETY: field 0 of an exclusive IO result, which is released right after with the scalar in its place.
+            let field = unsafe { cell.replace_unchecked(0, Obj::scalar(0)) };
             if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
         } else {
             let field = if tag == 0 {
@@ -459,15 +513,21 @@ impl<A, B> Obj<Prod<A, B>> {
     }
 }
 
-/// An exclusive pair whose fields can be moved out and replaced.
+/// An exclusive pair whose fields are replaced, updated and set in place.
 pub struct ProdMut<A, B>(Obj<Prod<A, B>>);
 
 impl<A, B> ProdMut<A, B> {
     pub fn get(&self) -> Ref<'_, Prod<A, B>> { self.0.borrow() }
     pub fn into_obj(self) -> Obj<Prod<A, B>> { self.0 }
-    pub fn take_fst(&mut self) -> Obj<A> { unsafe { self.0.take_field(0).cast() } }
+    pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
     pub fn set_fst(&mut self, v: Obj<A>) { unsafe { self.0.set_field(0, v.erase()) } }
-    pub fn take_snd(&mut self) -> Obj<B> { unsafe { self.0.take_field(1).cast() } }
+    pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// The first component, given to `f`, which gives the new value or an error, which drops the whole pair.
+    pub fn try_update_fst<E>(mut self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    /// The second component, given to `f`, which gives the new value or an error, which drops the whole pair.
+    pub fn try_update_snd<E>(mut self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     pub fn set_snd(&mut self, v: Obj<B>) { unsafe { self.0.set_field(1, v.erase()) } }
 }
 

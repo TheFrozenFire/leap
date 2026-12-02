@@ -26,7 +26,7 @@ fn entry_key<K, V>(e: Ref<Entry<K, V>>) -> Ref<K> {
 pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, depth: u64, key: Obj<K>, value: Obj<V>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
     match node.into_mut() {
         PhmNodeMut::Collision(mut c) => {
-            let (mut ks, mut vs) = (c.take_ks(), c.take_vs());
+            let (mut ks, mut vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
             let n = ks.borrow().len();
             let mut i = 0;
             while i < n && !keys.equal(key.borrow(), ks.borrow().get(i).expect("a key"))? { i += 1; }
@@ -45,23 +45,21 @@ pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash
             Ok(root)
         }
         PhmNodeMut::Entries(mut e) => {
-            let mut entries = e.take_es();
+            let mut entries = e.replace_es(Obj::empty());
             let i = (hash & 31) as usize;
-            let entry = entries.take(i);
+            let entry = entries.replace(i, null());
             let entry = match entry.into_mut() {
                 PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
-                PhmEntryMut::Ref(mut r) => {
-                    let child = phm_insert(keys, r.take_node(), hash >> 5, depth + 1, key, value)?;
-                    r.set_node(child);
-                    r.into_obj()
-                }
+                PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
                 PhmEntryMut::Entry(mut x) if keys.equal(key.borrow(), entry_key(x.get()))? => {
                     x.set_key(key);
                     x.set_val(value);
                     x.into_obj()
                 }
-                PhmEntryMut::Entry(mut x) => {
-                    let (old_key, old_value) = (x.take_key(), x.take_val());
+                PhmEntryMut::Entry(x) => {
+                    let PhmEntryView::Entry(old) = x.get().view() else { unreachable!("an entry") };
+                    let (old_key, old_value) = (old.key().to_owned(), old.val().to_owned());
+                    drop(x);
                     let collision = Obj::<PhmNode<K, V>>::collision(Obj::array_of([old_key, key].into_iter()), Obj::array_of([old_value, value].into_iter()));
                     Obj::<Entry<K, V>>::ref_(collision)
                 }
@@ -112,7 +110,7 @@ pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash:
             }
             let Some(i) = found else { return Ok(node) };
             let PhmNodeMut::Collision(mut c) = node.into_mut() else { unreachable!("a collision node") };
-            let (ks, vs) = (c.take_ks(), c.take_vs());
+            let (ks, vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
             c.set_ks(Obj::array_of(ks.borrow().iter().enumerate().filter(|&(j, _)| j != i).map(|(_, k)| k.to_owned()).collect::<Vec<_>>().into_iter()));
             c.set_vs(Obj::array_of(vs.borrow().iter().enumerate().filter(|&(j, _)| j != i).map(|(_, v)| v.to_owned()).collect::<Vec<_>>().into_iter()));
             return Ok(c.into_obj());
@@ -124,15 +122,14 @@ pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash:
         },
     }
     let PhmNodeMut::Entries(mut e) = node.into_mut() else { unreachable!("an entries node") };
-    let mut entries = e.take_es();
-    let entry = entries.take(index);
+    let mut entries = e.replace_es(Obj::empty());
+    let entry = entries.replace(index, null());
     let entry = match entry.into_mut() {
-        PhmEntryMut::Ref(mut r) => {
-            let child = phm_erase(keys, r.take_node(), hash >> 5, key)?;
-            match unary(child.borrow()) {
-                Some((k, v)) => Obj::<Entry<K, V>>::entry(k.to_owned(), v.to_owned()),
-                None => { r.set_node(child); r.into_obj() }
-            }
+        PhmEntryMut::Ref(r) => {
+            let r = r.try_update_node(|node| phm_erase(keys, node, hash >> 5, key))?;
+            let PhmEntryView::Ref(updated) = r.get().view() else { unreachable!("a reference entry") };
+            let promoted = unary(updated.node()).map(|(k, v)| Obj::<Entry<K, V>>::entry(k.to_owned(), v.to_owned()));
+            promoted.unwrap_or_else(|| r.into_obj())
         }
         _ => null(),
     };

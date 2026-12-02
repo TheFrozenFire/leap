@@ -236,13 +236,15 @@ fields taken and replaced, its scalars set, in place. -/
 def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := Id.run do
   let info := c.layout.ctorInfo
   let n := info.size + info.usize
-  let mut out := s!"/// A `{c.name}`, owned and exclusive: its fields are taken and set in place.\npub struct {ty}(Obj<{mt}>);\n\n"
+  let mut out := s!"/// A `{c.name}`, owned and exclusive: its fields are replaced, updated and set in place.\npub struct {ty}(Obj<{mt}>);\n\n"
   let generics := if tps.isEmpty then "" else s!"<{tps}>"
   out := out ++ s!"impl{generics} {ty} \{\n    /// The value, borrowed.\n    #[inline(always)]\n    pub fn get(&self) -> Ref<'_, {mt}> \{ self.0.borrow() }\n    #[inline(always)]\n    pub fn into_obj(self) -> Obj<{mt}> \{ self.0 }\n"
   for f in c.fields do
     out := out ++ match f with
       | .obj name l m i =>
-        s!"    /// `{name} : {l}`, a boxed 0 left in its place.\n    #[inline(always)]\n    pub fn take_{unescape name}(&mut self) -> Obj<{m}> \{ unsafe \{ self.0.take_field({i}).cast() } }\n" ++
+        s!"    /// `{name} : {l}`, replaced by `v`: the old value.\n    #[inline(always)]\n    pub fn replace_{unescape name}(&mut self, v: Obj<{m}>) -> Obj<{m}> \{ unsafe \{ self.0.replace_field({i}, v.erase()).cast() } }\n" ++
+        s!"    /// `{name} : {l}`, given to `f`, which gives the new value.\n    #[inline(always)]\n    pub fn update_{unescape name}(&mut self, f: impl FnOnce(Obj<{m}>) -> Obj<{m}>) \{ unsafe \{ self.0.update_field({i}, |old| f(old.cast()).erase()) } }\n" ++
+        s!"    /// `{name} : {l}`, given to `f`, which gives the new value or an error, which drops the whole value.\n    #[inline(always)]\n    pub fn try_update_{unescape name}<E>(mut self, f: impl FnOnce(Obj<{m}>) -> Result<Obj<{m}>, E>) -> Result<Self, E> \{ unsafe \{ self.0.try_update_field({i}, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }\n" ++
         s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ unsafe \{ self.0.set_field({i}, v.erase()) } }\n"
       | .usize name _ i =>
         s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ unsafe \{ self.0.set_usize_at({i}, v) } }\n"
