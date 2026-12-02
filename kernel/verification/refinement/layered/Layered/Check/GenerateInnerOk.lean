@@ -74,7 +74,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
           (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a) ∧
       inp1 = { inp with t := ck1.en.t, checks := ck1.en.s, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
-      res.val < arenaLen ck1.en.t.u.levels ∧
+      inp1.env.name_map = inp.env.name_map ∧ res.val < arenaLen ck1.en.t.u.levels ∧
       (∀ i ∈ inds.val.take ils.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
@@ -121,12 +121,12 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     have := hq1.outer.env; rw [hev1, hctx1] at this; exact this
   -- the recursive constructors and the formers' rows
   have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
-  obtain ⟨hinp1, hn1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
+  obtain ⟨hinp1, hn1, hm1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
     (fun i hi => by
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hxN1, hxL1,
-    hres, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hres1,
+    hres, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hres1,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
   rw [hrf] at hrec
   exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
@@ -169,6 +169,7 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
         CtorCert rows1 (engineWorld ck3.en) G3.locals Δ2 ck0 ck3 x inds params levels ul .Positive sh)
         ctors.val shapes.val ∧
       inp2 = { inp1 with t := ck3.en.t, checks := ck3.en.s, env := inp2.env } ∧ inp2.env.names = inp1.env.names ∧
+      inp2.env.name_map = inp1.env.name_map ∧
       (∀ (n : U32) (d : env.Decl), rows1 n = some d → (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
           rows1) n = some d) ∧
@@ -191,14 +192,14 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
     have := hq3.xN; rw [ht2] at this; exact this
   have hxL3 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels := by
     have := hq3.xL; rw [ht2] at this; exact this
-  obtain ⟨hinp2, hn2, hsub2, hE2⟩ := declare_constructors_ok hdc hE3 (fun c hc => by
+  obtain ⟨hinp2, hn2, hm2', hsub2, hE2⟩ := declare_constructors_ok hdc hE3 (fun c hc => by
     obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hfs c hc
     exact ⟨⟨⟨raw, hr.mono hxN3, h0⟩, h2, h3⟩, h4⟩)
   obtain ⟨added, hadd⟩ := hq3.locals
   refine ⟨G3, Δ2', hq3.inv, hq3.outer, hX2.trans hq3.wx, hev3, hctx3, by rw [hq3.known]; exact hX2.known, hm3,
     hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
-    by rw [hinp2], hn2, hsub2, hE2⟩
+    by rw [hinp2], hn2, hm2', hsub2, hE2⟩
 
 #print axioms generate_phase2
 
@@ -337,6 +338,16 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
 
 #print axioms generate_phase4
 
+/-- The known constants of an environment depend only on its name map. -/
+theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.name_map) (ctx : synthetic.Context) :
+    nbe.Known.new ev' ctx = nbe.Known.new ev ctx := by
+  have hc : ∀ text, synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev' text =
+      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text := fun text => by
+    unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call env.Environment.impl.name_map
+    rw [h]
+  unfold nbe.Known.new synthetic.known nbe.Known.resolved
+  simp only [hc]
+
 /-- `inductive::check_computation_rules` (`inductive.rs:1742-1747`) changes only the term store and the
 checking store, growing the term store and keeping its invariants. -/
 def ComputationRulesFrame : Prop :=
@@ -409,12 +420,12 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
     (hir : inductive.install_rules inp4 decls = ok inp5) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
       ArenaExtends t9.scope.nodes inp5.t.scope.nodes ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
-      inp5.env.names = e.names ∧ (∀ W, StoreInv W Ghost.init inp5.checks inp5.env) ∧
+      inp5.env.names = e.names ∧ inp5.env.name_map = e.name_map ∧ (∀ W, StoreInv W Ghost.init inp5.checks inp5.env) ∧
       EnvOK inp5.t inp5.env synthetic.Context.LIVE
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
   have hv2 : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules := by
     rw [← without_rules_val hwr]; simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
-  obtain ⟨hinp3, hn3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
+  obtain ⟨hinp3, hn3, hm3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
     rw [hv2] at hd
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
     exact (hrows d0 hd0).clear_rules)
@@ -426,12 +437,12 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
   have hE4 : EnvOK inp4.t inp4.env synthetic.Context.LIVE
       ((alloc.vec.Vec.deref v2).val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
     rw [hev4]; exact hE3.grow hxN4 hlw9.mem hlw4.mem hxL4
-  obtain ⟨ht5, hn5, hst5, hE5⟩ := install_rules_ok hir hE4 (fun d hd =>
+  obtain ⟨ht5, hn5, hm5, hst5, hE5⟩ := install_rules_ok hir hE4 (fun d hd =>
     (hrows d hd).mono hxN4 hlw9.mem hlw4.mem hxL4 (by rw [hev4, hn3]))
   have hfold := foldl_update_clearRules decls.val rows2
   rw [hv2, hfold] at hE5
   refine ⟨by rw [ht5]; exact hok4, by rw [ht5]; exact hlw4, by rw [ht5]; exact hinst4, by rw [ht5]; exact hxN4,
-    by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], fun W => (store_default_inv hst5).1, by rw [ht5]; exact hE5⟩
+    by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], by rw [hm5, hev4, hm3], fun W => (store_default_inv hst5).1, by rw [ht5]; exact hE5⟩
 
 #print axioms generate_phase5
 
