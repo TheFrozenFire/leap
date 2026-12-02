@@ -132,7 +132,7 @@ theorem length_lt_of_pairwise_pos {qs : List (U32 × RawTerm)} (hp : qs.Pairwise
   simp only [List.length_map] at hl
   omega
 
-private theorem forall₂_getElem?_some {α β : Type} {R : α → β → Prop} :
+theorem forall₂_getElem?_some {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {i : Nat} {x : α}, l1[i]? = some x →
       ∃ y, l2[i]? = some y ∧ R x y
   | _, _, .nil, _, _, hx => by simp at hx

@@ -772,7 +772,7 @@ theorem FormerCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
   exact ⟨τ, u, w, xs, tyF, s, l, h1.mono hX hg, h2.mono hX hg, h3.imp id (·.mono hX hg), h4.mono hX hg hn, h5,
     h6.imp id (·.mono hX hg), hn _ _ h7, LvlEval.mono hl h8, fun k hk => (h9 k hk).mono hX hg hn hloc hp⟩
 
-private theorem enumerate_next_cases' {α : Type}
+theorem enumerate_next_cases' {α : Type}
     {iter iter' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α)}
     {o : Option (Usize × α)}
     (h : core.iter.adapters.enumerate.IteratorEnumerate.next
