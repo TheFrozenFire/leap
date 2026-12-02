@@ -393,8 +393,8 @@ pub struct SimpCtx {
     dsimp_cache: FxHashMap<Expr, Expr>,
     /// Simp's automatically generated congruence theorems, keyed by their function.
     congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
-    /// Each term's key in `cache`.
-    alpha_keys: FxHashMap<Expr, Expr>,
+    /// Each term's key in `cache`, invariant across mid-declaration persistent promotion.
+    alpha_keys: crate::meta::termcache::ShapeKeys<true>,
     /// The number of local declarations when the current run started (Lean's `Context.lctxInitIndices`, which
     /// `SimpM.run` sets): without `contextual`, the default discharger uses none introduced since.
     pub(super) lctx_init: usize,
@@ -481,7 +481,7 @@ impl SimpCtx {
             cache: SimpCache::default(),
             dsimp_cache: FxHashMap::default(),
             congr_cache: FxHashMap::default(),
-            alpha_keys: FxHashMap::default(),
+            alpha_keys: Default::default(),
             steps: 0,
             lctx_init: 0,
             stats: Default::default(),
@@ -780,7 +780,7 @@ impl<C: Core> Elab<C> {
         if self.trace_simp {
             eprintln!("simp {}", self.show(e));
         }
-        let key = ctx.cfg.memoize.then(|| self.alpha_key(&mut ctx.alpha_keys, e));
+        let key = ctx.cfg.memoize.then(|| ctx.alpha_keys.key(self.m.st_ref(), e));
         if let Some(&r) = key.as_ref().and_then(|key| ctx.cache.get(key)) {
             return Ok(r);
         }
@@ -858,45 +858,11 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `==` on `Expr` (`Expr.eqv`): equal up to binder names and annotations.
+    /// Lean's `==` on `Expr` (`Expr.eqv`): equal up to binder names and annotations, invariant across
+    /// mid-declaration promotion of closed terms to persistent storage.
     fn eqv(&mut self, ctx: &mut SimpCtx, a: Expr, b: Expr) -> bool {
-        a == b || self.alpha_key(&mut ctx.alpha_keys, a) == self.alpha_key(&mut ctx.alpha_keys, b)
-    }
-
-    /// `e` with its binders anonymous and default, the key of the terms `Expr.eqv` to it.
-    fn alpha_key(&mut self, keys: &mut FxHashMap<Expr, Expr>, e: Expr) -> Expr {
-        if let Some(&k) = keys.get(&e) {
-            return k;
-        }
-        let k = match self.m.st_ref().get(e) {
-            E::App(f, a) => {
-                let (f, a) = (self.alpha_key(keys, f), self.alpha_key(keys, a));
-                self.m.st().mk(E::App(f, a))
-            }
-            E::Lam(_, _, t, b) => {
-                let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
-                self.m.st().mk(E::Lam(Name::ANON, BI::Default, t, b))
-            }
-            E::Pi(_, _, t, b) => {
-                let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
-                self.m.st().mk(E::Pi(Name::ANON, BI::Default, t, b))
-            }
-            E::Let(_, t, v, b, nondep) => {
-                let (t, v, b) = (self.alpha_key(keys, t), self.alpha_key(keys, v), self.alpha_key(keys, b));
-                self.m.st().mk(E::Let(Name::ANON, t, v, b, nondep))
-            }
-            E::Proj(n, i, x) => {
-                let x = self.alpha_key(keys, x);
-                self.m.st().mk(E::Proj(n, i, x))
-            }
-            E::MData(kv, x) => {
-                let x = self.alpha_key(keys, x);
-                self.m.st().mk(E::MData(kv, x))
-            }
-            _ => e,
-        };
-        keys.insert(e, k);
-        k
+        let st = self.m.st_ref();
+        a == b || ctx.alpha_keys.key(st, a) == ctx.alpha_keys.key(st, b)
     }
 
     fn visit_pre_continue(&mut self, ctx: &mut SimpCtx, e: Expr, r: SRes) -> R<SRes> {
@@ -5157,7 +5123,7 @@ impl<C: Core> Elab<C> {
         let stored_ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(stored_ty);
         let r = self.simp_main(ctx, ty)?;
-        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() && r.expr == stored_ty {
+        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() && self.m.st_ref().expr_equal(r.expr, stored_ty, true) {
             return Ok(HypResult::Same);
         }
         let xe = self.m.st().fvar(x);
@@ -5405,7 +5371,7 @@ impl<C: Core> Elab<C> {
                     };
                     let instantiated = el.m.instantiate_mvars(ty);
                     let result = el.simp_main(&mut ctx, instantiated)?;
-                    let unchanged = result.expr == if hyp.is_some() { ty } else { instantiated };
+                    let unchanged = el.m.st_ref().expr_equal(result.expr, if hyp.is_some() { ty } else { instantiated }, true);
                     if unchanged {
                         return el.throw_msg(crate::md![
                             "Tactic `unfold` failed to unfold `", subject.clone(), "` in",

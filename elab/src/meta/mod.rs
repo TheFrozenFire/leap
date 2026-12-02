@@ -28,7 +28,7 @@ pub mod lasting;
 pub mod localinst;
 pub mod msg_data;
 mod ctx;
-mod termcache;
+pub(crate) mod termcache;
 mod visible;
 pub mod layers;
 pub(crate) use visible::alpha_eq;
