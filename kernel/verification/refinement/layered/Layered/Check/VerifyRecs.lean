@@ -534,4 +534,84 @@ theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
 
 #print axioms verify_recs_loop_ok
 
+/-- `filter` with a predicate that keeps its state pops the head of the filtered remaining sequence. -/
+theorem filter_pops {I T P : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {p : core.ops.function.FnMut P T Bool} {q : P → T → Bool}
+    (hq : ∀ (c : P) x b c', p.call_mut c x = Result.ok (b, c') → b = q c x ∧ c' = c) :
+    NextPops (StdModel.filterNext it p) (fun f => (rest f.iter).filter (q f.predicate)) := by
+  suffices ∀ m out, StdModel.filterNext it p m = Result.ok out →
+      out.1 = ((rest m.iter).filter (q m.predicate)).head? ∧
+        (rest out.2.iter).filter (q out.2.predicate) = ((rest m.iter).filter (q m.predicate)).tail from
+    fun m m' o h => this m (o, m') h
+  partial_induct StdModel.filterNext
+  intro loop ih m out h
+  obtain ⟨⟨item, it1⟩, hn, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases hr : rest m.iter with
+  | nil =>
+    rw [hr] at ho hrest
+    subst ho
+    cases Result.ok_injective h1
+    simp [hrest]
+  | cons x xs =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    obtain ⟨⟨keep, pr⟩, hk, h2⟩ := bind_eq_ok h1
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨rfl, rfl⟩ := hq _ _ _ _ hk
+    cases hkeep : q m.predicate x
+    · rw [hkeep] at h2
+      simp only [Bool.false_eq_true, ↓reduceIte] at h2
+      obtain ⟨h3, h4⟩ := ih _ _ h2
+      simp only at h3 h4
+      rw [hrest] at h3 h4
+      simp only [List.filter_cons, hkeep, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨h3, h4⟩
+    · rw [hkeep] at h2
+      simp only [↓reduceIte] at h2
+      cases Result.ok_injective h2
+      simp [hkeep, hrest]
+
+/-- `all` with a predicate that keeps its state answers whether every remaining element passes. -/
+theorem all_eq {I T P : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {p : core.ops.function.FnMut P T Bool} {p0 : P} {g : T → Bool}
+    (hq : ∀ x b c', p.call_mut p0 x = Result.ok (b, c') → b = g x ∧ c' = p0) :
+    ∀ (self : I) (c : P) (r : Bool × I), StdModel.all it p self c = Result.ok r → c = p0 →
+      r.1 = (rest self).all g := by
+  partial_induct StdModel.all
+  intro loop ih self c r h hc
+  subst hc
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases hr : rest self with
+  | nil =>
+    rw [hr] at ho
+    subst ho
+    cases Result.ok_injective h1
+    rfl
+  | cons x xs =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h1
+    obtain ⟨⟨keep, c1⟩, hk, h2⟩ := bind_eq_ok h1
+    obtain ⟨rfl, rfl⟩ := hq _ _ _ hk
+    simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    split at h2
+    · rename_i hk1
+      rw [ih _ _ _ h2 rfl, hrest]
+      simp [hk1]
+    · rename_i hk1
+      cases Result.ok_injective h2
+      simp [hk1]
+
+#print axioms filter_pops
+#print axioms all_eq
+
 end Layered.Check
