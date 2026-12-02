@@ -443,4 +443,95 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
 
 #print axioms verify_rec_ok
 
+/-- What `verify_rec` certifies of the supplied recursor `actual`, whose terms are read in the node table
+`nodes₀`, against the generated recursors `generated`, read in the term store `t`: a generated recursor of
+the same name, safety, universe arity, metadata and rule shapes, whose type and rule right-hand sides are
+the supplied ones with the supplied parameters substituted by the generated ones. -/
+def SuppliedRecCert (nodes₀ : Nat → Option expr_ast.Node) (t : term.Terms) (generated : List env.Decl)
+    (actual : inductive.Rec) : Prop :=
+  ∃ val ∈ generated, val.name = actual.d.name ∧ actual.d.unsafe_ = val.unsafe_ ∧
+    actual.d.params.val.length = val.params.val.length ∧
+    ∃ (ap ai am an : Usize) (rules : alloc.vec.Vec env.Rule) (ak : Bool) (i3 : U32)
+      (er : alloc.vec.Vec env.Rule) (i4 : U32),
+      actual.d.kind = .Recursor ap ai am an rules ak i3 ∧ val.kind = .Recursor ap ai am an er ak i4 ∧
+      rules.val.length = er.val.length ∧
+      (∀ p ∈ rules.val.zip er.val, p.1.ctor = p.2.ctor ∧ p.1.nfields = p.2.nfields) ∧
+      (∀ raw, RawTermDenotes nodes₀ actual.d.ty raw → ∃ rawg, RawTermDenotes (arenaCell t.scope.nodes) val.ty rawg ∧
+        RawLvlMap (LevelSubst (arenaCell t.u.levels) actual.d.params.val (paramLevels val.params.val)) raw rawg) ∧
+      (∀ p ∈ rules.val.zip er.val, ∀ raw, RawTermDenotes nodes₀ p.1.rhs raw →
+        ∃ rawg, RawTermDenotes (arenaCell t.scope.nodes) p.2.rhs rawg ∧
+          RawLvlMap (LevelSubst (arenaCell t.u.levels) actual.d.params.val (paramLevels val.params.val)) raw rawg)
+
+theorem SuppliedRecCert.mono {nodes₀ : Nat → Option expr_ast.Node} {t t' : term.Terms} {generated : List env.Decl}
+    {actual : inductive.Rec} (h : SuppliedRecCert nodes₀ t generated actual)
+    (hxN : ArenaExtends t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends t.u.levels t'.u.levels) :
+    SuppliedRecCert nodes₀ t' generated actual := by
+  obtain ⟨val, hv, h1, h2, h3, ap, ai, am, an, rules, ak, i3, er, i4, hk, hvk, hrl, hpairs, hty, hrules⟩ := h
+  refine ⟨val, hv, h1, h2, h3, ap, ai, am, an, rules, ak, i3, er, i4, hk, hvk, hrl, hpairs,
+    fun raw hr => ?_, fun p hp raw hr => ?_⟩
+  · obtain ⟨rawg, hg, hm⟩ := hty raw hr
+    exact ⟨rawg, hg.mono hxN, hm.mono fun _ _ hl => hl.mono hxL⟩
+  · obtain ⟨rawg, hg, hm⟩ := hrules p hp raw hr
+    exact ⟨rawg, hg.mono hxN, hm.mono fun _ _ hl => hl.mono hxL⟩
+
+/-- The generated recursors' type and rule right-hand sides read in the node table `nodes`. -/
+def GeneratedReads (nodes : Nat → Option expr_ast.Node) (generated : List env.Decl) : Prop :=
+  ∀ val ∈ generated, (∃ raw, RawTermDenotes nodes val.ty raw) ∧
+    ∀ ep ei em en er ek i4, val.kind = .Recursor ep ei em en er ek i4 → ∀ r ∈ er.val, ∃ raw, RawTermDenotes nodes r.rhs raw
+
+/-- `verify_recs`' loop over the supplied recursors (`inductive.rs:1887-1889`): every remaining
+supplied recursor is certified against the generated ones, and only the term store grows. -/
+theorem verify_recs_loop_ok (generated : Slice env.Decl) (names : Slice U32) :
+    ∀ (iter : core.slice.iter.Iter inductive.Rec) (input out : parse.Input),
+      inductive.verify_recs_loop0 generated names iter input = Result.ok (.inl out) →
+      StoreOK input.t.u.levels input.t.scope → LevelArenaWF input.t.u.levels → InstOK input.t →
+      GeneratedReads (arenaCell input.t.scope.nodes) generated.val →
+      out = { input with t := out.t } ∧ ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
+      ArenaExtends input.t.u.levels out.t.u.levels ∧ StoreOK out.t.u.levels out.t.scope ∧
+      LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
+      ∀ actual ∈ sliceRest iter, SuppliedRecCert (arenaCell input.t.scope.nodes) out.t generated.val actual := by
+  partial_induct inductive.verify_recs_loop0
+  intro loop ih iter input out h hok hlw hinst hgen
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    cases Result.ok_injective h1
+    have hnil : sliceRest iter = [] := List.head?_eq_none_iff.mp ho1.symm
+    rw [hnil]
+    exact ⟨rfl, ArenaExtends.refl _, ArenaExtends.refl _, hok, hlw, hinst, fun _ ha => by cases ha⟩
+  | some actual =>
+    simp only at h1
+    obtain ⟨⟨r, input1⟩, hvr, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    cases r with
+    | Err _ => cases Result.ok_injective h2
+    | Ok u =>
+    cases u
+    obtain ⟨val, hv, hname, hus, hlen, ap, ai, am, an, rules, ak, i3, er, ek, i4, hk, hvk, rfl, hrl, hpairs, hi1, hxN1,
+      hxL1, hok1, hlw1, hinst1, hty, hrules⟩ := verify_rec_ok hok hlw hinst hvr
+    have hgen1 : GeneratedReads (arenaCell input1.t.scope.nodes) generated.val := fun v hv' =>
+      ⟨(hgen v hv').1.imp fun _ h => h.mono hxN1,
+        fun ep ei em en er ek i4 hk r hr => ((hgen v hv').2 ep ei em en er ek i4 hk r hr).imp fun _ h => h.mono hxN1⟩
+    obtain ⟨hout, hxN2, hxL2, hok2, hlw2, hinst2, hall⟩ := ih iter1 input1 out h2 hok1 hlw1 hinst1 hgen1
+    have hcons : sliceRest iter = actual :: sliceRest iter1 := by
+      rw [hrest]; exact (List.cons_head?_tail ho1.symm).symm
+    refine ⟨by rw [hout, hi1], hxN1.trans hxN2, hxL1.trans hxL2, hok2, hlw2, hinst2, fun a ha => ?_⟩
+    rw [hcons] at ha
+    rcases List.mem_cons.mp ha with rfl | ha
+    · refine SuppliedRecCert.mono (t := input1.t) ⟨val, hv, hname, hus, hlen, ap, ai, am, an, rules, ak, i3, er, i4, hk, hvk,
+        hrl, hpairs, fun raw hr => ?_, fun p hp raw hr => ?_⟩ hxN2 hxL2
+      · obtain ⟨rawg, hg⟩ := (hgen val hv).1
+        exact ⟨rawg, hg.mono hxN1, hty raw rawg hr (hg.mono hxN1)⟩
+      · obtain ⟨rawg, hg⟩ := (hgen val hv).2 ap ai am an er ak i4 hvk p.2 (List.of_mem_zip hp).2
+        exact ⟨rawg, hg.mono hxN1, hrules p hp raw rawg hr (hg.mono hxN1)⟩
+    · have := hall a ha
+      obtain ⟨val', hv', h1', h2', h3', ap', ai', am', an', rules', ak', i3', er', i4', hk', hvk', hrl', hpairs', hty',
+        hrules'⟩ := this
+      exact ⟨val', hv', h1', h2', h3', ap', ai', am', an', rules', ak', i3', er', i4', hk', hvk', hrl', hpairs',
+        fun raw hr => hty' raw (hr.mono hxN1), fun p hp raw hr => hrules' p hp raw (hr.mono hxN1)⟩
+
+#print axioms verify_recs_loop_ok
+
 end Layered.Check
