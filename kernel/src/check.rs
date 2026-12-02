@@ -708,8 +708,8 @@ mod tests {
             partial: false,
             identity: None,
         };
-        let mut en = Engine::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
-        let err = check_typed(&mut en, &d, Some(bad_val), false).unwrap_err();
+        let mut ck = Checker::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let err = check_typed(&mut ck.en, &d, Some(bad_val), false).unwrap_err();
         assert!(matches!(err.exception(), KernelException::FunExpected { .. }), "{err:?}");
     }
 

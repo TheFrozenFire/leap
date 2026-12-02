@@ -7180,47 +7180,62 @@ mod tests {
         let mut t = Terms::new();
         let env = Environment::new();
         let f0 = t.node(Node::Free(0));
-        let mut en = Engine::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
-        assert!(en.view().has_free(f0));
-        assert!(en.eval_term(f0).is_err());
-        assert!(en.infer_term(true, f0).is_err());
+        let mut ck = crate::check::Checker::new(
+            t,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+        );
+        assert!(ck.en.view().has_free(f0));
+        assert!(ck.en.eval_term(f0).is_err());
+        assert!(ck.en.infer_term(true, f0).is_err());
     }
 
     #[test]
     fn string_type_refuses_unsafe_partial_or_poly_string_in_every_scope() {
         for case in 0..3 {
-            let mut t = Terms::new();
-            let mut env = Environment::new();
-            let one = t.succ(0);
-            let type0 = t.node(Node::Sort(one));
-            let u = env.str_name(0, "u");
-            let sname = env.str_name(0, "String");
-            let (params, kind, unsafe_, partial) = match case {
-                0 => (vec![], Kind::Axiom, true, false),
-                1 => (vec![], Kind::Definition { value: type0, hints: Hints::Opaque }, false, true),
-                _ => (vec![u], Kind::Axiom, false, false),
-            };
-            env.insert(Decl {
-                name: sname,
-                params,
-                ty: type0,
-                kind,
-                unsafe_,
-                partial,
-                identity: None,
-            });
-            let lit = t.node(Node::Str(Arc::from("hi")));
             for eng_unsafe in [false, true] {
-                let mut en = Engine::with_safety(
-                    t.clone(),
+                let mut t = Terms::new();
+                let mut env = Environment::new();
+                let one = t.succ(0);
+                let type0 = t.node(Node::Sort(one));
+                let u = env.str_name(0, "u");
+                let sname = env.str_name(0, "String");
+                let (params, kind, unsafe_, partial) = match case {
+                    0 => (vec![], Kind::Axiom, true, false),
+                    1 => (
+                        vec![],
+                        Kind::Definition { value: type0, hints: Hints::Opaque },
+                        false,
+                        true,
+                    ),
+                    _ => (vec![u], Kind::Axiom, false, false),
+                };
+                env.insert(Decl {
+                    name: sname,
+                    params,
+                    ty: type0,
+                    kind,
+                    unsafe_,
+                    partial,
+                    identity: None,
+                })
+                .unwrap();
+                let lit = t.node(Node::Str(Arc::new("hi".to_string())));
+                let mut ck = crate::check::Checker::with_safety(
+                    t,
                     &env,
                     &crate::synthetic::Context::LIVE,
                     Store::default(),
                     vec![],
                     eng_unsafe,
                 );
-                let v = en.eval_term(lit).unwrap();
-                assert!(en.string_type(v, true).is_err(), "case={case} eng_unsafe={eng_unsafe}");
+                let v = ck.en.eval_term(lit).unwrap();
+                assert!(
+                    ck.en.string_type(v, true).is_err(),
+                    "case={case} eng_unsafe={eng_unsafe}"
+                );
             }
         }
     }
@@ -7239,7 +7254,8 @@ mod tests {
             unsafe_: false,
             partial: false,
             identity: None,
-        });
+        })
+        .unwrap();
         let ind = env.str_name(0, "PropStruct");
         let ctor = env.str_name(ind, "mk");
         env.insert(Decl {
@@ -7253,101 +7269,102 @@ mod tests {
                 recursive: false,
                 reflexive: false,
                 nested: 0,
+                all: vec![ind],
                 result: 0,
-                block: vec![ind],
-                index_levels: vec![],
+                index: 0,
             },
             unsafe_: false,
             partial: false,
             identity: None,
-        });
+        })
+        .unwrap();
         let ax_e = t.constant(ax, &[]);
         let ind_e = t.constant(ind, &[]);
         let bad_tele = t.node(Node::Pi(ax_e, ax_e));
         let bad_sort = t.node(Node::Pi(ax_e, prop));
         let good_tele = t.node(Node::Pi(ax_e, ind_e));
-        let mut en = Engine::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
-        let v_bad_tele = en.eval_term(bad_tele).unwrap();
-        let v_bad_sort = en.eval_term(bad_sort).unwrap();
-        let v_good_tele = en.eval_term(good_tele).unwrap();
-        assert!(!en.fields_are_proofs(v_bad_tele).unwrap());
-        assert!(!en.fields_are_proofs(v_bad_sort).unwrap());
-        assert!(en.fields_are_proofs(v_good_tele).unwrap());
+        let mut ck = crate::check::Checker::new(
+            t,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+        );
+        let v_bad_tele = ck.en.eval_term(bad_tele).unwrap();
+        let v_bad_sort = ck.en.eval_term(bad_sort).unwrap();
+        let v_good_tele = ck.en.eval_term(good_tele).unwrap();
+        assert!(matches!(ck.en.fields_are_proofs(v_bad_tele), Ok(false)));
+        assert!(matches!(ck.en.fields_are_proofs(v_bad_sort), Ok(false)));
+        assert!(matches!(ck.en.fields_are_proofs(v_good_tele), Ok(true)));
     }
 
     #[test]
     fn projection_type_rejects_unsafe_or_partial_owner_in_safe_scope() {
         for (owner_unsafe, owner_partial) in [(true, false), (false, true)] {
-            let mut t = Terms::new();
-            let mut env = Environment::new();
-            let one = t.succ(0);
-            let type0 = t.node(Node::Sort(one));
-            let ind = env.str_name(0, "BadStruct");
-            let ctor = env.str_name(ind, "mk");
-            let x = env.str_name(0, "x");
-            env.insert(Decl {
-                name: ind,
-                params: vec![],
-                ty: type0,
-                kind: Kind::Inductive {
-                    params: 0,
-                    indices: 0,
-                    ctors: vec![ctor],
-                    recursive: false,
-                    reflexive: false,
-                    nested: 0,
-                    result: one,
-                    block: vec![ind],
-                    index_levels: vec![],
-                },
-                unsafe_: owner_unsafe,
-                partial: owner_partial,
-                identity: None,
-            });
-            let ind_e = t.constant(ind, &[]);
-            let ctor_ty = t.node(Node::Pi(type0, ind_e));
-            env.insert(Decl {
-                name: ctor,
-                params: vec![],
-                ty: ctor_ty,
-                kind: Kind::Constructor { induct: ind, params: 0, fields: 1 },
-                unsafe_: owner_unsafe,
-                partial: owner_partial,
-                identity: None,
-            });
-            env.insert(Decl {
-                name: x,
-                params: vec![],
-                ty: ind_e,
-                kind: Kind::Axiom,
-                unsafe_: false,
-                partial: false,
-                identity: None,
-            });
-            let x_e = t.constant(x, &[]);
-            let mut safe_en = Engine::with_safety(
-                t.clone(),
-                &env,
-                &crate::synthetic::Context::LIVE,
-                Store::default(),
-                vec![],
-                false,
-            );
-            let sv = safe_en.eval_term(x_e).unwrap();
-            let stv = safe_en.eval_term(ind_e).unwrap();
-            assert!(safe_en.projection_type(sv, stv, ind, 0, true).is_err());
-
-            let mut unsafe_en = Engine::with_safety(
-                t,
-                &env,
-                &crate::synthetic::Context::LIVE,
-                Store::default(),
-                vec![],
-                true,
-            );
-            let sv = unsafe_en.eval_term(x_e).unwrap();
-            let stv = unsafe_en.eval_term(ind_e).unwrap();
-            assert!(unsafe_en.projection_type(sv, stv, ind, 0, true).is_ok());
+            for eng_unsafe in [false, true] {
+                let mut t = Terms::new();
+                let mut env = Environment::new();
+                let one = t.succ(0);
+                let type0 = t.node(Node::Sort(one));
+                let ind = env.str_name(0, "BadStruct");
+                let ctor = env.str_name(ind, "mk");
+                let x = env.str_name(0, "x");
+                env.insert(Decl {
+                    name: ind,
+                    params: vec![],
+                    ty: type0,
+                    kind: Kind::Inductive {
+                        params: 0,
+                        indices: 0,
+                        ctors: vec![ctor],
+                        recursive: false,
+                        reflexive: false,
+                        nested: 0,
+                        all: vec![ind],
+                        result: one,
+                        index: 0,
+                    },
+                    unsafe_: owner_unsafe,
+                    partial: owner_partial,
+                    identity: None,
+                })
+                .unwrap();
+                let ind_e = t.constant(ind, &[]);
+                let ctor_ty = t.node(Node::Pi(type0, ind_e));
+                env.insert(Decl {
+                    name: ctor,
+                    params: vec![],
+                    ty: ctor_ty,
+                    kind: Kind::Constructor { induct: ind, params: 0, fields: 1 },
+                    unsafe_: owner_unsafe,
+                    partial: owner_partial,
+                    identity: None,
+                })
+                .unwrap();
+                env.insert(Decl {
+                    name: x,
+                    params: vec![],
+                    ty: ind_e,
+                    kind: Kind::Axiom,
+                    unsafe_: false,
+                    partial: false,
+                    identity: None,
+                })
+                .unwrap();
+                let x_e = t.constant(x, &[]);
+                let mut ck = crate::check::Checker::with_safety(
+                    t,
+                    &env,
+                    &crate::synthetic::Context::LIVE,
+                    Store::default(),
+                    vec![],
+                    eng_unsafe,
+                );
+                let sv = ck.en.eval_term(x_e).unwrap();
+                let stv = ck.en.eval_term(ind_e).unwrap();
+                let res = ck.en.projection_type(sv, stv, ind, 0, true);
+                assert_eq!(res.is_ok(), eng_unsafe);
+            }
         }
     }
 }
