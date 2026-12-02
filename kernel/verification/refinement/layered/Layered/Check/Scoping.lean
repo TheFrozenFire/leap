@@ -11,7 +11,7 @@ outside all binders.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms Layered.Terms Layered.Nbe
 
 namespace Layered.Check
 
@@ -166,5 +166,154 @@ theorem freeBound_zero_iff_noFrees (hn : ∀ e, node e = nodes e.val) {e : U32} 
 end
 
 #print axioms freeBound_zero_iff_noFrees
+
+/-! ### Term DAG facts over a larger node arena -/
+
+section
+variable {node node' : U32 → Option expr_ast.Node} {nodes : Nat → Option expr_ast.Node}
+
+theorem node_old (hx : ∀ e n, node e = some n → node' e = some n) (hn : ∀ e, node e = nodes e.val)
+    {e : U32} {raw : RawTerm} {X : expr_ast.Node} (hr : RawTermDenotes nodes e raw) (h0 : node' e = some X) :
+    nodes e.val = some X := by
+  obtain ⟨n, hc⟩ : ∃ n, nodes e.val = some n := by cases hr <;> exact ⟨_, ‹_›⟩
+  have := hx e n (by rw [hn]; exact hc)
+  rw [h0] at this
+  cases this
+  exact hc
+
+theorem cTermFrees_back (hx : ∀ e n, node e = some n → node' e = some n) (hn : ∀ e, node e = nodes e.val) :
+    ∀ {e : U32} {i : Nat}, CTermFrees node' e i → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw →
+      CTermFrees node e i := by
+  intro e i h
+  induction h with
+  | free h0 => intro raw hr; exact .free (by rw [hn]; exact node_old hx hn hr h0)
+  | projRecv h0 _ ih =>
+    intro raw hr
+    have hc := node_old hx hn hr h0
+    obtain ⟨rx, -, hrx⟩ := raw_inv hc hr
+    exact .projRecv (by rw [hn]; exact hc) (ih hrx)
+  | appL h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .appL (by rw [hn]; exact hc) (ih hrx)
+  | appR h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .appR (by rw [hn]; exact hc) (ih hry)
+  | lamDom h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .lamDom (by rw [hn]; exact hc) (ih hrx)
+  | lamBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .lamBody (by rw [hn]; exact hc) (ih hry)
+  | piDom h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .piDom (by rw [hn]; exact hc) (ih hrx)
+  | piBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .piBody (by rw [hn]; exact hc) (ih hry)
+  | letTy h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letTy (by rw [hn]; exact hc) (ih hrx)
+  | letVal h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letVal (by rw [hn]; exact hc) (ih hry)
+  | letBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letBody (by rw [hn]; exact hc) (ih hrz)
+
+theorem cTermNames_back (hx : ∀ e n, node e = some n → node' e = some n) (hn : ∀ e, node e = nodes e.val) :
+    ∀ {e : U32} {c : U32}, CTermNames node' e c → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw →
+      CTermNames node e c := by
+  intro e c h
+  induction h with
+  | const h0 => intro raw hr; exact .const (by rw [hn]; exact node_old hx hn hr h0)
+  | projOwner h0 => intro raw hr; exact .projOwner (by rw [hn]; exact node_old hx hn hr h0)
+  | projRecv h0 _ ih =>
+    intro raw hr
+    have hc := node_old hx hn hr h0
+    obtain ⟨rx, -, hrx⟩ := raw_inv hc hr
+    exact .projRecv (by rw [hn]; exact hc) (ih hrx)
+  | appL h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .appL (by rw [hn]; exact hc) (ih hrx)
+  | appR h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .appR (by rw [hn]; exact hc) (ih hry)
+  | lamDom h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .lamDom (by rw [hn]; exact hc) (ih hrx)
+  | lamBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .lamBody (by rw [hn]; exact hc) (ih hry)
+  | piDom h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .piDom (by rw [hn]; exact hc) (ih hrx)
+  | piBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .piBody (by rw [hn]; exact hc) (ih hry)
+  | letTy h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letTy (by rw [hn]; exact hc) (ih hrx)
+  | letVal h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letVal (by rw [hn]; exact hc) (ih hry)
+  | letBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letBody (by rw [hn]; exact hc) (ih hrz)
+
+theorem cTermHasStr_back (hx : ∀ e n, node e = some n → node' e = some n) (hn : ∀ e, node e = nodes e.val) :
+    ∀ {e : U32}, CTermHasStr node' e  → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw →
+      CTermHasStr node e  := by
+  intro e h
+  induction h with
+  | str h0 => intro raw hr; exact .str (by rw [hn]; exact node_old hx hn hr h0)
+  | projRecv h0 _ ih =>
+    intro raw hr
+    have hc := node_old hx hn hr h0
+    obtain ⟨rx, -, hrx⟩ := raw_inv hc hr
+    exact .projRecv (by rw [hn]; exact hc) (ih hrx)
+  | appL h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .appL (by rw [hn]; exact hc) (ih hrx)
+  | appR h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .appR (by rw [hn]; exact hc) (ih hry)
+  | lamDom h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .lamDom (by rw [hn]; exact hc) (ih hrx)
+  | lamBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .lamBody (by rw [hn]; exact hc) (ih hry)
+  | piDom h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .piDom (by rw [hn]; exact hc) (ih hrx)
+  | piBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, -, hrx, hry⟩ := raw_inv hc hr
+    exact .piBody (by rw [hn]; exact hc) (ih hry)
+  | letTy h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letTy (by rw [hn]; exact hc) (ih hrx)
+  | letVal h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letVal (by rw [hn]; exact hc) (ih hry)
+  | letBody h0 _ ih =>
+    intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
+    exact .letBody (by rw [hn]; exact hc) (ih hrz)
+
+/-- A clean term stays clean over a larger node arena in which it still decodes. -/
+theorem CleanTerm.mono_nodes {W W' : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} {e : U32} {raw : RawTerm}
+    (h : CleanTerm W S_new F_ok e) (hx : ∀ e n, W.node e = some n → W'.node e = some n)
+    (hn : ∀ e, W.node e = nodes e.val) (hr : RawTermDenotes nodes e raw) (hknown : W'.known = W.known) :
+    CleanTerm W' S_new F_ok e := by
+  obtain ⟨h1, h2, h3⟩ := h
+  refine ⟨fun c hc => h1 c (cTermNames_back hx hn hc hr), fun i hi => h2 i (cTermFrees_back hx hn hi hr),
+    fun hs => ?_⟩
+  have := h3 (cTermHasStr_back hx hn hs hr)
+  unfold StringKnownClean at this ⊢
+  rw [hknown]
+  exact this
+
+end
+
+#print axioms CleanTerm.mono_nodes
 
 end Layered.Check
