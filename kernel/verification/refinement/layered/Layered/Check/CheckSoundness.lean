@@ -783,6 +783,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       rows d.name = none ∧ inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
       DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
       EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
+      nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
       ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
@@ -814,12 +815,12 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
   obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
-    hE6, hK6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
+    hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
     quotient_declare_sound hok hlw hinst hE hk hks h
   refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
-    hE6, hK6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels,
+    hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels,
     fun g G hSInv hPinD2 hkm hNat => ?_⟩
   have hWM : WorldMatches (engineWorld ck6.en) ck6.en :=
     engineWorld_matches hok6 hlw6 hnb6 hmb6 (fun hempty => absurd hempty hLocNe)

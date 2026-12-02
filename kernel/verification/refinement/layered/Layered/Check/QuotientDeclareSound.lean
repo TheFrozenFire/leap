@@ -32,14 +32,16 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
     {params : alloc.vec.Vec U32} {ck : check.Checker}
     (h : check.Checker.new t ev synthetic.Context.LIVE s params = ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧
-      KnownOK ev synthetic.Context.LIVE ck.en.known ∧ ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧
+      KnownOK ev synthetic.Context.LIVE ck.en.known ∧
+      nbe.Known.new ev synthetic.Context.LIVE = ok ck.en.known ∧
+      ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧
       ck.en.locals.val = [] := by
   unfold check.Checker.new check.Checker.with_safety at h
   obtain ⟨s1, _, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨ht, hev, hctx, hkn, hn, hm, hl, -⟩ := engine_new_fields hen
-  exact ⟨ht, hev, hctx, knownOK_live hkn, hn, hm, hl⟩
+  exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl⟩
 
 theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}
@@ -78,6 +80,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       rows d.name = none ∧ inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
+        nbe.Known.new e3 synthetic.Context.LIVE = ok ck6.en.known ∧
         ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
@@ -453,7 +456,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       (by rw [hckt0]; exact LvlEval.param hcell2) hce
     cases take_terms ht5
     cases take_store hs6
-    obtain ⟨hckt, hcke, hckc, hckk, hckn, hckm, -⟩ := checker_new_fields hck
+    obtain ⟨hckt, hcke, hckc, hckk, hckkn, hckn, hckm, -⟩ := checker_new_fields hck
     obtain ⟨T, hT, hT0⟩ := hclosed
     have hTck : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T := by
       rw [hckt]
@@ -519,7 +522,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       hsafe.1, hsafe.2.1, hE4, hrn, hnames4, hmap4,
       ((name_kept hquot).trans (name_kept hmk)).trans (name_kept heq),
       ((name_grow hquot).trans (name_grow hmk)).trans (name_grow heq), hK3,
-      hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
+      hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
     intro W G hstore hPinD2 hw
     obtain ⟨G1, Δ1, -, hstore1, -⟩ := checker_with_safety_grown_inv hstore heqck
     have hs5 : eqck1.en.s = eqck.en.s := by obtain ⟨_, _, _, _, rfl, _⟩ := hgE; rfl
