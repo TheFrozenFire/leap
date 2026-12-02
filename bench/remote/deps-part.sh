@@ -21,6 +21,12 @@ case $part in
   *) echo "deps-part.sh: unknown part $part" >&2; exit 2 ;;
 esac
 w=/tmp/deps-$part
+# The leap programs the build starts (a Lean program's own `leap build`) run on the VM's installed toolchain set
+# (~/.cache/leap/toolchains/NAME), which a job of another revision, of another artifact format maybe, may have linked
+# to its own: installed as this revision's. A part's VM runs no other job meanwhile (its roles' VMs have one slot).
+mkdir -p "$HOME/.cache/leap/toolchains"
+ln -sfn "$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)" \
+  "$HOME/.cache/leap/toolchains/leanprover--lean4---v4.35.0"
 rm -rf "$w" "$out/$part"
 mkdir -p "$out/$part"
 status=0

@@ -250,7 +250,7 @@ pub(crate) enum SimpMatch {
 /// A simp theorem tree can contain mapped imports, new entries in that set, and
 /// local arguments. Walk their shared paths together, in insertion order at a leaf.
 pub(crate) struct SimpMatchTree<'a> {
-    pub mapped: Option<FlatTrie<'static>>,
+    pub mapped: Option<FlatTrie<'a>>,
     pub added: Option<&'a Trie>,
     pub local: Option<&'a Trie>,
     pub added_from: u32,
@@ -546,6 +546,11 @@ impl Trie {
 
     /// Replace a caller's changed instance leaf, pruning paths with no values or descendants.
     pub(crate) fn replace_leaf(&mut self, keys: &[Key], values: Vec<u32>) {
+        self.replace_leaf_preserving(keys, values, |_| false);
+    }
+
+    /// Like [`Trie::replace_leaf`], but never unlinks any node for which `keep(node)` is true.
+    fn replace_leaf_preserving(&mut self, keys: &[Key], values: Vec<u32>, keep: impl Fn(u32) -> bool) {
         if !values.is_empty() {
             self.edit_leaf(keys, |leaf| *leaf = values);
             return;
@@ -561,7 +566,7 @@ impl Trie {
         }
         self.edit(node, |leaf| Rc::make_mut(&mut leaf.vals).clear());
         for (parent, key) in parents.into_iter().rev() {
-            if !self.is_leaf(node) || !self.vals(node).is_empty() {
+            if keep(node) || !self.is_leaf(node) || !self.vals(node).is_empty() {
                 break;
             }
             self.edit(parent, |entry| {
@@ -664,6 +669,285 @@ impl Trie {
             out.vals.extend_from_slice(&node.vals);
         }
         (start, self.nodes.len() as u32)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.len() <= 1 && self.nodes.front().is_none_or(|n| n.vals.is_empty() && n.star.is_none() && n.children.is_empty())
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+const INST_TRIE_MAGIC: &[u8; 8] = b"LEAPINST";
+
+/// A file-backed flat discrimination tree mapped read-only from disk.
+/// Slice fields are declared before `backing` so they drop before the `Mmap`.
+#[derive(Clone)]
+struct MappedFlatTrie {
+    nodes: &'static [FlatNode],
+    vals: &'static [u32],
+    kids: &'static [Kid],
+    table: &'static [u32],
+    backing: std::sync::Arc<memmap2::Mmap>,
+}
+
+impl MappedFlatTrie {
+    #[inline]
+    fn flat(&self) -> FlatTrie<'_> {
+        FlatTrie { nodes: self.nodes, vals: self.vals, kids: self.kids, table: self.table }
+    }
+
+    fn save(base: Option<FlatTrie<'_>>, added: &Trie, path: &std::path::Path) -> std::io::Result<()> {
+        let mut arrays = FlatArrays::default();
+        let (start, len) = flatten_merged(base, Some(added), 0, &mut arrays);
+        debug_assert_eq!(start, 0);
+        debug_assert_eq!(len as usize, arrays.nodes.len());
+        let slices: [&[u8]; 4] = [
+            bytemuck::cast_slice(&arrays.nodes),
+            bytemuck::cast_slice(&arrays.vals),
+            bytemuck::cast_slice(&arrays.kids),
+            bytemuck::cast_slice(&arrays.table),
+        ];
+        let header_len = 8 + 8 * slices.len();
+        let total_len: usize = header_len + slices.iter().map(|s| s.len()).sum::<usize>();
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(INST_TRIE_MAGIC);
+        let mut at = u32::try_from(header_len).expect("header fits in u32");
+        for s in slices {
+            let slen = u32::try_from(s.len()).expect("inst trie section fits in u32");
+            out.extend_from_slice(&at.to_le_bytes());
+            out.extend_from_slice(&slen.to_le_bytes());
+            at = at.checked_add(slen).expect("inst trie file fits in u32");
+        }
+        for s in slices {
+            out.extend_from_slice(s);
+        }
+        crate::env::replace(path, &out)
+    }
+
+    fn map(path: &std::path::Path) -> Self {
+        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // SAFETY: restaged instance trie files are written via atomic rename and never mutated in place.
+        let mmap = std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display())));
+        // SAFETY: `mmap` lives in `self.backing` and `flat()` ties returned references to `&self`.
+        let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
+        assert!(data.len() >= 40 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
+        let array = |i: usize| -> &'static [u8] {
+            let off = u32::from_le_bytes(data[8 + 8 * i..12 + 8 * i].try_into().unwrap()) as usize;
+            let len = u32::from_le_bytes(data[12 + 8 * i..16 + 8 * i].try_into().unwrap()) as usize;
+            &data[off..off + len]
+        };
+        let nodes = bytemuck::cast_slice(array(0));
+        let vals = bytemuck::cast_slice(array(1));
+        let kids = bytemuck::cast_slice(array(2));
+        let table = bytemuck::cast_slice(array(3));
+        let _ = &mmap;
+        Self { nodes, vals, kids, table, backing: mmap }
+    }
+}
+
+/// The global instance discrimination tree: an optional file-backed immutable [`FlatTrie`] restaged by the zygote,
+/// plus a persistent in-memory overlay [`Trie`] for newly installed modules and per-lane local/scoped edits.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct InstTrie {
+    #[serde(skip)]
+    base: Option<MappedFlatTrie>,
+    added: Trie,
+    /// Overlay node indices whose leaf values replace (rather than extend) `base`'s leaf at the same path.
+    #[serde(skip)]
+    overridden: im::HashSet<u32, rustc_hash::FxBuildHasher>,
+}
+
+impl InstTrie {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn prepare_reads(&mut self) {
+        self.added.prepare_reads();
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.base.as_ref().map_or(0, |b| b.nodes.len()) + self.added.node_count()
+    }
+
+    pub fn added_node_count(&self) -> usize {
+        self.added.node_count()
+    }
+
+    pub fn insert(&mut self, keys: &[Key], v: u32) {
+        self.added.insert(keys, v);
+    }
+
+    fn base_vals_at(&self, keys: &[Key]) -> Option<&[u32]> {
+        let base = self.base.as_ref()?;
+        let flat = base.flat();
+        let mut node = 0u32;
+        for &k in keys {
+            node = if k == Key::Star { flat.star(node)? } else { flat.child(node, k)? };
+        }
+        let x = &base.nodes[node as usize];
+        Some(&base.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize])
+    }
+
+    pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {
+        let node = self.added.ensure_leaf(keys);
+        if self.base.is_some() && !self.overridden.contains(&node) {
+            if let Some(base_vals) = self.base_vals_at(keys) && !base_vals.is_empty() {
+                let base_copy = base_vals.to_vec();
+                self.added.edit(node, |entry| {
+                    let vals = Rc::make_mut(&mut entry.vals);
+                    let mut merged = Vec::with_capacity(base_copy.len() + vals.len());
+                    merged.extend_from_slice(&base_copy);
+                    merged.extend_from_slice(vals);
+                    *vals = merged;
+                });
+                self.overridden.insert(node);
+            }
+        }
+        self.added.edit(node, |entry| edit(Rc::make_mut(&mut entry.vals)))
+    }
+
+    pub(crate) fn replace_leaf(&mut self, keys: &[Key], values: Vec<u32>) {
+        let has_base = self.base_vals_at(keys).is_some_and(|v| !v.is_empty());
+        if has_base {
+            let node = self.added.ensure_leaf(keys);
+            self.added.edit(node, |entry| *Rc::make_mut(&mut entry.vals) = values);
+            self.overridden.insert(node);
+        } else if self.overridden.is_empty() {
+            self.added.replace_leaf(keys, values);
+        } else {
+            let overridden = &self.overridden;
+            self.added.replace_leaf_preserving(keys, values, |n| overridden.contains(&n));
+        }
+    }
+
+    /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.
+    pub fn restage(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        assert!(self.overridden.is_empty(), "restage_inst inside a lane with local overrides");
+        if self.added.is_empty() {
+            return Ok(0);
+        }
+        let flushed = self.added.node_count();
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path)?;
+        self.base = Some(MappedFlatTrie::map(path));
+        self.added = Trie::new();
+        Ok(flushed)
+    }
+
+    /// Values at the 1-key path `[key]` (for tests).
+    #[cfg(test)]
+    pub(crate) fn child_vals(&self, key: Key) -> Vec<u32> {
+        let an = if key == Key::Star { self.added.star(0) } else { self.added.child(0, key) };
+        let a_vals = an.map_or(&[][..], |n| self.added.vals(n));
+        let b_vals = if an.is_some_and(|n| self.overridden.contains(&n)) {
+            &[][..]
+        } else {
+            self.base_vals_at(&[key]).unwrap_or(&[])
+        };
+        let mut out = Vec::with_capacity(b_vals.len() + a_vals.len());
+        out.extend_from_slice(b_vals);
+        out.extend_from_slice(a_vals);
+        out
+    }
+}
+
+/// Flatten `flat` and `added` (whose values are offset by `added_from`) into one contiguous [`FlatTrie`] in `out`,
+/// preserving child and leaf value order without constructing an intermediate persistent [`Trie`].
+pub fn flatten_merged(flat: Option<FlatTrie<'_>>, added: Option<&Trie>, added_from: u32, out: &mut FlatArrays) -> (u32, u32) {
+    let added = added.filter(|a| !a.is_empty());
+    match (flat, added) {
+        (None, None) => Trie::new().flatten(out),
+        (None, Some(a)) => {
+            assert_eq!(added_from, 0, "added_from without a mapped base");
+            a.flatten(out)
+        }
+        (Some(f), None) => {
+            let start = out.nodes.len() as u32;
+            for n in f.nodes {
+                let vals_start = out.vals.len() as u32;
+                out.vals.extend_from_slice(&f.vals[n.vals_start as usize..(n.vals_start + n.vals_len) as usize]);
+                let kids_start = out.kids.len() as u32;
+                out.kids.extend_from_slice(&f.kids[n.kids_start as usize..(n.kids_start + n.kids_len) as usize]);
+                let table_start = out.table.len() as u32;
+                if n.table_len > 0 {
+                    out.table.extend(f.table[n.table_start as usize..(n.table_start + n.table_len) as usize].iter().map(|&s| {
+                        if s == 0 { 0 } else { (s - 1 - n.kids_start) + kids_start + 1 }
+                    }));
+                }
+                out.nodes.push(FlatNode {
+                    vals_start, vals_len: n.vals_len, star: n.star, kids_start, kids_len: n.kids_len, table_start, table_len: n.table_len,
+                });
+            }
+            (start, f.nodes.len() as u32)
+        }
+        (Some(f), Some(a)) => {
+            let start = out.nodes.len() as u32;
+            let mut queue: Vec<(Option<u32>, Option<u32>)> = vec![(Some(0), Some(0))];
+            let mut cursor = 0;
+            let mut merged_kids: Vec<(KeyRec, u32)> = Vec::new();
+            while cursor < queue.len() {
+                let (fn_opt, an_opt) = queue[cursor];
+                cursor += 1;
+                let vals_start = out.vals.len() as u32;
+                if let Some(fn_id) = fn_opt {
+                    out.vals.extend_from_slice(f.vals(fn_id));
+                }
+                if let Some(an_id) = an_opt {
+                    out.vals.extend(a.vals(an_id).iter().map(|&v| added_from + v));
+                }
+                let vals_len = out.vals.len() as u32 - vals_start;
+                let f_star = fn_opt.and_then(|n| f.star(n));
+                let a_star = an_opt.and_then(|n| a.star(n));
+                let star = if f_star.is_some() || a_star.is_some() {
+                    let id = queue.len() as u32;
+                    queue.push((f_star, a_star));
+                    id
+                } else {
+                    u32::MAX
+                };
+                merged_kids.clear();
+                if let Some(fn_id) = fn_opt {
+                    let fx = &f.nodes[fn_id as usize];
+                    for kd in &f.kids[fx.kids_start as usize..(fx.kids_start + fx.kids_len) as usize] {
+                        let a_child = an_opt.and_then(|an_id| a.child(an_id, Key::of_rec(kd.key)));
+                        let id = queue.len() as u32;
+                        queue.push((Some(kd.node), a_child));
+                        merged_kids.push((kd.key, id));
+                    }
+                }
+                if let Some(an_id) = an_opt {
+                    for (k, a_child) in a.children(an_id) {
+                        if fn_opt.is_some_and(|fn_id| f.child(fn_id, k).is_some()) {
+                            continue;
+                        }
+                        let id = queue.len() as u32;
+                        queue.push((None, Some(a_child)));
+                        merged_kids.push((k.rec(), id));
+                    }
+                }
+                let kids_start = out.kids.len() as u32;
+                out.kids.extend(merged_kids.iter().map(|&(key, node)| Kid { key, node }));
+                let kids_len = merged_kids.len() as u32;
+                let table_start = out.table.len() as u32;
+                let table_len = if merged_kids.len() >= INDEX_MIN { (2 * merged_kids.len()).next_power_of_two() as u32 } else { 0 };
+                if table_len > 0 {
+                    out.table.resize(out.table.len() + table_len as usize, 0);
+                    let t = &mut out.table[table_start as usize..];
+                    for (j, &(k, _)) in merged_kids.iter().enumerate() {
+                        let mut i = k.slot(table_len);
+                        while t[i] != 0 {
+                            i = (i + 1) & (table_len as usize - 1);
+                        }
+                        t[i] = kids_start + j as u32 + 1;
+                    }
+                }
+                out.nodes.push(FlatNode { vals_start, vals_len, star, kids_start, kids_len, table_start, table_len });
+            }
+            (start, queue.len() as u32)
+        }
     }
 }
 
@@ -826,6 +1110,129 @@ impl Meta {
         }
     }
 
+    /// Candidates of the instance trie (mapped base + overlay) that may unify with `e`, in Lean's traversal order.
+    pub fn dt_get_unify_inst(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
+        let Some(base) = &trie.base else {
+            return self.dt_get_unify(&trie.added, e);
+        };
+        let flat = base.flat();
+        if trie.added.is_empty() && trie.overridden.is_empty() {
+            return self.dt_get_unify(&flat, e);
+        }
+        self.with_transparency(T::Reducible, |m| {
+            let (k, args) = m.dt_key_args(e, true)?;
+            let mut out = Vec::new();
+            if k == Key::Star {
+                m.dt_all_inst(trie, flat, (Some(0), Some(0)), &mut out);
+                return Ok(out);
+            }
+            let bs = flat.star(0);
+            let as_ = trie.added.star(0);
+            if bs.is_some() || as_.is_some() {
+                m.dt_push_inst_leaf(trie, flat, (bs, as_), &mut out);
+            }
+            let bc = flat.child(0, k);
+            let ac = trie.added.child(0, k);
+            if bc.is_some() || ac.is_some() {
+                let mut todo = args;
+                m.dt_process_inst(trie, flat, 0, &mut todo, (bc, ac), &mut out)?;
+            }
+            Ok(out)
+        })
+    }
+
+    fn dt_push_inst_leaf(&self, trie: &InstTrie, base: FlatTrie<'_>, (bn, an): (Option<u32>, Option<u32>), out: &mut Vec<u32>) {
+        let a_vals = an.map_or(&[][..], |n| trie.added.vals(n));
+        let b_vals = if an.is_some_and(|n| !trie.overridden.is_empty() && trie.overridden.contains(&n)) {
+            &[][..]
+        } else {
+            bn.map_or(&[][..], |n| base.vals(n))
+        };
+        self.dt_push_leaf_pair(b_vals, a_vals, out);
+    }
+
+    fn dt_sorted_inst_children(&self, base: FlatTrie<'_>, added: &Trie, (bn, an): (Option<u32>, Option<u32>)) -> Vec<(Key, (Option<u32>, Option<u32>))> {
+        let mut cs: Vec<(Key, (Option<u32>, Option<u32>))> = Vec::new();
+        if let Some(b) = bn {
+            for (k, bc) in base.children(b) {
+                let ac = an.and_then(|a| added.child(a, k));
+                cs.push((k, (Some(bc), ac)));
+            }
+        }
+        if let Some(a) = an {
+            for (k, ac) in added.children(a) {
+                if bn.is_some_and(|b| base.child(b, k).is_some()) { continue; }
+                cs.push((k, (None, Some(ac))));
+            }
+        }
+        cs.sort_by(|x, y| self.dt_key_cmp(x.0, y.0));
+        cs
+    }
+
+    fn dt_all_inst(&self, trie: &InstTrie, base: FlatTrie<'_>, node: (Option<u32>, Option<u32>), out: &mut Vec<u32>) {
+        self.dt_push_inst_leaf(trie, base, node, out);
+        let bs = node.0.and_then(|n| base.star(n));
+        let as_ = node.1.and_then(|n| trie.added.star(n));
+        if bs.is_some() || as_.is_some() {
+            self.dt_all_inst(trie, base, (bs, as_), out);
+        }
+        for (_, c) in self.dt_sorted_inst_children(base, &trie.added, node) {
+            self.dt_all_inst(trie, base, c, out);
+        }
+    }
+
+    fn dt_process_inst(
+        &mut self,
+        trie: &InstTrie,
+        base: FlatTrie<'_>,
+        skip: u32,
+        todo: &mut Vec<Expr>,
+        node: (Option<u32>, Option<u32>),
+        out: &mut Vec<u32>,
+    ) -> R<()> {
+        if skip > 0 {
+            let bs = node.0.and_then(|n| base.star(n));
+            let as_ = node.1.and_then(|n| trie.added.star(n));
+            if bs.is_some() || as_.is_some() {
+                self.dt_process_inst(trie, base, skip - 1, todo, (bs, as_), out)?;
+            }
+            for (k, c) in self.dt_sorted_inst_children(base, &trie.added, node) {
+                self.dt_process_inst(trie, base, skip - 1 + k.arity(), todo, c, out)?;
+            }
+            return Ok(());
+        }
+        if todo.is_empty() {
+            self.dt_push_inst_leaf(trie, base, node, out);
+            return Ok(());
+        }
+        if node.0.is_none_or(|n| base.is_leaf(n)) && node.1.is_none_or(|n| trie.added.is_leaf(n)) {
+            return Ok(());
+        }
+        let e = todo.pop().unwrap();
+        let (k, args) = self.dt_key_args(e, false)?;
+        let bs = node.0.and_then(|n| base.star(n));
+        let as_ = node.1.and_then(|n| trie.added.star(n));
+        if bs.is_some() || as_.is_some() {
+            self.dt_process_inst(trie, base, 0, todo, (bs, as_), out)?;
+        }
+        if k == Key::Star {
+            for (k2, c) in self.dt_sorted_inst_children(base, &trie.added, node) {
+                self.dt_process_inst(trie, base, k2.arity(), todo, c, out)?;
+            }
+        } else {
+            let bc = node.0.and_then(|n| base.child(n, k));
+            let ac = node.1.and_then(|n| trie.added.child(n, k));
+            if bc.is_some() || ac.is_some() {
+                let len = todo.len();
+                todo.extend(args);
+                self.dt_process_inst(trie, base, 0, todo, (bc, ac), out)?;
+                todo.truncate(len);
+            }
+        }
+        todo.push(e);
+        Ok(())
+    }
+
     /// Candidates of the instance trie that may unify with `e`, in Lean's traversal order.
     pub fn dt_get_unify<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
         self.with_transparency(T::Reducible, |m| {
@@ -849,8 +1256,13 @@ impl Meta {
     /// Apply the imported registrations the view sees in module order, with active scope entries at their insertion
     /// positions.
     fn dt_push_leaf(&self, vals: &[u32], out: &mut Vec<u32>) {
+        self.dt_push_leaf_pair(vals, &[], out);
+    }
+
+    fn dt_push_leaf_pair(&self, a: &[u32], b: &[u32], out: &mut Vec<u32>) {
         let start = out.len();
-        out.extend(vals.iter().copied().filter(|&index| self.info.instance_visible(index)));
+        out.extend(a.iter().copied().filter(|&index| self.info.instance_visible(index)));
+        out.extend(b.iter().copied().filter(|&index| self.info.instance_visible(index)));
         if out.len() - start <= 1 {
             return;
         }
@@ -1217,6 +1629,92 @@ mod tests {
         branch.pop(&keys(0), 1000);
         assert_eq!(branch.vals(leaf(&branch, 0)), &[0]);
         assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
+    }
+
+    #[test]
+    fn flatten_merged_combines_flat_and_added_tries() {
+        let mut base = Trie::new();
+        for i in 0..40 {
+            base.insert(&[Key::Const(Name(i), 1), Key::Star], i);
+        }
+        base.insert(&[Key::Star, Key::Lit(7)], 99);
+        let mut a1 = FlatArrays::default();
+        let (s1, l1) = base.flatten(&mut a1);
+        let flat1 = FlatTrie { nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
+
+        let mut added = Trie::new();
+        // Overlap existing key (0), add new keys (40..60), overlap star path.
+        added.insert(&[Key::Const(Name(0), 1), Key::Star], 0);
+        for i in 40..60 {
+            added.insert(&[Key::Const(Name(i), 1), Key::Star], i - 39);
+        }
+        added.insert(&[Key::Star, Key::Lit(7)], 25);
+
+        let mut a2 = FlatArrays::default();
+        let (s2, l2) = flatten_merged(Some(flat1), Some(&added), 100, &mut a2);
+        let merged = FlatTrie { nodes: &a2.nodes[s2 as usize..(s2 + l2) as usize], vals: &a2.vals, kids: &a2.kids, table: &a2.table };
+
+        // Overlap leaf has flat value then offset added value.
+        let leaf0 = merged.star(merged.child(0, Key::Const(Name(0), 1)).unwrap()).unwrap();
+        assert_eq!(merged.vals(leaf0), &[0, 100]);
+        // Existing-only leaf preserved.
+        let leaf39 = merged.star(merged.child(0, Key::Const(Name(39), 1)).unwrap()).unwrap();
+        assert_eq!(merged.vals(leaf39), &[39]);
+        // New-only leaf offset by added_from.
+        let leaf59 = merged.star(merged.child(0, Key::Const(Name(59), 1)).unwrap()).unwrap();
+        assert_eq!(merged.vals(leaf59), &[120]);
+        // Star path merged.
+        let star_lit = merged.child(merged.star(0).unwrap(), Key::Lit(7)).unwrap();
+        assert_eq!(merged.vals(star_lit), &[99, 125]);
+    }
+
+    #[test]
+    fn inst_trie_restage_and_overrides_preserve_semantics() {
+        let dir = std::env::temp_dir().join(format!("leap-inst-trie-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p1 = dir.join("inst-1.bin");
+        let p2 = dir.join("inst-2.bin");
+
+        let mut trie = InstTrie::new();
+        for i in 0..20 {
+            trie.insert(&[Key::Const(Name(i), 0)], i);
+        }
+        trie.insert(&[Key::Const(Name(100), 1), Key::Star], 100);
+        trie.insert(&[Key::Const(Name(100), 1), Key::Star, Key::Lit(1)], 101);
+
+        let flushed1 = trie.restage(&p1).unwrap();
+        assert!(flushed1 > 20);
+        assert_eq!(trie.added_node_count(), 1);
+        assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5]);
+
+        // Additive insert after restage merges with base.
+        trie.insert(&[Key::Const(Name(5), 0)], 500);
+        assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
+
+        // Second restage merges base + added cleanly.
+        let flushed2 = trie.restage(&p2).unwrap();
+        assert!(flushed2 > 1);
+        assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
+
+        // Fork a lane copy and edit/replace leaves without affecting the parent.
+        let mut lane = trie.clone();
+        lane.edit_leaf(&[Key::Const(Name(5), 0)], |vals| {
+            assert_eq!(vals.as_slice(), &[5, 500]);
+            vals.retain(|&v| v != 5);
+            vals.push(555);
+        });
+        assert_eq!(lane.child_vals(Key::Const(Name(5), 0)), vec![500, 555]);
+        assert_eq!(trie.child_vals(Key::Const(Name(5), 0)), vec![5, 500]);
+
+        // Replacing a base leaf with empty masks base values; pruning a descendant must not unmask it.
+        lane.replace_leaf(&[Key::Const(Name(100), 1), Key::Star], vec![]);
+        lane.insert(&[Key::Const(Name(100), 1), Key::Star, Key::Lit(2)], 102);
+        lane.replace_leaf(&[Key::Const(Name(100), 1), Key::Star, Key::Lit(2)], vec![]);
+        let parent_n = lane.added.star(lane.added.child(0, Key::Const(Name(100), 1)).unwrap()).unwrap();
+        assert!(lane.overridden.contains(&parent_n), "overridden ancestor must not be pruned");
+        assert!(lane.added.vals(parent_n).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

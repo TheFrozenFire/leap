@@ -122,7 +122,7 @@ impl DependencySet {
             let a = &module.open();
             std::fs::write(e.join(format!("{k}.bin")), section(a, Section::Constants)).expect("write constants");
             std::fs::write(m.join(format!("{k}.jsonl")), section(a, Section::Records)).expect("write records");
-            let data: serde_json::Value = serde_json::from_slice(section(a, Section::Module)).expect("module data");
+            let data: serde_json::Value = crate::json::from_slice_deep(section(a, Section::Module)).expect("module data");
             writeln!(visibility, "{}", data["visibility"]).expect("write dependency visibility");
         }
         visibility.flush().expect("write dependency visibility");
@@ -137,7 +137,7 @@ impl DependencySet {
         let renaming = self.renaming(&mut crate::name::Names::new());
         let head = std::fs::read_to_string(self.dir.join("head.jsonl")).expect("the set's head.jsonl");
         let head: String = head.lines().filter(|l| !l.is_empty())
-            .map(|l| renaming.apply(serde_json::from_str(l).expect("a head.jsonl record")).to_string() + "\n").collect();
+            .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n").collect();
         std::fs::write(m.join("head.jsonl"), head).expect("write head.jsonl");
         (e, m)
     }
@@ -147,7 +147,7 @@ impl DependencySet {
     pub(crate) fn module_data(&self) -> Vec<SetModuleData> {
         self.modules.iter().map(|module| {
             let a = module.open();
-            serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
+            crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
         }).collect()
     }
 
@@ -164,7 +164,7 @@ impl DependencySet {
         }
         let rows = super::par::map(&self.modules, |module| {
             let a = module.open();
-            let raw: Raw = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
+            let raw: Raw = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
                 .expect("module data");
             let is_module = raw.visibility["module"].as_bool().expect("module visibility flag");
             let vis_line = raw.visibility.to_string();
@@ -192,7 +192,7 @@ impl DependencySet {
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
         self.modules.iter().map(|module| {
             let a = module.open();
-            let data: ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
+            let data: ModuleData = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
             let entries = data.parser.as_array().expect("parser entries").iter()
                 .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
             (a.header.module.clone(), crate::parse::state::Module { imports: data.imports, entries })

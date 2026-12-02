@@ -247,7 +247,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             let suffix = set.modules.split_off(split);
             for (idx, m) in suffix.into_iter().enumerate() {
                 let a = m.open();
-                let data: super::deps::SetModuleData = serde_json::from_slice(
+                let data: super::deps::SetModuleData = crate::json::from_slice_deep(
                     a.section(crate::artifact::Section::Module)
                         .unwrap_or_else(|e| panic!("{}: {e}", m.header.module)),
                 )
@@ -280,12 +280,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
-    let (mut settings, leap_only) = match inputs {
-        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false),
+    let (mut settings, leap_only, olean_only) = match inputs {
+        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false, false),
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
             crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            (rows.settings(), rows.leap_only)
+            (rows.settings(), rows.leap_only, rows.olean_only)
         }
     };
     #[derive(serde::Deserialize)]
@@ -327,7 +327,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         .expect("the set's partial axiom exports");
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout, partial_axioms);
     startup_phase("artifact store", &mut phase);
-    let set_data: Vec<super::deps::SetModuleData> = serde_json::from_slice(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
+    let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     startup_phase("dependency module data", &mut phase);
@@ -446,6 +446,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             .collect()
     };
     m.info.plan_views(m.modules.as_ref().expect("the build's modules"), planned_modules.iter().copied());
+    m.modules.as_mut().expect("the build's modules").clear_closures();
     startup_phase("module visibility", &mut phase);
     let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
@@ -577,16 +578,21 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
+        unsafe extern "C" { fn mi_collect(force: bool); }
+        unsafe { mi_collect(true); }
         if *startup_only { return Some(0); }
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
             recovery::Fork::Parent(code) => return Some(code),
             recovery::Fork::Lane(index) => index,
         };
-        drop(zygote);
+        zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        cx.e.m.info.layer_for_lane();
+        cx.e.m.env.layer_for_lane();
+        if let Some(m) = cx.e.m.modules.as_mut() { m.layer_for_lane(); }
         crate::elab::lean_meta::layer_for_lane(&mut cx.e);
         crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();
@@ -656,7 +662,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             }
         }
         if profiling { profile_module(m, true); }
-        if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
+        if stripe.is_some() && built_module.is_none() && !recovery::in_lane() {
+            crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]);
+        }
         built_module = Some(m.clone());
         let wall_start = std::time::Instant::now();
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
@@ -769,6 +777,14 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     cache.record(key, &cx.artifacts.hash(k), "", &[], &layout.files[k], &cx.artifacts.dir);
                 }
                 Status::Built { compared: None }
+            } else if olean_only {
+                Status::Failed {
+                    stage: "olean".into(),
+                    command: None,
+                    line: None,
+                    kind: None,
+                    reason: "no up-to-date stock .olean (from-source build disabled)".into(),
+                }
             } else {
                 recovery.enter(m, Phase::Build);
                 // Messages Lean code logged outside a module's commands are not the module's.
@@ -1092,7 +1108,7 @@ pub(crate) fn deps_snapshot_with_progress(
             let renaming = super::equiv::RecordRenaming::new(&scratch, &pairs);
             let head = std::fs::read_to_string(set.dir.join("head.jsonl")).expect("the set's head.jsonl");
             let head: String = head.lines().filter(|l| !l.is_empty())
-                .map(|l| renaming.apply(serde_json::from_str(l).expect("a head.jsonl record")).to_string() + "\n").collect();
+                .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n").collect();
             info.load_bytes(&mut st.names, head.as_bytes(), crate::info::ALWAYS, "head.jsonl");
         }
         let empty_renames = FxHashMap::default();
