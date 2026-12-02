@@ -293,4 +293,98 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
 
 #print axioms check_formers_and_domains_ok
 
+/-! ### `has_recursive_ctor` -/
+
+/-- The domains of the Π binders a term starts with. -/
+def piDoms : RawTerm → List RawTerm
+  | .pi a b => a :: piDoms b
+  | _ => []
+
+/-- `inductive::has_recursive_binder` loop (`inductive.rs:1187-1195`): a walk that finds no
+occurrence of `names` certifies that no leading Π domain has one. -/
+theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment)
+    (ctx : synthetic.Context) :
+    ∀ ty, inductive.has_recursive_binder_loop names t ev ctx ty = ok false → InMemoryArenaWF t.scope.nodes →
+      ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw → ∀ a ∈ piDoms raw,
+        ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+  partial_induct inductive.has_recursive_binder_loop
+  intro loop ih ty h hw raw hr a ha
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+  obtain ⟨n, hn, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs4
+  cases Result.ok_injective hs4
+  simp only [lift] at hi2
+  cases Result.ok_injective hi2
+  have hcell := arena_index_cell hw hn
+  rw [cast_usize_val] at hcell
+  cases n with
+  | Pi a' b' =>
+    obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hr
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    cases b1 with
+    | true => cases Result.ok_injective h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      rcases List.mem_cons.mp ha with rfl | ha
+      · exact has_occ_false hw hra hb1
+      · exact ih b' h hw rb hrb a ha
+  | _ =>
+    all_goals
+      cases hr <;> first
+        | (rename_i _ _ hc; rw [hcell] at hc; cases hc; done)
+        | (simp [piDoms] at ha)
+
+/-- `inductive::has_recursive_ctor` loop (`inductive.rs:1179-1186`). -/
+theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment)
+    (ctx : synthetic.Context) :
+    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev ctx = ok false → InMemoryArenaWF t.scope.nodes →
+      ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) c.d.ty raw → ∀ a ∈ piDoms raw,
+        ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+  partial_induct inductive.has_recursive_ctor_loop
+  intro loop ih iter h hw c hc raw hr a ha
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    cases hr' : sliceRest iter with
+    | nil => rw [hr'] at hc; cases hc
+    | cons x xs => rw [hr'] at ho1; simp at ho1
+  | some c1 =>
+    simp only at h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | true => cases Result.ok_injective h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases hr' : sliceRest iter with
+      | nil => rw [hr'] at ho1; simp at ho1
+      | cons x xs =>
+        rw [hr'] at ho1 hc hrest
+        simp at ho1
+        subst ho1
+        rcases List.mem_cons.mp hc with rfl | hc
+        · exact has_recursive_binder_loop_false names t ev ctx _ hb hw raw hr a ha
+        · exact ih iter1 h hw c (by rw [hrest]; exact hc) raw hr a ha
+
+/-- `inductive::has_recursive_ctor` (`inductive.rs:1179-1186`): when it reports no recursive
+constructor, no leading Π domain of any constructor type has an occurrence of `names`. -/
+theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : InMemoryArenaWF t.scope.nodes)
+    (h : inductive.has_recursive_ctor t ev ctx ctors names = ok false) :
+    ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) c.d.ty raw → ∀ a ∈ piDoms raw,
+      ¬ Occ names.val (inductive.literal_has_occ ev ctx (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
+          (inductive.literal_has_occ ev ctx (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
+  unfold inductive.has_recursive_ctor at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  intro c hc
+  exact has_recursive_ctor_loop_false names t ev ctx _ h hw c (by simpa [sliceRest] using hc)
+
+#print axioms has_recursive_ctor_false
+
 end Layered.Check
