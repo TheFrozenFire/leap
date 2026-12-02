@@ -10,9 +10,9 @@ impl<T> Base<T> {
         }
         let flat = self.flat.as_ref().expect("base index out of bounds");
         if i >= flat.prefix_len {
-            return f(&flat.tail[i - flat.prefix_len]);
+            return f(self.get_packed(i).expect("base index out of bounds"));
         }
-        let decoded = flat.pages.decode_uncached(i);
+        let decoded = flat.pages.as_ref().expect("an image prefix has its pages").decode_uncached(i);
         f(&decoded)
     }
 }

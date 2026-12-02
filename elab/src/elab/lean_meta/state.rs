@@ -1382,10 +1382,10 @@ pub(super) fn assign_field(m: Obj<lean::MetavarContext>, field: usize, id: O, va
     let mut m = m.into_mut();
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
     match field {
-        mctx::DECLS => { let map = m.take_decls(); m.set_decls(insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value) })); }
-        mctx::LASSIGNMENT => { let map = m.take_l_assignment(); m.set_l_assignment(insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
-        mctx::EASSIGNMENT => { let map = m.take_e_assignment(); m.set_e_assignment(insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
-        mctx::DASSIGNMENT => { let map = m.take_d_assignment(); m.set_d_assignment(insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
+        mctx::DECLS => { m.update_decls(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value) })); }
+        mctx::LASSIGNMENT => { m.update_l_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
+        mctx::EASSIGNMENT => { m.update_e_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
+        mctx::DASSIGNMENT => { m.update_d_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
         _ => panic!("an assignment field"),
     }
     m.into_obj()
@@ -1397,11 +1397,11 @@ pub(super) fn erase_field(m: Obj<lean::MetavarContext>, field: usize, id: O) -> 
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() };
     let hash = IdKeys.hash(id).unwrap();
     match field {
-        mctx::LDECLS => { let map = m.take_l_decls(); m.set_l_decls(super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
-        mctx::DECLS => { let map = m.take_decls(); m.set_decls(super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
-        mctx::LASSIGNMENT => { let map = m.take_l_assignment(); m.set_l_assignment(super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
-        mctx::EASSIGNMENT => { let map = m.take_e_assignment(); m.set_e_assignment(super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
-        mctx::DASSIGNMENT => { let map = m.take_d_assignment(); m.set_d_assignment(super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
+        mctx::LDECLS => { m.update_l_decls(|map| super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
+        mctx::DECLS => { m.update_decls(|map| super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
+        mctx::LASSIGNMENT => { m.update_l_assignment(|map| super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
+        mctx::EASSIGNMENT => { m.update_e_assignment(|map| super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
+        mctx::DASSIGNMENT => { m.update_d_assignment(|map| super::phm::phm_erase(&mut IdKeys, map, hash, id).unwrap()); }
         _ => panic!("a metavariable map field"),
     }
     m.into_obj()
@@ -1411,8 +1411,7 @@ pub(super) fn add_user_name(m: Obj<lean::MetavarContext>, user_name: O, id: O) -
     let mut m = m.into_mut();
     let name = unsafe { Obj::from_raw(user_name).cast::<lean::Name>() };
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    let map = m.take_user_names();
-    m.set_user_names(insert_map(map, NameKeys, name, id));
+    m.update_user_names(|map| insert_map(map, NameKeys, name, id));
     m.into_obj()
 }
 
@@ -1436,8 +1435,7 @@ pub(super) fn add_level_decl(m: Obj<lean::MetavarContext>, id: O, depth: u32, in
     let mut m = m.into_mut();
     let decl = Obj::ctor(0, [Obj::<lean_rt::view::Nat>::of_u64(depth as u64).erase(), Obj::<lean_rt::view::Nat>::of_u64(index as u64).erase()], 0);
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    let map = m.take_l_decls();
-    m.set_l_decls(insert_map(map, IdKeys, id, decl));
+    m.update_l_decls(|map| insert_map(map, IdKeys, id, decl));
     m.into_obj()
 }
 
@@ -1456,11 +1454,9 @@ pub(super) fn add_expr_decl(m: Obj<lean::MetavarContext>, id: O, user_name: O, l
     let for_table = (!anonymous).then(|| name.clone());
     let decl = unsafe { Obj::<Any>::from_raw(expr_decl(name.into_raw(), lctx, insts, ty, kind, num_scope_args, depth, index)) };
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    let map = m.take_decls();
-    m.set_decls(insert_map(map, IdKeys, id.clone(), decl));
+    m.update_decls(|map| insert_map(map, IdKeys, id.clone(), decl));
     if let Some(name) = for_table {
-        let map = m.take_user_names();
-        m.set_user_names(insert_map(map, NameKeys, name, id));
+        m.update_user_names(|map| insert_map(map, NameKeys, name, id));
     }
     m.into_obj()
 }
@@ -1546,9 +1542,7 @@ fn continue_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, seq: u64, m: Obj<lean::Met
     written.declared.extend_from_slice(&x.declared);
     written.assigned.extend_from_slice(&x.assigned);
     let mut m = m.into_mut();
-    drop(m.take_l_decls());
     m.set_l_decls(unsafe { x.l_decls.clone().cast() });
-    drop(m.take_l_assignment());
     m.set_l_assignment(unsafe { x.l_assignment.clone().cast() });
     ((m.into_obj()), (x.lmvars.clone(), x.lopen.clone(), x.llog), fresh)
 }
@@ -1574,11 +1568,11 @@ fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarCont
     let da = Obj::ctor(0, [Obj::array(xs.into_iter()), pending.erase()], 0).into_raw();
     let beq = call(rt, f.beq_mvar, &[])?;
     let hash = call(rt, f.hash_mvar, &[])?;
-    let mut m = m.into_mut();
-    let map = m.take_d_assignment().into_raw();
     let name = super::env::borrowed_argument(rt, f.phm_insert, 5, name.borrow().raw());
-    let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map as u64, name, da as u64])?;
-    m.set_d_assignment(unsafe { Obj::from_raw(map2).cast() });
+    let m = m.into_mut().try_update_d_assignment(|map| {
+        let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map.into_raw() as u64, name, da as u64])?;
+        Ok(unsafe { Obj::from_raw(map2).cast() })
+    })?;
     Ok(m.into_obj())
 }
 

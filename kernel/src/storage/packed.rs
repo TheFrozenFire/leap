@@ -1,6 +1,9 @@
 //! Trusted packed-page implementation. A Pages<T> denotes one immutable
 //! sequence; get(i) returns its ith value, independently of page-cache state.
 //! Decoder function pointers and OnceLock initialization stay behind this API.
+//! The decoded pages are a cache shared by every Pages made from one by
+//! `share`: inputs thawed from one frozen base read through one cache, which
+//! nothing evicts while it is shared.
 use crate::flat::{Data, Image};
 use rustc_hash::FxHashMap;
 use std::{
@@ -21,7 +24,12 @@ struct Residents<T> {
     parked: FxHashMap<usize, Box<[T]>>,
 }
 
+/// The sequence over its image, and its decode cache, which every handle `share` gives reads.
 pub(crate) struct Pages<T> {
+    cache: Arc<Cache<T>>,
+}
+
+struct Cache<T> {
     residents: Mutex<Residents<T>>,
     decoded_bytes: fn(&[T]) -> usize,
     image: Arc<Image>,
@@ -31,6 +39,57 @@ pub(crate) struct Pages<T> {
 }
 impl<T> Pages<T> {
     pub(crate) fn new(
+        image: Arc<Image>,
+        len: usize,
+        decode: fn(&Image, usize) -> T,
+        decoded_bytes: fn(&[T]) -> usize,
+    ) -> Self {
+        Self { cache: Arc::new(Cache::new(image, len, decode, decoded_bytes)) }
+    }
+    #[inline]
+    pub(crate) fn get(&self, i: usize) -> &T {
+        self.cache.get(i)
+    }
+    /// Decode record `i` directly from the image without populating the page cache.
+    pub(crate) fn decode_uncached(&self, i: usize) -> T {
+        self.cache.decode_uncached(i)
+    }
+    pub(crate) fn bytes(&self) -> usize {
+        self.cache.bytes()
+    }
+    /// The same sequence reading through the same decode cache.
+    pub(crate) fn share(&self) -> Self {
+        Self { cache: Arc::clone(&self.cache) }
+    }
+    /// The same sequence over a decode cache of its own, empty.
+    pub(crate) fn renewed(&self) -> Self {
+        let c = &self.cache;
+        Self::new(Arc::clone(&c.image), c.len, c.decode, c.decoded_bytes)
+    }
+    /// Whether another handle reads through this decode cache.
+    pub(crate) fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.cache) > 1
+    }
+    /// Evict decoded pages down to `limit` bytes, when no other handle shares the cache: a shared cache keeps
+    /// what its readers may hold references into, and is replaced rather than trimmed.
+    pub(crate) fn trim(&mut self, limit: usize) {
+        if let Some(cache) = Arc::get_mut(&mut self.cache) {
+            cache.trim(limit);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn decoded_pages(&self) -> usize {
+        self.cache.decoded_pages()
+    }
+    /// Whether `other` reads through this handle's decode cache.
+    #[cfg(test)]
+    pub(crate) fn same_cache(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cache, &other.cache)
+    }
+}
+
+impl<T> Cache<T> {
+    fn new(
         image: Arc<Image>,
         len: usize,
         decode: fn(&Image, usize) -> T,
@@ -52,13 +111,12 @@ impl<T> Pages<T> {
         }
     }
     #[inline]
-    pub(crate) fn get(&self, i: usize) -> &T {
+    fn get(&self, i: usize) -> &T {
         let page = i / PAGE;
         let values = self.cache[page].get_or_init(|| self.decode_page(page));
         &values[i % PAGE]
     }
-    /// Decode record `i` directly from the image without populating the page cache.
-    pub(crate) fn decode_uncached(&self, i: usize) -> T {
+    fn decode_uncached(&self, i: usize) -> T {
         (self.decode)(&self.image, i)
     }
     fn decode_page(&self, page: usize) -> Box<[T]> {
@@ -80,11 +138,11 @@ impl<T> Pages<T> {
         residents.active.push_back((page, bytes));
         values
     }
-    pub(crate) fn bytes(&self) -> usize {
+    fn bytes(&self) -> usize {
         self.residents.lock().unwrap().bytes
     }
 
-    pub(crate) fn trim(&mut self, limit: usize) {
+    fn trim(&mut self, limit: usize) {
         let residents = self.residents.get_mut().unwrap();
         while residents.bytes > limit {
             if let Some((page, bytes)) = residents.probation.pop_front() {
@@ -113,13 +171,14 @@ impl<T> Pages<T> {
     }
 
     #[cfg(test)]
-    pub(crate) fn decoded_pages(&self) -> usize {
+    fn decoded_pages(&self) -> usize {
         let residents = self.residents.lock().unwrap();
         residents.active.len() + residents.probation.len()
     }
 }
 
 /// A hash index sharing the immutable image backing.
+#[derive(Clone)]
 pub(crate) struct HashSlots(Data);
 
 impl HashSlots {
@@ -206,7 +265,7 @@ mod tests {
         let page_bytes = PAGE * size_of::<usize>();
         let first = std::ptr::from_ref(pages.get(0));
         pages.trim(8 * page_bytes);
-        assert!(pages.cache[0].get().is_none());
+        assert!(pages.cache.cache[0].get().is_none());
         assert_eq!(std::ptr::from_ref(pages.get(0)), first);
         pages.trim(7 * page_bytes);
         assert_eq!(pages.decoded_pages(), 7);
@@ -217,5 +276,26 @@ mod tests {
         pages.trim(0);
         assert_eq!(pages.decoded_pages(), 0);
         assert_eq!(pages.bytes(), 0);
+    }
+
+    #[test]
+    fn shared_pages_decode_once_and_are_not_trimmed_under_a_reader() {
+        let image = Arc::new(Image { count: 0, sections: Vec::new() });
+        let mut pages = Pages::new(image, 4 * PAGE, |_, i| 3 * i, std::mem::size_of_val);
+        let reader = pages.share();
+        assert!(pages.is_shared() && reader.is_shared());
+        let first = std::ptr::from_ref(reader.get(PAGE + 1));
+        assert_eq!(*reader.get(PAGE + 1), 3 * (PAGE + 1));
+        assert_eq!(std::ptr::from_ref(pages.get(PAGE + 1)), first);
+        assert_eq!(pages.decoded_pages(), 1);
+        pages.trim(0);
+        assert_eq!(pages.decoded_pages(), 1);
+        assert_eq!(std::ptr::from_ref(reader.get(PAGE + 1)), first);
+        let fresh = pages.renewed();
+        assert_eq!((fresh.decoded_pages(), *fresh.get(2)), (0, 6));
+        drop(reader);
+        assert!(!pages.is_shared());
+        pages.trim(0);
+        assert_eq!(pages.decoded_pages(), 0);
     }
 }

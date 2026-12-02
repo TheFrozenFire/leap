@@ -48,10 +48,11 @@ lean_rt::prim! {
         drop(goal);
         goal_ref.modify(rt, |goal| {
             let mut goal = goal.into_mut();
-            let mut state = goal.take_to_goal_state().into_mut();
-            let map = super::phm::phm_insert(&mut ExprKeys, state.take_parents(), hash, 1, root, parents).unwrap();
-            state.set_parents(map);
-            goal.set_to_goal_state(state.into_obj());
+            goal.update_to_goal_state(|state| {
+                let mut state = state.into_mut();
+                state.update_parents(|map| super::phm::phm_insert(&mut ExprKeys, map, hash, 1, root, parents).unwrap());
+                state.into_obj()
+            });
             (goal.into_obj(), ())
         })?;
         Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
