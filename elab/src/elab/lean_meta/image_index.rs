@@ -144,12 +144,35 @@ fn find_best_prefix(search_dirs: &[PathBuf], fps: &[([u8; 32], [u8; 32])]) -> Op
     best
 }
 
+/// Release clean file-backed pages of an un-displaced region back to the OS (`MADV_DONTNEED`).
+/// A displaced region (`begin != base`) holds relocated pointers in private anon pages and must not be dropped.
+fn release_region(r: &Region) {
+    if r.begin == r.base && r.size > 0 {
+        // SAFETY: `r` is a valid immutable `MAP_PRIVATE` file mapping with no pointer fixups (`begin == base`).
+        unsafe { libc::madvise(r.begin as *mut libc::c_void, r.size, libc::MADV_DONTNEED); }
+    }
+}
+
 /// The three module-system parts must be fresh mappings seen only by the read-only index scan.
 /// A displaced part can force pointer fixups even in later parts at their preferred addresses.
-unsafe fn release_scan_pages(parts: &[Region; 3]) {
+fn release_scan_pages(parts: &[Region; 3]) {
     if parts.iter().all(|r| r.begin == r.base) {
+        let mut seen = [0usize; 3];
+        let mut n = 0;
         for r in parts {
-            unsafe { libc::madvise(r.begin as *mut libc::c_void, r.size, libc::MADV_DONTNEED); }
+            if seen[..n].contains(&r.begin) { continue; }
+            seen[n] = r.begin;
+            n += 1;
+            release_region(r);
+        }
+    }
+}
+
+/// Release clean scanned `Section::Ir` / `.ir` pages after `lean_rt::load` builds or restores its function directory.
+pub(super) fn release_ir_pages(images: &Images) {
+    for module in images.modules() {
+        if module.ir_sig.is_none_or(|s| s.begin == s.base) {
+            release_region(&module.ir);
         }
     }
 }
@@ -192,11 +215,9 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
                 }
             }
         }
-        // Only the module system has separate .olean parts opened by this scan.
-        for (module, parts) in images.modules()[prefix_len..].iter().zip(&regions[prefix_len..]) {
-            if module.ir_sig.is_some() {
-                unsafe { release_scan_pages(parts); }
-            }
+        // Release scanned read-only pages of both module-system `.olean` parts and artifact `Section::Entries`.
+        for parts in &regions[prefix_len..] {
+            release_scan_pages(parts);
         }
     }
     if let Some(indices) = resolve_directory(&directory, &regions) {

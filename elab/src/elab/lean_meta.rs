@@ -1341,9 +1341,58 @@ fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<O> {
     Ok(unsafe { alloc_closure(f as usize, arity as u16, 0) })
 }
 
+/// Prefault header + root pages of reachable artifact `Section::Entries` and `Section::Ir` in parallel before
+/// `Images::imported` opens and maps them sequentially.
+fn prefault_artifact_headers(roots: &[String]) {
+    use std::os::unix::fs::FileExt;
+    let toolchain = toolchain_set();
+    let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
+    let items: Vec<(std::path::PathBuf, Option<(u64, usize)>, Option<(u64, usize)>)> = DEPENDENCY_IMAGES.with(|deps| {
+        let deps = deps.borrow();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack: Vec<String> = roots.to_vec();
+        let mut out = Vec::new();
+        while let Some(name) = stack.pop() {
+            if !seen.insert(name.clone()) { continue; }
+            let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
+            let Some(d) = d else { continue };
+            for imp in &d.header.direct {
+                if !seen.contains(&imp.module) {
+                    stack.push(imp.module.clone());
+                }
+            }
+            let entries = d.directory.place(crate::artifact::Section::Entries).ok().map(|(o, l, _)| (o as u64, l));
+            let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
+            let ir = (want_ir && d.directory.has_section(crate::artifact::Section::Ir))
+                .then(|| d.directory.place(crate::artifact::Section::Ir).ok().map(|(o, l, _)| (o as u64, l)))
+                .flatten();
+            if entries.is_some() || ir.is_some() {
+                out.push((d.path.clone(), entries, ir));
+            }
+        }
+        out
+    });
+    if items.len() < 32 { return; }
+    crate::build::par::map(&items, |(path, entries, ir)| {
+        let Ok(f) = std::fs::File::open(path) else { return };
+        let mut buf = [0u8; 4096];
+        for range in [*entries, *ir].into_iter().flatten() {
+            let (off, len) = range;
+            let head = len.min(4096);
+            let _ = f.read_at(&mut buf[..head], off);
+            if len > 4096 {
+                // Compacted regions are written post-order, so the root object sits at the tail of the section.
+                let tail_len = (len - 4096).min(4096);
+                let _ = f.read_at(&mut buf[..tail_len], off + (len - tail_len) as u64);
+            }
+        }
+    });
+}
+
 /// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
 fn load_images(path: &str, mut names: Vec<String>) -> Images {
     names.push("LeapMeta".to_string());
+    prefault_artifact_headers(&names);
     let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
     image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image)
 }
@@ -1515,6 +1564,7 @@ impl<C: Core> Meta<C> {
                 (rt, im, Some(initialized))
             }
         };
+        image_index::release_ir_pages(&im);
         alias_stock_names(&mut rt, path);
         if let Some(initialized) = initialized {
             rt.install_initialized_constants(initialized);
