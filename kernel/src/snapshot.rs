@@ -219,9 +219,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         image.records(LEVELS),
         decode_level,
     ));
-    let level_map = Map::from_flat(
+    let level_map = Map::from_mapped_hash(
         base(image.clone(), image.records(LEVELS), decode_level_entry),
-        image.table(LEVEL_TABLE),
+        crate::storage::packed::HashSlots::new(&image, LEVEL_TABLE),
     );
     let mut terms = Terms::new();
     terms.scope = Storage {
@@ -247,9 +247,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         base(image.clone(), image.records(NAMES), decode_display_entry),
         crate::storage::packed::HashSlots::new(&image, DISPLAY_TABLE),
     );
-    let name_intern = Map::from_flat(
+    let name_intern = Map::from_mapped_hash(
         base(image.clone(), image.records(NAMES), decode_name_entry),
-        image.table(NAME_TABLE),
+        crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
     let decls = Map::from_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
