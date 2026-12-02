@@ -29,8 +29,8 @@ enum Handle {
 }
 
 /// Owned C stdio stream. libc serializes access to a FILE, and each I/O worker holds the stream
-/// alive until its call returns. Whether its file is a regular file, whose calls cannot block indefinitely
-/// ([`on_stream`]).
+/// alive until its call returns. Whether it is a regular file's opened by path, whose calls cannot block indefinitely
+/// ([`on_stream`]); the standard input and a child's pipes count as not.
 struct FileStream {
     fp: *mut libc::FILE,
     regular: bool,
@@ -40,9 +40,7 @@ unsafe impl Send for FileStream {}
 unsafe impl Sync for FileStream {}
 
 impl FileStream {
-    fn new(fp: *mut libc::FILE) -> FileStream {
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        let regular = unsafe { libc::fstat(libc::fileno(fp), &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG;
+    fn new(fp: *mut libc::FILE, regular: bool) -> FileStream {
         FileStream { fp, regular }
     }
 
@@ -67,7 +65,7 @@ impl Drop for FileStream {
 }
 
 fn file_handle(fp: *mut libc::FILE) -> Handle {
-    Handle::File(Arc::new(FileStream::new(fp)))
+    Handle::File(Arc::new(FileStream::new(fp, false)))
 }
 
 unsafe extern "C" {
@@ -438,6 +436,8 @@ crate::prim! {
         if matches!(mode, 0 | 3) {
             observe(rt, |o| { o.read.insert(absolute(path.str())); });
         }
+        // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
+        let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
         let open = move || {
             let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
             if fd == -1 {
@@ -449,10 +449,8 @@ crate::prim! {
                 unsafe { libc::close(fd) };
                 return Err(error);
             }
-            Ok(FileStream::new(fp))
+            Ok(FileStream::new(fp, regular))
         };
-        // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
-        let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
             Ok(stream) => ok(wrap(Handle::File(Arc::new(stream)))),
