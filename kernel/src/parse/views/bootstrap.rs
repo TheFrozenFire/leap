@@ -97,6 +97,12 @@ impl Input {
             copies.push(name);
             self.views.copies.insert(display, copies);
             self.views.copy_of.insert(name, display);
+        } else if let Some(copies) = self.views.copies.get(&display) {
+            let mut copies = copies.clone();
+            if !copies.contains(&name) {
+                copies.push(name);
+                self.views.copies.insert(display, copies);
+            }
         }
         Ok(())
     }
