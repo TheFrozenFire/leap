@@ -2712,7 +2712,7 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
     let result = f(rt);
     if rt.elab().level_names != names {
         let current = rt.elab().level_names.clone();
-        let levels = super::frame::encode_levels(rt, &current);
+        let levels = super::frame::encode_levels(rt, &current).into_raw();
         unsafe {
             let mut st = *cell_val(state);
             if !is_exclusive(st) {
