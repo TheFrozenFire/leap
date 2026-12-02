@@ -580,6 +580,30 @@ theorem BinderFact.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
       exact hl
     · exact .inr (hpc.mono hX hg hn hloc)
 
+/-- Which way a type former's binder `xa` at position `k` is bound: opened fresh at its domain stripped
+of gadget annotations, except at a parameter position of a family other than the first, where it is the
+first family's parameter, whose type converts with the domain. -/
+def BinderPolarity (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (gs : Option inductive.Gadgets)
+    (first : Bool) (np k : Nat) (xa : U32 × U32) : Prop :=
+  ((first = true ∨ np ≤ k) → ∃ q, VarOK en.t.scope.nodes en.locals xa.1 q ∧ ∃ ra g ty, gs = some g ∧
+      RawTermDenotes (arenaCell en.t.scope.nodes) xa.2 ra ∧ Unannotates g.unary.val g.binary.val ra q.2 ∧
+      en.locals.val[q.1.val]? = some (ty, none)) ∧
+    ((first = false ∧ k < np) → ParamCert W T Δ en xa.2 xa.1)
+
+theorem BinderPolarity.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine}
+    {gs gs' : Option inductive.Gadgets} {first : Bool} {np k : Nat} {xa : U32 × U32}
+    (h : BinderPolarity W T Δ en gs first np k xa) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
+    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
+    BinderPolarity W' T' Δ en' gs' first np k xa := by
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hc => ?_, fun hc => (h2 hc).mono hX hg hn hloc⟩
+  obtain ⟨q, hv, ra, g, ty, hgs0, hr, hu, hl⟩ := h1 hc
+  obtain ⟨added, hadd⟩ := hloc
+  refine ⟨q, hv.grow hn ⟨added, hadd⟩, ra, g, ty, hgs g hgs0, hr.mono hn, hu, ?_⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
+
 include hF in
 /-- `inductive::type_former_telescope` loop (`inductive.rs:1417-1451`): an accepted walk peels Π
 binders off the reduct of a type former, binding the parameters (fresh checked locals for the first
@@ -611,6 +635,8 @@ theorem former_tele_loop_ok :
             GadgetsInv ckF.en.t rows ckF.gadgets ∧ (∀ g, ck.gadgets = some g → ckF.gadgets = some g) ∧
             (∀ k (hk : k < xs.length),
               BinderFact (engineWorld ckF.en) G'.locals Δ ckF.en ckF.gadgets pF np.val (count.val + k) (xs[k]'hk)) ∧
+            (∀ k (hk : k < xs.length), BinderPolarity (engineWorld ckF.en) G'.locals Δ ckF.en ckF.gadgets first np.val
+              (count.val + k) (xs[k]'hk)) ∧
             ∃ qs, List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) (xs.map (·.1)) qs ∧
               (∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np.val ≤ count.val + k' → k < k' →
                 (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
@@ -653,6 +679,7 @@ theorem former_tele_loop_ok :
           (first = true → count.val < np.val → params1.val = params.val ++ [x]) ∧
           GadgetsInv ck1.en.t rows ck1.gadgets ∧ (∀ g, ck.gadgets = some g → ck1.gadgets = some g) ∧
           BinderFact (engineWorld ck1.en) G1.locals Δ ck1.en ck1.gadgets params1 np.val count.val (x, a) ∧
+          BinderPolarity (engineWorld ck1.en) G1.locals Δ ck1.en ck1.gadgets first np.val count.val (x, a) ∧
           ((∃ q added tyl, VarOK ck1.en.t.scope.nodes ck1.en.locals x q ∧ (∀ i, FreeIn i q.2 → FreeIn i ra) ∧
               (∀ c, ConstIn c q.2 → ConstIn c ra) ∧
               ck1.en.locals.val = ck.en.locals.val ++ added ++ [(tyl, none)] ∧
@@ -706,6 +733,8 @@ theorem former_tele_loop_ok :
                 by rw [hgad2]; exact hgOK.mono hq.xN hq.xL, fun g0 h0 => by rw [hgad2, hsome g0 h0],
                 ⟨(xi, ra1), ⟨a1, none, hcellv, ?_, hra1.mono hx2⟩, fun _ => ?_,
                   .inl ⟨ra, g, a1, hgad2, hra.mono hx2, hUn, ?_⟩⟩,
+                ⟨fun _ => ⟨(xi, ra1), ⟨a1, none, hcellv, (by rw [hloc2, hxi]; simp), hra1.mono hx2⟩, ra, g, a1, hgad2,
+                  hra.mono hx2, hUn, (by rw [hloc2, hxi]; simp)⟩, fun h => absurd (hfst.symm.trans h.1) (by simp)⟩,
                 .inl ⟨(xi, ra1), [], a1, ⟨a1, none, hcellv, by rw [hloc2, hxi]; simp, hra1.mono hx2⟩,
                   fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc, by rw [hloc2]; simp,
                   by rw [hxi']; simp, hra1.mono hx2, fun h => by rw [hfst] at h; cases h⟩,
@@ -797,7 +826,13 @@ theorem former_tele_loop_ok :
                         .inr ⟨li, pt, lo, va, vb, hq3.xN _ _ hcli, by
                           rw [hadd3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hli).1]; exact hli,
                           hRa.mono hq03.wx (fun _ _ _ h => h), hRb.mono hq03.wx (fun _ _ _ h => h),
-                          hconv.mono hq03.wx (fun _ _ _ h => h)⟩⟩, .inr ⟨by simpa using hfst, hcnt, vec_index hp⟩,
+                          hconv.mono hq03.wx (fun _ _ _ h => h)⟩⟩,
+                      ⟨fun h => (h.elim hfst (fun h' => absurd hcnt (Nat.not_lt.mpr h'))).elim,
+                        fun _ => ⟨li, pt, lo, va, vb, hq3.xN _ _ hcli, by
+                          rw [hadd3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hli).1]; exact hli,
+                          hRa.mono hq03.wx (fun _ _ _ h => h), hRb.mono hq03.wx (fun _ _ _ h => h),
+                          hconv.mono hq03.wx (fun _ _ _ h => h)⟩⟩,
+                      .inr ⟨by simpa using hfst, hcnt, vec_index hp⟩,
                       fun h => absurd hcnt (Nat.not_lt.mpr h),
                       fun m hm => ?_⟩
                     · obtain ⟨added, hadd⟩ := hq3.locals
@@ -853,6 +888,8 @@ theorem former_tele_loop_ok :
             fun g0 h0 => by rw [hgadL, hsome g0 (by rw [hgM]; exact h0)],
             ⟨(xi, ra1), ⟨a1, none, hcellL, by rw [hlocL, hxi]; simp, hra1.mono hqL.xN⟩, fun h => absurd h hcnt,
               .inl ⟨ra, g, a1, hgadL, hra.mono hq.xN, hUn, by rw [hlocL, hxi]; simp⟩⟩,
+            ⟨fun _ => ⟨(xi, ra1), ⟨a1, none, hcellL, (by rw [hlocL, hxi]; simp), hra1.mono hqL.xN⟩, ra, g, a1, hgadL,
+              hra.mono hq.xN, hUn, (by rw [hlocL, hxi]; simp)⟩, fun h => absurd h.2 hcnt⟩,
             .inl ⟨(xi, ra1), addM, a1, ⟨a1, none, hcellL, by rw [hlocL, hxi]; simp, hra1.mono hqL.xN⟩,
               fun i hi => freeIn_unannotates hUn hi, fun c hc => constIn_unannotates hUn hc,
               by rw [hlocL]; exact congrArg (· ++ [(a1, none)]) haddM,
@@ -892,7 +929,7 @@ theorem former_tele_loop_ok :
     | inl t =>
       intro hD
       obtain ⟨ck1, params1, il1, b1, x⟩ := t
-      obtain ⟨G1, hq1, hloc1, rfl, hx1, ⟨pqs1, hp1⟩, hkeep1, hpush1, hgI1, hmono1, hbf1, hnew1, hfresh1, hil1⟩ :=
+      obtain ⟨G1, hq1, hloc1, rfl, hx1, ⟨pqs1, hp1⟩, hkeep1, hpush1, hgI1, hmono1, hbf1, hpol1, hnew1, hfresh1, hil1⟩ :=
         hdom _ _ _ _ _ rfl
       obtain ⟨s2, hs2', hK⟩ := bind_eq_ok hD
       obtain ⟨⟨ty2, t1⟩, hsub, hL⟩ := bind_eq_ok hs2'
@@ -944,7 +981,7 @@ theorem former_tele_loop_ok :
         | inr _ => exact hrec
         | inl q =>
           obtain ⟨cnt, tyF, ilF, ckF, pF⟩ := q
-          obtain ⟨G3, xs, hq4, hts, hcnt, hlv, hpF, hkeepF, hlenF, hpreF, hgIF, hmonoF, hbfs, qs', hqs', hpw', hfr',
+          obtain ⟨G3, xs, hq4, hts, hcnt, hlv, hpF, hkeepF, hlenF, hpreF, hgIF, hmonoF, hbfs, hpols, qs', hqs', hpw', hfr',
             hnone', hsc'⟩ := hrec
           have hall := hq13.trans hq4
           have hc1v : count1.val = count.val + 1 := by
@@ -962,7 +999,7 @@ theorem former_tele_loop_ok :
           have h02 := hq13.locals
           have hv0F := hv0.grow hq1F.xN hq1F.locals
           refine ⟨G3, (x, a) :: xs, hall, ?_, ?_, hlv, hpF, fun h => ?_, fun hf hle => ?_, hpre1.trans hpreF,
-            hgIF, fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact hmono1 g0 h0), fun k hk => ?_, q0 :: qs', .cons hv0F hqs', fun k k' hk hk' hnk hkk => ?_, fun k' hk' hnk => ?_,
+            hgIF, fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact hmono1 g0 h0), fun k hk => ?_, fun k hk => ?_, q0 :: qs', .cons hv0F hqs', fun k k' hk hk' hnk hkk => ?_, fun k' hk' hnk => ?_,
             fun q hq ty' val' hl => ?_, fun F S hF hL hR hPl hPA hfr hLN hRN => ?_⟩
           · exact .pi (hall.xN _ _ hcell) (hrb.mono hall.xN) (hrx.mono ((hq2.trans hq3).trans hq4).xN)
               (hr2.mono (hq3.trans hq4).xN) (hcert.imp id (·.mono hq4.wx hq4.ghost.locals)) hts
@@ -984,6 +1021,14 @@ theorem former_tele_loop_ok :
                 (fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact h0))
             | succ k =>
               have h1 := hbfs k (by simpa using hk)
+              rw [show count1.val + k = count.val + (k + 1) by omega] at h1
+              simpa using h1
+          · cases k with
+            | zero =>
+              simpa using hpol1.mono hq1F.wx hq1F.ghost.locals hq1F.xN hq1F.locals
+                (fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact h0))
+            | succ k =>
+              have h1 := hpols k (by simpa using hk)
               rw [show count1.val + k = count.val + (k + 1) by omega] at h1
               simpa using h1
           · cases k' with
@@ -1127,7 +1172,7 @@ theorem former_tele_loop_ok :
       obtain ⟨i1, hi1, hD⟩ := bind_eq_ok hC
       cases Result.ok_injective hD
       refine ⟨G, [], QuotePost.refl hinv ho, .stop hcell (fun _ _ hc => by cases hc), by simp, ?_, ⟨pqs, hparams⟩,
-        fun _ => rfl, fun _ _ => by simp, List.prefix_refl _, hgI, fun _ h => h, fun k hk => absurd hk (by simp),
+        fun _ => rfl, fun _ _ => by simp, List.prefix_refl _, hgI, fun _ h => h, fun k hk => absurd hk (by simp), fun k hk => absurd hk (by simp),
         [], .nil,
         fun _ _ _ hk' => absurd hk' (by simp), fun _ hk' => absurd hk' (by simp), fun _ hq => (by cases hq),
         fun F S _ hL hR _ _ _ hLN hRN => ⟨trivial, by rw [addQs_nil]; exact hL, by rw [addQs_nil]; exact hLN,
@@ -1205,6 +1250,8 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       (∀ k (hk : k < xs.length),
         BinderFact (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets params' np.val k (xs[k]'hk)) ∧
+      (∀ k (hk : k < xs.length),
+        BinderPolarity (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets first np.val k (xs[k]'hk)) ∧
       ∃ qs, List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs.map (·.1)) qs ∧
         (∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' →
           (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
@@ -1245,7 +1292,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     | inl t =>
       obtain ⟨c0, t1, i0, c, p0⟩ := t
       simp only at hB
-      obtain ⟨G2, xs, hq2, hts, hcnt, hlv, hpF, hkeep, hlen, hpre, hgIF, hmonoF, hbfs, qs, hqs, hpw, -, hvfq, hsc⟩ := hrec
+      obtain ⟨G2, xs, hq2, hts, hcnt, hlv, hpF, hkeep, hlen, hpre, hgIF, hmonoF, hbfs, hpols, qs, hqs, hpw, -, hvfq, hsc⟩ := hrec
       have hB' := Result.ok_injective hB
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hB'
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hB'
@@ -1281,7 +1328,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       refine ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv,
         ⟨pqs', hp', hscP, fun hf q hq => hvfq q (by rw [(hpq hf).2] at hq; exact List.mem_of_mem_take hq)⟩,
         fun h => hkeep (.inl h), fun h => by simpa using hlen h (Nat.zero_le _), hpre,
-        hgIF, fun g0 h0 => hmonoF g0 (by rw [hg1]; exact h0), fun k hk => by simpa using hbfs k hk, qs, hqs,
+        hgIF, fun g0 h0 => hmonoF g0 (by rw [hg1]; exact h0), fun k hk => by simpa using hbfs k hk, fun k hk => by simpa using hpols k hk, qs, hqs,
         hpwQ, hvfq, fun S hfr hRty hNty hPl hPA => ?_⟩
       -- the reduct of a closed former type avoiding `S`, and its clean telescope walk
       have hRw : RawScoped ck1.en.t.scope.nodes w (fun _ => False) :=
@@ -1502,11 +1549,14 @@ theorem check_type_formers_loop_ok (np : Usize) :
             ∀ S, NamesFresh (engineWorld ck.en) S →
               (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, RawNamed ck.en.t.scope.nodes ind.d.ty S) →
               (0 < iter.count.val → ParamsAhead ck.en.t.scope.nodes ck.en.locals S (fun _ => False) params.val) →
-              ∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, ∃ xs, xs.length = np.val + ind.indices.val ∧
+              ∀ j (hj : iter.iter.i + j < iter.iter.slice.val.length), ∃ xs,
+                xs.length = np.val + (iter.iter.slice.val[iter.iter.i + j]'hj).indices.val ∧
                 FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
-                  (fun c => S c = false) ind.d.ty np.val xs ul' ∧
-                ∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
-                  ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none := by
+                  (fun c => S c = false) (iter.iter.slice.val[iter.iter.i + j]'hj).d.ty np.val xs ul' ∧
+                (∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+                  ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
+                ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en
+                  out.2.1.gadgets (decide (iter.count.val + j = 0)) np.val k (xs[k]'hk) := by
   partial_induct inductive.check_type_formers_loop
   intro loop ih iter ck params result ils out h0 G Δ ul hinv ho hmeta htys pqs hparams hTP hvf0 hcls hp0 hpn hres hgI res ils'
     hout
@@ -1517,7 +1567,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
     obtain ⟨rfl, rfl⟩ := hout
     refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams, hTP⟩,
       List.prefix_refl _, hgI, fun _ h => h, fun h => ?_, by rw [List.drop_eq_nil_of_le hge]; rfl,
-      fun _ _ _ _ ind hind => by rw [List.drop_eq_nil_of_le hge] at hind; cases hind⟩
+      fun _ _ _ _ j hj => absurd hj (by omega)⟩
     · rw [List.drop_eq_nil_of_le hge] at hind
       cases hind
     · rcases h with h | h
@@ -1547,7 +1597,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
         cases hout
       | Ok val =>
         obtain ⟨cnt, tyF, il⟩ := val
-        obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2, hsc2, hvf2⟩, hkeep2, hlen2, hpre2, hgI2, hmono2, hbfs2, qsF, hqsF,
+        obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2, hsc2, hvf2⟩, hkeep2, hlen2, hpre2, hgI2, hmono2, hbfs2, hpols2, qsF, hqsF,
             hpwF, hvfF, hclean2⟩ :=
           former_tele_ok hF
           hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta) (hq1.lt ho (htys _ hind)) (hparams.grow hq1.xN hq1.locals)
@@ -1606,6 +1656,8 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   hcw.imp id (·.mono hq3.wx hq3.ghost.locals), hts.mono hq3.wx hq3.ghost.locals hq3.xN, hlen,
                   hscert, hcs, hul1, fun k hk => (hbfs2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
                     (List.prefix_refl _) (fun g0 h0 => hg3.trans h0), qsF, hqsF.imp fun _ _ hv => hv.grow hq3.xN hq3.locals, hpwF⟩
+              have hfirst : decide (iter.count = 0#usize) = decide (iter.count.val = 0) :=
+                decide_eq_decide.mpr ⟨fun h => by rw [h]; rfl, fun h => UScalar.eq_of_val_eq (by simp [h])⟩
               have hpos : decide (iter.count = 0#usize) = false → 0 < iter.count.val := fun hf => by
                 simp only [decide_eq_false_iff_not] at hf
                 exact Nat.pos_of_ne_zero fun h => hf (UScalar.eq_of_val_eq (by simp [h]))
@@ -1725,21 +1777,33 @@ theorem check_type_formers_loop_ok (np : Usize) :
                 subst hu
                 refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_, hpF, hpre2.trans hpreF,
                   hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
-                  fun S hfr hNs hPA ind hm => ?_⟩
+                  fun S hfr hNs hPA j hj => ?_⟩
                 · rw [h0c] at hc; simp at hc
                 · rw [hrem] at hm
                   rcases List.mem_cons.mp hm with rfl | hm
                   · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF
                   · exact hall ind (by rw [hrem1]; exact hm)
-                · rw [hrem] at hm
-                  obtain ⟨hcc, hPA3⟩ := hclean3 S hfr (hNs _ hind) hPA
-                  rcases List.mem_cons.mp hm with rfl | hm
-                  · exact ⟨xs, hlen, hcc.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF hq3.outer.store,
+                · obtain ⟨hcc, hPA3⟩ := hclean3 S hfr (hNs _ hind) hPA
+                  cases j with
+                  | zero =>
+                    simp only [Nat.add_zero]
+                    rw [← hfirst]
+                    exact ⟨xs, hlen, hcc.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF hq3.outer.store,
                       binders_valueFree (hqsF.imp fun _ _ hv => (hv.grow hq3.xN hq3.locals).grow hq4.xN hq4.locals)
-                        (hvfF3.grow hq4.locals fun q hq => lt_of_lt_of_le (hltF q hq) hq3.locals_le)⟩
-                  · exact hallC S (hfr.engine ho.env hq13.env hq13.known hq13.xN)
-                      (fun ind' hm' => (hNs ind' (htail ind' hm')).mono hq13.xN) (fun _ => hPA3) ind
-                      (by rw [hrem1]; exact hm)
+                        (hvfF3.grow hq4.locals fun q hq => lt_of_lt_of_le (hltF q hq) hq3.locals_le),
+                      fun k hk => ((hpols2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
+                        (fun g0 h0 => hg3.trans h0)).mono hq4.wx hq4.ghost.locals hq4.xN hq4.locals hmonoF⟩
+                  | succ j =>
+                    have hj1 : iter1.iter.i + j < iter1.iter.slice.val.length := by rw [hsl, hi1]; omega
+                    obtain ⟨xs', hl', hc', hv', hp'⟩ := hallC S (hfr.engine ho.env hq13.env hq13.known hq13.xN)
+                      (fun ind' hm' => (hNs ind' (htail ind' hm')).mono hq13.xN) (fun _ => hPA3) j hj1
+                    have hidx : iter1.iter.i + j = iter.iter.i + (j + 1) := by rw [hi1]; omega
+                    have he : iter1.iter.slice.val[iter1.iter.i + j]'hj1 =
+                        iter.iter.slice.val[iter.iter.i + (j + 1)]'hj := by simp only [hsl, hidx]
+                    have hfe : iter1.count.val + j = iter.count.val + (j + 1) := by rw [hc1]; omega
+                    rw [he] at hl' hc'
+                    rw [hfe] at hp'
+                    exact ⟨xs', hl', hc', hv', hp'⟩
               · obtain ⟨b, hle, hH⟩ := bind_eq_ok hG
                 cases b with
                 | false =>
@@ -1764,20 +1828,32 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   subst hu
                   refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_, hpF, hpre2.trans hpreF,
                     hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
-                    fun S hfr hNs hPA ind hm => ?_⟩
+                    fun S hfr hNs hPA j hj => ?_⟩
                   · rw [hrem] at hm
                     rcases List.mem_cons.mp hm with rfl | hm
                     · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF
                     · exact hall ind (by rw [hrem1]; exact hm)
-                  · rw [hrem] at hm
-                    obtain ⟨hcc, hPA3⟩ := hclean3 S hfr (hNs _ hind) hPA
-                    rcases List.mem_cons.mp hm with rfl | hm
-                    · exact ⟨xs, hlen, hcc.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF hq3.outer.store,
+                  · obtain ⟨hcc, hPA3⟩ := hclean3 S hfr (hNs _ hind) hPA
+                    cases j with
+                    | zero =>
+                      simp only [Nat.add_zero]
+                      rw [← hfirst]
+                      exact ⟨xs, hlen, hcc.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF hq3.outer.store,
                         binders_valueFree (hqsF.imp fun _ _ hv => (hv.grow hq3.xN hq3.locals).grow hq4.xN hq4.locals)
-                          (hvfF3.grow hq4.locals fun q hq => lt_of_lt_of_le (hltF q hq) hq3.locals_le)⟩
-                    · exact hallC S (hfr.engine ho.env hq13.env hq13.known hq13.xN)
-                        (fun ind' hm' => (hNs ind' (htail ind' hm')).mono hq13.xN) (fun _ => hPA3) ind
-                        (by rw [hrem1]; exact hm)
+                          (hvfF3.grow hq4.locals fun q hq => lt_of_lt_of_le (hltF q hq) hq3.locals_le),
+                        fun k hk => ((hpols2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
+                          (fun g0 h0 => hg3.trans h0)).mono hq4.wx hq4.ghost.locals hq4.xN hq4.locals hmonoF⟩
+                    | succ j =>
+                      have hj1 : iter1.iter.i + j < iter1.iter.slice.val.length := by rw [hsl, hi1]; omega
+                      obtain ⟨xs', hl', hc', hv', hp'⟩ := hallC S (hfr.engine ho.env hq13.env hq13.known hq13.xN)
+                        (fun ind' hm' => (hNs ind' (htail ind' hm')).mono hq13.xN) (fun _ => hPA3) j hj1
+                      have hidx : iter1.iter.i + j = iter.iter.i + (j + 1) := by rw [hi1]; omega
+                      have he : iter1.iter.slice.val[iter1.iter.i + j]'hj1 =
+                          iter.iter.slice.val[iter.iter.i + (j + 1)]'hj := by simp only [hsl, hidx]
+                      have hfe : iter1.count.val + j = iter.count.val + (j + 1) := by rw [hc1]; omega
+                      rw [he] at hl' hc'
+                      rw [hfe] at hp'
+                      exact ⟨xs', hl', hc', hv', hp'⟩
 
 
 include hF in
@@ -1802,11 +1878,13 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length ∧
         ∀ S, NamesFresh (engineWorld ck.en) S → (∀ ind ∈ inds.val, RawNamed ck.en.t.scope.nodes ind.d.ty S) →
-          ∀ ind ∈ inds.val, ∃ xs, xs.length = np.val + ind.indices.val ∧
+          ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = np.val + (inds.val[s]'hs).indices.val ∧
             FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
-              (fun c => S c = false) ind.d.ty np.val xs ul ∧
-            ∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
-              ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none := by
+              (fun c => S c = false) (inds.val[s]'hs).d.ty np.val xs ul ∧
+            (∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+              ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
+            ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
+              (decide (s = 0)) np.val k (xs[k]'hk) := by
   intro res ils hout
   unfold inductive.check_type_formers at h
   obtain ⟨it, hit, hA⟩ := bind_eq_ok h
@@ -1822,8 +1900,9 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
     trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
   exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm), hpF, hgIF, hmonoF,
     fun hne => hlenF (.inr (by simpa using hne)), by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hilsF,
-    fun S hfr hN ind hm => hallC S hfr (fun ind' hm' => hN ind' (by simpa using hm')) (fun h => by simp at h) ind
-      (by simpa using hm)⟩
+    fun S hfr hN s hs => by
+      simpa using hallC S hfr (fun ind' hm' => hN ind' (by simpa using hm')) (fun h => by simp at h) s
+        (by simpa using hs)⟩
 
 #print axioms check_type_formers_ok
 
