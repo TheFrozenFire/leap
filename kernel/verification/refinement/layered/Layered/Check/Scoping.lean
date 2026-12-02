@@ -358,19 +358,81 @@ theorem worldSubClosed_engine {en : nbe.Engine} {ctx : synthetic.Context} {rows 
       (noFrees_of_closed (hE.rhsClosed n d' np ni nm nmin rules k ind r hr hk hm) i hi).elim
 
 /-- The locals of context `c` in `T` whose indices are allowed have clean types and values. -/
-def LocalsClean (W : World) (T : LocalTable) (c : Nat) (F_ok : Nat → Prop) : Prop :=
+def LocalsClean (W : World) (T : LocalTable) (c : Nat) (S_new : U32 → Bool) (F_ok : Nat → Prop) : Prop :=
   ∀ lid l, T c lid = some l → F_ok l.index →
-    CleanVal W (fun _ => false) F_ok l.ty ∧ ∀ e, l.value = some e → CleanTerm W (fun _ => false) F_ok e
+    CleanVal W S_new F_ok l.ty ∧ ∀ e, l.value = some e → CleanTerm W S_new F_ok e
+
+/-- A world closed under its rows without the names `S_new`, whose known constants avoid `S_new`, with
+a local table whose locals of context `c` with allowed indices are clean. -/
+def CleanWorld (W : World) (T : LocalTable) (c : Nat) (S_new : U32 → Bool) (F_ok : Nat → Prop) : Prop :=
+  WorldSubClosed W W S_new ∧ KnownClean W S_new ∧ LocalsClean W T c S_new F_ok
 
 /-- A replayed judgment on clean inputs has clean outputs. -/
-theorem clean_out {W : World} {T : LocalTable} {Δ : Ctx} {F_ok : Nat → Prop}
-    (hSub : WorldSubClosed W W (fun _ => false)) (hL : LocalsClean W T Δ.context F_ok) {f : Form}
-    (h : Replays W T Δ f) (hin : CleanInputs W (fun _ => false) F_ok f) : CleanOutputs W (fun _ => false) F_ok f :=
-  (replays_strengthen_stage1 (T₀ := fun c lid => (T c lid).map (maskLocal W (fun _ => false) F_ok)) hSub
-    (knownClean_none W) ⟨fun lid l hl _ => by simp [hl], fun lid l hl hf => (hL lid l hl hf).1,
-      fun lid l e hl hf hv => (hL lid l hl hf).2 e hv⟩ h hin).1
+theorem clean_out {W : World} {T : LocalTable} {Δ : Ctx} {S_new : U32 → Bool} {F_ok : Nat → Prop}
+    (hW : CleanWorld W T Δ.context S_new F_ok) {f : Form}
+    (h : Replays W T Δ f) (hin : CleanInputs W S_new F_ok f) : CleanOutputs W S_new F_ok f :=
+  (replays_strengthen_stage1 (T₀ := fun c lid => (T c lid).map (maskLocal W S_new F_ok)) hW.1
+    hW.2.1 ⟨fun lid l hl _ => by simp [hl], fun lid l hl hf => (hW.2.2 lid l hl hf).1,
+      fun lid l e hl hf hv => (hW.2.2 lid l hl hf).2 e hv⟩ h hin).1
+
+/-- A judgment with evidence in an earlier world and local table has clean outputs in a later clean
+world on clean inputs. -/
+theorem clean_out_ev {W₀ W : World} {T₀ T : LocalTable} {o : LocalOrigin} {Δ : Ctx} {S_new : U32 → Bool}
+    {F_ok : Nat → Prop} {f : Form} (hev : Evidence W₀ T₀ o f) (ho : o.Allows Δ) (hX : WorldExtends W₀ W)
+    (hT : LocalTable.Grows T₀ T) (hW : CleanWorld W T Δ.context S_new F_ok)
+    (hin : CleanInputs W S_new F_ok f) : CleanOutputs W S_new F_ok f :=
+  clean_out hW ((Evidence.replays hev ho).mono hX hT) hin
+
+/-- What a term node needs to be clean given its children. -/
+def TermNodeClean (W : World) (S_new : U32 → Bool) (F_ok : Nat → Prop) : expr_ast.Node → Prop
+  | .Free v => F_ok v.val
+  | .Const c _ => S_new c = false
+  | .Proj o _ r => S_new o = false ∧ CleanTerm W S_new F_ok r
+  | .App f a => CleanTerm W S_new F_ok f ∧ CleanTerm W S_new F_ok a
+  | .Lam d b => CleanTerm W S_new F_ok d ∧ CleanTerm W S_new F_ok b
+  | .Pi d b => CleanTerm W S_new F_ok d ∧ CleanTerm W S_new F_ok b
+  | .Let t v b => CleanTerm W S_new F_ok t ∧ CleanTerm W S_new F_ok v ∧ CleanTerm W S_new F_ok b
+  | .Str _ => StringKnownClean W S_new
+  | _ => True
+
+theorem CleanTerm.of_node {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} {x : U32}
+    {n : expr_ast.Node} (hx : W.node x = some n) (h : TermNodeClean W S_new F_ok n) : CleanTerm W S_new F_ok x := by
+  refine ⟨fun c hc => ?_, fun i hi => ?_, fun hs => ?_⟩
+  · cases hc with
+    | const h0 => rw [hx] at h0; cases h0; exact h
+    | projOwner h0 => rw [hx] at h0; cases h0; exact h.1
+    | projRecv h0 hs => rw [hx] at h0; cases h0; exact h.2.1 _ hs
+    | appL h0 hs | lamDom h0 hs | piDom h0 hs | letTy h0 hs =>
+      rw [hx] at h0; cases h0; exact h.1.1 _ hs
+    | appR h0 hs | lamBody h0 hs | piBody h0 hs => rw [hx] at h0; cases h0; exact h.2.1 _ hs
+    | letVal h0 hs => rw [hx] at h0; cases h0; exact h.2.1.1 _ hs
+    | letBody h0 hs => rw [hx] at h0; cases h0; exact h.2.2.1 _ hs
+  · cases hi with
+    | free h0 => rw [hx] at h0; cases h0; exact h
+    | projRecv h0 hs => rw [hx] at h0; cases h0; exact h.2.2.1 _ hs
+    | appL h0 hs | lamDom h0 hs | piDom h0 hs | letTy h0 hs =>
+      rw [hx] at h0; cases h0; exact h.1.2.1 _ hs
+    | appR h0 hs | lamBody h0 hs | piBody h0 hs => rw [hx] at h0; cases h0; exact h.2.2.1 _ hs
+    | letVal h0 hs => rw [hx] at h0; cases h0; exact h.2.1.2.1 _ hs
+    | letBody h0 hs => rw [hx] at h0; cases h0; exact h.2.2.2.1 _ hs
+  · cases hs with
+    | str h0 => rw [hx] at h0; cases h0; exact h
+    | projRecv h0 hs => rw [hx] at h0; cases h0; exact h.2.2.2 hs
+    | appL h0 hs | lamDom h0 hs | piDom h0 hs | letTy h0 hs =>
+      rw [hx] at h0; cases h0; exact h.1.2.2 hs
+    | appR h0 hs | lamBody h0 hs | piBody h0 hs => rw [hx] at h0; cases h0; exact h.2.2.2 hs
+    | letVal h0 hs => rw [hx] at h0; cases h0; exact h.2.1.2.2 hs
+    | letBody h0 hs => rw [hx] at h0; cases h0; exact h.2.2.2.2 hs
+
+/-- A term node structurally equal to a clean node is clean. -/
+theorem CleanTerm.of_same {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} {x : U32}
+    {old n : expr_ast.Node} (hx : W.node x = some old) (hs : NodeSame old n) (h : TermNodeClean W S_new F_ok n) :
+    CleanTerm W S_new F_ok x := by
+  refine CleanTerm.of_node hx ?_
+  cases old <;> cases n <;> simp_all [NodeSame, TermNodeClean]
 
 #print axioms worldSubClosed_engine
 #print axioms clean_out
+#print axioms CleanTerm.of_same
 
 end Layered.Check

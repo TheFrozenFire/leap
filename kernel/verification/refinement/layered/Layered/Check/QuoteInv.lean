@@ -1,4 +1,4 @@
-import Layered.Check.Strengthen
+import Layered.Check.Scoping
 import Layered.MutualFixpoint
 
 /-!
@@ -88,6 +88,13 @@ theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x 
 def QuoteOut (r : core.result.Result U32 nbe.Failure) (en' : nbe.Engine) : Prop :=
   ∀ e, r = .Ok e → e.val < arenaLen en'.t.scope.nodes
 
+/-- A quoted term is clean in every clean world and local table extending the written engine's world
+and ghost locals in which the quoted inputs `P` are clean. -/
+def QuoteClean (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (P : World → (U32 → Bool) → (Nat → Prop) → Prop)
+    (r : core.result.Result U32 nbe.Failure) : Prop :=
+  ∀ W T S_new F_ok, WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
+    CleanWorld W T Δ.context S_new F_ok → P W S_new F_ok → ∀ e, r = .Ok e → CleanTerm W S_new F_ok e
+
 /-- `quote` on a value that reads in the current frame. -/
 def QuoteSpec (rows : U32 → Option env.Decl)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
@@ -96,7 +103,8 @@ def QuoteSpec (rows : U32 → Option env.Decl)
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
     fn en v = ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en'
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      QuoteClean en' G' Δ (fun W S F => CleanVal W S F a) r
 
 /-- The body of `quote`. -/
 def QuoteCallSpec (rows : U32 → Option env.Decl)
@@ -107,7 +115,8 @@ def QuoteCallSpec (rows : U32 → Option env.Decl)
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
     fn v en = ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en'
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      QuoteClean en' G' Δ (fun W S F => CleanVal W S F a) r
 
 /-- `quote_body` on a binder value and the fresh variable standing for its bound variable. -/
 def QuoteBodySpec (rows : U32 → Option env.Decl)
@@ -119,7 +128,14 @@ def QuoteBodySpec (rows : U32 → Option env.Decl)
     ReadsVal (EngineRd en) x b → a.Below en.d.val → b.Below en.d.val →
     (G.handles.val v).Allows Δ → (G.handles.val x).Allows Δ →
     fn en v x = ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en'
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      QuoteClean en' G' Δ (fun W S F => CleanVal W S F a ∧ CleanVal W S F b) r
+
+/-- The spine arguments of `en` from `start + iter.start` to `start + iter.end` are clean. -/
+def ArgsClean (en : nbe.Engine) (iter : core.ops.range.Range Usize) (start : U32) (W : World)
+    (S_new : U32 → Bool) (F_ok : Nat → Prop) : Prop :=
+  ∀ j w a, iter.start.val ≤ j → j < iter.«end».val → en.s.spine_args.val[start.val + j]? = some w →
+    ReadsVal (EngineRd en) w a → CleanVal W S_new F_ok a
 
 /-- The spine loop of `quote`: the arguments still to quote read in the current frame. -/
 def QuoteLoopSpec (rows : U32 → Option env.Decl)
@@ -133,8 +149,10 @@ def QuoteLoopSpec (rows : U32 → Option env.Decl)
         (G.handles.val w).Allows Δ) →
     fn iter en e start = ok out →
     match out with
-    | .inl (en', e') => ∃ G', QuotePost rows G Δ en en' G' ∧ e'.val < arenaLen en'.t.scope.nodes
-    | .inr (r, en') => ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en'
+    | .inl (en', e') => ∃ G', QuotePost rows G Δ en en' G' ∧ e'.val < arenaLen en'.t.scope.nodes ∧
+        QuoteClean en' G' Δ (fun W S F => CleanTerm W S F e ∧ ArgsClean en iter start W S F) (.Ok e')
+    | .inr (r, en') => ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+        QuoteClean en' G' Δ (fun W S F => CleanTerm W S F e ∧ ArgsClean en iter start W S F) r
 
 /-- The contract of the `quote` block. -/
 structure QuoteContract (rows : U32 → Option env.Decl) (fs : Proof.Quote.Functions) : Prop where
@@ -180,11 +198,34 @@ theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en :
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
-    QuotePost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes := by
+    QuotePost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes ∧
+      Found t'.scope.nodes n i := by
   obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr hfree h
-  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_⟩
+  obtain ⟨-, -, -, hfd, -, -⟩ := terms_node_spec ho.store.terms.wf h
+  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_, hfd⟩
   obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
   exact arenaCell_some_lt ho'.store.terms.nodesWF hc
+
+theorem QuotePost.later {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuotePost rows G Δ en en' G')
+    {W : World} {T : LocalTable} (hX : WorldExtends (engineWorld en') W) (hT : LocalTable.Grows G'.locals T) :
+    WorldExtends (engineWorld en) W ∧ LocalTable.Grows G.locals T :=
+  ⟨h.wx.trans hX, fun c i l hl => hT c i l (h.ghost.locals c i l hl)⟩
+
+theorem QuoteClean.err {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {P : World → (U32 → Bool) → (Nat → Prop) → Prop}
+    {f : nbe.Failure} : QuoteClean en G Δ P (.Err f) := fun _ _ _ _ _ _ _ _ _ he => by cases he
+
+theorem QuoteClean.mono {G1 G2 : Ghost} {Δ : Ctx} {en1 en2 : nbe.Engine}
+    {P Q : World → (U32 → Bool) → (Nat → Prop) → Prop} {r : core.result.Result U32 nbe.Failure}
+    (h : QuoteClean en1 G1 Δ P r) (hp : QuotePost rows G1 Δ en1 en2 G2) (hPQ : ∀ W S F, Q W S F → P W S F) :
+    QuoteClean en2 G2 Δ Q r := fun W T S F hX hT hW hQ =>
+  h W T S F (hp.later hX hT).1 (hp.later hX hT).2 hW (hPQ W S F hQ)
+
+/-- A node written to an engine's store is clean in a later world when its node is. -/
+theorem clean_found {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found en.t.scope.nodes n i)
+    {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} (hX : WorldExtends (engineWorld en) W)
+    (h : TermNodeClean W S_new F_ok n) : CleanTerm W S_new F_ok i := by
+  obtain ⟨old, hc, hs⟩ := hf
+  exact CleanTerm.of_same (hX.node i old hc) hs h
 
 theorem usize_add_val {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
   have hadd : UScalar.add a b = ok c := h
@@ -275,6 +316,24 @@ theorem spine_args_pre {G G1 : Ghost} {Δ : Ctx} {en e : nbe.Engine} {v : nbe.V}
     · rw [hp.ghost.valOrigin (hreads j hjv)]
       exact husable _ (List.getElem_mem _) Δ ha
 
+/-- The spine arguments of a quoted neutral read as its spine's values. -/
+theorem spine_args_mem {G G1 : Ghost} {Δ : Ctx} {en e : nbe.Engine} {sp : U32} {es : List CVal}
+    (hspr : Reads (EngineRd en) .spine sp es) (hp : QuotePost rows G Δ en e G1) {s1 : nbe.Spine}
+    (hs1 : e.s.spines.val[sp.val]? = some s1) :
+    ∀ j w a, j < s1.len.val → e.s.spine_args.val[s1.start.val + j]? = some w → ReadsVal (EngineRd e) w a →
+      a ∈ es := by
+  cases hspr with
+  | @spine _ node vs _ hnd hvlen hlen hargs hreads =>
+    have hns : s1 = node := Option.some.inj (hs1.symm.trans (hp.ext.spines _ _ hnd))
+    subst hns
+    intro j w a hj hw hra
+    have hjv : j < vs.length := by rw [hvlen]; exact hj
+    have hww := hp.ext.spine_args _ _ (hargs j hjv)
+    rw [hw] at hww
+    cases hww
+    cases Reads.functional ((hreads j hjv).mono hp.ext) hra
+    exact List.getElem_mem _
+
 theorem engine_lam_domain_sound (W : World) (hPinD2 : PinD2StringFallback W) :
     LamDomainSpec W nbe.Engine.lam_domain :=
   Proof.Core.lam_domain.eq_functions ▸ (core_fixpoint_contract W hPinD2).lam_domain
@@ -304,12 +363,13 @@ theorem quote_fn_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs) 
     obtain ⟨d, _, h⟩ := bind_eq_ok h
     obtain ⟨f1, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, (QuotePost.refl hinv ho).redepth (en := en) (z := i1) rfl rfl, fun _ he => by cases he⟩
+    exact ⟨G, (QuotePost.refl hinv ho).redepth (en := en) (z := i1) rfl rfl, (fun _ he => by cases he),
+      QuoteClean.err⟩
   · obtain ⟨⟨r1, self1⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨i1, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨G', hp, hout⟩ := hc.call (hinv.with_depths en.d i) (ho.with_depths en.d i) hr hb ha hcall
-    exact ⟨G', hp.redepth (en := en) (z := i1) rfl hp.d, hout⟩
+    obtain ⟨G', hp, hout, hcl⟩ := hc.call (hinv.with_depths en.d i) (ho.with_depths en.d i) hr hb ha hcall
+    exact ⟨G', hp.redepth (en := en) (z := i1) rfl hp.d, hout, hcl⟩
 
 include hF in
 theorem quote_loop_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs) :
@@ -322,7 +382,7 @@ theorem quote_loop_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases range_next_cases hnext with ⟨_, rfl, rfl⟩ | ⟨hlt, rfl, hs1, he1⟩
   · cases Result.ok_injective h
-    exact ⟨G, QuotePost.refl hinv ho, he⟩
+    exact ⟨G, QuotePost.refl hinv ho, he, fun _ _ _ _ _ _ _ hP _ he' => by cases he'; exact hP.1⟩
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     obtain ⟨w, hw, h⟩ := bind_eq_ok h
@@ -336,11 +396,11 @@ theorem quote_loop_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
       rw [hi2v] at this
       exact Option.some.inj (hw0.symm.trans this)
     subst hww
-    obtain ⟨G1, hp1, hout1⟩ := hc.quote hinv ho hr0 hb0 ha0 hq
+    obtain ⟨G1, hp1, hout1, hcl1⟩ := hc.quote hinv ho hr0 hb0 ha0 hq
     cases r with
     | Err _ =>
       cases Result.ok_injective h
-      exact ⟨G1, hp1, hout1⟩
+      exact ⟨G1, hp1, hout1, QuoteClean.err⟩
     | Ok val =>
       obtain ⟨⟨e2, t⟩, happ, h⟩ := bind_eq_ok h
       unfold term.Terms.app at happ
@@ -348,17 +408,39 @@ theorem quote_loop_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
       have hval := hout1 val rfl
       obtain ⟨rf, hrf⟩ := hp1.outer.decodes he1'
       obtain ⟨ra, hra⟩ := hp1.outer.decodes hval
-      obtain ⟨hp2, he2⟩ := QuotePost.node hF hp1.inv hp1.outer (n := .App e val) ⟨rf, ra, rfl, hrf, hra⟩
+      obtain ⟨hp2, he2, hfd2⟩ := QuotePost.node hF hp1.inv hp1.outer (n := .App e val) ⟨rf, ra, rfl, hrf, hra⟩
         (fun _ hv => by cases hv) happ
       have hp12 := hp1.trans hp2
       have hrec := hc.loop hp12.inv hp12.outer he2 (G := G1) (iter := iter1) (start := start) ?_ h
-      · cases out with
+      · -- the clean inputs of the rest of the loop follow from those of this step
+        have hpre : ∀ (G2 : Ghost) (en3 : nbe.Engine), QuotePost rows G1 Δ { en1 with t := t } en3 G2 →
+            ∀ W T S F, WorldExtends (engineWorld en3) W → LocalTable.Grows G2.locals T →
+            CleanWorld W T Δ.context S F → CleanTerm W S F e ∧ ArgsClean en iter start W S F →
+            CleanTerm W S F e2 ∧ ArgsClean { en1 with t := t } iter1 start W S F := by
+          intro G2 en3 hp3 W T S F hX hT hW ⟨hce, hargs'⟩
+          obtain ⟨hX2, hT2⟩ := hp3.later hX hT
+          obtain ⟨hX1, hT1⟩ := hp2.later hX2 hT2
+          have hcv : CleanTerm W S F val :=
+            hcl1 W T S F hX1 hT1 hW (hargs' _ _ _ (Nat.le_refl _) hlt hw0 hr0) val rfl
+          refine ⟨clean_found hfd2 hX2 (by exact ⟨hce, hcv⟩), ?_⟩
+          intro j w' a' hj1 hj2 hw' hr'
+          rw [hs1] at hj1
+          rw [he1] at hj2
+          obtain ⟨w'', a'', hw'', hr'', -, -⟩ := hargs j (by omega) hj2
+          have hwe : w'' = w' := Option.some.inj ((hp12.ext.spine_args _ _ hw'').symm.trans hw')
+          subst hwe
+          have hae := Reads.functional (hr''.mono hp12.ext) hr'
+          subst hae
+          exact hargs' j w'' a'' (by omega) hj2 hw'' hr''
+        cases out with
         | inl p =>
-          obtain ⟨G2, hp3, h3⟩ := hrec
-          exact ⟨G2, hp12.trans hp3, h3⟩
+          obtain ⟨G2, hp3, h3, hcl3⟩ := hrec
+          exact ⟨G2, hp12.trans hp3, h3, fun W T S F hX hT hW hP =>
+            hcl3 W T S F hX hT hW (hpre G2 _ hp3 W T S F hX hT hW hP)⟩
         | inr p =>
-          obtain ⟨G2, hp3, h3⟩ := hrec
-          exact ⟨G2, hp12.trans hp3, h3⟩
+          obtain ⟨G2, hp3, h3, hcl3⟩ := hrec
+          exact ⟨G2, hp12.trans hp3, h3, fun W T S F hX hT hW hP =>
+            hcl3 W T S F hX hT hW (hpre G2 _ hp3 W T S F hX hT hW hP)⟩
       · intro j hj1 hj2
         rw [hs1] at hj1
         rw [he1] at hj2
@@ -421,23 +503,24 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
       | neutral hh hargs => exact ⟨hh, hargs⟩
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ QuotePost rows G Δ en E G1 ∧
-          e1.val < arenaLen E.t.scope.nodes) ∨
-        (∃ G1 p, s = .inr p ∧ QuotePost rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2) := by
+          e1.val < arenaLen E.t.scope.nodes ∧ QuoteClean E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1)) ∨
+        (∃ G1 p, s = .inr p ∧ QuotePost rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
+          QuoteClean p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1) := by
       cases hd with
       | Var level ty =>
         dsimp only at hs
         split at hs
         · obtain ⟨f, _, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
-          refine .inr ⟨G, _, rfl, QuotePost.refl hinv ho, ?_⟩
-          intro _ he
-          cases he
+          exact .inr ⟨G, _, rfl, QuotePost.refl hinv ho, (fun _ he => by cases he), QuoteClean.err⟩
         · obtain ⟨i, _, hs⟩ := bind_eq_ok hs
           obtain ⟨i1, _, hs⟩ := bind_eq_ok hs
           obtain ⟨⟨e, t⟩, hn, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
-          obtain ⟨hp, hlt⟩ := QuotePost.node hF hinv ho (n := .Bound i1) (r := .bound i1.val) rfl (fun _ hv => by cases hv) hn
-          exact .inl ⟨G, _, _, _, rfl, hp, hlt⟩
+          obtain ⟨hp, hlt, hfd⟩ := QuotePost.node hF hinv ho (n := .Bound i1) (r := .bound i1.val) rfl
+            (fun _ hv => by cases hv) hn
+          exact .inl ⟨G, _, _, _, rfl, hp, hlt, fun W T S F hX _ _ _ e he => by
+            cases he; exact clean_found hfd hX (by exact trivial)⟩
       | Local id =>
         dsimp only at hs
         obtain ⟨i, hi, hs⟩ := bind_eq_ok hs
@@ -449,8 +532,16 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
         have hli' : en.s.locals.val[id.val]? = some li := by rw [← hiv]; exact vec_index hli
         obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
         have hne := hinv.locals_ne_of_local hsv hsph hli' ha
-        obtain ⟨hp, hlt⟩ := QuotePost.node hF hinv ho (n := .Free li.index) (r := .free li.index) rfl (fun _ _ => hne) hn
-        exact .inl ⟨G, _, _, _, rfl, hp, hlt⟩
+        obtain ⟨hp, hlt, hfd⟩ := QuotePost.node hF hinv ho (n := .Free li.index) (r := .free li.index) rfl
+          (fun _ _ => hne) hn
+        refine .inl ⟨G, _, _, _, rfl, hp, hlt, fun W T S F hX _ _ hP e he => ?_⟩
+        cases he
+        refine clean_found hfd hX ?_
+        cases hhr with
+        | loc hi _ =>
+          have hli2 : li = _ := Option.some.inj (hli'.symm.trans hi)
+          subst hli2
+          exact hP.1
       | Proj n i s1 =>
         dsimp only at hs
         obtain ⟨⟨r1, en1⟩, hq, hs⟩ := bind_eq_ok hs
@@ -465,18 +556,21 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
           obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Proj n i s1) sp vs hsv hsph
           rw [hGv] at ha
           exact LocalOrigin.join_allows_left ha
-        obtain ⟨G1, hp1, hout1⟩ := hc.quote hinv ho hrs hbs has hq
+        obtain ⟨G1, hp1, hout1, hcl1⟩ := hc.quote hinv ho hrs hbs has hq
         cases r1 with
         | Err _ =>
           cases Result.ok_injective hs
-          exact .inr ⟨G1, _, rfl, hp1, hout1⟩
+          exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteClean.err⟩
         | Ok val =>
           obtain ⟨⟨e, t⟩, hn, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
           obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
-          obtain ⟨hp2, hlt⟩ := QuotePost.node hF hp1.inv hp1.outer (n := .Proj n i val) ⟨rs, rfl, hrs'⟩
+          obtain ⟨hp2, hlt, hfd⟩ := QuotePost.node hF hp1.inv hp1.outer (n := .Proj n i val) ⟨rs, rfl, hrs'⟩
             (fun _ hv => by cases hv) hn
-          exact .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt⟩
+          refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt, fun W T S F hX hT hW hP e he => ?_⟩
+          cases he
+          obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+          exact clean_found hfd hX (by exact ⟨hP.1, hcl1 W T S F hX1 hT1 hW hP.2 val rfl⟩)
       | Const n l c1 =>
         dsimp only at hs
         obtain ⟨s1, _, hs⟩ := bind_eq_ok hs
@@ -492,9 +586,13 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
           QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL hX1
         unfold term.Terms.constant at hcst
         obtain ⟨ua, _, hcst⟩ := bind_eq_ok hcst
-        obtain ⟨hp2, hlt⟩ := QuotePost.node hF hinv1 ho1 (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
-        exact .inl ⟨G, _, _, _, rfl, hp1.trans hp2, hlt⟩
-    rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1⟩ | ⟨G1, p, rfl, hp1, hout1⟩
+        obtain ⟨hp2, hlt, hfd⟩ := QuotePost.node hF hinv1 ho1 (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
+        refine .inl ⟨G, _, _, _, rfl, hp1.trans hp2, hlt, fun W T S F hX _ _ hP e he => ?_⟩
+        cases he
+        refine clean_found hfd hX ?_
+        cases hhr with
+        | const _ => exact hP
+    rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1, hcl1⟩ | ⟨G1, p, rfl, hp1, hout1, hcl1⟩
     · simp only at h
       obtain ⟨i, hi, h⟩ := bind_eq_ok h
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
@@ -508,21 +606,33 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
       have hpre := spine_args_pre hinv hsv hspr hbel ha hp1 hs1'
       have hrec := hc.loop hp1.inv hp1.outer he1 (G := G1) (iter := { start := 0#usize, «end» := i1 })
         (start := s1.start) (fun j _ hj => hpre j (by rw [← hi1v]; exact hj)) hloop
+      have hmem := spine_args_mem hspr hp1 hs1'
+      -- the head and the arguments of a clean neutral are clean
+      have hpre' : ∀ (G2 : Ghost) (en3 : nbe.Engine), QuotePost rows G1 Δ E en3 G2 →
+          ∀ W T S F, WorldExtends (engineWorld en3) W → LocalTable.Grows G2.locals T →
+          CleanWorld W T Δ.context S F → CleanVal W S F (.neutral ch es) →
+          CleanTerm W S F e1 ∧ ArgsClean E { start := 0#usize, «end» := i1 } s1.start W S F := by
+        intro G2 en3 hp3 W T S F hX hT hW hP
+        obtain ⟨hX1, hT1⟩ := hp3.later hX hT
+        refine ⟨hcl1 W T S F hX1 hT1 hW hP.1 e1 rfl, fun j w a _ hj hw hra => ?_⟩
+        exact cleanSpine_iff.mp hP.2 a (hmem j w a (by rw [← hi1v]; exact hj) hw hra)
       cases s2 with
       | inl q =>
         obtain ⟨E2, e3⟩ := q
         simp only at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨G2, hp2, hlt⟩ := hrec
-        exact ⟨G2, hp1.trans hp2, fun e he => by cases he; exact hlt⟩
+        obtain ⟨G2, hp2, hlt, hcl2⟩ := hrec
+        exact ⟨G2, hp1.trans hp2, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP =>
+          hcl2 W T S F hX hT hW (hpre' G2 _ hp2 W T S F hX hT hW hP)⟩
       | inr q =>
         simp only at h
         cases Result.ok_injective h
-        obtain ⟨G2, hp2, hout⟩ := hrec
-        exact ⟨G2, hp1.trans hp2, hout⟩
+        obtain ⟨G2, hp2, hout, hcl2⟩ := hrec
+        exact ⟨G2, hp1.trans hp2, hout, fun W T S F hX hT hW hP =>
+          hcl2 W T S F hX hT hW (hpre' G2 _ hp2 W T S F hX hT hW hP)⟩
     · simp only at h
       cases Result.ok_injective h
-      exact ⟨G1, hp1, hout1⟩
+      exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1⟩
   case «Sort» l =>
     obtain ⟨⟨l1, en1⟩, hex, h⟩ := bind_eq_ok h
     obtain ⟨⟨i, t⟩, hn, h⟩ := bind_eq_ok h
@@ -533,26 +643,34 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     obtain ⟨hinv1, ho1, hX1, hsc, hxL⟩ := hinv.level_step hF ho hls
     have hp1 : QuotePost rows G Δ en { en with t := t1 } G :=
       QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL hX1
-    obtain ⟨hp2, hlt⟩ := QuotePost.node hF hinv1 ho1 (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
-    exact ⟨G, hp1.trans hp2, fun e he => by cases he; exact hlt⟩
+    obtain ⟨hp2, hlt, hfd⟩ := QuotePost.node hF hinv1 ho1 (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
+    exact ⟨G, hp1.trans hp2, (fun e he => by cases he; exact hlt), fun W T S F hX _ _ _ e he => by
+      cases he; exact clean_found hfd hX (by exact trivial)⟩
   case Nat i =>
     obtain ⟨i1, _, h⟩ := bind_eq_ok h
     obtain ⟨a0, _, h⟩ := bind_eq_ok h
     obtain ⟨a1, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨i2, t⟩, hn, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨hp, hlt⟩ := QuotePost.node hF hinv ho (n := .Nat a1) rfl (fun _ hv => by cases hv) hn
-    exact ⟨G, hp, fun e he => by cases he; exact hlt⟩
+    obtain ⟨hp, hlt, hfd⟩ := QuotePost.node hF hinv ho (n := .Nat a1) rfl (fun _ hv => by cases hv) hn
+    exact ⟨G, hp, (fun e he => by cases he; exact hlt), fun W T S F hX _ _ _ e he => by
+      cases he; exact clean_found hfd hX (by exact trivial)⟩
   case Str e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨G, QuotePost.refl hinv ho, fun e' he => ?_⟩
-    cases he
     obtain ⟨s, hs⟩ := hinv.extra.valsStr v e hsv
-    exact arenaCell_some_lt ho.store.terms.nodesWF hs
+    refine ⟨G, QuotePost.refl hinv ho, fun e' he => ?_, fun W T S F hX _ _ hP e' he => ?_⟩
+    · cases he
+      exact arenaCell_some_lt ho.store.terms.nodesWF hs
+    · cases he
+      refine CleanTerm.of_node (hX.node _ _ hs) ?_
+      cases hr with
+      | str _ => exact hP
+      | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | unused hv =>
+        rw [hsv] at hv; cases hv
   case Unused =>
     obtain ⟨f, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, QuotePost.refl hinv ho, fun _ he => by cases he⟩
+    exact ⟨G, QuotePost.refl hinv ho, (fun _ he => by cases he), QuoteClean.err⟩
   all_goals
     have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
@@ -562,18 +680,18 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     cases r0 with
     | Err _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, fun _ he => by cases he⟩
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteClean.err⟩
     | Ok val =>
-      obtain ⟨D, hDr, hDsc, hDus, -⟩ := hdom
+      obtain ⟨D, hDr, hDsc, hDus, hDev⟩ := hdom
       obtain ⟨⟨r1, en2⟩, hq, h⟩ := bind_eq_ok h
       have hDb : D.Below en1.d.val := by rw [hp1.d]; exact hDsc _ hb
       have hDa : (G1.handles.val val).Allows Δ := hDus Δ ha
-      obtain ⟨G2, hp2, hout2⟩ := hc.quote hp1.inv hp1.outer hDr hDb hDa hq
+      obtain ⟨G2, hp2, hout2, hcl2⟩ := hc.quote hp1.inv hp1.outer hDr hDb hDa hq
       have hp12 := hp1.trans hp2
       cases r1 with
       | Err _ =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G2, hp12, hout2⟩
+        exact ⟨G2, hp12, hout2, QuoteClean.err⟩
       | Ok val1 =>
         obtain ⟨⟨x, en3⟩, hfr, h⟩ := bind_eq_ok h
         obtain ⟨G3, hp3e, hxr, hGx⟩ := Inv.of_fresh hp2.inv (hDr.mono hp2.ext) hfr
@@ -588,7 +706,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
           .neutral (.rigid (by rw [hd2]; omega) (hDsc _ (CVal.Below.mono (by omega) hb))) (fun _ hm => nomatch hm)
         have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
         have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
-        obtain ⟨G4, hp4, hout4⟩ := hc.body (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
+        obtain ⟨G4, hp4, hout4, hcl4⟩ := hc.body (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
           (hr.mono hp123.ext) hshape hxr (CVal.Below.mono (show en.d.val ≤ i.val by omega) hb) hxb hva hxa hqb
         have hi1v : i1 = en3.d := by
           apply UScalar.eq_of_val_eq
@@ -597,6 +715,17 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
           omega
         have hseg := hp4.redepth (en := en3) (z := en4.depth) rfl hi1v
         have hp1234 := hp123.trans hseg
+        -- the domain and the body of a clean binder are clean
+        have hDcl : ∀ W T S F, WorldExtends (engineWorld en4) W → LocalTable.Grows G4.locals T →
+            CleanWorld W T Δ.context S F → CleanVal W S F a →
+            CleanTerm W S F val1 ∧ ∀ e, res = .Ok e → CleanTerm W S F e := by
+          intro W T S F hX hT hW hP
+          obtain ⟨hX3, hT3⟩ := hseg.later hX hT
+          obtain ⟨hX2, hT2⟩ := hp3.later hX3 hT3
+          obtain ⟨hX1, hT1⟩ := hp2.later hX2 hT2
+          have hD : CleanVal W S F D := clean_out_ev hDev ha (hp1.later hX1 hT1).1 hT1 hW hP
+          exact ⟨hcl2 W T S F hX2 hT2 hW hD val1 rfl, hcl4 W T S F hX hT hW
+            ⟨hP, by simpa [CVal.rigidVar, CleanVal, CleanHead, CleanSpine] using hD⟩⟩
         cases res with
         | Ok body =>
           obtain ⟨vw2, _, h⟩ := bind_eq_ok h
@@ -609,18 +738,26 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
           split at h
           · obtain ⟨⟨i2, t⟩, hn, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨hp5, hlt⟩ := QuotePost.node hF hseg.inv hseg.outer (n := .Lam val1 body)
+            obtain ⟨hp5, hlt, hfd⟩ := QuotePost.node hF hseg.inv hseg.outer (n := .Lam val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
-            exact ⟨G4, hp1234.trans hp5, fun e he => by cases he; exact hlt⟩
+            refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP e he => ?_⟩
+            cases he
+            obtain ⟨hX4, hT4⟩ := hp5.later hX hT
+            obtain ⟨hd1, hd2⟩ := hDcl W T S F hX4 hT4 hW hP
+            exact clean_found hfd hX (by exact ⟨hd1, hd2 body rfl⟩)
           · obtain ⟨⟨i2, t⟩, hn, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨hp5, hlt⟩ := QuotePost.node hF hseg.inv hseg.outer (n := .Pi val1 body)
+            obtain ⟨hp5, hlt, hfd⟩ := QuotePost.node hF hseg.inv hseg.outer (n := .Pi val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
-            exact ⟨G4, hp1234.trans hp5, fun e he => by cases he; exact hlt⟩
+            refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun W T S F hX hT hW hP e he => ?_⟩
+            cases he
+            obtain ⟨hX4, hT4⟩ := hp5.later hX hT
+            obtain ⟨hd1, hd2⟩ := hDcl W T S F hX4 hT4 hW hP
+            exact clean_found hfd hX (by exact ⟨hd1, hd2 body rfl⟩)
         | Err _ =>
           obtain ⟨f, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G4, hp1234, fun _ he => by cases he⟩
+          exact ⟨G4, hp1234, (fun _ he => by cases he), QuoteClean.err⟩
 
 theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs) :
     QuoteBodySpec rows (Proof.Quote.quote_body (Proof.Quote.body fs)) := by
@@ -638,12 +775,14 @@ theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     cases r0 with
     | Err _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, fun _ he => by cases he⟩
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteClean.err⟩
     | Ok val =>
-      obtain ⟨vr, hvr, hsc, hus, -⟩ := hout
-      obtain ⟨G2, hp2, hout2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+      obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hcl2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
         (hus Δ hj) h
-      exact ⟨G2, hp1.trans hp2, hout2⟩
+      refine ⟨G2, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_⟩
+      obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+      exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hP)
   · rename_i hnb
     have hpi : IsPi a := by
       rcases hshape with ⟨d, σ, bd, rfl⟩ | hpi
@@ -663,12 +802,14 @@ theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     cases r0 with
     | Err _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, fun _ he => by cases he⟩
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteClean.err⟩
     | Ok val =>
-      obtain ⟨τ, hτr, hsc, hus, -⟩ := hout
-      obtain ⟨G2, hp2, hout2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+      obtain ⟨τ, hτr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hcl2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
         (hus Δ hj) h
-      exact ⟨G2, hp1.trans hp2, hout2⟩
+      refine ⟨G2, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_⟩
+      obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+      exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hP)
 
 include hF in
 /-- The `quote` block satisfies its contract. -/
@@ -828,25 +969,28 @@ theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
             cases this
 
 include hF in
-/-- `Checker::reduce` (`check.rs:383-395`): the reduct is a term of the written store. -/
+/-- `Checker::reduce` (`check.rs:383-395`): the reduct is a term of the written store, clean in every
+clean later world in which the term is. -/
 theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.reduce ck e = ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      w.val < arenaLen ck'.en.t.scope.nodes := by
+      w.val < arenaLen ck'.en.t.scope.nodes ∧
+      ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
   unfold check.Checker.reduce at h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   split at h
   · obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     cases hr
-    exact ⟨G, QuotePost.refl hinv ho, rfl, he⟩
+    exact ⟨G, QuotePost.refl hinv ho, rfl, he, fun _ _ _ _ _ _ _ h => h⟩
   · obtain ⟨⟨r0, en1⟩, hev, h⟩ := bind_eq_ok h
     cases r0 with
     | Err _ =>
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok val =>
-      obtain ⟨G1, a, hp1, hr1, hb1, ha1, -⟩ := eval_term_ok (engineWorld ck.en) ho.pinD2 hinv hev
+      obtain ⟨G1, a, hp1, hr1, hb1, ha1, hre⟩ := eval_term_ok (engineWorld ck.en) ho.pinD2 hinv hev
       have hq1 := QuotePost.of_engine ho hp1
       obtain ⟨⟨r1, en2⟩, hwh, h⟩ := bind_eq_ok h
       cases r1 with
@@ -878,10 +1022,15 @@ theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
             obtain ⟨hr4, rfl⟩ := verdict_ok hrb
             rw [hr4] at hr3
             cases hr3
-            obtain ⟨bv, hbr, hbsc, hbus, -⟩ := hout2
-            obtain ⟨G3, hq3, hout3⟩ := quote_inv hF hq2.inv hq2.outer hbr (by rw [hp2.sameD]; exact hbsc _ (hb1 _))
+            obtain ⟨bv, hbr, hbsc, hbus, hwev⟩ := hout2
+            obtain ⟨G3, hq3, hout3, hcl3⟩ := quote_inv hF hq2.inv hq2.outer hbr (by rw [hp2.sameD]; exact hbsc _ (hb1 _))
               (hbus Δ ha1) hq
-            exact ⟨G3, (hq1.trans hq2).trans hq3, rfl, hout3 _ rfl⟩
+            refine ⟨G3, (hq1.trans hq2).trans hq3, rfl, hout3 _ rfl, fun W T S F hX hT hW hce => ?_⟩
+            obtain ⟨hX2, hT2⟩ := hq3.later hX hT
+            obtain ⟨hX1, hT1⟩ := hq2.later hX2 hT2
+            have ha : CleanVal W S F a :=
+              clean_out hW (hre.mono (hq1.later hX1 hT1).1 hT1) ⟨cleanEnvFor_empty W S F e, hce⟩
+            exact hcl3 W T S F hX hT hW (clean_out_ev hwev ha1 hX1 hT2 hW ha) _ rfl
 
 include hF in
 /-- `Checker::whnf` (`check.rs:377-381`): the weak head normal form is a term of the written store,
@@ -890,7 +1039,9 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      w.val < arenaLen ck'.en.t.scope.nodes ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) := by
+      w.val < arenaLen ck'.en.t.scope.nodes ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
   unfold check.Checker.whnf at h
   obtain ⟨⟨r0, ck1⟩, hred, h⟩ := bind_eq_ok h
   cases r0 with
@@ -898,7 +1049,7 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
     have := (Prod.mk.inj (Result.ok_injective h)).1
     cases this
   | Ok val =>
-    obtain ⟨G1, hq1, hck1, hlt1⟩ := reduce_ok hF hinv ho he hred
+    obtain ⟨G1, hq1, hck1, hlt1, hcl1⟩ := reduce_ok hF hinv ho he hred
     obtain ⟨⟨r1, ck2⟩, hcert, h⟩ := bind_eq_ok h
     cases r1 with
     | Err _ =>
@@ -908,7 +1059,8 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
       obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       cases hr
       obtain ⟨G2, hq2, hck2, hc⟩ := certify_ok hF hq1.inv hq1.outer hcert
-      exact ⟨G2, hq1.trans hq2, by rw [hck2, hck1], hq2.lt hq1.outer hlt1, hc⟩
+      exact ⟨G2, hq1.trans hq2, by rw [hck2, hck1], hq2.lt hq1.outer hlt1, hc, fun W T S F hX hT hW hce =>
+        hcl1 W T S F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hce⟩
 
 #print axioms checker_whnf_ok
 
