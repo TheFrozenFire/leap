@@ -67,6 +67,7 @@ pub fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 mod tests {
     use lean_rt::externs::Model;
     use lean_rt::images::{Images, mk_name};
+    use lean_rt::interp::Own;
     use lean_rt::name::name_string;
     use lean_rt::obj::*;
     use lean_rt::region::module_data;
@@ -74,7 +75,8 @@ mod tests {
 
     /// Lean's externs (those of Init, Std and Lean, as their IR declares them) against the runtime's and the meta
     /// layer's tables: each row names a constant Lean declares `@[extern]` with the row's symbol and of the row's
-    /// kind; the externs that no row and no Lean `@[export]` implements are `externs_missing.txt`.
+    /// kind, and its primitive takes and gives what the declaration passes (arity, borrowing, scalar and result
+    /// types); the externs that no row and no Lean `@[export]` implements are `externs_missing.txt`.
     #[test]
     fn tables_match_lean_externs() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lean-meta");
@@ -83,14 +85,16 @@ mod tests {
         let im = Images::imported(vec![lib], &["Init", "Std", "Lean"].map(mk_name), &mut |_| None).expect("Lean's images");
         // Each extern's symbols, each constant's `ConstantInfo` tag, and the symbols Lean code exports.
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
+        let mut heads = FxHashMap::default();
         for i in 0..im.modules().len() {
             if let Some(ds) = Images::entries(im.modules()[i].ir.root, "Lean.IR.declMapExt") {
                 for k in 0..unsafe { array_size(ds) } {
                     let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
                     let name = name_string(h.name());
-                    if let Some(syms) = h.ext {
-                        externs.insert(name, syms);
+                    if let Some(syms) = &h.ext {
+                        externs.insert(name.clone(), syms.clone());
                     }
+                    heads.insert(name, h);
                 }
             }
             let root = im.olean(i).expect("an .olean")[2].root;
@@ -107,10 +111,10 @@ mod tests {
             }
         }
         type H = super::MetaHost<crate::meta::Meta>;
-        let rows: Vec<(&str, &str, Model)> = lean_rt::externs::table::<H>().iter().chain(super::table::<crate::meta::Meta>().iter())
-            .map(|x| (x.symbol, x.lean, x.model)).collect();
+        let rows: Vec<(&str, &str, Model, Own)> = lean_rt::externs::table::<H>().into_iter().chain(super::table::<crate::meta::Meta>())
+            .map(|x| (x.symbol, x.lean, x.model, x.own)).collect();
         let mut wrong = Vec::new();
-        for &(symbol, lean, model) in &rows {
+        for &(symbol, lean, model, own) in &rows {
             // `ConstantInfo` tags: axiomInfo 0, defnInfo 1, opaqueInfo 3, ctorInfo 6.
             let tag = match model { Model::Axiom => 0, Model::Definition => 1, Model::Opaque => 3, Model::Constructor => 6 };
             if kinds.get(lean) != Some(&tag) {
@@ -118,6 +122,10 @@ mod tests {
             }
             if !externs.get(lean).is_some_and(|syms: &Vec<String>| syms.iter().any(|s| s == symbol)) {
                 wrong.push(format!("{lean}: {symbol}, Lean's extern symbols {:?}", externs.get(lean)));
+            }
+            let Own::Typed(sig) = own else { unreachable!("the extern tables are typed") };
+            if let Some(Err(e)) = heads.get(lean).map(|h| sig.check(h)) {
+                wrong.push(format!("{lean}: {e}"));
             }
         }
         assert!(wrong.is_empty(), "rows that differ from Lean's declarations:\n{}", wrong.join("\n"));

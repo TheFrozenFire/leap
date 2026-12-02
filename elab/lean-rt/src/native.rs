@@ -801,11 +801,7 @@ impl<H: Host> Rt<H> {
                 Some(sig) => sig.params.to_vec(),
                 None => {
                     let Some(h) = &self.fns[f as usize].head else { continue };
-                    h.params.iter().map(|p| match (p.ty.is_obj(), p.borrow) {
-                        (true, true) => Pass::Borrowed,
-                        (true, false) => Pass::Owned,
-                        (false, _) => Pass::Scalar,
-                    }).collect()
+                    h.params.iter().map(Pass::of).collect()
                 }
             };
             let ok = if rule == b"B" {

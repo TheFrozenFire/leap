@@ -3,7 +3,7 @@
 //! derived from those types, and registration checks it against the IR declaration the primitive implements, so a
 //! primitive cannot release a borrowed argument, or keep an owned one without releasing it.
 use crate::interp::{Host, Prim};
-use crate::ir::DeclHead;
+use crate::ir::{DeclHead, Ty};
 use crate::obj::*;
 
 /// How a primitive takes a parameter or gives its result.
@@ -11,7 +11,19 @@ use crate::obj::*;
 pub enum Pass {
     Borrowed,
     Owned,
-    Scalar,
+    /// A value of the IR's scalar type, unboxed.
+    Scalar(Ty),
+}
+
+impl Pass {
+    /// How declaration parameter `p` is passed.
+    pub fn of(p: &crate::ir::Param) -> Pass {
+        match (p.ty.is_obj(), p.borrow) {
+            (true, true) => Pass::Borrowed,
+            (true, false) => Pass::Owned,
+            (false, _) => Pass::Scalar(p.ty),
+        }
+    }
 }
 
 /// How a primitive takes each parameter and gives its result.
@@ -23,15 +35,14 @@ pub struct Sig {
 
 impl Sig {
     /// Whether declaration `d` passes its parameters and result as the primitive takes and gives them: an object
-    /// parameter borrowed (`@&`) or owned, every other one a scalar. An object result is owned, or borrowed for the
-    /// runtime's `_borrowed` accessors.
+    /// parameter borrowed (`@&`) or owned, every other one a scalar of the declared type. An object result is owned,
+    /// or borrowed for the runtime's `_borrowed` accessors; a scalar result has the declared type.
     pub fn check(&self, d: &DeclHead) -> Result<(), String> {
-        let ir: Vec<Pass> = d.params.iter().map(|p| match (p.ty.is_obj(), p.borrow) {
-            (true, true) => Pass::Borrowed,
-            (true, false) => Pass::Owned,
-            (false, _) => Pass::Scalar,
-        }).collect();
-        let result = (self.result == Pass::Scalar) != d.ret.is_obj();
+        let ir: Vec<Pass> = d.params.iter().map(Pass::of).collect();
+        let result = match self.result {
+            Pass::Scalar(t) => t == d.ret,
+            Pass::Borrowed | Pass::Owned => d.ret.is_obj(),
+        };
         if ir == self.params && result {
             return Ok(());
         }
@@ -95,7 +106,7 @@ pub unsafe fn take(args: &[u64], i: usize) -> Obj {
 pub struct Erased;
 
 impl Param for Erased {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::Erased);
     #[inline(always)]
     unsafe fn take(_: u64) -> Self {
         Erased
@@ -103,16 +114,16 @@ impl Param for Erased {
 }
 
 macro_rules! scalar {
-    ($($t:ty),*) => {$(
+    ($($t:ty: $ir:ident),*) => {$(
         impl Param for $t {
-            const PASS: Pass = Pass::Scalar;
+            const PASS: Pass = Pass::Scalar(Ty::$ir);
             #[inline(always)]
             unsafe fn take(x: u64) -> Self {
                 x as $t
             }
         }
         impl Give for $t {
-            const PASS: Pass = Pass::Scalar;
+            const PASS: Pass = Pass::Scalar(Ty::$ir);
             #[inline(always)]
             fn give(self) -> u64 {
                 self as u64
@@ -120,10 +131,10 @@ macro_rules! scalar {
         }
     )*};
 }
-scalar!(u8, u16, u32, u64, usize);
+scalar!(u8: U8, u16: U16, u32: U32, u64: U64, usize: USize);
 
 impl Param for f64 {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::Float);
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
         f64::from_bits(x)
@@ -164,7 +175,7 @@ impl Give for Lent {
 }
 
 impl Give for f64 {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::Float);
     #[inline(always)]
     fn give(self) -> u64 {
         self.to_bits()
@@ -173,7 +184,7 @@ impl Give for f64 {
 
 /// `Float32`: its bits in the low 32 bits of the slot.
 impl Param for f32 {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::Float32);
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
         f32::from_bits(x as u32)
@@ -181,7 +192,7 @@ impl Param for f32 {
 }
 
 impl Give for f32 {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::Float32);
     #[inline(always)]
     fn give(self) -> u64 {
         self.to_bits() as u64
@@ -190,7 +201,7 @@ impl Give for f32 {
 
 /// A `Bool` result (`UInt8` in the IR).
 impl Give for bool {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::U8);
     #[inline(always)]
     fn give(self) -> u64 {
         self as u64
@@ -199,7 +210,7 @@ impl Give for bool {
 
 /// `Bool` (`UInt8` in the IR).
 impl Param for bool {
-    const PASS: Pass = Pass::Scalar;
+    const PASS: Pass = Pass::Scalar(Ty::U8);
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
         x as u8 != 0
