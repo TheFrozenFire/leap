@@ -489,4 +489,80 @@ theorem record_ok {inp inp' : parse.Input} {v : json.Value}
 
 #print axioms constant_ok
 
+/-! ### Mutual definition records -/
+
+/-- The members collected in an open mutual block. -/
+def cliqueDefs : Option parse.Clique → List declaration.MutualDefinition
+  | some c => c.defs.val
+  | none => []
+
+theorem unwrap_clique_ok {o : Option parse.Clique} {c : parse.Input.clique_member.closure} {cl : parse.Clique}
+    (h : core.option.Option.unwrap_or_else parse.Input.clique_member.closure.Insts.CoreOpsFunctionFnOnceTupleClique
+      o c = ok cl) : cl.defs.val = cliqueDefs o := by
+  cases o with
+  | some c0 => cases Result.ok_injective h; rfl
+  | none =>
+    unfold core.option.Option.unwrap_or_else at h
+    simp only [parse.Input.clique_member.closure.Insts.CoreOpsFunctionFnOnceTupleClique.call_once] at h
+    obtain ⟨v2, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    simp [cliqueDefs, alloc.vec.Vec.with_capacity]
+
+/-- `Input::clique_member` (`parse.rs:1212-1251`): the definition joins the open mutual block, which is
+kept open until its last member arrives and then declared, unsafe or partial, with
+`mutual_definition_block` on the input with the block closed. -/
+theorem clique_member_ok {inp inp' : parse.Input} {d : env.Decl} {all : alloc.vec.Vec U32}
+    {safety : declaration.Safety}
+    (h : parse.Input.clique_member inp d all safety = ok (.Ok (), inp')) :
+    ∃ (defs : alloc.vec.Vec declaration.MutualDefinition) (value : U32) (hints : env.Hints), d.kind = .Definition value hints ∧
+      defs.val = cliqueDefs inp.clique ++
+        [{ signature := { «name» := d.name, params := d.params, ty := d.ty }, value, hints }] ∧
+      ((∃ cl : parse.Clique, cl.defs = defs ∧ inp' = { inp with clique := some cl }) ∨
+        ∃ sf, (sf = .Unsafe ∨ sf = .Partial) ∧
+          declaration.Input.mutual_definition_block { inp with clique := none } defs sf = ok (.Ok (), inp')) := by
+  unfold parse.Input.clique_member at h
+  simp only [core.option.Option.take] at h
+  unwind h
+  all_goals first
+    | contradiction
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+       exact ⟨_, _, _, (by assumption), (by rw [Layered.Nbe.vec_push (by assumption), unwrap_clique_ok (by assumption)]),
+         .inl ⟨_, rfl, rfl⟩⟩)
+    | exact ⟨_, _, _, (by assumption), (by rw [Layered.Nbe.vec_push (by assumption), unwrap_clique_ok (by assumption)]),
+        .inr ⟨_, (by first | exact .inl ‹_› | exact .inr ‹_›), h⟩⟩
+    | exact absurd h (by simp)
+
+#print axioms clique_member_ok
+
+/-! ### Fast declarations -/
+
+theorem nodup_of_dup {s : Slice U32} {b : Bool} (h : parse.has_duplicates s = ok b) (hb : ¬b = true) :
+    s.val.Nodup := by
+  cases b
+  · exact has_duplicates_false h
+  · exact absurd rfl hb
+
+/-- `Input::fast_declaration` (`parse.rs:1638-1690`) reads a safe theorem or definition of the common
+layout: its name is a visible constant, its type and value expressions of the record, its universe
+parameters distinct; a theorem is opaque, a definition has the value as its body and no identity. -/
+theorem fast_declaration_ok {inp : parse.Input} {rest : Slice U8} {d : env.Decl} {value : U32} {thm : Bool}
+    {len : Usize} (hT : IngestTablesOK inp) (hV : VisibleOK inp)
+    (h : parse.Input.fast_declaration inp rest = ok (some (d, value, thm, len))) :
+    TermClosed inp.t d.ty ∧ NameOK inp.env d.name ∧ TermClosed inp.t value ∧ d.unsafe_ = false ∧
+      d.«partial» = false ∧ d.params.val.Nodup ∧
+      ((d.kind = .Opaque ∧ thm = true) ∨ ∃ hints, d.kind = .Definition value hints ∧ d.identity = none) := by
+  unfold parse.Input.fast_declaration at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  all_goals
+    refine ⟨indexMap_next_ok hT.2.2 (by assumption), hV _ _ (indexMap_next_ok hT.1 (by assumption))
+      (by assumption), indexMap_next_ok hT.2.2 (by assumption), rfl, rfl,
+      by simpa [vec_deref_val] using nodup_of_dup (s := alloc.vec.Vec.deref _) (by assumption) (by assumption), ?_⟩
+  all_goals first
+    | exact .inl ⟨rfl, (by assumption)⟩
+    | exact .inr ⟨_, rfl, rfl⟩
+
+#print axioms fast_declaration_ok
+
 end Layered.Check
