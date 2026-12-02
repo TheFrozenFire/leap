@@ -19,6 +19,9 @@ namespace Layered.Check
 
 variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
 
+theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
+  simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
+
 /-- The native-arithmetic authorization of a name persists when the terms grow and the environment
 gains rows over the same name tables. -/
 def AuthorizedMono : Prop :=
@@ -103,6 +106,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       ArenaExtends inp.t.scope.nodes ck1.en.t.scope.nodes ∧
       ArenaExtends inp.t.u.levels ck1.en.t.u.levels ∧
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
+      List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
       (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs) ∧ params.val.length = i0.params.val ∧
@@ -160,6 +164,11 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     have := hq1.xL; rw [htc] at this; exact hxLT.trans this
   have hE1 : EnvOK ck1.en.t inp.env synthetic.Context.LIVE rows := by
     have := hq1.outer.env; rw [hev1, hctx1] at this; exact this
+  have hlv : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) := by
+    have hx : ArenaExtends t.u.levels ck1.en.t.u.levels := by have := hq1.xL; rw [htc] at this; exact this
+    have := terms_param_levels_lvl hpl hlwI
+    rw [vec_deref_val] at this
+    exact this.imp fun _ _ h => LvlEval.mono hx h
   -- the recursive constructors and the formers' rows
   have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
   obtain ⟨hinp1, hn1, hm1, hk1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
@@ -167,7 +176,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
-    hpart0, hxN1, hxL1, hres, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hres1, hils,
+    hpart0, hxN1, hxL1, hres, hlv, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
   rw [hrf] at hrec
   exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
@@ -571,9 +580,6 @@ def FreshUniverseFrame : Prop :=
       native.authorized t ev synthetic.Context.LIVE m = ok true →
       native.authorized t' ev' synthetic.Context.LIVE m = ok true
 
-theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
-  simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
-
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
 theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
     (hs : nbe.Engine.impl.locals en = ok s)
@@ -626,6 +632,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ WorldExtends W (engineWorld ck1.en) ∧
       Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
+      List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
@@ -899,7 +906,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hfin
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hfin
   -- phase 1
-  obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hall,
+  obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hall,
     ⟨pqs, hrun⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hpinI hEI hKI hWI hPinI hstI hNR htys hctys hfs hi0 hpl hws
       hfd hrec hdci
@@ -997,7 +1004,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
         fun _ => ⟨n, hcell, vec_insert_zero hins, by rw [vec_deref_val] at hnps; exact hnps⟩⟩
   obtain ⟨hok7, hlw7, hinst7, hsc7, hxL7, hE7, hnm7, hknE, hauth7, hbt, hbf⟩ := hbranch
   refine ⟨i1, ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, val2, t7, hi0,
-    hinv1, hX1, hpar1, huns1, hpart1, hrl, hall, hrun, hplen, hrecF, hcs, hds, hils, hinv3, hX3, hpar3, huns3,
+    hinv1, hX1, hpar1, huns1, hpart1, hrl, hlv, hall, hrun, hplen, hrecF, hcs, hds, hils, hinv3, hX3, hpar3, huns3,
     hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, hX5, hpar5, huns5, hpart5, hb, hsc7, hxL7, fun hpin => ?_⟩
   -- phase 4
