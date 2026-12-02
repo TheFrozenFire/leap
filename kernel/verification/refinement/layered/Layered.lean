@@ -1,20 +1,22 @@
 import Layered.Builtins.Validate
-import Layered.Nbe.NbeSoundness
-import Layered.Nbe.Sound.DerivesSound
-import Layered.Nbe.Sound.NatOpEquations
-import Layered.Nbe.Sound.WorldAgreesWitness
 import Layered.Check.CheckSoundness
+import Layered.Check.Continuing
 import Layered.Check.Ctors
+import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
 import Layered.Check.FamAxBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveSoundness
 import Layered.Check.NativeFrame
 import Layered.Check.RecursorRule
+import Layered.Check.Recursors
 import Layered.Check.ReserveNames
 import Layered.Check.Stage1Bridge
 import Layered.Check.TypeFormers
-
+import Layered.Nbe.NbeSoundness
+import Layered.Nbe.Sound.DerivesSound
+import Layered.Nbe.Sound.NatOpEquations
+import Layered.Nbe.Sound.WorldAgreesWitness
 /-!
 # Layered Verification Root Target
 

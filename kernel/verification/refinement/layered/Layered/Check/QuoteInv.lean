@@ -193,7 +193,7 @@ theorem usize_add_val {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val
   · cases Result.ok_injective hadd; rfl
   · simp at hadd
 
-private theorem range_next_cases {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
+theorem range_next_cases {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
     (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (o, iter')) :
     (iter.«end».val ≤ iter.start.val ∧ o = none ∧ iter = iter') ∨
     (iter.start.val < iter.«end».val ∧ o = some iter.start ∧

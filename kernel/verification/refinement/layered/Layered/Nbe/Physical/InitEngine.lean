@@ -1175,6 +1175,8 @@ theorem Inv.toStoreInv {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h :
   lastScopeValid := h.extra.scopeStore.lastScopeValid
   localsContextBound := h.extra.scopeStore.localsContextBound
 
+#print axioms Inv.toStoreInv
+
 /-- `engine_new_of_store_inv_grown` for the constructed engine itself. -/
 theorem engine_new_of_store_inv {W : World} {G : Ghost}
     {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
