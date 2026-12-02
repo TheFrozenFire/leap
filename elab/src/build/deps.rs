@@ -190,13 +190,28 @@ impl DependencySet {
 
     /// The parser entries of the set's modules, as the parser export has a module's.
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
-        self.modules.iter().map(|module| {
-            let a = module.open();
-            let data: ModuleData = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
-            let entries = data.parser.as_array().expect("parser entries").iter()
-                .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
-            (a.header.module.clone(), crate::parse::state::Module { imports: data.imports, entries })
-        }).collect()
+        #[derive(serde::Deserialize)]
+        struct ParserOnly {
+            imports: Vec<crate::parse::state::Import>,
+            parser: serde_json::Value,
+        }
+        let mut out = Vec::with_capacity(self.modules.len());
+        for chunk in self.modules.chunks(256) {
+            let parsed = super::par::map(chunk, |module| {
+                let a = module.open();
+                let data: ParserOnly = crate::json::from_slice_deep(
+                    a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", module.header.module)),
+                )
+                .expect("module parser data");
+                (a.header.module.clone(), data.imports, data.parser)
+            });
+            for (name, imports, parser) in parsed {
+                let entries = parser.as_array().expect("parser entries").iter()
+                    .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
+                out.push((name, crate::parse::state::Module { imports, entries }));
+            }
+        }
+        out
     }
 
     /// Write the dependency set `dir`: the set `base` followed by `modules`, each a module and its artifact in `store`,

@@ -1129,37 +1129,49 @@ pub(crate) fn deps_snapshot_with_progress(
         let mut wf_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
         let mut structural_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
         on_phase("Preparing startup snapshot (indexing declarations and metadata)...");
-        for (k, module) in set.modules.iter().enumerate() {
-            let a = module.open();
-            let (const_off, const_len, _) = a.place(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-            lazy_modules.push((module.hash, const_off as u64, const_len as u64));
-            let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-            let sec = super::const_section::ConstSection::parse(const_bytes)
-                .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
-            let mut memo = super::const_section::DecodeMemo::default();
-            let mut sink = super::const_section::MutStoreSink { st: &mut st, persist: false, renamed: &empty_renames };
-            for i in 0..sec.const_count() {
-                let (name_id, lparams) = sec.const_name_and_lparams(i);
-                let name = sec.decode_name(name_id, &mut sink, &mut memo);
-                if let Some(&existing) = const_index_map.get(&name) {
-                    dups.push([k as u32, existing]);
-                } else {
-                    let idx = lazy_consts.len() as u32;
-                    const_index_map.insert(name, idx);
-                    lazy_consts.push((name, k as u32, i as u32, lparams));
+        const BATCH: usize = 256;
+        for (base_k, chunk) in set.modules.chunks(BATCH).enumerate() {
+            let start_k = base_k * BATCH;
+            let loaded = super::par::map(chunk, |module| {
+                let a = module.open();
+                let (const_off, const_len, _) = a.place(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
+                let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
+                let sec = super::const_section::ConstSection::parse(const_bytes)
+                    .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
+                sec.prefault_index();
+                let rec_bytes = a.section(Section::Records).unwrap_or_else(|e| panic!("{}: {e}", module.header.module)).to_vec();
+                (a, const_off as u64, const_len as u64, rec_bytes)
+            });
+            for (offset_k, ((a, const_off, const_len, rec_bytes), module)) in loaded.into_iter().zip(chunk.iter()).enumerate() {
+                let k = start_k + offset_k;
+                lazy_modules.push((module.hash, const_off, const_len));
+                let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
+                let sec = super::const_section::ConstSection::parse(const_bytes)
+                    .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
+                let mut memo = super::const_section::DecodeMemo::default();
+                let mut sink = super::const_section::MutStoreSink { st: &mut st, persist: false, renamed: &empty_renames };
+                for i in 0..sec.const_count() {
+                    let (name_id, lparams) = sec.const_name_and_lparams(i);
+                    let name = sec.decode_name(name_id, &mut sink, &mut memo);
+                    if let Some(&existing) = const_index_map.get(&name) {
+                        dups.push([k as u32, existing]);
+                    } else {
+                        let idx = lazy_consts.len() as u32;
+                        const_index_map.insert(name, idx);
+                        lazy_consts.push((name, k as u32, i as u32, lparams));
+                    }
                 }
+                for i in 0..sec.wf_count() {
+                    let name = sec.decode_name(sec.wf_name_id(i), &mut sink, &mut memo);
+                    wf_map.insert(name, (k as u32, i as u32, k as u32));
+                }
+                for i in 0..sec.structural_count() {
+                    let name = sec.decode_name(sec.structural_name_id(i), &mut sink, &mut memo);
+                    structural_map.insert(name, (k as u32, i as u32, k as u32));
+                }
+                module_recs.push(crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, lazy_consts.len() as u32] });
+                info.load_bytes(&mut st.names, &rec_bytes, k as u32, &module.header.module);
             }
-            for i in 0..sec.wf_count() {
-                let name = sec.decode_name(sec.wf_name_id(i), &mut sink, &mut memo);
-                wf_map.insert(name, (k as u32, i as u32, k as u32));
-            }
-            for i in 0..sec.structural_count() {
-                let name = sec.decode_name(sec.structural_name_id(i), &mut sink, &mut memo);
-                structural_map.insert(name, (k as u32, i as u32, k as u32));
-            }
-            module_recs.push(crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, lazy_consts.len() as u32] });
-            let rec_bytes = a.section(Section::Records).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-            info.load_bytes(&mut st.names, rec_bytes, k as u32, &module.header.module);
         }
         drop(const_index_map);
         startup_phase("cache lazy index & metadata", &mut phase);
