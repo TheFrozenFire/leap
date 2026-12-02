@@ -1,0 +1,304 @@
+import Layered.Check.EnvTransaction
+import Layered.Check.EntryPointsSoundness
+
+/-!
+# Input Transactions (`parse/transaction.rs`)
+
+`Terms::rewind` (`term.rs:174-177`) to the mark of an earlier `Terms` whose arenas are prefixes of
+the current ones gives back exactly those arenas, with the free-name cache restricted to them and
+the other caches emptied, so the term-store invariants of the earlier `Terms` hold again.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
+
+namespace Layered.Check
+
+private theorem usize_sub_ok' {x y z : Usize} (h : x - y = Result.ok z) : y.val ≤ x.val ∧ z.val = x.val - y.val := by
+  have hs := UScalar.sub_equiv x y
+  rw [h] at hs
+  simp only [Result.match.ok] at hs
+  exact ⟨hs.1, by omega⟩
+
+/-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
+theorem arena_drain_from_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+    {rem : alloc.vec.Vec α} (hwf : InMemoryArenaWF a)
+    (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
+    InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
+  have hb := hwf.baseLen
+  have hbd := hwf.bounded
+  unfold verified_arena.Arena.drain_from at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at h
+  split at h
+  · rename_i hge
+    have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    have hsub := usize_sub_ok' hi2
+    obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    unfold alloc.vec.Vec.split_off at hsp
+    split at hsp
+    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
+      refine ⟨⟨hwf.unpacked, hb, ?_⟩, ?_⟩
+      · simp only [arenaLen, alloc.vec.Vec.from_val, List.length_take] at hbd ⊢
+        omega
+      · simp only [arenaVals, alloc.vec.Vec.from_val]
+        rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub.2, hb]
+    · simp at hsp
+  · rename_i hlt
+    have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
+    split at h
+    · cases Result.ok_injective h
+    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      simp only [alloc.vec.Vec.is_empty] at hb1
+      cases Result.ok_injective hb1
+      split at h
+      · rename_i hemp
+        have htail : a.tail.val = [] := List.isEmpty_iff.mp hemp
+        split at h
+        · cases Result.ok_injective h
+        · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+          simp only [storage.Base.can_rewind, hwf.unpacked] at hb2
+          cases Result.ok_injective hb2
+          simp only [↓reduceIte] at h
+          obtain ⟨⟨v, base1⟩, hsp, h⟩ := bind_eq_ok h
+          simp only [storage.Base.split_off, hwf.unpacked] at hsp
+          obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
+          unfold alloc.vec.Vec.split_off at hvs
+          split at hvs
+          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
+            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            rw [hback]
+            refine ⟨⟨rfl, ?_, ?_⟩, ?_⟩
+            · simp only [alloc.vec.Vec.from_val, List.length_take]
+              omega
+            · simp only [arenaLen, htail] at hbd ⊢
+              omega
+            · simp only [arenaVals, alloc.vec.Vec.from_val, htail, List.append_nil]
+          · simp at hvs
+      · cases Result.ok_injective h
+
+/-- `Storage::rewind_loop` only pops term hints. -/
+theorem rewind_loop_frame : ∀ (rem : alloc.vec.Vec expr_ast.Node) (st st' : scope_backend.Storage) (len : Usize),
+    scope_backend.Storage.rewind_loop rem st len = Result.ok (Sum.inl st') →
+    st'.nodes = st.nodes ∧ st'.«meta» = st.«meta» ∧ st'.free_names = st.free_names ∧
+      st'.subst_cache = st.subst_cache ∧ st'.abstract_cache = st.abstract_cache ∧
+      st'.block_cache = st.block_cache ∧ st'.values = st.values := by
+  intro rem st st' len hrl
+  induction rem using WellFounded.induction (r := fun a b : alloc.vec.Vec expr_ast.Node => a.val.length < b.val.length)
+    (InvImage.wf (fun x : alloc.vec.Vec expr_ast.Node => x.val.length) Nat.lt_wfRel.wf) generalizing st with
+  | h rem ih =>
+    unfold scope_backend.Storage.rewind_loop at hrl
+    obtain ⟨⟨o, rem1⟩, hpop, hrl⟩ := bind_eq_ok hrl
+    cases o with
+    | none =>
+      have := Sum.inl.inj (Result.ok_injective hrl)
+      subst this
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    | some nd =>
+      have hlt : rem1.val.length < rem.val.length := by
+        rw [(vec_pop_last hpop).1, List.length_dropLast]
+        have := (vec_pop_last hpop).2
+        cases hr : rem.val with
+        | nil => rw [hr] at this; cases this
+        | cons _ _ => simp
+      obtain ⟨_, _, hrl⟩ := bind_eq_ok hrl
+      obtain ⟨_, _, hrl⟩ := bind_eq_ok hrl
+      simp only [lift, bind_ok] at hrl
+      obtain ⟨⟨b0, th0⟩, _, hrl⟩ := bind_eq_ok hrl
+      cases b0 with
+      | true => exact ih rem1 hlt { st with hints := th0 } hrl
+      | false => cases Result.ok_injective hrl
+
+/-- `Storage::rewind` to `n` keeps the first `n` node and metadata cells, restricts the free-name
+cache to them and empties the other caches. -/
+theorem storage_rewind_vals (hArc : ArcGetMutLaw) {s s' : scope_backend.Storage} {n : Usize}
+    (hwn : InMemoryArenaWF s.nodes) (hwm : InMemoryArenaWF s.«meta»)
+    (h : scope_backend.Storage.rewind s n = Result.ok (true, s')) :
+    InMemoryArenaWF s'.nodes ∧ arenaVals s'.nodes = (arenaVals s.nodes).take n.val ∧
+      InMemoryArenaWF s'.«meta» ∧ arenaVals s'.«meta» = (arenaVals s.«meta»).take n.val ∧
+      s'.subst_cache.data.contents.entries = [] ∧ s'.abstract_cache.data.contents.entries = [] ∧
+      s'.block_cache.data.contents.entries = [] ∧ s'.values.val = [] ∧
+      verified_cache.Cache.retain_below s.free_names n = Result.ok s'.free_names := by
+  unfold scope_backend.Storage.rewind at h
+  obtain ⟨c0, hc0, h⟩ := bind_eq_ok h
+  obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
+  obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
+  obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
+  have hv0E : v0.val = [] := by unfold alloc.vec.Vec.clear at hv0; cases Result.ok_injective hv0; rfl
+  have hc0E := cache_release_empty hc0
+  have hc1E := cache_release_empty hc1
+  have hc2E := cache_release_empty hc2
+  obtain ⟨sum0, hsum0, h⟩ := bind_eq_ok h
+  cases sum0 with
+  | inr p =>
+    cases Result.ok_injective h
+    split at hsum0
+    · split at hsum0
+      · obtain ⟨⟨bn, an⟩, htn, hsum0⟩ := bind_eq_ok hsum0
+        cases bn with
+        | false => cases (Prod.mk.inj (Sum.inr.inj (Result.ok_injective hsum0))).1
+        | true =>
+          obtain ⟨⟨bm, am⟩, htm, hsum0⟩ := bind_eq_ok hsum0
+          cases bm with
+          | false => cases (Prod.mk.inj (Sum.inr.inj (Result.ok_injective hsum0))).1
+          | true =>
+            obtain ⟨_, _, hsum0⟩ := bind_eq_ok hsum0
+            obtain ⟨_, _, hsum0⟩ := bind_eq_ok hsum0
+            obtain ⟨c3, hc3, hsum0⟩ := bind_eq_ok hsum0
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective hsum0))
+            obtain ⟨hwn', hvn⟩ := arena_truncate_vals hArc hwn htn
+            obtain ⟨hwm', hvm⟩ := arena_truncate_vals hArc hwm htm
+            exact ⟨hwn', hvn, hwm', hvm, hc0E, hc1E, hc2E, hv0E, hc3⟩
+      · cases Result.ok_injective hsum0
+    · cases Result.ok_injective hsum0
+  | inl _ =>
+    obtain ⟨⟨on, an⟩, hdn, h⟩ := bind_eq_ok h
+    cases on with
+    | none => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | some remN =>
+      obtain ⟨⟨bm, am⟩, htm, h⟩ := bind_eq_ok h
+      cases bm with
+      | false => cases (Prod.mk.inj (Result.ok_injective h)).1
+      | true =>
+        obtain ⟨c3, hc3, h⟩ := bind_eq_ok h
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        cases s1 with
+        | inr _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+        | inl s2 =>
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨hFn, hFm, hFfn, hFsc, hFac, hFbc, hFv⟩ := rewind_loop_frame remN _ s2 n hs1
+          obtain ⟨hwn', hvn⟩ := arena_drain_from_vals hArc hwn hdn
+          obtain ⟨hwm', hvm⟩ := arena_truncate_vals hArc hwm htm
+          rw [hFn, hFm, hFfn, hFsc, hFac, hFbc, hFv]
+          exact ⟨hwn', hvn, hwm', hvm, hc0E, hc1E, hc2E, hv0E, hc3⟩
+
+/-- `Terms::rewind` to the mark of a `Terms` whose arenas are prefixes of the current ones restores
+its arenas and its term-store invariants, with emptied instantiation memos. -/
+theorem terms_rewind_restores (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {mark : Usize × Usize}
+    (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
+    (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
+    (hpN : arenaVals t0.scope.nodes <+: arenaVals t.scope.nodes)
+    (hpM : arenaVals t0.scope.«meta» <+: arenaVals t.scope.«meta»)
+    (hpL : arenaVals t0.u.levels <+: arenaVals t.u.levels)
+    (hmN : mark.1.val = arenaLen t0.scope.nodes) (hmL : mark.2.val = arenaLen t0.u.levels)
+    (h : term.Terms.rewind t mark = Result.ok t') :
+    StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+      arenaVals t'.scope.nodes = arenaVals t0.scope.nodes ∧
+      arenaVals t'.scope.«meta» = arenaVals t0.scope.«meta» ∧
+      arenaVals t'.u.levels = arenaVals t0.u.levels := by
+  obtain ⟨n1, n2⟩ := mark
+  unfold term.Terms.rewind at h
+  obtain ⟨hm', hhm', h⟩ := bind_eq_ok h
+  obtain ⟨vp', hvp', h⟩ := bind_eq_ok h
+  obtain ⟨vl', hvl', h⟩ := bind_eq_ok h
+  obtain ⟨⟨bs, s'⟩, hsr, h⟩ := bind_eq_ok h
+  obtain ⟨_, hmbs, h⟩ := bind_eq_ok h
+  rw [Layered.Terms.massert_ok hmbs] at hsr
+  obtain ⟨u', hur, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hhmE : hm'.contents.entries = [] := by
+    unfold std.collections.hash.map.HashMap.clear at hhm'
+    cases Result.ok_injective hhm'
+    rfl
+  have hvlE : vl'.val = [] := by
+    unfold alloc.vec.Vec.clear at hvl'
+    cases Result.ok_injective hvl'
+    rfl
+  unfold term.Universes.rewind at hur
+  obtain ⟨⟨bu, al', im'⟩, hvr, hur⟩ := bind_eq_ok hur
+  obtain ⟨_, hmbu, hur⟩ := bind_eq_ok hur
+  rw [Layered.Terms.massert_ok hmbu] at hvr
+  cases Result.ok_injective hur
+  unfold verified_level_store.rewind at hvr
+  obtain ⟨⟨orem, al1⟩, hdrL, hvr⟩ := bind_eq_ok hvr
+  cases orem with
+  | none => cases (Prod.mk.inj (Result.ok_injective hvr)).1
+  | some remL =>
+    obtain ⟨_, _, hvr⟩ := bind_eq_ok hvr
+    have hinjL := Result.ok_injective hvr
+    simp only [Prod.mk.injEq] at hinjL
+    obtain ⟨_, rfl, _⟩ := hinjL
+    obtain ⟨hwl', hvl⟩ := arena_drain_from_vals hArc hlw.mem hdrL
+    obtain ⟨hwn', hvn, hwm', hvm, hScE, hAcE, hBcE, hValE, hRet⟩ :=
+      storage_rewind_vals hArc hok.terms.nodesWF hok.terms.metasWF hsr
+    have hlenN : n1.val = (arenaVals t0.scope.nodes).length := by
+      rw [hmN, arenaVals_length hok0.terms.nodesWF]
+    have hlenM : n1.val = (arenaVals t0.scope.«meta»).length := by
+      rw [hmN, ← hok0.terms.len, arenaVals_length hok0.terms.metasWF]
+    have hlenL : n2.val = (arenaVals t0.u.levels).length := by
+      rw [hmL, arenaVals_length hlw0.mem]
+    have hvN : arenaVals s'.nodes = arenaVals t0.scope.nodes := by
+      rw [hvn, hlenN]
+      exact (List.prefix_iff_eq_take.mp hpN).symm
+    have hvM : arenaVals s'.«meta» = arenaVals t0.scope.«meta» := by
+      rw [hvm, hlenM]
+      exact (List.prefix_iff_eq_take.mp hpM).symm
+    have hvL : arenaVals al1 = arenaVals t0.u.levels := by
+      rw [hvl, hlenL]
+      exact (List.prefix_iff_eq_take.mp hpL).symm
+    have hcn' : ∀ k, arenaCell s'.nodes k = arenaCell t0.scope.nodes k := fun k => by
+      rw [arenaCell_eq_vals hwn', arenaCell_eq_vals hok0.terms.nodesWF, hvN]
+    have hcm' : ∀ k, arenaCell s'.«meta» k = arenaCell t0.scope.«meta» k := fun k => by
+      rw [arenaCell_eq_vals hwm', arenaCell_eq_vals hok0.terms.metasWF, hvM]
+    have hcl' : ∀ k, arenaCell al1 k = arenaCell t0.u.levels k := fun k => by
+      rw [arenaCell_eq_vals hwl', arenaCell_eq_vals hlw0.mem, hvL]
+    have hln' : arenaLen s'.nodes = arenaLen t0.scope.nodes := by
+      rw [← arenaVals_length hwn', ← arenaVals_length hok0.terms.nodesWF, hvN]
+    have hlm' : arenaLen s'.«meta» = arenaLen t0.scope.«meta» := by
+      rw [← arenaVals_length hwm', ← arenaVals_length hok0.terms.metasWF, hvM]
+    have hll' : arenaLen al1 = arenaLen t0.u.levels := by
+      rw [← arenaVals_length hwl', ← arenaVals_length hlw0.mem, hvL]
+    have hSameBelow : ∀ k, k < n1.val → arenaCell t.scope.nodes k = arenaCell t0.scope.nodes k := by
+      intro k hk
+      rw [arenaCell_eq_vals hok.terms.nodesWF, arenaCell_eq_vals hok0.terms.nodesWF,
+        List.prefix_iff_eq_take.mp hpN, List.getElem?_take_of_lt (by omega)]
+    have hFreeNames' : FreeNamesOK s' := by
+      obtain ⟨outC, houtEq, houtLu⟩ := Leap.Refinement.Models.cache_retain_below_order_indep t.scope.free_names n1
+      rw [hRet] at houtEq
+      cases Result.ok_injective houtEq
+      constructor
+      · intro v idx ⟨k, hk, hl⟩
+        rw [houtLu k] at hl
+        cases h0 : t.scope.free_names.data.contents.lookup k with
+        | none => simp only [h0] at hl; cases hl
+        | some v0 =>
+          simp only [h0] at hl
+          split at hl
+          · rename_i hlt
+            cases Option.some.inj hl
+            have hnd := hok.freeNames.sound v idx ⟨k, hk, h0⟩
+            rw [hSameBelow idx.val hlt] at hnd
+            rw [hcn']
+            exact hnd
+          · cases hl
+      · intro e v hce
+        rw [hcn'] at hce
+        have hlt : e.val < n1.val := by
+          rw [hmN]
+          exact arenaCell_some_lt hok0.terms.nodesWF hce
+        have hceVal : arenaCell t.scope.nodes e.val = some (.Free v) := by
+          rw [hSameBelow e.val hlt]
+          exact hce
+        obtain ⟨k, hk, hl⟩ := hok.freeNames.complete e v hceVal
+        refine ⟨k, hk, ?_⟩
+        rw [houtLu k, hl]
+        simp [hlt]
+    have hok' : StoreOK al1 s' :=
+      { terms := arenasOK_of_cells_eq hok0.terms hwl' hwn' hwm' hll' hln' hlm' hcl' hcn' hcm'
+        freeNames := hFreeNames'
+        abstracts := fun _ _ _ _ hch => (cache_has_of_empty hAcE hch).elim
+        substs := fun _ _ _ _ hch => (cache_has_of_empty hScE hch).elim
+        blocks := fun _ _ _ hch => (cache_has_of_empty hBcE hch).elim
+        values := fun _ hmem => by rw [hValE] at hmem; cases hmem }
+    refine ⟨hok', levelArenaWF_of_cells_eq hlw0 hwl' hcl', ⟨[], by simp [hvlE], fun e r hl => ?_⟩, hvN, hvM, hvL⟩
+    simp [KernelModel.FiniteMap.lookup, hhmE] at hl
+
+#print axioms terms_rewind_restores
+
+end Layered.Check

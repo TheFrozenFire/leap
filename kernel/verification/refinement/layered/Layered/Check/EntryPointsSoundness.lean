@@ -84,7 +84,7 @@ private theorem usize_sub_eq_ok {x y z : Usize} (h : x - y = Result.ok z) :
   simp only [Result.match.ok] at hs
   exact ⟨hs.1, by omega⟩
 
-private theorem levelArenaWF_of_cells_eq {a a' : verified_arena.Arena level_ast.Univ}
+theorem levelArenaWF_of_cells_eq {a a' : verified_arena.Arena level_ast.Univ}
     (hlw : LevelArenaWF a) (hwf' : InMemoryArenaWF a')
     (hcells : ∀ k, arenaCell a' k = arenaCell a k) :
     LevelArenaWF a' :=
@@ -94,7 +94,7 @@ private theorem levelArenaWF_of_cells_eq {a a' : verified_arena.Arena level_ast.
       exact hlw.earlier i u hi
     zeroAt0 := by rw [hcells]; exact hlw.zeroAt0 }
 
-private theorem arenasOK_of_cells_eq
+theorem arenasOK_of_cells_eq
     {L L' : verified_arena.Arena level_ast.Univ}
     {nodes nodes' : verified_arena.Arena expr_ast.Node}
     {metas metas' : verified_arena.Arena scope_backend.Meta}
@@ -149,7 +149,7 @@ private theorem cache_default_empty {c : verified_cache.Cache}
   cases Result.ok_injective hhm
   rfl
 
-private theorem cache_release_empty {c c' : verified_cache.Cache}
+theorem cache_release_empty {c c' : verified_cache.Cache}
     (h : verified_cache.Cache.release c = Result.ok c') :
     c'.data.contents.entries = [] := by
   unfold verified_cache.Cache.release at h
@@ -167,7 +167,7 @@ private theorem cache_release_empty {c c' : verified_cache.Cache}
     cases Result.ok_injective hhm
     rfl
 
-private theorem cache_has_of_empty {c : verified_cache.Cache} (he : c.data.contents.entries = [])
+theorem cache_has_of_empty {c : verified_cache.Cache} (he : c.data.contents.entries = [])
     {a b d r : U32} (hc : CacheHas c a b d r) : False := by
   obtain ⟨k, _, hl⟩ := hc
   simp [KernelModel.FiniteMap.lookup, he] at hl

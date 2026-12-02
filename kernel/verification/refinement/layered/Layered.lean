@@ -36,6 +36,7 @@ import Layered.Check.ReserveNames
 import Layered.Check.Scoping
 import Layered.Check.Stage1Bridge
 import Layered.Check.Strengthen
+import Layered.Check.Transaction
 import Layered.Check.TypeFormers
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
