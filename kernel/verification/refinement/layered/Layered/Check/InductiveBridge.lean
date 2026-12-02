@@ -2755,7 +2755,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
       (L.E[.nil] ⊢ ty' ≡ (Δ_params ++ Δ_idx).pi (.sort lv) typ) := by
   classical
-  obtain ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW, hTS, hLen, hS, hCs, hLv, hBfs⟩ := hfc
+  obtain ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW, hTS, hLen, hS, hCs, hLv, hBfs, -⟩ := hfc
   obtain ⟨hWNoFree, hKW, hKTS, hWalkClean, hxsFresh, hBinderLoc⟩ := hWalkInv w xs tyF s hW hTS hLen hS hBfs
   have hNilOK : L.E[(.nil : Metalean.Ctx L.ζ L.ps.length 0 0)] ⊢ ok := .nil
   have hSub0 : SubstEquiv L.E .nil Subst.id (varTele (.nil : Metalean.Ctx L.ζ L.ps.length 0 0)).letSubst := by
