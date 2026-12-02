@@ -443,6 +443,72 @@ def RecursorNamesFrame : Prop :=
       native.authorized t inp.env synthetic.Context.LIVE m = ok true →
       native.authorized t' inp'.env synthetic.Context.LIVE m = ok true
 
+/-- A recursor name: an interned name whose text is not reserved. -/
+def RecGood (ev : env.Environment) (rn : U32) : Prop :=
+  rn.val < arenaLen ev.names ∧ ∀ text, arenaCell ev.names rn.val = some text → text ∉ reservedTexts
+
+theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (hw : InMemoryArenaWF ev.names)
+    (hw' : InMemoryArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : RecGood ev' rn := by
+  obtain ⟨hlt, hs⟩ := h
+  refine ⟨Nat.lt_of_lt_of_le hlt (arenaLen_le_of_extends hw hw' hx), fun text hc => ?_⟩
+  obtain ⟨x, hx0⟩ := arenaCell_of_lt hw hlt
+  obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
+  exact hs text hx0
+
+/-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`) on consistent name tables keeps
+them consistent, leaves the known texts' lookups as they were, grows the key arena, and interns recursor
+names. -/
+theorem reserved_recursor_names_loop_tables :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = ok out → NameTablesOK inp.env →
+      NameTablesOK out.2.env ∧ (∀ K ∈ knownTexts, nameGet out.2.env (toStr K) = nameGet inp.env (toStr K)) ∧
+      ArenaExtends inp.env.name_keys out.2.env.name_keys ∧
+      ((∀ rn ∈ recnames.val, RecGood inp.env rn) → ∀ rn ∈ out.1.val, RecGood out.2.env rn) := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    exact ⟨hnt, fun _ _ => rfl, ArenaExtends.refl _, fun h => h⟩
+  | some n =>
+    simp only at h1
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hnt', hget, hcell, hxk⟩ := str_name_tables hnt hsn
+    obtain ⟨-, -, hkeep, -⟩ := str_name_interns hsn
+    obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
+    refine ⟨hntO, fun K hK => ?_, hxk.trans hxkO, fun hgood => hgoodO fun rn hrn => ?_⟩
+    · rw [hknO K hK]
+      rcases hget (toStr K) with he | ⟨d, hd, hdK⟩
+      · exact he
+      · exact absurd hdK.symm (recDisplay_safe hd (List.mem_append_left _ hK))
+    · rw [Layered.Nbe.vec_push hpush, List.mem_append, List.mem_singleton] at hrn
+      rcases hrn with hrn | rfl
+      · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
+      · exact rec_name_unreserved hnt' hcell
+
+/-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
+interns names whose texts are not reserved, and keeps native authorization. -/
+theorem recursorNamesFrame_of (hauth : AuthorizedMono) : RecursorNamesFrame := by
+  intro inp inp' names recnames hnt h
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
+  obtain ⟨-, hout, -, hg, hkeep, hc⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  refine ⟨known_new_of_texts hknO _, hntO, fun rn hrn => hgoodO (fun r hr => by
+    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hr) rn hrn,
+    fun t t' rs rs' m hok hlw hE hE' hxN hxL hsub ha => hauth t t' inp.env inp'.env rs rs' m hok hlw hE hE' hxN hxL hsub
+      hg hkeep hc hxkO ha⟩
+
+#print axioms recursorNamesFrame_of
+
 /-- The world of an engine over the environment with the recursor names interned extends the world of
 the same engine over the environment before. -/
 theorem recursor_names_world (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
@@ -598,7 +664,7 @@ constants and the store invariant. When the nested pass finds no nested occurren
 `generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
 reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
 replacing the formers' keep it. -/
-theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRN : RecursorNamesFrame)
+theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hauth : AuthorizedMono)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
@@ -659,6 +725,7 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
+  have hRN := recursorNamesFrame_of hauth
   unfold inductive.check_block at h
   obtain ⟨r, hcl, h1⟩ := bind_eq_ok h
   cases r with

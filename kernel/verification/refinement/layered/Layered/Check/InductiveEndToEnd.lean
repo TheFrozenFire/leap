@@ -848,7 +848,7 @@ safety, and field-bound premises of `generate_inner_ok` are discharged automatic
 (`nst1.mapping.val = []`), exports the full non-nested `generate_inner_ok` certificates and `out`
 physical invariants. -/
 theorem inductive_add_typed_generate_inner
-    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRN : RecursorNamesFrame)
+    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hfu : FreshUniverseFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
@@ -947,7 +947,7 @@ theorem inductive_add_typed_generate_inner
     add_typed_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI hpinA h
   obtain ⟨input3, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, hcI, hcC, _, _, _, _, hrecLen, _, _, _, hxNm3, _, _, _, hNN, hMeta⟩ :=
-    check_block_generated_ok hF hNP hRN hbv hok1 hlw1 hinst1 hE1 hK1 hst1 hnt1 hpinA1 hnp hcb
+    check_block_generated_ok hF hNP hauth hbv hok1 hlw1 hinst1 hE1 hK1 hst1 hnt1 hpinA1 hnp hcb
   refine ⟨inds, ctors, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, fun hnstNil hpin2 => ?_⟩
   obtain ⟨hnest0, hgen, hEnv2, hxN2, hxL2, hok2, hlw2, hinst2, hE2, hK2, hst2, hnt2, hpinA2,
@@ -1070,7 +1070,7 @@ Returns:
 4. A coherent, set-supported `DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩` whose `stepPre`
    satisfies `Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported)`. -/
 theorem inductive_add_typed_metalean_sound
-    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRN : RecursorNamesFrame)
+    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hfu : FreshUniverseFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
@@ -1452,7 +1452,7 @@ theorem inductive_add_typed_metalean_sound
   -- 1. Extract the verified Rust `generate_inner` execution from `inductive.add_typed`
   obtain ⟨inds, ctors, recnames, nst1, inp2, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, hgenCond⟩ :=
-    inductive_add_typed_generate_inner hF hNP hRN hbv hEH hauth hccr hfu hNR
+    inductive_add_typed_generate_inner hF hNP hbv hEH hauth hccr hfu hNR
       hokI hlwI hinstI hEI hKI hstI hntI hpinA hSafeBlock hStrBlock h
   -- 2. Admit `I` into `L₀.E` with `InductiveBlockWF`, `EnvWF`, and `Entry.SetSupported`
   obtain ⟨hBlock, hE₁, hSupp⟩ :=
