@@ -71,14 +71,18 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
 
 ### Pin `9f5a5d8b4d` Coverage Note
 On pin `9f5a5d8b4d`, `Checker::local` allocates `Node::Free` into shared `Terms`, so the
-arena-wide zero-free metadata pins `hpin2` (for `np ≠ 0`, whereas `np = 0` discharges `hpin2`
-automatically from `input1`) and `hpin7` (after phases 1–3 open parameters/indices/fields) are kept
-as explicit isolated guards pending the re-pin `View::has_free` cleanup, alongside `hcl` (closed
-recursor rows from `recursor_declarations`, being discharged in `Recursors`/`RecursorDeclarations`)
-and the outer framing hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`, `hccr`, `hfu`, `hNR`,
-including `aeneas-pp` `Vec.insert` framing). All defining equations of `inds`, `ctors`, `recnames`,
-`nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`, `ck8`, `recps`, `kLike`, `elim`, `selfRec`,
-`decls`, `dsMeta`, and `out` are exported directly in the conclusion outside those guards.
+arena-wide zero-free metadata pins `hpin2` (for `np ≠ 0`, whereas `np = 0` reduces `hpin2` to the
+arena-wide zero-free metadata pin on `input1`) and `hpin7` (after phases 1–3 open
+parameters/indices/fields) are kept as explicit isolated guards pending the re-pin `View::has_free`
+cleanup, alongside `hcl` (closed recursor rows from `recursor_declarations`, being discharged in
+`RecursorClosed`) and the outer framing hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`,
+`hccr`, `hfu`, `hNR`). Separately, the pinned `aeneas-pp` model of `Vec.insert` checks `i < len`
+instead of `i ≤ len`, causing `recps.insert(0, n)` to return `fail arrayOutOfBounds` on
+0-universe-param `b = false` blocks (e.g. `Nat`, `Bool`), so `inductive.add_typed … = ok` is
+unsatisfiable on those blocks until the `aeneas-pp` fix. The exported defining equations and
+invariants of `inds`, `ctors`, `recnames`, `nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`,
+`ck8`, `recps`, `kLike`, `elim`, `selfRec`, `decls`, `dsMeta`, and `out` appear directly in the
+conclusion outside subsequent guards.
 -/
 
 set_option autoImplicit false
@@ -1572,15 +1576,15 @@ theorem storeInv_of_meta_replace
 
 /-- **Outer-Refinement Composition (`add_typed` → `check_block` → `generate_inner` →
 `recursor_declarations_ok`):** chains `add_typed_block_ok`, `check_block_generated_ok`,
-`generate_inner_ok`, `recursor_declarations_ok`, and `storeInv_of_meta_replace` directly on the
-extracted Rust function `inductive.add_typed` for any safe inductive block.
+`generate_inner_ok`, `recursor_declarations_ok`, and `storeInv_of_meta_replace` directly on any
+accepted `inductive.add_typed` run for a safe inductive block (subject to the pin `9f5a5d8b4d`
+`aeneas-pp` `Vec.insert` limitation noted above for 0-universe-param `b = false` blocks).
 
-Every existential's defining equations (`check_block`, `IndFromBlock`, `CtorFromBlock`, `np = 0`
-pin preservation, `nested = 0 ∧ generate_inner = ok`, `t7.scope = ck5.en.t.scope ∧
-ArenaExtends ck5.en.t.u.levels t7.u.levels`, `recursor_declarations_ok` / `DeclOut`, `MetaRow`,
-and full `out` physical invariants including `StoreInv` on `out.checks`/`out.env`) are exported
-strictly outside the subsequent guard implications (`nst1.mapping.val = []`, `hpin2`, `hpin7`,
-`hcl`). -/
+The exported defining equations and invariants (`check_block`, `IndFromBlock`, `CtorFromBlock`,
+`np = 0` pin reduction to `input1`, `nested = 0 ∧ generate_inner = ok`, `t7.scope = ck5.en.t.scope
+∧ ArenaExtends ck5.en.t.u.levels t7.u.levels`, `recursor_declarations_ok` / `DeclOut`, `MetaRow`,
+and full `out` physical invariants including `StoreInv` on `out.checks`/`out.env`) are placed
+outside the subsequent guard implications (`nst1.mapping.val = []`, `hpin2`, `hpin7`, `hcl`). -/
 theorem inductive_add_typed_generate_inner
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
@@ -2863,11 +2867,11 @@ genuinely composes `inductive_add_typed_generate_inner` (`add_typed_block_ok` �
 `rowReadsAsC_new_constructor`, `rowReadsAsC_new_recursor_primary_iota`, and
 `worldAgrees_extend_step_lifted`).
 
-Every defining equation and invariant of `inds`, `ctors`, `header`, `input1`, `input3`, `recnames`,
-`nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`, `ck8`, `recps`, `kLike`, `elim`, `selfRec`,
-`decls`, `dsMeta`, and `out` is exported directly in the conclusion (with arena extensions,
+The exported defining equations and invariants of `inds`, `ctors`, `header`, `input1`, `input3`,
+`recnames`, `nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`, `ck8`, `recps`, `kLike`, `elim`,
+`selfRec`, `decls`, `dsMeta`, and `out` appear directly in the conclusion (with arena extensions,
 `LevelArenaWF ck3/ck5`, and `WorldSubClosed (engineWorld ck1.en)` discharged internally via
-`generate_inner_ok` and `worldSubClosed_engine`), and on the settled non-nested run returns BOTH:
+`generate_inner_ok` and `worldSubClosed_engine`), and on the settled non-nested run return BOTH:
 1. Full physical postconditions on `out` (`StoreOK`, `LevelArenaWF`, `InstOK`, `NameTablesOK`,
    arena extensions, `∀ W', StoreInv W' Ghost.init out.checks out.env`, `EnvOK` over `rowsFinal`,
    `MetaRow`, and reserved-row safety), AND
@@ -2876,9 +2880,9 @@ Every defining equation and invariant of `inds`, `ctors`, `header`, `input1`, `i
    `InductiveBlockWF L₀.E I`, `EnvWF (L₀.E.snoc (.inductive I))`,
    `Entry.SetSupported L₀.E (.inductive I)`, `WorldAgreesC W₁ g₁ K₁ L₁`, and a coherent,
    set-supported `DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩`, given caller-supplied
-   Phase-2/4 Metalean block data (`I`, `WorldAgreesC` at `ck1`, `FormerCleanWitness`/
+   Phase-2/4 Metalean block data (including `I`, `WorldAgreesC` at `ck1`, `FormerCleanWitness`/
    `ParamUnifyWitness`, `hFormerMatch`, `hord..htgt`, `IndRowBind`, post-telescope `CtorRowBind`,
-   `RecrRowBind`, `hSingleSub`, and `BindingTable` side conditions). -/
+   `RecrRowBind`, `hSingleSub`, and `BindingTable`/builtin/projection side conditions). -/
 theorem inductive_add_typed_metalean_sound
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
