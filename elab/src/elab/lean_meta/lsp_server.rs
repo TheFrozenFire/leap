@@ -331,9 +331,7 @@ pub(super) struct CompletionIndex {
 fn imports_end<C: Core>(rt: &mut Rt<H<C>>) -> usize {
     let m = &rt.elab().m;
     let env = m.env();
-    let Some(modules) = m.modules.as_ref() else { return env.len() };
-    let Some(current) = modules.current else { return env.len() };
-    (env.imported_len()..env.len()).find(|&i| modules.of_const(i) == current).unwrap_or(env.len())
+    (env.imported_len()..env.len()).find(|&i| m.module_of(env.name_at(i)).is_none()).unwrap_or(env.len())
 }
 
 impl CompletionIndex {
