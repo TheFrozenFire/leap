@@ -101,7 +101,7 @@ impl<C: Core> Elab<C> {
     /// realization: one a branch the environment left made is the module's again.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
-            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
+            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.caller_realized.contains(&n));
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
