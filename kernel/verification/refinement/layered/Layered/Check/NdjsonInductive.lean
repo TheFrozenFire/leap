@@ -301,7 +301,7 @@ theorem VisibleOK.with_t {inp : parse.Input} {t' : term.Terms} (hV : VisibleOK i
 /-- `inductive::add` (`inductive.rs:474-482`) on an input satisfying the invariants: the block is
 `check_block`'s run with the supplied recursors on the input with the header's universe levels interned,
 which satisfies every invariant `check_block_front` reads; the safe records it reads have the facts that
-make them admissible. -/
+make them admissible, and every supplied recursor is total with distinct universe parameters. -/
 theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
     {input out : parse.Input} {v : json.Value} {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
@@ -316,6 +316,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
       (∀ i ∈ inds.val, i.d.unsafe_ = false → DeclFacts input1.t input1.env i.d) ∧
       (∀ c ∈ ctors.val, (c.d.unsafe_ = false → DeclFacts input1.t input1.env c.d) ∧ c.fields.val ≤ 2 ^ 32) ∧
       (∀ r ∈ recs.val, r.d.unsafe_ = false → DeclFacts input1.t input1.env r.d) ∧
+      (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       header.names.val = inds.val.map (·.d.name) ∧ header.np.val < 2 ^ 32 ∧
       input1 = { input with t := input1.t } ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
@@ -337,6 +338,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
   refine ⟨inds, ctors, header, recs, input1, hcb, fun i hi hu => ?_,
     fun c hc => ⟨fun hu => (hC c hc).1.declFacts hT1 hV1 hnt1 hu, Nat.le_of_lt (hC c hc).2⟩,
     fun r hr hu => (hR r hr).declFacts hT1 hV1 hnt1 hu,
+    fun r hr => ⟨by obtain ⟨_, _, hb⟩ := hR r hr; exact (base_decl_ok hb).2.1, (hR r hr).params_nodup⟩,
     by simpa [vec_deref_val] using hnames, ?_, hinp1, hxN, hxL, hok1, hlw1, hinst1, by rw [hev]; exact hE1,
     by rw [hev]; exact hKI, by rw [hev, hck]; exact hstI.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hnt1,
     by rw [hev]; exact hpinA.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hT1, hV1⟩
