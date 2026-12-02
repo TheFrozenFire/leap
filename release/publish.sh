@@ -2,7 +2,8 @@
 # release/publish.sh DIST ROOT: publish the release that release/build.sh made in DIST into the web root ROOT, by the
 # Lean version it builds (LEAN, e.g. 4.35.0, from its metadata's toolchain): ROOT/releases/LEAN/TAG/ (the tarball,
 # SHA256SUMS, metadata.json), its binary cache into ROOT/cache/LEAN/FORMAT/ (release/cache.sh's DIST/cache), then the
-# site's own files from this directory: ROOT/install.sh, ROOT/README.md with ROOT/index.html rendering it (pandoc); and
+# site's own files from this directory: ROOT/install.sh, ROOT/CHANGELOG.md, ROOT/README.md with ROOT/index.html
+# rendering it (pandoc); and
 # the indexes: ROOT/tags.txt (each published tag and its Lean version), ROOT/versions.txt (each Lean version, its newest
 # tag and its status: `active` for the newest tag's Lean version, `maintenance` for the others) and ROOT/latest (the
 # newest tag, by version order). A tag's files never change: publishing a published tag checks that they are the same,
@@ -57,6 +58,7 @@ done
 put() { chmod 644 "$root/$1.tmp" && mv "$root/$1.tmp" "$root/$1"; }
 cp "$here/install.sh" "$root/install.sh.tmp" && put install.sh
 cp "$here/README.md" "$root/README.md.tmp" && put README.md
+cp "$here/CHANGELOG.md" "$root/CHANGELOG.md.tmp" && put CHANGELOG.md
 pandoc --standalone --from gfm --to html5 --metadata title=leap --metadata pagetitle=leap \
   --include-in-header=<(cat <<'STYLE'
 <style>

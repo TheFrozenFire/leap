@@ -4,9 +4,13 @@
 # data's artifact toolchain set of TAG's LeapMeta, then release/cache.sh (its binary cache) on a pool xlarge, into
 # ~/artifacts/leap-releases/TAG, then release/publish.sh into the release site's web root (~/sites/leap-release/current).
 # TAG is a commit with a clean nightly that passed the CI; trying the published release (dogfooding) informs the next one.
+# Its entry in this checkout's release/CHANGELOG.md (a `## TAG` section: one short list of what changed for users) comes
+# first: the release step writes it on main before the tag.
 set -euo pipefail
 tag=$1 vm=$2
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+grep -qx "## $tag" "$repo/release/CHANGELOG.md" ||
+  { echo "release-tag.sh: release/CHANGELOG.md has no entry for $tag: write it (what changed for users) on main first" >&2; exit 1; }
 revision=$(git -C "$repo" rev-parse "$tag^{commit}")
 key=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$revision")
 source "$repo/bench/remote/lib.sh"
