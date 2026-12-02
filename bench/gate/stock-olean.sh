@@ -46,6 +46,7 @@ n=$(converted "$w/convert")
 s=$(date +%s%N); HOME_NAME=convert build convert-again "$w/convert"; again=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
 [ $code = 0 ] && [ "$n" = 3 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
 row convert $(( $? == 0 )) "exit $code, $n of 3 converted; rebuild exit $again in $ms ms"
+rm -rf "$w/convert" "$w/home-convert"
 
 case_refused() {
   local name=$1 want=$2
@@ -53,6 +54,7 @@ case_refused() {
   local why; why=$(refused "$name" Tiny.A)
   [ $code = 0 ] && [[ $why == *"$want"* ]] && grep -q '"module":"Tiny.A","status":"built"' "$w/$name"/.lake/leap/build/status.jsonl
   row "$name" $(( $? == 0 )) "exit $code; ${why:-Tiny.A not refused}"
+  rm -rf "$w/$name" "$w/home-$name"
 }
 cp -r "$w/base" "$w/overwritten"
 python3 -c "import sys; p=sys.argv[1]; b=bytearray(open(p,'rb').read()); b[200]^=0xff; open(p,'wb').write(b)" "$w/overwritten/$A.olean"
@@ -98,6 +100,7 @@ for phase in read decode records install; do
   why=$(refused "fault-$phase" Tiny.A)
   [ $code = 0 ] && [ "$n" = 0 ] && [ "$all" -ge 3 ] && [[ $why == *SIGABRT* ]]
   row "fault-$phase" $(( $? == 0 )) "exit $code, $n converted of $all rows; ${why:-no reason given}"
+  rm -rf "$w/fault-$phase" "$w/home-fault-$phase"
 done
 
 cp -al "$S/ml-check" "$w/mathlib" 2>/dev/null || { rm -rf "$w/mathlib"; cp -r "$S/ml-check" "$w/mathlib"; }
@@ -106,6 +109,7 @@ build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 [ $code = 0 ] && [ "$n" -gt 0 ] && [ "$n" = "$all" ]
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted"
+rm -rf "$w/mathlib" "$w/home-mathlib"
 
 # LSP end-to-end on a `lake build`-only workspace: open Tiny/B.lean via `leap serve` and wait for fileProgress.
 lsp_open() {
@@ -175,6 +179,7 @@ send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": open_params}
 
 diags = None
 saw_progress = False
+saw_empty_progress = False
 done = False
 while time.time() < deadline:
     msg = recv(deadline)
@@ -183,13 +188,19 @@ while time.time() < deadline:
     m = msg.get("method")
     if m == "textDocument/publishDiagnostics" and msg["params"].get("uri") == b_uri:
         diags = msg["params"].get("diagnostics", [])
+        if saw_empty_progress:
+            done = True
+            break
     elif m == "$/lean/fileProgress" and msg["params"].get("textDocument", {}).get("uri") == b_uri:
         proc_list = msg["params"].get("processing", [])
         if proc_list:
             saw_progress = True
-        elif saw_progress or diags is not None:
-            done = True
-            break
+            saw_empty_progress = False
+        else:
+            saw_empty_progress = True
+            if saw_progress or diags is not None:
+                done = True
+                break
 
 send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
 send({"jsonrpc": "2.0", "method": "exit", "params": None})
@@ -211,13 +222,16 @@ cp -r "$w/base" "$w/lsp-never"
 lsp_open lsp-never "$w/lsp-never" never; code=$?
 n=$(converted "$w/lsp-never")
 errs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-never.log" 2>/dev/null || echo 99)
+rm -rf "$w/lsp-never" "$w/home-lsp-never"
 cp -r "$w/base" "$w/lsp-never-stale"
 printf '\ndef extraStale : Nat := 7\n' >> "$w/lsp-never-stale/Tiny/A.lean"
 lsp_open lsp-never-stale "$w/lsp-never-stale" never; scode=$?
+serrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-never-stale.log" 2>/dev/null || echo 0)
 stale_built=$(cat "$w/lsp-never-stale"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"module":"Tiny.A","status":"built"' || true)
 stale_built=${stale_built:-0}
-[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $scode = 0 ] && [ "$stale_built" = 0 ]
-row lsp-never $(( $? == 0 )) "exit $code, errors $errs, $n converted; stale exit $scode, built $stale_built"
+[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $scode = 0 ] && [ "$serrs" -ge 1 ] && [ "$stale_built" = 0 ]
+row lsp-never $(( $? == 0 )) "exit $code, errors $errs, $n converted; stale exit $scode, errors $serrs, built $stale_built"
+rm -rf "$w/lsp-never-stale" "$w/home-lsp-never-stale"
 
 # lsp-always: fresh `lake build`-only workspace converts Tiny.A from stock .olean, and a second open reuses it.
 cp -r "$w/base" "$w/lsp-always"
@@ -230,3 +244,4 @@ t1=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || ech
 aerrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always-again.log" 2>/dev/null || echo 99)
 [ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$aerrs" = 0 ] && [ "$t0" = "$t1" ]
 row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, errors $aerrs, mtime $t0==$t1"
+rm -rf "$w/lsp-always" "$w/home-lsp-always"
