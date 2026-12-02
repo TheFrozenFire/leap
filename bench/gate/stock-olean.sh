@@ -193,12 +193,12 @@ while time.time() < deadline:
             break
     elif m == "$/lean/fileProgress" and msg["params"].get("textDocument", {}).get("uri") == b_uri:
         proc_list = msg["params"].get("processing", [])
-        if proc_list:
+        if any(p.get("kind", 1) == 1 for p in proc_list):
             saw_progress = True
             saw_empty_progress = False
         else:
             saw_empty_progress = True
-            if saw_progress or diags is not None:
+            if saw_progress or diags is not None or any(p.get("kind") == 2 for p in proc_list):
                 done = True
                 break
 
