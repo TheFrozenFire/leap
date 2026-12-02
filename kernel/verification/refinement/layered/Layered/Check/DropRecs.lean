@@ -376,4 +376,44 @@ theorem worldAgreesC_drop {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 
 
 #print axioms worldAgreesC_drop
 
+/-- A supplied recursor row whose type and rule right-hand sides are the generated row's with its
+parameters substituted by the generated ones (`LevelSubst`, as `verify_recs` certifies), whose levels
+read under its own parameters, and whose terms and rule constructors name no dropped constant, reads in
+the smaller table as the generated row reads with its levels instantiated at the positional renaming. -/
+theorem rowReadsAsC_supplied_drop {L : LogicalWorld} {D : U32 → Prop} {S : Lean.Name → Prop}
+    (hS : ∀ sp ∈ litSpellings, ¬ S sp) {d_g d_s : DeclInfo} {occ : Occurrence}
+    (hg : RowReadsAsC L d_g occ) (hlen : d_g.params.length = d_s.params.length) (hnd : d_s.params.Nodup)
+    (hty : ∃ raw₁ raw₂, RawTermDenotes L.nodes d_s.ty raw₁ ∧ RawTermDenotes L.nodes d_g.ty raw₂ ∧
+      RawLvlMap (LevelSubst L.srcLevels d_s.params (paramLevels d_g.params)) raw₁ raw₂ ∧
+      raw₁.LevelsOK (fun l => ∃ u, UnivDenotes L.srcLevels d_s.params hnd l u) ∧ ∀ c, ConstIn c raw₁ → ¬ D c)
+    (hkind : ∃ (np ni nm nmin : Usize) (rules_s rules_g : alloc.vec.Vec env.Rule) (k : Bool) (ind : U32),
+      d_s.kind = .Recursor np ni nm nmin rules_s k ind ∧ d_g.kind = .Recursor np ni nm nmin rules_g k ind ∧
+      ¬ D ind ∧
+      List.Forall₂ (fun (r_s r_g : env.Rule) => r_s.ctor = r_g.ctor ∧ r_s.nfields = r_g.nfields ∧ ¬ D r_s.ctor ∧
+        ∃ raw₁ raw₂, RawTermDenotes L.nodes r_s.rhs raw₁ ∧ RawTermDenotes L.nodes r_g.rhs raw₂ ∧
+          RawLvlMap (LevelSubst L.srcLevels d_s.params (paramLevels d_g.params)) raw₁ raw₂ ∧
+          raw₁.LevelsOK (fun l => ∃ u, UnivDenotes L.srcLevels d_s.params hnd l u) ∧
+          ∀ c, ConstIn c raw₁ → ¬ D c)
+        rules_s.val rules_g.val) :
+    RowReadsAsC (L.drop D S) d_s occ := by
+  obtain ⟨rt₁, rt₂, hrt₁, hrt₂, hmt, hLt, havt⟩ := hty
+  obtain ⟨np, ni, nm, nmin, rules_s, rules_g, k, ind, hks, hkg, hindD, hrules⟩ := hkind
+  have hs := rowReadsAsC_supplied hg hlen hnd
+    (fun _ l₁ l₂ u₂ hR hu₂ ⟨u₁, hu₁⟩ => by
+      have h1 : u₁ = u₂{posRename hlen} := univDenotes_rename hlen hu₁ hu₂ hR
+      exact h1 ▸ hu₁)
+    ⟨rt₁, rt₂, hrt₁, hrt₂, hmt, hLt⟩
+    ⟨np, ni, nm, nmin, rules_s, rules_g, k, ind, hks, hkg,
+      hrules.imp fun _ _ ⟨h1, h2, _, r1, r2, h3, h4, h5, h6, _⟩ => ⟨h1, h2, r1, r2, h3, h4, h5, h6⟩⟩
+  refine rowReadsAsC_drop hS hs ⟨rt₁, hrt₁, havt⟩ (fun _ _ hk => by rw [hks] at hk; cases hk)
+    (fun _ _ _ _ _ _ _ _ _ hk => by rw [hks] at hk; cases hk) (fun _ _ _ hk => by rw [hks] at hk; cases hk)
+    (fun _ _ _ _ rules _ _ hk => ?_)
+  rw [hks] at hk
+  cases hk
+  refine ⟨hindD, fun r hr => ?_⟩
+  obtain ⟨r_g, -, _, _, hcD, raw₁, -, hr1, -, -, -, hav⟩ := forall₂_left_exists hrules r hr
+  exact ⟨hcD, raw₁, hr1, hav⟩
+
+#print axioms rowReadsAsC_supplied_drop
+
 end Layered.Check
