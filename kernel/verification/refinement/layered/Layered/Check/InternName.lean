@@ -184,7 +184,7 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
     (hn' : ev'.names = a2) (hk' : ev'.name_keys = a)
     (hig : ∀ k, internGet ev' k = if k = key then ok (some n) else internGet ev k)
     (hng : ∀ q, nameGet ev' q = if q = display then ok (some n) else nameGet ev q) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d) ∧
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d ∧ nameGet ev' q = ok (some n)) ∧
       arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hnt
   obtain ⟨wN, xN, lN, cN, oN⟩ := arena_push_spec h1 hb ha2
@@ -227,7 +227,7 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
         by rw [hn']; exact xN _ _ hcd⟩
   · rw [hng]
     split_ifs with hq
-    · exact .inr ⟨display, hkd, hq⟩
+    · exact .inr ⟨display, hkd, hq, rfl⟩
     · exact .inl rfl
 
 #print axioms intern_fresh_tables
@@ -237,7 +237,7 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
 text's lookup changes only for the key's display text. -/
 theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
     (h : env.Environment.intern_name ev key = ok (n, ev')) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d) ∧
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d ∧ nameGet ev' q = ok (some n)) ∧
       arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys := by
   unfold env.Environment.intern_name at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -338,7 +338,8 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
             (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
             alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) m1 display n0 = ok m2 →
           NameTablesOK (nmb m2) ∧
-            (∀ q, nameGet (nmb m2) q = nameGet ev q ∨ ∃ d, keyDisplay ev key1 = ok (some d) ∧ q = d) ∧
+            (∀ q, nameGet (nmb m2) q = nameGet ev q ∨ ∃ d, keyDisplay ev key1 = ok (some d) ∧ q = d ∧
+              nameGet (nmb m2) q = ok (some n0)) ∧
             arenaCell (nmb m2).name_keys n0.val = some key1 ∧ ArenaExtends ev.name_keys (nmb m2).name_keys := by
         intro display entry2 a a2 m1 nmb m2 hjd hins ha ha2 hnm hmins
         obtain ⟨hkd1, rfl⟩ := hkd display hjd
@@ -406,6 +407,22 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
         exact finish display entry2 a a2 m1 nmb m2 hjd hins ha ha2 hnm hmins
 
 #print axioms intern_name_tables
+
+/-- The name `Environment::intern_name` returns is the key's interned name; the names grow and the rows
+are kept. -/
+theorem intern_name_facts {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    (h : env.Environment.intern_name ev key = ok (n, ev')) :
+    internGet ev' key = ok (some n) ∧ ArenaExtends ev.names ev'.names ∧ DeclsKept ev ev' := by
+  obtain ⟨hnt', -, hcell, -⟩ := intern_name_tables hnt h
+  obtain ⟨m, hmv, hm⟩ := hnt'.2.2.2.2.2.2.2.1 n.val key hcell
+  have hmn : m = n := UScalar.eq_of_val_eq hmv
+  rw [hmn] at hm
+  exact ⟨hm, (intern_name_keep h hnt.1).2, intern_name_kept h⟩
+
+#print axioms intern_name_facts
+#print axioms nameKey_clone
+#print axioms lawfulEq_nameKey
+#print axioms keyDisplay_extend
 
 
 /-! ### Display texts and the known constants -/
@@ -617,7 +634,8 @@ theorem recDisplay_safe {ev : env.Environment} {pre : U32} {d : alloc.sync.Arc S
 /-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. -/
 theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
     (h : env.Environment.str_name ev pre part = ok (n, ev')) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev (.Str pre part) = ok (some d) ∧ q = d) ∧
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
+      ∃ d, keyDisplay ev (.Str pre part) = ok (some d) ∧ q = d ∧ nameGet ev' q = ok (some n)) ∧
       arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
   unfold env.Environment.str_name at h
   obtain ⟨a, ha, h⟩ := bind_eq_ok h

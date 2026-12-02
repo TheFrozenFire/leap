@@ -738,19 +738,23 @@ def ContainerLevelsFrame : Prop :=
     inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t
 
 /-- `Nested::restore_recursors` (`inductive.rs:2810-2843`) rewrites the generated recursors back to the
-nested types: only the terms, which grow and keep their invariants, change, and a recursor restored from
-admissible generated rows is admissible over the grown terms. -/
+nested types on fresh checkers: only the terms, which grow and keep their invariants, and the checking
+store change; when the recursor names it renames to are interned names whose texts are not reserved and
+the container applications it rewrites to are closed, a recursor restored from admissible generated rows
+is admissible over the grown terms. -/
 def RestoreFrame : Prop :=
   ∀ (nst : inductive.Nested) (inp inp' : parse.Input) (generated restored : alloc.vec.Vec env.Decl)
     (recmap : Slice (U32 × U32)),
     inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp') →
-    inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
-      ((∀ d ∈ generated.val, RowOK inp.t inp.env d) → ∀ d ∈ restored.val, RowOK inp'.t inp.env d)
+    inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ TermsGrow inp.t inp'.t ∧
+      ((∀ p ∈ recmap.val, RecGood inp.env p.2) → (∀ p ∈ nst.mapping.val, TermClosed inp.t p.2) →
+        (∀ d ∈ generated.val, RowOK inp.t inp.env d) → ∀ d ∈ restored.val, RowOK inp'.t inp.env d)
 
 /-- The auxiliary run of a nested block after `generate_inner` (`inductive.rs:2874-2884`): when the
 auxiliary block's generation grows the terms of the saved-declaration input and the consistent name
-tables, and its generated recursors are admissible, the container-level check and the restoration keep
-the name tables and yield admissible restored recursors over the grown terms. -/
+tables, its generated recursors are admissible, the recursor names it renames to are unreserved interned
+names and the container applications it rewrites to are closed, the container-level check and the
+restoration keep the name tables and yield admissible restored recursors over the grown terms. -/
 theorem generate_nested_middle_ok (hCL : ContainerLevelsFrame) (hRR : RestoreFrame)
     {input3 inpA inpB inpC : parse.Input} {nst : inductive.Nested} {res : U32} {ilsA : alloc.vec.Vec U32}
     {generated decls : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
@@ -758,6 +762,7 @@ theorem generate_nested_middle_ok (hCL : ContainerLevelsFrame) (hRR : RestoreFra
     (hinst3 : InstOK input3.t) (hgA : TermsGrow input3.t inpA.t)
     (hxA : ArenaExtends input3.env.names inpA.env.names) (hntA : NameTablesOK inpA.env)
     (hresA : res.val < arenaLen inpA.t.u.levels) (hrowsA : ∀ d ∈ generated.val, RowOK inpA.t inpA.env d)
+    (hrecmap : ∀ p ∈ recmap.val, RecGood inpA.env p.2) (hmapping : ∀ p ∈ nst.mapping.val, TermClosed inpA.t p.2)
     (hccl : inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB))
     (hrr : inductive.Nested.restore_recursors nst inpB generated recmap = ok (.Ok decls, inpC)) :
     TermsGrow input3.t inpC.t ∧ ArenaExtends input3.env.names inpC.env.names ∧ NameTablesOK inpC.env ∧
@@ -772,7 +777,10 @@ theorem generate_nested_middle_ok (hCL : ContainerLevelsFrame) (hRR : RestoreFra
   refine ⟨(hgA.trans hgB).trans hgC, by rw [hevC, hevB]; exact hxA, by rw [hevC, hevB]; exact hntA,
     Nat.lt_of_lt_of_le hresA (arenaLen_le_of_extends hlwA.mem hlwC.mem (hxLB.trans hxLC)), fun d hd => ?_⟩
   rw [hevC]
-  exact hrowsC (fun d' hd' => by
+  exact hrowsC (fun p hp => by rw [hevB]; exact hrecmap p hp)
+    (fun p hp => by
+      obtain ⟨raw, hr, h0⟩ := hmapping p hp
+      exact ⟨raw, hr.mono hxNB, h0⟩) (fun d' hd' => by
     rw [hevB]
     exact (hrowsA d' hd').mono hxNB hlwA.mem hlwB.mem hxLB rfl) d hd
 

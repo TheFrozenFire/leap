@@ -484,7 +484,7 @@ theorem reserved_recursor_names_loop_tables :
     obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
     refine ⟨hntO, fun K hK => ?_, hxk.trans hxkO, fun hgood => hgoodO fun rn hrn => ?_⟩
     · rw [hknO K hK]
-      rcases hget (toStr K) with he | ⟨d, hd, hdK⟩
+      rcases hget (toStr K) with he | ⟨d, hd, hdK, -⟩
       · exact he
       · exact absurd hdK.symm (recDisplay_safe hd (List.mem_append_left _ hK))
     · rw [Layered.Nbe.vec_push hpush, List.mem_append, List.mem_singleton] at hrn
