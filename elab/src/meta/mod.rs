@@ -2931,6 +2931,20 @@ impl Meta {
         self.points.push((self.trail.len(), Rc::downgrade(&p)));
         p
     }
+    /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
+    pub fn at_point(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none()
+            && self.trail.len() == s.trail
+            && self.floor_since(s) == s.trail
+            && self.mvars.len() == s.mvars as usize
+            && self.lmvars.len() == s.lmvars as usize
+            && self.user_names.ptr_eq(&s.user_names)
+            && self.postponed.len() == s.postponed.len()
+            && self.postponed.iter().zip(&s.postponed).all(|(a, b)| {
+                a.lhs == b.lhs && a.rhs == b.rhs && Rc::ptr_eq(&a.origin, &b.origin)
+            })
+    }
     /// Return to the state of `p`: restore the point it extends that the trail keeps and replay the entries since.
     /// Whether it replayed any: the trail then keeps the state, but not `p` itself.
     pub fn goto_point(&mut self, p: &Rc<Point>) -> bool {

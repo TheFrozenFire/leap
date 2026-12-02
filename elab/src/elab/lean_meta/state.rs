@@ -2121,10 +2121,22 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
             sync.level_indices.reserve(levels, lcounter, |i| el.m.undone_lmvar(i)))
     };
     let r = write_back_go(rt, m, roots)?;
-    let last = rt.host.sync.versions.last().expect("synchronized context");
-    if last.raw() != r.borrow().raw() {
-        record_now(rt, r.borrow())?;
-    }
+    // A version stands for the full native metavariable state, including metavariables not exported in Lean's
+    // `MetavarContext` (e.g. outer tactic metavariables assigned by `synthesizeSyntheticMVarsNoPostponing` inside
+    // a custom `term_elab`): if the engine moved away from `last.point` without modifying Lean's exported subset,
+    // give the caller a fresh `MetavarContext` wrapper so later syncs do not revert the unexported assignments.
+    let (el, sync) = rt.host.elab_and_sync();
+    let last = sync.versions.last().expect("synchronized context");
+    let changed = last.raw() != r.borrow().raw();
+    let meta_changed = !last.point.as_ref().is_some_and(|p| el.m.at_point(p))
+        || last.depth != el.m.mctx_depth() as usize;
+    let r = if changed || meta_changed {
+        let new = if changed { r } else { r.into_mut().into_obj() };
+        record_now(rt, new.borrow())?;
+        new
+    } else {
+        r
+    };
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
 }

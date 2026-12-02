@@ -54,3 +54,50 @@ theorem key_true (_h : False) : True := trivial
 
 example : True := by
   term_restore_drops_pending key_true (by contradiction)
+
+-- `SavedState.restore` (`restoreInfo := false`) allocates a fresh `Term.State` in `setInfoState`
+-- after `set s.elab`: restoring must still reinstate pending synthetic metavariables popped after `saveState`.
+open Lean Meta Elab Tactic in
+elab "term_restore_reinstates_pending" e:term : tactic => do
+  let mvarId ← getMainGoal
+  mvarId.withContext do
+    Term.withSynthesize do
+      let thm ← elabTerm e none true
+      let s ← Term.saveState
+      Term.synthesizeSyntheticMVarsNoPostponing
+      s.restore
+      let _ ← isDefEq (← mvarId.getType) (← inferType thm)
+      mvarId.assign thm
+
+example (n : ℕ) (h : n ≤ 5) : n ≤ 20 := by
+  term_restore_reinstates_pending key_le (by omega)
+
+-- Calling `Term.saveState` immediately after `withoutModifyingElabMetaStateWithInfo` (`set s`)
+-- must sync to the restored `Term.State` rather than overwriting it with discarded pending mvars.
+open Lean Meta Elab Tactic in
+elab "term_save_after_set" e:term : tactic => do
+  let mvarId ← getMainGoal
+  mvarId.withContext do
+    Term.withSynthesize do
+      Term.withoutModifyingElabMetaStateWithInfo do
+        let _ ← Term.elabTerm e none true
+      let _ ← Term.saveState
+    mvarId.assign (mkConst ``True.intro)
+
+example : True := by
+  term_save_after_set key_true (by contradiction)
+
+-- A custom `term_elab` calling `synthesizeSyntheticMVarsNoPostponing` can resolve an outer
+-- pending tactic metavariable that was not exported in the `term_elab`'s `MetavarContext` roots:
+-- `write_back` must record the updated engine state so returning from `runTerm` does not revert it.
+open Lean Elab Term in
+elab "synth_outer_pending_term" t:term : term <= expectedType => do
+  let e ← elabTermEnsuringType t expectedType
+  synthesizeSyntheticMVarsNoPostponing
+  instantiateMVars e
+
+def outerPendingPreserved (n : Nat) : Nat :=
+  if (⟨0, by decide⟩ : Fin 10).val = n then
+    synth_outer_pending_term (n + 1)
+  else
+    n

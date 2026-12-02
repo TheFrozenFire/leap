@@ -441,8 +441,9 @@ pub trait Core: 'static {
     fn restore(&mut self, s: Self::Saved);
     /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
     fn restore_preserving_zeta(&mut self, s: Self::Saved);
-    /// `Meta::point`, `Meta::goto_point`, `Point::saved`.
+    /// `Meta::point`, `Meta::at_point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
+    fn at_point(&self, p: &Self::Point) -> bool;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
@@ -1492,6 +1493,9 @@ impl Core for Meta {
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)
+    }
+    fn at_point(&self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
+        Meta::at_point(self, p)
     }
     fn goto_point(&mut self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
         Meta::goto_point(self, p)
