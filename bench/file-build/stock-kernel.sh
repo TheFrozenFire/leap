@@ -6,6 +6,7 @@
 # revision, toolchain and manifest, and this script and StockKernel.lean), which says when it is stale.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/../lean-version.sh"
 s=${SCRATCH:-$HOME/code/leap-scratch}
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 key() {
@@ -16,7 +17,7 @@ if [ "$1" = key ]; then key "$2"; exit; fi
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 shift
-lean=$HOME/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean
+lean=$HOME/.elan/toolchains/$LEAN_ELAN/bin/lean
 lib=$(mktemp -d)
 trap 'rm -rf "$lib"' EXIT
 cc -O2 -shared -fPIC -I"$(dirname "$(dirname "$lean")")/include" -o "$lib/libinstructions.so" "$here/../term-elab/instructions.c"
