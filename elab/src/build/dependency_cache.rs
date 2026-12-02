@@ -7,19 +7,23 @@
 //! that Mathlib, whatever it imports of it. What it holds is checked module by module: the user's cache takes a module's
 //! entry only under the module's own key (`build::user_cache`), so a module of other content builds from source. A
 //! module's index entry is under a key of the binary that built it, so an archive serves the binary of that identity:
-//! the one a release's install has. `LEAP_CACHE_URL` names the server, by default [`DEFAULT_URL`].
+//! the one a release's install has. `LEAP_CACHE_URL` names the server's directory of the binary's Lean version, by default
+//! [`default_url`]'s.
 use crate::artifact::Hash;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub(crate) const DEFAULT_URL: &str = "https://leap.mitscha-baude.at/cache";
+/// The release server's cache of the binary's Lean version: `https://leap.mitscha-baude.at/cache/LEAN`.
+fn default_url() -> String {
+    format!("https://leap.mitscha-baude.at/cache/{}", crate::cli::LEAN_VERSION)
+}
 
 /// The zstd window of an archive (`--long=27`): a decoder takes up to 128 MiB for it.
 const WINDOW_LOG: u32 = 27;
 
-/// The server: `LEAP_CACHE_URL`, else [`DEFAULT_URL`].
+/// The server's directory of the binary's Lean version: `LEAP_CACHE_URL`, else [`default_url`].
 pub(crate) fn url() -> String {
-    std::env::var("LEAP_CACHE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string()).trim_end_matches('/').to_string()
+    std::env::var("LEAP_CACHE_URL").unwrap_or_else(|_| default_url()).trim_end_matches('/').to_string()
 }
 
 /// How long a server's answer that it has no archive of a key stands.

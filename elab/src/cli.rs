@@ -30,7 +30,7 @@ use std::process::{Command, Stdio};
 
 /// The Lean toolchain leap builds with (`artifact`'s Lean version).
 const TOOLCHAIN: &str = "leanprover/lean4:v4.35.0";
-const LEAN_VERSION: &str = "4.35.0";
+pub(crate) const LEAN_VERSION: &str = "4.35.0";
 const LEAN_VERSION_TAG: &str = "4.35.0-leap";
 const LAKE_VERSION: &str = "5.0.0-leap";
 /// Stock Lean 4.35.0's githash, which its `.olean` files and the traces of Lake's builds with it hold.
