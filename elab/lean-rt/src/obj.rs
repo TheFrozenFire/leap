@@ -1579,6 +1579,17 @@ impl<'a, T> Ref<'a, T> {
         if is_scalar(self.0) { misuse("reading a tag", self.0); }
         unsafe { tag(self.0) }
     }
+    /// The value as a `U`, checked to be one in its outermost object: what it holds keeps its types unchecked.
+    pub fn downcast<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
+        U::shape(self.0, &mut crate::verified::Shapes::default())?;
+        Ok(Ref(self.0, std::marker::PhantomData))
+    }
+    /// The value as a `U`, checked to be one with all it holds, as far as their types are known: for values leap did
+    /// not make (images it did not write).
+    pub fn check_shape<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
+        crate::verified::Shapes::check::<U>(self.0)?;
+        Ok(Ref(self.0, std::marker::PhantomData))
+    }
     /// What the value is: a boxed scalar or the kind of object, read from its header.
     #[inline(always)]
     pub fn object_kind(self) -> ObjKind {

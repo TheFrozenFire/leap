@@ -30,6 +30,14 @@ pub struct Region {
     pub fingerprint: [u8; 32],
 }
 
+impl Region {
+    /// The root object, borrowed for the rest of the process: a mapped region is never unmapped.
+    pub fn root(&self) -> crate::obj::Ref<'static> {
+        // SAFETY: the region's root, mapped for the process's lifetime.
+        unsafe { crate::obj::Ref::from_raw(self.root) }
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
@@ -673,15 +681,16 @@ mod tests {
         let content = *blake3::hash(&entries.bytes).as_bytes();
         let r = map_section(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
         assert!(!holds_mutable_cells(&r));
+        let root = r.root();
+        let a = root.field(0);
+        assert_eq!(a.array_size(), 4);
+        assert!(a.array_get(0).same(root.field(1)));
+        assert_eq!(a.array_get(0).str(), "entry");
+        assert_eq!(a.array_get(2).str(), "handle");
+        assert_eq!(a.array_get(3).unbox(), 5);
+        assert!(a.is_persistent());
         unsafe {
-            let a = ctor_get(r.root, 0);
-            assert_eq!(array_size(a), 4);
-            assert_eq!(array_get(a, 0), ctor_get(r.root, 1));
-            assert_eq!(str_ref(array_get(a, 0)), "entry");
-            assert_eq!(mpz_value(array_get(a, 1)), num_bigint::BigInt::from(-1) << 100);
-            assert_eq!(str_ref(array_get(a, 2)), "handle");
-            assert_eq!(array_get(a, 3), bx(5));
-            assert_eq!(ref_count(a), 0);
+            assert_eq!(mpz_value(a.array_get(1).raw()), num_bigint::BigInt::from(-1) << 100);
             libc::munmap(r.begin as *mut libc::c_void, r.size);
         }
         std::fs::remove_dir_all(dir).unwrap();

@@ -91,11 +91,20 @@ impl Image {
         Ok(Image { parts })
     }
 
-    /// The root object of part `i`, where it now is.
-    pub fn root(&self, i: usize) -> O {
+    /// The root object of part `i`, where it now is, borrowed while the image lives.
+    pub fn root(&self, i: usize) -> crate::obj::Ref<'_> {
         let root = self.parts[i].root;
         let p = self.parts.iter().find(|p| root >= p.base && root < p.base + p.len).expect("a verified root");
-        (p.at() + (root - p.base)) as O
+        // SAFETY: an object of the image's parts, which live as long as `self`.
+        unsafe { crate::obj::Ref::from_raw((p.at() + (root - p.base)) as O) }
+    }
+    /// The root of part `i`, the `ModuleData` an `.olean` part holds, checked with all it holds.
+    pub fn module_data(&self, i: usize) -> Result<crate::obj::Ref<'_, crate::views::ModuleData>, String> {
+        self.root(i).check_shape::<crate::views::ModuleData>()
+    }
+    /// The image kept for the rest of the process: its objects never move or go, so a cache may key them by address.
+    pub fn into_immortal(self) -> &'static Image {
+        Box::leak(Box::new(self))
     }
 }
 
@@ -304,7 +313,7 @@ impl Shapes {
 
     /// Check that the value `o` of a verified image is a `T`, and so are the values it holds, as far as their types are
     /// known.
-    pub fn check<T: Shape>(o: O) -> Result<(), String> {
+    pub(crate) fn check<T: Shape>(o: O) -> Result<(), String> {
         let mut shapes = Shapes::default();
         shapes.queue::<T>(o);
         while let Some((o, check)) = shapes.todo.pop() { check(o, &mut shapes)?; }
@@ -433,14 +442,12 @@ mod tests {
         let bytes = image();
         let image = read(&dir, &bytes, lake_hash(&bytes)).unwrap();
         let root = image.root(0);
-        unsafe {
-            assert_eq!(tag(root), 1);
-            assert_eq!(str_ref(ctor_get(root, 0)), "Nat.succ_le ∀");
-            let array = ctor_get(root, 1);
-            assert_eq!(array_size(array), 2);
-            assert_eq!(array_get(array, 0), bx(7));
-            assert_eq!(array_get(array, 1), ctor_get(root, 0));
-        }
+        assert_eq!(root.tag(), 1);
+        assert_eq!(root.field(0).str(), "Nat.succ_le ∀");
+        let array = root.field(1);
+        assert_eq!(array.array_size(), 2);
+        assert_eq!(array.array_get(0).unbox(), 7);
+        assert!(array.array_get(1).same(root.field(0)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -528,7 +535,7 @@ mod tests {
                 match Image::read(&files, &TOOLCHAIN) {
                     Err(e) => refused.push(e.0),
                     Ok(image) => for i in 0..files.len() {
-                        if let Err(e) = Shapes::check::<crate::views::ModuleData>(image.root(i)) {
+                        if let Err(e) = image.module_data(i) {
                             refused.push(format!("{}: {e}", files[i].0.display()));
                         }
                     },
