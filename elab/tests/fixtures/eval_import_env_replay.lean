@@ -1,4 +1,5 @@
-import Lean
+import Lean.Elab.Tactic.BuiltinTactic
+import Lean.Meta.Eval
 
 open Lean Meta Elab Term
 
