@@ -698,7 +698,8 @@ locals `locals`; its fields are locals at or after `n0`. -/
 def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32)) (n0 np : Nat)
     (inds : List inductive.Ind) (levels : List U32) (pqs mqs : List (U32 × RawTerm))
     (cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))) (minor : U32)
-    (args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)) : Prop :=
+    (args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))
+    (op : List (U32 × RawTerm)) : Prop :=
   ∃ rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm),
     PeelRaw cr.2.1 np rbP ∧ OpenedRun nodes locals args.1.val fqs ∧ (∀ q ∈ fqs, n0 ≤ q.1.val) ∧
     FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
@@ -715,18 +716,30 @@ def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.V
           (.free mq.1))
         ((fqs.map fun q => RawTerm.free q.1).foldl .app
           ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const cr.1.d.name levels))))) ∧
-    (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ minorOpened fqs w zq, n0 ≤ q.1.val
+    (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ minorOpened fqs w zq, n0 ≤ q.1.val) ∧
+    op = minorOpened fqs w zq
 
 theorem MinorCert.mono {a b : verified_arena.Arena expr_ast.Node} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {n0 n0' np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32}
     {args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
-    (h : MinorCert a locals n0 np inds levels pqs mqs cr minor args) (hx : ArenaExtends a b)
+    {op : List (U32 × RawTerm)}
+    (h : MinorCert a locals n0 np inds levels pqs mqs cr minor args op) (hx : ArenaExtends a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) :
-    MinorCert b locals' n0' np inds levels pqs mqs cr minor args := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, h13, h14⟩ := h
+    MinorCert b locals' n0' np inds levels pqs mqs cr minor args op := by
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, h13, h14, h15⟩ := h
   exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4, h5, h6, h7,
-    h8, h8', h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, h13, fun q hq => le_trans hn (h14 q hq)⟩
+    h8, h8', h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, h13, fun q hq => le_trans hn (h14 q hq), h15⟩
+
+theorem minorOpened_le_last {fqs : List (U32 × RawTerm)} {w : List (RecRaw × (U32 × RawTerm))} {zq : U32 × RawTerm}
+    (h : (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val)) :
+    ∀ q ∈ minorOpened fqs w zq, q.1.val ≤ zq.1.val := by
+  intro q hq
+  unfold minorOpened at h hq
+  rw [List.pairwise_append] at h
+  rcases List.mem_append.mp hq with hq | hq
+  · exact le_of_lt (h.2.2 q hq zq (by simp))
+  · simp at hq; rw [hq]
 
 /-- A constructor with its shapes, and its type and shape readings. -/
 def CtorRaw (nodes : verified_arena.Arena expr_ast.Node) (x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize)))
@@ -753,8 +766,10 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
         (sliceRest iter.fst).length = (sliceRest iter.snd).length →
       ∃ G' newM newA, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         ms.val = minors.val ++ newM ∧ cas.val = ctor_args.val ++ newA ∧ newM.length = newA.length ∧
-        List.Forall₂ (fun cr ma => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck.en.locals.val.length
-          params.val.length inds.val levels.val pqs mqs cr ma.1 ma.2) crs (newM.zip newA) ∧
+        ∃ opens : List (List (U32 × RawTerm)), opens.length = newM.length ∧
+        List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck.en.locals.val.length
+          params.val.length inds.val levels.val pqs mqs cr x.1 x.2.1 x.2.2) crs (newM.zip (newA.zip opens)) ∧
+        opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
         ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) newM Mq ∧
           Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
   partial_induct inductive.minor_premises_loop
@@ -771,7 +786,8 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz] at hcr
     cases hcr
-    exact ⟨G, [], [], QuotePost.refl hinv ho, hmeta, by simp, by simp, rfl, .nil, [], .nil, .nil, fun _ hq => by cases hq⟩
+    exact ⟨G, [], [], QuotePost.refl hinv ho, hmeta, by simp, by simp, rfl, [], rfl, .nil, .nil, (fun _ hq => by cases hq),
+      [], .nil, .nil, fun _ hq => by cases hq⟩
   · rw [hfst, hsnd, List.zip_cons_cons] at hcr
     obtain ⟨cr, crs', rfl, hc, hcr'⟩ : ∃ cr crs', crs = cr :: crs' ∧ CtorRaw ck.en.t.scope.nodes (c, sv) cr ∧
         List.Forall₂ (CtorRaw ck.en.t.scope.nodes) ((sliceRest iter1.fst).zip (sliceRest iter1.snd)) crs' := by
@@ -795,18 +811,30 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hm1, hpeel, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
       hw, hrecs, hz, hzq, hord, hfr⟩ := minor_premise_ok hF hmp hinv ho hmeta hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh)
     have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
-    obtain ⟨G', newM, newA, hq', hm', hms, has, hlMA, hcerts, Mq, hMq, hMqo, hMqf⟩ :=
+    obtain ⟨G', newM, newA, hq', hm', hms, has, hlMA, opens, hlo, hcerts, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
       ih iter1 ck1 minors1 args1 _ h ms cas ck' rfl G1 Δ hq1.inv hq1.outer hm1 hne1 pqs
         (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals) mqs (hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
         crs' (hcr'.imp fun _ _ hc => hc.mono hq1.xN) hlen
     have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
       obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
+    have hzlt : zq.1.val < ck1.en.locals.val.length := hz.lt_len
     refine ⟨G', minor :: newM, (fields, recursive) :: newA, hq1.trans hq', hm',
       by rw [hms, Layered.Nbe.vec_push hm1v]; simp, by rw [has, Layered.Nbe.vec_push ha1v]; simp,
-      by simp [hlMA], .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (ArenaExtends.refl _) ⟨[], by simp⟩ hl01),
+      by simp [hlMA], minorOpened fqs w zq :: opens, by simp [hlo],
+      .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (ArenaExtends.refl _) ⟨[], by simp⟩ hl01), ?_, ?_,
       zq :: Mq, .cons (hz.grow hq'.xN hq'.locals) hMq, List.Pairwise.cons (fun q hq => ?_) hMqo, fun q hq => ?_⟩
     · exact MinorCert.mono ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, hpeel, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS,
-        htk, hw, hrecs, hz, hzq, hord, hfr⟩ hq'.xN hq'.locals (le_refl _)
+        htk, hw, hrecs, hz, hzq, hord, hfr, rfl⟩ hq'.xN hq'.locals (le_refl _)
+    · rw [List.flatten_cons, List.pairwise_append]
+      refine ⟨hord, hopw, fun a ha b hb => ?_⟩
+      have h1 := minorOpened_le_last hord a ha
+      have h2 := hopf b hb
+      omega
+    · intro q hq
+      rw [List.flatten_cons] at hq
+      rcases List.mem_append.mp hq with hq | hq
+      · exact hfr q hq
+      · exact le_trans hl01 (hopf q hq)
     · have := hz.lt_len
       have := hMqf q hq
       omega
@@ -829,8 +857,10 @@ theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors
     (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧ ms.val.length = cas.val.length ∧
-      List.Forall₂ (fun cr ma => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck.en.locals.val.length
-        params.val.length inds.val levels.val pqs mqs cr ma.1 ma.2) crs (ms.val.zip cas.val) ∧
+      ∃ opens : List (List (U32 × RawTerm)), opens.length = ms.val.length ∧
+      List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck.en.locals.val.length
+        params.val.length inds.val levels.val pqs mqs cr x.1 x.2.1 x.2.2) crs (ms.val.zip (cas.val.zip opens)) ∧
+      opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
       ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) ms.val Mq ∧
         Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
   unfold inductive.minor_premises at h
@@ -841,11 +871,12 @@ theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors
   simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
   cases Result.ok_injective hiter
-  obtain ⟨G', newM, newA, hq, hm, hms, has, hl, hc, Mq, hMq, hMqo, hMqf⟩ :=
+  obtain ⟨G', newM, newA, hq, hm, hms, has, hl, opens, hlo, hc, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
     minor_premises_loop_ok hF inds params levels motives _ _ _ _ _ h ms cas ck' rfl G Δ hinv ho hmeta hne pqs hps
       mqs hmq crs (by simpa [sliceRest] using hcr) (by simpa [sliceRest] using hlen)
   simp [alloc.vec.Vec.new] at hms has
-  exact ⟨G', hq, hm, by rw [hms, has, hl], by rw [hms, has]; exact hc, Mq, by rw [hms]; exact hMq, hMqo, hMqf⟩
+  exact ⟨G', hq, hm, by rw [hms, has, hl], opens, by rw [hms, hlo], by rw [hms, has]; exact hc, hopw, hopf, Mq,
+    by rw [hms]; exact hMq, hMqo, hMqf⟩
 
 #print axioms minor_premise_loop_ok
 #print axioms minor_premise_ok
