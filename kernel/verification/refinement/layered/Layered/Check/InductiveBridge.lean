@@ -346,7 +346,7 @@ theorem maxBound_le_of_avoids {W : World} {nodes : Nat → Option expr_ast.Node}
 
 /-! #### Exact `ExprDenotes` & `ExprProjTeleOK` Invariance under RawTerm Equality, Opening, and Closing -/
 
-private theorem rtd_bound_inv {nodes : Nat → Option expr_ast.Node} {e : U32} {k : Nat}
+theorem rtd_bound_inv {nodes : Nat → Option expr_ast.Node} {e : U32} {k : Nat}
     (h : RawTermDenotes nodes e (.bound k)) :
     ∃ idx : U32, nodes e.val = some (.Bound idx) ∧ idx.val = k := by
   generalize hr : RawTerm.bound k = r at h
@@ -354,7 +354,7 @@ private theorem rtd_bound_inv {nodes : Nat → Option expr_ast.Node} {e : U32} {
   | bound hc => cases hr; exact ⟨_, hc, rfl⟩
   | _ => cases hr
 
-private theorem rtd_const_inv {nodes : Nat → Option expr_ast.Node} {e nm : U32} {ls : List U32}
+theorem rtd_const_inv {nodes : Nat → Option expr_ast.Node} {e nm : U32} {ls : List U32}
     (h : RawTermDenotes nodes e (.const nm ls)) :
     ∃ us, nodes e.val = some (.Const nm us) ∧ Leap.EndStatement.UniverseArgs.toList us = ls := by
   generalize hr : RawTerm.const nm ls = r at h
@@ -362,7 +362,7 @@ private theorem rtd_const_inv {nodes : Nat → Option expr_ast.Node} {e nm : U32
   | const hc => cases hr; exact ⟨_, hc, rfl⟩
   | _ => cases hr
 
-private theorem rtd_natLit_inv {nodes : Nat → Option expr_ast.Node} {e : U32} {k : Nat}
+theorem rtd_natLit_inv {nodes : Nat → Option expr_ast.Node} {e : U32} {k : Nat}
     (h : RawTermDenotes nodes e (.natLit k)) :
     ∃ n, nodes e.val = some (.Nat n) ∧ n.val = k := by
   generalize hr : RawTerm.natLit k = r at h
@@ -370,7 +370,7 @@ private theorem rtd_natLit_inv {nodes : Nat → Option expr_ast.Node} {e : U32} 
   | natLit hc => cases hr; exact ⟨_, hc, rfl⟩
   | _ => cases hr
 
-private theorem exprProjTeleOK_proj_inv {ζ : Sigs} {E : Env ζ}
+theorem exprProjTeleOK_proj_inv {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node}
     {ι : IndSig} {η : Head ζ (.inductive ι)} {ℓ n : Nat}
