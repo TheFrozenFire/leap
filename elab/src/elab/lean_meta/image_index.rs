@@ -40,6 +40,19 @@ impl Location {
 
 type Directory = FxHashMap<Arc<str>, Vec<Location>>;
 
+#[derive(Serialize, Deserialize)]
+struct CachedIndex {
+    build_id: String,
+    /// Per-module `(ir.fingerprint, olean[2].fingerprint)` in module order, enabling prefix reuse
+    /// when a larger dependency set extends an earlier startup cache.
+    modules: Vec<([u8; 32], [u8; 32])>,
+    directory: Directory,
+}
+
+fn module_fingerprints(images: &Images, regions: &[[Region; 3]]) -> Vec<([u8; 32], [u8; 32])> {
+    images.modules().iter().zip(regions).map(|(m, parts)| (m.ir.fingerprint, parts[2].fingerprint)).collect()
+}
+
 fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
@@ -53,13 +66,10 @@ fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     h.finalize()
 }
 
-fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<ImageEntries> {
-    let (header, payload) = raw.split_at_checked(64)?;
-    if &header[..32] != key.as_bytes() || &header[32..] != blake3::hash(payload).as_bytes() { return None; }
-    let directory: Directory = bincode::deserialize(payload).ok()?;
+fn resolve_directory(directory: &Directory, regions: &[[Region; 3]]) -> Option<ImageEntries> {
     let mut indices = ImageEntries::default();
     for (name, entries) in directory {
-        let rows = indices.entry(name).or_default();
+        let rows = indices.entry(Arc::clone(name)).or_default();
         for loc in entries {
             let i = loc.module as usize;
             let array = loc.array(regions.get(i)?)?;
@@ -73,6 +83,67 @@ fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<Imag
     Some(indices)
 }
 
+fn decode_cached(raw: &[u8], expected_key: Option<blake3::Hash>) -> Option<CachedIndex> {
+    let (header, payload) = raw.split_at_checked(64)?;
+    if let Some(k) = expected_key
+        && &header[..32] != k.as_bytes()
+    {
+        return None;
+    }
+    if &header[32..] != blake3::hash(payload).as_bytes() {
+        return None;
+    }
+    let cached: CachedIndex = bincode::deserialize(payload).ok()?;
+    if cached.build_id != env!("LEAP_IMAGE_CACHE_ID") {
+        return None;
+    }
+    Some(cached)
+}
+
+fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<ImageEntries> {
+    let cached = decode_cached(raw, Some(key))?;
+    resolve_directory(&cached.directory, regions)
+}
+
+/// Candidate `olean-entries.bin` files across `search_dirs` (each dir itself and its immediate subdirectories).
+fn candidate_files(search_dirs: &[PathBuf], file_name: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for root in search_dirs {
+        let direct = root.join(file_name);
+        if direct.is_file() {
+            out.push(direct);
+        }
+        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path().join(file_name);
+            if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Find the longest cached prefix of `fps` across `search_dirs`, without touching any mapped module pages.
+fn find_best_prefix(search_dirs: &[PathBuf], fps: &[([u8; 32], [u8; 32])]) -> Option<(usize, Directory)> {
+    let mut best: Option<(usize, Directory)> = None;
+    for path in candidate_files(search_dirs, "olean-entries.bin") {
+        let Ok(raw) = std::fs::read(&path) else { continue };
+        let Some(cached) = decode_cached(&raw, None) else { continue };
+        let p = cached.modules.len();
+        if p == 0 || p > fps.len() || cached.modules.as_slice() != &fps[..p] {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(bp, _)| p > *bp) {
+            best = Some((p, cached.directory));
+            if p == fps.len() {
+                break;
+            }
+        }
+    }
+    best
+}
+
 /// The three module-system parts must be fresh mappings seen only by the read-only index scan.
 /// A displaced part can force pointer fixups even in later parts at their preferred addresses.
 unsafe fn release_scan_pages(parts: &[Region; 3]) {
@@ -84,14 +155,22 @@ unsafe fn release_scan_pages(parts: &[Region; 3]) {
 }
 
 /// Index the images' extension arrays from their startup cache (`super::startup_cache`, by the images and the code
-/// that reads them) or build the index there, and name the runtime's function directory cache next to it.
+/// that reads them) or extend the longest matching prefix cache, and name the runtime's function directory cache next to it.
 fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     let regions: Vec<_> = (0..images.modules().len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
     let key = key(images, &regions);
     let dir = super::startup_cache(&key);
     let path = dir.join("olean-entries.bin");
     let path = path.as_path();
+    let mut search_dirs = vec![super::cache_dir().join("startup")];
+    if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
+        let tc_startup = PathBuf::from(tc).join("startup");
+        if tc_startup.is_dir() {
+            search_dirs.push(tc_startup);
+        }
+    }
     images.registration_cache = Some((dir.join("ir-functions.bin"), key));
+    images.startup_search_dirs = search_dirs.clone();
     if let Ok(raw) = std::fs::read(path)
         && let Some(indices) = decode(&raw, key, &regions)
     {
@@ -99,24 +178,37 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         unsafe { images.set_entry_directory(indices); }
         return Ok(());
     }
-    let mut directory = Directory::default();
-    for (name, rows) in images.entry_directory()? {
-        let locations = directory.entry(name.clone()).or_default();
-        for &(i, arrays) in rows {
-            for (side, array) in arrays.into_iter().enumerate() {
-                if array.is_null() { continue; }
-                locations.push(Location::new(i, side == 1, &regions[i], array)
-                    .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?);
+    let fps = module_fingerprints(images, &regions);
+    let (prefix_len, mut directory) = find_best_prefix(&search_dirs, &fps).unwrap_or_else(|| (0, Directory::default()));
+    if prefix_len < images.modules().len() {
+        let scanned = images.scan_entries_range(prefix_len..images.modules().len())?;
+        for (name, rows) in &scanned {
+            let locations = directory.entry(name.clone()).or_default();
+            for &(i, arrays) in rows {
+                for (side, array) in arrays.into_iter().enumerate() {
+                    if array.is_null() { continue; }
+                    locations.push(Location::new(i, side == 1, &regions[i], array)
+                        .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?);
+                }
+            }
+        }
+        // Only the module system has separate .olean parts opened by this scan.
+        for (module, parts) in images.modules()[prefix_len..].iter().zip(&regions[prefix_len..]) {
+            if module.ir_sig.is_some() {
+                unsafe { release_scan_pages(parts); }
             }
         }
     }
-    // Only the module system has separate .olean parts opened by this scan.
-    for (module, parts) in images.modules().iter().zip(&regions) {
-        if module.ir_sig.is_some() {
-            unsafe { release_scan_pages(parts); }
-        }
+    if let Some(indices) = resolve_directory(&directory, &regions) {
+        // SAFETY: resolve_directory resolves all entries to the permanent mapped regions.
+        unsafe { images.set_entry_directory(indices); }
     }
-    let payload = bincode::serialize(&directory).expect("serialize imported entry index");
+    let cached = CachedIndex {
+        build_id: env!("LEAP_IMAGE_CACHE_ID").to_string(),
+        modules: fps,
+        directory,
+    };
+    let payload = bincode::serialize(&cached).expect("serialize imported entry index");
     // A pruning process may have removed the directory meanwhile: the next process then builds the index again.
     match crate::env::replace_parts(path, &[key.as_bytes(), blake3::hash(&payload).as_bytes(), &payload]) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -169,7 +261,8 @@ mod tests {
         let serialize = |offset| {
             let loc = Location { offset, ..loc };
             let entries = Directory::from_iter([("ext".into(), vec![loc])]);
-            let data = bincode::serialize(&entries).unwrap();
+            let cached = CachedIndex { build_id: env!("LEAP_IMAGE_CACHE_ID").to_string(), modules: vec![([0; 32], [0; 32])], directory: entries };
+            let data = bincode::serialize(&cached).unwrap();
             [key.as_bytes().as_slice(), blake3::hash(&data).as_bytes(), &data].concat()
         };
         let mut raw = serialize(128);

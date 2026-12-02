@@ -601,12 +601,12 @@ impl QLog {
             self.scope = Some(scope);
         }
         for c in m.aux.iter().skip(self.n_aux) {
-            let (value, kind) = match c.kind {
-                Kind::Def { value, hints: Hints::Opaque, .. } => (value, 0),
-                Kind::Def { value, hints: Hints::Abbrev, .. } => (value, 1),
-                Kind::Def { value, hints: Hints::Regular(h), .. } => (value, 2 + h as u64),
-                Kind::Thm { value, .. } => (value, u64::MAX),
-                Kind::Opaque { value, .. } => (value, u64::MAX - 1),
+            let (value, kind) = match &c.kind {
+                Kind::Def { value, hints: Hints::Opaque, .. } => (*value, 0),
+                Kind::Def { value, hints: Hints::Abbrev, .. } => (*value, 1),
+                Kind::Def { value, hints: Hints::Regular(h), .. } => (*value, 2 + *h as u64),
+                Kind::Thm { value, .. } => (value.expect_ready(), u64::MAX),
+                Kind::Opaque { value, .. } => (*value, u64::MAX - 1),
                 // The type stands in for the value an axiom lacks.
                 Kind::Axiom => (c.ty, u64::MAX - 2),
                 _ => panic!("query log: an auxiliary declaration is a definition, theorem, opaque constant or axiom"),
@@ -1419,7 +1419,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let kind = match d.u() {
                 0 => Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false },
                 1 => Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false },
-                u64::MAX => Kind::Thm { value, all: Block::Alone },
+                u64::MAX => Kind::Thm { value: value.into(), all: Block::Alone },
                 k if k == u64::MAX - 1 => Kind::Opaque { value, all: Block::Alone },
                 k if k == u64::MAX - 2 => Kind::Axiom,
                 h => Kind::Def { value, hints: Hints::Regular((h - 2) as u32), all: Block::Alone, partial: false },

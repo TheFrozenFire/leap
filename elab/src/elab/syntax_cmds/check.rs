@@ -65,7 +65,7 @@ impl Host for Checker<'_> {
         if self.hidden.contains(&n) {
             return None;
         }
-        self.e.m.env.get(n)
+        self.e.m.env.get(&self.e.m.st, n)
     }
     fn finish_syntax(&mut self, out: &mut Out) -> R<()> {
         for (c, _) in &out.consts {
@@ -178,7 +178,7 @@ fn module_consts(e: &mut Elab<crate::meta::Meta>, lo: usize, hi: usize) -> FxHas
         let n = Name(i);
         if let Some(pos) = e.m.env.index_of(n)
             && (lo..hi).contains(&pos)
-            && let E::Const(t, _) = e.m.st.get(e.m.env.at(pos).ty)
+            && let E::Const(t, _) = e.m.st.get(e.m.env.at(&e.m.st, pos).ty)
             && types.contains(&t)
         {
             out.insert(n);
@@ -215,7 +215,7 @@ fn module_consts(e: &mut Elab<crate::meta::Meta>, lo: usize, hi: usize) -> FxHas
 
 /// Whether a produced constant is stock's: same type, value, hints and universe parameters.
 fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
-    let Some(stock) = e.m.env.get(ours.name) else { return Err("no stock constant of that name".into()) };
+    let Some(stock) = e.m.env.get(&e.m.st, ours.name) else { return Err("no stock constant of that name".into()) };
     if stock.ty != ours.ty {
         return Err("type".into());
     }

@@ -150,7 +150,7 @@ impl<C: Core> Elab<C> {
         let message = "Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`";
         let Some(suffix) = ident.ident_name().filter(|n| !n.is_anon()) else { return err(message) };
         let names = &self.m.st_ref().names;
-        let mut candidates: Vec<_> = self.m.env().since(0).chain(self.m.aux_constants()).map(|c| c.name)
+        let mut candidates: Vec<_> = self.m.env().names_since(0).chain(self.m.aux_constants().map(|c| c.name))
             .filter(|&n| self.name_is_suffix_of(suffix, n) && !names.is_private(n))
             .filter(|&n| self.m.find(n).is_some() && (matches!(self.m.const_kind(n), Some(Kind::Ctor { .. })) || self.has_match_pattern_attr(n)))
             .collect();

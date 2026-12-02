@@ -375,7 +375,7 @@ impl<C: Core> Elab<C> {
         let env = self.m.env();
         let names = &self.m.st_ref().names;
         let mut seen = rustc_hash::FxHashSet::default();
-        let candidates: Vec<_> = env.since(env.imported_len()).filter_map(|c| {
+        let candidates: Vec<_> = env.since(self.m.st_ref(), env.imported_len()).filter_map(|c| {
             let n = c.name;
             if !matches!(c.kind, crate::env::Kind::Def { .. }) || self.m.module_of(n).is_some()
                 || self.m.info().red(n) == crate::info::Red::InstanceReducible
@@ -414,7 +414,7 @@ impl<C: Core> Elab<C> {
     fn original_kind_is_def(&mut self, c: Name) -> bool {
         let is_def = |k: &crate::env::Kind| matches!(k, crate::env::Kind::Def { .. });
         match self.m.find(c).map(|ci| ci.kind.clone()) {
-            Some(crate::env::Kind::Axiom) => self.m.env().get(c).is_some_and(|o| is_def(&o.kind)),
+            Some(crate::env::Kind::Axiom) => self.m.env_get(c).is_some_and(|o| is_def(&o.kind)),
             Some(k) => is_def(&k),
             None => false,
         }

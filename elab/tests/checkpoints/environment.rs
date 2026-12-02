@@ -404,7 +404,7 @@ fn lanes_build_each_module_once() {
     let hashes = artifacts(&out);
     assert_eq!(artifacts(&sequential), hashes);
     for (module, hash) in hashes {
-        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        let path = PathBuf::from("artifacts").join(format!("{hash}.oleap"));
         assert_eq!(std::fs::read(sequential.join(&path)).unwrap(), std::fs::read(out.join(path)).unwrap(), "{module}");
     }
 }
@@ -756,9 +756,53 @@ fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
     let hashes = artifacts(&restaged);
     assert_eq!(artifacts(&unrestaged), hashes);
     for (module, hash) in hashes {
-        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        let path = PathBuf::from("artifacts").join(format!("{hash}.oleap"));
         assert_eq!(std::fs::read(unrestaged.join(&path)).unwrap(), std::fs::read(restaged.join(path)).unwrap(), "{module}");
     }
+}
+
+/// Restoring a module artifact in a lanes build keeps imported theorem proofs lazy (`K_THM_VAL`) and
+/// materializes the exact proof expression when Lean meta code projects `TheoremVal.value`.
+#[test]
+fn restored_artifact_materializes_lazy_theorem_proof_on_value_projection() {
+    let producer = "\
+theorem lazy_proof_thm (a b : Nat) (h : a = b) : b = a := Eq.symm h
+";
+    let consumer = "\
+import CompPoly.Data.Bytes.Bias
+import Lean
+
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let some (.thmInfo val) := env.find? `lazy_proof_thm
+    | throwError \"missing lazy_proof_thm\"
+  unless val.levelParams.isEmpty do
+    throwError \"unexpected levelParams\"
+  -- Projecting `val.value` forces the lazy `K_THM_VAL` handle to decode the proof from the mapped `.oleap`.
+  let proof := val.value
+  let mut hasSymm := false
+  for c in proof.getUsedConstants do
+    if c == ``Eq.symm then hasSymm := true
+  unless hasSymm do
+    throwError \"materialized theorem proof missing Eq.symm: {proof}\"
+  -- Add a renamed theorem using the materialized proof so the kernel also checks it.
+  liftCoreM <| addDecl <| .thmDecl {
+    name := `lazy_proof_thm_copy
+    levelParams := val.levelParams
+    type := val.type
+    value := proof
+  }
+
+example (x y : Nat) (h : x = y) : y = x := lazy_proof_thm_copy x y h
+";
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", producer),
+        ("CompPoly", consumer),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    assert_eq!(statuses(&out, &stderr).len(), 2, "{stderr}");
 }
 
 /// A module sees the initializers of its import closure alone. In one lane, a module built after a sibling it does not

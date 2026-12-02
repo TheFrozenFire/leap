@@ -154,6 +154,7 @@ pub trait Host: NsScope {
     fn names_mut(&mut self) -> &mut Names;
     fn ex(&self) -> &Exprs;
     fn env(&self) -> &Env;
+    fn env_get(&self, n: Name) -> Option<&crate::env::Const>;
     /// Lean's `resolveGlobalName` in the host's scope with exporting unset (`resolveParserName (unsetExporting :=
     /// true)`), the namespaces `opened` (an enclosing `open … in`) opened last.
     fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)>;
@@ -201,6 +202,9 @@ impl Host for Plain<'_> {
     fn env(&self) -> &Env {
         self.env
     }
+    fn env_get(&self, n: Name) -> Option<&crate::env::Const> {
+        self.env.get_eager(n)
+    }
     /// The namespace scope's `open`s only: no aliases, `protected` names or private names.
     fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
         let opens = Rc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
@@ -213,6 +217,40 @@ impl Host for Plain<'_> {
     }
     fn lean_eval(&mut self, parser: LeanParser, _: &[Pid], _: &mut Graph) -> R<(u32, PInfo)> {
         Err(format!("parser {} is written in Lean, which does not run here", self.names.display(parser.name())))
+    }
+    fn lean_run(&mut self, _: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> R<()> {
+        Err("parsers written in Lean do not run here".into())
+    }
+}
+
+/// Like [`Plain`], backed by a full [`crate::env::Store`] so lazy artifact-mapped constants can decode on demand.
+pub struct PlainStore<'a> {
+    pub st: &'a mut crate::env::Store,
+    pub env: &'a Env,
+    pub ns: &'a dyn NsScope,
+}
+
+impl NsScope for PlainStore<'_> {
+    fn current(&self) -> Name { self.ns.current() }
+    fn opened(&self) -> Vec<Name> { self.ns.opened() }
+    fn is_namespace(&self, n: Name) -> bool { self.ns.is_namespace(n) }
+}
+
+impl Host for PlainStore<'_> {
+    fn names(&self) -> &Names { &self.st.names }
+    fn names_mut(&mut self) -> &mut Names { &mut self.st.names }
+    fn ex(&self) -> &Exprs { &self.st.ex }
+    fn env(&self) -> &Env { self.env }
+    fn env_get(&self, n: Name) -> Option<&crate::env::Const> { self.env.get(self.st, n) }
+    fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        let opens = Rc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
+        let current = self.ns.current();
+        let mut g = crate::elab::resolve::EnvNames { names: &mut self.st.names, env: self.env, info: None, private_modules: Vec::new(), opens };
+        crate::elab::resolve::resolve_global_name(&mut g, current, id)
+    }
+    fn runs_lean(&self) -> bool { false }
+    fn lean_eval(&mut self, parser: LeanParser, _: &[Pid], _: &mut Graph) -> R<(u32, PInfo)> {
+        Err(format!("parser {} is written in Lean, which does not run here", self.st.names.display(parser.name())))
     }
     fn lean_run(&mut self, _: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> R<()> {
         Err("parsers written in Lean do not run here".into())
@@ -271,6 +309,12 @@ impl<'a> Src<'a> {
         match self.boot {
             Some((_, env)) if self.builtin => env,
             _ => self.host.env(),
+        }
+    }
+    pub fn env_get(&self, n: Name) -> Option<&crate::env::Const> {
+        match self.boot {
+            Some((_, env)) if self.builtin => env.get_eager(n),
+            _ => self.host.env_get(n),
         }
     }
     /// The namespace scope names resolve in.
@@ -391,7 +435,7 @@ impl Parsers {
         let mut ps = Parsers::empty(src.names_mut());
         for d in export.builtin["inits"].as_array().expect("inits") {
             let d = name_in(src.names_mut(), d);
-            let v = src.env().get(d).and_then(|c| c.value()).unwrap_or_else(|| panic!("initializer {} not in the environment", src.names().display(d)));
+            let v = src.env_get(d).and_then(|c| c.ready_value()).unwrap_or_else(|| panic!("initializer {} not in the environment", src.names().display(d)));
             let mut regs = Vec::new();
             ps.registrations(src, v, &mut regs);
             for (head, args) in regs {
@@ -563,10 +607,10 @@ impl Parsers {
             return Ok(r);
         }
         self.read_cats.extend(cats.iter().copied());
-        let (in_boot, cty, val) = match src.env().get(decl) {
-            Some(c) => (false, c.ty, c.value()),
-            None => match src.boot().and_then(|(_, benv)| benv.get(decl)) {
-                Some(c) => (true, c.ty, c.value()),
+        let (in_boot, cty, val) = match src.env_get(decl) {
+            Some(c) => (false, c.ty, c.ready_value()),
+            None => match src.boot().and_then(|(_, benv)| benv.get_eager(decl)) {
+                Some(c) => (true, c.ty, c.ready_value()),
                 None => return Err(format!("unknown parser {}", src.names().display(decl))),
             },
         };
