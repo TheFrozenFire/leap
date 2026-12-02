@@ -130,7 +130,7 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
       · have hp : (alloc.vec.Vec.deref eqc.params).val = eqc.params.val := by
           simp [alloc.vec.Vec.deref, Slice.from_val]
         rw [hp, ← hEq] at hmap
-        convert hmap using 1
+        convert hmap.mono (fun _ _ h => h.1) using 1
         unfold eqReflRaw; qclose
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       simp at h

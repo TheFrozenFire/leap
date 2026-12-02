@@ -6,14 +6,14 @@ import Layered.Nbe.LevelPrimitiveBE
 # Level Instantiation (`term.rs`: `instantiate_levels`)
 
 `Terms::instantiate_levels e ps us` substitutes the universe parameters `ps` by the levels `us` in
-every level of `e`. On raw terms its effect is `RawLvlMap (LevelSubst …)`: the term with each level
+every level of `e`. On raw terms its effect is `RawLvlMap (LevelMapped …)`: the term with each level
 handle replaced by a handle of the substituted level.
 -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
-open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
+open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical Metalean
 
 namespace Layered.Check
 
@@ -27,6 +27,163 @@ theorem LevelSubst.mono {a b : Nat → Option level_ast.Univ}
     (h : LevelSubst a ps vals l l') : LevelSubst b ps vals l l' := by
   obtain ⟨lv, h1, h2⟩ := h
   exact ⟨lv, h1.mono hx, h2.mono hx⟩
+
+theorem rawUnivDenotes_fmono {a b : Nat → Option level_ast.Univ}
+    (hx : ∀ i x, a i = some x → b i = some x) {ps : List U32} {hps : ps.Nodup} {l : U32}
+    {r : RawLevel ps.length} (h : RawUnivDenotes a ps hps l r) : RawUnivDenotes b ps hps l r := by
+  induction h with
+  | zero hc => exact .zero (hx _ _ hc)
+  | param hc hp => exact .param (hx _ _ hc) hp
+  | succ hc _ ih => exact .succ (hx _ _ hc) ih
+  | max hc _ _ iha ihb => exact .max (hx _ _ hc) iha ihb
+  | imax hc _ _ iha ihb => exact .imax (hx _ _ hc) iha ihb
+
+/-- A reading over a larger table of a handle a well-formed arena holds is a reading over the arena. -/
+theorem rawUnivDenotes_down {A : verified_arena.Arena level_ast.Univ} (hw : LevelArenaWF A)
+    {levels : Nat → Option level_ast.Univ} (hx : ∀ i x, arenaCell A i = some x → levels i = some x)
+    {ps : List U32} {hps : ps.Nodup} {l : U32} {r : RawLevel ps.length}
+    (h : RawUnivDenotes levels ps hps l r) (hl : l.val < arenaLen A) : RawUnivDenotes (arenaCell A) ps hps l r := by
+  have cell : ∀ (l : U32) (c : level_ast.Univ), levels l.val = some c → l.val < arenaLen A →
+      arenaCell A l.val = some c := fun l c hc hl => by
+    obtain ⟨x, hx0⟩ : ∃ x, arenaCell A l.val = some x := by
+      rw [arenaCell_eq_append hw.mem]
+      refine ⟨_, List.getElem?_eq_getElem ?_⟩
+      unfold arenaLen at hl
+      simp only [List.length_append, ← hw.mem.baseLen]
+      exact hl
+    have := hx _ _ hx0
+    rw [hc] at this
+    cases this
+    exact hx0
+  induction h with
+  | zero hc => exact .zero (cell _ _ hc hl)
+  | param hc hp => exact .param (cell _ _ hc hl) hp
+  | succ hc _ ih =>
+    have hc' := cell _ _ hc hl
+    have hear : _ < _ := hw.earlier _ _ hc'
+    exact .succ hc' (ih (by omega))
+  | max hc _ _ iha ihb =>
+    have hc' := cell _ _ hc hl
+    obtain ⟨h1, h2⟩ : _ ∧ _ := hw.earlier _ _ hc'
+    exact .max hc' (iha (by omega)) (ihb (by omega))
+  | imax hc _ _ iha ihb =>
+    have hc' := cell _ _ hc hl
+    obtain ⟨h1, h2⟩ : _ ∧ _ := hw.earlier _ _ hc'
+    exact .imax hc' (iha (by omega)) (ihb (by omega))
+
+/-- A reading over `ps` reads over `qs` when every parameter of `ps` is one of `qs` and `σ` renames it
+so. -/
+theorem rawUnivDenotes_rename {levels : Nat → Option level_ast.Univ} {ps qs : List U32} {hps : ps.Nodup}
+    {hqs : qs.Nodup} {σ : Param ps.length → Level qs.length}
+    (hσ : ∀ i : Fin ps.length, ∃ j : Fin qs.length, qs[j] = ps[i] ∧ σ i = Level.param j) {l : U32}
+    {r : RawLevel ps.length} (h : RawUnivDenotes levels ps hps l r) :
+    ∃ r', RawUnivDenotes levels qs hqs l r' ∧ (⟦r'⟧ : Level qs.length) = (⟦r⟧ : Level ps.length){σ} := by
+  induction h with
+  | zero hc => exact ⟨.zero, .zero hc, rfl⟩
+  | @param _ p i hc hp =>
+    obtain ⟨j, hj, hσj⟩ := hσ i
+    exact ⟨.param j, .param hc (hj.trans hp), hσj.symm⟩
+  | succ hc _ ih =>
+    obtain ⟨a', ha', he⟩ := ih
+    refine ⟨.succ a', .succ hc ha', ?_⟩
+    change Level.succ ⟦a'⟧ = (Level.succ ⟦_⟧){σ}
+    rw [Level.inst_succ, he]
+  | max hc _ _ iha ihb =>
+    obtain ⟨a', ha', hea⟩ := iha
+    obtain ⟨b', hb', heb⟩ := ihb
+    refine ⟨.max a' b', .max hc ha' hb', ?_⟩
+    change Level.max ⟦a'⟧ ⟦b'⟧ = (Level.max ⟦_⟧ ⟦_⟧){σ}
+    rw [hea, heb]
+    rfl
+  | imax hc _ _ iha ihb =>
+    obtain ⟨a', ha', hea⟩ := iha
+    obtain ⟨b', hb', heb⟩ := ihb
+    refine ⟨.imax a' b', .imax hc ha' hb', ?_⟩
+    change Level.imax ⟦a'⟧ ⟦b'⟧ = (Level.imax ⟦_⟧ ⟦_⟧){σ}
+    rw [Level.inst_imax, hea, heb]
+
+/-- A reading over `ps` of a level without parameters reads over any `qs`, as its instantiation. -/
+theorem rawUnivDenotes_closed {levels : Nat → Option level_ast.Univ} {ps qs : List U32} {hps : ps.Nodup}
+    {hqs : qs.Nodup} {σ : Param ps.length → Level qs.length} {l : U32} {r : RawLevel ps.length}
+    (h : RawUnivDenotes levels ps hps l r) (hc : LevelClosedA levels l) :
+    ∃ r', RawUnivDenotes levels qs hqs l r' ∧ (⟦r'⟧ : Level qs.length) = (⟦r⟧ : Level ps.length){σ} := by
+  induction h with
+  | zero hz => exact ⟨.zero, .zero hz, rfl⟩
+  | param hc0 _ => cases hc <;> simp_all
+  | @succ _ a0 _ hc0 _ ih =>
+    have ha : LevelClosedA levels a0 := by
+      cases hc with
+      | succ hc1 ha => rw [hc0] at hc1; cases hc1; exact ha
+      | _ => simp_all
+    obtain ⟨a', ha', he⟩ := ih ha
+    refine ⟨.succ a', .succ hc0 ha', ?_⟩
+    change Level.succ ⟦a'⟧ = (Level.succ ⟦_⟧){σ}
+    rw [Level.inst_succ, he]
+  | @max _ a0 b0 _ _ hc0 _ _ iha ihb =>
+    have hab : LevelClosedA levels a0 ∧ LevelClosedA levels b0 := by
+      cases hc with
+      | max hc1 ha hb => rw [hc0] at hc1; cases hc1; exact ⟨ha, hb⟩
+      | _ => simp_all
+    obtain ⟨a', ha', hea⟩ := iha hab.1
+    obtain ⟨b', hb', heb⟩ := ihb hab.2
+    refine ⟨.max a' b', .max hc0 ha' hb', ?_⟩
+    change Level.max ⟦a'⟧ ⟦b'⟧ = (Level.max ⟦_⟧ ⟦_⟧){σ}
+    rw [hea, heb]
+    rfl
+  | @imax _ a0 b0 _ _ hc0 _ _ iha ihb =>
+    have hab : LevelClosedA levels a0 ∧ LevelClosedA levels b0 := by
+      cases hc with
+      | imax hc1 ha hb => rw [hc0] at hc1; cases hc1; exact ⟨ha, hb⟩
+      | _ => simp_all
+    obtain ⟨a', ha', hea⟩ := iha hab.1
+    obtain ⟨b', hb', heb⟩ := ihb hab.2
+    refine ⟨.imax a' b', .imax hc0 ha' hb', ?_⟩
+    change Level.imax ⟦a'⟧ ⟦b'⟧ = (Level.imax ⟦_⟧ ⟦_⟧){σ}
+    rw [Level.inst_imax, hea, heb]
+
+/-- Level handle `l'` denotes the level `l` denotes over the parameters `ps`, instantiated at what the
+levels `us` denote, over every parameter list `qs` over which the `us` denote. The readings of `l` and
+the `us` are taken in a well-formed arena that holds them and that `levels` extends. -/
+def LevelInst (levels : Nat → Option level_ast.Univ) (ps us : List U32) (l l' : U32) : Prop :=
+  ∃ L0 : verified_arena.Arena level_ast.Univ, LevelArenaWF L0 ∧
+    (∀ i x, arenaCell L0 i = some x → levels i = some x) ∧ l.val < arenaLen L0 ∧
+    (∀ u ∈ us, u.val < arenaLen L0) ∧
+    ∀ (qs : List U32) (hqs : qs.Nodup) (hps : ps.Nodup) (σ : Param ps.length → Level qs.length),
+      (∀ (i : Fin ps.length) (hi : i.val < us.length),
+        UnivDenotes (arenaCell L0) qs hqs (us[i.val]'hi) (σ i)) →
+      ∀ lv, UnivDenotes (arenaCell L0) ps hps l lv → UnivDenotes levels qs hqs l' (lv{σ})
+
+theorem LevelInst.mono {a b : Nat → Option level_ast.Univ}
+    (hx : ∀ i x, a i = some x → b i = some x) {ps us : List U32} {l l' : U32}
+    (h : LevelInst a ps us l l') : LevelInst b ps us l l' := by
+  obtain ⟨L0, hw, hx0, hl, hus, hd⟩ := h
+  refine ⟨L0, hw, fun i x h => hx i x (hx0 i x h), hl, hus, fun qs hqs hps σ hσ lv hlv => ?_⟩
+  obtain ⟨r, hr, he⟩ := hd qs hqs hps σ hσ lv hlv
+  exact ⟨r, rawUnivDenotes_fmono hx hr, he⟩
+
+/-- A substituted level denotes the instantiation of what its source denotes. -/
+theorem LevelInst.apply {levels : Nat → Option level_ast.Univ} {ps us : List U32} {l l' : U32}
+    (h : LevelInst levels ps us l l') {qs : List U32} {hqs : qs.Nodup} {hps : ps.Nodup}
+    {σ : Param ps.length → Level qs.length}
+    (hus : ∀ (i : Fin ps.length) (hi : i.val < us.length), UnivDenotes levels qs hqs (us[i.val]'hi) (σ i))
+    {lv : Level ps.length} (hl : UnivDenotes levels ps hps l lv) : UnivDenotes levels qs hqs l' (lv{σ}) := by
+  obtain ⟨L0, hw, hx, hlt, husl, hd⟩ := h
+  refine hd qs hqs hps σ (fun i hi => ?_) lv ?_
+  · obtain ⟨r, hr, he⟩ := hus i hi
+    exact ⟨r, rawUnivDenotes_down hw hx hr (husl _ (List.getElem_mem hi)), he⟩
+  · obtain ⟨r, hr, he⟩ := hl
+    exact ⟨r, rawUnivDenotes_down hw hx hr hlt, he⟩
+
+/-- Level handle `l'` is `l` with the parameters `ps` substituted by the levels `us`, which evaluate as
+`vals`: semantically (`LevelSubst`) and as readings over parameter lists (`LevelInst`). -/
+def LevelMapped (levels : Nat → Option level_ast.Univ) (ps us : List U32) (vals : List Lvl)
+    (l l' : U32) : Prop :=
+  LevelSubst levels ps vals l l' ∧ LevelInst levels ps us l l'
+
+theorem LevelMapped.mono {a b : Nat → Option level_ast.Univ}
+    (hx : ∀ i x, a i = some x → b i = some x) {ps us : List U32} {vals : List Lvl} {l l' : U32}
+    (h : LevelMapped a ps us vals l l') : LevelMapped b ps us vals l l' :=
+  ⟨h.1.mono hx, h.2.mono hx⟩
 
 /-- Two raw terms equal up to the level-handle relation `R`. -/
 inductive RawLvlMap (R : U32 → U32 → Prop) : RawTerm → RawTerm → Prop where
@@ -59,32 +216,68 @@ theorem RawLvlMap.mono {R R' : U32 → U32 → Prop} (hR : ∀ l l', R l l' → 
   | natLit => exact .natLit
   | strLit => exact .strLit
 
-/-- A term whose levels are closed is unchanged by any level substitution. -/
-theorem RawLvlMap.refl_closed {levels : Nat → Option level_ast.Univ} {ps : List U32} {vals : List Lvl} :
-    ∀ (t : RawTerm), t.LevelsOK (LevelClosedA levels) → RawLvlMap (LevelSubst levels ps vals) t t
+/-- A term each of whose levels relates to itself relates to itself. -/
+theorem RawLvlMap.refl_of {R : U32 → U32 → Prop} {P : U32 → Prop} (hP : ∀ l, P l → R l l) :
+    ∀ (t : RawTerm), t.LevelsOK P → RawLvlMap R t t
   | .bound _, _ => .bound
   | .free _, _ => .free
   | .natLit _, _ => .natLit
   | .strLit _, _ => .strLit
-  | .sort l, h => .sort (by
-      obtain ⟨u, hu, ha⟩ := closed_eval h
-      refine ⟨u, hu, ?_⟩
-      have : (fun φ => u (substOf ps vals φ)) = u := funext fun φ => ha _ _ (fun _ h => by cases h)
-      rw [this]; exact hu)
+  | .sort l, h => .sort (hP l h)
   | .const _ ls, h => .const (by
       induction ls with
       | nil => exact .nil
-      | cons l ls ih =>
-        refine .cons ?_ (ih (fun x hx => h x (.tail _ hx)))
-        obtain ⟨u, hu, ha⟩ := closed_eval (h l (.head _))
-        refine ⟨u, hu, ?_⟩
-        have : (fun φ => u (substOf ps vals φ)) = u := funext fun φ => ha _ _ (fun _ h => by cases h)
-        rw [this]; exact hu)
-  | .app f a, h => .app (refl_closed f h.1) (refl_closed a h.2)
-  | .lam f a, h => .lam (refl_closed f h.1) (refl_closed a h.2)
-  | .pi f a, h => .pi (refl_closed f h.1) (refl_closed a h.2)
-  | .letE t v b, h => .letE (refl_closed t h.1) (refl_closed v h.2.1) (refl_closed b h.2.2)
-  | .proj _ _ s, h => .proj (refl_closed s h)
+      | cons l ls ih => exact .cons (hP l (h l (.head _))) (ih (fun x hx => h x (.tail _ hx))))
+  | .app f a, h => .app (refl_of hP f h.1) (refl_of hP a h.2)
+  | .lam f a, h => .lam (refl_of hP f h.1) (refl_of hP a h.2)
+  | .pi f a, h => .pi (refl_of hP f h.1) (refl_of hP a h.2)
+  | .letE t v b, h => .letE (refl_of hP t h.1) (refl_of hP v h.2.1) (refl_of hP b h.2.2)
+  | .proj _ _ s, h => .proj (refl_of hP s h)
+
+theorem _root_.Leap.Refinement.Terms.RawTerm.LevelsOK.and {P Q : U32 → Prop} :
+    ∀ (t : RawTerm), t.LevelsOK P → t.LevelsOK Q → t.LevelsOK (fun l => P l ∧ Q l)
+  | .sort _, h, h' => ⟨h, h'⟩
+  | .const _ _, h, h' => fun l hl => ⟨h l hl, h' l hl⟩
+  | .app f a, h, h' => ⟨and f h.1 h'.1, and a h.2 h'.2⟩
+  | .lam f a, h, h' => ⟨and f h.1 h'.1, and a h.2 h'.2⟩
+  | .pi f a, h, h' => ⟨and f h.1 h'.1, and a h.2 h'.2⟩
+  | .letE t v b, h, h' => ⟨and t h.1 h'.1, and v h.2.1 h'.2.1, and b h.2.2 h'.2.2⟩
+  | .proj _ _ s, h, h' => and s h h'
+  | .bound _, h, _ => h
+  | .free _, h, _ => h
+  | .natLit _, h, _ => h
+  | .strLit _, h, _ => h
+
+theorem forall₂_mem_right_mem {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ∀ y ∈ ys, ∃ x ∈ xs, R x y
+  | _, _, .nil, _, hy => by cases hy
+  | _, _, .cons hr h, y, hy => by
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨_, .head _, hr⟩
+    · obtain ⟨x, hx, hxy⟩ := forall₂_mem_right_mem h y hy
+      exact ⟨x, .tail _ hx, hxy⟩
+
+/-- Levels substituted from levels that denote over `qs` when the substituted levels
+do. -/
+theorem RawLvlMap.levelsOK_inst {levels : Nat → Option level_ast.Univ} {R : U32 → U32 → Prop}
+    {ps us qs : List U32} {hps : ps.Nodup} {hqs : qs.Nodup} {σ : Param ps.length → Level qs.length}
+    (hR : ∀ l l', R l l' → LevelInst levels ps us l l')
+    (hus : ∀ (i : Fin ps.length) (hi : i.val < us.length), UnivDenotes levels qs hqs (us[i.val]'hi) (σ i))
+    {a b : RawTerm} (h : RawLvlMap R a b) :
+    a.LevelsOK (fun l => ∃ u, UnivDenotes levels ps hps l u) →
+      b.LevelsOK (fun l => ∃ u, UnivDenotes levels qs hqs l u) := by
+  have one : ∀ l l', R l l' → (∃ u, UnivDenotes levels ps hps l u) → ∃ u, UnivDenotes levels qs hqs l' u :=
+    fun l l' hr ⟨u, hu⟩ => ⟨_, (hR l l' hr).apply hus hu⟩
+  induction h with
+  | bound | free | natLit | strLit => exact fun _ => trivial
+  | sort hr => exact one _ _ hr
+  | const hf =>
+    intro ha l' hl'
+    obtain ⟨l, hl, hr⟩ := forall₂_mem_right_mem hf l' hl'
+    exact one _ _ hr (ha l hl)
+  | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 => exact fun ha => ⟨ih1 ha.1, ih2 ha.2⟩
+  | letE _ _ _ ih1 ih2 ih3 => exact fun ha => ⟨ih1 ha.1, ih2 ha.2.1, ih3 ha.2.2⟩
+  | proj _ ih => exact ih
 
 /-- Every in-range handle of a well-formed level arena evaluates. -/
 theorem lvlEval_exists {L : verified_arena.Arena level_ast.Univ} (hw : LevelArenaWF L) :
@@ -117,6 +310,66 @@ theorem lvlEval_exists {L : verified_arena.Arena level_ast.Univ} (hw : LevelAren
       obtain ⟨u, hu⟩ := ih a.val (by omega) a rfl (by omega)
       obtain ⟨v, hv⟩ := ih b.val (by omega) b rfl (by omega)
       exact ⟨_, .imax hnode hu hv⟩
+
+theorem lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : InMemoryArenaWF L) {l : U32} {u : Lvl}
+    (h : LvlEval (arenaCell L) l u) : l.val < arenaLen L := by
+  cases h <;> exact arenaCell_some_lt hw ‹_›
+
+theorem forall2_lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : InMemoryArenaWF L) :
+    ∀ {us : List U32} {vals : List Lvl}, List.Forall₂ (LvlEval (arenaCell L)) us vals →
+      ∀ u ∈ us, u.val < arenaLen L
+  | _, _, .nil, _, hu => by cases hu
+  | _, _, .cons hr h, u, hu => by
+    rcases List.mem_cons.mp hu with rfl | hu
+    · exact lvlEval_lt hw hr
+    · exact forall2_lvlEval_lt hw h u hu
+
+theorem levelSubst_closed {levels : Nat → Option level_ast.Univ} {ps : List U32} {vals : List Lvl} {l : U32}
+    (h : LevelClosedA levels l) : LevelSubst levels ps vals l l := by
+  obtain ⟨u, hu, ha⟩ := closed_eval h
+  refine ⟨u, hu, ?_⟩
+  have : (fun φ => u (substOf ps vals φ)) = u := funext fun φ => ha _ _ (fun _ h => by cases h)
+  rw [this]; exact hu
+
+theorem levelSubst_id {levels : Nat → Option level_ast.Univ} {ps : List U32} {vals : List Lvl} {l : U32}
+    (hid : ∀ φ, substOf ps vals φ = φ) {lv : Lvl} (h : LvlEval levels l lv) : LevelSubst levels ps vals l l := by
+  refine ⟨lv, h, ?_⟩
+  have : (fun φ => lv (substOf ps vals φ)) = lv := funext fun φ => by rw [hid]
+  rw [this]; exact h
+
+/-- `Universes::subst_level` substitutes a level of a well-formed arena by levels the arena holds. -/
+theorem levelInst_subst {u0 u1 : term.Universes} {ps us : Slice U32} {l res : U32}
+    (hw : LevelArenaWF u0.levels) (hx : ArenaExtends u0.levels u1.levels) (hl : l.val < arenaLen u0.levels)
+    (hus : ∀ u ∈ us.val, u.val < arenaLen u0.levels)
+    (h : term.Universes.subst_level u0 l ps us = ok (res, u1)) :
+    LevelInst (arenaCell u1.levels) ps.val us.val l res :=
+  ⟨u0.levels, hw, hx, hl, hus, fun _ _ _ _ hσ _ hlv => (universes_subst_level_spec rfl hw hσ hlv h).2.2⟩
+
+/-- Substituting each parameter by itself keeps a level. -/
+theorem levelInst_refl {A : verified_arena.Arena level_ast.Univ} (hw : LevelArenaWF A) {ps us : List U32}
+    {l : U32} (hl : l.val < arenaLen A) (hus : ∀ u ∈ us, u.val < arenaLen A)
+    (hcell : ∀ i : Fin ps.length, ∃ hi : i.val < us.length,
+      arenaCell A (us[i.val]'hi).val = some (.Param ps[i])) :
+    LevelInst (arenaCell A) ps us l l := by
+  refine ⟨A, hw, fun _ _ h => h, hl, hus, fun qs hqs hps σ hσ lv hlv => ?_⟩
+  have hren : ∀ i : Fin ps.length, ∃ j : Fin qs.length, qs[j] = ps[i] ∧ σ i = Level.param j := fun i => by
+    obtain ⟨hi, hc⟩ := hcell i
+    obtain ⟨r, hr, he⟩ := hσ i hi
+    cases hr with
+    | param hc' hp => rw [hc] at hc'; cases hc'; exact ⟨_, hp, he⟩
+    | zero hc' | succ hc' _ | max hc' _ _ | imax hc' _ _ => rw [hc] at hc'; cases hc'
+  obtain ⟨r, hr, rfl⟩ := hlv
+  obtain ⟨r', hr', he⟩ := rawUnivDenotes_rename hren hr
+  exact ⟨r', hr', he.symm⟩
+
+/-- A level without parameters is kept by any substitution. -/
+theorem levelInst_closed {A : verified_arena.Arena level_ast.Univ} (hw : LevelArenaWF A) {ps us : List U32}
+    {l : U32} (hl : l.val < arenaLen A) (hus : ∀ u ∈ us, u.val < arenaLen A)
+    (hc : LevelClosedA (arenaCell A) l) : LevelInst (arenaCell A) ps us l l :=
+  ⟨A, hw, fun _ _ h => h, hl, hus, fun qs hqs _ σ _ _ hlv => by
+    obtain ⟨r, hr, rfl⟩ := hlv
+    obtain ⟨r', hr', he⟩ := rawUnivDenotes_closed (qs := qs) (hqs := hqs) (σ := σ) hr hc
+    exact ⟨r', hr', he.symm⟩⟩
 
 theorem arenaLen_le_of_extends {α : Type} {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
     (hb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaLen a ≤ arenaLen b := by
@@ -189,7 +442,7 @@ theorem subst_levels_loop_ok (ps us : Slice U32) (vals : List Lvl) :
       res.1 = { t with u := res.1.u } ∧ LevelArenaWF res.1.u.levels ∧
         ArenaExtends t.u.levels res.1.u.levels ∧
         ∃ outs, res.2.val = out.val ++ outs ∧
-          List.Forall₂ (LevelSubst (arenaCell res.1.u.levels) ps.val vals)
+          List.Forall₂ (LevelMapped (arenaCell res.1.u.levels) ps.val us.val vals)
             (iter.slice.val.drop iter.i) outs := by
   partial_induct term.Terms.instantiate_levels.subst_levels_loop
   intro loop ih iter t out res h hw hvals hin
@@ -221,7 +474,8 @@ theorem subst_levels_loop_ok (ps us : Slice U32) (vals : List Lvl) :
     refine ⟨by rw [heq2], hw2, hx1.trans hx2, i' :: outs, ?_, ?_⟩
     · rw [hout2, vec_push_val'' hout1]; simp
     · rw [hdrop]
-      refine .cons ⟨lv, hlv.mono (fun _ _ h => hx1.trans hx2 _ _ h), hres.mono (fun _ _ h => hx2 _ _ h)⟩ ?_
+      refine .cons ⟨⟨lv, hlv.mono (fun _ _ h => hx1.trans hx2 _ _ h), hres.mono (fun _ _ h => hx2 _ _ h)⟩,
+        (levelInst_subst hw hx1 hl0 (forall2_lvlEval_lt hw.mem hvals) hsu).mono (fun _ _ h => hx2 _ _ h)⟩ ?_
       simpa using hfor
   · rename_i hnlt
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
@@ -237,7 +491,7 @@ theorem subst_levels_ok {t t1 : term.Terms} {ls ps us : Slice U32} {vals : List 
     (hw : LevelArenaWF t.u.levels) (hvals : List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals)
     (hin : ∀ l ∈ ls.val, l.val < arenaLen t.u.levels) :
     t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ ArenaExtends t.u.levels t1.u.levels ∧
-      List.Forall₂ (LevelSubst (arenaCell t1.u.levels) ps.val vals) ls.val (UniverseArgs.toList ua) := by
+      List.Forall₂ (LevelMapped (arenaCell t1.u.levels) ps.val us.val vals) ls.val (UniverseArgs.toList ua) := by
   unfold term.Terms.instantiate_levels.subst_levels at h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
@@ -265,16 +519,33 @@ theorem subst_levels_ok {t t1 : term.Terms} {ls ps us : Slice U32} {vals : List 
   rw [hua', hout']
   simpa using hfor
 
+theorem raw_levels_in {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
+    (hin : ∀ e n, nodes e = some n → NodeLevelsOK P n) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw → raw.LevelsOK P := by
+  intro e raw h
+  induction h with
+  | bound _ => trivial
+  | free _ => trivial
+  | sort hc => exact hin _ _ hc
+  | const hc => exact hin _ _ hc
+  | app _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+  | lam _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+  | pi _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+  | letE _ _ _ _ ih1 ih2 ih3 => exact ⟨ih1, ih2, ih3⟩
+  | proj _ _ ih => exact ih
+  | natLit _ => trivial
+  | strLit _ => trivial
+
 /-! ### The recursion `go` -/
 
 /-- The memo map of `instantiate_levels`. -/
 abbrev InstMap := std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- Each memo entry substitutes the levels of its key's term. -/
-def CacheInst (t : term.Terms) (ps : List U32) (vals : List Lvl) (cache : InstMap) : Prop :=
+def CacheInst (t : term.Terms) (ps us : List U32) (vals : List Lvl) (cache : InstMap) : Prop :=
   ∀ e r, cache.contents.lookup e = some r → ∃ raw raw',
     RawTermDenotes (arenaCell t.scope.nodes) e raw ∧ RawTermDenotes (arenaCell t.scope.nodes) r raw' ∧
-    RawLvlMap (LevelSubst (arenaCell t.u.levels) ps vals) raw raw'
+    RawLvlMap (LevelMapped (arenaCell t.u.levels) ps us vals) raw raw'
 
 /-- `t'` extends the node and level arenas of `t` and keeps its instantiation memo. -/
 def InstGrow (t t' : term.Terms) : Prop :=
@@ -289,9 +560,9 @@ theorem InstGrow.trans {a b c : term.Terms} (h1 : InstGrow a b) (h2 : InstGrow b
   ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
     h2.2.2.2.2.trans h1.2.2.2.2⟩
 
-theorem CacheInst.mono {t t' : term.Terms} {ps : List U32} {vals : List Lvl} {c : InstMap}
-    (h : CacheInst t ps vals c) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
-    (hl : ArenaExtends t.u.levels t'.u.levels) : CacheInst t' ps vals c := fun e r hlk => by
+theorem CacheInst.mono {t t' : term.Terms} {ps us : List U32} {vals : List Lvl} {c : InstMap}
+    (h : CacheInst t ps us vals c) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hl : ArenaExtends t.u.levels t'.u.levels) : CacheInst t' ps us vals c := fun e r hlk => by
   obtain ⟨raw, raw', h1, h2, h3⟩ := h e r hlk
   exact ⟨raw, raw', h1.mono hn, h2.mono hn, h3.mono (fun _ _ hs => hs.mono (fun i x hx => hl i x hx))⟩
 
@@ -306,13 +577,13 @@ private theorem inst_get {cache : InstMap} {e : U32} {o : Option U32}
   rw [← Result.ok_injective h]
   rfl
 
-theorem CacheInst.insert {t : term.Terms} {ps : List U32} {vals : List Lvl} {c c' : InstMap}
-    {e r : U32} {old : Option U32} {raw raw' : RawTerm} (h : CacheInst t ps vals c)
+theorem CacheInst.insert {t : term.Terms} {ps us : List U32} {vals : List Lvl} {c c' : InstMap}
+    {e r : U32} {old : Option U32} {raw raw' : RawTerm} (h : CacheInst t ps us vals c)
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher c e r = ok (old, c'))
     (he : RawTermDenotes (arenaCell t.scope.nodes) e raw)
     (hr : RawTermDenotes (arenaCell t.scope.nodes) r raw')
-    (hm : RawLvlMap (LevelSubst (arenaCell t.u.levels) ps vals) raw raw') : CacheInst t ps vals c' := by
+    (hm : RawLvlMap (LevelMapped (arenaCell t.u.levels) ps us vals) raw raw') : CacheInst t ps us vals c' := by
   intro e' r' hl
   unfold std.collections.hash.map.HashMap.insert at hins
   rw [KernelModel.search_identity _ Leap.Refinement.Models.eqSpec_u32] at hins
@@ -355,12 +626,12 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
     ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
       term.Terms.instantiate_levels.go t e ps us cache = ok out →
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
-      List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val vals cache →
+      List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val us.val vals cache →
       InstGrow t out.2.1 ∧ StoreOK out.2.1.u.levels out.2.1.scope ∧ LevelArenaWF out.2.1.u.levels ∧
-        CacheInst out.2.1 ps.val vals out.2.2 ∧
+        CacheInst out.2.1 ps.val us.val vals out.2.2 ∧
         ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
           RawTermDenotes (arenaCell out.2.1.scope.nodes) out.1 raw' ∧
-          RawLvlMap (LevelSubst (arenaCell out.2.1.u.levels) ps.val vals) raw raw' := by
+          RawLvlMap (LevelMapped (arenaCell out.2.1.u.levels) ps.val us.val vals) raw raw' := by
   partial_induct term.Terms.instantiate_levels.go
   intro go ih t e cache out h hok hw hvals hc
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
@@ -391,8 +662,8 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
       obtain ⟨raw0, hraw0⟩ := hok.terms.decodes e hlt
       obtain ⟨⟨t1, cache1, n2⟩, hstep, h⟩ := bind_eq_ok h
       have key : InstGrow t t1 ∧ StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-          CacheInst t1 ps.val vals cache1 ∧ ∃ R', RawOfNode (arenaCell t1.scope.nodes) n2 R' ∧
-            RawLvlMap (LevelSubst (arenaCell t1.u.levels) ps.val vals) raw0 R' := by
+          CacheInst t1 ps.val us.val vals cache1 ∧ ∃ R', RawOfNode (arenaCell t1.scope.nodes) n2 R' ∧
+            RawLvlMap (LevelMapped (arenaCell t1.u.levels) ps.val us.val vals) raw0 R' := by
         have hin := hok.terms.levelsIn e.val n hcell
         cases n with
         | «Sort» l =>
@@ -407,7 +678,8 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
           subst hr0
           exact ⟨⟨ArenaExtends.refl _, hx1, rfl, rfl, rfl⟩, hok.mono_levels hx1 hw1.mem, hw1,
             hc.mono (ArenaExtends.refl _) hx1, .sort i', rfl,
-            .sort ⟨lv, hlv.mono (fun i x hx => hx1 i x hx), hres⟩⟩
+            .sort ⟨⟨lv, hlv.mono (fun i x hx => hx1 i x hx), hres⟩,
+              levelInst_subst hw hx1 hin (forall2_lvlEval_lt hw.mem hvals) hsu⟩⟩
         | Const n3 ls =>
           obtain ⟨s1, hs1, hstep⟩ := bind_eq_ok hstep
           obtain ⟨⟨ua, t2⟩, hsls, hstep⟩ := bind_eq_ok hstep
@@ -529,7 +801,7 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
         have hshape := terms_node_shape hnode
         have hg2 : InstGrow t1 t2 := ⟨hx2, by rw [hu2]; exact ArenaExtends.refl _,
           by rw [hshape], by rw [hshape], by rw [hshape]⟩
-        have hmR2 : RawLvlMap (LevelSubst (arenaCell t2.u.levels) ps.val vals) raw0 R' := by
+        have hmR2 : RawLvlMap (LevelMapped (arenaCell t2.u.levels) ps.val us.val vals) raw0 R' := by
           rw [hu2]; exact hmR
         refine ⟨hg1.trans hg2, hok2, by rw [hu2]; exact hw1,
           (hc1.mono hx2 (by rw [hu2]; exact ArenaExtends.refl _)).insert hins
@@ -539,55 +811,12 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
   · rename_i hp
     cases Result.ok_injective h
     refine ⟨InstGrow.refl t, hok, hw, hc, fun raw hraw => ⟨raw, hraw, ?_⟩⟩
-    exact RawLvlMap.refl_closed raw (hok.terms.poly e m raw hmc hraw (by simpa using hp))
+    exact RawLvlMap.refl_of (fun l hl => ⟨levelSubst_closed hl.1,
+        levelInst_closed hw hl.2 (forall2_lvlEval_lt hw.mem hvals) hl.1⟩) raw
+      (RawTerm.LevelsOK.and raw (hok.terms.poly e m raw hmc hraw (by simpa using hp))
+        (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw))
 
 /-! ### Identity substitutions -/
-
-theorem raw_levels_in {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
-    (hin : ∀ e n, nodes e = some n → NodeLevelsOK P n) :
-    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw → raw.LevelsOK P := by
-  intro e raw h
-  induction h with
-  | bound _ => trivial
-  | free _ => trivial
-  | sort hc => exact hin _ _ hc
-  | const hc => exact hin _ _ hc
-  | app _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
-  | lam _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
-  | pi _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
-  | letE _ _ _ _ ih1 ih2 ih3 => exact ⟨ih1, ih2, ih3⟩
-  | proj _ _ ih => exact ih
-  | natLit _ => trivial
-  | strLit _ => trivial
-
-/-- A substitution acting as the identity leaves every decodable term unchanged. -/
-theorem RawLvlMap.refl_id {levels : Nat → Option level_ast.Univ} {ps : List U32} {vals : List Lvl}
-    (hid : ∀ φ, substOf ps vals φ = φ) :
-    ∀ (t : RawTerm), t.LevelsOK (fun l => ∃ lv, LvlEval levels l lv) →
-      RawLvlMap (LevelSubst levels ps vals) t t
-  | .bound _, _ => .bound
-  | .free _, _ => .free
-  | .natLit _, _ => .natLit
-  | .strLit _, _ => .strLit
-  | .sort l, h => .sort (by
-      obtain ⟨lv, hlv⟩ := h
-      refine ⟨lv, hlv, ?_⟩
-      have : (fun φ => lv (substOf ps vals φ)) = lv := funext fun φ => by rw [hid]
-      rw [this]; exact hlv)
-  | .const _ ls, h => .const (by
-      induction ls with
-      | nil => exact .nil
-      | cons l ls ih =>
-        refine .cons ?_ (ih (fun x hx => h x (.tail _ hx)))
-        obtain ⟨lv, hlv⟩ := h l (.head _)
-        refine ⟨lv, hlv, ?_⟩
-        have : (fun φ => lv (substOf ps vals φ)) = lv := funext fun φ => by rw [hid]
-        rw [this]; exact hlv)
-  | .app f a, h => .app (refl_id hid f h.1) (refl_id hid a h.2)
-  | .lam f a, h => .lam (refl_id hid f h.1) (refl_id hid a h.2)
-  | .pi f a, h => .pi (refl_id hid f h.1) (refl_id hid a h.2)
-  | .letE t v b, h => .letE (refl_id hid t h.1) (refl_id hid v h.2.1) (refl_id hid b h.2.2)
-  | .proj _ _ s, h => .proj (refl_id hid s h)
 
 theorem substOf_params {ps : List U32} {vals : List Lvl}
     (h : List.Forall₂ (fun p v => v = Lvl.param p) ps vals) (φ : Assign) : substOf ps vals φ = φ := by
@@ -782,7 +1011,7 @@ theorem forall2_lvl_functional {levels : Nat → Option level_ast.Univ} :
 /-- The terms' instantiation memo substitutes the levels of its keys for the recorded instance. -/
 def InstOK (t : term.Terms) : Prop :=
   ∃ vals, List.Forall₂ (LvlEval (arenaCell t.u.levels)) t.instance_levels.val vals ∧
-    CacheInst t t.instance_params.val vals t.instantiated
+    CacheInst t t.instance_params.val t.instance_levels.val vals t.instantiated
 
 private theorem extend_val {v v' : alloc.vec.Vec U32} {sl : Slice U32}
     (h : alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v sl = ok v') : v'.val = v.val ++ sl.val := by
@@ -796,13 +1025,15 @@ private theorem extend_val {v v' : alloc.vec.Vec U32} {sl : Slice U32}
     exact alloc.vec.Vec.from_val _ _
   · simp at h
 
-private theorem cache_empty (t : term.Terms) (ps : List U32) (vals : List Lvl) {c : InstMap}
-    (h : c.contents = KernelModel.FiniteMap.empty) : CacheInst t ps vals c := fun e r hl => by
+private theorem cache_empty (t : term.Terms) (ps us : List U32) (vals : List Lvl) {c : InstMap}
+    (h : c.contents = KernelModel.FiniteMap.empty) : CacheInst t ps us vals c := fun e r hl => by
   rw [h] at hl
   simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
 /-- `Terms::instantiate_levels` (`term.rs:324-390`): substitutes the parameters `ps` by the levels
-`us` in every level of `e`, keeping the term store invariant and the instantiation memo. -/
+`us` in every level of `e`, keeping the term store invariant and the instantiation memo. Each level
+handle is replaced by a handle of the substituted level, semantically and as a reading over parameter
+lists (`LevelMapped`). -/
 theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32} {vals : List Lvl}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels)
     (hvals : List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals) (hinst : InstOK t)
@@ -811,15 +1042,20 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
         RawTermDenotes (arenaCell t'.scope.nodes) r raw' ∧
-        RawLvlMap (LevelSubst (arenaCell t'.u.levels) ps.val vals) raw raw' := by
-  have hid_refl : ∀ (hid : ∀ φ, substOf ps.val vals φ = φ),
+        RawLvlMap (LevelMapped (arenaCell t'.u.levels) ps.val us.val vals) raw raw' := by
+  have hid_refl : ∀ (hid : ∀ φ, substOf ps.val vals φ = φ)
+      (hcell : ∀ i : Fin ps.val.length, ∃ hi : i.val < us.val.length,
+        arenaCell t.u.levels (us.val[i.val]'hi).val = some (.Param ps.val[i])),
       ArenaExtends t.scope.nodes t.scope.nodes ∧ ArenaExtends t.u.levels t.u.levels ∧
       StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
       ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
         RawTermDenotes (arenaCell t.scope.nodes) e raw' ∧
-        RawLvlMap (LevelSubst (arenaCell t.u.levels) ps.val vals) raw raw' := fun hid =>
+        RawLvlMap (LevelMapped (arenaCell t.u.levels) ps.val us.val vals) raw raw' := fun hid hcell =>
     ⟨ArenaExtends.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
-      ⟨raw, hraw, RawLvlMap.refl_id hid raw (raw_levels_eval hok hw hraw)⟩⟩
+      ⟨raw, hraw, RawLvlMap.refl_of (fun l hl => ⟨levelSubst_id hid hl.1.choose_spec,
+          levelInst_refl hw hl.2 (forall2_lvlEval_lt hw.mem hvals) hcell⟩) raw
+        (RawTerm.LevelsOK.and raw (raw_levels_eval hok hw hraw)
+          (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw))⟩⟩
   unfold term.Terms.instantiate_levels at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   unfold core.slice.Slice.is_empty at hb
@@ -829,6 +1065,7 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
     cases Result.ok_injective h
     have hnil : ps.val = [] := by simpa [Slice.length] using hemp
     exact hid_refl (fun φ => by rw [hnil]; exact substOf_nil vals φ)
+      (fun i => absurd (lt_of_lt_of_eq i.isLt (congrArg List.length hnil)) (by simp))
   · obtain ⟨s, hs, h⟩ := bind_eq_ok h
     unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
     cases Result.ok_injective hs
@@ -843,6 +1080,7 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
         cases Result.ok_injective h
         obtain ⟨hlen, hcell⟩ := identity_ok hw.mem (hb1t ▸ hb1)
         exact hid_refl (substOf_params (params_of_identity hlen hcell hvals))
+          (fun i => ⟨by rw [← hlen]; exact i.isLt, hcell i.val _ i.isLt⟩)
       · obtain ⟨⟨cache, hm0⟩, htake, h⟩ := bind_eq_ok h
         unfold core.mem.take at htake
         obtain ⟨hm1, hdef, htake⟩ := bind_eq_ok htake
@@ -862,19 +1100,19 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
             InstOK { out.2.1 with instantiated := out.2.2 } ∧
             ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw → ∃ raw',
               RawTermDenotes (arenaCell { out.2.1 with instantiated := out.2.2 }.scope.nodes) out.1 raw' ∧
-              RawLvlMap (LevelSubst (arenaCell { out.2.1 with instantiated := out.2.2 }.u.levels)
-                ps.val vals) raw raw' := by
+              RawLvlMap (LevelMapped (arenaCell { out.2.1 with instantiated := out.2.2 }.u.levels)
+                ps.val us.val vals) raw raw' := by
           intro c1 v1 v3 out hc1 hv1 hv3 hgo
           obtain ⟨hg, hok', hw', hc', hr'⟩ := inst_go_ok ps us vals _ e c1 out hgo hok hw hvals
-            (cache_empty _ _ _ hc1)
+            (cache_empty _ _ _ _ hc1)
+          have hlev : out.2.1.instance_levels.val = us.val := by rw [hg.2.2.2.2]; exact hv3
+          have hpar : out.2.1.instance_params.val = ps.val := by rw [hg.2.2.2.1]; exact hv1
           refine ⟨hg.1, hg.2.1, hok', hw', ⟨vals, ?_, ?_⟩, hr'⟩
-          · have hlev : out.2.1.instance_levels.val = us.val := by rw [hg.2.2.2.2]; exact hv3
-            change List.Forall₂ _ out.2.1.instance_levels.val vals
+          · change List.Forall₂ _ out.2.1.instance_levels.val vals
             rw [hlev]
             exact hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx))
-          · have hpar : out.2.1.instance_params.val = ps.val := by rw [hg.2.2.2.1]; exact hv1
-            change CacheInst out.2.1 out.2.1.instance_params.val vals out.2.2
-            rw [hpar]
+          · change CacheInst out.2.1 out.2.1.instance_params.val out.2.1.instance_levels.val vals out.2.2
+            rw [hpar, hlev]
             exact hc'
         split at h
         · rename_i hb2t
@@ -910,11 +1148,11 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
               have := (vec_ne_u32 hb2).not.mp hb2f; simpa using this
             have hlev : t.instance_levels.val = us.val := by
               have := (vec_ne_u32 hb3).not.mp hb3f; simpa using this
-            have hc0 : CacheInst { t with instantiated := hm1 } ps.val vals t.instantiated := by
+            have hc0 : CacheInst { t with instantiated := hm1 } ps.val us.val vals t.instantiated := by
               obtain ⟨vals0, hv0, this⟩ := hinst
               have heq : vals0 = vals := forall2_lvl_functional (by rw [hlev] at hv0; exact hv0) hvals
               subst heq
-              rw [hpar] at this
+              rw [hpar, hlev] at this
               exact this
             obtain ⟨hg, hok', hw', hc', hr'⟩ :=
               inst_go_ok ps us vals _ e t.instantiated _ hgo hok hw hvals hc0
@@ -924,15 +1162,18 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
               change List.Forall₂ _ t.instance_levels.val vals
               rw [hlev]
               exact hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx))
-            · change CacheInst self1 self1.instance_params.val vals cache1
-              rw [hg.2.2.2.1]
-              change CacheInst self1 t.instance_params.val vals cache1
-              rw [hpar]
+            · change CacheInst self1 self1.instance_params.val self1.instance_levels.val vals cache1
+              rw [hg.2.2.2.1, hg.2.2.2.2]
+              change CacheInst self1 t.instance_params.val t.instance_levels.val vals cache1
+              rw [hpar, hlev]
               exact hc'
     · rename_i hp
       cases Result.ok_injective h
       exact ⟨ArenaExtends.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
-        ⟨raw, hraw, RawLvlMap.refl_closed raw (hok.terms.poly e m raw hmc hraw (by simpa using hp))⟩⟩
+        ⟨raw, hraw, RawLvlMap.refl_of (fun l hl => ⟨levelSubst_closed hl.1,
+            levelInst_closed hw hl.2 (forall2_lvlEval_lt hw.mem hvals) hl.1⟩) raw
+          (RawTerm.LevelsOK.and raw (hok.terms.poly e m raw hmc hraw (by simpa using hp))
+            (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw))⟩⟩
 
 /-! ### Scope-only term operations keep the instantiation memo -/
 

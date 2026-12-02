@@ -798,7 +798,8 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
           RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
-      t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
+      t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
+      ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
       names.val = inds.val.map (·.d.name) ∧
       (∃ (t0 : term.Terms) (ck0 : check.Checker) (input1 : parse.Input) (ck2 : check.Checker)
           (input2 : parse.Input) (ck4 : check.Checker),
@@ -828,6 +829,11 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
             (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
             ck7.en ∧
           ck7.en.«meta».val = [] ∧ WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧ ck7.en.t = t7 ∧
+          (∃ e7, ck7.en.env = e7 ∧
+            check.Checker.with_safety t7 e7 synthetic.Context.LIVE ck5.en.s recps i0.d.unsafe_ = ok ck7 ∧
+            (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
+            (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = ok (n, e7) ∧
+              term.Terms.level ck5.en.t (level_ast.Univ.Param n) = ok (elim, t7))) ∧
           Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes) ∧
           (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
           (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
@@ -1142,7 +1148,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   -- the eliminator universe
   have hnt2 : NameTablesOK input2.env := (hntI.congr hn1 hmap1 hkeys1 hint1).congr hn2 hmap2 hkeys2 hint2
   have hbranch : StoreOK t7.u.levels t7.scope ∧ LevelArenaWF t7.u.levels ∧ InstOK t7 ∧ t7.scope = ck5.en.t.scope ∧
-      ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
+      t7.instance_params = ck5.en.t.instance_params ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
       EnvOK t7 e synthetic.Context.LIVE
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i1.params c)))
@@ -1153,15 +1159,19 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
         native.authorized t7 e synthetic.Context.LIVE n = ok true) ∧
       (val2 = true → elim = 0#u32 ∧ recps = i1.d.params) ∧
       (val2 = false → ∃ n, arenaCell t7.u.levels elim.val = some (level_ast.Univ.Param n) ∧
-        recps.val = n :: i1.d.params.val ∧ n ∉ i1.d.params.val) := by
+        recps.val = n :: i1.d.params.val ∧ n ∉ i1.d.params.val) ∧
+      (val2 = true → e = input2.env ∧ t7 = ck5.en.t) ∧
+      (val2 = false → ∃ n, inductive.fresh_universe input2.env (alloc.vec.Vec.deref i1.d.params) = ok (n, e) ∧
+        term.Terms.level ck5.en.t (level_ast.Univ.Param n) = ok (elim, t7)) := by
     cases val2 with
     | true =>
       simp only [↓reduceIte] at hbr
       have hb1 := Result.ok_injective hbr
       simp only [Prod.mk.injEq] at hb1
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hb1
-      exact ⟨ho5.store, ho5.levels, ho5.inst, rfl, ArenaExtends.refl _, hE5, ArenaExtends.refl _, rfl, hnt2,
-        fun n ha => by rw [hev5, hctx5] at ha; exact ha, fun _ => ⟨rfl, rfl⟩, fun hf => by cases hf⟩
+      exact ⟨ho5.store, ho5.levels, ho5.inst, rfl, rfl, ArenaExtends.refl _, hE5, ArenaExtends.refl _, rfl, hnt2,
+        fun n ha => by rw [hev5, hctx5] at ha; exact ha, fun _ => ⟨rfl, rfl⟩, (fun hf => by cases hf),
+        fun _ => ⟨rfl, rfl⟩, fun hf => by cases hf⟩
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hbr
       obtain ⟨⟨n, e1⟩, hfu', hb1⟩ := bind_eq_ok hbr
@@ -1175,16 +1185,18 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       obtain ⟨hok', hlw', hinst', hsc, hxL, hcell, hE', hnm⟩ :=
         elim_universe_ok ho5.store ho5.levels ho5.inst hE5 hfu' hlev
       obtain ⟨hknE, hnps, hntE, hauthF⟩ := fresh_universe_ok hauth hnt2 hfu'
-      refine ⟨hok', hlw', hinst', hsc, hxL, hE', hnm, hknE, hntE,
+      refine ⟨hok', hlw', hinst', hsc, (by rw [(terms_level_ok ho5.store ho5.levels ho5.inst hlev).1]), hxL, hE',
+        hnm, hknE, hntE,
         fun m ha => hauthF ck5.en.t _ _ _ m ho5.store ho5.levels hE5 hE' (by rw [hsc]; exact ArenaExtends.refl _) hxL
           (fun _ _ h => h) (by rw [← hev5, ← hctx5]; exact ha), (fun ht => by cases ht),
-        fun _ => ⟨n, hcell, vec_insert_zero hins, by rw [vec_deref_val] at hnps; exact hnps⟩⟩
-  obtain ⟨hok7, hlw7, hinst7, hsc7, hxL7, hE7, hnm7, hknE, hntE, hauth7, hbt, hbf⟩ := hbranch
+        fun _ => ⟨n, hcell, vec_insert_zero hins, by rw [vec_deref_val] at hnps; exact hnps⟩,
+        (fun ht => by cases ht), fun _ => ⟨n, hfu', hlev⟩⟩
+  obtain ⟨hok7, hlw7, hinst7, hsc7, hip7, hxL7, hE7, hnm7, hknE, hntE, hauth7, hbt, hbf, hbte, hbfe⟩ := hbranch
   refine ⟨i1, ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, val2, t7, hi0,
     hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
     hinv3, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
-    hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hxL7, hnv,
+    hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7, hnv,
     ⟨_, _, input1, _, input2, _, hpl, hws, hfd, hrec, hdci, by rw [hit1, hic1]; exact hc2, hcc, hdc, by rw [hit2, hic2]; exact hc4, heo⟩,
     fun hpin => ?_⟩
   -- phase 4
@@ -1212,7 +1224,9 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     hMiv, hMivLen, -, hcertsMin, hR, -, hdo, hTPR⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
       (by rw [vec_deref_val]; exact hlen) hrlen hcls7
-  refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,
+  refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7,
+    ⟨e, hev7, hws7, fun hb => ⟨by rw [(hbte hb).1, hev5], (hbte hb).2⟩,
+      fun hb => by obtain ⟨n, h1, h2⟩ := hbfe hb; exact ⟨n, by rw [hev5]; exact h1, h2⟩⟩, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,
     hbt, fun hf => by rw [ht7]; exact hbf hf, ?_⟩
   -- the generated rows are closed
   have hcl := recursor_rows_closed hTPR hcertsM hIs hMiv hcertsMin hR

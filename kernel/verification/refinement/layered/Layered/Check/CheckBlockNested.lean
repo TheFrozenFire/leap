@@ -226,7 +226,7 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   -- the auxiliary run
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ck5, _, _, _, t7,
-    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, ht7Lv,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, _, ht7Lv,
     _, _, hPhase45⟩ :=
     generate_inner_ok hF hEH hauth hccr hNR (by rw [ht0]; exact hokR) (by rw [ht0]; exact hlwR)
       (by rw [ht0]; exact hinstR) (by rw [ht0]; exact hpinR hnp0 hpin) hE0 hK0 hW0 hpin0 hst0 hnt0
@@ -245,7 +245,7 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
       hgi
   refine ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, ck5, t7, hsnc, hrn, hd0, hc0, hn0, hm0,
     hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, fun hpin7 => ?_⟩
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hOut⟩ := hPhase45 hpin7
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hOut⟩ := hPhase45 hpin7
   obtain ⟨hokA, hlwA, hinstA, hresA, hxNA, hxLA, -, -, hxNmA, hntA, -, hrowsA, -, -⟩ := hOut
   rw [ht0] at hxNA hxLA
   rw [hn0] at hxNmA
@@ -319,7 +319,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
             ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
             ArenaExtends input.env.names out.env.names)) := by
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, -, -, -, -, -, -, hlenR, -,
-    ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hnt3, hp3, hrecR, htail⟩ :=
+    ht3, hc3, hnx3, hE3, hK3, hst3, hgn, -, hnt3, hp3, hrecR, htail⟩ :=
     check_block_front_generated hRA hbv hokI hlwI hEI hKI hstI hntI hpinA hnp h
   obtain ⟨nst, nst1, inp1, inp2, hnew, hrc, -⟩ := generate_nested_flat hgn
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, nst, inp1, nst1, inp2, i0, hi0, ht3,

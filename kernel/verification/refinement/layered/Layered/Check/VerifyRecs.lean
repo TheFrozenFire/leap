@@ -65,7 +65,7 @@ theorem verify_rec_rhss_ok (v us : alloc.vec.Vec U32) (vals : List Lvl) :
       refine .cons (fun raw hr => ?_) (hF.imp fun r h' hr' raw hr => hr' raw (hr.mono hxN))
       obtain ⟨raw', hr', hmap⟩ := hraw raw hr
       rw [vec_deref_val] at hmap
-      exact ⟨raw', hr'.mono hxN2, hmap.mono fun l l' hl => hl.mono hxL2⟩
+      exact ⟨raw', hr'.mono hxN2, hmap.mono fun l l' hl => (hl.mono hxL2).1⟩
 
 #print axioms verify_rec_rhss_ok
 
@@ -228,7 +228,7 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
           obtain ⟨raw', hr', hmap⟩ := hraw1 raw hrT
           rw [vec_deref_val] at hmap
           rw [← hsame rfl raw' rawg (hr'.mono hxN7) hrg]
-          exact hmap.mono fun l l' hl => hl.mono hxL7
+          exact hmap.mono fun l l' hl => (hl.mono hxL7).1
         · have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
             simp [sliceRest]
           rw [hsl] at hF

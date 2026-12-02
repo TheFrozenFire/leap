@@ -26,7 +26,7 @@ def ExposeStep (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option l
   (∃ n us d value hints vals V V', (RawTerm.spine raw).1 = .const n us ∧ rows n = some d ∧
     d.kind = .Definition value hints ∧ d.unsafe_ = false ∧ d.«partial» = false ∧
     List.Forall₂ (LvlEval levels) us vals ∧ d.params.val.length = us.length ∧
-    RawTermDenotes nodes value V ∧ RawLvlMap (LevelSubst levels d.params.val vals) V V' ∧
+    RawTermDenotes nodes value V ∧ RawLvlMap (LevelMapped levels d.params.val us vals) V V' ∧
     raw' = (RawTerm.spine raw).2.foldl .app V')
 
 theorem split_first_some {α : Type} {s r : Slice α} {x : α}
@@ -166,7 +166,7 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
         · rw [hu2]; exact hvals.imp (fun _ _ hv => hv.mono hl1)
         · exact hV.mono (hx1.trans hx2)
         · rw [hu2]
-          rw [hderef] at hmapV
+          simp only [hderef, hus1v, hs1v] at hmapV
           exact hmapV
       · exact hnone (Result.ok_injective h)
   · -- β
