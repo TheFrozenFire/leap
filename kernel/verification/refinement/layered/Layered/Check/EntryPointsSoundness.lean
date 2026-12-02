@@ -1158,7 +1158,7 @@ theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env
         simp only [W₁, staticWorld] at hl
         split at hl
         · rename_i hex; cases Option.some.inj hl
-          exact rawUnivEval_of_lvlEval (fun _ => rfl) hex.choose_spec
+          exact rawUnivEval_of_lvlEval hex.choose_spec
         · cases hl
       reservedBuiltins :=
         ⟨fun n d hgr hd hs => hL₀.reservedBuiltins.1 n d hgr (by rw [← hDeclEq n]; exact hd) hs,
@@ -7469,6 +7469,8 @@ theorem inductive_declare_entry_sound
          ArenaExtends input1.env.names input3.env.names ∧
          EnvOK input1.t input3.env synthetic.Context.LIVE rows ∧
          nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn ∧
+         (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+           inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
          (∃ (nst : inductive.Nested) (inp1' inp2_0 : parse.Input),
            inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
              Result.ok (.Ok nst, inp1') ∧
@@ -7477,6 +7479,9 @@ theorem inductive_declare_entry_sound
            ∃ (inp2 out4 : parse.Input) (decls : alloc.vec.Vec env.Decl)
              (recursive reflexive : Bool) (nested : Usize) (res : U32) (ils : alloc.vec.Vec U32),
            nested = 0#usize ∧
+           inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+             (alloc.vec.Vec.deref recnames) .Generated =
+             Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
            (∃ (nst : inductive.Nested) (inp1' : parse.Input),
              inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
                Result.ok (.Ok nst, inp1') ∧
@@ -7549,7 +7554,8 @@ theorem inductive_declare_entry_sound
                  (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
                    RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
                    FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
-               t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
+               t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
+               ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
                names.val = inds.val.map (·.d.name) ∧
                (∃ (t0 : term.Terms) (ck0 : check.Checker) (input1' : parse.Input) (ck2 : check.Checker)
                    (input2' : parse.Input) (ck4 : check.Checker),
@@ -7583,6 +7589,11 @@ theorem inductive_declare_entry_sound
                    Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧
                    WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧
                    ck7.en.t = t7 ∧
+                   (∃ e7, ck7.en.env = e7 ∧
+                     check.Checker.with_safety t7 e7 synthetic.Context.LIVE ck5.en.s recps i0.d.unsafe_ = Result.ok ck7 ∧
+                     (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
+                     (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) =
+                       Result.ok (n, e7) ∧ term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7))) ∧
                    inductive.recursor_declarations ck7 inds.slice ctors.slice
                      (alloc.vec.Vec.deref shapes) recnames.slice
                      (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) kLike elim = Result.ok (.Ok decls, ck8) ∧
@@ -8480,7 +8491,7 @@ private theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
   split at h
   · rename_i hex
     cases Option.some.inj h
-    exact rawUnivEval_of_lvlEval (fun _ => rfl) hex.choose_spec
+    exact rawUnivEval_of_lvlEval hex.choose_spec
   · cases h
 
 /-- **Genuine batch-admission derivation (`FlushBatchAdmit`)** folding a flushed batch of safe
@@ -9629,6 +9640,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           ArenaExtends inp.t.u.levels input1.t.u.levels →
           inds.val[0]? = some i0 →
           input3.t = input1.t → input3.checks = input1.checks →
+          (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+            inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
           (∃ (nst : inductive.Nested) (inp1' inp2_0 : parse.Input),
             inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
               Result.ok (.Ok nst, inp1') ∧
@@ -9636,6 +9649,9 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           nst1.mapping.val = [] ∧
           ∀ (inp2 out4 : parse.Input) (decls : alloc.vec.Vec env.Decl)
             (recursive reflexive : Bool) (res : U32) (ils : alloc.vec.Vec U32),
+            inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+              (alloc.vec.Vec.deref recnames) .Generated =
+              Result.ok (.Ok (decls, recursive, reflexive, 0#usize, res, ils), out4) →
             (∃ (nst : inductive.Nested) (inp1' : parse.Input),
               inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
                 Result.ok (.Ok nst, inp1') ∧
@@ -9666,7 +9682,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) →
               Inv (engineWorld ck5.en) G5 Δ5 ck5.en →
               WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) →
-              t7.scope = ck5.en.t.scope → ArenaExtends ck5.en.t.u.levels t7.u.levels →
+              t7.scope = ck5.en.t.scope → t7.instance_params = ck5.en.t.instance_params →
+              ArenaExtends ck5.en.t.u.levels t7.u.levels →
               names.val = inds.val.map (·.d.name) →
               (∃ (t0 : term.Terms) (ck0 : check.Checker) (input1' : parse.Input) (ck2 : check.Checker)
                   (input2' : parse.Input) (ck4 : check.Checker),
@@ -9701,6 +9718,11 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                 Inv (engineWorld ck7.en) G7 Δ7 ck7.en →
                 WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) →
                 ck7.en.t = t7 →
+                (∃ e7, ck7.en.env = e7 ∧
+                  check.Checker.with_safety t7 e7 synthetic.Context.LIVE ck5.en.s recps i0.d.unsafe_ = Result.ok ck7 ∧
+                  (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
+                  (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) =
+                    Result.ok (n, e7) ∧ term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7))) →
                 inductive.recursor_declarations ck7 inds.slice ctors.slice
                   (alloc.vec.Vec.deref shapes) recnames.slice
                   (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) kLike elim = Result.ok (.Ok decls, ck8) →
@@ -10931,30 +10953,30 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨inp1, hadd, hfp, htEq, hevEq, hjb', _, hpb', hst', hvw', _, htf', hctx', hgen',
         hchkInv', hDeadCtx, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
         hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, _, _, _, _, _, _,
-        ht3Eq, hchk3Eq, _, _, _, hNstProv, hGenInner⟩ :=
+        ht3Eq, hchk3Eq, _, _, _, hrrn, hNstProv, hGenInner⟩ :=
         inductive_declare_entry_sound hF hNP hRA hbv hEH hauth hccr hNR
           hok hlw hinst hnt hE hlive hKI
           (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
           hpinA hSafeBlock hStrBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl
       have hAdmit1 := hIndAdmit hE₀ rows hE inp1 inds ctors header input1 input3 recnames nst1 i0
-        hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01 hi0At ht3Eq hchk3Eq hNstProv
-      obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, _, hNstProv2, hgi,
+        hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01 hi0At ht3Eq hchk3Eq hrrn hNstProv
+      obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, hnest0, hgn, hNstProv2, hgi,
         hEnv2Eq, hxN2, hxL2, _, hok2, hlw2, hinst2, _, _, _, _, _, hPin02, _, hMeta2Fn⟩ := hGenInner hAdmit1.1
-      have hAdmit2 := hAdmit1.2 inp2 out4 decls recursive reflexive res ils hNstProv2 hgi hEnv2Eq hok2 hlw2 hinst2 hPin02
+      have hAdmit2 := hAdmit1.2 inp2 out4 decls recursive reflexive res ils (hnest0 ▸ hgn) hNstProv2 hgi hEnv2Eq hok2 hlw2 hinst2 hPin02
       obtain ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7,
         hInv1, hWExt1, hECk1, _, _, _, hLvl1, hLvls1, _, _, _, _, hRun1, hPlen1, _, hDs1, hIlsLen1,
-        hInv3, hWExt3, _, _, _, _, _, _, _, hInv5, hWExt5, _, _, _, _, _, _, _, ht7Sc, ht7Lv,
+        hInv3, hWExt3, _, _, _, _, _, _, _, hInv5, hWExt5, _, _, _, _, _, _, _, ht7Sc, ht7Ip, ht7Lv,
         hNamesMap, hGenProv, hMeta7Fn⟩ := hMeta2Fn hAdmit2.1
       have hAdmit3 := hAdmit2.2 ck1 G1 Δ1 ul params pqs names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7
-        hInv1 hWExt1 hECk1 hLvl1 hLvls1 hRun1 hPlen1 hDs1 hIlsLen1 hInv3 hWExt3 hInv5 hWExt5 ht7Sc ht7Lv
+        hInv1 hWExt1 hECk1 hLvl1 hLvls1 hRun1 hPlen1 hDs1 hIlsLen1 hInv3 hWExt3 hInv5 hWExt5 ht7Sc ht7Ip ht7Lv
         hNamesMap hGenProv
       obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-        hInv7, hWExt7, hCk7T, hRecDecl, hSrNames, hSrUniv, hSrK, hSrMinLen, hDeclOut, hkEq, hbt, hbf,
+        hInv7, hWExt7, hCk7T, hCk7Prov, hRecDecl, hSrNames, hSrUniv, hSrK, hSrMinLen, hDeclOut, hkEq, hbt, hbf,
         dsMeta, hMetaRow,
         hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, _, _, hELive1, _, _, hFinal⟩ :=
         hMeta7Fn hAdmit3.1
       have hAdmit4 := hAdmit3.2 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is dsMeta
-        hInv7 hWExt7 hCk7T hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
+        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hSpellCk1, hResCk1, hNatCk1,
         hSum, h00, h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15,

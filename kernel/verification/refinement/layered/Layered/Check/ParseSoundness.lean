@@ -475,7 +475,7 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
       cases Option.some.inj hlvl
       have hlv' : LvlEval inputNewSrcLevels l hex.choose := by
         simpa [funext hTerms.2] using hex.choose_spec
-      exact rawUnivEval_of_lvlEval (fun _ => rfl) hlv'
+      exact rawUnivEval_of_lvlEval hlv'
     · cases hlvl
 
 /-- Standard set-theoretic model of the initial `PUnit` seed environment. -/
