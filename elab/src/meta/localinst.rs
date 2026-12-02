@@ -1,5 +1,5 @@
 //! The imported instance index and the current module's activations and local attribute operations.
-use super::discr::{Key, Trie};
+use super::discr::{InstTrie, Key};
 use super::{MKind, Meta, Transparency as T, R};
 use crate::expr::E;
 use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent, InstanceViewChange};
@@ -17,7 +17,7 @@ pub struct LocalInsts {
     /// The number of instances in the local suffix.
     pub(super) local_count: usize,
     pub(super) scope: InstanceScope,
-    imports: Trie,
+    imports: InstTrie,
     scoped_imports: ScopedRegistrations,
     imported_records: usize,
     order: im::HashMap<u32, InstanceOrder, rustc_hash::FxBuildHasher>,
@@ -257,7 +257,7 @@ impl Meta {
 
     fn push_local_instance_entry(&mut self, name: Name, prio: u32) {
         let Some((keys, class)) = self.local_instance_keys(name) else { return };
-        if self.env.get(name).is_none() { return; }
+        if self.env.index_of(name).is_none() { return; }
         let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(name, false, false)));
         let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { return };
         let index = self.allocate_instance(name, class, prio, order);
@@ -282,7 +282,7 @@ impl Meta {
         if let Some(k) = self.local.keys.get(&n) {
             return k.clone();
         }
-        let ty = self.env.get(n)?.ty;
+        let ty = self.env.get(&self.st, n)?.ty;
         let (nm, nl, lctx) = (self.mvars.len(), self.lmvars.len(), self.lctx);
         let user_names = self.user_names.clone();
         self.qdepth += 1;
@@ -382,7 +382,7 @@ mod tests {
     }
 
     fn register(m: &mut Meta, class: Name, name: Name, prio: u32, scope: Option<Name>) {
-        if m.env.get(name).is_none() {
+        if m.env.index_of(name).is_none() {
             let ty = m.st.cnst(class, &[]);
             m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
         }
@@ -519,7 +519,7 @@ mod tests {
 #[derive(Clone)]
 pub struct EntriesSnapshot {
     info: crate::info::Info,
-    inst_trie: super::discr::Trie,
+    inst_trie: super::discr::InstTrie,
     local: LocalInsts,
     active: Vec<Name>,
     local_insts: Vec<(Name, u32)>,

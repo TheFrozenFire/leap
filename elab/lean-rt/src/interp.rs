@@ -461,6 +461,7 @@ pub struct SharedImports<H: Host> {
     reduced: FxHashMap<u32, u32>,
     exported: FxHashMap<u32, u32>,
     inits: FxHashMap<u32, u32>,
+    uninitialized: FxHashMap<u32, u32>,
     key: Option<blake3::Hash>,
 }
 
@@ -484,25 +485,31 @@ impl<H: Host> Functions<H> {
         changed: Vec::new(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
-        self.finish(|name| !is_scalar(name) && unsafe { !is_persistent(name) });
+        self.finish(|_, name| !is_scalar(name) && unsafe { !is_persistent(name) });
+    }
+
+    /// [`Functions::finish_imports`] when `0..image_prefix` came from a cached directory (all persistent image
+    /// pointers, left unread) and only `image_prefix..` was newly scanned.
+    pub(crate) fn finish_imports_from(&mut self, image_prefix: usize) {
+        self.finish(|id, name| id >= image_prefix && !is_scalar(name) && unsafe { !is_persistent(name) });
     }
 
     /// [`Functions::finish_imports`] for a directory restored from its cache, every name of which lies in a mapped
     /// image (the cache resolves each into one), a persistent object: none is held, and no name is read, so that the
     /// images' pages stay unread until their functions are used.
     pub(crate) fn finish_image_imports(&mut self) {
-        self.finish(|_| false);
+        self.finish(|_, _| false);
     }
 
     /// End the imports: the functions added so far become the imported directory, holding the names `heap` says are
     /// heap objects.
-    fn finish(&mut self, heap: impl Fn(O) -> bool) {
+    fn finish(&mut self, heap: impl Fn(usize, O) -> bool) {
         debug_assert!(self.imported.fns.is_empty());
         let fns = std::mem::take(&mut self.added).into_boxed_slice();
         let mut held_names = Vec::new();
         let mut shared_heads = Vec::new();
         for (id, fun) in fns.iter().enumerate() {
-            if heap(fun.name) {
+            if heap(id, fun.name) {
                 held_names.push(unsafe { Ref::from_raw(fun.name) }.to_owned());
             }
             if fun.head.as_ref().is_some_and(Head::needs_sharing) {
@@ -662,6 +669,11 @@ impl<H: Host> ByText<H> {
         let v = self.0.entry(hash_bytes(s.bytes())).or_default();
         v.retain(|e| &*e.0 != s);
         v.push((s.into(), f, own));
+    }
+
+    /// The registered names.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.values().flatten().map(|e| &*e.0)
     }
 
     /// The primitive named `n`, whose `text_hash` is `h`.
@@ -831,10 +843,15 @@ fn core_builtin(mut n: O) -> Option<Bi> {
     }
 }
 
+/// The id of a function the host calls that is not loaded.
+pub(crate) const UNRESOLVED: u32 = u32::MAX;
+
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
     signature_errors: Vec<String>,
+    /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
+    pub(crate) calls: Vec<u32>,
     by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
@@ -851,6 +868,10 @@ pub struct Rt<H: Host> {
     pub(crate) exported_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
+    /// The regular `[init]` initializers of declarations whose module's initialization waits for an import
+    /// ([`Rt::run_pending_init`]): until then, reading the declaration fails, as stock's interpreter refuses an
+    /// uninitialized `[init]` declaration.
+    pub uninitialized: FxHashMap<u32, u32>,
     pub(crate) stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
@@ -904,7 +925,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Share the immutable import directory with a runtime loaded from the same images.
@@ -972,6 +993,7 @@ impl<H: Host> Rt<H> {
             reduced: self.reduced_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             exported: self.exported_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             inits: self.inits.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            uninitialized: self.uninitialized.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             key: self.directory_key,
         }
     }
@@ -985,6 +1007,7 @@ impl<H: Host> Rt<H> {
         self.reduced_original = shared.reduced;
         self.exported_original = shared.exported;
         self.inits = shared.inits;
+        self.uninitialized = shared.uninitialized;
         self.directory_key = shared.key;
     }
 
@@ -1097,6 +1120,26 @@ impl<H: Host> Rt<H> {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.register_suffixes(name);
         self.specialized.insert(name, f, Own::Borrow);
+    }
+
+    /// The names registered as primitives and overrides ([`Rt::prim`], [`Rt::over`], [`Rt::over_typed`],
+    /// [`Rt::over_specialized`]) that no loaded function has: a registration that binds nothing. A specialized
+    /// override binds the function of its name or a specialization named under it.
+    pub fn unbound_registrations(&self) -> Vec<&str> {
+        let loaded: Vec<String> = self.fns.iter().map(|f| name_string(f.name)).collect();
+        let exact: rustc_hash::FxHashSet<&str> = loaded.iter().map(String::as_str).collect();
+        let mut out: Vec<&str> = [&self.prims, &self.overrides].into_iter().flat_map(|t| t.names()).filter(|n| !exact.contains(n))
+            .chain(self.specialized.names().filter(|n| !exact.contains(n) && !loaded.iter().any(|f| f.strip_prefix(*n).is_some_and(|r| r.starts_with('.')))))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The names registered as primitives and overrides, sorted.
+    pub fn registered_names(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = [&self.prims, &self.overrides, &self.specialized].into_iter().flat_map(|t| t.names()).collect();
+        out.sort_unstable();
+        out
     }
 
     /// The override of function `name`: its own, or that of the function it specializes.
@@ -1385,7 +1428,11 @@ impl<H: Host> Rt<H> {
 
     /// Find a function by dot-separated string components, releasing the temporary lookup name.
     pub fn find_str(&self, name: &str) -> Option<u32> {
-        let name = crate::images::mk_name(name);
+        // A numeric component is a number (a private name's).
+        let name = name.split('.').fold(bx(0), |n, c| match c.parse::<usize>() {
+            Ok(k) => crate::name::mk_name_num(n, k),
+            Err(_) => crate::name::mk_name_str(n, c),
+        });
         let result = self.find(name);
         dec(name);
         result
@@ -1554,6 +1601,27 @@ impl<H: Host> Rt<H> {
     }
 
     /// Refuse the primitives whose typed signatures disagree with the declarations they implement, all at once.
+    /// Resolve the functions the host calls ([`crate::calls`]) among those loaded: each one that is must take and give
+    /// what its stub passes, or this gives the disagreements. One that is not loaded traps when called.
+    pub fn resolve_calls(&mut self) -> Result<(), String> {
+        let mut wrong = Vec::new();
+        let calls = crate::calls::CALLS.iter().map(|(name, sig)| {
+            let Some(f) = self.find_str(name) else { return UNRESOLVED };
+            match &self.fns[f as usize].head {
+                Some(h) => if let Err(e) = sig.check(h) { wrong.push(format!("{name}: {e}")) },
+                None => wrong.push(format!("{name} has no declaration")),
+            }
+            f
+        }).collect();
+        self.calls = calls;
+        if wrong.is_empty() { Ok(()) } else { Err(format!("the host's calls disagree with their declarations:\n{}", wrong.join("\n"))) }
+    }
+
+    /// The functions the host calls that this runtime has not loaded.
+    pub fn unresolved_calls(&self) -> Vec<&'static str> {
+        crate::calls::CALLS.iter().zip(&self.calls).filter(|&(_, &f)| f == UNRESOLVED).map(|((name, _), _)| *name).collect()
+    }
+
     pub fn refuse_signature_errors(&mut self) {
         let errors = std::mem::take(&mut self.signature_errors);
         assert!(errors.is_empty(), "primitives disagree with their declarations:\n{}", errors.join("\n"));
@@ -1755,7 +1823,7 @@ impl<H: Host> Rt<H> {
             Kind::Missing => {
                 // A declaration with an initializer (`[init]`, as `initialize` makes) is its initializer's value,
                 // whatever its IR: the compiler makes it an `extern` without entries.
-                if args.is_empty() && self.inits.contains_key(&f) {
+                if args.is_empty() && (self.inits.contains_key(&f) || self.uninitialized.contains_key(&f)) {
                     return self.constant(f);
                 }
                 if fun.head.is_none() && H::resolve(self, f)? {
@@ -1838,6 +1906,20 @@ impl<H: Host> Rt<H> {
         failed
     }
 
+    /// Whether nullary declaration `f` holds its value: its initializer or body ran.
+    pub fn has_value(&self, f: u32) -> bool {
+        matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
+    }
+
+    /// Run the initializer of `f`, a declaration whose module's initialization waited for an import: its value is its
+    /// `[init]` initializer's from now on ([`Rt::uninitialized`]).
+    pub fn run_pending_init(&mut self, f: u32) -> R<Result<(), O>> {
+        if let Some(init) = self.uninitialized.remove(&f) {
+            self.inits.insert(f, init);
+        }
+        self.run_init(f)
+    }
+
     /// Run initializer `f` of the image order (`init_order`'s entries): a declaration's initializer, whose value the
     /// declaration then holds, or an `IO Unit` one. `Err`: the `IO.Error` it threw, owned.
     pub fn run_init(&mut self, f: u32) -> R<Result<(), O>> {
@@ -1879,7 +1961,7 @@ impl<H: Host> Rt<H> {
     /// A constant a call computes from its code (`Kind::Ir`, nullary, without an initializer), not computed yet.
     pub(crate) fn computable(&self, f: u32) -> bool {
         let fun = &self.fns[f as usize];
-        matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f)
+        matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f) && !self.uninitialized.contains_key(&f)
             && fun.head.as_ref().is_some_and(|h| h.params.is_empty() && (fun.native.is_some() || !h.is_extern()))
     }
 
@@ -1894,6 +1976,9 @@ impl<H: Host> Rt<H> {
             Entry::Const(v) => return Ok(Ok(v)),
             Entry::ConstShared(v) => { inc(v as O); return Ok(Ok(v)); }
             _ => {}
+        }
+        if self.uninitialized.contains_key(&f) {
+            return trap(format!("cannot evaluate `[init]` declaration '{}' in the same module", name_string(self.fns[f as usize].name)));
         }
         let mut v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;
@@ -3465,7 +3550,7 @@ mod tests {
         for name in [a, b] { linked.install_head(name, None, Kind::Ir, false); }
         linked.fns.finish_imports();
         let imported = &linked.fns[first as usize] as *const _;
-        linked.imported_names = crate::load::FunctionIndex::new(&linked.fns);
+        linked.imported_names = crate::load::FunctionIndex::new_prefix(&linked.fns, linked.fns.len());
         assert_eq!(linked.fun_id(a), first);
         assert_eq!(linked.fun_id(b), second);
         let c = mk_name("Cache.third");

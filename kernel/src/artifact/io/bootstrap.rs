@@ -4,6 +4,7 @@ use super::super::{Digest, Input, Installed, InstalledRows, Provenance, Reader, 
 use crate::check::Result;
 use crate::flat::{BOOTSTRAP, DECL_INDEX, DECLS, Image, LEVELS, NAMES, NODES};
 use crate::storage::packed::MappedArtifactRows;
+use crate::term::Name;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -102,6 +103,9 @@ pub(crate) fn decode_bootstrap_registry(
     if count != sections.len() {
         return Err("kernel bootstrap image section count mismatch".into());
     }
+    let mut decl_index = vec![0u32; image.records(NAMES)];
+    let mut decl_owners = Vec::with_capacity(image.records(DECLS));
+    let mut decl_rows = Vec::with_capacity(image.records(DECLS));
     let mut identities = Reader::new(reader.bytes(count * IDENTITY_WIDTH)?);
     for &(module, hash) in sections {
         if identities.u32()? != module || identities.bytes(32)? != hash {
@@ -113,19 +117,35 @@ pub(crate) fn decode_bootstrap_registry(
             2 => Provenance::StockBootstrap,
             _ => return Err("invalid kernel bootstrap image section provenance".into()),
         };
-        let installed = read_module(input, image, &mut reader, module, hash, toolchain, provenance)?;
+        let installed = read_module(
+            input,
+            image,
+            &mut reader,
+            &mut decl_index,
+            &mut decl_owners,
+            &mut decl_rows,
+            module,
+            hash,
+            toolchain,
+            provenance,
+        )?;
         input.views.artifacts.insert(module, Arc::new(installed));
     }
+    input.finish_bootstrap_declarations(decl_index, decl_owners, decl_rows);
     if !input.bootstrap_layout_matches(sections) {
         return Err("kernel bootstrap image has incomplete declaration ownership".into());
     }
     reader.end()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_module(
     input: &mut Input,
     image: &Image,
     reader: &mut Reader<'_>,
+    decl_index: &mut [u32],
+    decl_owners: &mut Vec<(Name, u32)>,
+    decl_rows: &mut Vec<(Name, (u32, u32))>,
     module: u32,
     hash: Digest,
     toolchain: Digest,
@@ -158,7 +178,15 @@ fn read_module(
         {
             return Err("kernel bootstrap image row has no declaration".into());
         }
-        input.restore_bootstrap_declaration(ordinal, index32(row)?, name, display)?;
+        input.restore_bootstrap_declaration(
+            decl_index,
+            decl_owners,
+            decl_rows,
+            ordinal,
+            index32(row)?,
+            name,
+            display,
+        )?;
         reader.bytes(36)?;
     }
     Ok(Installed {

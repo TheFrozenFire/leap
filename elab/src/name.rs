@@ -68,7 +68,7 @@ struct Base {
 pub(crate) struct MapVec<T: Copy, const CAP: usize = MAPVEC_CAP> {
     mapping: Arc<MapAllocation<T>>,
     ptr: *mut T,
-    len: usize,
+    len: std::cell::Cell<usize>,
 }
 
 struct MapAllocation<T: Copy> { ptr: *mut T, bytes: usize }
@@ -129,43 +129,56 @@ impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
             };
             assert!(p == ptr as *mut libc::c_void, "mapping a snapshot array");
         }
-        Self { mapping, ptr, len: bytes / size_of::<T>() }
+        Self { mapping, ptr, len: std::cell::Cell::new(bytes / size_of::<T>()) }
     }
     #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.len
+        self.len.get()
     }
     #[inline]
     pub(crate) fn push(&mut self, x: T) {
-        assert!(self.len < CAP, "mapped array exceeds its capacity of {CAP}");
-        // SAFETY: inside the reservation.
-        unsafe { self.ptr.add(self.len).write(x) };
-        self.len += 1;
+        self.push_shared(x);
+    }
+    /// Append `x` through a shared reference. Sound because `self.ptr` is a fixed mmap reservation
+    /// and appending only writes past the previous length without invalidating existing slices.
+    #[inline]
+    pub(crate) fn push_shared(&self, x: T) {
+        let len = self.len.get();
+        assert!(len < CAP, "mapped array exceeds its capacity of {CAP}");
+        // SAFETY: inside the reservation, strictly past `0..len`.
+        unsafe { self.ptr.add(len).write(x) };
+        self.len.set(len + 1);
     }
     pub(crate) fn extend_from_slice(&mut self, xs: &[T]) {
-        for &x in xs {
-            self.push(x);
-        }
+        self.extend_from_slice_shared(xs);
+    }
+    pub(crate) fn extend_from_slice_shared(&self, xs: &[T]) {
+        let len = self.len.get();
+        let next = len.checked_add(xs.len()).expect("mapped array length overflow");
+        assert!(next <= CAP, "mapped array exceeds its capacity of {CAP}");
+        // SAFETY: inside the reservation, strictly past `0..len`.
+        unsafe { std::ptr::copy_nonoverlapping(xs.as_ptr(), self.ptr.add(len), xs.len()) };
+        self.len.set(next);
     }
     #[inline]
     pub(crate) fn as_slice(&self) -> &[T] {
         // SAFETY: the first `len` values are written or mapped.
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len.get()) }
     }
     /// Keep a prefix initialized and immutable for the lifetime of the returned view.
     pub(crate) unsafe fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
-        assert!(len <= self.len);
+        assert!(len <= self.len.get());
         MapPrefix { mapping: self.mapping.clone(), len }
     }
 
     pub(crate) fn truncate(&mut self, len: usize) {
-        debug_assert!(len <= self.len);
-        self.len = len;
+        debug_assert!(len <= self.len.get());
+        self.len.set(len);
     }
 
     /// Replace the `i`-th value (a mapped file's page is copied on the first write).
     pub(crate) fn set(&mut self, i: usize, x: T) {
-        assert!(i < self.len, "setting past the end");
+        assert!(i < self.len.get(), "setting past the end");
         // SAFETY: inside the written or mapped values.
         unsafe { self.ptr.add(i).write(x) };
     }
@@ -175,7 +188,7 @@ impl<T: Copy, const CAP: usize> Default for MapVec<T, CAP> {
     fn default() -> Self {
         let mapping = Self::reserve();
         let ptr = mapping.ptr;
-        Self { mapping, ptr, len: 0 }
+        Self { mapping, ptr, len: std::cell::Cell::new(0) }
     }
 }
 
@@ -219,7 +232,7 @@ pub struct Names {
     /// Number of components of each name.
     depth: MapVec<u32>,
     /// Names after the base, and in a lane those after the zygote's (`zygote_map`).
-    map: HashTable<Name>,
+    map: std::cell::RefCell<HashTable<Name>>,
     /// In a lane, the names after the base the zygote had when it forked the lane: read, never written, so the lane
     /// does not copy the zygote's pages of the table ([`Names::layer_for_lane`]).
     zygote_map: HashTable<Name>,
@@ -227,12 +240,13 @@ pub struct Names {
     sym_bytes: MapVec<u8>,
     sym_end: MapVec<u32>,
     /// Symbols after the base, and in a lane those after the zygote's (`zygote_str_map`).
-    str_map: HashTable<u32>,
+    str_map: std::cell::RefCell<HashTable<u32>>,
     /// In a lane, the zygote's symbols after the base, read only.
     zygote_str_map: HashTable<u32>,
-    /// The names `of` made, by their dotted strings.
-    of_map: FxHashMap<Box<str>, Name>,
-    /// Lean computed hashes for the immutable names whose hash has been read.
+    /// The names `of` made, by their dotted strings, layered for lanes.
+    of_map: crate::shared::LaneMap<Box<str>, Name>,
+    /// Lean computed hashes for the immutable names whose hash has been read (layered for lanes).
+    zygote_lean_hashes: FxHashMap<Name, u64>,
     lean_hashes: std::cell::RefCell<FxHashMap<Name, u64>>,
 }
 
@@ -284,8 +298,10 @@ impl Names {
     /// under fresh ones the lane adds to, so that its interning writes no page it shares with the zygote.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_map.is_empty() && self.zygote_str_map.is_empty(), "a lane forked from a lane");
-        self.zygote_map = std::mem::take(&mut self.map);
-        self.zygote_str_map = std::mem::take(&mut self.str_map);
+        self.zygote_map = std::mem::take(self.map.get_mut());
+        self.zygote_str_map = std::mem::take(self.str_map.get_mut());
+        self.of_map.layer_for_lane();
+        self.zygote_lean_hashes = std::mem::take(self.lean_hashes.get_mut());
     }
     pub(crate) fn publish(&self) -> PublishedNames {
         // SAFETY: names, symbol bytes and symbol ends are append-only.
@@ -300,6 +316,7 @@ impl Names {
     pub fn lean_hash(&self, n: Name) -> u64 {
         fn compute(names: &Names, hashes: &mut FxHashMap<Name, u64>, n: Name) -> u64 {
             if n.is_anon() { return 1723; }
+            if let Some(&h) = names.zygote_lean_hashes.get(&n) { return h; }
             if let Some(&h) = hashes.get(&n) { return h; }
             let prefix = compute(names, hashes, names.prefix(n));
             let component = match names.part(n) {
@@ -310,6 +327,7 @@ impl Names {
             hashes.insert(n, h);
             h
         }
+        if let Some(&h) = self.zygote_lean_hashes.get(&n) { return h; }
         compute(self, &mut self.lean_hashes.borrow_mut(), n)
     }
     /// The base's symbol `s`.
@@ -348,17 +366,40 @@ impl Names {
             i = (i + 1) & (t.len() - 1);
         }
     }
+    pub fn find_sym(&self, s: &str) -> Option<u32> {
+        if let Some(id) = self.base_sym(s) { return Some(id); }
+        let hash = rustc_hash::FxBuildHasher.hash_one(s);
+        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return Some(id); }
+        self.str_map.borrow().find(hash, |&id| self.sym_str(id) == s).copied()
+    }
     pub fn sym(&mut self, s: &str) -> u32 {
         if let Some(id) = self.base_sym(s) { return id; }
         let hash = rustc_hash::FxBuildHasher.hash_one(s);
         if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
+        let sym_bytes = &self.sym_bytes;
+        let sym_end = &self.sym_end;
+        let key = |id| symbol(sym_bytes.as_slice(), sym_end.as_slice(), id);
+        let entry = self.str_map.get_mut().entry(hash,
+            |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
+        *entry.or_insert_with(|| {
+            let id = sym_end.len() as u32;
+            sym_bytes.extend_from_slice_shared(s.as_bytes());
+            sym_end.push_shared(sym_bytes.len() as u32);
+            id
+        }).get()
+    }
+    pub(crate) fn sym_shared(&self, s: &str) -> u32 {
+        if let Some(id) = self.base_sym(s) { return id; }
+        let hash = rustc_hash::FxBuildHasher.hash_one(s);
+        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
         let key = |id| symbol(self.sym_bytes.as_slice(), self.sym_end.as_slice(), id);
-        let entry = self.str_map.entry(hash,
+        let mut str_map = self.str_map.borrow_mut();
+        let entry = str_map.entry(hash,
             |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
         *entry.or_insert_with(|| {
             let id = self.sym_end.len() as u32;
-            self.sym_bytes.extend_from_slice(s.as_bytes());
-            self.sym_end.push(self.sym_bytes.len() as u32);
+            self.sym_bytes.extend_from_slice_shared(s.as_bytes());
+            self.sym_end.push_shared(self.sym_bytes.len() as u32);
             id
         }).get()
     }
@@ -369,7 +410,29 @@ impl Names {
         let hash = part_hash(pre, p);
         if let Some(n) = self.base_find(pre, p, hash) { return n; }
         if let Some(&n) = self.zygote_map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)) { return n; }
-        let entry = self.map.entry(hash, |id| self.nodes[id.0 as usize].matches(pre, p), |id| {
+        let nodes = &self.nodes;
+        let depth = &self.depth;
+        let entry = self.map.get_mut().entry(hash, |id| nodes[id.0 as usize].matches(pre, p), |id| {
+            let node = nodes[id.0 as usize];
+            part_hash(Name(node.pre), node.part())
+        });
+        *entry.or_insert_with(|| {
+            let name = Name(nodes.len() as u32);
+            let (num, val) = match p {
+                Part::Str(s) => (0, s as u64),
+                Part::Num(k) => (1, k),
+            };
+            nodes.push_shared(BNode { pre: pre.0, num, val });
+            depth.push_shared(depth[pre.0 as usize] + 1);
+            name
+        }).get()
+    }
+    pub(crate) fn mk_shared(&self, pre: Name, p: Part) -> Name {
+        let hash = part_hash(pre, p);
+        if let Some(n) = self.base_find(pre, p, hash) { return n; }
+        if let Some(&n) = self.zygote_map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)) { return n; }
+        let mut map = self.map.borrow_mut();
+        let entry = map.entry(hash, |id| self.nodes[id.0 as usize].matches(pre, p), |id| {
             let node = self.nodes[id.0 as usize];
             part_hash(Name(node.pre), node.part())
         });
@@ -379,10 +442,17 @@ impl Names {
                 Part::Str(s) => (0, s as u64),
                 Part::Num(k) => (1, k),
             };
-            self.nodes.push(BNode { pre: pre.0, num, val });
-            self.depth.push(self.depth[pre.0 as usize] + 1);
+            self.nodes.push_shared(BNode { pre: pre.0, num, val });
+            self.depth.push_shared(self.depth[pre.0 as usize] + 1);
             name
         }).get()
+    }
+    pub(crate) fn str_shared(&self, pre: Name, s: &str) -> Name {
+        let i = self.sym_shared(s);
+        self.mk_shared(pre, Part::Str(i))
+    }
+    pub(crate) fn num_shared(&self, pre: Name, k: u64) -> Name {
+        self.mk_shared(pre, Part::Num(k))
     }
     pub fn find(&self, pre: Name, p: Part) -> Option<Name> {
         self.find_part(pre, p, part_hash(pre, p))
@@ -391,13 +461,14 @@ impl Names {
         let matches = |id: &Name| self.nodes[id.0 as usize].matches(pre, p);
         self.base_find(pre, p, hash)
             .or_else(|| self.zygote_map.find(hash, matches).copied())
-            .or_else(|| self.map.find(hash, matches).copied())
+            .or_else(|| self.map.borrow().find(hash, matches).copied())
     }
     pub fn find_str(&self, pre: Name, s: &str) -> Option<Name> {
         let symbol = self.base_sym(s).or_else(|| {
             let hash = rustc_hash::FxBuildHasher.hash_one(s);
             let matches = |&id: &u32| self.sym_str(id) == s;
-            self.zygote_str_map.find(hash, matches).or_else(|| self.str_map.find(hash, matches)).copied()
+            self.zygote_str_map.find(hash, matches).copied()
+                .or_else(|| self.str_map.borrow().find(hash, matches).copied())
         })?;
         self.find(pre, Part::Str(symbol))
     }
@@ -658,11 +729,11 @@ impl Names {
             sym_end: MapVec::of_file(&dir.join("sym_end.bin")),
             ..Default::default()
         };
-        assert!(names <= n.nodes.len && syms <= n.sym_end.len, "a prefix beyond the snapshot's names");
-        n.nodes.len = names;
-        n.depth.len = names;
-        n.sym_bytes.len = if syms == 0 { 0 } else { n.sym_end[syms - 1] as usize };
-        n.sym_end.len = syms;
+        assert!(names <= n.nodes.len() && syms <= n.sym_end.len(), "a prefix beyond the snapshot's names");
+        n.nodes.truncate(names);
+        n.depth.truncate(names);
+        n.sym_bytes.truncate(if syms == 0 { 0 } else { n.sym_end[syms - 1] as usize });
+        n.sym_end.truncate(syms);
         let (name_table, sym_table) = n.tables();
         n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table), names, symbols: syms };
         n

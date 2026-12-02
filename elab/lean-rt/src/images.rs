@@ -60,6 +60,9 @@ pub struct Images {
     search: Arc<[PathBuf]>,
     mapped: Arc<MappedImages>,
     pub registration_cache: Option<(PathBuf, blake3::Hash)>,
+    /// Startup cache roots (`~/.cache/leap/startup` and any prebuilt `<toolchain>/startup`) searched for
+    /// exact or longest-prefix `ir-functions.bin` caches.
+    pub startup_search_dirs: Vec<PathBuf>,
 }
 
 fn rel_path(n: O) -> PathBuf {
@@ -82,6 +85,7 @@ impl Images {
                 entries: OnceLock::new(), indexing: Mutex::new(()),
             }),
             registration_cache: None,
+            startup_search_dirs: Vec::new(),
         }
     }
 
@@ -116,9 +120,16 @@ impl Images {
         if let Some(directory) = images.entries.get() { return Ok(&directory.0); }
         let _indexing = images.indexing.lock().unwrap();
         if let Some(directory) = images.entries.get() { return Ok(&directory.0); }
+        let directory = self.scan_entries_range(0..self.modules().len())?;
+        Ok(&images.entries.get_or_init(|| Directory(directory)).0)
+    }
+
+    /// Scan `ModuleData.entries` for modules in `range` only (used when extending a prefix startup cache
+    /// without touching pages of earlier modules).
+    pub fn scan_entries_range(&self, range: std::ops::Range<usize>) -> Result<ImageEntries, region::Error> {
         let mut directory = ImageEntries::default();
         let mut names = FxHashMap::default();
-        for i in 0..self.modules().len() {
+        for i in range {
             let parts = self.olean(i)?;
             for (side, part) in [0, 2].into_iter().enumerate() {
                 let entries = unsafe { ctor_get(parts[part].root, module_data::ENTRIES) };
@@ -135,7 +146,7 @@ impl Images {
                 }
             }
         }
-        Ok(&images.entries.get_or_init(|| Directory(directory)).0)
+        Ok(directory)
     }
 
     pub fn extension_entries(&self, ext: &str) -> Result<&[(usize, [O; 2])], region::Error> {
@@ -147,8 +158,13 @@ impl Images {
     /// that IR's own image. The loader reads its initializers and exports from them, so that their names are the
     /// loaded IR's, while elaboration reads the provided parts.
     pub fn ir_extension_entries(&self, ext: &str) -> Result<Vec<(usize, O)>, region::Error> {
+        self.ir_extension_entries_range(ext, 0..self.modules().len())
+    }
+
+    /// Like [`Images::ir_extension_entries`], restricted to modules in `range`.
+    pub fn ir_extension_entries_range(&self, ext: &str, range: std::ops::Range<usize>) -> Result<Vec<(usize, O)>, region::Error> {
         let mut out = Vec::new();
-        for i in 0..self.modules().len() {
+        for i in range {
             let module = &self.modules()[i];
             let root = if module.ir_provided {
                 self.olean(i)?[2].root

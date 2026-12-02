@@ -116,16 +116,27 @@ pub(super) struct Closure {
 }
 
 
-/// A source matcher's closed cache key, or the name of a sparse casesOn or a matcher in a replay prefix.
+/// A module-local matcher (`matcherExt`) or sparse `casesOn` (`sparseCasesOnCacheExt`) cache entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::elab) enum ModuleMatcherKind {
+    /// A source matcher's closed cache key `(value, compile)`.
+    Matcher(Expr, bool),
+    /// A sparse `casesOn` combinator created with `SparseCasesOnKey.isPrivate` (`isModule && !isExporting`).
+    SparseCasesOn { private: bool },
+    /// A matcher or sparse `casesOn` from a replay prefix whose key is reconstructed on lookup.
+    Replay,
+}
+
+/// A source matcher or sparse `casesOn` cached in the current module.
 #[derive(Clone, Copy)]
 pub struct ModuleMatcher {
     pub name: Name,
-    pub(in crate::elab) key: Option<(Expr, bool)>,
+    pub(in crate::elab) kind: ModuleMatcherKind,
 }
 
 impl From<Name> for ModuleMatcher {
     fn from(name: Name) -> Self {
-        Self { name, key: None }
+        Self { name, kind: ModuleMatcherKind::Replay }
     }
 }
 
@@ -2239,7 +2250,7 @@ impl<C: Core> Elab<C> {
         // Keep the closed value before declaration export strips metadata from it.
         let value = self.m.st().persist(d.value).expect("the persistent segment is full");
         let compile = self.m.opts().bootstrap_gen_matcher_code;
-        self.module_matchers.push(ModuleMatcher { name, key: Some((value, compile)) });
+        self.module_matchers.push(ModuleMatcher { name, kind: ModuleMatcherKind::Matcher(value, compile) });
         self.add_aux_decl(d, Some(mi), red)?;
         self.fork_on_add(kind, true);
         // `addMatcher`'s `enableRealizationsForConst`.
@@ -2262,10 +2273,11 @@ impl<C: Core> Elab<C> {
             if is_private && !private {
                 continue;
             }
-            let (cached, compiled) = match entry.key {
-                Some(key) => key,
-                None => {
-                    let Some(body) = self.m.find(entry.name).and_then(|c| c.value()) else { continue };
+            let (cached, compiled) = match entry.kind {
+                ModuleMatcherKind::Matcher(value, compile) => (value, compile),
+                ModuleMatcherKind::SparseCasesOn { .. } => continue,
+                ModuleMatcherKind::Replay => {
+                    let Some(body) = self.m.find(entry.name).and_then(|c| self.m.const_value(c)) else { continue };
                     (body, true)
                 }
             };
@@ -2677,7 +2689,7 @@ pub fn splitter_check<C: Core>(e: &mut Elab<C>) {
         if !e.m.st_ref().names.is_private(c) || e.m.st_ref().names.last_str(c) != Some("splitter") {
             continue;
         }
-        let Some(Kind::Def { value, .. }) = e.m.env().get(c).map(|k| k.kind.clone()) else { continue };
+        let Some(Kind::Def { value, .. }) = e.m.env_get(c).map(|k| k.kind.clone()) else { continue };
         let m = e.private_to_user(e.m.st_ref().names.prefix(c));
         if e.m.info().matchers.contains_key(&m) && e.m.st_ref().const_name(value).is_none() {
             ms.push((m, c));
@@ -2700,7 +2712,7 @@ pub fn splitter_check<C: Core>(e: &mut Elab<C>) {
             continue;
         }
         let Some(ours) = e.m.find(name).cloned() else { failed += 1; continue };
-        let theirs = e.m.env().get(stock).cloned().unwrap();
+        let theirs = e.m.env_get(stock).cloned().unwrap();
         let (Kind::Def { value: ov, .. }, Kind::Def { value: tv, .. }) = (&ours.kind, &theirs.kind) else { unreachable!() };
         let ov = e.m.st().strip_mdata(*ov);
         if !e.alpha_eq(ours.ty, theirs.ty) {

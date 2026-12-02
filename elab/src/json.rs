@@ -264,6 +264,25 @@ impl<'a> P<'a> {
     }
 }
 
+/// Deserialize JSON text without `serde_json`'s default 128-level recursion limit:
+/// Lean syntax trees, grind patterns, and record values nest deeper than 128 levels.
+pub fn from_str_deep<'a, T: serde::Deserialize<'a>>(s: &'a str) -> serde_json::Result<T> {
+    let mut de = serde_json::Deserializer::from_str(s);
+    de.disable_recursion_limit();
+    let v = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(v)
+}
+
+/// Deserialize JSON bytes without `serde_json`'s default 128-level recursion limit.
+pub fn from_slice_deep<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> serde_json::Result<T> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    de.disable_recursion_limit();
+    let v = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::J;

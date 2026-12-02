@@ -28,7 +28,7 @@ pub mod lasting;
 pub mod localinst;
 pub mod msg_data;
 mod ctx;
-mod termcache;
+pub(crate) mod termcache;
 mod visible;
 pub mod layers;
 pub(crate) use visible::alpha_eq;
@@ -639,6 +639,7 @@ pub struct ZetaTrackSaved {
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64, bool)]>,
+    synth: synth::Answers,
 }
 
 /// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`), which the engine lends itself to for the
@@ -766,7 +767,7 @@ pub struct Opts {
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
     /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
-    pub synth_max_size: u32,
+    pub synth_max_size: u64,
     /// `hygiene`
     pub hygiene: bool,
     /// `tactic.skipAssignedInstances`
@@ -939,6 +940,13 @@ impl Default for Opts {
     }
 }
 
+/// A `Nat` option's value, at most `u64::MAX`: Lean's `Nat` has no bound, and a limit no count reaches is the same
+/// limit.
+fn nat_option(name: &str, value: &str) -> u64 {
+    assert!(!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()), "{name}: number expected");
+    value.parse().unwrap_or(u64::MAX)
+}
+
 impl Opts {
     /// Reader options that can change unification or reduction under the same Meta configuration.
     pub(crate) fn defeq_options_key(&self) -> u8 {
@@ -1020,11 +1028,11 @@ impl Opts {
             "showInferredTerminationBy" => self.show_inferred_termination_by = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
-            "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
-            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
-            "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
-            "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
-            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
+            "maxHeartbeats" => self.max_heartbeats = nat_option(name, value),
+            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = nat_option(name, value),
+            "synthInstance.maxSize" => self.synth_max_size = nat_option(name, value),
+            "maxRecDepth" => self.max_rec_depth = nat_option(name, value).min(u32::MAX as u64) as u32,
+            "maxUniverseOffset" => self.max_universe_offset = nat_option(name, value),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
@@ -1074,8 +1082,11 @@ pub struct Heartbeats {
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
 /// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
 /// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
-/// stock's work fits in ours does too.
+/// stock's work fits in ours does too. A `whnf` that performs no reduction (a term already in WHNF, such as a stuck
+/// projection or application) allocates much less in Lean (~7–14 heartbeats vs ~200+ when reducing), so it charges
+/// `WHNF_NOOP_HEARTBEATS` and adds the remainder only when a reduction happens.
 pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
+pub(crate) const WHNF_NOOP_HEARTBEATS: u64 = 5;
 pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1158,9 +1169,17 @@ fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
+pub(super) fn clear_whnf_memo(memo: &mut [(u32, u32, u64, Transparency)]) {
+    memo.fill((0, 0, 0, Transparency::Reducible));
+}
+
 fn empty_infer_memo() -> Box<[(u32, u32, u64, bool)]> {
     // Every field is an integer or a flag, and epoch zero is invalid.
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
+}
+
+fn clear_infer_memo(memo: &mut [(u32, u32, u64, bool)]) {
+    memo.fill((0, 0, 0, false));
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -1507,8 +1526,6 @@ pub struct Meta {
     /// Lean's MetavarContext.userNames, including assigned metavariables.
     user_names: MVarNames,
     pub massign: Vec<Option<Expr>>,
-    /// Metavariables whose current assignment contains a local variable, shared with tactic bookmarks.
-    fvar_assignments: im::HashSet<u32, rustc_hash::FxBuildHasher>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
@@ -1561,7 +1578,7 @@ pub struct Meta {
     pub dq: defeq::DefEqState,
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
-    pub inst_trie: discr::Trie,
+    pub inst_trie: discr::InstTrie,
     /// Constants the elaborator must not see: the declaration being elaborated, `hidden_added` (the constants its
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
@@ -1626,6 +1643,10 @@ pub struct Meta {
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
     infer_memo: Box<[(u32, u32, u64, bool)]>,
+    /// Recycled memo buffers for scoped cache switches (`enter_zeta_delta`, `enter_can_unfold`, etc.)
+    /// so nested/repeated switches reuse memory in place instead of allocating fresh 384 KiB slices.
+    free_whnf_memos: Vec<Box<[(u32, u32, u64, Transparency)]>>,
+    free_infer_memos: Vec<Box<[(u32, u32, u64, bool)]>>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -1776,7 +1797,6 @@ impl Meta {
             mvars: Vec::new(),
             user_names: Default::default(),
             massign: Vec::new(),
-            fvar_assignments: Default::default(),
             dassign: FxHashMap::default(),
             lmvars: Vec::new(),
             lassign: Vec::new(),
@@ -1808,7 +1828,7 @@ impl Meta {
             project_opts: Opts::default(),
             dq: defeq::DefEqState::default(),
             k,
-            inst_trie: discr::Trie::new(),
+            inst_trie: discr::InstTrie::new(),
             hidden: None,
             hidden_added: Vec::new(),
             branch_view: BranchView::default(),
@@ -1842,6 +1862,8 @@ impl Meta {
             imv_done: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             whnf_memo: empty_whnf_memo(),
             infer_memo: empty_infer_memo(),
+            free_whnf_memos: Vec::new(),
+            free_infer_memos: Vec::new(),
             trace_tc: TRACE_FLAGS.0,
             trace_defeq: TRACE_FLAGS.1,
             trace_tc_stats: TRACE_FLAGS.2,
@@ -1908,7 +1930,6 @@ impl Meta {
         crate::shared::clear_vec(&mut self.mvars);
         self.user_names = Default::default();
         crate::shared::clear_vec(&mut self.massign);
-        self.fvar_assignments.clear();
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
@@ -1992,8 +2013,8 @@ impl Meta {
     fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
-        self.whnf_memo = empty_whnf_memo();
-        self.infer_memo = empty_infer_memo();
+        clear_whnf_memo(&mut self.whnf_memo);
+        clear_infer_memo(&mut self.infer_memo);
         self.zeta_stash = [None, None];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
@@ -2010,6 +2031,34 @@ impl Meta {
         self.find_in::<true>(n)
     }
 
+    /// Whether `find_kernel(n)` would return `Some(_)`, without decoding lazy constants.
+    pub(crate) fn contains_kernel(&self, n: Name) -> bool {
+        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            if let Some(entry) = self.branch_aux(n) {
+                return entry.get(self.exported_lookup).is_some();
+            }
+            return seen.is_some();
+        }
+        if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
+            return entry.get(self.exported_lookup).is_some();
+        }
+        if self.is_hidden(n) {
+            return false;
+        }
+        let Some(i) = self.env.index_of(n) else { return false };
+        if self.is_kernel_only(i) {
+            return true;
+        }
+        if self.exported_lookup {
+            return self.modules.as_ref().expect("a module's exported view")
+                .contains_public(i, self.visible_constants.as_ref());
+        }
+        match &self.visible_constants {
+            None => true,
+            Some(v) => self.modules.as_ref().expect("modules").seen_form(v, i).is_some(),
+        }
+    }
+
     fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
@@ -2018,7 +2067,7 @@ impl Meta {
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
-            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(i));
+            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(&self.st, i));
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
@@ -2696,6 +2745,10 @@ impl Meta {
         *self.state_ids.last().unwrap()
     }
     #[inline]
+    pub(super) fn root_state_id(&self) -> u64 {
+        self.state_ids[0]
+    }
+    #[inline]
     fn push_trail(&mut self, undo: Undo, changes_state: bool) {
         self.trail.push(undo);
         let next = if changes_state {
@@ -2713,7 +2766,6 @@ impl Meta {
         }
         self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
-        self.track_fvar_assignment(m, Some(v));
         self.push_trail(Undo::Assign(m), true);
         self.mark_m(m);
     }
@@ -2726,7 +2778,6 @@ impl Meta {
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
                 self.massign[m as usize] = Some(v);
-                self.track_fvar_assignment(m, Some(v));
                 self.push_trail(Undo::SetAssignment(m, old), true);
                 self.mark_m(m);
             }
@@ -2757,18 +2808,8 @@ impl Meta {
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         let old = self.massign[m as usize].unwrap();
         self.massign[m as usize] = Some(v);
-        self.track_fvar_assignment(m, Some(v));
         self.push_trail(Undo::Reassign(m, old), false);
         self.mark_m(m);
-    }
-    #[inline]
-    fn track_fvar_assignment(&mut self, m: u32, value: Option<Expr>) {
-        let has_fvar = value.is_some_and(|value| self.st.ex.has_fvar(value));
-        if has_fvar && !self.fvar_assignments.contains(&m) {
-            self.fvar_assignments.insert(m);
-        } else if !has_fvar && self.fvar_assignments.contains(&m) {
-            self.fvar_assignments.remove(&m);
-        }
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         if self.dassign.contains_key(&m) {
@@ -2914,10 +2955,14 @@ impl Meta {
             Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
         })
     }
+    /// The lowest point the trail went down to since `(undo_epoch, trail_len)`.
+    pub(super) fn unchanged_trail_prefix(&self, undo_epoch: u64, trail_len: usize) -> usize {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= undo_epoch);
+        self.undo_floors.get(first).map_or(trail_len, |&(_, t)| t.min(trail_len)).min(self.trail.len())
+    }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {
-        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
-        self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
+        self.unchanged_trail_prefix(s.undo, s.trail)
     }
     /// The current state as a point.
     pub fn point(&mut self) -> Rc<Point> {
@@ -2927,6 +2972,20 @@ impl Meta {
         }
         self.points.push((self.trail.len(), Rc::downgrade(&p)));
         p
+    }
+    /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
+    pub fn at_point(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none()
+            && self.trail.len() == s.trail
+            && self.floor_since(s) == s.trail
+            && self.mvars.len() == s.mvars as usize
+            && self.lmvars.len() == s.lmvars as usize
+            && self.user_names.ptr_eq(&s.user_names)
+            && self.postponed.len() == s.postponed.len()
+            && self.postponed.iter().zip(&s.postponed).all(|(a, b)| {
+                a.lhs == b.lhs && a.rhs == b.rhs && Rc::ptr_eq(&a.origin, &b.origin)
+            })
     }
     /// Return to the state of `p`: restore the point it extends that the trail keeps and replay the entries since.
     /// Whether it replayed any: the trail then keeps the state, but not `p` itself.
@@ -3033,7 +3092,6 @@ impl Meta {
                 }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
-                    self.track_fvar_assignment(m, None);
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
@@ -3054,7 +3112,6 @@ impl Meta {
                 }
                 Undo::Reassign(m, v) | Undo::SetAssignment(m, v) => {
                     self.massign[m as usize] = Some(v);
-                    self.track_fvar_assignment(m, Some(v));
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {
@@ -3086,7 +3143,7 @@ impl Meta {
             self.caches.matcher.clear();
             self.caches.clear_defeq_per_call();
             self.caches.binding.clear();
-            self.whnf_memo = empty_whnf_memo();
+            clear_whnf_memo(&mut self.whnf_memo);
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -3299,8 +3356,8 @@ impl Meta {
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.caches.infer.clear();
-            self.whnf_memo = empty_whnf_memo();
-            self.infer_memo = empty_infer_memo();
+            clear_whnf_memo(&mut self.whnf_memo);
+            clear_infer_memo(&mut self.infer_memo);
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
@@ -3380,6 +3437,36 @@ impl Meta {
         self.transparency = old;
         r
     }
+    fn take_whnf_memo(&mut self) -> Box<[(u32, u32, u64, Transparency)]> {
+        if let Some(mut memo) = self.free_whnf_memos.pop() {
+            clear_whnf_memo(&mut memo);
+            memo
+        } else {
+            empty_whnf_memo()
+        }
+    }
+
+    fn return_whnf_memo(&mut self, memo: Box<[(u32, u32, u64, Transparency)]>) {
+        if self.free_whnf_memos.len() < 4 {
+            self.free_whnf_memos.push(memo);
+        }
+    }
+
+    fn take_infer_memo(&mut self) -> Box<[(u32, u32, u64, bool)]> {
+        if let Some(mut memo) = self.free_infer_memos.pop() {
+            clear_infer_memo(&mut memo);
+            memo
+        } else {
+            empty_infer_memo()
+        }
+    }
+
+    fn return_infer_memo(&mut self, memo: Box<[(u32, u32, u64, bool)]>) {
+        if self.free_infer_memos.len() < 4 {
+            self.free_infer_memos.push(memo);
+        }
+    }
+
     /// Run `f` with structure eta on or off. Lean keys its `whnf` and `isDefEq` caches by the configuration, so
     /// under a setting other than the current one `f` runs on fresh caches and the current ones come back after.
     /// `with_eta_struct`'s change, made until `exit_eta_struct`: `eta_struct` set to `on` (another setting than the
@@ -3387,26 +3474,30 @@ impl Meta {
     pub fn enter_eta_struct(&mut self, on: bool) -> EtaSaved {
         assert_ne!(self.eta_struct, on, "an eta_struct change");
         let caches = std::mem::take(&mut self.caches);
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let fresh = self.take_whnf_memo();
+        let memo = std::mem::replace(&mut self.whnf_memo, fresh);
         self.eta_struct = on;
         EtaSaved { caches, memo }
     }
     pub fn exit_eta_struct(&mut self, saved: EtaSaved) {
         self.eta_struct = !self.eta_struct;
         self.caches = saved.caches;
-        self.whnf_memo = saved.memo;
+        let old = std::mem::replace(&mut self.whnf_memo, saved.memo);
+        self.return_whnf_memo(old);
     }
     pub fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         if self.eta_struct == on {
             return f(self);
         }
         let caches = std::mem::take(&mut self.caches);
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let fresh = self.take_whnf_memo();
+        let memo = std::mem::replace(&mut self.whnf_memo, fresh);
         self.eta_struct = on;
         let r = f(self);
         self.eta_struct = !on;
         self.caches = caches;
-        self.whnf_memo = memo;
+        let old = std::mem::replace(&mut self.whnf_memo, memo);
+        self.return_whnf_memo(old);
         r
     }
     /// Unfold definitions as `p` says (Lean's `withCanUnfoldPred`) until `exit_can_unfold`, on fresh caches: the
@@ -3415,8 +3506,10 @@ impl Meta {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
+        let fresh_w = self.take_whnf_memo();
+        let fresh_i = self.take_infer_memo();
+        let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
+        let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
         CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
     }
     /// Unfold definitions by the transparency alone until `exit_can_unfold` restores the custom predicate, if any, on
@@ -3426,16 +3519,20 @@ impl Meta {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
+        let fresh_w = self.take_whnf_memo();
+        let fresh_i = self.take_infer_memo();
+        let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
+        let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
         Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), caches, memo, infer_memo })
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
         self.caches.ticks = ticks;
-        self.whnf_memo = saved.memo;
-        self.infer_memo = saved.infer_memo;
+        let old_w = std::mem::replace(&mut self.whnf_memo, saved.memo);
+        let old_i = std::mem::replace(&mut self.infer_memo, saved.infer_memo);
+        self.return_whnf_memo(old_w);
+        self.return_infer_memo(old_i);
         self.can_unfold_custom = saved.p;
     }
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
@@ -3451,10 +3548,11 @@ impl Meta {
         (self.smart_unfolding != enabled).then(|| {
             let caches = std::mem::take(&mut self.caches);
             self.caches.ticks = caches.ticks;
+            let fresh = self.take_whnf_memo();
             Box::new(SmartUnfoldingSaved {
                 enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
                 caches,
-                memo: std::mem::replace(&mut self.whnf_memo, empty_whnf_memo()),
+                memo: std::mem::replace(&mut self.whnf_memo, fresh),
             })
         })
     }
@@ -3465,7 +3563,8 @@ impl Meta {
             let ticks = self.caches.ticks;
             self.caches = saved.caches;
             self.caches.ticks = ticks;
-            self.whnf_memo = saved.memo;
+            let old = std::mem::replace(&mut self.whnf_memo, saved.memo);
+            self.return_whnf_memo(old);
         }
     }
     /// Run `f` with Lean's `zetaDelta` as `on` and `zetaDeltaSet` as `set`.
@@ -3483,17 +3582,21 @@ impl Meta {
     /// empty set are kept across switches (under structure eta), those of a nonempty set dropped on exit.
     pub fn enter_zeta_delta(&mut self, on: bool, set: FxHashSet<u32>) -> ZetaSaved {
         let keep = self.eta_struct;
-        let fresh = || (Box::default(), empty_whnf_memo());
-        let target = match keep && set.is_empty() {
-            true => self.zeta_stash[on as usize].take().unwrap_or_else(fresh),
-            false => fresh(),
+        let target = if keep && set.is_empty() {
+            match self.zeta_stash[on as usize].take() {
+                Some(stashed) => stashed,
+                None => (Box::default(), self.take_whnf_memo()),
+            }
+        } else {
+            (Box::default(), self.take_whnf_memo())
         };
         let ticks = self.caches.ticks;
         let cur = (std::mem::replace(&mut self.caches, target.0), std::mem::replace(&mut self.whnf_memo, target.1));
         self.caches.ticks = ticks;
         let on = std::mem::replace(&mut self.zeta_delta, on);
         let set = std::mem::replace(&mut self.zeta_delta_set, set);
-        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
+        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included;
+        // the `synthInstance` answers of a set are keyed by it instead (`synth_cache_flags`).
         let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
         ZetaSaved { on, set, keep, held: cur, transient }
     }
@@ -3503,7 +3606,11 @@ impl Meta {
         let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
         self.caches.ticks = ticks;
         if saved.keep && self.zeta_delta_set.is_empty() {
-            self.zeta_stash[self.zeta_delta as usize] = Some(mine);
+            if let Some((_, displaced)) = self.zeta_stash[self.zeta_delta as usize].replace(mine) {
+                self.return_whnf_memo(displaced);
+            }
+        } else {
+            self.return_whnf_memo(mine.1);
         }
         if let Some(t) = saved.transient {
             self.dq.transient = t;
@@ -3523,8 +3630,10 @@ impl Meta {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
+        let fresh_w = self.take_whnf_memo();
+        let fresh_i = self.take_infer_memo();
+        let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
+        let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
         (caches, memo, infer_memo)
     }
 
@@ -3595,7 +3704,11 @@ impl Meta {
         let stamp = self.view_stamp();
         let state = match self.stashed_views[view as usize].take() {
             Some((at, state)) if at == stamp => state,
-            _ => Box::new(self.fresh_view_state(shared)),
+            Some((_, mut state)) => {
+                self.reset_view_state(&mut state, shared);
+                state
+            }
+            None => Box::new(self.fresh_view_state(shared)),
         };
         let left = self.swap_view_state(state, !shared);
         self.stashed_views[self.view as usize] = Some((stamp, left));
@@ -3626,6 +3739,23 @@ impl Meta {
         ViewState {
             caches: Default::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
             zeta_stash: [None, None], synth: Default::default(), xcache, xcands,
+        }
+    }
+
+    /// Clear a stale `ViewState` in place, reusing its `whnf_memo` and `infer_memo` allocations.
+    fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
+        state.caches = Default::default();
+        clear_whnf_memo(&mut state.whnf_memo);
+        clear_infer_memo(&mut state.infer_memo);
+        state.dq = Default::default();
+        state.zeta_stash = [None, None];
+        state.synth = Default::default();
+        if shared {
+            state.xcache = Default::default();
+            state.xcands = Default::default();
+        } else {
+            state.xcache = self.xcache.environment();
+            state.xcands = self.xcands.environment(self.info.instances.len());
         }
     }
 
@@ -3665,7 +3795,8 @@ impl Meta {
         self.next_zeta_tracking_id += 1;
         let outer = self.zeta_tracked.replace(ZetaTracking { id: self.next_zeta_tracking_id, fvars: FxHashSet::default() });
         let transient = std::mem::take(&mut self.dq.transient);
-        ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
+        let synth = std::mem::take(&mut self.synth.cache);
+        ZetaTrackSaved { outer, caches, transient, memo, infer_memo, synth }
     }
     /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
     /// (`withResetZetaDeltaFVarIds`).
@@ -3674,9 +3805,12 @@ impl Meta {
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
         self.caches.ticks = ticks;
-        self.whnf_memo = saved.memo;
-        self.infer_memo = saved.infer_memo;
+        let old_w = std::mem::replace(&mut self.whnf_memo, saved.memo);
+        let old_i = std::mem::replace(&mut self.infer_memo, saved.infer_memo);
+        self.return_whnf_memo(old_w);
+        self.return_infer_memo(old_i);
         self.dq.transient = saved.transient;
+        self.synth.cache = saved.synth;
         tracking.map(|t| t.fvars).unwrap_or_default()
     }
     /// Run `f` with the current local context restored afterwards.

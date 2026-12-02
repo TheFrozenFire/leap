@@ -57,6 +57,8 @@ pub trait Core: 'static {
     fn vacant(of: &Meta) -> Self;
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
+    /// Equal stamps around a computation: it changed neither the environment nor its checkpointed metadata.
+    fn environment_stamp(&self) -> (usize, u64, u64, usize);
     /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries;
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries);
@@ -76,6 +78,7 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     /// The same lookup in the kernel's environment, including kernel-only installations.
     fn find_kernel(&self, n: Name) -> Option<&Const>;
+    fn contains_kernel(&self, n: Name) -> bool { self.find_kernel(n).is_some() }
     /// Whether installation `i` is kernel-only in the current module.
     fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
@@ -158,6 +161,18 @@ pub trait Core: 'static {
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
     /// `WF.eqnInfoExt`).
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]>;
+    #[inline]
+    fn env_get(&self, n: Name) -> Option<&Const> { self.env().get(self.st_ref(), n) }
+    #[inline]
+    fn env_at(&self, i: usize) -> &Const { self.env().at(self.st_ref(), i) }
+    #[inline]
+    fn const_value(&self, c: &Const) -> Option<Expr> { self.env().value(self.st_ref(), c) }
+    #[inline]
+    fn thm_value(&self, v: &crate::env::LazyExpr) -> Expr { self.env().thm_value(self.st_ref(), v) }
+    #[inline]
+    fn wf_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> { self.env().wf_get(self.st_ref(), n) }
+    #[inline]
+    fn structural_info(&self, n: Name) -> Option<&crate::env::StructuralEqnInfo> { self.env().structural_get(self.st_ref(), n) }
 
     /// `Meta::adopt_stand_in_realization`.
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
@@ -429,8 +444,9 @@ pub trait Core: 'static {
     fn restore(&mut self, s: Self::Saved);
     /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
     fn restore_preserving_zeta(&mut self, s: Self::Saved);
-    /// `Meta::point`, `Meta::goto_point`, `Point::saved`.
+    /// `Meta::point`, `Meta::at_point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
+    fn at_point(&self, p: &Self::Point) -> bool;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
@@ -649,9 +665,14 @@ pub trait Core: 'static {
     fn namespace_exported(&mut self, n: Name) -> bool;
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
+    /// The names of module `module`'s constants as its `.olean` part of level `private` holds them, without decoding
+    /// any constant ([`crate::modules::Modules::has_part_constant`]).
+    fn module_part_constant_names(&self, module: Name, private: bool) -> Vec<Name>;
     /// Module `module`'s constants as its `.olean` part of level `private` holds them, whatever the current module sees
     /// ([`crate::modules::Modules::part_constant`]).
     fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const>;
+    /// Whether `module` uses the module system (`isModule`), without cloning its imports list.
+    fn module_is_module(&self, module: Name) -> Option<bool>;
 }
 
 /// Why [`Core::import_root`] refused a program's imports.
@@ -732,6 +753,7 @@ impl Core for Meta {
     fn engine(&mut self) -> &mut Meta { self }
     fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
+    fn environment_stamp(&self) -> (usize, u64, u64, usize) { Meta::environment_stamp(self) }
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
@@ -767,6 +789,9 @@ impl Core for Meta {
     fn find_kernel(&self, n: Name) -> Option<&Const> {
         Meta::find_kernel(self, n)
     }
+    fn contains_kernel(&self, n: Name) -> bool {
+        Meta::contains_kernel(self, n)
+    }
     fn is_kernel_only(&self, i: usize) -> bool {
         Meta::is_kernel_only(self, i)
     }
@@ -781,7 +806,7 @@ impl Core for Meta {
         let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         if !self.kernel_pending.is_empty() || kernel.has_parked() {
             let pending = self.kernel_pending.iter().map(|&n| {
-                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+                self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
             }).collect::<R<Vec<_>>>()?;
             kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
             self.kernel_pending.clear();
@@ -799,7 +824,7 @@ impl Core for Meta {
         let Some(kernel) = self.kernel.as_mut() else { return Ok(None) };
         if self.kernel_pending.contains(&n) || kernel.has_parked() {
             let pending = self.kernel_pending.iter().map(|&n| {
-                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+                self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
             }).collect::<R<Vec<_>>>()?;
             kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
             self.kernel_pending.clear();
@@ -928,7 +953,7 @@ impl Core for Meta {
     }
     fn forget_consts(&mut self, names: &[Name]) -> Result<(), String> {
         // Constants of a realization branch or of another module's environment: not this one's.
-        let names: Vec<Name> = names.iter().copied().filter(|&n| self.env.get(n).is_some()).collect();
+        let names: Vec<Name> = names.iter().copied().filter(|&n| self.env.index_of(n).is_some()).collect();
         if names.is_empty() {
             return Ok(());
         }
@@ -1009,7 +1034,7 @@ impl Core for Meta {
         self.select_kernel_branch();
         let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         let pending = self.kernel_pending.iter().map(|&n| {
-            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
         kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
     }
@@ -1026,7 +1051,7 @@ impl Core for Meta {
         self.select_kernel_branch();
         let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         let pending = self.kernel_pending.iter().map(|&n| {
-            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
         kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual).map_err(crate::meta::Ex::error)
     }
@@ -1456,7 +1481,7 @@ impl Core for Meta {
         std::mem::replace(&mut self.recursion_depth, depth)
     }
     fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64) {
-        let outer = (self.hb.core_init, self.opts.max_heartbeats * 1000);
+        let outer = (self.hb.core_init, self.opts.max_heartbeats.saturating_mul(1000));
         self.hb.core_init = budget.0;
         self.opts.max_heartbeats = budget.1 / 1000;
         outer
@@ -1475,6 +1500,9 @@ impl Core for Meta {
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)
+    }
+    fn at_point(&self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
+        Meta::at_point(self, p)
     }
     fn goto_point(&mut self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
         Meta::goto_point(self, p)
@@ -1895,14 +1923,27 @@ impl Core for Meta {
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
     }
+    fn module_part_constant_names(&self, module: Name, private: bool) -> Vec<Name> {
+        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(m) = modules.index(module) else { return Vec::new() };
+        let limit = self.env.len().min(self.environment_limit);
+        modules.held_constants(m)
+            .filter(|&i| i < limit && modules.has_part_constant(m, i, private))
+            .map(|i| self.env.name_at(i))
+            .collect()
+    }
     fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
         let limit = self.env.len().min(self.environment_limit);
         modules.held_constants(m)
             .filter(|&i| i < limit)
-            .filter_map(|i| modules.part_constant(m, i, self.env.at(i), private).cloned())
+            .filter_map(|i| modules.part_constant(m, i, self.env.at(&self.st, i), private).cloned())
             .collect()
+    }
+    fn module_is_module(&self, module: Name) -> Option<bool> {
+        let modules = self.modules.as_ref()?;
+        Some(modules.is_module(modules.index(module)?))
     }
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };

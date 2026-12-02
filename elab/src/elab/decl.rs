@@ -346,7 +346,7 @@ impl AuxDecl {
         use crate::env::Kind;
         let all = self.all.clone();
         match self.kind {
-            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value, all },
+            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value: value.into(), all },
             AuxKind::Def(hints) => Kind::Def { value, hints, all, partial: self.partial },
             AuxKind::Opaque => Kind::Opaque { value, all },
             AuxKind::Axiom => Kind::Axiom,
@@ -486,9 +486,10 @@ impl<C: Core> Elab<C> {
             self.branch_decls.insert(d.name);
         }
         let c = d.constant();
+        let val = self.m.const_value(&c);
         let st = self.m.st_ref();
         if let Some(axiom) = &d.kernel_replacement
-            && std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e))
+            && std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e))
         {
             self.m.add_aux((**axiom).clone(), d.exported);
         } else {
@@ -500,8 +501,9 @@ impl<C: Core> Elab<C> {
     /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending
     /// declaration retains its original terms for `addDecl` and its diagnostic.
     pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
+        let val = self.m.const_value(&c);
         let st = self.m.st_ref();
-        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+        if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
             c = self.provisional_malformed_const(&c).0;
         }
         self.m.add_aux(c, exported);
@@ -694,7 +696,7 @@ impl<C: Core> Elab<C> {
             .filter(|(_, d)| !self.m.branch_hides(d.name))
             .map(|(i, d)| (d.name, i)).collect();
         let mut reached = rustc_hash::FxHashSet::default();
-        let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(self.m.const_value(c))).collect();
         let mut names = Vec::new();
         while let Some(e) = todo.pop() {
             self.m.st_ref().find_const(e, &mut |name| {
@@ -730,8 +732,9 @@ impl<C: Core> Elab<C> {
                 return (**axiom).clone();
             }
             let c = d.constant();
+            let val = self.m.const_value(&c);
             let st = self.m.st_ref();
-            if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+            if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
                 let (preliminary, _, axiom) = self.provisional_malformed_const(&c);
                 axiom.unwrap_or(preliminary)
             } else {
@@ -1322,16 +1325,20 @@ impl<C: Core> Elab<C> {
                                 let b = self.single_binder(id, bi, Some(t));
                                 let mut vars = self.scope.vars.clone();
                                 self.add_variable(&mut vars, &b)?;
+                                let saved = self.save_elab();
+                                let before = self.aux_decls.len();
                                 let lctx = self.m.lctx();
                                 let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, vars.len()));
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
+                                    self.restore_elab(&saved);
                                     let cause = match e {
                                         crate::meta::Ex::Error(msg) => MsgData::Captured(msg),
                                         _ => self.ex_text(&e).into(),
                                     };
                                     return self.with_ref(binder, |me| me.throw_msg(error(cause)));
                                 }
+                                self.publish_aux_decls_from(before)?;
                             }
                             new_rev.push(self.single_binder(id, bi, ty.as_ref()));
                         }
@@ -1360,6 +1367,22 @@ impl<C: Core> Elab<C> {
         let r = self.section_var_types_core(vars);
         self.set_exporting(exporting);
         r
+    }
+
+    /// Publish the auxiliary declarations queued since `before` (`aux_decls[before..]`) into the command's
+    /// environment, as `runTermElabM` does for `variable`, `example`, and `replaceBinderAnnotation`.
+    pub(super) fn publish_aux_decls_from(&mut self, before: usize) -> R<()> {
+        let made: Vec<AuxDecl> = self.aux_decls.drain_from(before).collect();
+        for a in made {
+            let kind = a.const_kind(a.value);
+            let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
+            if let Some(axiom) = a.kernel_replacement {
+                self.publish_decl(c, a.exported, Some(*axiom))?;
+            } else {
+                self.add_derived(c, a.exported, &[])?;
+            }
+        }
+        Ok(())
     }
 
     /// `f` on the command's declaration name generator (prefix `_private.M.0`), where a command names auxiliary
@@ -1977,8 +2000,9 @@ impl<C: Core> Elab<C> {
             let saved = (me.async_branch, me.async_proof);
             me.async_branch |= fork;
             me.async_proof |= fork;
-            // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget.
+            // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget, until its pre-definitions are added.
             if fork {
+                me.command_heartbeats = Some(me.m.hb_core_init());
                 me.m.begin_heartbeats();
             }
             let r = me.with_reuse_context(&val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
@@ -2097,6 +2121,12 @@ impl<C: Core> Elab<C> {
             let saved = self.async_proof;
             self.async_proof = true;
             let r = self.with_aux_name_base(decl_name, |me| me.with_aux_names_at(vec![1], idx, f));
+            // The command's budget again, without what the proof spent.
+            if let Some(command) = self.command_heartbeats.take() {
+                let spent = self.m.heartbeats() - self.m.hb_core_init();
+                let max = self.m.opts().max_heartbeats.saturating_mul(1000);
+                self.m.replace_core_budget((command + spent, max));
+            }
             self.async_proof = saved;
             if r.is_ok() {
                 self.branch_decls.insert(decl_name);
@@ -2131,7 +2161,7 @@ impl<C: Core> Elab<C> {
         let any_const_sorry = names.iter().any(|&name| {
             let Some(c) = self.m.find(name) else { return false };
             let ty = c.ty;
-            let val = c.value();
+            let val = self.m.const_value(c);
             self.has_sorry(ty) || val.is_some_and(|v| self.has_sorry(v))
         });
         if any_const_sorry {

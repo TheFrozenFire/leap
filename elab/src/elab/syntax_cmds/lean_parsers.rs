@@ -47,6 +47,9 @@ impl Host for Elab<Meta> {
     fn env(&self) -> &Env {
         &self.m.env
     }
+    fn env_get(&self, n: Name) -> Option<&crate::env::Const> {
+        self.m.env.get(&self.m.st, n)
+    }
     /// The elaborator's `resolveGlobalName` (aliases, `protected` names, `open`s), with the private names of the
     /// module and its effective `import all` modules whatever the exporting state.
     fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {

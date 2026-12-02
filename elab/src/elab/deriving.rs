@@ -361,7 +361,7 @@ impl<C: Core> Elab<C> {
         };
         self.install_const(c, export)?;
         self.register_name_prefixes(aux)?;
-        let added = self.m.env().get(aux).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(aux).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         // `addAndCompile (markMeta := isMeta)`.
         if self.is_marked_meta(ind.name)? {
@@ -906,7 +906,7 @@ impl<C: Core> Elab<C> {
         let export = self.aux_export(name, kind);
         self.install_const(c, export)?;
         self.register_name_prefixes(name)?;
-        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         // `addAndCompile`: a definition is compiled; a theorem has no code.
         if matches!(kind, super::decl::AuxKind::Def(_)) {
@@ -1299,7 +1299,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.mk_forall(&[x], result)?;
         self.m.set_lctx(lctx);
         let thm = self.m.st().names.str(ind.name, "ofNat_ctorIdx");
-        self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
+        self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false })?;
         // The quotation's identifiers, under the command's macro scope (both `h`s are one name).
         let (x, y, h, aux, h2) = (self.ds_quoted("x"), self.ds_quoted("y"), self.ds_quoted("h"), self.ds_quoted("aux"), self.ds_quoted("h"));
         let (t, of_nat_s, thm_s) = (self.ds_cident(ind.name), Syntax::ident(of_nat), Syntax::ident(thm));

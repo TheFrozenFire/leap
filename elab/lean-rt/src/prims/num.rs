@@ -389,8 +389,12 @@ macro_rules! fixed {
             crate::prim! { pub fn to_u16(rt, x: $t) -> u16 { Ok(x as u16) } }
             crate::prim! { pub fn to_u32(rt, x: $t) -> u32 { Ok(x as u32) } }
             crate::prim! {
-                /// `toUInt64`/`toUSize` (`toInt64`/`toISize` of signed types, which sign-extend).
+                /// `toUInt64` (`toInt64` of signed types, which sign-extends).
                 pub fn to_u64(rt, x: $t) -> u64 { let x = x as u64; Ok(if $signed { s(x) as u64 } else { x }) }
+            }
+            crate::prim! {
+                /// `toUSize` (`toISize` of signed types, which sign-extends).
+                pub fn to_usize(rt, x: $t) -> usize { let x = x as u64; Ok((if $signed { s(x) as u64 } else { x }) as usize) }
             }
             crate::prim! { pub fn to_i8(rt, x: $t) -> u8 { let x = x as u64; Ok((if $signed { s(x) as u64 } else { x }) as u8) } }
             crate::prim! { pub fn to_i16(rt, x: $t) -> u16 { let x = x as u64; Ok((if $signed { s(x) as u64 } else { x }) as u16) } }
@@ -474,29 +478,29 @@ crate::prim! {
         o(mk_string(&s))
     }
 }
-crate::prim! {
-    /// `Float.toUInt64` and `Float.toUSize`.
-    pub(crate) fn fto_u64(rt, x: f64) -> u64 {
-        Ok(if x.is_nan() || x <= 0.0 { 0 } else if x >= u64::MAX as f64 { u64::MAX } else { x as u64 })
-    }
+/// `Float.toUInt64`'s saturating conversion.
+fn fto_u64_of(x: f64) -> R<u64> {
+    Ok(if x.is_nan() || x <= 0.0 { 0 } else if x >= u64::MAX as f64 { u64::MAX } else { x as u64 })
 }
+crate::prim! { pub(crate) fn fto_u64(rt, x: f64) -> u64 { fto_u64_of(x) } }
+crate::prim! { pub(crate) fn fto_usize(rt, x: f64) -> usize { fto_u64_of(x).map(|v| v as usize) } }
 crate::prim! {
     pub(crate) fn fto_u8(rt, x: f64) -> u8 {
         Ok(if x.is_nan() || x <= 0.0 { 0 } else if x >= 255.0 { 255 } else { x as u8 })
     }
 }
-crate::prim! {
-    /// `Float.ofBits` and `Float.toBits` use the canonical quiet NaN bit pattern.
-    pub(crate) fn fof_bits(rt, x: u64) -> u64 {
-        Ok(if f64::from_bits(x).is_nan() { 0x7ff8_0000_0000_0000 } else { x })
-    }
+/// The bits of `x`, a NaN as the canonical quiet NaN (`Float.toBits`, `Float.ofBits`).
+fn canonical_bits(x: u64) -> u64 {
+    if f64::from_bits(x).is_nan() { 0x7ff8_0000_0000_0000 } else { x }
 }
-crate::prim! {
-    /// `Bool.toUInt64` and the other `Bool` conversions: `0` or `1` at every width.
-    pub(crate) fn bool_to_int(rt, x: u8) -> u64 {
-        Ok(x as u64 & 1)
-    }
-}
+crate::prim! { pub(crate) fn f_to_bits(rt, x: f64) -> u64 { Ok(canonical_bits(x.to_bits())) } }
+crate::prim! { pub(crate) fn f_of_bits(rt, x: u64) -> f64 { Ok(f64::from_bits(canonical_bits(x))) } }
+// `Bool`'s conversions: `0` or `1` at every width.
+crate::prim! { pub(crate) fn bool_to_u8(rt, x: u8) -> u8 { Ok(x & 1) } }
+crate::prim! { pub(crate) fn bool_to_u16(rt, x: u8) -> u16 { Ok(x as u16 & 1) } }
+crate::prim! { pub(crate) fn bool_to_u32(rt, x: u8) -> u32 { Ok(x as u32 & 1) } }
+crate::prim! { pub(crate) fn bool_to_u64(rt, x: u8) -> u64 { Ok(x as u64 & 1) } }
+crate::prim! { pub(crate) fn bool_to_usize(rt, x: u8) -> usize { Ok(x as usize & 1) } }
 crate::prim! {
     /// `Char.ofNatAux (n : @& Nat) (h)`.
     pub(crate) fn char_of_nat(rt, n: Ref, _h: Erased) -> u32 {
@@ -667,15 +671,17 @@ fn to_signed(x: f64, lo: f64, hi: f64, min: i64, max: i64, mask: u64) -> R<u64> 
 fn to_unsigned(x: f64, top: f64, max: u64) -> R<u64> {
     Ok(if 0.0 <= x { if x < top { x as u64 } else { max } } else { 0 })
 }
-crate::prim! { pub(crate) fn fto_u16(rt, x: f64) -> u64 { to_unsigned(x, 65536.0, u16::MAX as u64) } }
-crate::prim! { pub(crate) fn fto_u32(rt, x: f64) -> u64 { to_unsigned(x, 4294967296.0, u32::MAX as u64) } }
-crate::prim! { pub(crate) fn fto_i8(rt, x: f64) -> u64 { to_signed(x, -129.0, 128.0, i8::MIN as i64, i8::MAX as i64, 0xff) } }
-crate::prim! { pub(crate) fn fto_i16(rt, x: f64) -> u64 { to_signed(x, -32769.0, 32768.0, i16::MIN as i64, i16::MAX as i64, 0xffff) } }
-crate::prim! { pub(crate) fn fto_i32(rt, x: f64) -> u64 { to_signed(x, -2147483649.0, 2147483648.0, i32::MIN as i64, i32::MAX as i64, 0xffff_ffff) } }
-crate::prim! {
-    /// `Float.toInt64` and `Float.toISize`.
-    pub(crate) fn fto_i64(rt, x: f64) -> u64 { to_signed(x, -9223372036854775809.0, 9223372036854775808.0, i64::MIN, i64::MAX, u64::MAX) }
+crate::prim! { pub(crate) fn fto_u16(rt, x: f64) -> u16 { to_unsigned(x, 65536.0, u16::MAX as u64).map(|v| v as u16) } }
+crate::prim! { pub(crate) fn fto_u32(rt, x: f64) -> u32 { to_unsigned(x, 4294967296.0, u32::MAX as u64).map(|v| v as u32) } }
+crate::prim! { pub(crate) fn fto_i8(rt, x: f64) -> u8 { to_signed(x, -129.0, 128.0, i8::MIN as i64, i8::MAX as i64, 0xff).map(|v| v as u8) } }
+crate::prim! { pub(crate) fn fto_i16(rt, x: f64) -> u16 { to_signed(x, -32769.0, 32768.0, i16::MIN as i64, i16::MAX as i64, 0xffff).map(|v| v as u16) } }
+crate::prim! { pub(crate) fn fto_i32(rt, x: f64) -> u32 { to_signed(x, -2147483649.0, 2147483648.0, i32::MIN as i64, i32::MAX as i64, 0xffff_ffff).map(|v| v as u32) } }
+/// `Float.toInt64`'s saturating conversion.
+fn fto_i64_of(x: f64) -> R<u64> {
+    to_signed(x, -9223372036854775809.0, 9223372036854775808.0, i64::MIN, i64::MAX, u64::MAX)
 }
+crate::prim! { pub(crate) fn fto_i64(rt, x: f64) -> u64 { fto_i64_of(x) } }
+crate::prim! { pub(crate) fn fto_isize(rt, x: f64) -> usize { fto_i64_of(x).map(|v| v as usize) } }
 crate::prim! { pub(crate) fn fto_float32(rt, x: f64) -> f32 { Ok(x as f32) } }
 
 float32_2!(f32_add, |x, y| x + y);
@@ -686,12 +692,12 @@ crate::prim! { pub(crate) fn f32_neg(rt, x: f32) -> f32 { Ok(-x) } }
 crate::prim! { pub(crate) fn f32_beq(rt, x: f32, y: f32) -> bool { Ok(x == y) } }
 crate::prim! { pub(crate) fn f32_lt(rt, x: f32, y: f32) -> bool { Ok(x < y) } }
 crate::prim! { pub(crate) fn f32_le(rt, x: f32, y: f32) -> bool { Ok(x <= y) } }
-crate::prim! {
-    /// `Float32.ofBits` and `Float32.toBits` use the canonical quiet NaN bit pattern.
-    pub(crate) fn f32_bits(rt, x: u32) -> u32 {
-        Ok(if f32::from_bits(x).is_nan() { 0x7fc0_0000 } else { x })
-    }
+/// The bits of `x`, a NaN as the canonical quiet NaN (`Float32.toBits`, `Float32.ofBits`).
+fn canonical_bits32(x: u32) -> u32 {
+    if f32::from_bits(x).is_nan() { 0x7fc0_0000 } else { x }
 }
+crate::prim! { pub(crate) fn f32_to_bits(rt, x: f32) -> u32 { Ok(canonical_bits32(x.to_bits())) } }
+crate::prim! { pub(crate) fn f32_of_bits(rt, x: u32) -> f32 { Ok(f32::from_bits(canonical_bits32(x))) } }
 crate::prim! {
     pub(crate) fn f32_to_string(rt, x: f32) -> Obj {
         // `std::to_string` of the value as a double.
@@ -700,20 +706,20 @@ crate::prim! {
         o(mk_string(&s))
     }
 }
-crate::prim! { pub(crate) fn f32_to_u8(rt, x: f32) -> u64 { to_unsigned(x as f64, 256.0, u8::MAX as u64) } }
-crate::prim! { pub(crate) fn f32_to_u16(rt, x: f32) -> u64 { to_unsigned(x as f64, 65536.0, u16::MAX as u64) } }
-crate::prim! { pub(crate) fn f32_to_u32(rt, x: f32) -> u64 { to_unsigned(x as f64, 4294967296.0, u32::MAX as u64) } }
-crate::prim! {
-    /// `Float32.toUInt64` and `Float32.toUSize`.
-    pub(crate) fn f32_to_u64(rt, x: f32) -> u64 { to_unsigned(x as f64, 18446744073709551616.0, u64::MAX) }
+crate::prim! { pub(crate) fn f32_to_u8(rt, x: f32) -> u8 { to_unsigned(x as f64, 256.0, u8::MAX as u64).map(|v| v as u8) } }
+crate::prim! { pub(crate) fn f32_to_u16(rt, x: f32) -> u16 { to_unsigned(x as f64, 65536.0, u16::MAX as u64).map(|v| v as u16) } }
+crate::prim! { pub(crate) fn f32_to_u32(rt, x: f32) -> u32 { to_unsigned(x as f64, 4294967296.0, u32::MAX as u64).map(|v| v as u32) } }
+crate::prim! { pub(crate) fn f32_to_u64(rt, x: f32) -> u64 { to_unsigned(x as f64, 18446744073709551616.0, u64::MAX) } }
+crate::prim! { pub(crate) fn f32_to_usize(rt, x: f32) -> usize { to_unsigned(x as f64, 18446744073709551616.0, u64::MAX).map(|v| v as usize) } }
+crate::prim! { pub(crate) fn f32_to_i8(rt, x: f32) -> u8 { to_signed(x as f64, -129.0, 128.0, i8::MIN as i64, i8::MAX as i64, 0xff).map(|v| v as u8) } }
+crate::prim! { pub(crate) fn f32_to_i16(rt, x: f32) -> u16 { to_signed(x as f64, -32769.0, 32768.0, i16::MIN as i64, i16::MAX as i64, 0xffff).map(|v| v as u16) } }
+crate::prim! { pub(crate) fn f32_to_i32(rt, x: f32) -> u32 { to_signed(x as f64, -2147483649.0, 2147483648.0, i32::MIN as i64, i32::MAX as i64, 0xffff_ffff).map(|v| v as u32) } }
+/// `Float32.toInt64`'s saturating conversion.
+fn f32_to_i64_of(x: f32) -> R<u64> {
+    to_signed(x as f64, -9223372036854775809.0, 9223372036854775808.0, i64::MIN, i64::MAX, u64::MAX)
 }
-crate::prim! { pub(crate) fn f32_to_i8(rt, x: f32) -> u64 { to_signed(x as f64, -129.0, 128.0, i8::MIN as i64, i8::MAX as i64, 0xff) } }
-crate::prim! { pub(crate) fn f32_to_i16(rt, x: f32) -> u64 { to_signed(x as f64, -32769.0, 32768.0, i16::MIN as i64, i16::MAX as i64, 0xffff) } }
-crate::prim! { pub(crate) fn f32_to_i32(rt, x: f32) -> u64 { to_signed(x as f64, -2147483649.0, 2147483648.0, i32::MIN as i64, i32::MAX as i64, 0xffff_ffff) } }
-crate::prim! {
-    /// `Float32.toInt64` and `Float32.toISize`.
-    pub(crate) fn f32_to_i64(rt, x: f32) -> u64 { to_signed(x as f64, -9223372036854775809.0, 9223372036854775808.0, i64::MIN, i64::MAX, u64::MAX) }
-}
+crate::prim! { pub(crate) fn f32_to_i64(rt, x: f32) -> u64 { f32_to_i64_of(x) } }
+crate::prim! { pub(crate) fn f32_to_isize(rt, x: f32) -> usize { f32_to_i64_of(x).map(|v| v as usize) } }
 crate::prim! { pub(crate) fn f32_isnan(rt, x: f32) -> bool { Ok(x.is_nan()) } }
 crate::prim! { pub(crate) fn f32_isfinite(rt, x: f32) -> bool { Ok(x.is_finite()) } }
 crate::prim! { pub(crate) fn f32_isinf(rt, x: f32) -> bool { Ok(x.is_infinite()) } }

@@ -61,10 +61,10 @@ impl<C: Core> Elab<C> {
         }
         let exported = self.realized_export(for_const, &c, lean_reserved);
         let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
-        let value = c.value();
+        let value = self.m.const_value(&c);
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
             let (value, kind) = match c.kind {
-                Kind::Thm { value, .. } => (value, super::decl::AuxKind::Thm),
+                Kind::Thm { value, .. } => (self.m.thm_value(&value), super::decl::AuxKind::Thm),
                 Kind::Def { value, hints, .. } => (value, super::decl::AuxKind::Def(hints)),
                 _ => return err("a realized constant is a theorem or a definition"),
             };
@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
         } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
-        let added = self.m.env().get(name).cloned().expect("a realized constant");
+        let added = self.m.env_get(name).cloned().expect("a realized constant");
         self.effects.consts.push(added);
         Ok(())
     }
@@ -99,9 +99,21 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
     /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
     /// realization: one a branch the environment left made is the module's again.
+    /// The command's frontend linters begin: the realizations its asynchronous proofs made, logged since the last
+    /// command's linters ran, are the ones they find (`linter_realized`). The set before, for `end_lint_realized`.
+    pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
+        let made: rustc_hash::FxHashSet<Name> = self.async_log[self.async_linted..].iter().copied().collect();
+        self.async_linted = self.async_log.len();
+        std::mem::replace(&mut self.linter_realized, made)
+    }
+
+    pub(crate) fn end_lint_realized(&mut self, outer: rustc_hash::FxHashSet<Name>) {
+        self.linter_realized = outer;
+    }
+
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
-            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
+            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n));
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
@@ -125,6 +137,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
+            self.async_log.push(n);
         } else if !self.in_example && self.async_realized.remove(&n) {
             self.branch_only_realized.remove(&n);
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
@@ -133,7 +146,7 @@ impl<C: Core> Elab<C> {
             if self.in_file
                 && self.module_file
                 && !self.m.st_ref().names.is_private(n)
-                && let Some(c) = self.m.env().get(n).cloned()
+                && let Some(c) = self.m.env_get(n).cloned()
                 && matches!(c.kind, Kind::Thm { .. })
             {
                 self.m.adopt_const(&c, Exported::Axiom);
@@ -227,7 +240,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.
@@ -390,7 +403,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, proof)?;
             let mut lparams = c.lparams.clone();
             lparams.extend([u, v]);
-            Ok(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+            Ok(Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         self.add_realized_const(m, r?)?;

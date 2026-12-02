@@ -69,7 +69,7 @@ pub(crate) struct CommandElabSnapshot {
     refused_consts: Vec<Name>,
     declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, super::lean_meta::ScopeOptions)>,
     extern_decls: rustc_hash::FxHashSet<Name>,
-    marked_meta: rustc_hash::FxHashSet<Name>,
+    marked_meta: super::MarkedMeta,
     module_macros: super::local_entries::LocalEntries<(u64, Option<Name>, std::rc::Rc<super::syntax_cmds::native_macro::NativeMacro>)>,
     macro_seq: u64,
     rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<super::predef::fun_ind::RecEqnInfo>>,
@@ -125,6 +125,7 @@ pub(super) struct EnvSaved {
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
+    marked_meta: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
     eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
@@ -181,6 +182,9 @@ pub(crate) struct TaskTerm {
     save_rec_app_syntax: bool,
     suppress_elab_errors: bool,
     pattern_refinement: Option<(usize, Vec<usize>)>,
+    /// The command's asynchronous realizations its frontend linters find (`Elab::linter_realized`): a linter's snapshot
+    /// task, which runs after the command, keeps the set of the linters' run that forked it.
+    linter_realized: rustc_hash::FxHashSet<Name>,
 }
 
 /// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
@@ -196,6 +200,7 @@ pub(super) struct EnvForward {
     compile_queue: Vec<super::CompileGroup>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
+    marked_meta: Vec<Name>,
     effects: (Vec<crate::env::Const>, super::command::TaggedEntries, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
     realized: Vec<(Name, bool, bool)>,
     realized_now: Vec<(Name, bool, bool)>,
@@ -294,6 +299,7 @@ impl<C: Core> Elab<C> {
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
+            marked_meta: self.marked_meta.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
             eqn_thm_owner: self.eqn_thm_owner.clone(),
@@ -316,6 +322,7 @@ impl<C: Core> Elab<C> {
             compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
             inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
             implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
+            marked_meta: self.marked_meta.since(base.marked_meta),
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
                 self.effects.entries.since(base.effects.1),
@@ -339,6 +346,7 @@ impl<C: Core> Elab<C> {
         self.compile_queue.extend(f.compile_queue.iter().cloned());
         self.inline_marks.extend(f.inline_marks.iter().copied());
         self.implemented_by.extend(f.implemented_by.iter().copied());
+        self.marked_meta.extend(&f.marked_meta);
         self.effects.consts.extend(f.effects.0.iter().cloned());
         self.effects.entries.extend_tagged(&f.effects.1);
         self.effects.parser.extend(f.effects.2.iter().cloned());
@@ -390,6 +398,7 @@ impl<C: Core> Elab<C> {
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
         self.implemented_by.truncate(s.implemented_by);
+        self.marked_meta.truncate(s.marked_meta);
         self.effects.consts.truncate(s.effects.0);
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
@@ -523,9 +532,11 @@ impl<C: Core> Elab<C> {
         let consts0 = self.m.env().len();
         let r = f(self);
         let mut added: Vec<(Name, Vec<Name>, Expr)> = Vec::new();
-        for c in self.m.env().since(consts0) {
-            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } = c.kind {
+        for c in self.m.env().since(self.m.st_ref(), consts0) {
+            if let crate::env::Kind::Def { value, .. } = c.kind {
                 added.push((c.name, c.lparams.clone(), value));
+            } else if let crate::env::Kind::Thm { ref value, .. } = c.kind {
+                added.push((c.name, c.lparams.clone(), self.m.thm_value(value)));
             }
         }
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
@@ -720,6 +731,7 @@ impl<C: Core> Elab<C> {
             save_rec_app_syntax: self.save_rec_app_syntax,
             suppress_elab_errors: self.suppress_elab_errors,
             pattern_refinement: self.pattern_refinement.clone(),
+            linter_realized: self.linter_realized.clone(),
         }
     }
 
@@ -730,7 +742,7 @@ impl<C: Core> Elab<C> {
         fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
             may_postpone, err_to_sorry, check_deprecated, tactic_recover, heed_elab_as_elim, depth, discarding_errors,
             term_reader, auto_bound, auto_bound_forbidden, in_pattern, holes_as_synthetic_opaque, ignore_tc_failures,
-            save_rec_app_syntax, suppress_elab_errors, pattern_refinement);
+            save_rec_app_syntax, suppress_elab_errors, pattern_refinement, linter_realized);
         swap(&mut self.let_recs_to_lift, &mut t.let_recs);
     }
 
@@ -2315,7 +2327,7 @@ mod replay_tests {
                 assert!(el.m.aux_const(kept).is_none());
                 assert!(!el.m.is_assigned(goal));
                 assert_eq!(el.messages.len(), 0);
-                assert!(el.m.env.get(permanent).is_none());
+                assert!(el.m.env_get(permanent).is_none());
                 assert_eq!(el.m.kernel_pending.as_slice(), &[pending]);
                 declare(el, temporary);
                 add(el, discarded);
@@ -2334,10 +2346,47 @@ mod replay_tests {
             assert!(!el.branch_decls.contains(&kept));
             assert_eq!(el.m.info().red.get(&kept), Some(&Red::Reducible));
             assert!(el.m.info().red.get(&discarded).is_none());
-            assert!(el.m.env.get(permanent).is_some());
-            assert!(el.m.env.get(temporary).is_none());
+            assert!(el.m.env_get(permanent).is_some());
+            assert!(el.m.env_get(temporary).is_none());
             assert_eq!(el.m.kernel_pending, queue);
             assert_eq!(el.messages.iter().map(|m| m.text()).collect::<Vec<_>>(), ["current"]);
         }
+    }
+
+    #[test]
+    fn marked_meta_rolls_back_and_replays_with_env() {
+        use crate::{env::{Env, Store}, meta::Meta, record::{Record, Tag}};
+
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let mark = |el: &mut Elab<Meta>, n: Name| {
+            if el.marked_meta.insert(n) {
+                el.effects.entries.push(Record::Tag(Tag::Meta, n));
+            }
+        };
+        let before = el.m.n("before_meta");
+        let rolled = el.m.n("rolled_meta");
+        let replayed = el.m.n("replayed_meta");
+        mark(&mut el, before);
+        let saved = el.save_elab();
+
+        // Rollback removes `rolled` from both `effects.entries` and `marked_meta` so re-marking emits its record.
+        mark(&mut el, rolled);
+        assert!(el.marked_meta.contains(&rolled));
+        el.restore_elab(&saved);
+        assert!(el.marked_meta.contains(&before));
+        assert!(!el.marked_meta.contains(&rolled));
+        let entries_before = el.effects.entries.len();
+        mark(&mut el, rolled);
+        assert_eq!(el.effects.entries.len(), entries_before + 1);
+        assert!(el.marked_meta.contains(&rolled));
+
+        // Forward/replay across `with_saved_tactic_state` preserves `rolled` and discards `replayed`.
+        el.with_saved_tactic_state(&saved, |el| {
+            assert!(!el.marked_meta.contains(&rolled));
+            mark(el, replayed);
+            assert!(el.marked_meta.contains(&replayed));
+        });
+        assert!(el.marked_meta.contains(&rolled));
+        assert!(!el.marked_meta.contains(&replayed));
     }
 }

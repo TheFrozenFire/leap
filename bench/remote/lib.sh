@@ -7,6 +7,10 @@
 # leases.log.
 R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
 REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The Lean version the pool's VMs carry: main's (the host's main checkout's elab/lean-meta/lean-toolchain, the version's
+# one source), as LEAN_TOOLCHAIN (leanprover/lean4:vX.Y.Z) and LEAN_ELAN (elan's directory name of the toolchain).
+LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/elab/lean-meta/lean-toolchain")
+LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
 mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
@@ -129,7 +133,7 @@ seeded_paths() {
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
 # `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
 seed_paths() {
-  echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 /home/agent/.cargo/bin/cargo
+  echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/$LEAN_ELAN /home/agent/.cargo/bin/cargo
   case $1 in
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
@@ -159,8 +163,12 @@ ready_paths() {
 # direct address, decides.
 vm_up() {
   local id=$1 role=$2 state
-  [ ! -e "$R/stopped/$id" ] || vm_resume "$id" || return 1
+  # A VM stopped while idle (its marker), or stopped outside the pool's own stops (by hand, or by Boat), is resumed.
   state=$(vm_state "$id") || return 1
+  if [ -e "$R/stopped/$id" ] || [ "$state" = stopped ]; then
+    vm_resume "$id" || return 1
+    state=$(vm_state "$id") || return 1
+  fi
   case $state in ready|idle|running) ;; *) say "$id does not run (state $state)"; return 1 ;; esac
   vm_ssh_config "$id" || return 1
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
@@ -193,7 +201,7 @@ vm_up() {
   # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host.
   if [ -n "${REMOTE_VM:-}" ]; then
     vm_prune_synced "$id" || return 1
-    vm_ssh "$id" "OWN=1 CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+    vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
@@ -280,7 +288,7 @@ vm_setup() {
   # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
   # from the slots' lease marks).
   ! vm_busy "$id" || busy=1
-  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
@@ -495,13 +503,13 @@ IDLE_STOP=$R/idle-stop.txt
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
 # running, a 5-minute load of at most 1). How long: 3 minutes on a gate VM while more than $GATE_WARM gate VMs run (the
-# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM, both CI slots' shards,
+# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM, one CI slot's shards,
 # keep the 10 minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
-# head's results, and on the others, whose workers also work on them over ssh; and 30 after a resume (gate_wake's ahead
-# of a CI). It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
+# head's results, and on the others, whose workers also work on them over ssh; and after a resume 15 on a gate VM
+# (gate_wake's, while land merges and checks ahead of its CI), 30 on the others. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
 # slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
-GATE_WARM=8
+GATE_WARM=4
 stop_idle() {
   local id g lock last event fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
@@ -513,7 +521,9 @@ stop_idle() {
       '' | validate) quiet=1800 ;;
       *) quiet=600 ;;
     esac
-    [ "$event" != resume ] || quiet=1800
+    if [ "$event" = resume ]; then
+      [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" = gate ] && quiet=900 || quiet=1800
+    fi
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
@@ -664,13 +674,69 @@ lease_key_release() {
   LEASE_KEY_FD=
 }
 
+# lease_holders ID...: a line per live lease of the VMs ID... (leases.log): the VM and slot, the lease's role, since when,
+# and its holder's command.
+lease_holders() {
+  local t id slot role pid
+  awk -v ids=" $* " '$2 == "lease" && index(ids, " " $3 " ") {p = $NF; sub(/^pid=/, "", p); live[p] = $1 " " $3 " " $4 " " $5}
+    $2 == "release" {p = $NF; sub(/^pid=/, "", p); delete live[p]}
+    END {for (p in live) print live[p], p}' "$R/leases.log" | sort -n |
+    while read -r t id slot role pid; do
+      kill -0 "$pid" 2> /dev/null || continue
+      echo "$id (slot $slot): a $role lease since $(date -u -d "@$t" '+%H:%M') UTC, $(ps -o args= -p "$pid" | cut -c1-200)"
+    done
+}
+
+# lease_wait WHAT WHY ID...: a waiting lease's report, on its first round and every 10 minutes: how long it has waited
+# for WHAT, why, and what holds each of the VMs ID.... A submitted job (REMOTE_JOB) keeps the report in JOB/waiting, in
+# state `waiting`, and its thread gets a `waiting` event once it has waited 10 minutes. It uses the calling lease's since,
+# wait_said, wait_told and waited.
+lease_wait() {
+  local what=$1 why=$2 id holders vms report
+  shift 2
+  waited=1
+  [ -z "$wait_said" ] || [ $((SECONDS - wait_said)) -ge 600 ] || return 0
+  wait_said=$SECONDS
+  holders=$(lease_holders "$@")
+  vms=$(for id in "$@"; do
+    if grep -q "^$id " <<< "$holders"; then
+      grep "^$id " <<< "$holders"
+    elif [ -e "$R/stopped/$id" ]; then
+      echo "$id: stopped while idle"
+    else
+      echo "$id: no live lease of record"
+    fi
+  done)
+  report="waited $(((SECONDS - since) / 60)) min for $what: $why"
+  say "$report"
+  sed 's/^/remote:   /' <<< "$vms" >&2
+  [ -n "${REMOTE_JOB:-}" ] || return 0
+  printf '%s\n%s\n' "$report" "$vms" > "$REMOTE_JOB/waiting"
+  job_state waiting
+  if [ -z "$wait_told" ] && [ $((SECONDS - since)) -ge 600 ]; then
+    wait_told=1
+    job_event "$REMOTE_JOB" "${REMOTE_JOB##*/}.waiting" "$(jq -n --arg job "${REMOTE_JOB##*/}" --arg reason "$report" \
+      --arg vms "$vms" --arg command "$(tr '\0' ' ' < "$REMOTE_JOB/argv")" --arg dir "$REMOTE_JOB" \
+      '{job: $job, state: "waiting", reason: $reason, vms: ($vms | split("\n")), command: $command, jobDirectory: $dir}')"
+  fi
+}
+
+# priority_commands ROLE: the commands of the live priority leases waiting for a VM of ROLE, separated by "; ".
+priority_commands() {
+  local f
+  for f in "$R/priority/$1".*; do
+    [ -e "$f" ] || continue
+    ps -o args= -p "${f##*.}" | cut -c1-200
+  done | paste -sd';' | sed 's/;/; /g'
+}
+
 # The slots of a worker's own VM (REMOTE_VM): its jobs of different checkouts run side by side.
 OWN_SLOTS="1 2 3 4 5 6 7 8"
 
 # lease_own KEY: lease a slot of the caller's own VM REMOTE_VM, outside the pool, for KEY, waiting while KEY holds one
 # there already (lease's lock for KEY) or all its slots are leased. Sets what lease sets.
 lease_own() {
-  local key=$1 slot waited=
+  local key=$1 slot waited= since=$SECONDS wait_said= wait_told=
   mkdir -p "$R/lock/checkout"
   exec {LEASE_KEY_FD}>> "$R/lock/checkout/$REMOTE_VM.$key"
   flock "$LEASE_KEY_FD"
@@ -680,11 +746,12 @@ lease_own() {
       if flock -n "$LEASE_FD"; then
         LEASED=$REMOTE_VM LEASE_SLOT=$slot
         lease_log lease "$REMOTE_VM" "$slot" own "$key"
+        [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
         return 0
       fi
       exec {LEASE_FD}>&-
     done
-    [ -n "$waited" ] || { say "all slots of $REMOTE_VM are leased; waiting"; waited=1; }
+    lease_wait "a slot of your VM $REMOTE_VM" "all its slots are leased" "$REMOTE_VM"
     sleep 10
   done
 }
@@ -696,7 +763,7 @@ lease_own() {
 # rewriting the other's tree. Sets LEASED (the VM's id) and LEASE_SLOT (one of vm_slots), and keeps the slot's lock
 # on descriptor LEASE_FD and the VM's lock for KEY (lock/checkout/ID.KEY) on LEASE_KEY_FD until the process exits.
 lease() {
-  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
+  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS wait_said= wait_told=
   LEASE_KEY_FD=
   # A compile check runs on a host slot whatever VM the job's other runs use.
   [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
@@ -716,12 +783,12 @@ lease() {
     writer=$R/priority/writer-$role.$$
     touch "$writer"
   fi
-  local held_until held=
+  local held_until
   while :; do
     # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
     held_until=$(cat "$R/held/$role" 2>/dev/null || echo 0)
     if [ "$(date +%s)" -lt "$held_until" ]; then
-      [ -n "$held" ] || { say "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend; waiting"; held=1; }
+      lease_wait "a $role VM" "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend" $(pool "$role")
       sleep 60
       continue
     fi
@@ -732,7 +799,7 @@ lease() {
       touch "$mark"
     fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
-      [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
+      lease_wait "a $role VM" "priority jobs get the role's next free VM first: $(priority_commands "$role")" $(pool "$role")
       sleep 10
       continue
     fi
@@ -796,6 +863,7 @@ lease() {
             LEASED=$id LEASE_SLOT=$slot
             rm -f ${mark:+"$mark"} ${writer:+"$writer"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
+            [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
             [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
             return 0
           fi
@@ -804,7 +872,7 @@ lease() {
       done
       lease_key_release
     done
-    [ -n "$waited" ] || { say "all $role VMs are leased; waiting"; waited=1; }
+    lease_wait "a $role VM" "all are leased" $(pool "$role")
     sleep 10
   done
 }
@@ -930,7 +998,8 @@ shared_format_check() {
 # one that synced and has not ended; a job still waiting to sync reads nothing). When that job reads another generation
 # than this process pinned, this process takes that generation instead, when SHA reads it (shared_read_check) and its
 # pin was not handed down (REMOTE_SHARED_GENERATION: a validation's or a bisection's jobs read the one generation; a
-# regeneration's, the live working copy); otherwise it waits for the VM's readers to end before its copy is synced.
+# regeneration's, the live working copy); otherwise it waits for the VM's readers to end before its copy is synced, saying
+# why and what holds the VM as a waiting lease does (lease_wait: a submitted job's status and waiting event).
 # vm_readers ID: whether another slot's job on VM ID reads its copy of the shared data: it synced (remote-run's
 # $R/reading/ID.SLOT) and still holds its slot's lock.
 vm_readers() {
@@ -948,7 +1017,7 @@ vm_readers() {
 }
 
 shared_adopt() {
-  local id=$1 sha=$2 onvm was fd said=
+  local id=$1 sha=$2 onvm was fd since=$SECONDS wait_said= wait_told= waited=
   while vm_readers "$id"; do
     onvm=$(awk '{print $1}' "$R/shared/$id" 2> /dev/null)
     [ -n "$onvm" ] && [ "$onvm" != "$SHARED_PINNED" ] || return 0
@@ -965,7 +1034,7 @@ shared_adopt() {
       SHARED_PINNED=$was
       echo "$was" > "$R/pins/$$"
     fi
-    [ -n "$said" ] || { say "another job on $id reads generation $onvm of the shared data; waiting for it to end"; said=1; }
+    lease_wait "$id's copy of the shared data" "another job there reads generation $onvm, which ${sha:0:12} cannot read (or this job's pin was handed down); waiting for it to end" "$id"
     sleep 30
   done
 }
@@ -1161,7 +1230,7 @@ kernel_verify_build() {
     { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
   r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
 p=$1 A=/home/agent/rk-lake/artifacts
-check() { /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
+check() { /home/agent/.elan/toolchains/$LEAN_ELAN/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
 restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null)"
 bad=0 outs=0
 if [ -d $A ] && [ "$(cat $A/../.remote-verified 2>/dev/null)" != "$restore" ]; then
@@ -1189,6 +1258,43 @@ SH
 
 # job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
 job_state() { [ -z "${REMOTE_JOB:-}" ] || echo "$1" > "$REMOTE_JOB/state"; }
+
+# job_event JOB NAME JSON: an event of the submitted job JOB, the JSON object JSON, to its thread's inbox as NAME.json,
+# and a wake-up of the thread (job_wake).
+job_event() {
+  local thread inbox
+  thread=$(cat "$1/thread")
+  inbox=$R/jobs/inbox/$thread
+  mkdir -p "$inbox"
+  printf '%s\n' "$3" > "$inbox/.$2.json" && mv "$inbox/.$2.json" "$inbox/$2.json"
+  job_wake "$thread" || true
+}
+
+# job_wake THREAD: wake the thread THREAD through its webhook (~/.config/leap-jobs/hooks/THREAD), in up to three tries
+# a minute apart; each try is a line of $R/jobs/wake.log (when, the thread's id, the HTTP status, and the relay's
+# delivery or curl's error), and an accepted one (2xx) marks the thread's inbox (.woken). Fails when no try is accepted
+# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake).
+job_wake() {
+  local hook=$HOME/.config/leap-jobs/hooks/$1 try code body
+  if [ ! -s "$hook" ]; then
+    echo "$(date -u +%FT%TZ) $1 no webhook" >> "$R/jobs/wake.log"
+    return 1
+  fi
+  body=$(mktemp)
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep 30
+    code=$(curl -sS -m 30 -o "$body" -w '%{http_code}' -X POST "$(cat "$hook")" 2>> "$body") || code=${code:-000}
+    echo "$(date -u +%FT%TZ) $1 http=$code $(head -c 200 "$body" | tr '\n' ' ')" >> "$R/jobs/wake.log"
+    if [[ $code == 2* ]]; then
+      rm -f "$body"
+      mkdir -p "$R/jobs/inbox/$1"
+      touch "$R/jobs/inbox/$1/.woken"
+      return 0
+    fi
+  done
+  rm -f "$body"
+  return 1
+}
 
 # job_tree JOB: the submitted job JOB's checkout at its path, made again (a worktree of its repository at the job's
 # commit, with the job's snapshot of its changed files and its deletions) when the caller removed it, so that the job

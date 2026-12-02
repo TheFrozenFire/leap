@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
         let env = self.m.env();
         let name = |n| crate::record::name_json(names, n);
         let mut seen = rustc_hash::FxHashSet::default();
-        let cliques = env.since(first).filter_map(|c| self.rec_eqn_infos.get(&c.name))
+        let cliques = env.since(self.m.st_ref(), first).filter_map(|c| self.rec_eqn_infos.get(&c.name))
             .filter(|info| seen.insert(std::rc::Rc::as_ptr(info)));
         let perms_json = |p: &FixedParamPerms| json!({"numFixed": p.num_fixed, "perms": p.perms, "revDeps": p.rev_deps});
         cliques.into_iter().map(|info| match &**info {
@@ -300,7 +300,7 @@ impl<C: Core> Elab<C> {
             // `mkFix` may abstract over `old_ih` in a proof definition: unfolded, theorems included.
             if let E::Const(c, us) = self.m.st_ref().get(f)
                 && let Some(k) = self.m.find(c).cloned()
-                && let Some(v) = k.value()
+                && let Some(v) = self.m.const_value(&k)
             {
                 let us = self.m.st_ref().lv.list_get(us).to_vec();
                 let v = self.m.st().instantiate_lparams(v, &k.lparams, &us);
@@ -1022,7 +1022,7 @@ impl<C: Core> Elab<C> {
         let mask: Vec<bool> = fn_lparams.iter().map(|p| used.contains(p)).collect();
         let lparams: Vec<Name> = fn_lparams.iter().zip(&mask).filter(|(_, m)| **m).map(|(p, _)| *p).collect();
         let owner = self.m.st_ref().names.prefix(name);
-        self.add_realized_const(owner, Const { name, lparams, ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+        self.add_realized_const(owner, Const { name, lparams, ty: t, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         Ok(mask)
     }
 
@@ -1064,7 +1064,7 @@ impl<C: Core> Elab<C> {
             return Ok(induct);
         }
         let Some(info) = self.m.find(name).cloned() else { return err("deriveUnaryInduction: unknown constant") };
-        let Some(value) = info.value() else { return err("deriveUnaryInduction: not a definition") };
+        let Some(value) = self.m.const_value(&info) else { return err("deriveUnaryInduction: not a definition") };
         let us = self.lparams_of(&info);
         let st = Cell::default();
         let (r, param_mask) = self.fun_ind_realization_value(|me| {
@@ -1246,7 +1246,7 @@ impl<C: Core> Elab<C> {
             })?;
             let t = self.m.infer(value)?;
             let t = self.m.let_to_have(t)?;
-            self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+            self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         }
         Ok(())
     }
@@ -1316,7 +1316,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(value)?;
         let t = self.elim_opt_param(t);
         let t = self.m.let_to_have(t)?;
-        self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+        self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         if decl_names.len() == 1 {
             let unary_info = self.fun_ind_infos.get(&unary).cloned().ok_or_else(|| crate::meta::Ex::Error("unary induction principle has no argument metadata".into()))?;
             let mut j = 0;
@@ -1473,7 +1473,7 @@ impl<C: Core> Elab<C> {
         let mut infos = Vec::new();
         for &n in names {
             let Some(c) = self.m.find(n).cloned() else { return err("deriveInductionStructural: unknown function") };
-            if c.value().is_none() {
+            if !c.has_value() {
                 return err("deriveInductionStructural: not a definition");
             }
             infos.push(c);
@@ -1481,7 +1481,8 @@ impl<C: Core> Elab<C> {
         let st = Cell::default();
         let (e, param_mask) = self.fun_ind_realization_value(|me| {
             let xs = me.fixed_forall_telescope(&perms.perms[0], infos[0].ty)?;
-            let body = me.fixed_instantiate_lambda(&perms.perms[0], infos[0].value().unwrap(), &xs)?;
+            let v0 = me.m.const_value(&infos[0]).unwrap();
+            let body = me.fixed_instantiate_lambda(&perms.perms[0], v0, &xs)?;
             let body = me.eta_fi(body);
             let (ys, body) = me.lambda_telescope(body);
             let strip = |me: &Self, mut e: Expr| {
@@ -1542,7 +1543,8 @@ impl<C: Core> Elab<C> {
             }
             let mut rec_arg_infos = Vec::new();
             for (i, c) in infos.iter().enumerate() {
-                let value = me.fixed_instantiate_lambda(&perms.perms[i], c.value().unwrap(), &xs)?;
+                let cv = me.m.const_value(c).unwrap();
+                let value = me.fixed_instantiate_lambda(&perms.perms[i], cv, &xs)?;
                 let ri = me.scoped(|me| {
                     let (ys2, _) = me.lambda_telescope(value);
                     let all_args = build_args(&perms.perms[i], &xs, &ys2);
@@ -1677,7 +1679,8 @@ impl<C: Core> Elab<C> {
                 }
                 let mut apps = Vec::new();
                 for (idx, c) in infos.iter().enumerate() {
-                    let v = me.fixed_instantiate_lambda(&perms.perms[idx], c.value().unwrap(), &xs)?;
+                    let cv = me.m.const_value(c).unwrap();
+                    let v = me.fixed_instantiate_lambda(&perms.perms[idx], cv, &xs)?;
                     let arity = me.scoped(|me| Ok(me.lambda_telescope(v).0.len()))?;
                     let ft = me.fixed_instantiate_forall(&perms.perms[idx], c.ty, &xs)?;
                     let a = me.scoped(|me| {
@@ -1891,7 +1894,7 @@ mod reserved_tests {
         let ty = st.prop();
         let consts = ["first", "second", "plain", "unsafe", "theorem"].into_iter().map(|s| {
             let name = st.names.of(s);
-            let kind = if s == "theorem" { Kind::Thm { value: ty, all: Block::Alone } } else { Kind::Def { value: ty, hints: Hints::Abbrev, all: Block::Alone, partial: false } };
+            let kind = if s == "theorem" { Kind::Thm { value: ty.into(), all: Block::Alone } } else { Kind::Def { value: ty, hints: Hints::Abbrev, all: Block::Alone, partial: false } };
             Const { name, lparams: vec![], ty, kind, unsafe_: s == "unsafe" }
         }).collect();
         let mut e = Elab::new(Meta::new(st, Env::new(consts), Default::default()));

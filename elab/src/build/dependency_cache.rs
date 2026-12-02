@@ -7,17 +7,19 @@
 //! that Mathlib, whatever it imports of it. What it holds is checked module by module: the user's cache takes a module's
 //! entry only under the module's own key (`build::user_cache`), so a module of other content builds from source. A
 //! module's index entry is under a key of the binary that built it, so an archive serves the binary of that identity:
-//! the one a release's install has. `LEAP_CACHE_URL` names the server, by default [`DEFAULT_URL`].
+//! the one a release's install has. `LEAP_CACHE_URL` names the server's directory of the binary's Lean version, by default
+//! [`DEFAULT_URL`]'s.
 use crate::artifact::Hash;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub(crate) const DEFAULT_URL: &str = "https://leap.mitscha-baude.at/cache";
+/// The release server's cache of the binary's Lean version: `https://leap.mitscha-baude.at/cache/LEAN`.
+pub(crate) const DEFAULT_URL: &str = concat!("https://leap.mitscha-baude.at/cache/", env!("LEAN_VERSION"));
 
 /// The zstd window of an archive (`--long=27`): a decoder takes up to 128 MiB for it.
 const WINDOW_LOG: u32 = 27;
 
-/// The server: `LEAP_CACHE_URL`, else [`DEFAULT_URL`].
+/// The server's directory of the binary's Lean version: `LEAP_CACHE_URL`, else [`DEFAULT_URL`].
 pub(crate) fn url() -> String {
     std::env::var("LEAP_CACHE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string()).trim_end_matches('/').to_string()
 }
@@ -69,7 +71,7 @@ pub(crate) enum Got {
 /// (`~/.cache/leap`): each file written beside its place and renamed into it, a file the cache already has kept. Once
 /// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
 /// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
-pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
+pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
     let url = format!("{}/{}", url(), archive_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
     if marker.exists() { return Ok(Got::Had); }
@@ -79,13 +81,15 @@ pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
     std::fs::create_dir_all(marker.parent().expect("the downloads' directory")).map_err(|e| format!("{}: {e}", cache.display()))?;
     let staging = tempdir(cache, "download")?;
     let result = (|| {
-        let archive = staging.join("archive.tar.zst");
-        if !fetch(&url, &archive)? {
+        // The SHA-256 first, small: an archive the server lacks is known before anything large downloads.
+        let sum = staging.join("archive.sha256");
+        if !fetch(&format!("{url}.sha256"), &sum, false)? {
             std::fs::write(&missing, format!("{url}\n")).map_err(|e| format!("{}: {e}", missing.display()))?;
             return Ok(Got::Missing);
         }
-        let sum = staging.join("archive.sha256");
-        if !fetch(&format!("{url}.sha256"), &sum)? { return Err(format!("{url}.sha256: not on the server")); }
+        downloading();
+        let archive = staging.join("archive.tar.zst");
+        if !fetch(&url, &archive, std::io::IsTerminal::is_terminal(&std::io::stderr()))? { return Err(format!("{url}: not on the server")); }
         let expected = std::fs::read_to_string(&sum).map_err(|e| format!("{}: {e}", sum.display()))?;
         let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
         let actual = sha256(&archive)?;
@@ -99,11 +103,13 @@ pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
     result
 }
 
-/// `url` into `to` with curl: false when the server has none (404).
-fn fetch(url: &str, to: &Path) -> Result<bool, String> {
-    let out = std::process::Command::new("curl")
-        .args(["--silent", "--show-error", "--location", "--retry", "2", "--write-out", "%{http_code}", "--output"])
-        .arg(to).arg(url).output().map_err(|e| format!("curl: {e}"))?;
+/// `url` into `to` with curl: false when the server has none (404). With `progress`, curl's progress bar on standard
+/// error.
+fn fetch(url: &str, to: &Path, progress: bool) -> Result<bool, String> {
+    let mut curl = std::process::Command::new("curl");
+    curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--retry", "2", "--write-out", "%{http_code}", "--output"]);
+    if progress { curl.stderr(std::process::Stdio::inherit()); }
+    let out = curl.arg(to).arg(url).output().map_err(|e| format!("curl: {e}"))?;
     let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
     match code.as_str() {
         "200" if out.status.success() => Ok(true),
@@ -200,7 +206,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (from, to, out) = (root.join("from"), root.join("to"), root.join("out"));
-        let files = [PathBuf::from("artifacts/a.leap"), PathBuf::from("index/k")];
+        let files = [PathBuf::from("artifacts/a.oleap"), PathBuf::from("index/k")];
         for (f, text) in files.iter().zip(["artifact", "{\"artifact\":\"a\"}"]) {
             std::fs::create_dir_all(from.join(f).parent().unwrap()).unwrap();
             std::fs::write(from.join(f), text).unwrap();
@@ -212,7 +218,7 @@ mod tests {
         std::fs::write(to.join("index/k"), "kept").unwrap();
         let staging = tempdir(&to, "test").unwrap();
         assert_eq!(unpack(&archive, &staging, &to).unwrap(), 2);
-        assert_eq!(std::fs::read_to_string(to.join("artifacts/a.leap")).unwrap(), "artifact");
+        assert_eq!(std::fs::read_to_string(to.join("artifacts/a.oleap")).unwrap(), "artifact");
         assert_eq!(std::fs::read_to_string(to.join("index/k")).unwrap(), "kept");
         let _ = std::fs::remove_dir_all(&root);
     }

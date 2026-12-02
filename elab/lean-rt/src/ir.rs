@@ -22,7 +22,7 @@ unsafe fn lasting_literal(value: O, string: bool) -> O {
 }
 
 /// Runtime storage classes. Aggregate values use object slots; their field types belong to the IR image.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
     Float,
     U8,

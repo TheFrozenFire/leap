@@ -168,7 +168,7 @@ impl<C: Core> Elab<C> {
             } else {
                 crate::modules::Exported::AsIs
             };
-            self.add_derived(crate::env::Const { name, lparams: c.lparams, ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }, exported, &["protected"])?;
+            self.add_derived(crate::env::Const { name, lparams: c.lparams, ty, kind: crate::env::Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }, exported, &["protected"])?;
             let reference = self.get_ref().clone();
             self.add_declaration_ranges(name, &reference, &Syntax::missing());
             Ok(name)
@@ -234,7 +234,7 @@ impl<C: Core> Elab<C> {
             }
             r => r?,
         };
-        self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
+        self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false })?;
         if !self.m.st_ref().names.prefix(name).is_anon() {
             self.pend_entry(crate::record::Record::Tag(crate::record::Tag::Protected, name));
         }

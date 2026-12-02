@@ -9,6 +9,7 @@
 # core's toolchain set TOOLCHAIN (LEAP_TOOLCHAIN, with the native library built from it), and the part's set names it in
 # its `toolchain` file for the parts over it. Exits with dependencies.py's status.
 set -uo pipefail
+source bench/lean-version.sh
 out=$1 part=$2 deps=${3:-} bootstrap=${4:-} toolchain=${5:-}
 case $part in
   toolchain) args=(toolchain) ;;
@@ -21,6 +22,12 @@ case $part in
   *) echo "deps-part.sh: unknown part $part" >&2; exit 2 ;;
 esac
 w=/tmp/deps-$part
+# The leap programs the build starts (a Lean program's own `leap build`) run on the VM's installed toolchain set
+# (~/.cache/leap/toolchains/NAME), which a job of another revision, of another artifact format maybe, may have linked
+# to its own: installed as this revision's. A part's VM runs no other job meanwhile (its roles' VMs have one slot).
+mkdir -p "$HOME/.cache/leap/toolchains"
+ln -sfn "$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)" \
+  "$HOME/.cache/leap/toolchains/$LEAN_ELAN"
 rm -rf "$w" "$out/$part"
 mkdir -p "$out/$part"
 status=0
@@ -33,7 +40,22 @@ if [ -n "$toolchain" ]; then
     exit 1
   fi
 fi
-python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" 2>&1 | tee "$out/$part/log" || status=$?
+# The build is stopped when its log gets no line for an hour: a hang (workers asleep, which the build's CPU watchdog does
+# not see) would otherwise hold the VM until the lane's runtime limit. It stays in the job's process group, which
+# stopping the job stops.
+tree() { local p; for p in $(ps -o pid= --ppid "$1"); do tree "$p"; done; echo "$1"; }
+PYTHONUNBUFFERED=1 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" > >(tee "$out/$part/log") 2>&1 &
+build=$!
+while kill -0 "$build" 2> /dev/null; do
+  sleep 60
+  if [ $(($(date +%s) - $(stat -c %Y "$out/$part/log"))) -ge 3600 ]; then
+    echo "deps-part.sh: the build wrote nothing for an hour; stopping it" | tee -a "$out/$part/log" >&2
+    kill -TERM $(tree "$build") 2> /dev/null
+    sleep 30
+    kill -KILL $(tree "$build") 2> /dev/null
+  fi
+done
+wait "$build" || status=$?
 # Only a whole set: one has its module list and its format.
 if [ -s "$w/set/modules.txt" ] && [ -s "$w/set/format" ]; then
   [ -z "$toolchain" ] || printf '%s\n' "$toolchain" > "$w/set/toolchain"

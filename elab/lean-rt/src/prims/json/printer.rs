@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires LEAP_LEAN_PATH with Lean 4.35 core images"]
+    #[ignore = "requires LEAP_LEAN_PATH with the Lean core images of elab/lean-meta/lean-toolchain"]
     fn json_printer_matches_lean_ir_and_continuations() {
         let search = std::env::var("LEAP_LEAN_PATH").unwrap().split(':').map(Into::into).collect();
         let root = crate::images::mk_name("Lean.Data.Json.Printer");

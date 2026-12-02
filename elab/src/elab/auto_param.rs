@@ -32,7 +32,7 @@ struct Quote {
 impl<C: Core> Elab<C> {
     /// Lean's `evalSyntaxConstant`: the `Syntax` the closed constant `c` evaluates to.
     pub(super) fn eval_syntax_constant(&mut self, c: Name) -> R<Syntax> {
-        let Some(v) = self.m.find(c).and_then(|k| k.value()) else {
+        let Some(v) = self.m.find(c).and_then(|k| self.m.const_value(k)) else {
             return err(format!("auto-param tactic `{}` is not a definition", self.m.st_ref().names.display(c)));
         };
         let names = &mut self.m.st().names;

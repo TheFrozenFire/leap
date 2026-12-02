@@ -5,6 +5,7 @@
 # (ParseDump.lean --state), skipping files already written. JOBS files run at a time (default 4).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/../lean-version.sh"
 project=$1 out=$2 jobs=${3:-4}
 s=${SCRATCH:-$HOME/code/leap-scratch}
 # The pinned copies at the corpus commits (file-build.md).
@@ -14,7 +15,7 @@ case $project in
   compstark) dir=$s/projects/CompStark ;;
   *) echo "unknown project $project" >&2; exit 2 ;;
 esac
-lean=$HOME/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean
+lean=$HOME/.elan/toolchains/$LEAN_ELAN/bin/lean
 mkdir -p "$out/$project"
 out=$(cd "$out" && pwd)
 [ -f "$out/libinstructions.so" ] || cc -O2 -shared -fPIC -I"$(dirname "$(dirname "$lean")")/include" -o "$out/libinstructions.so" "$here/../term-elab/instructions.c"

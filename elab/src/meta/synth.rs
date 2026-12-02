@@ -14,10 +14,13 @@ pub struct Cached {
     pub lparams: Vec<Name>,
 }
 
+/// `synthInstance` answers (Lean's `SynthInstanceCache`).
+pub type Answers = FxHashMap<(u64, Vec<u32>, Expr, u32, u64), Option<Cached>>;
+
 #[derive(Default)]
 pub struct State {
     /// Declaration-local answers keyed by the instance view, goal, context, options, and export visibility.
-    pub cache: FxHashMap<(u64, Vec<u32>, Expr, u32, u32), Option<Cached>>,
+    pub cache: Answers,
     /// The instance view answers are found in: the module's, then each change of its instances, their reducibility or
     /// the instance scope, chained (`change_view`). Going back to an earlier view (`restore_entries`) finds its
     /// answers again, and an instance Lean code adds is a view of its own, as Lean's `modifyEnv` drops the
@@ -161,8 +164,19 @@ impl Meta {
         r
     }
 
-    pub(crate) fn synth_cache_flags(&self) -> u32 {
-        u32::from(self.opts.synth_options_key()) << 1 | u32::from(self.public_scope())
+    /// The options and export visibility an answer depends on, and the `zetaDeltaSet` it was found under: Lean runs
+    /// a nonempty set on fresh caches (`withFreshCache`), whose answers stay inside. The set enters as a hash of its
+    /// sorted variables, above the flags' bits.
+    pub(crate) fn synth_cache_flags(&self) -> u64 {
+        let flags = u64::from(self.opts.synth_options_key()) << 1 | u64::from(self.public_scope());
+        if self.zeta_delta_set.is_empty() {
+            return flags;
+        }
+        let mut set: Vec<u32> = self.zeta_delta_set.iter().copied().collect();
+        set.sort_unstable();
+        let mut h = rustc_hash::FxHasher::default();
+        std::hash::Hash::hash(&set, &mut h);
+        flags | (std::hash::Hasher::finish(&h) | 1) << 17
     }
 
     fn synth_core(&mut self, ty: Expr) -> R<Option<Expr>> {
@@ -180,8 +194,9 @@ impl Meta {
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
-        // Lean's declaration-local cache alone determines whether the search appears in a trace.
-        let xk = if self.opts.trace_meta.any_enabled() || self.opts.trace_profiler {
+        // Lean's declaration-local cache alone determines whether the search appears in a trace. A scope on fresh
+        // caches (zeta tracking, a `zetaDeltaSet`) answers for itself alone.
+        let xk = if self.opts.trace_meta.any_enabled() || self.opts.trace_profiler || self.cache_settings().is_none() {
             None
         } else {
             self.xkey(key_ty, own_insts.as_deref().unwrap_or(&key.1))
@@ -1234,7 +1249,7 @@ impl Meta {
         self.goto(&s.base, &cn.snap);
         let E::MVar(id) = self.st.get(cn.mvar) else { unreachable!() };
         let ty = self.mvars[id as usize].ty;
-        if cn.size >= self.opts.synth_max_size {
+        if cn.size as u64 >= self.opts.synth_max_size {
             self.trace_leaf(Class::Answer, |me| {
                 crate::md!["❌️ ", me.instantiate_mvars(ty), MsgData::Line,
                     format!("(size: {} ≥ {})", cn.size, me.opts.synth_max_size)]
@@ -1428,6 +1443,32 @@ mod tests {
         let different = m.st.lam(y, BI::Default, prop, prop);
         let different = m.st.app(class_expr, different);
         assert_ne!(m.table_key(first_type), m.table_key(different));
+    }
+
+    /// Lean runs a nonempty `zetaDeltaSet` and zeta tracking on fresh caches (`withFreshCache`): instance answers
+    /// found under a set are keyed by it, and those found under tracking leave with it.
+    #[test]
+    fn instance_answers_stay_in_a_scope_on_fresh_caches() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let outside = m.synth_cache_flags();
+        let saved = m.enter_zeta_delta(false, std::iter::once(0).collect());
+        let first = m.synth_cache_flags();
+        m.exit_zeta_delta(saved);
+        let saved = m.enter_zeta_delta(false, [0, 1].into_iter().collect());
+        let second = m.synth_cache_flags();
+        m.exit_zeta_delta(saved);
+        assert!(outside != first && outside != second && first != second);
+        assert_eq!(outside, m.synth_cache_flags());
+        let prop = m.st.prop();
+        let outer = (m.synth.view, vec![], prop, 0, outside);
+        m.synth.cache.insert(outer.clone(), None);
+        let saved = m.enter_zeta_tracking();
+        assert!(m.synth.cache.is_empty());
+        let bvar = m.st.bvar(0);
+        let inner = (m.synth.view, vec![], bvar, 0, outside);
+        m.synth.cache.insert(inner.clone(), None);
+        m.exit_zeta_tracking(saved);
+        assert!(m.synth.cache.contains_key(&outer) && !m.synth.cache.contains_key(&inner));
     }
 
     #[test]

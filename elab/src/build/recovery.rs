@@ -10,6 +10,11 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
+
+/// The environment variables that make a build process a lane of another build (its stripe, the shared checkpoint
+/// store, its recovery directory and its kernel worker), which a lane sets for itself and its Lean code reads, and a
+/// dependency run sets for its build (the checkpoint store).
+pub(crate) const LANE_VARIABLES: [&str; 4] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL"];
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +22,8 @@ pub(super) enum Phase {
     Build,
     Restore,
     StandIn,
+    /// Converting stock's `.olean` of the module (`driver::from_olean`): a fault there builds the module from source.
+    Olean,
 }
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +60,7 @@ pub(super) struct Failure {
     pub build: Option<Cause>,
     pub restore: Option<Cause>,
     pub stand_in: Option<Cause>,
+    pub olean: Option<Cause>,
 }
 
 fn remove_if_present(path: &Path) -> std::io::Result<()> {
@@ -68,9 +76,11 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
     }
-    // A dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes', however many there are.
-    let lanes = lanes::count(args);
-    if lanes > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
+    // A build of more than one module runs in lanes, however many there are, so that each module's process starts from
+    // the dependencies alone, as a `lean` process does: no module sees another's initializers or global state. A
+    // dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes' too.
+    let (lanes, modules) = lanes::plan(args);
+    if modules > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
 }
 
 /// Build in a worker process the supervisor restarts after a crash.
@@ -211,7 +221,7 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
         (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
         _ => {
-            if !result.success() { eprintln!("file build worker terminated: {result}"); }
+            if !result.success() && code != NEXT_MODULE { eprintln!("file build worker terminated: {result}"); }
             return Ok(Some(code));
         }
     }};
@@ -233,6 +243,7 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
         Phase::Build => (&mut failure.build, "build"),
         Phase::Restore => (&mut failure.restore, "checkpoint restore"),
         Phase::StandIn => (&mut failure.stand_in, "stand-in"),
+        Phase::Olean => (&mut failure.olean, "stock .olean conversion"),
     };
     if slot.is_some() {
         eprintln!("module {module}: repeated fault during {stage}: {}", cause.reason());
@@ -317,7 +328,7 @@ pub(crate) fn yield_to_zygote() {
 static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether this process is a lane forked by [`fork_lanes`].
-pub(super) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// Fork the lanes from this process, which holds the loaded dependencies they share, and supervise them: a lane's process
 /// builds one module, which `zygote` claims for it after installing the modules it imports, and ends; the lane is forked
@@ -541,20 +552,20 @@ mod lanes {
     /// of Pss with a process per module, 1.2 GiB a lane, and its heaviest module's working set is 2.3 GiB more.
     const LANE_MEMORY: u64 = 1536 << 20;
 
-    /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
-    /// modules to build allow, up to [`MAX_LANES`].
-    pub(super) fn count(args: &[String]) -> usize {
-        if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
-            return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
-        }
+    /// How many lanes build and how many modules: `LEAP_BUILD_LANES` lanes when set, otherwise as many as the cores, the
+    /// available memory and the modules to build allow, up to [`MAX_LANES`].
+    pub(super) fn plan(args: &[String]) -> (usize, usize) {
         let (inputs, rest) = super::super::Inputs::parse(args);
         let (_, layout) = inputs.layout();
         let modules = layout.closure(&super::super::targets(&rest[1..]).only).into_iter().filter(|&taken| taken).count();
+        if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
+            return (lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes"), modules);
+        }
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
             .expect("MemAvailable") * 1024;
-        MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
+        (MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1), modules)
     }
 
     /// Returns the build's exit code.

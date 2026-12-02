@@ -362,6 +362,55 @@ struct AuxRegistration {
     suspended: Option<decl::AuxRestore>,
 }
 
+/// The module's declarations marked `meta` (Lean's `markMeta`), with an insertion log so environment
+/// checkpoints (`save_env`/`restore_env`/`env_forward`/`replay_env`, `with_discarded_environment`) can
+/// roll back and replay marks in sync with `effects.entries`.
+#[derive(Default, Clone)]
+pub struct MarkedMeta {
+    set: rustc_hash::FxHashSet<Name>,
+    log: Vec<Name>,
+}
+
+impl MarkedMeta {
+    pub fn insert(&mut self, n: Name) -> bool {
+        if self.set.insert(n) {
+            self.log.push(n);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn contains(&self, n: &Name) -> bool {
+        self.set.contains(n)
+    }
+
+    pub fn len(&self) -> usize {
+        self.log.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.set.clear();
+        self.log.clear();
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        for n in self.log.drain(len.min(self.log.len())..) {
+            self.set.remove(&n);
+        }
+    }
+
+    pub fn since(&self, len: usize) -> Vec<Name> {
+        self.log[len.min(self.log.len())..].to_vec()
+    }
+
+    pub fn extend(&mut self, names: &[Name]) {
+        for &n in names {
+            self.insert(n);
+        }
+    }
+}
+
 pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
@@ -555,7 +604,7 @@ pub struct Elab<C: Core> {
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
-    pub marked_meta: rustc_hash::FxHashSet<Name>,
+    pub marked_meta: MarkedMeta,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
     /// view: they depend on the module's imports only.
     /// `isBuiltinSimproc`'s answers: Lean's builtin simproc declarations, fixed once its initializers ran.
@@ -613,6 +662,13 @@ pub struct Elab<C: Core> {
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
+    /// Each realization an asynchronous proof made, in order, and how many of them the frontend linters of the commands
+    /// before took (`lint_realized`).
+    async_log: Vec<Name>,
+    async_linted: usize,
+    /// While a command's frontend linters run: the realizations its asynchronous proofs made. A linter runs Lean code
+    /// in a tactic's `ContextInfo`, the proof's environment, which holds them: Lean's `realizeConst` finds them there.
+    pub(in crate::elab) linter_realized: rustc_hash::FxHashSet<Name>,
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
@@ -666,6 +722,9 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
+    /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
+    /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
+    pub(crate) command_heartbeats: Option<u64>,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     /// The caller's `zetaDelta` of the arithmetic simprocs' atom comparisons (`simp_arith`), outside `simp`'s own.
     pub(super) arith_atom_zeta: Option<(bool, rustc_hash::FxHashSet<u32>)>,
@@ -921,6 +980,9 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_decls: Default::default(),
             async_realized: Default::default(),
+            async_log: Vec::new(),
+            async_linted: 0,
+            linter_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
             private_realizations: Default::default(),
@@ -942,6 +1004,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
             command_records: 0,

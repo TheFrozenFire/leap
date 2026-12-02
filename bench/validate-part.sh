@@ -237,14 +237,17 @@ PY
     mkdir -p "$d"
     # A target directory of its own: cargo's release build of leap-elab for the tests would replace the measured one in
     # target/release.
+    # lean-rt's own unit tests (its verified .olean reader's among them) run with the suite.
     if (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --no-run --target-dir target/fixtures &&
+        cargo test --release -q --manifest-path lean-rt/Cargo.toml --no-run --target-dir target/fixtures &&
         ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
       # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
       # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
       # before it starts after a part that was killed outright.
       # The tests this revision has (the fixture suite's and the unit tests'): a test the previous run had and this
       # one lacks was removed, not lost (validate-board.sh).
-      (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --target-dir target/fixtures -- --list) 2> /dev/null |
+      (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --target-dir target/fixtures -- --list &&
+        cargo test --release -q --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- --list) 2> /dev/null |
         sed -n 's/: test$//p' | sort -u > "$d/tests.txt"
       tmp=/tmp/leap-fixtures-part
       rm -rf "$tmp"
@@ -264,6 +267,7 @@ PY
       }
       suite ${1:+--exact} "$@"
       (cd "$tree/elab" && cargo test --release --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/elab" && cargo test --release --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
       # A test stops at its first missing export, so a fixture of N modules asks for one more each round: the rounds go
       # on while a round asks for an export not tried yet. One that asks only for exports already tried (stock could not
       # make them) ends them, and those tests' failures stand.

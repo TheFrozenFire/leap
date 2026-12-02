@@ -8,6 +8,11 @@ stock's compiler stored for it (`Lean.Compiler.LCNF.getCtorLayout`): object fiel
 offsets, irrelevant fields dropped. A type with computed fields is laid out as its implementation (`T._impl`), a
 structure with one relevant field as that field (`hasTrivialImpureStructure?`). A type's parameters become the marker's
 type parameters `T0`, `T1`, …, which fields of a parameter's type have.
+
+`leap-views calls VIEWS CALLS`: lean-rt's stubs of the Lean functions the host calls (`elab/lean-rt/src/calls.rs`),
+which `CALLS` names, one per line as `NAME [as STUB]` (by default the last component, in snake case). A stub takes the
+parameters of the function's IR declaration, each borrowed, owned or a scalar as the IR passes it, at the marker of its
+LCNF type (the views `VIEWS` names, the containers, else `Any`), and gives its result likewise.
 -/
 
 open Lean Meta Compiler.LCNF
@@ -236,13 +241,15 @@ fields taken and replaced, its scalars set, in place. -/
 def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := Id.run do
   let info := c.layout.ctorInfo
   let n := info.size + info.usize
-  let mut out := s!"/// A `{c.name}`, owned and exclusive: its fields are taken and set in place.\npub struct {ty}(Obj<{mt}>);\n\n"
+  let mut out := s!"/// A `{c.name}`, owned and exclusive: its fields are replaced, updated and set in place.\npub struct {ty}(Obj<{mt}>);\n\n"
   let generics := if tps.isEmpty then "" else s!"<{tps}>"
   out := out ++ s!"impl{generics} {ty} \{\n    /// The value, borrowed.\n    #[inline(always)]\n    pub fn get(&self) -> Ref<'_, {mt}> \{ self.0.borrow() }\n    #[inline(always)]\n    pub fn into_obj(self) -> Obj<{mt}> \{ self.0 }\n"
   for f in c.fields do
     out := out ++ match f with
       | .obj name l m i =>
-        s!"    /// `{name} : {l}`, a boxed 0 left in its place.\n    #[inline(always)]\n    pub fn take_{unescape name}(&mut self) -> Obj<{m}> \{ unsafe \{ self.0.take_field({i}).cast() } }\n" ++
+        s!"    /// `{name} : {l}`, replaced by `v`: the old value.\n    #[inline(always)]\n    pub fn replace_{unescape name}(&mut self, v: Obj<{m}>) -> Obj<{m}> \{ unsafe \{ self.0.replace_field({i}, v.erase()).cast() } }\n" ++
+        s!"    /// `{name} : {l}`, given to `f`, which gives the new value.\n    #[inline(always)]\n    pub fn update_{unescape name}(&mut self, f: impl FnOnce(Obj<{m}>) -> Obj<{m}>) \{ unsafe \{ self.0.update_field({i}, |old| f(old.cast()).erase()) } }\n" ++
+        s!"    /// `{name} : {l}`, given to `f`, which gives the new value or an error, which drops the whole value.\n    #[inline(always)]\n    pub fn try_update_{unescape name}<E>(mut self, f: impl FnOnce(Obj<{m}>) -> Result<Obj<{m}>, E>) -> Result<Self, E> \{ unsafe \{ self.0.try_update_field({i}, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }\n" ++
         s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ unsafe \{ self.0.set_field({i}, v.erase()) } }\n"
       | .usize name _ i =>
         s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ unsafe \{ self.0.set_usize_at({i}, v) } }\n"
@@ -253,6 +260,22 @@ def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := I
 /-- `Clone` and `Copy` for a view type that holds a `Ref` (deriving them would require them of the parameters). -/
 def copyImpls (ty : String) (generics : String) : String :=
   s!"impl<{generics}> Clone for {ty} \{\n    #[inline(always)]\n    fn clone(&self) -> Self \{ *self }\n}\n\nimpl<{generics}> Copy for {ty} \{}\n\n"
+
+/-- `Shape` for the type `mt` (its parameters `ts`, named `name`) of constructors `ctors`: an object built by one of
+them, the constructor's own fields of a size the layout gives, each object field queued for its own type's check. -/
+def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCtor) : String := Id.run do
+  let generics := if ts.isEmpty then "" else s!"<{", ".intercalate (ts.map (· ++ ": Shape"))}>"
+  let mut arms := ""
+  for c in ctors do
+    let i := c.layout.ctorInfo
+    if i.size == 0 && i.usize == 0 && i.ssize == 0 then
+      arms := arms ++ s!"            Ctor::Scalar({i.cidx}) => Ok(()),\n"
+    else
+      let pushes := String.join <| c.fields.toList.filterMap fun
+        | .obj _ _ m j => some s!" todo.push::<{m}>(o, {j});"
+        | _ => none
+      arms := arms ++ s!"            Ctor::Heap \{ tag: {i.cidx}, objs: {i.size}, size } if size >= {8 + 8 * (i.size + i.usize) + i.ssize} => \{{pushes} Ok(()) }\n"
+  return s!"impl{generics} Shape for {mt} \{\n    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
 
 def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let m := e.marker
@@ -272,6 +295,7 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let ctors ← iv.ctors.toArray.mapM (ctorOf known typeIdx)
   let mut out := if ts.isEmpty then s!"/// `{e.name}`\npub enum {m} \{}\n\n"
     else s!"/// `{e.name}`\npub struct {mt}(PhantomData<fn() -> ({String.join (ts.map (· ++ ", "))})>);\n\n"
+  out := out ++ shapeImpl e.name mt ts ctors
   if h : ctors.size = 1 then
     let c := ctors[0]
     out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n{accessors c e.hosted "self"}}\n\n"
@@ -346,7 +370,7 @@ def run (entries : Array VEntry) : MetaM String := do
     for c in ctors do
       let i := c.layout.ctorInfo
       layouts := layouts ++ s!"    Layout \{ name: \"{c.runtime}\", cidx: {i.cidx}, size: {i.size}, usize: {i.usize}, ssize: {i.ssize} },\n"
-  let header := "//! Generated by `lake exe leap-views ../lean-rt/src/views.list` in `elab/lean-meta` (`Views.lean`); the test\n//! `views_are_current` checks that it is current. Typed views of the Lean types `views.list` names, at the layouts\n//! stock's compiler gives them.\n#![allow(clippy::all, unused_mut, unused_imports)]\nuse crate::interp::{trap, Host, R, Rt};\nuse crate::obj::{Any, Obj, Ref};\nuse crate::view::{Array, Layout, List, Nat, Opt, Prod, StRef, Str};\nuse std::marker::PhantomData;\n\n"
+  let header := "//! Generated by `lake exe leap-views ../lean-rt/src/views.list` in `elab/lean-meta` (`Views.lean`); the test\n//! `views_are_current` checks that it is current. Typed views of the Lean types `views.list` names, at the layouts\n//! stock's compiler gives them.\n#![allow(clippy::all, unused_mut, unused_imports)]\nuse crate::interp::{trap, Host, R, Rt};\nuse crate::obj::{Any, Obj, Ref};\nuse crate::view::{Array, Layout, List, Nat, Opt, Prod, StRef, Str};\nuse crate::verified::{Ctor, Shape, Shapes};\nuse std::marker::PhantomData;\n\n"
   return header ++ body ++ s!"/// The constructors these views read, as every compiled use must build them.\npub const LAYOUTS: &[Layout] = &[\n{layouts}];\n"
 
 def parseEntry (l : String) : Option VEntry :=
@@ -357,15 +381,120 @@ def parseEntry (l : String) : Option VEntry :=
   | [n, "as", m, "hosted"] => some { name := n.toName, marker := m, hosted := true }
   | _ => none
 
-unsafe def main (args : List String) : IO Unit := do
-  let [list] := args | throw <| IO.userError "usage: leap-views LIST"
-  let mut entries := #[]
+/-- A function the host calls (a line of the calls list): its name and its stub's Rust name. -/
+structure CEntry where
+  name : Name
+  rust : String
+
+/-- The name whose text is `s`, a numeric component (a private name's) as a number. -/
+def nameOfText (s : String) : Name :=
+  (s.splitOn ".").foldl (fun n c => match c.toNat? with | some k => .num n k | none => .str n c) .anonymous
+
+def parseCall (l : String) : Option CEntry :=
+  match (l.splitOn " ").filter (!·.isEmpty) with
+  | [n] => match nameOfText n with
+    | .str _ s => some { name := nameOfText n, rust := snake ((s.replace "?" "").replace "!" "") }
+    | _ => none
+  | [n, "as", r] => some { name := nameOfText n, rust := r }
+  | _ => none
+
+/-- The Rust type of a value the IR passes as `ty`, of erased LCNF type `lean`: a handle (borrowed when `borrow`) of
+the type's marker, or the scalar. -/
+def callType (known : Known) (ty : IR.IRType) (borrow : Bool) (lean : Expr) : MetaM String := do
+  let marker := do
+    if lean.hasLooseBVars then return "Any" else tyMarker known {} lean
+  match ty with
+  | .object | .tobject | .tagged | .struct .. | .union .. =>
+    let m ← marker
+    return if borrow then s!"Ref<'_, {m}>" else s!"Obj<{m}>"
+  -- The world token (`void`) is irrelevant as an erased value is: a boxed zero.
+  | .erased | .void => return "Erased"
+  | .uint8 => return if lean.isConstOf ``Bool then "bool" else "u8"
+  | .uint16 => return "u16"
+  | .uint32 => return "u32"
+  | .uint64 => return "u64"
+  | .usize => return "usize"
+  | .float => return "f64"
+  | .float32 => return "f32"
+
+/-- `s` on one line: each run of whitespace a single space. -/
+def oneLine (s : String) : String :=
+  (s.foldl (fun (out, space) c => if c.isWhitespace then (out, true)
+    else ((if space && !out.isEmpty then out.push ' ' else out).push c, false)) ("", false)).1
+
+/-- `n` arrows of `ty` dropped: the result type of a function of `n` parameters. -/
+def dropArrows : Nat → Expr → Expr
+  | n + 1, .forallE _ _ b _ => dropArrows n b
+  | _, ty => ty
+
+/-- The stub of `e` (index `i` in the runtime's table): a function taking the declaration's parameters as the IR passes
+them, at their LCNF types' markers, and giving its result likewise; and the row of its signature. -/
+def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) := do
+  let env ← getEnv
+  let some ir := IR.findEnvDecl env e.name | throwError "{e.name} has no IR declaration"
+  let some mono := getDeclCore? env monoExt e.name | throwError "{e.name} has no LCNF declaration"
+  let (ps, ret) := (ir.params, ir.resultType)
+  unless mono.params.size == ps.size do
+    throwError "{e.name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
+  let mut args := #[]
+  let mut names : Std.HashSet String := {}
+  for h : j in [0:ps.size] do
+    let p := mono.params[j]!
+    let n := fieldName p.binderName j
+    let n := if names.contains n || n == "rt" then s!"{n}{j}" else n
+    names := names.insert n
+    args := args.push (n, ← callType known ps[j].ty ps[j].borrow p.type)
+  let result ← callType known ret false (dropArrows ps.size mono.type)
+  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
+  let source := if env.contains e.name then e.name else e.name.getPrefix
+  let lean := oneLine (toString (← ppExpr (← getConstInfo source).type))
+  let params := String.join (args.toList.map fun (n, t) => s!", {n}: {t}")
+  let tuple := String.join (args.toList.map fun (n, _) => s!"{n}, ")
+  let doc := if source == e.name then s!"`{e.name} : {lean}`" else s!"`{e.name}`, of `{source} : {lean}`"
+  let stub := s!"/// {doc}\n#[inline(always)]\npub fn {e.rust}<H: Host>(rt: &mut Rt<H>{params}) -> R<{result}> \{\n    rt.call_stub({i}, ({tuple}))\n}\n\n"
+  let passes := ", ".intercalate (args.toList.map fun (_, t) => s!"<{t.replace "'_" "'static"} as Param>::PASS")
+  let row := s!"    (\"{e.name}\", Sig \{ params: &[{passes}], result: <{result.replace "'_" "'static"} as Param>::PASS }),\n"
+  return (stub, row)
+
+def runCalls (views : Array VEntry) (calls : Array CEntry) : MetaM String := do
+  let mut known : Known := {}
+  for e in views do
+    let .inductInfo iv ← getConstInfo e.name | throwError "{e.name} is not an inductive type"
+    known := known.insert e.name (e.marker, ← typeParams iv)
+  let mut seen : Std.HashMap String Name := {}
+  let mut stubs := ""
+  let mut rows := ""
+  for h : i in [0:calls.size] do
+    let e := calls[i]
+    if let some other := seen[e.rust]? then throwError "{e.name} and {other} have the same stub name {e.rust}"
+    seen := seen.insert e.rust e.name
+    let (stub, row) ← emitCall known i e
+    stubs := stubs ++ stub
+    rows := rows ++ row
+  let header := "//! Generated by `lake exe leap-views calls ../lean-rt/src/views.list ../lean-rt/src/calls.list` in `elab/lean-meta`\n//! (`Views.lean`); the test `views_are_current` checks that it is current. The Lean functions the host calls, which\n//! `calls.list` names: each a function taking the declaration's parameters as its IR passes them, at the typed views\n//! of their Lean types, which [`Rt::resolve_calls`] checks against the loaded declaration.\n#![allow(clippy::all, unused_imports)]\nuse crate::interp::{Host, R, Rt};\nuse crate::obj::{Any, Obj, Ref};\nuse crate::typed::{Erased, Param, Sig};\nuse crate::view::{Array, List, Nat, Opt, Prod, StRef, Str};\nuse crate::views::*;\n\n"
+  return header ++ stubs ++ s!"/// Each function's name and signature, by its index.\npub const CALLS: &[(&str, Sig)] = &[\n{rows}];\n"
+
+def readList {α} (list : String) (parse : String → Option α) (form : String) : IO (Array α) := do
+  let mut out := #[]
   for l in ← IO.FS.lines list do
     if (l.splitOn " ").all (·.isEmpty) then continue
-    let some e := parseEntry l | throw <| IO.userError s!"{list}: not `NAME [as MARKER] [hosted]`: {l}"
-    entries := entries.push e
+    let some e := parse l | throw <| IO.userError s!"{list}: not `{form}`: {l}"
+    out := out.push e
+  return out
+
+unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
-  let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
   let ctx : Core.Context := { fileName := "<views>", fileMap := default, maxHeartbeats := 0 }
-  let (out, _) ← (run entries).run' {} |>.toIO ctx { env }
-  IO.print out
+  match args with
+  | [list] =>
+    let entries ← readList list parseEntry "NAME [as MARKER] [hosted]"
+    let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
+    let (out, _) ← (run entries).run' {} |>.toIO ctx { env }
+    IO.print out
+  | ["calls", views, calls] =>
+    let entries ← readList views parseEntry "NAME [as MARKER] [hosted]"
+    let calls ← readList calls parseCall "NAME [as STUB]"
+    let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
+    let (out, _) ← (runCalls entries calls).run' {} |>.toIO ctx { env }
+    IO.print out
+  | _ => throw <| IO.userError "usage: leap-views LIST | leap-views calls VIEWS CALLS"

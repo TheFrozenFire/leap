@@ -210,24 +210,51 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     ("precompile", toJson mod.shouldPrecompile),
     ("warnings", toJson warnings)])
 
+/-- The modules of the root package's libraries and its executables' roots: every module a target of it can take. -/
+def rootModules (ws : Workspace) : IO (Array Lake.Module) := do
+  let mut mods := ws.root.leanExes.map (·.root)
+  for lib in ws.root.leanLibs do
+    mods := mods ++ (← try lib.getModuleArray catch _ => pure #[])
+  return mods
+
+/-- The modules of other packages that a module of the root package imports, directly or not (a module whose header
+does not parse adds nothing). -/
+def rootImports (ws : Workspace) : IO NameSet := do
+  let mut seen : NameSet := {}
+  let mut out : NameSet := {}
+  let mut todo := (← rootModules ws).toList
+  while true do
+    let mod :: rest := todo | break
+    todo := rest
+    if seen.contains mod.name then continue
+    seen := seen.insert mod.name
+    unless mod.pkg.baseName == ws.root.baseName do out := out.insert mod.name
+    let header ← try some <$> Lean.parseImports' (← IO.FS.readFile mod.leanFile) mod.leanFile.toString catch _ => pure none
+    for imp in header.map (·.imports) |>.getD #[] do
+      if let some dep := ws.findModule? imp.module then
+        unless seen.contains dep.name do todo := dep :: todo
+  return out
+
 /-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
 targets' rows, the rows of their modules and of the workspace modules those import, directly or not, in import order
-(`visit`), then those of the other packages' modules the file `keep` lists, a name a line, that are still in the
-workspace (the modules of other packages earlier plans of the workspace took, so that the workspace's own modules,
-which build over the set of the plan's modules of other packages, keep it when the targets change); `natives`: the
+(`visit`), then those of the other packages' modules the file `keep` lists, a name a line, that a module of the root
+package still imports (`rootImports`: the modules of other packages earlier plans of the workspace took, so that the
+workspace's own modules, which build over the set of the plan's modules of other packages, keep it when the targets
+change, and lose those no module imports any more); `natives`: the
 libraries of the planned modules that take more than them (`hasNatives`), with their modules; and `customTargets`:
 custom Lake `target` declarations requested directly. A missing `keep` lists nothing. -/
 unsafe def plan (ws : Workspace) (out keep : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let (targets, custom) ← resolveTargets ws specs
   let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
+  let imported ← if kept.isEmpty then pure {} else rootImports ws
   let visitAll : StateT (NameSet × Array Json) IO Unit := do
     for (_, mods) in targets do
       for mod in mods do
         visit ws frontend mod {}
     for name in kept do
       let some mod := ws.findModule? name.toName | continue
-      unless mod.pkg.baseName == ws.root.baseName do
+      unless mod.pkg.baseName == ws.root.baseName || !imported.contains mod.name do
         try visit ws frontend mod {} catch _ => pure ()
   let (_, done, rows) ← visitAll.run ({}, #[])
   -- The environment Lake runs the workspace's programs in (`lake exe`, `lake env`): each variable set, or unset.
@@ -288,16 +315,39 @@ unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit 
     return Job.collectArray jobs "natives"
   IO.FS.writeFile out (Json.arr rows).compress
 
+/-- `x` with the jobs it starts kept from the build's monitor, which would count an out-of-date module's job as the
+build's failure. -/
+def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
+  x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
+
+/-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
+each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
+`githash` (stock Lean's, which the traces of stock's builds hold; the workspace is loaded under this program's, so that
+its configuration caches are its own). Written to the file `out`: a JSON object, by module, of its `.olean`'s path. -/
+unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : String) : IO Unit := do
+  let ws := { ws with lakeEnv := { ws.lakeEnv with githashOverride := githash } }
+  let mods := (← IO.FS.lines modules).filterMap (ws.findModule? ·.toName)
+  let rows ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
+    let jobs ← mods.mapM fun mod => unmonitored do return (← mod.leanArts.fetch).mapResult (sync := true) fun
+      | .ok _ s => .ok (some (mod.name.toString, mod.oleanFile.toString)) { s with log := {} }
+      -- Out of date, or an import is: Lake would build it.
+      | .error _ s => .ok none { s with log := {}, wantsRebuild := false }
+    return Job.collectArray jobs "stock"
+  IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
+
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
 `leap-lake-options plan OUT PREFIX KEEP TARGET…`: the build plan of the Lake targets in the file OUT, with the other
 packages' modules the file KEEP lists (`plan`);
 `leap-lake-options natives LIBRARIES OUT PREFIX`: the native inputs of the libraries the file LIBRARIES lists, built,
 in the file OUT (`natives`);
-`leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`).
-PREFIX is the toolchain's installation. -/
+`leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`);
+`leap-lake-options stock MODULES OUT PREFIX GITHASH`: the modules the file MODULES lists whose `.olean` files are up to
+date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`). PREFIX is the toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "plan" :: out :: installPath :: keep :: specs => do plan (← loadWorkspaceHere installPath) out keep specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
-  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX` or `custom-targets TARGETS PREFIX`"
+  | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
+  | _ => throw <| IO.userError
+      "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, `custom-targets TARGETS PREFIX` or `stock MODULES OUT PREFIX GITHASH`"

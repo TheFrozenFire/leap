@@ -57,7 +57,7 @@ pub struct Fns {
     freeze_lctx_core: u32,
     push_command_trees: u32,
     substitute: u32,
-    pub scope_linters: u32,
+    pub reset_frontend_linters: u32,
     push_core_trees: u32,
     command_trees: u32,
     set_command_trees: u32,
@@ -98,7 +98,7 @@ impl Fns {
             freeze_lctx_core: f("Leap.freezeLCtxCore"),
             push_command_trees: f("Leap.pushCommandInfoTrees"),
             substitute: f("Leap.substituteInfoTrees"),
-            scope_linters: f("Leap.scopeLinters"),
+            reset_frontend_linters: f("Leap.resetFrontendLinters"),
             push_core_trees: f("Leap.pushCoreInfoTrees"),
             command_trees: f("Leap.commandInfoTrees"),
             set_command_trees: f("Leap.setCommandInfoTrees"),
@@ -117,6 +117,9 @@ pub struct Conv {
     fvar_prefix: O,
     mvar_prefix: O,
     lmvar_prefix: O,
+    /// Reserved prefix (`_leap_fvar`) for unreachable local-bearing assignments stored in `eAssignment`
+    /// only for the unused-variables linter, without `decls` entries.
+    fvar_only_prefix: O,
     /// The first number of each kind's names (free variables, metavariables, universe metavariables).
     var_bases: [u64; 3],
     keep_var_names: bool,
@@ -220,7 +223,7 @@ impl Drop for Conv {
         for &k in self.lean.keys() {
             dec(k as O);
         }
-        for o in [self.fvar_prefix, self.mvar_prefix, self.lmvar_prefix, self.ngen_prefix, self.env, self.mctx] {
+        for o in [self.fvar_prefix, self.mvar_prefix, self.lmvar_prefix, self.fvar_only_prefix, self.ngen_prefix, self.env, self.mctx] {
             dec(o);
         }
     }
@@ -257,8 +260,9 @@ fn with_conv<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Conv, &mut Rt<H<
 
 impl Conv {
     fn new([fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix]: [O; 4], var_bases: [u64; 3], env: O, mctx: O, live: bool, keep_var_names: bool) -> Self {
+        let fvar_only_prefix = lean_rt::images::mk_name("_leap_fvar");
         Self {
-            fvar_prefix, mvar_prefix, lmvar_prefix, var_bases, ngen_prefix, env, mctx, live, keep_var_names,
+            fvar_prefix, mvar_prefix, lmvar_prefix, fvar_only_prefix, var_bases, ngen_prefix, env, mctx, live, keep_var_names,
             exprs: Default::default(), levels: Default::default(), lctxs: Default::default(),
             raw_lctxs: Default::default(), tactic_history: History::default(),
             tactic_contexts: Default::default(), pending_contexts: Vec::new(), last_projection: None,
@@ -724,7 +728,7 @@ impl Conv {
         let f = rt.host.info_fns;
         match c {
             Context::Command => {
-                let opts = super::options::caller(rt)?;
+                let opts = super::options::caller(rt)?.into_raw() as u64;
                 let ns = rt.elab().scope.ns;
                 let ns = syntax::lean_name(&mut rt.host, ns);
                 let opens = super::open_decls(&mut rt.host);
@@ -855,11 +859,12 @@ impl Conv {
     /// Adjacent projections share the unchanged entries of their persistent maps.
     fn projected_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, projection: Rc<Metavariables>) -> R<O> {
         let last = self.last_projection.take();
-        let (old_exprs, old_levels, mut m) = match &last {
-            Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), m.clone()),
+        let empty_fvars = im::OrdMap::new();
+        let (old_exprs, old_levels, old_fvars, mut m) = match &last {
+            Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), &old.fvar_assignments, m.clone()),
             None => {
                 let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-                (&[][..], &[][..], unsafe { Obj::from_raw(empty).cast() })
+                (&[][..], &[][..], &empty_fvars, unsafe { Obj::from_raw(empty).cast() })
             }
         };
         m = state::with_depth(m, projection.depth);
@@ -904,6 +909,19 @@ impl Conv {
                     None
                 };
                 m = update_binding(m, state::mctx::DASSIGNMENT, name, value);
+            }
+        }
+        if !(old_fvars.ptr_eq(&projection.fvar_assignments)
+            || (old_fvars.is_empty() && projection.fvar_assignments.is_empty()))
+        {
+            for diff in old_fvars.diff(&projection.fvar_assignments) {
+                let (i, value) = match diff {
+                    im::ordmap::DiffItem::Add(i, e) | im::ordmap::DiffItem::Update { new: (i, e), .. } => (*i, Some(*e)),
+                    im::ordmap::DiffItem::Remove(i, _) => (*i, None),
+                };
+                let id = unsafe { Obj::<Any>::from_raw(Self::var(self.fvar_only_prefix, 0, i)) };
+                let value = value.map(|e| self.expr(rt, e)).transpose()?;
+                m = update_binding(m, state::mctx::EASSIGNMENT, id.borrow().raw(), value);
             }
         }
         for (old, new) in projection_delta(old_levels, &projection.levels, |d| d.0) {
@@ -1370,7 +1388,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
 pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanContext> {
     let module = rt.elab().module;
     let environment = env::environment(rt, module)?;
-    let options = super::options::caller(rt)? as O;
+    let options = super::options::caller(rt)?.into_raw();
     let namespace = rt.elab().scope.ns;
     let namespace = syntax::lean_name(&mut rt.host, namespace);
     let opens = super::open_decls(&mut rt.host);
@@ -1378,12 +1396,17 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
 }
 
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
-/// filled in by the trees `holes` assigns.
+/// filled in by the trees `holes` assigns. Lean's trees are the objects its elaborator made; making them anew is the
+/// boundary's work, which counts no heartbeats, the engine's terms it makes neither.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
+    let beats = rt.elab().m.heartbeats();
     let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
     let mctx = unsafe { copy_ctor(empty) };
     dec(empty);
-    convert_with(rt, ts, holes, mctx, false)
+    let r = convert_with(rt, ts, holes, mctx, false);
+    rt.elab().m.heartbeats();
+    lean_rt::obj::set_heartbeats(beats);
+    r
 }
 
 fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: O, live: bool) -> R<Vec<LeanTree>> {
@@ -1589,6 +1612,21 @@ lean_rt::prim! {
     /// `Leap.freezeLCtx (lctx : @&)`.
     fn freeze_lctx[C: Core](rt: H<C>, lctx: Ref) -> Obj {
         super::owned(freeze_lctx_in(rt, &[lctx.raw() as u64]))
+    }
+}
+
+/// Whether `k` is a synthetic `_leap_fvar.<i>` key carrying an unreachable local-bearing
+/// assignment in `eAssignment` for the unused-variables linter (without a `decls` entry).
+pub(super) fn is_fvar_only_mvar(k: O) -> bool {
+    unsafe {
+        if lean_rt::obj::is_scalar(k) || lean_rt::obj::tag(k) != 2 {
+            return false;
+        }
+        let p = ctor_get(k, 0);
+        if lean_rt::obj::is_scalar(p) || lean_rt::obj::tag(p) != 1 {
+            return false;
+        }
+        lean_rt::obj::is_scalar(ctor_get(p, 0)) && Ref::from_raw(ctor_get(p, 1)).str() == "_leap_fvar"
     }
 }
 

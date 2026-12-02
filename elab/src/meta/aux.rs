@@ -128,7 +128,8 @@ impl AuxDecls {
             let mut persist = |e| store.persist(e).expect("a realization environment's closed constant");
             constant.ty = persist(constant.ty);
             match &mut constant.kind {
-                Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => *value = persist(*value),
+                Kind::Def { value, .. } | Kind::Opaque { value, .. } => *value = persist(*value),
+                Kind::Thm { value, .. } => if let Some(e) = value.get_ready() { *value = crate::env::LazyExpr::ready(persist(e)); },
                 Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(r.rhs); },
                 _ => {}
             }

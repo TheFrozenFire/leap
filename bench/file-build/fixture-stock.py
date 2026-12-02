@@ -15,7 +15,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SCRATCH = Path.home() / 'code/leap-scratch'
-LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import lean_version  # noqa: E402
+LEAN = lean_version.LEAN
 EXPORTER = REPO / 'bench/term-elab/export'
 
 
