@@ -12,3 +12,5 @@ Lean.Expr.instantiateRange as ExprInstantiateRange
 Lean.Expr.instantiateRevRange as ExprInstantiateRevRange
 Lean.Expr.abstract as ExprAbstract
 Lean.Expr.abstractRange as ExprAbstractRange
+Lean.Expr.liftLooseBVars as ExprLiftLooseBVars
+Lean.Expr.lowerLooseBVars as ExprLowerLooseBVars

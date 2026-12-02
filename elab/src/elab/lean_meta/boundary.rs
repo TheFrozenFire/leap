@@ -1729,37 +1729,33 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
     // Lean code's own variables, or metavariables abstracted (`abstractM`).
     terms::abstract_(rt, e, xs)
 }
-pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = unsafe { arg(a, 0) };
-    let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
-    let Some(d) = d.small() else { return Ok(e.to_owned().into_raw() as u64) };
-    let Some(s) = s.to_machine::<u32>().filter(|_| d != 0) else {
-        return Ok(e.to_owned().into_raw() as u64);
-    };
-    let range = handles::expr_range(rt, e)?;
-    if s >= range { return Ok(e.to_owned().into_raw() as u64); }
+/// `Expr.liftLooseBVars e s d`.
+fn lift_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_, Nat>, d: Ref<'_, Nat>) -> R<Obj<lean::Expr>> {
+    let Some(d) = d.small() else { return Ok(e.to_owned()) };
+    let Some(s) = s.to_machine::<u32>().filter(|_| d != 0) else { return Ok(e.to_owned()) };
+    let range = handles::expr_range(rt, e.erase())?;
+    if s >= range { return Ok(e.to_owned()); }
     let d: u32 = u32::try_from(d).ok().filter(|&d| d <= MAX_BVAR_RANGE.saturating_sub(range))
         .ok_or_else(|| Trap("too many bound variables".into()))?;
-    match handles::known_expr(&mut rt.host, e)? {
+    match handles::known_expr(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lift_loose(e, s, d);
-            Ok(expr(&mut rt.host, r).into_raw() as u64)
+            Ok(lean_expr(&mut rt.host, r))
         }
-        None => Ok(terms::lift(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
+        None => terms::lift(rt, e, s, d),
     }
 }
-pub(super) fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = unsafe { arg(a, 0) };
-    let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
-    let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned().into_raw() as u64) };
-    let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned().into_raw() as u64) };
-    if s >= handles::expr_range(rt, e)? { return Ok(e.to_owned().into_raw() as u64); }
-    match handles::known_expr(&mut rt.host, e)? {
+/// `Expr.lowerLooseBVars e s d`.
+fn lower_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_, Nat>, d: Ref<'_, Nat>) -> R<Obj<lean::Expr>> {
+    let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned()) };
+    let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned()) };
+    if s >= handles::expr_range(rt, e.erase())? { return Ok(e.to_owned()); }
+    match handles::known_expr(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lower_loose(e, s, d);
-            Ok(expr(&mut rt.host, r).into_raw() as u64)
+            Ok(lean_expr(&mut rt.host, r))
         }
-        None => Ok(terms::lower(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
+        None => terms::lower(rt, e, s, d),
     }
 }
 /// `Expr.hasLooseBVar e index`.
@@ -3392,15 +3388,15 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.liftLooseBVars (e : @&) (s d : @&)`.
-    pub(super) fn lift_loose[C: Core](rt: H<C>, e: Ref, s: Ref, d: Ref) -> Obj {
-        owned(lift_loose_in(rt, &[e.raw() as u64, s.raw() as u64, d.raw() as u64]))
+    pub(super) fn lift_loose[C: Core](rt: H<C>) for lean_rt::overrides::ExprLiftLooseBVars => (e, s, d) -> Obj<lean::Expr> {
+        lift_loose_of(rt, e, s, d)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.lowerLooseBVars (e : @&) (s d : @&)`.
-    pub(super) fn lower_loose[C: Core](rt: H<C>, e: Ref, s: Ref, d: Ref) -> Obj {
-        owned(lower_loose_in(rt, &[e.raw() as u64, s.raw() as u64, d.raw() as u64]))
+    pub(super) fn lower_loose[C: Core](rt: H<C>) for lean_rt::overrides::ExprLowerLooseBVars => (e, s, d) -> Obj<lean::Expr> {
+        lower_loose_of(rt, e, s, d)
     }
 }
 
@@ -3933,6 +3929,14 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    /// `liftLooseBVars` (`lowerLooseBVars` when `lower`) on the words `[e, s, d]`.
+    fn shift<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lower: bool) -> R<u64> {
+        let (e, s, d) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast()) };
+        if lower { lower_loose_of(rt, e, s, d) } else { lift_loose_of(rt, e, s, d) }.map(|o| o.into_raw() as u64)
+    }
+    fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, false) }
+    fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, true) }
     use crate::meta::Transparency;
 
     #[test]

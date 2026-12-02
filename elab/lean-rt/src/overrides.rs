@@ -176,3 +176,27 @@ impl Signature for ExprAbstractRange {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
+/// `Lean.Expr.liftLooseBVars : Lean.Expr → Nat → Nat → Lean.Expr`
+pub enum ExprLiftLooseBVars {}
+
+impl Signature for ExprLiftLooseBVars {
+    const NAME: &'static str = "Lean.Expr.liftLooseBVars";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Nat>, Ref<'a, Nat>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Lean.Expr.lowerLooseBVars : Lean.Expr → Nat → Nat → Lean.Expr`
+pub enum ExprLowerLooseBVars {}
+
+impl Signature for ExprLowerLooseBVars {
+    const NAME: &'static str = "Lean.Expr.lowerLooseBVars";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Nat>, Ref<'a, Nat>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
