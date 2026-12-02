@@ -460,6 +460,28 @@ theorem stage1_rekind_whnfCert_sound {W : World} {S_new : U32 → Bool}
     (fun i hi => avoids_rekind_iff.mpr (havE i hi))
     (fun i hi => avoids_rekind_iff.mpr (havW i hi))
 
+/-- `OpenTermNames` is invariant under Stage-1 B2-2 re-kinding (`rekindWorld`/`retagCtx`/`retagLocalTable`). -/
+theorem openTermNames_rekind_iff (W : World) (S_new : U32 → Bool) (T : LocalTable) (Δ : Ctx)
+    (e c : U32) :
+    OpenTermNames (rekindWorld S_new W)
+      { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } e c ↔
+    OpenTermNames W { Δ with locals := T Δ.context } e c := by
+  have hctx : { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } =
+      retagCtx S_new { Δ with locals := T Δ.context } := rfl
+  rw [OpenTermNames, OpenTermNames, hctx]
+  exact or_congr (retagCtx_names_iff W.node S_new { Δ with locals := T Δ.context } c) Iff.rfl
+
+/-- `OpenPairNames` is invariant under Stage-1 B2-2 re-kinding (`rekindWorld`/`retagCtx`/`retagLocalTable`). -/
+theorem openPairNames_rekind_iff (W : World) (S_new : U32 → Bool) (T : LocalTable) (Δ : Ctx)
+    (e w c : U32) :
+    OpenPairNames (rekindWorld S_new W)
+      { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } e w c ↔
+    OpenPairNames W { Δ with locals := T Δ.context } e w c := by
+  have hctx : { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } =
+      retagCtx S_new { Δ with locals := T Δ.context } := rfl
+  rw [OpenPairNames, OpenPairNames, hctx]
+  exact or_congr (retagCtx_names_iff W.node S_new { Δ with locals := T Δ.context } c) Iff.rfl
+
 /-- **Stage-1 B3-Opt1 `infer_sort` soundness in `E₀`:** strengthens a clean Stage-1 `infer_sort`
 certificate from `(W, T)` to predecessor world `(W₀, T₀)` (dropping both `S_new` and earlier
 recursive fields) and evaluates directly in the predecessor logical world `L₀`. -/
@@ -495,7 +517,7 @@ theorem stage1_strengthen_infer_sort_sound {W₀ W : World} {S_new : U32 → Boo
       (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
         ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e₂ →
         L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : .sort lv) := by
-  obtain ⟨cτ, hInf'⟩ := replays_strengthen_stage1 hSub hKnown hT hInf ⟨cleanEnv_empty _ _ _, he⟩
+  obtain ⟨cτ, hInf'⟩ := replays_strengthen_stage1 hSub hKnown hT hInf ⟨cleanEnvFor_empty _ _ _ _, he⟩
   obtain ⟨_, hWh'⟩ := replays_strengthen_stage1 hSub hKnown hT hWh cτ
   exact replays_infer_sort_sound hkm hInf' hWh' huns L₀ hL₀ hLps hLu
     d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree hav
@@ -533,8 +555,8 @@ theorem stage1_strengthen_defeq_sound {W₀ W : World} {S_new : U32 → Bool} {F
     (htyB : L₀.E[Γ] ⊢ b'.subst sub : Tb) :
     (L₀.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Ta) ∧
     (L₀.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Tb) := by
-  obtain ⟨ca, hEvA'⟩ := replays_strengthen_stage1 hSub hKnown hT hEvA ⟨cleanEnv_empty _ _ _, ha⟩
-  obtain ⟨cb, hEvB'⟩ := replays_strengthen_stage1 hSub hKnown hT hEvB ⟨cleanEnv_empty _ _ _, hb⟩
+  obtain ⟨ca, hEvA'⟩ := replays_strengthen_stage1 hSub hKnown hT hEvA ⟨cleanEnvFor_empty _ _ _ _, ha⟩
+  obtain ⟨cb, hEvB'⟩ := replays_strengthen_stage1 hSub hKnown hT hEvB ⟨cleanEnvFor_empty _ _ _ _, hb⟩
   exact checker_defeq_sound hkm hEvA' hEvB'
     (convReplays_strengthen_stage1 hSub hKnown hT hConv ca cb)
     L₀ hL₀ d Γ ρ Ξ φ sub a' b' Ta Tb hΓ hSubTy hβ hLoc hFree havA havB hdenA hptA hdenB hptB htyA htyB
@@ -575,6 +597,141 @@ theorem stage1_strengthen_whnfCert_sound {W₀ W : World} {S_new : U32 → Bool}
       (L₀.E[Γ] ⊢ e'.subst sub ≡ w'.subst sub typ) :=
   whnfCert_sound hkm (whnfCert_strengthen_stage1 hSub hKnown hT hcert he hw) huns L₀ hL₀ hLps hLu
     d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree havE havW
+
+/-- **Stage-1 B3-Opt1 open-`σ` term inference soundness in `E₀` (`N1`):** strengthens a Stage-1
+open-`σ` inference derivation `Derives W Δ (.infer .full σ e τ)` (where `σ` may contain arbitrary
+dirty cells avoided by `e`, e.g. peeled recursive-field binders in `Vec.cons` or dirty `let`s)
+into `(W₀, Δ₀)` via `derives_strengthen_stage1` + `derives_sound`, yielding a `Metalean` term
+denotation `e'` and inferred type `T'` represented by `maskVal W₀ S_new F_ok τ`. -/
+theorem stage1_strengthen_infer_full_sound {W₀ W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)
+    {g : GenContextC} {Δ Δ₀ : Ctx} {σ : CEnv} {e : U32} {τ : CVal}
+    (hLocSub : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
+    (hσClean : CleanEnvFor W₀ S_new F_ok e σ)
+    (he : CleanTerm W₀ S_new F_ok e)
+    (hkm : GenKnownMatch W₀ g)
+    (hInf : Derives W Δ (.infer .full σ e τ))
+    (huns : Δ₀.unsafe_ = false)
+    (L₀ : LogicalWorld)
+    (hL₀ : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.infer .full (maskEnv W₀ S_new F_ok σ) e (maskVal W₀ S_new F_ok τ))) L₀)
+    (hLps : L₀.ps = Δ₀.params) (hLu : L₀.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n)
+    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK W₀ L₀ Γ ρ Δ₀.locals)
+    (hσB : σ.Below d)
+    (hσNoSub : σ.noSubst = true)
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (hσRep : CEnvRepOn W₀ L₀ Γ ρ (maskEnv W₀ S_new F_ok σ) L₀.ps L₀.hnodup k Level.param sub
+      (fun i => ¬ Avoids W₀ e i)) :
+    CleanVal W₀ S_new F_ok τ ∧
+    (maskVal W₀ S_new F_ok τ).Below d ∧
+    ∃ (e' : Expr L₀.ζ L₀.ps.length k) (T' : Expr L₀.ζ L₀.ps.length n),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes e e' ∧
+      RepC W₀ L₀ Γ ρ (maskVal W₀ S_new F_ok τ) T' ∧
+      (L₀.E[Γ] ⊢ e'.subst sub : T') ∧
+      (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
+        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e₂ →
+        L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : T') := by
+  obtain ⟨cτ, hInf₀⟩ := derives_strengthen_stage1 hSub hKnown hInf hLocSub ⟨hσClean, he⟩
+  have hM : MotiveInferFull W₀ g Δ₀ (maskEnv W₀ S_new F_ok σ) e (maskVal W₀ S_new F_ok τ) :=
+    derives_sound hkm hInf₀
+  obtain ⟨hτB, e', T', hden, hpt, hTRep, heT, huniq⟩ :=
+    hM.2 huns L₀ hL₀ hLps hLu d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hβ hLoc
+      (mask_below.2.2 hσB) (by rw [maskEnv_noSubst]; exact hσNoSub) hFree hσRep
+  exact ⟨cτ, hτB, e', T', hden, hpt, hTRep, heT, huniq⟩
+
+/-- **Stage-1 B3-Opt1 open-`σ` term-typing + conversion soundness in `E₀` (`N1`):**
+composes `stage1_strengthen_infer_full_sound` with a Stage-1 conversion `Derives W Δ (.conv D τ)`
+(or `.conv τ D`) against a clean expected type `D` represented by `D' : Sort uD` in `L₀.E[Γ]`,
+yielding `L₀.E[Γ] ⊢ e'.subst sub : D'` directly (for `htgt` and `SetRegular` recursive indices). -/
+theorem stage1_strengthen_infer_term_sound {W₀ W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)
+    {g : GenContextC} {Δ Δ₀ : Ctx} {σ : CEnv} {e : U32} {D τ : CVal}
+    (hLocSub : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
+    (hσClean : CleanEnvFor W₀ S_new F_ok e σ)
+    (he : CleanTerm W₀ S_new F_ok e)
+    (hDClean : CleanVal W₀ S_new F_ok D)
+    (hkm : GenKnownMatch W₀ g)
+    (hInf : Derives W Δ (.infer .full σ e τ))
+    (hConv : Derives W Δ (.conv D τ) ∨ Derives W Δ (.conv τ D))
+    (huns : Δ₀.unsafe_ = false)
+    (L₀ : LogicalWorld)
+    (hL₀ : WorldAgreesC W₀ g
+      (fun c =>
+        Form.inputNames W₀ Δ₀ (.infer .full (maskEnv W₀ S_new F_ok σ) e (maskVal W₀ S_new F_ok τ)) c ∨
+        CValNames W₀.node (maskVal W₀ S_new F_ok D) c) L₀)
+    (hLps : L₀.ps = Δ₀.params) (hLu : L₀.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n)
+    (D' : Expr L₀.ζ L₀.ps.length n) (uD : Level L₀.ps.length)
+    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK W₀ L₀ Γ ρ Δ₀.locals)
+    (hσB : σ.Below d)
+    (hσNoSub : σ.noSubst = true)
+    (hDB : D.Below d)
+    (hDRep : RepC W₀ L₀ Γ ρ (maskVal W₀ S_new F_ok D) D')
+    (hDSort : L₀.E[Γ] ⊢ D' : .sort uD)
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (hσRep : CEnvRepOn W₀ L₀ Γ ρ (maskEnv W₀ S_new F_ok σ) L₀.ps L₀.hnodup k Level.param sub
+      (fun i => ¬ Avoids W₀ e i)) :
+    ∃ (e' : Expr L₀.ζ L₀.ps.length k),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes e e' ∧
+      (L₀.E[Γ] ⊢ e'.subst sub : D') ∧
+      (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
+        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e₂ →
+        L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : D') := by
+  obtain ⟨cτ, hInf₀⟩ := derives_strengthen_stage1 hSub hKnown hInf hLocSub ⟨hσClean, he⟩
+  have hMInf : MotiveInferFull W₀ g Δ₀ (maskEnv W₀ S_new F_ok σ) e (maskVal W₀ S_new F_ok τ) :=
+    derives_sound hkm hInf₀
+  have hLInf : WorldAgreesC W₀ g
+      (Form.inputNames W₀ Δ₀ (.infer .full (maskEnv W₀ S_new F_ok σ) e (maskVal W₀ S_new F_ok τ))) L₀ :=
+    hL₀.of_sub (fun _ hc => .inl hc)
+  obtain ⟨hτB, e', T', hden, hpt, hTRep, heT, huniq⟩ :=
+    hMInf.2 huns L₀ hLInf hLps hLu d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hβ hLoc
+      (mask_below.2.2 hσB) (by rw [maskEnv_noSubst]; exact hσNoSub) hFree hσRep
+  obtain ⟨uT, huT⟩ := heT.regular
+  have hTD : L₀.E[Γ] ⊢ T' ≡ D' : .sort uT := by
+    rcases hConv with hDτ | hτD
+    · have hC₀ := (derives_strengthen_stage1 hSub hKnown hDτ hLocSub ⟨hDClean, cτ⟩).2
+      have hMC : MotiveConv W₀ g Δ₀ (maskVal W₀ S_new F_ok D) (maskVal W₀ S_new F_ok τ) :=
+        derives_sound hkm hC₀
+      have hLC : WorldAgreesC W₀ g
+          (Form.inputNames W₀ Δ₀ (.conv (maskVal W₀ S_new F_ok D) (maskVal W₀ S_new F_ok τ))) L₀ :=
+        hL₀.mono (fun c hc => by
+          rcases hc with hctx | hD | hτ
+          · exact .ofKey (.inl (.inl hctx))
+          · exact .ofKey (.inr hD)
+          · exact CFootprint.mono (fun _ h => .ofKey (.inl h)) (hMInf.1.1 c hτ))
+      have hDT : L₀.E[Γ] ⊢ D' ≡ T' : .sort uD :=
+        hMC L₀ hLC d Γ ρ D' T' (.sort uD) (.sort uT) hΓ hβ hLoc.2 (mask_below.1 hDB) hτB
+          hDRep hTRep hDSort huT
+      exact (Defeq.retype L₀.hE hΓ hDT.symm huT)
+    · have hC₀ := (derives_strengthen_stage1 hSub hKnown hτD hLocSub ⟨cτ, hDClean⟩).2
+      have hMC : MotiveConv W₀ g Δ₀ (maskVal W₀ S_new F_ok τ) (maskVal W₀ S_new F_ok D) :=
+        derives_sound hkm hC₀
+      have hLC : WorldAgreesC W₀ g
+          (Form.inputNames W₀ Δ₀ (.conv (maskVal W₀ S_new F_ok τ) (maskVal W₀ S_new F_ok D))) L₀ :=
+        hL₀.mono (fun c hc => by
+          rcases hc with hctx | hτ | hD
+          · exact .ofKey (.inl (.inl hctx))
+          · exact CFootprint.mono (fun _ h => .ofKey (.inl h)) (hMInf.1.1 c hτ)
+          · exact .ofKey (.inr hD))
+      exact hMC L₀ hLC d Γ ρ T' D' (.sort uT) (.sort uD) hΓ hβ hLoc.2 hτB (mask_below.1 hDB)
+        hTRep hDRep huT hDSort
+  exact ⟨e', hden, hpt, Defeq.defeqDF hTD heT, fun e₂ hden₂ => Defeq.defeqDF hTD (huniq e₂ hden₂)⟩
 
 /-! ### 2. Two-World Family-Axiom → `InductiveBlockWF` & `EnvWF` Admission -/
 
@@ -1266,9 +1423,13 @@ theorem admitted_auxIota_sound {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {
 #print axioms stage1_rekind_infer_sort_sound
 #print axioms stage1_rekind_defeq_sound
 #print axioms stage1_rekind_whnfCert_sound
+#print axioms openTermNames_rekind_iff
+#print axioms openPairNames_rekind_iff
 #print axioms stage1_strengthen_infer_sort_sound
 #print axioms stage1_strengthen_defeq_sound
 #print axioms stage1_strengthen_whnfCert_sound
+#print axioms stage1_strengthen_infer_full_sound
+#print axioms stage1_strengthen_infer_term_sound
 #print axioms inductiveBlockWF_of_famAx
 #print axioms inductiveBlockWF_ordinary
 #print axioms envWF_snoc_inductive_of_famAx
