@@ -168,9 +168,9 @@ theorem infos_split {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec.Vec 
       obtain ⟨iq, hiq, rfl⟩ := List.mem_map.mp hm'
       exact hab qmo (by simp) iq.2.2 (hord' iq hiq).2
 
-theorem MinorWalk.idx {np : Nat} {inds : List inductive.Ind} {levels : List U32} {mqs : List (U32 × RawTerm)} :
+theorem MinorWalk.idx {np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)} :
     ∀ {oqs fqs : List (U32 × RawTerm)} {shs : List (Option (RawTerm × Nat))} {w : List (RecRaw × (U32 × RawTerm))},
-      MinorWalk np inds levels mqs oqs fqs shs w → ∀ x ∈ w, ∃ ind, inds[x.1.2.1]? = some ind
+      MinorWalk np inds levels pqs mqs oqs fqs shs w → ∀ x ∈ w, ∃ ind, inds[x.1.2.1]? = some ind
   | _, _, _, _, .nil => fun _ h => by cases h
   | _, _, _, _, .skip hw => MinorWalk.idx hw
   | _, _, _, _, .recur hr hw => fun x hx => by
@@ -189,7 +189,7 @@ theorem MinorCert.ruleIn {self : inductive.Recursors} {N : verified_arena.Arena 
     {pqs mqs : List (U32 × RawTerm)} {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32}
     {args : CtorArgsT} (h : MinorCert N L n0 np inds levels pqs mqs cr minor args) (hn0 : 0 < n0)
     (hnames : inds.length ≤ self.names.val.length) : ∃ y, RuleIn self N L (cr.1, args) y := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, -, hrun, hfr, -, -, -, -, -, hw, hrec, -, -, -, hfrO⟩ := h
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, -, hrun, hfr, -, -, -, -, -, -, hw, hrec, -, -, -, hfrO⟩ := h
   refine ⟨(cr.1, fqs.map (fun q => RawTerm.free q.1), fqs, (w.map Prod.fst).map (recDec self.names.val)), rfl,
     varOK_args hrun.1, hrun.1, ?_, ?_⟩
   · rw [hrun.1.length_eq]
