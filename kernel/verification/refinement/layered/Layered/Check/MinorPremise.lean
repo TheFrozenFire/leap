@@ -601,7 +601,149 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   rw [hrecs]
   simpa [alloc.vec.Vec.new] using hnew
 
+/-- What `minor_premise_ok` certifies about a constructor `cr.1` with type reading `cr.2.1` and shape
+readings `cr.2.2`, its minor premise `minor` and its arguments `args`, read in the arena `nodes` and the
+locals `locals`; its fields are locals at or after `n0`. -/
+def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32)) (n0 np : Nat)
+    (inds : List inductive.Ind) (levels : List U32) (pqs mqs : List (U32 × RawTerm))
+    (cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))) (minor : U32)
+    (args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)) : Prop :=
+  ∃ rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm),
+    PeelRaw cr.2.1 np rbP ∧ OpenedRun nodes locals args.1.val fqs ∧ (∀ q ∈ fqs, n0 ≤ q.1.val) ∧
+    FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
+    inds[idx]? = some ind ∧ mqs[idx]? = some mq ∧
+    (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).1 = .const ind.d.name levels ∧
+    (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.length = np + ind.indices.val ∧
+    MinorWalk np inds levels mqs pqs fqs cr.2.2 w ∧
+    List.Forall₂ (RecEntry nodes locals) args.2.val (w.map Prod.fst) ∧
+    VarOK nodes locals minor zq ∧
+    zq.2 = bindRaw false fqs (bindRaw false (w.map Prod.snd)
+      (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop np).foldl .app
+          (.free mq.1))
+        ((fqs.map fun q => RawTerm.free q.1).foldl .app
+          ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const cr.1.d.name levels)))))
+
+theorem MinorCert.mono {a b : verified_arena.Arena expr_ast.Node} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
+    {n0 n0' np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)}
+    {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32}
+    {args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
+    (h : MinorCert a locals n0 np inds levels pqs mqs cr minor args) (hx : ArenaExtends a b)
+    (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) :
+    MinorCert b locals' n0' np inds levels pqs mqs cr minor args := by
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
+  exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4, h5, h6, h7,
+    h8, h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12⟩
+
+/-- A constructor with its shapes, and its type and shape readings. -/
+def CtorRaw (nodes : verified_arena.Arena expr_ast.Node) (x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize)))
+    (cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))) : Prop :=
+  cr.1 = x.1 ∧ RawTermDenotes (arenaCell nodes) x.1.d.ty cr.2.1 ∧ List.Forall₂ (ShapeDen nodes) x.2.val cr.2.2
+
+theorem CtorRaw.mono {a b : verified_arena.Arena expr_ast.Node} {x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize))}
+    {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} (h : CtorRaw a x cr) (hx : ArenaExtends a b) :
+    CtorRaw b x cr :=
+  ⟨h.1, h.2.1.mono hx, h.2.2.imp fun _ _ hs => hs.mono hx⟩
+
+include hF in
+/-- `inductive.rs:minor_premises`' loop over the constructors and their shapes: each constructor's
+minor premise and arguments satisfy `MinorCert`. -/
+theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+    ∀ iter ck minors ctor_args out,
+      inductive.minor_premises_loop inds params levels motives iter ck minors ctor_args = ok out →
+      ∀ ms cas ck', out = (.Ok (ms, cas), ck') →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
+        ck.en.locals.val ≠ [] →
+      ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs →
+      ∀ mqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) motives.val mqs →
+      ∀ crs, List.Forall₂ (CtorRaw ck.en.t.scope.nodes) ((sliceRest iter.fst).zip (sliceRest iter.snd)) crs →
+        (sliceRest iter.fst).length = (sliceRest iter.snd).length →
+      ∃ G' newM newA, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+        ms.val = minors.val ++ newM ∧ cas.val = ctor_args.val ++ newA ∧ newM.length = newA.length ∧
+        List.Forall₂ (fun cr ma => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck.en.locals.val.length
+          params.val.length inds.val levels.val pqs mqs cr ma.1 ma.2) crs (newM.zip newA) := by
+  partial_induct inductive.minor_premises_loop
+  intro loop ih iter ck minors ctor_args out h ms cas ck' hout G Δ hinv ho hmeta hne pqs hps mqs hmq crs hcr hlen
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨c, sv, rfl, hfst, hsnd⟩
+  · simp only at h
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+    have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
+      rcases hemp with he | he <;> rw [he] <;> simp
+    rw [hz] at hcr
+    cases hcr
+    exact ⟨G, [], [], QuotePost.refl hinv ho, hmeta, by simp, by simp, rfl, .nil⟩
+  · rw [hfst, hsnd, List.zip_cons_cons] at hcr
+    obtain ⟨cr, crs', rfl, hc, hcr'⟩ : ∃ cr crs', crs = cr :: crs' ∧ CtorRaw ck.en.t.scope.nodes (c, sv) cr ∧
+        List.Forall₂ (CtorRaw ck.en.t.scope.nodes) ((sliceRest iter1.fst).zip (sliceRest iter1.snd)) crs' := by
+      cases hcr with | cons h1 h2 => exact ⟨_, _, rfl, h1, h2⟩
+    obtain ⟨c', rc, shR⟩ := cr
+    obtain ⟨hc1, hrc, hsh⟩ := hc
+    simp only at hc1 hrc hsh
+    subst hc1
+    rw [hfst, hsnd] at hlen
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
+    dsimp only at h
+    obtain ⟨⟨r, ck1⟩, hmp, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+    obtain ⟨minor, fields, recursive⟩ := val
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨minors1, hm1v, h⟩ := bind_eq_ok h
+    obtain ⟨args1, ha1v, h⟩ := bind_eq_ok h
+    obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hm1, hpeel, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, hw,
+      hrecs, hz, hzq⟩ := minor_premise_ok hF hmp hinv ho hmeta hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh)
+    have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
+    obtain ⟨G', newM, newA, hq', hm', hms, has, hlMA, hcerts⟩ :=
+      ih iter1 ck1 minors1 args1 _ h ms cas ck' rfl G1 Δ hq1.inv hq1.outer hm1 hne1 pqs
+        (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals) mqs (hmq.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
+        crs' (hcr'.imp fun _ _ hc => hc.mono hq1.xN) hlen
+    have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
+      obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
+    refine ⟨G', minor :: newM, (fields, recursive) :: newA, hq1.trans hq', hm',
+      by rw [hms, Layered.Nbe.vec_push hm1v]; simp, by rw [has, Layered.Nbe.vec_push ha1v]; simp,
+      by simp [hlMA], .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (ArenaExtends.refl _) ⟨[], by simp⟩ hl01)⟩
+    exact MinorCert.mono ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, hpeel, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, hw,
+      hrecs, hz, hzq⟩ hq'.xN hq'.locals (le_refl _)
+
+include hF in
+/-- `inductive.rs:minor_premises`: every constructor's minor premise and arguments satisfy `MinorCert`. -/
+theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
+    {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}
+    {params levels motives : Slice U32} {ms : alloc.vec.Vec U32}
+    {cas : alloc.vec.Vec (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))}
+    (h : inductive.minor_premises ck ctors shapes inds params levels motives = ok (.Ok (ms, cas), ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hne : ck.en.locals.val ≠ [])
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
+    {mqs : List (U32 × RawTerm)} (hmq : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) motives.val mqs)
+    {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
+    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
+    (hlen : ctors.val.length = shapes.val.length) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧ ms.val.length = cas.val.length ∧
+      List.Forall₂ (fun cr ma => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck.en.locals.val.length
+        params.val.length inds.val levels.val pqs mqs cr ma.1 ma.2) crs (ms.val.zip cas.val) := by
+  unfold inductive.minor_premises at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨G', newM, newA, hq, hm, hms, has, hl, hc⟩ :=
+    minor_premises_loop_ok hF inds params levels motives _ _ _ _ _ h ms cas ck' rfl G Δ hinv ho hmeta hne pqs hps
+      mqs hmq crs (by simpa [sliceRest] using hcr) (by simpa [sliceRest] using hlen)
+  simp [alloc.vec.Vec.new] at hms has
+  exact ⟨G', hq, hm, by rw [hms, has, hl], by rw [hms, has]; exact hc⟩
+
 #print axioms minor_premise_loop_ok
 #print axioms minor_premise_ok
+#print axioms minor_premises_ok
 
 end Layered.Check
