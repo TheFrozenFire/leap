@@ -270,7 +270,13 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
         (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs ∧
           TeleScoped (fun _ => False) pqs) ∧
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
-        (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length := by
+        (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length ∧
+        ∀ S, NamesFresh (engineWorld ck.en) S → (∀ ind ∈ inds.val, RawNamed ck.en.t.scope.nodes ind.d.ty S) →
+          ∀ ind ∈ inds.val, ∃ xs, xs.length = np.val + ind.indices.val ∧
+            FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
+              (fun c => S c = false) ind.d.ty np.val xs ul ∧
+            ∀ k (hk : k < xs.length) xi, arenaCell out.2.1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+              ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none := by
   intro res ils hout
   unfold inductive.check_formers_and_domains at h
   obtain ⟨⟨r, ck1, params1⟩, htf, h⟩ := bind_eq_ok h
@@ -285,7 +291,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     | Err _ => cases Result.ok_injective h; cases hout
     | Ok _ =>
       cases Result.ok_injective h
-      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, hmono1, hlen, hils⟩ :=
+      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, hmono1, hlen, hils, hallC⟩ :=
         check_type_formers_ok hF hinv ho hmeta htys hcls hparams hgI htf res ils hout
       have hq01 := hq1
       obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hF hpd hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
@@ -295,7 +301,10 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
       refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
         hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
         ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
-        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils⟩
+        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun S hfr hN ind hm => ?_⟩
+      obtain ⟨xs, hl, hc, hvf⟩ := hallC S hfr hN ind hm
+      exact ⟨xs, hl, hc.mono hq2.wx hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _)
+        (fun g0 h0 => hg2.trans h0) hq1.outer.store, binders_valueFree_grow hvf hc.binder_cells hq2.xN hq2.locals⟩
 
 #print axioms check_formers_and_domains_ok
 

@@ -185,7 +185,7 @@ section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
   (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) {B : core.borrow.Borrow K Q} {f : K → Q}
 
-private theorem map_get_congr (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
+theorem map_get_congr (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
     {m m' : storage.Map K V} (q : Q)
     (hl : m'.«local».contents.entries.find? (fun p => decide (f p.1 = q)) =
       m.«local».contents.entries.find? (fun p => decide (f p.1 = q)))

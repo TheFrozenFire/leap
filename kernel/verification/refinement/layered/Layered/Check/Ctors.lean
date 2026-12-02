@@ -364,7 +364,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
             ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
             (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
             PosOutcome cA cB rows (PosAvoid cA.en.env cA.en.context nm)
-              (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls ra (alloc.vec.Vec.new U32) po ∧
+              (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po ∧
             ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
               ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
                 shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
@@ -501,7 +501,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
               ckB.en.«meta».val = [] ∧ (f = .Restored → shape = none) ∧
             (f = .Positive → ∃ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) ∧
               PosOutcome ckA ckB rows (PosAvoid ckA.en.env ckA.en.context nm)
-                (PosIndep ckA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls ra (alloc.vec.Vec.new U32)
+                (PosIndep ckA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
                 shape ∧
               PosState ckA ckB rows) := by
           intro c3 f1 ckB shape hs
@@ -612,7 +612,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
             | Restored => cases hRes rfl
             | Positive =>
             obtain ⟨nm, hnm, hout, hst⟩ := hPosC rfl
-            obtain ⟨rfam, pps, -, hfresh, -, hsome⟩ := id hout
+            obtain ⟨rfam, pps, -, hfresh, -, hsome, -⟩ := id hout
             obtain ⟨hfam, -, -, hfor, -⟩ := hsome fam xs rfl
             have hfor' : List.Forall₂ (VarOK ckB.en.t.scope.nodes ckB.en.locals) xs.val pps := by
               simpa using hfor
@@ -725,7 +725,7 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
       ArenaExtends cB.en.t.u.levels ck'.en.t.u.levels ∧
       (∃ added, ck'.en.locals.val = cB.en.locals.val ++ added) ∧
       PosOutcome cA cB rows (PosAvoid cA.en.env cA.en.context nm)
-        (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls ra (alloc.vec.Vec.new U32) po ∧
+        (PosIndep cA.en.t.scope.nodes (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32) po ∧
       ((po = none ∧ shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∨
         ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
           shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧

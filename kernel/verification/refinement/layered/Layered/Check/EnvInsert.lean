@@ -20,7 +20,7 @@ theorem lawfulEq_u32 : LawfulEq core.cmp.EqU32 := by
   rw [Leap.Refinement.Models.eqSpec_u32 a b]
   congr
 
-private theorem decls_mut_back {ev : env.Environment} {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
+theorem decls_mut_back {ev : env.Environment} {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment}
     (h : env.Environment.decls_mut ev = ok (m, back)) (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
     m = ev.decls ∧ (back m').decls = m' ∧ (back m').checking_cache = none ∧ (back m').names = ev.names ∧
@@ -108,5 +108,7 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
   · simp only [↓reduceIte] at hi
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     cases (Prod.mk.inj (Result.ok_injective hi)).1
+
+#print axioms decls_mut_back
 
 end Layered.Check

@@ -419,6 +419,8 @@ theorem PinD2At.env_congr {t : term.Terms} {ev ev' : env.Environment} {kn : nbe.
   obtain ⟨d, hd', hrest⟩ := h0 n hK'
   exact ⟨d, by rw [hdec]; exact hd', hrest⟩
 
+#print axioms PinD2At.env_congr
+
 /-- The nested pass of `generate_nested` on a block it finds no nested occurrence in
 (`inductive.rs:2120-2170`): `Nested::new` opens the block's parameters in a checker over the input and
 `replace_ctors` rebuilds the constructors' types, so only the terms, which grow and keep their

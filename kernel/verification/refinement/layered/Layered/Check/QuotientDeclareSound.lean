@@ -38,7 +38,7 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
   obtain ⟨s1, _, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨ht, hev, hctx, hkn, hn, hm, hl⟩ := engine_new_fields hen
+  obtain ⟨ht, hev, hctx, hkn, hn, hm, hl, -⟩ := engine_new_fields hen
   exact ⟨ht, hev, hctx, knownOK_live hkn, hn, hm, hl⟩
 
 theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}

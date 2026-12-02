@@ -35,7 +35,7 @@ private theorem cEnvNames_push_elim {W : World} {σ : CEnv} {x : CVal} {c : Std.
 
 /-! ### Helper: `β`-reduction of a weakened lambda applied to `Fin.last n` -/
 
-private theorem Defeq.beta_wk_last {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+theorem Defeq.beta_wk_last {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ : Metalean.Ctx ζ ℓ 0 n} {D D' : Expr ζ ℓ n} {B TB : Expr ζ ℓ (n + 1)} {uD : Level ℓ}
     (hΓ : E[Γ] ⊢ ok)
     (hDD' : E[Γ] ⊢ D ≡ D' : .sort uD)

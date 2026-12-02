@@ -9,6 +9,7 @@ import Layered.Check.Declarations
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
+import Layered.Check.EnvTransaction
 import Layered.Check.FamAxBridge
 import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse
@@ -20,10 +21,17 @@ import Layered.Check.InductiveClosed
 import Layered.Check.InductiveEndToEnd
 import Layered.Check.InductiveSoundness
 import Layered.Check.InternName
+import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
+import Layered.Check.NameScoping
 import Layered.Check.NativeFrame
 import Layered.Check.NestedRestore
 import Layered.Check.ParseSoundness
+import Layered.Check.Query
+import Layered.Check.QueryRead
+import Layered.Check.QueryReclose
+import Layered.Check.QuoteMotive
+import Layered.Check.QuoteSound
 import Layered.Check.RecursorClosed
 import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
@@ -33,6 +41,7 @@ import Layered.Check.ReserveNames
 import Layered.Check.Scoping
 import Layered.Check.Stage1Bridge
 import Layered.Check.Strengthen
+import Layered.Check.Transaction
 import Layered.Check.TypeFormers
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
