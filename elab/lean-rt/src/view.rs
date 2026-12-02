@@ -161,32 +161,41 @@ impl<T> Obj<Array<T>> {
         unsafe { Obj::from_raw(empty_array_literal()).cast() }
     }
     /// Replace element `i` of the array, made exclusive, by `v`, giving back the old value.
+    #[inline]
     pub fn replace(&mut self, i: usize, v: Obj<T>) -> Obj<T> {
-        self.replace_erased(i, v.erase())
+        Self::element(self.exclusive_at(i).array_replace(i, v))
     }
     /// Run `f` on element `i` of the array, made exclusive, and store what it gives.
+    #[inline]
     pub fn update(&mut self, i: usize, f: impl FnOnce(Obj<T>) -> Obj<T>) {
-        let old = self.replace_erased(i, Obj::scalar(0));
+        let a = self.exclusive_at(i);
+        let old = a.array_replace(i, Obj::scalar(0));
         // The element holds no value of its type while `f` runs: unwinding out of it would leave the hole behind.
         let guard = crate::obj::AbortOnUnwind;
-        let new = f(old);
+        let new = f(Self::element(old));
         std::mem::forget(guard);
-        drop(self.replace(i, new));
+        a.array_set(i, new);
     }
     /// Element `i` of the array, made exclusive, given to `f`, which gives the new value or an error, which drops the
     /// whole array.
+    #[inline]
     pub fn try_update<E>(mut self, i: usize, f: impl FnOnce(Obj<T>) -> Result<Obj<T>, E>) -> Result<Self, E> {
-        let new = f(self.replace_erased(i, Obj::scalar(0)))?;
-        drop(self.replace(i, new));
+        let a = self.exclusive_at(i);
+        let new = f(Self::element(a.array_replace(i, Obj::scalar(0))))?;
+        a.array_set(i, new);
         Ok(self)
     }
-    /// Element `i` of the array, made exclusive, at its type, `v` (which need not have it) in its place.
-    fn replace_erased(&mut self, i: usize, v: Obj) -> Obj<T> {
+    /// The array, made exclusive, untyped, after checking that it has element `i`.
+    #[inline]
+    fn exclusive_at(&mut self, i: usize) -> &mut Obj {
         assert!(i < self.borrow().len(), "an element of the array");
         let a = std::mem::replace(self.untyped(), Obj::scalar(0));
-        let mut a = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
-        let old = a.array_replace(i, v);
-        *self.untyped() = a;
+        *self.untyped() = unsafe { Obj::from_raw(crate::prims::array::exclusive(a.into_raw(), 0)) };
+        self.untyped()
+    }
+    /// An element taken out of the array, at its type.
+    #[inline(always)]
+    fn element(old: Obj) -> Obj<T> {
         // SAFETY: an element of an `Array T`.
         unsafe { old.cast() }
     }

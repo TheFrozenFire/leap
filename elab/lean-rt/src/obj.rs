@@ -1227,9 +1227,10 @@ impl Obj {
         unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
     }
     /// The constructor itself when exclusive, else a copy sharing its fields.
+    #[inline]
     #[track_caller]
     pub fn unshared(self) -> Obj {
-        if !matches!(self.borrow().object_kind(), ObjKind::Ctor(_)) { misuse("making a constructor exclusive", self.0); }
+        if is_scalar(self.0) || unsafe { tag(self.0) } > MAX_CTOR_TAG { misuse("making a constructor exclusive", self.0); }
         if self.is_exclusive() {
             return self;
         }
@@ -1337,6 +1338,11 @@ pub enum ObjKind {
 
 /// An erased value read as what it is not: its access stops the process, which would otherwise read or write outside
 /// the object or a published value.
+#[cold]
+#[inline(never)]
+fn unknown_tag(t: u8) -> ! {
+    unreachable!("an object of tag {t}")
+}
 #[cold]
 #[inline(never)]
 #[track_caller]
@@ -1603,7 +1609,7 @@ impl<'a, T> Ref<'a, T> {
             TASK => ObjKind::Task,
             REF => ObjKind::Ref,
             EXTERNAL => ObjKind::External,
-            t => unreachable!("an object of tag {t}"),
+            t => unknown_tag(t),
         }
     }
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
