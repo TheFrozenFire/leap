@@ -1142,8 +1142,38 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
       closed := hsinv2.closed
       unused0 := hsinv2.unused0
       signatures := hsinv2.signatures
+      scopeStore := ⟨hsinv2.scopesValid, hsinv2.scopesBound, hsinv2.lastScopeValid,
+        hsinv2.localsContextBound⟩
     }
   }
+
+/-- The store slice of the engine invariant. -/
+theorem Inv.toStoreInv {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h : Inv W G Δ en) :
+    StoreInv W G en.s en.env where
+  levels := h.levels
+  clearable := h.clearable
+  cache := h.cache
+  valsRead := h.valsRead
+  envsRead := h.envsRead
+  envOrigin := h.envOrigin
+  valsClass := h.valsClass
+  closureOrigin := h.closureOrigin
+  neuOrigin := h.neuOrigin
+  localHead := h.localHead
+  spinesPos := h.spinesPos
+  localIds := h.extra.localIds
+  localsBacked := h.extra.localsBacked
+  native := h.extra.native
+  rules := h.extra.rules
+  valsStr := h.extra.valsStr
+  constInfer := h.extra.constInfer
+  closed := h.extra.closed
+  unused0 := h.extra.unused0
+  signatures := h.extra.signatures
+  scopesValid := h.extra.scopeStore.scopesValid
+  scopesBound := h.extra.scopeStore.scopesBound
+  lastScopeValid := h.extra.scopeStore.lastScopeValid
+  localsContextBound := h.extra.scopeStore.localsContextBound
 
 /-- `engine_new_of_store_inv_grown` for the constructed engine itself. -/
 theorem engine_new_of_store_inv {W : World} {G : Ghost}

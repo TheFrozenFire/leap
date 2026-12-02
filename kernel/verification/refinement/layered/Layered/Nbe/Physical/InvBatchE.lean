@@ -589,7 +589,8 @@ theorem Inv.setSignature {W G Δ} {en : nbe.Engine}
           signatures := fun n' sig' hmem => by
             rcases hashmap_insert_mem_u32 hins n' sig' hmem with ⟨rfl, rfl⟩ | hold
             · exact ⟨hprops, habs⟩
-            · exact hinv.extra.signatures n' sig' hold } }
+            · exact hinv.extra.signatures n' sig' hold
+          scopeStore := hinv.extra.scopeStore.of_eq } }
 
 /-! ### 3. `record_congruence`, `conv_loop1`, and `s.equal` Lookup -/
 

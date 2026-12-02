@@ -382,7 +382,33 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       signatures := fun n sig hmem => by
         dsimp only [en'] at hmem; rw [heq] at hmem
         obtain ⟨hp, ha⟩ := hinv.extra.signatures n sig hmem
-        exact ⟨fun i hi hb => Evidence.mono_locals hg.locals (hp i hi hb), ha⟩ }
+        exact ⟨fun i hi hb => Evidence.mono_locals hg.locals (hp i hi hb), ha⟩
+      scopeStore :=
+        { scopesValid := fun key sc hm => by
+            change (key, sc) ∈ self2.s.scopes.contents.entries at hm
+            rw [heq] at hm
+            exact hinv.extra.scopeStore.scopesValid key sc hm
+          scopesBound := fun sc info hsc => by
+            change sc ≤ self2.s.scopes.contents.entries.length
+            rw [heq]
+            exact hinv.extra.scopeStore.scopesBound sc info hsc
+          lastScopeValid := fun hne => by
+            change self2.s.last_scope.2.2.2 ≠ 0#u32 at hne
+            change self2.s.last_scope.2.2.2 ≠ nbe.ANY_SCOPE ∧
+              G.scopes self2.s.last_scope.2.2.2.val =
+                some ⟨self2.s.last_scope.1.val, self2.s.last_scope.2.1, self2.s.last_scope.2.2.1⟩
+            rw [heq] at hne ⊢
+            exact hinv.extra.scopeStore.lastScopeValid hne
+          localsContextBound := fun c j hc => by
+            change self2.s.context.val < c at hc
+            rw [heq] at hc
+            change en.s.context.val < c at hc
+            change (if c = Δ.context ∧ j = id.val then some l else G.locals c j) = none
+            have hne : ¬ (c = Δ.context ∧ j = id.val) := fun h0 => by
+              have := hinv.frame.context
+              omega
+            rw [ite_eq_right hne]
+            exact hinv.extra.scopeStore.localsContextBound c j hc } }
   have hcl' : StoreClearable en'.s := by
     have hcl2 := hclPush hinv.clearable
     exact ⟨hcl2.imported, hcl2.frame_ids, hcl2.sparse_keys, hcl2.complete_envs, hcl2.list1,

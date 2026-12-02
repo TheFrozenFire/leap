@@ -231,7 +231,8 @@ theorem Inv.setNative {W G Δ} {en : nbe.Engine}
             obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
             exact ⟨a0, ha0.mono hx, hcl0⟩
           unused0 := hinv.extra.unused0
-          signatures := hinv.extra.signatures } }
+          signatures := hinv.extra.signatures
+          scopeStore := hinv.extra.scopeStore.of_eq } }
 
 theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Bool)}
     (hinv : Inv W G Δ en)
@@ -308,7 +309,8 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
               fun hs => (hsrc hs).mono hx, hd, hlen, hτ.mono hx, hcl0, ho, hev, hchk⟩
           closed := hcl
           unused0 := hinv.extra.unused0
-          signatures := hinv.extra.signatures } }
+          signatures := hinv.extra.signatures
+          scopeStore := hinv.extra.scopeStore.of_eq } }
 
 theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Option nbe.V)}
     (hinv : Inv W G Δ en)
@@ -1834,7 +1836,7 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
       spinesPos := by rw [heq]; exact hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _)
         (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) rfl
-        (.inl (by rw [heq])) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
+        (.inl (by rw [heq])) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_named {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slice U32} {v : nbe.V}
     {us : List Lvl}
