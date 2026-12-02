@@ -19,62 +19,66 @@ namespace Layered.Check
 theorem string_literal_support_frame {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = ok (r, self')) :
-    self'.env = self.env ∧ self'.t = self.t := by
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.checks = self.checks := by
   unfold parse.Input.string_literal_support at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩)
 
 theorem mark_dependency_frame {self self' : parse.Input} {e : U32} {b : Bool}
-    (h : parse.Input.mark_dependency self e = ok (b, self')) : self'.env = self.env ∧ self'.t = self.t := by
+    (h : parse.Input.mark_dependency self e = ok (b, self')) :
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.checks = self.checks := by
   unfold parse.Input.mark_dependency at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩)
 
 theorem check_dependencies_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_loop_loop todo self = ok res →
-        res.2.1.env = self.env ∧ res.2.1.t = self.t := by
+        res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.checks = self.checks := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self res h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
-    | (obtain ⟨e1, t1⟩ := ih _ _ _ h
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
        first
-         | exact ⟨e1, t1⟩
-         | (obtain ⟨e2, t2⟩ := string_literal_support_frame ‹_›; exact ⟨e1.trans e2, t1.trans t2⟩))
+         | exact ⟨e1, t1, c1⟩
+         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
 
 theorem check_dependencies_for_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
       parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res →
-        res.2.1.env = self.env ∧ res.2.1.t = self.t := by
+        res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.checks = self.checks := by
   partial_induct parse.Input.check_dependencies_for_loop_loop
   intro loop ih todo self owner job res h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
-    | (obtain ⟨e1, t1⟩ := ih _ _ _ _ _ h
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ _ _ h
        first
-         | exact ⟨e1, t1⟩
-         | (obtain ⟨e2, t2⟩ := string_literal_support_frame ‹_›; exact ⟨e1.trans e2, t1.trans t2⟩))
+         | exact ⟨e1, t1, c1⟩
+         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
 
 private theorem check_dependencies_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = ok res) :
-    res.2.1.env = self.env ∧ res.2.1.t = self.t :=
+    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.checks = self.checks :=
   check_dependencies_loop_frame _ _ _ h
 
 private theorem check_dependencies_for_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {owner : U32} {job : Bool}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res) :
-    res.2.1.env = self.env ∧ res.2.1.t = self.t :=
+    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.checks = self.checks :=
   check_dependencies_for_loop_frame _ _ _ _ _ h
 
 /-- `Input::check_dependencies` keeps the environment and the terms. -/
 theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies self e = ok (r, self')) : self'.env = self.env ∧ self'.t = self.t := by
+    (h : parse.Input.check_dependencies self e = ok (r, self')) :
+    self'.env = self.env ∧ self'.t = self.t ∧ self'.checks = self.checks := by
   unfold parse.Input.check_dependencies parse.Input.check_dependencies_for parse.Input.check_dependencies_loop
     parse.Input.check_dependencies_for_loop at h
   unwind h using [mark_dependency_frame, check_dependencies_loop_frame', check_dependencies_for_loop_frame']
@@ -121,7 +125,8 @@ theorem validate_rules_frame {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        ok res → (∀ inp', res = Sum.inl inp' → inp'.env = input.env) ∧
+        ok res → (∀ inp', res = Sum.inl inp' →
+          inp'.env = input.env ∧ inp'.t = input.t ∧ inp'.checks = input.checks) ∧
           (∀ q, res = Sum.inr q → q.1 ≠ .Ok ()) := by
   partial_induct inductive.validate_all_loop0_loop0
   intro loop ih iter input res h
@@ -129,7 +134,15 @@ theorem validate_rules_frame {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
   all_goals first
     | (cases Result.ok_injective h; simp)
     | (obtain ⟨h1, h2⟩ := ih _ _ _ h
-       exact ⟨fun inp' hres => (h1 inp' hres).trans ‹_ ∧ _›.1, h2⟩)
+       obtain ⟨fe, ft, fc⟩ := ‹_ ∧ _ ∧ _›
+       exact ⟨fun inp' hres => (h1 inp' hres).imp (·.trans fe) (fun h => h.imp (·.trans ft) (·.trans fc)), h2⟩)
+
+/-- The term stores `builtins::validate` (`builtins.rs:68-137`) leaves after a sequence of calls. -/
+inductive ValidateChain : term.Terms → term.Terms → Prop
+  | refl (t : term.Terms) : ValidateChain t t
+  | step {t t' t'' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
+      {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} :
+      builtins.validate t ev ctx d = ok (r, t') → ValidateChain t' t'' → ValidateChain t t''
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the environment, and the row of every
 name it validates exists and is safe when its name is reserved. -/
@@ -137,7 +150,8 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = ok res → res.1 = .Ok () →
       EnvRows inp.env rows → InMemoryArenaWF inp.env.names →
-      res.2.env = inp.env ∧ ∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
+      res.2.env = inp.env ∧ res.2.checks = inp.checks ∧ ValidateChain inp.t res.2.t ∧
+      ∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
         ∀ text, arenaCell inp.env.names n.val = some text → text ∈ reservedTexts →
           d.unsafe_ = false ∧ d.«partial» = false := by
   partial_induct inductive.validate_all_loop0
@@ -148,7 +162,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
   · rename_i hrem
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
     cases Result.ok_injective h
-    exact ⟨rfl, by simp [hrem]⟩
+    exact ⟨rfl, rfl, .refl _, by simp [hrem]⟩
   rename_i x xs hrem
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
   simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, lift, bind_ok] at h
@@ -166,7 +180,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
   simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
   obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
-  have hf1 := (check_dependencies_frame hdep).1
+  obtain ⟨hf1, hft1, hfc1⟩ := check_dependencies_frame hdep
   cases r1 with
   | Err e => cases Result.ok_injective h; cases hok
   | Ok _ =>
@@ -183,7 +197,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
       · cases Result.ok_injective hsk
         exact (validate_rules_frame _ _ _ hs1).2 _ rfl
     · cases Result.ok_injective hsk
-  have hsk' : ∀ p, sk = Sum.inl p → p.1.env = inp.env := by
+  have hsk' : ∀ p, sk = Sum.inl p → p.1.env = inp.env ∧ p.1.t = inp.t ∧ p.1.checks = inp.checks := by
     intro p hp
     subst hp
     split at hsk
@@ -191,14 +205,15 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
       obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
       split at hsk
       · cases Result.ok_injective hsk
-        exact ((validate_rules_frame _ _ _ hs1).1 _ rfl).trans hf1
+        obtain ⟨a, b, c⟩ := (validate_rules_frame _ _ _ hs1).1 _ rfl
+        exact ⟨a.trans hf1, b.trans hft1, c.trans hfc1⟩
       · cases Result.ok_injective hsk
     · cases Result.ok_injective hsk
-      exact hf1
+      exact ⟨hf1, hft1, hfc1⟩
   split at h
   · rename_i p
     obtain ⟨input2, iter2⟩ := p
-    have he2 : input2.env = inp.env := hsk' _ rfl
+    obtain ⟨he2, ht2, hc2⟩ : input2.env = inp.env ∧ input2.t = inp.t ∧ input2.checks = inp.checks := hsk' _ rfl
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -215,8 +230,8 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
         · cases Result.ok_injective hsk
       · cases Result.ok_injective hsk; rfl
     subst hiter
-    obtain ⟨hres, hrest⟩ := ih _ _ _ h hok (by simpa [he2] using hrows) (by simpa [he2] using hnw)
-    refine ⟨hres.trans he2, fun n hn => ?_⟩
+    obtain ⟨hres, hresc, hrest_t, hrest⟩ := ih _ _ _ h hok (by simpa [he2] using hrows) (by simpa [he2] using hnw)
+    refine ⟨hres.trans he2, hresc.trans hc2, by rw [← ht2]; exact .step hval hrest_t, fun n hn => ?_⟩
     simp only [hrem, List.mem_cons] at hn
     rcases hn with rfl | hn
     · refine ⟨val, hrx, fun text hc ht => ?_⟩
@@ -236,14 +251,15 @@ theorem validate_all_safe {inp inp' : parse.Input} {rows : U32 → Option env.De
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
     (hnw : InMemoryArenaWF inp.env.names) :
-    inp'.env = inp.env ∧ ∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
+    inp'.env = inp.env ∧ inp'.checks = inp.checks ∧ ValidateChain inp.t inp'.t ∧
+      ∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
       ∀ text, arenaCell inp.env.names n.val = some text → text ∈ reservedTexts →
         d.unsafe_ = false ∧ d.«partial» = false := by
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨he, hs⟩ := validate_all_loop_safe _ _ _ h rfl hrows hnw
-  exact ⟨he, fun n hn => hs n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
+  obtain ⟨he, hc, ht, hs⟩ := validate_all_loop_safe _ _ _ h rfl hrows hnw
+  exact ⟨he, hc, ht, fun n hn => hs n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
 #print axioms check_dependencies_frame
 #print axioms validate_all_safe
 

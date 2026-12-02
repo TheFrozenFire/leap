@@ -1,4 +1,5 @@
 import Layered.Builtins.Validate
+import Layered.Check.AddTyped
 import Layered.Check.CheckBlock
 import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
@@ -10,6 +11,7 @@ import Layered.Check.FamAxBridge
 import Layered.Check.FreshEngine
 import Layered.Check.GenerateInner
 import Layered.Check.GenerateInnerOk
+import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveSoundness
