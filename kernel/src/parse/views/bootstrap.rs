@@ -3,7 +3,9 @@
 use super::Input;
 use crate::check::Result;
 use crate::parse::artifact::Digest;
+use crate::storage::{Base, Map};
 use crate::term::Name;
+use std::sync::Arc;
 
 impl Input {
     /// Generated recursors are formed from their inductive's actual name.
@@ -69,17 +71,25 @@ impl Input {
 
     pub(crate) fn restore_bootstrap_declaration(
         &mut self,
+        index: &mut [u32],
+        owners: &mut Vec<(Name, u32)>,
+        rows: &mut Vec<(Name, (u32, u32))>,
         module: u32,
         row: u32,
         name: Name,
         display: Name,
     ) -> Result<()> {
-        if self.views.owner.contains_key(&name) {
+        let Some(slot) = index.get_mut(name as usize) else {
+            return Err("kernel bootstrap image row out of bounds".into());
+        };
+        if *slot != 0 {
             return Err("duplicate declaration in kernel bootstrap image".into());
         }
-        self.views.owner.insert(name, module);
-        self.views.declaration_rows.insert(name, (module, row));
-        self.forget_fingerprints();
+        let entry = u32::try_from(owners.len() + 1)
+            .map_err(|_| "kernel bootstrap image declaration count overflow")?;
+        *slot = entry;
+        owners.push((name, module));
+        rows.push((name, (module, row)));
         if name != display {
             let mut copies = match self.views.copies.get(&display) {
                 Some(copies) => copies.clone(),
@@ -87,7 +97,7 @@ impl Input {
                     self.views.repeated.push(display);
                     // Replay registers declarations in row order. The mapped
                     // environment includes later rows, so use the owners seen so far.
-                    if self.views.owner.contains_key(&display) {
+                    if index.get(display as usize).is_some_and(|&s| s != 0) {
                         vec![display]
                     } else {
                         Vec::new()
@@ -105,5 +115,21 @@ impl Input {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn finish_bootstrap_declarations(
+        &mut self,
+        index: Vec<u32>,
+        mut owners: Vec<(Name, u32)>,
+        mut rows: Vec<(Name, (u32, u32))>,
+    ) {
+        let index = Arc::new(index);
+        let mut owner_base = Base::new();
+        owner_base.append(&mut owners);
+        let mut row_base = Base::new();
+        row_base.append(&mut rows);
+        self.views.owner = Map::from_dense(owner_base, Arc::clone(&index));
+        self.views.declaration_rows = Map::from_dense(row_base, index);
+        self.forget_fingerprints();
     }
 }
