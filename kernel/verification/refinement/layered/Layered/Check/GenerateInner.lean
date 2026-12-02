@@ -1367,6 +1367,47 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨hres, hn, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
   exact ⟨by rw [hres], hn, by simpa [sliceRest] using hE2⟩
 
+theorem declare_loop_frame :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
+      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_loop iter inp = ok res → res.1 = .Ok () → ∀ rows, EnvRows inp.env rows →
+        res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names := by
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok rows hrows
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none => cases Result.ok_injective h; exact ⟨rfl, rfl⟩
+  | some d =>
+    simp only at h
+    obtain ⟨d1, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err _ => cases Result.ok_injective h; cases hok
+    | Ok u =>
+      cases u
+      obtain ⟨-, htab, hn, -⟩ := env_insert_rows hrows hins
+      obtain ⟨h1, h2⟩ := ih iter1 { inp with env := e } res h hok _ htab
+      exact ⟨by rw [h1], by rw [h2]; exact hn⟩
+
+/-- `inductive::declare` (`inductive.rs:3014-3019`): admissible rows are installed in order, keeping
+the environment invariant, and only the environment changes. -/
+theorem declare_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input} {decls : Slice env.Decl}
+    {rows : U32 → Option env.Decl}
+    (h : inductive.declare inp decls = ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
+    (hrows : ∀ d ∈ decls.val, RowOK t inp.env d) :
+    inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧
+      EnvOK t inp'.env ctx (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+  unfold inductive.declare at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨h1, h2⟩ := declare_loop_frame _ inp _ h rfl rows hE.table
+  exact ⟨h1, h2, by simpa using declare_loop_envOK _ inp _ h rfl rows hE (by simpa using hrows)⟩
+
+#print axioms declare_ok
+
 #print axioms without_rules_val
 #print axioms install_rules_ok
 
