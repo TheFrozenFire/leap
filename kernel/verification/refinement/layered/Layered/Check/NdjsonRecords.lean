@@ -17,11 +17,12 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Term
 namespace Layered.Check
 
 /-- `Input::base_decl` (`parse.rs:464-484`) builds a total, non-partial declaration of the given kind
-with no identity, whose type is the expression the record's type index names. -/
+with no identity, whose type is the expression the record's type index names and whose name is the
+constant the record's name index names. -/
 theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d : env.Decl}
     (h : parse.Input.base_decl inp v kind = ok (.Ok d)) :
     d.kind = kind ∧ d.«partial» = false ∧ d.identity = none ∧
-      ∃ w, parse.Input.expr inp w = ok (.Ok d.ty) := by
+      (∃ w, parse.Input.expr inp w = ok (.Ok d.ty)) ∧ ∃ w, parse.Input.constant_name inp w = ok (.Ok d.name) := by
   unfold parse.Input.base_decl at h
   obtain ⟨r, -, h⟩ := bind_eq_ok h
   cases r with
@@ -39,7 +40,7 @@ theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d :
         cases r2 with
         | Err _ => cases Result.ok_injective h
         | Ok v2 =>
-          obtain ⟨r3, -, h⟩ := bind_eq_ok h
+          obtain ⟨r3, hr3, h⟩ := bind_eq_ok h
           cases r3 with
           | Err _ => cases Result.ok_injective h
           | Ok val1 =>
@@ -56,7 +57,7 @@ theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d :
                 cases s1 with
                 | inl u =>
                   cases Result.ok_injective h
-                  exact ⟨rfl, rfl, rfl, v3, hr5⟩
+                  exact ⟨rfl, rfl, rfl, ⟨v3, hr5⟩, v2, hr3⟩
                 | inr r6 =>
                   have : ∃ e, r6 = .Err e := by
                     split at hs1

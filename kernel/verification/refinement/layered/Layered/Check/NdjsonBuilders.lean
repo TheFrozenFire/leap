@@ -37,7 +37,8 @@ theorem NameOK.mono {ev ev' : env.Environment} (hx : ArenaExtends ev.name_keys e
   obtain ⟨k, hk⟩ := h
   exact ⟨k, hx _ _ hk⟩
 
-private theorem lookup_ok {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Index} {v : U32}
+/-- A handle an index-map lookup returns satisfies the map's invariant. -/
+theorem lookup_ok {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Index} {v : U32}
     {F : Type} {inst : core.ops.function.FnOnce F Unit (error_ast.Error error.Diagnostic)} {c : F}
     (hm : IndexMapOK P m)
     (h : (do
