@@ -43,9 +43,41 @@ inductive TermLevelsIn (W : Nbe.World) (ps : List U32) : U32 → Prop where
       TermLevelsIn W ps b → TermLevelsIn W ps e
   | proj {e o i s} : W.node e = some (.Proj o i s) → TermLevelsIn W ps s → TermLevelsIn W ps e
 
+/-- A reading frame at binder depth `d`: a well-formed context `Γ` with the variable map `ρ`, a telescope
+`Ξ` and free map `φ` coupled to it through `sub`, valid locals of the frame `Δ'`, and the rigid levels
+below `d` at the slots `k - d + j` of `Ξ`. -/
+def QuoteFrame (W : Nbe.World) (L : LogicalWorld) (Δ' : Ctx) (d : Nat) {k n : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n) : Prop :=
+  (L.E[Γ] ⊢ ok) ∧ CtxEquiv L.E Ξ.toCtx Γ ∧ SubstEquiv L.E Γ sub Ξ.letSubst ∧ FreeMapAgrees ρ.loc φ sub ∧
+    LocalsOK W L Γ ρ Δ'.locals ∧ RigidDomBelow ρ.rigid d ∧
+    ∃ hdk : d ≤ k, ∀ j x (hj : j < d), ρ.rigid j = some x → sub ⟨k - d + j, by omega⟩ = .var x
+
+/-- The term `r` reads under `(Ξ, φ)` as `r'` with `e ≡ r'[sub]` at every type of `e`, and every
+other reading of `r` agrees with `r'`. -/
+def ReadsBack (L : LogicalWorld) {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
+    (r : U32) (e : Expr L.ζ L.ps.length n) : Prop :=
+  ∃ r' : Expr L.ζ L.ps.length k,
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
+    ExprProjTeleOK L.E L.B L.nodes r r' ∧
+    (∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ e ≡ r'.subst sub : T) ∧
+    ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ →
+      ∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ r'.subst sub ≡ r₂.subst sub : T
+
+/-- `ReadsBack` for a type, at sort types. -/
+def ReadsBackType (L : LogicalWorld) {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
+    (r : U32) (e : Expr L.ζ L.ps.length n) : Prop :=
+  ∃ r' : Expr L.ζ L.ps.length k,
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
+    ExprProjTeleOK L.E L.B L.nodes r r' ∧
+    (∀ u, L.E[Γ] ⊢ e : .sort u → L.E[Γ] ⊢ e ≡ r'.subst sub : .sort u) ∧
+    ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ →
+      ∀ u, L.E[Γ] ⊢ e : .sort u → L.E[Γ] ⊢ r'.subst sub ≡ r₂.subst sub : .sort u
+
 /-- The read-back motive: the term `r` quoted from a value `a` at binder depth `d` reads, in every
-later world and local frame and under every caller-fixed reading coordinates, as a term definitionally
-equal to every typed term `a` represents, and every other reading of `r` agrees with it. -/
+later world and local frame and in every reading frame, as every typed term `a` represents. -/
 def MotiveQuote (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d : Nat) (a : CVal) (r : U32) :
     Prop :=
   ∀ (W : Nbe.World) (T : LocalTable) (Δ' : Ctx) (L : LogicalWorld),
@@ -55,16 +87,52 @@ def MotiveQuote (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d 
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params r →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
-      (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
-      FreeMapAgrees ρ.loc φ sub → LocalsOK W L Γ ρ Δ'.locals → RigidDomBelow ρ.rigid d →
-      ∀ (hdk : d ≤ k), (∀ j x (hj : j < d), ρ.rigid j = some x → sub ⟨k - d + j, by omega⟩ = .var x) →
+      QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
       ∀ e : Expr L.ζ L.ps.length n, RepC W L Γ ρ a e → (∃ T', L.E[Γ] ⊢ e : T') →
-      ∃ r' : Expr L.ζ L.ps.length k,
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
-        ExprProjTeleOK L.E L.B L.nodes r r' ∧
-        (∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ e ≡ r'.subst sub : T') ∧
-        ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ →
-          ∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ r'.subst sub ≡ r₂.subst sub : T'
+      ReadsBack L Γ Ξ φ sub r e
+
+/-- The motive of `quote_body` on a binder value `a` and the fresh variable `b`: the quoted body of a
+λ reads as the application of `a` to `b`, and the quoted codomain of a Π reads as its instantiation at
+`b`. -/
+def MotiveQuoteBody (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d : Nat) (a b : CVal)
+    (r : U32) : Prop :=
+  ∀ (W : Nbe.World) (T : LocalTable) (Δ' : Ctx) (L : LogicalWorld),
+    WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
+    OFrame T Δ (.dependent Δ.context) Δ' →
+    WorldAgreesC W g (fun c => CValNames W.node a c ∨ CValNames W.node b c ∨ CCtxNames W.node Δ' c) L →
+    L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params r →
+    ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
+      (∀ (f' x' : Expr L.ζ L.ps.length n), (∃ dom σ body, a = .lam dom σ body) →
+        RepC W L Γ ρ a f' → RepC W L Γ ρ b x' → (∃ T', L.E[Γ] ⊢ .app f' x' : T') →
+        ReadsBack L Γ Ξ φ sub r (.app f' x')) ∧
+      (∀ (D : Expr L.ζ L.ps.length n) (B' : Expr L.ζ L.ps.length (n + 1)) (u : Level L.ps.length)
+        (x' : Expr L.ζ L.ps.length n), IsPi a →
+        RepC W L Γ ρ a (.forallE D B') → (L.E[Γ] ⊢ .forallE D B' : .sort u) → (L.E[Γ] ⊢ x' : D) →
+        RepC W L Γ ρ b x' → ReadsBackType L Γ Ξ φ sub r (B'.subst (Subst.id.extend x')))
+
+/-- The motive of the spine loop of `quote` from engine `en`: given that the term `e` built so far reads
+back as `pre`, the final term `e'` reads back as `pre` applied to the terms the spine arguments from
+`iter.start` on represent. -/
+def MotiveQuoteLoop (g : GenContextC) (en en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d : Nat)
+    (iter : core.ops.range.Range Usize) (start e e' : U32) : Prop :=
+  ∀ (W : Nbe.World) (T : LocalTable) (Δ' : Ctx) (L : LogicalWorld),
+    WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
+    OFrame T Δ (.dependent Δ.context) Δ' →
+    WorldAgreesC W g (fun c => CCtxNames W.node Δ' c ∨ ∃ j w a, iter.start.val ≤ j ∧ j < iter.«end».val ∧
+      en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ CValNames W.node a c) L →
+    L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params e' →
+    ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
+      ∀ (pre : Expr L.ζ L.ps.length n) (rest : List (Expr L.ζ L.ps.length n)),
+        rest.length = iter.«end».val - iter.start.val →
+        (∀ j w a, iter.start.val ≤ j → j < iter.«end».val → en.s.spine_args.val[start.val + j]? = some w →
+          ReadsVal (EngineRd en) w a → ∃ h : j - iter.start.val < rest.length,
+            RepC W L Γ ρ a (rest[j - iter.start.val]'h)) →
+        (∃ T', L.E[Γ] ⊢ applyArgs pre rest : T') →
+        ReadsBack L Γ Ξ φ sub e pre → ReadsBack L Γ Ξ φ sub e' (applyArgs pre rest)
 
 /-! ### Leaves -/
 
@@ -111,12 +179,7 @@ theorem motiveQuote_conclusion {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r c.wkClosed)
     (hpt : ExprProjTeleOK L.E L.B L.nodes r (c.wkClosed : Expr L.ζ L.ps.length k))
     (huniq : ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ → r₂ = c.wkClosed) :
-    ∃ r' : Expr L.ζ L.ps.length k,
-      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
-      ExprProjTeleOK L.E L.B L.nodes r r' ∧
-      (∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ e ≡ r'.subst sub : T') ∧
-      ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ →
-        ∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ r'.subst sub ≡ r₂.subst sub : T' := by
+    ReadsBack L Γ Ξ φ sub r e := by
   subst he
   refine ⟨_, hden, hpt, fun T' h => by rw [Expr.wkClosed_subst]; exact h, fun r₂ h₂ T' h => ?_⟩
   rw [huniq r₂ h₂, Expr.wkClosed_subst]
@@ -126,7 +189,7 @@ theorem motiveQuote_conclusion {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx
 theorem motiveQuote_nat {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {d : Nat} {r : U32}
     {b : num_bigint.biguint.BigUint} (hc : (engineWorld en').node r = some (.Nat b)) :
     MotiveQuote g en' G' Δ d (.nat b.val) r := by
-  intro W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub _ _ _ _ _ _ _ _ e hrep _
+  intro W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub _ e hrep _
   have hcL := hL.nodesAgree r _ (hX.node r _ hc)
   cases hrep with
   | nat ht =>
@@ -137,7 +200,7 @@ theorem motiveQuote_nat {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ : 
 /-- Read-back of a string literal returns its node. -/
 theorem motiveQuote_str {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {d : Nat} {r : U32} :
     MotiveQuote g en' G' Δ d (.str r) r := by
-  intro W T Δ' L _ _ _ hL _ _ _ k n Γ ρ Ξ φ sub _ _ _ _ _ _ _ _ e hrep _
+  intro W T Δ' L _ _ _ hL _ _ _ k n Γ ρ Ξ φ sub _ e hrep _
   cases hrep with
   | str hs ht =>
     have hcL := hL.nodesAgree r _ hs
@@ -150,7 +213,7 @@ theorem motiveQuote_sort {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ :
     {u : Lvl} (hc : (engineWorld en').node r = some (.«Sort» l))
     (hev : LvlEval (arenaCell en'.t.u.levels) l u) :
     MotiveQuote g en' G' Δ d (.sort u) r := by
-  intro W T Δ' L hX _ _ hL hps _ hlev k n Γ ρ Ξ φ sub _ _ _ _ _ _ _ _ e hrep _
+  intro W T Δ' L hX _ _ hL hps _ hlev k n Γ ρ Ξ φ sub _ e hrep _
   have hcW := hX.node r _ hc
   have hcL := hL.nodesAgree r _ hcW
   have huse : W.LevelUsesOnly l L.ps := hps ▸ hlev.sort_inv hcW
