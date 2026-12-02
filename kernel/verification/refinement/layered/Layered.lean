@@ -15,6 +15,7 @@ import Layered.Check.GenerateNested
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveSoundness
+import Layered.Check.InternName
 import Layered.Check.MinorPremise
 import Layered.Check.NativeFrame
 import Layered.Check.ParseSoundness
