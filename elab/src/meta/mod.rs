@@ -28,7 +28,7 @@ pub mod lasting;
 pub mod localinst;
 pub mod msg_data;
 mod ctx;
-mod termcache;
+pub(crate) mod termcache;
 mod visible;
 pub mod layers;
 pub(crate) use visible::alpha_eq;
@@ -2025,7 +2025,7 @@ impl Meta {
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
-            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(i));
+            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(&self.st, i));
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)

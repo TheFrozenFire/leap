@@ -138,7 +138,7 @@ def prune_checkpoints(checkpoints, key):
         status = entry / 'status.json'
         row = json.loads(status.read_text()) if status.is_file() else None
         if row is None or (row['status'] == 'built' or row.get('standIn') is True) and not (
-                checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file() or not same and not passed(row):
+                checkpoints / 'artifacts' / f"{row.get('artifact')}.oleap").is_file() or not same and not passed(row):
             shutil.rmtree(entry)
     (checkpoints / 'key').write_text(key)
 

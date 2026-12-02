@@ -2265,7 +2265,7 @@ impl<C: Core> Elab<C> {
             let (cached, compiled) = match entry.key {
                 Some(key) => key,
                 None => {
-                    let Some(body) = self.m.find(entry.name).and_then(|c| c.value()) else { continue };
+                    let Some(body) = self.m.find(entry.name).and_then(|c| self.m.const_value(c)) else { continue };
                     (body, true)
                 }
             };
@@ -2677,7 +2677,7 @@ pub fn splitter_check<C: Core>(e: &mut Elab<C>) {
         if !e.m.st_ref().names.is_private(c) || e.m.st_ref().names.last_str(c) != Some("splitter") {
             continue;
         }
-        let Some(Kind::Def { value, .. }) = e.m.env().get(c).map(|k| k.kind.clone()) else { continue };
+        let Some(Kind::Def { value, .. }) = e.m.env_get(c).map(|k| k.kind.clone()) else { continue };
         let m = e.private_to_user(e.m.st_ref().names.prefix(c));
         if e.m.info().matchers.contains_key(&m) && e.m.st_ref().const_name(value).is_none() {
             ms.push((m, c));
@@ -2700,7 +2700,7 @@ pub fn splitter_check<C: Core>(e: &mut Elab<C>) {
             continue;
         }
         let Some(ours) = e.m.find(name).cloned() else { failed += 1; continue };
-        let theirs = e.m.env().get(stock).cloned().unwrap();
+        let theirs = e.m.env_get(stock).cloned().unwrap();
         let (Kind::Def { value: ov, .. }, Kind::Def { value: tv, .. }) = (&ours.kind, &theirs.kind) else { unreachable!() };
         let ov = e.m.st().strip_mdata(*ov);
         if !e.alpha_eq(ours.ty, theirs.ty) {

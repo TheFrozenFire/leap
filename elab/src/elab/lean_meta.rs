@@ -2925,28 +2925,43 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     reads
 }
 
+/// Compacted regions exported for a module: its `.olean` parts (`Section::Entries`) and its IR (`Section::Ir`).
+pub struct ExportedRegions {
+    pub entries: lean_rt::region::Compacted,
+    pub ir: lean_rt::region::Compacted,
+}
+
 /// What the current module of a file build exports to the persistent extensions without records (the entries
-/// `.olean` stores, `env::module_export`), as a compacted region of Lean objects with one `ModuleData.entries` array
-/// per olean level and one for IR; the engine's terms in them become Lean's own `Expr`s. The module's artifact holds
-/// the region, and its importers map it from there ([`install_module_entries`]).
-pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Name]) -> Result<Option<lean_rt::region::Compacted>, String> {
+/// `.olean` stores, `env::module_export`), as two compacted regions of Lean objects: one with `ModuleData.entries`
+/// per olean level (`Section::Entries`), and one with IR entries (`Section::Ir`); the engine's terms in them become
+/// Lean's own `Expr`s. The module's artifact holds both regions, and its importers map them from there
+/// ([`install_module_entries`]).
+pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Name]) -> Result<Option<ExportedRegions>, String> {
     let module = e.m.st_ref().names.display(e.module).to_string();
     let is_module = e.module_file;
     let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
-    let root = env::State(env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?);
-    compact_entries(rt, &module, root.0).map(Some)
+    let (entries_raw, ir_raw) = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
+    let entries_root = env::State(entries_raw);
+    let ir_root = env::State(ir_raw);
+    let entries = compact_entries(rt, &module, entries_root.0)?;
+    let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
+    Ok(Some(ExportedRegions { entries, ir }))
 }
 
 /// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
-/// as the region of a stand-in's artifact.
-pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<Option<lean_rt::region::Compacted>, String> {
+/// as the regions of a stand-in's artifact.
+pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<Option<ExportedRegions>, String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
-    let root = env::State(env::stand_in_export(rt, module)?);
-    compact_entries(rt, module, root.0).map(Some)
+    let (entries_raw, ir_raw) = env::stand_in_export(rt, module)?;
+    let entries_root = env::State(entries_raw);
+    let ir_root = env::State(ir_raw);
+    let entries = compact_entries(rt, module, entries_root.0)?;
+    let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
+    Ok(Some(ExportedRegions { entries, ir }))
 }
 
 /// The objects reachable from `root` as a compacted region at `module`'s preferred address.
@@ -2958,23 +2973,38 @@ fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> 
         .map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 
-/// Map the entries region of the artifact of `module` at `path`, open as `file`, with the directory `directory`: the
+/// Map `section` of the artifact of `module` at `path`, open as `file`, with the directory `directory`: the
 /// region and its content hash.
-fn map_entries(module: &str, path: &std::path::Path, file: &std::fs::File, directory: &crate::artifact::Directory) -> Result<(lean_rt::region::Region, [u8; 32]), String> {
-    let (offset, len, hash) = directory.place(crate::artifact::Section::Entries).map_err(|e| format!("{module}: {e}"))?;
+fn map_region(module: &str, section: crate::artifact::Section, path: &std::path::Path, file: &std::fs::File, directory: &crate::artifact::Directory) -> Result<(lean_rt::region::Region, [u8; 32]), String> {
+    let (offset, len, hash) = directory.place(section).map_err(|e| format!("{module}: {e}"))?;
     let region = lean_rt::region::map_section(path, file, offset, len, &hash)
-        .map_err(|e| format!("{module}: mapping its entries: {e}"))?;
+        .map_err(|e| format!("{module}: mapping its {section:?}: {e}"))?;
     Ok((region, hash))
+}
+
+fn pending_ir_of(artifact: &crate::artifact::Artifact, ir_immutable: Option<bool>) -> Option<env::PendingModuleIr> {
+    let (offset, len, hash) = artifact.place(crate::artifact::Section::Ir).ok()?;
+    Some(env::PendingModuleIr { path: artifact.path.clone(), offset, len, hash, immutable: ir_immutable })
 }
 
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
 /// ([`env::install_module_entries`]): the module this process just built or another process's, immutable when its
-/// region holds no mutable cells.
-pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
+/// region holds no mutable cells. Its `Section::Ir` stays unmapped until first IR access.
+pub(crate) fn install_module_entries<C: Core>(
+    e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact,
+    entries_immutable: Option<bool>, ir_immutable: Option<bool>,
+) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
-    let (region, content) = map_entries(module, &artifact.path, &artifact.file, artifact.directory())?;
-    let immutable = !lean_rt::region::holds_mutable_cells(&region);
-    env::install_module_entries(&mut meta.rt, module, region, content, immutable);
+    let (region, mut content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+    let pending_ir = pending_ir_of(artifact, ir_immutable);
+    if let Some(ir) = &pending_ir {
+        let mut h = blake3::Hasher::new();
+        h.update(&content);
+        h.update(&ir.hash);
+        content = *h.finalize().as_bytes();
+    }
+    env::install_module_entries(&mut meta.rt, module, region, content, immutable, pending_ir);
     Ok(())
 }
 
@@ -3226,10 +3256,13 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
 }
 
 /// Install the entries of a stand-in this process just installed, from its artifact.
-pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
+pub(crate) fn install_stand_in_entries<C: Core>(
+    e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, ir_immutable: Option<bool>,
+) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
-    let (region, _) = map_entries(module, &artifact.path, &artifact.file, artifact.directory())?;
-    env::add_stand_in_entries(&mut meta.rt, module, region.root);
+    let (region, _) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let pending_ir = pending_ir_of(artifact, ir_immutable);
+    env::add_stand_in_entries(&mut meta.rt, module, region.root, pending_ir);
     Ok(())
 }
 
@@ -3307,22 +3340,30 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         (None, None) => return None,
     };
     let file = std::fs::File::open(&d.path).unwrap_or_else(|e| panic!("{module}: {}: {e}", d.path.display()));
-    let (region, _) = map_entries(module, &d.path, &file, &d.directory).unwrap_or_else(|e| panic!("{e}"));
+    let (region, _) = map_region(module, crate::artifact::Section::Entries, &d.path, &file, &d.directory).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
     let imports: Vec<O> = d.header.direct.iter().map(|i| env::import_obj(lean_rt::images::mk_name(&i.module), i.all, i.public, i.meta)).collect();
     let imports = arr(&imports);
     mark_persistent(imports);
-    let part = |k: usize| {
-        let entries = unsafe { ctor_get(region.root, k) };
+    let wrap_entries = |reg: lean_rt::region::Region, entries: O| {
         let empty = [arr(&[]), arr(&[]), arr(&[])];
         // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
         let data = env::mk(0, &[imports, empty[0], empty[1], empty[2], entries], 1);
         unsafe { *ctor_scalar(data, 5, 0) = d.is_module as u8 };
         mark_persistent(data);
-        lean_rt::region::Region { root: data, ..region }
+        lean_rt::region::Region { root: data, ..reg }
     };
+    let part = |k: usize| wrap_entries(region, unsafe { ctor_get(region.root, k) });
     let olean = [part(0), part(1), part(2)];
-    let ir = (complete || artifact_ir(module)).then(|| part(3));
+    let ir = (complete || artifact_ir(module)).then(|| {
+        if d.directory.has_section(crate::artifact::Section::Ir) {
+            let (ir_region, _) = map_region(module, crate::artifact::Section::Ir, &d.path, &file, &d.directory)
+                .unwrap_or_else(|e| panic!("{e}"));
+            wrap_entries(ir_region, ir_region.root)
+        } else {
+            part(3)
+        }
+    });
     Some(lean_rt::images::Provided { ir, olean, path: d.path })
 }
 
@@ -5205,7 +5246,7 @@ impl<C: Core> Elab<C> {
         if Meta::enter(self).is_none() {
             return err(format!("attribute {name} needs the meta layer"));
         }
-        if matches!(self.m.env().get(decl).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
+        if matches!(self.m.env_get(decl).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
             self.eqns_for(decl)?;
         }
         let barriers = self.realization_barriers.len();
@@ -5397,7 +5438,7 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn native_decl_term_refusal(&mut self, c: &crate::env::Const) -> R<Option<(String, env::State)>> {
         let st = self.m.st_ref();
-        let Some(term) = std::iter::once(c.ty).chain(c.value()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
+        let Some(term) = std::iter::once(c.ty).chain(c.value_if_ready()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
         let rt = &mut meta.rt;
         let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)? as O);
@@ -5450,7 +5491,7 @@ impl<C: Core> Elab<C> {
         self.install_const(c, export)?;
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
-        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         Ok(())
     }
@@ -5777,7 +5818,7 @@ impl<C: Core> Elab<C> {
                 for ty in std::iter::once(first).chain(types) {
                     names.push(self.m.st().names.str(ty.name, "rec"));
                 }
-                let nested = match self.m.env().get(first.name).map(|c| &c.kind) {
+                let nested = match self.m.env_get(first.name).map(|c| &c.kind) {
                     Some(Kind::Induct { nnested, .. }) => *nnested,
                     _ => 0,
                 };
@@ -5835,7 +5876,7 @@ impl<C: Core> Elab<C> {
         for &t in &all {
             names.push(self.m.st().names.str(t, "rec"));
         }
-        let nested = match self.m.env().get(all[0]).map(|c| &c.kind) {
+        let nested = match self.m.env_get(all[0]).map(|c| &c.kind) {
             Some(Kind::Induct { nnested, .. }) => *nnested,
             _ => 0,
         };
@@ -5843,7 +5884,7 @@ impl<C: Core> Elab<C> {
             names.push(self.m.st().names.str(all[0], &format!("rec_{i}")));
         }
         for &n in &names {
-            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            let added = self.m.env_get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
         Ok(names)

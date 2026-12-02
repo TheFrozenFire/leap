@@ -462,7 +462,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.leave_view(view);
         let value = value?;
-        Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+        Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
     }
 
     /// `SizeOfSpecNested.main`: the proof of `lhs = rhs`, `sizeOf (C …) = 1 + sizeOf f₁ + …`, for a nested type, whose
@@ -622,7 +622,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&params, proof)?;
         // Added `withoutExporting`.
         let exported = if self.module_file { Exported::Absent } else { Exported::AsIs };
-        self.add_derived(Const { name: thm, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }, exported, &[])
+        self.add_derived(Const { name: thm, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false }, exported, &[])
     }
 
     /// `mkSizeOfAuxLemmaProof`: `lhs = sizeOf x` for the `_sizeOf_<i>` application `lhs` of `x : ind …`, by `ind`'s

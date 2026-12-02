@@ -9,11 +9,10 @@ use crate::obj::*;
 use crate::region;
 use rustc_hash::FxHashMap;
 
-/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in each module's image built with the IR
-/// the runtime loads (`Images::ir_extension_entries`): its private part, which holds those of the other parts too.
-fn parametric(im: &Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Error> {
+/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in modules `range` of `im`.
+fn parametric_range(im: &Images, ext: &str, range: std::ops::Range<usize>) -> Result<Vec<(usize, O, O)>, region::Error> {
     let mut v = Vec::new();
-    for (i, es) in im.ir_extension_entries(ext)? {
+    for (i, es) in im.ir_extension_entries_range(ext, range)? {
         for k in 0..unsafe { array_size(es) } {
             let p = unsafe { array_get(es, k) };
             v.push(unsafe { (i, ctor_get(p, 0), ctor_get(p, 1)) });
@@ -38,9 +37,20 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         rt.fns.finish_image_imports();
         return Ok((rt, im));
     }
+    let prefix = if let Some(cache) = &cache { cache.restore_prefix(&mut rt, &im)? } else { None };
+    if let Some(p) = &prefix && p.modules == im.modules().len() {
+        // Exact hit from another startup search directory (e.g., prebuilt `<toolchain>/startup`).
+        if let Some(cache) = &cache {
+            cache.save(&rt, &im, Some(p), p.exports.clone())?;
+        }
+        rt.fns.finish_image_imports();
+        return Ok((rt, im));
+    }
+    let start_mod = prefix.as_ref().map_or(0, |p| p.modules);
+    let start_fn = prefix.as_ref().map_or(0, |p| p.fns);
     let marked = |i: usize| first.get(i).copied().unwrap_or(false);
     for pass in [true, false] {
-        for (i, m) in im.modules().iter().enumerate() {
+        for (i, m) in im.modules().iter().enumerate().skip(start_mod) {
             if marked(i) != pass { continue; }
             if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
                 for k in 0..unsafe { array_size(ds) } {
@@ -51,39 +61,81 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     }
     rt.refuse_signature_errors();
     rt.link_reduced();
-    let mut exports: FxHashMap<String, O> = FxHashMap::default();
-    for (_, decl, sym) in parametric(&im, "Lean.exportAttr")? {
-        exports.insert(name_string(sym), decl);
+    let mut exports: FxHashMap<String, u32> = FxHashMap::default();
+    if let Some(p) = &prefix {
+        for (sym, id) in &p.exports {
+            exports.insert(sym.clone(), *id);
+        }
     }
-    for f in 0..rt.fns.len() {
+    let mut new_exports: FxHashMap<String, u32> = FxHashMap::default();
+    for (_, decl, sym) in parametric_range(&im, "Lean.exportAttr", start_mod..im.modules().len())? {
+        if let Some(id) = rt.find(decl) {
+            let sym = name_string(sym);
+            exports.insert(sym.clone(), id);
+            new_exports.insert(sym, id);
+        }
+    }
+    // Link externs in newly scanned functions against all exports.
+    for f in start_fn..rt.fns.len() {
         let syms = match &rt.fns[f].head {
             Some(h) => h.extern_symbols().unwrap_or_default().to_vec(),
             None => continue,
         };
         for s in syms {
-            if let Some(&imp) = exports.get(&s)
-                && let Some(i) = rt.find(imp)
-            {
-                rt.export(f as u32, i);
+            if let Some(&imp) = exports.get(&s) {
+                rt.export(f as u32, imp);
+            }
+        }
+    }
+    // Only if new exports were added in `start_mod..`, check earlier externs (using packed `is_extern`, zero IR page reads).
+    if start_fn > 0 && !new_exports.is_empty() {
+        for f in 0..start_fn {
+            let syms = match &rt.fns[f].head {
+                Some(h) if h.is_extern() => h.extern_symbols().unwrap_or_default().to_vec(),
+                _ => continue,
+            };
+            for s in syms {
+                if let Some(&imp) = new_exports.get(&s) {
+                    rt.export(f as u32, imp);
+                }
             }
         }
     }
     // An initializer's declaration, and its initializing function, have IR in the image that declares them: one
     // without is a broken image, on which stock's import fails too.
     let missing = |what: &str, ext: &str, d: O| region::Error::Format(format!("{ext}: {what} {} has no IR declaration", name_string(d)));
-    for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (image, decl, init) in parametric(&im, ext)? {
-            let d = rt.find(decl).ok_or_else(|| missing("the declaration", ext, decl))?;
-            if !is_scalar(init) {
-                let i = rt.find(init).ok_or_else(|| missing("the initializer", ext, init))?;
-                rt.inits.insert(d, i);
-            }
-            rt.init_order.push(d);
-            rt.init_origins.push((image, ext == "Lean.regularInitAttr"));
+    let mut new_builtin_order = Vec::new();
+    let mut new_builtin_origins = Vec::new();
+    for (image, decl, init) in parametric_range(&im, "Lean.builtinInitAttr", start_mod..im.modules().len())? {
+        let d = rt.find(decl).ok_or_else(|| missing("the declaration", "Lean.builtinInitAttr", decl))?;
+        if !is_scalar(init) {
+            let i = rt.find(init).ok_or_else(|| missing("the initializer", "Lean.builtinInitAttr", init))?;
+            rt.inits.insert(d, i);
         }
+        new_builtin_order.push(d);
+        new_builtin_origins.push((image, false));
     }
-    if let Some(cache) = cache { cache.save(&rt, &im)?; }
-    rt.fns.finish_imports();
+    if !new_builtin_order.is_empty() {
+        let split = rt.init_origins.iter().position(|&(_, regular)| regular).unwrap_or(rt.init_origins.len());
+        rt.init_order.splice(split..split, new_builtin_order);
+        rt.init_origins.splice(split..split, new_builtin_origins);
+    }
+    for (image, decl, init) in parametric_range(&im, "Lean.regularInitAttr", start_mod..im.modules().len())? {
+        let d = rt.find(decl).ok_or_else(|| missing("the declaration", "Lean.regularInitAttr", decl))?;
+        if !is_scalar(init) {
+            let i = rt.find(init).ok_or_else(|| missing("the initializer", "Lean.regularInitAttr", init))?;
+            rt.inits.insert(d, i);
+        }
+        rt.init_order.push(d);
+        rt.init_origins.push((image, true));
+    }
+    let exports_vec: Vec<(String, u32)> = exports.into_iter().collect();
+    if let Some(cache) = cache { cache.save(&rt, &im, prefix.as_ref(), exports_vec)?; }
+    if start_fn > 0 {
+        rt.fns.finish_imports_from(start_fn);
+    } else {
+        rt.fns.finish_imports();
+    }
     Ok((rt, im))
 }
 

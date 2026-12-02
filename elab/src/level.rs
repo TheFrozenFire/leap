@@ -73,11 +73,11 @@ impl PublishedLevels {
 pub struct LevelStore {
     nodes: LevelVec<LNode>,
     flags: LevelVec<u8>,
-    map: FxHashMap<LNode, Level>,
+    map: std::cell::RefCell<FxHashMap<LNode, Level>>,
     lists: LevelVec<(u32, u32)>,
     list_data: LevelVec<Level>,
     list_flags: LevelVec<u8>,
-    list_map: FxHashMap<Box<[Level]>, Levels>,
+    list_map: std::cell::RefCell<FxHashMap<Box<[Level]>, Levels>>,
     /// Checkpoint for per-declaration truncation.
     base: (usize, usize, usize),
     /// The persistent segment, with ids from `PERSIST_BASE`, kept across declarations.
@@ -102,11 +102,11 @@ impl LevelStore {
         let mut s = LevelStore {
             nodes: LevelVec::default(),
             flags: LevelVec::default(),
-            map: FxHashMap::default(),
+            map: std::cell::RefCell::default(),
             lists: LevelVec::default(),
             list_data: LevelVec::default(),
             list_flags: LevelVec::default(),
-            list_map: FxHashMap::default(),
+            list_map: std::cell::RefCell::default(),
             base: (0, 0, 0),
             pnodes: LevelVec::default(),
             pflags: LevelVec::default(),
@@ -117,19 +117,19 @@ impl LevelStore {
         s.lists.push((0, 0));
         s.list_flags.push(0);
         s.mk(LNode::Zero);
-        s.list_map.insert(Box::new([]), Levels(0));
+        s.list_map.get_mut().insert(Box::new([]), Levels(0));
         s.checkpoint();
         s
     }
     pub fn mk(&mut self, n: LNode) -> Level {
-        if let Some(&l) = self.map.get(&n) {
+        if let Some(&l) = self.map.get_mut().get(&n) {
             return l;
         }
         let f = self.node_flags(n);
         let l = Level(self.nodes.len() as u32);
         self.nodes.push(n);
         self.flags.push(f);
-        self.map.insert(n, l);
+        self.map.get_mut().insert(n, l);
         l
     }
     fn node_flags(&self, n: LNode) -> u8 {
@@ -190,7 +190,7 @@ impl LevelStore {
             LNode::IMax(a, b) => LNode::IMax(self.persist(a)?, self.persist(b)?),
             n => n,
         };
-        if let Some(&p) = self.map.get(&n)
+        if let Some(&p) = self.map.get_mut().get(&n)
             && self.is_lasting(p)
         {
             return Some(p);
@@ -199,7 +199,21 @@ impl LevelStore {
         let f = self.node_flags(n);
         self.pnodes.push(n);
         self.pflags.push(f);
-        self.map.insert(n, p);
+        self.map.get_mut().insert(n, p);
+        Some(p)
+    }
+    /// Intern a lasting level node (all children lasting, no mvars) into the persistent segment through `&self`.
+    pub(crate) fn intern_persisted_shared(&self, n: LNode) -> Option<Level> {
+        if let Some(&p) = self.map.borrow().get(&n)
+            && self.is_lasting(p)
+        {
+            return Some(p);
+        }
+        let p = Level(PERSIST_BASE.checked_add(u32::try_from(self.pnodes.len()).ok()?)?);
+        let f = self.node_flags(n);
+        self.pnodes.push_shared(n);
+        self.pflags.push_shared(f);
+        self.map.borrow_mut().insert(n, p);
         Some(p)
     }
     /// Whether `ls` outlives the declaration, as `is_lasting`.
@@ -216,7 +230,7 @@ impl LevelStore {
         for l in v {
             pv.push(self.persist(l)?);
         }
-        if let Some(&p) = self.list_map.get(pv.as_slice())
+        if let Some(&p) = self.list_map.get_mut().get(pv.as_slice())
             && ((p.0 as usize) < self.base.1 || p.0 >= PERSIST_BASE)
         {
             return Some(p);
@@ -229,7 +243,28 @@ impl LevelStore {
         self.plists.push((start, len));
         let f = pv.iter().fold(0, |f, &l| f | self.flags(l));
         self.plist_flags.push(f);
-        self.list_map.insert(pv.into(), id);
+        self.list_map.get_mut().insert(pv.into(), id);
+        Some(id)
+    }
+    /// Intern a lasting level list into the persistent segment through `&self`.
+    pub(crate) fn intern_list_persisted_shared(&self, ls: &[Level]) -> Option<Levels> {
+        if ls.is_empty() {
+            return Some(Levels(0));
+        }
+        if let Some(&p) = self.list_map.borrow().get(ls)
+            && self.list_is_lasting(p)
+        {
+            return Some(p);
+        }
+        let id = Levels(PERSIST_BASE.checked_add(u32::try_from(self.plists.len()).ok()?)?);
+        let start = u32::try_from(self.plist_data.len()).ok()?;
+        let len = u32::try_from(ls.len()).ok()?;
+        start.checked_add(len)?;
+        self.plist_data.extend_from_slice_shared(ls);
+        self.plists.push_shared((start, len));
+        let f = ls.iter().fold(0, |f, &l| f | self.flags(l));
+        self.plist_flags.push_shared(f);
+        self.list_map.borrow_mut().insert(ls.into(), id);
         Some(id)
     }
     pub(crate) fn publish(&self) -> PublishedLevels {
@@ -409,7 +444,7 @@ impl LevelStore {
         }
     }
     pub fn list(&mut self, ls: &[Level]) -> Levels {
-        if let Some(&l) = self.list_map.get(ls) {
+        if let Some(&l) = self.list_map.get_mut().get(ls) {
             return l;
         }
         let id = Levels(self.lists.len() as u32);
@@ -418,7 +453,7 @@ impl LevelStore {
         self.lists.push((start, ls.len() as u32));
         let f = ls.iter().fold(0, |f, &l| f | self.flags(l));
         self.list_flags.push(f);
-        self.list_map.insert(ls.into(), id);
+        self.list_map.get_mut().insert(ls.into(), id);
         id
     }
     /// Structural equality across local and persistent level nodes.
@@ -521,18 +556,20 @@ impl LevelStore {
     pub fn rewind(&mut self) {
         let (n, l, d) = self.base;
         // Entries now naming a persisted copy stay.
+        let map = self.map.get_mut();
         for i in n..self.nodes.len() {
-            if self.map.get(&self.nodes[i]) == Some(&Level(i as u32)) {
-                self.map.remove(&self.nodes[i]);
+            if map.get(&self.nodes[i]) == Some(&Level(i as u32)) {
+                map.remove(&self.nodes[i]);
             }
         }
         self.nodes.truncate(n);
         self.flags.truncate(n);
+        let list_map = self.list_map.get_mut();
         for i in l..self.lists.len() {
             let (s, k) = self.lists[i];
             let key: Box<[Level]> = self.list_data.as_slice()[s as usize..(s + k) as usize].into();
-            if self.list_map.get(&key) == Some(&Levels(i as u32)) {
-                self.list_map.remove(&key);
+            if list_map.get(&key) == Some(&Levels(i as u32)) {
+                list_map.remove(&key);
             }
         }
         self.lists.truncate(l);

@@ -1229,7 +1229,8 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let (sn, on) = (parse(&mut st.names, sn), parse(&mut st.names, on));
     let (Some(a), Some(b)) = (s.iter().find(|c| c.name == sn), o.iter().find(|c| c.name == on)) else { return format!("{name}: not in both modules") };
     let value = |c: &Const| match &c.kind {
-        Kind::Def { value, .. } | Kind::Thm { value, .. } => Some(*value),
+        Kind::Def { value, .. } => Some(*value),
+        Kind::Thm { value, .. } => Some(value.expect_ready()),
         _ => None,
     };
     let (x, y) = match (value(a), value(b)) {
@@ -1282,7 +1283,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
         Ok(k) => st.names.num(n, k), Err(_) => st.names.str(n, p),
     });
     let (sn, on) = (parse(&mut st, sn), parse(&mut st, on));
-    let stock_by_name:FxHashMap<Name,&Const>=reference.since(0).chain(s.iter()).map(|c|(c.name,c)).collect();
+    let stock_by_name:FxHashMap<Name,&Const>=reference.since(&st, 0).chain(s.iter()).map(|c|(c.name,c)).collect();
     let ours_by_name:FxHashMap<Name,&Const>=o.iter().map(|c|(c.name,c)).collect();
     if !stock_by_name.contains_key(&sn) || !ours_by_name.contains_key(&on) {
         return json!({"error":"declaration is not in both diagnostic modules", "selector":selector});
@@ -1636,7 +1637,7 @@ mod diagnostic_tests {
         let value = st.cnst(intro_name, &[]);
         let mut theorem = |name| Const {
             name: st.names.of(name), lparams: Vec::new(), ty,
-            kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false,
+            kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false,
         };
         let stock = ["mul._proof_1_6", "add._proof_1_6"].map(&mut theorem);
         let ours = ["add._proof_1_5", "mul._proof_1_5"].map(theorem);
@@ -1666,12 +1667,12 @@ mod diagnostic_tests {
         };
         let aux = |st: &mut Store, name: &str, binder: &str| {
             let ty = statement(st, binder);
-            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }
+            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }
         };
         let theorem = |st: &mut Store, name: &str, proof: Name| {
             let (p, h) = (st.cnst(p, &[]), st.cnst(proof, &[]));
             let ty = st.app(p, h);
-            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }
+            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }
         };
         let stock_aux = [aux(&mut st, "comp._proof_9", "f"), aux(&mut st, "comp._proof_10", "g")];
         let our_aux = aux(&mut st, "comp._proof_3", "f");
@@ -1797,7 +1798,7 @@ mod diagnostic_tests {
         let sort=st.sort(one);
         let value=st.cnst(proof,&[]);
         let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
-        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop, all: crate::env::Block::Alone },unsafe_:false};
+        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop.into(), all: crate::env::Block::Alone },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&root,&theorem(prop)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&root,&theorem(sort)],&FxHashMap::default());
         let d=term_difference_in(Store::empty(),&crate::env::Env::new(vec![]),&stock,&ours,"definition",true);
@@ -1910,7 +1911,7 @@ mod diagnostic_tests {
         let (qp, pq) = (st.app(q, p), st.app(p, q));
         let [sp, sq] = [pp, qq].map(|x| st.app(s, x));
         let [stock_ty, shape_ty, other_ty] = [(sp, qp), (sp, pq), (sq, pq)].map(|(f, x)| st.app(f, x));
-        let thm = |ty| Const { name: names[6], lparams: vec![], ty, kind: Kind::Thm { value: h, all: crate::env::Block::Alone }, unsafe_: false };
+        let thm = |ty| Const { name: names[6], lparams: vec![], ty, kind: Kind::Thm { value: h.into(), all: crate::env::Block::Alone }, unsafe_: false };
         let def = |ty| Const { name: names[7], lparams: vec![], ty, kind: Kind::Def { value: h, hints: Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         for mk in [&thm as &dyn Fn(Expr) -> Const, &def] {
             let [stock, shape, other] = [stock_ty, shape_ty, other_ty].map(|ty| [mk(ty)]);

@@ -593,8 +593,7 @@ impl LspSession {
         let startup = lean_meta::STOCK_STARTUP_ROOTS.iter().map(|r| r.to_string()).chain(["LeapServer".to_string()]).collect();
         lean_meta::set_build_imports(&roots, startup, &layout.names[layout.deps..], images, false);
 
-        let mut m = crate::load(snap.to_str().expect("UTF-8 snap path"));
-        m.st.ex.back_persisted_terms(&work_dir).map_err(|e| (0, e.to_string()))?;
+        let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
         let set_renames: FxHashMap<u32, Vec<(Name, Name)>> =
             super::deps::renames(&set_data, &mut m.st.names)
                 .into_iter()
@@ -639,17 +638,16 @@ impl LspSession {
         let first_base_parser_name = m.st.names.len();
         let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
-        let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st.names).unwrap_or_else(|| {
-            let mut tables = crate::parse::parsers::Plain {
-                names: &mut m.st.names,
-                ex: &m.st.ex,
+        let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st).unwrap_or_else(|| {
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut m.st,
                 env: &m.env,
                 ns: &crate::parse::parsers::TopScope,
             };
             let mut src = Src::new(&mut tables, None);
             let mut ps = Parsers::new(&mut src, &pexport);
             ps.dependencies(&pexport);
-            crate::parse::cache::save(&base_parser_cache, &m.st.names, first_base_parser_name, ps)
+            crate::parse::cache::save(&base_parser_cache, &m.st, first_base_parser_name, ps)
         });
 
         let mut e = crate::elab::Elab::new(m);
@@ -720,7 +718,7 @@ impl LspSession {
         // Restore strict transitive root-package imports (if any) from `set_dir/artifacts`.
         for (idx, dep_mod) in extra.iter().enumerate() {
             let k = layout.deps + idx;
-            if checkpoint::restore_artifact(&mut cx, k, &dep_mod.header.module, &dep_mod.hash).is_none() {
+            if checkpoint::restore_artifact(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, false).is_none() {
                 return Err((
                     0,
                     format!(

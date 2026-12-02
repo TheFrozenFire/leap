@@ -299,7 +299,7 @@ impl ToKernel {
     /// opaques are declared as themselves alone.
     pub fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         if let Some(c) = cs.iter().find(|c| st.ex.has_wide_projection(c.ty)
-            || c.value().is_some_and(|e| st.ex.has_wide_projection(e)))
+            || c.ready_value().is_some_and(|e| st.ex.has_wide_projection(e)))
         {
             return Err(format!("{}: invalid projection", st.names.display(c.name)));
         }
@@ -333,7 +333,7 @@ impl ToKernel {
                         Declaration::Definition { signature, value: self.expr(st, k, *value), hints: kernel_hints(hints), safety }
                     }
                 }
-                Kind::Thm { value, .. } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, *value) },
+                Kind::Thm { value, .. } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, value.expect_ready()) },
                 Kind::Opaque { value, .. } => {
                     Declaration::Opaque { signature: self.signature(st, k, c), value: self.expr(st, k, *value), unsafe_: c.unsafe_ }
                 }
@@ -1159,14 +1159,14 @@ impl crate::meta::Meta {
         let start_minor = nparams + nmotives as usize;
         let rec_doms = domains(&self.st, recs[0].ty, start_minor + nminors as usize);
         let minor_doms = &rec_doms[start_minor..];
-        let mut occurrences = nested_occurrences(&mut self.st, recs[0].ty, nparams, nmotives as usize, types.len(), &|n| self.env.get(n).cloned());
+        let mut occurrences = nested_occurrences(&mut self.st, recs[0].ty, nparams, nmotives as usize, types.len(), &self.env);
         // The kernel builds minor premises in recursor order, one for each recursor rule. The rules retain
         // their constructor names even when a nested occurrence cannot be recovered from the motive type.
         let minor_names: Vec<Name> = recs.iter().flat_map(|rec| {
             let Kind::Rec { rules, .. } = &rec.kind else { unreachable!() };
             rules.iter().map(|rule| rule.ctor)
         }).map(|ctor| {
-            let owner = by_name.get(&ctor).copied().or_else(|| self.env.get(ctor)).and_then(|c| {
+            let owner = by_name.get(&ctor).copied().or_else(|| self.env.get(&self.st, ctor)).and_then(|c| {
                 let Kind::Ctor { induct, .. } = &c.kind else { return None };
                 Some(*induct)
             }).unwrap_or_else(|| self.st.names.prefix(ctor));
@@ -1203,7 +1203,7 @@ impl crate::meta::Meta {
             let ty = self.st.instantiate_lparams(source, &occurrence.lparams, &occurrence.levels);
             occurrence.ty = instantiate_params(&mut self.st, ty, &occurrence.params);
             for &k in &occurrence.ctors {
-                let Some(Const { ty, lparams, kind: Kind::Ctor { nfields, .. }, .. }) = self.env.get(k).cloned() else { continue };
+                let Some(Const { ty, lparams, kind: Kind::Ctor { nfields, .. }, .. }) = self.env.get(&self.st, k).cloned() else { continue };
                 let ty = self.st.instantiate_lparams(ty, &lparams, &occurrence.levels);
                 let ty = instantiate_params(&mut self.st, ty, &occurrence.params);
                 ctor_types.push((ty, 0));
@@ -1410,7 +1410,7 @@ struct NestedOccurrence {
 /// The nested occurrences that the motives of the recursor type `ty` after the block's `ntypes` own are about: each
 /// container (`List` for `List T`), as `env` has it, with the occurrence's parameters. Each slot retains its index in the kernel
 /// motive array.
-fn nested_occurrences(st: &mut Store, mut ty: Expr, np: usize, nm: usize, ntypes: usize, env: &dyn Fn(Name) -> Option<Const>) -> Vec<Option<NestedOccurrence>> {
+fn nested_occurrences(st: &mut Store, mut ty: Expr, np: usize, nm: usize, ntypes: usize, env: &crate::env::Env) -> Vec<Option<NestedOccurrence>> {
     let mut out = Vec::new();
     for i in 0..np + nm {
         let E::Pi(_, _, d, b) = st.get(ty) else { break };
@@ -1429,7 +1429,7 @@ fn nested_occurrences(st: &mut Store, mut ty: Expr, np: usize, nm: usize, ntypes
         let (f, args) = st.app_args(major);
         let occurrence = (|| {
             let E::Const(container, levels) = st.get(f) else { return None };
-            let Const { ty, lparams, kind: Kind::Induct { nparams, all, ctors, .. }, .. } = env(container)? else { return None };
+            let Const { ty, lparams, kind: Kind::Induct { nparams, all, ctors, .. }, .. } = env.get(st, container)?.clone() else { return None };
             let args = args.get(..nparams as usize)?;
             // The major premise's domain is under earlier motives and this motive's indices.
             let extra = (i - np) as u32 + binders.checked_sub(1)?;
@@ -1511,7 +1511,7 @@ impl crate::meta::Meta {
                     && aux_names.insert(n)
                 {
                     roots.push(c.ty);
-                    roots.extend(c.value());
+                    roots.extend(c.ready_value());
                 }
             }
         }
@@ -1534,10 +1534,14 @@ impl crate::meta::Meta {
                 let mut c = c.clone();
                 c.ty = self.st.strip_mdata(c.ty);
                 match &mut c.kind {
-                    Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => *value = self.st.strip_mdata(*value),
+                    Kind::Def { value, .. } | Kind::Opaque { value, .. } => *value = self.st.strip_mdata(*value),
+                    Kind::Thm { value, .. } => {
+                        let v = self.env.thm_value(&self.st, value);
+                        *value = crate::env::LazyExpr::ready(self.st.strip_mdata(v));
+                    }
                     _ => {}
                 }
-                if self.st.ex.has_fvar(c.ty) || c.value().is_some_and(|v| self.st.ex.has_fvar(v)) {
+                if self.st.ex.has_fvar(c.ty) || self.env.value(&self.st, &c).is_some_and(|v| self.st.ex.has_fvar(v)) {
                     return err("kernel check: auxiliary declaration has free variables");
                 }
                 aux.push(c);
@@ -1576,7 +1580,7 @@ impl crate::meta::Meta {
         // The environment's pending declarations are checked as a tentative layer, as `addDecl` checks them: an
         // environment Lean code drops after the query (`#eval`'s `withoutModifyingEnv`) takes them back.
         let result = (|| {
-            let pending = self.kernel_pending.iter().map(|&n| self.env.get(n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
+            let pending = self.kernel_pending.iter().map(|&n| self.env.get(&self.st, n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
             if !pending.is_empty() || kernel.has_parked() {
                 kernel.check_tentative(&self.st, &self.env, &pending, &[], false, &crate::kernel::worker::Limits::NONE).map_err(Ex::error)?;
             }
@@ -1823,7 +1827,7 @@ mod kernel_query_tests {
         let ty = m.st.pi(Name::ANON, BI::Default, p, body_ty);
         let body = m.st.lam(Name::ANON, BI::Default, x, x);
         let value = m.st.lam(Name::ANON, BI::Default, p, body);
-        Const { name, lparams: vec![], ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }
+        Const { name, lparams: vec![], ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false }
     }
 
     #[test]
@@ -1858,9 +1862,9 @@ mod kernel_query_tests {
         let dependency = identity(&mut m, "dependency");
         let mut candidate = identity(&mut m, "candidate");
         m.add_const(dependency.clone(), crate::modules::Exported::AsIs);
-        candidate.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
+        candidate.kind = Kind::Thm { value: m.st.prop().into(), all: Block::Alone };
         assert!(m.check_declarations(&[&candidate]).is_err());
-        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]), all: Block::Alone };
+        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]).into(), all: Block::Alone };
         m.check_declarations(&[&candidate]).unwrap();
         let kernel = m.kernel.as_mut().unwrap();
         assert!(!kernel.declared(&m.st, candidate.name));
@@ -1940,7 +1944,7 @@ mod kernel_query_tests {
             (k.input.term_counts(), k.input.name_count(), k.input.count())
         };
         let mut bad = c.clone();
-        bad.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
+        bad.kind = Kind::Thm { value: m.st.prop().into(), all: Block::Alone };
         m.add_aux(bad, crate::modules::Exported::Absent);
         // The valid stock declaration of the same name cannot conceal the invalid current proof.
         assert!(m.check_with_kernel(term).is_err());

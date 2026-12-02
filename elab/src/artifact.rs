@@ -12,7 +12,7 @@ use std::{io::{self, Write}, path::{Path, PathBuf}};
 
 const MAGIC: &[u8; 8] = b"leapmod\0";
 /// The layout of the container and of every section's encoding.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const LEAN: &[u8; 8] = b"4.35.0\0\0";
 const ALIGN: usize = 64;
 const PAGE: usize = 4096;
@@ -26,11 +26,11 @@ pub type Hash = [u8; 32];
 /// are the artifacts' format: a change that keeps the bytes keeps it, one that changes them makes every dependency set
 /// of the old format unreadable (`bench/remote/artifact-format.py`).
 pub const FORMAT: [(&str, &str); 6] = [
-    ("container", "8e7e48389f46d1891063142a2e108989ff543fe4b6571170cf632527ea85307c"),
+    ("container", "5c7f930415bba2c82c8bb532445c462c5ec871eb7bd2b8f773c09ee6a3b84b78"),
     ("entries", "00778030c8f12cc250dce4f23ba9e33ad61487d35c75132ee057ee85d5bcb682"),
-    ("constants", "f5ec1155dbf51fbd815057c1716b3268ee06e1e7e24d904befee9782e41cf331"),
-    ("records", "9f3e7b77b98aa1b32eb62ad58cad0855fae4efe67617c54512daecfa4aabaed1"),
-    ("module", "5384933374ec8314e5b2b49a25beb58ce6e0161ce561664ef6889a219d6776ca"),
+    ("constants", "e7308e45322134fd0d0abaa24f05c8ce169a811ac3c9c531e708da1ec3d12542"),
+    ("records", "8d8056c5b0352dd7b53f964329715c3f4c177a931988395eee91a5d8d73bc57d"),
+    ("module", "ef773ea0d975e4f35e3d6f1e4966c662c4589a7a18b37389994b9e0d5d015f7e"),
     ("kernel", "389a12c32fa3478993641e9f211e2392efef3d4accb12577918bf8c8fa28f113"),
 ];
 
@@ -49,7 +49,7 @@ fn format_digest() -> blake3::Hash {
 
 /// The format's digest ([`format_digest`], which a test checks): what tools without BLAKE3 read of a revision's format
 /// (`bench/remote/artifact-format.py`).
-pub const FORMAT_DIGEST: &str = "70c0cf6412fc78f5abe556b36a5a41a4201448c3b6386bdc424c5c9496d1b6c1";
+pub const FORMAT_DIGEST: &str = "c7ea616e7a8814dac4f360776280012033016616275cbd141bca090efd553e78";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
 /// digest.
@@ -75,24 +75,31 @@ pub fn assert_format(encoding: &str, bytes: &[u8]) {
 pub enum Section {
     /// The module's constants with their recursion data (`build::write::Writer::checkpoint`).
     Constants = 1,
-    /// The elaboration-data records, one JSON object per line (`record::Record`).
+    /// The elaboration-data records (`record_bin` binary format).
     Records = 2,
-    /// The compacted region of Lean objects the meta layer exports: extension entries without records, and IR.
+    /// The compacted region of Lean objects the meta layer exports for `.olean` parts: extension entries without records.
     Entries = 3,
     /// The module's parser entries, visibility, auxiliary renaming and recursion metadata.
     Module = 4,
     /// The kernel's section: the module's committed declarations, which leap-kernel writes and reads.
     Kernel = 5,
+    /// The compacted region of Lean objects the meta layer exports for IR (`.ir` extension entries, page-aligned so it maps lazily).
+    Ir = 6,
+    /// Reserved optional page-aligned section for shared imported extension states (ignored by readers when absent).
+    States = 7,
 }
 
-const SECTIONS: [Section; 5] = [Section::Constants, Section::Records, Section::Entries, Section::Module, Section::Kernel];
+const SECTIONS: [Section; 7] = [
+    Section::Constants, Section::Records, Section::Entries, Section::Module, Section::Kernel,
+    Section::Ir, Section::States,
+];
 
 impl Section {
     fn of(code: u32) -> Option<Section> {
         SECTIONS.into_iter().find(|&s| s as u32 == code)
     }
     fn align(self) -> usize {
-        if self == Section::Entries { PAGE } else { ALIGN }
+        if matches!(self, Section::Entries | Section::Ir | Section::States) { PAGE } else { ALIGN }
     }
 }
 
@@ -224,7 +231,7 @@ fn write_image(out: &mut impl Write, header: &[u8], entries: &[Entry], sections:
 
 /// The path of the artifact with hash `hash` in the store `dir`.
 pub fn path(dir: &Path, hash: &Hash) -> PathBuf {
-    dir.join(format!("{}.leap", hex(hash)))
+    dir.join(format!("{}.oleap", hex(hash)))
 }
 
 pub fn hex(hash: &Hash) -> String {
@@ -480,7 +487,7 @@ impl Artifact {
         self.directory.entry(section).map_err(|e| format!("{}: {e}", self.path.display()))
     }
 
-    /// The bytes of `section`.
+    /// The bytes of `section`, requesting the whole section into page cache.
     pub fn section(&self, section: Section) -> Result<&[u8], String> {
         let e = self.entry(section)?;
         // Its caller reads it whole: one request for its pages, as the mapping reads no further than a fault.
@@ -491,15 +498,31 @@ impl Artifact {
         Ok(&self.map[e.offset..e.offset + e.len])
     }
 
+    /// The bytes of `section` without requesting the whole section into page cache (for sparse header/index reads).
+    pub fn section_lazy(&self, section: Section) -> Result<&[u8], String> {
+        let e = self.entry(section)?;
+        Ok(&self.map[e.offset..e.offset + e.len])
+    }
+
     /// Where `section` lies in the file, and its hash.
     pub fn place(&self, section: Section) -> Result<(usize, usize, Hash), String> {
         self.directory.place(section).map_err(|e| format!("{}: {e}", self.path.display()))
+    }
+
+    /// Whether the artifact contains `section`.
+    pub fn has_section(&self, section: Section) -> bool {
+        self.directory.has_section(section)
     }
 }
 
 impl Directory {
     fn entry(&self, section: Section) -> Result<&Entry, String> {
         self.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("no {section:?} section"))
+    }
+
+    /// Whether the directory contains `section`.
+    pub fn has_section(&self, section: Section) -> bool {
+        self.entries.iter().any(|e| e.section == section)
     }
 
     /// Where `section` lies in the artifact's file, and its hash.
@@ -561,9 +584,15 @@ mod tests {
     fn an_artifact_maps_back_to_its_header_and_sections() {
         let dir = std::env::temp_dir().join(format!("leap-artifact-test-{}", std::process::id()));
         let region = vec![3u8; 5000];
-        let sections: [(Section, &[u8]); 3] = [(Section::Constants, b"consts"), (Section::Entries, &region), (Section::Records, b"")];
+        let ir = vec![7u8; 100];
+        let states = vec![9u8; 64];
+        let sections: [(Section, &[u8]); 5] = [
+            (Section::Constants, b"consts"), (Section::Entries, &region), (Section::Records, b""),
+            (Section::Ir, &ir), (Section::States, &states),
+        ];
         let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
         assert_eq!(store(&dir, &header(), &manifest(), &sections).unwrap(), hash);
+        assert!(path(&dir, &hash).extension().is_some_and(|e| e == "oleap"));
         let a = Artifact::open(&dir, &hash).unwrap();
         a.verify().unwrap();
         assert_eq!(a.header, header());
@@ -571,7 +600,14 @@ mod tests {
         assert_eq!(a.section(Section::Constants).unwrap(), b"consts");
         assert_eq!(a.section(Section::Entries).unwrap(), &region[..]);
         assert_eq!(a.section(Section::Records).unwrap(), b"");
+        assert_eq!(a.section(Section::Ir).unwrap(), &ir[..]);
+        assert_eq!(a.section(Section::States).unwrap(), &states[..]);
         assert_eq!(a.place(Section::Entries).unwrap().0 % PAGE, 0);
+        assert_eq!(a.place(Section::Ir).unwrap().0 % PAGE, 0);
+        assert_eq!(a.place(Section::States).unwrap().0 % PAGE, 0);
+        assert!(a.has_section(Section::Ir));
+        assert!(a.has_section(Section::States));
+        assert!(!a.has_section(Section::Module));
         assert!(a.section(Section::Module).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -378,7 +378,7 @@ impl<C: Core> Elab<C> {
         let attempt = (|| -> R<_> {
             let mut out = None;
             for p in clique {
-                if self.m.env().get(p.name).is_some() { continue; }
+                if self.m.env_get(p.name).is_some() { continue; }
                 let value = self.mk_sorry(p.ty, true)?;
                 let kind = if p.kind == DeclKind::Theorem { DeclKind::Theorem } else { DeclKind::Abbrev };
                 let q = PreDef { value, kind, ..p.clone() };

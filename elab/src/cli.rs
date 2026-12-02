@@ -756,10 +756,6 @@ fn print_version(as_lake: bool) {
 }
 
 fn dispatch(args: &[String], as_lake: bool) -> i32 {
-    // The command line is never a lane of a build. A lane's variables here come from a lane whose Lean code started
-    // it, and the builds it starts (a program's `--run-main`, a file's build) would join that build's lanes.
-    // SAFETY: the command line's process has one thread here.
-    for v in crate::build::recovery::LANE_VARIABLES { unsafe { std::env::remove_var(v) }; }
     if args.is_empty() {
         print_leap_help();
         return 0;
@@ -1705,6 +1701,7 @@ fn build_standalone_file(
     std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
     let out = temp.path().join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    own_build(&mut build);
     build
         .arg("build")
         .arg("--plan")
@@ -2154,6 +2151,7 @@ impl Workspace {
                 log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
+            own_build(&mut build);
             let targets: Vec<&str> = modules.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
             build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(base).arg(out);
             if targets.len() > 16 {
@@ -3344,6 +3342,7 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
     std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the program's plan");
     let out = work.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    own_build(&mut build);
     build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg(module).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
     quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"));
     let built = built_modules(&out);
@@ -3366,6 +3365,11 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
 fn quiet_build(build: &mut Command, out: &Path, log: &Path) {
     check_received_signal();
     prepare_managed_child(build);
+    // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
+    // (for example `options::resolve` -> `lake_options` during a checkpointed dependency run); isolate it
+    // from any outer build's lane/checkpoint/recovery variables so it never joins the outer build's store.
+    for v in crate::build::recovery::LANE_VARIABLES { build.env_remove(v); }
+    build.env("LEAP_BUILD_LANES", "1");
     let log_file = std::fs::File::create(log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
@@ -3405,6 +3409,13 @@ fn built_modules(out: &Path) -> Vec<(String, crate::artifact::Hash)> {
     }).collect()
 }
 
+/// `cmd`, a build of leap's own that this process starts, as a build of its own: without the variables that make a
+/// process a lane of a build (`recovery::LANE_VARIABLES`), which this process may have, as a lane or as a build over a
+/// dependency run's checkpoint store, and which would make the started build join that build.
+fn own_build(cmd: &mut Command) {
+    for v in crate::build::recovery::LANE_VARIABLES { cmd.env_remove(v); }
+}
+
 /// Module `module`'s `main` run from the dependency set `set` with the arguments `args` in the directory `cwd`, as its
 /// executable `app` runs (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it
 /// (`--run-main`), `module` from its artifact, with the environment variables `env` and no stock file
@@ -3425,6 +3436,7 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
     std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
     let out = dir.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    own_build(&mut build);
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
         .arg("--run-main").args(args).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
     quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"));
@@ -4156,6 +4168,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
             // Build ONLY the imported modules (never the open file itself) via a child `leap` build
             // so any build failure cannot abort the worker process and progress streams live.
             let mut cmd = Command::new(std::env::current_exe().expect("current exe"));
+            own_build(&mut cmd);
             cmd.arg("-d")
                 .arg(&ws.dir)
                 .arg("build")
@@ -4417,9 +4430,9 @@ mod tests {
 
         let tmp = super::TempDir::new("leap-cache-clean-test");
         let tc_file = tmp.path().join("toolchains/v4.35.0/modules.txt");
-        let art_file = tmp.path().join("artifacts/aa/bb.leap");
-        let kept_file = tmp.path().join("artifacts/aa/cc.leap");
-        let set_file = tmp.path().join("sets/xyz/bb.leap");
+        let art_file = tmp.path().join("artifacts/aa/bb.oleap");
+        let kept_file = tmp.path().join("artifacts/aa/cc.oleap");
+        let set_file = tmp.path().join("sets/xyz/bb.oleap");
         let other_file = tmp.path().join("snapshots/s/modules.txt");
         for f in [&tc_file, &art_file, &set_file, &other_file] {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();

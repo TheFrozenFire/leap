@@ -47,7 +47,7 @@ impl<C: Core> Elab<C> {
     /// The recursor of `ind` with its counts: parameters, motives, minor premises and indices.
     fn recursor(&mut self, ind: Name) -> R<(Const, usize, usize, usize, usize)> {
         let rec_name = self.m.st().names.str(ind, "rec");
-        let Some(rec) = self.m.env().get(rec_name).cloned() else {
+        let Some(rec) = self.m.env_get(rec_name).cloned() else {
             return err(format!("unknown recursor of '{}'", self.m.st_ref().names.display(ind)));
         };
         let Kind::Rec { nparams, nmotives, nminors, nindices, .. } = rec.kind else { unreachable!("a recursor") };
@@ -57,7 +57,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `isCasesOnViaProjs`: `ind` is a structure-like proposition (one constructor, no indices, not
     /// recursive) that eliminates into every universe, so its fields are proofs its projections give.
     fn is_cases_on_via_projs(&mut self, ind: Name) -> R<bool> {
-        let Some(c) = self.m.env().get(ind).cloned() else { return Ok(false) };
+        let Some(c) = self.m.env_get(ind).cloned() else { return Ok(false) };
         let Kind::Induct { nindices, ctors, is_rec, .. } = c.kind else { return Ok(false) };
         if ctors.len() != 1 || nindices != 0 || is_rec {
             return Ok(false);
@@ -67,15 +67,15 @@ impl<C: Core> Elab<C> {
         }
         // Large elimination: the recursor has a universe of its own for the motive.
         let rec_name = self.m.st().names.str(ind, "rec");
-        Ok(self.m.env().get(rec_name).is_some_and(|r| r.lparams.len() > c.lparams.len()))
+        Ok(self.m.env_get(rec_name).is_some_and(|r| r.lparams.len() > c.lparams.len()))
     }
 
     /// Lean's `mkCasesOnViaProjs?`: `I.casesOn` of a structure-like proposition, its minor premise applied to the
     /// projections of the major premise; parameters, motive, major premise, minor premise.
     fn mk_cases_on_via_projs(&mut self, ind: Name) -> R<Const> {
         let (rec, np, _, _, _) = self.recursor(ind)?;
-        let Some(Kind::Induct { ctors, .. }) = self.m.env().get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
-        let Some(Kind::Ctor { nfields, .. }) = self.m.env().get(ctors[0]).map(|c| c.kind.clone()) else { unreachable!("a constructor") };
+        let Some(Kind::Induct { ctors, .. }) = self.m.env_get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
+        let Some(Kind::Ctor { nfields, .. }) = self.m.env_get(ctors[0]).map(|c| c.kind.clone()) else { unreachable!("a constructor") };
         let lctx = self.m.lctx();
         let mut xs = Vec::new();
         let mut t = rec.ty;
@@ -123,7 +123,7 @@ impl<C: Core> Elab<C> {
             return self.mk_cases_on_via_projs(ind);
         }
         let (rec, np, nmotives, nminors, nindices) = self.recursor(ind)?;
-        let Some(Kind::Induct { ctors, .. }) = self.m.env().get(ind).map(|c| c.kind.clone()) else {
+        let Some(Kind::Induct { ctors, .. }) = self.m.env_get(ind).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
         let lctx = self.m.lctx();
@@ -175,7 +175,7 @@ impl<C: Core> Elab<C> {
                 rec_minors.push(lam);
                 continue;
             }
-            let nfields = match self.m.env().get(ctors[cidx]).map(|c| c.kind.clone()) {
+            let nfields = match self.m.env_get(ctors[cidx]).map(|c| c.kind.clone()) {
                 Some(Kind::Ctor { nfields, .. }) => nfields as usize,
                 _ => return err("not a constructor"),
             };
@@ -255,13 +255,13 @@ impl<C: Core> Elab<C> {
     /// value through `casesOn`, the literal `0` with one constructor; none for a proposition or a type that
     /// eliminates only into propositions.
     pub fn mk_ctor_idx(&mut self, ind: Name) -> R<Option<Const>> {
-        let Some(c) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Some(c) = self.m.env_get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = c.kind.clone() else { return err("not an inductive type") };
         if self.type_former_level(c.ty)? == Some(crate::level::LevelStore::ZERO) {
             return Ok(None);
         }
         let cases_on = self.m.st().names.str(ind, "casesOn");
-        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        let Some(cases) = self.m.env_get(cases_on).cloned() else { return err("casesOn first") };
         if cases.lparams.len() <= c.lparams.len() {
             return Ok(None);
         }
@@ -298,8 +298,8 @@ impl<C: Core> Elab<C> {
             args.extend(&xs[np..]);
             args.push(x);
             for &ctor in &ctors {
-                let Some(Kind::Ctor { cidx, nfields, .. }) = self.m.env().get(ctor).map(|k| k.kind.clone()) else { unreachable!("a constructor") };
-                let cty = self.m.env().get(ctor).map(|k| k.ty).expect("a constructor");
+                let Some(Kind::Ctor { cidx, nfields, .. }) = self.m.env_get(ctor).map(|k| k.kind.clone()) else { unreachable!("a constructor") };
+                let cty = self.m.env_get(ctor).map(|k| k.ty).expect("a constructor");
                 let cty = self.m.st().instantiate_lparams(cty, &c.lparams, &us);
                 let inner = self.m.lctx();
                 let cty = self.instantiate_forall(cty, &xs[..np])?;
@@ -449,13 +449,13 @@ impl<C: Core> Elab<C> {
     /// (`casesOn` for the constructor `I.ctorIdx` says) and each constructor's `C.elim`; nothing otherwise.
     pub fn mk_ctor_elims(&mut self, ind: Name) -> R<Vec<Const>> {
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
-        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Some(info) = self.m.env_get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
-        if self.m.env().get(ctor_idx).is_none() || ctors.len() <= 1 {
+        if self.m.env_get(ctor_idx).is_none() || ctors.len() <= 1 {
             return Ok(Vec::new());
         }
         let cases_on = self.m.st().names.str(ind, "casesOn");
-        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        let Some(cases) = self.m.env_get(cases_on).cloned() else { return err("casesOn first") };
         if cases.lparams.len() <= info.lparams.len() {
             return Ok(Vec::new());
         }
@@ -694,7 +694,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkNoConfusionCtorArg`: `fun params fields params' fields' => (f₁ = f₁' → … → P)` over the
     /// constructor's non-proof fields, with `HEq` where their types differ.
     fn no_confusion_ctor_arg(&mut self, ctor: Name, p: Expr) -> R<Expr> {
-        let Some(c) = self.m.env().get(ctor).cloned() else { return err("not a constructor") };
+        let Some(c) = self.m.env_get(ctor).cloned() else { return err("not a constructor") };
         let Kind::Ctor { nparams, .. } = c.kind else { return err("not a constructor") };
         let lctx = self.m.lctx();
         let (xs1, t1) = self.telescope_n(c.ty, nparams as usize, false)?;
@@ -750,15 +750,15 @@ impl<C: Core> Elab<C> {
     /// `casesOn` on `x`, then on `y` (or, with more than two constructors and their `elim`s, a test of
     /// `ctorIdx y`), `(field equalities → P) → P` for equal constructors, `P` otherwise.
     pub fn mk_no_confusion_type(&mut self, ind: Name) -> R<Const> {
-        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Some(info) = self.m.env_get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let (np, ni) = (nparams as usize, nindices as usize);
         let elim_name = self.m.st().names.str(ind, "ctorElim");
         let linear = self.m.opts().backward_linear_no_confusion_type
             && ctors.len() > 2
-            && self.m.env().get(elim_name).is_some();
+            && self.m.env_get(elim_name).is_some();
         let cases_on = self.m.st().names.str(ind, "casesOn");
-        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        let Some(cases) = self.m.env_get(cases_on).cloned() else { return err("casesOn first") };
         let lv = self.lparam_levels(&cases);
         let (v, us) = (lv[0], lv[1..].to_vec());
         let sv = self.m.st().lv.succ(v);
@@ -897,7 +897,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `isEnumType`: a safe non-recursive type, not a proposition, without parameters, indices or fields,
     /// with constructors.
     pub fn is_enum_type(&mut self, ind: Name) -> bool {
-        let Some(c) = self.m.env().get(ind).cloned() else { return false };
+        let Some(c) = self.m.env_get(ind).cloned() else { return false };
         let Kind::Induct { nparams, nindices, ctors, is_rec, all, .. } = c.kind else { return false };
         if is_rec || c.unsafe_ || nparams != 0 || nindices != 0 || ctors.is_empty() || all.len() != 1 {
             return false;
@@ -905,7 +905,7 @@ impl<C: Core> Elab<C> {
         if matches!(self.m.st_ref().get(c.ty), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
             return false;
         }
-        ctors.iter().all(|&k| matches!(self.m.env().get(k).map(|c| &c.kind), Some(Kind::Ctor { nfields: 0, .. })))
+        ctors.iter().all(|&k| matches!(self.m.env_get(k).map(|c| &c.kind), Some(Kind::Ctor { nfields: 0, .. })))
     }
 }
 
@@ -915,7 +915,7 @@ impl<C: Core> Elab<C> {
     /// `ctorIdx` (`P → P` with one constructor) and `noConfusion` by `noConfusionEnum` (`fun p => p`), each at a fresh
     /// universe `v` of its own before the type's.
     pub fn mk_no_confusion_enum(&mut self, ind: Name) -> R<(Const, Const)> {
-        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Some(info) = self.m.env_get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let us = self.lparam_levels(&info);
         let vn = self.macro_scoped("v");
@@ -1049,11 +1049,11 @@ impl<C: Core> Elab<C> {
     /// equal), by `casesOn` on `x` at the diagonal, each constructor's case applying its continuation to `rfl`s,
     /// and the equations substituted.
     pub fn mk_no_confusion_const(&mut self, ind: Name) -> R<Const> {
-        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Some(info) = self.m.env_get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let (np, ni) = (nparams as usize, nindices as usize);
         let cases_on = self.m.st().names.str(ind, "casesOn");
-        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        let Some(cases) = self.m.env_get(cases_on).cloned() else { return err("casesOn first") };
         let lv = self.lparam_levels(&cases);
         let us = lv[1..].to_vec();
         let nct = self.m.st().names.str(ind, "noConfusionType");
@@ -1146,18 +1146,18 @@ impl<C: Core> Elab<C> {
     /// (field equalities → P) → P`, by `I.noConfusion` at `rfl` parameters; with the arity and the number of
     /// field equations of its record.
     pub fn mk_no_confusion_ctors(&mut self, ind: Name) -> R<Vec<(Const, u32, u32)>> {
-        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Some(info) = self.m.env_get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let ni = nindices as usize;
         let rec_name = self.m.st().names.str(ind, "rec");
-        let Some(rec) = self.m.env().get(rec_name).cloned() else { return err("unknown recursor") };
+        let Some(rec) = self.m.env_get(rec_name).cloned() else { return err("unknown recursor") };
         let lv = self.lparam_levels(&rec);
         let (v, us) = (lv[0], lv[1..].to_vec());
         let nc = self.m.st().names.str(ind, "noConfusion");
         let ncc = self.m.st().cnst(nc, &lv);
         let mut out = Vec::new();
         for &ctor in &ctors {
-            let Some(cinfo) = self.m.env().get(ctor).cloned() else { return err("not a constructor") };
+            let Some(cinfo) = self.m.env_get(ctor).cloned() else { return err("not a constructor") };
             let Kind::Ctor { nparams, nfields, .. } = cinfo.kind else { return err("not a constructor") };
             if nfields == 0 {
                 continue;
@@ -1301,7 +1301,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
     let mut inds = Vec::new();
     for i in 0..n {
         let c = Name(i);
-        if matches!(e.m.env().get(c).map(|k| &k.kind), Some(Kind::Induct { .. })) {
+        if matches!(e.m.env_get(c).map(|k| &k.kind), Some(Kind::Induct { .. })) {
             inds.push(c);
         }
     }
@@ -1325,18 +1325,20 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 }
             };
             let sn = e.m.st().names.str(ind, "ctorElim");
-            if ours.is_empty() && e.m.env().get(sn).is_some() {
+            if ours.is_empty() && e.m.env_get(sn).is_some() {
                 missing += 1;
             }
             for c in ours {
-                let Some(stock) = e.m.env().get(c.name).cloned() else {
+                let Some(stock) = e.m.env_get(c.name).cloned() else {
                     missing += 1;
                     continue;
                 };
+                let cv = e.m.const_value(&c);
+                let sv = e.m.const_value(&stock);
                 let ok = c.lparams == stock.lparams
                     && super::predef::dev::alpha_eq_levels(e, c.ty, stock.ty, &mut Default::default())
                     && same_binders(e, c.ty, stock.ty)
-                    && matches!((c.value(), stock.value()), (Some(a), Some(b)) if super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()));
+                    && matches!((cv, sv), (Some(a), Some(b)) if super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()));
                 if ok {
                     same += 1;
                 } else {
@@ -1345,7 +1347,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                         eprintln!("ctorElim {}: differs", e.m.st_ref().names.display(c.name));
                         eprintln!("  ours:  {}", crate::pp::pp(&e.m, c.ty, 30));
                         eprintln!("  stock: {}", crate::pp::pp(&e.m, stock.ty, 30));
-                        if let (Some(a), Some(b)) = (c.value(), stock.value()) {
+                        if let (Some(a), Some(b)) = (cv, sv) {
                             eprintln!("  ours  := {}", crate::pp::pp(&e.m, a, 30));
                             eprintln!("  stock := {}", crate::pp::pp(&e.m, b, 30));
                         }
@@ -1363,7 +1365,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 continue;
             }
             let nc = e.m.st().names.str(ind, "noConfusion");
-            if e.is_enum_type(ind) || e.m.env().get(nc).is_none() {
+            if e.is_enum_type(ind) || e.m.env_get(nc).is_none() {
                 continue;
             }
             e.reset();
@@ -1378,14 +1380,16 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 }
             };
             for (c, _, _) in ours {
-                let Some(stock) = e.m.env().get(c.name).cloned() else {
+                let Some(stock) = e.m.env_get(c.name).cloned() else {
                     missing += 1;
                     continue;
                 };
+                let cv = e.m.const_value(&c);
+                let sv = e.m.const_value(&stock);
                 let ok = c.lparams == stock.lparams
                     && super::predef::dev::alpha_eq_levels(e, c.ty, stock.ty, &mut Default::default())
                     && same_binders(e, c.ty, stock.ty)
-                    && matches!((c.value(), stock.value()), (Some(a), Some(b)) if super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()));
+                    && matches!((cv, sv), (Some(a), Some(b)) if super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()));
                 if ok {
                     same += 1;
                 } else {
@@ -1394,7 +1398,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                         eprintln!("ctor noConfusion {}: differs", e.m.st_ref().names.display(c.name));
                         eprintln!("  ours:  {}", crate::pp::pp(&e.m, c.ty, 30));
                         eprintln!("  stock: {}", crate::pp::pp(&e.m, stock.ty, 30));
-                        if let (Some(a), Some(b)) = (c.value(), stock.value()) {
+                        if let (Some(a), Some(b)) = (cv, sv) {
                             eprintln!("  ours  := {}", crate::pp::pp(&e.m, a, 30));
                             eprintln!("  stock := {}", crate::pp::pp(&e.m, b, 30));
                         }
@@ -1412,7 +1416,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 continue;
             }
             let sn = e.m.st().names.str(ind, which);
-            let Some(stock) = e.m.env().get(sn).cloned() else {
+            let Some(stock) = e.m.env_get(sn).cloned() else {
                 absent += 1;
                 continue;
             };
@@ -1466,11 +1470,12 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                     continue;
                 }
             };
-            let sv = stock.value();
+            let ov = e.m.const_value(&ours);
+            let sv = e.m.const_value(&stock);
             let ok = ours.lparams == stock.lparams
                 && super::predef::dev::alpha_eq_levels(e, ours.ty, stock.ty, &mut Default::default())
                 && same_binders(e, ours.ty, stock.ty)
-                && match (ours.value(), sv) {
+                && match (ov, sv) {
                     (Some(a), Some(b)) => super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()),
                     _ => false,
                 };
@@ -1482,7 +1487,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                     eprintln!("{which} {}: differs", e.m.st_ref().names.display(ind));
                     eprintln!("  ours:  {}", crate::pp::pp(&e.m, ours.ty, 30));
                     eprintln!("  stock: {}", crate::pp::pp(&e.m, stock.ty, 30));
-                    if let (Some(a), Some(b)) = (ours.value(), sv) {
+                    if let (Some(a), Some(b)) = (ov, sv) {
                         eprintln!("  ours  := {}", crate::pp::pp(&e.m, a, 30));
                         eprintln!("  stock := {}", crate::pp::pp(&e.m, b, 30));
                     }

@@ -27,8 +27,8 @@ fn deps_under(m: &Meta, target: Name, es: &[Expr]) -> Vec<Name> {
             match m.st.get(e) {
                 E::Const(c, _) => {
                     if c != target && under_target(&m.st.names, target, c) && !out.contains(&c) {
-                        let Some(k) = m.env.get(c) else { continue };
-                        let (ty, v) = (k.ty, k.value());
+                        let Some(k) = m.env.get(&m.st, c) else { continue };
+                        let (ty, v) = (k.ty, m.env.value(&m.st, k));
                         visit(m, target, ty, out, seen);
                         if let Some(v) = v {
                             visit(m, target, v, out, seen);
@@ -63,7 +63,7 @@ pub fn lines(m: &mut Meta, out: &str) {
     let mut sunfolds: rustc_hash::FxHashMap<Name, Expr> = Default::default();
     for &n in &names {
         let su = m.st.names.str(n, "_sunfold");
-        if let Some(v) = m.env.get(su).and_then(|c| c.value()) {
+        if let Some(v) = m.env.get(&m.st, su).and_then(|c| m.env.value(&m.st, c)) {
             sunfolds.insert(n, v);
         }
     }
@@ -72,7 +72,7 @@ pub fn lines(m: &mut Meta, out: &str) {
     for n in names {
         let su = m.st.names.str(n, "_sunfold");
         let f = m.st.names.str(n, "_f");
-        let Some(v) = m.env.get(su).and_then(|c| c.value()) else { continue };
+        let Some(v) = m.env.get(&m.st, su).and_then(|c| m.env.value(&m.st, c)) else { continue };
         // A mutual block appears once, under its first member.
         let group = structural_group(n, &mut |c| sunfolds.get(&c).copied(), &m.st);
         if group.iter().any(|&g| m.st.names.display(g) < m.st.names.display(n)) {
@@ -80,9 +80,9 @@ pub fn lines(m: &mut Meta, out: &str) {
         }
         let mut aux = Vec::new();
         for &g in &group {
-            let ty = m.env.get(g).map(|c| c.ty).unwrap();
+            let ty = m.env.get(&m.st, g).map(|c| c.ty).unwrap();
             let gsu = m.st.names.str(g, "_sunfold");
-            let gv = m.env.get(gsu).and_then(|c| c.value()).unwrap();
+            let gv = m.env.get(&m.st, gsu).and_then(|c| m.env.value(&m.st, c)).unwrap();
             if g != n {
                 aux.push(g);
             }
@@ -92,7 +92,7 @@ pub fn lines(m: &mut Meta, out: &str) {
                 }
             }
             let gf = m.st.names.str(g, "_f");
-            if m.env.get(gf).is_some() {
+            if m.env.contains(gf) {
                 aux.push(gf);
             }
             aux.push(gsu);
@@ -126,7 +126,7 @@ pub fn lines(m: &mut Meta, out: &str) {
         let mut ok = true;
         for &g in &group {
             let ed = m.st.names.str(g, "eq_def");
-            let (Some(c), Some(eq)) = (m.env.get(g), m.env.get(ed)) else {
+            let (Some(c), Some(eq)) = (m.env.get(&m.st, g), m.env.get(&m.st, ed)) else {
                 ok = false;
                 break;
             };
@@ -148,7 +148,7 @@ pub fn lines(m: &mut Meta, out: &str) {
         // The unfolding equations Lean proves eagerly.
         for &g in group.iter().chain(std::iter::once(&head)) {
             let ed = m.st.names.str(g, "eq_def");
-            if m.env.get(ed).is_some() && !aux.contains(&ed) {
+            if m.env.contains(ed) && !aux.contains(&ed) {
                 aux.push(ed);
             }
         }
@@ -169,16 +169,16 @@ pub fn lines(m: &mut Meta, out: &str) {
     let mut partials: Vec<Name> = Vec::new();
     for i in 0..m.st.names.len() as u32 {
         let n = Name(i);
-        if matches!(m.env.get(n).map(|c| &c.kind), Some(Kind::Opaque { .. })) {
+        if matches!(m.env.get(&m.st, n).map(|c| &c.kind), Some(Kind::Opaque { .. })) {
             let ur = m.st.names.str(n, "_unsafe_rec");
-            if m.env.get(ur).is_some() {
+            if m.env.contains(ur) {
                 partials.push(n);
             }
         }
     }
     partials.sort_by_key(|&n| m.st.names.display(n));
     for n in partials {
-        let ty = m.env.get(n).unwrap().ty;
+        let ty = m.env.get(&m.st, n).unwrap().ty;
         let aux: Vec<serde_json::Value> = deps_under(m, n, &[ty]).iter().map(|&a| crate::run::name_json(&m.st.names, a)).collect();
         let line = serde_json::json!({
             "module": "dev",
@@ -216,7 +216,7 @@ impl<C: Core> Elab<C> {
             super::fun_ind::RecEqnInfo::Wf { decl_names, non_rec, .. } => (decl_names.clone(), Some(*non_rec)),
             super::fun_ind::RecEqnInfo::Structural { decl_names, .. } => (decl_names.clone(), None),
         };
-        if self.m.find(target).and_then(|c| c.value()).is_none() {
+        if !self.m.find(target).is_some_and(|c| c.has_value()) {
             let hints = self.regular_hints(d.value);
             self.add_realized(crate::env::Const { name: target, lparams: d.lparams.clone(), ty: d.ty, kind: Kind::Def { value: d.value, hints, all: Block::Alone, partial: false }, unsafe_: false });
         }
@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
         for &f in &fns {
             for s in suffixes {
                 let n = self.m.st().names.str(f, s);
-                if self.m.env().get(n).is_some() {
+                if self.m.env_get(n).is_some() {
                     stock.push(n);
                 }
             }
@@ -242,13 +242,13 @@ impl<C: Core> Elab<C> {
             let shown = self.m.st_ref().names.display(n);
             let ours = self.m.find(n).cloned();
             self.m.set_hidden(hidden);
-            let theirs = self.m.env().get(n).cloned().unwrap();
+            let theirs = self.m.env_get(n).cloned().unwrap();
             match (r, ours) {
                 (Err(e), _) => eprintln!("funind-check {shown}: failed: {}", &format!("{e:?}")[..format!("{e:?}").len().min(300)]),
                 (Ok(_), None) => eprintln!("funind-check {shown}: failed: not made"),
                 (Ok(_), Some(c)) => {
                     let same = alpha_eq(self.m.st_ref(), c.ty, theirs.ty, &mut rustc_hash::FxHashSet::default()) && c.lparams == theirs.lparams;
-                    let checks = match c.value() {
+                    let checks = match self.m.const_value(&c) {
                         Some(v) => self.m.infer(v).and_then(|t| self.m.is_def_eq(t, c.ty)).unwrap_or(false),
                         None => false,
                     };
@@ -270,7 +270,7 @@ impl<C: Core> Elab<C> {
                         for g in fns.clone() {
                             let eq = self.eq_like_name(g, "eq_def");
                             let ours = self.m.find(eq).map(|k| k.ty);
-                            let stock = self.m.env().get(eq).map(|k| k.ty);
+                            let stock = self.m.env_get(eq).map(|k| k.ty);
                             if let (Some(a), Some(b)) = (ours, stock)
                                 && !alpha_eq(self.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
                             {
@@ -295,7 +295,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.aux_decls.iter().find(|a| a.name == *non_rec).map(|a| a.value)
         };
-        let stock = self.m.env().get(*non_rec).and_then(|k| k.value());
+        let stock = self.m.env_get(*non_rec).and_then(|k| self.m.const_value(k));
         let (Some(a), Some(b)) = (ours, stock) else { return true };
         let fix_of = |st: &crate::env::Store, mut e: Expr| {
             while let E::Lam(_, _, _, b) = st.get(e) {
@@ -376,7 +376,7 @@ impl<C: Core> Elab<C> {
             termination: TerminationHints::none(),
         };
         let ur = self.m.st().names.str(target, "_unsafe_rec");
-        if let (Kind::Opaque { .. }, Some(v)) = (&f.kind, self.m.find(ur).and_then(|u| u.value())) {
+        if let (Kind::Opaque { .. }, Some(v)) = (&f.kind, self.m.find(ur).and_then(|u| self.m.const_value(u))) {
             // A `partial` definition: its compiled `_unsafe_rec` is the pre-definition, recursive calls renamed.
             let value = self.m.st().replace(v, &mut |st, e, _| match st.get(e) {
                 E::Const(c, us) if c == ur => Some(st.cnst_l(target, us)),
@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
                 return None;
             }
             let su = me.m.st().names.str(c, "_sunfold");
-            me.m.find(su).and_then(|k| k.value())
+            me.m.find(su).and_then(|k| me.m.const_value(k))
         };
         let mut sus: rustc_hash::FxHashMap<Name, Expr> = Default::default();
         let mut todo = vec![target];
@@ -426,7 +426,8 @@ impl<C: Core> Elab<C> {
         let mut group = structural_group(target, &mut |c| sus.get(&c).copied(), self.m.st_ref());
         if group.len() > 1 {
             let fs: Vec<Name> = group.iter().map(|&g| self.m.st().names.str(g, "_f")).collect();
-            let order = self.used_among(f.value().ok_or_else(|| crate::meta::Ex::Error("target without value".into()))?, &fs);
+            let fv = self.m.const_value(&f).ok_or_else(|| crate::meta::Ex::Error("target without value".into()))?;
+            let order = self.used_among(fv, &fs);
             let mut keyed: Vec<(usize, Name)> = group.iter().zip(&fs).map(|(&g, gf)| (order.iter().position(|o| o == gf).unwrap_or(usize::MAX), g)).collect();
             keyed.sort_by_key(|&(k, _)| k);
             group = keyed.into_iter().map(|(_, g)| g).collect();
@@ -457,7 +458,7 @@ impl<C: Core> Elab<C> {
         // Stock's `_f` helper of structural recursion is the pre-definition's functional without
         // `abstractNestedProofs`: the proofs it mentions were abstracted before.
         let f_name = self.m.st().names.str(target, "_f");
-        if let Some(fv) = self.m.env().get(f_name).and_then(|k| k.value()) {
+        if let Some(fv) = self.m.env_get(f_name).and_then(|k| self.m.const_value(k)) {
             let st = self.m.st_ref();
             let mut todo = vec![fv];
             let mut seen = rustc_hash::FxHashSet::default();
@@ -522,7 +523,7 @@ impl<C: Core> Elab<C> {
                         && is_proof(self, &k)
                         && !proofs.iter().any(|p| p.name == c)
                     {
-                        todo.push(k.value().unwrap());
+                        todo.push(self.m.const_value(&k).unwrap());
                         proofs.push(k);
                     }
                 }
@@ -533,16 +534,16 @@ impl<C: Core> Elab<C> {
                 _ => {}
             }
         }
-        let names: Vec<Name> = proofs.iter().map(|c| c.name).collect();
+        let proof_vals: Vec<(Name, Vec<Name>, Expr)> = proofs.iter().map(|p| (p.name, p.lparams.clone(), self.m.const_value(p).unwrap())).collect();
+        let names: Vec<Name> = proof_vals.iter().map(|(n, _, _)| *n).collect();
         let mut value = value;
         while self.mentions_any(value, &names) {
             value = self.m.st().replace(value, &mut |st, e, _| {
                 let (h, args) = st.app_args(e);
                 let E::Const(c, us) = st.get(h) else { return None };
-                let p = proofs.iter().find(|p| p.name == c)?;
-                let v = p.value().unwrap();
+                let (_, lparams, v) = proof_vals.iter().find(|(n, _, _)| *n == c)?;
                 let us = st.lv.list_get(us).to_vec();
-                let v = st.instantiate_lparams(v, &p.lparams, &us);
+                let v = st.instantiate_lparams(*v, lparams, &us);
                 Some(st.beta(v, &args))
             });
         }
@@ -569,7 +570,7 @@ impl<C: Core> Elab<C> {
             }
             members.sort_by_key(|&(i, _)| i);
         }
-        let Some(hv) = self.m.find(head).and_then(|c| c.value()) else { return err("unary function without value") };
+        let Some(hv) = self.m.find(head).and_then(|c| self.m.const_value(c)) else { return err("unary function without value") };
         let saved = self.m.lctx();
         let r = (|| {
             let (fixed, body) = self.lambda_telescope(hv);
@@ -651,7 +652,7 @@ impl<C: Core> Elab<C> {
     /// The unary function a well-founded definition's value calls (`_unary`, `_mutual`), or itself when its own
     /// value is the fixpoint.
     fn dev_wf_head(&mut self, c: Name) -> Option<Name> {
-        let v = self.m.find(c)?.value()?;
+        let v = self.m.find(c).and_then(|k| self.m.const_value(k))?;
         let mut b = v;
         while let E::Lam(_, _, _, x) = self.m.st_ref().get(b) {
             b = x;
@@ -666,7 +667,7 @@ impl<C: Core> Elab<C> {
 
     /// The position of a mutual block's function in the packing: the `PSum.inr`s around its argument.
     fn dev_wf_index(&mut self, c: Name) -> R<usize> {
-        let Some(v) = self.m.find(c).and_then(|k| k.value()) else { return err("no value") };
+        let Some(v) = self.m.find(c).and_then(|k| self.m.const_value(k)) else { return err("no value") };
         let mut b = v;
         while let E::Lam(_, _, _, x) = self.m.st_ref().get(b) {
             b = x;
@@ -742,7 +743,7 @@ impl<C: Core> Elab<C> {
                 .find(|&i| {
                     let others: Vec<Name> = names.iter().copied().filter(|&n| n != consts[i].name).collect();
                     let mut es = vec![consts[i].ty];
-                    es.extend(consts[i].value());
+                    es.extend(self.m.const_value(&consts[i]));
                     !es.iter().any(|&e| self.mentions_any(e, &others))
                 })
                 .expect("acyclic dependencies");
@@ -751,7 +752,7 @@ impl<C: Core> Elab<C> {
         for c in ordered {
             let (value, kind) = match c.kind {
                 Kind::Def { value, hints, .. } => (value, AuxKind::Def(hints)),
-                Kind::Thm { value, .. } => (value, AuxKind::Thm),
+                Kind::Thm { value, .. } => (self.m.thm_value(&value), AuxKind::Thm),
                 _ => return err("unexpected dependency kind"),
             };
             let mi = self.m.info().matchers.get(&c.name).cloned();
@@ -787,8 +788,9 @@ impl<C: Core> Elab<C> {
                     eprintln!("predef-dev: {} {what} has a free or meta variable", self.m.st_ref().names.display(n));
                 }
             }
-            let Some(c) = self.m.env().get(n).cloned() else { continue };
-            for (what, ours, stock) in [("type", Some(ty), Some(c.ty)), ("value", v, c.value())] {
+            let Some(c) = self.m.env_get(n).cloned() else { continue };
+            let cv = self.m.const_value(&c);
+            for (what, ours, stock) in [("type", Some(ty), Some(c.ty)), ("value", v, cv)] {
                 let (Some(a), Some(b)) = (ours, stock) else { continue };
                 if alpha_eq(self.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default()) {
                     continue;
@@ -826,7 +828,7 @@ fn deps_under_find<C: Core>(e: &mut Elab<C>, target: Name, es: &[Expr]) -> Vec<c
                 if c != target && under_target(&e.m.st_ref().names, target, c) && !deps.contains(&c) {
                     let k = e.m.find(c).cloned().expect("dependency");
                     stack.push(k.ty);
-                    stack.extend(k.value());
+                    stack.extend(e.m.const_value(&k));
                     deps.push(c);
                 }
             }
@@ -855,7 +857,7 @@ fn alpha_eq_proofs<C: Core>(e: &Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash
             us == vs
                 && is_proof(c)
                 && is_proof(d)
-                && match (e.m.find(c), e.m.env().get(d)) {
+                && match (e.m.find(c), e.m.env_get(d)) {
                     (Some(x), Some(y)) => alpha_eq(st, x.ty, y.ty, &mut rustc_hash::FxHashSet::default()),
                     _ => false,
                 }
@@ -969,7 +971,7 @@ fn under_target(names: &crate::name::Names, target: Name, c: Name) -> bool {
 
 /// The unary function a well-founded definition's value calls (`_unary`, `_mutual`), or itself.
 fn wf_head(m: &Meta, c: Name) -> Option<Name> {
-    let v = m.env.get(c)?.value()?;
+    let v = m.env.get(&m.st, c).and_then(|k| m.env.value(&m.st, k))?;
     let mut b = v;
     while let E::Lam(_, _, _, x) = m.st.get(b) {
         b = x;
@@ -990,7 +992,7 @@ pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
     let n = e.m.st_ref().names.len() as u32;
     for i in 0..n {
         let c = Name(i);
-        if e.m.env().get(c).is_none() || !e.m.st_ref().names.is_private(c) {
+        if e.m.env_get(c).is_none() || !e.m.st_ref().names.is_private(c) {
             continue;
         }
         let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
@@ -1028,7 +1030,7 @@ pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
                 continue;
             }
             let ours = e.m.find(names[k]).map(|c| c.ty);
-            let theirs = e.m.env().get(s).map(|c| c.ty);
+            let theirs = e.m.env_get(s).map(|c| c.ty);
             if let (Some(a), Some(b)) = (ours, theirs)
                 && !alpha_eq(e.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
             {
@@ -1056,7 +1058,7 @@ pub fn match_congr_check<C: Core>(e: &mut Elab<C>) {
     let n = e.m.st_ref().names.len() as u32;
     for i in 0..n {
         let c = Name(i);
-        if e.m.env().get(c).is_none() {
+        if e.m.env_get(c).is_none() {
             continue;
         }
         let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
@@ -1094,7 +1096,7 @@ pub fn match_congr_check<C: Core>(e: &mut Elab<C>) {
                 continue;
             }
             let ours = e.m.find(names[k]).map(|c| c.ty);
-            let stock_ty = e.m.env().get(s).map(|c| c.ty);
+            let stock_ty = e.m.env_get(s).map(|c| c.ty);
             if let (Some(a), Some(b)) = (ours, stock_ty)
                 && !alpha_eq(e.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
             {
@@ -1177,14 +1179,14 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
     let n = e.m.st_ref().names.len() as u32;
     for i in 0..n {
         let c = Name(i);
-        if e.m.env().get(c).is_none() {
+        if e.m.env_get(c).is_none() {
             continue;
         }
         let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
         let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
         // The definition the equation is about: the head of its left side.
-        let Some(d) = eq_lhs_head(e, e.m.env().get(c).unwrap().ty) else { continue };
-        if e.m.info().matchers.contains_key(&d) || !matches!(e.m.env().get(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
+        let Some(d) = eq_lhs_head(e, e.m.env_get(c).unwrap().ty) else { continue };
+        if e.m.info().matchers.contains_key(&d) || !matches!(e.m.env_get(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
             continue;
         }
         let v = stock.entry(d).or_default();
@@ -1206,7 +1208,7 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
                 Err(_) => e.m.st().names.str(n, part),
             };
         }
-        if let Some(t) = e.m.env().get(n).map(|k| k.ty) {
+        if let Some(t) = e.m.env_get(n).map(|k| k.ty) {
             eprintln!("{c} : {}", crate::pp::pp(&e.m, t, 40));
         }
     }
@@ -1230,7 +1232,7 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
                 eprintln!("ours:  {}", crate::pp::pp(&e.m, a, 40));
             }
             for &s in theirs {
-                if let Some(b) = e.m.env().get(s).map(|c| c.ty) {
+                if let Some(b) = e.m.env_get(s).map(|c| c.ty) {
                     eprintln!("stock: {}", crate::pp::pp(&e.m, b, 40));
                 }
             }
@@ -1244,7 +1246,7 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
         }
         let mut ok = true;
         for (k, (&a, &s)) in types.iter().zip(theirs).enumerate() {
-            let Some(b) = e.m.env().get(s).map(|c| c.ty) else { continue };
+            let Some(b) = e.m.env_get(s).map(|c| c.ty) else { continue };
             if !alpha_eq_levels(e, a, b, &mut rustc_hash::FxHashSet::default()) {
                 ok = false;
                 if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
@@ -1334,8 +1336,9 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
     let n = e.m.st_ref().names.len() as u32;
     for i in 0..n {
         let c = Name(i);
-        let Some(k) = e.m.env().get(c).cloned() else { continue };
-        let Kind::Thm { value, .. } = k.kind else { continue };
+        let Some(k) = e.m.env_get(c).cloned() else { continue };
+        let Kind::Thm { ref value, .. } = k.kind else { continue };
+        let value = e.m.thm_value(value);
         let mut inds: Vec<Name> = Vec::new();
         let mut stack = vec![value];
         let mut seen = rustc_hash::FxHashSet::default();
@@ -1358,7 +1361,7 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
             }
         }
         let Some(&ind) = inds.first() else { continue };
-        let Some(ity) = e.m.env().get(ind).map(|k| k.ty) else { continue };
+        let Some(ity) = e.m.env_get(ind).map(|k| k.ty) else { continue };
         let Ok(pred) = e.is_inductive_predicate(ity) else { continue };
         let name = e.m.st_ref().names.display(c);
         let root = name.split('.').next().unwrap_or("").to_string();
@@ -1377,7 +1380,7 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
     let mut fi: rustc_hash::FxHashMap<String, usize> = Default::default();
     for i in 0..n {
         let c = Name(i);
-        if e.m.env().get(c).is_none() {
+        if e.m.env_get(c).is_none() {
             continue;
         }
         if let Some(s) = e.m.st_ref().names.last_str(c)
@@ -1393,7 +1396,7 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
     if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
         for i in 0..n {
             let c = Name(i);
-            if e.m.env().get(c).is_none() {
+            if e.m.env_get(c).is_none() {
                 continue;
             }
             if let Some(s) = e.m.st_ref().names.last_str(c)

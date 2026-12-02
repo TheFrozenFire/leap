@@ -83,8 +83,8 @@ impl MatcherCache {
 
 /// Intern structural cache keys within one declaration. `ALPHA` ignores binder
 /// names and annotations, as Lean's synthesis caches do.
-#[derive(Default)]
-pub(super) struct ShapeKeys<const ALPHA: bool> {
+#[derive(Clone, Default)]
+pub(crate) struct ShapeKeys<const ALPHA: bool> {
     expr_keys: FxHashMap<Expr, Expr>,
     /// Canonical children identify a term even if it was copied to persistent storage.
     expr_nodes: FxHashMap<Node, Expr>,
@@ -97,9 +97,20 @@ pub(super) struct ShapeKeys<const ALPHA: bool> {
 }
 
 impl<const ALPHA: bool> ShapeKeys<ALPHA> {
+    pub(crate) fn clear(&mut self) {
+        self.expr_keys.clear();
+        self.expr_nodes.clear();
+        self.level_keys.clear();
+        self.level_nodes.clear();
+        self.level_lists.clear();
+        self.numeric_literals.clear();
+        self.string_literals.clear();
+        self.metadata_maps.clear();
+    }
+
     /// Choose the first current representative of each structural shape. The store may
     /// promote a closed term to persistent storage while this cache is live.
-    pub(super) fn key(&mut self, st: &Store, e: Expr) -> Expr {
+    pub(crate) fn key(&mut self, st: &Store, e: Expr) -> Expr {
         if let Some(&key) = self.expr_keys.get(&e) { return key; }
         let shape = match st.get(e) {
             E::App(f, a) => E::App(self.key(st, f), self.key(st, a)),
@@ -115,7 +126,17 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
                 let name = if ALPHA { Name::ANON } else { name };
                 E::Let(name, self.key(st, t), self.key(st, v), self.key(st, b), nd)
             }
-            E::Proj(name, index, arg) => E::Proj(name, index, self.key(st, arg)),
+            E::Proj(name, index, arg) => {
+                let index = match index {
+                    crate::expr::ProjIndex::Small(i) => crate::expr::ProjIndex::Small(i),
+                    crate::expr::ProjIndex::Big(id) => {
+                        let value = &st.ex.bignats[id as usize];
+                        let key = *self.numeric_literals.entry(value.clone()).or_insert(id);
+                        crate::expr::ProjIndex::Big(key)
+                    }
+                };
+                E::Proj(name, index, self.key(st, arg))
+            }
             E::Const(name, levels) => {
                 let ls: smallvec::SmallVec<[Level; 4]> = st.lv.list_get(levels).into();
                 let keys = ls.into_iter().map(|l| self.level_key(st, l)).collect();
@@ -228,5 +249,31 @@ mod tests {
             }
             cache.clear();
         }
+    }
+
+    #[test]
+    fn shape_keys_equate_local_and_lazily_persisted_terms() {
+        let mut st = Store::empty();
+        let f = st.names.of("Fintype");
+        let a = st.names.of("Nat");
+        let zero = st.lv.mk(LNode::Zero);
+        let us = st.lv.list(&[zero]);
+        let empty = st.lv.list(&[]);
+        let f_local = st.ex.intern(&st.lv, Node::of(E::Const(f, us)));
+        let a_local = st.ex.intern(&st.lv, Node::of(E::Const(a, empty)));
+        let app_local = st.ex.intern(&st.lv, Node::of(E::App(f_local, a_local)));
+        let mut keys = ShapeKeys::<true>::default();
+        let k_before = keys.key(&st, app_local);
+
+        // Simulate mid-declaration lazy constant decoding promoting the same leaves to persistent storage.
+        let p_zero = st.lv.intern_persisted_shared(LNode::Zero).unwrap();
+        let p_us = st.lv.intern_list_persisted_shared(&[p_zero]).unwrap();
+        let p_empty = st.lv.intern_list_persisted_shared(&[]).unwrap();
+        let f_persisted = st.ex.intern_persisted_shared(&st.lv, Node::of(E::Const(f, p_us))).unwrap();
+        let a_persisted = st.ex.intern_persisted_shared(&st.lv, Node::of(E::Const(a, p_empty))).unwrap();
+        assert_ne!(f_local, f_persisted);
+        let app_rebuilt = st.ex.intern(&st.lv, Node::of(E::App(f_persisted, a_persisted)));
+        assert_ne!(app_local, app_rebuilt);
+        assert_eq!(keys.key(&st, app_rebuilt), k_before);
     }
 }

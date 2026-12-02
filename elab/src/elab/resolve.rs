@@ -538,10 +538,10 @@ impl GlobalNames for EnvNames<'_> {
         self.names
     }
     fn contains(&mut self, n: Name) -> bool {
-        self.env.get(n).is_some()
+        self.env.contains(n)
     }
     fn has_decl(&self, n: Name) -> bool {
-        self.env.get(n).is_some()
+        self.env.contains(n)
     }
     fn is_protected(&self, n: Name) -> bool {
         self.info.is_some_and(|i| i.protected.contains(&n))

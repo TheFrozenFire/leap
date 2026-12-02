@@ -402,9 +402,9 @@ impl DiagnosticReader {
         let mut seen = FxHashSet::default();
         let auxiliary = self.auxiliary.iter().rev().filter(|entry| seen.insert(entry.constant.name)).filter_map(|entry| {
             let constant = entry.get(self.exporting)?.clone();
-            let export = match (self.module, entry.exported, constant.value()) {
+            let export = match (self.module, entry.exported, constant.has_value()) {
                 (false, _, _) => crate::modules::Exported::AsIs,
-                (true, crate::modules::Exported::Axiom, None) => crate::modules::Exported::AsIs,
+                (true, crate::modules::Exported::Axiom, false) => crate::modules::Exported::AsIs,
                 (_, export, _) => export,
             };
             Some(DiagnosticAuxiliary { matcher: self.matchers.get(&constant.name).cloned(), constant, export })

@@ -95,7 +95,7 @@ impl Meta {
     }
     pub fn instantiate_value(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
         let c = self.find(n)?;
-        let v = c.value()?;
+        let v = self.env.value(&self.st, c)?;
         if c.lparams.is_empty() {
             return Some(v);
         }
@@ -150,7 +150,7 @@ impl Meta {
         let ci = self.find(n)?;
         let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
             // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
-            let (v, ps) = (ci.value()?, ci.lparams.clone());
+            let (v, ps) = (self.env.value(&self.st, ci)?, ci.lparams.clone());
             let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
             if ps.len() != usv.len() {
                 return None;
@@ -852,8 +852,8 @@ impl Meta {
         if self.st.find_const(e, &mut |n| n == dite).is_none() {
             return e;
         }
-        let Some(c) = self.env.get(dite) else { return e };
-        let (v, ps) = (c.value().unwrap(), c.lparams.clone());
+        let Some(c) = self.env.get(&self.st, dite) else { return e };
+        let (v, ps) = (self.env.value(&self.st, c).unwrap(), c.lparams.clone());
         self.st.replace(e, &mut |st, x, _| match st.get(x) {
             E::Const(n, us) if n == dite => {
                 let usv: Vec<Level> = st.lv.list_get(us).to_vec();
@@ -1845,7 +1845,7 @@ mod tests {
             crate::modules::Exported::AsIs);
         let target = m.st.cnst(name, &[]);
         // The environment's copy of the value: `add_const` persists it.
-        let seven = m.find(name).and_then(|c| c.value()).expect("the definition's value");
+        let seven = m.find(name).and_then(|c| m.env.value(&m.st, c)).expect("the definition's value");
         let saved = m.info.red.clone();
         let at_reducible = |m: &mut Meta| {
             let t = std::mem::replace(&mut m.transparency, T::Reducible);
