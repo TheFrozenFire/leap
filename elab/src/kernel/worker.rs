@@ -449,10 +449,10 @@ impl BuildKernel {
                 let branch = w.branch.clone();
                 let env = Declarations::branch(env, branch.as_ref(), w.own_from);
                 w.kept.resolve(env);
-                let pending = w.kept.with_parked(env, pending);
-                let forms = w.kernel_forms(env, &pending);
+                let pending = w.kept.with_parked(st, env, pending);
+                let forms = w.kernel_forms(st, env, &pending);
                 let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-                let mut batch = w.kept.unchecked(&pending, env);
+                let mut batch = w.kept.unchecked(st, &pending, env);
                 batch.extend_from_slice(candidates);
                 if batch.is_empty() {
                     return Ok(());
@@ -461,7 +461,7 @@ impl BuildKernel {
                 w.request(&Request::Tentative(Writer::transport_in(st, env.env, &batch), mutual, budget));
                 w.done_unless(limits.cancelled)?;
                 w.kept.remove_replayed(env, &pending);
-                w.kept.add_layer(env, &batch);
+                w.kept.add_layer(st, env, &batch);
                 Ok(())
             }
             #[cfg(test)]
@@ -485,10 +485,10 @@ impl BuildKernel {
                 w.finish()?;
                 let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
                 w.kept.resolve(env);
-                let pending = w.kept.with_parked(env, pending);
-                let forms = w.kernel_forms(env, &pending);
+                let pending = w.kept.with_parked(st, env, pending);
+                let forms = w.kernel_forms(st, env, &pending);
                 let pending: Vec<_> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-                let mut batch = w.kept.unchecked(&pending, env);
+                let mut batch = w.kept.unchecked(st, &pending, env);
                 batch.extend_from_slice(staged);
                 let prefix = batch.len();
                 batch.extend_from_slice(candidates);
@@ -634,9 +634,10 @@ impl BuildKernel {
         w.finish()?;
         let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
         w.kept.resolve(env);
-        let Some((i, c)) = env.get_indexed(n) else { return Ok(None) };
+        let Some(i) = env.index_of(n) else { return Ok(None) };
         if let Some(fallback) = w.kept.fallbacks.get(&i) {
-            return Ok(Some(fallback.replacement(st, c)));
+            let c = env.env.at(st, i).clone();
+            return Ok(Some(fallback.replacement(st, &c)));
         }
         Ok(w.kept.held.get(&i).filter(|_| w.kept.confirmed.contains(&Confirmed::Held(i))).cloned().map(Some))
     }
@@ -1031,8 +1032,8 @@ impl<'a> Declarations<'a> {
         }.filter(|&i| i >= self.own_from)
     }
 
-    fn get_indexed(self, name: Name) -> Option<(usize, &'a Const)> {
-        self.index_of(name).map(|i| (i, self.env.at_eager(i)))
+    fn get_indexed(self, st: &'a Store, name: Name) -> Option<(usize, &'a Const)> {
+        self.index_of(name).map(|i| (i, self.env.at(st, i)))
     }
 }
 
@@ -1082,8 +1083,8 @@ impl Worker {
     }
 
     /// The constants the kernel holds instead of the installations among `cs` (`BuildKernel::hold`).
-    fn kernel_forms(&self, env: Declarations<'_>, cs: &[&Const]) -> Vec<Option<Const>> {
-        cs.iter().map(|&c| env.get_indexed(c.name).filter(|&(_, installed)| std::ptr::eq(installed, c))
+    fn kernel_forms(&self, st: &Store, env: Declarations<'_>, cs: &[&Const]) -> Vec<Option<Const>> {
+        cs.iter().map(|&c| env.get_indexed(st, c.name).filter(|&(_, installed)| std::ptr::eq(installed, c))
             .and_then(|(i, _)| self.kept.held.get(&i)).cloned()).collect()
     }
 
@@ -1097,9 +1098,9 @@ impl Worker {
                 std::ptr::eq(c, installed).then_some(Installation { name: c.name, index })
             }));
         }
-        let cs = self.kept.with_parked(env, cs);
+        let cs = self.kept.with_parked(st, env, cs);
         self.kept.remove_replayed(env, &cs);
-        let mut forms = self.kernel_forms(env, &cs);
+        let mut forms = self.kernel_forms(st, env, &cs);
         for (&c, form) in cs.iter().zip(&mut forms) {
             if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
                 self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
@@ -1112,11 +1113,11 @@ impl Worker {
             }
         }
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-        let cs = self.kept.unchecked(&cs, env);
+        let cs = self.kept.unchecked(st, &cs, env);
         if cs.is_empty() { return Ok(()) }
         let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
-        let batch = written.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
-        let budgets = written.iter().map(|c| match self.kept.key(env, c) {
+        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env, c), name(st, c.name))).collect();
+        let budgets = written.iter().map(|c| match self.kept.key(st, env, c) {
             Some(Confirmed::At(index) | Confirmed::Held(index)) => self.limits.get(&index).copied().unwrap_or_default(),
             _ => CheckLimit::default(),
         }).collect::<Vec<_>>();
@@ -1254,8 +1255,8 @@ impl Kept {
     /// What a check of `c` confirms: the environment's constant at its name's position, the axiom held for that
     /// position, or the name the environment does not have; nothing for another constant of a name the environment
     /// has.
-    fn key<'a>(&self, env: impl Into<Declarations<'a>>, c: &Const) -> Option<Confirmed> {
-        let Some((i, indexed)) = env.into().get_indexed(c.name) else { return Some(Confirmed::Named(c.name)) };
+    fn key<'a>(&self, st: &'a Store, env: impl Into<Declarations<'a>>, c: &Const) -> Option<Confirmed> {
+        let Some((i, indexed)) = env.into().get_indexed(st, c.name) else { return Some(Confirmed::Named(c.name)) };
         if same(indexed, c) {
             Some(Confirmed::At(i))
         } else if self.held.get(&i).is_some_and(|h| same(h, c)) {
@@ -1284,26 +1285,26 @@ impl Kept {
             }
         }
     }
-    fn unchecked<'a, 'e>(&self, cs: &[&'a Const], env: impl Into<Declarations<'e>>) -> Vec<&'a Const> {
+    fn unchecked<'a, 'e>(&self, st: &'e Store, cs: &[&'a Const], env: impl Into<Declarations<'e>>) -> Vec<&'a Const> {
         let env = env.into();
-        unchecked(cs, |c| self.key(env, c).is_some_and(|k| self.confirmed.contains(&k)))
+        unchecked(cs, |c| self.key(st, env, c).is_some_and(|k| self.confirmed.contains(&k)))
     }
 
     fn with_parked<'c, 'e>(
-        &self, env: Declarations<'e>, cs: &'c [&'e Const],
+        &self, st: &'e Store, env: Declarations<'e>, cs: &'c [&'e Const],
     ) -> std::borrow::Cow<'c, [&'e Const]> {
         if self.parked.is_empty() && env.branch.is_none() {
             return std::borrow::Cow::Borrowed(cs);
         }
         let mut pending: Vec<_> = cs.iter().filter_map(|&c| {
             if env.branch.is_some_and(|v| v.contains_key(&c.name)) {
-                env.get_indexed(c.name).filter(|&(_, installed)| std::ptr::eq(c, installed)).map(|(_, c)| c)
+                env.get_indexed(st, c.name).filter(|&(_, installed)| std::ptr::eq(c, installed)).map(|(_, c)| c)
             } else {
                 Some(c)
             }
         }).collect();
         pending.extend(self.parked.iter().filter_map(|&Installation { name, index }| {
-            (env.index_of(name) == Some(index)).then(|| env.env.at_eager(index))
+            (env.index_of(name) == Some(index)).then(|| env.env.at(st, index))
         }));
         pending.sort_by_key(|c| env.index_of(c.name).unwrap_or(usize::MAX));
         pending.dedup_by_key(|c| c.name);
@@ -1338,11 +1339,11 @@ impl Kept {
     }
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
-    fn add_layer<'a>(&mut self, env: impl Into<Declarations<'a>>, batch: &[&Const]) {
+    fn add_layer<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>, batch: &[&Const]) {
         let env = env.into();
         self.tentative.push(Layer { names: batch.iter().map(|c| c.name).collect(), keys: Vec::new() });
         for &c in batch {
-            match self.key(env, c) {
+            match self.key(st, env, c) {
                 Some(Confirmed::Named(_)) | None => self.unresolved.push((c.name, env.index_of(c.name))),
                 Some(k) => self.confirm_in_layer(c.name, k),
             }
@@ -2352,26 +2353,26 @@ mod tests {
         let names = |cs: Vec<&Const>| cs.iter().map(|c| c.name).collect::<Vec<_>>();
         let mut kept = Kept::default();
         kept.begin_module();
-        kept.add_layer(&env, &[&a]);
-        kept.add_layer(&env, &[&b]);
-        assert!(kept.unchecked(&[&a, &b], &env).is_empty());
+        kept.add_layer(&st, &env, &[&a]);
+        kept.add_layer(&st, &env, &[&b]);
+        assert!(kept.unchecked(&st, &[&a, &b], &env).is_empty());
         // Dropping `b` retracts its layer only; dropping `a` would retract both.
         assert_eq!(kept.layer_holding(&[b.name]), Some(1));
         assert_eq!(kept.layer_holding(&[c.name]), None);
         kept.retract(&env, 1);
-        assert_eq!(names(kept.unchecked(&[&a, &b], &env)), [b.name]);
+        assert_eq!(names(kept.unchecked(&st, &[&a, &b], &env)), [b.name]);
         kept.settle();
         assert_eq!(kept.layer_holding(&[a.name]), None);
         // A candidate the environment does not have yet is confirmed by position once published, in its layer.
-        kept.add_layer(&env, &[&c]);
+        kept.add_layer(&st, &env, &[&c]);
         let published = Env::new(vec![a.clone(), b.clone(), c.clone()]);
         kept.resolve(&published);
-        assert!(kept.unchecked(&[&c], &published).is_empty());
+        assert!(kept.unchecked(&st, &[&c], &published).is_empty());
         kept.retract(&published, 0);
-        assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [c.name]);
-        kept.add_layer(&published, &[&c]);
+        assert_eq!(names(kept.unchecked(&st, &[&a, &c], &published)), [c.name]);
+        kept.add_layer(&st, &published, &[&c]);
         kept.rollback_module();
-        assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [a.name, c.name]);
+        assert_eq!(names(kept.unchecked(&st, &[&a, &c], &published)), [a.name, c.name]);
     }
 
     /// A check confirms the constant it checked, never another constant of the same name: a candidate checked while
@@ -2390,26 +2391,26 @@ mod tests {
         let env = Env::new(vec![first.clone()]);
         let mut kept = Kept::default();
         kept.begin_module();
-        kept.add_layer(&env, &[&second]);
+        kept.add_layer(&st, &env, &[&second]);
         kept.resolve(&env);
-        assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
+        assert_eq!(names(kept.unchecked(&st, &[&first], &env)), [n]);
         kept.retract(&env, 0);
         // `first` is refused and the kernel holds `second` for it.
         kept.held.insert(0, second.clone());
-        kept.add_layer(&env, &[&second]);
-        assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
-        assert!(kept.unchecked(&[&second], &env).is_empty());
+        kept.add_layer(&st, &env, &[&second]);
+        assert_eq!(names(kept.unchecked(&st, &[&first], &env)), [n]);
+        assert!(kept.unchecked(&st, &[&second], &env).is_empty());
 
         // A retracted installation waits for its own branch even if another branch defines its name.
         let mut env = env;
         env.push_repeated(second);
         let retracted = kept.retract(&env, 0);
         kept.parked.extend(retracted);
-        assert!(kept.with_parked((&env).into(), &[]).is_empty());
+        assert!(kept.with_parked(&st, (&env).into(), &[]).is_empty());
         env.point(0);
-        let earlier = kept.with_parked((&env).into(), &[]);
+        let earlier = kept.with_parked(&st, (&env).into(), &[]);
         assert_eq!(earlier.len(), 1);
-        assert!(std::ptr::eq(earlier[0], env.at_eager(0)));
+        assert!(std::ptr::eq(earlier[0], env.at(&st, 0)));
         kept.remove_replayed((&env).into(), &earlier);
         assert!(kept.parked.is_empty());
     }
@@ -2428,8 +2429,8 @@ mod tests {
         let own_from = env.len();
         let mut kept = Kept::default();
         // From the module's first position on, the module's identical constant would count as the checked one.
-        assert!(kept.key(&env, &q) == Some(Confirmed::At(0)));
-        kept.add_layer(Declarations::branch(&env, None, own_from), &[&q]);
+        assert!(kept.key(&st, &env, &q) == Some(Confirmed::At(0)));
+        kept.add_layer(&st, Declarations::branch(&env, None, own_from), &[&q]);
         assert!(kept.confirmed.is_empty());
         let i = env.push_repeated(q.clone());
         kept.resolve(Declarations::branch(&env, None, own_from));
@@ -2438,9 +2439,60 @@ mod tests {
         assert!(parked == [Installation { name: q.name, index: i }]);
         kept.parked.extend(parked);
         env.point(0);
-        assert!(kept.with_parked(Declarations::branch(&env, None, own_from), &[]).is_empty());
+        assert!(kept.with_parked(&st, Declarations::branch(&env, None, own_from), &[]).is_empty());
         env.point(i);
-        assert_eq!(kept.with_parked(Declarations::branch(&env, None, own_from), &[]).len(), 1);
+        assert_eq!(kept.with_parked(&st, Declarations::branch(&env, None, own_from), &[]).len(), 1);
+    }
+
+    /// Kernel declaration tracking must decode lazy dependency constants on demand instead of panicking when
+    /// checking a candidate whose name already exists in a lazy dependency snapshot.
+    #[test]
+    fn lazy_dependency_constants_decode_on_demand_in_declarations_and_kept() {
+        let mut st = Store::empty();
+        let a_name = st.names.of("LazyKernel.A");
+        let prop = st.prop();
+        let ax = Const { name: a_name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let src_env = Env::new(vec![ax.clone()]);
+        let cs = [src_env.at(&st, 0)];
+        let const_bytes = crate::build::const_section::write(&st, &cs, &src_env);
+
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("leap-kernel-lazy-{}-{nonce}", std::process::id()));
+        let store_dir = root.join("artifacts");
+        let snap_dir = root.join("snap");
+        let header = crate::artifact::Header {
+            module: "LazyKernel".into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![],
+        };
+        let hash = crate::artifact::store(&store_dir, &header, &[], &[(crate::artifact::Section::Constants, &const_bytes)]).unwrap();
+        let art = crate::artifact::Artifact::open(&store_dir, &hash).unwrap();
+        let (off, len, _) = art.place(crate::artifact::Section::Constants).unwrap();
+        drop(art);
+
+        let mut const_index = vec![u32::MAX; a_name.0 as usize + 1];
+        const_index[a_name.0 as usize] = 0;
+        let spec = crate::env::LazyDepsSpec {
+            fallback_artifacts_dir: &store_dir,
+            modules: &[(hash, off as u64, len as u64)],
+            consts: &[(a_name, 0, 0, 0)],
+            wf_lazy: &[],
+            structural_lazy: &[],
+            const_index: &const_index,
+            module_recs: &[crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, 1] }],
+            dups: &[],
+            modules_txt: "LazyKernel\n",
+            imports_txt: "\n",
+            visibility_jsonl: "{\"module\":false,\"absent\":[],\"axioms\":[]}\n",
+            export_format: "leap-artifact-test\n",
+        };
+        crate::env::save_lazy_deps(&snap_dir, &st.names, st.names.len() as u32, &spec).unwrap();
+        let (st2, env2, _) = crate::env::load_in(&snap_dir, Some(&store_dir));
+        let decls = Declarations::branch(&env2, None, 0);
+        let (idx, decoded) = decls.get_indexed(&st2, a_name).expect("lazy dependency constant");
+        assert_eq!(idx, 0);
+        assert_eq!(decoded.name, a_name);
+        let kept = Kept::default();
+        assert!(kept.key(&st2, decls, decoded) == Some(Confirmed::At(0)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2696,13 +2748,13 @@ mod tests {
         let env = Env::new(cs.iter().map(|c| (*c).clone()).collect());
         let at = |n| Confirmed::At(env.index_of(n).unwrap());
         let mut kept = Kept { confirmed: [at(root), at(ctor)].into_iter().collect(), ..Kept::default() };
-        let pending = kept.unchecked(&cs, &env);
+        let pending = kept.unchecked(&st, &cs, &env);
         assert_eq!(pending.iter().map(|c| c.name).collect::<Vec<_>>(), [instance]);
-        assert!(kept.unchecked(&cs[..2], &env).is_empty());
+        assert!(kept.unchecked(&st, &cs[..2], &env).is_empty());
 
         // An incomplete confirmation still has to transmit a decodable, whole inductive block.
         kept.confirmed = [at(root)].into_iter().collect();
-        let partial = kept.unchecked(&cs, &env);
+        let partial = kept.unchecked(&st, &cs, &env);
         let (_, decoded) = crate::ingest::read_module(Store::empty(), &Writer::transport(&st, &partial));
         assert_eq!(decoded.len(), 3);
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
