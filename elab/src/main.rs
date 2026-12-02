@@ -34,8 +34,76 @@ mod stack;
 mod syntax;
 mod term;
 
+struct LeapAllocator;
+
+static LANE_HEAP: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Route subsequent Rust allocations in a forked build lane onto a fresh mimalloc heap so the lane never allocates
+/// into partially-free 64 KiB pages inherited from the zygote.
+pub(crate) fn switch_lane_allocator_after_fork() {
+    unsafe extern "C" {
+        fn mi_heap_new() -> *mut std::ffi::c_void;
+    }
+    let heap = unsafe { mi_heap_new() };
+    if !heap.is_null() {
+        LANE_HEAP.store(heap, std::sync::atomic::Ordering::Release);
+    }
+}
+
+unsafe impl std::alloc::GlobalAlloc for LeapAllocator {
+    #[inline]
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let heap = LANE_HEAP.load(std::sync::atomic::Ordering::Relaxed);
+        if heap.is_null() {
+            unsafe { libmimalloc_sys::mi_malloc_aligned(layout.size(), layout.align()) as *mut u8 }
+        } else {
+            unsafe extern "C" {
+                fn mi_heap_malloc_aligned(heap: *mut std::ffi::c_void, size: usize, alignment: usize) -> *mut std::ffi::c_void;
+            }
+            unsafe { mi_heap_malloc_aligned(heap, layout.size(), layout.align()) as *mut u8 }
+        }
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let heap = LANE_HEAP.load(std::sync::atomic::Ordering::Relaxed);
+        if heap.is_null() {
+            unsafe { libmimalloc_sys::mi_zalloc_aligned(layout.size(), layout.align()) as *mut u8 }
+        } else {
+            unsafe extern "C" {
+                fn mi_heap_zalloc_aligned(heap: *mut std::ffi::c_void, size: usize, alignment: usize) -> *mut std::ffi::c_void;
+            }
+            unsafe { mi_heap_zalloc_aligned(heap, layout.size(), layout.align()) as *mut u8 }
+        }
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, ptr: *mut u8, _layout: std::alloc::Layout) {
+        unsafe { libmimalloc_sys::mi_free(ptr as *mut std::ffi::c_void) }
+    }
+
+    #[inline]
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        let heap = LANE_HEAP.load(std::sync::atomic::Ordering::Relaxed);
+        if heap.is_null() {
+            unsafe { libmimalloc_sys::mi_realloc_aligned(ptr as *mut std::ffi::c_void, new_size, layout.align()) as *mut u8 }
+        } else {
+            unsafe extern "C" {
+                fn mi_heap_realloc_aligned(
+                    heap: *mut std::ffi::c_void,
+                    p: *mut std::ffi::c_void,
+                    newsize: usize,
+                    alignment: usize,
+                ) -> *mut std::ffi::c_void;
+            }
+            unsafe { mi_heap_realloc_aligned(heap, ptr as *mut std::ffi::c_void, new_size, layout.align()) as *mut u8 }
+        }
+    }
+}
+
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: LeapAllocator = LeapAllocator;
 
 fn main() {
     stack::run(command)
