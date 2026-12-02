@@ -502,7 +502,7 @@ mod tests {
             }
             if let Ok(image) = read(&dir, &b, lake_hash(&b)) {
                 let p = &image.parts[0];
-                let root = image.root(0) as usize;
+                let root = image.root(0).addr();
                 assert!(root >= p.at() && root < p.at() + p.len);
             }
         }
