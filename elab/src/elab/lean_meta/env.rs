@@ -4037,6 +4037,21 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
     }
 }
 
+/// Whether a native `Name` has a string component that makes dotted-string flattening ambiguous
+/// (empty, containing `.`, or all ASCII digits).
+fn has_ambiguous_dotted_component(names: &crate::name::Names, mut n: Name) -> bool {
+    while !n.is_anon() {
+        if let crate::name::Part::Str(sym) = names.part(n) {
+            let s = names.sym_str(sym);
+            if s.is_empty() || s.contains('.') || s.bytes().all(|b| b.is_ascii_digit()) {
+                return true;
+            }
+        }
+        n = names.prefix(n);
+    }
+    false
+}
+
 /// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
 /// borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
@@ -4048,10 +4063,33 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
         ensure_ir_for_name(rt, n, key, Some(module));
     }
     let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
-    let owners: Vec<String> = owner_ids.into_iter().map(|m| rt.host.exts.module_name(m).to_string()).collect();
-    let owners: Vec<Name> = owners.iter().map(|m| crate::meta::discr::parse_name(&mut rt.elab().m.st().names, m)).collect();
-    let header = &rt.host.exts.headers[&module.0];
-    owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
+    let mut candidates: Vec<(ModuleId, usize)> = Vec::with_capacity(owner_ids.len());
+    for id in owner_ids {
+        let m = rt.host.exts.module_name(id).to_string();
+        let native = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &m);
+        if let Some(&idx) = rt.host.exts.headers[&module.0].by_native_module.get(&native) {
+            candidates.push((id, idx));
+        }
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_unstable_by_key(|&(_, idx)| idx);
+    let native_n = super::syntax::native_name(&mut rt.host, n);
+    let ambiguous = has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, native_n);
+    for (id, idx) in candidates {
+        if ambiguous {
+            ensure_module_ir_by_id(rt, id);
+        }
+        if rt.host.exts.module_ir_entries.get(&id).is_some() {
+            if find_ir_decl_in_module(rt, id, n).is_some() {
+                return Some(idx);
+            }
+        } else {
+            return Some(idx);
+        }
+    }
+    None
 }
 
 /// Build the import caches that depend only on the images: by name, the image entry table of each
