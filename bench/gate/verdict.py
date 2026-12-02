@@ -94,7 +94,7 @@ def verus(out, failures):
             failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
 
 
-STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
+STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'over-leap', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always']
 
 

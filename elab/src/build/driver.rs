@@ -1867,26 +1867,59 @@ fn olean_fault(phase: &str) {
 }
 
 /// The mixing rule: a module of stock's build stands in over imports leap built itself (`leap_built`, the toolchain's
-/// apart) only where the names it takes from them are the same declarations as stock's. An auxiliary declaration
-/// (`equiv::auxiliary`: `match_N`, `_proof_N`, …) leap built may be named apart from stock's, and the same name may
-/// denote another declaration of the same type, which the kernel accepts: a module that mentions one of theirs is not
-/// taken. Nor is one with compiled code, which may call their compiler's own functions (`_lambda_N`, …) by name.
+/// apart) only where what it takes from them is the same as stock's. Their declarations are (the compatibility
+/// contract), but an auxiliary one (`equiv::auxiliary`: `match_N`, `_proof_N`, `_simp_N`, …) leap built may be named
+/// apart from stock's, and the same name may denote another declaration of the same type, which the kernel accepts. Of
+/// a theorem that is any proof of its statement, which leap's kernel checks the module against: an auxiliary
+/// definition is not taken. Their compiled code is leap's compiler's: a module's compiled code may call a declaration
+/// of theirs and its boxed form, which are of the declaration, but not a function their compiler made (`_lambda_N`,
+/// `_redArg`, specializations, …), which stock's compiler may have made and named apart.
 fn mixing(cx: &Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[String]) -> Result<(), String> {
-    let Some(first) = leap_built.first() else { return Ok(()) };
-    if stock.compiled {
-        return Err(format!("its compiled code may call functions of {first}, which leap built, by stock's names"));
-    }
+    if leap_built.is_empty() { return Ok(()) }
     let meta = &cx.e.m;
+    let names = &meta.st.names;
     let modules = meta.modules.as_ref().expect("the build's modules");
     let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
     let theirs: FxHashSet<&str> = leap_built.iter().map(String::as_str).collect();
+    // The import that declares `n` when leap built it.
+    let leap_owner = |i: usize| {
+        let owner = names.display(modules.name(modules.of_const(i)));
+        theirs.contains(owner.as_str()).then_some(owner)
+    };
     for n in mentioned(&meta.st, &stock.consts) {
-        if own.contains(&n) || !super::equiv::auxiliary(&meta.st.names, n) { continue; }
+        if own.contains(&n) || !super::equiv::auxiliary(names, n) { continue; }
         let Some(i) = meta.env.index_of(n) else { continue };
-        let owner = meta.st.names.display(modules.name(modules.of_const(i)));
-        if theirs.contains(owner.as_str()) {
-            return Err(format!("it mentions {}, an auxiliary declaration of {owner}, which leap built: stock's may be another",
-                meta.st.names.display(n)));
+        if let Some(owner) = leap_owner(i) && !matches!(meta.env.at(&meta.st, i).kind, crate::env::Kind::Thm { .. }) {
+            return Err(format!("it mentions {}, an auxiliary definition of {owner}, which leap built: stock's may be another",
+                names.display(n)));
+        }
+    }
+    for &f in &stock.ir_uses {
+        // The declaration a function is of: itself, or the one its boxed form boxes.
+        let decl = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
+        // Its own functions: of its declarations, or made for them (named after one).
+        let mut p = f;
+        while p != Name::ANON && !own.contains(&p) { p = names.prefix(p); }
+        if p != Name::ANON { continue; }
+        if let Some(i) = meta.env.index_of(decl) {
+            if let Some(owner) = leap_owner(i) && super::equiv::auxiliary(names, decl) {
+                return Err(format!("its compiled code calls {}, of an auxiliary definition of {owner}, which leap built: stock's may be another",
+                    names.display(f)));
+            }
+            continue;
+        }
+        // A function a compiler made: of the declaration it is named after, its longest prefix that is one.
+        let mut p = names.prefix(f);
+        let made_for = loop {
+            if p == Name::ANON { break None; }
+            if let Some(i) = meta.env.index_of(p) { break Some(i); }
+            p = names.prefix(p);
+        };
+        match made_for {
+            Some(i) if leap_owner(i).is_none() => {}
+            Some(i) => return Err(format!("its compiled code calls {}, which leap's compiler made for {}: stock's may be another",
+                names.display(f), leap_owner(i).expect("a module leap built"))),
+            None => return Err(format!("its compiled code calls {}, of no declaration its imports have", names.display(f))),
         }
     }
     Ok(())

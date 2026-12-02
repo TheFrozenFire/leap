@@ -3081,8 +3081,9 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
     let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
     let ir_view = ir_root.unwrap_or(parts[2]);
-    stock.compiled = ir_view.entries().iter()
-        .any(|pair| lean_rt::name::name_string(pair.fst().raw()) == "Lean.IR.declMapExt" && pair.snd().len() > 0);
+    let current = rt.elab().module;
+    let env = env::environment(rt, current).map_err(|t| t.0)?;
+    stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));

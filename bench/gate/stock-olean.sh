@@ -5,6 +5,7 @@
 #   convert     bench/gate/stock-olean/tiny: every module converted, stock's messages replayed; a rebuild does nothing
 #   edit        then an edit of Tiny/B.lean: it builds from source, the rest from the cache, without Lake's check
 #   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
+#   over-leap   Tiny.A built by leap alone, then Tiny.B converted over it (the mixing rule)
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
 #   foreign     one .olean's header naming another Lean build, the hashes its build recorded updated to its bytes:
@@ -60,6 +61,15 @@ s=$(date +%s%N); HOME_NAME=convert build edit "$w/edit"; code=$?; ms=$(( ($(date
 b=$(grep -h '"module":"Tiny.B"' "$w/edit"/.lake/leap/*/status.jsonl)
 [ $code = 0 ] && ! grep -q "Converting" "$out/edit.log" && [[ $b == *'"status":"built"'* && $b != *'"olean":true'* ]]
 row edit $(( $? == 0 )) "exit $code in $ms ms; $(grep -c Converting "$out/edit.log") Converting lines; Tiny.B: ${b:0:80}"
+
+# Conversions over an import leap built (the mixing rule): Tiny.A built by leap alone, then Tiny.B, whose compiled code
+# calls A's declarations and whose proofs use A's simp lemmas, converted over it.
+cp -r "$w/base" "$w/over-leap"
+build over-leap-a "$w/over-leap" --no-olean Tiny.A; a=$?
+build over-leap "$w/over-leap"; code=$?
+b=$(grep -h '"module":"Tiny.B"' "$w/over-leap"/.lake/leap/build/status.jsonl)
+[ $a = 0 ] && [ $code = 0 ] && [[ $b == *'"olean":true'* ]]
+row over-leap $(( $? == 0 )) "exit $a, $code; Tiny.B: ${b:0:60}; $(refused over-leap Tiny.B)"
 
 # `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
 HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?
