@@ -346,6 +346,15 @@ theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {l1 : List �
     · exact ⟨_, hr⟩
     · exact ih hb
 
+theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
+    (h : List.Forall₂ R l1 l2) {a : α} (ha : a ∈ l1) : ∃ b, R a b := by
+  induction h with
+  | nil => cases ha
+  | cons hr _ ih =>
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact ⟨_, hr⟩
+    · exact ih ha
+
 /-- The backward functions of `check_ctor`'s telescope step each replace one field of the closure
 state. -/
 def StepBacks (np : Usize) (ps : Slice U32) (ctor : inductive.Ctor) (opened : alloc.vec.Vec U32) (rl : U32)
@@ -807,6 +816,35 @@ theorem CtorArg.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck ck' ck'' 
     · exact .inr ⟨fam, xs, i3, pps, rfam, h1, h2, h3, hfor.imp (fun _ _ hv => hv.grow hn ⟨added, hadd⟩),
         hfam.mono hn, hi3.mono hn⟩
 
+/-- A telescope step keeps the recursive fields or appends its own handle. -/
+theorem CtorArg.rf_sub {W : World} {T : LocalTable} {Δ : Ctx} {ck ck' : check.Checker}
+    {np : Usize} {ps : Slice U32} {ul : Lvl} {f : inductive.Fields} {inds : Slice inductive.Ind}
+    {lvls : Slice U32} {count : Nat} {ra : RawTerm} {a x : U32} {q : U32 × RawTerm} {qs : List (U32 × RawTerm)}
+    {rf rf' : alloc.vec.Vec U32} {shapes shapes' : alloc.vec.Vec (Option (U32 × Usize))}
+    (h : CtorArg rows W T Δ ck ck' np ps ul f inds lvls count ra a x q qs rf rf' shapes shapes') :
+    ∀ y ∈ rf'.val, y ∈ rf.val ∨ y = x := by
+  obtain ⟨hP, hFd⟩ := h
+  intro y hy
+  by_cases hlt : count < np.val
+  · obtain ⟨-, hrf, -, -⟩ := hP hlt
+    rw [hrf] at hy
+    exact .inl hy
+  · obtain ⟨-, -, -, -, hres, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+    cases f with
+    | Restored =>
+      obtain ⟨-, hrf⟩ := hres rfl
+      rw [hrf] at hy
+      exact .inl hy
+    | Positive =>
+      obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hsh⟩ := hpos rfl
+      rcases hsh with ⟨-, -, hrf⟩ | ⟨_, _, _, _, _, -, -, hrf, -⟩
+      · rw [hrf] at hy
+        exact .inl hy
+      · rw [hrf] at hy
+        rcases List.mem_append.mp hy with h1 | h1
+        · exact .inl h1
+        · exact .inr (List.mem_singleton.mp h1)
+
 /-- A telescope walk in the term store `nodes`: each step reads a Π node at the current body and binds
 `x` for its domain, moving the walk state along the step relation `P`; the walk stops at a body that is
 not a Π node. -/
@@ -818,13 +856,17 @@ inductive CtorTele {σ : Type} (nodes : Nat → Option expr_ast.Node) (P : σ �
       CtorTele nodes P s' b xs s'' ef → CtorTele nodes P s e (x :: xs) s'' ef
 
 /-- `check_ctor`'s telescope step in the walk state (the handles' locals and raw types, the recursive
-fields, the shapes): `x` is bound for the domain `a` instantiated at the handles so far, read in the
-checker `ckF`. -/
+fields, the shapes): `x` is bound for the domain `a` instantiated at the handles so far by a step run
+on the checker `ck0`, which shares `ckF`'s environment and context and holds the handles' locals and
+the recursive fields' `Free` nodes; the certificate is read in the checker `ckF`. -/
 def CtorStep (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ : Ctx) (ckF : check.Checker)
     (np : Usize) (ps : Slice U32) (ul : Lvl) (f : inductive.Fields) (inds : Slice inductive.Ind) (lvls : Slice U32)
     (s : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))) (a x : U32)
     (s' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))) : Prop :=
   ∃ (ck0 : check.Checker) (q : U32 × RawTerm) (ra : RawTerm) (d : U32), s'.1 = s.1 ++ [q] ∧
+    (∀ y ∈ s.2.1.val, ∃ j, arenaCell ck0.en.t.scope.nodes y.val = some (.Free j)) ∧
+    ck0.en.env = ckF.en.env ∧ ck0.en.context = ckF.en.context ∧
+    (∀ p ∈ s.1, p.1.val < ck0.en.locals.val.length) ∧
     RawTermDenotes (arenaCell ckF.en.t.scope.nodes) a ra ∧
     RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
     CtorArg rows W T Δ ck0 ckF np ps ul f inds lvls s.1.length (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0)
@@ -863,6 +905,7 @@ theorem ctor_tele_loop_ok (hEH : ExposeHeadPreservesHpin) :
       ∀ qs pqs, OpenedRun self.en.t.scope.nodes self.en.locals values.val qs →
         OpenedRun self.en.t.scope.nodes self.en.locals ps.val pqs →
         (values.val.length ≤ np.val → qs = pqs.take values.val.length) →
+        (∀ y ∈ rf.val, y ∈ values.val) →
       ∀ vs rest ckF nextF k0 k1 k2 k3, out = (.Ok (vs, rest), ckF, nextF, k0, k1, k2, k3) →
         ∃ GF xs qsF rfF reflF shF bodyF rbF, QuotePost rows G Δ self.en ckF.en GF ∧ ckF.en.«meta».val = [] ∧
           nextF = (np, ps, ctor, vs, rl, f, inds, lvls, rfF, names, reflF, shF) ∧ vs.val = values.val ++ xs ∧
@@ -876,8 +919,8 @@ theorem ctor_tele_loop_ok (hEH : ExposeHeadPreservesHpin) :
           ProjBacks k0 k1 k2 k3 := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
   intro loop ih back back1 back2 back3 self next values body out h np ps ctor opened rl f inds lvls rf names refl
-    shapes hnext hov hB hsafe G Δ hinv ho hmeta rb hrb ul hrl qs pqs hopen hps hpre vs rest ckF nextF k0 k1 k2 k3
-    hout
+    shapes hnext hov hB hsafe G Δ hinv ho hmeta rb hrb ul hrl qs pqs hopen hps hpre hrfv vs rest ckF nextF k0 k1 k2
+    k3 hout
   subst hnext hout
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
@@ -968,11 +1011,27 @@ theorem ctor_tele_loop_ok (hEH : ExposeHeadPreservesHpin) :
             · exact hB.2.2.2 _ _ _ _ _ _ _ _ _ _ _ _)
           hsafe G1 Δ hq1.inv hq1.outer hm1 rb1 (hrb1.mono (hqS.xN.trans hq1.xN)) ul (hq1.lvl (hqS.lvl hrl))
           (qs ++ [q]) pqs (by rw [hv1v, ← hov]; exact hrun1)
-          (hps.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals) hpre1 vs rest ckF nextF k0 k1 k2 k3 rfl
+          (hps.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals) hpre1
+          (fun y hy => by
+            rw [hv1v]
+            rcases CtorArg.rf_sub (rows := rows) (W := engineWorld self1.en) (T := G1.locals) (Δ := Δ)
+                ⟨hpar1, hfld1⟩ y hy with h1 | rfl
+            · exact List.mem_append_left _ (hov ▸ hrfv y h1)
+            · exact List.mem_append_right _ (List.mem_singleton_self _))
+          vs rest ckF nextF k0 k1 k2 k3 rfl
       have hxF : ArenaExtends self.en.t.scope.nodes ckF.en.t.scope.nodes := hqS.xN.trans (hq1.xN.trans hqR.xN)
       have hstep : CtorStep rows (engineWorld ckF.en) GF.locals Δ ckF np ps ul f inds lvls (qs, rf, shapes) a x
           (qs ++ [q], rf', shapes') :=
-        ⟨{ self with en := { self.en with t := t } }, q, ra, d, rfl, hra.mono hxF, hrd.mono (hq1.xN.trans hqR.xN),
+        ⟨{ self with en := { self.en with t := t } }, q, ra, d, rfl,
+          (fun y hy => by
+            obtain ⟨qy, hqy⟩ := forall₂_mem_left hopen.1 (hrfv y hy)
+            obtain ⟨_, _, hcy, _, _⟩ := hqy
+            exact ⟨_, hqS.xN _ _ hcy⟩),
+          ((hqS.trans hq1).trans hqR).env.symm, ((hqS.trans hq1).trans hqR).context.symm,
+          (fun p hp => by
+            obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+            exact hv.lt_len),
+          hra.mono hxF, hrd.mono (hq1.xN.trans hqR.xN),
           CtorArg.mono (ck' := self1) ⟨hpar1, hfld1⟩ hqR.wx hqR.ghost.locals hqR.xN hqR.xL hqR.locals⟩
       refine ⟨GF, x :: xs, qsF, rfF, reflF, shF, bodyF, rbF, (hqS.trans hq1).trans hqR, hmF, hnF, ?_, hrunF,
         .pi (hxF _ _ hcell) hstep htele, hbF, hrestF, hbkF⟩
@@ -994,15 +1053,6 @@ theorem ctor_tele_loop_ok (hEH : ExposeHeadPreservesHpin) :
         fun _ _ _ _ _ _ _ _ _ _ _ _ => hB.2.2.1 _ _ _ _ _ _ _ _ _ _ _ _,
         fun _ _ _ _ _ _ _ _ _ _ _ _ => hB.2.2.2 _ _ _ _ _ _ _ _ _ _ _ _⟩
 
-theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
-    (h : List.Forall₂ R l1 l2) {a : α} (ha : a ∈ l1) : ∃ b, R a b := by
-  induction h with
-  | nil => cases ha
-  | cons hr _ ih =>
-    rcases List.mem_cons.mp ha with rfl | ha
-    · exact ⟨_, hr⟩
-    · exact ih ha
-
 theorem CtorTele.mono {σ : Type} {nodes nodes' : Nat → Option expr_ast.Node} {P P' : σ → U32 → U32 → σ → Prop}
     (hn : ∀ i n, nodes i = some n → nodes' i = some n) (hP : ∀ s a x s', P s a x s' → P' s a x s')
     {s s'' : σ} {e ef : U32} {xs : List U32} (h : CtorTele nodes P s e xs s'' ef) :
@@ -1018,10 +1068,12 @@ theorem CtorStep.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ckF ckF' : 
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : ArenaExtends ckF.en.t.scope.nodes ckF'.en.t.scope.nodes)
     (hl : ArenaExtends ckF.en.t.u.levels ckF'.en.t.u.levels)
-    (hloc : ∃ added, ckF'.en.locals.val = ckF.en.locals.val ++ added) :
+    (hloc : ∃ added, ckF'.en.locals.val = ckF.en.locals.val ++ added)
+    (he : ckF'.en.env = ckF.en.env) (hc : ckF'.en.context = ckF.en.context) :
     CtorStep rows W' T' Δ ckF' np ps ul f inds lvls s a x s' := by
-  obtain ⟨ck0, q, ra, d, h1, h2, h3, h4⟩ := h
-  exact ⟨ck0, q, ra, d, h1, h2.mono hn, h3.mono hn, h4.mono hX hg hn hl hloc⟩
+  obtain ⟨ck0, q, ra, d, h1, hrfc, he0, hc0, hql, h2, h3, h4⟩ := h
+  exact ⟨ck0, q, ra, d, h1, hrfc, he0.trans he.symm, hc0.trans hc.symm, hql, h2.mono hn, h3.mono hn,
+    h4.mono hX hg hn hl hloc⟩
 
 /-- The recursive fields of a telescope walk are earlier recursive fields or handles it bound. -/
 theorem CtorTele.rf_sub {nodes : Nat → Option expr_ast.Node} {W : World} {T : LocalTable} {Δ : Ctx}
@@ -1032,31 +1084,13 @@ theorem CtorTele.rf_sub {nodes : Nat → Option expr_ast.Node} {W : World} {T : 
     ∀ y ∈ s''.2.1.val, y ∈ s.2.1.val ∨ y ∈ xs := by
   induction h with
   | stop => exact fun y hy => .inl hy
-  | @pi s0 s1 s2 e0 a0 b0 x0 ef0 xs0 hc hp _ ih =>
+  | pi hc hp _ ih =>
     intro y hy
     rcases ih y hy with h1 | h1
-    · obtain ⟨ck0, q, ra, d, -, -, -, hP, hFd⟩ := hp
-      by_cases hlt : s0.1.length < np.val
-      · obtain ⟨-, hrf, -, -⟩ := hP hlt
-        rw [hrf] at h1
-        exact .inl h1
-      · obtain ⟨-, -, -, -, hres, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
-        cases f with
-        | Restored =>
-          obtain ⟨-, hrf⟩ := hres rfl
-          rw [hrf] at h1
-          exact .inl h1
-        | Positive =>
-          obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hsh⟩ := hpos rfl
-          rcases hsh with ⟨-, -, hrf⟩ | ⟨_, _, _, _, _, -, -, hrf, -⟩
-          · rw [hrf] at h1
-            exact .inl h1
-          · rw [hrf] at h1
-            rcases List.mem_append.mp h1 with h1 | h1
-            · exact .inl h1
-            · simp only [List.mem_singleton] at h1
-              subst h1
-              exact .inr List.mem_cons_self
+    · obtain ⟨ck0, q, ra, d, -, -, -, -, -, -, -, h4⟩ := hp
+      rcases CtorArg.rf_sub h4 y h1 with h2 | rfl
+      · exact .inl h2
+      · exact .inr List.mem_cons_self
     · exact .inr (List.mem_cons_of_mem _ h1)
 
 /-- What `check_ctor` certifies about the constructor `c` run on the checker `ck0`, read in the later
@@ -1099,12 +1133,13 @@ theorem CtorCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck0 ck' ck'
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : ArenaExtends ck'.en.t.scope.nodes ck''.en.t.scope.nodes)
     (hl : ArenaExtends ck'.en.t.u.levels ck''.en.t.u.levels)
-    (hloc : ∃ added, ck''.en.locals.val = ck'.en.locals.val ++ added) :
+    (hloc : ∃ added, ck''.en.locals.val = ck'.en.locals.val ++ added)
+    (he : ck''.en.env = ck'.en.env) (hc : ck''.en.context = ck'.en.context) :
     CtorCert rows W' T' Δ ck0 ck'' c inds params levels ul fields shapes := by
   obtain ⟨i0, xs, qsF, rfF, bodyF, rbF, hi0, ⟨τ, u, hR1, hR2⟩, hrun, hsub, htele, hbF, idx, indices, ind, rr,
     hrr, hind, hname, hhead, hlen, hpar, hidx, havoid, hindep, hge, hcnt, hctor⟩ := h
   refine ⟨i0, xs, qsF, rfF, bodyF, rbF, hi0, ⟨τ, u, hR1.mono hX hg, hR2.mono hX hg⟩, hrun.grow hn hloc, hsub,
-    htele.mono hn (fun _ _ _ _ hp => hp.mono hX hg hn hl hloc), hbF.mono hn, idx, indices, ind, rr, hrr, hind,
+    htele.mono hn (fun _ _ _ _ hp => hp.mono hX hg hn hl hloc he hc), hbF.mono hn, idx, indices, ind, rr, hrr, hind,
     hname, hhead, hlen, hpar.imp (fun _ _ h => h.mono hn), hidx.imp (fun _ _ h => h.mono hn), havoid, ?_, hge,
     hcnt, hctor⟩
   intro x hx raw hraw y hy j hj
@@ -1199,7 +1234,8 @@ theorem check_ctor_ok (hEH : ExposeHeadPreservesHpin) {ck ck' : check.Checker} {
           ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
             fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
           hsafe G1 Δ hq1.inv hq1.outer hm1 rty (hrty.mono hq1.xN) ul (hq1.lvl hrl) [] pqs ⟨.nil, .nil⟩
-          (hps.grow hq1.xN hq1.locals) (fun _ => by simp) vs rest ckT nT k0 k1 k2 k3 rfl
+          (hps.grow hq1.xN hq1.locals) (fun _ => by simp) (fun y hy => by simp at hy) vs rest ckT nT k0 k1 k2 k3
+          rfl
       subst hnF
       have hv0 : k0 (i0.params, params, c, vs, result, fields, inds, levels, rfF, names, reflF, shF) = vs :=
         hbkF.1 _ _ _ _ _ _ _ _ _ _ _ _
@@ -1322,7 +1358,7 @@ theorem check_ctors_loop_ok (hEH : ExposeHeadPreservesHpin) (inds : Slice induct
         G1 Δ hq1.inv hq1.outer hm1 ul (hq1.lvl hrl) pqs (hps.grow hq1.xN hq1.locals)
       refine ⟨G', sh :: shs, hq1.trans hq, hm, by rw [hshv, Layered.Nbe.vec_push hsh1]; simp, ?_⟩
       rw [hcons]
-      exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals⟩
+      exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals hq.env hq.context⟩
         (hfor.imp fun _ _ ⟨ck0, he, hc, hct⟩ => ⟨ck0, he.trans hq1.env, hc.trans hq1.context, hct⟩)
 
 include hF in
