@@ -114,4 +114,152 @@ theorem verify_rec_rules_same (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U3
 
 #print axioms verify_rec_rules_same
 
+/-- Composing a pointwise relation onto a list with a property of its zip with another list. -/
+theorem forall₂_zip_comp {α β γ : Type} {R : α → β → Prop} {S : β × γ → Prop} :
+    ∀ {xs : List α} {ys : List β} {zs : List γ}, List.Forall₂ R xs ys → (∀ p ∈ ys.zip zs, S p) →
+      ∀ p ∈ xs.zip zs, ∃ y, R p.1 y ∧ S (y, p.2)
+  | [], [], _, .nil, _ => fun _ hp => by cases hp
+  | _ :: _, _ :: _, [], .cons _ _, _ => fun _ hp => by cases hp
+  | x :: xs, y :: ys, z :: zs, .cons hr hrs, hS => fun p hp => by
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨y, hr, hS (y, z) (List.mem_cons_self)⟩
+    · exact forall₂_zip_comp hrs (fun q hq => hS q (List.mem_cons_of_mem _ hq)) p hp
+
+/-- `verify_rec`'s main loop (`inductive.rs:1960-2018`): every remaining rule pair has the same
+constructor and field count, and then the supplied type and rule right-hand sides, instantiated at the
+generated parameter levels, read as the generated ones: their raw terms are the generated ones up to
+`LevelSubst` from the supplied parameters `v` to the generated parameters `v2`. -/
+theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U32) (i1 : U32) (ap ai am an : Usize)
+    (rules : alloc.vec.Vec env.Rule) (ak : Bool) (i2 : U32) (b b1 : Bool) (o : Option (alloc.sync.Arc env.Identity))
+    (v1 : alloc.vec.Vec U32) (i3 : U32) (v2 : alloc.vec.Vec U32) (i4 : U32) (ep ei em en : Usize)
+    (er : alloc.vec.Vec env.Rule) (ek : Bool) (i5 : U32) (b2 b3 : Bool) (o1 : Option (alloc.sync.Arc env.Identity))
+    (s : Slice env.Rule) (s1 : Str)
+    (hok : StoreOK input.t.u.levels input.t.scope) (hlw : LevelArenaWF input.t.u.levels) (hinst : InstOK input.t) :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule))
+      (out : parse.Input),
+      inductive.verify_rec_loop0 iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5
+        b2 b3 o1 s s1 = Result.ok (.inr out) →
+      (∀ p ∈ (sliceRest iter.fst).zip (sliceRest iter.snd), p.1.ctor = p.2.ctor ∧ p.1.nfields = p.2.nfields) ∧
+      out = { input with t := out.t } ∧ ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
+      ArenaExtends input.t.u.levels out.t.u.levels ∧ StoreOK out.t.u.levels out.t.scope ∧
+      LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
+      (∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) i1 raw →
+        RawTermDenotes (arenaCell out.t.scope.nodes) i4 rawg →
+        RawLvlMap (LevelSubst (arenaCell out.t.u.levels) v.val (paramLevels v2.val)) raw rawg) ∧
+      (∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (arenaCell input.t.scope.nodes) p.1.rhs raw →
+        RawTermDenotes (arenaCell out.t.scope.nodes) p.2.rhs rawg →
+        RawLvlMap (LevelSubst (arenaCell out.t.u.levels) v.val (paramLevels v2.val)) raw rawg) := by
+  partial_induct inductive.verify_rec_loop0
+  intro loop ih iter out h
+  obtain ⟨⟨o2, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨a, e, rfl, hfst, hsnd⟩
+  · simp only at h
+    have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
+      rcases hemp with he | he <;> rw [he] <;> simp
+    rw [hz]
+    refine ⟨fun _ hp => (by simp at hp), ?_⟩
+    obtain ⟨⟨us, t⟩, hpl, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨actual_ty, t1⟩, hia, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨iter2, hiter2, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i7, rhss1⟩, hl0, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨seen, hseen, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b4, seen1⟩, hst, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+    -- the parameter levels and the instantiated type
+    obtain ⟨hscT, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hok hlw hinst
+    have hus := terms_param_levels_lvl hpl hlw
+    rw [vec_deref_val] at hus
+    obtain ⟨hxN1, hxL1, hok1, hlw1, hinst1, hraw1⟩ :=
+      instantiate_levels_ok hokT hlwT (by rw [vec_deref_val]; exact hus) hinstT hia
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter2
+    cases Result.ok_injective hiter2
+    obtain ⟨hi7, hxN7, hxL7, hok7, hlw7, hinst7, new, hnew, hF⟩ :=
+      verify_rec_rhss_ok v us (paramLevels v2.val) _ { input with t := t1 } _ (i7, rhss1) hl0 hok1 hlw1 hinst1
+        (hus.imp fun _ _ hl => hl.mono hxL1)
+    simp only at hi7 hxN7 hxL7 hok7 hlw7 hinst7 hnew hF
+    have hnone : ∀ k, ¬ SetMem seen k := by
+      simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+        std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
+      unwind hseen
+      all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+    have hw7 := hok7.terms.nodesWF
+    obtain ⟨hS1, hsame⟩ := same_term_ok i7.t actual_ty i4 seen _ hst hw7 (fun k hk => absurd hk (hnone k))
+    cases b4 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs5
+      unwind hs5
+      all_goals (cases Result.ok_injective hs5; simp at h)
+    | true =>
+      simp only [↓reduceIte] at hs5
+      obtain ⟨i8, hi8, hs5⟩ := bind_eq_ok hs5
+      obtain ⟨iter3, hiter3, hs5⟩ := bind_eq_ok hs5
+      obtain ⟨s7, hs7, hs5⟩ := bind_eq_ok hs5
+      cases s7 with
+      | inr _ =>
+        cases Result.ok_injective hs5
+        simp at h
+      | inl i9 =>
+        cases Result.ok_injective hs5
+        have hout := Result.ok_injective h
+        simp only [Sum.inr.injEq] at hout
+        subst hout
+        unfold core.slice.Slice.iter at hi8
+        cases Result.ok_injective hi8
+        simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+          SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter,
+          bind_ok] at hiter3
+        cases Result.ok_injective hiter3
+        obtain ⟨hi9, hpairs⟩ := verify_rec_rules_same _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+          hs7 _ rfl hw7 hS1
+        subst i9
+        have hxNA : ArenaExtends input.t.scope.nodes i7.t.scope.nodes := by
+          have : t.scope = input.t.scope := hscT
+          exact (show ArenaExtends input.t.scope.nodes t.scope.nodes by rw [this]; exact ArenaExtends.refl _).trans
+            (hxN1.trans hxN7)
+        refine ⟨hi7, hxNA, hxLT.trans (hxL1.trans hxL7), hok7, hlw7, hinst7, fun raw rawg hr hrg => ?_,
+          fun p hp raw rawg hr hrg => ?_⟩
+        · have hrT : RawTermDenotes (arenaCell t.scope.nodes) i1 raw := by rw [hscT]; exact hr
+          obtain ⟨raw', hr', hmap⟩ := hraw1 raw hrT
+          rw [vec_deref_val] at hmap
+          rw [← hsame rfl raw' rawg (hr'.mono hxN7) hrg]
+          exact hmap.mono fun l l' hl => hl.mono hxL7
+        · have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+            simp [sliceRest]
+          rw [hsl] at hF
+          rw [hsl, hsl] at hpairs
+          change List.Forall₂ _ rules.val new at hF
+          rw [vec_deref_val, hnew] at hpairs
+          simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hpairs
+          obtain ⟨y, hy, hS⟩ := forall₂_zip_comp hF hpairs p hp
+          have hr1 : RawTermDenotes (arenaCell t1.scope.nodes) p.1.rhs raw := hr.mono (by
+            have : t.scope = input.t.scope := hscT
+            exact (show ArenaExtends input.t.scope.nodes t.scope.nodes by rw [this]; exact ArenaExtends.refl _).trans hxN1)
+          obtain ⟨raw', hr', hmap⟩ := hy raw hr1
+          rw [← hS raw' rawg hr' hrg]
+          exact hmap
+  · obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    split at hs2
+    · cases Result.ok_injective hs2
+      unwind h
+      all_goals simp at h
+    · split at hs2
+      · cases Result.ok_injective hs2
+        unwind h
+        all_goals simp at h
+      · rename_i hc hnf
+        cases Result.ok_injective hs2
+        obtain ⟨hpairs, hrest⟩ := ih iter1 out h
+        refine ⟨fun p hp => ?_, hrest⟩
+        rw [hfst, hsnd, List.zip_cons_cons] at hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨UScalar.eq_of_val_eq (by simpa using hc), UScalar.eq_of_val_eq (by simpa using hnf)⟩
+        · exact hpairs p hp
+
+#print axioms verify_rec_main_ok
+
 end Layered.Check
