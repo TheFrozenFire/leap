@@ -633,7 +633,7 @@ fn leap_install(root: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
     let leap_home = root.join("home");
     let cache = leap_home.join(".cache/leap");
     fs::create_dir_all(cache.join("toolchains")).unwrap();
-    symlink(set, cache.join("toolchains").join("leanprover--lean4---v4.35.0")).unwrap();
+    symlink(set, cache.join("toolchains").join(env!("LEAN_ELAN"))).unwrap();
     symlink(home.join(".cache/leap/native"), cache.join("native")).unwrap();
     (leap, leap_home, elan)
 }
@@ -645,13 +645,13 @@ fn frontend_lakefiles_check_in_separate_environments() {
     let fixture = Project::temporary("lakefiles");
     let root = &fixture.0;
     let (leap, leap_home, elan) = leap_install(root);
-    let toolchain = "leanprover--lean4---v4.35.0";
+    let toolchain = env!("LEAN_ELAN");
 
     for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
         let workspace = root.join(name);
         fs::create_dir_all(workspace.join("dependency")).unwrap();
         for (path, source) in [
-            ("lean-toolchain", "leanprover/lean4:v4.35.0\n"),
+            ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
             ("lakefile.lean", include_str!("../fixtures/frontend_lakefiles/lakefile.lean")),
             ("dependency/lakefile.lean", include_str!("../fixtures/frontend_lakefiles/dependency/lakefile.lean")),
             ("Root.lean", "import Dep\nexample : dependencyValue = 2 := rfl\n"),
@@ -715,7 +715,7 @@ fn leap_exe_runs_a_program_whose_initializer_runs_a_task() {
     let workspace = root.join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     for (path, source) in [
-        ("lean-toolchain", "leanprover/lean4:v4.35.0\n"),
+        ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
         ("lakefile.lean", "import Lake\nopen Lake DSL\n\npackage prog\n\nlean_lib Prog\n\nlean_exe prog where\n  root := `Main\n"),
         // `IO.Process.output` reads the child's output in a task it waits for, as Mathlib's `Cache.IO` does in one.
         ("Prog.lean", "initialize answer : Nat ← do\n  let out ← IO.Process.output { cmd := \"echo\", args := #[\"41\"] }\n  return out.stdout.trimAscii.toString.toNat!\n"),

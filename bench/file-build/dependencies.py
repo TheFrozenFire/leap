@@ -14,7 +14,9 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
-LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import lean_version  # noqa: E402
+LEAN = lean_version.LEAN
 CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
 # The first name components of each core package's modules: Lean's include the `LeanExport` library (which Lake's CLI
 # uses), and Lake's its executable's root module `LakeMain`.

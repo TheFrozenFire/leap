@@ -29,12 +29,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The Lean toolchain leap builds with (`artifact`'s Lean version).
-const TOOLCHAIN: &str = "leanprover/lean4:v4.35.0";
-const LEAN_VERSION: &str = "4.35.0";
-const LEAN_VERSION_TAG: &str = "4.35.0-leap";
+const TOOLCHAIN: &str = env!("LEAN_TOOLCHAIN");
+const LEAN_VERSION: &str = env!("LEAN_VERSION");
+const LEAN_VERSION_TAG: &str = concat!(env!("LEAN_VERSION"), "-leap");
 const LAKE_VERSION: &str = "5.0.0-leap";
-/// Stock Lean 4.35.0's githash, which its `.olean` files and the traces of Lake's builds with it hold.
-const STOCK_GITHASH: &str = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc";
+/// Stock Lean's githash, which its `.olean` files and the traces of Lake's builds with it hold.
+const STOCK_GITHASH: &str = env!("LEAN_GITHASH");
 const LEAP_VERSION: &str = env!("LEAP_VERSION");
 const LEAP_COMMIT: &str = env!("LEAP_COMMIT");
 
@@ -599,16 +599,16 @@ fn is_supported_toolchain(tc: &str) -> bool {
     if tc == "leap" || tc.starts_with("leap-") || tc.starts_with("leap:") {
         return true;
     }
-    matches!(
-        tc,
-        "leanprover/lean4:v4.35.0"
-            | "leanprover/lean4:4.35.0"
-            | "leanprover/lean4:v4.35.0-leap"
-            | "v4.35.0"
-            | "4.35.0"
-            | "v4.35.0-leap"
-            | "4.35.0-leap"
-    )
+    [
+        TOOLCHAIN,
+        concat!("leanprover/lean4:", env!("LEAN_VERSION")),
+        concat!(env!("LEAN_TOOLCHAIN"), "-leap"),
+        concat!("v", env!("LEAN_VERSION")),
+        LEAN_VERSION,
+        concat!("v", env!("LEAN_VERSION"), "-leap"),
+        LEAN_VERSION_TAG,
+    ]
+    .contains(&tc)
 }
 
 /// Fast-fail only when `lean-toolchain` exists and explicitly names a different Lean version.
@@ -4443,7 +4443,7 @@ mod tests {
         );
         assert_eq!(line, expected);
         assert!(line.starts_with("leap "));
-        assert!(line.contains(", Lean 4.35.0, artifact format "));
+        assert!(line.contains(&format!(", Lean {}, artifact format ", super::LEAN_VERSION)));
     }
 
     #[test]
@@ -4549,19 +4549,20 @@ mod tests {
 
     #[test]
     fn supported_toolchain_check() {
-        assert!(super::is_supported_toolchain("leanprover/lean4:v4.35.0\n"));
-        assert!(super::is_supported_toolchain("leanprover/lean4:4.35.0"));
-        assert!(super::is_supported_toolchain("v4.35.0"));
-        assert!(super::is_supported_toolchain("4.35.0"));
-        assert!(super::is_supported_toolchain("4.35.0-leap"));
+        let v = super::LEAN_VERSION;
+        assert!(super::is_supported_toolchain(&format!("leanprover/lean4:v{v}\n")));
+        assert!(super::is_supported_toolchain(&format!("leanprover/lean4:{v}")));
+        assert!(super::is_supported_toolchain(&format!("v{v}")));
+        assert!(super::is_supported_toolchain(v));
+        assert!(super::is_supported_toolchain(&format!("{v}-leap")));
         assert!(super::is_supported_toolchain("leap"));
         assert!(super::is_supported_toolchain("leap-v0.1.1"));
         assert!(super::is_supported_toolchain(""));
         assert!(super::is_supported_toolchain("../../../build/release/stage1\n"));
-        assert!(super::is_supported_toolchain("/opt/lean/v4.35.0"));
+        assert!(super::is_supported_toolchain(&format!("/opt/lean/v{v}")));
         assert!(!super::is_supported_toolchain("leanprover/lean4:v4.14.0"));
         assert!(!super::is_supported_toolchain("leanprover/lean4:v4.34.0"));
-        assert!(!super::is_supported_toolchain("leanprover/lean4:v4.35.0-rc1"));
+        assert!(!super::is_supported_toolchain(&format!("leanprover/lean4:v{v}-rc1")));
         assert!(!super::is_supported_toolchain("leanprover/lean4:nightly-2026-01-01"));
 
         // Missing lean-toolchain file is allowed (matching Lake).
@@ -4605,7 +4606,7 @@ mod tests {
         assert_eq!(super::format_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
 
         let tmp = super::TempDir::new("leap-cache-clean-test");
-        let tc_file = tmp.path().join("toolchains/v4.35.0/modules.txt");
+        let tc_file = tmp.path().join(format!("toolchains/v{}/modules.txt", super::LEAN_VERSION));
         let art_file = tmp.path().join("artifacts/aa/bb.oleap");
         let kept_file = tmp.path().join("artifacts/aa/cc.oleap");
         let set_file = tmp.path().join("sets/xyz/bb.oleap");

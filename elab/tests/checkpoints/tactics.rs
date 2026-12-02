@@ -537,6 +537,13 @@ fn grw_rule_tactic_block_runs_after_unification() {
     check_project(&[("CompPoly", include_str!("../fixtures/grw_by_after_unification.lean"))]);
 }
 
+/// A theorem given to `simp` erases its converse from the simp set in both directions, so a forward argument under a
+/// local `simp ←` attribute does not loop.
+#[test]
+fn simp_arg_erases_its_converse() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_erases_converse.lean"))]);
+}
+
 /// A simp theorem that is no equation rewrites its statement as stated to `True`: an abbreviation in it stays folded
 /// for the match.
 #[test]

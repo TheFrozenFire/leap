@@ -32,7 +32,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 SRC = SCRATCH / 'lean4-src'
-TOOLCHAIN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0'
+sys.path.insert(0, str(HERE.parent))
+import lean_version  # noqa: E402
+TOOLCHAIN = lean_version.LEAN.parent.parent
 LEAN, LIB = TOOLCHAIN / 'bin/lean', TOOLCHAIN / 'lib/lean'
 class Pile(NamedTuple):
     """A test pile, as Lean's test suite registers it (tests/CMakeLists.txt's `add_test_pile`) and its run_test.sh runs
@@ -366,7 +368,7 @@ def run_package(d, name, env):
         shutil.rmtree(copy / '.lake', ignore_errors=True)
         # Lean's in-tree tests/pkg/* carry relative `../../../build/release/stage*` toolchains (or none);
         # point the copied package at the v4.35.0 toolchain this lane tests.
-        (copy / 'lean-toolchain').write_text('leanprover/lean4:v4.35.0\n')
+        (copy / 'lean-toolchain').write_text(lean_version.TOOLCHAIN + '\n')
         # with_env.sh exports `$TEST_VARS`, CMake's test environment: a variable of the lane's own (an empty one would
         # make it `export`, which prints the environment).
         env = dict(env, TEST_DIR=str(SRC / 'tests'), TEST_VARS='LEAN_TESTS_LANE=1')
