@@ -17,12 +17,13 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Term
 namespace Layered.Check
 
 /-- `Input::base_decl` (`parse.rs:464-484`) builds a total, non-partial declaration of the given kind
-with no identity, whose type is the expression the record's type index names and whose name is the
-constant the record's name index names. -/
+with no identity, whose type is the expression the record's type index names, whose name is the
+constant the record's name index names, and whose universe parameters are distinct. -/
 theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d : env.Decl}
     (h : parse.Input.base_decl inp v kind = ok (.Ok d)) :
     d.kind = kind ∧ d.«partial» = false ∧ d.identity = none ∧
-      (∃ w, parse.Input.expr inp w = ok (.Ok d.ty)) ∧ ∃ w, parse.Input.constant_name inp w = ok (.Ok d.name) := by
+      (∃ w, parse.Input.expr inp w = ok (.Ok d.ty)) ∧ (∃ w, parse.Input.constant_name inp w = ok (.Ok d.name)) ∧
+      parse.has_duplicates (alloc.vec.Vec.deref d.params) = ok false := by
   unfold parse.Input.base_decl at h
   obtain ⟨r, -, h⟩ := bind_eq_ok h
   cases r with
@@ -32,11 +33,16 @@ theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d :
     cases r1 with
     | Err _ => cases Result.ok_injective h
     | Ok val =>
-      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
       split at h
       · obtain ⟨_, -, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-      · obtain ⟨r2, -, h⟩ := bind_eq_ok h
+      · rename_i hbf
+        have hb0 : parse.has_duplicates (alloc.vec.Vec.deref val) = ok false := by
+          cases b
+          · exact hb
+          · exact absurd rfl hbf
+        obtain ⟨r2, -, h⟩ := bind_eq_ok h
         cases r2 with
         | Err _ => cases Result.ok_injective h
         | Ok v2 =>
@@ -57,7 +63,7 @@ theorem base_decl_ok {inp : parse.Input} {v : json.Value} {kind : env.Kind} {d :
                 cases s1 with
                 | inl u =>
                   cases Result.ok_injective h
-                  exact ⟨rfl, rfl, rfl, ⟨v3, hr5⟩, v2, hr3⟩
+                  exact ⟨rfl, rfl, rfl, ⟨v3, hr5⟩, ⟨v2, hr3⟩, hb0⟩
                 | inr r6 =>
                   have : ∃ e, r6 = .Err e := by
                     split at hs1

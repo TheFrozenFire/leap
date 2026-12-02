@@ -62,7 +62,7 @@ theorem BaseDeclOf.declFacts {inp : parse.Input} {d : env.Decl} (hT : IngestTabl
     (hnt : NameTablesOK inp.env) (h : BaseDeclOf inp d) (hu : d.unsafe_ = false) :
     DeclFacts inp.t inp.env d := by
   obtain ⟨v, kind, h⟩ := h
-  obtain ⟨-, hp, -, ⟨w, hw⟩, w', hw'⟩ := base_decl_ok h
+  obtain ⟨-, hp, -, ⟨w, hw⟩, ⟨w', hw'⟩, -⟩ := base_decl_ok h
   obtain ⟨k, hk⟩ := constant_name_ok hT hV hw'
   refine ⟨expr_ok hT hw, fun _ _ _ => ⟨hu, hp⟩, ?_⟩
   rw [hnt.2.2.1]
@@ -88,6 +88,12 @@ private theorem uint_tail {E F : Type} {inst : core.ops.function.FnOnce parse.ui
       cases Result.ok_injective hy
       rw [cast_usize_val]
       exact u.hBounds
+
+
+/-- A declaration `base_decl` builds has distinct universe parameters (`parse.rs:465-468`). -/
+theorem BaseDeclOf.params_nodup {inp : parse.Input} {d : env.Decl} (h : BaseDeclOf inp d) : d.params.val.Nodup := by
+  obtain ⟨v, kind, h⟩ := h
+  simpa [vec_deref_val] using has_duplicates_false (base_decl_ok h).2.2.2.2.2
 
 /-- `parse::uint` (`parse.rs:303-311`) reads a `u32`. -/
 theorem uint_lt {v : json.Value} {k : Str} {n : Usize} (h : parse.uint v k = ok (.Ok n)) : n.val < 2 ^ 32 := by
