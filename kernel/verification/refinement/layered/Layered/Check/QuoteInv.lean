@@ -211,6 +211,12 @@ theorem QuotePost.later {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : Quo
     WorldExtends (engineWorld en) W ∧ LocalTable.Grows G.locals T :=
   ⟨h.wx.trans hX, fun c i l hl => hT c i l (h.ghost.locals c i l hl)⟩
 
+theorem QuotePost.locals_le {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuotePost rows G Δ en en' G') :
+    en.locals.val.length ≤ en'.locals.val.length := by
+  obtain ⟨ad, had⟩ := h.locals
+  rw [had, List.length_append]
+  omega
+
 theorem QuoteClean.err {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {P : World → (U32 → Bool) → (Nat → Prop) → Prop}
     {f : nbe.Failure} : QuoteClean en G Δ P (.Err f) := fun _ _ _ _ _ _ _ _ _ he => by cases he
 
@@ -1063,5 +1069,17 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
         hcl1 W T S F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hce⟩
 
 #print axioms checker_whnf_ok
+
+/-- A checker step whose result is clean wherever its input is keeps the scoping of raw terms. -/
+theorem QuotePost.scoped {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : QuotePost rows G Δ en en' G')
+    {e w : U32} (hcl : ∀ W T S F, WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
+      CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w)
+    (hw : w.val < arenaLen en'.t.scope.nodes) {F : Nat → Prop} (hFlt : ∀ i, F i → i < en.locals.val.length)
+    (hLS : LocalsScoped en.t.scope.nodes en.locals.val F) (hRS : RawScoped en.t.scope.nodes e F) :
+    RawScoped en'.t.scope.nodes w F := by
+  obtain ⟨raw, hr⟩ := hq.outer.decodes hw
+  exact RawScoped.of_clean hr (hcl _ _ _ F (WorldExtends.refl _) (fun _ _ _ h => h)
+    (cleanWorld_of_scoped hq.inv hq.outer (hLS.grow hq.xN hq.locals hFlt))
+    (RawScoped.clean (en := en') (hRS.mono hq.xN fun _ h => h)))
 
 end Layered.Check

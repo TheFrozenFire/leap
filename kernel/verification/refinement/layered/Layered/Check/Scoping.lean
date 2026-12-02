@@ -1,5 +1,6 @@
 import Layered.Check.Independent
 import Layered.Check.Strengthen
+import Layered.Check.Unannotate
 
 /-!
 # Scoping of Raw Terms
@@ -11,7 +12,7 @@ outside all binders.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms Layered.Terms Layered.Nbe Layered.Nbe.Physical
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
@@ -90,7 +91,55 @@ theorem freeIn_bindRaw {i : U32} {lam : Bool} :
         · exact fun e => h2 e.symm
         · exact hb q hq
 
+theorem freeIn_shift {i : U32} : ∀ {t : RawTerm} {c a : Nat}, FreeIn i (t.shift c a) → FreeIn i t
+  | .bound _, _, _, h => by simp [RawTerm.shift, FreeIn] at h
+  | .free _, _, _, h => h
+  | .app _ _, _, _, h | .lam _ _, _, _, h | .pi _ _, _, _, h => by
+    simp only [RawTerm.shift, FreeIn] at h ⊢
+    exact h.imp freeIn_shift freeIn_shift
+  | .letE _ _ _, _, _, h => by
+    simp only [RawTerm.shift, FreeIn] at h ⊢
+    exact h.imp freeIn_shift (Or.imp freeIn_shift freeIn_shift)
+  | .proj _ _ _, _, _, h => by simp only [RawTerm.shift, FreeIn] at h ⊢; exact freeIn_shift h
+  | .sort _, _, _, h | .const _ _, _, _, h | .natLit _, _, _, h | .strLit _, _, _, h => by
+    simp [RawTerm.shift, FreeIn] at h
+
+/-- A free local of a substitution is a free local of the term or of a substituted argument. -/
+theorem freeIn_substBlock {i : U32} {args : List RawTerm} :
+    ∀ {t : RawTerm} {d : Nat}, FreeIn i (t.substBlock args d) → FreeIn i t ∨ ∃ a ∈ args, FreeIn i a
+  | .bound k, d, h => by
+    simp only [RawTerm.substBlock] at h
+    split at h
+    · simp [FreeIn] at h
+    · split at h
+      · exact .inr ⟨_, List.getElem_mem _, freeIn_shift h⟩
+      · simp [FreeIn] at h
+  | .free _, _, h => .inl h
+  | .app _ _, _, h | .lam _ _, _, h | .pi _ _, _, h => by
+    simp only [RawTerm.substBlock, FreeIn] at h ⊢
+    rcases h with h | h
+    · exact (freeIn_substBlock h).imp .inl id
+    · exact (freeIn_substBlock h).imp .inr id
+  | .letE _ _ _, _, h => by
+    simp only [RawTerm.substBlock, FreeIn] at h ⊢
+    rcases h with h | h | h
+    · exact (freeIn_substBlock h).imp .inl id
+    · exact (freeIn_substBlock h).imp (fun h => .inr (.inl h)) id
+    · exact (freeIn_substBlock h).imp (fun h => .inr (.inr h)) id
+  | .proj _ _ _, _, h => by simp only [RawTerm.substBlock, FreeIn] at h ⊢; exact freeIn_substBlock h
+  | .sort _, _, h | .const _ _, _, h | .natLit _, _, h | .strLit _, _, h => by
+    simp [RawTerm.substBlock, FreeIn] at h
+
+/-- A free local of an annotation-stripped term is a free local of the term. -/
+theorem freeIn_unannotates {un bin : List (Option U32)} {r r' : RawTerm} (h : Unannotates un bin r r') {i : U32}
+    (hi : FreeIn i r') : FreeIn i r := by
+  induction h with
+  | refl => exact hi
+  | unary _ _ ih => exact .inr (ih hi)
+  | binary _ _ ih => exact .inl (.inr (ih hi))
+
 #print axioms freeIn_bindRaw
+#print axioms freeIn_substBlock
 #print axioms freeBound_eq_zero_iff
 
 /-! ### Free locals of a term DAG and of its raw term -/
@@ -357,6 +406,46 @@ theorem worldSubClosed_engine {en : nbe.Engine} {ctx : synthetic.Context} {rows 
     exact cleanTerm_none_iff.mpr fun i hi =>
       (noFrees_of_closed (hE.rhsClosed n d' np ni nm nmin rules k ind r hr hk hm) i hi).elim
 
+/-! ### Cleanliness for more allowed free locals -/
+
+mutual
+theorem CleanHead.mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    (hsub : ∀ i, F₁ i → F₂ i) : ∀ {h : CHead}, CleanHead W S_new F₁ h → CleanHead W S_new F₂ h
+  | .rigid _ _, h => CleanVal.mono_free hsub h
+  | .loc _ _ _ _, ⟨h1, h2, h3⟩ => ⟨hsub _ h1, CleanVal.mono_free hsub h2, fun e he => (h3 e he).mono_free hsub⟩
+  | .const _ _ _, h => h
+  | .proj _ _ _, ⟨h1, h2⟩ => ⟨h1, CleanVal.mono_free hsub h2⟩
+
+theorem CleanVal.mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    (hsub : ∀ i, F₁ i → F₂ i) : ∀ {v : CVal}, CleanVal W S_new F₁ v → CleanVal W S_new F₂ v
+  | .neutral _ _, ⟨h1, h2⟩ => ⟨CleanHead.mono_free hsub h1, CleanSpine.mono_free hsub h2⟩
+  | .lam _ (.mk _ cs) _, ⟨h1, h2, h3, h4⟩ =>
+      ⟨h1.mono_free hsub, h2.mono_free hsub, CleanCellsFor.mono_free hsub (cs := cs) h3,
+        CleanCellsFor.mono_free hsub (cs := cs) h4⟩
+  | .pi _ (.mk _ cs) _, ⟨h1, h2, h3, h4⟩ =>
+      ⟨h1.mono_free hsub, h2.mono_free hsub, CleanCellsFor.mono_free hsub (cs := cs) h3,
+        CleanCellsFor.mono_free hsub (cs := cs) h4⟩
+  | .lamType _ (.mk _ cs) _, ⟨h1, h2, h3⟩ =>
+      ⟨CleanVal.mono_free hsub h1, h2.mono_free hsub, CleanCellsFor.mono_free hsub (cs := cs) h3⟩
+  | .sort _, _ => trivial
+  | .nat _, _ => trivial
+  | .str _, h => h
+  | .unused, _ => trivial
+
+theorem CleanSpine.mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    (hsub : ∀ i, F₁ i → F₂ i) : ∀ {xs : List CVal}, CleanSpine W S_new F₁ xs → CleanSpine W S_new F₂ xs
+  | [], _ => trivial
+  | _ :: _, ⟨h1, h2⟩ => ⟨CleanVal.mono_free hsub h1, CleanSpine.mono_free hsub h2⟩
+
+theorem CleanCellsFor.mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    (hsub : ∀ i, F₁ i → F₂ i) {P : Nat → Prop} : ∀ {k : Nat} {cs : List (Option CVal)},
+      CleanCellsFor W S_new F₁ P k cs → CleanCellsFor W S_new F₂ P k cs
+  | _, [], _ => trivial
+  | _, none :: cs, h => CleanCellsFor.mono_free hsub (cs := cs) h
+  | _, some _ :: cs, ⟨h1, h2⟩ =>
+      ⟨fun hp => CleanVal.mono_free hsub (h1 hp), CleanCellsFor.mono_free hsub (cs := cs) h2⟩
+end
+
 /-- The locals of context `c` in `T` whose indices are allowed have clean types and values. -/
 def LocalsClean (W : World) (T : LocalTable) (c : Nat) (S_new : U32 → Bool) (F_ok : Nat → Prop) : Prop :=
   ∀ lid l, T c lid = some l → F_ok l.index →
@@ -431,8 +520,177 @@ theorem CleanTerm.of_same {W : World} {S_new : U32 → Bool} {F_ok : Nat → Pro
   refine CleanTerm.of_node hx ?_
   cases old <;> cases n <;> simp_all [NodeSame, TermNodeClean]
 
+/-! ### Scoped engine locals -/
+
+/-- A raw term mentions only the locals `i` with `F i` before `k`. -/
+def RawScoped (nodes : verified_arena.Arena expr_ast.Node) (e : U32) (F : Nat → Prop) : Prop :=
+  ∃ raw, RawTermDenotes (arenaCell nodes) e raw ∧ ∀ i, FreeIn i raw → F i.val
+
+/-- The engine locals at indices allowed by `F` have types and values that mention only earlier allowed
+locals. -/
+def LocalsScoped (nodes : verified_arena.Arena expr_ast.Node) (locals : List (U32 × Option U32))
+    (F : Nat → Prop) : Prop :=
+  ∀ k ty val, locals[k]? = some (ty, val) → F k →
+    RawScoped nodes ty (fun i => F i ∧ i < k) ∧ ∀ e, val = some e → RawScoped nodes e (fun i => F i ∧ i < k)
+
+theorem RawScoped.clean {en : nbe.Engine} {e : U32} {F : Nat → Prop} (h : RawScoped en.t.scope.nodes e F) :
+    CleanTerm (engineWorld en) (fun _ => false) F e := by
+  obtain ⟨raw, hr, hf⟩ := h
+  refine cleanTerm_none_iff.mpr fun i hi => ?_
+  obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi hr
+  exact hf v hv
+
+theorem RawScoped.mono {nodes nodes' : verified_arena.Arena expr_ast.Node} {e : U32} {F F' : Nat → Prop}
+    (h : RawScoped nodes e F) (hx : ArenaExtends nodes nodes') (hF : ∀ i, F i → F' i) :
+    RawScoped nodes' e F' := by
+  obtain ⟨raw, hr, hf⟩ := h
+  exact ⟨raw, hr.mono hx, fun i hi => hF _ (hf i hi)⟩
+
+theorem RawScoped.of_closed {t : term.Terms} {N : verified_arena.Arena expr_ast.Node} {e : U32}
+    {F : Nat → Prop} (h : TermClosed t e) (hx : ArenaExtends t.scope.nodes N) : RawScoped N e F := by
+  obtain ⟨raw, hr, h0⟩ := h
+  exact ⟨raw, hr.mono hx, fun i hi => (freeBound_eq_zero_iff.mp h0 i hi).elim⟩
+
+theorem RawScoped.of_raw {nodes : verified_arena.Arena expr_ast.Node} {e : U32} {raw : RawTerm} {F : Nat → Prop}
+    (h : RawScoped nodes e F) (hr : RawTermDenotes (arenaCell nodes) e raw) : ∀ i, FreeIn i raw → F i.val := by
+  obtain ⟨raw', hr', hf⟩ := h
+  rw [RawTermDenotes.functional hr hr']
+  exact hf
+
+/-- A clean term of an engine's world that decodes is scoped. -/
+theorem RawScoped.of_clean {en : nbe.Engine} {e : U32} {raw : RawTerm} {F : Nat → Prop}
+    (hr : RawTermDenotes (arenaCell en.t.scope.nodes) e raw) (h : CleanTerm (engineWorld en) (fun _ => false) F e) :
+    RawScoped en.t.scope.nodes e F :=
+  ⟨raw, hr, fun _ hi => cleanTerm_none_iff.mp h _ (cTermFrees_of_freeIn (fun _ => rfl) hr hi)⟩
+
+theorem LocalsScoped.grow {a b : verified_arena.Arena expr_ast.Node} {L L' : List (U32 × Option U32)}
+    {F : Nat → Prop} (h : LocalsScoped a L F) (hx : ArenaExtends a b) (hl : ∃ added, L' = L ++ added)
+    (hF : ∀ i, F i → i < L.length) : LocalsScoped b L' F := by
+  obtain ⟨added, rfl⟩ := hl
+  intro k ty val hk hFk
+  have hkl := hF k hFk
+  rw [List.getElem?_append_left hkl] at hk
+  obtain ⟨h1, h2⟩ := h k ty val hk hFk
+  exact ⟨h1.mono hx (fun _ h => h), fun e he => (h2 e he).mono hx (fun _ h => h)⟩
+
+theorem LocalsScoped.push {a : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)}
+    {F : Nat → Prop} {ty : U32} (h : LocalsScoped a L F) (hF : ∀ i, F i → i < L.length)
+    (hty : RawScoped a ty F) : LocalsScoped a (L ++ [(ty, none)]) (fun i => F i ∨ i = L.length) := by
+  intro k ty' val hk hFk
+  by_cases hkl : k < L.length
+  · rw [List.getElem?_append_left hkl] at hk
+    have hFk' : F k := hFk.resolve_right (by omega)
+    obtain ⟨h1, h2⟩ := h k ty' val hk hFk'
+    have hm : ∀ i, (F i ∧ i < k) → (F i ∨ i = L.length) ∧ i < k := fun i hi => ⟨.inl hi.1, hi.2⟩
+    exact ⟨h1.mono (ArenaExtends.refl _) hm, fun e he => (h2 e he).mono (ArenaExtends.refl _) hm⟩
+  · rw [List.getElem?_append_right (by omega)] at hk
+    have hk0 : k - L.length = 0 := by
+      have := (List.getElem?_eq_some_iff.mp hk).1
+      simp at this
+      omega
+    rw [hk0] at hk
+    simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hk
+    obtain ⟨rfl, rfl⟩ := hk
+    have hkL : k = L.length := by omega
+    subst hkL
+    refine ⟨hty.mono (ArenaExtends.refl _) fun i hi => ⟨.inl hi, hF i hi⟩, fun e he => by cases he⟩
+
+/-! ### Scoped telescopes -/
+
+/-- Each binder's domain of a telescope mentions only the allowed locals and the binders before it. -/
+def TeleScoped (F : Nat → Prop) : List (U32 × RawTerm) → Prop
+  | [] => True
+  | q :: qs => (∀ i, FreeIn i q.2 → F i.val) ∧ TeleScoped (fun i => F i ∨ i = q.1.val) qs
+
+/-- The allowed locals and the binders of a telescope. -/
+def addQs (F : Nat → Prop) (qs : List (U32 × RawTerm)) (i : Nat) : Prop := F i ∨ ∃ q ∈ qs, q.1.val = i
+
+theorem TeleScoped.mono : ∀ {F F' : Nat → Prop} {qs : List (U32 × RawTerm)}, TeleScoped F qs →
+    (∀ i, F i → F' i) → TeleScoped F' qs
+  | _, _, [], _, _ => trivial
+  | _, _, _ :: _, ⟨hq, hqs⟩, hF =>
+    ⟨fun i hi => hF _ (hq i hi), TeleScoped.mono hqs fun i hi => hi.imp (hF i) id⟩
+
+theorem TeleScoped.append : ∀ {F : Nat → Prop} {qs rs : List (U32 × RawTerm)}, TeleScoped F qs →
+    TeleScoped (addQs F qs) rs → TeleScoped F (qs ++ rs)
+  | _, [], _, _, hr => hr.mono fun i hi => hi.resolve_right (by simp)
+  | _, q :: qs, _, ⟨hq, hqs⟩, hr => ⟨hq, TeleScoped.append hqs (hr.mono fun i hi => by
+      rcases hi with hi | ⟨p, hp, rfl⟩
+      · exact .inl (.inl hi)
+      · rcases List.mem_cons.mp hp with rfl | hp
+        · exact .inl (.inr rfl)
+        · exact .inr ⟨p, hp, rfl⟩)⟩
+
+theorem addQs_cons {F : Nat → Prop} {q : U32 × RawTerm} {qs : List (U32 × RawTerm)} {i : Nat}
+    (h : addQs (fun i => F i ∨ i = q.1.val) qs i) : addQs F (q :: qs) i := by
+  rcases h with (h | rfl) | ⟨p, hp, rfl⟩
+  · exact .inl h
+  · exact .inr ⟨q, List.mem_cons_self, rfl⟩
+  · exact .inr ⟨p, List.mem_cons_of_mem _ hp, rfl⟩
+
+theorem addQs_nil (F : Nat → Prop) : addQs F [] = F :=
+  funext fun i => propext ⟨fun h => h.resolve_right (by simp), .inl⟩
+
+theorem addQs_cons_eq (F : Nat → Prop) (q : U32 × RawTerm) (qs : List (U32 × RawTerm)) :
+    addQs (fun i => F i ∨ i = q.1.val) qs = addQs F (q :: qs) := by
+  refine funext fun i => propext ⟨addQs_cons, fun h => ?_⟩
+  rcases h with h | ⟨p, hp, rfl⟩
+  · exact .inl (.inl h)
+  · rcases List.mem_cons.mp hp with rfl | hp
+    · exact .inl (.inr rfl)
+    · exact .inr ⟨p, hp, rfl⟩
+
+/-- Binding a scoped telescope over a body that mentions only its binders and the allowed locals
+leaves only allowed locals. -/
+theorem bindRaw_scoped {lam : Bool} : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)} {b : RawTerm},
+    TeleScoped F qs → (∀ i, FreeIn i b → addQs F qs i.val) → ∀ i, FreeIn i (bindRaw lam qs b) → F i.val
+  | _, [], _, _, hb, i, h => (hb i h).resolve_right (by simp)
+  | F, q :: qs, b, ⟨hq, hqs⟩, hb, i, h => by
+    simp only [bindRaw, List.foldr_cons] at h
+    rcases freeIn_binderRaw h with h | h
+    · exact hq i h
+    · obtain ⟨h1, h2⟩ := freeIn_close h
+      have hb' : ∀ j, FreeIn j b → addQs (fun i => F i ∨ i = q.1.val) qs j.val := fun j hj => by
+        rcases hb j hj with hj | ⟨p, hp, hpj⟩
+        · exact .inl (.inl hj)
+        · rcases List.mem_cons.mp hp with rfl | hp
+          · exact .inl (.inr hpj.symm)
+          · exact .inr ⟨p, hp, hpj⟩
+      rcases bindRaw_scoped (lam := lam) hqs hb' i h1 with h | h
+      · exact h
+      · exact absurd (UScalar.eq_of_val_eq h) h2
+
+/-- Without new names, the world of an engine whose locals are scoped is clean for its ghost locals. -/
+theorem cleanWorld_of_scoped {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    {F : Nat → Prop} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hs : LocalsScoped en.t.scope.nodes en.locals.val F) :
+    CleanWorld (engineWorld en) G.locals Δ.context (fun _ => false) F := by
+  have hsub := worldSubClosed_engine ho.env
+  have hkn := knownClean_none (engineWorld en)
+  have hk : ∀ k, ∀ lid l, G.locals Δ.context lid = some l → l.index = k → F k →
+      CleanVal (engineWorld en) (fun _ => false) (fun i => F i ∧ i < k) l.ty ∧
+        ∀ e, l.value = some e → CleanTerm (engineWorld en) (fun _ => false) (fun i => F i ∧ i < k) e := by
+    intro k
+    induction k using Nat.strong_induction_on with
+    | _ k ih =>
+      intro lid l hl hlk hFk
+      obtain ⟨tyExpr, hget, hev⟩ := hinv.extra.openLocals lid l hl
+      rw [hlk] at hget
+      obtain ⟨hty, hval⟩ := hs k tyExpr l.value hget hFk
+      have hW : CleanWorld (engineWorld en) G.locals Δ.context (fun _ => false) (fun i => F i ∧ i < k) := by
+        refine ⟨hsub, hkn, fun lid' l' hl' hF' => ?_⟩
+        obtain ⟨h1, h2⟩ := ih l'.index hF'.2 lid' l' hl' rfl hF'.1
+        have hm : ∀ i, (F i ∧ i < l'.index) → F i ∧ i < k := fun i hi => ⟨hi.1, by omega⟩
+        exact ⟨CleanVal.mono_free hm h1, fun e he => (h2 e he).mono_free hm⟩
+      exact ⟨clean_out hW (Evidence.replays hev rfl) ⟨cleanEnvFor_empty _ _ _ _, hty.clean⟩,
+        fun e he => (hval e he).clean⟩
+  refine ⟨hsub, hkn, fun lid l hl hF => ?_⟩
+  obtain ⟨h1, h2⟩ := hk _ lid l hl rfl hF
+  exact ⟨CleanVal.mono_free (fun i hi => hi.1) h1, fun e he => (h2 e he).mono_free (fun i hi => hi.1)⟩
+
 #print axioms worldSubClosed_engine
 #print axioms clean_out
+#print axioms cleanWorld_of_scoped
 #print axioms CleanTerm.of_same
 
 end Layered.Check

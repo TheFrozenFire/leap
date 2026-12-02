@@ -26,14 +26,16 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
     (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.pi ck e = ok (.Ok (w, a, b), ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       arenaCell ck'.en.t.scope.nodes w.val = some (.Pi a b) ∧
-      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) := by
+      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      ∀ F, (∀ i, F i → i < ck.en.locals.val.length) → LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F →
+        RawScoped ck.en.t.scope.nodes e F → RawScoped ck'.en.t.scope.nodes w F := by
   unfold check.Checker.pi at h
   obtain ⟨⟨r0, ck1⟩, hw, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
   cases r0 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w0 =>
-    obtain ⟨G1, hq, hck, hlt, hc, -⟩ := checker_whnf_ok hF hinv ho he hw
+    obtain ⟨G1, hq, hck, hlt, hc, hcl⟩ := checker_whnf_ok hF hinv ho he hw
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨n, hn, h⟩ := bind_eq_ok h
@@ -48,7 +50,7 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
       have h' := Result.ok_injective h
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := h'
-      exact ⟨G1, hq, hck, hcell, hc⟩
+      exact ⟨G1, hq, hck, hcell, hc, fun F hF hL hR => hq.scoped hcl hlt hF hL hR⟩
     | _ =>
       all_goals
         unwind h
@@ -109,7 +111,11 @@ theorem binder_locals_loop_ok :
       ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         OpenedRun ck'.en.t.scope.nodes ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', c.en.locals.val.length ≤ q.1.val) ∧
-        (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ty qs' e') ∧
+        (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ty qs' e' ∧
+          ∀ F, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
+            RawScoped c.en.t.scope.nodes ty F → TeleScoped F qs' ∧
+              RawScoped ck'.en.t.scope.nodes e' (addQs F qs') ∧
+              LocalsScoped ck'.en.t.scope.nodes ck'.en.locals.val (addQs F qs')) ∧
         qs'.length = iter.«end».val - iter.start.val := by
   partial_induct inductive.binder_locals_loop
   intro loop ih iter c ty locals out h vs ck' hout G Δ hinv ho hmeta hty qs hopen
@@ -123,7 +129,8 @@ theorem binder_locals_loop_ok :
     simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
     obtain ⟨rfl, rfl⟩ := h'
     rcases hrange with ⟨hge, -, -⟩ | ⟨-, hso, -⟩
-    · exact ⟨G, [], QuotePost.refl hinv ho, hmeta, by simpa using hopen, fun _ hq => (by cases hq), ⟨ty, .nil⟩,
+    · exact ⟨G, [], QuotePost.refl hinv ho, hmeta, by simpa using hopen, fun _ hq => (by cases hq),
+        ⟨ty, .nil, fun F _ hL hR => ⟨trivial, by rw [addQs_nil]; exact hR, by rw [addQs_nil]; exact hL⟩⟩,
         (by simp; omega)⟩
     · cases hso
   | some _ =>
@@ -138,7 +145,7 @@ theorem binder_locals_loop_ok :
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok val =>
       obtain ⟨binder, a, b⟩ := val
-      obtain ⟨G1, hq1, hck, hcell, hwc⟩ := checker_pi_ok hF hinv ho hty hpi
+      obtain ⟨G1, hq1, hck, hcell, hwc, hsc1⟩ := checker_pi_ok hF hinv ho hty hpi
       have hm1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (arenaCell_some_lt hq1.outer.store.terms.nodesWF hcell)
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
@@ -178,13 +185,37 @@ theorem binder_locals_loop_ok :
           rw [hxlen']
           omega
         obtain ⟨n1, hn1⟩ := rtd_cell hr3
-        obtain ⟨G', qs', hqR, hmR, hrunR, hfresh, ⟨e', hpeel⟩, hlenR⟩ := ih _ _ _ _ _ h vs ck' rfl G2 Δ hq3.inv
-          hq3.outer hm2 (arenaCell_some_lt hq3.outer.store.terms.nodesWF hn1) _ hrun1
+        obtain ⟨G', qs', hqR, hmR, hrunR, hfresh, ⟨e', hpeel, hscR⟩, hlenR⟩ := ih _ _ _ _ _ h vs ck' rfl G2 Δ
+          hq3.inv hq3.outer hm2 (arenaCell_some_lt hq3.outer.store.terms.nodesWF hn1) _ hrun1
         have hqK := (hq2'.trans hq3).trans hqR
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hmR, by simpa using hrunR, fun q hq => ?_,
           ⟨e', .cons (hwc.imp id (·.mono hqK.wx hqK.ghost.locals)) (hqK.xN _ _ hcell) (hra.mono hqK.xN)
-            ⟨_, _, hUn⟩ (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel⟩, ?_⟩
+            ⟨_, _, hUn⟩ (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel, fun F hF hL hR => ?_⟩, ?_⟩
         rotate_left
+        · -- the opened domain mentions the allowed locals, the instantiated body also the new local
+          have hpi := (hsc1 F hF hL hR).of_raw hrbd
+          have hra1F : ∀ i, FreeIn i ra1 → F i.val := fun i hi => hpi i (.inl (freeIn_unannotates hUn hi))
+          have hFx : ∀ i, F i → i < ck.en.locals.val.length := fun i hi => lt_of_lt_of_le (hF i hi) hcl0
+          have hF2 : ∀ i, (F i ∨ i = x.val) → i < ck2.en.locals.val.length := fun i hi => by
+            rw [hloc2']
+            rcases hi with hi | rfl
+            · have := hFx i hi; simp; omega
+            · rw [hxlen']; simp
+          have hL2 : LocalsScoped ck2.en.t.scope.nodes ck2.en.locals.val (fun i => F i ∨ i = x.val) := by
+            have hpush := (hL.grow hq1.xN hq1.locals hF).push hFx ⟨ra1, hra1, hra1F⟩
+            rw [← hxlen', ← hloc2'] at hpush
+            exact hpush.grow hx2 ⟨[], by simp⟩ (fun i hi => hF2 i hi)
+          have hR3 : RawScoped t.scope.nodes ty1 (fun i => F i ∨ i = x.val) := ⟨_, hr3, fun i hi => by
+            rcases freeIn_substBlock hi with h | ⟨a, ha, h⟩
+            · exact .inl (hpi i (.inr h))
+            · simp only [List.mem_singleton] at ha
+              subst ha
+              simp only [FreeIn] at h
+              exact .inr (by rw [h])⟩
+          obtain ⟨hT, hRe, hLe⟩ := hscR _ hF2 (hL2.grow hq3.xN hq3.locals hF2) hR3
+          refine ⟨⟨hra1F, hT⟩, hRe.mono (ArenaExtends.refl _) fun i hi => addQs_cons hi, ?_⟩
+          rw [← addQs_cons_eq]
+          exact hLe
         · rw [List.length_cons, hlenR, hs1, he1]
           omega
         rcases List.mem_cons.mp hq with rfl | hq
@@ -282,7 +313,9 @@ theorem instantiate_pis_loop_ok :
       ∀ ps, List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) (sliceRest iter) ps →
       ∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         ty'.val < arenaLen ck'.en.t.scope.nodes ∧
-        InstPis (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ty ps ty' := by
+        InstPis (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ty ps ty' ∧
+        ∀ F, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
+          RawScoped c.en.t.scope.nodes ty F → (∀ q ∈ ps, F q.1.val) → RawScoped ck'.en.t.scope.nodes ty' F := by
   partial_induct inductive.instantiate_pis_loop
   intro loop ih iter c ty out h ty' ck' hout G Δ hinv ho hmeta hty ps hps
   subst hout
@@ -300,7 +333,7 @@ theorem instantiate_pis_loop_ok :
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil] at hps
     cases hps
-    exact ⟨G, QuotePost.refl hinv ho, hmeta, hty, .nil⟩
+    exact ⟨G, QuotePost.refl hinv ho, hmeta, hty, .nil, fun _ _ _ hR _ => hR⟩
   | some p =>
     have hcons : sliceRest iter = p :: sliceRest iter1 := by
       cases hr : sliceRest iter with
@@ -317,7 +350,7 @@ theorem instantiate_pis_loop_ok :
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok val =>
       obtain ⟨binder, a, b⟩ := val
-      obtain ⟨G1, hq1, -, hcell, hwc⟩ := checker_pi_ok hF hinv ho hty hpi
+      obtain ⟨G1, hq1, -, hcell, hwc, hsc1⟩ := checker_pi_ok hF hinv ho hty hpi
       have hm1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (arenaCell_some_lt hq1.outer.store.terms.nodesWF hcell)
       obtain ⟨ra, rb, rfl, -, hrb⟩ := raw_inv hcell hrbd
@@ -329,13 +362,26 @@ theorem instantiate_pis_loop_ok :
       obtain ⟨hq2, hr2⟩ := subst_post hF hq1.inv hq1.outer hm1
         (fun hnil => by rw [hnil] at hlt; simp at hlt) hrb (.free hcp) hsub
       obtain ⟨n2, hn2⟩ := rtd_cell hr2
-      obtain ⟨G', hqR, hmR, htyR, hinst⟩ := ih _ _ _ _ h ty' ck' rfl G1 Δ hq2.inv hq2.outer hm1
+      obtain ⟨G', hqR, hmR, htyR, hinst, hscR⟩ := ih _ _ _ _ h ty' ck' rfl G1 Δ hq2.inv hq2.outer hm1
         (arenaCell_some_lt hq2.outer.store.terms.nodesWF hn2) ps'
         (hps'.imp (fun _ _ hv => hv.grow ((hq1.trans hq2).xN) (hq1.trans hq2).locals))
       have hqK := hq2.trans hqR
-      exact ⟨G', (hq1.trans hq2).trans hqR, hmR, htyR,
+      have hq12 := hq1.trans hq2
+      refine ⟨G', hq12.trans hqR, hmR, htyR,
         .cons (hwc.imp id (·.mono hqK.wx hqK.ghost.locals)) (hqK.xN _ _ hcell) (hrb.mono hqK.xN)
-          (hr2.mono hqR.xN) hinst⟩
+          (hr2.mono hqR.xN) hinst, fun F hF hL hR hps => ?_⟩
+      -- the instantiated body mentions the allowed locals and the parameter
+      have hpi := (hsc1 F hF hL hR).of_raw hrbd
+      refine hscR F (fun i hi => lt_of_lt_of_le (hF i hi) hq12.locals_le) (hL.grow hq12.xN hq12.locals hF)
+        ⟨_, hr2, fun i hi => ?_⟩
+        (fun q hq => hps q (List.mem_cons_of_mem _ hq))
+      rcases freeIn_substBlock hi with h | ⟨a, ha, h⟩
+      · exact hpi i (.inr h)
+      · simp only [List.mem_singleton] at ha
+        subst ha
+        simp only [FreeIn] at h
+        rw [← h]
+        exact hps _ List.mem_cons_self
 
 include hF in
 /-- `inductive::index_locals` loop (`inductive.rs`): an accepted walk opens one checked local per Π
@@ -352,6 +398,9 @@ theorem index_locals_loop_ok :
       ∃ G' qs', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         OpenedRun ck'.en.t.scope.nodes ck'.en.locals vs.val (qs ++ qs') ∧
         (∀ q ∈ qs', c.en.locals.val.length ≤ q.1.val) ∧
+        (∀ F, (∀ i, F i → i < c.en.locals.val.length) → LocalsScoped c.en.t.scope.nodes c.en.locals.val F →
+          RawScoped c.en.t.scope.nodes ty F → TeleScoped F qs' ∧
+            LocalsScoped ck'.en.t.scope.nodes ck'.en.locals.val (addQs F qs')) ∧
         ∃ eF, PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ty qs' eF ∧
           ∃ wF nF, (wF = eF ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ eF wF) ∧
             arenaCell ck'.en.t.scope.nodes wF.val = some nF ∧ ∀ a b, nF ≠ .Pi a b := by
@@ -366,7 +415,8 @@ theorem index_locals_loop_ok :
     cases Result.ok_injective hs
     cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w =>
-    obtain ⟨G1, hq1, -, hwlt, hwc, -⟩ := checker_whnf_ok hF hinv ho hty hw
+    obtain ⟨G1, hq1, -, hwlt, hwc, hclw⟩ := checker_whnf_ok hF hinv ho hty hw
+    have hsc1 := fun F hF hL hR => hq1.scoped (e := ty) hclw hwlt (F := F) hF hL hR
     have hm1 : ck.en.«meta».val = [] := by rw [hq1.meta]; exact hmeta
     obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
     obtain ⟨i, hi, hs⟩ := bind_eq_ok hs
@@ -420,13 +470,39 @@ theorem index_locals_loop_ok :
           rw [hxlen']
           omega
         obtain ⟨n1, hn1⟩ := rtd_cell hr3
-        obtain ⟨G', qs', hqR, hmR, hrunR, hfresh, eF, hpeel, hfin⟩ := ih _ _ _ _ _ _ h vs ck' rfl G2 Δ hq3.inv
-          hq3.outer hm2
+        obtain ⟨G', qs', hqR, hmR, hrunR, hfresh, hscR, eF, hpeel, hfin⟩ := ih _ _ _ _ _ _ h vs ck' rfl G2 Δ
+          hq3.inv hq3.outer hm2
           (arenaCell_some_lt hq3.outer.store.terms.nodesWF hn1) _ hrun1
         have hqK := (hq2'.trans hq3).trans hqR
-        refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hmR, by simpa using hrunR, fun q hq => ?_, eF,
+        refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hmR, by simpa using hrunR, fun q hq => ?_,
+          fun F hF hL hR => ?_, eF,
           .cons (hwc.imp id (·.mono hqK.wx hqK.ghost.locals)) (hqK.xN _ _ hcell) (hra.mono hqK.xN) ⟨_, _, hUn⟩
             (hrb.mono hqK.xN) (hr3.mono hqR.xN) hpeel, hfin⟩
+        rotate_left
+        · -- the opened index mentions the allowed locals, the instantiated body also the new local
+          have hpi := (hsc1 F hF hL hR).of_raw hrbd
+          have hra1F : ∀ i, FreeIn i ra1 → F i.val := fun i hi => hpi i (.inl (freeIn_unannotates hUn hi))
+          have hFx : ∀ i, F i → i < ck.en.locals.val.length := fun i hi => lt_of_lt_of_le (hF i hi) hcl0
+          have hF2 : ∀ i, (F i ∨ i = x.val) → i < ck2.en.locals.val.length := fun i hi => by
+            rw [hloc2']
+            rcases hi with hi | rfl
+            · have := hFx i hi; simp; omega
+            · rw [hxlen']; simp
+          have hL2 : LocalsScoped ck2.en.t.scope.nodes ck2.en.locals.val (fun i => F i ∨ i = x.val) := by
+            have hpush := (hL.grow hq1.xN hq1.locals hF).push hFx ⟨ra1, hra1, hra1F⟩
+            rw [← hxlen', ← hloc2'] at hpush
+            exact hpush.grow hx2 ⟨[], by simp⟩ (fun i hi => hF2 i hi)
+          have hR3 : RawScoped t.scope.nodes ty1 (fun i => F i ∨ i = x.val) := ⟨_, hr3, fun i hi => by
+            rcases freeIn_substBlock hi with h | ⟨a, ha, h⟩
+            · exact .inl (hpi i (.inr h))
+            · simp only [List.mem_singleton] at ha
+              subst ha
+              simp only [FreeIn] at h
+              exact .inr (by rw [h])⟩
+          obtain ⟨hT, hLe⟩ := hscR _ hF2 (hL2.grow hq3.xN hq3.locals hF2) hR3
+          refine ⟨⟨hra1F, hT⟩, ?_⟩
+          rw [← addQs_cons_eq]
+          exact hLe
         rcases List.mem_cons.mp hq with rfl | hq
         · change c.en.locals.val.length ≤ x.val
           omega
@@ -441,7 +517,8 @@ theorem index_locals_loop_ok :
         have h' := Result.ok_injective h
         simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
         obtain ⟨rfl, rfl⟩ := h'
-        exact ⟨G1, [], hq1, hm1, by simpa using hopen.grow hq1.xN hq1.locals, fun _ hq => (by cases hq), ty, .nil,
+        exact ⟨G1, [], hq1, hm1, by simpa using hopen.grow hq1.xN hq1.locals, fun _ hq => (by cases hq),
+          fun F hF hL _ => ⟨trivial, by rw [addQs_nil]; exact hL.grow hq1.xN hq1.locals hF⟩, ty, .nil,
           w, _, hwc, hcell, fun _ _ hc => by cases hc⟩
 
 /-! ### Motives -/
@@ -464,7 +541,9 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
     (h : inductive.motive_info ck i params levels elim = ok (.Ok info, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (hty : i.d.ty.val < arenaLen ck.en.t.scope.nodes) {pqs : List (U32 × RawTerm)}
-    (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
+    (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
+    (hL : LocalsScoped ck.en.t.scope.nodes ck.en.locals.val (addQs (fun _ => False) pqs))
+    (hcl : RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False)) :
     ∃ (G' : Ghost) (tyI eI : U32) (qsI : List (U32 × RawTerm)) (xM xMo : U32),
       QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
       info.indices.val.length = i.indices.val ∧
@@ -475,9 +554,14 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
       OpenedRun ck'.en.t.scope.nodes ck'.en.locals (info.indices.val ++ [info.major, info.motive])
         (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
           (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ∧
-      ∀ q ∈ qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+      (∀ q ∈ qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
           (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)],
-        ck.en.locals.val.length ≤ q.1.val := by
+        ck.en.locals.val.length ≤ q.1.val) ∧
+      TeleScoped (addQs (fun _ => False) pqs) qsI := by
+  have hPlt : ∀ j, addQs (fun _ => False) pqs j → j < ck.en.locals.val.length := fun j hj => by
+    obtain ⟨q, hq, rfl⟩ := hj.resolve_left id
+    obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+    exact hv.lt_len
   unfold inductive.motive_info at h
   obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -487,7 +571,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   unfold inductive.instantiate_pis SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hip
   obtain ⟨iter, hiter, hip⟩ := bind_eq_ok hip
   cases Result.ok_injective hiter
-  obtain ⟨G1, hq1, hm1, hval, hinst⟩ := instantiate_pis_loop_ok hF _ _ _ _ hip _ _ rfl G Δ hinv ho hmeta hty pqs
+  obtain ⟨G1, hq1, hm1, hval, hinst, hscP⟩ := instantiate_pis_loop_ok hF _ _ _ _ hip _ _ rfl G Δ hinv ho hmeta hty pqs
     (by simp only [sliceRest, List.drop_zero]; exact hps)
   obtain ⟨⟨r1, ck2⟩, hil, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -495,9 +579,13 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok val1 =>
   unfold inductive.index_locals at hil
-  obtain ⟨G2, qsI, hq2, hm2, hrunI, hfreshI, eI, hpeelI, hfinI⟩ := index_locals_loop_ok hF _ _ _ _ _ _ hil _ _ rfl G1 Δ hq1.inv
+  obtain ⟨G2, qsI, hq2, hm2, hrunI, hfreshI, hscI, eI, hpeelI, hfinI⟩ := index_locals_loop_ok hF _ _ _ _ _ _ hil _ _ rfl G1 Δ hq1.inv
     hq1.outer hm1 hval [] ⟨.nil, .nil⟩
   simp only [List.nil_append] at hrunI
+  have hTI : TeleScoped (addQs (fun _ => False) pqs) qsI :=
+    (hscI _ (fun j hj => lt_of_lt_of_le (hPlt j hj) hq1.locals_le) (hL.grow hq1.xN hq1.locals hPlt)
+      (hscP _ hPlt hL (hcl.mono (ArenaExtends.refl _) fun _ h => h.elim)
+        fun q hq => .inr ⟨q, hq, rfl⟩)).1
   try simp only at h
   split at h
   · unwind h
@@ -626,7 +714,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   obtain ⟨wF, nF, hwF, hcF, hnF⟩ := hfinI
   refine ⟨G6, val, eI, qsI, xM, xMo, hq06, hm6, by rw [← hlenI],
     hinst.mono hq16.wx hq16.ghost.locals hq16.xN, hpeelI.mono hq26.wx hq26.ghost.locals hq26.xN,
-    ⟨wF, nF, hwF.imp id (·.mono hq26.wx hq26.ghost.locals), hq26.xN _ _ hcF, hnF⟩, ?_, ?_⟩
+    ⟨wF, nF, hwF.imp id (·.mono hq26.wx hq26.ghost.locals), hq26.xN _ _ hcF, hnF⟩, ?_, ?_, hTI⟩
   · have hrun6 := (hrunM.grow hxMo6 ⟨[(mt1, none)], hlocMo⟩).push (v := val3) (q := (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim))
       ⟨mt1, none, hcellMo, hlocMo', hrMo.mono hxMo6⟩ (fun p hp => by
         rcases List.mem_append.mp hp with hp | hp
@@ -671,8 +759,9 @@ def MotiveCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (n0 : N
     OpenedRun en.t.scope.nodes en.locals (info.indices.val ++ [info.major, info.motive])
       (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
         (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ∧
-    ∀ q ∈ qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
-        (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)], n0 ≤ q.1.val
+    (∀ q ∈ qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+        (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)], n0 ≤ q.1.val) ∧
+    TeleScoped (addQs (fun _ => False) pqs) qsI
 
 theorem MotiveCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine} {n0 : Nat}
     {pqs : List (U32 × RawTerm)} {levels : Slice U32} {elim : U32} {i : inductive.Ind} {info : inductive.Info}
@@ -680,9 +769,9 @@ theorem MotiveCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) :
     MotiveCert W' T' Δ en' n0 pqs levels elim i info := by
-  obtain ⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, ⟨wF, nF, hw, hc, hnp⟩, h5, h6⟩ := h
+  obtain ⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, ⟨wF, nF, hw, hc, hnp⟩, h5, h6, h7⟩ := h
   exact ⟨tyI, eI, qsI, xM, xMo, h1, h2.mono hX hg hn, h3.mono hX hg hn,
-    ⟨wF, nF, hw.imp id (·.mono hX hg), hn _ _ hc, hnp⟩, h5.grow hn hloc, h6⟩
+    ⟨wF, nF, hw.imp id (·.mono hX hg), hn _ _ hc, hnp⟩, h5.grow hn hloc, h6, h7⟩
 
 /-- The handles a motive info opens, in order. -/
 def infoHandles (info : inductive.Info) : List U32 := info.indices.val ++ [info.major, info.motive]
@@ -707,6 +796,8 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs →
       ∀ qs, OpenedRun ck.en.t.scope.nodes ck.en.locals (infos.val.flatMap infoHandles) qs →
       (∀ q ∈ pqs, q.1.val < ck.en.locals.val.length) →
+      LocalsScoped ck.en.t.scope.nodes ck.en.locals.val (addQs (fun _ => False) pqs) →
+      (∀ i ∈ sliceRest iter, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False)) →
       ∃ G' rest qs', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         infos'.val = infos.val ++ rest ∧
         List.Forall₂ (fun i info => ∃ n0, ck.en.locals.val.length ≤ n0 ∧
@@ -714,7 +805,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
         OpenedRun ck'.en.t.scope.nodes ck'.en.locals (infos'.val.flatMap infoHandles) (qs ++ qs') ∧
         ∀ q ∈ qs', ck.en.locals.val.length ≤ q.1.val := by
   partial_induct inductive.motive_infos_loop
-  intro loop ih iter ck infos out h infos' ck' hout G Δ hinv ho hmeta htys pqs hps qs hopen hpl
+  intro loop ih iter ck infos out h infos' ck' hout G Δ hinv ho hmeta htys pqs hps qs hopen hpl hL hcls
   subst hout
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
@@ -741,8 +832,9 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
     cases r with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok info =>
-      obtain ⟨G1, tyI, eI, qsI, xM, xMo, hq1, hm1, h1, h2, h3, h4, h5, h6⟩ :=
-        motive_info_ok hF hmi hinv ho hmeta (htys i (by rw [hcons]; exact List.mem_cons_self)) hps
+      obtain ⟨G1, tyI, eI, qsI, xM, xMo, hq1, hm1, h1, h2, h3, h4, h5, h6, h7⟩ :=
+        motive_info_ok hF hmi hinv ho hmeta (htys i (by rw [hcons]; exact List.mem_cons_self)) hps hL
+          (hcls i (by rw [hcons]; exact List.mem_cons_self))
       obtain ⟨infos1, hpush, h⟩ := bind_eq_ok h
       have hiv := Layered.Nbe.vec_push hpush
       have hl1 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
@@ -764,12 +856,16 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
             obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
             have := hv.lt_len
             omega)
+          (hL.grow hq1.xN hq1.locals fun j hj => by
+            obtain ⟨q, hq, rfl⟩ := hj.resolve_left id
+            exact hpl q hq)
+          (fun j hj => (hcls j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)).mono hq1.xN fun _ h => h)
       refine ⟨G', info :: rest, (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
           (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ++ qs', hq1.trans hqR, hmR,
         by rw [hinfR, hiv]; simp, ?_, by simpa using hopenR, fun q hq => ?_⟩
       · rw [hcons]
         refine .cons ⟨ck.en.locals.val.length, le_refl _,
-          MotiveCert.mono (⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, h4, h5, h6⟩ : MotiveCert (engineWorld ck1.en)
+          MotiveCert.mono (⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, h4, h5, h6, h7⟩ : MotiveCert (engineWorld ck1.en)
             G1.locals Δ ck1.en ck.en.locals.val.length pqs levels elim i info) hqR.wx hqR.ghost.locals hqR.xN
             hqR.locals⟩
           (hforR.imp fun _ _ ⟨n0, hn0, hc⟩ => ⟨n0, Nat.le_trans hl1 hn0, hc⟩)

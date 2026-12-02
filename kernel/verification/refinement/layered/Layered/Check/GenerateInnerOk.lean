@@ -1064,9 +1064,10 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     hcrs.imp fun _ _ hc => hc.mono (hxN5.trans hN57)
   have hlen : ctors.val.length = shapes.val.length := hcerts.length_eq
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, hsn, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-    -, -, hdo⟩ :=
+    -, -, hdo, -⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
       (by rw [vec_deref_val]; exact hlen) hrlen
+      (fun i hi => RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57))
   refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7, hp7, htys7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,
     hbt, fun hf => by rw [ht7]; exact hbf hf, fun hcl => ?_⟩
   -- phase 5
