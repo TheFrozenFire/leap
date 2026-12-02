@@ -107,4 +107,378 @@ end
 #print axioms fast_str_name_leaf
 #print axioms fast_num_name_leaf
 
+
+/-- Close a branch returning a different first component. -/
+local macro "fl_absurd" : tactic => `(tactic| cases (Prod.mk.inj (Result.ok_injective ‹_›)).1)
+
+/-- `binder_fields` reads a binder's type and body as dense expression indices. -/
+theorem binder_fields_ok {self : parse.Input} {c c' : ingest.Exact} {d b : U32}
+    (h : parse.Input.binder_fields self c = ok (some (d, b), c')) :
+    (∃ x, parse.IndexMap.next self.exprs x = ok (some d)) ∧ ∃ y, parse.IndexMap.next self.exprs y = ok (some b) := by
+  unfold parse.Input.binder_fields at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o, c1⟩, -, h⟩ := bind_eq_ok h
+  rcases o with _ | _
+  · fl_absurd
+  obtain ⟨⟨o1, c2⟩, -, h⟩ := bind_eq_ok h
+  rcases o1 with _ | x1
+  · fl_absurd
+  obtain ⟨o2, hn2, h⟩ := bind_eq_ok h
+  rcases o2 with _ | v2
+  · fl_absurd
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o3, c3⟩, -, h⟩ := bind_eq_ok h
+  rcases o3 with _ | _
+  · fl_absurd
+  obtain ⟨⟨o4, c4⟩, -, h⟩ := bind_eq_ok h
+  rcases o4 with _ | x4
+  · fl_absurd
+  obtain ⟨o5, -, h⟩ := bind_eq_ok h
+  rcases o5 with _ | _
+  · fl_absurd
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o6, c5⟩, -, h⟩ := bind_eq_ok h
+  rcases o6 with _ | _
+  · fl_absurd
+  obtain ⟨⟨o7, c6⟩, -, h⟩ := bind_eq_ok h
+  rcases o7 with _ | x7
+  · fl_absurd
+  obtain ⟨o8, hn8, h⟩ := bind_eq_ok h
+  rcases o8 with _ | v8
+  · fl_absurd
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o9, c7⟩, -, h⟩ := bind_eq_ok h
+  rcases o9 with _ | _
+  · fl_absurd
+  obtain ⟨hdb, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  cases hdb
+  exact ⟨⟨_, hn8⟩, ⟨_, hn2⟩⟩
+
+#print axioms binder_fields_ok
+
+
+/-- The universe list loop of a constant fast line keeps the input: when it stops the line, it hands
+the input back. -/
+theorem fast_line_loop_input :
+    ∀ (i : parse.Input) (c : ingest.Exact) (val : U8) (val1 : U32) (us : alloc.vec.Vec U32)
+      (a : Array U8 17#usize) (a1 : Array U8 7#usize) (a2 : Array U8 1#usize) (s s1 s2 s3 : Slice U8) out,
+      parse.Input.fast_line_loop i c val val1 us a a1 a2 s s1 s2 s3 = ok out → ∀ p, out = .inl p → p.2 = i := by
+  partial_induct parse.Input.fast_line_loop
+  intro loop ih i c val val1 us a a1 a2 s s1 s2 s3 out h p hp
+  obtain ⟨⟨o, c1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  have hrec : ∀ t, s4 = .inr (.inl t) → t.1 = i := by
+    intro t ht
+    subst ht
+    rcases o with _ | v
+    · cases Result.ok_injective hs4
+    obtain ⟨o1, -, hs4⟩ := bind_eq_ok hs4
+    rcases o1 with _ | v3
+    · cases Result.ok_injective hs4
+    obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+    obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+    obtain ⟨⟨o2, c2⟩, -, hs4⟩ := bind_eq_ok hs4
+    change (if core.option.Option.is_some o2 = true then _ else _) = ok _ at hs4
+    split at hs4
+    · cases Result.ok_injective hs4
+    · obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+      obtain ⟨⟨o3, c3⟩, -, hs4⟩ := bind_eq_ok hs4
+      rcases o3 with _ | _
+      · cases Result.ok_injective hs4
+      · cases Result.ok_injective hs4; rfl
+  rcases s4 with ⟨o1, _⟩ | (t | q)
+  · cases Result.ok_injective h
+    cases hp
+    rfl
+  · obtain ⟨i1, e, i2, i3, v, a3, a4, a5, s6, s7, s8, s9⟩ := t
+    have := hrec _ rfl
+    simp only at this
+    subst this
+    exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ h p hp
+  · cases Result.ok_injective h
+    cases hp
+
+#print axioms fast_line_loop_input
+
+
+set_option hygiene false in
+/-- Close a branch handing the input back unchanged. -/
+local macro "fl_none" : tactic =>
+  `(tactic| (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact fastLinePost_refl hok hlw hinst hnt hE hT))
+
+/-- `fast_line` (`parse.rs:649-744`) either hands the input back or commits one application, binder,
+constant or name line, keeping the builder invariants. -/
+theorem fast_line_sound {inp inp' : parse.Input} {rest : Slice U8} {o : Option Usize}
+    {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
+    (h : parse.Input.fast_line inp rest = ok (o, inp')) : FastLinePost inp inp' ctx rows := by
+  have hex : ∀ {x v : U32}, parse.IndexMap.next inp.exprs (UScalar.cast .U64 x) = ok (some v) →
+      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 := fun hn =>
+    indexMap_next_ok hT.2.2 hn
+  have hex' : ∀ {x : U64} {v : U32}, parse.IndexMap.next inp.exprs x = ok (some v) →
+      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 := fun hn =>
+    indexMap_next_ok hT.2.2 hn
+  clear hex
+  unfold parse.Input.fast_line at h
+  obtain ⟨c, -, h⟩ := bind_eq_ok h
+  obtain ⟨ob, -, h⟩ := bind_eq_ok h
+  split at h
+  swap
+  · fl_none
+  split at h
+  · -- an application line
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o1, c1⟩, -, h⟩ := bind_eq_ok h
+    rcases o1 with _ | _
+    · fl_none
+    obtain ⟨⟨o2, c2⟩, -, h⟩ := bind_eq_ok h
+    rcases o2 with _ | val1
+    · fl_none
+    obtain ⟨o3, hn3, h⟩ := bind_eq_ok h
+    rcases o3 with _ | val2
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o4, c3⟩, -, h⟩ := bind_eq_ok h
+    rcases o4 with _ | _
+    · fl_none
+    obtain ⟨⟨o5, c4⟩, -, h⟩ := bind_eq_ok h
+    rcases o5 with _ | val3
+    · fl_none
+    obtain ⟨o6, hn6, h⟩ := bind_eq_ok h
+    rcases o6 with _ | val4
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o7, c5⟩, -, h⟩ := bind_eq_ok h
+    rcases o7 with _ | _
+    · fl_none
+    obtain ⟨⟨o8, c6⟩, -, h⟩ := bind_eq_ok h
+    rcases o8 with _ | val5
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o9, c7⟩, -, h⟩ := bind_eq_ok h
+    rcases o9 with _ | _
+    · fl_none
+    obtain ⟨o10, -, h⟩ := bind_eq_ok h
+    rcases o10 with _ | _
+    · fl_none
+    obtain ⟨o11, -, h⟩ := bind_eq_ok h
+    rcases o11 with _ | _
+    · fl_none
+    obtain ⟨⟨e, t'⟩, himp, h⟩ := bind_eq_ok h
+    obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨ra, hra, hfa⟩ := hex' hn6
+    obtain ⟨rb, hrb, hfb⟩ := hex' hn3
+    exact fast_node_leaf hok hlw hinst hnt hE hT (n := .App val4 val2) (r := .app ra rb) ⟨ra, rb, rfl, hra, hrb⟩
+      (by simp [RawTerm.freeBound, hfa, hfb]) (.inr himp) hd
+  · -- a Π line
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o1, c1⟩, -, h⟩ := bind_eq_ok h
+    rcases o1 with _ | _
+    · fl_none
+    obtain ⟨⟨o2, c2⟩, -, h⟩ := bind_eq_ok h
+    rcases o2 with _ | _
+    · fl_none
+    obtain ⟨⟨o3, c3⟩, hbf, h⟩ := bind_eq_ok h
+    rcases o3 with _ | ⟨dd, bb⟩
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o4, c4⟩, -, h⟩ := bind_eq_ok h
+    rcases o4 with _ | _
+    · fl_none
+    obtain ⟨⟨o5, c5⟩, -, h⟩ := bind_eq_ok h
+    rcases o5 with _ | val2
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o6, c6⟩, -, h⟩ := bind_eq_ok h
+    rcases o6 with _ | _
+    · fl_none
+    obtain ⟨o7, -, h⟩ := bind_eq_ok h
+    rcases o7 with _ | _
+    · fl_none
+    obtain ⟨o8, -, h⟩ := bind_eq_ok h
+    rcases o8 with _ | _
+    · fl_none
+    obtain ⟨⟨e, t'⟩, himp, h⟩ := bind_eq_ok h
+    obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨⟨x, hnx⟩, ⟨y, hny⟩⟩ := binder_fields_ok hbf
+    obtain ⟨ra, hra, hfa⟩ := hex' hnx
+    obtain ⟨rb, hrb, hfb⟩ := hex' hny
+    exact fast_node_leaf hok hlw hinst hnt hE hT (n := .Pi dd bb) (r := .pi ra rb) ⟨ra, rb, rfl, hra, hrb⟩
+      (by simp [RawTerm.freeBound, hfa, hfb]) (.inr himp) hd
+  · -- a λ or name line
+    obtain ⟨o1, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o2, c1⟩, -, h⟩ := bind_eq_ok h
+      rcases o2 with _ | _
+      · fl_none
+      obtain ⟨⟨o3, c2⟩, -, h⟩ := bind_eq_ok h
+      rcases o3 with _ | val1
+      · fl_none
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o4, c3⟩, -, h⟩ := bind_eq_ok h
+      rcases o4 with _ | _
+      · fl_none
+      obtain ⟨⟨o5, c4⟩, -, h⟩ := bind_eq_ok h
+      rcases o5 with _ | _
+      · fl_none
+      obtain ⟨⟨o6, c5⟩, hbf, h⟩ := bind_eq_ok h
+      rcases o6 with _ | ⟨dd, bb⟩
+      · fl_none
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o7, c6⟩, -, h⟩ := bind_eq_ok h
+      rcases o7 with _ | _
+      · fl_none
+      obtain ⟨o8, -, h⟩ := bind_eq_ok h
+      rcases o8 with _ | _
+      · fl_none
+      obtain ⟨o9, -, h⟩ := bind_eq_ok h
+      rcases o9 with _ | _
+      · fl_none
+      obtain ⟨⟨e, t'⟩, himp, h⟩ := bind_eq_ok h
+      obtain ⟨d, hd, h⟩ := bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨⟨x, hnx⟩, ⟨y, hny⟩⟩ := binder_fields_ok hbf
+      obtain ⟨ra, hra, hfa⟩ := hex' hnx
+      obtain ⟨rb, hrb, hfb⟩ := hex' hny
+      exact fast_node_leaf hok hlw hinst hnt hE hT (n := .Lam dd bb) (r := .lam ra rb) ⟨ra, rb, rfl, hra, hrb⟩
+        (by simp [RawTerm.freeBound, hfa, hfb]) (.inr himp) hd
+    · obtain ⟨b1, -, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨o2, c1⟩, -, h⟩ := bind_eq_ok h
+        rcases o2 with _ | _
+        · fl_none
+        obtain ⟨⟨o3, c2⟩, -, h⟩ := bind_eq_ok h
+        rcases o3 with _ | val1
+        · fl_none
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨o4, c3⟩, -, h⟩ := bind_eq_ok h
+        change (if core.option.Option.is_some o4 = true then _ else _) = ok _ at h
+        split at h
+        · obtain ⟨⟨o5, c4⟩, -, h⟩ := bind_eq_ok h
+          rcases o5 with _ | val2
+          · fl_none
+          obtain ⟨o6, -, h⟩ := bind_eq_ok h
+          rcases o6 with _ | val3
+          · fl_none
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨o7, c5⟩, -, h⟩ := bind_eq_ok h
+          rcases o7 with _ | _
+          · fl_none
+          obtain ⟨⟨o8, c6⟩, -, h⟩ := bind_eq_ok h
+          rcases o8 with _ | val4
+          · fl_none
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨o9, c7⟩, -, h⟩ := bind_eq_ok h
+          rcases o9 with _ | _
+          · fl_none
+          obtain ⟨o10, -, h⟩ := bind_eq_ok h
+          rcases o10 with _ | _
+          · fl_none
+          obtain ⟨o11, -, h⟩ := bind_eq_ok h
+          rcases o11 with _ | _
+          · fl_none
+          obtain ⟨self1, hs1, h⟩ := bind_eq_ok h
+          obtain ⟨⟨n, e⟩, hs, h⟩ := bind_eq_ok h
+          obtain ⟨d, hd, h⟩ := bind_eq_ok h
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact fast_str_name_leaf hok hlw hinst hnt hE hT hs1 hs hd
+        · obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨o5, c4⟩, -, h⟩ := bind_eq_ok h
+          rcases o5 with _ | _
+          · fl_none
+          obtain ⟨⟨o6, c5⟩, -, h⟩ := bind_eq_ok h
+          rcases o6 with _ | val2
+          · fl_none
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨o7, c6⟩, -, h⟩ := bind_eq_ok h
+          rcases o7 with _ | _
+          · fl_none
+          obtain ⟨⟨o8, c7⟩, -, h⟩ := bind_eq_ok h
+          rcases o8 with _ | val3
+          · fl_none
+          obtain ⟨o9, -, h⟩ := bind_eq_ok h
+          rcases o9 with _ | val4
+          · fl_none
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨o10, c8⟩, -, h⟩ := bind_eq_ok h
+          rcases o10 with _ | _
+          · fl_none
+          obtain ⟨o11, -, h⟩ := bind_eq_ok h
+          rcases o11 with _ | _
+          · fl_none
+          obtain ⟨o12, -, h⟩ := bind_eq_ok h
+          rcases o12 with _ | _
+          · fl_none
+          obtain ⟨bu, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨n, e⟩, hs, h⟩ := bind_eq_ok h
+          obtain ⟨d, hd, h⟩ := bind_eq_ok h
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact fast_num_name_leaf hok hlw hinst hnt hE hT hs hd
+      · fl_none
+  · -- a constant line
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o1, c1⟩, -, h⟩ := bind_eq_ok h
+    rcases o1 with _ | _
+    · fl_none
+    obtain ⟨⟨o2, c2⟩, -, h⟩ := bind_eq_ok h
+    rcases o2 with _ | val1
+    · fl_none
+    obtain ⟨o3, -, h⟩ := bind_eq_ok h
+    rcases o3 with _ | val2
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o4, c3⟩, -, h⟩ := bind_eq_ok h
+    rcases o4 with _ | _
+    · fl_none
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o5, c4⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    rcases s3 with ⟨c5, us⟩ | p
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o6, c6⟩, -, h⟩ := bind_eq_ok h
+      rcases o6 with _ | _
+      · fl_none
+      obtain ⟨⟨o7, c7⟩, -, h⟩ := bind_eq_ok h
+      rcases o7 with _ | val3
+      · fl_none
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨o8, c8⟩, -, h⟩ := bind_eq_ok h
+      rcases o8 with _ | _
+      · fl_none
+      obtain ⟨o9, -, h⟩ := bind_eq_ok h
+      rcases o9 with _ | _
+      · fl_none
+      obtain ⟨o10, -, h⟩ := bind_eq_ok h
+      rcases o10 with _ | _
+      · fl_none
+      obtain ⟨n, -, h⟩ := bind_eq_ok h
+      obtain ⟨ua, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨e, t'⟩, himp, h⟩ := bind_eq_ok h
+      obtain ⟨d, hd, h⟩ := bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact fast_node_leaf hok hlw hinst hnt hE hT (n := .Const n ua) (r := .const n (UniverseArgs.toList ua)) rfl rfl
+        (.inl himp) hd
+    · have hp : p.2 = inp := by
+        split at hs3
+        · obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
+          rcases s4 with q | q
+          · cases Result.ok_injective hs3
+            exact fast_line_loop_input _ _ _ _ _ _ _ _ _ _ _ _ _ hs4 _ rfl
+          · cases Result.ok_injective hs3
+        · cases Result.ok_injective hs3
+      obtain ⟨o', i'⟩ := p
+      simp only at hp
+      subst hp
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact fastLinePost_refl hok hlw hinst hnt hE hT
+  · fl_none
+
+#print axioms fast_line_sound
+
 end Layered.Check
