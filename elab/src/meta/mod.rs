@@ -2017,6 +2017,34 @@ impl Meta {
         self.find_in::<true>(n)
     }
 
+    /// Whether `find_kernel(n)` would return `Some(_)`, without decoding lazy constants.
+    pub(crate) fn contains_kernel(&self, n: Name) -> bool {
+        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            if let Some(entry) = self.branch_aux(n) {
+                return entry.get(self.exported_lookup).is_some();
+            }
+            return seen.is_some();
+        }
+        if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
+            return entry.get(self.exported_lookup).is_some();
+        }
+        if self.is_hidden(n) {
+            return false;
+        }
+        let Some(i) = self.env.index_of(n) else { return false };
+        if self.is_kernel_only(i) {
+            return true;
+        }
+        if self.exported_lookup {
+            return self.modules.as_ref().expect("a module's exported view")
+                .contains_public(i, self.visible_constants.as_ref());
+        }
+        match &self.visible_constants {
+            None => true,
+            Some(v) => self.modules.as_ref().expect("modules").seen_form(v, i).is_some(),
+        }
+    }
+
     fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {

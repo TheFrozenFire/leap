@@ -366,6 +366,12 @@ impl Names {
             i = (i + 1) & (t.len() - 1);
         }
     }
+    pub fn find_sym(&self, s: &str) -> Option<u32> {
+        if let Some(id) = self.base_sym(s) { return Some(id); }
+        let hash = rustc_hash::FxBuildHasher.hash_one(s);
+        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return Some(id); }
+        self.str_map.borrow().find(hash, |&id| self.sym_str(id) == s).copied()
+    }
     pub fn sym(&mut self, s: &str) -> u32 {
         if let Some(id) = self.base_sym(s) { return id; }
         let hash = rustc_hash::FxBuildHasher.hash_one(s);

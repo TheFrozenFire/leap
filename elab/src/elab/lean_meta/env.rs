@@ -6857,25 +6857,96 @@ fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: State, ext: O, s: O) -> R
     set_version(rt, exts.0, ext, s)
 }
 
+fn get_state_unsafe_in<C: Core>(
+    rt: &mut Rt<H<C>>, has_sigma: bool, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj,
+) -> R<Obj> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let (ext_raw, env_raw, mode_raw) = (ext.raw(), env.borrow().raw(), async_mode.raw());
+    // Lean's lookup of an `async` extension's state for a declaration ends at the environment's own states unless an
+    // asynchronous constant of its collection reports states of its own: none of those the engine makes does.
+    let reported = !async_mode.is_scalar() && !async_consts::reports_no_states(env_raw);
+    if reported || lean_states(env_exts(env_raw)?) {
+        let decl_raw = async_decl.borrow().raw();
+        let inst_raw = inst.raw();
+        return if has_sigma {
+            owned(rt.fallback(&[bx(0) as u64, inst_raw as u64, ext_raw as u64, env_raw as u64, mode_raw as u64, decl_raw as u64]))
+        } else {
+            owned(rt.fallback(&[inst_raw as u64, ext_raw as u64, env_raw as u64, mode_raw as u64, decl_raw as u64]))
+        };
+    }
+    let checked = async_mode.is_scalar() && async_mode.unbox() == 0;
+    let exts = if checked { checked_exts(rt, env_raw)? } else { env_exts(env_raw)? };
+    let v = exts_version(exts)?;
+    if checked { dec(exts); }
+    let s = env_state(rt, ext_raw, v, env_raw)?;
+    Ok(unsafe { Obj::from_raw(s.into_object()) })
+}
+
 lean_rt::prim! {
     /// `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
     /// environment's extension states, whatever the extension's async mode.
     fn get_state_unsafe[C: Core](rt: H<C>, _sigma: Erased, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        let _meter = super::meters::enter(super::meters::Kind::Environment);
-        // Lean's lookup of an `async` extension's state for a declaration ends at the environment's own states unless an
-        // asynchronous constant of its collection reports states of its own: none of those the engine makes does.
-        let reported = !async_mode.is_scalar() && !async_consts::reports_no_states(env.borrow().raw());
-        if reported || lean_states(env_exts(env.borrow().raw())?) {
-            return owned(rt.fallback(&[bx(0) as u64, inst.raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
-                async_mode.raw() as u64, async_decl.borrow().raw() as u64]));
+        get_state_unsafe_in(rt, true, inst, ext, env, async_mode, async_decl)
+    }
+}
+
+lean_rt::prim! {
+    /// `getStateUnsafe._redArg (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`.
+    fn get_state_unsafe_red_arg[C: Core](rt: H<C>, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
+        get_state_unsafe_in(rt, false, inst, ext, env, async_mode, async_decl)
+    }
+}
+
+lean_rt::prim! {
+    /// `_private.Lean.Elab.App.0.Lean.Elab.Term.reverseFieldLookup (env) (fieldName)`:
+    /// non-internal constants in `env.constants` whose last component is `.str _ fieldName`,
+    /// sorted by `Name.lt`, without materializing `SMap.map₁` (`imported_constant_map`).
+    fn reverse_field_lookup[C: Core](rt: H<C>, env: Obj, field_name: Obj) -> Obj {
+        let env_raw = env.borrow().raw();
+        if !engine_environment(env_raw) {
+            return owned(rt.fallback(&[env_raw as u64, field_name.borrow().raw() as u64]));
         }
-        let env = env.borrow().raw();
-        let checked = async_mode.is_scalar() && async_mode.unbox() == 0;
-        let exts = if checked { checked_exts(rt, env)? } else { env_exts(env)? };
-        let v = exts_version(exts)?;
-        if checked { dec(exts); }
-        let s = env_state(rt, ext.raw(), v, env)?;
-        Ok(unsafe { Obj::from_raw(s.into_object()) })
+        let field = field_name.borrow().str().to_owned();
+        if field.starts_with('_') {
+            return Ok(Obj::array(std::iter::empty()));
+        }
+        realize::with_environment(rt, env_raw, |rt| {
+            let _meter = super::meters::enter(super::meters::Kind::Environment);
+            let consts = env_constants(env_raw);
+            let mut matches: Vec<Name> = {
+                let m = &rt.elab().m;
+                let names = &m.st_ref().names;
+                let Some(sym) = names.find_sym(&field) else {
+                    return Ok(Obj::array(std::iter::empty()));
+                };
+                let mut candidates = Vec::new();
+                for id in 1..names.len() as u32 {
+                    let n = Name(id);
+                    if names.part(n) == crate::name::Part::Str(sym) && !names.is_internal(n) {
+                        candidates.push(n);
+                    }
+                }
+                candidates
+            };
+            matches.retain(|&n| {
+                if let Some(ci) = retired_constant(rt, consts, n, false) {
+                    return ci.is_some();
+                }
+                if rt.host.exts.hidden_at(consts, n) {
+                    return false;
+                }
+                let viewing = rt.elab().m.suspend_branch_view();
+                let present = rt.elab().m.contains_kernel(n);
+                rt.elab().m.resume_branch_view(viewing);
+                present
+            });
+            {
+                let names = &rt.elab().m.st_ref().names;
+                matches.sort_by(|&a, &b| crate::level::name_cmp(names, a, b));
+            }
+            let items: Vec<Obj> = matches.into_iter().map(|n| super::syntax::lean_name_owned(&mut rt.host, n).erase()).collect();
+            Ok(Obj::array(items.into_iter()))
+        })
     }
 }
 
@@ -8722,6 +8793,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.realizeConst", realize_const::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe::<C>()),
+        ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe._redArg", get_state_unsafe_red_arg::<C>()),
+        ("_private.Lean.Elab.App.0.Lean.Elab.Term.reverseFieldLookup", reverse_field_lookup::<C>()),
         ("Lean.PersistentEnvExtension.getState._redArg", persistent_state::<C>()),
         ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state::<C>()),
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<C>()),
