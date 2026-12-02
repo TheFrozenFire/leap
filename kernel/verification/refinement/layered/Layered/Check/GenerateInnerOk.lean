@@ -786,6 +786,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
           ((∀ d ∈ decls.val, TermClosed ck8.en.t d.ty ∧ ∀ np ni nm nmin (rules : alloc.vec.Vec env.Rule) k ind,
               d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, TermClosed ck8.en.t r.rhs) →
             StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
+            res.val < arenaLen out.t.u.levels ∧
             ArenaExtends inp.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends inp.t.u.levels out.t.u.levels ∧
             ArenaExtends inp.env.names out.env.names ∧ NameTablesOK out.env ∧
             (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
@@ -1162,7 +1163,10 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     have := hq8.xN; rw [ht7, hsc7] at this; exact this
   have hL58 : ArenaExtends ck5.en.t.u.levels ck8.en.t.u.levels := by
     have := hq8.xL; rw [ht7] at this; exact hxL7.trans this
-  exact ⟨hokO, hlwO, hinstO, (hxN15.trans hN58).trans hxNO,
+  exact ⟨hokO, hlwO, hinstO,
+    Nat.lt_of_lt_of_le hres1 (arenaLen_le_of_extends ho1.levels.mem hlwO.mem
+      (((hxL3.trans hxL5).trans hL58).trans hxLO)),
+    (hxN15.trans hN58).trans hxNO,
     (((hxL1.trans hxL3).trans hxL5).trans hL58).trans hxLO, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO, hstO,
     fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO⟩
 
