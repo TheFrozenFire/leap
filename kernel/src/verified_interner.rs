@@ -37,6 +37,18 @@ impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
     pub(crate) fn leased(&self) -> bool {
         self.leases > 0
     }
+    /// The interner's map, its tail merged into its base: `None` when the interner is a fork or forks of it are
+    /// outstanding.
+    pub(crate) fn frozen_map(&mut self) -> Option<Map<K, V>>
+    where
+        K: Copy,
+        V: Clone,
+    {
+        if self.private || self.leases > 0 || !self.freeze() {
+            return None;
+        }
+        Some((*self.base).clone())
+    }
     pub(crate) fn entries(&self) -> Vec<(&K, &V)> {
         let mut entries = self.base.iter().filter(|(key,_)| !self.tail.contains_key(*key)).collect::<Vec<_>>();
         entries.extend(self.tail.iter());

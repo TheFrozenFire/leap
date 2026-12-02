@@ -1,4 +1,4 @@
-use crate::storage::{Map, StableHash, mix};
+use crate::storage::{Base, Map, StableHash, mix};
 use crate::term::*;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
@@ -296,6 +296,19 @@ impl Environment {
         budget.visit(&mut self.name_map);
         budget.visit(&mut self.name_intern);
         budget.visit(&mut self.decls);
+    }
+    /// The tables a frozen base keeps (`snapshot::freeze`): the name arenas sealed and shared, the maps as they are.
+    /// `None` when an arena is forked or a family holds a map: the environment is not quiescent.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn freeze_tables(
+        &mut self,
+    ) -> Option<(Base<Arc<str>>, Base<NameKey>, Map<Arc<str>, Name>, Map<NameKey, Name>, Map<Name, Arc<Decl>>)> {
+        if self.decls_ledger.held() || self.names_ledger.held() {
+            return None;
+        }
+        let names = self.names.seal_shared()?;
+        let name_keys = self.name_keys.seal_shared()?;
+        Some((names, name_keys, (*self.name_map).clone(), self.name_intern.clone(), (*self.decls).clone()))
     }
     /// An environment of tables loaded from a snapshot image: a fresh owner, which no family holds.
     pub(crate) fn from_loaded(

@@ -2617,3 +2617,144 @@ fn replayed_copied_container_nests_and_bootstrap_tracks_later_exact_key() {
     assert!(clash.contains("Box.val"), "{clash}");
     loaded.rollback(cp).unwrap();
 }
+
+/// An installer as a base kernel worker is between restages: an image of the foundation's section, then the
+/// dependent's and the holder's sections replayed over it; and the sections in replay order.
+fn epoch_installer(f: &Section, d: &Section, e: &Section) -> (Input, [(u32, Digest); 3]) {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let over_d = [Import { module: 2, hash: d.hash }];
+    let (foundation_module, dependent_module, holder) =
+        (module(1, "Foundation", &[]), module(2, "Dependent", &over_f), module(3, "Holder", &over_d));
+    let mut installer = input();
+    import(&mut installer, &foundation_module, f);
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&installer, &file.0, &[(1, f.hash)], TOOLCHAIN).unwrap();
+    let mut installer = load_bootstrap_mapped(file.backing(|_| {}), &[(1, f.hash)], TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    import(&mut installer, &dependent_module, d);
+    import(&mut installer, &holder, e);
+    (installer, [(1, f.hash), (2, d.hash), (3, e.hash)])
+}
+
+/// The foundation's, the dependent's and the holder's sections, committed by a producer.
+fn epoch_sections() -> (Section, Section, Section) {
+    let mut producer = input();
+    let f = foundation(&mut producer, &module(1, "Foundation", &[]));
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let d = dependent(&mut producer, &module(2, "Dependent", &over_f));
+    let over_d = [Import { module: 2, hash: d.hash }];
+    let e = holds_alias(&mut producer, &module(3, "Holder", &over_d), "AliasHolds");
+    (f, d, e)
+}
+
+/// `thaw(freeze(I))` is the input `load_bootstrap_mapped(write_bootstrap(I))` gives: the same names, levels, terms,
+/// declarations and copies, the same identities, and the same section committed by a module checked over each; and
+/// so is a freeze of a thawed input with a section more.
+#[test]
+fn a_thawed_freeze_is_the_loaded_image() {
+    use crate::snapshot::{freeze, load_bootstrap_mapped, thaw, write_bootstrap};
+    let (f, d, e) = epoch_sections();
+    let (installer, sections) = epoch_installer(&f, &d, &e);
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let checked = module(4, "Checked", &over_e);
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&installer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let frozen = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
+    let mut loaded = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    assert_eq!(contents(&thawed), contents(&loaded));
+    assert_eq!(thawed.count, loaded.count);
+    for name in ["Claim", "Claim.proof", "Alias", "AliasProof", "AliasHolds", "Witness", "Witness.intro", "Witness.rec"] {
+        let (a, b) = (thawed.env.name(name), loaded.env.name(name));
+        let (a, b) = (thawed.visible_constant(a), loaded.visible_constant(b));
+        assert_eq!(thawed.declaration_identity(a).unwrap(), loaded.declaration_identity(b).unwrap(), "{name}");
+    }
+    let from_thawed = holds_alias(&mut thawed, &checked, "AliasAgain");
+    let from_loaded = holds_alias(&mut loaded, &checked, "AliasAgain");
+    assert_eq!((&from_thawed.bytes, from_thawed.hash), (&from_loaded.bytes, from_loaded.hash));
+    assert_eq!(thawed.count, loaded.count);
+
+    // The installer thawed again, the checked section replayed into it, and frozen once more.
+    let mut installer = thaw(&frozen, NonZeroUsize::MIN);
+    let mut twin = thaw(&frozen, NonZeroUsize::MIN);
+    import(&mut installer, &checked, &from_thawed);
+    import(&mut twin, &checked, &from_thawed);
+    let more = [sections[0], sections[1], sections[2], (checked.index, from_thawed.hash)];
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&twin, &file.0, &more, TOOLCHAIN).unwrap();
+    let again = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let loaded = load_bootstrap_mapped(file.backing(|_| {}), &more, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let thawed = thaw(&again, NonZeroUsize::MIN);
+    assert_eq!(contents(&thawed), contents(&loaded));
+    assert_eq!(thawed.count, loaded.count);
+    // The first base still denotes what it froze.
+    let first = thaw(&frozen, NonZeroUsize::MIN);
+    assert_eq!(first.count + 1, thawed.count);
+}
+
+/// Inputs thawed from one base do not observe each other: what one declares and commits, another does not have.
+#[test]
+fn thawed_inputs_are_independent() {
+    use crate::snapshot::{freeze, thaw};
+    let (f, d, e) = epoch_sections();
+    let (installer, _) = epoch_installer(&f, &d, &e);
+    let frozen = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let checked = module(4, "Checked", &over_e);
+    let mut one = thaw(&frozen, NonZeroUsize::MIN);
+    let mut other = thaw(&frozen, NonZeroUsize::MIN);
+    let (count, nodes, names) = (other.count, other.t.nodes.len(), other.env.names().len());
+    holds_alias(&mut one, &checked, "OnlyInOne");
+    assert_eq!(one.count, count + 1);
+    assert_eq!((other.count, other.t.nodes.len(), other.env.names().len()), (count, nodes, names));
+    assert!(other.env.name_map().get("OnlyInOne").is_none());
+    holds_alias(&mut other, &checked, "OnlyInOther");
+    assert!(one.env.name_map().get("OnlyInOther").is_none());
+}
+
+/// Eight threads check modules over inputs thawed from one base, the same display name in each, each module with a
+/// nested checkpoint rolled back: every section is the one a separately loaded image commits.
+#[test]
+fn concurrent_thaws_commit_what_separate_loads_commit() {
+    use crate::snapshot::{freeze, load_bootstrap_mapped, thaw, write_bootstrap};
+    let (f, d, e) = epoch_sections();
+    let (installer, sections) = epoch_installer(&f, &d, &e);
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&installer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let frozen = freeze(installer).unwrap_or_else(|(error, _)| panic!("{error}"));
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let session = |input: &mut Input, i: u32| -> Section {
+        let name = format!("Module{i}");
+        let m = module(10 + i, &name, &over_e);
+        let checkpoint = begin(input, &m);
+        let alias = input.env.name("Alias");
+        let alias = input.visible_constant(alias);
+        let mut ty = input.t.constant(alias, &[]);
+        for _ in 0..i {
+            ty = input.t.node(Node::Pi(ty, ty));
+        }
+        let inner = input.checkpoint().unwrap();
+        axiom(input, "Discarded", ty);
+        input.rollback(inner).unwrap();
+        axiom(input, "Clash", ty);
+        input.commit_module_artifact(checkpoint, &m, Provenance::Source).unwrap()
+    };
+    let committed: Vec<(Vec<u8>, Digest)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8u32)
+            .map(|i| {
+                let (frozen, session) = (&frozen, &session);
+                scope.spawn(move || {
+                    let mut input = thaw(frozen, NonZeroUsize::MIN);
+                    let section = session(&mut input, i);
+                    (section.bytes, section.hash)
+                })
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for (i, (bytes, hash)) in committed.into_iter().enumerate() {
+        let mut loaded = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+        let expected = session(&mut loaded, i as u32);
+        assert_eq!((bytes, hash), (expected.bytes, expected.hash), "module {i}");
+    }
+}
