@@ -237,3 +237,11 @@ fn extra_mod_uses_of_coercions_in_a_tactic() {
 fn grind_term_argument_module_uses() {
     check_project(&[("CompPoly", include_str!("../fixtures/grind_aesop_param.lean"))]);
 }
+
+/// The extra module uses stock records for the kernel proof's tactic shapes (a macro of `repeat'`, `first`, `dsimp!`
+/// with a configuration and `simp only` with a simproc; `obtain`, `cases`, `split`): `Init.Meta` and
+/// `Lean.Meta.Tactic.SplitIf` among them.
+#[test]
+fn extra_mod_uses_of_tactic_shapes() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_tactic_shapes.lean"))]);
+}
