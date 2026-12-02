@@ -247,7 +247,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             let suffix = set.modules.split_off(split);
             for (idx, m) in suffix.into_iter().enumerate() {
                 let a = m.open();
-                let data: super::deps::SetModuleData = serde_json::from_slice(
+                let data: super::deps::SetModuleData = crate::json::from_slice_deep(
                     a.section(crate::artifact::Section::Module)
                         .unwrap_or_else(|e| panic!("{}: {e}", m.header.module)),
                 )
@@ -327,7 +327,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         .expect("the set's partial axiom exports");
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout, partial_axioms);
     startup_phase("artifact store", &mut phase);
-    let set_data: Vec<super::deps::SetModuleData> = serde_json::from_slice(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
+    let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     startup_phase("dependency module data", &mut phase);
@@ -1032,7 +1032,7 @@ pub(crate) fn deps_snapshot_with_progress(
             let renaming = super::equiv::RecordRenaming::new(&scratch, &pairs);
             let head = std::fs::read_to_string(set.dir.join("head.jsonl")).expect("the set's head.jsonl");
             let head: String = head.lines().filter(|l| !l.is_empty())
-                .map(|l| renaming.apply(serde_json::from_str(l).expect("a head.jsonl record")).to_string() + "\n").collect();
+                .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n").collect();
             info.load_bytes(&mut st.names, head.as_bytes(), crate::info::ALWAYS, "head.jsonl");
         }
         let empty_renames = FxHashMap::default();

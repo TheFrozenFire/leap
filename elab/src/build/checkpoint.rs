@@ -143,7 +143,7 @@ pub(super) fn restore_artifact_from(
     if artifact.header != cx.artifacts.header(k, artifact.header.origin)
         || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
     let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
+    let output: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("module data");
     if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
         return None;
     }
