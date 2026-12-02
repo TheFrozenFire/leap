@@ -34,6 +34,13 @@ def ExposeHeadPreservesHpin : Prop :=
     (∀ (k : Nat) (m : scope_backend.Meta), arenaCell ck.en.t.scope.«meta» k = some m → m.free.val = 0) →
     ∀ (k : Nat) (m : scope_backend.Meta), arenaCell ck'.en.t.scope.«meta» k = some m → m.free.val = 0
 
+theorem QuotePost.with_budget {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
+    (h : QuotePost rows G Δ en en' G') (b : limits.Budget) : QuotePost rows G Δ en { en' with budget := b } G' := by
+  have hW : engineWorld { en' with budget := b } = engineWorld en' := engineWorld_congr rfl rfl rfl rfl
+  refine ⟨?_, h.outer.with_budget b, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals, h.d, ?_, h.meta⟩
+  · rw [hW]; exact h.inv.with_budget b
+  · rw [hW]; exact h.wx
+
 theorem ExposeStep.mono {a b : verified_arena.Arena expr_ast.Node} {la lb : verified_arena.Arena level_ast.Univ}
     {rows : U32 → Option env.Decl} {raw raw' : RawTerm}
     (hn : ArenaExtends a b) (hl : ArenaExtends la lb)
@@ -167,7 +174,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
       EnvOK c.en.t ev cx rows → ArenaExtends nodes0 c.en.t.scope.nodes →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       ∀ raw, RawTermDenotes (arenaCell c.en.t.scope.nodes) e raw →
-        (∃ G', Inv (engineWorld ck'.en) G' Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = []) ∧
+        (∃ G', QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
         PosState c ck' rows ∧
         PosOutcome c ck' rows
           (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
@@ -208,7 +215,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
           have havoid := has_occ_false hok.terms.nodesWF hr hocc
           rw [hev, hcx] at havoid
           have hind := independent_sound hok.terms hr hri
-          refine ⟨⟨G, hinv, ho, hmeta⟩, ⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, ArenaExtends.refl _,
+          refine ⟨⟨G, QuotePost.refl hinv ho, hmeta⟩, ⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, ArenaExtends.refl _,
             ArenaExtends.refl _, rfl, rfl,
             rfl, [], by simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp),
             fun _ => ⟨havoid, fun x hx i hi => hind x hx i (hx0 _ _ hi)⟩, fun _ _ hs => by cases hs⟩
@@ -225,8 +232,8 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
     have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
     have hr1 : RawTermDenotes (arenaCell ck1.en.t.scope.nodes) e raw := hr.mono hx1
     have hx01 : ArenaExtends nodes0 ck1.en.t.scope.nodes := hx0.trans hx1
-    have hinv1 : Inv (engineWorld ck1.en) G Δ ck1.en ∧ OuterOK rows ck1.en ∧ ck1.en.«meta».val = [] := by
-      obtain ⟨hi, hoo, -⟩ := hinv.term_step hF ho (t' := ck1.en.t) (lv := c.en.locals)
+    have hq1 : QuotePost rows G Δ c.en ck1.en G ∧ ck1.en.«meta».val = [] := by
+      obtain ⟨hi, hoo, hX⟩ := hinv.term_step hF ho (t' := ck1.en.t) (lv := c.en.locals)
         (lb := c.en.local_binders) (xs := []) (by simp) hok1 hlw1 hinst1 hx1 hl1
         (fun k x hk => by
           change c.en.«meta».val[k]? = some x at hk
@@ -234,7 +241,9 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
           simp at hk)
         (fun hnil => hEH c ck1 e o1 hexp hok (ho.pin hnil))
       rw [show ck1.en = { c.en with t := ck1.en.t } from congrArg check.Checker.en hck1]
-      exact ⟨hi, hoo, hmeta⟩
+      exact ⟨QuotePost.of_terms hi hoo hx1 hl1 hX, hmeta⟩
+    have hinv1 : Inv (engineWorld ck1.en) G Δ ck1.en ∧ OuterOK rows ck1.en ∧ ck1.en.«meta».val = [] :=
+      ⟨hq1.1.inv, hq1.1.outer, hq1.2⟩
     obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
     cases o1 with
     | some contractum =>
@@ -250,11 +259,11 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
       | Ok _ =>
         cases Result.ok_injective hs2
         simp only [Aeneas.Std.uncurry_apply_pair] at h
-        obtain ⟨hInvR, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
+        obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
             raw', ps, hsteps, hfresh, hnone, hsome⟩ :=
           ih _ _ _ _ _ h o hro (henv1.trans hev) (hctx1.trans hcx) hok1 hlw1 hinst1 hE1 hx01 G Δ
             (hinv1.1.with_budget bud) (hinv1.2.1.with_budget bud) hinv1.2.2 raw1 hraw1
-        refine ⟨hInvR, ⟨hsok, hslw, hsinst, hsE, hx1.trans hsx, hl1.trans hsl, hsenv.trans henv1, hsctx.trans hctx1,
+        refine ⟨⟨GR, (hq1.1.with_budget bud).trans hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hx1.trans hsx, hl1.trans hsl, hsenv.trans henv1, hsctx.trans hctx1,
           hskn.trans hkn1, added, by rw [hadded]; change ck1.en.locals.val ++ _ = _; rw [hloc1]⟩,
           raw', ps, .expose (hstep.mono hsx hsl) hsteps, fun k hk => ?_, hnone, hsome⟩
         rw [hfresh k hk]; change ck1.en.locals.val.length + k = _; rw [hloc1]
@@ -323,8 +332,9 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               have hindA := independent_sound hok1.terms hra hri
               have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
                     ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
-                  OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en := by
-                obtain ⟨hi, hoo, -⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
+                  OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
+                  QuotePost rows G2 Δ ck2.en { ck2.en with t := t3 } G2 := by
+                obtain ⟨hi, hoo, hX⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
                   (lb := ck2.en.local_binders) (xs := []) (by simp) hok3 hlw3 hinst3 hx3
                   (by rw [hso]; exact ArenaExtends.refl _)
                   (fun k x hk => by
@@ -335,11 +345,11 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
                     have : ck2.en.locals.val = ck1.en.locals.val ++ [(a1, none)] := hloc2
                     rw [this] at hnil
                     simp at hnil)
-                exact ⟨hi, hoo⟩
-              obtain ⟨hInvR, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
+                exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
+              obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
                   raw', ps, hsteps, hfresh, hnone, hsome⟩ :=
                 ih _ _ _ _ _ h o hro (henv2.trans (henv1.trans hev)) (hctx2.trans (hctx1.trans hcx)) hok3 hlw3
-                  hinst3 hE3 (hx01.trans hx13) G2 Δ hinv3.1 hinv3.2 hmeta2 _ hsubraw
+                  hinst3 hE3 (hx01.trans hx13) G2 Δ hinv3.1 hinv3.2.1 hmeta2 _ hsubraw
               have hlocs : ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
                 rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
                 change (ck1.en.locals.val ++ _) ++ _ = _; rw [hloc1]; simp
@@ -349,7 +359,8 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
                 change ck2.en.locals.val.length = _; rw [hloc2]; change (ck1.en.locals.val ++ _).length = _
                 rw [hloc1]; simp
               have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hsx
-              refine ⟨hInvR, ⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
+              refine ⟨⟨GR, hq1.1.trans (hq2.trans (hinv3.2.2.trans hqR)), hmR⟩,
+                ⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
                 hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1),
                 hskn.trans (hkn2.trans hkn1), _, hlocs⟩,
                 raw', (x, A1) :: ps, .peel havoidA (fun y hy i hi => hindA y hy i (hx01 _ _ hi)) ⟨_, _, hUn⟩ hsteps,
@@ -403,7 +414,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
             have hnsEq : ns = alloc.vec.Vec.deref names :=
               Slice.ext _ _ (by rw [hns]; simp [alloc.vec.Vec.deref, hnames])
             rw [hnsEq, henv1, hctx1, hev, hcx] at havoid
-            refine ⟨⟨G, hinv1.1, hinv1.2.1, hinv1.2.2⟩, ⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1,
+            refine ⟨⟨G, hq1.1, hq1.2⟩, ⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1,
               hx1, hl1, henv1, hctx1, hkn1,
               [], by rw [hloc1]; simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp), fun hn => by simp at hn,
               fun e' xs' hs => ?_⟩
@@ -423,7 +434,7 @@ theorem positive_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreservesHpin)
     (hE : EnvOK ck.en.t ck.en.env ck.en.context rows) {G : Ghost} {Δ : Ctx}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     {raw : RawTerm} (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw) :
-    (∃ G', Inv (engineWorld ck'.en) G' Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = []) ∧
+    (∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = []) ∧
     PosState ck ck' rows ∧ ∃ names : alloc.vec.Vec U32, names.val = inds.val.map (·.d.name) ∧
       PosOutcome ck ck' rows
         (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
