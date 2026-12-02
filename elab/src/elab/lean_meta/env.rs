@@ -782,9 +782,6 @@ pub struct Exts {
     pub found: Found,
     /// The last environment whose shape was checked, owned until the declaration ends.
     checked_env: Option<CheckedEnvironment>,
-    /// The last answer of `async_realized_in`: the environment (owned, so that its address is not another's), how many
-    /// asynchronous realizations the module had, and those the environment holds.
-    async_held: Option<(State, usize, FxHashSet<Name>)>,
     /// The environment layers of native work Lean code entered that took records Lean code can still drop, each
     /// with the constants epoch of the Lean environment it is in (`bind_record_layer`).
     record_layers: Shared<Vec<BoundRecordLayer>>,
@@ -936,7 +933,6 @@ impl Exts {
         }
         self.pinned_catch_ups.clear();
         self.checked_env = None;
-        self.async_held = None;
         self.find_memo.clear();
         for (_, (_, o)) in self.consts.drain() { dec(o); }
         // A view only the table holds is out of Lean code's reach.
@@ -3644,10 +3640,6 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 /// Lean code that kept an asynchronous proof's environment (a tactic's `ContextInfo`, which a linter runs in after the
 /// command) finds the proof's realizations there, as Lean's `realizeConst` finds them on its branch.
 pub(super) fn async_realized_in<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<rustc_hash::FxHashSet<Name>> {
-    let count = rt.elab().async_realized.len();
-    if let Some((e, n, held)) = &rt.host.exts.async_held && e.0 == env && *n == count {
-        return Ok(held.clone());
-    }
     let names: Vec<Name> = rt.elab().async_realized.iter().copied().collect();
     let mut held = rustc_hash::FxHashSet::default();
     for n in names {
@@ -3656,7 +3648,6 @@ pub(super) fn async_realized_in<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<rustc_h
             held.insert(n);
         }
     }
-    rt.host.exts.async_held = Some((State::retain(env), count, held.clone()));
     Ok(held)
 }
 
