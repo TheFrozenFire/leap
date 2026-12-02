@@ -47,14 +47,13 @@ part() {
   elif [ -n "$deps" ]; then
     input=$HOME/code/leap-scratch/deps/$(deps_sets | awk -v p="$deps" '$2 == p {print $1; exit}')
   fi
-  # Every part runs on the artifact toolchain set of the run's revision (LEAP_TOOLCHAIN, which leap reads before the VM's
-  # installed one, ~/.cache/leap/toolchains: whatever a job of another revision, of another format maybe, linked last).
+  # Every part needs the artifact toolchain set of the run's revision: the leap programs its build starts run on it
+  # (deps-part.sh installs it), and a part over our own Lean core builds on it.
   if [ ! -s "$leap/format" ]; then
     echo "$p: not built, no artifact toolchain set $leap" >> "$out/timing.txt"
     touch "$out/$p.ended"
     return 0
   fi
-  set -- "$@" "LEAP_TOOLCHAIN=$leap"
   [ "$deps" != leap ] && [ ! -s "$input/toolchain" ] || toolchain=$leap
   local bootstrap=
   # A format rebuild's own stock seed is the first set of that format.
