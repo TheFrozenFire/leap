@@ -7,7 +7,7 @@ import Layered.Nbe.Sound.SpinesAndCheckRules
 /-!
 # The Read-Back Motive
 
-What `Engine::quote` (`nbe.rs:5442-5509`) establishes about its result
+What `Engine::quote` (`nbe.rs:5442-5510`) establishes about its result
 (`ideas/quote-soundness.md`). The reading coordinates `(Γ, ρ, Ξ, φ, sub)` are fixed by the caller.
 Read-back writes the rigid level `j` as `Bound (d - 1 - j)`, which reads as the slot `k - d + j` of
 `Ξ`. The world and the local frame are taken after the call, since read-back allocates nodes and can
@@ -51,7 +51,7 @@ def QuoteFrame (W : Nbe.World) (L : LogicalWorld) (Δ' : Ctx) (d : Nat) {k n : N
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n) : Prop :=
   (L.E[Γ] ⊢ ok) ∧ CtxEquiv L.E Ξ.toCtx Γ ∧ SubstEquiv L.E Γ sub Ξ.letSubst ∧ FreeMapAgrees ρ.loc φ sub ∧
-    LocalsOK W L Γ ρ Δ'.locals ∧ RigidDomBelow ρ.rigid d ∧
+    LocalsPartialOK W L Γ ρ Δ'.locals ∧ RigidDomBelow ρ.rigid d ∧
     ∃ hdk : d ≤ k, ∀ j x (hj : j < d), ρ.rigid j = some x → sub ⟨k - d + j, by omega⟩ = .var x
 
 /-- The term `r` reads under `(Ξ, φ)` as `r'` with `e ≡ r'[sub]` at every type of `e`, and every
@@ -400,16 +400,6 @@ theorem readsBack_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L
     (hpt : ExprProjTeleOK L.E L.B L.nodes r r')
     (heq : ∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ e ≡ r'.subst sub : T) : ReadsBack L Γ Ξ φ sub r e :=
   ⟨r', hden, hpt, heq, fun _ h₂ T hT => exprDenotes_unique_defeq hΓ hctx hsub hden h₂ (heq T hT).right⟩
-
-theorem readsBackType_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
-    {r : U32} {e : Expr L.ζ L.ps.length n} {r' : Expr L.ζ L.ps.length k}
-    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
-    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r')
-    (hpt : ExprProjTeleOK L.E L.B L.nodes r r')
-    (heq : ∀ u, L.E[Γ] ⊢ e : .sort u → L.E[Γ] ⊢ e ≡ r'.subst sub : .sort u) :
-    ReadsBackType L Γ Ξ φ sub r e :=
-  ⟨r', hden, hpt, heq, fun _ h₂ u hT => exprDenotes_unique_defeq hΓ hctx hsub hden h₂ (heq u hT).right⟩
 
 /-- A `Proj` node over a read-back major premise reads back as the projection the head represents: its
 parameters are pulled back to the telescope through `localTeleEmb`. -/

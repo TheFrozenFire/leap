@@ -199,7 +199,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
     (h : nbe.Engine.new t none none ev ctx s params unsafe_ partial_ = ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
-      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] := by
+      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 := by
   unfold nbe.Engine.new at h
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
   rw [hls] at h
@@ -244,7 +244,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
   simp only [lift, bind_ok, core.option.Option.map_or] at hrest
   iterate 3 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
   cases Result.ok_injective hrest
-  exact ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl⟩
+  exact ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl, rfl⟩
 
 private theorem bsa_ok {T : Type} (cmp : T → T → Result Ordering) (hc : ∀ a b, ∃ o, cmp a b = ok o)
     (xs : List T) (target : T) :

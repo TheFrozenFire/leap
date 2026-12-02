@@ -6,7 +6,7 @@ import Layered.Check.InductiveSoundness
 /-!
 # Read-Back Soundness (`nbe.rs`: `quote`, `quote_body`)
 
-`Engine::quote` (`nbe.rs:5442-5509`) on a value that reads in the current frame returns a term that
+`Engine::quote` (`nbe.rs:5442-5510`) on a value that reads in the current frame returns a term that
 reads back as the value: the read-back motive of `QuoteMotive.lean`, proved over the same mutual contract
 as `QuoteSpec` (`ideas/quote-soundness.md`).
 -/
@@ -406,7 +406,7 @@ theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             · exact .inl hc
             · exact .inr (.inl hc)
         have ⟨hfrok, _, _, _, hloc, hrig, _⟩ := hfr
-        obtain ⟨-, R, hRepR, hEqR⟩ := hMA.2 L hLA en.d.val Γ ρ f' x' hfrok hrig hloc.2 hbv hbx hrepa hrepb htyped
+        obtain ⟨-, R, hRepR, hEqR⟩ := hMA.2 L hLA en.d.val Γ ρ f' x' hfrok hrig hloc hbv hbx hrepa hrepb htyped
         have hLV : WorldAgreesC W g (fun c => CValNames W.node vr c ∨ CCtxNames W.node Δ' c) L :=
           hL.mono fun c hc => by
             rcases hc with hc | hc
@@ -464,7 +464,7 @@ theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             · exact .inr (.inl hc)
         have ⟨hfrok, _, _, _, hloc, hrig, _⟩ := hfr
         obtain ⟨-, R, hRepR, hEqR⟩ :=
-          (hMI.2 L hLI en.d.val Γ ρ D B' u hfrok hrig hloc.2 hbv hbx hrepa hpiTy).1 x' hx'D (.inl hrepb)
+          (hMI.2 L hLI en.d.val Γ ρ D B' u hfrok hrig hloc hbv hbx hrepa hpiTy).1 x' hx'D (.inl hrepb)
         obtain ⟨_, v', _, hB, _⟩ := Defeq.forallE_ty_inv hpiTy
         have hBx : L.E[Γ] ⊢ B'.subst (Subst.id.extend x') : .sort v' := (Defeq.inst_congr hB hx'D).left
         have hLV : WorldAgreesC W g (fun c => CValNames W.node τ c ∨ CCtxNames W.node Δ' c) L :=
@@ -939,7 +939,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
               obtain ⟨T0, hT0⟩ := htyped
               obtain ⟨u0, v0, hD0, hB0, hT0inv⟩ := Defeq.forallE_ty_inv hT0
               obtain ⟨-, Drep, hRepD, hEqD⟩ :=
-                hMD.2.1 L hLD en.d.val Γ ρ D₀ B₀ hΓ hrig hloc.2 hb (.inl hrep0) ⟨u0, hD0⟩
+                hMD.2.1 L hLD en.d.val Γ ρ D₀ B₀ hΓ hrig hloc hb (.inl hrep0) ⟨u0, hD0⟩
               have hDD := hEqD u0 hD0
               obtain ⟨Dr', hdd, hdp, hde, -⟩ := hmD g val1 rfl W T Δ' L hX2 hT2 hO hLDom hps hu
                 (hlev.pi_inv hcW).1 Γ ρ Ξ φ sub (by rw [hp1.d]; exact hfr0) Drep hRepD ⟨_, hDD.right⟩
@@ -968,7 +968,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
               obtain ⟨_, hπ⟩ := hT0inv.right
               obtain ⟨⟨u0, hD0⟩, -⟩ := hπ.forallE_inv
               obtain ⟨-, Drep, hRepD, hEqD⟩ :=
-                hMD.2.1 L hLD en.d.val Γ ρ D₀ B₀ hΓ hrig hloc.2 hb (.inr hrep0) ⟨u0, hD0⟩
+                hMD.2.1 L hLD en.d.val Γ ρ D₀ B₀ hΓ hrig hloc hb (.inr hrep0) ⟨u0, hD0⟩
               have hDD := hEqD u0 hD0
               obtain ⟨Dr', hdd, hdp, hde, -⟩ := hmD g val1 rfl W T Δ' L hX2 hT2 hO hLDom hps hu
                 (hlev.lam_inv hcW).1 Γ ρ Ξ φ sub (by rw [hp1.d]; exact hfr0) Drep hRepD ⟨_, hDD.right⟩
@@ -1114,7 +1114,7 @@ theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
                 · exact .inl hc
             obtain ⟨T0, hT0⟩ := hty
             obtain ⟨-, A, hRepA, hEqA⟩ := hME.2 L hLE ck.en.d.val Γ ρ L.ps L.hnodup k Ξ φ Level.param sub e'
-              hΓ hrig hloc.2 (CEnv.Below.mk (fun _ h => by cases h)) hfa.1 (cenvRepOn_empty_of_avoids hEnv hav) hd hp
+              hΓ hrig hloc (CEnv.Below.mk (fun _ h => by cases h)) hfa.1 (cenvRepOn_empty_of_avoids hEnv hav) hd hp
               ⟨T0, by simpa using hT0⟩
             have hEqA' : ∀ T', L.E[Γ] ⊢ e'.subst sub : T' → L.E[Γ] ⊢ e'.subst sub ≡ A : T' :=
               fun T' h => by simpa using hEqA T' (by simpa using h)
@@ -1131,7 +1131,7 @@ theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
                 rcases hc with hc | hc
                 · exact .ofKey (.inr hc)
                 · exact hfootA c hc
-            obtain ⟨-, B, hRepB, hEqB⟩ := hMW.2 L hLW ck.en.d.val Γ ρ A hΓ hrig hloc.2 (hb1 _) hRepA
+            obtain ⟨-, B, hRepB, hEqB⟩ := hMW.2 L hLW ck.en.d.val Γ ρ A hΓ hrig hloc (hb1 _) hRepA
               ⟨_, (hEqA' _ hT0).right⟩
             have hLq : WorldAgreesC W g (fun c => CValNames W.node bv c ∨ CCtxNames W.node Δ' c) L :=
               hL.mono fun c hc => by

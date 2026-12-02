@@ -60,7 +60,7 @@ theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms}
   obtain ⟨store1, -, h0⟩ := bind_eq_ok h0
   obtain ⟨en, hnew, h0⟩ := bind_eq_ok h0
   cases Result.ok_injective h0
-  obtain ⟨ht, hev, hctx, hknew, hn, hm, hl⟩ := engine_new_fields hnew
+  obtain ⟨ht, hev, hctx, hknew, hn, hm, hl, -⟩ := engine_new_fields hnew
   have hkn : en.known = kn := Result.ok_injective (hknew.symm.trans hK)
   obtain ⟨ho, hWe⟩ := fresh_engine_outer (rows := rows) ht hev hctx hkn hn hm hok hlw hinst (fun _ => hpin) hE hK
     hW hNat hPinD2
@@ -292,7 +292,7 @@ theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx 
   obtain ⟨store1, -, h⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := engine_new_fields hnew
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -⟩ := engine_new_fields hnew
   exact ⟨h1, h2, h3, h4, h5, h6, h7, rfl⟩
 
 /-- `Checker::with_safety` after earlier work on an engine `M`: over terms and an environment that
