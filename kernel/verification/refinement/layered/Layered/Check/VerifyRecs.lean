@@ -614,4 +614,52 @@ theorem all_eq {I T P : Type} {it : core.iter.traits.iterator.Iterator I T} {res
 #print axioms filter_pops
 #print axioms all_eq
 
+/-- The names `verify_recs` leaves out (`inductive.rs:1881-1885`): the generated recursors no supplied
+recursor names. -/
+theorem verify_recs_omitted {recs : Slice inductive.Rec} {generated : Slice env.Decl}
+    {f : core.iter.adapters.filter.Filter (core.iter.adapters.map.Map (core.slice.iter.Iter env.Decl)
+      inductive.verify_recs.closure) inductive.verify_recs.closure_1} {omitted : alloc.vec.Vec U32}
+    (hf : f = ⟨⟨{ slice := generated, i := 0 }, ()⟩, recs⟩)
+    (hom : core.iter.traits.iterator.Iterator.collect.default
+      (core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator
+        (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+          (core.iter.traits.iterator.IteratorSliceIter env.Decl)
+          inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32)
+        inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool)
+      (core.iter.traits.collect.FromIteratorVec U32) f = Result.ok omitted) :
+    omitted.val = (generated.val.map (·.name)).filter (fun n => recs.val.all (fun r => r.d.name != n)) := by
+  subst hf
+  unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+    alloc.vec.FromIteratorVec.from_iter at hom
+  simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hom
+  obtain ⟨l, hl, hom1⟩ := bind_eq_ok hom
+  have hl' := iterToList_spec (filter_pops (map_pops slice_pops
+      (f := inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32)
+      (g := fun _ (d : env.Decl) => d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩))
+      (p := inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool)
+      (q := fun (c : inductive.verify_recs.closure_1) (n : U32) => c.val.all (fun r => r.d.name != n))
+      (fun c x b c' hc => by
+        simp only [inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut,
+          core.slice.Slice.iter, bind_ok] at hc
+        obtain ⟨⟨b0, it0⟩, hall, hc1⟩ := bind_eq_ok hc
+        simp only [Aeneas.Std.uncurry_apply_pair] at hc1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc1)
+        have := all_eq slice_pops (p0 := x) (g := fun r : inductive.Rec => r.d.name != x)
+          (fun r b' c'' hr => by
+            simp only [inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool.call_mut]
+              at hr
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr)
+            exact ⟨rfl, rfl⟩) _ _ _ hall rfl
+        refine ⟨?_, rfl⟩
+        simpa [sliceRest] using this)) _ _ _ hl
+  split at hom1
+  · cases Result.ok_injective hom1
+    rw [alloc.vec.Vec.from_val, hl']
+    simp [sliceRest]
+  · simp at hom1
+
+#print axioms verify_recs_omitted
+
 end Layered.Check
