@@ -250,7 +250,7 @@ theorem former_tele_loop_ok :
         | .inl (cnt, tyF, ilF, ckF, _) => ∃ G' xs, QuotePost rows G Δ ck.en ckF.en G' ∧
             TeleSteps (engineWorld ckF.en) G'.locals Δ (arenaCell ckF.en.t.scope.nodes) ty1 xs tyF ∧
             cnt.val = count.val + xs.length ∧ ∃ u, LvlEval (arenaCell ckF.en.t.u.levels) ilF u
-        | .inr _ => True := by
+        | .inr q => ∃ e, q.1 = .Err e := by
   partial_induct inductive.type_former_telescope_loop
   intro loop ih ck ty np first params ty1 count il out h0 G Δ hinv ho hmeta hty1 hparams hil
   obtain ⟨s, hs, hA⟩ := bind_eq_ok h0
@@ -416,14 +416,27 @@ theorem former_tele_loop_ok :
           simp only [Option.some.injEq] at hm
           subst hm
           exact ⟨uM, hqL.lvl hevM⟩
+    have hdomErr : ∀ r0 c0, s1 = .inr (r0, c0) → ∃ e, r0 = .Err e := by
+      intro r0 c0 hs1eq
+      rw [hs1eq] at hs1
+      unwind hs1
+      all_goals
+        first
+          | (have hq := Result.ok_injective hs1
+             simp only [Sum.inr.injEq, Prod.mk.injEq] at hq
+             obtain ⟨rfl, -⟩ := hq
+             exact ⟨_, rfl⟩)
+          | (have hq := Result.ok_injective hs1
+             simp at hq)
     revert hD
     cases s1 with
     | inr p =>
       intro hD
       obtain ⟨r0, c0⟩ := p
+      obtain ⟨e0, rfl⟩ := hdomErr r0 c0 rfl
       simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at hD
       cases Result.ok_injective hD
-      trivial
+      exact ⟨_, rfl⟩
     | inl t =>
       intro hD
       obtain ⟨ck1, params1, il1, b1, x⟩ := t
@@ -442,7 +455,7 @@ theorem former_tele_loop_ok :
         have hs3eq := (Result.ok_injective hs3').symm
         subst hs3eq
         cases Result.ok_injective hO
-        trivial
+        exact ⟨_, rfl⟩
       | Ok val =>
         obtain ⟨count1, hc1, hM'⟩ := bind_eq_ok hM
         have hs2eq := (Result.ok_injective hM').symm
@@ -460,7 +473,7 @@ theorem former_tele_loop_ok :
           (by rw [hq13.meta]; exact hmeta) hlt2 (fun p hp => (hq2.trans hq3).lt hq1.outer (hp1 p hp))
           (fun m hm => by obtain ⟨u, hu⟩ := hil1 m hm; exact ⟨u, (hq2.trans hq3).lvl hu⟩)
         cases out with
-        | inr _ => trivial
+        | inr _ => exact hrec
         | inl q =>
           obtain ⟨cnt, tyF, ilF, ckF, pF⟩ := q
           obtain ⟨G3, xs, hq4, hts, hcnt, hlv⟩ := hrec
@@ -485,6 +498,43 @@ theorem former_tele_loop_ok :
         simp only [lift, core.option.Option.unwrap_or] at hi1
         cases Result.ok_injective hi1
         exact hil _ rfl
+
+include hF in
+/-- `inductive::type_former_telescope` (`inductive.rs:1407-1451`): the type former reduces to a
+reduct whose telescope walk ends at a non-Π reduct after `cnt` peels. -/
+theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32} {np : Usize} {first : Bool}
+    {params params' : alloc.vec.Vec U32} {cnt : Usize} {tyF il : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hty : ty.val < arenaLen ck.en.t.scope.nodes) (hparams : ∀ p ∈ params.val, p.val < arenaLen ck.en.t.scope.nodes)
+    (h : inductive.type_former_telescope ck ty np first params = ok (.Ok (cnt, tyF, il), ck', params')) :
+    ∃ G' w xs, QuotePost rows G Δ ck.en ck'.en G' ∧
+      (w = ty ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ ty w) ∧
+      TeleSteps (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) w xs tyF ∧
+      cnt.val = xs.length ∧ ∃ u, LvlEval (arenaCell ck'.en.t.u.levels) il u := by
+  unfold inductive.type_former_telescope at h
+  obtain ⟨⟨r0, ck1⟩, hw, hA⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ =>
+    have := (Prod.mk.inj (Result.ok_injective hA)).1
+    cases this
+  | Ok w =>
+    obtain ⟨G1, hq1, -, hlt, hc⟩ := checker_whnf_ok hF hinv ho hty hw
+    obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
+    have hrec := former_tele_loop_ok hF ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
+      (by rw [hq1.meta]; exact hmeta) hlt (fun p hp => hq1.lt ho (hparams p hp)) (fun _ hm => by cases hm)
+    cases s with
+    | inr p =>
+      cases Result.ok_injective hB
+      obtain ⟨_, he⟩ := hrec
+      cases he
+    | inl t =>
+      obtain ⟨c0, t1, i0, c, p0⟩ := t
+      simp only at hB
+      obtain ⟨G2, xs, hq2, hts, hcnt, hlv⟩ := hrec
+      have hB' := Result.ok_injective hB
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hB'
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hB'
+      exact ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv⟩
 
 #print axioms ensure_sort_ok
 
