@@ -445,4 +445,86 @@ theorem readsBack_proj {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : N
       rwa [hlet] at this
     exact Defeq.retype L.hE hΓ (hgp.congr L.hE hpsEq hmaj1) hT
 
+/-! ### Binders -/
+
+/-- A value below the depth `d` keeps its representation when the frame opens the rigid level `d`. -/
+theorem repC_extendRigid {W : Nbe.World} {L : LogicalWorld} {n d : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    (D : Expr L.ζ L.ps.length n) {ρ : VarMap L.ζ L.ps.length n} {a : CVal} {e : Expr L.ζ L.ps.length n}
+    (hb : a.Below d) (h : RepC W L Γ ρ a e) : RepC W L (Γ.snoc D) (ρ.extendRigid d) a e.wk :=
+  repC_frame L d (Γ.snoc D) ρ.wk (ρ.extendRigid d) a e.wk hb rfl
+    (fun lvl hlvl => by simp [VarMap.wk, VarMap.extendRigid, Layered.Nbe.extendRigid, show lvl ≠ d by omega])
+    (repC_wk L Γ D ρ a e h)
+
+/-- The reading frame under a binder whose represented domain `Drep` reads back as `Dr'`. -/
+theorem QuoteFrame.snoc {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {Drep : Expr L.ζ L.ps.length n} {Dr' : Expr L.ζ L.ps.length k}
+    {u : Level L.ps.length} (hDe : L.E[Γ] ⊢ Drep ≡ Dr'.subst sub : .sort u) :
+    QuoteFrame W L Δ' (d + 1) (Γ.snoc Drep) (ρ.extendRigid d) (Ξ.snocVar Dr') (liftFree φ) sub.lift := by
+  obtain ⟨hΓ, hctx, hsub, hfa, hloc, hrig, hdk, hslot⟩ := hfr
+  have hsl := Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsub hDe.right
+  have hld : L.E[Γ] ⊢ Dr'.subst Ξ.letSubst ≡ Drep : .sort u := hsl.symm.trans hDe.symm
+  refine ⟨hΓ.snoc ⟨u, hDe.left⟩, .snoc hctx (.ofDefEq (ctxEquiv_toLeft hctx hld)), substEquiv_lift hsub,
+    hfa.lift, hloc.extendRigid, hrig.extend, by omega, fun j x hj hx => ?_⟩
+  by_cases hjd : j = d
+  · subst hjd
+    simp only [VarMap.extendRigid, Layered.Nbe.extendRigid, ↓reduceIte, Option.some.injEq] at hx
+    subst hx
+    have : (⟨k + 1 - (j + 1) + j, by omega⟩ : Var (k + 1)) = Fin.last k := Fin.ext (by simp; omega)
+    rw [this]; simp [Subst.lift]
+  · simp only [VarMap.extendRigid, Layered.Nbe.extendRigid, hjd, ↓reduceIte] at hx
+    obtain ⟨x0, hx0, rfl⟩ := Option.map_eq_some_iff.mp hx
+    have : (⟨k + 1 - (d + 1) + j, by omega⟩ : Var (k + 1)) = Fin.castSucc ⟨k - d + j, by omega⟩ :=
+      Fin.ext (by simp only [Fin.val_castSucc]; omega)
+    rw [this, Subst.lift_castSucc, hslot j x0 (by omega) hx0]
+    simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]
+
+/-- Read-back of `e₁` reads back every `e₂` convertible to it at every type of `e₂`. -/
+theorem readsBack_trans {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r : U32} {e₁ e₂ : Expr L.ζ L.ps.length n} (h : ReadsBack L Γ Ξ φ sub r e₁)
+    (hconv : ∀ T, L.E[Γ] ⊢ e₂ : T → L.E[Γ] ⊢ e₂ ≡ e₁ : T) : ReadsBack L Γ Ξ φ sub r e₂ := by
+  obtain ⟨r', hd, hp, he, ha⟩ := h
+  exact ⟨r', hd, hp, fun T hT => (hconv T hT).trans (he T (hconv T hT).right),
+    fun r₂ h₂ T hT => ha r₂ h₂ T (hconv T hT).right⟩
+
+/-- A `Lam` node over a read-back domain and body reads back as the λ. -/
+theorem readsBack_lam {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    {r rd rb : U32} (hc : L.nodes r.val = some (.Lam rd rb))
+    {D Drep : Expr L.ζ L.ps.length n} {B : Expr L.ζ L.ps.length (n + 1)} {u : Level L.ps.length}
+    {Dr' : Expr L.ζ L.ps.length k} (hDD : L.E[Γ] ⊢ D ≡ Drep : .sort u)
+    (hdd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ rd Dr')
+    (hdp : ExprProjTeleOK L.E L.B L.nodes rd Dr') (hde : L.E[Γ] ⊢ Drep ≡ Dr'.subst sub : .sort u)
+    (hbody : ReadsBack L (Γ.snoc Drep) (Ξ.snocVar Dr') (liftFree φ) sub.lift rb B) :
+    ReadsBack L Γ Ξ φ sub r (.lam D B) := by
+  obtain ⟨Br', hbd, hbp, hbe, -⟩ := hbody
+  refine readsBack_of_eq hΓ hctx hsub (.lam hc hdd hbd) (.lam hc hdp hbp) fun T hT => ?_
+  have ⟨B0, hbodyT, hT_inv⟩ := Defeq.lam_inv hT hΓ
+  have ⟨_, hπ⟩ := hT_inv.right
+  have ⟨⟨_, hDT⟩, ⟨_, hBT⟩⟩ := hπ.forallE_inv
+  have hD2 := Defeq.retype L.hE hΓ (hDD.trans hde) hDT
+  have hB1 := Defeq.snocConv hDD.symm (hbe _ (Defeq.snocConv hDD hbodyT))
+  exact hT_inv.symm.conv (.lamDF hD2 hBT (Defeq.snocConv hD2 hBT) hB1 (Defeq.snocConv hD2 hB1))
+
+/-- A `Pi` node over a read-back domain and codomain reads back as the Π. -/
+theorem readsBack_pi {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    {r rd rb : U32} (hc : L.nodes r.val = some (.Pi rd rb))
+    {D Drep : Expr L.ζ L.ps.length n} {B : Expr L.ζ L.ps.length (n + 1)} {u : Level L.ps.length}
+    {Dr' : Expr L.ζ L.ps.length k} (hDD : L.E[Γ] ⊢ D ≡ Drep : .sort u)
+    (hdd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ rd Dr')
+    (hdp : ExprProjTeleOK L.E L.B L.nodes rd Dr') (hde : L.E[Γ] ⊢ Drep ≡ Dr'.subst sub : .sort u)
+    (hbody : ReadsBackType L (Γ.snoc Drep) (Ξ.snocVar Dr') (liftFree φ) sub.lift rb B) :
+    ReadsBack L Γ Ξ φ sub r (.forallE D B) := by
+  obtain ⟨Br', hbd, hbp, hbe, -⟩ := hbody
+  refine readsBack_of_eq hΓ hctx hsub (.pi hc hdd hbd) (.pi hc hdp hbp) fun T hT => ?_
+  have ⟨_, _, hDT, hBT, hT_inv⟩ := Defeq.forallE_ty_inv hT
+  have hD2 := Defeq.retype L.hE hΓ (hDD.trans hde) hDT
+  have hB1 := Defeq.snocConv hDD.symm (hbe _ (Defeq.snocConv hDD hBT))
+  exact hT_inv.symm.conv (.forallEDF hD2 hB1 (Defeq.snocConv hD2 hB1))
+
 end Layered.Check
