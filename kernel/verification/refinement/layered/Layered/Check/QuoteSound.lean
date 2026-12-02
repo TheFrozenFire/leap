@@ -147,7 +147,7 @@ def QuoteSoundSpec (rows : U32 → Option env.Decl)
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
     fn en v = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+    ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧ QuoteOut r en' ∧
       ∀ g e, r = .Ok e → MotiveQuote g en' G' Δ en.d.val a e
 
 /-- The body of `quote`. -/
@@ -159,7 +159,7 @@ def QuoteCallSoundSpec (rows : U32 → Option env.Decl)
     Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
     (G.handles.val v).Allows Δ →
     fn v en = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+    ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧ QuoteOut r en' ∧
       ∀ g e, r = .Ok e → MotiveQuote g en' G' Δ en.d.val a e
 
 /-- `quote_body` on a binder value and the fresh variable standing for its bound variable. -/
@@ -172,7 +172,7 @@ def QuoteBodySoundSpec (rows : U32 → Option env.Decl)
     ReadsVal (EngineRd en) x b → a.Below en.d.val → b.Below en.d.val →
     (G.handles.val v).Allows Δ → (G.handles.val x).Allows Δ →
     fn en v x = Result.ok (r, en') →
-    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+    ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧ QuoteOut r en' ∧
       ∀ g e, r = .Ok e → MotiveQuoteBody g en' G' Δ en.d.val a b e
 
 /-- The spine loop of `quote`: the final term is an application spine over the term built so far that
@@ -188,9 +188,11 @@ def QuoteLoopSoundSpec (rows : U32 → Option env.Decl)
         (G.handles.val w).Allows Δ) →
     fn iter en e start = Result.ok out →
     match out with
-    | .inl (en', e') => ∃ G', QuotePost rows G Δ en en' G' ∧ e'.val < arenaLen en'.t.scope.nodes ∧
+    | .inl (en', e') => ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧
+        e'.val < arenaLen en'.t.scope.nodes ∧
         AppSpineOver (engineWorld en') e e' ∧ ∀ g, MotiveQuoteLoop g en en' G' Δ en.d.val iter start e e'
-    | .inr (r, en') => ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ e', r ≠ .Ok e'
+    | .inr (r, en') => ∃ G', QuotePost rows G Δ en en' G' ∧ en'.locals = en.locals ∧ QuoteOut r en' ∧
+        ∀ e', r ≠ .Ok e'
 
 /-- The read-back contract of the `quote` block. -/
 structure QuoteSoundContract (rows : U32 → Option env.Decl) (fs : Proof.Quote.Functions) : Prop where
@@ -231,13 +233,13 @@ theorem quote_sound_fn_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContrac
     obtain ⟨d, _, h⟩ := bind_eq_ok h
     obtain ⟨f1, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, (QuotePost.refl hinv ho).redepth (en := en) (z := i1) rfl rfl, (fun _ he => by cases he),
+    exact ⟨G, (QuotePost.refl hinv ho).redepth (en := en) (z := i1) rfl rfl, rfl, (fun _ he => by cases he),
       fun _ _ he => by cases he⟩
   · obtain ⟨⟨r1, self1⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨i1, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨G', hp, hout, hm⟩ := hc.call (hinv.with_depths en.d i) (ho.with_depths en.d i) hr hb ha hcall
-    exact ⟨G', hp.redepth (en := en) (z := i1) rfl hp.d, hout,
+    obtain ⟨G', hp, hl, hout, hm⟩ := hc.call (hinv.with_depths en.d i) (ho.with_depths en.d i) hr hb ha hcall
+    exact ⟨G', hp.redepth (en := en) (z := i1) rfl hp.d, hl, hout,
       fun g e he => (hm g e he).of_world_eq (engineWorld_congr rfl rfl rfl rfl)⟩
 
 variable (hF : NativeAuthorizedFrame)
@@ -253,7 +255,7 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hs1, he1⟩
   · cases Result.ok_injective h
-    refine ⟨G, QuotePost.refl hinv ho, he, .refl, fun g W T Δ' L _ _ _ _ _ _ _ k n Γ ρ Ξ φ sub _ pre rest hlen _ _ hpre => ?_⟩
+    refine ⟨G, QuotePost.refl hinv ho, rfl, he, .refl, fun g W T Δ' L _ _ _ _ _ _ _ k n Γ ρ Ξ φ sub _ pre rest hlen _ _ hpre => ?_⟩
     have : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
     subst this
     exact hpre
@@ -270,11 +272,11 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       rw [hi2v] at this
       exact Option.some.inj (hw0.symm.trans this)
     subst hww
-    obtain ⟨G1, hp1, hout1, hm1⟩ := hc.quote hinv ho hr0 hb0 ha0 hq
+    obtain ⟨G1, hp1, hl1, hout1, hm1⟩ := hc.quote hinv ho hr0 hb0 ha0 hq
     cases r with
     | Err _ =>
       cases Result.ok_injective h
-      exact ⟨G1, hp1, hout1, fun _ h => by cases h⟩
+      exact ⟨G1, hp1, hl1, hout1, fun _ h => by cases h⟩
     | Ok val =>
       obtain ⟨⟨e2, t⟩, happ, h⟩ := bind_eq_ok h
       unfold term.Terms.app at happ
@@ -290,8 +292,8 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       · cases out with
         | inl p =>
           obtain ⟨en', e'⟩ := p
-          obtain ⟨G2, hp3, h3, hsp3, hmL⟩ := hrec
-          refine ⟨G2, hp12.trans hp3, h3, (AppSpineOver.app (hp3.wx.node _ _ hc2) .refl).trans hsp3,
+          obtain ⟨G2, hp3, hl3, h3, hsp3, hmL⟩ := hrec
+          refine ⟨G2, hp12.trans hp3, hl3.trans hl1, h3, (AppSpineOver.app (hp3.wx.node _ _ hc2) .refl).trans hsp3,
             fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr pre rest hlen hrepR htyR hpre => ?_⟩
           obtain ⟨hX2, hT2⟩ := hp3.later hX hT
           obtain ⟨hX1, hT1⟩ := hp2.later hX2 hT2
@@ -344,8 +346,8 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             rw [hj', List.getElem?_cons_succ] at hx
             exact hx
         | inr p =>
-          obtain ⟨G2, hp3, h3, hne⟩ := hrec
-          exact ⟨G2, hp12.trans hp3, h3, hne⟩
+          obtain ⟨G2, hp3, hl3, h3, hne⟩ := hrec
+          exact ⟨G2, hp12.trans hp3, hl3.trans hl1, h3, hne⟩
       · intro j hj1 hj2
         rw [hs1] at hj1
         rw [he1] at hj2
@@ -385,12 +387,12 @@ theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     cases r0 with
     | Err _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+      exact ⟨G1, hp1, hp1e.sameLocalsVec, (fun _ he => by cases he), fun _ _ he => by cases he⟩
     | Ok val =>
       obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
-      obtain ⟨G2, hp2, hout2, hm2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+      obtain ⟨G2, hp2, hl2, hout2, hm2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
         (hus Δ hj) h
-      refine ⟨G2, hp1.trans hp2, hout2,
+      refine ⟨G2, hp1.trans hp2, hl2.trans hp1e.sameLocalsVec, hout2,
         fun g e he W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr => ⟨?_, ?_⟩⟩
       · intro f' x' _ hrepa hrepb htyped
         obtain ⟨hX1, hT1⟩ := hp2.later hX hT
@@ -439,12 +441,12 @@ theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     cases r0 with
     | Err _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+      exact ⟨G1, hp1, hp1e.sameLocalsVec, (fun _ he => by cases he), fun _ _ he => by cases he⟩
     | Ok val =>
       obtain ⟨τ, hτr, hsc, hus, hev⟩ := hout
-      obtain ⟨G2, hp2, hout2, hm2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+      obtain ⟨G2, hp2, hl2, hout2, hm2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
         (hus Δ hj) h
-      refine ⟨G2, hp1.trans hp2, hout2,
+      refine ⟨G2, hp1.trans hp2, hl2.trans hp1e.sameLocalsVec, hout2,
         fun g e he W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr => ⟨?_, ?_⟩⟩
       · intro f' x' hlam
         obtain ⟨_, _, _, rfl⟩ := hlam
@@ -559,16 +561,17 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       cases hb with
       | neutral hh hargs => exact ⟨hh, hargs⟩
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ QuotePost rows G Δ en E G1 ∧
+    have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ QuotePost rows G Δ en E G1 ∧ E.locals = en.locals ∧
           e1.val < arenaLen E.t.scope.nodes ∧ QuoteHeadMotive E G1 Δ en.d.val ch es e1) ∨
-        (∃ G1 p, s = .inr p ∧ QuotePost rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧ ∀ e, p.1 ≠ .Ok e) := by
+        (∃ G1 p, s = .inr p ∧ QuotePost rows G Δ en p.2 G1 ∧ p.2.locals = en.locals ∧ QuoteOut p.1 p.2 ∧
+          ∀ e, p.1 ≠ .Ok e) := by
       cases hd with
       | Var level ty =>
         dsimp only at hs
         split at hs
         · obtain ⟨f, _, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
-          exact .inr ⟨G, _, rfl, QuotePost.refl hinv ho, (fun _ he => by cases he), fun _ he => by cases he⟩
+          exact .inr ⟨G, _, rfl, QuotePost.refl hinv ho, rfl, (fun _ he => by cases he), fun _ he => by cases he⟩
         · rename_i hlt
           obtain ⟨i, hi, hs⟩ := bind_eq_ok hs
           obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
@@ -581,7 +584,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
           have hi1v : i1.val = en.d.val - 1 - level.val := by have := u32_sub_ok hi1; omega
           obtain ⟨hp, hlt', hfd⟩ := QuotePost.node hF hinv ho (n := .Bound i1) (r := .bound i1.val) rfl
             (fun _ hv => by cases hv) hn
-          refine .inl ⟨G, _, _, _, rfl, hp, hlt', fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
+          refine .inl ⟨G, _, _, _, rfl, hp, rfl, hlt', fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
           have hcW := hX.node _ _ (Found.bound hfd)
           cases hhr with
           | rigid _ =>
@@ -600,7 +603,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
         have hne := hinv.locals_ne_of_local hsv hsph hli' ha
         obtain ⟨hp, hlt, hfd⟩ := QuotePost.node hF hinv ho (n := .Free li.index) (r := .free li.index) rfl
           (fun _ _ => hne) hn
-        refine .inl ⟨G, _, _, _, rfl, hp, hlt, fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
+        refine .inl ⟨G, _, _, _, rfl, hp, rfl, hlt, fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
         have hcW := hX.node _ _ (Found.free hfd)
         cases hhr with
         | loc hi' _ =>
@@ -622,18 +625,18 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
           obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Proj n i s1) sp vs hsv hsph
           rw [hGv] at ha
           exact LocalOrigin.join_allows_left ha
-        obtain ⟨G1, hp1, hout1, hm1⟩ := hc.quote hinv ho hrs hbs has hq
+        obtain ⟨G1, hp1, hl1, hout1, hm1⟩ := hc.quote hinv ho hrs hbs has hq
         cases r1 with
         | Err _ =>
           cases Result.ok_injective hs
-          exact .inr ⟨G1, _, rfl, hp1, hout1, fun _ he => by cases he⟩
+          exact .inr ⟨G1, _, rfl, hp1, hl1, hout1, fun _ he => by cases he⟩
         | Ok val =>
           obtain ⟨⟨e, t⟩, hn, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
           obtain ⟨rs, hrs'⟩ := hp1.outer.decodes (hout1 val rfl)
           obtain ⟨hp2, hlt, hfd⟩ := QuotePost.node hF hp1.inv hp1.outer (n := .Proj n i val) ⟨rs, rfl, hrs'⟩
             (fun _ hv => by cases hv) hn
-          refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt,
+          refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hl1, hlt,
             fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
           obtain ⟨hX1, hT1⟩ := hp2.later hX hT
           have hcW := hX.node _ _ (Found.proj hfd)
@@ -673,7 +676,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
         unfold term.Terms.constant at hcst
         obtain ⟨ua, hua, hcst⟩ := bind_eq_ok hcst
         obtain ⟨hp2, hlt, hfd⟩ := QuotePost.node hF hinv1 ho1 (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
-        refine .inl ⟨G, _, _, _, rfl, hp1.trans hp2, hlt,
+        refine .inl ⟨G, _, _, _, rfl, hp1.trans hp2, rfl, hlt,
           fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
         obtain ⟨hX2, -⟩ := hp2.later hX hT
         obtain ⟨old, hcold, hsame⟩ := hfd
@@ -691,7 +694,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             exact ⟨_, rr, hrr, rfl⟩
           · exact hL.levelsAgree j u (hX2.level j u (engineWorld_level.mpr hju))
         | _ => simp [NodeSame] at hsame
-    rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1, hcl1⟩ | ⟨G1, p, rfl, hp1, hout1, hcl1⟩
+    rcases hS with ⟨G1, E, hd', e1, rfl, hp1, hl1, he1, hcl1⟩ | ⟨G1, p, rfl, hp1, hl1, hout1, hcl1⟩
     · simp only at h
       obtain ⟨i, hi, h⟩ := bind_eq_ok h
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
@@ -717,8 +720,8 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
         obtain ⟨E2, e3⟩ := q
         simp only at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨G2, hp2, hlt, hsp, hmL⟩ := hrec
-        refine ⟨G2, hp1.trans hp2, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
+        obtain ⟨G2, hp2, hl2, hlt, hsp, hmL⟩ := hrec
+        refine ⟨G2, hp1.trans hp2, hl2.trans hl1, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
         cases he
         intro W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr e hrep htyped
         cases hrep with
@@ -744,11 +747,11 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       | inr q =>
         simp only at h
         cases Result.ok_injective h
-        obtain ⟨G2, hp2, hout, hne⟩ := hrec
-        exact ⟨G2, hp1.trans hp2, hout, fun g e he => absurd he (hne e)⟩
+        obtain ⟨G2, hp2, hl2, hout, hne⟩ := hrec
+        exact ⟨G2, hp1.trans hp2, hl2.trans hl1, hout, fun g e he => absurd he (hne e)⟩
     · simp only at h
       cases Result.ok_injective h
-      exact ⟨G1, hp1, hout1, fun g e he => absurd he (hcl1 e)⟩
+      exact ⟨G1, hp1, hl1, hout1, fun g e he => absurd he (hcl1 e)⟩
   case «Sort» l =>
     obtain ⟨⟨l1, en1⟩, hex, h⟩ := bind_eq_ok h
     obtain ⟨⟨i, t⟩, hn, h⟩ := bind_eq_ok h
@@ -766,7 +769,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     have hp1 : QuotePost rows G Δ en { en with t := t1 } G :=
       QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL hX1
     obtain ⟨hp2, hlt, hfd⟩ := QuotePost.node hF hinv1 ho1 (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
-    refine ⟨G, hp1.trans hp2, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
+    refine ⟨G, hp1.trans hp2, rfl, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
     cases he
     exact motiveQuote_sort (Found.sort hfd) (LvlEval.mono hp2.xL hev)
   case Nat i =>
@@ -788,7 +791,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     simp only [lift, alloc.sync.Arc.clone] at ha1
     cases Result.ok_injective ha1
     obtain ⟨hp, hlt, hfd⟩ := QuotePost.node hF hinv ho (n := .Nat a0) rfl (fun _ hv => by cases hv) hn
-    refine ⟨G, hp, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
+    refine ⟨G, hp, rfl, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
     cases he
     obtain ⟨old, hco, hso⟩ := hfd
     cases old with
@@ -805,7 +808,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       | str hv => rw [hsv] at hv; cases hv; rfl
       | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | unused hv =>
         rw [hsv] at hv; cases hv
-    refine ⟨G, QuotePost.refl hinv ho, fun e' he => ?_, fun g e' he => ?_⟩
+    refine ⟨G, QuotePost.refl hinv ho, rfl, fun e' he => ?_, fun g e' he => ?_⟩
     · cases he
       exact arenaCell_some_lt ho.store.terms.nodesWF hs
     · cases he
@@ -813,7 +816,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
   case Unused =>
     obtain ⟨f, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, QuotePost.refl hinv ho, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+    exact ⟨G, QuotePost.refl hinv ho, rfl, (fun _ he => by cases he), fun _ _ he => by cases he⟩
   all_goals
     have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
@@ -823,18 +826,18 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     cases r0 with
     | Err _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+      exact ⟨G1, hp1, hp1e.sameLocalsVec, (fun _ he => by cases he), fun _ _ he => by cases he⟩
     | Ok val =>
       obtain ⟨D, hDr, hDsc, hDus, hDev⟩ := hdom
       obtain ⟨⟨r1, en2⟩, hq, h⟩ := bind_eq_ok h
       have hDb : D.Below en1.d.val := by rw [hp1.d]; exact hDsc _ hb
       have hDa : (G1.handles.val val).Allows Δ := hDus Δ ha
-      obtain ⟨G2, hp2, hout2, hmD⟩ := hc.quote hp1.inv hp1.outer hDr hDb hDa hq
+      obtain ⟨G2, hp2, hl2, hout2, hmD⟩ := hc.quote hp1.inv hp1.outer hDr hDb hDa hq
       have hp12 := hp1.trans hp2
       cases r1 with
       | Err _ =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G2, hp12, hout2, fun _ _ he => by cases he⟩
+        exact ⟨G2, hp12, hl2.trans hp1e.sameLocalsVec, hout2, fun _ _ he => by cases he⟩
       | Ok val1 =>
         obtain ⟨⟨x, en3⟩, hfr, h⟩ := bind_eq_ok h
         obtain ⟨G3, hp3e, hxr, hGx⟩ := Inv.of_fresh hp2.inv (hDr.mono hp2.ext) hfr
@@ -849,7 +852,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
           .neutral (.rigid (by rw [hd2]; omega) (hDsc _ (Physical.CVal.Below.mono (by omega) hb))) (fun _ hm => nomatch hm)
         have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
         have hxa : (G3.handles.val x).Allows Δ := by rw [hGx, hp2.ghost.valOrigin hDr]; exact hDa
-        obtain ⟨G4, hp4, hout4, hmB⟩ := hc.body (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
+        obtain ⟨G4, hp4, hl4, hout4, hmB⟩ := hc.body (hp3.inv.with_depths i en3.depth) (hp3.outer.with_depths i en3.depth)
           (hr.mono hp123.ext) hshape hxr (Physical.CVal.Below.mono (show en.d.val ≤ i.val by omega) hb) hxb hva hxa hqb
         have hi1v : i1 = en3.d := by
           apply UScalar.eq_of_val_eq
@@ -858,6 +861,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
           omega
         have hseg := hp4.redepth (en := en3) (z := en4.depth) rfl hi1v
         have hp1234 := hp123.trans hseg
+        have hl1234 : en4.locals = en.locals := hl4.trans (hp3e.sameLocalsVec.trans (hl2.trans hp1e.sameLocalsVec))
         cases res with
         | Ok body =>
           obtain ⟨vw2, hvw2, h⟩ := bind_eq_ok h
@@ -983,7 +987,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨hp5, hlt, hfd⟩ := QuotePost.node hF hseg.inv hseg.outer (n := .Lam val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
-            refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
+            refine ⟨G4, hp1234.trans hp5, hl1234, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
             cases he
             refine hsem true _ hp1234 (engineWorld_congr rfl rfl rfl rfl) _ G4 _ hp5 (Found.lam hfd)
               ⟨fun _ => hbbv.mp hbt, fun _ => rfl⟩ g
@@ -992,14 +996,14 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨hp5, hlt, hfd⟩ := QuotePost.node hF hseg.inv hseg.outer (n := .Pi val1 body)
               ⟨rd, rbd, rfl, hrd, hrbd⟩ (fun _ hv => by cases hv) hn
-            refine ⟨G4, hp1234.trans hp5, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
+            refine ⟨G4, hp1234.trans hp5, hl1234, (fun e he => by cases he; exact hlt), fun g e he => ?_⟩
             cases he
             refine hsem false _ hp1234 (engineWorld_congr rfl rfl rfl rfl) _ G4 _ hp5 (Found.pi hfd)
               ⟨fun h => (by cases h), fun hex => absurd (hbbv.mpr hex) hbf⟩ g
         | Err _ =>
           obtain ⟨f, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G4, hp1234, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+          exact ⟨G4, hp1234, hl1234, (fun _ he => by cases he), fun _ _ he => by cases he⟩
 
 include hF in
 /-- The `quote` block satisfies its read-back contract. -/
@@ -1040,14 +1044,14 @@ otherwise reads back its weak head normal form: either way the result reads back
 theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.reduce ck e = Result.ok (.Ok w, ck')) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.locals = ck.en.locals ∧ ck' = { ck with en := ck'.en } ∧
       w.val < arenaLen ck'.en.t.scope.nodes ∧ ∀ g, ReduceMotive g ck'.en G' Δ ck.en.d.val e w := by
   unfold check.Checker.reduce at h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   split at h
   · obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     cases hr
-    refine ⟨G, QuotePost.refl hinv ho, rfl, he,
+    refine ⟨G, QuotePost.refl hinv ho, rfl, rfl, he,
       fun g W T Δ' L _ _ _ _ _ _ _ k n Γ ρ Ξ φ sub hfr _ _ e' hd hp _ => ?_⟩
     obtain ⟨hΓ, hctx, hsub, -⟩ := hfr
     exact readsBack_of_eq hΓ hctx hsub hd hp (fun _ h => h)
@@ -1090,9 +1094,10 @@ theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
             rw [hr4] at hr3
             cases hr3
             obtain ⟨bv, hbr, hbsc, hbus, hwev⟩ := hout2
-            obtain ⟨G3, hq3, hout3, hm3⟩ := quote_sound hF hq2.inv hq2.outer hbr
+            obtain ⟨G3, hq3, hl3, hout3, hm3⟩ := quote_sound hF hq2.inv hq2.outer hbr
               (by rw [hp2.sameD]; exact hbsc _ (hb1 _)) (hbus Δ ha1) hq
-            refine ⟨G3, (hq1.trans hq2).trans hq3, rfl, hout3 _ rfl,
+            refine ⟨G3, (hq1.trans hq2).trans hq3, hl3.trans (hp2.sameLocalsVec.trans hp1.sameLocalsVec), rfl,
+              hout3 _ rfl,
               fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr hEnv hav e' hd hp hty => ?_⟩
             obtain ⟨hX2, hT2⟩ := hq3.later hX hT
             obtain ⟨hX1, hT1⟩ := hq2.later hX2 hT2
