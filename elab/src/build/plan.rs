@@ -17,6 +17,14 @@ pub struct Plan {
     /// The libraries of the planned modules that take more than their modules: targets they need built first (`needs`,
     /// `extraDepTargets`) or objects their modules' native code links (`moreLinkObjs`, `moreLinkLibs`, `extern_lib`).
     pub natives: Vec<Natives>,
+    /// Leap's own builds alone (`leap build --no-olean`): no module from stock's `.olean` of it, and of the user's cache
+    /// no stand-in and nothing built over one.
+    #[serde(default, rename = "leapOnly")]
+    pub leap_only: bool,
+    /// Reuse cached artifacts and convert existing up-to-date stock `.olean` files only (`leap build --olean-only`):
+    /// modules without a cache hit or usable stock `.olean` are not elaborated from source.
+    #[serde(default, rename = "oleanOnly")]
+    pub olean_only: bool,
     /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
     #[serde(default, rename = "customTargets")]
     pub custom_targets: Vec<CustomTarget>,
@@ -66,6 +74,10 @@ pub struct Module {
     /// Lake-level warnings for this module (e.g. importing a `requiresModuleSystem` package without `module`).
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Its `.olean` of stock's build, when Lake's build would take it as it is: the command line adds it to the plan
+    /// (`cli`'s stock check) unless the build uses leap's own artifacts alone.
+    #[serde(default)]
+    pub olean: Option<PathBuf>,
 }
 
 /// Lean's `Import`.

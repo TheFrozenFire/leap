@@ -501,6 +501,16 @@ impl Meta {
         self.synth.view = 0;
         self.synth.change_view(m);
     }
+
+    /// The view of the current module's stand-in (`Modules::stand_in`, current), entered after its module: the module's
+    /// view with the stand-in's own constants, which its lookups then find.
+    pub fn enter_stand_in_view(&mut self) {
+        let modules = self.modules.as_ref().expect("the build's modules");
+        let visible = modules.visible(modules.current.expect("the stand-in module"));
+        self.environment_generation += 1;
+        self.visible_constants = Some(visible.clone());
+        self.visible = Some(visible);
+    }
 }
 
 impl Meta {

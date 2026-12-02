@@ -21,7 +21,7 @@ use super::module_data::ModuleData;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -280,12 +280,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
-    let mut settings = match inputs {
-        super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &targets),
+    let (mut settings, leap_only, olean_only) = match inputs {
+        super::Inputs::Stock { project, .. } => (super::options::resolve(project, lake_workspace, &targets), false, false),
         super::Inputs::Plan { plan, .. } => {
             let rows = super::plan::Plan::load(plan);
             crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
-            rows.settings()
+            (rows.settings(), rows.leap_only, rows.olean_only)
         }
     };
     #[derive(serde::Deserialize)]
@@ -331,8 +331,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     startup_phase("dependency module data", &mut phase);
-    // The meta layer's images of the set's modules the stack built are made from their artifacts.
-    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
+    // The meta layer's images of the set's modules are made from their artifacts: the stack's builds, and the stand-ins
+    // converted from stock's `.olean` files, whose entries and IR their artifacts hold.
+    // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
+    let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
+        .map(|m| m.header.module.clone()).collect();
+    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> = set.modules.iter().zip(&set_data).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
@@ -664,8 +668,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let cycles_start = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
-        // Whether the module came from the user's cache.
+        // Whether the module came from the user's cache, and whether from stock's `.olean` of it.
         let mut from_cache = false;
+        let mut from_olean_module = false;
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
         let cached_stand_in = cached.as_ref().filter(|r| r["standIn"] == true);
         let s = if let Some(j) = blocker {
@@ -692,6 +697,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             });
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
                 let entry = cache.lookup(key, &layout.files[k])?;
+                // `--no-olean`: neither a stand-in of stock's build nor a module built over one.
+                if leap_only && !super::user_cache::leap_built(cache, &entry) { return None; }
                 cache.fetch(&entry.artifact, &cx.artifacts.dir);
                 Some(entry)
             });
@@ -702,6 +709,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 restored
             });
             if let Some(entry) = restored {
+                // A conversion of stock's `.olean` the cache kept: from stock's `.olean`, as converted now.
+                from_olean_module = cache.as_ref().is_some_and(|cache| super::user_cache::stand_in(cache, &entry));
                 if !entry.messages.is_empty() {
                     std::fs::write(cx.out.join(format!("{m}.messages")), &entry.messages).expect("module messages");
                     if top_out != cx.out {
@@ -710,6 +719,64 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 }
                 from_cache = true;
                 Status::Built { compared: None }
+            } else if let Some(olean) = layout.oleans[k].clone()
+                && match failure.and_then(|f| f.olean.as_ref()) {
+                    // A conversion that faulted (a malformed or unexpected `.olean`) leaves the module to its source.
+                    Some(cause) => { eprintln!("{m}: its stock .olean is not used: {}: {}", cause.stage(), cause.reason()); false }
+                    None => true,
+                }
+                && let Some(stood) = {
+                    // Stock's build of the module, which Lake's build takes as up to date, rather than ours: converted once,
+                    // into an artifact the user's cache keeps under the module's key.
+                    recovery.enter(m, Phase::Olean);
+                    let imports = layout.imports[k].iter().map(|(j, flags)| crate::parse::state::Import {
+                        module: layout.names[*j].clone(), exported: flags.contains('p'), all: flags.contains('a') }).collect();
+                    // The modules of its import closure leap built itself, but the toolchain's ([`mixing`]).
+                    let leap_built: Vec<String> = {
+                        let mut seen = vec![false; layout.names.len()];
+                        let mut todo: Vec<usize> = layout.imports[k].iter().map(|&(j, _)| j).collect();
+                        let mut out = Vec::new();
+                        while let Some(j) = todo.pop() {
+                            if std::mem::replace(&mut seen[j], true) { continue; }
+                            todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
+                            let n = &layout.names[j];
+                            let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.on_stand_ins[j] };
+                            if own && !crate::elab::lean_meta::toolchain_module(n) { out.push(n.clone()); }
+                        }
+                        out
+                    };
+                    let i0 = crate::instr::count_with_workers();
+                    let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
+                        &leap_built, start, &mut stages);
+                    stages.stand_in += crate::instr::count_with_workers() - i0;
+                    recovery.leave();
+                    match r {
+                        Ok(()) => Some(()),
+                        Err(e) => {
+                            // A module the conversion cannot take is built from source, as if it had no `.olean`.
+                            eprintln!("{m}: its stock .olean is not used: {e}");
+                            // What the conversion added goes; the kernel's module transaction is rolled back already.
+                            crate::elab::lean_meta::drop_records(m);
+                            forget_since(&mut cx.e.m, start);
+                            None
+                        }
+                    }
+                }
+            {
+                let () = stood;
+                from_olean_module = true;
+                if let (Some(cache), Some(key)) = (&cache, &key) {
+                    cache.record(key, &cx.artifacts.hash(k), "", &[], &layout.files[k], &cx.artifacts.dir);
+                }
+                Status::Built { compared: None }
+            } else if olean_only {
+                Status::Failed {
+                    stage: "olean".into(),
+                    command: None,
+                    line: None,
+                    kind: None,
+                    reason: "no up-to-date stock .olean (from-source build disabled)".into(),
+                }
             } else {
                 recovery.enter(m, Phase::Build);
                 // Messages Lean code logged outside a module's commands are not the module's.
@@ -807,7 +874,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         };
         let mut line = line;
         if from_cache { line["cached"] = json!(true); }
-        held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None));
+        if from_olean_module { line["olean"] = json!(true); }
+        held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None)) || from_olean_module;
         if let Some(r) = stood_in {
             line["standIn"] = match r {
                 None => json!(true),
@@ -1663,18 +1731,51 @@ fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
     }
 }
 
-/// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
-/// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index (the
-/// kernel's module transaction has been rolled back), and a stand-in module (`Modules::stand_in`) gets stock's
-/// constants checked by the kernel, its elaboration-data records, its parser entries (`parse`) and the persistent
-/// extension entries of stock's `.olean` of it.
-fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
-    use crate::modules::Exported;
-    // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
+/// What a stand-in installs ([`install_stand_in`]): stock's constants of the module (their terms persistent), the
+/// equation infos of its functions defined by well-founded and structural recursion, its exported part
+/// (`visibility.jsonl`'s line), its elaboration-data records (JSON lines), its parser entries and its extension entries
+/// compacted for its artifact.
+struct StandIn {
+    consts: Vec<crate::env::Const>,
+    wf: Vec<(Name, crate::env::WfEqnInfo)>,
+    structural: Vec<(Name, crate::env::StructuralEqnInfo)>,
+    visibility: serde_json::Value,
+    records: Records,
+    parse: crate::parse::state::Module,
+    regions: Option<crate::elab::lean_meta::ExportedRegions>,
+}
+
+/// A stand-in's records: stock's lines, or those its `.olean` gives once its constants are installed.
+enum Records {
+    Lines(Vec<String>),
+    Stock(crate::elab::lean_meta::StockImages),
+}
+
+/// Enter module `m` as a stand-in for ours: stock's records, not those of a failed build of it (whose auxiliary
+/// constants the stand-in does not have), and the constants a build of it added from the environment's `start`-th on
+/// dropped from the index (the kernel's module transaction has been rolled back). The stand-in module
+/// (`Modules::stand_in`), current.
+fn enter_stand_in(cx: &mut Cx, m: &str, start: usize) -> u32 {
     crate::elab::lean_meta::drop_records(m);
     // The module's view, whether or not a build of it entered it first (a toolchain module, a fault replayed).
     enter_module(cx, m);
     forget_since(&mut cx.e.m, start);
+    let meta = &mut cx.e.m;
+    let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
+    let modules = meta.modules.as_mut().expect("the build's modules");
+    let ours = modules.index(name).expect("a project module");
+    let stand_in_mod = modules.stand_in(ours);
+    modules.current = Some(stand_in_mod);
+    meta.enter_stand_in_view();
+    meta.entries_changed();
+    stand_in_mod
+}
+
+/// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
+/// failed ([`enter_stand_in`]): stock's constants checked by the kernel, its elaboration-data records, its parser entries
+/// (`parse`) and the persistent extension entries of stock's `.olean` of it ([`install_stand_in`]).
+fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
+    let stand_in_mod = enter_stand_in(cx, m, start);
     let meta = &mut cx.e.m;
     let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");
@@ -1682,16 +1783,104 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let visible = modules.visible(ours);
     let renamed = imported_renames(&cx.set_renamed, &cx.renamed, |owner| visible.contains(owner));
     let meta = &mut cx.e.m;
-    let modules = meta.modules.as_mut().expect("the build's modules");
     let pairs: Vec<_> = renamed.iter().map(|(&a, &b)| (a, b)).collect();
     let records = super::equiv::RecordRenaming::new(&meta.st.names, &pairs);
-    let stand_in_mod = modules.stand_in(ours);
-    modules.current = Some(stand_in_mod);
-    meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let reference = cx.reference.as_ref().expect("a stock reference");
+    let (export, meta_dir) = (reference.export.join(format!("{stock}.bin")), reference.meta.join(format!("{stock}.jsonl")));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, stand_in_mod, &read(cx.reference.as_ref().expect("a stock reference").export.join(format!("{stock}.bin"))), renamed);
+    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, stand_in_mod, &read(export), renamed);
     meta.st = st;
+    let visibility = records.apply(serde_json::from_str(visibility).expect("visibility.jsonl"));
+    // The stand-in's records are stock's, under the renaming; its Lean entries are those of stock's `.olean`.
+    let stock_records = String::from_utf8(read(meta_dir)).expect("UTF-8");
+    let lines = stock_records.lines().filter(|l| !l.is_empty()).map(|l| if records.is_empty() { l.to_string() } else {
+        records.apply(crate::json::J::parse(l).to_value()).to_string()
+    }).collect();
+    let regions = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
+    install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), structural: structural.into_iter().collect(),
+        visibility, records: Records::Lines(lines), parse, regions }, stages)
+}
+
+/// Module `m` (the `k`-th) from its `.olean` of stock's build at `olean`, which Lake's build takes as up to date, as a
+/// stand-in of it ([`enter_stand_in`], [`install_stand_in`]): its constants, records, parser entries and extension
+/// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`, its source `file` and Lake's
+/// `settings` of it.
+fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
+    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[String], start: usize, stages: &mut Stages)
+    -> Result<(), String>
+{
+    let stand_in_mod = enter_stand_in(cx, m, start);
+    let files = crate::elab::lean_meta::StockFiles::of(olean)?;
+    olean_fault("read");
+    let (stock, regions, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
+    olean_fault("decode");
+    mixing(cx, &stock, leap_built)?;
+    // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
+    // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b))).map_err(|e| format!("{}: {e}", file.display()))?;
+    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
+    cx.e.new_file(name, stock.visibility["module"] == true);
+    crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings)?;
+    let records = Records::Stock(images);
+    let st = &mut cx.e.m.st;
+    let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
+    let consts = stock.consts.into_iter().map(|mut c| {
+        c.ty = persist(st, c.ty);
+        match &mut c.kind {
+            crate::env::Kind::Def { value, .. } | crate::env::Kind::Opaque { value, .. } => *value = persist(st, *value),
+            crate::env::Kind::Thm { value, .. } => *value = persist(st, value.expect_ready()).into(),
+            crate::env::Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(st, r.rhs); },
+            _ => {}
+        }
+        c
+    }).collect();
+    let parse = crate::parse::state::Module { imports, entries: stock.parser };
+    install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
+        records, parse, regions: Some(regions) }, stages)?;
+    olean_fault("install");
+    Ok(())
+}
+
+/// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test
+/// sets): the process aborts there, as a fault converting a file would end it, and the build goes on from source.
+fn olean_fault(phase: &str) {
+    if std::env::var("LEAP_TEST_OLEAN_FAULT").is_ok_and(|p| p == phase) { std::process::abort(); }
+}
+
+/// The mixing rule: a module of stock's build stands in over imports leap built itself (`leap_built`, the toolchain's
+/// apart) only where the names it takes from them are the same declarations as stock's. An auxiliary declaration
+/// (`equiv::auxiliary`: `match_N`, `_proof_N`, …) leap built may be named apart from stock's, and the same name may
+/// denote another declaration of the same type, which the kernel accepts: a module that mentions one of theirs is not
+/// taken. Nor is one with compiled code, which may call their compiler's own functions (`_lambda_N`, …) by name.
+fn mixing(cx: &Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[String]) -> Result<(), String> {
+    let Some(first) = leap_built.first() else { return Ok(()) };
+    if stock.compiled {
+        return Err(format!("its compiled code may call functions of {first}, which leap built, by stock's names"));
+    }
+    let meta = &cx.e.m;
+    let modules = meta.modules.as_ref().expect("the build's modules");
+    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+    let theirs: FxHashSet<&str> = leap_built.iter().map(String::as_str).collect();
+    for n in mentioned(&meta.st, &stock.consts) {
+        if own.contains(&n) || !super::equiv::auxiliary(&meta.st.names, n) { continue; }
+        let Some(i) = meta.env.index_of(n) else { continue };
+        let owner = meta.st.names.display(modules.name(modules.of_const(i)));
+        if theirs.contains(owner.as_str()) {
+            return Err(format!("it mentions {}, an auxiliary declaration of {owner}, which leap built: stock's may be another",
+                meta.st.names.display(n)));
+        }
+    }
+    Ok(())
+}
+
+/// Install the stand-in `s` of module `m` (the `k`-th), entered ([`enter_stand_in`]): its constants checked by the
+/// kernel, its records, its parser entries and its extension entries, in an artifact of its own (origin `StandIn`).
+fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Stages) -> Result<(), String> {
+    use crate::modules::Exported;
+    let StandIn { consts, wf, structural, visibility: v, records, parse, regions } = s;
+    let meta = &mut cx.e.m;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
         w.value = meta.st.persist(w.value).expect("the persistent segment is full");
@@ -1702,7 +1891,6 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         s.value = meta.st.persist(s.value).expect("the persistent segment is full");
         meta.env.structural.insert(n, s);
     }
-    let v: serde_json::Value = records.apply(serde_json::from_str(visibility).expect("visibility.jsonl"));
     let mut form = rustc_hash::FxHashMap::default();
     for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
         for n in v[key].as_array().into_iter().flatten() {
@@ -1760,6 +1948,15 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     }
     let meta = &mut cx.e.m;
     meta.entries_changed();
+    // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
+    let records = match records {
+        Records::Lines(lines) => lines,
+        Records::Stock(images) => {
+            olean_fault("records");
+            images.records(&mut cx.e, m)?
+        }
+    };
+    let meta = &mut cx.e.m;
     // A recursive unsafe block may refer to safe declarations exported between its members.
     // Install the safe part in export order before the kernel checks those blocks.
     let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first).partition(|c| !c.unsafe_);
@@ -1776,20 +1973,13 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
     let section = section?;
-    let stock_records = String::from_utf8(read(cx.reference.as_ref().expect("a stock reference").meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
-    // The stand-in's records are stock's, under the renaming; its Lean entries are those of stock's `.olean`.
+    // The stand-in's records; its Lean entries are those of stock's `.olean`.
     let mut parsed_records = Vec::new();
-    for l in stock_records.lines().filter(|l| !l.is_empty()) {
-        let translated;
-        let l = if records.is_empty() { l } else {
-            translated = records.apply(crate::json::J::parse(l).to_value()).to_string();
-            &translated
-        };
+    for l in &records {
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
         meta.add_held_entry(&r);
         parsed_records.push(r);
     }
-    let regions = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
     let consts: Vec<crate::env::Const> = cx.e.m.env.since(&cx.e.m.st, first).cloned().chain(adopted).collect();
     let const_refs: Vec<&crate::env::Const> = consts.iter().collect();
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, const_refs.iter().copied(), &v);

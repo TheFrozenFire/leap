@@ -21,6 +21,9 @@ pub struct Layout {
     pub unbuildable: rustc_hash::FxHashMap<String, String>,
     /// Whether each module, by build-order index, is one of a probe's modules without source ([`Layout::probe`]).
     pub sourceless: Vec<bool>,
+    /// Each module's `.olean` of stock's build that is up to date for it (its plan row's `olean`), which the build
+    /// converts into its artifact when the user's cache has none.
+    pub oleans: Vec<Option<PathBuf>>,
 }
 
 impl Layout {
@@ -90,7 +93,8 @@ impl Layout {
             module.push(header.module);
             sourceless.push(!has_source);
         }
-        Layout { deps: deps.modules.len(), names, imports, stock, files, module, unbuildable, sourceless }
+        let oleans = vec![None; names.len()];
+        Layout { deps: deps.modules.len(), names, imports, stock, files, module, unbuildable, sourceless, oleans }
     }
 
     /// The layout of a build of the Lake plan `plan` over the dependency set `deps`: the set's modules in its order, then
@@ -101,6 +105,7 @@ impl Layout {
         let mut imports = deps.imports();
         let n = names.len();
         let (mut stock, mut files, mut module, mut sourceless) = (vec![usize::MAX; n], vec![PathBuf::new(); n], vec![false; n], vec![false; n]);
+        let mut oleans = vec![None; n];
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
         let in_set: rustc_hash::FxHashSet<&str> = deps.names().collect();
@@ -119,11 +124,12 @@ impl Layout {
                     files.push(m.file.clone());
                     module.push(m.module);
                     sourceless.push(false);
+                    oleans.push(m.olean.clone());
                 }
                 Err(why) => { unbuildable.insert(m.name.clone(), why); }
             }
         }
-        Layout { deps: deps.modules.len(), names, imports, stock, files, module, unbuildable, sourceless }
+        Layout { deps: deps.modules.len(), names, imports, stock, files, module, unbuildable, sourceless, oleans }
     }
 
     /// Stock's visibility rows of the project's modules (the stock export's `visibility.jsonl`), by stock index, to

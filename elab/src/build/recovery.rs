@@ -22,6 +22,8 @@ pub(super) enum Phase {
     Build,
     Restore,
     StandIn,
+    /// Converting stock's `.olean` of the module (`driver::from_olean`): a fault there builds the module from source.
+    Olean,
 }
 
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +60,7 @@ pub(super) struct Failure {
     pub build: Option<Cause>,
     pub restore: Option<Cause>,
     pub stand_in: Option<Cause>,
+    pub olean: Option<Cause>,
 }
 
 fn remove_if_present(path: &Path) -> std::io::Result<()> {
@@ -240,6 +243,7 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
         Phase::Build => (&mut failure.build, "build"),
         Phase::Restore => (&mut failure.restore, "checkpoint restore"),
         Phase::StandIn => (&mut failure.stand_in, "stand-in"),
+        Phase::Olean => (&mut failure.olean, "stock .olean conversion"),
     };
     if slot.is_some() {
         eprintln!("module {module}: repeated fault during {stage}: {}", cause.reason());
