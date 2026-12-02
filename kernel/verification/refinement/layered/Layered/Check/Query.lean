@@ -1163,6 +1163,301 @@ theorem maxBound_substBlock_free (xs : List U32) :
     have h1 := maxBound_substBlock_free xs s d h
     simpa only [RawTerm.substBlock, RawTerm.maxBound] using h1
 
+theorem OpenedBinders.length {nodes : Nat → Option expr_ast.Node} :
+    ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
+      {zs : List (U32 × Option U32)},
+      OpenedBinders nodes args p bs ids zs → ids.length = bs.length ∧ zs.length = bs.length
+  | _, _, [], [], [], _ => ⟨rfl, rfl⟩
+  | _, _, _ :: _, _ :: _, _ :: _, ⟨_, _, h⟩ => by
+    obtain ⟨h1, h2⟩ := OpenedBinders.length h
+    exact ⟨by simp [h1], by simp [h2]⟩
+
+theorem OpenedBinders.ids_ge {nodes : Nat → Option expr_ast.Node} :
+    ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
+      {zs : List (U32 × Option U32)},
+      OpenedBinders nodes args p bs ids zs → (∀ x ∈ ids, p ≤ x.val) ∧ ids.Nodup
+  | _, _, [], [], [], _ => ⟨by simp, .nil⟩
+  | _, _, _ :: _, i :: _, _ :: _, ⟨hi, _, h⟩ => by
+    obtain ⟨h1, h2⟩ := OpenedBinders.ids_ge h
+    refine ⟨fun x hx => ?_, .cons (fun hy => ?_) h2⟩
+    · rcases List.mem_cons.mp hx with rfl | hx
+      · omega
+      · have := h1 x hx; omega
+    · have := h1 i hy; omega
+
+theorem OpenedBinders.of_snoc {nodes : Nat → Option expr_ast.Node} {b : U32 ⊕ (U32 × U32)} {i : U32}
+    {z : U32 × Option U32} :
+    ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
+      {zs : List (U32 × Option U32)}, ids.length = bs.length → zs.length = bs.length →
+      OpenedBinders nodes args p (bs ++ [b]) (ids ++ [i]) (zs ++ [z]) →
+      OpenedBinders nodes args p bs ids zs ∧ i.val = p + bs.length ∧
+        OpenedBinder nodes (args ++ ids.map .free) b z
+  | _, _, [], [], [], _, _, ⟨hi, hb, _⟩ => ⟨trivial, by simpa using hi, by simpa using hb⟩
+  | _, _, _ :: _, _ :: _, _ :: _, h1, h2, ⟨hi, hb, h⟩ => by
+    obtain ⟨h', hi', hb'⟩ := OpenedBinders.of_snoc (by simpa using h1) (by simpa using h2) h
+    refine ⟨⟨hi, hb, h'⟩, by simp only [List.length_cons] at hi' ⊢; omega, by simpa using hb'⟩
+
+theorem extendFreeStack_none_some {ids : List U32} (hnd : ids.Nodup) {fv : U32}
+    {v : Var (0 + ids.reverse.length)}
+    (h : extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv = some v) :
+    ∃ p, ∃ hp : p < ids.length, ids[p] = fv ∧ v.val = p := by
+  by_cases hm : fv ∈ ids.reverse
+  · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+    rw [extendFreeStack_getElem _ ids.reverse (List.nodup_reverse.mpr hnd) j hj] at h
+    obtain rfl := Option.some.inj h
+    have hj' : j < ids.length := by simpa using hj
+    refine ⟨ids.length - 1 - j, by omega, by rw [List.getElem_reverse], by simp⟩
+  · rw [extendFreeStack_not_mem _ _ _ hm] at h
+    simp at h
+
+theorem extendFreeStack_none_getElem {ids : List U32} (hnd : ids.Nodup) (p : Nat) (hp : p < ids.length) :
+    ∃ v, extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse ids[p] = some v ∧ v.val = p := by
+  have hj : ids.length - 1 - p < ids.reverse.length := by simp; omega
+  have h := extendFreeStack_getElem (fun _ => (none : Option (Var 0))) ids.reverse (List.nodup_reverse.mpr hnd) _ hj
+  have e : ids.reverse[ids.length - 1 - p] = ids[p] := by
+    rw [List.getElem_reverse]; congr 1; omega
+  rw [e] at h
+  exact ⟨_, h, by simp; omega⟩
+
+/-- The binders `open` peels, read as a telescope: each entry's type, and value for a let, with
+well-formed projections. -/
+inductive PeelTeleReads (L : LogicalWorld) :
+    List (U32 ⊕ (U32 × U32)) → {k m : Nat} → LocalTele L.ζ L.ps.length k m → Prop
+  | nil : PeelTeleReads L List.nil .nil
+  | snocVar {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m} {t : U32}
+      {A : Expr L.ζ L.ps.length k} :
+      PeelTeleReads L bs Ξ →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) t A →
+      ExprProjTeleOK L.E L.B L.nodes t A →
+      PeelTeleReads L (bs ++ [.inl t]) (Ξ.snocVar A)
+  | snocLet {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m} {t v : U32}
+      {A V : Expr L.ζ L.ps.length k} :
+      PeelTeleReads L bs Ξ →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) t A →
+      ExprProjTeleOK L.E L.B L.nodes t A →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) v V →
+      ExprProjTeleOK L.E L.B L.nodes v V →
+      PeelTeleReads L (bs ++ [.inr (t, v)]) (Ξ.snocLet A V)
+
+open Layered.Nbe.Physical in
+/-- The locals `open` creates for a well-formed telescope are valid in the telescope's context: each
+local slot `p` stands for the telescope's variable `p`, a λ entry as a context variable and a let entry
+as its substituted value, and every materialized checker local over these slots has a type
+representing the entry's type, and a value reading as the entry's value. -/
+theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} {L : LogicalWorld}
+    {K : U32 → Prop} (hkm : GenKnownMatch W g) (hL : WorldAgreesC W g K L)
+    (hnd : ∀ u : U32, W.node u = L.nodes u.val) {zsF : List (U32 × Option U32)}
+    (hOL : ∀ lid l, T Δ.context lid = some l → ∃ tyExpr, zsF[l.index]? = some (tyExpr, l.value) ∧
+      Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
+    (hKctx : ∀ c, CCtxNames W.node { Δ with locals := T Δ.context } c → K c)
+    (hKz : ∀ z ∈ zsF, ∀ c, CTermNames W.node z.1 c → K c)
+    {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m}
+    (hP : PeelTeleReads L bs Ξ) :
+    LocalTeleWF L.E Ξ →
+    ∀ {ids : List U32} {zs : List (U32 × Option U32)} (hlen : ids.length = k),
+      OpenedBinders L.nodes List.nil 0 bs ids zs → zs <+: zsF →
+      ∃ ρ : VarMap L.ζ L.ps.length m,
+        (L.E[Ξ.toCtx] ⊢ ok) ∧ Metalean.Checker.Value.EnvTyped L.E Ξ.toCtx Ξ.letSubst ∧
+        (∀ i, ρ.rigid i = none) ∧ (∀ i, k ≤ i → ρ.loc i = none) ∧
+        FreeMapSound ρ.loc (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
+          (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var k))) Ξ.letSubst ∧
+        LocalsPartialOK W L Ξ.toCtx ρ (T Δ.context) := by
+  induction hP with
+  | nil =>
+    intro _ ids zs hlen _ _
+    have hids : ids = [] := List.eq_nil_of_length_eq_zero hlen
+    subst hids
+    refine ⟨VarMap.empty, .nil, fun v => v.elim0, fun _ => rfl, fun _ _ => rfl, fun fv v h => ?_,
+      fun _ _ _ _ h => by cases h⟩
+    simp [extendFreeStack] at h
+  | @snocVar bs k m Ξ t A hP' hden hpt ih =>
+    intro hwf ids zs hlen hob hpre
+    cases hwf with
+    | snocVar hwf' hA =>
+    rename_i u
+    obtain ⟨hlb, hlz⟩ := hob.length
+    have hidsne : ids ≠ [] := by intro h; simp [h] at hlen
+    obtain ⟨ids', i, rfl⟩ : ∃ ids' i, ids = ids' ++ [i] :=
+      ⟨ids.dropLast, ids.getLast hidsne, (List.dropLast_append_getLast hidsne).symm⟩
+    have hzsne : zs ≠ [] := by intro h; simp [h] at hlz
+    obtain ⟨zs', z, rfl⟩ : ∃ zs' z, zs = zs' ++ [z] :=
+      ⟨zs.dropLast, zs.getLast hzsne, (List.dropLast_append_getLast hzsne).symm⟩
+    simp only [List.length_append, List.length_singleton] at hlb hlz hlen
+    obtain ⟨hob', hi, hb⟩ := OpenedBinders.of_snoc (by omega) (by omega) hob
+    simp only [OpenedBinder, List.nil_append] at hb
+    obtain ⟨hz2, rt, hrt, hz1⟩ := hb
+    have hpre' : zs' <+: zsF := (List.prefix_append _ _).trans hpre
+    obtain ⟨ρ, hΓ, hEnv, hrig, hfresh, hFree, hLoc⟩ := ih hwf' (by omega) hob' hpre'
+    have hzF : zsF[k]? = some z := by
+      obtain ⟨rest, hrest⟩ := hpre
+      rw [← hrest, List.append_assoc, List.getElem?_append_right (by omega)]
+      simp [show k - zs'.length = 0 by omega]
+    have hnd' := (OpenedBinders.ids_ge hob').2
+    have hΓ' : L.E[Ξ.toCtx.snoc (A.subst Ξ.letSubst)] ⊢ ok := hΓ.snoc ⟨u, hA⟩
+    simp only [LocalTele.toCtx, LocalTele.letSubst]
+    refine ⟨ρ.wk.extendLoc k (.var (Fin.last m)), hΓ', ?_, ?_, ?_, ?_, ?_⟩
+    · intro v
+      cases v using Fin.lastCases with
+      | last => exact ⟨(A.subst Ξ.letSubst).wk, by simpa [Subst.lift] using hΓ'.var (Fin.last m)⟩
+      | cast w =>
+        obtain ⟨Tw, hTw⟩ := hEnv w
+        exact ⟨Tw.wk, by rw [Subst.lift_castSucc]; exact Defeq.wk _ hTw⟩
+    · intro j; simp [VarMap.extendLoc, VarMap.wk, hrig]
+    · intro j hj
+      simp [VarMap.extendLoc, VarMap.wk, show j ≠ k by omega, hfresh j (by omega)]
+    · intro fv v hv
+      beta_reduce at hv
+      have hndF := (OpenedBinders.ids_ge hob).2
+      obtain ⟨w0, hw0, hvw⟩ := Option.map_eq_some_iff.mp hv
+      obtain ⟨p, hp, hfv, hpv⟩ := extendFreeStack_none_some hndF hw0
+      simp only [List.length_append, List.length_singleton] at hp
+      by_cases hpk : p = ids'.length
+      · have hfi : fv = i := by rw [← hfv]; simp [hpk]
+        have hv' : v = Fin.last k := by rw [← hvw]; exact Fin.ext (show w0.val = k by omega)
+        have hk : fv.val = k := by rw [hfi]; omega
+        subst hv'
+        simp [VarMap.extendLoc, hk, Subst.lift]
+      · have hp' : p < ids'.length := by omega
+        have hfv' : ids'[p] = fv := by rw [← hfv, List.getElem_append_left hp']
+        obtain ⟨w1, hw1, hw1v⟩ := extendFreeStack_none_getElem hnd' p hp'
+        rw [hfv'] at hw1
+        have hold := hFree fv ⟨p, by omega⟩
+          (by beta_reduce; rw [hw1]; simp only [Option.map_some, Option.some.injEq]; exact Fin.ext hw1v)
+        have hfk : fv.val ≠ k := by
+          intro h; rw [hfresh fv.val (by omega)] at hold; cases hold
+        have hv' : v = Fin.castSucc ⟨p, by omega⟩ := by rw [← hvw]; exact Fin.ext (show w0.val = p by omega)
+        subst hv'
+        rw [Subst.lift_castSucc]
+        simp [VarMap.extendLoc, VarMap.wk, hfk, hold]
+    · refine LocalsPartialOK.snocVar (idx := k) hΓ' (hfresh k le_rfl) hLoc ?_
+      intro lid l hl hidx
+      obtain ⟨tyExpr, hget, hrep⟩ := hOL lid l hl
+      rw [hidx, hzF] at hget
+      obtain rfl := Option.some.inj hget
+      have hmb := exprDenotes_maxBound hden hrt
+      obtain ⟨hdenT, hptT⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids' (fun _ _ => rfl) hnd'
+        hden hpt 0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hrt (by omega) hz1
+      have hav : ∀ j, j < k → Avoids W tyExpr j := fun j _ =>
+        avoids_of_maxBound hnd hz1 (d := 0) (by simpa using maxBound_substBlock_free ids' rt 0 (by omega))
+          (Nat.zero_le j)
+      have hMEv := derives_sound hkm hrep.derives_current
+      have hL_ev : WorldAgreesC W g
+          (Form.inputNames W { Δ with locals := T Δ.context } (.eval CEnv.empty tyExpr l.ty)) L :=
+        hL.of_sub fun c hc => by
+          rcases hc with h1 | h2 | h3
+          · exact hKctx c h1
+          · exact (CEnvNames.empty_cells h2).elim
+          · exact hKz _ (List.mem_of_getElem? hzF) c h3
+      obtain ⟨hb0, r, hRep, hEqr⟩ := hMEv.2 L hL_ev 0 Ξ.toCtx ρ L.ps L.hnodup k Ξ _ Level.param
+        Ξ.letSubst A hΓ (fun lvl h => absurd (hrig lvl) h) hLoc (CEnv.Below.mk (fun _ h => by cases h))
+        hFree (cenvRepOn_empty_of_avoids hEnv hav) hdenT hptT ⟨.sort u, by simpa using hA⟩
+      have hEqD : L.E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst ≡ r : .sort u := by
+        simpa using hEqr (.sort u) (by simpa using hA)
+      refine ⟨hb0, by simpa using hz2, r.wk, ?_, TypeEq.ofDefEq (Defeq.wk _ hEqD)⟩
+      refine repC_mono_loc (ρ₁ := ρ.wk) (ρ₂ := ρ.wk.extendLoc k (.var (Fin.last m))) rfl (fun j e hj => ?_)
+        (repC_wk L Ξ.toCtx (A.subst Ξ.letSubst) ρ l.ty r hRep)
+      by_cases hjk : j = k
+      · subst hjk; simp [VarMap.wk, hfresh j le_rfl] at hj
+      · simp [VarMap.extendLoc, hjk, hj]
+  | @snocLet bs k m Ξ t v A V hP' hdenA hptA hdenV hptV ih =>
+    intro hwf ids zs hlen hob hpre
+    cases hwf with
+    | snocLet hwf' hA hV =>
+    rename_i u
+    obtain ⟨hlb, hlz⟩ := hob.length
+    have hidsne : ids ≠ [] := by intro h; simp [h] at hlen
+    obtain ⟨ids', i, rfl⟩ : ∃ ids' i, ids = ids' ++ [i] :=
+      ⟨ids.dropLast, ids.getLast hidsne, (List.dropLast_append_getLast hidsne).symm⟩
+    have hzsne : zs ≠ [] := by intro h; simp [h] at hlz
+    obtain ⟨zs', z, rfl⟩ : ∃ zs' z, zs = zs' ++ [z] :=
+      ⟨zs.dropLast, zs.getLast hzsne, (List.dropLast_append_getLast hzsne).symm⟩
+    simp only [List.length_append, List.length_singleton] at hlb hlz hlen
+    obtain ⟨hob', hi, hb⟩ := OpenedBinders.of_snoc (by omega) (by omega) hob
+    simp only [OpenedBinder, List.nil_append] at hb
+    obtain ⟨rt, rv, v1, hz2, hrt, hz1, hrv, hv1⟩ := hb
+    have hpre' : zs' <+: zsF := (List.prefix_append _ _).trans hpre
+    obtain ⟨ρ, hΓ, hEnv, hrig, hfresh, hFree, hLoc⟩ := ih hwf' (by omega) hob' hpre'
+    have hzF : zsF[k]? = some z := by
+      obtain ⟨rest, hrest⟩ := hpre
+      rw [← hrest, List.append_assoc, List.getElem?_append_right (by omega)]
+      simp [show k - zs'.length = 0 by omega]
+    have hnd' := (OpenedBinders.ids_ge hob').2
+    simp only [LocalTele.toCtx, LocalTele.letSubst]
+    refine ⟨ρ.extendLoc k (V.subst Ξ.letSubst), hΓ, ?_, ?_, ?_, ?_, ?_⟩
+    · intro w
+      cases w using Fin.lastCases with
+      | last => exact ⟨A.subst Ξ.letSubst, by simpa [Subst.extend] using hV⟩
+      | cast w => rw [Subst.extend_castSucc]; exact hEnv w
+    · intro j; simp [VarMap.extendLoc, hrig]
+    · intro j hj
+      simp [VarMap.extendLoc, show j ≠ k by omega, hfresh j (by omega)]
+    · intro fv v hv
+      beta_reduce at hv
+      have hndF := (OpenedBinders.ids_ge hob).2
+      obtain ⟨w0, hw0, hvw⟩ := Option.map_eq_some_iff.mp hv
+      obtain ⟨p, hp, hfv, hpv⟩ := extendFreeStack_none_some hndF hw0
+      simp only [List.length_append, List.length_singleton] at hp
+      by_cases hpk : p = ids'.length
+      · have hfi : fv = i := by rw [← hfv]; simp [hpk]
+        have hv' : v = Fin.last k := by rw [← hvw]; exact Fin.ext (show w0.val = k by omega)
+        have hk : fv.val = k := by rw [hfi]; omega
+        subst hv'
+        simp [VarMap.extendLoc, hk, Subst.extend]
+      · have hp' : p < ids'.length := by omega
+        have hfv' : ids'[p] = fv := by rw [← hfv, List.getElem_append_left hp']
+        obtain ⟨w1, hw1, hw1v⟩ := extendFreeStack_none_getElem hnd' p hp'
+        rw [hfv'] at hw1
+        have hold := hFree fv ⟨p, by omega⟩
+          (by beta_reduce; rw [hw1]; simp only [Option.map_some, Option.some.injEq]; exact Fin.ext hw1v)
+        have hfk : fv.val ≠ k := by
+          intro h; rw [hfresh fv.val (by omega)] at hold; cases hold
+        have hv' : v = Fin.castSucc ⟨p, by omega⟩ := by rw [← hvw]; exact Fin.ext (show w0.val = p by omega)
+        subst hv'
+        rw [Subst.extend_castSucc]
+        simp [VarMap.extendLoc, hfk, hold]
+    · refine LocalsPartialOK.snocLet (idx := k) (hfresh k le_rfl) hLoc ?_
+      intro lid l hl hidx
+      obtain ⟨tyExpr, hget, hrep⟩ := hOL lid l hl
+      rw [hidx, hzF] at hget
+      obtain rfl := Option.some.inj hget
+      obtain ⟨hdenT, hptT⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids' (fun _ _ => rfl) hnd'
+        hdenA hptA 0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hrt
+        (by have := exprDenotes_maxBound hdenA hrt; omega) hz1
+      obtain ⟨hdenV', hptV'⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids' (fun _ _ => rfl) hnd'
+        hdenV hptV 0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hrv
+        (by have := exprDenotes_maxBound hdenV hrv; omega) hv1
+      have hav : ∀ j, j < k → Avoids W tyExpr j := fun j _ =>
+        avoids_of_maxBound hnd hz1 (d := 0)
+          (by simpa using maxBound_substBlock_free ids' rt 0 (by have := exprDenotes_maxBound hdenA hrt; omega))
+          (Nat.zero_le j)
+      have hMEv := derives_sound hkm hrep.derives_current
+      have hL_ev : WorldAgreesC W g
+          (Form.inputNames W { Δ with locals := T Δ.context } (.eval CEnv.empty tyExpr l.ty)) L :=
+        hL.of_sub fun c hc => by
+          rcases hc with h1 | h2 | h3
+          · exact hKctx c h1
+          · exact (CEnvNames.empty_cells h2).elim
+          · exact hKz _ (List.mem_of_getElem? hzF) c h3
+      obtain ⟨hb0, r, hRep, hEqr⟩ := hMEv.2 L hL_ev 0 Ξ.toCtx ρ L.ps L.hnodup k Ξ _ Level.param
+        Ξ.letSubst A hΓ (fun lvl h => absurd (hrig lvl) h) hLoc (CEnv.Below.mk (fun _ h => by cases h))
+        hFree (cenvRepOn_empty_of_avoids hEnv hav) hdenT hptT ⟨.sort u, by simpa using hA⟩
+      have hEqD : L.E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst ≡ r : .sort u := by
+        simpa using hEqr (.sort u) (by simpa using hA)
+      have hmono : ∀ j e, ρ.loc j = some e → (ρ.extendLoc k (V.subst Ξ.letSubst)).loc j = some e := by
+        intro j e hj
+        by_cases hjk : j = k
+        · subst hjk; rw [hfresh j le_rfl] at hj; cases hj
+        · simp [VarMap.extendLoc, hjk, hj]
+      refine ⟨hb0, ⟨r, repC_mono_loc (ρ₁ := ρ) (ρ₂ := ρ.extendLoc k (V.subst Ξ.letSubst)) rfl hmono hRep, (TypeEq.ofDefEq hEqD).conv hV⟩, fun eVal hev => ?_⟩
+      have hz2' : l.value = some v1 := hz2
+      rw [hz2'] at hev
+      obtain rfl := Option.some.inj hev
+      refine ⟨fun j => avoids_of_maxBound hnd hv1 (d := 0)
+          (by simpa using maxBound_substBlock_free ids' rv 0 (by have := exprDenotes_maxBound hdenV hrv; omega))
+          (Nat.zero_le j), k, m, Ξ, _, Ξ.letSubst, V, A.subst Ξ.letSubst, hEnv, hFree, hdenV', hptV', hV⟩
+
+#print axioms openedTele_sound
+
 end
 
 end Layered.Check
