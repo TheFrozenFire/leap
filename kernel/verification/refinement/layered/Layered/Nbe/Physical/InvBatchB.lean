@@ -1335,7 +1335,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
 
 /-! ### 6. `level_eq` Soundness (`true → u = v`) and Zero-Completeness (`false → u ≠ 0`) -/
 
-private theorem lvlEval_to_valueReads {source : verified_arena.Arena level_ast.Univ}
+theorem lvlEval_to_valueReads {source : verified_arena.Arena level_ast.Univ}
     {a : U32} {u : Lvl} (h : LvlEval (arenaCell source) a u) (ρ : Assign) :
     ValueReads source ρ a (u ρ) := by
   induction h with
@@ -1370,6 +1370,19 @@ theorem verified_universe_equivalent_sound_lvlEval
       · simpa [alloc.vec.Vec.deref, hempty] using lvlEval_to_valueReads hv ρ
       · simpa [alloc.vec.Vec.deref, hempty] using lvlEval_to_valueReads hu ρ
     omega
+
+theorem verified_universe_less_or_equal_sound_lvlEval
+    {source : verified_arena.Arena level_ast.Univ} {a b : U32} {u v : Lvl}
+    (hw : InMemoryArenaWF source)
+    (hu : LvlEval (arenaCell source) a u) (hv : LvlEval (arenaCell source) b v)
+    (h : verified_universe.less_or_equal source a b = ok true) :
+    ∀ ρ, u ρ ≤ v ρ := by
+  have hc := compare_sound source a b hw _ h
+  intro ρ
+  have hempty : assignment [] ρ = ρ := by funext p; rfl
+  apply hc ρ (u ρ) (v ρ)
+  · simpa [alloc.vec.Vec.deref, hempty] using lvlEval_to_valueReads hu ρ
+  · simpa [alloc.vec.Vec.deref, hempty] using lvlEval_to_valueReads hv ρ
 
 private def zeroPoly : alloc.vec.Vec (Option U32 × U32) :=
   alloc.slice.Slice.into_vec
