@@ -74,6 +74,7 @@ theorem EnvOK.intern (hE : EnvOK t ev ctx rows) (hk : DeclsKept ev ev') (hg : Na
         exact hc hE.namesWF text m ho hold
   rowsNamed m d hd := Nat.lt_of_lt_of_le (hE.rowsNamed m d hd) hg.1
   namesWF := (hkeep hE.namesWF).1
+  quotKind := hE.quotKind
 
 /-- Interning a name keeps the environment invariant. -/
 theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
@@ -103,6 +104,7 @@ theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
   reservedNamed := hE.reservedNamed
   rowsNamed := hE.rowsNamed
   namesWF := hE.namesWF
+  quotKind := hE.quotKind
 
 /-- The per-row content of the environment invariant for a row `d` about to be installed in `ev`:
 its terms are closed, its result level and field count are in range, it is safe when its name is
@@ -117,13 +119,14 @@ def RowOK (t : term.Terms) (ev : env.Environment) (d : env.Decl) : Prop :=
   (∀ parent cparams fields, d.kind = .Constructor parent cparams fields → fields.val ≤ 2 ^ 32) ∧
   (∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
     d.unsafe_ = false ∧ d.«partial» = false) ∧
-  d.name.val < arenaLen ev.names
+  d.name.val < arenaLen ev.names ∧
+  (∀ q, d.kind = .Quot q → ∃ x, StdModel.strOfString q = ok x)
 
 /-- Installing an admissible row keeps the environment invariant. -/
 theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
     (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hrow : RowOK t ev d) :
     EnvOK t ev' ctx (Function.update rows d.name (some d)) := by
-  obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed⟩ := hrow
+  obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed, hquot⟩ := hrow
   obtain ⟨hnone, htab, hnames, hmap⟩ := env_insert_rows hE.table h
   have hres' : ∀ text, synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
     intro text
@@ -138,7 +141,8 @@ theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
   refine ⟨htab, fun n d' hn => ?_, fun n d' val hints hn hk' => ?_,
     fun n d' np ni nm nmin rules k' ind r hn hk' hm => ?_,
     fun n d' np ni ctors rec refl nst all res idx hn hk' => ?_, fun n d' parent cparams fields hn hk' => ?_,
-    fun n d' text hn hc ht => ?_, fun text n ht hr => ?_, fun n d' hn => ?_, hnames ▸ hE.namesWF⟩
+    fun n d' text hn hc ht => ?_, fun text n ht hr => ?_, fun n d' hn => ?_, hnames ▸ hE.namesWF,
+    fun n d' q hn hk' => ?_⟩
   · rcases row n d' hn with ⟨-, rfl⟩ | e
     · exact hty
     · exact hE.tyClosed n d' e
@@ -165,25 +169,28 @@ theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
     rcases row n d' hn with ⟨rfl, -⟩ | e
     · exact hnamed
     · exact hE.rowsNamed n d' e
+  · rcases row n d' hn with ⟨-, rfl⟩ | e
+    · exact hquot q hk'
+    · exact hE.quotKind n d' q e hk'
 
 /-- Installing a closed, safe quotient primitive under a name of the arena keeps the environment
 invariant. -/
 theorem EnvOK.insert_quot (hE : EnvOK t ev ctx rows) {d : env.Decl} {k : String}
     (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hk : d.kind = .Quot k)
     (hty : TermClosed t d.ty) (hsafe : d.unsafe_ = false ∧ d.«partial» = false)
-    (hnamed : d.name.val < arenaLen ev.names) :
+    (hnamed : d.name.val < arenaLen ev.names) (hks : ∃ x, StdModel.strOfString k = ok x) :
     EnvOK t ev' ctx (Function.update rows d.name (some d)) :=
   hE.insert h ⟨hty, (fun _ _ e => by rw [hk] at e; cases e), (fun _ _ _ _ _ _ _ _ e => by rw [hk] at e; cases e),
     (fun _ _ _ _ _ _ _ _ _ e => by rw [hk] at e; cases e), (fun _ _ _ e => by rw [hk] at e; cases e),
-    (fun _ _ _ => hsafe), hnamed⟩
+    (fun _ _ _ => hsafe), hnamed, fun q e => by rw [hk] at e; cases e; exact hks⟩
 
 /-- An admissible row stays admissible after another row is installed. -/
 theorem RowOK.insert {d d0 : env.Decl} (hrow : RowOK t ev d) (hE : EnvRows ev rows)
     (h : env.Environment.insert ev d0 = ok (.Ok (), ev')) : RowOK t ev' d := by
   obtain ⟨-, -, hnames, -⟩ := env_insert_rows hE h
-  obtain ⟨h1, h2, h3, h4, h5, hsafe, hnamed⟩ := hrow
+  obtain ⟨h1, h2, h3, h4, h5, hsafe, hnamed, hquot⟩ := hrow
   exact ⟨h1, h2, h3, h4, h5, fun text hc ht => hsafe text (by rw [← hnames]; exact hc) ht,
-    by rw [hnames]; exact hnamed⟩
+    by rw [hnames]; exact hnamed, hquot⟩
 
 theorem eq_ok_of_wp {α : Type} {r : Result α} {a : α}
     (h : r ⦃ fun x => a = x ⦄) : r = ok a := by

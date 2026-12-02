@@ -57,6 +57,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hk : d.kind = .Quot k)
+    (hks : ∃ x, StdModel.strOfString k = ok x)
     (h : quotient.declare inp d kind = ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       env.Environment.name inp.env (toStr "Quot") = ok (quot, eA) ∧
@@ -476,7 +477,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     have hsafe := validate_quotient_safe (arena_index_of_cell hnw3 (by rw [cast_usize_val]; exact hnmCell3))
       hq (reserved_shape_quot (hnmEq ▸ hexp4)) hk hval
     obtain ⟨hrn, -, hnames4, hmap4⟩ := env_insert_rows hE3.table hins
-    have hE4 := hE3.insert_quot hins hk ⟨T, hT, hT0⟩ ⟨hsafe.1, hsafe.2.1⟩ (arenaCell_some_lt hnw3 hnmCell3)
+    have hE4 := hE3.insert_quot hins hk ⟨T, hT, hT0⟩ ⟨hsafe.1, hsafe.2.1⟩ (arenaCell_some_lt hnw3 hnmCell3) hks
     obtain ⟨t6', lv, lb, xs, hck6, _⟩ := hg6
     subst hck6
     have hu6 : t6'.u = eqck1.en.t.u := by

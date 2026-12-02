@@ -750,7 +750,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     {k : String} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
-    (hk : d.kind = .Quot k)
+    (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
@@ -815,7 +815,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels, hCont⟩ :=
-    quotient_declare_sound hok hlw hinst hE hk h
+    quotient_declare_sound hok hlw hinst hE hk hks h
   refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
     hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
