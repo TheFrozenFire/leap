@@ -20,6 +20,7 @@ import Layered.Check.InductiveSoundness
 import Layered.Check.InternName
 import Layered.Check.MinorPremise
 import Layered.Check.NativeFrame
+import Layered.Check.NestedRestore
 import Layered.Check.ParseSoundness
 import Layered.Check.RecursorClosed
 import Layered.Check.RecursorDeclarations
