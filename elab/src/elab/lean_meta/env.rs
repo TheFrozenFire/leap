@@ -6933,56 +6933,165 @@ lean_rt::prim! {
     }
 }
 
+fn reverse_field_lookup_names<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, field: &str) -> R<Option<Vec<Name>>> {
+    let env_raw = env.raw();
+    if !engine_environment(env_raw) {
+        return Ok(None);
+    }
+    if field.starts_with('_') {
+        return Ok(Some(Vec::new()));
+    }
+    realize::with_environment(rt, env_raw, |rt| {
+        let _meter = super::meters::enter(super::meters::Kind::Environment);
+        let consts = env_constants(env_raw);
+        let mut matches: Vec<Name> = {
+            let m = &rt.elab().m;
+            let names = &m.st_ref().names;
+            let Some(sym) = names.find_sym(field) else {
+                return Ok(Some(Vec::new()));
+            };
+            let mut candidates = Vec::new();
+            for id in 1..names.len() as u32 {
+                let n = Name(id);
+                if names.part(n) == crate::name::Part::Str(sym) && !names.is_internal(n) {
+                    candidates.push(n);
+                }
+            }
+            candidates
+        };
+        matches.retain(|&n| {
+            if let Some(ci) = retired_constant(rt, consts, n, false) {
+                return ci.is_some();
+            }
+            if rt.host.exts.hidden_at(consts, n) {
+                return false;
+            }
+            let viewing = rt.elab().m.suspend_branch_view();
+            let present = rt.elab().m.contains_kernel(n);
+            rt.elab().m.resume_branch_view(viewing);
+            present
+        });
+        {
+            let names = &rt.elab().m.st_ref().names;
+            matches.sort_by(|&a, &b| crate::level::name_cmp(names, a, b));
+        }
+        Ok(Some(matches))
+    })
+}
+
 lean_rt::prim! {
     /// `_private.Lean.Elab.App.0.Lean.Elab.Term.reverseFieldLookup (env) (fieldName)`:
     /// non-internal constants in `env.constants` whose last component is `.str _ fieldName`,
     /// sorted by `Name.lt`, without materializing `SMap.map₁` (`imported_constant_map`).
     fn reverse_field_lookup[C: Core](rt: H<C>, env: Obj, field_name: Obj) -> Obj {
-        let env_raw = env.borrow().raw();
-        if !engine_environment(env_raw) {
-            return owned(rt.fallback(&[env_raw as u64, field_name.borrow().raw() as u64]));
-        }
         let field = field_name.borrow().str().to_owned();
-        if field.starts_with('_') {
-            return Ok(Obj::array(std::iter::empty()));
+        let Some(matches) = reverse_field_lookup_names(rt, env.borrow(), &field)? else {
+            return rt.fallback_fn((env, field_name));
+        };
+        let items: Vec<Obj> = matches.into_iter().map(|n| super::syntax::lean_name_owned(&mut rt.host, n).erase()).collect();
+        Ok(Obj::array(items.into_iter()))
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.throwDottedNoExpectedType (id : Name) : MetaM Unit`:
+    /// same diagnostic, hint, suggestions, and `lean.invalidDottedIdent` error tag as
+    /// `LeapMeta.lean`, computing `suggestions` without materializing `SMap.map₁` (`imported_constant_map`).
+    fn throw_dotted_no_expected_type[C: Core](
+        rt: H<C>,
+        id: Obj,
+        meta_context: Ref,
+        meta_state: Ref,
+        core_context: Ref,
+        core_state: Ref,
+        _w: Erased,
+    ) -> Obj {
+        if id.borrow().is_scalar() || id.borrow().tag() != 1 {
+            return rt.fallback_fn((id, meta_context, meta_state, core_context, core_state, _w));
         }
-        realize::with_environment(rt, env_raw, |rt| {
-            let _meter = super::meters::enter(super::meters::Kind::Environment);
-            let consts = env_constants(env_raw);
-            let mut matches: Vec<Name> = {
-                let m = &rt.elab().m;
-                let names = &m.st_ref().names;
-                let Some(sym) = names.find_sym(&field) else {
-                    return Ok(Obj::array(std::iter::empty()));
-                };
-                let mut candidates = Vec::new();
-                for id in 1..names.len() as u32 {
-                    let n = Name(id);
-                    if names.part(n) == crate::name::Part::Str(sym) && !names.is_internal(n) {
-                        candidates.push(n);
-                    }
-                }
-                candidates
+        let field = id.borrow().field(1).str().to_owned();
+        let env = core_state.cell(rt).field(0).to_owned();
+        let Some(suggestions) = reverse_field_lookup_names(rt, env.borrow(), &field)? else {
+            return rt.fallback_fn((id, meta_context, meta_state, core_context, core_state, _w));
+        };
+        drop(env);
+
+        let mut parts = vec![
+            Obj::ctor(0, [Obj::string("Invalid dotted identifier notation: The expected type of `.")], 0),
+            Obj::ctor(4, [id], 0),
+            Obj::ctor(0, [Obj::string("` could not be determined")], 0),
+        ];
+
+        if !suggestions.is_empty() {
+            let header_parts = if suggestions.len() == 1 {
+                let first = super::syntax::lean_name_owned(&mut rt.host, suggestions[0]).erase();
+                vec![
+                    Obj::ctor(0, [Obj::string("Using `")], 0),
+                    Obj::ctor(3, [first], 0),
+                    Obj::ctor(0, [Obj::string("` would be unambiguous:")], 0),
+                ]
+            } else {
+                vec![Obj::ctor(0, [Obj::string("Using one of these would be unambiguous:")], 0)]
             };
-            matches.retain(|&n| {
-                if let Some(ci) = retired_constant(rt, consts, n, false) {
-                    return ci.is_some();
-                }
-                if rt.host.exts.hidden_at(consts, n) {
-                    return false;
-                }
-                let viewing = rt.elab().m.suspend_branch_view();
-                let present = rt.elab().m.contains_kernel(n);
-                rt.elab().m.resume_branch_view(viewing);
-                present
-            });
-            {
-                let names = &rt.elab().m.st_ref().names;
-                matches.sort_by(|&a, &b| crate::level::name_cmp(names, a, b));
+            let header_native = Obj::ctor(7, [Obj::array(header_parts.into_iter())], 0);
+            let to_msg_id = super::fun(rt, "Leap.NativeMsg.toMessageData");
+            let to_msg: lean_rt::typed::Fun<(Obj, Ref, Ref, Ref, Ref, Erased), Obj> = rt.typed_fn(to_msg_id);
+            let header_res = rt.call_fn(to_msg, (header_native, meta_context, meta_state, core_context, core_state, Erased))?;
+            if header_res.borrow().tag() != 0 {
+                return Ok(header_res);
             }
-            let items: Vec<Obj> = matches.into_iter().map(|n| super::syntax::lean_name_owned(&mut rt.host, n).erase()).collect();
-            Ok(Obj::array(items.into_iter()))
-        })
+            let header_msg = header_res.borrow().field(0).to_owned();
+
+            let ident_name = rt.elab().n("ident");
+            let ident_kind = super::syntax::lean_name_owned(&mut rt.host, ident_name).erase();
+            let mk_ident_id = super::fun(rt, "Lean.mkIdent");
+            let mk_ident: lean_rt::typed::Fun<(Obj,), Obj> = rt.typed_fn(mk_ident_id);
+            let hint_sugg_id = super::fun(rt, "Leap.nativeHintSuggestion");
+            let hint_sugg: lean_rt::typed::Fun<(Obj, Obj, Obj, Obj, Obj, u8, Obj), Obj> = rt.typed_fn(hint_sugg_id);
+            let mut sugg_objs = Vec::with_capacity(suggestions.len());
+            for name in suggestions {
+                let lean_n = super::syntax::lean_name_owned(&mut rt.host, name).erase();
+                let ident_stx = rt.call_fn(mk_ident, (lean_n.borrow().to_owned(),))?;
+                let replacement = Obj::ctor(0, [ident_kind.borrow().to_owned(), ident_stx], 0);
+                let label = Obj::ctor(1, [lean_n], 0);
+                let sugg = rt.call_fn(hint_sugg, (
+                    replacement,
+                    Obj::scalar(0),
+                    Obj::scalar(0),
+                    Obj::scalar(0),
+                    label,
+                    0u8,
+                    Obj::scalar(0),
+                ))?;
+                sugg_objs.push(sugg);
+            }
+            let sugg_arr = Obj::array(sugg_objs.into_iter());
+            let md_hint_id = super::fun(rt, "Lean.MessageData.hint");
+            let md_hint: lean_rt::typed::Fun<(Obj, Ref, Obj, Obj, u8, Ref, Ref, Erased), Obj> = rt.typed_fn(md_hint_id);
+            let hint_res = rt.call_fn(md_hint, (
+                header_msg,
+                sugg_arr.borrow(),
+                Obj::scalar(0),
+                Obj::scalar(0),
+                0u8,
+                core_context,
+                core_state,
+                Erased,
+            ))?;
+            if hint_res.borrow().tag() != 0 {
+                return Ok(hint_res);
+            }
+            let hint_msg = hint_res.borrow().field(0).to_owned();
+            parts.push(Obj::ctor(16, [hint_msg], 0));
+        }
+
+        let err_name = rt.elab().n("lean.invalidDottedIdent._namedError");
+        let err_tag = super::syntax::lean_name_owned(&mut rt.host, err_name).erase();
+        let body = Obj::ctor(7, [Obj::array(parts.into_iter())], 0);
+        let tagged = Obj::ctor(10, [err_tag, body], 0);
+        let throw_data_id = super::fun(rt, "Leap.throwData");
+        let throw_data: lean_rt::typed::Fun<(Obj, Ref, Ref, Ref, Ref, Erased), Obj> = rt.typed_fn(throw_data_id);
+        rt.call_fn(throw_data, (tagged, meta_context, meta_state, core_context, core_state, Erased))
     }
 }
 
@@ -8831,6 +8940,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe::<C>()),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe._redArg", get_state_unsafe_red_arg::<C>()),
         ("_private.Lean.Elab.App.0.Lean.Elab.Term.reverseFieldLookup", reverse_field_lookup::<C>()),
+        ("Leap.throwDottedNoExpectedType", throw_dotted_no_expected_type::<C>()),
         ("Lean.PersistentEnvExtension.getState._redArg", persistent_state::<C>()),
         ("Lean.SimplePersistentEnvExtension.getState._redArg", simple_state::<C>()),
         ("Lean.MapDeclarationExtension.find?._redArg", map_declaration_find::<C>()),
