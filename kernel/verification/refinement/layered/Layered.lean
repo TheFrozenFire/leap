@@ -10,6 +10,7 @@ import Layered.Check.InductiveClosed
 import Layered.Check.InductiveSoundness
 import Layered.Check.MinorPremise
 import Layered.Check.NativeFrame
+import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
 import Layered.Check.Recursors
 import Layered.Check.ReserveNames

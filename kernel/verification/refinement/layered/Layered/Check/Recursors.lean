@@ -922,7 +922,7 @@ theorem tele_fields_loop_ok :
       ∀ qs, OpenedRun self.en.t.scope.nodes self.en.locals values.val qs →
       ∃ G' qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         OpenedRun ck'.en.t.scope.nodes ck'.en.locals vs.val (qs ++ qs') ∧
-        (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel rb qs qs' rbF ∧
+        (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel rb qs qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
         RawTermDenotes (arenaCell ck'.en.t.scope.nodes) rest
           (rbF.substBlock ((qs ++ qs').map fun q => RawTerm.free q.1) 0) := by
   partial_induct check.Checker.telescope_loop
@@ -1004,11 +1004,11 @@ theorem tele_fields_loop_ok :
         have := hv.lt_len
         rw [hxlen']
         omega
-      obtain ⟨G', qs', rbF, hqR, hmR, hrunR, hfreshR, hpeelR, hrR⟩ := ih _ _ _ _ _ h vs rest ck' rfl G2 Δ hq2'.inv
+      obtain ⟨G', qs', rbF, hqR, hmR, hrunR, hfreshR, hpeelR, hnpR, hrR⟩ := ih _ _ _ _ _ h vs rest ck' rfl G2 Δ hq2'.inv
         hq2'.outer hm2 rb1 (hrb1.mono hq02.xN) _ hrun1
       have hl02 : self.en.locals.val.length ≤ ck2.en.locals.val.length := by rw [hloc2']; simp
       refine ⟨G', (x, ra1) :: qs', rbF, hq02.trans hqR, hmR, by simpa using hrunR, fun q hq => ?_,
-        .cons ⟨_, _, hUn⟩ (by simpa using hpeelR), by simpa using hrR⟩
+        .cons ⟨_, _, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR⟩
       rcases List.mem_cons.mp hq with rfl | hq
       · change self.en.locals.val.length ≤ x.val; omega
       · have := hfreshR q hq; omega
@@ -1020,8 +1020,12 @@ theorem tele_fields_loop_ok :
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
       obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
+      have hnpB : ∀ a b, rb ≠ .pi a b := by
+        intro a b hab
+        subst hab
+        cases hrb with | pi hc _ _ => rw [hcell] at hc; cases hc
       exact ⟨G, [], rb, hqS, hmeta, by simpa using hopen.grow hqS.xN hqS.locals, fun _ hq => (by cases hq),
-        .nil, by simpa using hrS⟩
+        .nil, hnpB, by simpa using hrS⟩
 
 include hF in
 /-- `Checker::telescope` reopening a recursive field's type in `minor_premise` once the opened
@@ -1038,7 +1042,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
         opened.val.length ≤ values.val.length →
       ∃ G' ws qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         vs.val = values.val ++ ws ∧ OpenedRun ck'.en.t.scope.nodes ck'.en.locals ws qs' ∧
-        (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel rb qs qs' rbF ∧
+        (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel rb qs qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
         RawTermDenotes (arenaCell ck'.en.t.scope.nodes) rest
           (rbF.substBlock ((qs ++ qs').map fun q => RawTerm.free q.1) 0) := by
   partial_induct check.Checker.telescope_loop
@@ -1117,13 +1121,13 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
       have hvq1 : List.Forall₂ (VarOK ck2.en.t.scope.nodes ck2.en.locals) values1.val (qs ++ [(x, ra1)]) := by
         rw [hv1v]
         exact forall₂_append' (hvq.imp fun _ _ hv => hv.grow hq02.xN hq02.locals) (.cons hvx .nil)
-      obtain ⟨G', ws, qs', rbF, hqR, hmR, hvsR, hrunR, hfreshR, hpeelR, hrR⟩ := ih _ _ _ _ _ h rfl vs rest ck' rfl
+      obtain ⟨G', ws, qs', rbF, hqR, hmR, hvsR, hrunR, hfreshR, hpeelR, hnpR, hrR⟩ := ih _ _ _ _ _ h rfl vs rest ck' rfl
         G2 Δ hq2'.inv hq2'.outer hm2 rb1 (hrb1.mono hq02.xN) _ hvq1 (by rw [hv1v]; simp; omega)
       have hl2 : ck2.en.locals.val.length = x.val + 1 := by rw [hloc2', hxlen']; simp
       have hvxR : VarOK ck'.en.t.scope.nodes ck'.en.locals val (x, ra1) := hvx.grow hqR.xN hqR.locals
       refine ⟨G', val :: ws, (x, ra1) :: qs', rbF, hq02.trans hqR, hmR, by rw [hvsR, hv1v]; simp,
         ⟨.cons hvxR hrunR.1, List.Pairwise.cons (fun q hq => ?_) hrunR.2⟩, fun q hq => ?_,
-        .cons ⟨_, _, hUn⟩ (by simpa using hpeelR), by simpa using hrR⟩
+        .cons ⟨_, _, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR⟩
       · have := hfreshR q hq; change x.val < q.1.val; omega
       · rcases List.mem_cons.mp hq with rfl | hq
         · change self.en.locals.val.length ≤ x.val; omega
@@ -1136,8 +1140,12 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
       obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
+      have hnpB : ∀ a b, rb ≠ .pi a b := by
+        intro a b hab
+        subst hab
+        cases hrb with | pi hc _ _ => rw [hcell] at hc; cases hc
       exact ⟨G, [], [], rb, hqS, hmeta, by simp, ⟨.nil, .nil⟩, fun _ hq => (by cases hq), .nil,
-        by simpa using hrS⟩
+        hnpB, by simpa using hrS⟩
 
 include hF in
 /-- `Checker::telescope` reopening a recursive field's type in `minor_premise`
@@ -1157,7 +1165,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
         m ≤ n ∧ n ≤ opened.val.length ∧ (n < opened.val.length → ws = []) ∧
         vs.val = opened.val.take n ++ ws ∧ OpenedRun ck'.en.t.scope.nodes ck'.en.locals ws qs' ∧
         (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ PeelRaw rb (n - m) rbM ∧
-        FieldPeel rbM (oqs.take n) qs' rbF ∧
+        FieldPeel rbM (oqs.take n) qs' rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
         RawTermDenotes (arenaCell ck'.en.t.scope.nodes) rest
           (rbF.substBlock ((oqs.take n ++ qs').map fun q => RawTerm.free q.1) 0) := by
   intro k
@@ -1169,11 +1177,11 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
     have hmeq : m = opened.val.length := by omega
     have hvq : List.Forall₂ (VarOK self.en.t.scope.nodes self.en.locals) values.val (oqs.take m) := by
       rw [hvals]; exact forall₂_take' m hos
-    obtain ⟨G', ws, qs', rbF, hqR, hmR, hvsR, hrunR, hfreshR, hpeelR, hrR⟩ :=
+    obtain ⟨G', ws, qs', rbF, hqR, hmR, hvsR, hrunR, hfreshR, hpeelR, hnpR, hrR⟩ :=
       rec_tail_loop_ok hF opened self next values body out h hnext
         vs rest ck' hout G Δ hinv ho hmeta rb hrb _ hvq (by omega)
     exact ⟨G', m, ws, qs', rb, rbF, hqR, hmR, le_refl _, hm, fun h => absurd h hmo, by rw [hvsR, hvals],
-      hrunR, hfreshR, by simpa using PeelRaw.zero, hpeelR, hrR⟩
+      hrunR, hfreshR, by simpa using PeelRaw.zero, hpeelR, hnpR, hrR⟩
   | succ k ih =>
     intro self next values body out h hnext vs rest ck' hout G Δ hinv ho hmeta rb hrb oqs hos m hm hvals hk
     have hlen : values.val.length = m := by rw [hvals]; simp; omega
@@ -1233,14 +1241,14 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
         have : (alloc.vec.Vec.len values).val = m := by simp [alloc.vec.Vec.len, hlen]
         rw [this] at hv'; exact hv'
       obtain ⟨hlt, hpv⟩ := List.getElem?_eq_some_iff.mp hvi
-      obtain ⟨G', n', ws, qs', rbM, rbF, hqR, hmR, hle, hn', hws, hvs, hrunR, hfreshR, hpeel, hfp, hrR⟩ :=
+      obtain ⟨G', n', ws, qs', rbM, rbF, hqR, hmR, hle, hn', hws, hvs, hrunR, hfreshR, hpeel, hfp, hnp, hrR⟩ :=
         ih _ _ _ _ _ h rfl vs rest ck' rfl G Δ hqS.inv hqS.outer (by rw [hqS.meta]; exact hmeta) rb1
           (hrb1.mono hqS.xN) oqs (hos.imp fun _ _ hv => hv.grow hqS.xN hqS.locals) (m + 1) (by omega)
           (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpv]; rfl) (by omega)
       have hlS : self.en.locals.val.length ≤ ({ self.en with t := t } : nbe.Engine).locals.val.length :=
         le_refl _
       refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, hmR, by omega, hn', hws, hvs, hrunR,
-        fun q hq => le_trans hlS (hfreshR q hq), ?_, hfp, hrR⟩
+        fun q hq => le_trans hlS (hfreshR q hq), ?_, hfp, hnp, hrR⟩
       have hsub : n' - m = (n' - (m + 1)) + 1 := by omega
       rw [hsub]
       exact .succ hpeel
@@ -1252,8 +1260,12 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
         simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
         obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
         obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
+        have hnpB : ∀ a b, rb ≠ .pi a b := by
+          intro a b hab
+          subst hab
+          cases hrb with | pi hc _ _ => rw [hcell] at hc; cases hc
         exact ⟨G, m, [], [], rb, rb, hqS, hmeta, le_refl _, hm, fun _ => rfl, by simp [hvals], ⟨.nil, .nil⟩,
-          fun _ hq => (by cases hq), by simpa using PeelRaw.zero, .nil, by simpa using hrS⟩
+          fun _ hq => (by cases hq), by simpa using PeelRaw.zero, .nil, hnpB, by simpa using hrS⟩
 
 include hF in
 /-- `inductive.rs:ctor_fields`: the constructor type peels one Π binder per block parameter,
@@ -1269,7 +1281,7 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       PeelRaw rc params.val.length rbP ∧
       OpenedRun ck'.en.t.scope.nodes ck'.en.locals fields.val qs ∧
       (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
-      FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] qs rbF ∧
+      FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] qs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
       RawTermDenotes (arenaCell ck'.en.t.scope.nodes) ret (rbF.substBlock (qs.map fun q => RawTerm.free q.1) 0) := by
   unfold inductive.ctor_fields check.Checker.telescope at h
   obtain ⟨⟨r, ck1⟩, h1, h⟩ := bind_eq_ok h
@@ -1294,11 +1306,11 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       subst hnl
       have hpl : pqs.length = params.val.length := hps.length_eq.symm
       rw [List.take_of_length_le (by omega)] at hr1
-      obtain ⟨G', qs, rbF, hq2, hm2, hrun, hfr, hfp, hr2⟩ :=
+      obtain ⟨G', qs, rbF, hq2, hm2, hrun, hfr, hfp, hnp, hr2⟩ :=
         tele_fields_loop_ok hF _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer hm1 _ hr1 []
           ⟨.nil, .nil⟩
       refine ⟨G', rbP, qs, rbF, hq1.trans hq2, hm2, by simpa using hpeel, by simpa using hrun, fun q hq => ?_,
-        hfp, by simpa using hr2⟩
+        hfp, hnp, by simpa using hr2⟩
       have := hfr q hq
       have := hq1.locals
       obtain ⟨added, hadd⟩ := this
