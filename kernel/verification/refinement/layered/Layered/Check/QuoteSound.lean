@@ -72,4 +72,126 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
         exact (hpt j hj0 hu).2 (by omega)
 
 
+/-! ### The contract -/
+
+variable {rows : U32 → Option env.Decl}
+
+/-- Evidence produced during read-back holds in every later world, table and current frame. -/
+theorem Evidence.derives_at {W₀ W : Nbe.World} {T₀ T : LocalTable} {o : LocalOrigin} {f : Form}
+    {Δ Δ' : Ctx} (h : Evidence W₀ T₀ o f) (hX : WorldExtends W₀ W) (hT : LocalTable.Grows T₀ T)
+    (hO : OFrame T Δ (.dependent Δ.context) Δ') (ho : o.Allows Δ) : Derives W Δ' f := by
+  have hc : Δ'.context = Δ.context := hO.2.2.2.2.2
+  refine ((h.mono_locals hT).mono_world hX) Δ' hO.1 ?_
+  cases o with
+  | independent => trivial
+  | dependent c => exact hc.trans ho
+
+theorem MotiveQuote.of_world_eq {g : GenContextC} {e₁ e₂ : nbe.Engine} {G : Ghost} {Δ : Ctx} {d : Nat}
+    {a : CVal} {r : U32} (hW : engineWorld e₂ = engineWorld e₁) (h : MotiveQuote g e₁ G Δ d a r) :
+    MotiveQuote g e₂ G Δ d a r := by
+  unfold MotiveQuote at *
+  rw [hW]
+  exact h
+
+/-- `quote` on a value that reads in the current frame reads back the value. -/
+def QuoteSoundSpec (rows : U32 → Option env.Decl)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
+    (G.handles.val v).Allows Δ →
+    fn en v = Result.ok (r, en') →
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      ∀ g e, r = .Ok e → MotiveQuote g en' G' Δ en.d.val a e
+
+/-- The body of `quote`. -/
+def QuoteCallSoundSpec (rows : U32 → Option env.Decl)
+    (fn : nbe.Engine.quote.closure → nbe.Engine → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) :
+    Prop :=
+  ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv (engineWorld en) G Δ en → OuterOK rows en → ReadsVal (EngineRd en) v a → a.Below en.d.val →
+    (G.handles.val v).Allows Δ →
+    fn v en = Result.ok (r, en') →
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      ∀ g e, r = .Ok e → MotiveQuote g en' G' Δ en.d.val a e
+
+/-- `quote_body` on a binder value and the fresh variable standing for its bound variable. -/
+def QuoteBodySoundSpec (rows : U32 → Option env.Decl)
+    (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v x : nbe.V} {a b : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv (engineWorld en) G Δ en → OuterOK rows en →
+    ReadsVal (EngineRd en) v a → ((∃ d σ body, a = .lam d σ body) ∨ IsPi a) →
+    ReadsVal (EngineRd en) x b → a.Below en.d.val → b.Below en.d.val →
+    (G.handles.val v).Allows Δ → (G.handles.val x).Allows Δ →
+    fn en v x = Result.ok (r, en') →
+    ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      ∀ g e, r = .Ok e → MotiveQuoteBody g en' G' Δ en.d.val a b e
+
+/-- The spine loop of `quote`: the final term is an application spine over the term built so far that
+reads back as that term applied to the remaining arguments. -/
+def QuoteLoopSoundSpec (rows : U32 → Option env.Decl)
+    (fn : core.ops.range.Range Usize → nbe.Engine → U32 → U32 →
+      Result (_root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G : Ghost} {Δ : Ctx} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {e start : U32}
+    {out : _root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine)},
+    Inv (engineWorld en) G Δ en → OuterOK rows en → e.val < arenaLen en.t.scope.nodes →
+    (∀ j, iter.start.val ≤ j → j < iter.«end».val → ∃ w a,
+      en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ a.Below en.d.val ∧
+        (G.handles.val w).Allows Δ) →
+    fn iter en e start = Result.ok out →
+    match out with
+    | .inl (en', e') => ∃ G', QuotePost rows G Δ en en' G' ∧ e'.val < arenaLen en'.t.scope.nodes ∧
+        AppSpineOver (engineWorld en') e e' ∧ ∀ g, MotiveQuoteLoop g en en' G' Δ en.d.val iter start e e'
+    | .inr (r, en') => ∃ G', QuotePost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ e', r ≠ .Ok e'
+
+/-- The read-back contract of the `quote` block. -/
+structure QuoteSoundContract (rows : U32 → Option env.Decl) (fs : Proof.Quote.Functions) : Prop where
+  quote : QuoteSoundSpec rows (Proof.Quote.quote fs)
+  call : QuoteCallSoundSpec rows
+    (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs)
+  body : QuoteBodySoundSpec rows (Proof.Quote.quote_body fs)
+  loop : QuoteLoopSoundSpec rows
+    (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1 fs)
+
+private theorem QuoteSoundSpec_adm : Lean.Order.admissible (QuoteSoundSpec rows) := by
+  unfold QuoteSoundSpec; admissible_call_eq_ok
+private theorem QuoteCallSoundSpec_adm : Lean.Order.admissible (QuoteCallSoundSpec rows) := by
+  unfold QuoteCallSoundSpec; admissible_call_eq_ok
+private theorem QuoteBodySoundSpec_adm : Lean.Order.admissible (QuoteBodySoundSpec rows) := by
+  unfold QuoteBodySoundSpec; admissible_call_eq_ok
+private theorem QuoteLoopSoundSpec_adm : Lean.Order.admissible (QuoteLoopSoundSpec rows) := by
+  unfold QuoteLoopSoundSpec; admissible_call_eq_ok
+
+theorem QuoteSoundContract_admissible : Lean.Order.admissible (QuoteSoundContract rows) := fun c hch hmem =>
+  { quote := Proof.Quote.quote.admissible _ QuoteSoundSpec_adm c hch (fun _ h => (hmem _ h).quote)
+    call := Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once.admissible
+      _ QuoteCallSoundSpec_adm c hch (fun _ h => (hmem _ h).call)
+    body := Proof.Quote.quote_body.admissible _ QuoteBodySoundSpec_adm c hch (fun _ h => (hmem _ h).body)
+    loop := Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1.admissible
+      _ QuoteLoopSoundSpec_adm c hch (fun _ h => (hmem _ h).loop) }
+
+theorem quote_sound_fn_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContract rows fs) :
+    QuoteSoundSpec rows (Proof.Quote.quote (Proof.Quote.body fs)) := by
+  intro G Δ en en' v a r hinv ho hr hb ha h
+  change nbe.Engine.guarded
+    ⟨Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs⟩
+    en v = Result.ok (r, en') at h
+  unfold nbe.Engine.guarded at h
+  obtain ⟨i, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    obtain ⟨d, _, h⟩ := bind_eq_ok h
+    obtain ⟨f1, _, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, (QuotePost.refl hinv ho).redepth (en := en) (z := i1) rfl rfl, (fun _ he => by cases he),
+      fun _ _ he => by cases he⟩
+  · obtain ⟨⟨r1, self1⟩, hcall, h⟩ := bind_eq_ok h
+    obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨G', hp, hout, hm⟩ := hc.call (hinv.with_depths en.d i) (ho.with_depths en.d i) hr hb ha hcall
+    exact ⟨G', hp.redepth (en := en) (z := i1) rfl hp.d, hout,
+      fun g e he => (hm g e he).of_world_eq (engineWorld_congr rfl rfl rfl rfl)⟩
+
 end Layered.Check
