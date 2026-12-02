@@ -421,7 +421,7 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
       have hpre' : s'.1.length ≤ np.val → s'.1 = pqs.take s'.1.length := fun hle => by
         rw [hs', List.length_append, List.length_singleton] at hle
         omega
-      obtain ⟨cA, cB, nm, po, -, hst, -, -, -, -, -, -, hxN, -, hlB, hout, hsh⟩ := hpos rfl
+      obtain ⟨cA, cB, nm, po, -, hst, -, -, -, -, -, -, -, hxN, -, hlB, hout, hsh⟩ := hpos rfl
       rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, hpo, hsh, -, hpps, hfam, hi3⟩
       · exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [none])
           (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))

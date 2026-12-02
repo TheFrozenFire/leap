@@ -355,7 +355,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
           (f = .Restored → shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∧
           (f = .Positive → ∃ (cA cB : check.Checker) (nm : alloc.vec.Vec U32)
               (po : Option (U32 × alloc.vec.Vec U32)),
-            nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧
+            nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧ GadgetsInv cA.en.t rows cA.gadgets ∧
             RawTermDenotes (arenaCell cA.en.t.scope.nodes) a ra ∧
             cA.en.env = ck.en.env ∧ cA.en.context = ck.en.context ∧
             ArenaExtends ck.en.t.scope.nodes cA.en.t.scope.nodes ∧ q.1.val = cB.en.locals.val.length ∧
@@ -604,7 +604,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
               fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
               fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
             obtain ⟨nm, hnm, hout, hst⟩ := hPosC hP
-            exact ⟨ckA, ckB, nm, none, hnm, hst, ha.mono hqA.xN, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN, hqBD.xL, hqBD.locals, hout,
+            exact ⟨ckA, ckB, nm, none, hnm, hst, hgIA, ha.mono hqA.xN, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN, hqBD.xL, hqBD.locals, hout,
               .inl ⟨rfl, Layered.Nbe.vec_push hv3, rfl⟩⟩
           | some pr =>
             obtain ⟨fam, xs⟩ := pr
@@ -679,7 +679,7 @@ theorem ctor_step_ok (hEH : ExposeHeadPreservesHpin)
               Layered.Nbe.vec_push hv5, fun hlt' => absurd hge (Nat.not_le.mpr hlt'),
               fun _ => ⟨hFC hqE, hlenx, ⟨a1, by rw [hadE, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlocx).1]; exact hlocx⟩,
                 ⟨g, (hgg g rfl).mono (hqBD.xN.trans hqE.xN) (hqBD.xL.trans hqE.xL), hUn⟩, fun hf => (by cases hf),
-                fun _ => ⟨ckA, ckB, nm, some (fam, xs), hnm, hst,
+                fun _ => ⟨ckA, ckB, nm, some (fam, xs), hnm, hst, hgIA,
                   ha.mono hqA.xN, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN.trans hqE.xN, hqBD.xL.trans hqE.xL,
                   (hqBD.trans hqE).locals, hout, .inr ⟨fam, xs, i3, pps, rfam, rfl, Layered.Nbe.vec_push hv3,
                     Layered.Nbe.vec_push hv4, hfor'.imp (fun _ _ hv => hv.grow (hqBD.xN.trans hqE.xN)
@@ -716,7 +716,7 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
     (f = .Restored → shapes'.val = shapes.val ++ [none] ∧ rf' = rf) ∧
     (f = .Positive → ∃ (cA cB : check.Checker) (nm : alloc.vec.Vec U32)
         (po : Option (U32 × alloc.vec.Vec U32)),
-      nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧
+      nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧ GadgetsInv cA.en.t rows cA.gadgets ∧
       RawTermDenotes (arenaCell cA.en.t.scope.nodes) a ra ∧
       cA.en.env = ck.en.env ∧ cA.en.context = ck.en.context ∧
       ArenaExtends ck.en.t.scope.nodes cA.en.t.scope.nodes ∧ q.1.val = cB.en.locals.val.length ∧
@@ -755,8 +755,8 @@ theorem CtorArg.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck ck' ck'' 
   · obtain ⟨⟨τ, u, hR1, hR2, hL⟩, hlen, ⟨a1, ha1⟩, hun, hres, hpos⟩ := hFd hge
     refine ⟨⟨τ, u, hR1.mono hX hg, hR2.mono hX hg, hL⟩, hlen, ⟨a1, hlk ha1⟩,
       hun.imp fun _ ⟨hgo, hu⟩ => ⟨hgo.mono hn hl, hu⟩, hres, fun hf => ?_⟩
-    obtain ⟨cA, cB, nm, po, hnm, hst, hra, hE0, hC0, hX0, hq0, hlA, hxN, hxL, ⟨ad2, had2⟩, hout, hsh⟩ := hpos hf
-    refine ⟨cA, cB, nm, po, hnm, hst, hra, hE0, hC0, hX0, hq0, hlA, hxN.trans hn, hxL.trans hl,
+    obtain ⟨cA, cB, nm, po, hnm, hst, hgA, hra, hE0, hC0, hX0, hq0, hlA, hxN, hxL, ⟨ad2, had2⟩, hout, hsh⟩ := hpos hf
+    refine ⟨cA, cB, nm, po, hnm, hst, hgA, hra, hE0, hC0, hX0, hq0, hlA, hxN.trans hn, hxL.trans hl,
       ⟨ad2 ++ added, by rw [hadd, had2, List.append_assoc]⟩, hout, ?_⟩
     rcases hsh with h0 | ⟨fam, xs, i3, pps, rfam, h1, h2, h3, hfor, hfam, hi3⟩
     · exact .inl h0
@@ -783,7 +783,7 @@ theorem CtorArg.rf_sub {W : World} {T : LocalTable} {Δ : Ctx} {ck ck' : check.C
       rw [hrf] at hy
       exact .inl hy
     | Positive =>
-      obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hsh⟩ := hpos rfl
+      obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hsh⟩ := hpos rfl
       rcases hsh with ⟨-, -, hrf⟩ | ⟨_, _, _, _, _, -, -, hrf, -⟩
       · rw [hrf] at hy
         exact .inl hy
