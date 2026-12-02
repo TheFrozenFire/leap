@@ -207,4 +207,223 @@ theorem level_record_sound {inp inp' : parse.Input} {id : ingest.Index} {lv : in
 
 #print axioms level_record_sound
 
+
+private theorem expr_index_ok {inp : parse.Input} {i : ingest.Index} {v : U32} (hT : IngestTablesOK inp)
+    (h : parse.Input.expr_index inp i = ok (.Ok v)) :
+    ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 :=
+  lookup_ok hT.2.2 (by unfold parse.Input.expr_index at h; exact h)
+
+private theorem expr_leaf {inp : parse.Input} {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms}
+    {id : ingest.Index} {im : parse.IndexMap} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
+    (hr : RawOfNode (arenaCell inp.t.scope.nodes) n r) (hf : r.freeBound = 0)
+    (hn : term.Terms.import_node inp.t n = ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = ok im) :
+    let inp' : parse.Input := { inp with t := t', exprs := im }
+    inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
+      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
+      InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
+  obtain ⟨hsc, hok', hxN, hxM, hden⟩ := terms_import_node_store_ok hok hr hn
+  have hu : t'.u = inp.t.u := by rw [hsc]
+  have hinst' : InstOK t' := by
+    obtain ⟨vals, hv, hc⟩ := hinst
+    refine ⟨vals, ?_, ?_⟩
+    · rw [hsc]; exact hv
+    · rw [hsc]; exact hc.mono hxN (ArenaExtends.refl _)
+  refine ⟨hsc, hok', hxN, hxM, hinst',
+    hE.grow hxN hlw.mem (by rw [hu]; exact hlw.mem) (by rw [hu]; exact ArenaExtends.refl _), hT.1, ?_, ?_⟩
+  · exact hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, by rw [hu]; exact hc⟩
+  · exact indexMap_insert_ok (hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩) ⟨r, hden, hf⟩ him
+
+private theorem expr_record_loop_input (i : parse.Input) :
+    ∀ (iter : core.slice.iter.Iter ingest.Index) (levels : alloc.vec.Vec U32) out,
+      parse.Input.expr_record_loop iter i levels = ok out →
+        (∀ p, out = .inl p → p.1 = i) ∧ ∀ q, out = .inr q → ∃ e, q.1 = .Err e := by
+  partial_induct parse.Input.expr_record_loop
+  intro loop ih iter levels out h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨fun p hp => (by cases hp; rfl), fun q hq => (by cases hq)⟩
+  | some l =>
+    obtain ⟨r, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Ok val =>
+      obtain ⟨lv1, -, h⟩ := bind_eq_ok h
+      exact ih _ _ _ h
+    | Err e =>
+      cases Result.ok_injective h
+      exact ⟨fun p hp => (by cases hp), fun q hq => (by cases hq; exact ⟨e, rfl⟩)⟩
+
+/-- `expr_record` (`parse.rs:970-1018`) imports a node over known children, names and levels and records
+it; a metadata record records its known child. -/
+theorem expr_record_sound {inp inp' : parse.Input} {id : ingest.Index} {ex : ingest.ExprRecord}
+    {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
+    (h : parse.Input.expr_record inp id ex = ok (.Ok (), inp')) :
+    (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧
+    inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
+      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
+      InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
+  have fin : ∀ {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {im : parse.IndexMap},
+      RawOfNode (arenaCell inp.t.scope.nodes) n r → r.freeBound = 0 →
+      term.Terms.import_node inp.t n = ok (e, t') → parse.IndexMap.insert inp.exprs id e = ok im →
+      inp' = { inp with t := t', exprs := im } →
+      (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧
+      inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
+        ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
+        InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
+    intro n r e t' im hr hf hn him he
+    subst he
+    exact ⟨⟨_, _, rfl⟩, expr_leaf hok hlw hinst hE hT hr hf hn him⟩
+  have errr : ∀ {e : error_ast.Error error.Diagnostic} {x : parse.Input},
+      (ok (.Err e, x) : Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) =
+        ok (.Ok (), inp') → False := fun h => by cases (Prod.mk.inj (Result.ok_injective h)).1
+  unfold parse.Input.expr_record at h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact (errr h).elim
+  · cases ex with
+    | BVar i =>
+      obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+      obtain ⟨im, him, h⟩ := bind_eq_ok h
+      exact fin (n := .Bound i) (r := .bound i.val) rfl rfl hn him (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | «Sort» l =>
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok val =>
+        obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+        obtain ⟨im, him, h⟩ := bind_eq_ok h
+        exact fin (n := .«Sort» val) (r := .sort val) rfl rfl hn him (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Const n us =>
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok val =>
+        obtain ⟨n1, -, h⟩ := bind_eq_ok h
+        obtain ⟨iter, -, h⟩ := bind_eq_ok h
+        obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+        have hloop := expr_record_loop_input inp _ _ _ hsm
+        split at h
+        · have hp1 := hloop.1 _ rfl
+          rename_i p
+          obtain ⟨i1, levels1⟩ := p
+          obtain rfl : i1 = inp := hp1
+          rw [hsm, bind_ok] at h
+          obtain ⟨ua, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+          obtain ⟨im, him, h⟩ := bind_eq_ok h
+          exact fin (n := .Const n1 ua) (r := .const n1 (UniverseArgs.toList ua)) rfl rfl hn him
+            (Prod.mk.inj (Result.ok_injective h)).2.symm
+        · obtain ⟨e, he⟩ := hloop.2 _ rfl
+          rw [Result.ok_injective h] at he
+          cases he
+    | App f a =>
+      obtain ⟨r, hr, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok val =>
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => exact (errr h).elim
+        | Ok val1 =>
+          obtain ⟨ra, hra, hfa⟩ := expr_index_ok hT hr
+          obtain ⟨rb, hrb, hfb⟩ := expr_index_ok hT hr1
+          obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+          obtain ⟨im, him, h⟩ := bind_eq_ok h
+          exact fin (n := .App val val1) (r := .app ra rb) ⟨ra, rb, rfl, hra, hrb⟩ (by simp [RawTerm.freeBound, hfa, hfb]) hn him
+            (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Binder nm lam d b1 =>
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok _ =>
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => exact (errr h).elim
+        | Ok val =>
+          obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+          cases r2 with
+          | Err _ => exact (errr h).elim
+          | Ok val1 =>
+            obtain ⟨ra, hra, hfa⟩ := expr_index_ok hT hr1
+            obtain ⟨rb, hrb, hfb⟩ := expr_index_ok hT hr2
+            cases lam
+            · simp only [Bool.false_eq_true, ↓reduceIte] at h
+              obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+              obtain ⟨im, him, h⟩ := bind_eq_ok h
+              exact fin (n := .Pi val val1) (r := .pi ra rb) ⟨ra, rb, rfl, hra, hrb⟩ (by simp [RawTerm.freeBound, hfa, hfb]) hn him
+                (Prod.mk.inj (Result.ok_injective h)).2.symm
+            · simp only [↓reduceIte] at h
+              obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+              obtain ⟨im, him, h⟩ := bind_eq_ok h
+              exact fin (n := .Lam val val1) (r := .lam ra rb) ⟨ra, rb, rfl, hra, hrb⟩ (by simp [RawTerm.freeBound, hfa, hfb]) hn him
+                (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Let nm t v b1 =>
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok _ =>
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => exact (errr h).elim
+        | Ok val =>
+          obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+          cases r2 with
+          | Err _ => exact (errr h).elim
+          | Ok val1 =>
+            obtain ⟨r3, hr3, h⟩ := bind_eq_ok h
+            cases r3 with
+            | Err _ => exact (errr h).elim
+            | Ok val2 =>
+              obtain ⟨ra, hra, hfa⟩ := expr_index_ok hT hr1
+              obtain ⟨rb, hrb, hfb⟩ := expr_index_ok hT hr2
+              obtain ⟨rc, hrc, hfc⟩ := expr_index_ok hT hr3
+              obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+              obtain ⟨im, him, h⟩ := bind_eq_ok h
+              exact fin (n := .Let val val1 val2) (r := .letE ra rb rc) ⟨ra, rb, rc, rfl, hra, hrb, hrc⟩
+                (by simp [RawTerm.freeBound, hfa, hfb, hfc]) hn him (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Proj n i e =>
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok val =>
+        obtain ⟨n1, -, h⟩ := bind_eq_ok h
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => exact (errr h).elim
+        | Ok val1 =>
+          obtain ⟨ra, hra, hfa⟩ := expr_index_ok hT hr1
+          obtain ⟨⟨e1, t'⟩, hn, h⟩ := bind_eq_ok h
+          obtain ⟨im, him, h⟩ := bind_eq_ok h
+          exact fin (n := .Proj n1 i val1) (r := .proj n1 i ra) ⟨ra, rfl, hra⟩ (by simp [RawTerm.freeBound, hfa]) hn him
+            (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Nat n =>
+      obtain ⟨a, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+      obtain ⟨im, him, h⟩ := bind_eq_ok h
+      exact fin (n := .Nat a) (r := .natLit a.val) rfl rfl hn him (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Str s =>
+      obtain ⟨s1, -, h⟩ := bind_eq_ok h
+      obtain ⟨a, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨e, t'⟩, hn, h⟩ := bind_eq_ok h
+      obtain ⟨im, him, h⟩ := bind_eq_ok h
+      exact fin (n := .Str a) (r := .strLit a) rfl rfl hn him (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | MData e =>
+      obtain ⟨r, hr, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => exact (errr h).elim
+      | Ok val =>
+        obtain ⟨im, him, h⟩ := bind_eq_ok h
+        obtain rfl := (Prod.mk.inj (Result.ok_injective h)).2.symm
+        obtain ⟨ra, hra, hfa⟩ := expr_index_ok hT hr
+        exact ⟨⟨inp.t, im, rfl⟩, rfl, hok, ArenaExtends.refl _, ArenaExtends.refl _, hinst, hE, hT.1, hT.2.1,
+          indexMap_insert_ok hT.2.2 ⟨ra, hra, hfa⟩ him⟩
+
+#print axioms expr_record_sound
+
 end Layered.Check
