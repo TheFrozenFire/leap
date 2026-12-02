@@ -446,6 +446,18 @@ theorem readsBack_proj {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : N
 
 /-! ### Binders -/
 
+theorem repC_lam_shape {W : Nbe.World} {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {ρ : VarMap L.ζ L.ps.length n} {a : CVal} {e : Expr L.ζ L.ps.length n}
+    (hl : ∃ d σ b, a = .lam d σ b) (h : RepC W L Γ ρ a e) : ∃ D B, e = .lam D B := by
+  obtain ⟨d, σ, b, rfl⟩ := hl
+  cases h
+  exact ⟨_, _, rfl⟩
+
+theorem repC_pi_shape {W : Nbe.World} {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {ρ : VarMap L.ζ L.ps.length n} {a : CVal} {e : Expr L.ζ L.ps.length n}
+    (hp : IsPi a) (h : RepC W L Γ ρ a e) : ∃ D B, e = .forallE D B := by
+  cases h <;> simp_all [IsPi]
+
 /-- A value below the depth `d` keeps its representation when the frame opens the rigid level `d`. -/
 theorem repC_extendRigid {W : Nbe.World} {L : LogicalWorld} {n d : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
     (D : Expr L.ζ L.ps.length n) {ρ : VarMap L.ζ L.ps.length n} {a : CVal} {e : Expr L.ζ L.ps.length n}
