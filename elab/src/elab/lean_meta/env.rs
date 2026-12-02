@@ -270,21 +270,51 @@ fn lookup_entry_part(part: &[(u16, O)], id: u16) -> Option<O> {
 }
 
 fn compact_entries(ext_names: &mut ExtNames, raw: O) -> ModuleEntryPart {
-    let n = unsafe { array_size(raw) };
+    let raw = unsafe { Ref::from_raw(raw) };
+    let n = raw.array_size();
     if n == 0 {
         return Box::new([]);
     }
     let mut entries: Vec<(u16, O)> = Vec::with_capacity(n);
     for j in 0..n {
-        let pair = unsafe { array_get(raw, j) };
-        let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
+        let pair = raw.array_get(j);
+        let name = lean_rt::name::name_string(pair.field(0).raw());
         let ext_id = ext_names.intern(&name);
-        entries.push((ext_id, unsafe { ctor_get(pair, 1) }));
+        entries.push((ext_id, pair.field(1).raw()));
     }
     // Stable sort + dedup keeps the first entry per extension name, matching `Images::index_entries`.
     entries.sort_by_key(|&(ext_id, _)| ext_id);
     entries.dedup_by_key(|&mut (ext_id, _)| ext_id);
     entries.into_boxed_slice()
+}
+
+/// Whether Lean `Name` object `o` equals dotted name `dotted`, with zero heap allocation.
+fn lean_name_eq_dotted(mut o: Ref<'_>, dotted: &str) -> bool {
+    if dotted.is_empty() {
+        return o.is_scalar();
+    }
+    for part in dotted.rsplit('.') {
+        if o.is_scalar() {
+            return false;
+        }
+        match o.tag() {
+            1 => {
+                if o.field(1).bytes() != part.as_bytes() {
+                    return false;
+                }
+                o = o.field(0);
+            }
+            2 => {
+                let Ok(n) = part.parse::<usize>() else { return false };
+                if o.field(1).index() != n {
+                    return false;
+                }
+                o = o.field(0);
+            }
+            _ => return false,
+        }
+    }
+    o.is_scalar()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -910,7 +940,6 @@ pub struct Exts {
     module_data_objects: FxHashMap<(usize, bool), O>,
     /// Lazy imported `TheoremVal` external objects (`K_THM_VAL`), whose field 1 (`value`) decodes on first projection.
     thm_val_views: Vec<ThmValView>,
-    ir_entries: FxHashMap<usize, ModuleEntryPart>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: Shared<rustc_hash::FxHashSet<usize>>,
     /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
@@ -938,7 +967,7 @@ pub struct Exts {
     /// Interned extension names used as keys in `module_entries`.
     ext_names: ExtNames,
     /// The entries a build module exports at each olean level, or the entries of a stand-in's olean parts.
-    module_entries: FxHashMap<ModuleId, [ModuleEntryPart; 3]>,
+    module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// The entries each build module's `.ir` holds, compacted by interned extension id; frozen read-only in forked lanes.
     module_ir_entries: crate::shared::LaneMap<ModuleId, ModuleEntryPart>,
     /// Unmapped `Section::Ir` descriptors for installed build modules, read-only in forked lanes.
@@ -949,7 +978,7 @@ pub struct Exts {
     resolved_ir_unknown: rustc_hash::FxHashSet<ModuleId>,
     /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
     /// by.
-    module_entries_content: FxHashMap<String, [u8; 32]>,
+    module_entries_content: crate::shared::LaneMap<ModuleId, [u8; 32]>,
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
@@ -1011,8 +1040,11 @@ impl Exts {
 
     pub fn layer_for_lane(&mut self) {
         self.ir_owners.layer_for_lane();
+        self.module_entries.layer_for_lane();
+        self.module_entries_content.layer_for_lane();
         self.module_ir_entries.layer_for_lane();
         self.pending_module_ir.layer_for_lane();
+        self.realizations.objects_mut().layer_for_lane();
     }
 
     fn has_unresolved_ir_unknown(&self) -> bool {
@@ -1754,7 +1786,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     // A module Lake precompiles runs from its native code in its importers; skip loading Section::Ir otherwise.
     let text = rt.elab().m.st_ref().names.display(m);
     if super::precompiled::is_precompiled(&text)
-        && let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text))
+        && let Some(decls) = module_ir_entries(rt, &text, "Lean.IR.declMapExt")
+        && let Some(&content) = rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries_content.get(id))
     {
         let n = super::syntax::lean_name_owned(&mut rt.host, m);
         let exports = super::precompiled::exports(module_private_entries(rt, &text, "Lean.exportAttr"));
@@ -4245,16 +4278,18 @@ fn visible_image_entries<C: Core>(rt: &Rt<H<C>>, module: usize, table: &ImageEnt
     table.get(module, private)
 }
 
-/// An IR image's imported entries are immutable for the lifetime of the runtime.
-fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O> {
-    let exts = &mut rt.host.exts;
-    if !exts.ir_entries.contains_key(&module) {
-        let root = rt.host.im.modules()[module].ir.root;
-        let part = compact_entries(&mut exts.ext_names, unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) });
-        exts.ir_entries.insert(module, part);
+/// An IR image's imported entries are immutable for the lifetime of the runtime; scan directly
+/// without allocating `name_string` or a per-lane map.
+fn ir_entries<C: Core>(rt: &Rt<H<C>>, module: usize, name: &str) -> Option<O> {
+    let root = unsafe { Ref::from_raw(rt.host.im.modules()[module].ir.root) };
+    let entries = root.field(lean_rt::region::module_data::ENTRIES);
+    for j in 0..entries.array_size() {
+        let pair = entries.array_get(j);
+        if lean_name_eq_dotted(pair.field(0), name) {
+            return Some(pair.field(1).raw());
+        }
     }
-    let ext_id = exts.ext_names.get(name)?;
-    lookup_entry_part(&exts.ir_entries[&module], ext_id)
+    None
 }
 
 /// The identity of the records log of module `module`: its length and the revision that made it.
@@ -6428,7 +6463,8 @@ pub fn install_module_entries<C: Core>(
 /// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
 /// importers.
 fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32], pending_ir: Option<PendingModuleIr>) {
-    rt.host.exts.module_entries_content.insert(module.to_string(), content);
+    let id = rt.host.exts.intern_module(module);
+    rt.host.exts.module_entries_content.insert(id, content);
     super::drop_records(module);
     forget_record_entries(rt);
     index_module_entries(rt, module, root, pending_ir);
