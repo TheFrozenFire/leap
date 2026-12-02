@@ -7,7 +7,7 @@ use crate::core::Core;
 use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
 use crate::meta::Ctx;
-use lean_rt::{interp::{R, Rt}, obj::*};
+use lean_rt::{interp::{R, Rt}, obj::*, view::Nat};
 use lean_rt::views::{EstOut, EstOutView, ExceptView, FrameOut, FrameSpec, MetavarContext};
 
 type H<C> = MetaHost<C>;
@@ -49,8 +49,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     // A command frame's `cmdPos` is the top-level command's (`FrameSpec.command`).
     if input.command {
         let pos = rt.elab().command_pos;
-        let out = rt.call(rt.host.fns.set_command_pos, &[bx(pos as usize) as u64, bx(0) as u64])?;
-        dec(out as O);
+        drop(lean_rt::calls::set_command_pos(rt, Obj::<Nat>::small(pos as usize), lean_rt::typed::Erased)?);
     }
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -177,8 +176,7 @@ fn fixed_array<C: Core>(rt: &mut Rt<H<C>>, scope: &crate::elab::do_elab::FixedSc
         }));
     }
     for &id in scope.native_ids() {
-        let f = rt.host.fns.native_fixed_term;
-        entries.push(rt.call(f, &[bx(id) as u64])? as O);
+        entries.push(lean_rt::calls::native_fixed_term(rt, Obj::<Nat>::small(id))?.into_raw());
     }
     Ok(lean_rt::prims::array::mk_array(&entries))
 }
