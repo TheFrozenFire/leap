@@ -8,6 +8,7 @@ import Layered.Check.EnvOps
 import Layered.Check.FamAxBridge
 import Layered.Check.FreshEngine
 import Layered.Check.GenerateInner
+import Layered.Check.GenerateInnerOk
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveSoundness
