@@ -1147,4 +1147,101 @@ theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
 
 #print axioms reduce_sound
 
+/-! ### Inference -/
+
+/-- The inference motive of `Checker::infer` with full checking on a term `e`: in every later world and local
+frame, and in every reading frame with a typed substitution over well-typed locals, `e` has a reading, all its
+readings are definitionally equal at a type of that reading, and the returned term `w` reads back as that type. -/
+def InferMotive (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d : Nat) (e w : U32) : Prop :=
+  ∀ (W : Nbe.World) (T : LocalTable) (Δ' : Ctx) (L : LogicalWorld),
+    WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T → OFrame T Δ (.dependent Δ.context) Δ' →
+    WorldAgreesC W g (fun c => CTermNames W.node e c ∨ CCtxNames W.node Δ' c) L →
+    L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params w →
+    ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      QuoteFrame W L Δ' d Γ ρ Ξ φ sub → LocalsOK W L Γ ρ Δ'.locals → Metalean.Checker.Value.EnvTyped L.E Γ sub →
+      (∀ i, i < k → Avoids W e i) →
+      ∃ (e' : Expr L.ζ L.ps.length k) (T' : Expr L.ζ L.ps.length n),
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' ∧ ExprProjTeleOK L.E L.B L.nodes e e' ∧
+        (L.E[Γ] ⊢ e'.subst sub : T') ∧
+        (∀ e₂ : Expr L.ζ L.ps.length k, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e₂ →
+          L.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : T') ∧
+        ReadsBack L Γ Ξ φ sub w T'
+
+include hF in
+/-- `Checker::infer` with full checking (`check.rs:371-375`) infers the type of `e` from the root environment
+and reads it back: `e` is well typed and the result reads back as its type. -/
+theorem infer_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hus : Δ.unsafe_ = false)
+    (h : check.Checker.infer ck e true = Result.ok (.Ok w, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.locals = ck.en.locals ∧ ck' = { ck with en := ck'.en } ∧
+      w.val < arenaLen ck'.en.t.scope.nodes ∧ ∀ g, InferMotive g ck'.en G' Δ ck.en.d.val e w := by
+  unfold check.Checker.infer at h
+  obtain ⟨⟨r0, en1⟩, hit, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.infer_term at hit
+  obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
+  have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) ho.pinD2 hinv hroot CEnv.Below.root hrootA hinf
+  cases ri with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := verdict_err hit
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := verdict_ok hit
+    obtain ⟨τ, hvR, hvSc, hvUs, hvEv⟩ := hinfOut
+    have hvEv' : ScopedEvidence (engineWorld ck.en) G1 (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e)
+        Δ.scope (.infer .full CEnv.empty e τ) := hvEv
+    have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ := evalOrigin_allows_of_env hrootA
+    have hR : Replays (engineWorld ck.en) G1.locals Δ (.infer .full CEnv.empty e τ) :=
+      Replays.of_frames (fun Δ' hf => ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+        (fun _ _ _ h => h) Δ' hf) heA
+    have hq1 := QuotePost.of_engine ho hp1
+    obtain ⟨⟨r1, en2⟩, hrb, h⟩ := bind_eq_ok h
+    obtain ⟨hr1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    unfold nbe.Engine.read_back at hrb
+    obtain ⟨⟨r2, en3⟩, hq, hrb⟩ := bind_eq_ok hrb
+    cases r2 with
+    | Err _ =>
+      obtain ⟨_, hx⟩ := verdict_err hrb
+      rw [hx] at hr1
+      cases hr1
+    | Ok val2 =>
+      obtain ⟨hr2, rfl⟩ := verdict_ok hrb
+      rw [hr2] at hr1
+      cases hr1
+      obtain ⟨G3, hq3, hl3, hout3, hm3⟩ := quote_sound hF hq1.inv hq1.outer hvR
+        (by rw [hp1.sameD]; exact hvSc _ CEnv.Below.root) (hvUs Δ heA) hq
+      refine ⟨G3, hq1.trans hq3, hl3.trans hp1.sameLocalsVec, rfl, hout3 _ rfl,
+        fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr hlocOK hEnv hav => ?_⟩
+      obtain ⟨hX1, hT1⟩ := hq3.later hX hT
+      obtain ⟨hX0, -⟩ := hq1.later hX1 hT1
+      have hfr0 := hfr
+      obtain ⟨hΓ, hctx, hsub, hfa, -, hrig, -⟩ := hfr
+      have hMI : MotiveInferFull W g Δ' CEnv.empty e τ :=
+        derives_sound hL.knownMatch ((hR.mono hX0 hT1) Δ' hO)
+      have hLI : WorldAgreesC W g (Form.inputNames W Δ' (.infer .full CEnv.empty e τ)) L :=
+        hL.of_sub fun c hc => by
+          rcases hc with hc | hc | hc
+          · exact .inr hc
+          · exact (CEnvNames.empty_cells hc).elim
+          · exact .inl hc
+      obtain ⟨-, e', T', hd, hp, hRepT, hty, halt⟩ := hMI.2 (hO.2.2.2.1.trans hus) L hLI (hps.trans hO.2.1.symm) hu
+        ck.en.d.val Γ ρ Ξ φ sub hΓ hctx hsub hrig hlocOK (CEnv.Below.mk (fun _ h => by cases h)) rfl hfa
+        (cenvRepOn_empty_of_avoids hEnv hav)
+      have hLq : WorldAgreesC W g (fun c => CValNames W.node τ c ∨ CCtxNames W.node Δ' c) L :=
+        hL.mono fun c hc => by
+          rcases hc with hc | hc
+          · exact (hMI.1.1 c hc).of_sub fun c' hc' => by
+              rcases hc' with hc' | hc' | hc'
+              · exact .inr hc'
+              · exact (CEnvNames.empty_cells hc').elim
+              · exact .inl hc'
+          · exact .ofKey (.inr hc)
+      obtain ⟨u, hTs⟩ := hty.regular
+      exact ⟨e', T', hd, hp, hty, halt, hm3 g w rfl W T Δ' L hX hT hO hLq hps hu hlev Γ ρ Ξ φ sub
+        (by rw [hp1.sameD]; exact hfr0) T' hRepT ⟨_, hTs⟩⟩
+
+#print axioms infer_sound
+
 end Layered.Check
