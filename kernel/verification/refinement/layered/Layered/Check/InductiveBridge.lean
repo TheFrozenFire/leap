@@ -32,12 +32,14 @@ and `Layered.Check.InductiveSoundness` to `Metalean` inductive block admission a
      `localsOK_filterMask_of_partialOK`, `binderLocal_of_open_eval`: strengthens active-prefix
      `LocalTable`s for `Stage1Bridge.whnfCert_strengthen_stage1` / `replays_strengthen_stage1`
      while threading `LocalsPartialOK` per opened binder.
-   - `teleSteps_to_teleWF`, `formerCert_to_teleWF`, `mutual_params_ctxEquiv`: turns `TeleSteps`
-     and `FormerCert` into `Metalean.TeleWF E₀` with closed `TypeEq` to `Δ.pi (.sort lv)` and
-     full per-binder `(φ_k, ρ_k, ExprDenotes)` correspondence for mutual parameters and `CtorCert`.
-3. **Constructor / Positivity Bridges (`PosSteps` / `CtorTele` / `FieldCert`):**
+   - `TeleStepsClean`, `FormerCertClean`, `teleSteps_to_teleWF`, `formerCert_to_teleWF`,
+     `mutual_params_ctxEquiv`: turns clean type-former telescope walks and certificates into
+     `Metalean.TeleWF E₀` with closed `TypeEq` to `Δ.pi (.sort lv)` and full per-binder
+     `(φ_k, ρ_k, ExprDenotes)` correspondence for mutual parameters and `CtorCert`.
+3. **Constructor / Positivity Bridges (`PosStepsTracked` / `CtorTele` / `FieldCert`):**
    - `levelOK_of_fieldCert`, `teleWF_ctxEquiv_transport`, `paramCert_to_typeEq`,
-     `ctxEquiv_of_pointwise_typeEq`, `posSteps_to_recField`, `ctorTele_to_fields`.
+     `ctxEquiv_of_pointwise_typeEq`, `ctxEquiv_of_pointwise_typeEq_left`, `PosStepsTracked`,
+     `posSteps_to_recField`, `ctorTele_to_fields`.
 4. **General `Env.Prefix` Step-Lifting & `WorldAgreesC` Step Extensions:**
    - `BindingTableExtends`, `denoteCoord_map_env`, `exprDenotes_map_env`, `exprProjTeleOK_map_env`,
      `rowReadsAsC_lift_step`, `reservedBuiltins_lift_step`, `nativeSound_lift_step`,
@@ -2095,35 +2097,46 @@ theorem rawUnivEval_of_lvlEval {src₁ src₂ : Nat → Option level_ast.Univ}
   | max hc _ _ ih1 ih2 => exact .max (by rw [← heq]; exact hc) ih1 ih2
   | imax hc _ _ ih1 ih2 => exact .imax (by rw [← heq]; exact hc) ih1 ih2
 
-/-- Scoped per-step metadata on a `TeleSteps` walk: every genuine `WhnfCert` step `(e2, e3)` at
-position `k` has its reduct `e3` free-variable-closed under the active binders up to `k` and its
-constant names contained in `K`. -/
-inductive TeleWalkClean (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node)
+/-- Clean telescope walk mirroring `TypeFormers.TeleSteps`: every genuine `WhnfCert` step
+`(e2, e3)` actually taken by the walk at depth `k` has its chosen reduct `e3` free-variable-closed
+under the active binders `F ∪ {xi}` and its constant names in `K` (without constraining unrelated
+convertible handles in the arena). -/
+inductive TeleStepsClean (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node)
     (K : U32 → Prop) : (Nat → Prop) → U32 → List (U32 × U32) → U32 → Prop where
-  | stop {F : Nat → Prop} {e : U32} :
-      TeleWalkClean W T Δ nodes K F e List.nil e
-  | pi {F : Nat → Prop} {e a b x ef : U32} {xs : List (U32 × U32)} {rb rx : RawTerm}
+  | stop {F : Nat → Prop} {e : U32} {nd : expr_ast.Node}
+      (hc : nodes e.val = some nd) (hnp : ∀ a b, nd ≠ .Pi a b) :
+      TeleStepsClean W T Δ nodes K F e List.nil e
+  | pi {F : Nat → Prop} {e a b x e2 e3 ef : U32} {xs : List (U32 × U32)} {rb rx : RawTerm}
       (hc : nodes e.val = some (.Pi a b))
       (hrb : RawTermDenotes nodes b rb) (hrx : RawTermDenotes nodes x rx)
-      (hStep : ∀ e2 e3, RawTermDenotes nodes e2 (rb.substOne rx 0) →
-        WhnfCert W T Δ e2 e3 →
-        (∀ i, CTermFrees W.node e3 i → F i ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ i = xi.val) ∧
-        (∀ c, (CTermNames W.node e2 c ∨ CTermNames W.node e3 c) → K c))
-      (hRest : ∀ e2 e3, RawTermDenotes nodes e2 (rb.substOne rx 0) →
-        (e3 = e2 ∨ WhnfCert W T Δ e2 e3) →
-        TeleSteps W T Δ nodes e3 xs ef →
-        TeleWalkClean W T Δ nodes K
-          (fun idx => F idx ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ idx = xi.val) e3 xs ef) :
-      TeleWalkClean W T Δ nodes K F e ((x, a) :: xs) ef
+      (he2 : RawTermDenotes nodes e2 (rb.substOne rx 0))
+      (hstep : e3 = e2 ∨
+        (WhnfCert W T Δ e2 e3 ∧
+          (∀ i, CTermFrees W.node e3 i → F i ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ i = xi.val) ∧
+          (∀ c, (CTermNames W.node e2 c ∨ CTermNames W.node e3 c) → K c)))
+      (hrest : TeleStepsClean W T Δ nodes K
+        (fun idx => F idx ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ idx = xi.val) e3 xs ef) :
+      TeleStepsClean W T Δ nodes K F e ((x, a) :: xs) ef
 
-/-- Per-prefix correspondence between a `TeleSteps` binder list `xs` and a `Metalean` telescope
+/-- Every `TeleStepsClean` walk forgets to a `TypeFormers.TeleSteps` walk. -/
+theorem TeleStepsClean.toTeleSteps {W : World} {T : LocalTable} {Δ : Ctx}
+    {nodes : Nat → Option expr_ast.Node} {K : U32 → Prop}
+    {F : Nat → Prop} {w ef : U32} {xs : List (U32 × U32)}
+    (h : TeleStepsClean W T Δ nodes K F w xs ef) :
+    TeleSteps W T Δ nodes w xs ef := by
+  induction h with
+  | stop hc hnp => exact .stop hc hnp
+  | pi hc hrb hrx he2 hstep _ ih =>
+    exact .pi hc hrb hrx he2 (hstep.imp id And.left) ih
+
+/-- Per-prefix correspondence between a telescope binder list `xs` and a `Metalean` telescope
 `Δ_out : Ctx L.ζ L.ps.length n (n + xs.length)` extending `(Γ, φ)`: for every depth
 `n ≤ p ≤ n + xs.length`, the `p`-prefix `Δ_pre` of `Γ ++ Δ_out` has `(φ_p, ρ_p)` with
-`LocalsPartialOK` and `FreeMapAgrees`, assigning each earlier opened binder `j < p - n` to
-`.var ⟨n + j, _⟩`, and (for `p < n + xs.length`) denoting `(xs[p - n]).2` directly to
-`Metalean.Ctx.entry (Γ ++ Δ_out) (Nat.zero_le p) hlt`. -/
+`RigidDomBelow ρ_p.rigid d`, `LocalsPartialOK`, and `FreeMapAgrees`, assigning each earlier opened
+binder `j < p - n` to `.var ⟨n + j, _⟩`, and (for `p < n + xs.length`) denoting `(xs[p - n]).2`
+directly to `Metalean.Ctx.entry (Γ ++ Δ_out) (Nat.zero_le p) hlt`. -/
 def TelePrefixesMatch {W : World} {T : LocalTable} {Δ : Ctx}
-    (L : LogicalWorld) (nodes : Nat → Option expr_ast.Node)
+    (L : LogicalWorld) (nodes : Nat → Option expr_ast.Node) (d : Nat)
     {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
     (φ : U32 → Option (Var n)) (xs : List (U32 × U32))
     (Δ_out : Metalean.Ctx L.ζ L.ps.length n (n + xs.length)) : Prop :=
@@ -2131,6 +2144,7 @@ def TelePrefixesMatch {W : World} {T : LocalTable} {Δ : Ctx}
     let Δ_pre : Metalean.Ctx L.ζ L.ps.length 0 p :=
       (splitTele0 (p := p) (q := n + xs.length - p) ((Γ ++ Δ_out).castEnd (by omega))).1
     ∃ (φ_p : U32 → Option (Var p)) (ρ_p : VarMap L.ζ L.ps.length p),
+      RigidDomBelow ρ_p.rigid d ∧
       LocalsPartialOK W L Δ_pre ρ_p (T Δ.context) ∧
       FreeMapAgrees ρ_p.loc φ_p Subst.id ∧
       (∀ (j : Nat) (hj : j < p - n) (xj : U32),
@@ -2165,11 +2179,10 @@ private theorem liftFreeN_extendFree_ne {k m : Nat} {φ : U32 → Option (Var m)
   | none => rfl
   | some v => simp
 
-/-- **Telescope-walk soundness (`TeleSteps` → `Metalean.TeleWF` + `TypeEq` + `TelePrefixesMatch`):**
-maintains `LocalsPartialOK` on the full ghost table `T` (NOT `LocalsOK`, which would be vacuous
-for any non-empty `T`!), strengthens each genuine `WhnfCert` step to the active-prefix table
-`filterMaskLocalTable W (fun _ => false) (fun idx => (ρ.loc idx).isSome) T` via
-`Stage1Bridge.whnfCert_strengthen_stage1`, and exports the full per-prefix `(φ_p, ρ_p)` and
+/-- **Telescope-walk soundness (`TeleStepsClean` → `Metalean.TeleWF` + `TypeEq` + `TelePrefixesMatch`):**
+maintains `LocalsPartialOK` on the ghost local table `T`, strengthens each genuine `WhnfCert` step
+to the active-prefix table `filterMaskLocalTable W (fun _ => false) (fun idx => (ρ.loc idx).isSome) T`
+via `Stage1Bridge.whnfCert_strengthen_stage1`, and exports the per-prefix `(φ_p, ρ_p)` and
 `ExprDenotes` correspondence (`TelePrefixesMatch`) for mutual parameters and `CtorCert`. -/
 theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx}
     {nodes : verified_arena.Arena expr_ast.Node}
@@ -2184,14 +2197,15 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     (hnd : ∀ u : U32, W.node u = arenaCell nodes u.val)
     (hLnd : L.nodes = arenaCell nodes)
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
-    {w tyF : U32} {xs : List (U32 × U32)}
-    (hts : TeleSteps W T Δ (arenaCell nodes) w xs tyF) :
+    {F0 : Nat → Prop} {w tyF : U32} {xs : List (U32 × U32)}
+    (hts : TeleStepsClean W T Δ (arenaCell nodes) K F0 w xs tyF) :
     ∀ {n d : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (φ : U32 → Option (Var n)) (w' : Expr L.ζ L.ps.length n) (uw : Level L.ps.length),
       L.E[Γ] ⊢ ok →
       RigidDomBelow ρ.rigid d →
       LocalsPartialOK W L Γ ρ (T Δ.context) →
       FreeMapAgrees ρ.loc φ Subst.id →
+      (∀ idx, F0 idx → (ρ.loc idx).isSome) →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         AllCleanVal W (fun _ => false) (fun idx => (ρ.loc idx).isSome) l.ty ∧
         (∀ eVal, l.value = some eVal →
@@ -2200,7 +2214,6 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ w w' →
       ExprProjTeleOK L.E L.B L.nodes w w' →
       (L.E[Γ] ⊢ w' : .sort uw) →
-      TeleWalkClean W T Δ (arenaCell nodes) K (fun idx => (ρ.loc idx).isSome) w xs tyF →
       (∀ (k : Nat) (hk : k < xs.length),
         ∃ xi : U32, arenaCell nodes (xs[k]'hk).1.val = some (.Free xi) ∧
           φ xi = none ∧
@@ -2214,6 +2227,14 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
           RigidDomBelow ρk.rigid d →
           LocalsPartialOK W L Γk ρk (T Δ.context) →
           FreeMapAgrees ρk.loc φk Subst.id →
+          (∀ lid l, T Δ.context lid = some l → (ρk.loc l.index).isSome →
+            AllCleanVal W (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
+            (∀ eVal, l.value = some eVal →
+              CleanTerm W (fun _ => false) (fun idx => (ρk.loc idx).isSome) eVal)) →
+          (∀ idx, (ρ.loc idx).isSome → (ρk.loc idx).isSome) →
+          (∀ (j : Nat) (hj : j < k) (xj : U32),
+            arenaCell nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+            (ρk.loc xj.val).isSome) →
           ρk.loc xi.val = none →
           (∀ i, Avoids W (xs[k]'hk).2 i) →
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γk) φk (xs[k]'hk).2 Ak →
@@ -2241,7 +2262,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
         (∀ (fv : U32),
           (∀ (k : Nat) (hk : k < xs.length), arenaCell nodes (xs[k]'hk).1.val ≠ some (.Free fv)) →
           φF fv = liftFreeN xs.length φ fv) ∧
-        TelePrefixesMatch (W := W) (T := T) (Δ := Δ) L (arenaCell nodes) Γ φ xs Δ_out ∧
+        TelePrefixesMatch (W := W) (T := T) (Δ := Δ) L (arenaCell nodes) d Γ φ xs Δ_out ∧
         (∀ i, Avoids W tyF i) ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ_out)) φF tyF tyF' ∧
         ExprProjTeleOK L.E L.B L.nodes tyF tyF' ∧
@@ -2250,7 +2271,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
   classical
   induction hts with
   | stop _ _ =>
-    intro n d Γ ρ φ w' uw _ hβ hPart hFree hCleanT hav hden hpt hty _ _ _
+    intro n d Γ ρ φ w' uw _ hβ hPart hFree _ hCleanT hav hden hpt hty _ _
     refine ⟨.nil, φ, ρ, w', uw, .nil, hβ, hPart, hFree, hCleanT,
       fun _ hk => absurd hk (Nat.not_lt_zero _),
       fun _ _ => rfl, ?_, hav, hden, hpt, hty, TypeEq.ofDefEq hty⟩
@@ -2261,10 +2282,10 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
         ((Γ ++ (.nil : Metalean.Ctx L.ζ L.ps.length p p)).castEnd (by simp))).1 = Γ := by
       rw [splitTele0_fst_append_eq]
       exact splitTele0Aux_fst_append_left Γ (by simp) (.nil : Metalean.Ctx L.ζ L.ps.length p p)
-    refine ⟨φ, ρ, by rw [hsp]; exact hPart, hFree, fun _ hj => by omega,
+    refine ⟨φ, ρ, hβ, by rw [hsp]; exact hPart, hFree, fun _ hj => by omega,
       fun fv _ => by cases φ fv <;> rfl, fun hlt => by simp at hlt⟩
-  | @pi e a b x e2 e3 ef xs' rb rx hc hrb hrx he2 hwh hrest ih =>
-    intro n d Γ ρ φ w' uw hΓ hβ hPart hFree hCleanT hav hden hpt hty hWalk hfreshList hBinderLocal
+  | @pi F_cur e a b x e2 e3 ef xs' rb rx hc hrb hrx he2 hwh hrest ih =>
+    intro n d Γ ρ φ w' uw hΓ hβ hPart hFree hF0sub hCleanT hav hden hpt hty hfreshList hBinderLocal
     -- 1. Invert `ExprDenotes` and `ExprProjTeleOK` on `.Pi a b`.
     cases hden with
     | @pi _ _ _ _ _ _ _ A B hc' hAD hBD =>
@@ -2325,7 +2346,8 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
         have hPart1 : LocalsPartialOK W L (Γ.snoc A) ρ1 (T Δ.context) := by
           refine LocalsPartialOK.snocVar hΓA hρFresh hPart fun lid l hl hidx => ?_
           obtain ⟨hb0, hvalNone, _, T_slot, hRep, hEqSlot⟩ :=
-            hBinderLocal 0 (Nat.zero_lt_succ _) xi hxiCell Γ ρ φ A uA hΓ hβ hPart hFree
+            hBinderLocal 0 (Nat.zero_lt_succ _) xi hxiCell Γ ρ φ A uA hΓ hβ hPart hFree hCleanT
+              (fun _ h => h) (fun _ hj => absurd hj (Nat.not_lt_zero _))
               hρFresh havA hAD hAP hA lid l hl hidx
           refine ⟨hb0, hvalNone, T_slot.wk, ?_, typeEq_wk A hEqSlot⟩
           exact Sound.repC_mono_loc (ρ₁ := ρ.wk) (ρ₂ := ρ1) rfl hmonoLoc
@@ -2339,32 +2361,17 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
           · obtain ⟨hcTy, hcVal⟩ := hCleanT lid l hl hold
             exact ⟨allCleanVal_mono_free hF_sub_F1 hcTy, fun eVal hv => (hcVal eVal hv).mono_free hF_sub_F1⟩
           · obtain ⟨_, hvalNone, hcTy, _⟩ :=
-              hBinderLocal 0 (Nat.zero_lt_succ _) xi hxiCell Γ ρ φ A uA hΓ hβ hPart hFree
+              hBinderLocal 0 (Nat.zero_lt_succ _) xi hxiCell Γ ρ φ A uA hΓ hβ hPart hFree hCleanT
+                (fun _ h => h) (fun _ hj => absurd hj (Nat.not_lt_zero _))
                 hρFresh havA hAD hAP hA lid l hl hnew
             exact ⟨allCleanVal_mono_free hF_sub_F1 hcTy, fun _ hv => by rw [hvalNone] at hv; cases hv⟩
         -- 6. Step `e2 ↦ e3` via active-prefix strengthening (`whnfCert_strengthen_stage1` + `whnfCert_sound`).
-        cases hWalk with | pi hcw hrbw hrxw hWalkStepAll hWalkRestAll =>
-        rw [hc] at hcw; cases hcw
-        have hrbEq : rb = _ := RawTermDenotes.functional hrb hrbw
-        have hrxEq2 : RawTerm.free xi = _ := RawTermDenotes.functional hrx hrxw
-        subst hrbEq; subst hrxEq2
-        have hWalkStep := hWalkStepAll e2 e3 he2
-        have hWalkRest0 := hWalkRestAll e2 e3 he2 hwh hrest
-        have hWalkRest : TeleWalkClean W T Δ (arenaCell nodes) K (fun idx => (ρ1.loc idx).isSome) e3 xs' ef := by
-          have hFeq : (fun idx : Nat => (ρ.loc idx).isSome = true ∨ ∃ xi' : U32,
-              arenaCell nodes x.val = some (.Free xi') ∧ idx = xi'.val) =
-              (fun idx : Nat => (ρ1.loc idx).isSome = true) := by
-            funext idx
-            apply propext
-            rw [hF1_iff]
-            constructor
-            · rintro (h0 | ⟨xi', hc', rfl⟩)
-              · exact .inl h0
-              · rw [hxiCell] at hc'; cases hc'; exact .inr rfl
-            · rintro (h0 | rfl)
-              · exact .inl h0
-              · exact .inr ⟨xi, hxiCell, rfl⟩
-          rwa [hFeq] at hWalkRest0
+        have hF1sub : ∀ idx : Nat,
+            (F_cur idx ∨ ∃ xi' : U32, arenaCell nodes x.val = some (.Free xi') ∧ idx = xi'.val) →
+            (ρ1.loc idx).isSome = true := by
+          rintro idx (h0 | ⟨xi', hc', rfl⟩)
+          · exact (hF1_iff idx).mpr (.inl (hF0sub idx h0))
+          · rw [hxiCell] at hc'; cases hc'; exact (hF1_iff xi.val).mpr (.inr rfl)
         have hSubEq1 : SubstEquiv L.E (Γ.snoc A) Subst.id (varTele (Γ.snoc A)).letSubst := by
           rw [varTele_letSubst]
           exact fun _ => .inl rfl
@@ -2374,10 +2381,9 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             ExprProjTeleOK L.E L.B L.nodes e3 e3' ∧
             (L.E[Γ.snoc A] ⊢ e3' : .sort u3) ∧
             (L.E[Γ.snoc A] ⊢ B ≡ e3' typ) := by
-          rcases hwh with rfl | hcert
+          rcases hwh with rfl | ⟨hcert, hE3Frees, hKE23⟩
           · exact ⟨B, uB, havE2, hE2D, hE2P, hB, TypeEq.ofDefEq hB⟩
-          · obtain ⟨hE3Frees, hKE23⟩ := hWalkStep hcert
-            let F1 : Nat → Prop := fun idx => (ρ1.loc idx).isSome
+          · let F1 : Nat → Prop := fun idx => (ρ1.loc idx).isSome
             let T1 := filterMaskLocalTable W (fun _ => false) F1 T
             obtain ⟨hT1Sub, hLoc1OK⟩ := localsOK_filterMask_of_partialOK hPart1 hCleanT1
             have hCleanE2 : CleanTerm W (fun _ => false) F1 e2 :=
@@ -2385,10 +2391,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                 have h1 := hFree1.1 fv v hfv
                 simp [F1, h1]
             have hCleanE3 : CleanTerm W (fun _ => false) F1 e3 :=
-              ⟨fun _ _ => rfl, fun i hi => by
-                rcases hE3Frees i hi with h0 | ⟨xi', hc', rfl⟩
-                · exact (hF1_iff i).mpr (.inl h0)
-                · rw [hxiCell] at hc'; cases hc'; exact (hF1_iff xi.val).mpr (.inr rfl),
+              ⟨fun _ _ => rfl, fun i hi => hF1sub i (hE3Frees i hi),
                fun _ => stringKnownClean_false W⟩
             have hcert1 : WhnfCert W T1 Δ e2 e3 :=
               whnfCert_strengthen_stage1 hSubW (knownClean_false W) hT1Sub hcert hCleanE2 hCleanE3
@@ -2455,7 +2458,16 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             ∀ {m : Nat} (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
               (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
               L.E[Γk] ⊢ ok → RigidDomBelow ρk.rigid d → LocalsPartialOK W L Γk ρk (T Δ.context) →
-              FreeMapAgrees ρk.loc φk Subst.id → ρk.loc xk.val = none →
+              FreeMapAgrees ρk.loc φk Subst.id →
+              (∀ lid l, T Δ.context lid = some l → (ρk.loc l.index).isSome →
+                AllCleanVal W (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
+                (∀ eVal, l.value = some eVal →
+                  CleanTerm W (fun _ => false) (fun idx => (ρk.loc idx).isSome) eVal)) →
+              (∀ idx, (ρ1.loc idx).isSome → (ρk.loc idx).isSome) →
+              (∀ (j : Nat) (hj : j < k) (xj : U32),
+                arenaCell nodes (xs'[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+                (ρk.loc xj.val).isSome) →
+              ρk.loc xk.val = none →
               (∀ i, Avoids W (xs'[k]'hk).2 i) →
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γk) φk (xs'[k]'hk).2 Ak →
               ExprProjTeleOK L.E L.B L.nodes (xs'[k]'hk).2 Ak →
@@ -2463,12 +2475,22 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
               ∀ lid l, T Δ.context lid = some l → l.index = xk.val →
                 l.ty.Below 0 ∧ l.value = none ∧
                 AllCleanVal W (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
-                ∃ T_slot, RepC W L Γk ρk l.ty T_slot ∧ (L.E[Γk] ⊢ Ak ≡ T_slot typ) :=
-          fun k hk => hBinderLocal (k + 1) (Nat.succ_lt_succ hk)
+                ∃ T_slot, RepC W L Γk ρk l.ty T_slot ∧ (L.E[Γk] ⊢ Ak ≡ T_slot typ) := by
+          intro k hk xk hck m Γk ρk φk Ak uk hΓk hβk hPk hFk hCTk hMono1 hPrek
+          refine hBinderLocal (k + 1) (Nat.succ_lt_succ hk) xk hck Γk ρk φk Ak uk
+            hΓk hβk hPk hFk hCTk (fun idx hi => hMono1 idx (hF_sub_F1 idx hi)) ?_
+          intro j hj xj hcj
+          cases j with
+          | zero =>
+            simp only [List.getElem_cons_zero] at hcj
+            rw [hxiCell] at hcj; cases hcj
+            exact hMono1 xi.val ((hF1_iff xi.val).mpr (.inr rfl))
+          | succ j' =>
+            exact hPrek j' (Nat.lt_of_succ_lt_succ hj) xj hcj
         obtain ⟨Δ_rest, φF, ρF, tyF', uF, hTeleRest, hβF, hPartF, hFreeF, hCleanTF,
             hMapF, hOutF, hPrefRest, havF, hFden, hFpt, hFty, hE3pi⟩ :=
-          ih (Γ.snoc A) ρ1 φ1 e3' u3 hΓA hβ1 hPart1 hFree1 hCleanT1 havE3 hE3D hE3P hE3ty
-            hWalkRest hfreshRest hBinderRest
+          ih (Γ.snoc A) ρ1 φ1 e3' u3 hΓA hβ1 hPart1 hFree1 hF1sub hCleanT1 havE3 hE3D hE3P hE3ty
+            hfreshRest hBinderRest
         -- 8. Prepend `A` to `Δ_rest` and transport along `n + 1 + xs'.length = n + (xs'.length + 1)`.
         let Δ_pre : Metalean.Ctx L.ζ L.ps.length n (n + 1 + xs'.length) :=
           ((.nil : Metalean.Ctx L.ζ L.ps.length n n).snoc A) ++ Δ_rest
@@ -2527,6 +2549,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             let Δ_p : Metalean.Ctx L.ζ L.ps.length 0 p :=
               (splitTele0 (p := p) (q := n + 1 + xs'.length - p) ((Γ ++ Δ_pre).castEnd (by omega))).1
             ∃ (φ_p : U32 → Option (Var p)) (ρ_p : VarMap L.ζ L.ps.length p),
+              RigidDomBelow ρ_p.rigid d ∧
               LocalsPartialOK W L Δ_p ρ_p (T Δ.context) ∧
               FreeMapAgrees ρ_p.loc φ_p Subst.id ∧
               (∀ (j : Nat) (hj : j < p - n) (xj : U32),
@@ -2549,7 +2572,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                 ((Γ ++ Δ_pre).castEnd (by omega))).1 = Γ := by
               rw [splitTele0_fst_append_eq]
               exact splitTele0Aux_fst_append_left Γ (by omega) Δ_pre
-            refine ⟨φ, ρ, by rw [hΔp]; exact hPart, hFree, fun _ hj => by omega,
+            refine ⟨φ, ρ, hβ, by rw [hΔp]; exact hPart, hFree, fun _ hj => by omega,
               fun fv _ => by cases φ fv <;> rfl, fun hlt => ?_⟩
             have hEntry0 : Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt = A := by
               rw [hAppPre]
@@ -2558,13 +2581,13 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
               exact Metalean.Ctx.entry_snoc_self Γ A (Nat.zero_le p) hlt1
             simpa [hΔp, hEntry0] using And.intro hAD hAP
           · have hn1 : n + 1 ≤ p := by omega
-            obtain ⟨φ_p, ρ_p, hP_p, hF_p, hM_p, hO_p, hD_p⟩ := hPrefRest p hn1 hp
+            obtain ⟨φ_p, ρ_p, hβ_p, hP_p, hF_p, hM_p, hO_p, hD_p⟩ := hPrefRest p hn1 hp
             have hΔpEq : (splitTele0 (p := p) (q := n + 1 + xs'.length - p)
                 ((Γ ++ Δ_pre).castEnd (by omega))).1 =
                 (splitTele0 (p := p) (q := n + 1 + xs'.length - p)
                   ((Γ.snoc A ++ Δ_rest).castEnd (by omega))).1 := by
               rw [hAppPre]
-            refine ⟨φ_p, ρ_p, hΔpEq ▸ hP_p, hF_p, ?_, ?_, ?_⟩
+            refine ⟨φ_p, ρ_p, hβ_p, hΔpEq ▸ hP_p, hF_p, ?_, ?_, ?_⟩
             · intro j hj xj hcj
               cases j with
               | zero =>
@@ -2630,6 +2653,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                 let Δ_p : Metalean.Ctx L.ζ L.ps.length 0 p :=
                   (splitTele0 (p := p) (q := m - p) ((Γ ++ Δ_out).castEnd (by omega))).1
                 ∃ (φ_p : U32 → Option (Var p)) (ρ_p : VarMap L.ζ L.ps.length p),
+                  RigidDomBelow ρ_p.rigid d ∧
                   LocalsPartialOK W L Δ_p ρ_p (T Δ.context) ∧
                   FreeMapAgrees ρ_p.loc φ_p Subst.id ∧
                   (∀ (j : Nat) (hj : j < p - n) (xj : U32),
@@ -2664,17 +2688,53 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
       rw [hLnd, hc] at hc'; cases hc'
 
-/-- **`FormerCert` → `Metalean.TeleWF` + `TypeEq` + Parameter & Index Correspondence:**
-non-vacuous on every dependent type former (zero `hLoc0` on the full final table `T`, zero
-unconstrained `hstepLoc`!): starts from `LocalsPartialOK` on `VarMap.empty` (unconditionally
-satisfied), strengthens every `WhnfCert` step (`ty ↦ w`, every `TeleSteps.pi`, and final
-`ensure_sort` `tyF ↦ s`) via `Stage1Bridge.whnfCert_strengthen_stage1`, and exports:
-- `xs`, `Δ_params`, `Δ_idx`, `lv`, `ty'`,
-- `(φ_params, ρ_params)` with `LocalsPartialOK` and `FreeMapAgrees` at depth `np` (for `CtorCert`),
-- exact `BinderFact` and per-binder `ExprDenotes` correspondence to `Metalean.Ctx.entry Δ_params`
-  (for `paramCert_to_typeEq` + `ctxEquiv_of_pointwise_typeEq` on mutual inductives). -/
+/-- Clean type-former certificate mirroring `TypeFormers.FormerCert`: pairs the checker's actual
+chosen WHNF reducts `(w, s)` and `TeleStepsClean` walk on binder list `xs` with their step-local
+free-variable/name cleanliness and binder distinctness (without universally quantifying over
+unrelated convertible handles in the arena). -/
+def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
+    (en : nbe.Engine) (params : alloc.vec.Vec U32) (K : U32 → Prop)
+    (ty : U32) (np : Nat) (xs : List (U32 × U32)) (ul : Lvl) : Prop :=
+  ∃ τ u w tyF s l,
+    Replays W T Δ (.infer .full CEnv.empty ty τ) ∧
+    Replays W T Δ (.whnf τ (.sort u)) ∧
+    (w = ty ∨ (WhnfCert W T Δ ty w ∧
+      (∀ i, ¬ CTermFrees W.node w i) ∧ (∀ c, CTermNames W.node w c → K c))) ∧
+    TeleStepsClean W T Δ (arenaCell en.t.scope.nodes) K (fun _ => False) w xs tyF ∧
+    (s = tyF ∨ (WhnfCert W T Δ tyF s ∧
+      (∀ c, (CTermNames W.node tyF c ∨ CTermNames W.node s c) → K c))) ∧
+    arenaCell en.t.scope.nodes s.val = some (.«Sort» l) ∧
+    LvlEval (arenaCell en.t.u.levels) l ul ∧
+    (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) ∧
+    (∀ (k : Nat) (hk : k < xs.length),
+      ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
+        (∀ (j : Nat) (hj : j < k),
+          ∀ xj, arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+            xj ≠ xi))
+
+/-- Every `FormerCertClean` certificate forgets to a `TypeFormers.FormerCert` certificate. -/
+theorem FormerCertClean.toFormerCert {W : World} {T : LocalTable} {Δ : Ctx}
+    {en : nbe.Engine} {params : alloc.vec.Vec U32} {K : U32 → Prop}
+    {ty : U32} {np n : Nat} {xs : List (U32 × U32)} {ul : Lvl}
+    (hLen : xs.length = n)
+    (h : FormerCertClean W T Δ en params K ty np xs ul) :
+    FormerCert W T Δ en params np ty n ul := by
+  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, _⟩ := h
+  exact ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW.imp id And.left, hTS.toTeleSteps, hLen,
+    hS.imp id And.left, hCs, hLv, hBfs⟩
+
+/-- **`FormerCertClean` → `Metalean.TeleWF` + `TypeEq` + Parameter & Index Correspondence:**
+starts from `LocalsPartialOK` on `VarMap.empty`, strengthens every `WhnfCert` step (`ty ↦ w`,
+every `TeleStepsClean.pi`, and final `ensure_sort` `tyF ↦ s`) via
+`Stage1Bridge.whnfCert_strengthen_stage1`, and exports:
+- `Δ_params`, `Δ_idx`, `lv`, `ty'`,
+- `(φ_params, ρ_params)` with `RigidDomBelow`, `LocalsPartialOK`, and `FreeMapAgrees` at depth
+  `np` (for `CtorCert`),
+- `BinderFact` and per-binder `(φ_k, ρ_k, ExprDenotes)` correspondence to
+  `Metalean.Ctx.entry Δ_params` (for `mutual_params_ctxEquiv`). -/
 theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx}
-    {en : nbe.Engine} {params : alloc.vec.Vec U32} {np ni : Nat} {ty : U32} {ul : Lvl}
+    {en : nbe.Engine} {params : alloc.vec.Vec U32} {np ni : Nat} {ty : U32}
+    {xs : List (U32 × U32)} {ul : Lvl}
     (hSubW : WorldSubClosed W W (fun _ => false))
     (hkm : GenKnownMatch W g)
     (huns : Δ.unsafe_ = false)
@@ -2687,50 +2747,43 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     (hLnd : L.nodes = arenaCell en.t.scope.nodes)
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (hLsrc : ∀ u : U32, L.srcLevels u.val = arenaCell en.t.u.levels u.val)
-    (hfc : FormerCert W T Δ en params np ty (np + ni) ul)
+    (hLen : xs.length = np + ni)
+    (hfc : FormerCertClean W T Δ en params K ty np xs ul)
     (d : Nat)
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → K c)
-    (hWalkInv : ∀ w xs tyF s,
-      (w = ty ∨ WhnfCert W T Δ ty w) →
-      TeleSteps W T Δ (arenaCell en.t.scope.nodes) w xs tyF →
-      xs.length = np + ni →
-      (s = tyF ∨ WhnfCert W T Δ tyF s) →
-      (∀ k (hk : k < xs.length), BinderFact W T Δ en params np k (xs[k]'hk)) →
-      (∀ i, ¬ CTermFrees W.node w i) ∧
-      (∀ c, CTermNames W.node w c → K c) ∧
-      (∀ c, (CTermNames W.node tyF c ∨ CTermNames W.node s c) → K c) ∧
-      TeleWalkClean W T Δ (arenaCell en.t.scope.nodes) K (fun _ => False) w xs tyF ∧
-      (∀ (k : Nat) (hk : k < xs.length),
-        ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
-          (∀ (j : Nat) (hj : j < k),
-            ∀ xj, arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
-              xj ≠ xi)) ∧
-      (∀ (k : Nat) (hk : k < xs.length) (xi : U32),
-        arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
-        ∀ {m : Nat} (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
-          (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
-          L.E[Γk] ⊢ ok →
-          RigidDomBelow ρk.rigid d →
-          LocalsPartialOK W L Γk ρk (T Δ.context) →
-          FreeMapAgrees ρk.loc φk Subst.id →
-          ρk.loc xi.val = none →
-          (∀ i, Avoids W (xs[k]'hk).2 i) →
-          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γk) φk (xs[k]'hk).2 Ak →
-          ExprProjTeleOK L.E L.B L.nodes (xs[k]'hk).2 Ak →
-          (L.E[Γk] ⊢ Ak : .sort uk) →
-          ∀ lid l, T Δ.context lid = some l → l.index = xi.val →
-            l.ty.Below 0 ∧ l.value = none ∧
-            AllCleanVal W (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
-            ∃ T_slot, RepC W L Γk ρk l.ty T_slot ∧ (L.E[Γk] ⊢ Ak ≡ T_slot typ))) :
-    ∃ (xs : List (U32 × U32)) (hLen : xs.length = np + ni)
-      (Δ_params : Metalean.Ctx L.ζ L.ps.length 0 np)
+    (hBinderLoc : ∀ (k : Nat) (hk : k < xs.length) (xi : U32),
+      arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+      ∀ {m : Nat} (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
+        (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
+        L.E[Γk] ⊢ ok →
+        RigidDomBelow ρk.rigid d →
+        LocalsPartialOK W L Γk ρk (T Δ.context) →
+        FreeMapAgrees ρk.loc φk Subst.id →
+        (∀ lid l, T Δ.context lid = some l → (ρk.loc l.index).isSome →
+          AllCleanVal W (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
+          (∀ eVal, l.value = some eVal →
+            CleanTerm W (fun _ => false) (fun idx => (ρk.loc idx).isSome) eVal)) →
+        (∀ (j : Nat) (hj : j < k) (xj : U32),
+          arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+          (ρk.loc xj.val).isSome) →
+        ρk.loc xi.val = none →
+        (∀ i, Avoids W (xs[k]'hk).2 i) →
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γk) φk (xs[k]'hk).2 Ak →
+        ExprProjTeleOK L.E L.B L.nodes (xs[k]'hk).2 Ak →
+        (L.E[Γk] ⊢ Ak : .sort uk) →
+        ∀ lid l, T Δ.context lid = some l → l.index = xi.val →
+          l.ty.Below 0 ∧ l.value = none ∧
+          AllCleanVal W (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
+          ∃ T_slot, RepC W L Γk ρk l.ty T_slot ∧ (L.E[Γk] ⊢ Ak ≡ T_slot typ)) :
+    ∃ (Δ_params : Metalean.Ctx L.ζ L.ps.length 0 np)
       (Δ_idx : Metalean.Ctx L.ζ L.ps.length np (np + ni))
       (φ_params : U32 → Option (Var np))
       (ρ_params : VarMap L.ζ L.ps.length np)
       (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
       TeleWF L.E (fun _ => True) .nil Δ_params ∧
       TeleWF L.E (fun _ => True) Δ_params Δ_idx ∧
+      RigidDomBelow ρ_params.rigid d ∧
       LocalsPartialOK W L Δ_params ρ_params (T Δ.context) ∧
       FreeMapAgrees ρ_params.loc φ_params Subst.id ∧
       (∀ k (hk : k < np) (xi : U32),
@@ -2741,6 +2794,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
         let Δ_pre : Metalean.Ctx L.ζ L.ps.length 0 k :=
           (splitTele0 (p := k) (q := np - k) (Δ_params.castEnd (by omega))).1
         ∃ (φ_k : U32 → Option (Var k)) (ρ_k : VarMap L.ζ L.ps.length k),
+          RigidDomBelow ρ_k.rigid d ∧
           LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) ∧
           FreeMapAgrees ρ_k.loc φ_k Subst.id ∧
           (∀ j (hj : j < k) (xj : U32),
@@ -2755,8 +2809,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       ExprProjTeleOK L.E L.B L.nodes ty ty' ∧
       (L.E[.nil] ⊢ ty' ≡ (Δ_params ++ Δ_idx).pi (.sort lv) typ) := by
   classical
-  obtain ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW, hTS, hLen, hS, hCs, hLv, hBfs⟩ := hfc
-  obtain ⟨hWNoFree, hKW, hKTS, hWalkClean, hxsFresh, hBinderLoc⟩ := hWalkInv w xs tyF s hW hTS hLen hS hBfs
+  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, hxsFresh⟩ := hfc
   have hNilOK : L.E[(.nil : Metalean.Ctx L.ζ L.ps.length 0 0)] ⊢ ok := .nil
   have hSub0 : SubstEquiv L.E .nil Subst.id (varTele (.nil : Metalean.Ctx L.ζ L.ps.length 0 0)).letSubst := by
     rw [varTele_letSubst]; exact fun _ => .inl rfl
@@ -2782,8 +2835,6 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     cases T Δ.context lid <;> simp
   have hCleanTy : CleanTerm W (fun _ => false) F0 ty :=
     ⟨fun _ _ => rfl, fun i hi => (hTyNoFree i hi).elim, fun _ => stringKnownClean_false W⟩
-  have hCleanW : CleanTerm W (fun _ => false) F0 w :=
-    ⟨fun _ _ => rfl, fun i hi => (hWNoFree i hi).elim, fun _ => stringKnownClean_false W⟩
   have hW_step : ∃ (ty' w' : Expr L.ζ L.ps.length 0) (uw : Level L.ps.length),
       (∀ i, Avoids W w i) ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty' ∧
@@ -2792,7 +2843,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       ExprProjTeleOK L.E L.B L.nodes w w' ∧
       (L.E[.nil] ⊢ w' : .sort uw) ∧
       (L.E[.nil] ⊢ ty' ≡ w' typ) := by
-    rcases hW with hwEq | hcert
+    rcases hW with hwEq | ⟨hcert, hWNoFree, hKW⟩
     · subst hwEq
       obtain ⟨cτ, hInf0⟩ := replays_strengthen_stage1 hSubW (knownClean_false W) hT0Sub hInf
         ⟨cleanEnvFor_empty _ _ _ _, hCleanTy⟩
@@ -2808,7 +2859,9 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
           (CtxEquiv.refl hNilOK) hSub0 (envTyped_id hNilOK) hβ0 hLoc0OK hFree0 (fun _ _ => havTy _)
       have hTy' : L.E[.nil] ⊢ ty' : .sort lv0 := by simpa [Expr.subst_id] using hTy
       exact ⟨ty', ty', lv0, havTy, hD, hP, hD, hP, hTy', TypeEq.ofDefEq hTy'⟩
-    · have hcert0 : WhnfCert W T0 Δ ty w :=
+    · have hCleanW : CleanTerm W (fun _ => false) F0 w :=
+        ⟨fun _ _ => rfl, fun i hi => (hWNoFree i hi).elim, fun _ => stringKnownClean_false W⟩
+      have hcert0 : WhnfCert W T0 Δ ty w :=
         whnfCert_strengthen_stage1 hSubW (knownClean_false W) hT0Sub hcert hCleanTy hCleanW
       have hLpair0 : WorldAgreesC W g (OpenPairNames W { Δ with locals := T0 Δ.context } ty w) L :=
         hL.of_sub fun c hc => by
@@ -2825,7 +2878,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       exact ⟨ty', w', lvw, havW, hTyD, hTyP, hWD, hWP,
         by simpa [Expr.subst_id] using hWty, by simpa [Expr.subst_id] using hTyW⟩
   obtain ⟨ty', w', uw, havW, hTyD, hTyP, hWD, hWP, hWty, hTyW⟩ := hW_step
-  -- 2. Walk `TeleSteps` from `.nil` to `Δ_out` of length `xs.length = np + ni`.
+  -- 2. Walk `TeleStepsClean` from `.nil` to `Δ_out` of length `xs.length = np + ni`.
   have hfresh0 : ∀ (k : Nat) (hk : k < xs.length),
       ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
         (fun _ => (none : Option (Var 0))) xi = none ∧
@@ -2835,16 +2888,13 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     intro k hk
     obtain ⟨xi, hcell, hdisj⟩ := hxsFresh k hk
     exact ⟨xi, hcell, rfl, hdisj⟩
-  have hWalk0' : TeleWalkClean W T Δ (arenaCell en.t.scope.nodes) K
-      (fun idx : Nat => ((VarMap.empty : VarMap L.ζ L.ps.length 0).loc idx).isSome = true) w xs tyF := by
-    have hEqF : (fun idx : Nat => ((VarMap.empty : VarMap L.ζ L.ps.length 0).loc idx).isSome = true) = (fun _ => False) := by
-      funext idx; simp [VarMap.empty]
-    rw [hEqF]; exact hWalkClean
   obtain ⟨Δ_out, φF, ρF, tyF', uF, hTeleOut, hβF, hPartF, hFreeF, hCleanTF,
       hMapF, _, hPrefOut, havF, hFD, hFP, hFty, hWpi⟩ :=
     teleSteps_to_teleWF hSubW hkm huns L K hL hKctx hnd hLnd hLps hLu hTS
       .nil VarMap.empty (fun _ => none) w' uw
-      hNilOK hβ0 hPart0 hFree0 hCleanT0 havW hWD hWP hWty hWalk0' hfresh0 hBinderLoc
+      hNilOK hβ0 hPart0 hFree0 (fun _ h => h.elim) hCleanT0 havW hWD hWP hWty hfresh0
+      (fun k hk xi hci m Γk ρk φk Ak uk hΓk hβk hPk hFk hCTk _ hPrek =>
+        hBinderLoc k hk xi hci Γk ρk φk Ak uk hΓk hβk hPk hFk hCTk hPrek)
   have hΓF : L.E[Δ_out] ⊢ ok := by
     have h0 : L.E[(.nil : Metalean.Ctx L.ζ L.ps.length 0 0) ++ Δ_out] ⊢ ok :=
       teleWF_ctxWF hNilOK hTeleOut
@@ -2871,7 +2921,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       | bound _ hc' | free hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
       | pi hc' _ _ | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
         rw [hLnd, hCs] at hc'; cases hc'
-    rcases hS with rfl | hcert
+    rcases hS with rfl | ⟨hcert, hKTS⟩
     · obtain ⟨lv, hEq, hDen⟩ := hSortInv tyF' hFD'
       subst hEq
       exact ⟨lv, hDen, TypeEq.ofDefEq hFty'⟩
@@ -2952,7 +3002,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     have h := teleWF_append_iff.mp (hSplitEq.symm ▸ hCastWF)
     exact ⟨h.1, by simpa using h.2⟩
   -- Extract `(φ_params, ρ_params)` at `p = np` from `hPrefOut`.
-  obtain ⟨φ_params, ρ_params, hPartP, hFreeP, hMapP, _, _⟩ :=
+  obtain ⟨φ_params, ρ_params, hβP, hPartP, hFreeP, hMapP, _, _⟩ :=
     hPrefOut np (Nat.zero_le np) (by omega)
   have hNilApp : ((.nil : Metalean.Ctx L.ζ L.ps.length 0 0) ++ Δ_out) = Δ_out := Tele.nil_append Δ_out
   have hΔ_params_eq :
@@ -2973,6 +3023,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       let Δ_pre : Metalean.Ctx L.ζ L.ps.length 0 k :=
         (splitTele0 (p := k) (q := np - k) (Δ_params.castEnd (by omega))).1
       ∃ (φ_k : U32 → Option (Var k)) (ρ_k : VarMap L.ζ L.ps.length k),
+        RigidDomBelow ρ_k.rigid d ∧
         LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) ∧
         FreeMapAgrees ρ_k.loc φ_k Subst.id ∧
         (∀ j (hj : j < k) (xj : U32),
@@ -2983,7 +3034,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
         ExprProjTeleOK L.E L.B L.nodes (xs[k]'(by omega)).2
           (Metalean.Ctx.entry Δ_params (Nat.zero_le k) hk) := by
     intro k hk
-    obtain ⟨φ_k, ρ_k, hPk, hFk, hMk, _, hDk⟩ := hPrefOut k (Nat.zero_le k) (by omega)
+    obtain ⟨φ_k, ρ_k, hβk, hPk, hFk, hMk, _, hDk⟩ := hPrefOut k (Nat.zero_le k) (by omega)
     have hΔk_eq :
         (splitTele0 (p := k) (q := 0 + xs.length - k) (((.nil : Metalean.Ctx L.ζ L.ps.length 0 0) ++ Δ_out).castEnd (by omega))).1 =
         (splitTele0 (p := k) (q := np - k) (Δ_params.castEnd (by omega))).1 := by
@@ -3012,12 +3063,12 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     obtain ⟨hDk1, hDk2⟩ := hDk (by omega)
     rw [hΔk_eq] at hPk hDk1
     rw [hEntryEq] at hDk1 hDk2
-    refine ⟨φ_k, ρ_k, hPk, hFk, fun j hj xj hcj => ?_, ?_, ?_⟩
+    refine ⟨φ_k, ρ_k, hβk, hPk, hFk, fun j hj xj hcj => ?_, ?_, ?_⟩
     · simpa using hMk j hj xj hcj
     · simpa using hDk1
     · simpa using hDk2
-  refine ⟨xs, hLen, Δ_params, Δ_idx, φ_params, ρ_params, lv, ty',
-    hSplitWF.1, hSplitWF.2, hPartP, hFreeP,
+  refine ⟨Δ_params, Δ_idx, φ_params, ρ_params, lv, ty',
+    hSplitWF.1, hSplitWF.2, hβP, hPartP, hFreeP,
     fun k hk xi hci => by simpa using hMapP k hk xi hci,
     hBfs, hBindersP, hLvDen, hTyD, hTyP, ?_⟩
   rwa [← hCastPi, ← hSplitEq] at hTyPi
@@ -3725,7 +3776,8 @@ private theorem splitTele0_snoc_last {ζ : Sigs} {ℓ np : Nat}
   exact hAux (by omega) (by omega)
 
 /-- Build `CtxEquiv E Δ₁ Δ₀` from pointwise `TypeEq` along two well-formed `np`-binder parameter
-telescopes (used to unify every mutual family `s > 0`'s parameter telescope with family `0`'s
+telescopes, passing the already-established shorter-prefix equivalence `CtxEquiv E p₁ p₀` into
+each step (used to unify every mutual family `s > 0`'s parameter telescope with family `0`'s
 shared `I.params`, transporting each family's index telescope onto `I.params`). -/
 theorem ctxEquiv_of_pointwise_typeEq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
     ∀ {np : Nat} (Δ₁ Δ₀ : Metalean.Ctx ζ ℓ 0 np),
@@ -3735,12 +3787,13 @@ theorem ctxEquiv_of_pointwise_typeEq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
           (splitTele0 (p := k) (q := np - k) (Δ₀.castEnd (by omega))).1 = p₀ →
           Metalean.Ctx.entry Δ₁ (Nat.zero_le k) hk = A₁ →
           Metalean.Ctx.entry Δ₀ (Nat.zero_le k) hk = A₀ →
+          CtxEquiv E p₁ p₀ →
           E[p₀] ⊢ A₁ ≡ A₀ typ) →
       CtxEquiv E Δ₁ Δ₀
   | 0, .nil, .nil, _ => .nil
   | np + 1, .snoc Δ₁' A₁, .snoc Δ₀' A₀, hpw => by
     have hpre : CtxEquiv E Δ₁' Δ₀' :=
-      ctxEquiv_of_pointwise_typeEq Δ₁' Δ₀' fun k hk p₁ p₀ B₁ B₀ hp₁ hp₀ hB₁ hB₀ => by
+      ctxEquiv_of_pointwise_typeEq Δ₁' Δ₀' fun k hk p₁ p₀ B₁ B₀ hp₁ hp₀ hB₁ hB₀ hpre_k => by
         have hk' : k < np + 1 := Nat.lt_succ_of_lt hk
         have hstep := hpw k hk'
           (splitTele0 (p := k) (q := np + 1 - k) ((Tele.snoc Δ₁' A₁).castEnd (by omega))).1
@@ -3754,8 +3807,9 @@ theorem ctxEquiv_of_pointwise_typeEq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
           intro Δ' A
           change (if h : k = np then _ else Metalean.Ctx.entry Δ' (Nat.zero_le k) hk) = _
           simp [Nat.ne_of_lt hk]
-        rw [splitTele0_snoc_lt hk Δ₀' A₀, hp₀, hEntrySnoc Δ₁' A₁, hEntrySnoc Δ₀' A₀, hB₁, hB₀] at hstep
-        exact hstep
+        rw [splitTele0_snoc_lt hk Δ₁' A₁, splitTele0_snoc_lt hk Δ₀' A₀, hp₁, hp₀,
+          hEntrySnoc Δ₁' A₁, hEntrySnoc Δ₀' A₀, hB₁, hB₀] at hstep
+        exact hstep hpre_k
     have hLast : E[Δ₀'] ⊢ A₁ ≡ A₀ typ := by
       have hstep := hpw np (Nat.lt_succ_self np)
         (splitTele0 (p := np) (q := np + 1 - np) ((Tele.snoc Δ₁' A₁).castEnd (by omega))).1
@@ -3766,13 +3820,14 @@ theorem ctxEquiv_of_pointwise_typeEq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
       have hEntryLast : ∀ (Δ' : Metalean.Ctx ζ ℓ 0 np) (A : Expr ζ ℓ np),
           Metalean.Ctx.entry (Tele.snoc Δ' A) (Nat.zero_le np) (Nat.lt_succ_self np) = A := by
         intro Δ' A; unfold Metalean.Ctx.entry; simp
-      rw [splitTele0_snoc_last Δ₀' A₀, hEntryLast Δ₁' A₁, hEntryLast Δ₀' A₀] at hstep
-      exact hstep
+      rw [splitTele0_snoc_last Δ₁' A₁, splitTele0_snoc_last Δ₀' A₀,
+        hEntryLast Δ₁' A₁, hEntryLast Δ₀' A₀] at hstep
+      exact hstep hpre
     exact .snoc hpre (typeEq_ctxEquiv_toLeft hpre hLast)
 
 /-- Left-context variant of `ctxEquiv_of_pointwise_typeEq`: builds `CtxEquiv E Δ₁ Δ₀` directly from
-pointwise `TypeEq` judgments in the prefixes of `Δ₁` (which is the exact context in which
-`paramCert_to_typeEq` runs on a mutual family `s > 0`'s parameter telescope). -/
+pointwise `TypeEq` judgments in the prefixes of `Δ₁`, passing `CtxEquiv E p₁ p₀` into each step
+(matching `paramCert_to_typeEq` on a mutual family `s > 0`'s parameter telescope). -/
 theorem ctxEquiv_of_pointwise_typeEq_left {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
     ∀ {np : Nat} (Δ₁ Δ₀ : Metalean.Ctx ζ ℓ 0 np),
       (∀ (k : Nat) (hk : k < np),
@@ -3781,12 +3836,13 @@ theorem ctxEquiv_of_pointwise_typeEq_left {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
           (splitTele0 (p := k) (q := np - k) (Δ₀.castEnd (by omega))).1 = p₀ →
           Metalean.Ctx.entry Δ₁ (Nat.zero_le k) hk = A₁ →
           Metalean.Ctx.entry Δ₀ (Nat.zero_le k) hk = A₀ →
+          CtxEquiv E p₁ p₀ →
           E[p₁] ⊢ A₁ ≡ A₀ typ) →
       CtxEquiv E Δ₁ Δ₀
   | 0, .nil, .nil, _ => .nil
   | np + 1, .snoc Δ₁' A₁, .snoc Δ₀' A₀, hpw => by
     have hpre : CtxEquiv E Δ₁' Δ₀' :=
-      ctxEquiv_of_pointwise_typeEq_left Δ₁' Δ₀' fun k hk p₁ p₀ B₁ B₀ hp₁ hp₀ hB₁ hB₀ => by
+      ctxEquiv_of_pointwise_typeEq_left Δ₁' Δ₀' fun k hk p₁ p₀ B₁ B₀ hp₁ hp₀ hB₁ hB₀ hpre_k => by
         have hk' : k < np + 1 := Nat.lt_succ_of_lt hk
         have hstep := hpw k hk'
           (splitTele0 (p := k) (q := np + 1 - k) ((Tele.snoc Δ₁' A₁).castEnd (by omega))).1
@@ -3800,8 +3856,9 @@ theorem ctxEquiv_of_pointwise_typeEq_left {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
           intro Δ' A
           change (if h : k = np then _ else Metalean.Ctx.entry Δ' (Nat.zero_le k) hk) = _
           simp [Nat.ne_of_lt hk]
-        rw [splitTele0_snoc_lt hk Δ₁' A₁, hp₁, hEntrySnoc Δ₁' A₁, hEntrySnoc Δ₀' A₀, hB₁, hB₀] at hstep
-        exact hstep
+        rw [splitTele0_snoc_lt hk Δ₁' A₁, splitTele0_snoc_lt hk Δ₀' A₀, hp₁, hp₀,
+          hEntrySnoc Δ₁' A₁, hEntrySnoc Δ₀' A₀, hB₁, hB₀] at hstep
+        exact hstep hpre_k
     have hLast : E[Δ₁'] ⊢ A₁ ≡ A₀ typ := by
       have hstep := hpw np (Nat.lt_succ_self np)
         (splitTele0 (p := np) (q := np + 1 - np) ((Tele.snoc Δ₁' A₁).castEnd (by omega))).1
@@ -3812,8 +3869,9 @@ theorem ctxEquiv_of_pointwise_typeEq_left {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
       have hEntryLast : ∀ (Δ' : Metalean.Ctx ζ ℓ 0 np) (A : Expr ζ ℓ np),
           Metalean.Ctx.entry (Tele.snoc Δ' A) (Nat.zero_le np) (Nat.lt_succ_self np) = A := by
         intro Δ' A; unfold Metalean.Ctx.entry; simp
-      rw [splitTele0_snoc_last Δ₁' A₁, hEntryLast Δ₁' A₁, hEntryLast Δ₀' A₀] at hstep
-      exact hstep
+      rw [splitTele0_snoc_last Δ₁' A₁, splitTele0_snoc_last Δ₀' A₀,
+        hEntryLast Δ₁' A₁, hEntryLast Δ₀' A₀] at hstep
+      exact hstep hpre
     exact .snoc hpre hLast
 
 private theorem teleWF_entry_typed {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {P : Level ℓ → Prop} :
@@ -3867,6 +3925,7 @@ theorem mutual_params_ctxEquiv {W : World} {g : GenContextC} {T : LocalTable} {�
       let Δ_pre : Metalean.Ctx L.ζ L.ps.length 0 k :=
         (splitTele0 (p := k) (q := np - k) (Δ_params₁.castEnd (by omega))).1
       ∃ (φ_k : U32 → Option (Var k)) (ρ_k : VarMap L.ζ L.ps.length k),
+        RigidDomBelow ρ_k.rigid d ∧
         LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) ∧
         FreeMapAgrees ρ_k.loc φ_k Subst.id ∧
         (∀ j (hj : j < k) (xj : U32),
@@ -3879,13 +3938,16 @@ theorem mutual_params_ctxEquiv {W : World} {g : GenContextC} {T : LocalTable} {�
     (hParamReused : ∀ k (hk : k < np),
       let Δ_pre : Metalean.Ctx L.ζ L.ps.length 0 k :=
         (splitTele0 (p := k) (q := np - k) (Δ_params₁.castEnd (by omega))).1
+      let Δ_pre₀ : Metalean.Ctx L.ζ L.ps.length 0 k :=
+        (splitTele0 (p := k) (q := np - k) (Δ_params₀.castEnd (by omega))).1
       ∀ (φ_k : U32 → Option (Var k)) (ρ_k : VarMap L.ζ L.ps.length k),
+        CtxEquiv L.E Δ_pre Δ_pre₀ →
+        RigidDomBelow ρ_k.rigid d →
         LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) →
         FreeMapAgrees ρ_k.loc φ_k Subst.id →
         (∀ j (hj : j < k) (xj : U32),
           arenaCell en.t.scope.nodes (xs₁[j]'(by omega)).1.val = some (.Free xj) →
           φ_k xj = some ⟨j, hj⟩ ∧ ρ_k.loc xj.val = some (.var ⟨j, hj⟩)) →
-        RigidDomBelow ρ_k.rigid d ∧
         (∀ i, i < k → Avoids W (xs₁[k]'(by omega)).2 i) ∧
         ParamCert W T Δ en (xs₁[k]'(by omega)).2 (xs₁[k]'(by omega)).1 ∧
         ∀ (idx pt : U32) (o : Option U32),
@@ -3902,11 +3964,11 @@ theorem mutual_params_ctxEquiv {W : World} {g : GenContextC} {T : LocalTable} {�
     TeleWF L.E (fun _ => True) Δ_params₀ Δ_idx₁ := by
   have hEq : CtxEquiv L.E Δ_params₁ Δ_params₀ := by
     refine ctxEquiv_of_pointwise_typeEq_left Δ_params₁ Δ_params₀ ?_
-    intro k hk p₁ p₀ A₁ A₀ hp₁ hp₀ hA₁ hA₀
+    intro k hk p₁ p₀ A₁ A₀ hp₁ hp₀ hA₁ hA₀ hpre_k
     subst hp₁ hp₀ hA₁ hA₀
     obtain ⟨hΓk, u₁, _, hA₁ty⟩ := teleWF_entry_typed hWF₁ k hk
-    obtain ⟨φ_k, ρ_k, hPk, hFk, hMk, hDk, hPTk⟩ := hBinders₁ k hk
-    obtain ⟨hβk, havA, hpc, hLocTy⟩ := hParamReused k hk φ_k ρ_k hPk hFk hMk
+    obtain ⟨φ_k, ρ_k, hβk, hPk, hFk, hMk, hDk, hPTk⟩ := hBinders₁ k hk
+    obtain ⟨havA, hpc, hLocTy⟩ := hParamReused k hk φ_k ρ_k hpre_k hβk hPk hFk hMk
     have hteq := paramCert_to_typeEq hkm hpc L d _ ρ_k (varTele _) φ_k Subst.id
       hΓk (envTyped_id hΓk) hβk hPk (fun fv v hfv => hFk.1 fv v hfv) havA
       (Metalean.Ctx.entry Δ_params₁ (Nat.zero_le k) hk) u₁ hDk hPTk
@@ -3919,71 +3981,133 @@ theorem mutual_params_ctxEquiv {W : World} {g : GenContextC} {T : LocalTable} {�
     simpa [Expr.subst_id] using hteq
   exact ⟨hEq, teleWF_ctxEquiv_transport hEq hIdxWF₁⟩
 
-/-! ### 3b. Constructor & Positivity Telescope Bridges (`PosSteps` / `CtorTele` → `TeleWF`) -/
+/-! ### 3b. Constructor & Positivity Telescope Bridges (`PosStepsTracked` / `CtorTele` → `TeleWF`) -/
 
-/-- **Positivity-walk bridge (`Positive.PosSteps` → `Metalean.TeleWF` + `TypeEq`):** walks an
-accepted `PosSteps` derivation from a well-typed constructor field type `e'` in `E[Γ]`, turning
-every `expose` step (source β/ζ/δ) via `hExpose` and every `peel` step (`.pi A B` with
-`Avoid A ∧ Indep A ∧ Unannotates A A1`) into a `Metalean` telescope `Δ_rec` with
-`TeleWF E (fun _ => True) Γ Δ_rec`, residual expression `r'` denoting `raw'`, and
-`E[Γ] ⊢ e' ≡ Δ_rec.pi r' typ`. Feeds directly into `InductiveSoundness.inductiveBlockWF_of_famAx`'s
-`hrecTele` obligation. -/
+/-- Handle-carrying positivity walk mirroring `Positive.PosSteps`: scopes head-contraction
+(`expose`) and Π-peeling (`peel`) obligations strictly to the concrete arena handles constructed
+along the walk, without imposing global arena-wide `maxBound ≤ 1` or universal handle existence. -/
+inductive PosStepsTracked {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+    (B : BindingTable E pre)
+    (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
+    (rows : U32 → Option env.Decl) (ps : List U32) (hnodup : ps.Nodup)
+    (Avoid Indep : RawTerm → Prop) :
+    U32 → RawTerm → List (U32 × RawTerm) → U32 → RawTerm → Prop where
+  | refl {e : U32} {r : RawTerm} (hR : RawTermDenotes nodes e r) :
+      PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep e r List.nil e r
+  | expose {e1 e2 ef : U32} {r1 r2 rf : RawTerm} {qs : List (U32 × RawTerm)}
+      (hR1 : RawTermDenotes nodes e1 r1)
+      (hR2 : RawTermDenotes nodes e2 r2)
+      (hexp : ExposeStep nodes levels rows r1 r2)
+      (hDefEq : ∀ {m : Nat} (Γm : Metalean.Ctx ζ ps.length 0 m) (φm : U32 → Option (Var m))
+        (e1' : Expr ζ ps.length m) (u1 : Level ps.length),
+        (E[Γm] ⊢ ok) →
+        ExprDenotes E .all B nodes levels ps hnodup (varTele Γm) φm e1 e1' →
+        ExprProjTeleOK E B nodes e1 e1' →
+        (E[Γm] ⊢ e1' : .sort u1) →
+        ∃ (e2' : Expr ζ ps.length m) (u2 : Level ps.length),
+          ExprDenotes E .all B nodes levels ps hnodup (varTele Γm) φm e2 e2' ∧
+          ExprProjTeleOK E B nodes e2 e2' ∧
+          (E[Γm] ⊢ e2' : .sort u2) ∧
+          (E[Γm] ⊢ e1' ≡ e2' typ))
+      (hrest : PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep e2 r2 qs ef rf) :
+      PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep e1 r1 qs ef rf
+  | peel {e a b e_open ef : U32} {rA rA1 rB rf : RawTerm} {xi : U32} {qs : List (U32 × RawTerm)}
+      (hc : nodes e.val = some (.Pi a b))
+      (hRA : RawTermDenotes nodes a rA)
+      (hRB : RawTermDenotes nodes b rB)
+      (hmbB : rB.maxBound ≤ 1)
+      (hRopen : RawTermDenotes nodes e_open (rB.substOne (.free xi) 0))
+      (hAv : Avoid rA) (hInd : Indep rA)
+      (hUn : ∃ unary binary, Unannotates unary binary rA rA1)
+      (hrest : PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep
+        e_open (rB.substOne (.free xi) 0) qs ef rf) :
+      PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep e (.pi rA rB) ((xi, rA1) :: qs) ef rf
+
+/-- Every `PosStepsTracked` walk forgets to a `Positive.PosSteps` walk and preserves `RawTermDenotes`
+at its residual handle `ef`. -/
+theorem PosStepsTracked.toPosSteps {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {rows : U32 → Option env.Decl} {ps : List U32} {hnodup : ps.Nodup}
+    {Avoid Indep : RawTerm → Prop}
+    {e ef : U32} {r rf : RawTerm} {qs : List (U32 × RawTerm)}
+    (h : PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep e r qs ef rf) :
+    PosSteps nodes levels rows Avoid Indep r qs rf ∧ RawTermDenotes nodes ef rf := by
+  induction h with
+  | refl hR => exact ⟨.refl, hR⟩
+  | expose _ _ hexp _ _ ih => exact ⟨.expose hexp ih.1, ih.2⟩
+  | peel _ _ _ _ _ hAv hInd hUn _ ih => exact ⟨.peel hAv hInd hUn ih.1, ih.2⟩
+
+/-- **Positivity-walk bridge (`PosStepsTracked` → `Metalean.TeleWF` + `TypeEq` + `Avoid`/`Indep`):**
+walks an accepted `PosStepsTracked` derivation from a well-typed constructor field type `e'` in
+`E[Γ]`, producing a `Metalean` telescope `Δ_rec` with `TeleWF E (fun _ => True) Γ Δ_rec`,
+the exact free-variable map `φF` on `qs` and outside `qs`, per-binder `Avoid` / `Indep` /
+`Unannotates` / `ExprDenotes` correspondence on every binder of `Δ_rec`, residual expression `ef'`
+denoting `ef` (`raw'`), and `E[Γ] ⊢ e' ≡ Δ_rec.pi ef' typ`. -/
 theorem posSteps_to_recField {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop}
     {ps : List U32} {hnodup : ps.Nodup}
-    {raw raw' : RawTerm} {qs : List (U32 × RawTerm)}
-    (hps : PosSteps nodes levels rows Avoid Indep raw qs raw') :
+    {e ef : U32} {raw raw' : RawTerm} {qs : List (U32 × RawTerm)}
+    (hps : PosStepsTracked E B nodes levels rows ps hnodup Avoid Indep e raw qs ef raw') :
     ∀ {n : Nat} (Γ : Metalean.Ctx ζ ps.length 0 n) (φ : U32 → Option (Var n))
-      (e : U32) (e' : Expr ζ ps.length n) (u : Level ps.length),
+      (e' : Expr ζ ps.length n) (u : Level ps.length),
       (E[Γ] ⊢ ok) →
-      RawTermDenotes nodes e raw →
       ExprDenotes E .all B nodes levels ps hnodup (varTele Γ) φ e e' →
       ExprProjTeleOK E B nodes e e' →
       (E[Γ] ⊢ e' : .sort u) →
       (∀ (k : Nat) (hk : k < qs.length),
         φ (qs[k]'hk).1 = none ∧
         ∀ (j : Nat) (hj : j < k), (qs[j]'(Nat.lt_trans hj hk)).1 ≠ (qs[k]'hk).1) →
-      (∀ {m : Nat} (Γm : Metalean.Ctx ζ ps.length 0 m) (φm : U32 → Option (Var m))
-        (e1 : U32) (r1 r2 : RawTerm) (e1' : Expr ζ ps.length m) (u1 : Level ps.length),
-        (E[Γm] ⊢ ok) →
-        ExposeStep nodes levels rows r1 r2 →
-        RawTermDenotes nodes e1 r1 →
-        ExprDenotes E .all B nodes levels ps hnodup (varTele Γm) φm e1 e1' →
-        ExprProjTeleOK E B nodes e1 e1' →
-        (E[Γm] ⊢ e1' : .sort u1) →
-        ∃ (e2 : U32) (e2' : Expr ζ ps.length m) (u2 : Level ps.length),
-          RawTermDenotes nodes e2 r2 ∧
-          ExprDenotes E .all B nodes levels ps hnodup (varTele Γm) φm e2 e2' ∧
-          ExprProjTeleOK E B nodes e2 e2' ∧
-          (E[Γm] ⊢ e2' : .sort u2) ∧
-          (E[Γm] ⊢ e1' ≡ e2' typ)) →
-      (∀ {rB : RawTerm} {xi : U32},
-        (∃ eB, RawTermDenotes nodes eB rB) →
-        rB.maxBound ≤ 1 ∧ ∃ e_open : U32, RawTermDenotes nodes e_open (rB.substOne (.free xi) 0)) →
-      ∃ (Δ_rec : Metalean.Ctx ζ ps.length n (n + qs.length))
+      ∃ (doms : List U32) (hdoms : doms.length = qs.length)
+        (rAs : List RawTerm) (hrAs : rAs.length = qs.length)
+        (Δ_rec : Metalean.Ctx ζ ps.length n (n + qs.length))
         (φF : U32 → Option (Var (n + qs.length)))
-        (ef : U32) (ef' : Expr ζ ps.length (n + qs.length)) (uf : Level ps.length),
+        (ef' : Expr ζ ps.length (n + qs.length)) (uf : Level ps.length),
         TeleWF E (fun _ => True) Γ Δ_rec ∧
+        (∀ (k : Nat) (hk : k < qs.length),
+          φF (qs[k]'hk).1 = some ⟨n + k, by omega⟩) ∧
+        (∀ (fv : U32),
+          (∀ (k : Nat) (hk : k < qs.length), (qs[k]'hk).1 ≠ fv) →
+          φF fv = liftFreeN qs.length φ fv) ∧
+        (∀ (k : Nat) (hk : k < qs.length),
+          let Δ_pre : Metalean.Ctx ζ ps.length 0 (n + k) :=
+            (splitTele0 (p := n + k) (q := qs.length - k) ((Γ ++ Δ_rec).castEnd (by omega))).1
+          RawTermDenotes nodes (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
+          Avoid (rAs[k]'(by omega)) ∧
+          Indep (rAs[k]'(by omega)) ∧
+          (∃ unary binary, Unannotates unary binary (rAs[k]'(by omega)) (qs[k]'hk).2) ∧
+          ∃ (φ_k : U32 → Option (Var (n + k))),
+            (∀ (j : Nat) (hj : j < k), φ_k (qs[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
+            (∀ (fv : U32),
+              (∀ (j : Nat) (hj : j < k), (qs[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
+              φ_k fv = liftFreeN k φ fv) ∧
+            ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_pre) φ_k
+              (doms[k]'(by omega)) (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega)) ∧
+            ExprProjTeleOK E B nodes (doms[k]'(by omega))
+              (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega))) ∧
         RawTermDenotes nodes ef raw' ∧
         ExprDenotes E .all B nodes levels ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
         ExprProjTeleOK E B nodes ef ef' ∧
         (E[Γ ++ Δ_rec] ⊢ ef' : .sort uf) ∧
         (E[Γ] ⊢ e' ≡ Δ_rec.pi ef' typ) := by
   induction hps with
-  | refl =>
-    intro n Γ φ e e' u _ hR hD hP hTy _ _ _
-    exact ⟨.nil, φ, e, e', u, .nil, hR, hD, hP, hTy, TypeEq.ofDefEq hTy⟩
-  | expose hexp _ ih =>
-    intro n Γ φ e e' u hΓ hR hD hP hTy hfresh hExpose hOpen
-    obtain ⟨e2, e2', u2, hR2, hD2, hP2, hTy2, hEq12⟩ := hExpose Γ φ e _ _ e' u hΓ hexp hR hD hP hTy
-    obtain ⟨Δ_rec, φF, ef, ef', uf, hWF, hRf, hDf, hPf, hTyf, hEq2⟩ :=
-      ih Γ φ e2 e2' u2 hΓ hR2 hD2 hP2 hTy2 hfresh hExpose hOpen
-    exact ⟨Δ_rec, φF, ef, ef', uf, hWF, hRf, hDf, hPf, hTyf, hEq12.trans hEq2⟩
-  | @peel rA rA1 rB rEnd xi qs' _ _ _ _ ih =>
-    intro n Γ φ e e' u hΓ hR hD hP hTy hfresh hExpose hOpen
-    cases hR with | pi hc hRA hRB =>
+  | refl hR =>
+    intro n Γ φ e' u _ hD hP hTy _
+    exact ⟨[], rfl, [], rfl, .nil, φ, e', u, .nil,
+      fun _ hk => absurd hk (Nat.not_lt_zero _),
+      fun _ _ => rfl,
+      fun _ hk => absurd hk (Nat.not_lt_zero _),
+      hR, hD, hP, hTy, TypeEq.ofDefEq hTy⟩
+  | expose _ _ _ hDefEq _ ih =>
+    intro n Γ φ e' u hΓ hD hP hTy hfresh
+    obtain ⟨e2', u2, hD2, hP2, hTy2, hEq12⟩ := hDefEq Γ φ e' u hΓ hD hP hTy
+    obtain ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF, ef', uf, hWF, hMap, hOut, hBind, hRf, hDf, hPf, hTyf, hEq2⟩ :=
+      ih Γ φ e2' u2 hΓ hD2 hP2 hTy2 hfresh
+    exact ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF, ef', uf, hWF, hMap, hOut, hBind, hRf, hDf, hPf, hTyf, hEq12.trans hEq2⟩
+  | @peel e a b e_open ef rA rA1 rB rEnd xi qs' hc hRA hRB hmbB hRopen hAv hInd hUn _ ih =>
+    intro n Γ φ e' u hΓ hD hP hTy hfresh
     cases hD with
     | @pi _ _ _ _ _ _ _ A B' hc' hAD hBD =>
       rw [hc] at hc'; cases hc'
@@ -3994,25 +4118,29 @@ theorem posSteps_to_recField {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.a
         have hΓA : E[Γ.snoc A] ⊢ ok := hΓ.snoc ⟨uA, hA⟩
         obtain ⟨hxiFresh, _⟩ := hfresh 0 (Nat.zero_lt_succ _)
         simp only [List.getElem_cons_zero] at hxiFresh
-        obtain ⟨hmbB, e_open, hRopen⟩ := hOpen (rB := rB) (xi := xi) ⟨_, hRB⟩
         obtain ⟨hOpenD, hOpenP⟩ :=
           exprDenotes_substOne_free hxiFresh hBD hBP hRB hmbB hRopen
+        have hxiNotInRest : ∀ (k : Nat) (hk : k < qs'.length), (qs'[k]'hk).1 ≠ xi := by
+          intro k hk
+          obtain ⟨_, hdisjk⟩ := hfresh (k + 1) (Nat.succ_lt_succ hk)
+          have h0 := hdisjk 0 (Nat.zero_lt_succ k)
+          simp only [List.getElem_cons_zero, List.getElem_cons_succ] at h0
+          exact Ne.symm h0
         have hfreshRest : ∀ (k : Nat) (hk : k < qs'.length),
             extendFree φ xi (qs'[k]'hk).1 = none ∧
             ∀ (j : Nat) (hj : j < k), (qs'[j]'(Nat.lt_trans hj hk)).1 ≠ (qs'[k]'hk).1 := by
           intro k hk
           obtain ⟨hφk, hdisjk⟩ := hfresh (k + 1) (Nat.succ_lt_succ hk)
           simp only [List.getElem_cons_succ] at hφk
-          have hne0 : xi ≠ (qs'[k]'hk).1 := by
-            have h0 := hdisjk 0 (Nat.zero_lt_succ k)
-            simpa only [List.getElem_cons_zero, List.getElem_cons_succ] using h0
+          have hne0 := hxiNotInRest k hk
           refine ⟨?_, fun j hj => by
             have hj' := hdisjk (j + 1) (Nat.succ_lt_succ hj)
             simpa only [List.getElem_cons_succ] using hj'⟩
-          simp [extendFree, Ne.symm hne0, liftFree, hφk]
-        obtain ⟨Δ_rest, φF, ef, ef', uf, hWFrest, hRf, hDf, hPf, hTyf, hEqRest⟩ :=
-          ih (Γ.snoc A) (extendFree φ xi) e_open B' uB hΓA hRopen
-            (by simpa [varTele] using hOpenD) hOpenP hB hfreshRest hExpose hOpen
+          simp [extendFree, hne0, liftFree, hφk]
+        obtain ⟨doms', hdoms', rAs', hrAs', Δ_rest, φF, ef', uf, hWFrest, hMapRest, hOutRest, hBindRest,
+            hRf, hDf, hPf, hTyf, hEqRest⟩ :=
+          ih (Γ.snoc A) (extendFree φ xi) B' uB hΓA
+            (by simpa [varTele] using hOpenD) hOpenP hB hfreshRest
         let Δ_pre : Metalean.Ctx ζ ps.length n (n + 1 + qs'.length) :=
           ((.nil : Metalean.Ctx ζ ps.length n n).snoc A) ++ Δ_rest
         have hWFpre : TeleWF E (fun _ => True) Γ Δ_pre := teleWF_cons trivial hA hWFrest
@@ -4020,31 +4148,181 @@ theorem posSteps_to_recField {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.a
           dsimp only [Δ_pre]; rw [← Tele.append_assoc]; rfl
         have hPiPre : E[Γ] ⊢ .forallE A B' ≡ Δ_pre.pi ef' typ := by
           rw [ctx_pi_cons]; exact TypeEq.forallE_cod hA hEqRest
-        have hCast : ∀ (m : Nat) (hm : n + 1 + qs'.length = m),
-            ∃ (Δ_rec : Metalean.Ctx ζ ps.length n m)
+        have hMapPre : ∀ (k : Nat) (hk : k < ((xi, rA1) :: qs').length),
+            φF (((xi, rA1) :: qs')[k]'hk).1 = some ⟨n + k, by simp at hk; omega⟩ := by
+          intro k hk
+          cases k with
+          | zero =>
+            simp only [List.getElem_cons_zero]
+            rw [hOutRest xi hxiNotInRest]
+            have h1 : extendFree φ xi xi = some ⟨n, Nat.lt_succ_self n⟩ := by simp [extendFree]
+            rw [liftFreeN_apply, h1]
+            exact congrArg some (Fin.ext (by dsimp))
+          | succ k' =>
+            have hk' : k' < qs'.length := by simp at hk; omega
+            simp only [List.getElem_cons_succ]
+            rw [hMapRest k' hk']
+            exact congrArg some (Fin.ext (by dsimp; omega))
+        have hOutPre : ∀ (fv : U32),
+            (∀ (k : Nat) (hk : k < ((xi, rA1) :: qs').length), (((xi, rA1) :: qs')[k]'hk).1 ≠ fv) →
+            φF fv = (liftFreeN (((xi, rA1) :: qs').length) φ fv).map (fun v => v.cast (by simp; omega)) := by
+          intro fv hnot
+          have hne : fv ≠ xi := Ne.symm (hnot 0 (Nat.zero_lt_succ _))
+          have hnot' : ∀ k (hk : k < qs'.length), (qs'[k]'hk).1 ≠ fv :=
+            fun k hk => hnot (k + 1) (Nat.succ_lt_succ hk)
+          rw [hOutRest fv hnot', liftFreeN_extendFree_ne hne]
+          rfl
+        have hBindPre : ∀ (k : Nat) (hk : k < ((xi, rA1) :: qs').length),
+            let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
+              (splitTele0 (p := n + k) (q := ((xi, rA1) :: qs').length - k)
+                ((Γ ++ Δ_pre).castEnd (by simp at hk ⊢; omega))).1
+            RawTermDenotes nodes ((a :: doms')[k]'(by simp at hk ⊢; omega))
+              ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
+            Avoid ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
+            Indep ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
+            (∃ unary binary, Unannotates unary binary
+              ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
+            ∃ (φ_k : U32 → Option (Var (n + k))),
+              (∀ (j : Nat) (hj : j < k),
+                φ_k (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
+              (∀ (fv : U32),
+                (∀ (j : Nat) (hj : j < k), (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
+                φ_k fv = liftFreeN k φ fv) ∧
+              ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_k) φ_k
+                ((a :: doms')[k]'(by simp at hk ⊢; omega))
+                (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + k)) (by simp at hk; omega)) ∧
+              ExprProjTeleOK E B nodes ((a :: doms')[k]'(by simp at hk ⊢; omega))
+                (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + k)) (by simp at hk; omega)) := by
+          intro k hk
+          cases k with
+          | zero =>
+            simp only [Nat.add_zero, List.getElem_cons_zero]
+            have hΔ0 : (splitTele0 (p := n) (q := ((xi, rA1) :: qs').length - 0)
+                ((Γ ++ Δ_pre).castEnd (by simp; omega))).1 = Γ := by
+              dsimp only [splitTele0]
+              rw [splitTele0Aux_fst_castEnd]
+              exact splitTele0Aux_fst_append_left Γ (by simp; omega) Δ_pre
+            have hEnt0 : Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le n) (by simp at hk; omega) = A := by
+              rw [hAppPre, entry_append_left (Γ.snoc A) Δ_rest (Nat.lt_succ_self n)]
+              exact Metalean.Ctx.entry_snoc_self Γ A (Nat.zero_le n) (Nat.lt_succ_self n)
+            refine ⟨hRA, hAv, hInd, hUn, φ, fun _ hj => absurd hj (Nat.not_lt_zero _),
+              fun _ _ => rfl, by rw [hΔ0, hEnt0]; exact hAD, by rw [hEnt0]; exact hAP⟩
+          | succ k' =>
+            have hk' : k' < qs'.length := by simp at hk; omega
+            obtain ⟨hRk, hAvk, hIndk, hUnk, φ_k', hMk', hOk', hDk', hPk'⟩ := hBindRest k' hk'
+            simp only [List.getElem_cons_succ]
+            have hpk : n + 1 + k' = n + (k' + 1) := by omega
+            have hTransfer : ∀ (p : Nat) (hp : n + 1 + k' = p) (hlt1 : p < n + 1 + qs'.length),
+                let Δ_p : Metalean.Ctx ζ ps.length 0 p :=
+                  (splitTele0 (p := p) (q := ((xi, rA1) :: qs').length - (k' + 1))
+                    ((Γ ++ Δ_pre).castEnd (by simp; omega))).1
+                ∃ (φ_k : U32 → Option (Var p)),
+                  (∀ (j : Nat) (hj : j < k' + 1),
+                    φ_k (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
+                  (∀ (fv : U32),
+                    (∀ (j : Nat) (hj : j < k' + 1), (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
+                    φ_k fv = (liftFreeN (k' + 1) φ fv).map (fun v => v.cast (by omega))) ∧
+                  ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_p) φ_k
+                    (doms'[k']'(by omega))
+                    (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt1) ∧
+                  ExprProjTeleOK E B nodes (doms'[k']'(by omega))
+                    (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt1) := by
+              intro p hp hlt1; subst hp
+              have hΔeq : (splitTele0 (p := n + 1 + k') (q := ((xi, rA1) :: qs').length - (k' + 1))
+                    ((Γ ++ Δ_pre).castEnd (by simp; omega))).1 =
+                  (splitTele0 (p := n + 1 + k') (q := qs'.length - k')
+                    ((Γ.snoc A ++ Δ_rest).castEnd (by omega))).1 := by
+                rw [hAppPre]
+                have hq : ((xi, rA1) :: qs').length - (k' + 1) = qs'.length - k' := by simp
+                dsimp only [splitTele0]
+                rw [splitTele0Aux_fst_castEnd, splitTele0Aux_fst_castEnd]
+                have hAux : ∀ {q₁ q₂ : Nat} (hq : q₁ = q₂)
+                    (h1 : n + 1 + qs'.length = n + 1 + k' + q₁)
+                    (h2 : n + 1 + qs'.length = n + 1 + k' + q₂),
+                    (splitTele0Aux (p := n + 1 + k') (q := q₁) h1 (Γ.snoc A ++ Δ_rest)).1 =
+                    (splitTele0Aux (p := n + 1 + k') (q := q₂) h2 (Γ.snoc A ++ Δ_rest)).1 := by
+                  intro q₁ q₂ hq _ _; subst hq; rfl
+                exact hAux hq (by omega) (by omega)
+              have hEntEq : Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + 1 + k')) hlt1 =
+                  Metalean.Ctx.entry (Γ.snoc A ++ Δ_rest) (Nat.zero_le (n + 1 + k')) hlt1 := by
+                rw [hAppPre]
+              refine ⟨φ_k', ?_, ?_, by rw [hΔeq, hEntEq]; exact hDk', by rw [hEntEq]; exact hPk'⟩
+              · intro j hj
+                cases j with
+                | zero =>
+                  simp only [List.getElem_cons_zero]
+                  have hnot : ∀ j' (hj' : j' < k'), (qs'[j']'(Nat.lt_trans hj' hk')).1 ≠ xi :=
+                    fun j' hj' => hxiNotInRest j' (Nat.lt_trans hj' hk')
+                  rw [hOk' xi hnot]
+                  have h1 : extendFree φ xi xi = some ⟨n, Nat.lt_succ_self n⟩ := by simp [extendFree]
+                  rw [liftFreeN_apply, h1]
+                  exact congrArg some (Fin.ext (by dsimp))
+                | succ j' =>
+                  simp only [List.getElem_cons_succ]
+                  rw [hMk' j' (Nat.lt_of_succ_lt_succ hj)]
+                  exact congrArg some (Fin.ext (by dsimp; omega))
+              · intro fv hnot
+                have hne : fv ≠ xi := Ne.symm (hnot 0 (Nat.zero_lt_succ _))
+                have hnot' : ∀ j' (hj' : j' < k'), (qs'[j']'(Nat.lt_trans hj' hk')).1 ≠ fv :=
+                  fun j' hj' => hnot (j' + 1) (Nat.succ_lt_succ hj')
+                rw [hOk' fv hnot', liftFreeN_extendFree_ne hne]
+            obtain ⟨φ_k, hMk, hOk, hDk, hPk⟩ := hTransfer (n + (k' + 1)) hpk (by simp at hk; omega)
+            refine ⟨hRk, hAvk, hIndk, hUnk, φ_k, hMk, fun fv hnot => by simpa using hOk fv hnot, hDk, hPk⟩
+        have hCast : ∀ (m : Nat) (hm : n + 1 + qs'.length = m) (hmlen : m = n + ((xi, rA1) :: qs').length),
+            ∃ (doms : List U32) (hdoms : doms.length = ((xi, rA1) :: qs').length)
+              (rAs : List RawTerm) (hrAs : rAs.length = ((xi, rA1) :: qs').length)
+              (Δ_rec : Metalean.Ctx ζ ps.length n m)
               (φF : U32 → Option (Var m))
-              (ef : U32) (ef' : Expr ζ ps.length m) (uf : Level ps.length),
+              (ef' : Expr ζ ps.length m) (uf : Level ps.length),
               TeleWF E (fun _ => True) Γ Δ_rec ∧
+              (∀ (k : Nat) (hk : k < ((xi, rA1) :: qs').length),
+                φF (((xi, rA1) :: qs')[k]'hk).1 = some ⟨n + k, by omega⟩) ∧
+              (∀ (fv : U32),
+                (∀ (k : Nat) (hk : k < ((xi, rA1) :: qs').length), (((xi, rA1) :: qs')[k]'hk).1 ≠ fv) →
+                φF fv = (liftFreeN (((xi, rA1) :: qs').length) φ fv).map (fun v => v.cast hmlen.symm)) ∧
+              (∀ (k : Nat) (hk : k < ((xi, rA1) :: qs').length),
+                let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
+                  (splitTele0 (p := n + k) (q := ((xi, rA1) :: qs').length - k)
+                    ((Γ ++ Δ_rec).castEnd (by omega))).1
+                RawTermDenotes nodes (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
+                Avoid (rAs[k]'(by omega)) ∧
+                Indep (rAs[k]'(by omega)) ∧
+                (∃ unary binary, Unannotates unary binary (rAs[k]'(by omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
+                ∃ (φ_k : U32 → Option (Var (n + k))),
+                  (∀ (j : Nat) (hj : j < k),
+                    φ_k (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
+                  (∀ (fv : U32),
+                    (∀ (j : Nat) (hj : j < k), (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
+                    φ_k fv = liftFreeN k φ fv) ∧
+                  ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_k) φ_k
+                    (doms[k]'(by omega)) (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega)) ∧
+                  ExprProjTeleOK E B nodes (doms[k]'(by omega))
+                    (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega))) ∧
               RawTermDenotes nodes ef rEnd ∧
               ExprDenotes E .all B nodes levels ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
               ExprProjTeleOK E B nodes ef ef' ∧
               (E[Γ ++ Δ_rec] ⊢ ef' : .sort uf) ∧
               (E[Γ] ⊢ .forallE A B' ≡ Δ_rec.pi ef' typ) := by
-          intro m hm; subst hm
-          exact ⟨Δ_pre, φF, ef, ef', uf, hWFpre, hRf, hAppPre ▸ hDf, hPf, hAppPre ▸ hTyf, hPiPre⟩
-        exact hCast (n + ((xi, rA1) :: qs').length) (by simp; omega)
+          intro m hm hmlen; subst hm
+          exact ⟨a :: doms', by simp [hdoms'], rA :: rAs', by simp [hrAs'], Δ_pre, φF, ef', uf,
+            hWFpre, hMapPre, hOutPre, hBindPre, hRf, hAppPre ▸ hDf, hPf, hAppPre ▸ hTyf, hPiPre⟩
+        obtain ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF', ef'', uf', h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ :=
+          hCast (n + ((xi, rA1) :: qs').length) (by simp; omega) rfl
+        refine ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF', ef'', uf', h3, h4, ?_, h6, h7, h8, h9, h10, h11⟩
+        intro fv hnot
+        simpa using h5 fv hnot
       | const hcp | natLit hcp | strLit hcp => rw [hc] at hcp; cases hcp
     | bound _ hc' | free hc' _ | sort hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
     | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
       rw [hc] at hc'; cases hc'
 
-/-- **Constructor-telescope bridge (`Ctors.CtorTele` → `Metalean.TeleWF` + `TypeEq`):**
-unconditionally converts an accepted syntactic `CtorTele` walk on a well-typed constructor type `e'`
-into a `Metalean` telescope `Δ_ctor : Ctx ζ ps.length n (n + xs.length)` with
-`TeleWF E (fun _ => True) Γ Δ_ctor`, residual target `ef'` denoting `ef` under
-`liftFreeN xs.length φ`, and `E[Γ] ⊢ e' ≡ Δ_ctor.pi ef' typ`. Combined with `levelOK_of_fieldCert`
-and `posSteps_to_recField`, this directly supplies the constructor field and target obligations of
-`InductiveSoundness.inductiveBlockWF_of_famAx`. -/
+/-- **Constructor-telescope bridge (`Ctors.CtorTele` → `Metalean.TeleWF` + `TypeEq` + Per-Binder
+Correspondence):** unconditionally converts an accepted syntactic `CtorTele` walk on a well-typed
+constructor type `e'` into a `Metalean` telescope `Δ_ctor : Ctx ζ ps.length n (n + xs.length)` with
+`TeleWF E (fun _ => True) Γ Δ_ctor`, per-binder peeled domain handles `doms` and step states
+`states` denoting directly to `Metalean.Ctx.entry (Γ ++ Δ_ctor) (n + k)` under `liftFreeN k φ`,
+residual target `ef'` denoting `ef` under `liftFreeN xs.length φ`, and
+`E[Γ] ⊢ e' ≡ Δ_ctor.pi ef' typ`. -/
 theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
@@ -4058,9 +4336,21 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
       ExprDenotes E .all B nodes levels ps hnodup (varTele Γ) φ e e' →
       ExprProjTeleOK E B nodes e e' →
       (E[Γ] ⊢ e' : .sort u) →
-      ∃ (Δ_ctor : Metalean.Ctx ζ ps.length n (n + xs.length))
+      ∃ (doms : List U32) (hdoms : doms.length = xs.length)
+        (states : List σ) (hst : states.length = xs.length + 1)
+        (Δ_ctor : Metalean.Ctx ζ ps.length n (n + xs.length))
         (ef' : Expr ζ ps.length (n + xs.length)) (uf : Level ps.length),
+        states[0]'(by omega) = s₀ ∧
+        states[xs.length]'(by omega) = sF ∧
         TeleWF E (fun _ => True) Γ Δ_ctor ∧
+        (∀ (k : Nat) (hk : k < xs.length),
+          let Δ_pre : Metalean.Ctx ζ ps.length 0 (n + k) :=
+            (splitTele0 (p := n + k) (q := xs.length - k) ((Γ ++ Δ_ctor).castEnd (by omega))).1
+          P (states[k]'(by omega)) (doms[k]'(by omega)) (xs[k]'hk) (states[k + 1]'(by omega)) ∧
+          ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_pre) (liftFreeN k φ)
+            (doms[k]'(by omega)) (Metalean.Ctx.entry (Γ ++ Δ_ctor) (Nat.zero_le (n + k)) (by omega)) ∧
+          ExprProjTeleOK E B nodes (doms[k]'(by omega))
+            (Metalean.Ctx.entry (Γ ++ Δ_ctor) (Nat.zero_le (n + k)) (by omega))) ∧
         ExprDenotes E .all B nodes levels ps hnodup (varTele (Γ ++ Δ_ctor)) (liftFreeN xs.length φ) ef ef' ∧
         ExprProjTeleOK E B nodes ef ef' ∧
         (E[Γ ++ Δ_ctor] ⊢ ef' : .sort uf) ∧
@@ -4068,8 +4358,10 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
   induction hct with
   | stop _ _ =>
     intro n Γ φ e' u _ hD hP hTy
-    exact ⟨.nil, e', u, .nil, hD, hP, hTy, TypeEq.ofDefEq hTy⟩
-  | @pi s s' s'' e a b x ef xs' hc _ _ ih =>
+    exact ⟨[], rfl, [_], rfl, .nil, e', u, rfl, rfl, .nil,
+      fun _ hk => absurd hk (Nat.not_lt_zero _),
+      hD, hP, hTy, TypeEq.ofDefEq hTy⟩
+  | @pi s s' s'' e a b x ef xs' hc hPstep _ ih =>
     intro n Γ φ e' u hΓ hD hP hTy
     cases hD with
     | @pi _ _ _ _ _ _ _ A B' hc' hAD hBD =>
@@ -4079,7 +4371,8 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
         rw [hc] at hcp; cases hcp
         obtain ⟨⟨uA, hA⟩, ⟨uB, hB⟩⟩ := Defeq.forallE_inv hTy
         have hΓA : E[Γ.snoc A] ⊢ ok := hΓ.snoc ⟨uA, hA⟩
-        obtain ⟨Δ_rest, ef', uf, hWFrest, hDf, hPf, hTyf, hEqRest⟩ :=
+        obtain ⟨doms', hdoms', states', hst', Δ_rest, ef', uf, hst0, hstF, hWFrest, hBindRest,
+            hDf, hPf, hTyf, hEqRest⟩ :=
           ih (Γ.snoc A) (liftFree φ) B' uB hΓA (by simpa [varTele] using hBD) hBP hB
         let Δ_pre : Metalean.Ctx ζ ps.length n (n + 1 + xs'.length) :=
           ((.nil : Metalean.Ctx ζ ps.length n n).snoc A) ++ Δ_rest
@@ -4088,10 +4381,92 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
           dsimp only [Δ_pre]; rw [← Tele.append_assoc]; rfl
         have hPiPre : E[Γ] ⊢ .forallE A B' ≡ Δ_pre.pi ef' typ := by
           rw [ctx_pi_cons]; exact TypeEq.forallE_cod hA hEqRest
+        have hBindPre : ∀ (k : Nat) (hk : k < (x :: xs').length),
+            let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
+              (splitTele0 (p := n + k) (q := (x :: xs').length - k)
+                ((Γ ++ Δ_pre).castEnd (by simp at hk ⊢; omega))).1
+            P ((s :: states')[k]'(by simp at hk ⊢; omega))
+              ((a :: doms')[k]'(by simp at hk ⊢; omega))
+              ((x :: xs')[k]'hk)
+              ((s :: states')[k + 1]'(by simp at hk ⊢; omega)) ∧
+            ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_k) (liftFreeN k φ)
+              ((a :: doms')[k]'(by simp at hk ⊢; omega))
+              (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + k)) (by simp at hk; omega)) ∧
+            ExprProjTeleOK E B nodes ((a :: doms')[k]'(by simp at hk ⊢; omega))
+              (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + k)) (by simp at hk; omega)) := by
+          intro k hk
+          cases k with
+          | zero =>
+            simp only [Nat.add_zero, List.getElem_cons_zero, List.getElem_cons_succ, hst0]
+            have hΔ0 : (splitTele0 (p := n) (q := (x :: xs').length - 0)
+                ((Γ ++ Δ_pre).castEnd (by simp; omega))).1 = Γ := by
+              dsimp only [splitTele0]
+              rw [splitTele0Aux_fst_castEnd]
+              exact splitTele0Aux_fst_append_left Γ (by simp; omega) Δ_pre
+            have hEnt0 : Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le n) (by simp at hk; omega) = A := by
+              rw [hAppPre, entry_append_left (Γ.snoc A) Δ_rest (Nat.lt_succ_self n)]
+              exact Metalean.Ctx.entry_snoc_self Γ A (Nat.zero_le n) (Nat.lt_succ_self n)
+            exact ⟨hPstep, by rw [hΔ0, hEnt0]; exact hAD, by rw [hEnt0]; exact hAP⟩
+          | succ k' =>
+            have hk' : k' < xs'.length := by simp at hk; omega
+            obtain ⟨hPk', hDk', hPtk'⟩ := hBindRest k' hk'
+            simp only [List.getElem_cons_succ]
+            have hpk : n + 1 + k' = n + (k' + 1) := by omega
+            have hTransfer : ∀ (p : Nat) (hp : n + 1 + k' = p) (hlt1 : p < n + 1 + xs'.length),
+                let Δ_p : Metalean.Ctx ζ ps.length 0 p :=
+                  (splitTele0 (p := p) (q := (x :: xs').length - (k' + 1))
+                    ((Γ ++ Δ_pre).castEnd (by simp; omega))).1
+                ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_p)
+                  (fun fv => (liftFreeN (k' + 1) φ fv).map (fun v => v.cast (by omega)))
+                  (doms'[k']'(by omega))
+                  (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt1) ∧
+                ExprProjTeleOK E B nodes (doms'[k']'(by omega))
+                  (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt1) := by
+              intro p hp hlt1; subst hp
+              have hΔeq : (splitTele0 (p := n + 1 + k') (q := (x :: xs').length - (k' + 1))
+                    ((Γ ++ Δ_pre).castEnd (by simp; omega))).1 =
+                  (splitTele0 (p := n + 1 + k') (q := xs'.length - k')
+                    ((Γ.snoc A ++ Δ_rest).castEnd (by omega))).1 := by
+                rw [hAppPre]
+                have hq : (x :: xs').length - (k' + 1) = xs'.length - k' := by simp
+                dsimp only [splitTele0]
+                rw [splitTele0Aux_fst_castEnd, splitTele0Aux_fst_castEnd]
+                have hAux : ∀ {q₁ q₂ : Nat} (hq : q₁ = q₂)
+                    (h1 : n + 1 + xs'.length = n + 1 + k' + q₁)
+                    (h2 : n + 1 + xs'.length = n + 1 + k' + q₂),
+                    (splitTele0Aux (p := n + 1 + k') (q := q₁) h1 (Γ.snoc A ++ Δ_rest)).1 =
+                    (splitTele0Aux (p := n + 1 + k') (q := q₂) h2 (Γ.snoc A ++ Δ_rest)).1 := by
+                  intro q₁ q₂ hq _ _; subst hq; rfl
+                exact hAux hq (by omega) (by omega)
+              have hEntEq : Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + 1 + k')) hlt1 =
+                  Metalean.Ctx.entry (Γ.snoc A ++ Δ_rest) (Nat.zero_le (n + 1 + k')) hlt1 := by
+                rw [hAppPre]
+              have hφEq : liftFreeN k' (liftFree φ) =
+                  fun fv => (liftFreeN (k' + 1) φ fv).map (fun v => v.cast (by omega)) := by
+                funext fv
+                rw [liftFreeN_apply, liftFreeN_apply]
+                simp only [liftFree]
+                cases φ fv <;> simp
+              exact ⟨by rw [hΔeq, hEntEq, ← hφEq]; exact hDk', by rw [hEntEq]; exact hPtk'⟩
+            obtain ⟨hDk, hPtk⟩ := hTransfer (n + (k' + 1)) hpk (by simp at hk; omega)
+            exact ⟨hPk', by simpa using hDk, hPtk⟩
         have hLiftEq : ∀ (m : Nat) (hm : n + 1 + xs'.length = m) (hmlen : m = n + (x :: xs').length),
-            ∃ (Δ_ctor : Metalean.Ctx ζ ps.length n m)
+            ∃ (doms : List U32) (hdoms : doms.length = (x :: xs').length)
+              (states : List σ) (hst : states.length = (x :: xs').length + 1)
+              (Δ_ctor : Metalean.Ctx ζ ps.length n m)
               (ef' : Expr ζ ps.length m) (uf : Level ps.length),
+              states[0]'(by omega) = s ∧
+              states[(x :: xs').length]'(by omega) = s'' ∧
               TeleWF E (fun _ => True) Γ Δ_ctor ∧
+              (∀ (k : Nat) (hk : k < (x :: xs').length),
+                let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
+                  (splitTele0 (p := n + k) (q := (x :: xs').length - k)
+                    ((Γ ++ Δ_ctor).castEnd (by omega))).1
+                P (states[k]'(by omega)) (doms[k]'(by omega)) ((x :: xs')[k]'hk) (states[k + 1]'(by omega)) ∧
+                ExprDenotes E .all B nodes levels ps hnodup (varTele Δ_k) (liftFreeN k φ)
+                  (doms[k]'(by omega)) (Metalean.Ctx.entry (Γ ++ Δ_ctor) (Nat.zero_le (n + k)) (by omega)) ∧
+                ExprProjTeleOK E B nodes (doms[k]'(by omega))
+                  (Metalean.Ctx.entry (Γ ++ Δ_ctor) (Nat.zero_le (n + k)) (by omega))) ∧
               ExprDenotes E .all B nodes levels ps hnodup (varTele (Γ ++ Δ_ctor))
                 (fun fv => (liftFreeN (x :: xs').length φ fv).map (fun v => v.cast hmlen.symm)) ef ef' ∧
               ExprProjTeleOK E B nodes ef ef' ∧
@@ -4104,11 +4479,13 @@ theorem ctorTele_to_fields {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
             rw [liftFreeN_apply, liftFreeN_apply]
             simp only [liftFree]
             cases φ fv <;> simp
-          exact ⟨Δ_pre, ef', uf, hWFpre, hAppPre ▸ (hφEq ▸ hDf), hPf, hAppPre ▸ hTyf, hPiPre⟩
-        obtain ⟨Δ_ctor, ef'', uf', h1, h2, h3, h4, h5⟩ :=
+          exact ⟨a :: doms', by simp [hdoms'], s :: states', by simp [hst'], Δ_pre, ef', uf,
+            rfl, by simpa using hstF, hWFpre, hBindPre, hAppPre ▸ (hφEq ▸ hDf), hPf,
+            hAppPre ▸ hTyf, hPiPre⟩
+        obtain ⟨doms, hdoms, states, hst, Δ_ctor, ef'', uf', h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
           hLiftEq (n + (x :: xs').length) (by simp; omega) rfl
-        refine ⟨Δ_ctor, ef'', uf', h1, ?_, h3, h4, h5⟩
-        simpa using h2
+        refine ⟨doms, hdoms, states, hst, Δ_ctor, ef'', uf', h3, h4, h5, h6, ?_, h8, h9, h10⟩
+        simpa using h7
       | const hcp | natLit hcp | strLit hcp => rw [hc] at hcp; cases hcp
     | bound _ hc' | free hc' _ | sort hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
     | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
@@ -6278,6 +6655,8 @@ theorem publicRule_iota_sound_aux {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀
 #print axioms worldSubClosed_refl
 #print axioms localsOK_filterMask_of_partialOK
 #print axioms binderLocal_of_open_eval
+#print axioms TeleStepsClean.toTeleSteps
+#print axioms FormerCertClean.toFormerCert
 #print axioms teleSteps_to_teleWF
 #print axioms formerCert_to_teleWF
 #print axioms levelOK_of_fieldCert
@@ -6286,6 +6665,7 @@ theorem publicRule_iota_sound_aux {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀
 #print axioms ctxEquiv_of_pointwise_typeEq
 #print axioms ctxEquiv_of_pointwise_typeEq_left
 #print axioms mutual_params_ctxEquiv
+#print axioms PosStepsTracked.toPosSteps
 #print axioms posSteps_to_recField
 #print axioms ctorTele_to_fields
 #print axioms denoteCoord_map_env
