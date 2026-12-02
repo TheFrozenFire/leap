@@ -583,4 +583,240 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
 #print axioms input_checkpoint_frame
 #print axioms input_commit_frame
 
+/-! ### Agreeing inputs read the same world -/
+
+theorem arena_index_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+    (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index b i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i := by
+  have ha := arena_try_get_eq_append i hwa
+  have hb := arena_try_get_eq_append i hwb
+  unfold verified_arena.Arena.try_get at ha hb
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at ha hb
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+  simp only [alloc.sync.Arc.deref, lift, bind_ok]
+  rw [ha, hb]
+  simp only [arenaVals] at hv
+  rw [hv]
+
+theorem arenaCell_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+    (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) : arenaCell b = arenaCell a :=
+  funext fun k => by rw [arenaCell_eq_vals hwb, arenaCell_eq_vals hwa, hv]
+
+theorem arenaLen_agree {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+    (hwb : InMemoryArenaWF b) (hv : arenaVals b = arenaVals a) : arenaLen b = arenaLen a := by
+  rw [← arenaVals_length hwb, ← arenaVals_length hwa, hv]
+
+theorem lookupDeclInMap_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev) (n : U32) :
+    lookupDeclInMap ev'.decls n = lookupDeclInMap ev.decls n :=
+  map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+    (congrArg Prod.fst hE.1) hE.2.1 n
+
+theorem nameGet_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev) (q : Str) :
+    nameGet ev' q = nameGet ev q :=
+  map_get_snap _ _ _ _ _ _ (B := core.borrow.BorrowArc Str) (fun _ => rfl) lawfulEq_str
+    (congrArg Prod.fst hE.2.2.1) hE.2.2.2.1 q
+
+theorem internGet_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev) (k : env.NameKey) :
+    internGet ev' k = internGet ev k :=
+  map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket env.NameKey) (fun _ => rfl) lawfulEq_nameKey
+    (congrArg Prod.fst hE.2.2.2.2.1) hE.2.2.2.2.2.1 k
+
+theorem resolve_agree {ev ev' : env.Environment} (hE : EnvAgrees ev' ev) (ctx : synthetic.Context) (text : Str) :
+    synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  have := nameGet_agree hE text
+  unfold nameGet at this
+  unfold synthetic.resolve
+  simp only [env.Environment.impl.name_map, bind_ok]
+  rw [this]
+
+/-- Agreeing environments without a checking cache have the same rows. -/
+theorem EnvRows.agree {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (h : EnvRows ev rows)
+    (hE : EnvAgrees ev' ev) (hc : ev'.checking_cache = none) : EnvRows ev' rows where
+  map n := by rw [lookupDeclInMap_agree hE]; exact h.map n
+  names := h.names
+  dense c _ e := by rw [hc] at e; cases e
+  metaAbsent c _ e := by rw [hc] at e; cases e
+  metaClass c _ e := by rw [hc] at e; cases e
+  metaNonrec c _ e := by rw [hc] at e; cases e
+  metaPresent c _ e := by rw [hc] at e; cases e
+
+/-- The environment invariant holds again over agreeing terms and an agreeing environment without a
+checking cache. -/
+theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows)
+    (hcN : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) (hlL : arenaLen t'.u.levels = arenaLen t.u.levels)
+    (hE : EnvAgrees ev' ev) (hc : ev'.checking_cache = none) (hwN' : InMemoryArenaWF ev'.names) :
+    EnvOK t' ev' ctx rows where
+  table := h.table.agree hE hc
+  tyClosed n d hd := by unfold TermClosed; rw [hcN]; exact h.tyClosed n d hd
+  valueClosed n d v hs hd hk := by unfold TermClosed; rw [hcN]; exact h.valueClosed n d v hs hd hk
+  rhsClosed n d np ni nm nmin rules k ind r hd hk hr := by
+    unfold TermClosed; rw [hcN]; exact h.rhsClosed n d np ni nm nmin rules k ind r hd hk hr
+  resLevel n d np ni ctors rec refl nst all res idx hd hk := by
+    rw [hlL]; exact h.resLevel n d np ni ctors rec refl nst all res idx hd hk
+  ctorFields := h.ctorFields
+  reservedSafe n d text hd hn ht := by
+    rw [arenaCell_agree h.namesWF hwN' hE.2.2.2.2.2.2.1] at hn
+    exact h.reservedSafe n d text hd hn ht
+  reservedNamed text n ht hr := by
+    rw [arenaCell_agree h.namesWF hwN' hE.2.2.2.2.2.2.1]
+    exact h.reservedNamed text n ht (by rw [← resolve_agree hE]; exact hr)
+  rowsNamed n d hd := by
+    rw [arenaLen_agree h.namesWF hwN' hE.2.2.2.2.2.2.1]
+    exact h.rowsNamed n d hd
+  namesWF := hwN'
+  quotKind := h.quotKind
+
+theorem keyDisplay_agree {ev ev' : env.Environment} (hw : InMemoryArenaWF ev.names)
+    (hw' : InMemoryArenaWF ev'.names) (hv : arenaVals ev'.names = arenaVals ev.names) (k : env.NameKey) :
+    keyDisplay ev' k = keyDisplay ev k := by
+  have hidx := arena_index_agree hw hw' hv
+  cases k with
+  | Root => rfl
+  | Str pre part => simp only [keyDisplay, joinDisplay, hidx]
+  | Num pre i => simp only [keyDisplay, joinDisplay, hidx]
+
+/-- The name tables stay consistent in an agreeing environment. -/
+theorem NameTablesOK.agree {ev ev' : env.Environment} (h : NameTablesOK ev) (hE : EnvAgrees ev' ev)
+    (hwN' : InMemoryArenaWF ev'.names) (hwK' : InMemoryArenaWF ev'.name_keys) : NameTablesOK ev' := by
+  obtain ⟨hwN, hwK, hlen, hk0, hn0, hname, hintern, hkeys, hdisp⟩ := h
+  have hcN := arenaCell_agree hwN hwN' hE.2.2.2.2.2.2.1
+  have hcK := arenaCell_agree hwK hwK' hE.2.2.2.2.2.2.2
+  refine ⟨hwN', hwK', ?_, ?_, ?_, fun q n hq => ?_, fun k n hk => ?_, fun i k hk => ?_, fun i k hi hk => ?_⟩
+  · rw [arenaLen_agree hwN hwN' hE.2.2.2.2.2.2.1, arenaLen_agree hwK hwK' hE.2.2.2.2.2.2.2, hlen]
+  · rw [hcK]; exact hk0
+  · rw [hcN]; exact hn0
+  · rw [nameGet_agree hE] at hq; rw [hcN]; exact hname q n hq
+  · rw [internGet_agree hE] at hk; rw [hcK]; exact hintern k n hk
+  · rw [hcK] at hk
+    obtain ⟨n, hn, hg⟩ := hkeys i k hk
+    exact ⟨n, hn, by rw [internGet_agree hE]; exact hg⟩
+  · rw [hcK] at hk
+    obtain ⟨d, hd, hc⟩ := hdisp i k hi hk
+    exact ⟨d, by rw [keyDisplay_agree hwN hwN' hE.2.2.2.2.2.2.1]; exact hd, by rw [hcN]; exact hc⟩
+
+/-- `native.authorized` gives the same answers over terms with the same cells and an agreeing
+environment without a checking cache. -/
+def AuthorizedAgrees : Prop :=
+  ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
+    arenaCell t'.scope.nodes = arenaCell t.scope.nodes → arenaCell t'.scope.«meta» = arenaCell t.scope.«meta» →
+    arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
+    ev'.checking_cache = none → ev.checking_cache = none →
+    InMemoryArenaWF ev.names → InMemoryArenaWF ev'.names →
+    InMemoryArenaWF ev.name_keys → InMemoryArenaWF ev'.name_keys →
+    native.authorized t' ev' ctx n = native.authorized t ev ctx n
+
+theorem declRead_iff (x : Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))) (d : env.Decl) :
+    (do
+      let r ← x
+      match r with
+      | core.result.Result.Ok val => Result.ok (core.result.Result.Ok (E := nbe.Failure) val)
+      | core.result.Result.Err e => do
+        let e1 ← nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.«from» e
+        Result.ok (core.result.Result.Err (T := env.Decl) e1)) = Result.ok (core.result.Result.Ok d) ↔
+      x = Result.ok (.Ok d) := by
+  constructor
+  · intro h
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    cases r with
+    | Ok v =>
+      cases Result.ok_injective h
+      exact hr
+    | Err e =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+  · intro h
+    rw [h]
+    simp only [bind_ok]
+
+theorem bind_ok_of {α β : Type} {x : Result α} {f : α → Result β} {a : α} {y : β}
+    (hx : x = Result.ok a) (hf : f a = Result.ok y) : (do let a ← x; f a) = Result.ok y := by
+  subst hx
+  simpa using hf
+
+open Classical in
+theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔ Q a) (f : α → β) :
+    (if h : ∃ a, P a then some (f h.choose) else none) = (if h : ∃ a, Q a then some (f h.choose) else none) := by
+  have : P = Q := funext fun a => propext (h a)
+  subst this
+  rfl
+
+/-- Terms with the same node and level cells and an agreeing environment without a checking cache
+read the same world, given that `native.authorized` agrees. -/
+theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
+    (hcN : arenaCell t'.scope.nodes = arenaCell t.scope.nodes)
+    (hcM : arenaCell t'.scope.«meta» = arenaCell t.scope.«meta»)
+    (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
+    (hc' : ev'.checking_cache = none) (hc : ev.checking_cache = none) (hrows : EnvRows ev rows)
+    (hwN : InMemoryArenaWF ev.names) (hwN' : InMemoryArenaWF ev'.names)
+    (hwK : InMemoryArenaWF ev.name_keys) (hwK' : InMemoryArenaWF ev'.name_keys) :
+    staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
+  have hidx := arena_index_agree hwN hwN' hE.2.2.2.2.2.2.1
+  have hauth : ∀ n, native.authorized t' ev' ctx n = native.authorized t ev ctx n :=
+    fun n => hAA t t' ev ev' ctx n hcN hcM hcL hE hc' hc hwN hwN' hwK hwK'
+  have hrows' := hrows.agree hE hc'
+  have hdecl : ∀ n d, env.Environment.get ev' n = Result.ok (.Ok d) ↔
+      env.Environment.get ev n = Result.ok (.Ok d) := fun n d => by
+    rw [env_get_rows hrows', env_get_rows hrows]
+  classical
+  unfold staticWorld
+  rw [hcN, hcL]
+  congr 1
+  case e_decl =>
+    funext n
+    refine dite_exists_congr (fun d => ⟨fun h => ?_, fun h => ?_⟩) declInfo
+    · obtain ⟨r, hr, h⟩ := bind_eq_ok h
+      cases r with
+      | Ok v =>
+        cases Result.ok_injective h
+        exact bind_ok_of ((hdecl n d).mp hr) rfl
+      | Err e =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+    · obtain ⟨r, hr, h⟩ := bind_eq_ok h
+      cases r with
+      | Ok v =>
+        cases Result.ok_injective h
+        exact bind_ok_of ((hdecl n d).mpr hr) rfl
+      | Err e =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+  case e_natOp =>
+    funext n
+    refine dite_exists_congr (f := id) (fun op => exists_congr fun s => and_congr_left' ⟨fun h => ?_, fun h => ?_⟩)
+    · obtain ⟨a, ha, h1⟩ := bind_eq_ok h
+      obtain ⟨i, hi, h2⟩ := bind_eq_ok h1
+      obtain ⟨a1, ha1, h3⟩ := bind_eq_ok h2
+      unfold env.Environment.impl.names at ha
+      rw [← Result.ok_injective ha, hidx] at ha1
+      exact bind_ok_of rfl (bind_ok_of hi (bind_ok_of ha1 h3))
+    · obtain ⟨a, ha, h1⟩ := bind_eq_ok h
+      obtain ⟨i, hi, h2⟩ := bind_eq_ok h1
+      obtain ⟨a1, ha1, h3⟩ := bind_eq_ok h2
+      unfold env.Environment.impl.names at ha
+      rw [← Result.ok_injective ha, ← hidx] at ha1
+      exact bind_ok_of rfl (bind_ok_of hi (bind_ok_of ha1 h3))
+  case e_authorized =>
+    funext n
+    refine propext (and_congr (exists_congr fun op => exists_congr fun s => and_congr_left'
+      ⟨fun h => ?_, fun h => ?_⟩) (by rw [hauth n]))
+    · obtain ⟨a, ha, h1⟩ := bind_eq_ok h
+      obtain ⟨i, hi, h2⟩ := bind_eq_ok h1
+      obtain ⟨a1, ha1, h3⟩ := bind_eq_ok h2
+      unfold env.Environment.impl.names at ha
+      rw [← Result.ok_injective ha, hidx] at ha1
+      exact bind_ok_of rfl (bind_ok_of hi (bind_ok_of ha1 h3))
+    · obtain ⟨a, ha, h1⟩ := bind_eq_ok h
+      obtain ⟨i, hi, h2⟩ := bind_eq_ok h1
+      obtain ⟨a1, ha1, h3⟩ := bind_eq_ok h2
+      unfold env.Environment.impl.names at ha
+      rw [← Result.ok_injective ha, ← hidx] at ha1
+      exact bind_ok_of rfl (bind_ok_of hi (bind_ok_of ha1 h3))
+
+#print axioms staticWorld_agree
+#print axioms EnvOK.agree
+#print axioms NameTablesOK.agree
+
 end Layered.Check
