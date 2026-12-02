@@ -133,4 +133,73 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
 
 #print axioms generate_phase1
 
+include hF in
+/-- The second phase of `generate_inner` (`inductive.rs:1020-1035`): a checker continuing from the first
+phase's locals over the environment with the formers checks the constructors, which are declared. -/
+theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option env.Decl}
+    {ck1 : check.Checker} {G1 : Ghost} {Δ1 : Ctx} {inp1 : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {params levels names : Slice U32} {np : Usize} {v : alloc.vec.Vec U32}
+    {unsafe_ : Bool}
+    (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en) (ho1 : OuterOK rows ck1.en)
+    (hE1 : EnvOK ck1.en.t inp1.env synthetic.Context.LIVE rows1) (hsub1 : ∀ n d, rows n = some d → rows1 n = some d)
+    (hn1 : inp1.env.names = ck1.en.env.names)
+    (hkn1 : nbe.Known.new inp1.env synthetic.Context.LIVE = ok ck1.en.known)
+    (hauth : AuthorizedMono) (hctx1 : ck1.en.context = synthetic.Context.LIVE)
+    (hnat1 : NatReservedOK (engineWorld ck1.en))
+    (hold : ∀ n, ck1.en.known.string = some n → ((engineWorld ck1.en).decl n).isSome)
+    {ck2 : check.Checker}
+    (hc2 : check.Checker.continuing ck1.en.t inp1.env synthetic.Context.LIVE ck1.en.s v unsafe_ ck1.en.locals
+      ck1.en.local_binders = ok ck2)
+    (hsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
+    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck1.en.t.scope.nodes)
+    {res : U32} {ul : Lvl} (hrl : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
+    {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs)
+    {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {ck3 : check.Checker}
+    (hcc : inductive.check_ctors ck2 ctors inds params levels res names .Positive = ok (.Ok (refl, shapes), ck3))
+    {inp2 : parse.Input}
+    (hdc : inductive.declare_constructors { inp1 with t := ck3.en.t, checks := ck3.en.s } ctors np = ok (.Ok (), inp2))
+    (hfs : ∀ c ∈ ctors.val, DeclFacts ck1.en.t inp1.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
+    ∃ (G3 : Ghost) (Δ2 : Ctx), Inv (engineWorld ck3.en) G3 Δ2 ck3.en ∧ OuterOK rows1 ck3.en ∧
+      WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧ ck3.en.env = inp1.env ∧
+      ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.«meta».val = [] ∧
+      ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧ ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
+      (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added) ∧
+      List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = inp1.env ∧
+        ck0.en.context = synthetic.Context.LIVE ∧
+        CtorCert rows1 (engineWorld ck3.en) G3.locals Δ2 ck0 ck3 x inds params levels ul .Positive sh)
+        ctors.val shapes.val ∧
+      inp2 = { inp1 with t := ck3.en.t, checks := ck3.en.s, env := inp2.env } ∧ inp2.env.names = inp1.env.names ∧
+      (∀ (n : U32) (d : env.Decl), rows1 n = some d → (ctors.val.foldl
+        (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
+          rows1) n = some d) ∧
+      EnvOK ck3.en.t inp2.env synthetic.Context.LIVE (ctors.val.foldl
+        (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
+          rows1) := by
+  obtain ⟨G2, Δ2', hinv2, ho2, hX2, -, hloc2, -, ht2, hev2, hctx2, hm2, -⟩ :=
+    phase_continuing (rows := rows) (rows' := rows1) hinv1 ho1 hE1 hsub1 (by rw [hn1]; exact ArenaExtends.refl _)
+      hkn1 (fun n ha => hauth _ _ _ _ rows rows1 n (ArenaExtends.refl _) (ArenaExtends.refl _) ho1.env.table
+        hE1.table hsub1 (by rw [hn1]; exact ArenaExtends.refl _) (by rw [← hctx1]; exact ha))
+      hnat1 (fun n hn _ => hold n hn) hc2
+  obtain ⟨G3, hq3, hm3, hcerts⟩ := check_ctors_ok hF hEH hcc
+    (fun x hx => ⟨hsafe x hx, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2 hm2
+    (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps)
+  have hev3 : ck3.en.env = inp1.env := by rw [hq3.env, hev2]
+  have hctx3 : ck3.en.context = synthetic.Context.LIVE := by rw [hq3.context, hctx2]
+  have hE3 : EnvOK ck3.en.t inp1.env synthetic.Context.LIVE rows1 := by
+    have := hq3.outer.env; rw [hev3, hctx3] at this; exact this
+  have hxN3 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes := by
+    have := hq3.xN; rw [ht2] at this; exact this
+  have hxL3 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels := by
+    have := hq3.xL; rw [ht2] at this; exact this
+  obtain ⟨hinp2, hn2, hsub2, hE2⟩ := declare_constructors_ok hdc hE3 (fun c hc => by
+    obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hfs c hc
+    exact ⟨⟨⟨raw, hr.mono hxN3, h0⟩, h2, h3⟩, h4⟩)
+  obtain ⟨added, hadd⟩ := hq3.locals
+  refine ⟨G3, Δ2', hq3.inv, hq3.outer, hX2.trans hq3.wx, hev3, hctx3, by rw [hq3.known]; exact hX2.known, hm3,
+    hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
+    hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
+    by rw [hinp2], hn2, hsub2, hE2⟩
+
+#print axioms generate_phase2
+
 end Layered.Check

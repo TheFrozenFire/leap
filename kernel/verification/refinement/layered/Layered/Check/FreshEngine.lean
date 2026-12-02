@@ -177,6 +177,26 @@ theorem checker_continuing_fields {t : term.Terms} {ev : env.Environment} {ctx :
   obtain ⟨ht, hev, hctx, hkn, -⟩ := engine_new_fields hnew
   exact ⟨ht, hev, hctx, hkn⟩
 
+theorem NatReservedOK.mono_world {W W' : World} (hX : WorldExtends W W') (h : NatReservedOK W) : NatReservedOK W' := by
+  obtain ⟨hz, hs⟩ := h
+  refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
+  · rw [hX.known] at hz' ⊢
+    obtain ⟨hk, d, hd, hsafe⟩ := hz z hz'
+    exact ⟨hk, d, hX.decl _ _ hd, hsafe⟩
+  · rw [hX.known] at hs' ⊢
+    obtain ⟨hk, d, hd, hsafe⟩ := hs s hs'
+    exact ⟨hk, d, hX.decl _ _ hd, hsafe⟩
+
+/-- The string fallback pin carries to an extending world whose known `String` constant was already
+declared. -/
+theorem PinD2StringFallback.mono_world {W W' : World} (hX : WorldExtends W W') (h : PinD2StringFallback W)
+    (hold : ∀ n, W'.known.string = some n → (W'.decl n).isSome → (W.decl n).isSome) : PinD2StringFallback W' := by
+  intro n hn
+  obtain ⟨hk, hd'⟩ := hn
+  have hk' : W.known.string = some n := by rw [← hX.known]; exact hk
+  obtain ⟨d, hd, hp, hs⟩ := h n ⟨hk', hold n hk hd'⟩
+  exact ⟨d, hX.decl _ _ hd, hp, hs⟩
+
 /-- After a phase of `generate_inner`: the phase's checker is taken apart, the environment gains rows
 and names, and a continuing checker with the phase's locals satisfies `Inv` and `OuterOK` in a world
 that extends the phase's. -/
@@ -188,8 +208,9 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
     (hkn : nbe.Known.new ev' synthetic.Context.LIVE = ok ck.en.known)
     (hauth : ∀ n, native.authorized ck.en.t ck.en.env ck.en.context n = ok true →
       native.authorized ck.en.t ev' synthetic.Context.LIVE n = ok true)
-    (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
-    (hPinD2 : PinD2StringFallback (engineWorld ck2.en))
+    (hnat : NatReservedOK (engineWorld ck.en))
+    (hold : ∀ n, ck.en.known.string = some n → ((engineWorld ck2.en).decl n).isSome →
+      ((engineWorld ck.en).decl n).isSome)
     (h : check.Checker.continuing ck.en.t ev' synthetic.Context.LIVE ck.en.s params unsafe_ ck.en.locals
       ck.en.local_binders = ok ck2) :
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
@@ -215,28 +236,11 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
     exact ⟨tyExpr, h1, h2.mono_world hX⟩
   obtain ⟨G', Δ', hinv2, ho2, -, -, hGl, -, -, -, hloc, hlb, hte, heve, hm, hgad⟩ :=
     checker_continuing_ok (rows := rows') h ho.store ho.levels ho.inst
-      (fun hnil => ho.pin hnil) hE' hkn hW hNat hPinD2 hst hopen
+      (fun hnil => ho.pin hnil) hE' hkn hW (fun _ _ => NatReservedOK.mono_world hX hnat)
+      (PinD2StringFallback.mono_world hX ho.pinD2
+        (fun n hn hd => hold n (by rw [show ck.en.known = (engineWorld ck.en).known from rfl, ← hX.known]; exact hn) hd))
+      hst hopen
   exact ⟨G', Δ', hinv2, ho2, hX, hGl, hloc, hlb, hte, heve, hctx2, hm, hgad⟩
-
-theorem NatReservedOK.mono_world {W W' : World} (hX : WorldExtends W W') (h : NatReservedOK W) : NatReservedOK W' := by
-  obtain ⟨hz, hs⟩ := h
-  refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
-  · rw [hX.known] at hz' ⊢
-    obtain ⟨hk, d, hd, hsafe⟩ := hz z hz'
-    exact ⟨hk, d, hX.decl _ _ hd, hsafe⟩
-  · rw [hX.known] at hs' ⊢
-    obtain ⟨hk, d, hd, hsafe⟩ := hs s hs'
-    exact ⟨hk, d, hX.decl _ _ hd, hsafe⟩
-
-/-- The string fallback pin carries to an extending world whose known `String` constant was already
-declared. -/
-theorem PinD2StringFallback.mono_world {W W' : World} (hX : WorldExtends W W') (h : PinD2StringFallback W)
-    (hold : ∀ n, W'.known.string = some n → (W'.decl n).isSome → (W.decl n).isSome) : PinD2StringFallback W' := by
-  intro n hn
-  obtain ⟨hk, hd'⟩ := hn
-  have hk' : W.known.string = some n := by rw [← hX.known]; exact hk
-  obtain ⟨d, hd, hp, hs⟩ := h n ⟨hk', hold n hk hd'⟩
-  exact ⟨d, hX.decl _ _ hd, hp, hs⟩
 
 theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
