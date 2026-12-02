@@ -492,20 +492,35 @@ theorem reserved_recursor_names_loop_tables :
       · exact (hgood rn hrn).mono hnt.1 hnt'.1 (hkeep hnt.1).2
       · exact rec_name_unreserved hnt' hcell
 
+/-- `inductive::reserved_recursor_names` keeps native authorization: interning the recursor names over
+consistent name tables leaves an authorized name authorized over grown terms and rows. -/
+def RecursorNamesAuthFrame : Prop :=
+  ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
+    inductive.reserved_recursor_names inp names = ok (recnames, inp') →
+    ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env synthetic.Context.LIVE rs →
+      EnvOK t' inp'.env synthetic.Context.LIVE rs' →
+      ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
+      (∀ m d, rs m = some d → rs' m = some d) →
+      native.authorized t inp.env synthetic.Context.LIVE m = ok true →
+      native.authorized t' inp'.env synthetic.Context.LIVE m = ok true
+
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
-interns names whose texts are not reserved, and keeps native authorization. -/
-theorem recursorNamesFrame_of (hauth : AuthorizedMono) : RecursorNamesFrame := by
+and interns names whose texts are not reserved. -/
+theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFrame := by
   intro inp inp' names recnames hnt h
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
-  obtain ⟨-, hout, -, hg, hkeep, hc⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
   refine ⟨known_new_of_texts hknO _, hntO, fun rn hrn => hgoodO (fun r hr => by
-    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hr) rn hrn,
-    fun t t' rs rs' m hok hlw hE hE' hxN hxL hsub ha => hauth t t' inp.env inp'.env rs rs' m hok hlw hE hE' hxN hxL hsub
-      hg hkeep hc hxkO ha⟩
+    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hr) rn hrn, ?_⟩
+  have hfull : inductive.reserved_recursor_names inp names = ok (recnames, inp') := by
+    unfold inductive.reserved_recursor_names
+    simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok]
+    exact h1
+  exact hRA inp inp' names recnames hnt hfull
 
 #print axioms recursorNamesFrame_of
 
@@ -664,7 +679,7 @@ constants and the store invariant. When the nested pass finds no nested occurren
 `generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
 reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
 replacing the formers' keep it. -/
-theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hauth : AuthorizedMono)
+theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
@@ -725,7 +740,7 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
-  have hRN := recursorNamesFrame_of hauth
+  have hRN := recursorNamesFrame_of hRA
   unfold inductive.check_block at h
   obtain ⟨r, hcl, h1⟩ := bind_eq_ok h
   cases r with

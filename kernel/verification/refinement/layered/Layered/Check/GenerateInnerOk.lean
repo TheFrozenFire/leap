@@ -24,8 +24,8 @@ theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref 
   simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
 
 /-- The native-arithmetic authorization of a name persists when the terms grow and the environment
-gains rows and names: the names and keys only grow, every lookup is the earlier one or a new name, and
-each new answer names its own cell. -/
+gains rows and names: the names and keys only grow, every lookup is the earlier one or a new name, each
+new answer names its own cell, and every earlier answer is kept. -/
 def AuthorizedMono : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (rs rs' : U32 → Option env.Decl) (n : U32),
     StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
@@ -33,16 +33,19 @@ def AuthorizedMono : Prop :=
     ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
     (∀ m d, rs m = some d → rs' m = some d) →
     NamesGrow ev ev' → NamesKeep ev ev' → NewCells ev ev' → ArenaExtends ev.name_keys ev'.name_keys →
+    (∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a)) →
     native.authorized t ev synthetic.Context.LIVE n = ok true →
     native.authorized t' ev' synthetic.Context.LIVE n = ok true
 
 /-- Equal name tables grow trivially. -/
 theorem names_eq_steps {ev ev' : env.Environment} (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
     (hk : ev'.name_keys = ev.name_keys) :
-    NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+    NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+      ∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a) := by
   have hg : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
   exact ⟨⟨by rw [hn], fun q => .inl (hg q)⟩, fun hw => ⟨by rw [hn]; exact hw, by rw [hn]; exact ArenaExtends.refl _⟩,
-    fun _ q m hq hne => absurd ((hg q).symm.trans hq) hne, by rw [hk]; exact ArenaExtends.refl _⟩
+    fun _ q m hq hne => absurd ((hg q).symm.trans hq) hne, by rw [hk]; exact ArenaExtends.refl _,
+    fun q a h => (hg q).trans h⟩
 
 /-- A row of a `foldl` of updates is a row of the start or the update of one of the list's members. -/
 theorem foldl_update_some {α : Type} (g : α → U32) (f : α → env.Decl) {n : U32} {d : env.Decl} :
@@ -255,7 +258,8 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
     phase_continuing (rows := rows) (rows' := rows1) hinv1 ho1 hE1 hsub1 (by rw [hn1]; exact ArenaExtends.refl _)
       hkn1 (fun n ha => hauth _ _ _ _ rows rows1 n ho1.store ho1.levels (by rw [← hctx1]; exact ho1.env) hE1
         (ArenaExtends.refl _) (ArenaExtends.refl _) hsub1 (names_eq_steps hn1 hmp1 hnk1).1
-        (names_eq_steps hn1 hmp1 hnk1).2.1 (names_eq_steps hn1 hmp1 hnk1).2.2.1 (names_eq_steps hn1 hmp1 hnk1).2.2.2
+        (names_eq_steps hn1 hmp1 hnk1).2.1 (names_eq_steps hn1 hmp1 hnk1).2.2.1 (names_eq_steps hn1 hmp1 hnk1).2.2.2.1
+        (names_eq_steps hn1 hmp1 hnk1).2.2.2.2
         (by rw [← hctx1]; exact ha))
       hNR hstr hc2
   obtain ⟨G3, hq3, -, hm3, hcerts⟩ := check_ctors_ok hF hEH hcc
@@ -316,7 +320,8 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
       (by rw [hn2]; exact ArenaExtends.refl _) hkn2
       (fun n ha => hauth _ _ _ _ rows1 rows2 n ho3.store ho3.levels (by rw [← hctx3]; exact ho3.env) hE2
         (ArenaExtends.refl _) (ArenaExtends.refl _) hsub2 (names_eq_steps hn2 hmp2 hnk2).1
-        (names_eq_steps hn2 hmp2 hnk2).2.1 (names_eq_steps hn2 hmp2 hnk2).2.2.1 (names_eq_steps hn2 hmp2 hnk2).2.2.2
+        (names_eq_steps hn2 hmp2 hnk2).2.1 (names_eq_steps hn2 hmp2 hnk2).2.2.1 (names_eq_steps hn2 hmp2 hnk2).2.2.2.1
+        (names_eq_steps hn2 hmp2 hnk2).2.2.2.2
         (by rw [← hctx3]; exact ha))
       hNR hstr hc4
   obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok hF heo hinv4 ho4 hm4
