@@ -474,29 +474,6 @@ private theorem avoids_let_body' {W : World} {e t v b : Std.U32} {i : Nat}
     (hnd : W.node e = some (.Let t v b)) (h : Avoids W e i) : Avoids W b (i + 1) := by
   cases h with | letE h1 _ _ hb => rw [hnd] at h1; cases h1; exact hb | _ => simp_all
 
-private theorem litL_instL' {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {ℓ₁ ℓ₂ : Nat} (ls : Param ℓ₁ → Level ℓ₂)
-    {cs : List Char} {t : Expr ζ ℓ₁ 0}
-    (h : litL E B cs = some t) : litL E B cs = some (t{ls}) := by
-  induction cs generalizing t with
-  | nil =>
-    simp only [litL, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h ⊢
-    obtain ⟨n0, hn0, ch, hch, rfl⟩ := h
-    exact ⟨n0{ls}, by simpa using litC_instL ls hn0, ch{ls}, by simpa using litC_instL ls hch, rfl⟩
-  | cons c cs ih =>
-    simp only [litL, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h ⊢
-    obtain ⟨co, hco, ch, hch, cn, hcn, nv, hnv, tl, htl, rfl⟩ := h
-    exact ⟨co{ls}, by simpa using litC_instL ls hco, ch{ls}, by simpa using litC_instL ls hch,
-      cn{ls}, by simpa using litC_instL ls hcn, nv{ls}, litN_instL ls hnv, tl{ls}, ih htl, rfl⟩
-
-private theorem litS_instL' {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {ℓ₁ ℓ₂ : Nat} (ls : Param ℓ₁ → Level ℓ₂)
-    {s : String} {t : Expr ζ ℓ₁ 0}
-    (h : litS E B s = some t) : litS E B s = some (t{ls}) := by
-  simp only [litS, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h ⊢
-  obtain ⟨ol, hol, l, hl, rfl⟩ := h
-  exact ⟨ol{ls}, by simpa using litC_instL ls hol, l{ls}, litL_instL' ls hl, rfl⟩
-
 private theorem cEnvRepOn_of_agree_restricts {W : World} {L : LogicalWorld} {n k : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {σ σ' : CEnv} {e : Std.U32} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
@@ -650,7 +627,7 @@ theorem sound_inferStr {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
     cases hden with
     | @strLit _ _ _ _ _ _ t₀ hnd' hlit₀ =>
       rw [hLnd] at hnd'; cases hnd'
-      have hlit' : litS L.E L.B s = some (t₀{ls}) := litS_instL' ls hlit₀
+      have hlit' : litS L.E L.B s = some (t₀{ls}) := litS_instL ls hlit₀
       have hRep : RepC W L Γ ρ (.str e) (t₀{ls}).wkClosed := .str hnd hlit'
       have hty' : ∃ T, L.E[Γ] ⊢ (t₀{ls}).wkClosed : T := by
         simpa [Expr.wkClosed_instL_subst] using hty

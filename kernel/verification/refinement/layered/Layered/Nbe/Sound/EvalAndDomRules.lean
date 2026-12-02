@@ -55,33 +55,6 @@ private theorem CEnv.Below.cell {σ : CEnv} {d i : Nat} {v : CVal}
         subst hcell
         exact hc v (List.mem_of_getElem? hget)
 
-private theorem litL_instL' {ζ : Sigs} {E : Env ζ}
-    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {ℓ₁ ℓ₂ : Nat} (ls : Param ℓ₁ → Level ℓ₂)
-    {cs : List Char} {t : Expr ζ ℓ₁ 0}
-    (h : litL E B cs = some t) : litL E B cs = some (t{ls}) := by
-  induction cs generalizing t with
-  | nil =>
-    simp only [litL, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h ⊢
-    obtain ⟨n0, hn0, ch, hch, rfl⟩ := h
-    exact ⟨n0{ls}, by simpa using litC_instL ls hn0, ch{ls}, by simpa using litC_instL ls hch, rfl⟩
-  | cons c cs ih =>
-    simp only [litL, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h ⊢
-    obtain ⟨co, hco, ch, hch, cn, hcn, nv, hnv, tl, htl, rfl⟩ := h
-    exact ⟨co{ls}, by simpa using litC_instL ls hco,
-      ch{ls}, by simpa using litC_instL ls hch,
-      cn{ls}, by simpa using litC_instL ls hcn,
-      nv{ls}, litN_instL ls hnv, tl{ls}, ih htl, rfl⟩
-
-private theorem litS_instL' {ζ : Sigs} {E : Env ζ}
-    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
-    {B : BindingTable E pre} {ℓ₁ ℓ₂ : Nat} (ls : Param ℓ₁ → Level ℓ₂)
-    {s : String} {t : Expr ζ ℓ₁ 0}
-    (h : litS E B s = some t) : litS E B s = some (t{ls}) := by
-  simp only [litS, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h ⊢
-  obtain ⟨ol, hol, l, hl, rfl⟩ := h
-  exact ⟨ol{ls}, by simpa using litC_instL ls hol, l{ls}, litL_instL' ls hl, rfl⟩
-
 /-! ### 1. Evaluation Rules (`bound`, `free`, `sort`, `nat`, `str`, `letE`, `proj`) -/
 
 theorem sound_bound {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e i : Std.U32} {v : CVal}
@@ -180,7 +153,7 @@ theorem sound_str {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e : Std.
   cases hden with
   | @strLit _ _ _ _ _ s0 t hnd' hlit =>
     rw [hLnd] at hnd'; cases hnd'
-    have hlit' : litS L.E L.B s = some (t{ls}) := litS_instL' ls hlit
+    have hlit' : litS L.E L.B s = some (t{ls}) := litS_instL ls hlit
     refine ⟨.str, (t{ls}).wkClosed, .str hnd hlit', fun T hT => ?_⟩
     rw [Expr.wkClosed_instL_subst] at hT ⊢
     exact hT

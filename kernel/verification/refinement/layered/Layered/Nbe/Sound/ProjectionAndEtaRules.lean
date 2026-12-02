@@ -33,7 +33,7 @@ namespace Layered.Nbe.Sound
 private abbrev cFootprint_mono := @CFootprint.of_sub
 private abbrev cFootprint_bind := @CFootprint.mono
 
-private theorem litL_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+theorem litL_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {ℓ₁ ℓ₂ : Nat} (ls : Param ℓ₁ → Level ℓ₂)
     {cs : List Char} {t : Expr ζ ℓ₁ 0}
     (h : litL E B cs = some t) : litL E B cs = some (t{ls}) := by
@@ -51,7 +51,7 @@ private theorem litL_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Valu
       nv{ls}, litN_instL ls hnv,
       tl{ls}, ih htl, rfl⟩
 
-private theorem litS_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+theorem litS_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {ℓ₁ ℓ₂ : Nat} (ls : Param ℓ₁ → Level ℓ₂)
     {s : String} {t : Expr ζ ℓ₁ 0}
     (h : litS E B s = some t) : litS E B s = some (t{ls}) := by
