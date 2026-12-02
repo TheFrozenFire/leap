@@ -43,7 +43,7 @@ elab/lean-rt/src/tasks/mod.rs	50	61
 elab/lean-rt/src/tasks/sync.rs	3	5
 elab/lean-rt/src/typed.rs	20	10
 elab/lean-rt/src/verified.rs	8	7
-elab/lean-rt/src/view.rs	88	77
+elab/lean-rt/src/view.rs	88	78
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	3	0
 elab/src/build/checkpoint.rs	11	0
