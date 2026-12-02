@@ -464,7 +464,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       rw [cast_usize_val] at hnmCell; exact hnx3 _ _ hnmCell
     have hsafe := validate_quotient_safe (arena_index_of_cell hnw3 (by rw [cast_usize_val]; exact hnmCell3))
       hq (reserved_shape_quot (hnmEq ▸ hexp4)) hk hval
-    obtain ⟨hrn, -, hnames4, hmap4, -⟩ := env_insert_rows hE3.table hins
+    obtain ⟨hrn, -, hnames4, hmap4, -, -⟩ := env_insert_rows hE3.table hins
     have hE4 := hE3.insert_quot hins hk ⟨T, hT, hT0⟩ ⟨hsafe.1, hsafe.2.1⟩ (arenaCell_some_lt hnw3 hnmCell3) hks
     obtain ⟨t6', lv, lb, xs, hck6, _⟩ := hg6
     subst hck6

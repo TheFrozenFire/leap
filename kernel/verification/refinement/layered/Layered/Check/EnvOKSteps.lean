@@ -127,7 +127,7 @@ theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
     (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hrow : RowOK t ev d) :
     EnvOK t ev' ctx (Function.update rows d.name (some d)) := by
   obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed, hquot⟩ := hrow
-  obtain ⟨hnone, htab, hnames, hmap, -⟩ := env_insert_rows hE.table h
+  obtain ⟨hnone, htab, hnames, hmap, -, -⟩ := env_insert_rows hE.table h
   have hres' : ∀ text, synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
     intro text
     unfold synthetic.resolve
@@ -187,7 +187,7 @@ theorem EnvOK.insert_quot (hE : EnvOK t ev ctx rows) {d : env.Decl} {k : String}
 /-- An admissible row stays admissible after another row is installed. -/
 theorem RowOK.insert {d d0 : env.Decl} (hrow : RowOK t ev d) (hE : EnvRows ev rows)
     (h : env.Environment.insert ev d0 = ok (.Ok (), ev')) : RowOK t ev' d := by
-  obtain ⟨-, -, hnames, -, -⟩ := env_insert_rows hE h
+  obtain ⟨-, -, hnames, -, -, -⟩ := env_insert_rows hE h
   obtain ⟨h1, h2, h3, h4, h5, hsafe, hnamed, hquot⟩ := hrow
   exact ⟨h1, h2, h3, h4, h5, fun text hc ht => hsafe text (by rw [← hnames]; exact hc) ht,
     by rw [hnames]; exact hnamed, hquot⟩
