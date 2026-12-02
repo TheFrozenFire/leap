@@ -798,15 +798,13 @@ theorem readsVal_sort_inv {R : Rd} {v : nbe.V} {l : U32} {b : CVal} (hs : R.slot
   | unused h1 => rw [hs] at h1; cases h1
 
 /-- `Checker::is_prop` (`check.rs:366-370`): the checker's engine is a post-state of `Inv`, and a
-`true` answer certifies, in every frame of the checker's scope that the term's origin allows, that the
-term infers to a type whose weak head is `Prop`. -/
+`true` answer certifies that the term infers to a type whose weak head is `Prop`. -/
 theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : U32} {b : Bool}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.is_prop ck e = ok (.Ok b, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      (b = true → ∃ τ, ∀ Δ', OFrame G'.locals Δ (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e) Δ' →
-        Derives (engineWorld ck.en) Δ' (.infer .io CEnv.empty e τ) ∧
-        Derives (engineWorld ck.en) Δ' (.whnf τ (.sort .zero))) := by
+      (b = true → ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .io CEnv.empty e τ) ∧
+        Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort .zero))) := by
   have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
   unfold check.Checker.is_prop at h
@@ -854,10 +852,12 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
         cases bb with
         | true =>
           cases Result.ok_injective hz5
-          refine ⟨G2, hq, rfl, fun _ => ⟨τ, fun Δ' hf => ⟨?_, ?_⟩⟩⟩
-          · exact Evidence.oreplay hvEv' (fun _ h => h) hp2.ghost.locals Δ' hf
+          refine ⟨G2, hq, rfl, fun _ => ⟨τ, ?_, ?_⟩⟩
+          · exact (Replays.of_frames (fun Δ' hf => Evidence.oreplay hvEv' (fun _ h => h) hp2.ghost.locals Δ' hf)
+              heA).mono hq.wx (fun _ _ _ h => h)
           · rw [← hsound rfl]
-            exact Evidence.oreplay hbEv hvUs (fun _ _ _ h => h) Δ' hf
+            exact (Replays.of_frames (fun Δ' hf => Evidence.oreplay hbEv hvUs (fun _ _ _ h => h) Δ' hf)
+              heA).mono hq.wx (fun _ _ _ h => h)
         | false =>
           cases Result.ok_injective hz5
           exact ⟨G2, hq, rfl, fun h => by cases h⟩
@@ -865,6 +865,267 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
         all_goals
           cases Result.ok_injective hz4
           exact ⟨G2, QuotePost.of_engine ho hp12, rfl, fun h => by cases h⟩
+
+/-- A field handle whose local's type is a proposition: it infers to a type whose weak head is
+`Prop`. -/
+def PropField (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (f : U32) : Prop :=
+  ∃ (i ft : U32) (o : Option U32) (τ : CVal), arenaCell en.t.scope.nodes f.val = some (.Free i) ∧
+    en.locals.val[i.val]? = some (ft, o) ∧ Replays W T Δ (.infer .io CEnv.empty ft τ) ∧
+    Replays W T Δ (.whnf τ (.sort .zero))
+
+theorem PropField.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine} {f : U32}
+    (h : PropField W T Δ en f) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
+    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) : PropField W' T' Δ en' f := by
+  obtain ⟨i, ft, o, τ, hc, hl, h1, h2⟩ := h
+  obtain ⟨added, hadd⟩ := hloc
+  refine ⟨i, ft, o, τ, hn _ _ hc, ?_, h1.mono hX hg, h2.mono hX hg⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
+
+theorem intoIter_next_cases {α : Type} {it it' : alloc.vec.into_iter.IntoIter α} {o : Option α}
+    (h : alloc.vec.into_iter.IteratorIntoIter.next it = ok (o, it')) :
+    (o = none ∧ it.val = []) ∨ ∃ q, o = some q ∧ it.val = q :: it'.val := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at h
+  split at h
+  · rename_i heq
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact .inl ⟨rfl, heq⟩
+  · rename_i hd tl heq
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact .inr ⟨hd, rfl, by rw [alloc.vec.Vec.from_val]; exact heq⟩
+
+/-- `inductive::has_unfixed_data_field` loop (`inductive.rs:1383-1389`): no unfixed data field among the
+remaining fields means each of them is an argument of the return type or a proposition. -/
+theorem has_unfixed_data_field_loop_ok (ra : small_args.Arguments) (hra : ArgsOK ra) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter U32) (ck : check.Checker) (found : Bool)
+      (out : _root_.Sum (check.Checker × Bool) ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
+        check.Checker)),
+      inductive.has_unfixed_data_field_loop iter ck ra found = ok out →
+      ∀ ck' found', out = .inl (ck', found') →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
+      ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+        (found' = false → found = false ∧ ∀ f ∈ iter.val, f ∈ argsVal ra ∨
+          PropField (engineWorld ck'.en) G'.locals Δ ck'.en f) := by
+  partial_induct inductive.has_unfixed_data_field_loop
+  intro loop ih iter ck found out h ck' found' hout G Δ hinv ho
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases intoIter_next_cases hnext with ⟨rfl, hnil⟩ | ⟨f, rfl, hcons⟩
+  · simp only at h
+    have h' := Result.ok_injective h
+    simp only [Sum.inl.injEq, Prod.mk.injEq] at h'
+    obtain ⟨rfl, rfl⟩ := h'
+    exact ⟨G, QuotePost.refl hinv ho, fun hf => ⟨hf, by rw [hnil]; simp⟩⟩
+  · simp only at h
+    obtain ⟨ft, hft, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨i, lo, hcf, hlf⟩ := annotation_ok ho.store.terms.nodesWF hft
+    cases r with
+    | Err _ => cases Result.ok_injective h
+    | Ok val =>
+      obtain ⟨G1, hq1, -, hprop⟩ := checker_is_prop_ok hinv ho hip
+      have hf1 : f ∈ argsVal ra ∨ (val = true ∧ PropField (engineWorld ck1.en) G1.locals Δ ck1.en f) ∨ val = false := by
+        cases val with
+        | true =>
+          obtain ⟨τ, h1, h2⟩ := hprop rfl
+          obtain ⟨ad, had⟩ := hq1.locals
+          exact .inr (.inl ⟨rfl, i, ft, lo, τ, hq1.xN _ _ hcf,
+            by rw [had, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlf).1]; exact hlf, h1, h2⟩)
+        | false => exact .inr (.inr rfl)
+      cases val with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨G', hq', hres⟩ := ih iter1 ck1 found _ h ck' found' rfl G1 Δ hq1.inv hq1.outer
+        refine ⟨G', hq1.trans hq', fun hf => ?_⟩
+        obtain ⟨hfd, hrest⟩ := hres hf
+        refine ⟨hfd, fun g hg => ?_⟩
+        rw [hcons] at hg
+        rcases List.mem_cons.mp hg with rfl | hg
+        · rcases hf1 with hf1 | ⟨-, hpf⟩ | hf1
+          · exact .inl hf1
+          · exact .inr (hpf.mono hq'.wx hq'.ghost.locals hq'.xN hq'.locals)
+          · cases hf1
+        · exact hrest g hg
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+        obtain ⟨bc, hbc, h⟩ := bind_eq_ok h
+        have hslv := args_deref hra hsl
+        have hbcv := contains_val hbc
+        cases bc with
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨G', hq', hres⟩ := ih iter1 ck1 found _ h ck' found' rfl G1 Δ hq1.inv hq1.outer
+          refine ⟨G', hq1.trans hq', fun hf => ?_⟩
+          obtain ⟨hfd, hrest⟩ := hres hf
+          refine ⟨hfd, fun g hg => ?_⟩
+          rw [hcons] at hg
+          rcases List.mem_cons.mp hg with rfl | hg
+          · left
+            rw [← hslv]
+            simpa using hbcv.symm
+          · exact hrest g hg
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨G', hq', hres⟩ := ih iter1 ck1 true _ h ck' found' rfl G1 Δ hq1.inv hq1.outer
+          refine ⟨G', hq1.trans hq', fun hf => ?_⟩
+          exact absurd (hres hf).1 (by simp)
+
+/-- `has_unfixed_data_field`'s loop stops early only with an error. -/
+theorem has_unfixed_data_field_loop_err (ra : small_args.Arguments) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter U32) (ck : check.Checker) (found : Bool)
+      (out : _root_.Sum (check.Checker × Bool) ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
+        check.Checker)),
+      inductive.has_unfixed_data_field_loop iter ck ra found = ok out →
+      ∀ r ck', out = .inr (r, ck') → ∃ e, r = .Err e := by
+  partial_induct inductive.has_unfixed_data_field_loop
+  intro loop ih iter ck found out h r ck' hout
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none => cases Result.ok_injective h; cases hout
+  | some f =>
+    simp only at h
+    obtain ⟨ft, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r0, ck1⟩, -, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r0 with
+    | Err e =>
+      cases Result.ok_injective h
+      cases hout
+      exact ⟨e, rfl⟩
+    | Ok val =>
+      cases val with
+      | true =>
+        simp only [↓reduceIte] at h
+        exact ih _ _ _ _ h r ck' hout
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨sl, -, h⟩ := bind_eq_ok h
+        obtain ⟨bc, -, h⟩ := bind_eq_ok h
+        cases bc with
+        | true => simp only [↓reduceIte] at h; exact ih _ _ _ _ h r ck' hout
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact ih _ _ _ _ h r ck' hout
+
+/-- The fields of a constructor with type reading `rc`, opened after its `np` parameters `pqs`: each is
+an argument of the return type or a proposition. -/
+def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (rc : RawTerm) (np : Nat)
+    (pqs : List (U32 × RawTerm)) : Prop :=
+  ∃ (fields : alloc.vec.Vec U32) (ret : U32) (rbP rbF : RawTerm) (fqs : List (U32 × RawTerm)),
+    PeelRaw rc np rbP ∧ OpenedRun en.t.scope.nodes en.locals fields.val fqs ∧
+    FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
+    RawTermDenotes (arenaCell en.t.scope.nodes) ret (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0) ∧
+    ∀ f ∈ fields.val, (∃ args : small_args.Arguments, ArgsOK args ∧
+        List.Forall₂ (RawTermDenotes (arenaCell en.t.scope.nodes)) (argsVal args)
+          (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2 ∧ f ∈ argsVal args) ∨
+      PropField W T Δ en f
+
+include hF in
+/-- `inductive::has_unfixed_data_field` (`inductive.rs:1379-1390`): when the constructor has no unfixed
+data field, each of its fields is an argument of its return type or a proposition. -/
+theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
+    {params : Slice U32} {b : Bool}
+    (h : inductive.has_unfixed_data_field ck c params = ok (.Ok b, ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    {rc : RawTerm} (hrc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) c.d.ty rc)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+      (b = false → FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs) := by
+  unfold inductive.has_unfixed_data_field at h
+  obtain ⟨⟨r, ck1⟩, hcf, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨fields, ret⟩ := val
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨hd, ra⟩, hsp, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+    unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+    cases Result.ok_injective hiter
+    obtain ⟨sres, hs, h⟩ := bind_eq_ok h
+    obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, hpeel, hrun, -, hfp, -, hret⟩ := ctor_fields_ok hF hcf hinv ho hmeta hrc hps
+    obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hq1.outer.store.terms.nodesWF hret hsp
+    cases sres with
+    | inr p =>
+      cases Result.ok_injective h
+      obtain ⟨e, he⟩ := has_unfixed_data_field_loop_err ra _ ck1 false _ hs _ _ rfl
+      cases he
+    | inl p =>
+      obtain ⟨c1, found⟩ := p
+      simp only at h
+      cases Result.ok_injective h
+      obtain ⟨G', hq', hres⟩ := has_unfixed_data_field_loop_ok ra hraOK _ ck1 false _ hs ck' b rfl G1 Δ
+        hq1.inv hq1.outer
+      refine ⟨G', hq1.trans hq', fun hb => ?_⟩
+      obtain ⟨-, hall⟩ := hres hb
+      exact ⟨fields, ret, rbP, rbF, fqs, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hret.mono hq'.xN, fun f hf =>
+        (hall f hf).imp (fun hm => ⟨ra, hraOK, hraR.imp fun _ _ h => h.mono hq'.xN, hm⟩) id⟩
+
+include hF in
+/-- `inductive::eliminates_only_into_prop` (`inductive.rs:1078-1093`): the recursor may eliminate into
+any universe when the block's universe is never zero, or the block is a single type with no
+constructor, or with one constructor whose fields are each an argument of its return type or a
+proposition. -/
+theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {params : Slice U32} {result : U32} {b : Bool}
+    (h : inductive.eliminates_only_into_prop ck inds ctors params result = ok (.Ok b, ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+      (b = false → term.Terms.positive ck.en.t result = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
+        (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) c0.d.ty rc ∧
+          FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs)) := by
+  unfold inductive.eliminates_only_into_prop at h
+  obtain ⟨bp, hbp, h⟩ := bind_eq_ok h
+  cases bp with
+  | true =>
+    simp only [not_true_eq_false, ↓reduceIte] at h
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨-, rfl⟩ := h'
+    exact ⟨G, QuotePost.refl hinv ho, fun _ => .inl hbp⟩
+  | false =>
+    simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at h
+    split at h
+    · rename_i hi1
+      have hil : inds.val.length = 1 := by
+        have := congrArg UScalar.val hi1
+        simpa [Slice.len] using this
+      split at h
+      · rename_i hc1
+        have hcl : ctors.val.length = 1 := by
+          have := congrArg UScalar.val hc1
+          simpa [Slice.len] using this
+        obtain ⟨c0, hc0, h⟩ := bind_eq_ok h
+        have hc0v := Layered.Nbe.slice_index_usize_eq hc0
+        have hctors : ctors.val = [c0] := by
+          match hcs : ctors.val, hcl, hc0v with
+          | [x], _, hx => simp at hx; rw [hx]
+        obtain ⟨rc, hrc⟩ := ho.decodes (hctys c0 (by rw [hctors]; simp))
+        obtain ⟨G', hq', hfix⟩ := has_unfixed_data_field_ok hF h hinv ho hmeta hrc hps
+        exact ⟨G', hq', fun hb => .inr (.inr ⟨hil, c0, rc, hctors, hrc, hfix hb⟩)⟩
+      · rename_i hc1
+        have h' := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+        obtain ⟨rfl, rfl⟩ := h'
+        refine ⟨G, QuotePost.refl hinv ho, fun hb => .inr (.inl ⟨hil, ?_⟩)⟩
+        have hle : ctors.val.length ≤ 1 := by simpa using hb
+        have hne : ctors.val.length ≠ 1 := fun heq => hc1 (UScalar.eq_of_val_eq (by simpa [Slice.len] using heq))
+        have : ctors.val.length = 0 := by omega
+        exact List.eq_nil_of_length_eq_zero this
+    · have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨rfl, rfl⟩ := h'
+      exact ⟨G, QuotePost.refl hinv ho, fun hb => by simp at hb⟩
+
+#print axioms has_unfixed_data_field_ok
+#print axioms eliminates_only_into_prop_ok
 
 #print axioms checker_is_prop_ok
 
