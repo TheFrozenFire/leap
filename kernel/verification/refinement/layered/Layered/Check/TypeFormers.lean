@@ -4,7 +4,12 @@ import Layered.Check.Positive
 /-!
 # Type Formers of an Inductive Block (`inductive.rs`: `check_type_formers`)
 
-`Checker::ensure_sort` reduces a type to weak head normal form and reads a sort off it.
+`check_type_formers` infers each type former's type, reduces it and walks its telescope
+(`type_former_telescope`): the first family binds the block's parameters as fresh checked locals, the
+others reuse them, and indices bind fresh locals. The walk's end reduces to a sort (`ensure_sort`)
+whose level all families share. Every step moves the engine invariant forward in the world of the
+checker's engine (`QuotePost`), and the certificates (`TeleSteps`, `FormerCert`) hold in the final
+world.
 -/
 
 set_option autoImplicit false
@@ -178,6 +183,18 @@ inductive TeleSteps (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Opt
       (e3 = e2 ∨ WhnfCert W T Δ e2 e3) →
       TeleSteps W T Δ nodes e3 xs ef → TeleSteps W T Δ nodes e ((x, a) :: xs) ef
 
+theorem TeleSteps.last_cell {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → Option expr_ast.Node}
+    {e ef : U32} {xs : List (U32 × U32)} (h : TeleSteps W T Δ nodes e xs ef) :
+    ∃ n, nodes ef.val = some n ∧ ∀ a b, n ≠ .Pi a b := by
+  induction h with
+  | stop hc hnp => exact ⟨_, hc, hnp⟩
+  | pi _ _ _ _ _ _ ih => exact ih
+
+theorem usize_sub_val {a b c : Usize} (h : a - b = ok c) (hle : b.val ≤ a.val) : c.val = a.val - b.val := by
+  have hsp := UScalar.sub_spec (x := a) (y := b) hle
+  rw [h, WP.spec_ok] at hsp
+  exact hsp.1
+
 theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
     {a b : verified_arena.Arena expr_ast.Node} {e ef : U32} {xs : List (U32 × U32)}
     (h : TeleSteps W T Δ (arenaCell a) e xs ef) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
@@ -247,9 +264,10 @@ theorem former_tele_loop_ok :
         (∀ p ∈ params.val, p.val < arenaLen ck.en.t.scope.nodes) →
         (∀ m, il = some m → ∃ u, LvlEval (arenaCell ck.en.t.u.levels) m u) →
         match out with
-        | .inl (cnt, tyF, ilF, ckF, _) => ∃ G' xs, QuotePost rows G Δ ck.en ckF.en G' ∧
+        | .inl (cnt, tyF, ilF, ckF, pF) => ∃ G' xs, QuotePost rows G Δ ck.en ckF.en G' ∧
             TeleSteps (engineWorld ckF.en) G'.locals Δ (arenaCell ckF.en.t.scope.nodes) ty1 xs tyF ∧
-            cnt.val = count.val + xs.length ∧ ∃ u, LvlEval (arenaCell ckF.en.t.u.levels) ilF u
+            cnt.val = count.val + xs.length ∧ (∃ u, LvlEval (arenaCell ckF.en.t.u.levels) ilF u) ∧
+            ∀ p ∈ pF.val, p.val < arenaLen ckF.en.t.scope.nodes
         | .inr q => ∃ e, q.1 = .Err e := by
   partial_induct inductive.type_former_telescope_loop
   intro loop ih ck ty np first params ty1 count il out h0 G Δ hinv ho hmeta hty1 hparams hil
@@ -476,9 +494,9 @@ theorem former_tele_loop_ok :
         | inr _ => exact hrec
         | inl q =>
           obtain ⟨cnt, tyF, ilF, ckF, pF⟩ := q
-          obtain ⟨G3, xs, hq4, hts, hcnt, hlv⟩ := hrec
+          obtain ⟨G3, xs, hq4, hts, hcnt, hlv, hpF⟩ := hrec
           have hall := hq13.trans hq4
-          refine ⟨G3, (x, a) :: xs, hall, ?_, ?_, hlv⟩
+          refine ⟨G3, (x, a) :: xs, hall, ?_, ?_, hlv, hpF⟩
           · exact .pi (hall.xN _ _ hcell) (hrb.mono hall.xN) (hrx.mono ((hq2.trans hq3).trans hq4).xN)
               (hr2.mono (hq3.trans hq4).xN) (hcert.imp id (·.mono hq4.wx hq4.ghost.locals)) hts
           · rw [hcnt, usize_add_val hc1]
@@ -488,7 +506,7 @@ theorem former_tele_loop_ok :
     all_goals
       obtain ⟨i1, hi1, hD⟩ := bind_eq_ok hC
       cases Result.ok_injective hD
-      refine ⟨G, [], QuotePost.refl hinv ho, .stop hcell (fun _ _ hc => by cases hc), by simp, ?_⟩
+      refine ⟨G, [], QuotePost.refl hinv ho, .stop hcell (fun _ _ hc => by cases hc), by simp, ?_, hparams⟩
       cases il with
       | none =>
         simp only [lift, core.option.Option.unwrap_or] at hi1
@@ -510,7 +528,8 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     ∃ G' w xs, QuotePost rows G Δ ck.en ck'.en G' ∧
       (w = ty ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ ty w) ∧
       TeleSteps (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) w xs tyF ∧
-      cnt.val = xs.length ∧ ∃ u, LvlEval (arenaCell ck'.en.t.u.levels) il u := by
+      cnt.val = xs.length ∧ (∃ u, LvlEval (arenaCell ck'.en.t.u.levels) il u) ∧
+      ∀ p ∈ params'.val, p.val < arenaLen ck'.en.t.scope.nodes := by
   unfold inductive.type_former_telescope at h
   obtain ⟨⟨r0, ck1⟩, hw, hA⟩ := bind_eq_ok h
   cases r0 with
@@ -530,11 +549,215 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     | inl t =>
       obtain ⟨c0, t1, i0, c, p0⟩ := t
       simp only at hB
-      obtain ⟨G2, xs, hq2, hts, hcnt, hlv⟩ := hrec
+      obtain ⟨G2, xs, hq2, hts, hcnt, hlv, hpF⟩ := hrec
       have hB' := Result.ok_injective hB
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hB'
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hB'
-      exact ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv⟩
+      exact ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv,
+        hpF⟩
+
+/-- What `check_type_formers` certifies for one type former `ty` of arity `n` whose sort is `ul`: the
+type infers to a type whose weak head is a sort; its reduct's telescope walk binds `n` locals and ends
+at a reduct whose weak head normal form is a sort node of level `ul`. -/
+def FormerCert (W : World) (T : LocalTable) (Δ : Ctx) (nodes : verified_arena.Arena expr_ast.Node)
+    (levels : verified_arena.Arena level_ast.Univ) (ty : U32) (n : Nat) (ul : Lvl) : Prop :=
+  ∃ τ u w xs tyF s l, Replays W T Δ (.infer .full CEnv.empty ty τ) ∧ Replays W T Δ (.whnf τ (.sort u)) ∧
+    (w = ty ∨ WhnfCert W T Δ ty w) ∧ TeleSteps W T Δ (arenaCell nodes) w xs tyF ∧ xs.length = n ∧
+    (s = tyF ∨ WhnfCert W T Δ tyF s) ∧ arenaCell nodes s.val = some (.«Sort» l) ∧ LvlEval (arenaCell levels) l ul
+
+theorem FormerCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
+    {nodes nodes' : verified_arena.Arena expr_ast.Node} {levels levels' : verified_arena.Arena level_ast.Univ}
+    {ty : U32} {n : Nat} {ul : Lvl} (h : FormerCert W T Δ nodes levels ty n ul) (hX : WorldExtends W W')
+    (hg : LocalTable.Grows T T') (hn : ArenaExtends nodes nodes') (hl : ArenaExtends levels levels') :
+    FormerCert W' T' Δ nodes' levels' ty n ul := by
+  obtain ⟨τ, u, w, xs, tyF, s, l, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  exact ⟨τ, u, w, xs, tyF, s, l, h1.mono hX hg, h2.mono hX hg, h3.imp id (·.mono hX hg), h4.mono hX hg hn, h5,
+    h6.imp id (·.mono hX hg), hn _ _ h7, LvlEval.mono hl h8⟩
+
+private theorem enumerate_next_cases' {α : Type}
+    {iter iter' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α)}
+    {o : Option (Usize × α)}
+    (h : core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.iter.traits.iterator.IteratorSliceIter α) iter = ok (o, iter')) :
+    (iter.iter.slice.val.length ≤ iter.iter.i ∧ o = none) ∨
+    (∃ hlt : iter.iter.i < iter.iter.slice.val.length,
+      o = some (iter.count, iter.iter.slice.val[iter.iter.i]'hlt) ∧
+      iter'.iter.slice = iter.iter.slice ∧
+      iter'.iter.i = iter.iter.i + 1 ∧
+      iter'.count.val = iter.count.val + 1) := by
+  have hs := enumerate_slice_next_spec h
+  by_cases hlt : iter.iter.i < iter.iter.slice.val.length
+  · obtain ⟨x, hx, ho, hsl, hi, hc⟩ := hs.1 hlt
+    rw [List.getElem?_eq_getElem hlt, Option.some.injEq] at hx
+    subst hx
+    exact .inr ⟨hlt, ho, hsl, hi, hc⟩
+  · have hge : iter.iter.slice.val.length ≤ iter.iter.i := Nat.le_of_not_lt hlt
+    exact .inl ⟨hge, hs.2 hge⟩
+
+include hF in
+/-- `inductive::check_type_formers` loop (`inductive.rs:1453-1490`): every remaining type former is
+certified, all with the sort level of the first family. -/
+theorem check_type_formers_loop_ok (np : Usize) :
+    ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind)) (ck : check.Checker)
+      (params : alloc.vec.Vec U32) (result : U32) (ils : alloc.vec.Vec U32)
+      (out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
+        check.Checker × alloc.vec.Vec U32),
+      inductive.check_type_formers_loop iter ck np params result ils = ok out →
+      ∀ (G : Ghost) (Δ : Ctx) (ul : Lvl), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
+        ck.en.«meta».val = [] →
+        (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, ind.d.ty.val < arenaLen ck.en.t.scope.nodes) →
+        (∀ p ∈ params.val, p.val < arenaLen ck.en.t.scope.nodes) →
+        LvlEval (arenaCell ck.en.t.u.levels) result ul →
+        ∀ res ils', out.1 = .Ok (res, ils') →
+          ∃ G' ul', QuotePost rows G Δ ck.en out.2.1.en G' ∧ (0 < iter.count.val → ul' = ul) ∧
+            LvlEval (arenaCell out.2.1.en.t.u.levels) res ul' ∧
+            ∀ ind ∈ iter.iter.slice.val.drop iter.iter.i,
+              FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en.t.scope.nodes out.2.1.en.t.u.levels
+                ind.d.ty (np.val + ind.indices.val) ul' := by
+  partial_induct inductive.check_type_formers_loop
+  intro loop ih iter ck params result ils out h0 G Δ ul hinv ho hmeta htys hparams hres res ils' hout
+  obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
+  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi1, hc1⟩
+  · cases Result.ok_injective hA
+    simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hout
+    obtain ⟨rfl, rfl⟩ := hout
+    refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_⟩
+    rw [List.drop_eq_nil_of_le hge] at hind
+    cases hind
+  · have hrem : iter.iter.slice.val.drop iter.iter.i =
+        iter.iter.slice.val[iter.iter.i] :: iter.iter.slice.val.drop (iter.iter.i + 1) :=
+      List.drop_eq_getElem_cons hlt
+    have hrem1 : iter1.iter.slice.val.drop iter1.iter.i = iter.iter.slice.val.drop (iter.iter.i + 1) := by
+      rw [hsl, hi1]
+    have hind : iter.iter.slice.val[iter.iter.i] ∈ iter.iter.slice.val.drop iter.iter.i := by
+      rw [hrem]; exact List.mem_cons_self
+    have htail : ∀ ind ∈ iter1.iter.slice.val.drop iter1.iter.i, ind ∈ iter.iter.slice.val.drop iter.iter.i := by
+      intro ind hm; rw [hrem1] at hm; rw [hrem]; exact List.mem_cons_of_mem _ hm
+    obtain ⟨⟨r, ck1⟩, hinf, hB⟩ := bind_eq_ok hA
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hB
+      cases hout
+    | Ok _ =>
+      obtain ⟨G1, hq1, -, τ, u, -, hre1, hre2⟩ := infer_sort_post hF hinv ho hinf
+      obtain ⟨⟨r1, ck2, params1⟩, htel, hC⟩ := bind_eq_ok hB
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hC
+        cases hout
+      | Ok val =>
+        obtain ⟨cnt, tyF, il⟩ := val
+        obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, hp2⟩ := former_tele_ok hF hq1.inv hq1.outer
+          (by rw [hq1.meta]; exact hmeta) (hq1.lt ho (htys _ hind)) (fun p hp => hq1.lt ho (hparams p hp)) htel
+        obtain ⟨ils1, -, hD⟩ := bind_eq_ok hC
+        split at hD
+        · obtain ⟨_, _, hD'⟩ := bind_eq_ok hD
+          cases Result.ok_injective hD'
+          cases hout
+        · rename_i hcge
+          obtain ⟨i1, hsub, hE⟩ := bind_eq_ok hD
+          split at hE
+          · obtain ⟨_, _, hE'⟩ := bind_eq_ok hE
+            cases Result.ok_injective hE'
+            cases hout
+          · rename_i hidx
+            obtain ⟨⟨r2, ck3⟩, hens, hG⟩ := bind_eq_ok hE
+            cases r2 with
+            | Err _ =>
+              cases Result.ok_injective hG
+              cases hout
+            | Ok l =>
+              obtain ⟨n0, hc0, -⟩ := hts.last_cell
+              obtain ⟨G3, s, hq3, -, hcs, hscert⟩ := ensure_sort_ok hF hq2.inv hq2.outer
+                (arenaCell_some_lt hq2.outer.store.terms.nodesWF hc0) hens
+              obtain ⟨ul1, hul1⟩ : ∃ ul1, LvlEval (arenaCell ck3.en.t.u.levels) l ul1 := by
+                obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hq3.inv.world.levelDefined s l hcs)
+                exact ⟨x, engineWorld_level.mp hx⟩
+              have hq13 := (hq1.trans hq2).trans hq3
+              have hge : np.val ≤ cnt.val := Nat.le_of_not_lt hcge
+              have hlen : xs.length = np.val + (iter.iter.slice.val[iter.iter.i]).indices.val := by
+                have hi1v := usize_sub_val hsub hge
+                simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hidx
+                rw [hidx] at hi1v
+                omega
+              have hcert3 : FormerCert (engineWorld ck3.en) G3.locals Δ ck3.en.t.scope.nodes ck3.en.t.u.levels
+                  (iter.iter.slice.val[iter.iter.i]).d.ty (np.val + (iter.iter.slice.val[iter.iter.i]).indices.val) ul1 :=
+                ⟨τ, u, w, xs, tyF, s, l, hre1.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
+                  hre2.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
+                  hcw.imp id (·.mono hq3.wx hq3.ghost.locals), hts.mono hq3.wx hq3.ghost.locals hq3.xN, hlen,
+                  hscert, hcs, hul1⟩
+              have hcount1 : 0 < iter1.count.val := by rw [hc1]; omega
+              split at hG
+              · rename_i h0c
+                obtain ⟨G4, ul', hq4, hul', hres', hall⟩ :=
+                  ih iter1 ck3 params1 l ils1 out hG G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
+                    (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) (fun p hp => hq3.lt hq2.outer (hp2 p hp))
+                    hul1 res ils' hout
+                have hu := hul' hcount1
+                subst hu
+                refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_⟩
+                · rw [h0c] at hc; simp at hc
+                · rw [hrem] at hm
+                  rcases List.mem_cons.mp hm with rfl | hm
+                  · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL
+                  · exact hall ind (by rw [hrem1]; exact hm)
+              · obtain ⟨b, hle, hH⟩ := bind_eq_ok hG
+                cases b with
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hH
+                  obtain ⟨_, _, hH'⟩ := bind_eq_ok hH
+                  cases Result.ok_injective hH'
+                  cases hout
+                | true =>
+                  simp only [↓reduceIte] at hH
+                  have hresM := hq13.lvl hres
+                  have hu1 : ul1 = ul := by
+                    unfold universe.Terms.level_eq term.Universes.level_eq at hle
+                    exact verified_universe_equivalent_sound_lvlEval hq3.outer.levels.mem hul1 hresM hle
+                  subst hu1
+                  obtain ⟨G4, ul', hq4, hul', hres', hall⟩ :=
+                    ih iter1 ck3 params1 result ils1 out hH G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
+                      (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) (fun p hp => hq3.lt hq2.outer (hp2 p hp))
+                      hresM res ils' hout
+                  have hu := hul' hcount1
+                  subst hu
+                  refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_⟩
+                  rw [hrem] at hm
+                  rcases List.mem_cons.mp hm with rfl | hm
+                  · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL
+                  · exact hall ind (by rw [hrem1]; exact hm)
+
+
+include hF in
+/-- `inductive::check_type_formers` (`inductive.rs:1453-1490`): every type former of the block is
+certified, all with the sort level the result denotes. -/
+theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds : Slice inductive.Ind}
+    {np : Usize} {params : alloc.vec.Vec U32}
+    {out : (core.result.Result (U32 × alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) ×
+      check.Checker × alloc.vec.Vec U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (htys : ∀ ind ∈ inds.val, ind.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (hparams : ∀ p ∈ params.val, p.val < arenaLen ck.en.t.scope.nodes)
+    (h : inductive.check_type_formers ck inds np params = ok out) :
+    ∀ res ils, out.1 = .Ok (res, ils) →
+      ∃ G' ul, QuotePost rows G Δ ck.en out.2.1.en G' ∧ LvlEval (arenaCell out.2.1.en.t.u.levels) res ul ∧
+        ∀ ind ∈ inds.val,
+          FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en.t.scope.nodes out.2.1.en.t.u.levels
+            ind.d.ty (np.val + ind.indices.val) ul := by
+  intro res ils hout
+  unfold inductive.check_type_formers at h
+  obtain ⟨it, hit, hA⟩ := bind_eq_ok h
+  obtain ⟨it2, hit2, hB⟩ := bind_eq_ok hA
+  simp only [core.slice.Slice.iter] at hit
+  cases Result.ok_injective hit
+  simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default] at hit2
+  cases Result.ok_injective hit2
+  obtain ⟨G', ul', hq, -, hres, hall⟩ := check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB G Δ Lvl.zero
+    hinv ho hmeta (fun ind hm => htys ind (by simpa using hm)) hparams (.zero ho.levels.zeroAt0) res ils hout
+  exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm)⟩
+
+#print axioms check_type_formers_ok
 
 #print axioms ensure_sort_ok
 
