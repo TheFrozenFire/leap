@@ -3,20 +3,23 @@
 # from a fresh HOME over Lake's own build of the project, leap's cache out of reach; OUT/results.jsonl gets a row per
 # case, {case, pass, detail}, which verdict.py checks (every case present and passing).
 #   convert     bench/gate/stock-olean/tiny: every module converted; a rebuild does nothing
+#   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
 #   foreign     one .olean's header naming another Lean build, the hashes its build recorded updated to its bytes:
 #               refused for the header, the module built from source
 #   fault-P     the conversion aborted at phase P (read, decode, records, install; LEAP_TEST_OLEAN_FAULT): the build
 #               completes, every module from source, the abort the reason given
-#   mathlib     Mathlib.Logic.Equiv.Array's closure in the shared Mathlib checkout's own build (`lake exe cache get`):
-#               every module converted
+#   mathlib     the closure of Mathlib.Logic.Equiv.Array and Mathlib.Computability.TuringMachine.ToPartrec (whose
+#               `compile_inductive%` definitions name its inductive types in their `all`) in the shared Mathlib
+#               checkout's own build (`lake exe cache get`): every module converted
 set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
+source "$repo/bench/lean-version.sh"
 S=$HOME/code/leap-scratch
 BIN=$repo/elab/target/release/leap-elab
-TC=$HOME/.elan/toolchains/leanprover--lean4---v4.35.0/bin
+TC=$HOME/.elan/toolchains/$LEAN_ELAN/bin
 set=$S/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)
 w=/tmp/gate-stock-olean
 rm -rf "$out" "$w"; mkdir -p "$out" "$w"
@@ -28,7 +31,7 @@ row() { python3 -c 'import json, sys; print(json.dumps({"case": sys.argv[1], "pa
 build() {
   local name=$1 dir=$2 home=$w/home-${HOME_NAME:-$1}; shift 2
   mkdir -p "$home/.cache/leap/toolchains"
-  ln -sfn "$set" "$home/.cache/leap/toolchains/leanprover--lean4---v4.35.0"
+  ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
   (cd "$dir" && HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"' "$BIN" build "$@") > "$out/$name.log" 2>&1
 }
@@ -46,6 +49,12 @@ n=$(converted "$w/convert")
 s=$(date +%s%N); HOME_NAME=convert build convert-again "$w/convert"; again=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
 [ $code = 0 ] && [ "$n" = 3 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
 row convert $(( $? == 0 )) "exit $code, $n of 3 converted; rebuild exit $again in $ms ms"
+# `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
+HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?
+n=$(converted "$w/convert"); cached=$(cat "$w/convert"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"cached":true')
+[ $code = 0 ] && [ "$n" = 0 ] && [ "$cached" = 0 ] && [ "$(rows "$w/convert")" -ge 3 ]
+row no-olean $(( $? == 0 )) "exit $code, $n converted, $cached from the cache"
+rm -rf "$w/convert" "$w/home-convert"
 
 case_refused() {
   local name=$1 want=$2
@@ -53,6 +62,7 @@ case_refused() {
   local why; why=$(refused "$name" Tiny.A)
   [ $code = 0 ] && [[ $why == *"$want"* ]] && grep -q '"module":"Tiny.A","status":"built"' "$w/$name"/.lake/leap/build/status.jsonl
   row "$name" $(( $? == 0 )) "exit $code; ${why:-Tiny.A not refused}"
+  rm -rf "$w/$name" "$w/home-$name"
 }
 cp -r "$w/base" "$w/overwritten"
 python3 -c "import sys; p=sys.argv[1]; b=bytearray(open(p,'rb').read()); b[200]^=0xff; open(p,'wb').write(b)" "$w/overwritten/$A.olean"
@@ -98,11 +108,156 @@ for phase in read decode records install; do
   why=$(refused "fault-$phase" Tiny.A)
   [ $code = 0 ] && [ "$n" = 0 ] && [ "$all" -ge 3 ] && [[ $why == *SIGABRT* ]]
   row "fault-$phase" $(( $? == 0 )) "exit $code, $n converted of $all rows; ${why:-no reason given}"
+  rm -rf "$w/fault-$phase" "$w/home-fault-$phase"
 done
 
 cp -al "$S/ml-check" "$w/mathlib" 2>/dev/null || { rm -rf "$w/mathlib"; cp -r "$S/ml-check" "$w/mathlib"; }
 rm -rf "$w/mathlib/.lake/leap"
-build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array; code=$?
+build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array Mathlib.Computability.TuringMachine.ToPartrec; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 [ $code = 0 ] && [ "$n" -gt 0 ] && [ "$n" = "$all" ]
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted"
+rm -rf "$w/mathlib" "$w/home-mathlib"
+
+# LSP end-to-end on a `lake build`-only workspace: open Tiny/B.lean via `leap serve` and wait for fileProgress.
+lsp_open() {
+  local name=$1 dir=$2 mode=$3 home=$w/home-${HOME_NAME:-$1}
+  mkdir -p "$home/.cache/leap/toolchains"
+  ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
+  HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    python3 - "$BIN" "$dir" "$mode" > "$out/$name.log" 2>&1 <<'PY'
+import json, os, pathlib, select, subprocess, sys, time
+
+bin_path, ws_dir, mode = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
+b_path = ws_dir / "Tiny" / "B.lean"
+b_uri = b_path.as_uri()
+b_text = b_path.read_text()
+
+proc = subprocess.Popen(
+    ["bash", "-c", 'exec -a leap "$0" serve', bin_path],
+    cwd=str(ws_dir),
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    bufsize=0,
+)
+
+def send(msg):
+    body = json.dumps(msg).encode("utf-8")
+    proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    proc.stdin.flush()
+
+rx_buf = bytearray()
+
+def recv(deadline):
+    while True:
+        sep = rx_buf.find(b"\r\n\r\n")
+        if sep != -1:
+            headers = {}
+            for line in rx_buf[:sep].decode("ascii", "replace").split("\r\n"):
+                k, _, v = line.partition(":")
+                headers[k.strip().lower()] = v.strip()
+            n = int(headers.get("content-length", "0"))
+            end = sep + 4 + n
+            if len(rx_buf) >= end:
+                body = bytes(rx_buf[sep + 4:end])
+                del rx_buf[:end]
+                return json.loads(body.decode("utf-8"))
+        rem = deadline - time.time()
+        if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
+            return None
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk:
+            return None
+        rx_buf.extend(chunk)
+
+send({
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"processId": None, "rootUri": ws_dir.as_uri(), "capabilities": {}},
+})
+deadline = time.time() + 180
+init_ok = False
+while time.time() < deadline:
+    msg = recv(deadline)
+    if msg is None:
+        break
+    if msg.get("id") == 1:
+        init_ok = "result" in msg
+        break
+assert init_ok, "initialize failed"
+send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+open_params = {
+    "textDocument": {"uri": b_uri, "languageId": "lean4", "version": 1, "text": b_text},
+}
+if mode != "default":
+    open_params["dependencyBuildMode"] = mode
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": open_params})
+
+diags = None
+saw_progress = False
+saw_empty_progress = False
+done = False
+while time.time() < deadline:
+    msg = recv(deadline)
+    if msg is None:
+        break
+    m = msg.get("method")
+    if m == "textDocument/publishDiagnostics" and msg["params"].get("uri") == b_uri:
+        diags = msg["params"].get("diagnostics", [])
+        if saw_empty_progress:
+            done = True
+            break
+    elif m == "$/lean/fileProgress" and msg["params"].get("textDocument", {}).get("uri") == b_uri:
+        proc_list = msg["params"].get("processing", [])
+        if any(p.get("kind", 1) == 1 for p in proc_list):
+            saw_progress = True
+            saw_empty_progress = False
+        else:
+            saw_empty_progress = True
+            if saw_progress or diags is not None or any(p.get("kind") == 2 for p in proc_list):
+                done = True
+                break
+
+send({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+send({"jsonrpc": "2.0", "method": "exit", "params": None})
+try:
+    proc.wait(timeout=10)
+except subprocess.TimeoutExpired:
+    proc.kill()
+errs = [d for d in (diags or []) if d.get("severity", 1) == 1]
+if not done:
+    sys.stderr.write(proc.stderr.read().decode("utf-8", "replace")[-2000:])
+print(json.dumps({"done": done, "errors": len(errs), "firstError": errs[0]["message"] if errs else None}))
+sys.exit(0 if done else 1)
+PY
+}
+
+# lsp-never: fresh `lake build`-only workspace converts Tiny.A from stock .olean without from-source elaboration;
+# when Tiny.A.lean is edited (stale .olean), dependencyBuildMode=never refuses to elaborate Tiny.A from source.
+cp -r "$w/base" "$w/lsp-never"
+lsp_open lsp-never "$w/lsp-never" never; code=$?
+n=$(converted "$w/lsp-never")
+errs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-never.log" 2>/dev/null || echo 99)
+rm -rf "$w/lsp-never" "$w/home-lsp-never"
+cp -r "$w/base" "$w/lsp-never-stale"
+printf '\ndef extraStale : Nat := 7\n' >> "$w/lsp-never-stale/Tiny/A.lean"
+lsp_open lsp-never-stale "$w/lsp-never-stale" never; scode=$?
+serrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-never-stale.log" 2>/dev/null || echo 0)
+stale_built=$(cat "$w/lsp-never-stale"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"module":"Tiny.A","status":"built"' || true)
+stale_built=${stale_built:-0}
+[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $scode = 0 ] && [ "$serrs" -ge 1 ] && [ "$stale_built" = 0 ]
+row lsp-never $(( $? == 0 )) "exit $code, errors $errs, $n converted; stale exit $scode, errors $serrs, built $stale_built"
+rm -rf "$w/lsp-never-stale" "$w/home-lsp-never-stale"
+
+# lsp-always: fresh `lake build`-only workspace converts Tiny.A from stock .olean, and a second open reuses it.
+cp -r "$w/base" "$w/lsp-always"
+lsp_open lsp-always "$w/lsp-always" always; code=$?
+n=$(converted "$w/lsp-always")
+errs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always.log" 2>/dev/null || echo 99)
+t0=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 0)
+HOME_NAME=lsp-always lsp_open lsp-always-again "$w/lsp-always" always; acode=$?
+t1=$(stat -c %Y "$w/lsp-always/.lake/leap/build/status.jsonl" 2>/dev/null || echo 1)
+aerrs=$(python3 -c 'import json,sys; d=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(d["errors"])' "$out/lsp-always-again.log" 2>/dev/null || echo 99)
+[ $code = 0 ] && [ "$errs" = 0 ] && [ "$n" -ge 1 ] && [ $acode = 0 ] && [ "$aerrs" = 0 ] && [ "$t0" = "$t1" ]
+row lsp-always $(( $? == 0 )) "exit $code, errors $errs, $n converted; reopen exit $acode, errors $aerrs, mtime $t0==$t1"
+rm -rf "$w/lsp-always" "$w/home-lsp-always"

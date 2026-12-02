@@ -5,8 +5,9 @@ set -euo pipefail
 build=$1
 out=$2
 repo=$PWD
+source "$repo/bench/lean-version.sh"
 shared=$HOME/code/leap-scratch
-toolchain=leanprover--lean4---v4.35.0
+toolchain=$LEAN_ELAN
 lean=${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/bin/lean
 here=$(cd "$(dirname "$0")" && pwd)
 sources=$shared/projects/CompPoly/.lake/packages

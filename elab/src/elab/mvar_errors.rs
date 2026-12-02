@@ -38,6 +38,11 @@ impl MVarErrors {
     pub(super) fn take_lean(&mut self) -> im::Vector<(usize, super::lean_meta::LeanRegistration)> {
         std::mem::take(&mut self.lean)
     }
+    pub(super) fn ptr_eq(&self, other: &Self) -> bool {
+        (self.infos.is_empty() && other.infos.is_empty() || self.infos.ptr_eq(&other.infos))
+            && (self.arg_names.is_empty() && other.arg_names.is_empty() || self.arg_names.ptr_eq(&other.arg_names))
+            && (self.lean.is_empty() && other.lean.is_empty() || self.lean.ptr_eq(&other.lean))
+    }
 }
 
 /// A position in the registrations: those made after it are handed to a Lean caller (`MVarErrors::since`).

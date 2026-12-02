@@ -136,7 +136,8 @@ impl Info {
     /// not exported: the erasure is in force until the scope at `depth` ends.
     pub(crate) fn erase_simp(&mut self, set: Name, depth: usize, module: u32, origins: Vec<(Name, bool)>) {
         self.forget_entered_simp();
-        let flat = self.simp_sets.get(&set).copied();
+        let simp_sets = self.simp_sets.clone();
+        let flat = simp_sets.get(&set);
         self.update_simp_set(set, Some(depth), origins, |s, os| {
             for o in os {
                 s.erase(flat, o, module);
@@ -209,7 +210,7 @@ impl Info {
     }
 
     /// The module's own change to its simp sets ends the kept entries.
-    fn forget_entered_simp(&self) {
+    pub(super) fn forget_entered_simp(&self) {
         let mut entries = self.simp_entries.borrow_mut();
         if !entries.entering {
             entries.kept.clear();
@@ -285,7 +286,8 @@ impl Info {
                     origin, inv: *inv, proof, prio: *priority, post: *post, perm: *perm, rfl: *rfl, scope: *scope,
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
-                let flat = self.simp_sets.get(set).copied();
+                let simp_sets = self.simp_sets.clone();
+                let flat = simp_sets.get(set);
                 self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
             }
             Record::SimpUnfold { set, unfold, scope } => {
@@ -437,7 +439,7 @@ impl Info {
 impl SimpSet {
     /// The record with the same proof at the same keys in the same tree as `thm`, an added one's or else a mapped one
     /// of `flat`, by view index.
-    fn find_equal(&self, flat: Option<FlatSet>, thm: &SimpThm) -> Option<u32> {
+    fn find_equal(&self, flat: Option<&FlatSet<'_>>, thm: &SimpThm) -> Option<u32> {
         let n = flat.map_or(0, |f| f.len());
         let trie = if thm.post { &self.post } else { &self.pre };
         let added = trie_leaf(trie, &thm.keys).and_then(|leaf| trie.vals(leaf).iter().copied().find(|&j| self.thms[j as usize].thm.proof == thm.proof));
@@ -446,7 +448,7 @@ impl SimpSet {
     /// Lean's `addSimpTheorem`, recorded: `thm` gets a record of its own in its tree, joined to the chain of the
     /// records with its proof at its keys (`insertVal`), and to the add events of its declaration when it has some or
     /// now has records in both directions (`eraseFwdIfBwd`).
-    fn add_thm(&mut self, flat: Option<FlatSet>, thm: SimpThm) {
+    fn add_thm(&mut self, flat: Option<&FlatSet<'_>>, thm: SimpThm) {
         let n = flat.map_or(0, |f| f.len());
         let j = self.thms.len() as u32;
         let chain = match self.find_equal(flat, &thm) {
@@ -493,7 +495,7 @@ impl SimpSet {
         self.thms.push_back(SetSlot { thm, chain, prev });
     }
     /// The events of declaration `origin`, made from its records so far when it has none yet.
-    fn events_mut(&mut self, flat: Option<FlatSet>, origin: Name) -> &mut Vec<DirEvent> {
+    fn events_mut(&mut self, flat: Option<&FlatSet<'_>>, origin: Name) -> &mut Vec<DirEvent> {
         if !self.events.contains_key(&origin) {
             let mut events = match flat.and_then(|f| f.events_of(origin)) {
                 Some(ev) => ev.to_vec(),
@@ -515,7 +517,7 @@ impl SimpSet {
         self.events.get_mut(&origin).expect("the events just made")
     }
     /// Lean's `eraseCore` of declaration `o.0` in direction `o.1` by module `module`: erased, and no longer unfolded.
-    fn erase(&mut self, flat: Option<FlatSet>, o: (Name, bool), module: u32) {
+    fn erase(&mut self, flat: Option<&FlatSet<'_>>, o: (Name, bool), module: u32) {
         self.events_mut(flat, o.0).push(DirEvent { module, flags: ERASE | o.1 as u32 * INV });
         self.erase_events += 1;
         self.unfold.push_back(UnfoldEntry { name: o.0, scope: None, module, erase: true });
@@ -540,14 +542,17 @@ mod tests {
             rfl: false, scope: None, keys, module: 0 }
     }
 
-    /// The priorities at the post tree's leaf at `keys` in insertion order.
+    /// The priorities at the post tree's leaf at `keys` in insertion order (across both mapped and added tries).
     fn leaf(info: &Info, set: Name, keys: &[Key], sees: &Sees) -> Vec<u32> {
         let view = info.simp_set(set, sees).expect("the set");
-        let added = view.added_trie(true).expect("added theorems");
-        let node = trie_leaf(added, keys).expect("the leaf");
         let rank = |t: SetThm| Some(sees.0.iter().position(|&m| m == t.module).map_or(0, |i| i as u32 + 1));
-        let mut found: Vec<_> = added.vals(node).iter()
-            .filter_map(|&j| view.matched(view.added_from() + j, rank)).collect();
+        let mut found = Vec::new();
+        if let Some(flat) = view.trie(true) && let Some(node) = trie_leaf(&flat, keys) {
+            found.extend(flat.vals(node).iter().filter_map(|&j| view.matched(j, rank)));
+        }
+        if let Some(added) = view.added_trie(true) && let Some(node) = trie_leaf(added, keys) {
+            found.extend(added.vals(node).iter().filter_map(|&j| view.matched(view.added_from() + j, rank)));
+        }
         found.sort_by_key(|&(_, _, rank)| rank);
         found.into_iter().map(|(_, theorem, _)| theorem.prio).collect()
     }
@@ -764,6 +769,64 @@ mod tests {
         info.leave_local_simp_scope(1);
         assert_eq!(info.simp_set(set, &two).unwrap().unfold().collect::<Vec<_>>(), vec![(d, None)]);
     }
+
+    #[test]
+    fn restage_simp_preserves_chains_events_unfold_and_tries() {
+        let mut info = Info::default();
+        let set = Name(7);
+        let keys_a = vec![Key::Const(Name(10), 1), Key::Star];
+        let keys_b = vec![Key::Const(Name(11), 0)];
+        let mk = |origin, proof, inv, prio, post, keys: Vec<Key>, module| SimpThm {
+            origin: Name(origin), inv, proof: Name(proof), prio, post, perm: false, rfl: false, scope: None, keys, module,
+        };
+        let add = |info: &mut Info, t: SimpThm| {
+            let simp_sets = info.simp_sets.clone();
+            let flat = simp_sets.get(&set);
+            info.update_simp_set(set, None, t, |s, t| s.add_thm(flat, t));
+        };
+        // Round 1: initial entries before first restage (including a chain and a forward+backward pair).
+        add(&mut info, mk(100, 200, false, 1000, true, keys_a.clone(), 1));
+        add(&mut info, mk(101, 200, false, 900, true, keys_a.clone(), 2));
+        add(&mut info, mk(102, 202, false, 1000, false, keys_b.clone(), 1));
+        info.update_simp_set(set, None, UnfoldEntry { name: Name(300), scope: None, module: 1, erase: false }, |s, u| s.unfold.push_back(u));
+        info.update_simp_set(set, None, (vec![Name(301)], 1), |s, e| s.unfold_thms.entry(Name(300)).or_default().push(e));
+
+        let dir = std::env::temp_dir().join(format!("leap-restage-simp-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p1 = dir.join("simp-1.bin");
+        let p2 = dir.join("simp-2.bin");
+
+        let flushed1 = info.restage_simp(&p1).expect("first restage");
+        assert_eq!(flushed1, 3);
+        assert_eq!(info.added_simp_thms(), 0);
+
+        // Round 2: extend the mapped chain (same proof 200 at keys_a), add backward direction for 102, and add unfold_thms.
+        add(&mut info, mk(103, 200, false, 800, true, keys_a.clone(), 3));
+        add(&mut info, mk(102, 203, true, 1000, false, keys_b.clone(), 3));
+        info.update_simp_set(set, None, (vec![Name(302)], 3), |s, e| s.unfold_thms.entry(Name(300)).or_default().push(e));
+
+        let sees123 = Sees(vec![1, 2, 3]);
+        let sees1 = Sees(vec![1]);
+        let before_chain_123 = leaf(&info, set, &keys_a, &sees123);
+        let before_chain_1 = leaf(&info, set, &keys_a, &sees1);
+        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false);
+        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true);
+        let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
+        let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
+
+        let flushed2 = info.restage_simp(&p2).expect("second restage");
+        assert_eq!(flushed2, 2);
+        assert_eq!(info.added_simp_thms(), 0);
+
+        assert_eq!(leaf(&info, set, &keys_a, &sees123), before_chain_123);
+        assert_eq!(leaf(&info, set, &keys_a, &sees1), before_chain_1);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false), before_fwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true), before_bwd);
+        assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_1.as_slice());
+        assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_123.as_slice());
+        assert_eq!(info.simp_set(set, &sees123).unwrap().unfold().collect::<Vec<_>>(), vec![(Name(300), None)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 impl Clone for Info {
@@ -825,6 +888,7 @@ impl Clone for Info {
             partial_fixpoint: self.partial_fixpoint.clone(),
             // The memo of module views belongs to the run, not to a saved environment.
             views: Default::default(),
+            in_lane: self.in_lane,
         }
     }
 }
@@ -857,10 +921,6 @@ impl Clone for SimprocEntry {
             module: self.module.clone(),
         }
     }
-}
-
-impl Clone for SimpSets {
-    fn clone(&self) -> Self { Self(self.0.clone()) }
 }
 
 impl Info {

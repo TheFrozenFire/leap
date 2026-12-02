@@ -10,7 +10,7 @@ The abstract state is a base, an ordered list of retained installation blocks, a
 
 ## Builds on
 
-Paths under `kernel/src/` and `kernel/verification/metalean/` are at leap `9f5a5d8b4d`, other paths at `822a3794bb`; a citation that carries a commit is at that commit instead. Short Rust paths are relative to `kernel/src/`. `Value/` is relative to `kernel/verification/metalean/Metalean/Checker/`, and `Metalean/` to `kernel/verification/metalean/`. `Spec/` denotes `kernel/verification/aeneas/lean/Proof/Spec/` at `163810d336` on `origin/kernel-proof`. The declaration and cache contracts are in `ideas/kernel-contract.md`, the inductive and model boundaries in `ideas/nested-inductive-metatheory.md`, `ideas/nested-inductive-consistency.md` and `ideas/calculus-boundary.md`, and the proof architecture in `kernel/verification/README.md`.
+Paths under `kernel/src/` and `kernel/verification/metalean/` are at leap `9f5a5d8b4d`, other paths at `822a3794bb`; a citation that carries a commit is at that commit instead. Short Rust paths are relative to `kernel/src/`. `Value/` is relative to `kernel/verification/metalean/Metalean/Checker/`, and `Metalean/` to `kernel/verification/metalean/`. `Spec/` denotes `kernel/verification/aeneas/lean/Proof/Spec/` at `163810d336` on `origin/kernel-proof`. The declaration and cache contracts are in `ideas/kernel-soundness/kernel-contract.md`, the inductive and model boundaries in `ideas/kernel-soundness/nested-inductive-metatheory.md`, `ideas/kernel-soundness/nested-inductive-consistency.md` and `ideas/kernel-soundness/calculus-boundary.md`, and the proof architecture in `kernel/verification/README.md`.
 
 ## Open questions
 

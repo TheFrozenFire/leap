@@ -71,7 +71,7 @@ pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Pa
         let artifact = module.open();
         let section = |kind| artifact.section(kind).unwrap_or_else(|e| panic!("{name}: {e}"));
         let constants = section(Section::Constants);
-        let data: ModuleData = serde_json::from_slice(section(Section::Module)).expect("artifact module data");
+        let data: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("artifact module data");
         let raw_records = section(Section::Records);
         let decoded_records;
         let records: &str = if crate::record_bin::is_binary(raw_records) {

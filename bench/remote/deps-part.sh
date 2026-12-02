@@ -9,6 +9,7 @@
 # core's toolchain set TOOLCHAIN (LEAP_TOOLCHAIN, with the native library built from it), and the part's set names it in
 # its `toolchain` file for the parts over it. Exits with dependencies.py's status.
 set -uo pipefail
+source bench/lean-version.sh
 out=$1 part=$2 deps=${3:-} bootstrap=${4:-} toolchain=${5:-}
 case $part in
   toolchain) args=(toolchain) ;;
@@ -21,6 +22,12 @@ case $part in
   *) echo "deps-part.sh: unknown part $part" >&2; exit 2 ;;
 esac
 w=/tmp/deps-$part
+# The leap programs the build starts (a Lean program's own `leap build`) run on the VM's installed toolchain set
+# (~/.cache/leap/toolchains/NAME), which a job of another revision, of another artifact format maybe, may have linked
+# to its own: installed as this revision's. A part's VM runs no other job meanwhile (its roles' VMs have one slot).
+mkdir -p "$HOME/.cache/leap/toolchains"
+ln -sfn "$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)" \
+  "$HOME/.cache/leap/toolchains/$LEAN_ELAN"
 rm -rf "$w" "$out/$part"
 mkdir -p "$out/$part"
 status=0

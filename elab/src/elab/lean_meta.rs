@@ -2202,7 +2202,7 @@ impl<C: Core> Meta<C> {
         let env0 = env::State::retain(spec.borrow().env().raw());
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &[spec.into_raw() as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
-        rt.host.term_states.end_roots(roots);
+        boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let r: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> = unsafe { Obj::from_raw(r).cast() };
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -2249,7 +2249,7 @@ impl<C: Core> Meta<C> {
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover as u64;
         let r = rt.call(rt.host.fns.run_tactic, &[spec.into_raw() as u64, tac as u64, elaborator as u64, stx.into_raw() as u64, gl as u64, recover, bx(0) as u64]);
-        rt.host.term_states.end_roots(roots);
+        boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let r: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> = unsafe { Obj::from_raw(r).cast() };
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -2930,6 +2930,24 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
 pub struct ExportedRegions {
     pub entries: lean_rt::region::Compacted,
     pub ir: lean_rt::region::Compacted,
+    /// Extension names present in `ir`.
+    pub ir_exts: Vec<String>,
+    /// Names of `Lean.IR.declMapExt` declarations exported in `ir`.
+    pub ir_decls: Vec<String>,
+}
+
+fn ir_summary(ir_root: O) -> (Vec<String>, Vec<String>) {
+    let index = lean_rt::images::Images::index_entries(ir_root);
+    let mut exts: Vec<String> = index.keys().cloned().collect();
+    exts.sort_unstable();
+    let decls = index
+        .get("Lean.IR.declMapExt")
+        .map_or_else(Vec::new, |&decls| unsafe {
+            (0..array_size(decls))
+                .map(|k| lean_rt::name::name_string(ctor_get(array_get(decls, k), 0)))
+                .collect()
+        });
+    (exts, decls)
 }
 
 /// What the current module of a file build exports to the persistent extensions without records (the entries
@@ -2946,9 +2964,10 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     let (entries_raw, ir_raw) = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
     let entries_root = env::State(entries_raw);
     let ir_root = env::State(ir_raw);
+    let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, &module, entries_root.0)?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
-    Ok(Some(ExportedRegions { entries, ir }))
+    Ok(Some(ExportedRegions { entries, ir, ir_exts, ir_decls }))
 }
 
 /// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
@@ -2960,9 +2979,10 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     let (entries_raw, ir_raw) = env::stand_in_export(rt, module)?;
     let entries_root = env::State(entries_raw);
     let ir_root = env::State(ir_raw);
+    let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, module, entries_root.0)?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
-    Ok(Some(ExportedRegions { entries, ir }))
+    Ok(Some(ExportedRegions { entries, ir, ir_exts, ir_decls }))
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
@@ -3002,7 +3022,7 @@ impl StockFiles {
 
 /// The toolchain whose stock files a build takes.
 const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
-    lean_rt::verified::Toolchain { version: "4.35.0", githash: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc" };
+    lean_rt::verified::Toolchain { version: env!("LEAN_VERSION"), githash: env!("LEAN_GITHASH") };
 
 /// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
 /// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries and IR
@@ -3041,9 +3061,10 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let (entries_root, ir_root) = env::stock_export(parts, ir_root);
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));
+    let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, name, entries_root.0)?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.0)?;
-    Ok((stock, ExportedRegions { entries, ir }, StockImages { olean, parts: n }))
+    Ok((stock, ExportedRegions { entries, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
@@ -3119,9 +3140,14 @@ fn map_region(module: &str, section: crate::artifact::Section, path: &std::path:
     Ok((region, hash))
 }
 
-fn pending_ir_of(artifact: &crate::artifact::Artifact, ir_immutable: Option<bool>) -> Option<env::PendingModuleIr> {
+fn pending_ir_of(
+    artifact: &crate::artifact::Artifact,
+    ir_immutable: Option<bool>,
+    ir_exts: Option<Vec<String>>,
+    ir_decls: Option<Vec<String>>,
+) -> Option<env::PendingModuleIr> {
     let (offset, len, hash) = artifact.place(crate::artifact::Section::Ir).ok()?;
-    Some(env::PendingModuleIr { path: artifact.path.clone(), offset, len, hash, immutable: ir_immutable })
+    Some(env::PendingModuleIr { path: artifact.path.clone(), offset, len, hash, immutable: ir_immutable, exts: ir_exts, decls: ir_decls })
 }
 
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
@@ -3130,11 +3156,12 @@ fn pending_ir_of(artifact: &crate::artifact::Artifact, ir_immutable: Option<bool
 pub(crate) fn install_module_entries<C: Core>(
     e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact,
     entries_immutable: Option<bool>, ir_immutable: Option<bool>,
+    ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
 ) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let (region, mut content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
     let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
-    let pending_ir = pending_ir_of(artifact, ir_immutable);
+    let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
     if let Some(ir) = &pending_ir {
         let mut h = blake3::Hasher::new();
         h.update(&content);
@@ -3395,10 +3422,11 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
 /// Install the entries of a stand-in this process just installed, from its artifact.
 pub(crate) fn install_stand_in_entries<C: Core>(
     e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, ir_immutable: Option<bool>,
+    ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
 ) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
     let (region, _) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
-    let pending_ir = pending_ir_of(artifact, ir_immutable);
+    let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
     env::add_stand_in_entries(&mut meta.rt, module, region.root, pending_ir);
     Ok(())
 }

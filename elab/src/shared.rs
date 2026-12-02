@@ -140,7 +140,21 @@ impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
 pub struct LayeredMap<K, V> {
     base: Rc<rustc_hash::FxHashMap<K, V>>,
     changes: im::HashMap<K, Option<Rc<V>>, rustc_hash::FxBuildHasher>,
+    /// 64-bit two-bit Bloom filter over keys in `changes`, avoiding `im::HashMap` lookups on the
+    /// common miss path when a frozen lane records a handful of local updates.
+    bloom: u64,
     len: usize,
+    /// Set in a forked lane so updates always go into `changes` instead of mutating `base` in place.
+    frozen: bool,
+}
+
+#[inline]
+fn bloom_mask<K: std::hash::Hash>(key: &K) -> u64 {
+    use std::hash::Hasher;
+    let mut h = rustc_hash::FxHasher::default();
+    key.hash(&mut h);
+    let x = h.finish();
+    (1u64 << (x & 63)) | (1u64 << ((x >> 6) & 63))
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for LayeredMap<K, V> {
@@ -149,7 +163,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for LayeredMap<K, V> {
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> From<rustc_hash::FxHashMap<K, V>> for LayeredMap<K, V> {
     fn from(base: rustc_hash::FxHashMap<K, V>) -> Self {
-        Self { len: base.len(), base: Rc::new(base), changes: Default::default() }
+        Self { len: base.len(), base: Rc::new(base), changes: Default::default(), bloom: 0, frozen: false }
     }
 }
 
@@ -161,36 +175,49 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
         base.reserve(base.len());
     }
 
+    /// Freeze `base` for a forked lane so writes go into `changes` without touching inherited zygote pages.
+    pub fn freeze_for_lane(&mut self) {
+        self.frozen = true;
+    }
+
     #[inline]
     pub fn get(&self, key: &K) -> Option<&V> {
-        if self.changes.is_empty() { return self.base.get(key); }
+        if self.bloom == 0 { return self.base.get(key); }
+        let mask = bloom_mask(key);
+        if (self.bloom & mask) != mask { return self.base.get(key); }
         if let Some(value) = self.changes.get(key) { value.as_deref() }
         else { self.base.get(key) }
     }
 
+    #[inline]
     pub fn contains_key(&self, key: &K) -> bool { self.get(key).is_some() }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
             let old = base.insert(key, value);
             self.len += usize::from(old.is_none());
             return old;
         }
         let old = self.get(&key).cloned();
         self.len += usize::from(old.is_none());
+        self.bloom |= bloom_mask(&key);
         self.changes.insert(key, Some(Rc::new(value)));
         old
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        if self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
             let old = base.remove(key);
             self.len -= usize::from(old.is_some());
             return old;
         }
         let old = self.get(key)?.clone();
-        if self.base.contains_key(key) { self.changes.insert(key.clone(), None); }
-        else { self.changes.remove(key); }
+        if self.base.contains_key(key) {
+            self.bloom |= bloom_mask(key);
+            self.changes.insert(key.clone(), None);
+        } else {
+            self.changes.remove(key);
+        }
         self.len -= 1;
         Some(old)
     }
@@ -247,6 +274,23 @@ mod tests {
         assert_eq!(restored[&2], vec![21]);
         let decoded: rustc_hash::FxHashMap<i32, Vec<i32>> = bincode::deserialize(&bincode::serialize(&current).unwrap()).unwrap();
         assert_eq!(decoded, [(1, vec![11]), (2, vec![21])].into_iter().collect());
+    }
+
+    #[test]
+    fn frozen_layered_map_isolates_writes_when_unshared() {
+        let mut map = LayeredMap::from([(1, 10), (2, 20)].into_iter().collect::<rustc_hash::FxHashMap<_, _>>());
+        let base_ptr = Rc::as_ptr(&map.base);
+        map.freeze_for_lane();
+        assert_eq!(map.insert(1, 11), Some(10));
+        assert_eq!(map.insert(3, 30), None);
+        assert_eq!(map.remove(&2), Some(20));
+        assert_eq!(Rc::as_ptr(&map.base), base_ptr);
+        assert_eq!(map.base.get(&1), Some(&10));
+        assert_eq!(map.base.get(&2), Some(&20));
+        assert_eq!(map.base.get(&3), None);
+        assert_eq!(map.get(&1), Some(&11));
+        assert_eq!(map.get(&2), None);
+        assert_eq!(map.get(&3), Some(&30));
     }
 
     #[test]
