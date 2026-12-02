@@ -44,11 +44,9 @@ pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash
             }
             Ok(root)
         }
-        PhmNodeMut::Entries(mut e) => {
-            let mut entries = e.replace_es(Obj::empty());
+        PhmNodeMut::Entries(e) => {
             let i = (hash & 31) as usize;
-            let entry = entries.replace(i, null());
-            let entry = match entry.into_mut() {
+            e.try_update_es(|entries| entries.try_update(i, |entry| Ok(match entry.into_mut() {
                 PhmEntryMut::Null => Obj::<Entry<K, V>>::entry(key, value),
                 PhmEntryMut::Ref(r) => r.try_update_node(|node| phm_insert(keys, node, hash >> 5, depth + 1, key, value))?.into_obj(),
                 PhmEntryMut::Entry(mut x) if keys.equal(key.borrow(), entry_key(x.get()))? => {
@@ -63,10 +61,7 @@ pub fn phm_insert<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash
                     let collision = Obj::<PhmNode<K, V>>::collision(Obj::array_of([old_key, key].into_iter()), Obj::array_of([old_value, value].into_iter()));
                     Obj::<Entry<K, V>>::ref_(collision)
                 }
-            };
-            entries.put(i, entry);
-            e.set_es(entries);
-            Ok(e.into_obj())
+            }))).map(|e| e.into_obj())
         }
     }
 }
@@ -121,10 +116,8 @@ pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash:
             _ => {}
         },
     }
-    let PhmNodeMut::Entries(mut e) = node.into_mut() else { unreachable!("an entries node") };
-    let mut entries = e.replace_es(Obj::empty());
-    let entry = entries.replace(index, null());
-    let entry = match entry.into_mut() {
+    let PhmNodeMut::Entries(e) = node.into_mut() else { unreachable!("an entries node") };
+    e.try_update_es(|entries| entries.try_update(index, |entry| Ok(match entry.into_mut() {
         PhmEntryMut::Ref(r) => {
             let r = r.try_update_node(|node| phm_erase(keys, node, hash >> 5, key))?;
             let PhmEntryView::Ref(updated) = r.get().view() else { unreachable!("a reference entry") };
@@ -132,10 +125,7 @@ pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash:
             promoted.unwrap_or_else(|| r.into_obj())
         }
         _ => null(),
-    };
-    entries.put(index, entry);
-    e.set_es(entries);
-    Ok(e.into_obj())
+    }))).map(|e| e.into_obj())
 }
 
 /// The one entry of a node that has exactly one, not in a nested node.

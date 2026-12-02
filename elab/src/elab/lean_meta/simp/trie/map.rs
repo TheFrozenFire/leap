@@ -130,11 +130,9 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
         return Ok(phm::phm_insert(&mut DiscrKeyKey, node, hash, depth, key.to_owned(), create::<C, V>(rt, keys, value, 1))
             .unwrap_or_else(|never| match never {}));
     }
-    let PhmNodeMut::Entries(mut n) = node.into_mut() else { unreachable!("entries") };
-    let mut entries = n.replace_es(Obj::empty());
+    let PhmNodeMut::Entries(n) = node.into_mut() else { unreachable!("entries") };
     let j = (hash & 31) as usize;
-    let entry = entries.replace(j, Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::null());
-    let entry = match entry.into_mut() {
+    n.try_update_es(|entries| entries.try_update(j, |entry| Ok(match entry.into_mut() {
         PhmEntryMut::Null => Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(key.to_owned(), create::<C, V>(rt, keys, value, 1)),
         PhmEntryMut::Entry(e) => {
             let PhmEntryView::Entry(old) = e.get().view() else { unreachable!("an entry") };
@@ -156,10 +154,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
             let promoted = unary(updated.node()).map(|(k, v)| Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(k.to_owned(), v.to_owned()));
             promoted.unwrap_or_else(|| r.into_obj())
         }
-    };
-    entries.put(j, entry);
-    n.set_es(entries);
-    Ok(n.into_obj())
+    }))).map(|n| n.into_obj())
 }
 
 macro_rules! alter_prim {
