@@ -499,7 +499,7 @@ impl Graph {
     }
     pub fn has_unsupported_decl_hole(&self, d: Name) -> bool {
         self.decl_nodes.iter().chain(self.lane_decl_nodes.iter())
-            .any(|&(&p, &n)| n == d && matches!(self.node(p), P::Unsupported(_)))
+            .any(|(&p, &n)| n == d && matches!(self.node(p), P::Unsupported(_)))
     }
     pub fn is_lean_unreadable(&self, d: &Name) -> bool {
         self.lean_unreadable.contains(d) || (self.lane_mode && self.lane_lean_unreadable.contains(d))
@@ -1623,7 +1623,7 @@ impl<'a> Engine<'a> {
                     };
                     match resolved.as_slice() {
                         [] => match self.g.alias_get(&cat) {
-                            Some(Some(p)) => self.run(*p, c, s),
+                            Some(Some(p)) => self.run(p, c, s),
                             Some(None) => {
                                 let msg = format!("parser alias {}, must not take parameters", self.rt.names().display(id));
                                 return s.mk_unexpected(&msg, true);
