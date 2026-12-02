@@ -19,9 +19,9 @@ pub(crate) struct ModuleData {
     #[serde(default)]
     pub(crate) ir_immutable: Option<bool>,
     /// Extension names present in `Section::Ir` (empty for modules with no IR).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ir_exts: Option<Vec<String>>,
     /// Names of `Lean.IR.declMapExt` declarations in `Section::Ir` (so IR lookups map only the owning module).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ir_decls: Option<Vec<String>>,
 }

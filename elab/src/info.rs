@@ -506,8 +506,8 @@ fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
 pub struct SimpSet {
     /// Every theorem record, in load order, each in the tree of its phase.
     thms: im::Vector<SetSlot>,
-    pre: crate::meta::discr::Trie,
-    post: crate::meta::discr::Trie,
+    pub(crate) pre: crate::meta::discr::Trie,
+    pub(crate) post: crate::meta::discr::Trie,
     /// The records with the same proof at the same keys of the same tree, by view index in load order: Lean's
     /// `insertVal` keeps the first one's place at the leaf and gives it the last one's content. Only chains of two or
     /// more records.
@@ -679,26 +679,26 @@ pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::s
 
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
-pub struct FlatSet {
-    thms: &'static [ThmRec],
-    keys: &'static [KeyRec],
-    pub pre: FlatTrie<'static>,
-    pub post: FlatTrie<'static>,
-    unfold: &'static [UnfoldRec],
+pub struct FlatSet<'a> {
+    thms: &'a [ThmRec],
+    keys: &'a [KeyRec],
+    pub pre: FlatTrie<'a>,
+    pub post: FlatTrie<'a>,
+    unfold: &'a [UnfoldRec],
     /// Sorted by name, a name's in load order.
-    unfold_thms: &'static [UnfoldThms],
-    unfold_names: &'static [Name],
-    chains: &'static [ChainRec],
-    chain_members: &'static [u32],
+    unfold_thms: &'a [UnfoldThms],
+    unfold_names: &'a [Name],
+    chains: &'a [ChainRec],
+    chain_members: &'a [u32],
     /// Sorted by declaration, then theorem.
-    origins: &'static [OriginRec],
+    origins: &'a [OriginRec],
     /// Sorted by declaration.
-    events: &'static [EventsRec],
-    dir_events: &'static [DirEvent],
+    events: &'a [EventsRec],
+    dir_events: &'a [DirEvent],
 }
 
-impl FlatSet {
-    fn len(&self) -> u32 {
+impl<'a> FlatSet<'a> {
+    pub(crate) fn len(&self) -> u32 {
         self.thms.len() as u32
     }
     fn thm(&self, i: u32) -> SetThm {
@@ -715,7 +715,7 @@ impl FlatSet {
         }
     }
     /// The chain theorem `i` is in, by theorem index in load order.
-    fn chain(&self, i: u32) -> Option<&'static [u32]> {
+    fn chain(&self, i: u32) -> Option<&'a [u32]> {
         let c = self.thms[i as usize].chain;
         (c != NO_LINK).then(|| {
             let r = self.chains[c as usize];
@@ -729,12 +729,12 @@ impl FlatSet {
         trie.vals(leaf).iter().copied().find(|&i| self.thms[i as usize].proof == proof.0)
     }
     /// The theorems of declaration `origin`, in load order.
-    fn records_of(self, origin: Name) -> impl Iterator<Item = u32> + 'static {
+    fn records_of(self, origin: Name) -> impl Iterator<Item = u32> + 'a {
         let o = self.origins;
         let start = o.partition_point(|r| r.origin < origin);
         o[start..].iter().take_while(move |r| r.origin == origin).map(|r| r.thm)
     }
-    fn events_of(&self, origin: Name) -> Option<&'static [DirEvent]> {
+    fn events_of(&self, origin: Name) -> Option<&'a [DirEvent]> {
         let i = self.events.binary_search_by_key(&origin, |e| e.origin).ok()?;
         let e = self.events[i];
         Some(&self.dir_events[e.start as usize..(e.start + e.len) as usize])
@@ -745,7 +745,7 @@ impl FlatSet {
         self.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize].iter().map(|&k| Key::of_rec(k)).collect()
     }
     /// The equation lemma registrations of definition `c`, in load order.
-    fn unfold_thms(self, c: Name) -> impl DoubleEndedIterator<Item = (&'static [Name], u32)> + 'static {
+    fn unfold_thms(self, c: Name) -> impl DoubleEndedIterator<Item = (&'a [Name], u32)> + 'a {
         let (u, names) = (self.unfold_thms, self.unfold_names);
         let start = u.partition_point(|x| x.name < c);
         let end = start + u[start..].partition_point(|x| x.name == c);
@@ -767,7 +767,7 @@ fn trie_leaf(trie: &impl TrieRead, keys: &[Key]) -> Option<u32> {
 /// mapped set's into the added ones.
 #[derive(Clone, Copy)]
 pub struct SimpSetView<'a> {
-    flat: Option<&'a FlatSet>,
+    flat: Option<&'a FlatSet<'a>>,
     added: Option<&'a SimpSet>,
     sees: &'a dyn SeesEntry,
 }
@@ -893,7 +893,7 @@ impl<'a> SimpSetView<'a> {
         self.added.expect("an added theorem").thms[(i - n) as usize].thm.keys.clone()
     }
     /// The mapped set's tree of pre or post theorems.
-    pub fn trie(&self, post: bool) -> Option<crate::meta::discr::FlatTrie<'static>> {
+    pub fn trie(&self, post: bool) -> Option<crate::meta::discr::FlatTrie<'a>> {
         self.flat.map(|f| if post { f.post } else { f.pre })
     }
     /// The tree of the theorems the run added, its values their indices among them: [`SimpSetView::thm`] numbers them
@@ -956,70 +956,168 @@ impl<'a> SimpSetView<'a> {
     }
 }
 
-/// The simp sets by name, mapped from `simp.bin`.
-#[derive(Default)]
-pub struct SimpSets(FxHashMap<Name, FlatSet>);
+/// The simp sets by name, mapped from `simp.bin` (or a zygote restaged file). Owns its `Mmap` so restaging
+/// unmaps superseded files cleanly; `sets` is declared before `backing` so it drops first.
+#[derive(Clone, Default)]
+pub struct SimpSets {
+    sets: FxHashMap<Name, FlatSet<'static>>,
+    backing: Option<std::sync::Arc<memmap2::Mmap>>,
+    stamp: u64,
+}
 
 impl SimpSets {
-    pub fn get(&self, n: &Name) -> Option<&FlatSet> {
-        self.0.get(n)
+    #[inline]
+    pub fn get<'a>(&'a self, n: &Name) -> Option<&'a FlatSet<'a>> {
+        self.sets.get(n)
     }
-    /// Write `sets` to `path`, after the stamp of the snapshot whose name table holds their names and the
-    /// fingerprint of the types they are written as: a header, a directory of the arrays below as byte ranges,
-    /// then the arrays. The sets are read data: nothing mapped under them, and no erasures (not exported).
-    fn save(sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+    /// Write `base` merged with `sets` to `path`, after `stamp` and [`SCHEMA`]: a header, a directory of the arrays
+    /// below as byte ranges, then the arrays. The sets carry no local erasures (not exported).
+    fn save_merged(base: Option<&SimpSets>, sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), FlatArrays::default());
         let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
         let (mut chains, mut chain_members, mut origins, mut events, mut dir_events) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (&name, s) in sets {
-            assert!(s.flat_chains.is_empty() && s.erase_events == 0, "a simp set saved over a mapped one or with erasures");
-            let thms_start = thms.len() as u32;
-            for slot in &s.thms {
-                let t = &slot.thm;
-                let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
-                let scope = t.scope.map_or(u32::MAX, |n| n.0);
-                let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
-                keys.extend(t.keys.iter().map(|k| k.rec()));
-                thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain: slot.chain });
+        let mut all_names: Vec<Name> = sets.keys().copied().collect();
+        if let Some(b) = base {
+            for &name in b.sets.keys() {
+                if !sets.contains_key(&name) { all_names.push(name); }
             }
-            let (p0, p1) = s.pre.flatten(&mut tries);
-            let (q0, q1) = s.post.flatten(&mut tries);
+        }
+        all_names.sort_unstable();
+        for name in all_names {
+            let flat = base.and_then(|b| b.get(&name));
+            let added = sets.get(&name).map(|s| &**s);
+            if let Some(s) = added {
+                assert!(s.erase_events == 0, "a simp set saved with erasures");
+                if flat.is_none() {
+                    assert!(s.flat_chains.is_empty(), "flat_chains without a mapped base");
+                }
+            }
+            let flat_len = flat.map_or(0, |f| f.len());
+            let chains_start = chains.len() as u32;
+            // Keep unextended flat chains first, then append all `added.chains` (which already include extended flat chains).
+            let mut flat_chain_map: Vec<u32> = Vec::new();
+            if let Some(f) = flat {
+                flat_chain_map.resize(f.chains.len(), NO_LINK);
+                for (ci, r) in f.chains.iter().enumerate() {
+                    let members = &f.chain_members[r.start as usize..(r.start + r.len) as usize];
+                    let extended = added.is_some_and(|s| members.first().is_some_and(|m| s.flat_chains.contains_key(m)));
+                    if !extended {
+                        let new_c = chains.len() as u32 - chains_start;
+                        flat_chain_map[ci] = new_c;
+                        chains.push(ChainRec { start: chain_members.len() as u32, len: members.len() as u32 });
+                        chain_members.extend_from_slice(members);
+                    }
+                }
+            }
+            let added_chain_base = chains.len() as u32 - chains_start;
+            if let Some(s) = added {
+                for c in &s.chains {
+                    chains.push(ChainRec { start: chain_members.len() as u32, len: c.len() as u32 });
+                    chain_members.extend_from_slice(c);
+                }
+            }
+            let thms_start = thms.len() as u32;
+            if let Some(f) = flat {
+                for (i, t) in f.thms.iter().enumerate() {
+                    let keys_start = keys.len() as u32;
+                    keys.extend_from_slice(&f.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize]);
+                    let chain = if let Some(&c) = added.and_then(|s| s.flat_chains.get(&(i as u32))) {
+                        added_chain_base + c
+                    } else if t.chain != NO_LINK {
+                        flat_chain_map[t.chain as usize]
+                    } else {
+                        NO_LINK
+                    };
+                    thms.push(ThmRec { keys_start, chain, ..*t });
+                }
+            }
+            if let Some(s) = added {
+                for slot in &s.thms {
+                    let t = &slot.thm;
+                    let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
+                    let scope = t.scope.map_or(u32::MAX, |n| n.0);
+                    let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
+                    keys.extend(t.keys.iter().map(|k| k.rec()));
+                    let chain = if slot.chain != NO_LINK { added_chain_base + slot.chain } else { NO_LINK };
+                    thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain });
+                }
+            }
+            let total_thms = thms.len() as u32 - thms_start;
+            let (p0, p1) = crate::meta::discr::flatten_merged(flat.map(|f| f.pre), added.map(|s| &s.pre), flat_len, &mut tries);
+            let (q0, q1) = crate::meta::discr::flatten_merged(flat.map(|f| f.post), added.map(|s| &s.post), flat_len, &mut tries);
             let unfold_start = unfold.len() as u32;
-            unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
+            if let Some(f) = flat {
+                unfold.extend_from_slice(f.unfold);
+            }
+            if let Some(s) = added {
+                unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
+            }
             let ut_start = unfold_thms.len() as u32;
-            let mut ut: Vec<_> = s.unfold_thms.iter().collect();
-            ut.sort_by_key(|(n, _)| **n);
-            for (&n, regs) in ut {
+            // Merge `flat.unfold_thms` (already sorted by name, load order within name) and `added.unfold_thms`.
+            let mut ut_entries: Vec<(Name, Vec<(&[Name], u32)>)> = Vec::new();
+            if let Some(f) = flat {
+                for x in f.unfold_thms {
+                    let slice = &f.unfold_names[x.start as usize..(x.start + x.len) as usize];
+                    if let Some(last) = ut_entries.last_mut().filter(|(n, _)| *n == x.name) {
+                        last.1.push((slice, x.module));
+                    } else {
+                        ut_entries.push((x.name, vec![(slice, x.module)]));
+                    }
+                }
+            }
+            if let Some(s) = added && !s.unfold_thms.is_empty() {
+                let mut ut_map: FxHashMap<Name, Vec<(&[Name], u32)>> = ut_entries.into_iter().collect();
+                for (&n, regs) in &s.unfold_thms {
+                    let list = ut_map.entry(n).or_default();
+                    for (ns, module) in regs {
+                        list.push((ns.as_slice(), *module));
+                    }
+                }
+                ut_entries = ut_map.into_iter().collect();
+                ut_entries.sort_unstable_by_key(|(n, _)| *n);
+            }
+            for (n, regs) in ut_entries {
                 for (ns, module) in regs {
-                    unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module: *module });
+                    unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module });
                     unfold_names.extend_from_slice(ns);
                 }
             }
-            let chains_start = chains.len() as u32;
-            for c in &s.chains {
-                chains.push(ChainRec { start: chain_members.len() as u32, len: c.len() as u32 });
-                chain_members.extend_from_slice(c);
-            }
             let origins_start = origins.len() as u32;
-            origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: j as u32 }));
+            if let Some(f) = flat {
+                origins.extend_from_slice(f.origins);
+            }
+            if let Some(s) = added {
+                origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: flat_len + j as u32 }));
+            }
             origins[origins_start as usize..].sort_unstable_by_key(|r| (r.origin, r.thm));
             let events_start = events.len() as u32;
-            let mut ev: Vec<_> = s.events.iter().collect();
-            ev.sort_by_key(|(n, _)| **n);
-            for (&origin, es) in ev {
+            let mut ev_list: Vec<(Name, &[DirEvent])> = Vec::new();
+            if let Some(f) = flat {
+                for e in f.events {
+                    if added.is_some_and(|s| s.events.contains_key(&e.origin)) { continue; }
+                    ev_list.push((e.origin, &f.dir_events[e.start as usize..(e.start + e.len) as usize]));
+                }
+            }
+            if let Some(s) = added {
+                for (&origin, es) in &s.events {
+                    ev_list.push((origin, es.as_slice()));
+                }
+            }
+            ev_list.sort_unstable_by_key(|(n, _)| *n);
+            for (origin, es) in ev_list {
                 events.push(EventsRec { origin, start: dir_events.len() as u32, len: es.len() as u32 });
                 dir_events.extend_from_slice(es);
             }
             recs.push(SetRec {
                 name: name.0,
-                thms: [thms_start, s.thms.len() as u32],
+                thms: [thms_start, total_thms],
                 pre: [p0, p1],
                 post: [q0, q1],
-                unfold: [unfold_start, s.unfold.len() as u32],
+                unfold: [unfold_start, unfold.len() as u32 - unfold_start],
                 unfold_thms: [ut_start, unfold_thms.len() as u32 - ut_start],
-                chains: [chains_start, s.chains.len() as u32],
-                origins: [origins_start, s.thms.len() as u32],
-                events: [events_start, s.events.len() as u32],
+                chains: [chains_start, chains.len() as u32 - chains_start],
+                origins: [origins_start, total_thms],
+                events: [events_start, events.len() as u32 - events_start],
             });
         }
         let arrays: [&[u8]; 15] = [
@@ -1053,52 +1151,57 @@ impl SimpSets {
         }
         crate::env::replace(path, &out)
     }
+    fn save(sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+        Self::save_merged(None, sets, path, stamp)
+    }
     /// The sets `save` wrote to `path`, for the snapshot with `stamp`, mapped.
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
-        let data = crate::env::map(path);
+        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // SAFETY: `simp.bin` and zygote restaged simp files are written via atomic rename and never mutated in place.
+        let mmap = std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display())));
+        // SAFETY: `mmap` lives inside the returned `SimpSets::backing` and is never mutated; `SimpSets::get` only
+        // hands out references tied to `&self`, never `'static`.
+        let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
         let word = |i: usize| u64::from_le_bytes(data[8 * i..8 * i + 8].try_into().unwrap());
         assert_eq!(word(0), stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
         assert_eq!(word(1), SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        let array = |i: usize| {
-            let at = |j: usize| u32::from_le_bytes(data[16 + 8 * i + 4 * j..16 + 8 * i + 4 * j + 4].try_into().unwrap()) as usize;
-            &data[at(0)..at(0) + at(1)]
+        let array = |i: usize| -> &'static [u8] {
+            let off = u32::from_le_bytes(data[16 + 8 * i..16 + 8 * i + 4].try_into().unwrap()) as usize;
+            let len = u32::from_le_bytes(data[16 + 8 * i + 4..16 + 8 * i + 8].try_into().unwrap()) as usize;
+            &data[off..off + len]
         };
         let recs: &[SetRec] = bytemuck::cast_slice(array(0));
-        let (thms, keys): (&[ThmRec], &[KeyRec]) = (bytemuck::cast_slice(array(1)), bytemuck::cast_slice(array(2)));
+        let thms: &[ThmRec] = bytemuck::cast_slice(array(1));
+        let keys: &[KeyRec] = bytemuck::cast_slice(array(2));
         let nodes: &[FlatNode] = bytemuck::cast_slice(array(3));
-        let (vals, kids, table) = (bytemuck::cast_slice(array(4)), bytemuck::cast_slice(array(5)), bytemuck::cast_slice(array(6)));
-        let (unfold, unfold_thms): (&[UnfoldRec], &[UnfoldThms]) = (bytemuck::cast_slice(array(7)), bytemuck::cast_slice(array(8)));
+        let vals = bytemuck::cast_slice(array(4));
+        let kids = bytemuck::cast_slice(array(5));
+        let table = bytemuck::cast_slice(array(6));
+        let unfold: &[UnfoldRec] = bytemuck::cast_slice(array(7));
+        let unfold_thms: &[UnfoldThms] = bytemuck::cast_slice(array(8));
         let unfold_names: &[Name] = bytemuck::cast_slice(array(9));
-        let (chains, chain_members): (&[ChainRec], &[u32]) = (bytemuck::cast_slice(array(10)), bytemuck::cast_slice(array(11)));
-        let (origins, events): (&[OriginRec], &[EventsRec]) = (bytemuck::cast_slice(array(12)), bytemuck::cast_slice(array(13)));
+        let chains: &[ChainRec] = bytemuck::cast_slice(array(10));
+        let chain_members: &[u32] = bytemuck::cast_slice(array(11));
+        let origins: &[OriginRec] = bytemuck::cast_slice(array(12));
+        let events: &[EventsRec] = bytemuck::cast_slice(array(13));
         let dir_events: &[DirEvent] = bytemuck::cast_slice(array(14));
         let range = |r: [u32; 2]| r[0] as usize..(r[0] + r[1]) as usize;
         let trie = |r: [u32; 2]| FlatTrie { nodes: &nodes[range(r)], vals, kids, table };
-        let sets = recs.iter().map(|r| {
-            let set = FlatSet {
-                thms: &thms[range(r.thms)],
-                keys,
-                pre: trie(r.pre),
-                post: trie(r.post),
-                unfold: &unfold[range(r.unfold)],
-                unfold_thms: &unfold_thms[range(r.unfold_thms)],
-                unfold_names,
-                chains: &chains[range(r.chains)],
-                chain_members,
-                origins: &origins[range(r.origins)],
-                events: &events[range(r.events)],
-                dir_events,
-            };
-            (Name(r.name), set)
-        });
-        SimpSets(sets.collect())
-    }
-}
-
-impl std::ops::Index<&Name> for SimpSets {
-    type Output = FlatSet;
-    fn index(&self, n: &Name) -> &FlatSet {
-        self.get(n).expect("simp set")
+        let sets = recs.iter().map(|r| (Name(r.name), FlatSet {
+            thms: &thms[range(r.thms)],
+            keys,
+            pre: trie(r.pre),
+            post: trie(r.post),
+            unfold: &unfold[range(r.unfold)],
+            unfold_thms: &unfold_thms[range(r.unfold_thms)],
+            unfold_names,
+            chains: &chains[range(r.chains)],
+            chain_members,
+            origins: &origins[range(r.origins)],
+            events: &events[range(r.events)],
+            dir_events,
+        })).collect();
+        SimpSets { sets, backing: Some(mmap), stamp }
     }
 }
 
@@ -1222,7 +1325,7 @@ pub struct Info {
     /// The simp sets while the data is read, which `save` writes to `simp.bin`; during a run, what the run adds to
     /// them (`Meta::add_entry`), which [`Info::simp_set`] shows after the mapped sets.
     #[serde(skip)]
-    simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+    pub(crate) simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     #[serde(skip)]
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
     /// What the latest entries of Lean code's environment made of the module's simp sets ([`Info::entered_simp`]),
@@ -1253,7 +1356,7 @@ pub struct Info {
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
     /// `inst_view` holds.
-    pub inst_trie: crate::meta::discr::Trie,
+    pub inst_trie: crate::meta::discr::InstTrie,
     /// The instances the current view sees.
     #[serde(skip)]
     pub(crate) inst_view: InstanceView,
@@ -1334,6 +1437,9 @@ pub struct Info {
     pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
+    /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
+    #[serde(skip)]
+    in_lane: bool,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
@@ -1474,28 +1580,57 @@ struct Views {
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
-    prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
+    free_layers: Vec<usize>,
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
     checkpoints: FxHashSet<u64>,
     readers: FxHashMap<u32, usize>,
     /// The materialized checkpoints of each distinct dependency import chain and its last reader.
     dependency_chains: Vec<(usize, Box<[u64]>)>,
-    /// Planned visibility and dependency prefixes, in build order.
-    planned: Vec<(crate::modules::ModuleSet, u64)>,
-    /// Original module IDs: a replacement of the same name has the same future importers.
-    planned_modules: FxHashMap<Name, u32>,
-    /// Resident project layers by import-prefix fingerprint.
-    project_prefixes: FxHashMap<usize, u64>,
-    project_sources: Vec<(u32, usize, usize)>,
-    project_paths: Vec<u64>,
-    project_last: FxHashMap<u64, usize>,
+    /// Whether `plan_views` configured a build plan (so project checkpoints materialize sparsely).
+    planned: bool,
+    /// Materialized project layers by 128-bit import-prefix hash, with last-use tick for bounded LRU eviction.
+    project_views: FxHashMap<u128, (usize, u64)>,
+    project_tick: u64,
     reader: usize,
     disk: Option<std::path::PathBuf>,
     disk_keys: FxHashSet<u64>,
 }
 
+const MAX_PROJECT_VIEWS: usize = 256;
+
 impl Views {
+    fn alloc_layer(&mut self, view: Box<View>) -> usize {
+        if let Some(slot) = self.free_layers.pop() {
+            debug_assert!(self.layers[slot].is_none());
+            self.layers[slot] = Some(view);
+            slot
+        } else {
+            let slot = self.layers.len();
+            self.layers.push(Some(view));
+            slot
+        }
+    }
+
+    fn retire_layer(&mut self, slot: usize) {
+        if self.layers[slot].take().is_some() {
+            self.free_layers.push(slot);
+        }
+    }
+
+    fn evict_project_views(&mut self, target: usize) {
+        if self.project_views.len() <= target { return; }
+        let mut by_age: Vec<(u64, u128, usize)> = self.project_views.iter()
+            .map(|(&prefix, &(slot, tick))| (tick, prefix, slot))
+            .collect();
+        let drop_count = by_age.len() - target;
+        by_age.select_nth_unstable_by_key(drop_count, |&(tick, _, _)| tick);
+        for &(_, prefix, slot) in &by_age[..drop_count] {
+            self.project_views.remove(&prefix);
+            self.retire_layer(slot);
+        }
+    }
+
     /// Saved environments own their visible maps; dependency checkpoints belong to their remaining build readers.
     fn advance(&mut self, module: u32) -> bool {
         let Some(&reader) = self.readers.get(&module) else { return false };
@@ -1506,50 +1641,21 @@ impl Views {
         let needed: FxHashSet<u64> = self.dependency_chains[remaining..].iter()
             .filter_map(|(_, chain)| chain.iter().rev().find(|key| self.bases.contains_key(key)))
             .copied().collect();
+        let mut retired = Vec::new();
         self.bases.retain(|key, layer| {
             if needed.contains(key) { return true; }
-            self.layers[*layer] = None;
+            retired.push(*layer);
             false
         });
+        for layer in retired {
+            self.retire_layer(layer);
+        }
         true
     }
 
     /// A dependency fold can materialize its end, geometric checkpoints, and branch points.
     fn materializes(&self, count: usize, len: usize, key: u64) -> bool {
         count == len || count.is_power_of_two() || self.checkpoints.contains(&key)
-    }
-
-    /// Extend the import plan with the project entries available so far, then retire unread prefixes.
-    fn advance_project(&mut self, modules: &crate::modules::Modules, sources: &[u32]) {
-        if self.project_prefixes.is_empty() { return; }
-        let reader = self.reader;
-        let sources: Vec<_> = sources[self.base_sources..].iter().filter_map(|&source| {
-            let (added, instances) = self.sources.get(&source)?;
-            (modules.index(modules.name(source)) == Some(source)).then_some((source, added.len(), instances.len()))
-        }).collect();
-        let appended = if sources.starts_with(&self.project_sources) { self.project_sources.len() } else {
-            self.project_paths = self.planned.iter().map(|(_, base)| *base).collect();
-            self.project_last.clear();
-            0
-        };
-        for &(source, added, instances) in &sources[appended..] {
-            let name = modules.name(source);
-            let Some(&original) = self.planned_modules.get(&name) else { continue };
-            for (index, (visible, _)) in self.planned.iter().enumerate().skip(reader - 1) {
-                if !visible.contains(original) { continue; }
-                let private = modules.sees_entry(visible, original, || true);
-                let prefix = project_prefix(self.project_paths[index], name, private, added, instances);
-                self.project_paths[index] = prefix;
-                self.project_last.entry(prefix).and_modify(|last| *last = (*last).max(index + 1)).or_insert(index + 1);
-            }
-        }
-        self.project_sources = sources;
-        self.project_prefixes.retain(|layer, prefix| {
-            if self.project_last.get(prefix).is_some_and(|&last| last >= reader) { return true; }
-            self.layers[*layer] = None;
-            false
-        });
-        self.prefixes.retain(|_, layer| self.project_prefixes.contains_key(layer));
     }
 
     fn index(&mut self, info: &Info) {
@@ -1577,11 +1683,27 @@ impl Views {
     }
 }
 
-fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instances: usize) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = rustc_hash::FxHasher::default();
-    (parent, module, private, added, instances).hash(&mut hash);
-    hash.finish()
+#[inline]
+fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn base_prefix_key(dep_hash: u64, dep_count: usize) -> u128 {
+    (dep_hash as u128) | ((mix64(dep_hash ^ (dep_count as u64)) as u128) << 64)
+}
+
+#[inline]
+fn project_prefix(parent: u128, module: u32, private: bool, added: usize, instances: usize) -> u128 {
+    let mut lo = parent as u64;
+    let mut hi = (parent >> 64) as u64;
+    let a = (module as u64) | ((private as u64) << 32);
+    let b = (added as u64) ^ (instances as u64).rotate_left(32);
+    lo = mix64(lo ^ a ^ hi.rotate_left(17));
+    hi = mix64(hi ^ b ^ lo.rotate_left(29));
+    (lo as u128) | ((hi as u128) << 64)
 }
 
 impl Info {
@@ -1609,6 +1731,84 @@ impl Info {
             }
         }
         self.namespace_indexed = self.added.len();
+    }
+
+    /// Prepare zygote metadata before forking a lane: finish incremental indices so lanes inherit them read-only.
+    pub fn prepare_for_fork(&mut self, names: &Names) {
+        self.index_namespaces();
+        let mut views = std::mem::take(&mut self.views);
+        views.index(self);
+        self.views = views;
+        let n = self.instances.len();
+        let (known, private) = &mut self.inst_private;
+        if *known < n {
+            let bits = std::rc::Rc::make_mut(private);
+            bits.resize(n.div_ceil(64), 0);
+            for (i, e) in self.instances.iter().enumerate().skip(*known) {
+                if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
+            }
+            *known = n;
+        }
+    }
+
+    /// Mark this `Info` as belonging to a forked single-module lane: freeze layered base maps and keep inherited
+    /// view caches read-only so the lane neither mutates nor retires zygote pages.
+    pub fn layer_for_lane(&mut self) {
+        self.in_lane = true;
+        self.classes.freeze_for_lane();
+        self.structures.freeze_for_lane();
+        self.aux_parent_projections.freeze_for_lane();
+        self.projections.freeze_for_lane();
+        self.sparse_cases_on.freeze_for_lane();
+        self.congr_kinds.freeze_for_lane();
+        self.structural_rec.freeze_for_lane();
+        self.no_index_keys.freeze_for_lane();
+    }
+
+    /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).
+    pub fn added_simp_thms(&self) -> usize {
+        self.simp_data.values().map(|s| s.thms.len()).sum()
+    }
+
+    /// Flush accumulated `simp_data` merged with `simp_sets` into a new flat file at `path`, map it as the new
+    /// `simp_sets`, and clear `simp_data`. Returns the number of flushed theorems.
+    pub fn restage_simp(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        let flushed = self.added_simp_thms();
+        if flushed == 0 {
+            return Ok(0);
+        }
+        assert!(self.saved_simp.is_empty(), "restage_simp inside an open local simp scope");
+        self.forget_entered_simp();
+        let stamp = self.simp_sets.stamp;
+        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
+        SimpSets::save_merged(base, &self.simp_data, path, stamp)?;
+        self.simp_sets = SimpSets::map(path, stamp).into();
+        self.simp_data = Default::default();
+        Ok(flushed)
+    }
+
+    /// Number of in-memory overlay nodes accumulated in `inst_trie` (not yet flushed to a mapped `inst.bin`).
+    pub fn added_inst_trie_nodes(&self) -> usize {
+        self.inst_trie.added_node_count()
+    }
+
+    /// Flush accumulated `inst_trie` overlay merged with its mapped base into a new flat file at `path`,
+    /// map it as the new base, and clear the overlay. Returns the number of flushed overlay nodes.
+    pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        self.inst_trie.restage(path)
+    }
+
+    /// Diagnostic summary of in-memory `Info` structure sizes (for `LEAP_ZYGOTE_MEM_STATS`).
+    pub fn mem_stats(&self) -> String {
+        let simp_thms: usize = self.simp_data.values().map(|s| s.thms.len()).sum();
+        let simp_nodes: usize = self.simp_data.values().map(|s| s.pre.node_count() + s.post.node_count()).sum();
+        let live_views = self.views.layers.iter().filter(|l| l.is_some()).count();
+        format!(
+            "simp_sets={} simp_data_sets={} simp_data_thms={} simp_data_trie_nodes={} insts={} inst_trie_nodes={}/{} added={} views_layers={}/{} proj_views={} bases={}",
+            self.simp_sets.sets.len(), self.simp_data.len(), simp_thms, simp_nodes,
+            self.instances.len(), self.inst_trie.added_node_count(), self.inst_trie.node_count(), self.added.len(),
+            live_views, self.views.layers.len(), self.views.project_views.len(), self.views.bases.len(),
+        )
     }
     fn capture_view(&self) -> View {
         View {
@@ -1649,10 +1849,14 @@ impl Info {
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         self.view = Some(visible.identity());
         self.entry_rank = EntryRank { current: modules.current, rank: modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into() };
+        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.inst_keys.len() {
+            self.module_view_in_lane(names, modules, visible);
+            return;
+        }
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
-        if let Some(module) = modules.current && views.advance(module) {
-            views.advance_project(modules, &self.source_order);
+        if !self.in_lane && let Some(module) = modules.current {
+            views.advance(module);
         }
         if views.layers.is_empty() {
             views.layers.push(Some(Box::new(View::default())));
@@ -1681,8 +1885,7 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
-            layer = views.layers.len();
-            views.layers.push(Some(Box::new(view)));
+            layer = views.alloc_layer(Box::new(view));
             views.bases.insert(key, layer);
             prefix = count;
         }
@@ -1696,8 +1899,7 @@ impl Info {
                 if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
                 self.apply_view_source(names, modules, visible, m, added, imported, views.disk.is_some());
             }
-            layer = views.layers.len();
-            views.layers.push(Some(Box::new(self.capture_view())));
+            layer = views.alloc_layer(Box::new(self.capture_view()));
             views.bases.insert(key, layer);
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
@@ -1710,10 +1912,83 @@ impl Info {
                 }
             }
         }
-        self.extend_view(names, modules, visible, &mut views, layer, hash.finish(), &sources[split..]);
+        let dep_prefix = base_prefix_key(hash.finish(), dependencies.len());
+        self.extend_view(names, modules, visible, &mut views, layer, dep_prefix, &sources[split..]);
         self.views = views;
         // `apply_view_source`'s instances: a visible module's, one on a private name only where its entries are
         // seen at the private level.
+        let mut private = FxHashMap::default();
+        self.set_instance_view(names, |m, private_name| {
+            if m == ALWAYS { return true; }
+            if !visible.contains(m) { return false; }
+            !private_name || *private.entry(m).or_insert_with(|| modules.sees_entry(visible, m, || true))
+        });
+    }
+
+    /// Read-only `module_view` for a single-module forked lane: borrows inherited `self.views` without mutating or
+    /// retiring cached layers, avoiding CoW across zygote view pages.
+    fn module_view_in_lane(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
+        use std::hash::{Hash, Hasher};
+        let views = std::mem::take(&mut self.views);
+        let sources = self.source_order.clone();
+        let split = views.base_sources.min(sources.len());
+        let mut hash = rustc_hash::FxHasher::default();
+        let mut dependencies = Vec::new();
+        let (mut prefix, mut layer) = (0, 0);
+        let mut saved = None;
+        for &m in &sources[..split] {
+            if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+            (m, m == ALWAYS || modules.sees_entry(visible, m, || true)).hash(&mut hash);
+            let key = hash.finish();
+            dependencies.push(m);
+            let count = dependencies.len();
+            if let Some(&cached) = views.bases.get(&key) { (prefix, layer) = (count, cached); }
+            if count.is_power_of_two() && views.disk_keys.contains(&key) { saved = Some((count, key)); }
+        }
+        let mut proj_prefix = base_prefix_key(hash.finish(), dependencies.len());
+        let mut proj_checkpoint = None;
+        let mut pending = Vec::new();
+        for &m in &sources[split..] {
+            let Some((added, instances)) = views.sources.get(&m) else { continue };
+            if m != ALWAYS && !visible.contains(m) { continue; }
+            let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
+            proj_prefix = project_prefix(proj_prefix, m, private, added.len(), instances.len());
+            if let Some(&(cached, _)) = views.project_views.get(&proj_prefix) && views.layers[cached].is_some() {
+                proj_checkpoint = Some(cached);
+                pending.clear();
+                continue;
+            }
+            pending.push(m);
+        }
+        let shared_red = views.disk.is_some();
+        if let Some(cp) = proj_checkpoint {
+            let base = views.layers[cp].as_ref().expect("live import view");
+            self.restore_view(base);
+        } else {
+            if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
+                let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
+                let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
+                view.red.set_imported(views.red.clone());
+                self.restore_view(&view);
+                prefix = count;
+            } else if let Some(Some(base)) = views.layers.get(layer) {
+                self.restore_view(base);
+            } else {
+                self.restore_view(&View::default());
+            }
+            for &m in &dependencies[prefix..] {
+                let (added, imported) = &views.sources[&m];
+                if shared_red { self.red.import_source(&views.red, views.source_positions[&m]); }
+                self.apply_view_source(names, modules, visible, m, added, imported, shared_red);
+            }
+        }
+        for m in pending {
+            let (added, instances) = &views.sources[&m];
+            if shared_red { self.red.import_source(&views.red, views.source_positions[&m]); }
+            self.apply_view_source(names, modules, visible, m, added, instances, shared_red);
+        }
+        self.views = views;
         let mut private = FxHashMap::default();
         self.set_instance_view(names, |m, private_name| {
             if m == ALWAYS { return true; }
@@ -1728,17 +2003,12 @@ impl Info {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         let mut children = FxHashMap::default();
-        let targets: Vec<_> = targets.into_iter().collect();
-        views.planned_modules = targets.iter().map(|&m| (modules.name(m), m)).collect();
-        views.planned.clear();
-        views.project_sources.clear();
-        views.project_paths.clear();
-        views.project_last.clear();
+        views.planned = true;
         let mut chains = FxHashMap::default();
         for (index, target) in targets.into_iter().enumerate() {
             let reader = index + 1;
             views.readers.insert(target, reader);
-            let visible = modules.visible(target);
+            let visible = modules.visible_uncached(target);
             let mut hash = rustc_hash::FxHasher::default();
             let mut previous = 0;
             let mut chain = Vec::new();
@@ -1754,8 +2024,6 @@ impl Info {
             }
             views.checkpoints.insert(previous);
             let key = hash.finish();
-            views.planned.push((visible, key));
-            views.project_paths.push(key);
             chains.insert(key, (reader, chain));
         }
         views.dependency_chains = chains.into_values().map(|(reader, chain)| {
@@ -1782,30 +2050,23 @@ impl Info {
         self.views.disk = Some(disk);
     }
     fn extend_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet,
-        views: &mut Views, mut layer: usize, mut prefix: u64, sources: &[u32]) {
-        let planned = !views.planned.is_empty();
+        views: &mut Views, layer: usize, mut prefix: u128, sources: &[u32]) {
+        let planned = views.planned;
         let mut checkpoint = layer;
         let mut pending = Vec::new();
         for &m in sources {
             let Some((added, instances)) = views.sources.get(&m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
             let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
-            if planned { prefix = project_prefix(prefix, modules.name(m), private, added.len(), instances.len()); }
-            let key = (layer, m, private, added.len(), instances.len());
-            if let Some(&next) = views.prefixes.get(&key) {
-                layer = next;
-                if views.layers[layer].is_some() {
-                    checkpoint = layer;
-                    pending.clear();
-                    continue;
-                }
-            } else {
-                layer = views.layers.len();
-                views.layers.push(None);
-                views.prefixes.insert(key, layer);
-                if planned { views.project_prefixes.insert(layer, prefix); }
+            prefix = project_prefix(prefix, m, private, added.len(), instances.len());
+            if let Some(&mut (cached, ref mut tick)) = views.project_views.get_mut(&prefix) && views.layers[cached].is_some() {
+                views.project_tick += 1;
+                *tick = views.project_tick;
+                checkpoint = cached;
+                pending.clear();
+                continue;
             }
-            pending.push((m, layer));
+            pending.push((m, prefix));
         }
         let base = views.layers[checkpoint].as_ref().expect("live import view");
         self.restore_view(base);
@@ -1813,15 +2074,22 @@ impl Info {
         // Short suffixes are cheaper to replay than to keep as persistent maps and tries.
         const ENTRIES_PER_CHECKPOINT: usize = 256;
         let mut entries = 0;
-        for (m, step) in pending {
+        for (m, step_prefix) in pending {
             let (added, instances) = &views.sources[&m];
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
             self.apply_view_source(names, modules, visible, m, added, instances, views.disk.is_some());
             entries += added.len() + instances.len();
             if !planned || entries >= ENTRIES_PER_CHECKPOINT {
-                views.layers[step] = Some(Box::new(self.capture_view()));
+                let slot = views.alloc_layer(Box::new(self.capture_view()));
+                views.project_tick += 1;
+                if let Some((old, _)) = views.project_views.insert(step_prefix, (slot, views.project_tick)) {
+                    views.retire_layer(old);
+                }
                 entries = 0;
             }
+        }
+        if views.project_views.len() > MAX_PROJECT_VIEWS {
+            views.evict_project_views(MAX_PROJECT_VIEWS / 2);
         }
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,

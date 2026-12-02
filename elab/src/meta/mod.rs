@@ -1082,8 +1082,11 @@ pub struct Heartbeats {
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
 /// allocations for the step beyond the engine's new terms, about three quarters of what stock spends on the cheapest
 /// such steps (unfolding a recursive definition level by level, a typeclass loop's instance step), so that a budget
-/// stock's work fits in ours does too.
+/// stock's work fits in ours does too. A `whnf` that performs no reduction (a term already in WHNF, such as a stuck
+/// projection or application) allocates much less in Lean (~7–14 heartbeats vs ~200+ when reducing), so it charges
+/// `WHNF_NOOP_HEARTBEATS` and adds the remainder only when a reduction happens.
 pub(crate) const DEFEQ_STEP_HEARTBEATS: u64 = 160;
+pub(crate) const WHNF_NOOP_HEARTBEATS: u64 = 5;
 pub(crate) const WHNF_STEP_HEARTBEATS: u64 = 35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1567,7 +1570,7 @@ pub struct Meta {
     pub dq: defeq::DefEqState,
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
-    pub inst_trie: discr::Trie,
+    pub inst_trie: discr::InstTrie,
     /// Constants the elaborator must not see: the declaration being elaborated, `hidden_added` (the constants its
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
@@ -1813,7 +1816,7 @@ impl Meta {
             project_opts: Opts::default(),
             dq: defeq::DefEqState::default(),
             k,
-            inst_trie: discr::Trie::new(),
+            inst_trie: discr::InstTrie::new(),
             hidden: None,
             hidden_added: Vec::new(),
             branch_view: BranchView::default(),
@@ -2700,6 +2703,10 @@ impl Meta {
         *self.state_ids.last().unwrap()
     }
     #[inline]
+    pub(super) fn root_state_id(&self) -> u64 {
+        self.state_ids[0]
+    }
+    #[inline]
     fn push_trail(&mut self, undo: Undo, changes_state: bool) {
         self.trail.push(undo);
         let next = if changes_state {
@@ -2906,10 +2913,14 @@ impl Meta {
             Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
         })
     }
+    /// The lowest point the trail went down to since `(undo_epoch, trail_len)`.
+    pub(super) fn unchanged_trail_prefix(&self, undo_epoch: u64, trail_len: usize) -> usize {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= undo_epoch);
+        self.undo_floors.get(first).map_or(trail_len, |&(_, t)| t.min(trail_len)).min(self.trail.len())
+    }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {
-        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
-        self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
+        self.unchanged_trail_prefix(s.undo, s.trail)
     }
     /// The current state as a point.
     pub fn point(&mut self) -> Rc<Point> {
@@ -2919,6 +2930,20 @@ impl Meta {
         }
         self.points.push((self.trail.len(), Rc::downgrade(&p)));
         p
+    }
+    /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
+    pub fn at_point(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none()
+            && self.trail.len() == s.trail
+            && self.floor_since(s) == s.trail
+            && self.mvars.len() == s.mvars as usize
+            && self.lmvars.len() == s.lmvars as usize
+            && self.user_names.ptr_eq(&s.user_names)
+            && self.postponed.len() == s.postponed.len()
+            && self.postponed.iter().zip(&s.postponed).all(|(a, b)| {
+                a.lhs == b.lhs && a.rhs == b.rhs && Rc::ptr_eq(&a.origin, &b.origin)
+            })
     }
     /// Return to the state of `p`: restore the point it extends that the trail keeps and replay the entries since.
     /// Whether it replayed any: the trail then keeps the state, but not `p` itself.

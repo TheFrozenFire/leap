@@ -16,10 +16,7 @@ use std::rc::Rc;
 
 /// One JSON line: syntax trees nest deeper than serde_json's default limit.
 pub(crate) fn parse_json(line: &str) -> Value {
-    use serde::Deserialize;
-    let mut de = serde_json::Deserializer::from_str(line);
-    de.disable_recursion_limit();
-    Value::deserialize(&mut de).expect("stock line")
+    crate::json::from_str_deep(line).expect("stock line")
 }
 
 fn name_json(names: &Names, n: Name) -> Value {
