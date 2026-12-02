@@ -2,6 +2,7 @@ import Layered.Check.Scoping
 import Layered.Nbe.Motives
 import Layered.Nbe.Physical.OuterNbe
 import Layered.Nbe.Sound.MetaleanHelpers
+import Layered.Nbe.Sound.SpinesAndCheckRules
 
 /-!
 # The Read-Back Motive
@@ -387,5 +388,61 @@ theorem readsBack_const {W : Nbe.World} {L : LogicalWorld} {k n : Nat}
     rw [hco] at hco₂; cases hco₂
     rw [univDenotes_unique (hlv.imp (fun _ _ h => h.2)) hls₂ hden, hdt] at hdt₂
     cases hdt₂; rfl
+
+/-! ### Alternate readings and projections -/
+
+/-- In a reading frame, a reading definitionally equal to `e` reads back `e`: every other reading agrees
+with it by `exprDenotes_unique_defeq`. -/
+theorem readsBack_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r : U32} {e : Expr L.ζ L.ps.length n} {r' : Expr L.ζ L.ps.length k}
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes r r')
+    (heq : ∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ e ≡ r'.subst sub : T) : ReadsBack L Γ Ξ φ sub r e :=
+  ⟨r', hden, hpt, heq, fun _ h₂ T hT => exprDenotes_unique_defeq hΓ hctx hsub hden h₂ (heq T hT).right⟩
+
+theorem readsBackType_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r : U32} {e : Expr L.ζ L.ps.length n} {r' : Expr L.ζ L.ps.length k}
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes r r')
+    (heq : ∀ u, L.E[Γ] ⊢ e : .sort u → L.E[Γ] ⊢ e ≡ r'.subst sub : .sort u) :
+    ReadsBackType L Γ Ξ φ sub r e :=
+  ⟨r', hden, hpt, heq, fun _ h₂ u hT => exprDenotes_unique_defeq hΓ hctx hsub hden h₂ (heq u hT).right⟩
+
+/-- A `Proj` node over a read-back major premise reads back as the projection the head represents: its
+parameters are pulled back to the telescope through `localTeleEmb`. -/
+theorem readsBack_proj {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {r owner idx sn : U32} {recv : CVal}
+    {h' : Expr L.ζ L.ps.length n} (hc : L.nodes r.val = some (.Proj owner idx sn))
+    (hh : CHeadRep W L Γ ρ (.proj owner idx.val recv) h')
+    (hrec : ∀ recv', RepC W L Γ ρ recv recv' → (∃ T, L.E[Γ] ⊢ recv' : T) → ReadsBack L Γ Ξ φ sub sn recv') :
+    ReadsBack L Γ Ξ φ sub r h' := by
+  obtain ⟨hΓ, hctx, hsub, -⟩ := hfr
+  cases hh with
+  | @proj ι η _ _ _ recv' occ sSort c hi ls v ps_raw fieldIdx dec hres hco hdec huniq hlt hfi hrep hrecvTy hst hgp hpt =>
+    obtain ⟨s', hsd, hspt, hseq, -⟩ := hrec recv' hrep ⟨_, hrecvTy⟩
+    have hlet : ∀ p, ((ps_raw p).rename (localTeleEmb Ξ)).subst Ξ.letSubst = ps_raw p :=
+      fun p => localTele_subst_rename_emb Ξ (ps_raw p)
+    have hmaj1 := hseq _ hrecvTy
+    have hmajLet := Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsub hmaj1.right
+    have hs_let : L.E[Ξ.toCtx] ⊢ s'.subst Ξ.letSubst :
+        .ind η sSort ls (fun p => ((ps_raw p).rename (localTeleEmb Ξ)).subst Ξ.letSubst) hi.elim := by
+      simp only [hlet]
+      exact ctxEquiv_toLeft hctx hmajLet.right
+    refine readsBack_of_eq hΓ hctx hsub (.proj hc hres hco hdec huniq hlt hfi hsd hs_let hst hgp)
+      (.proj hc hres hco hdec huniq hlt hfi hspt hpt) fun T hT => ?_
+    rw [Metalean.Checker.Value.canonicalProjTerm_subst]
+    obtain ⟨hps, -⟩ := canonicalProjTerm_typing_inv L.hE hT
+    have hpsEq : ∀ p, L.E[Γ] ⊢ ps_raw p ≡ ((ps_raw p).rename (localTeleEmb Ξ)).subst sub :
+        (L.E.get η).block.paramType ls ps_raw p := fun p => by
+      have := Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ (substEquiv_symm hsub)
+        (by rw [hlet]; exact hps p)
+      rwa [hlet] at this
+    exact Defeq.retype L.hE hΓ (hgp.congr L.hE hpsEq hmaj1) hT
 
 end Layered.Check
