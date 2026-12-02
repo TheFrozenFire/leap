@@ -131,6 +131,7 @@ proc = subprocess.Popen(
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,
+    bufsize=0,
 )
 
 def send(msg):
@@ -138,22 +139,29 @@ def send(msg):
     proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
     proc.stdin.flush()
 
+rx_buf = bytearray()
+
 def recv(deadline):
-    rem = deadline - time.time()
-    if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
-        return None
-    headers = {}
     while True:
-        line = proc.stdout.readline()
-        if not line:
+        sep = rx_buf.find(b"\r\n\r\n")
+        if sep != -1:
+            headers = {}
+            for line in rx_buf[:sep].decode("ascii", "replace").split("\r\n"):
+                k, _, v = line.partition(":")
+                headers[k.strip().lower()] = v.strip()
+            n = int(headers.get("content-length", "0"))
+            end = sep + 4 + n
+            if len(rx_buf) >= end:
+                body = bytes(rx_buf[sep + 4:end])
+                del rx_buf[:end]
+                return json.loads(body.decode("utf-8"))
+        rem = deadline - time.time()
+        if rem <= 0 or not select.select([proc.stdout], [], [], rem)[0]:
             return None
-        if line in (b"\r\n", b"\n"):
-            break
-        k, _, v = line.decode("ascii", "replace").partition(":")
-        headers[k.strip().lower()] = v.strip()
-    n = int(headers.get("content-length", "0"))
-    data = proc.stdout.read(n)
-    return json.loads(data.decode("utf-8"))
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk:
+            return None
+        rx_buf.extend(chunk)
 
 send({
     "jsonrpc": "2.0", "id": 1, "method": "initialize",
