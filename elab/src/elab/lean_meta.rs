@@ -3023,7 +3023,7 @@ impl StockFiles {
 
 /// The toolchain whose stock files a build takes.
 const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
-    lean_rt::verified::Toolchain { version: "4.35.0", githash: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc" };
+    lean_rt::verified::Toolchain { version: env!("LEAN_VERSION"), githash: env!("LEAN_GITHASH") };
 
 /// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
 /// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries and IR

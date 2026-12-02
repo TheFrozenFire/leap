@@ -2,17 +2,17 @@
 # install.sh [TAG]: install leap, the release TAG (the latest one by default), into $LEAP_HOME (~/.leap):
 #   curl -fsSL https://leap.mitscha-baude.at/install.sh | sh
 #   curl -fsSL https://leap.mitscha-baude.at/install.sh | sh -s -- v0.1.0
-# It downloads the release's tarball, checks it against the release's SHA256SUMS, unpacks it into
-# $LEAP_HOME/releases/TAG, makes it $LEAP_HOME/current, links its toolchain set where leap reads it
-# (~/.cache/leap/toolchains/leanprover--lean4---v4.35.0), puts `leap` in $LEAP_HOME/bin and that directory on PATH in
-# new shells (the user's POSIX shell profiles, and fish's conf.d), and, with elan installed and a release that has
-# `lean` and `lake`, links it as the elan toolchain `leap`. Then `leap build` in a Lean 4.35 project builds it, as
-# `lake build` does.
+# A release is a leap toolchain for one Lean version (LEAN, e.g. 4.35.0, from the site's tags.txt). It downloads the
+# release's tarball, checks it against the release's SHA256SUMS, unpacks it into $LEAP_HOME/toolchains/LEAN/TAG, makes
+# it $LEAP_HOME/current, links its toolchain set where leap reads it (~/.cache/leap/toolchains/leanprover--lean4---vLEAN),
+# puts `leap` in $LEAP_HOME/bin and that directory on PATH in new shells (the user's POSIX shell profiles, and fish's
+# conf.d), and, with elan installed and a release that has `lean` and `lake`, links it as the elan toolchain `leap`.
+# Then `leap build` in a project on that Lean version builds it, as `lake build` does. Releases an earlier install put
+# in $LEAP_HOME/releases/TAG (all of Lean 4.35.0) move to $LEAP_HOME/toolchains/4.35.0/TAG.
 # leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
 set -eu
 url=${LEAP_RELEASE_URL:-https://leap.mitscha-baude.at}
 home=${LEAP_HOME:-$HOME/.leap}
-toolchain=leanprover--lean4---v4.35.0
 
 fail() { echo "install.sh: $*" >&2; exit 1; }
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || fail "leap runs on Linux x86_64 only"
@@ -23,26 +23,47 @@ done
 
 tag=${1:-$(curl -fsSL "$url/latest")}
 case $tag in v[0-9]*) ;; *) fail "not a release tag: $tag" ;; esac
+lean=$(curl -fsSL "$url/tags.txt" | awk -v t="$tag" '$1 == t {print $2; exit}')
+[ -n "$lean" ] || fail "no release $tag at $url (its tags.txt)"
+toolchain=leanprover--lean4---v$lean
 name=leap-$tag-linux-x86_64
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading leap $tag"
-curl -fSL --progress-bar -o "$tmp/$name.tar.gz" "$url/releases/$tag/$name.tar.gz"
+curl -fSL --progress-bar -o "$tmp/$name.tar.gz" "$url/releases/$lean/$tag/$name.tar.gz"
 echo "Verifying and extracting leap $tag..."
-curl -fsSL -o "$tmp/SHA256SUMS" "$url/releases/$tag/SHA256SUMS"
+curl -fsSL -o "$tmp/SHA256SUMS" "$url/releases/$lean/$tag/SHA256SUMS"
 (cd "$tmp" && sha256sum -c --quiet SHA256SUMS) || fail "the download does not match the release's SHA256SUMS"
 
-mkdir -p "$home/releases" "$home/bin"
-rm -rf "$home/releases/$tag.tmp"
-mkdir "$home/releases/$tag.tmp"
-tar -C "$home/releases/$tag.tmp" -xzf "$tmp/$name.tar.gz"
-rm -rf "$home/releases/$tag"
-mv "$home/releases/$tag.tmp/$name" "$home/releases/$tag"
-rmdir "$home/releases/$tag.tmp"
-ln -sfn "releases/$tag" "$home/current"
+# An earlier install's releases (releases/TAG, before the layout named the Lean version: all Lean 4.35.0) move to
+# toolchains/4.35.0/TAG, with current and the toolchain link following them.
+if [ -d "$home/releases" ]; then
+  mkdir -p "$home/toolchains/4.35.0"
+  for old in "$home"/releases/v*; do
+    [ -d "$old" ] || continue
+    case $old in *.tmp) rm -rf "$old"; continue ;; esac
+    rm -rf "$home/toolchains/4.35.0/${old##*/}"
+    mv "$old" "$home/toolchains/4.35.0/${old##*/}"
+  done
+  case $(readlink "$home/current" 2> /dev/null) in
+    releases/*) ln -sfn "toolchains/4.35.0/$(readlink "$home/current" | cut -d/ -f2)" "$home/current"
+      ln -sfn "$home/current/toolchain" "$HOME/.cache/leap/toolchains/leanprover--lean4---v4.35.0" ;;
+  esac
+  rm -rf "$home/releases"
+fi
+
+dir=$home/toolchains/$lean/$tag
+mkdir -p "$home/toolchains/$lean" "$home/bin"
+rm -rf "$dir.tmp"
+mkdir "$dir.tmp"
+tar -C "$dir.tmp" -xzf "$tmp/$name.tar.gz"
+rm -rf "$dir"
+mv "$dir.tmp/$name" "$dir"
+rmdir "$dir.tmp"
+ln -sfn "toolchains/$lean/$tag" "$home/current"
 ln -sfn ../current/bin/leap "$home/bin/leap"
 mkdir -p "$HOME/.cache/leap/toolchains"
-ln -sfn "$home/current/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
+ln -sfn "$dir/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
 
 # leap's bin on PATH in new shells: a line in each POSIX shell profile the user has (~/.profile only when there is no
 # other profile and no fish), and fish's own conf.d file when fish is the login shell or configured.
@@ -79,5 +100,5 @@ if [ -n "$elan" ] && [ -x "$home/current/bin/lean" ]; then
   "$elan" toolchain link leap "$home/current" > /dev/null
   echo "Linked it as the elan toolchain \`leap\`: \`elan override set leap\` in a project makes its editor use leap."
 fi
-echo "Installed leap $tag in $home/releases/$tag: \`leap build\` in a Lean 4.35 project builds it."
+echo "Installed leap $tag in $dir: \`leap build\` in a Lean $lean project builds it."
 echo "Added leap to PATH for new shells in$changed; for this shell, run: $now"

@@ -3528,7 +3528,7 @@ def testStaleNegativeKFuel2 : Bool :=
     | _, _, _ => false
 #guard testStaleNegativeKFuel2
 
-/-- `ideas/inductive-admission.md` Steps 1–4 regression suite:
+/-- `ideas/kernel-soundness/inductive-admission.md` Steps 1–4 regression suite:
 1. Omitted `T.rec` freshness collision, `_nested` in def value, mixed vs uniform safety.
 2. Non-literal first former param rejected; former index tail behind `Nat.rec` accepted via full
    kernel WHNF in `E`; canonical `outParam` gadget accepted; `IdT Type ≡ Type` ctor param domain
@@ -3619,7 +3619,7 @@ def testAdmissionSteps1to4 : Bool :=
          induct := `T, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } :: List.nil)
       List.nil
   let s2GadgetAndConvOk := (checkRawDecls 300 (outParamDef :: idTDef :: tOutParamAndIdT :: List.nil)).isOk
-  -- Step 2d: dead mention of new family `T` in ctor parameter domain (`ideas/inductive-admission.md:118`) rejected
+  -- Step 2d: dead mention of new family `T` in ctor parameter domain (`ideas/kernel-soundness/inductive-admission.md:118`) rejected
   let tDeadMentionInParam : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
@@ -3755,7 +3755,7 @@ def testAdmissionReviewWitnesses : Bool :=
   fableUnitEtaRej && fableUnitCtrlOk && s5FuelDecline
 #guard testAdmissionReviewWitnesses
 
-/-- `ideas/inductive-admission.md` Steps 5–7 regression suite:
+/-- `ideas/kernel-soundness/inductive-admission.md` Steps 5–7 regression suite:
 1. Step 5: field positivity behind `Nat.rec` in `F_temp` accepted; reabstracted ordinary binder
    `(n : Nat) → (let X : Type := T; Nat)` accepted; non-positive `(T → Nat) → T` rejected.
 2. Step 6: dead `let` in parameter domain does not trigger nested discovery (`numNested = 0`);
@@ -3952,7 +3952,7 @@ def testAdmissionSteps5to7 : Bool :=
   s7RawKeyDistOk && s7OwnPrefixDecline && s7GroupCycleDecline
 #guard testAdmissionSteps5to7
 
-/-- `ideas/inductive-admission.md` Steps 8–9 regression suite:
+/-- `ideas/kernel-soundness/inductive-admission.md` Steps 8–9 regression suite:
 1. §8.1 Common semantic result level:
    - mutual primary formers at `Sort (max u 0)` vs `Sort u` accepted;
    - non-homogeneous auxiliary view (`PropBox : Type → Prop` in `T : Type`) rejected;
@@ -4416,7 +4416,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
   d2Rej && d3PositionalOk && d4IotaCheckOk && d5FuelDecline
 #guard testAdmissionReview5to7Witnesses
 
-/-- `ideas/inductive-admission.md` Steps 10–13 regression suite:
+/-- `ideas/kernel-soundness/inductive-admission.md` Steps 10–13 regression suite:
 1. §10a Self-redex rule (`Or.rec a b M l r (Or.inl a b h)`) REJECTED by exact structural
    `eqProjExpr` (while canonical `l h` is ACCEPTED).
 2. §10b Dead projection in a supplied rule RHS REJECTED (even though convertible to the canonical RHS).

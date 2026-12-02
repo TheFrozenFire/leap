@@ -57,6 +57,10 @@ impl<T> Pages<T> {
         let values = self.cache[page].get_or_init(|| self.decode_page(page));
         &values[i % PAGE]
     }
+    /// Decode record `i` directly from the image without populating the page cache.
+    pub(crate) fn decode_uncached(&self, i: usize) -> T {
+        (self.decode)(&self.image, i)
+    }
     fn decode_page(&self, page: usize) -> Box<[T]> {
         // A probationary hit restores the same allocation. Its queue entry
         // stays in place until the next eviction sweep recognizes the reuse.

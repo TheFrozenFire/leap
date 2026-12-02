@@ -396,7 +396,7 @@ mod tests {
     use super::*;
     use crate::obj::*;
 
-    const TOOLCHAIN: Toolchain = Toolchain { version: "4.35.0", githash: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc" };
+    const TOOLCHAIN: Toolchain = Toolchain { version: env!("LEAN_VERSION"), githash: env!("LEAN_GITHASH") };
 
     /// An image as stock writes it: a constructor holding a string, an array of a boxed scalar and the string again,
     /// and a scalar array.
