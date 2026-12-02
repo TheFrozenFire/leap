@@ -569,35 +569,93 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 #print axioms declOut_rowOK
 
-/-- The name tables of an environment: the name arena is well formed and every name the name map
-answers for a text has that text. -/
+/-- The interned name of a structural key. -/
+noncomputable def internGet (ev : env.Environment) (k : env.NameKey) : Result (Option U32) :=
+  storage.Map.get env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+    env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+    env.NameKey.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket env.NameKey) ev.name_intern k
+
+/-- The display text of a name with prefix `pre` and last component text `a`, as
+`Environment::intern_name` (`env.rs:450-493`) builds it. -/
+noncomputable def joinDisplay (ev : env.Environment) (pre : U32) (a : alloc.sync.Arc Str) :
+    Result (alloc.sync.Arc Str) :=
+  if pre = 0#u32 then ok (alloc.sync.Arc.clone a)
+  else do
+    let i1 ← lift (UScalar.cast .Usize pre)
+    let «prefix» ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i1
+    let s1 ← lift (alloc.sync.Arc.deref «prefix»)
+    let i2 ← core.str.Str.len s1
+    let i3 ← i2 + 1#usize
+    let s2 ← lift (alloc.sync.Arc.deref a)
+    let i4 ← core.str.Str.len s2
+    let i5 ← i3 + i4
+    let text ← alloc.string.String.with_capacity i5
+    let s3 ← lift (alloc.sync.Arc.deref «prefix»)
+    let text1 ← alloc.string.String.push_str text s3
+    let text2 ← alloc.string.String.push text1 '.'
+    let s4 ← lift (alloc.sync.Arc.deref a)
+    let text3 ← alloc.string.String.push_str text2 s4
+    core.convert.IntoFrom.into alloc.sync.ArcStr.Insts.CoreConvertFromString text3
+
+/-- The display text `Environment::intern_name` gives a non-root structural key. -/
+noncomputable def keyDisplay (ev : env.Environment) : env.NameKey → Result (Option (alloc.sync.Arc Str))
+  | .Root => ok none
+  | .Str pre part => do
+    let s1 ← lift (alloc.sync.Arc.deref part)
+    let b ← env.needs_escape s1
+    let a ←
+      if b then do
+        let text ← alloc.string.String.new
+        let text1 ← alloc.string.String.push_str text (toStr "«")
+        let s2 ← lift (alloc.sync.Arc.deref part)
+        let text2 ← alloc.string.String.push_str text1 s2
+        let text3 ← alloc.string.String.push_str text2 (toStr "»")
+        alloc.sync.ArcStr.Insts.CoreConvertFromString.from text3
+      else ok (alloc.sync.Arc.clone part)
+    let d ← joinDisplay ev pre a
+    ok (some d)
+  | .Num pre i1 => do
+    let text ← alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "#")
+    let text1 ← env.push_big_decimal text i1
+    let a ← alloc.sync.ArcStr.Insts.CoreConvertFromString.from text1
+    let d ← joinDisplay ev pre a
+    ok (some d)
+
+/-- The name tables of an environment, as `Environment::new` and `Environment::intern_name`
+(`env.rs:308-315, 450-493`) keep them: the name and key arenas are well formed and parallel with the
+root at `0`; every name the name map answers for a text has that text; the interning table and the key
+arena are inverse; and each non-root name's text is its key's display text. -/
 def NameTablesOK (ev : env.Environment) : Prop :=
-  InMemoryArenaWF ev.names ∧ ∀ q n, nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q
+  InMemoryArenaWF ev.names ∧ InMemoryArenaWF ev.name_keys ∧ arenaLen ev.names = arenaLen ev.name_keys ∧
+    arenaCell ev.name_keys 0 = some .Root ∧ arenaCell ev.names 0 = some (toStr "") ∧
+    (∀ q n, nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q) ∧
+    (∀ k n, internGet ev k = ok (some n) → arenaCell ev.name_keys n.val = some k) ∧
+    (∀ (i : Nat) k, arenaCell ev.name_keys i = some k → ∃ n : U32, n.val = i ∧ internGet ev k = ok (some n)) ∧
+    (∀ (i : Nat) k, 0 < i → arenaCell ev.name_keys i = some k →
+      ∃ d, keyDisplay ev k = ok (some d) ∧ arenaCell ev.names i = some d)
 
-/-- Name tables are read off the names and the name map. -/
+theorem joinDisplay_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (pre : U32)
+    (a : alloc.sync.Arc Str) : joinDisplay ev' pre a = joinDisplay ev pre a := by
+  unfold joinDisplay; rw [hn]
+
+theorem keyDisplay_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (k : env.NameKey) :
+    keyDisplay ev' k = keyDisplay ev k := by
+  cases k <;> simp only [keyDisplay, joinDisplay_congr hn]
+
+/-- Name tables are read off the names, the name map, the name keys and the interning table. -/
 theorem NameTablesOK.congr {ev ev' : env.Environment} (h : NameTablesOK ev) (hn : ev'.names = ev.names)
-    (hm : ev'.name_map = ev.name_map) : NameTablesOK ev' := by
-  obtain ⟨h1, h2⟩ := h
-  refine ⟨by rw [hn]; exact h1, fun q n hq => ?_⟩
-  have hg : nameGet ev' q = nameGet ev q := by unfold nameGet; rw [hm]
-  rw [hn]
-  exact h2 q n (hg ▸ hq)
-
-/-- Interning names keeps the name tables. -/
-theorem NameTablesOK.intern {ev ev' : env.Environment} (h : NameTablesOK ev) (hg : NamesGrow ev ev')
-    (hkeep : NamesKeep ev ev') (hc : NewCells ev ev') : NameTablesOK ev' := by
-  obtain ⟨hw, hcons⟩ := h
-  obtain ⟨hw', hx⟩ := hkeep hw
-  refine ⟨hw', fun q n hq => ?_⟩
-  rcases hg.2 q with he | ⟨m, hm, hle⟩
-  · rw [he] at hq
-    exact hx _ _ (hcons q n hq)
-  · rw [hm] at hq
-    have hmn : m = n := Option.some.inj (Result.ok_injective hq)
-    subst hmn
-    refine hc hw q m hm fun hold => ?_
-    have := arenaCell_some_lt hw (hcons q m hold)
-    omega
+    (hm : ev'.name_map = ev.name_map) (hk : ev'.name_keys = ev.name_keys)
+    (hi : ev'.name_intern = ev.name_intern) : NameTablesOK ev' := by
+  have hg : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
+  have hig : ∀ k, internGet ev' k = internGet ev k := fun k => by unfold internGet; rw [hi]
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
+  refine ⟨by rw [hn]; exact h1, by rw [hk]; exact h2, by rw [hn, hk]; exact h3, by rw [hk]; exact h4,
+    by rw [hn]; exact h5, fun q n hq => ?_, fun k n hq => ?_, fun i k hc => ?_, fun i k hi0 hc => ?_⟩
+  · rw [hn]; exact h6 q n (hg q ▸ hq)
+  · rw [hk]; exact h7 k n (hig k ▸ hq)
+  · rw [hk] at hc; obtain ⟨n, hnv, hq⟩ := h8 i k hc; exact ⟨n, hnv, by rw [hig]; exact hq⟩
+  · rw [hk] at hc; obtain ⟨d, hd, hcd⟩ := h9 i k hi0 hc
+    exact ⟨d, by rw [keyDisplay_congr hn]; exact hd, by rw [hn]; exact hcd⟩
 
 /-- `inductive::fresh_universe` interns a name (`u` or `u_N`) that is none of the known constants' or
 native references' names and none of the parameters: the known constants are unchanged and native
@@ -1031,7 +1089,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hb4
       obtain ⟨hok', hlw', hinst', hsc, hxL, hcell, hE', hnm⟩ :=
         elim_universe_ok ho5.store ho5.levels ho5.inst hE5 hfu' hlev
-      obtain ⟨hknE, hnps, hauthF⟩ := hfu _ _ _ _ ((hntI.congr hn1 hmap1).congr hn2 hmap2) hfu'
+      obtain ⟨hknE, hnps, hauthF⟩ := hfu _ _ _ _ ((hntI.congr hn1 hmap1 hkeys1 hint1).congr hn2 hmap2 hkeys2 hint2) hfu'
       refine ⟨hok', hlw', hinst', hsc, hxL, hE', hnm, hknE,
         fun m ha => hauthF ck5.en.t _ _ _ m ho5.store ho5.levels hE5 hE' (by rw [hsc]; exact ArenaExtends.refl _) hxL
           (fun _ _ h => h) (by rw [← hev5, ← hctx5]; exact ha), (fun ht => by cases ht),
