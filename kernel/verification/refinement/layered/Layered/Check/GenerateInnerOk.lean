@@ -667,6 +667,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       (ck5 : check.Checker) (G5 : Ghost) (Δ5 : Ctx) (b : Bool) (t7 : term.Terms),
       inds.val[0]? = some i0 ∧
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ WorldExtends W (engineWorld ck1.en) ∧
+      EnvOK ck1.en.t ck1.en.env ck1.en.context rows ∧
       Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
       List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
@@ -684,6 +685,9 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       ils.val.length = inds.val.length ∧
       Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
+      LevelArenaWF ck3.en.t.u.levels ∧
+      ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
+      ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
       Δ3.params = i0.d.params.val ∧ Δ3.unsafe_ = i0.d.unsafe_ ∧ Δ3.partial_ = false ∧
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
         ck0.en.context = synthetic.Context.LIVE ∧
@@ -691,6 +695,9 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
           (engineWorld ck3.en) G3.locals Δ3 ck0 ck3 x inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels)
           ul .Positive sh) ctors.val shapes.val ∧
       Inv (engineWorld ck5.en) G5 Δ5 ck5.en ∧ WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) ∧
+      LevelArenaWF ck5.en.t.u.levels ∧
+      ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧
+      ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
       Δ5.params = i0.d.params.val ∧ Δ5.unsafe_ = i0.d.unsafe_ ∧ Δ5.partial_ = false ∧
       (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
@@ -722,6 +729,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
             StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
             res.val < arenaLen out.t.u.levels ∧
             ArenaExtends inp.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends inp.t.u.levels out.t.u.levels ∧
+            ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
             ArenaExtends inp.env.names out.env.names ∧ NameTablesOK out.env ∧
             (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
             (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
@@ -1045,9 +1053,10 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
         fun _ => ⟨n, hcell, vec_insert_zero hins, by rw [vec_deref_val] at hnps; exact hnps⟩⟩
   obtain ⟨hok7, hlw7, hinst7, hsc7, hxL7, hE7, hnm7, hknE, hntE, hauth7, hbt, hbf⟩ := hbranch
   refine ⟨i1, ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, val2, t7, hi0,
-    hinv1, hX1, hpar1, huns1, hpart1, hrl, hlv, hall, hgI1, hrun, hplen, hrecF, hcs, hds, hils, hinv3, hX3, hpar3, huns3,
-    hpart3, hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
-    hinv5, hX5, hpar5, huns5, hpart5, hb, hsc7, hxL7, fun hpin => ?_⟩
+    hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hall, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
+    hinv3, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
+    hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
+    hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hxL7, fun hpin => ?_⟩
   -- phase 4
   obtain ⟨G7, Δ7, hinv7, ho7, hX7, -, ht7, hev7, hctx7, -, -, hm7, hp7, -, -⟩ :=
     generate_phase4 hinv5 ho5 hNR hok7 hlw7 hinst7 hpin hE7
@@ -1103,7 +1112,8 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     Nat.lt_of_lt_of_le hres1 (arenaLen_le_of_extends ho1.levels.mem hlwO.mem
       (((hxL3.trans hxL5).trans hL58).trans hxLO)),
     (hxN15.trans hN58).trans hxNO,
-    (((hxL1.trans hxL3).trans hxL5).trans hL58).trans hxLO, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO, hstO,
+    (((hxL1.trans hxL3).trans hxL5).trans hL58).trans hxLO,
+    hN58.trans hxNO, hL58.trans hxLO, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO, hstO,
     fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO⟩
 
 #print axioms generate_inner_ok
