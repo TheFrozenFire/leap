@@ -238,9 +238,9 @@ fn grind_term_argument_module_uses() {
     check_project(&[("CompPoly", include_str!("../fixtures/grind_aesop_param.lean"))]);
 }
 
-/// The extra module uses stock records for the kernel proof's tactic shapes: an imported tactic macro (through the
-/// macro's indirect uses) and `split at h` without `backward.split`, `Init.Meta` and `Lean.Meta.Tactic.SplitIf`
-/// among them.
+/// The extra module uses stock records for the kernel proof's tactic shapes (`Proof.Reader.FastPaths`): imported
+/// macros whose `first` alternatives run an imported tactic elaborator and fall back to `dsimp!`, whose macro is a
+/// hygienically named `meta` declaration of `Init.Meta`, recorded when Lean's handler search expands it.
 #[test]
 fn extra_mod_uses_of_tactic_shapes() {
     check_project(&[

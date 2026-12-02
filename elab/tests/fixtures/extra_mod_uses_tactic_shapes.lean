@@ -1,18 +1,22 @@
-import Lean
 import CompPoly.Bivariate.Bytes
 
-/-! The kernel proof's tactic shapes that stock records `Init.Meta` and `Lean.Meta.Tactic.SplitIf` uses for
-(`Proof.Nbe.QuoteSort`, `Proof.Nbe.QuotFootprint`), in a module that imports `Lean` as they do through Aeneas, so
-that the tactics' elaborators are in its environment: an imported tactic macro, and `split at h` without
-`backward.split`. -/
+/-! The kernel proof's shape that stock records `Init.Meta` (the `dsimp!` macro's declaration) and
+`Lean.Meta.Tactic.SplitIf` (`split`'s simprocs) for, as in `Proof.Reader.FastPaths`: imported macros with nested
+`first`s, whose earlier alternatives run an imported tactic elaborator that fails, under `repeat'`. -/
 
 set_option backward.split false
 
-theorem fixtureReduce (n : Nat) (h : (if false = true then 0 else n + 0) = 1) : n = 1 := by
-  fixture_reduce h
-  exact h
+def fixtureStep : Nat → Nat
+  | 0 => 1
+  | n + 1 => fixtureStep n
 
-theorem fixtureSplit (b : Bool) (n m : Nat) (h : (if b then n else m) = 1) : n = 1 ∨ m = 1 := by
-  split at h
-  · exact .inl h
-  · exact .inr h
+def fixtureCursor (b : Bool) (n : Nat) : Nat :=
+  if hb : b = true then fixtureStep (n + 2) + (if n = 1 then 0 else 1) else fixtureStep n
+
+theorem fixtureFastPaths (b : Bool) (x : Nat) (h : fixtureCursor b 1 = x) : x = 1 := by
+  unfold fixtureCursor at h
+  repeat' (first
+    | (simp only [Nat.add_zero] at h; done)
+    | fixture_fast_step h)
+  all_goals omega
+
