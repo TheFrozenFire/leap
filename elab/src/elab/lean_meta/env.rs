@@ -3658,8 +3658,14 @@ pub(super) fn async_realized_in<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<rustc_h
         if contains_any(rt, env, name.borrow().raw())? == 0 {
             continue;
         }
+        let owner_name = owner;
         let owner = super::syntax::lean_name_owned(&mut rt.host, owner);
-        if contains_any(rt, env, owner.borrow().raw())? == 0 {
+        let has_owner = contains_any(rt, env, owner.borrow().raw())? != 0;
+        if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() {
+            let names = &rt.elab().m.st_ref().names;
+            eprintln!("[async_held] {} owner {} env holds owner {has_owner} exporting {} epoch {}", names.display(n), names.display(owner_name), exporting(env), env_epoch(env));
+        }
+        if !has_owner {
             held.insert(n);
         }
     }
