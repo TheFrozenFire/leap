@@ -525,9 +525,66 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
     · exact hover he
   · exact hover he
 
+/-- `Map::entry` reports an occupied entry with the value the map holds at the key. -/
+theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
+    (hCV : ∀ x, CV.clone x = ok x) (hE : LawfulEq E)
+    {m : storage.Map K V} {k : K} {t : V} {back : storage.Entry K V → storage.Map K V}
+    (he : storage.Map.entry H E S C CV m k = ok (.Occupied t, back)) :
+    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok (some t) := by
+  have hover : storage.Map.overlay_entry H E S C CV m k = ok (.Occupied t, back) →
+      storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok (some t) := by
+    intro hov
+    unfold storage.Map.overlay_entry at hov
+    obtain ⟨o, ho, hov⟩ := bind_eq_ok hov
+    cases o with
+    | none => cases (Prod.mk.inj (Result.ok_injective hov)).1
+    | some x =>
+      obtain ⟨x', hx', hov⟩ := bind_eq_ok hov
+      rw [hCV] at hx'
+      cases Result.ok_injective hx'
+      obtain ⟨hv, -⟩ := Prod.mk.inj (Result.ok_injective hov)
+      cases hv
+      exact ho
+  unfold storage.Map.entry at he
+  dsimp only at he
+  split at he
+  · split at he
+    · unfold storage.Map.local_entry at he
+      obtain ⟨⟨en, eb⟩, hent, he⟩ := bind_eq_ok he
+      cases en with
+      | Vacant ent => cases (Prod.mk.inj (Result.ok_injective he)).1
+      | Occupied o =>
+        obtain ⟨t0, ht0, he⟩ := bind_eq_ok he
+        obtain ⟨t1, ht1, he⟩ := bind_eq_ok he
+        obtain ⟨hv, -⟩ := Prod.mk.inj (Result.ok_injective he)
+        cases hv
+        simp only [std.collections.hash.map.OccupiedEntry.get] at ht0
+        cases Result.ok_injective ht0
+        rw [hCV] at ht1
+        cases Result.ok_injective ht1
+        unfold std.collections.hash.map.HashMap.entry at hent
+        obtain ⟨found, hf, hent⟩ := bind_eq_ok hent
+        rw [search_find (B := ⟨fun k => ok k⟩) (f := id) (fun _ => rfl) hE] at hf
+        cases found with
+        | none =>
+          by_cases hsz : m.«local».contents.entries.length + 1 ≤ Usize.max
+          · simp only [hsz, ↓reduceDIte] at hent
+            cases (Prod.mk.inj (Result.ok_injective hent)).1
+          · simp only [hsz, ↓reduceDIte] at hent
+            simp at hent
+        | some p =>
+          obtain ⟨he1, -⟩ := Prod.mk.inj (Result.ok_injective hent)
+          cases he1
+          unfold storage.Map.get
+          rw [hashmap_get _ E H (f := id) (fun _ => rfl) H hE, Result.ok_injective hf, bind_ok]
+          rfl
+    · exact hover he
+  · exact hover he
+
 end
 
 #print axioms map_get_insert
+#print axioms map_get_entry_occupied_val
 #print axioms map_entry_with_key
 #print axioms map_get_entry_vacant_none
 #print axioms map_get_entry_occupied
