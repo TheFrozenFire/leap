@@ -3596,21 +3596,6 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     }
     contains_any(rt, env, name)
 }
-/// The module's asynchronously realized constants (`Elab::async_realized`) that environment `env` (borrowed) holds:
-/// Lean code that kept an asynchronous proof's environment (a tactic's `ContextInfo`, which a linter runs in after the
-/// command) finds the proof's realizations there, as Lean's `realizeConst` finds them on its branch.
-pub(super) fn async_realized_in<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<rustc_hash::FxHashSet<Name>> {
-    let names: Vec<Name> = rt.elab().async_realized.iter().copied().collect();
-    let mut held = rustc_hash::FxHashSet::default();
-    for n in names {
-        let name = super::syntax::lean_name_owned(&mut rt.host, n);
-        if contains_any(rt, env, name.borrow().raw())? != 0 {
-            held.insert(n);
-        }
-    }
-    Ok(held)
-}
-
 fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
     if rt.host.exts.checked_env.as_ref().is_none_or(|checked| checked.object.0 != env) {
