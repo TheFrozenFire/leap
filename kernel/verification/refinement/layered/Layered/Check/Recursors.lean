@@ -899,6 +899,180 @@ theorem tele_params_loop_ok (params : Slice U32) :
       obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
       exact ⟨G, m, rb, hqS, hmeta, le_refl _, hm, hvals, by simpa using PeelRaw.zero, hrS⟩
 
+/-- How a constructor's field telescope peels its Π binders from `rb`: each field local's type strips
+the gadget annotations off the binder's domain instantiated at the fields opened before it. -/
+inductive FieldPeel : RawTerm → List (U32 × RawTerm) → List (U32 × RawTerm) → RawTerm → Prop
+  | nil {r : RawTerm} {pre : List (U32 × RawTerm)} : FieldPeel r pre [] r
+  | cons {ra rb rbF : RawTerm} {pre qs : List (U32 × RawTerm)} {q : U32 × RawTerm} :
+      (∃ un bin, Unannotates un bin (ra.substBlock (pre.map fun q => RawTerm.free q.1) 0) q.2) →
+      FieldPeel rb (pre ++ [q]) qs rbF → FieldPeel (.pi ra rb) pre (q :: qs) rbF
+
+include hF in
+/-- `Checker::telescope` opening a constructor's fields (`inductive.rs:ctor_fields`): each Π binder's
+domain, instantiated at the fields so far and stripped of gadget annotations, becomes a fresh checked
+local; the walk ends at the first body that is not a Π node, instantiated at all the fields. -/
+theorem tele_fields_loop_ok :
+    ∀ (self : check.Checker) (next : inductive.ctor_fields.closure_1) (values : alloc.vec.Vec U32) (body : U32)
+      (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
+      check.Checker.telescope_loop inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out →
+      ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
+        self.en.«meta».val = [] →
+      ∀ rb, RawTermDenotes (arenaCell self.en.t.scope.nodes) body rb →
+      ∀ qs, OpenedRun self.en.t.scope.nodes self.en.locals values.val qs →
+      ∃ G' qs' rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+        OpenedRun ck'.en.t.scope.nodes ck'.en.locals vs.val (qs ++ qs') ∧
+        (∀ q ∈ qs', self.en.locals.val.length ≤ q.1.val) ∧ FieldPeel rb qs qs' rbF ∧
+        RawTermDenotes (arenaCell ck'.en.t.scope.nodes) rest
+          (rbF.substBlock ((qs ++ qs').map fun q => RawTerm.free q.1) 0) := by
+  partial_induct check.Checker.telescope_loop
+  intro loop ih self next values body out h vs rest ck' hout G Δ hinv ho hmeta rb hrb qs hopen
+  subst hout
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+  obtain ⟨n, hn, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs4
+  cases Result.ok_injective hs4
+  simp only [lift] at hi2
+  cases Result.ok_injective hi2
+  have hcell := arena_index_cell ho.store.terms.nodesWF hn
+  rw [cast_usize_val] at hcell
+  have hdv : (alloc.vec.Vec.deref values).val = values.val := by simp [alloc.vec.Vec.deref]
+  have hargs : List.Forall₂ (RawTermDenotes (arenaCell self.en.t.scope.nodes)) (alloc.vec.Vec.deref values).val
+      (qs.map fun q => RawTerm.free q.1) := by
+    rw [hdv]; exact varOK_args hopen.1
+  have hloc : (alloc.vec.Vec.deref values).val ≠ [] → self.en.locals.val ≠ [] := by
+    intro hne hnil
+    rw [hdv] at hne
+    have hl : 0 < qs.length := by
+      rw [← hopen.1.length_eq]
+      exact Nat.pos_of_ne_zero (fun h0 => hne (List.eq_nil_of_length_eq_zero h0))
+    obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 (List.getElem_mem hl)
+    have := hv.lt_len
+    rw [hnil] at this
+    simp at this
+  cases n with
+  | Pi a b =>
+    obtain ⟨ra, rb1, rfl, hra, hrb1⟩ := raw_inv hcell hrb
+    obtain ⟨⟨d, t⟩, hsm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hqS, hrd⟩ := subst_many_post hF hinv ho hmeta hloc hra hargs hsm
+    obtain ⟨⟨⟨r, self1⟩, next1⟩, hcm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    unfold inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at hcm
+    obtain ⟨o3, ho3c, hcm⟩ := bind_eq_ok hcm
+    have hcm' := Result.ok_injective hcm
+    try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
+    obtain ⟨⟨a1, ckU⟩, hun, ho3c⟩ := bind_eq_ok ho3c
+    try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
+    obtain ⟨g, rfl, hunr⟩ := unannotated_ok hqS.outer.store.terms.nodesWF hun
+    obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
+    try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
+    cases r1 with
+    | Err _ =>
+      have ho3e := (Result.ok_injective ho3c).symm
+      subst ho3e
+      simp only [Prod.mk.injEq] at hcm'
+      obtain ⟨⟨hc1, hc2⟩, -⟩ := hcm'
+      subst hc1 hc2
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      have ho3e := (Result.ok_injective ho3c).symm
+      subst ho3e
+      simp only [Prod.mk.injEq] at hcm'
+      obtain ⟨⟨hc1, hc2⟩, -⟩ := hcm'
+      subst hc1 hc2
+      obtain ⟨ra1, hra1, hUn⟩ := hunr _ hrd
+      obtain ⟨x, hxlen, hloc2, -, hx2, -, hcellx, -, -, -, -, G2, hq2, hm2, -⟩ :=
+        checked_local_ok hF (ck := { ({ self with en := { self.en with t := t } } : check.Checker) with
+          gadgets := some g }) hqS.inv hqS.outer (by rw [hqS.meta]; exact hmeta) hcl
+      have hloc2' : ck2.en.locals.val = self.en.locals.val ++ [(a1, none)] := hloc2
+      have hxlen' : x.val = self.en.locals.val.length := hxlen
+      have hq2' : QuotePost rows G Δ { self.en with t := t } ck2.en G2 := hq2
+      simp only at h
+      obtain ⟨values1, hv1, h⟩ := bind_eq_ok h
+      have hv1v := Layered.Nbe.vec_push hv1
+      have hlocx : ck2.en.locals.val[x.val]? = some (a1, none) := by rw [hloc2', hxlen']; simp
+      have hvx : VarOK ck2.en.t.scope.nodes ck2.en.locals val (x, ra1) :=
+        ⟨a1, none, hcellx, hlocx, hra1.mono hx2⟩
+      have hq02 := hqS.trans hq2'
+      have hrun1 : OpenedRun ck2.en.t.scope.nodes ck2.en.locals values1.val (qs ++ [(x, ra1)]) := by
+        rw [hv1v]
+        refine (hopen.grow hq02.xN hq02.locals).push hvx ?_
+        intro p hp
+        obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+        have := hv.lt_len
+        rw [hxlen']
+        omega
+      obtain ⟨G', qs', rbF, hqR, hmR, hrunR, hfreshR, hpeelR, hrR⟩ := ih _ _ _ _ _ h vs rest ck' rfl G2 Δ hq2'.inv
+        hq2'.outer hm2 rb1 (hrb1.mono hq02.xN) _ hrun1
+      have hl02 : self.en.locals.val.length ≤ ck2.en.locals.val.length := by rw [hloc2']; simp
+      refine ⟨G', (x, ra1) :: qs', rbF, hq02.trans hqR, hmR, by simpa using hrunR, fun q hq => ?_,
+        .cons ⟨_, _, hUn⟩ (by simpa using hpeelR), by simpa using hrR⟩
+      rcases List.mem_cons.mp hq with rfl | hq
+      · change self.en.locals.val.length ≤ x.val; omega
+      · have := hfreshR q hq; omega
+  | _ =>
+    all_goals
+      obtain ⟨⟨rest0, t⟩, hsm, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+      obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
+      exact ⟨G, [], rb, hqS, hmeta, by simpa using hopen.grow hqS.xN hqS.locals, fun _ hq => (by cases hq),
+        .nil, by simpa using hrS⟩
+
+include hF in
+/-- `inductive.rs:ctor_fields`: the constructor type peels one Π binder per block parameter,
+instantiated at the parameters; the remaining Π binders open fresh checked field locals, and the
+returned type is the final body instantiated at the parameters and the fields. -/
+theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : inductive.Ctor}
+    {params : Slice U32} {fields : alloc.vec.Vec U32} {ret : U32}
+    (h : inductive.ctor_fields ck c params = ok (.Ok (fields, ret), ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    {rc : RawTerm} (hrc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) c.d.ty rc)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
+    ∃ G' rbP qs rbF, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+      PeelRaw rc params.val.length rbP ∧
+      OpenedRun ck'.en.t.scope.nodes ck'.en.locals fields.val qs ∧
+      (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
+      FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] qs rbF ∧
+      RawTermDenotes (arenaCell ck'.en.t.scope.nodes) ret (rbF.substBlock (qs.map fun q => RawTerm.free q.1) 0) := by
+  unfold inductive.ctor_fields check.Checker.telescope at h
+  obtain ⟨⟨r, ck1⟩, h1, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨ps, ty⟩ := val
+    change (if ps.len < params.len then _ else _) = _ at h
+    split at h
+    · obtain ⟨e, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · rename_i hge
+      obtain ⟨G1, n, rbP, hq1, hm1, -, hn, hvs, hpeel, hr1⟩ :=
+        tele_params_loop_ok hF params _ _ _ _ _ h1 rfl ps ty ck1 rfl G Δ hinv ho hmeta rc hrc pqs hps 0
+          (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
+      have hlen : ps.val.length = n := by
+        rw [hvs, List.length_take]; omega
+      have hge' : params.val.length ≤ ps.val.length := by
+        simp only [alloc.vec.Vec.len, Slice.len] at hge; scalar_tac
+      have hnl : n = params.val.length := by omega
+      subst hnl
+      have hpl : pqs.length = params.val.length := hps.length_eq.symm
+      rw [List.take_of_length_le (by omega)] at hr1
+      obtain ⟨G', qs, rbF, hq2, hm2, hrun, hfr, hfp, hr2⟩ :=
+        tele_fields_loop_ok hF _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer hm1 _ hr1 []
+          ⟨.nil, .nil⟩
+      refine ⟨G', rbP, qs, rbF, hq1.trans hq2, hm2, by simpa using hpeel, by simpa using hrun, fun q hq => ?_,
+        hfp, by simpa using hr2⟩
+      have := hfr q hq
+      have := hq1.locals
+      obtain ⟨added, hadd⟩ := this
+      have : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by rw [hadd]; simp
+      omega
+
 #print axioms checker_pi_ok
 #print axioms binder_locals_loop_ok
 #print axioms scope_write_post
@@ -908,5 +1082,8 @@ theorem tele_params_loop_ok (params : Slice U32) :
 #print axioms index_locals_loop_ok
 #print axioms motive_info_ok
 #print axioms motive_infos_loop_ok
+#print axioms tele_params_loop_ok
+#print axioms tele_fields_loop_ok
+#print axioms ctor_fields_ok
 
 end Layered.Check
