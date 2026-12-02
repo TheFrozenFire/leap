@@ -241,7 +241,7 @@ impl MapPool {
     }
 }
 
-const TCACHE_BITS: u32 = 18;
+const TCACHE_BITS: u32 = 16;
 
 /// A direct-mapped memo from a term and a caller-supplied key to a term. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old
@@ -381,6 +381,25 @@ impl ImportedConstants {
         }
         // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
         unsafe { &*ptr }
+    }
+
+    #[inline]
+    fn get_if_decoded(&self, i: usize) -> Option<&Const> {
+        let ptr = self.decoded[i].load(Ordering::Acquire);
+        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
+        (!ptr.is_null()).then(|| unsafe { &*ptr })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decode_value(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
+        match &self.lazy {
+            Some(l) => {
+                let meta = l[i];
+                mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st)
+            }
+            None => read_const::<true>(&mut R(self.bytes, self.starts[i])),
+        }
     }
 
     #[inline]
@@ -599,19 +618,9 @@ struct LocalMeta {
 struct LocalConstants {
     prefix: ConstantPrefix,
     meta: Vec<LocalMeta>,
-    /// In a forked lane, slots below this index belong to the zygote: lazy decodes go into
-    /// `lane_decoded` instead of writing into inherited `OnceLock` pages.
-    lane_from: Option<usize>,
-    lane_decoded: std::cell::RefCell<rustc_hash::FxHashMap<usize, *const Const>>,
-    lane_owned: std::cell::RefCell<Vec<Box<Const>>>,
 }
 
 impl LocalConstants {
-    fn layer_for_lane(&mut self) {
-        assert!(self.lane_from.is_none(), "a lane forked from a lane");
-        self.lane_from = Some(self.prefix.len);
-    }
-
     fn reserve_slot(&mut self) -> usize {
         let index = self.prefix.len;
         if index % CONSTANT_CHUNK == 0 {
@@ -645,6 +654,19 @@ impl LocalConstants {
     fn lparam_count(&self, index: usize) -> usize { self.meta[index].lparams as usize }
 
     #[inline]
+    fn get_if_decoded(&self, index: usize) -> Option<&Const> {
+        self.prefix.slot(index).get().map(Box::as_ref)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> Const {
+        let (mod_idx, const_idx) = self.meta[index].source;
+        assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
+        mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
+    }
+
+    #[inline]
     fn at(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
         let slot = self.prefix.slot(index);
         if let Some(c) = slot.get() {
@@ -655,20 +677,7 @@ impl LocalConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_lazy<'a>(&'a self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
-        if let Some(from) = self.lane_from && index < from {
-            if let Some(&ptr) = self.lane_decoded.borrow().get(&index) {
-                // SAFETY: `Box<Const>` stays owned by `self.lane_owned` for the lifetime of `&self`.
-                return unsafe { &*ptr };
-            }
-            let (mod_idx, const_idx) = self.meta[index].source;
-            assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
-            let boxed = Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st));
-            let ptr: *const Const = &*boxed;
-            self.lane_owned.borrow_mut().push(boxed);
-            self.lane_decoded.borrow_mut().insert(index, ptr);
-            return unsafe { &*ptr };
-        }
+    fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
         let (mod_idx, const_idx) = self.meta[index].source;
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
         slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st))).as_ref()
@@ -772,6 +781,37 @@ impl PublishedConstants {
     }
 }
 
+/// Append-only per-lane side cache for lazily decoded entries, avoiding writes into inherited zygote
+/// `AtomicPtr`/`OnceLock` pages after `fork()`.
+struct LaneCache<K, V> {
+    map: std::cell::RefCell<rustc_hash::FxHashMap<K, Box<V>>>,
+}
+
+impl<K: Eq + std::hash::Hash, V> LaneCache<K, V> {
+    fn new() -> Self { Self { map: Default::default() } }
+
+    #[inline]
+    fn get(&self, key: &K) -> Option<&V> {
+        let map = self.map.borrow();
+        let entry = map.get(key)?;
+        let ptr: *const V = &**entry;
+        // SAFETY: `Box<V>` has a stable heap address and entries are never removed or replaced while `self` lives.
+        Some(unsafe { &*ptr })
+    }
+
+    fn get_or_init(&self, key: K, init: impl FnOnce() -> V) -> &V {
+        if let Some(v) = self.get(&key) {
+            return v;
+        }
+        let val = Box::new(init());
+        let mut map = self.map.borrow_mut();
+        let entry = map.entry(key).or_insert(val);
+        let ptr: *const V = &**entry;
+        // SAFETY: `Box<V>` has a stable heap address and entries are never removed or replaced while `self` lives.
+        unsafe { &*ptr }
+    }
+}
+
 pub struct Env {
     imported: Arc<ImportedConstants>,
     consts: LocalConstants,
@@ -787,6 +827,10 @@ pub struct Env {
     /// Lazy artifact-backed `wf` and `structural` entries, decoded on first lookup.
     pub wf_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyWf>>,
     pub structural_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyStructural>>,
+    /// Per-lane side caches enabled after `fork()` so lazy decodes never CoW inherited zygote slot arrays.
+    lane_decoded: Option<LaneCache<u32, Const>>,
+    lane_wf: Option<LaneCache<Name, WfEqnInfo>>,
+    lane_structural: Option<LaneCache<Name, StructuralEqnInfo>>,
     revisions: MapVec<ConstantRevision>,
     revision: usize,
     /// The latest walk [`Env::enter`] took, which the next entry with the same revisions takes again.
@@ -816,12 +860,16 @@ impl Env {
         let index_base = Arc::new(IndexBase::Constants(consts.len()));
         Env { imported: Arc::default(), consts: consts.into_iter().collect(), mapped: Vec::new(), index, index_base,
             wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
-            structural_lazy: Default::default(), revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
+            structural_lazy: Default::default(), lane_decoded: None, lane_wf: None, lane_structural: None,
+            revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
             kernel_only: Default::default() }
     }
 
-    pub(crate) fn layer_for_lane(&mut self) {
-        self.consts.layer_for_lane();
+    /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
+    pub fn layer_for_lane(&mut self) {
+        self.lane_decoded = Some(LaneCache::new());
+        self.lane_wf = Some(LaneCache::new());
+        self.lane_structural = Some(LaneCache::new());
     }
 
     pub(crate) fn add_mapped_module(&mut self, module: MappedModule) -> u32 {
@@ -851,6 +899,13 @@ impl Env {
             return Some(w);
         }
         let lazy = self.wf_lazy.get(&name)?;
+        if let Some(w) = lazy.decoded.get() {
+            return Some(w);
+        }
+        if let Some(lane) = &self.lane_wf {
+            let (m, idx, module) = lazy.source;
+            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_wf(idx, module, st)));
+        }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
             Box::new(self.mapped[m as usize].decode_wf(idx, module, st))
@@ -862,6 +917,13 @@ impl Env {
             return Some(s);
         }
         let lazy = self.structural_lazy.get(&name)?;
+        if let Some(s) = lazy.decoded.get() {
+            return Some(s);
+        }
+        if let Some(lane) = &self.lane_structural {
+            let (m, idx, module) = lazy.source;
+            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_structural(idx, module, st)));
+        }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
             Box::new(self.mapped[m as usize].decode_structural(idx, module, st))
@@ -997,13 +1059,44 @@ impl Env {
     #[inline]
     pub fn at(&self, st: &Store, i: usize) -> &Const {
         let count = self.imported.len();
-        if i < count { self.imported.get_with(i, &self.mapped, st) } else { self.consts.at(i - count, &self.mapped, st) }
+        if i < count {
+            if let Some(c) = self.imported.get_if_decoded(i) { return c; }
+            self.decode_imported_at(st, i)
+        } else {
+            let local = i - count;
+            if let Some(c) = self.consts.get_if_decoded(local) { return c; }
+            self.decode_local_at(st, i, local)
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn decode_imported_at(&self, st: &Store, i: usize) -> &Const {
+        if let Some(lane) = &self.lane_decoded {
+            return lane.get_or_init(i as u32, || self.imported.decode_value(i, &self.mapped, st));
+        }
+        self.imported.get_with(i, &self.mapped, st)
+    }
+    #[cold]
+    #[inline(never)]
+    fn decode_local_at(&self, st: &Store, i: usize, local: usize) -> &Const {
+        if let Some(lane) = &self.lane_decoded {
+            return lane.get_or_init(i as u32, || self.consts.decode_value(local, &self.mapped, st));
+        }
+        self.consts.at(local, &self.mapped, st)
     }
     /// Read an already-materialized constant (snapshot or current-module declaration) without a `Store`.
     #[inline]
     pub(crate) fn at_eager(&self, i: usize) -> &Const {
         let count = self.imported.len();
-        if i < count { self.imported.get(i) } else { self.consts.prefix.at(i - count) }
+        if i < count {
+            if let Some(c) = self.imported.get_if_decoded(i) { return c; }
+            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(&(i as u32)) { return c; }
+            self.imported.get(i)
+        } else {
+            if let Some(c) = self.consts.get_if_decoded(i - count) { return c; }
+            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(&(i as u32)) { return c; }
+            self.consts.prefix.at(i - count)
+        }
     }
     #[inline]
     pub(crate) fn get_eager(&self, n: Name) -> Option<&Const> {
@@ -1804,7 +1897,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
     let env = Env { imported, consts: LocalConstants::default(),
         mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
-        structural_lazy, revisions: MapVec::default(),
+        structural_lazy, lane_decoded: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
         revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
@@ -2178,6 +2271,18 @@ mod structural_source_tests {
         let wf2 = env2.wf_get(&st2, a_name).unwrap();
         assert_eq!(wf2.num_fixed, 1);
         assert_eq!(wf2.non_rec, wf_name);
+
+        // In a forked lane (`layer_for_lane`), lazy decodes go to the per-lane side cache without writing
+        // into the inherited `AtomicPtr`/`OnceLock` slot arrays.
+        let (st3, mut env3, _) = load_in(&snap_dir, Some(&store_dir));
+        env3.layer_for_lane();
+        let c_a = env3.get(&st3, a_name).unwrap();
+        assert_eq!(c_a.name, a_name);
+        assert!(env3.imported.decoded[0].load(Ordering::Relaxed).is_null(), "lane decode must not write inherited AtomicPtr");
+        assert!(std::ptr::eq(c_a, env3.get(&st3, a_name).unwrap()));
+        let wf3 = env3.wf_get(&st3, a_name).unwrap();
+        assert_eq!(wf3.non_rec, wf_name);
+        assert!(env3.wf_lazy.get(&a_name).unwrap().decoded.get().is_none(), "lane wf decode must not write inherited OnceLock");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

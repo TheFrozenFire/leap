@@ -422,7 +422,9 @@ fn load_from(dir: &std::path::Path, artifacts_dir: Option<&std::path::Path>) -> 
     macro_rules! reserve {
         ($($field:ident),*) => { $(let map = &mut *info.$field; map.reserve(map.len());)* };
     }
-    reserve!(big_lits, wf_rec);
+    reserve!(big_lits, aux_recursors, no_confusion,
+        elab_as_elim, elab_without_expected_type, coe_decls, protected,
+        defeq, wf_rec, partial_fixpoint);
     info.classes.reserve_imported();
     info.structures.reserve_imported();
     info.projections.reserve_imported();

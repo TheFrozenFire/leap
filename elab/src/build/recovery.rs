@@ -325,13 +325,6 @@ static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// Whether this process is a lane forked by [`fork_lanes`].
 pub(crate) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Relaxed) }
 
-/// Switch a forked child onto a fresh mimalloc heap so its allocations do not reuse free slots in inherited zygote pages.
-pub(crate) fn after_fork_allocator() {
-    if std::env::var_os("LEAP_FORK_HEAP").is_none() { return; }
-    unsafe extern "C" { fn leap_after_fork_allocator(); }
-    unsafe { leap_after_fork_allocator(); }
-}
-
 /// Fork the lanes from this process, which holds the loaded dependencies they share, and supervise them: a lane's process
 /// builds one module, which `zygote` claims for it after installing the modules it imports, and ends; the lane is forked
 /// again for its next, and afresh to replay without a module it faulted in. The parent stays single-threaded and
@@ -380,7 +373,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     unsafe { libc::_exit(1) };
                 }
                 IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
-                after_fork_allocator();
                 yield_to_zygote();
                 // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to
                 // one log interleave within lines.

@@ -1376,18 +1376,18 @@ pub struct Info {
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::name::NameSet,
+    pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
-    pub no_confusion: crate::name::NameSet,
-    pub elab_as_elim: crate::name::NameSet,
-    pub elab_without_expected_type: crate::name::NameSet,
+    pub no_confusion: crate::shared::Shared<FxHashSet<Name>>,
+    pub elab_as_elim: crate::shared::Shared<FxHashSet<Name>>,
+    pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
     pub coes: SharedMap<Name, CoeInfo>,
-    pub coe_decls: crate::name::NameSet,
+    pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
     /// Lean's `aliasExtension`: each alias's targets with their modules, the latest loaded first; `Meta::alias_targets`
     /// orders them as the current module's import adds them.
     pub aliases: SharedMap<Name, Vec<(Name, u32)>>,
-    pub protected: crate::name::NameSet,
+    pub protected: crate::shared::Shared<FxHashSet<Name>>,
     pub namespaces: crate::name::NameSet,
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
     pub recursive: crate::name::NameSet,
@@ -1424,17 +1424,17 @@ pub struct Info {
     /// environment export drops; one per theorem in `preprocess` order.
     pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
-    pub defeq: crate::name::NameSet,
+    pub defeq: crate::shared::Shared<FxHashSet<Name>>,
     /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
     /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
-    pub backward_defeq: crate::name::NameSet,
+    pub backward_defeq: crate::shared::Shared<FxHashSet<Name>>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
-    pub partial_fixpoint: crate::name::NameSet,
+    pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
     /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
@@ -1580,28 +1580,57 @@ struct Views {
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
-    prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
+    free_layers: Vec<usize>,
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
     checkpoints: FxHashSet<u64>,
     readers: FxHashMap<u32, usize>,
     /// The materialized checkpoints of each distinct dependency import chain and its last reader.
     dependency_chains: Vec<(usize, Box<[u64]>)>,
-    /// Planned visibility and dependency prefixes, in build order.
-    planned: Vec<(crate::modules::ModuleSet, u64)>,
-    /// Original module IDs: a replacement of the same name has the same future importers.
-    planned_modules: FxHashMap<Name, u32>,
-    /// Resident project layers by import-prefix fingerprint.
-    project_prefixes: FxHashMap<usize, u64>,
-    project_sources: Vec<(u32, usize, usize)>,
-    project_paths: Vec<u64>,
-    project_last: FxHashMap<u64, usize>,
+    /// Whether `plan_views` configured a build plan (so project checkpoints materialize sparsely).
+    planned: bool,
+    /// Materialized project layers by 128-bit import-prefix hash, with last-use tick for bounded LRU eviction.
+    project_views: FxHashMap<u128, (usize, u64)>,
+    project_tick: u64,
     reader: usize,
     disk: Option<std::path::PathBuf>,
     disk_keys: FxHashSet<u64>,
 }
 
+const MAX_PROJECT_VIEWS: usize = 256;
+
 impl Views {
+    fn alloc_layer(&mut self, view: Box<View>) -> usize {
+        if let Some(slot) = self.free_layers.pop() {
+            debug_assert!(self.layers[slot].is_none());
+            self.layers[slot] = Some(view);
+            slot
+        } else {
+            let slot = self.layers.len();
+            self.layers.push(Some(view));
+            slot
+        }
+    }
+
+    fn retire_layer(&mut self, slot: usize) {
+        if self.layers[slot].take().is_some() {
+            self.free_layers.push(slot);
+        }
+    }
+
+    fn evict_project_views(&mut self, target: usize) {
+        if self.project_views.len() <= target { return; }
+        let mut by_age: Vec<(u64, u128, usize)> = self.project_views.iter()
+            .map(|(&prefix, &(slot, tick))| (tick, prefix, slot))
+            .collect();
+        let drop_count = by_age.len() - target;
+        by_age.select_nth_unstable_by_key(drop_count, |&(tick, _, _)| tick);
+        for &(_, prefix, slot) in &by_age[..drop_count] {
+            self.project_views.remove(&prefix);
+            self.retire_layer(slot);
+        }
+    }
+
     /// Saved environments own their visible maps; dependency checkpoints belong to their remaining build readers.
     fn advance(&mut self, module: u32) -> bool {
         let Some(&reader) = self.readers.get(&module) else { return false };
@@ -1612,51 +1641,21 @@ impl Views {
         let needed: FxHashSet<u64> = self.dependency_chains[remaining..].iter()
             .filter_map(|(_, chain)| chain.iter().rev().find(|key| self.bases.contains_key(key)))
             .copied().collect();
+        let mut retired = Vec::new();
         self.bases.retain(|key, layer| {
             if needed.contains(key) { return true; }
-            self.layers[*layer] = None;
+            retired.push(*layer);
             false
         });
+        for layer in retired {
+            self.retire_layer(layer);
+        }
         true
     }
 
     /// A dependency fold can materialize its end, geometric checkpoints, and branch points.
     fn materializes(&self, count: usize, len: usize, key: u64) -> bool {
         count == len || count.is_power_of_two() || self.checkpoints.contains(&key)
-    }
-
-    /// Extend the import plan with the project entries available so far, then retire unread prefixes.
-    fn advance_project(&mut self, modules: &crate::modules::Modules, sources: &[u32]) {
-        if self.project_prefixes.is_empty() { return; }
-        let reader = self.reader;
-        let sources: Vec<_> = sources[self.base_sources..].iter().filter_map(|&source| {
-            let (added, instances) = self.sources.get(&source)?;
-            (modules.index(modules.name(source)) == Some(source)).then_some((source, added.len(), instances.len()))
-        }).collect();
-        let appended = if sources.starts_with(&self.project_sources) { self.project_sources.len() } else {
-            self.project_paths = self.planned.iter().map(|(_, base)| *base).collect();
-            self.project_last.clear();
-            0
-        };
-        for &(source, added, instances) in &sources[appended..] {
-            let name = modules.name(source);
-            let Some(&original) = self.planned_modules.get(&name) else { continue };
-            for (index, (visible, _)) in self.planned.iter().enumerate().skip(reader - 1) {
-                if !visible.contains(original) { continue; }
-                let private = modules.sees_entry(visible, original, || true);
-                let prefix = project_prefix(self.project_paths[index], name, private, added, instances);
-                self.project_paths[index] = prefix;
-                self.project_last.entry(prefix).and_modify(|last| *last = (*last).max(index + 1)).or_insert(index + 1);
-            }
-        }
-        self.project_sources = sources;
-        self.project_last.retain(|_, last| *last >= reader);
-        self.project_prefixes.retain(|layer, prefix| {
-            if self.project_last.get(prefix).is_some_and(|&last| last >= reader) { return true; }
-            self.layers[*layer] = None;
-            false
-        });
-        self.prefixes.retain(|_, layer| self.project_prefixes.contains_key(layer));
     }
 
     fn index(&mut self, info: &Info) {
@@ -1684,11 +1683,27 @@ impl Views {
     }
 }
 
-fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instances: usize) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = rustc_hash::FxHasher::default();
-    (parent, module, private, added, instances).hash(&mut hash);
-    hash.finish()
+#[inline]
+fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn base_prefix_key(dep_hash: u64, dep_count: usize) -> u128 {
+    (dep_hash as u128) | ((mix64(dep_hash ^ (dep_count as u64)) as u128) << 64)
+}
+
+#[inline]
+fn project_prefix(parent: u128, module: u32, private: bool, added: usize, instances: usize) -> u128 {
+    let mut lo = parent as u64;
+    let mut hi = (parent >> 64) as u64;
+    let a = (module as u64) | ((private as u64) << 32);
+    let b = (added as u64) ^ (instances as u64).rotate_left(32);
+    lo = mix64(lo ^ a ^ hi.rotate_left(17));
+    hi = mix64(hi ^ b ^ lo.rotate_left(29));
+    (lo as u128) | ((hi as u128) << 64)
 }
 
 impl Info {
@@ -1778,11 +1793,10 @@ impl Info {
         let simp_nodes: usize = self.simp_data.values().map(|s| s.pre.node_count() + s.post.node_count()).sum();
         let live_views = self.views.layers.iter().filter(|l| l.is_some()).count();
         format!(
-            "simp_sets={} simp_data_sets={} simp_data_thms={} simp_data_trie_nodes={} insts={} inst_trie_nodes={} added={} views_layers={}/{} prefixes={} bases={} proj_last={}",
+            "simp_sets={} simp_data_sets={} simp_data_thms={} simp_data_trie_nodes={} insts={} inst_trie_nodes={} added={} views_layers={}/{} proj_views={} bases={}",
             self.simp_sets.sets.len(), self.simp_data.len(), simp_thms, simp_nodes,
             self.instances.len(), self.inst_trie.node_count(), self.added.len(),
-            live_views, self.views.layers.len(), self.views.prefixes.len(), self.views.bases.len(),
-            self.views.project_last.len()
+            live_views, self.views.layers.len(), self.views.project_views.len(), self.views.bases.len(),
         )
     }
     fn capture_view(&self) -> View {
@@ -1830,8 +1844,8 @@ impl Info {
         }
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
-        if !self.in_lane && let Some(module) = modules.current && views.advance(module) {
-            views.advance_project(modules, &self.source_order);
+        if !self.in_lane && let Some(module) = modules.current {
+            views.advance(module);
         }
         if views.layers.is_empty() {
             views.layers.push(Some(Box::new(View::default())));
@@ -1860,8 +1874,7 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
-            layer = views.layers.len();
-            views.layers.push(Some(Box::new(view)));
+            layer = views.alloc_layer(Box::new(view));
             views.bases.insert(key, layer);
             prefix = count;
         }
@@ -1875,8 +1888,7 @@ impl Info {
                 if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
                 self.apply_view_source(names, modules, visible, m, added, imported, views.disk.is_some());
             }
-            layer = views.layers.len();
-            views.layers.push(Some(Box::new(self.capture_view())));
+            layer = views.alloc_layer(Box::new(self.capture_view()));
             views.bases.insert(key, layer);
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
@@ -1889,7 +1901,8 @@ impl Info {
                 }
             }
         }
-        self.extend_view(names, modules, visible, &mut views, layer, hash.finish(), &sources[split..]);
+        let dep_prefix = base_prefix_key(hash.finish(), dependencies.len());
+        self.extend_view(names, modules, visible, &mut views, layer, dep_prefix, &sources[split..]);
         self.views = views;
         // `apply_view_source`'s instances: a visible module's, one on a private name only where its entries are
         // seen at the private level.
@@ -1921,52 +1934,43 @@ impl Info {
             if let Some(&cached) = views.bases.get(&key) { (prefix, layer) = (count, cached); }
             if count.is_power_of_two() && views.disk_keys.contains(&key) { saved = Some((count, key)); }
         }
-        let mut from_disk = false;
-        if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
-            let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
-            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
-            view.red.set_imported(views.red.clone());
-            self.restore_view(&view);
-            prefix = count;
-            from_disk = true;
-        } else if let Some(Some(base)) = views.layers.get(layer) {
-            self.restore_view(base);
-        } else {
-            self.restore_view(&View::default());
-        }
-        let shared_red = views.disk.is_some();
-        for &m in &dependencies[prefix..] {
-            let (added, imported) = &views.sources[&m];
-            if shared_red { self.red.import_source(&views.red, views.source_positions[&m]); }
-            self.apply_view_source(names, modules, visible, m, added, imported, shared_red);
-        }
+        let mut proj_prefix = base_prefix_key(hash.finish(), dependencies.len());
+        let mut proj_checkpoint = None;
         let mut pending = Vec::new();
-        let mut checkpoint = layer;
-        let mut cur_layer = layer;
-        let mut matching = !from_disk && prefix == dependencies.len();
         for &m in &sources[split..] {
             let Some((added, instances)) = views.sources.get(&m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
-            if matching {
-                let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
-                let key = (cur_layer, m, private, added.len(), instances.len());
-                if let Some(&next) = views.prefixes.get(&key) {
-                    cur_layer = next;
-                    if views.layers[cur_layer].is_some() {
-                        checkpoint = cur_layer;
-                        pending.clear();
-                        continue;
-                    }
-                } else {
-                    matching = false;
-                }
+            let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
+            proj_prefix = project_prefix(proj_prefix, m, private, added.len(), instances.len());
+            if let Some(&(cached, _)) = views.project_views.get(&proj_prefix) && views.layers[cached].is_some() {
+                proj_checkpoint = Some(cached);
+                pending.clear();
+                continue;
             }
             pending.push(m);
         }
-        if checkpoint != layer {
-            let base = views.layers[checkpoint].as_ref().expect("live import view");
+        let shared_red = views.disk.is_some();
+        if let Some(cp) = proj_checkpoint {
+            let base = views.layers[cp].as_ref().expect("live import view");
             self.restore_view(base);
+        } else {
+            if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
+                let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
+                let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
+                view.red.set_imported(views.red.clone());
+                self.restore_view(&view);
+                prefix = count;
+            } else if let Some(Some(base)) = views.layers.get(layer) {
+                self.restore_view(base);
+            } else {
+                self.restore_view(&View::default());
+            }
+            for &m in &dependencies[prefix..] {
+                let (added, imported) = &views.sources[&m];
+                if shared_red { self.red.import_source(&views.red, views.source_positions[&m]); }
+                self.apply_view_source(names, modules, visible, m, added, imported, shared_red);
+            }
         }
         for m in pending {
             let (added, instances) = &views.sources[&m];
@@ -1988,17 +1992,12 @@ impl Info {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         let mut children = FxHashMap::default();
-        let targets: Vec<_> = targets.into_iter().collect();
-        views.planned_modules = targets.iter().map(|&m| (modules.name(m), m)).collect();
-        views.planned.clear();
-        views.project_sources.clear();
-        views.project_paths.clear();
-        views.project_last.clear();
+        views.planned = true;
         let mut chains = FxHashMap::default();
         for (index, target) in targets.into_iter().enumerate() {
             let reader = index + 1;
             views.readers.insert(target, reader);
-            let visible = modules.visible(target);
+            let visible = modules.visible_uncached(target);
             let mut hash = rustc_hash::FxHasher::default();
             let mut previous = 0;
             let mut chain = Vec::new();
@@ -2014,8 +2013,6 @@ impl Info {
             }
             views.checkpoints.insert(previous);
             let key = hash.finish();
-            views.planned.push((visible, key));
-            views.project_paths.push(key);
             chains.insert(key, (reader, chain));
         }
         views.dependency_chains = chains.into_values().map(|(reader, chain)| {
@@ -2042,30 +2039,23 @@ impl Info {
         self.views.disk = Some(disk);
     }
     fn extend_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet,
-        views: &mut Views, mut layer: usize, mut prefix: u64, sources: &[u32]) {
-        let planned = !views.planned.is_empty();
+        views: &mut Views, layer: usize, mut prefix: u128, sources: &[u32]) {
+        let planned = views.planned;
         let mut checkpoint = layer;
         let mut pending = Vec::new();
         for &m in sources {
             let Some((added, instances)) = views.sources.get(&m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
             let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
-            if planned { prefix = project_prefix(prefix, modules.name(m), private, added.len(), instances.len()); }
-            let key = (layer, m, private, added.len(), instances.len());
-            if let Some(&next) = views.prefixes.get(&key) {
-                layer = next;
-                if views.layers[layer].is_some() {
-                    checkpoint = layer;
-                    pending.clear();
-                    continue;
-                }
-            } else {
-                layer = views.layers.len();
-                views.layers.push(None);
-                views.prefixes.insert(key, layer);
-                if planned { views.project_prefixes.insert(layer, prefix); }
+            prefix = project_prefix(prefix, m, private, added.len(), instances.len());
+            if let Some(&mut (cached, ref mut tick)) = views.project_views.get_mut(&prefix) && views.layers[cached].is_some() {
+                views.project_tick += 1;
+                *tick = views.project_tick;
+                checkpoint = cached;
+                pending.clear();
+                continue;
             }
-            pending.push((m, layer));
+            pending.push((m, prefix));
         }
         let base = views.layers[checkpoint].as_ref().expect("live import view");
         self.restore_view(base);
@@ -2073,15 +2063,22 @@ impl Info {
         // Short suffixes are cheaper to replay than to keep as persistent maps and tries.
         const ENTRIES_PER_CHECKPOINT: usize = 256;
         let mut entries = 0;
-        for (m, step) in pending {
+        for (m, step_prefix) in pending {
             let (added, instances) = &views.sources[&m];
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
             self.apply_view_source(names, modules, visible, m, added, instances, views.disk.is_some());
             entries += added.len() + instances.len();
             if !planned || entries >= ENTRIES_PER_CHECKPOINT {
-                views.layers[step] = Some(Box::new(self.capture_view()));
+                let slot = views.alloc_layer(Box::new(self.capture_view()));
+                views.project_tick += 1;
+                if let Some((old, _)) = views.project_views.insert(step_prefix, (slot, views.project_tick)) {
+                    views.retire_layer(old);
+                }
                 entries = 0;
             }
+        }
+        if views.project_views.len() > MAX_PROJECT_VIEWS {
+            views.evict_project_views(MAX_PROJECT_VIEWS / 2);
         }
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,

@@ -144,6 +144,24 @@ fn lookup_entry_part(part: &[(u16, O)], id: u16) -> Option<O> {
     part.binary_search_by_key(&id, |&(k, _)| k).ok().map(|i| part[i].1)
 }
 
+fn compact_entries(ext_names: &mut ExtNames, raw: O) -> ModuleEntryPart {
+    let n = unsafe { array_size(raw) };
+    if n == 0 {
+        return Box::new([]);
+    }
+    let mut entries: Vec<(u16, O)> = Vec::with_capacity(n);
+    for j in 0..n {
+        let pair = unsafe { array_get(raw, j) };
+        let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
+        let ext_id = ext_names.intern(&name);
+        entries.push((ext_id, unsafe { ctor_get(pair, 1) }));
+    }
+    // Stable sort + dedup keeps the first entry per extension name, matching `Images::index_entries`.
+    entries.sort_by_key(|&(ext_id, _)| ext_id);
+    entries.dedup_by_key(|&mut (ext_id, _)| ext_id);
+    entries.into_boxed_slice()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ImportSource {
     Image(usize, bool),
@@ -767,7 +785,7 @@ pub struct Exts {
     module_data_objects: FxHashMap<(usize, bool), O>,
     /// Lazy imported `TheoremVal` external objects (`K_THM_VAL`), whose field 1 (`value`) decodes on first projection.
     thm_val_views: Vec<ThmValView>,
-    ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
+    ir_entries: FxHashMap<usize, ModuleEntryPart>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: Shared<rustc_hash::FxHashSet<usize>>,
     /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
@@ -4083,11 +4101,14 @@ fn visible_image_entries<C: Core>(rt: &Rt<H<C>>, module: usize, table: &ImageEnt
 
 /// An IR image's imported entries are immutable for the lifetime of the runtime.
 fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O> {
-    let entries = rt.host.exts.ir_entries.entry(module).or_insert_with(|| {
+    let exts = &mut rt.host.exts;
+    if !exts.ir_entries.contains_key(&module) {
         let root = rt.host.im.modules()[module].ir.root;
-        Images::index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
-    });
-    entries.get(name).copied()
+        let part = compact_entries(&mut exts.ext_names, unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) });
+        exts.ir_entries.insert(module, part);
+    }
+    let ext_id = exts.ext_names.get(name)?;
+    lookup_entry_part(&exts.ir_entries[&module], ext_id)
 }
 
 /// The identity of the records log of module `module`: its length and the revision that made it.
@@ -6211,24 +6232,7 @@ fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content
 }
 
 fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, pending_ir: Option<PendingModuleIr>) {
-    let parts = [0, 1, 2].map(|k| {
-        let raw = unsafe { ctor_get(root, k) };
-        let n = unsafe { array_size(raw) };
-        if n == 0 {
-            return Box::new([]) as ModuleEntryPart;
-        }
-        let mut entries: Vec<(u16, O)> = Vec::with_capacity(n);
-        for j in 0..n {
-            let pair = unsafe { array_get(raw, j) };
-            let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
-            let ext_id = rt.host.exts.ext_names.intern(&name);
-            entries.push((ext_id, unsafe { ctor_get(pair, 1) }));
-        }
-        // Stable sort + dedup keeps the first entry per extension name, matching `Images::index_entries`.
-        entries.sort_by_key(|&(ext_id, _)| ext_id);
-        entries.dedup_by_key(|&mut (ext_id, _)| ext_id);
-        entries.into_boxed_slice()
-    });
+    let parts = [0, 1, 2].map(|k| compact_entries(&mut rt.host.exts.ext_names, unsafe { ctor_get(root, k) }));
     let id = rt.host.exts.intern_module(module);
     rt.host.exts.module_entries.insert(id, parts);
     if let Some(pending) = pending_ir {
