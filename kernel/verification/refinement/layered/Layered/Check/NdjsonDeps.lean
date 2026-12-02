@@ -641,4 +641,41 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
 
 #print axioms dep_for_loop_ok
 
+
+/-- Growing the owner table with unchecked entries keeps which nodes are checked. -/
+theorem marked_resize {v v' : alloc.vec.Vec U32} {n : Usize} (hn : v.val.length ≤ n.val)
+    (h : alloc.vec.Vec.resize core.clone.CloneU32 v n core.num.U32.MAX = ok v') (u : U32) :
+    Marked v' u ↔ Marked v u := by
+  have hsp := alloc.vec.Vec.resize_spec core.clone.CloneU32 v n core.num.U32.MAX rfl
+  rw [h, WP.spec_ok] at hsp
+  unfold Marked
+  rw [hsp]
+  unfold List.resize
+  simp only [Nat.zero_le, ↓reduceIte]
+  constructor
+  · rintro ⟨o, ho, hne⟩
+    refine ⟨o, ?_, hne⟩
+    rcases Nat.lt_or_ge u.val (List.take n.val v.val).length with hu | hu
+    · rw [List.getElem?_append_left hu] at ho
+      rw [List.getElem?_take] at ho
+      split at ho
+      · exact ho
+      · cases ho
+    · rw [List.getElem?_append_right hu, List.getElem?_replicate] at ho
+      split at ho
+      · cases ho; exact absurd rfl hne
+      · cases ho
+  · rintro ⟨o, ho, hne⟩
+    refine ⟨o, ?_, hne⟩
+    have hu : u.val < v.val.length := (List.getElem?_eq_some_iff.mp ho).1
+    rw [List.getElem?_append_left (by simp; omega), List.getElem?_take, ite_eq_left_iff.mpr (fun hh => absurd (by omega) hh)]
+    exact ho
+
+theorem LocalClosed.mono_todo {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {owner : alloc.vec.Vec U32}
+    {todo todo' : List U32} (h : LocalClosed inp nodes owner todo) (hs : ∀ c ∈ todo, c ∈ todo') :
+    LocalClosed inp nodes owner todo' := fun u x hm hx =>
+  ⟨(h u x hm hx).1, fun c hc => ((h u x hm hx).2 c hc).imp id (Or.imp (hs c) id)⟩
+
+#print axioms marked_resize
+
 end Layered.Check
