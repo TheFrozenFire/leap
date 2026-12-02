@@ -10,8 +10,9 @@ mathlib=$2
 modules=${3:-}
 workspace=${4:-}
 repo=$(pwd)
+source "$repo/bench/lean-version.sh"
 shared=$HOME/code/leap-scratch
-toolchain=leanprover--lean4---v4.35.0
+toolchain=$LEAN_ELAN
 if [[ ! ${REMOTE_SHARED_GENERATION:-} =~ ^[0-9]+$ ]]; then
   printf 'Cold Mathlib needs a pinned shared data generation. Run it through remote-run.\n' >&2
   exit 1
@@ -90,7 +91,7 @@ git init -q "$project_root"
 git -C "$project_root" fetch -q --depth=1 "$source_repo" "$revision"
 git -C "$project_root" checkout -q --detach FETCH_HEAD
 git -C "$project_root" remote add origin "$(git -C "$source_repo" remote get-url origin)"
-test "$(cat "$project/lean-toolchain")" = leanprover/lean4:v4.35.0
+test "$(cat "$project/lean-toolchain")" = "$LEAN_TOOLCHAIN"
 test ! -e "$project/.lake"
 python3 - "$project" "$packages" <<'PACKAGES'
 import json

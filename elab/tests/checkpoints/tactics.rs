@@ -543,3 +543,10 @@ fn grw_rule_tactic_block_runs_after_unification() {
 fn simp_arg_erases_its_converse() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_erases_converse.lean"))]);
 }
+
+/// A simp theorem that is no equation rewrites its statement as stated to `True`: an abbreviation in it stays folded
+/// for the match.
+#[test]
+fn simp_prop_theorem_matches_as_stated() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_prop_theorem_as_stated.lean"))]);
+}

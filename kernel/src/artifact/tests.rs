@@ -555,11 +555,15 @@ fn generated_names_relocate_independently_of_submitted_names() {
     replayed.enter_module(2, "Consumer", &[1]).unwrap();
     let display = replayed.env.name("Witness");
     let former = replayed.visible_constant(display);
-    let constructor = replayed.env.name("Witness.intro");
+    let constructor_display = replayed.env.name("Witness.intro");
+    let constructor = replayed.visible_constant(constructor_display);
+    let pre_existing = replayed.env.name("Witness.rec_1");
     let recursor = replayed.env.name("Witness.rec");
     let recursor = replayed.visible_constant(recursor);
     assert_ne!(former, display);
     assert_eq!(recursor, replayed.env.str_name(former, "rec"));
+    assert_eq!(constructor, replayed.env.str_name(former, "intro"));
+    assert_eq!(replayed.visible_constant(pre_existing), pre_existing);
     assert!(
         matches!(replayed.env.get(constructor).unwrap().kind, Kind::Constructor { induct, .. } if induct == former)
     );
@@ -2440,4 +2444,176 @@ fn an_import_root_with_the_prelude_has_its_quotients() {
     let keys = root_quotients(&mut root, eq).unwrap();
     assert_eq!(keys[0], quot);
     root.rollback(cp).unwrap();
+}
+
+/// A root input declaring a protected container (`List` with `List.nil` and `List.cons`) gets
+/// prefix-relocated constructors and can nest that copied container in a subsequent inductive.
+#[test]
+fn root_input_can_nest_its_own_copied_protected_container() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[], &[]).unwrap();
+    let one = root.t.succ(0);
+    let type0 = root.t.node(Node::Sort(one));
+    let list_disp = root.env.name("List");
+    let nil_disp = root.env.str_name(list_disp, "nil");
+    let cons_disp = root.env.str_name(list_disp, "cons");
+    let list_name = root.declaration_name(list_disp);
+    let nil_name = root.declaration_name(nil_disp);
+    let cons_name = root.declaration_name(cons_disp);
+    assert_eq!(root.env.names()[list_name as usize].as_ref(), "List._leap_copy.#1");
+    assert_eq!(root.env.names()[nil_name as usize].as_ref(), "List._leap_copy.#1.nil");
+    assert_eq!(root.env.names()[cons_name as usize].as_ref(), "List._leap_copy.#1.cons");
+    let list_ty = root.t.node(Node::Pi(type0, type0));
+    let b0 = root.t.node(Node::Bound(0));
+    let b1 = root.t.node(Node::Bound(1));
+    let b2 = root.t.node(Node::Bound(2));
+    let list_c = root.t.constant(list_name, &[]);
+    let list_a0 = root.t.app(list_c, b0);
+    let list_a1 = root.t.app(list_c, b1);
+    let list_a2 = root.t.app(list_c, b2);
+    let nil_ty = root.t.node(Node::Pi(type0, list_a0));
+    let cons_inner = root.t.node(Node::Pi(list_a1, list_a2));
+    let cons_mid = root.t.node(Node::Pi(b0, cons_inner));
+    let cons_ty = root.t.node(Node::Pi(type0, cons_mid));
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 1,
+        types: vec![Inductive {
+            signature: Signature { name: list_name, params: vec![], ty: list_ty },
+            indices: 0,
+            constructors: vec![
+                Constructor { signature: Signature { name: nil_name, params: vec![], ty: nil_ty }, fields: 0, unsafe_: false },
+                Constructor { signature: Signature { name: cons_name, params: vec![], ty: cons_ty }, fields: 2, unsafe_: false },
+            ],
+            unsafe_: false,
+        }],
+    })).unwrap();
+    root.flush().unwrap();
+    let tree_disp = root.env.name("Tree");
+    let tree_name = root.declaration_name(tree_disp);
+    let node_disp = root.env.name("Tree.node");
+    let node_name = root.declaration_name(node_disp);
+    let tree_c = root.t.constant(tree_name, &[]);
+    let list_tree = root.t.app(list_c, tree_c);
+    let node_ty = root.t.node(Node::Pi(list_tree, tree_c));
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: tree_name, params: vec![], ty: type0 },
+            indices: 0,
+            constructors: vec![Constructor {
+                signature: Signature { name: node_name, params: vec![], ty: node_ty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    })).unwrap();
+    root.flush().unwrap();
+    root.rollback(cp).unwrap();
+}
+
+/// Replaying a container module over a hidden conflicting declaration relocates its constructors
+/// under the copied former so a consumer module importing the replayed section can nest it; and a
+/// bootstrap image restoring a relocated copy before an exact-key install preserves both in `copies`.
+#[test]
+fn replayed_copied_container_nests_and_bootstrap_tracks_later_exact_key() {
+    let box_mod = module(1, "BoxMod", &[]);
+    let mut producer = input();
+    let box_section = {
+        let cp = begin(&mut producer, &box_mod);
+        let one = producer.t.succ(0);
+        let type0 = producer.t.node(Node::Sort(one));
+        let box_disp = producer.env.name("Box");
+        let val_disp = producer.env.str_name(box_disp, "val");
+        let box_name = producer.declaration_name(box_disp);
+        let val_name = producer.declaration_name(val_disp);
+        let box_ty = producer.t.node(Node::Pi(type0, type0));
+        let b0 = producer.t.node(Node::Bound(0));
+        let b1 = producer.t.node(Node::Bound(1));
+        let box_c = producer.t.constant(box_name, &[]);
+        let box_a1 = producer.t.app(box_c, b1);
+        let val_inner = producer.t.node(Node::Pi(b0, box_a1));
+        let val_ty = producer.t.node(Node::Pi(type0, val_inner));
+        producer.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: box_name, params: vec![], ty: box_ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: val_name, params: vec![], ty: val_ty },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        producer.commit_module_artifact(cp, &box_mod, Provenance::Source).unwrap()
+    };
+
+    // Unrelated module A declares exact `Box`; unrelated module D declares exact `Box.val`.
+    let mod_a = module(2, "ModA", &[]);
+    let mod_d = module(3, "ModD", &[]);
+    let mut prod_a = input();
+    let sec_a = {
+        let cp = begin(&mut prod_a, &mod_a);
+        let prop = prod_a.t.node(Node::Sort(0));
+        axiom(&mut prod_a, "Box", prop);
+        prod_a.commit_module_artifact(cp, &mod_a, Provenance::Source).unwrap()
+    };
+    let mut prod_d = input();
+    let sec_d = {
+        let cp = begin(&mut prod_d, &mod_d);
+        let prop = prod_d.t.node(Node::Sort(0));
+        axiom(&mut prod_d, "Box.val", prop);
+        prod_d.commit_module_artifact(cp, &mod_d, Provenance::Source).unwrap()
+    };
+
+    // Replay A, then BoxMod (relocated `Box._leap_copy.#1` + `Box._leap_copy.#1.val`), then D (exact `Box.val`).
+    let mut replayed = input();
+    import(&mut replayed, &mod_a, &sec_a);
+    import(&mut replayed, &box_mod, &box_section);
+    import(&mut replayed, &mod_d, &sec_d);
+
+    // Consumer importing BoxMod can nest `Box`.
+    let cp = replayed.checkpoint().unwrap();
+    replayed.enter_module(4, "Consumer", &[box_mod.index]).unwrap();
+    let box_disp = replayed.env.name("Box");
+    let box_vis = replayed.visible_constant(box_disp);
+    assert_eq!(replayed.env.names()[box_vis as usize].as_ref(), "Box._leap_copy.#1");
+    let one = replayed.t.succ(0);
+    let type0 = replayed.t.node(Node::Sort(one));
+    let tree_disp = replayed.env.name("Tree");
+    let tree_name = replayed.declaration_name(tree_disp);
+    let node_disp = replayed.env.name("Tree.node");
+    let node_name = replayed.declaration_name(node_disp);
+    let box_c = replayed.t.constant(box_vis, &[]);
+    let tree_c = replayed.t.constant(tree_name, &[]);
+    let box_tree = replayed.t.app(box_c, tree_c);
+    let node_ty = replayed.t.node(Node::Pi(box_tree, tree_c));
+    replayed.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: tree_name, params: vec![], ty: type0 },
+            indices: 0,
+            constructors: vec![Constructor {
+                signature: Signature { name: node_name, params: vec![], ty: node_ty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    })).unwrap();
+    replayed.flush().unwrap();
+    replayed.rollback(cp).unwrap();
+
+    // Write and reload a bootstrap image of [A, BoxMod, D] and verify importing BoxMod + D clashes on `Box.val`.
+    let file = BootstrapImageFile::new();
+    let sections = [(mod_a.index, sec_a.hash), (box_mod.index, box_section.hash), (mod_d.index, sec_d.hash)];
+    crate::snapshot::write_bootstrap(&replayed, &file.0, &sections, TOOLCHAIN).unwrap();
+    let mut loaded = crate::snapshot::load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let cp = loaded.checkpoint().unwrap();
+    let clash = loaded.enter_module(5, "ClashBoot", &[box_mod.index, mod_d.index]).unwrap_err().to_string();
+    assert!(clash.contains("Box.val"), "{clash}");
+    loaded.rollback(cp).unwrap();
 }

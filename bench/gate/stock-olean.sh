@@ -16,9 +16,10 @@
 set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
+source "$repo/bench/lean-version.sh"
 S=$HOME/code/leap-scratch
 BIN=$repo/elab/target/release/leap-elab
-TC=$HOME/.elan/toolchains/leanprover--lean4---v4.35.0/bin
+TC=$HOME/.elan/toolchains/$LEAN_ELAN/bin
 set=$S/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)
 w=/tmp/gate-stock-olean
 rm -rf "$out" "$w"; mkdir -p "$out" "$w"
@@ -30,7 +31,7 @@ row() { python3 -c 'import json, sys; print(json.dumps({"case": sys.argv[1], "pa
 build() {
   local name=$1 dir=$2 home=$w/home-${HOME_NAME:-$1}; shift 2
   mkdir -p "$home/.cache/leap/toolchains"
-  ln -sfn "$set" "$home/.cache/leap/toolchains/leanprover--lean4---v4.35.0"
+  ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
   (cd "$dir" && HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"' "$BIN" build "$@") > "$out/$name.log" 2>&1
 }
@@ -122,7 +123,7 @@ rm -rf "$w/mathlib" "$w/home-mathlib"
 lsp_open() {
   local name=$1 dir=$2 mode=$3 home=$w/home-${HOME_NAME:-$1}
   mkdir -p "$home/.cache/leap/toolchains"
-  ln -sfn "$set" "$home/.cache/leap/toolchains/leanprover--lean4---v4.35.0"
+  ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
   HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     python3 - "$BIN" "$dir" "$mode" > "$out/$name.log" 2>&1 <<'PY'
 import json, os, pathlib, select, subprocess, sys, time

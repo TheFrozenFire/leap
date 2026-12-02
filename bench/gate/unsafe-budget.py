@@ -7,8 +7,9 @@ in code (comments do not count): FILE, UNSAFE, IDIOMS, tab-separated. A file not
 to it do not count.
 
 check: exits 1 naming each file of the working tree whose count is above its budget at BASE (land refuses the landing).
-lower: writes the table as BASE's, each file's budget lowered to its count, files at 0 removed (land commits it when it
-changes; budgets are never raised this way).
+lower: writes the table as BASE's, with the budget of each file whose count the working tree lowered below BASE's count
+lowered to it, files at 0 removed (land commits it when it changes). A budget above BASE's count (one the orchestrator
+raised ahead of the code) stays unless the working tree itself lowers the count; budgets are never raised this way.
 seed: writes the table from the working tree's counts.
 """
 import re
@@ -33,18 +34,39 @@ def code(text):
     return LITERALS.sub(lambda m: ' ' if m.group(0).startswith('/') else '""', text)
 
 
-def counts():
-    files = subprocess.run(['git', 'ls-files', '-z', 'elab/**.rs', 'elab/*.rs'], capture_output=True, text=True,
-                           check=True).stdout.split('\0')
+def tally(sources):
+    """Each file's counts, of SOURCES (path, text) pairs, for the files that have any."""
     out = {}
-    for f in sorted(set(files)):
-        if not f or f in EXEMPT or not Path(f).is_file():
+    for f, text in sources:
+        if f in EXEMPT:
             continue
-        c = code(Path(f).read_text(errors='replace'))
+        c = code(text)
         u, i = len(UNSAFE.findall(c)), len(IDIOMS.findall(c))
         if u or i:
             out[f] = (u, i)
     return out
+
+
+def counts():
+    """The working tree's counts."""
+    files = subprocess.run(['git', 'ls-files', '-z', 'elab/**.rs', 'elab/*.rs'], capture_output=True, text=True,
+                           check=True).stdout.split('\0')
+    return tally((f, Path(f).read_text(errors='replace')) for f in sorted(set(files)) if f and Path(f).is_file())
+
+
+def counts_at(rev):
+    """REV's counts."""
+    files = [f for f in subprocess.run(['git', 'ls-tree', '-r', '-z', '--name-only', rev, '--', 'elab'], capture_output=True,
+                                       text=True, check=True).stdout.split('\0') if f.endswith('.rs')]
+    batch = subprocess.run(['git', 'cat-file', '--batch'], input=''.join(f'{rev}:{f}\n' for f in files).encode(),
+                           capture_output=True, check=True).stdout
+    sources, pos = [], 0
+    for f in files:
+        header_end = batch.index(b'\n', pos)
+        size = int(batch[pos:header_end].split()[2])
+        sources.append((f, batch[header_end + 1:header_end + 1 + size].decode(errors='replace')))
+        pos = header_end + 1 + size + 1
+    return tally(sources)
 
 
 def parse(text):
@@ -79,7 +101,12 @@ def main():
             print(f'  {f}: {u} unsafe sites (budget {bu}), {i} raw-object idioms (budget {bi})')
         sys.exit(1 if over else 0)
     if mode == 'lower':
-        write({f: (min(u, now.get(f, (0, 0))[0]), min(i, now.get(f, (0, 0))[1])) for f, (u, i) in budget.items()})
+        before = counts_at(sys.argv[2])
+        lowered = {}
+        for f, (bu, bi) in budget.items():
+            (u, i), (pu, pi) = now.get(f, (0, 0)), before.get(f, (0, 0))
+            lowered[f] = (min(bu, u) if u < pu else bu, min(bi, i) if i < pi else bi)
+        write(lowered)
         return
     sys.exit(f'unsafe-budget.py: unknown mode {mode}')
 

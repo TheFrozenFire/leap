@@ -12,6 +12,8 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::io::Write;
 
 const HEADER: usize = 88;
+/// The Lean version whose images these are (`elab/lean-meta/lean-toolchain`), at offset 7 of the header.
+const LEAN_VERSION: &str = env!("LEAN_VERSION");
 /// The header's version byte of an image holding closures (`CompactedRegion.save`'s `allowClosures`). Its closures name
 /// their functions, which the reading process resolves ([`closures`]), so stock Lean, whose version 3 relocates native
 /// function pointers instead, refuses it.
@@ -83,8 +85,8 @@ fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, finger
     if &hdr[0..5] != b"olean" || (hdr[5] != 2 && hdr[5] != CLOSURE_VERSION) {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
     }
-    if &hdr[7..13] != b"4.35.0" {
-        return Err(Error::Format(format!("{}: not written by Lean 4.35.0", path.display())));
+    if &hdr[7..7 + LEAN_VERSION.len()] != LEAN_VERSION.as_bytes() {
+        return Err(Error::Format(format!("{}: not written by Lean {LEAN_VERSION}", path.display())));
     }
     let base = usize::from_le_bytes(hdr[80..88].try_into().unwrap());
     let fd = f.as_raw_fd();
@@ -561,7 +563,7 @@ impl Compactor {
         };
         out[..5].copy_from_slice(b"olean");
         out[5] = if has_closures { CLOSURE_VERSION } else { 2 };
-        out[7..13].copy_from_slice(b"4.35.0");
+        out[7..7 + LEAN_VERSION.len()].copy_from_slice(LEAN_VERSION.as_bytes());
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
         out[HEADER..HEADER + 8].copy_from_slice(&root_ptr.to_le_bytes());
         let end = out.len();
@@ -634,7 +636,7 @@ mod tests {
         let mut bytes = vec![0; HEADER + 8];
         bytes[..5].copy_from_slice(b"olean");
         bytes[5] = 2;
-        bytes[7..13].copy_from_slice(b"4.35.0");
+        bytes[7..7 + super::LEAN_VERSION.len()].copy_from_slice(super::LEAN_VERSION.as_bytes());
         bytes[HEADER..].copy_from_slice(&1usize.to_le_bytes());
         std::fs::write(&path, &bytes).unwrap();
         let time = path.metadata().unwrap().modified().unwrap();

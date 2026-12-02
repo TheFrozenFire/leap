@@ -13,7 +13,15 @@ use std::{io::{self, Write}, path::{Path, PathBuf}};
 const MAGIC: &[u8; 8] = b"leapmod\0";
 /// The layout of the container and of every section's encoding.
 const VERSION: u32 = 2;
-const LEAN: &[u8; 8] = b"4.35.0\0\0";
+/// The Lean version (`elab/lean-meta/lean-toolchain`), NUL-padded.
+const LEAN: &[u8; 8] = &{
+    let (v, mut a, mut i) = (env!("LEAN_VERSION").as_bytes(), [0u8; 8], 0);
+    while i < v.len() {
+        a[i] = v[i];
+        i += 1;
+    }
+    a
+};
 const ALIGN: usize = 64;
 const PAGE: usize = 4096;
 
