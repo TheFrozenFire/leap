@@ -3,7 +3,9 @@
 use super::Input;
 use crate::storage::PageCache;
 
-const LIMIT: usize = 48 << 20;
+/// The decoded image pages an input keeps at a module boundary, and a frozen base's shared caches before a freeze
+/// gives the next base fresh ones (`snapshot::freeze`).
+pub(crate) const LIMIT: usize = 48 << 20;
 
 pub(crate) fn trim_decoded_pages(input: &mut Input) {
     trim(input, LIMIT);

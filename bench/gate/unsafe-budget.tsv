@@ -12,7 +12,7 @@ elab/lean-rt/src/load/directory.rs	5	1
 elab/lean-rt/src/name.rs	34	39
 elab/lean-rt/src/native.rs	92	21
 elab/lean-rt/src/native/abi.rs	33	0
-elab/lean-rt/src/obj.rs	321	95
+elab/lean-rt/src/obj.rs	321	92
 elab/lean-rt/src/ownership.rs	1	0
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	25	31
@@ -42,8 +42,8 @@ elab/lean-rt/src/tasks/fiber.rs	9	0
 elab/lean-rt/src/tasks/mod.rs	50	61
 elab/lean-rt/src/tasks/sync.rs	3	5
 elab/lean-rt/src/typed.rs	20	10
-elab/lean-rt/src/verified.rs	8	7
-elab/lean-rt/src/view.rs	88	77
+elab/lean-rt/src/verified.rs	8	5
+elab/lean-rt/src/view.rs	85	78
 elab/src/artifact.rs	3	0
 elab/src/build/cache.rs	3	0
 elab/src/build/checkpoint.rs	11	0
@@ -55,12 +55,12 @@ elab/src/build/recovery.rs	19	2
 elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
-elab/src/elab/lean_meta.rs	155	350
+elab/src/elab/lean_meta.rs	154	349
 elab/src/elab/lean_meta/boundary.rs	337	1130
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	8	23
 elab/src/elab/lean_meta/do_handlers.rs	10	44
-elab/src/elab/lean_meta/env.rs	434	934
+elab/src/elab/lean_meta/env.rs	429	930
 elab/src/elab/lean_meta/env/async_consts.rs	12	15
 elab/src/elab/lean_meta/env/compiler.rs	33	98
 elab/src/elab/lean_meta/env/lifetimes.rs	13	18
@@ -102,7 +102,7 @@ elab/src/elab/lean_meta/simp/trie/map/tests.rs	11	106
 elab/src/elab/lean_meta/simp/trie/tests.rs	14	51
 elab/src/elab/lean_meta/state.rs	108	183
 elab/src/elab/lean_meta/state_tests.rs	65	137
-elab/src/elab/lean_meta/stock.rs	2	4
+elab/src/elab/lean_meta/stock.rs	0	2
 elab/src/elab/lean_meta/syntax.rs	16	51
 elab/src/elab/lean_meta/syntax/metadata.rs	3	24
 elab/src/elab/lean_meta/tactic_dispatch.rs	8	18

@@ -70,6 +70,8 @@ mod terms;
 mod trie;
 #[cfg(test)]
 mod views_current;
+#[cfg(test)]
+mod registrations_bound;
 
 use super::Elab;
 use super::tactic::Goals;
@@ -1635,6 +1637,10 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
+        // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
+        rt.resolve_calls().unwrap_or_else(|e| panic!("meta layer: {e}"));
+        let unresolved = rt.unresolved_calls();
+        assert!(unresolved.is_empty(), "meta layer: no functions {}", unresolved.join(", "));
         // `IO.appPath` locates toolchain programs such as `cadical` beside the executable: on a complete toolchain set
         // (no search path, `LEAP_TOOLCHAIN`), the set's `bin/lean`, beside its `bin/cadical`, as stock's installation
         // has them; on a search path, the installation it names.
@@ -2588,6 +2594,7 @@ pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
     if let Some(mut meta) = Meta::<C>::enter(e) {
         meta.rt.host.names.layer_for_lane();
         meta.rt.host.native_names.layer_for_lane();
+        meta.rt.host.exts.layer_for_lane();
     }
 }
 
@@ -2986,10 +2993,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
-/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR).
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the
+/// messages its build logged, which Lake replays for it, as a build's `M.messages` holds them ([`trace_messages`]).
 pub struct StockFiles {
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
+    pub messages: String,
 }
 
 impl StockFiles {
@@ -3016,13 +3025,35 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir })
+        Ok(StockFiles { olean, ir, messages: trace_messages(&json["log"]) })
     }
+}
+
+/// The messages of a Lake trace's `log`, its infos, warnings and errors in order, as `M.messages` holds a module's
+/// (`LINE:COLUMN: SEVERITY: TEXT`): Lake logs each as `FILE.lean:LINE:COLUMN: TEXT`; one without a position keeps its text.
+fn trace_messages(log: &serde_json::Value) -> String {
+    let mut out = String::new();
+    for entry in log.as_array().into_iter().flatten() {
+        let (Some(level), Some(message)) = (entry["level"].as_str(), entry["message"].as_str()) else { continue };
+        if !matches!(level, "info" | "warning" | "error") { continue; }
+        let position = message.find(".lean:").and_then(|i| {
+            let rest = &message[i + ".lean:".len()..];
+            let (line, rest) = rest.split_once(':')?;
+            let (column, text) = rest.split_once(": ")?;
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            (digits(line) && digits(column)).then(|| (line, column, text))
+        });
+        match position {
+            Some((line, column, text)) => out.push_str(&format!("{line}:{column}: {level}: {text}\n")),
+            None => { out.push_str(message); out.push('\n'); }
+        }
+    }
+    out
 }
 
 /// The toolchain whose stock files a build takes.
 const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
-    lean_rt::verified::Toolchain { version: "4.35.0", githash: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc" };
+    lean_rt::verified::Toolchain { version: env!("LEAN_VERSION"), githash: env!("LEAN_GITHASH") };
 
 /// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
 /// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries and IR
@@ -3030,21 +3061,17 @@ const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
 pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
     -> Result<(stock::StockModule, ExportedRegions, StockImages), String>
 {
-    use lean_rt::verified::{Image, Shapes};
+    use lean_rt::verified::Image;
     let read = |files: &[(std::path::PathBuf, u64)]| {
         let files: Vec<(&std::path::Path, u64)> = files.iter().map(|(p, h)| (p.as_path(), *h)).collect();
         Image::read(&files, &STOCK_TOOLCHAIN).map_err(|r| r.0)
     };
     // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
-    let olean: &'static Image = Box::leak(Box::new(read(&files.olean)?));
-    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(Box::leak(Box::new(read(&files.ir)?))) };
+    let olean: &'static Image = read(&files.olean)?.into_immortal();
+    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
     let ir_root = match ir {
-        Some(ir) => {
-            let root = ir.root(files.ir.len() - 1);
-            Shapes::check::<lean_rt::views::ModuleData>(root).map_err(|e| format!("its IR: {e}"))?;
-            Some(root)
-        }
+        Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
     };
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
@@ -3052,13 +3079,11 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let n = files.olean.len();
     let mut stock = stock::read(rt, &olean, n, module)?;
     // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
-    let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i));
-    let ir_data = ir_root.unwrap_or(parts[2]);
-    // SAFETY: checked to be a `ModuleData` (its IR's above, the `.olean`'s by `stock::read`).
-    let ir_view: Ref<'_, lean_rt::views::ModuleData> = unsafe { Ref::from_raw(ir_data).cast() };
+    let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
+    let ir_view = ir_root.unwrap_or(parts[2]);
     stock.compiled = ir_view.entries().iter()
         .any(|pair| lean_rt::name::name_string(pair.fst().raw()) == "Lean.IR.declMapExt" && pair.snd().len() > 0);
-    let (entries_root, ir_root) = env::stock_export(parts, ir_root);
+    let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);
@@ -3084,7 +3109,7 @@ impl StockImages {
         let current = rt.elab().module;
         let env = env::environment(rt, current).map_err(|t| t.0)?;
         let n = self.parts;
-        let levels = [self.olean.root(0), self.olean.root(n.min(2) - 1), self.olean.root(n - 1)];
+        let levels = [0, n.min(2) - 1, n - 1].map(|i| self.olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
         stock_records(rt, env.0, levels, name).map_err(|t| format!("its records: {}", t.0))
     }
 }
@@ -3092,9 +3117,9 @@ impl StockImages {
 /// The records `TermElab.exportMeta` writes for `module`, known from its stock `.olean` data `levels` (exported, server
 /// and private `ModuleData`, borrowed), made by LeapMeta's `stockModuleRecords` in the lane's environment `env`
 /// (borrowed), which has the module's imports, their initializers run, and the module's constants.
-pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
+pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [Ref<'_, lean_rt::views::ModuleData>; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
     let f = fun(rt, "Leap.stockModuleRecords");
-    let levels = lean_rt::prims::array::mk_array(&levels.map(|l| { inc(l); l }));
+    let levels = Obj::array(levels.into_iter().map(|l| l.to_owned().erase()));
     let name = syntax::lean_name_owned(&mut rt.host, module);
     // The simp keys of `no_index` theorems run Lean's `MetaM`, whose contexts extend a frame's base: one of its own,
     // which the engine leaves as it was. A stock module's conversion runs outside any frame.
@@ -3106,16 +3131,15 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], 
     let saved = rt.elab().m.save();
     let stamp = { let e = rt.elab(); (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
     let base = state::record_base(rt);
-    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]));
+    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels.borrow().raw() as u64, name.borrow().raw() as u64, bx(0) as u64]));
     rt.host.sync.clear();
     let e = rt.elab();
     e.m.restore(saved);
     let after = (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len());
+    drop(levels);
     if after != stamp {
-        dec(levels);
         return lean_rt::interp::trap(format!("a stock module's records changed the environment: {stamp:?} to {after:?}"));
     }
-    dec(levels);
     let out = env::est_value(rt, out? as O, "a stock module's records")?;
     let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
     dec(out);
@@ -3263,6 +3287,22 @@ fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io:
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod trace_messages_tests {
+    /// A trace's infos, warnings and errors become the module's messages; its command line (a `trace`) does not.
+    #[test]
+    fn trace_messages() {
+        let log = serde_json::json!([
+            {"level": "trace", "message": ".> LEAN_PATH=/x lean A/B.lean"},
+            {"level": "warning", "message": "A/B.lean:550:10: `if_pos` has been deprecated\n\nHint: replace it"},
+            {"level": "info", "message": "A/B.lean:3:0: 3"},
+            {"level": "error", "message": "no position"},
+        ]);
+        assert_eq!(super::trace_messages(&log),
+            "550:10: warning: `if_pos` has been deprecated\n\nHint: replace it\n3:0: info: 3\nno position\n");
+    }
 }
 
 #[cfg(test)]

@@ -181,7 +181,7 @@ fn create<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
 fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>, i: usize, node: Obj<DiscrTrie<V::Lean>>) -> R<Obj<DiscrTrie<V::Lean>>> {
     let mut node = node.into_mut();
     if i >= keys.len() {
-        let mut values = node.take_vs();
+        let mut values = node.replace_vs(Obj::empty());
         let mut found = None;
         for (j, old) in values.borrow().iter().enumerate() {
             if V::eq(rt, value, old)? { found = Some(j); break; }
@@ -190,7 +190,7 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
         node.set_vs(values);
     } else {
         let key = keys.get(i).expect("a key");
-        let mut children = node.take_children();
+        let mut children = node.replace_children(Obj::empty());
         let (mut lo, mut hi) = (0, children.borrow().len());
         let mut found = None;
         while lo < hi {
@@ -201,12 +201,11 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
             else { found = Some(mid); break; }
         }
         if let Some(j) = found {
-            let mut pair = children.take(j).into_mut();
-            drop(pair.take_fst());
-            let child = insert::<C, V>(rt, keys, value, i + 1, pair.take_snd())?;
-            pair.set_fst(key.to_owned());
-            pair.set_snd(child);
-            children.put(j, pair.into_obj());
+            children = children.try_update(j, |pair| {
+                let mut pair = pair.into_mut().try_update_snd(|child| insert::<C, V>(rt, keys, value, i + 1, child))?;
+                pair.set_fst(key.to_owned());
+                Ok(pair.into_obj())
+            })?;
         } else {
             let pair = Obj::<Prod<DiscrKey, DiscrTrie<V::Lean>>>::pair(key.to_owned(), create::<C, V>(rt, keys, value, i + 1));
             children = children.insert(lo, pair);

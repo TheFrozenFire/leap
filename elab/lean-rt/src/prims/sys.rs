@@ -217,14 +217,25 @@ macro_rules! konst {
     };
 }
 konst!(
-    /// Lean 4.35.0's version.
-    version_major, 4
+    /// The Lean version's numbers (`elab/lean-meta/lean-toolchain`).
+    version_major, number(env!("LEAN_VERSION_MAJOR"))
 );
-konst!(version_minor, 35);
+konst!(version_minor, number(env!("LEAN_VERSION_MINOR")));
 konst!(
-    /// The patch version, and the defaults of a Lean built without memory or heartbeat limits.
+    /// The patch version of a Lean release (X.Y.0), and the defaults of a Lean built without memory or heartbeat limits.
     zero_nat, 0
 );
+const _: () = assert!(number(env!("LEAN_VERSION_PATCH")) == 0, "Lean.version.patch is zero_nat");
+
+/// The decimal number `s`, at compile time.
+const fn number(s: &str) -> u64 {
+    let (b, mut i, mut n) = (s.as_bytes(), 0, 0);
+    while i < b.len() {
+        n = n * 10 + (b[i] - b'0') as u64;
+        i += 1;
+    }
+    n
+}
 konst!(closure_max_args, 16);
 konst!(max_ctor_fields, 256);
 konst!(max_ctor_scalars_size, 1024);
@@ -334,8 +345,8 @@ crate::prim! {
 }
 crate::prim! {
     /// `Void.mk (x : Empty)`, which no value reaches.
-    pub(crate) fn void_mk(rt, _t: Erased, _x: Obj) -> u64 {
-        Ok(bx(0) as u64)
+    pub(crate) fn void_mk(rt, _t: Erased, _x: Obj) -> Erased {
+        Ok(Erased)
     }
 }
 crate::prim! {
@@ -361,7 +372,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn githash(rt, _u: Obj) -> Obj {
-        o(mk_string("eb6cafb7290e8bd5f2937522d8d804f58f02bafc"))
+        o(mk_string(env!("LEAN_GITHASH")))
     }
 }
 crate::prim! {

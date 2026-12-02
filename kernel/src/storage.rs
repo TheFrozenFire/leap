@@ -28,10 +28,19 @@ pub struct Base<T> {
     len: usize,
     flat: Option<Flat<T>>,
 }
+/// A base over an image's records (`pages`, the first `prefix_len`), then sealed chunks shared with the bases a
+/// freeze gave out, then a private tail from `sealed_len`.
 struct Flat<T> {
     prefix_len: usize,
+    chunks: Vec<Chunk<T>>,
+    sealed_len: usize,
     tail: Vec<T>,
-    pages: packed::Pages<T>,
+    pages: Option<packed::Pages<T>>,
+}
+/// Values `start..start + values.len()` of a base, sealed: no base writes them again.
+struct Chunk<T> {
+    start: usize,
+    values: Arc<Vec<T>>,
 }
 impl<T> Default for Base<T> {
     fn default() -> Self {
@@ -52,9 +61,66 @@ impl<T> Base<T> {
             len,
             flat: Some(Flat {
                 prefix_len: len,
+                chunks: Vec::new(),
+                sealed_len: len,
                 tail: Vec::new(),
-                pages,
+                pages: Some(pages),
             }),
+        }
+    }
+    /// Seal the values written so far: they become a chunk shared with the bases `share` gives, and later writes go
+    /// to a new private tail. The sequence does not change.
+    pub(crate) fn seal(&mut self) {
+        let flat = self.flat.get_or_insert_with(|| Flat {
+            prefix_len: 0,
+            chunks: Vec::new(),
+            sealed_len: 0,
+            tail: Vec::new(),
+            pages: None,
+        });
+        // An imageless base's values come first: they are the sequence's prefix.
+        if !self.values.is_empty() {
+            let values = std::mem::take(&mut self.values);
+            let start = flat.sealed_len;
+            flat.sealed_len += values.len();
+            flat.chunks.push(Chunk { start, values: Arc::new(values) });
+        }
+        if !flat.tail.is_empty() {
+            let tail = std::mem::take(&mut flat.tail);
+            let start = flat.sealed_len;
+            flat.sealed_len += tail.len();
+            flat.chunks.push(Chunk { start, values: Arc::new(tail) });
+        }
+    }
+    /// A base denoting the same sequence, sharing this one's image decode cache and sealed chunks, with a private
+    /// tail of its own. All of this base must be sealed.
+    pub(crate) fn share(&self) -> Self {
+        assert!(self.values.is_empty(), "share an unsealed base");
+        let Some(flat) = &self.flat else { return Self::new() };
+        assert!(flat.tail.is_empty(), "share an unsealed base");
+        Self {
+            values: Vec::new(),
+            len: self.len,
+            flat: Some(Flat {
+                prefix_len: flat.prefix_len,
+                chunks: flat.chunks.iter().map(|c| Chunk { start: c.start, values: Arc::clone(&c.values) }).collect(),
+                sealed_len: flat.sealed_len,
+                tail: Vec::new(),
+                pages: flat.pages.as_ref().map(packed::Pages::share),
+            }),
+        }
+    }
+    /// The bytes decoded in this base's image cache when another base reads through it too, else 0.
+    pub(crate) fn shared_page_bytes(&self) -> usize {
+        match &self.flat {
+            Some(Flat { pages: Some(pages), .. }) if pages.is_shared() => pages.bytes(),
+            _ => 0,
+        }
+    }
+    /// Read the image through an empty decode cache of this base's own: the old one stays with the bases reading it.
+    pub(crate) fn renew_pages(&mut self) {
+        if let Some(Flat { pages: Some(pages), .. }) = &mut self.flat {
+            *pages = pages.renewed();
         }
     }
     #[inline(always)]
@@ -85,12 +151,16 @@ impl<T> Base<T> {
     #[cold]
     fn get_packed(&self, i: usize) -> Option<&T> {
         let flat = self.flat.as_ref()?;
-        if i >= flat.prefix_len { return flat.tail.get(i - flat.prefix_len); }
-        Some(flat.pages.get(i))
+        if i >= flat.sealed_len { return flat.tail.get(i - flat.sealed_len); }
+        if i < flat.prefix_len { return Some(flat.pages.as_ref()?.get(i)); }
+        // The last chunk starting at or before `i` holds it: chunks are contiguous from `prefix_len`.
+        let at = flat.chunks.partition_point(|c| c.start <= i).checked_sub(1)?;
+        let chunk = &flat.chunks[at];
+        chunk.values.get(i - chunk.start)
     }
     pub fn capacity(&self) -> usize {
         match &self.flat {
-            Some(flat) => flat.prefix_len + flat.tail.capacity(),
+            Some(flat) => flat.sealed_len + flat.tail.capacity(),
             None => self.values.capacity(),
         }
     }
@@ -112,22 +182,41 @@ impl<T> Base<T> {
         if values.is_empty() && tail.capacity() >= values.capacity() { std::mem::swap(values, tail); }
         else { values.append(tail); }
     }
+    pub fn push(&mut self, value: T) {
+        match &mut self.flat {
+            Some(flat) => flat.tail.push(value),
+            None => self.values.push(value),
+        }
+        self.len += 1;
+    }
+    /// Take the last value back, which must not be sealed.
+    pub fn pop(&mut self) -> Option<T> {
+        let value = match &mut self.flat {
+            Some(flat) => {
+                if self.len > 0 && self.len == flat.sealed_len { panic!("pop a sealed value"); }
+                flat.tail.pop()
+            }
+            None => self.values.pop(),
+        };
+        if value.is_some() { self.len -= 1; }
+        value
+    }
     pub fn can_rewind(&self, n: usize) -> bool {
         match &self.flat {
             None => true,
-            Some(flat) => n >= flat.prefix_len,
+            Some(flat) => n >= flat.sealed_len,
         }
     }
     pub fn truncate(&mut self, n: usize) {
         match &mut self.flat {
-            Some(flat) => flat.tail.truncate(n.checked_sub(flat.prefix_len).expect("rewind below base")),
+            Some(flat) => flat.tail.truncate(n.checked_sub(flat.sealed_len).expect("rewind below base")),
             None => self.values.truncate(n),
         }
         self.len = self.len.min(n);
     }
     pub fn split_off(&mut self, n: usize) -> Vec<T> {
         let result = match &mut self.flat {
-            Some(flat) => flat.tail.split_off(n.checked_sub(flat.prefix_len).expect("rewind below base")),
+            Some(flat) => flat.tail.split_off(n.checked_sub(flat.sealed_len).expect("rewind below base")),
             None => self.values.split_off(n),
         };
         self.len = n;
@@ -140,7 +229,8 @@ impl<T> Base<T> {
     pub fn decoded_pages(&self) -> usize {
         self.flat
             .as_ref()
-            .map_or(0, |f| f.pages.decoded_pages())
+            .and_then(|f| f.pages.as_ref())
+            .map_or(0, |p| p.decoded_pages())
     }
     #[cfg(test)]
     pub fn as_ptr(&self) -> *const T {
@@ -235,6 +325,7 @@ pub fn table(hashes: &[u32]) -> Vec<u64> {
     slots
 }
 
+#[derive(Clone)]
 enum Lookup {
     Hash(Arc<Vec<u64>>),
     Dense(Arc<Vec<u32>>),
@@ -290,11 +381,11 @@ pub(crate) trait PageCache {
 impl<T> PageCache for Base<T> {
     type Record = T;
     fn pages(&self) -> Option<&packed::Pages<T>> {
-        Some(&self.flat.as_ref()?.pages)
+        self.flat.as_ref()?.pages.as_ref()
     }
     fn pages_mut(&mut self) -> Option<&mut packed::Pages<T>> {
         match &mut self.flat {
-            Some(flat) => Some(&mut flat.pages),
+            Some(flat) => flat.pages.as_mut(),
             None => None,
         }
     }
@@ -379,6 +470,23 @@ impl<K: Hash + Eq + StableHash + Clone, V: Clone> Map<K, V> {
 
 }
 impl<K: Hash + Eq + StableHash, V> Map<K, V> {
+    /// The bytes decoded in this map's image cache when another map reads through it too, else 0.
+    pub(crate) fn shared_page_bytes(&self) -> usize {
+        self.flat.as_ref().map_or(0, |flat| flat.entries.shared_page_bytes())
+    }
+    /// Read this map's image entries through an empty decode cache of its own: the old one stays with the maps
+    /// reading it.
+    pub(crate) fn renew_pages(&mut self) {
+        let renewed = match &self.flat {
+            Some(flat) if flat.entries.pages().is_some() => {
+                let mut entries = flat.entries.share();
+                entries.renew_pages();
+                Arc::new(FlatMap { entries, lookup: flat.lookup.clone() })
+            }
+            _ => return,
+        };
+        self.flat = Some(renewed);
+    }
     pub fn from_flat(entries: Base<(K, V)>, slots: Arc<Vec<u64>>) -> Self {
         Self::from_lookup(entries, Lookup::Hash(slots))
     }
@@ -667,5 +775,40 @@ mod tests {
         assert_eq!(map.get(&Key(2)), Some(&20));
         assert_eq!(map.get(&Key(3)), Some(&30));
         assert_eq!(map.get(&Key(4)), None);
+    }
+
+    /// Sealing keeps the sequence; a shared base reads the sealed values and the image through the same cache and
+    /// chunks, and writes a tail of its own; the sealer's later writes reach neither.
+    #[test]
+    fn sealed_bases_share_their_prefix_and_keep_private_tails() {
+        use crate::flat::Image;
+        let image = std::sync::Arc::new(Image { count: 0, sections: Vec::new() });
+        let mut base = Base::from_packed(100, packed::Pages::new(image, 100, |_, i| i as u64, std::mem::size_of_val));
+        base.append(&mut (100..110).collect());
+        base.seal();
+        let mut shared = base.share();
+        base.append(&mut (110..120).collect());
+        base.seal();
+        base.append(&mut vec![999]);
+        shared.append(&mut vec![555, 556]);
+        assert_eq!((base.len(), shared.len()), (121, 112));
+        for i in 0..110 {
+            assert_eq!((base[i], shared[i]), (i as u64, i as u64));
+        }
+        assert_eq!((base[110], base[119], base[120]), (110, 119, 999));
+        assert_eq!((shared[110], shared[111], shared.get(112)), (555, 556, None));
+        assert_eq!(std::ptr::from_ref(&base[3]), std::ptr::from_ref(&shared[3]));
+        assert_eq!(std::ptr::from_ref(&base[105]), std::ptr::from_ref(&shared[105]));
+        assert!(!shared.can_rewind(109) && shared.can_rewind(110));
+        shared.truncate(111);
+        assert_eq!((shared.len(), shared[110]), (111, 555));
+
+        let mut imageless = Base::new();
+        imageless.append(&mut vec![7u64, 8, 9]);
+        imageless.seal();
+        let copy = imageless.share();
+        imageless.append(&mut vec![10]);
+        assert_eq!((copy.len(), copy[2], imageless[3]), (3, 9, 10));
+        assert!(copy.contiguous().is_empty());
     }
 }

@@ -9,3 +9,5 @@ theorem add_x' (p q : Point) : (p + q).x = p.x + q.x := by simp
 def twice (p : Point) : Point := p + p
 
 theorem ack_zero (n : Nat) : ack 0 n = n + 1 := by simp [ack]
+
+#eval fib 10

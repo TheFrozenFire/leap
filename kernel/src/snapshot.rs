@@ -210,6 +210,130 @@ pub fn load_bootstrap_mapped_root(
     load_bootstrap_mapped(backing, sections, toolchain, threads).map(Input::into_root)
 }
 
+/// A quiescent input's snapshot projection kept in memory: the declarations, names, terms, levels, module registry
+/// and ownership that [`write_bootstrap`] writes and [`load_bootstrap_mapped`] reads back, without the codec, and no
+/// export indices, value stores or traversal caches. It keeps every native module identity named, as a fork of the
+/// input would, where an image keeps those of its sections. Nothing mutates it; every input [`thaw`] makes reads its tables:
+/// an image's records through one decode cache, the values written since as sealed chunks, and a copy of each map's
+/// entries since the image.
+pub struct Frozen {
+    nodes: Base<Node>,
+    meta: Base<Meta>,
+    hints: Option<Arc<crate::hint_index::HintIndex>>,
+    free_names: crate::verified_cache::Cache,
+    levels: Base<Univ>,
+    level_map: Map<Univ, u32>,
+    names: Base<Arc<str>>,
+    name_keys: Base<NameKey>,
+    name_map: Map<Arc<str>, crate::term::Name>,
+    name_intern: Map<NameKey, crate::term::Name>,
+    decls: Map<crate::term::Name, Arc<Decl>>,
+    views: crate::parse::FrozenViews,
+    count: usize,
+}
+
+/// Freeze `input`, which must be quiescent ([`Input::ensure_quiescent`]) and not an import root's, and which no fork
+/// or checking family may hold: what [`write_bootstrap`] would write of it, kept in memory. A refused input comes back
+/// unchanged.
+pub fn freeze(input: Input) -> Result<Arc<Frozen>, (io::Error, Input)> {
+    freeze_within(input, crate::parse::pages::LIMIT)
+}
+
+/// [`freeze`], giving the base fresh image caches when the shared ones hold more than `budget` decoded bytes.
+fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Error, Input)> {
+    if let Err(error) = input.ensure_quiescent() {
+        return Err((error, input));
+    }
+    let held = || io::Error::other("freezing an input that a fork or a checking family holds");
+    let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
+    let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
+    let Some(levels) = input.t.u.levels.seal_shared() else { return Err((held(), input)) };
+    let Some(level_map) = input.t.u.map.frozen_map() else { return Err((held(), input)) };
+    let Some((names, name_keys, name_map, name_intern, decls)) = input.env.freeze_tables() else {
+        return Err((held(), input));
+    };
+    let views = input.freeze_views();
+    let mut frozen = Frozen {
+        nodes,
+        meta,
+        hints: input.t.scope.hints.packed.clone(),
+        free_names: input.t.scope.free_names.fork(),
+        levels,
+        level_map,
+        names,
+        name_keys,
+        name_map,
+        name_intern,
+        decls,
+        views,
+        count: input.count,
+    };
+    // Nothing is evicted from a cache other inputs read: past the budget, the new base reads its image through
+    // fresh caches, and the old ones end with the inputs reading them.
+    if frozen.shared_page_bytes() > budget {
+        frozen.renew_pages();
+    }
+    Ok(Arc::new(frozen))
+}
+
+impl Frozen {
+    /// The bytes decoded in this base's image caches that other inputs read through too.
+    fn shared_page_bytes(&self) -> usize {
+        self.nodes.shared_page_bytes()
+            + self.meta.shared_page_bytes()
+            + self.levels.shared_page_bytes()
+            + self.names.shared_page_bytes()
+            + self.name_keys.shared_page_bytes()
+            + self.level_map.shared_page_bytes()
+            + self.name_map.shared_page_bytes()
+            + self.name_intern.shared_page_bytes()
+            + self.decls.shared_page_bytes()
+    }
+    fn renew_pages(&mut self) {
+        self.nodes.renew_pages();
+        self.meta.renew_pages();
+        self.levels.renew_pages();
+        self.names.renew_pages();
+        self.name_keys.renew_pages();
+        self.level_map.renew_pages();
+        self.name_map.renew_pages();
+        self.name_intern.renew_pages();
+        self.decls.renew_pages();
+    }
+}
+
+/// A fresh input over `base`: what [`load_bootstrap_mapped`] gives for the image [`write_bootstrap`] would write of
+/// the frozen input, the same handles and declarations, with `threads` checking threads. Inputs thawed from one base
+/// are independent of each other and of it.
+pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
+    let mut terms = Terms::new();
+    terms.scope = Storage {
+        nodes: Arena::from_base(base.nodes.share()),
+        meta: Arena::from_base(base.meta.share()),
+        hints: TermHints { packed: base.hints.clone(), ..TermHints::default() },
+        free_names: base.free_names.fork(),
+        ..Storage::default()
+    };
+    terms.u = Universes { levels: Arena::from_base(base.levels.share()), map: Interner::from_base(base.level_map.clone()) };
+    let mut input = Input::new(threads);
+    input.t = terms;
+    input.env = Environment::from_loaded(
+        Arena::from_base(base.names.share()),
+        Arena::from_base(base.name_keys.share()),
+        base.name_map.clone(),
+        base.name_intern.clone(),
+        base.decls.clone(),
+    );
+    input.count = base.count;
+    input.thaw_views(&base.views);
+    input
+}
+
+/// An import root's input over `base` ([`thaw`], as [`load_bootstrap_mapped_root`] loads a root's).
+pub fn thaw_root(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
+    thaw(base, threads).into_root()
+}
+
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
@@ -219,9 +343,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         image.records(LEVELS),
         decode_level,
     ));
-    let level_map = Map::from_flat(
+    let level_map = Map::from_mapped_hash(
         base(image.clone(), image.records(LEVELS), decode_level_entry),
-        image.table(LEVEL_TABLE),
+        crate::storage::packed::HashSlots::new(&image, LEVEL_TABLE),
     );
     let mut terms = Terms::new();
     terms.scope = Storage {
@@ -247,9 +371,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         base(image.clone(), image.records(NAMES), decode_display_entry),
         crate::storage::packed::HashSlots::new(&image, DISPLAY_TABLE),
     );
-    let name_intern = Map::from_flat(
+    let name_intern = Map::from_mapped_hash(
         base(image.clone(), image.records(NAMES), decode_name_entry),
-        image.table(NAME_TABLE),
+        crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
     let decls = Map::from_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
@@ -475,7 +599,7 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
     // input interns locals onto the same nodes as the input it was saved from.
     let mut free_names = Vec::new();
     for i in 0..input.t.nodes.len() {
-        let r = match &input.t.nodes[i] {
+        let r = input.t.nodes.with_uncached(i, |node| match node {
             Node::Bound(a) => [0, *a, 0, 0, 0],
             Node::Free(a) => {
                 if input.t.scope.free_names.get(&(*a, 0, 0)) == Some(i as u32) {
@@ -501,11 +625,11 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
                 let [a, b, c] = pool.bytes(s.as_bytes());
                 [10, a, b, c, 0]
             }
-        };
+        });
         out.u32s(NODES, &r)?;
     }
     for i in 0..input.t.meta.len() {
-        let m = input.t.meta[i];
+        let m = input.t.meta.with_uncached(i, |m| *m);
         out.u64s(META, &[
             m.loose(),
             m.mask(),
@@ -514,38 +638,44 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
     }
     let mut level_hashes = Vec::new();
     for i in 0..input.t.u.levels.len() {
-        let level = input.t.u.levels[i];
+        let level = input.t.u.levels.with_uncached(i, |l| *l);
         out.u32s(LEVELS, &level_record(level))?;
         level_hashes.push(level.stable_hash());
     }
     let mut name_hashes = Vec::new();
     let mut display_hashes = Vec::new();
     for i in 0..input.env.names().len() {
-        let key = &input.env.name_keys()[i];
-        let (tag, pre, component) = match key {
-            NameKey::Root => (0, 0, [0, 0, 0]),
-            NameKey::Str(pre, s) => (1, *pre, pool.bytes(s.as_bytes())),
-            NameKey::Num(pre, n) => (2, *pre, pool.bytes(&n.to_bytes_le())),
-        };
-        let display = pool.bytes(input.env.names()[i].as_bytes());
-        out.u32s(NAMES, &[
-            tag,
-            pre,
-            component[0],
-            component[1],
-            component[2],
-            display[0],
-            display[1],
-            display[2],
-        ])?;
-        name_hashes.push(key.stable_hash());
-        display_hashes.push(input.env.names()[i].stable_hash());
+        let (record, name_hash, display_hash) = input.env.name_keys().with_uncached(i, |key| {
+            input.env.names().with_uncached(i, |display_str| {
+                let (tag, pre, component) = match key {
+                    NameKey::Root => (0, 0, [0, 0, 0]),
+                    NameKey::Str(pre, s) => (1, *pre, pool.bytes(s.as_bytes())),
+                    NameKey::Num(pre, n) => (2, *pre, pool.bytes(&n.to_bytes_le())),
+                };
+                let display = pool.bytes(display_str.as_bytes());
+                (
+                    [
+                        tag,
+                        pre,
+                        component[0],
+                        component[1],
+                        component[2],
+                        display[0],
+                        display[1],
+                        display[2],
+                    ],
+                    key.stable_hash(),
+                    display_str.stable_hash(),
+                )
+            })
+        });
+        out.u32s(NAMES, &record)?;
+        name_hashes.push(name_hash);
+        display_hashes.push(display_hash);
     }
     let mut written = 0usize;
     let mut decl_index = vec![0; input.env.names().len()];
-    let mut entries = input.env.decls().iter().collect::<Vec<_>>();
-    entries.sort_by_key(|(name, _)| **name);
-    for (name, d) in entries {
+    input.env.decls().try_for_each_sorted_uncached(|name, d| -> io::Result<()> {
         let (ps, nps) = pool.words(&d.params);
         let (kind, mut payload) = match &d.kind {
             Kind::Axiom => (0, vec![]),
@@ -650,33 +780,42 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
             d.unsafe_ as u32 | (d.partial as u32) << 1,
             payload,
             n,
-        ])?;
-    }
+        ])
+    })?;
     out.u32s(WORDS, &pool.words)?;
     out.put(BYTES, &pool.bytes)?;
+    drop(pool);
     // Every hinted node, the base's and the input's own, under its key in the image written here.
-    let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(input.env.names().len()));
-    let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
-    for (_, &head) in input.t.hints.heads.entries() {
-        let mut next = Some(head);
-        while let Some(id) = next {
-            ids.push(id);
-            next = input.t.hints.previous.get(&id).copied();
+    {
+        let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(input.env.names().len()));
+        let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
+        for (_, &head) in input.t.hints.heads.entries() {
+            let mut next = Some(head);
+            while let Some(id) = next {
+                ids.push(id);
+                next = input.t.hints.previous.get(&id).copied();
+            }
         }
+        let entries = ids.into_iter().map(|id| {
+            input.t.nodes.with_uncached(id as usize, |node| {
+                let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
+                (key, crate::verified_node_eq::fingerprint(node), id)
+            })
+        }).collect();
+        let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
+        out.u32s(HINTS, &hints)?;
+        out.u32s(HINT_TABLE, &hint_directory)?;
     }
-    let entries = ids.into_iter().map(|id| {
-        let node = &input.t.nodes[id as usize];
-        let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
-        (key, crate::verified_node_eq::fingerprint(node), id)
-    }).collect();
-    let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
-    out.u32s(HINTS, &hints)?;
-    out.u32s(HINT_TABLE, &hint_directory)?;
     out.u64s(LEVEL_TABLE, &table(&level_hashes))?;
+    drop(level_hashes);
     out.u64s(NAME_TABLE, &table(&name_hashes))?;
+    drop(name_hashes);
     out.u64s(DISPLAY_TABLE, &table(&display_hashes))?;
+    drop(display_hashes);
     out.u32s(DECL_INDEX, &decl_index)?;
+    drop(decl_index);
     out.u32s(FREE_NAMES, &free_names)?;
+    drop(free_names);
     out.put(BOOTSTRAP, bootstrap)?;
     out.finish(input.count, source)
 }
@@ -685,6 +824,58 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    #[test]
+    fn frozen_is_send_and_sync() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Frozen>();
+    }
+
+    /// An input over a loaded image, the fixture's terms in its pages.
+    fn image_backed() -> Input {
+        from_image(encoded(&fixture()), NonZeroUsize::MIN).unwrap()
+    }
+
+    #[test]
+    fn freezing_refuses_a_root_and_an_open_transaction_and_hands_the_input_back() {
+        let frozen = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let (_, root) = freeze(thaw_root(&frozen, NonZeroUsize::MIN)).map(|_| ()).unwrap_err();
+        assert!(root.is_root());
+        let mut open = thaw(&frozen, NonZeroUsize::MIN);
+        let nodes = open.t.nodes.len();
+        let checkpoint = open.checkpoint().unwrap();
+        let sort = open.t.node(Node::Sort(1));
+        let (_, mut open) = freeze(open).map(|_| ()).unwrap_err();
+        assert_eq!(open.t.nodes[sort as usize], Node::Sort(1));
+        open.rollback(checkpoint).unwrap();
+        assert_eq!(open.t.nodes.len(), nodes);
+        assert!(freeze(open).is_ok());
+    }
+
+    /// Past the budget, a freeze gives the new base fresh image caches; the inputs of the old base keep reading
+    /// theirs, which ends with them.
+    #[test]
+    fn a_freeze_past_the_budget_gives_fresh_caches_and_the_old_ones_end_with_their_readers() {
+        use crate::storage::PageCache;
+        let first = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let reader = thaw(&first, NonZeroUsize::MIN);
+        let installer = thaw(&first, NonZeroUsize::MIN);
+        let last = installer.t.nodes.len() - 1;
+        assert_eq!(reader.t.nodes[last], installer.t.nodes[last]);
+        let decoded = reader.t.nodes.base().pages().unwrap();
+        assert!(decoded.bytes() > 0 && decoded.is_shared());
+        let second = freeze_within(installer, 0).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let renewed = second.nodes.pages().unwrap();
+        assert!(!renewed.same_cache(decoded));
+        assert_eq!(renewed.bytes(), 0);
+        assert!(first.nodes.pages().unwrap().same_cache(decoded));
+        let next = thaw(&second, NonZeroUsize::MIN);
+        assert_eq!(next.t.nodes[last], reader.t.nodes[last]);
+        drop(first);
+        assert!(!reader.t.nodes.base().pages().unwrap().is_shared());
+        drop(next);
+        assert!(!second.nodes.pages().unwrap().is_shared());
+    }
+
     /// `input` encoded into memory through the base writer, and loaded back.
     fn encoded(input: &Input) -> Arc<Image> {
         let bytes = encode(input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
@@ -1135,5 +1326,22 @@ mod tests {
         let partial = input.env.get(input.env.name_map()["partial"]).unwrap();
         assert!(partial.partial);
         assert!(!partial.unsafe_);
+    }
+    #[test]
+    fn encoding_a_mapped_base_does_not_populate_decoded_pages() {
+        let f = Fixture::new();
+        write(&fixture(), &f.0).unwrap();
+        let original = fs::read(path(&f.0)).unwrap();
+        let loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        let reencoded = encode(&loaded, &[], flat::identity(&f.0).unwrap(), io::Cursor::new(Vec::new()))
+            .unwrap()
+            .into_inner();
+        assert_eq!(reencoded, original);
+        assert_eq!(loaded.t.nodes.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.meta.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.u.levels.base().decoded_pages(), 0);
+        assert_eq!(loaded.env.names().base().decoded_pages(), 0);
+        assert_eq!(loaded.env.name_keys().base().decoded_pages(), 0);
+        assert_eq!(crate::storage::PageCache::pages(loaded.env.decls()).unwrap().decoded_pages(), 0);
     }
 }

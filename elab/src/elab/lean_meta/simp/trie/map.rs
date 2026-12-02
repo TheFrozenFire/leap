@@ -1,6 +1,6 @@
 //! The simp trie root's `PersistentHashMap.alterAux` specialization.
 use super::*;
-use lean_rt::views::{PhmEntry, PhmEntryMut, PhmEntryView, PhmNode, PhmNodeMut, PhmNodeView, MetaSimpEntryMut, SimpOriginView, SimpOriginMut};
+use lean_rt::views::{PhmEntry, PhmEntryMut, PhmEntryView, PhmNode, PhmNodeMut, PhmNodeView, MetaSimpEntryMut, MetaSimpEntryView, SimpOriginView, SimpOriginMut};
 use crate::elab::lean_meta::phm::{self, Keys};
 use std::convert::Infallible;
 
@@ -118,7 +118,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
         let found = c.ks().iter().position(|old| DiscrKeyKey::eq_key(key, old));
         if let Some(j) = found {
             let PhmNodeMut::Collision(mut c) = node.into_mut() else { unreachable!("a collision") };
-            let (ks, vs) = (c.take_ks(), c.take_vs());
+            let (ks, vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
             let (ks, old_key) = ks.remove(j);
             let (vs, child) = vs.remove(j);
             drop(old_key);
@@ -130,40 +130,31 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>,
         return Ok(phm::phm_insert(&mut DiscrKeyKey, node, hash, depth, key.to_owned(), create::<C, V>(rt, keys, value, 1))
             .unwrap_or_else(|never| match never {}));
     }
-    let PhmNodeMut::Entries(mut n) = node.into_mut() else { unreachable!("entries") };
-    let mut entries = n.take_es();
+    let PhmNodeMut::Entries(n) = node.into_mut() else { unreachable!("entries") };
     let j = (hash & 31) as usize;
-    let entry = entries.take(j);
-    let entry = match entry.into_mut() {
+    n.try_update_es(|entries| entries.try_update(j, |entry| Ok(match entry.into_mut() {
         PhmEntryMut::Null => Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(key.to_owned(), create::<C, V>(rt, keys, value, 1)),
-        PhmEntryMut::Entry(mut e) => {
-            let old_key = e.take_key();
-            let child = e.take_val();
-            if DiscrKeyKey::eq_key(key, old_key.borrow()) {
-                drop(old_key);
+        PhmEntryMut::Entry(e) => {
+            let PhmEntryView::Entry(old) = e.get().view() else { unreachable!("an entry") };
+            if DiscrKeyKey::eq_key(key, old.key()) {
+                let mut e = e.try_update_val(|child| insert::<C, V>(rt, keys, value, 1, child))?;
                 e.set_key(key.to_owned());
-                e.set_val(insert::<C, V>(rt, keys, value, 1, child)?);
                 e.into_obj()
             } else {
+                let (old_key, child) = (old.key().to_owned(), old.val().to_owned());
                 drop(e);
                 Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::ref_(Obj::<PhmNode<lean::DiscrKey, DiscrTrie<V::Lean>>>::collision(
                     Obj::array_of([old_key, key.to_owned()].into_iter()),
                     Obj::array_of([child, create::<C, V>(rt, keys, value, 1)].into_iter())))
             }
         }
-        PhmEntryMut::Ref(mut r) => {
-            let child = alter::<C, V>(rt, keys, value, r.take_node(), hash >> 5, depth + 1, key)?;
-            if let Some((k, v)) = unary(child.borrow()) {
-                Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(k.to_owned(), v.to_owned())
-            } else {
-                r.set_node(child);
-                r.into_obj()
-            }
+        PhmEntryMut::Ref(r) => {
+            let r = r.try_update_node(|node| alter::<C, V>(rt, keys, value, node, hash >> 5, depth + 1, key))?;
+            let PhmEntryView::Ref(updated) = r.get().view() else { unreachable!("a reference entry") };
+            let promoted = unary(updated.node()).map(|(k, v)| Obj::<Entry<lean::DiscrKey, DiscrTrie<V::Lean>>>::entry(k.to_owned(), v.to_owned()));
+            promoted.unwrap_or_else(|| r.into_obj())
         }
-    };
-    entries.put(j, entry);
-    n.set_es(entries);
-    Ok(n.into_obj())
+    }))).map(|n| n.into_obj())
 }
 
 macro_rules! alter_prim {
@@ -185,23 +176,20 @@ lean_rt::prim! {
     fn add_simproc[C: Core](rt: H<C>, state: Obj<lean::MetaSimpSimprocs>, keys: Obj<Array<lean::DiscrKey>>, name: Obj<lean::Name>, post: u8, proc: Obj) -> Obj<lean::MetaSimpSimprocs> {
         let mut state = state.into_mut();
         let hash = NameKey::hash_key(name.borrow());
-        let names = state.take_simproc_names();
-        state.set_simproc_names(phm::phm_insert(&mut NameKey, names, hash, 1, name.clone(), Obj::scalar(0))
+        state.update_simproc_names(|names| phm::phm_insert(&mut NameKey, names, hash, 1, name.clone(), Obj::scalar(0))
             .unwrap_or_else(|never| match never {}));
-        let erased = state.take_erased();
-        state.set_erased(phm::phm_erase(&mut NameKey, erased, hash, name.borrow())
+        state.update_erased(|erased| phm::phm_erase(&mut NameKey, erased, hash, name.borrow())
             .unwrap_or_else(|never| match never {}));
         let olean = Obj::<lean::MetaSimpSimprocOLeanEntry>::new(name, post != 0, keys);
         let entry = Obj::<lean::MetaSimpSimprocEntry>::new(olean, proc);
         let keys = entry.borrow().to_simproc_o_lean_entry().keys();
-        let root = if post != 0 { state.take_post() } else { state.take_pre() };
-        let root = if let Some(key) = keys.get(0) {
-            alter::<C, Simproc>(rt, keys, entry.borrow(), root, DiscrKeyKey::hash_key(key), 1, key)?
+        let add = |root| if let Some(key) = keys.get(0) {
+            alter::<C, Simproc>(rt, keys, entry.borrow(), root, DiscrKeyKey::hash_key(key), 1, key)
         } else {
             eprintln!("PANIC: invalid key sequence");
-            empty()
+            Ok(empty())
         };
-        if post != 0 { state.set_post(root); } else { state.set_pre(root); }
+        let state = if post != 0 { state.try_update_post(add)? } else { state.try_update_pre(add)? };
         Ok(state.into_obj())
     }
 }
@@ -221,20 +209,18 @@ fn add_theorem_in<C: Core>(rt: &mut Rt<H<C>>, mut state: Obj<lean::MetaSimpTheor
                 state = rt.call_fn(f, (state, converse))?;
             }
         }
-        let mut state = state.into_mut();
+        let state = state.into_mut();
         let which = theorem.borrow().post();
         let keys = theorem.borrow().keys();
-        let root = if which { state.take_post() } else { state.take_pre() };
-        let root = if let Some(key) = keys.get(0) {
-            alter::<C, SimpTheorem>(rt, keys, theorem.borrow(), root, DiscrKeyKey::hash_key(key), 1, key)?
+        let add = |root| if let Some(key) = keys.get(0) {
+            alter::<C, SimpTheorem>(rt, keys, theorem.borrow(), root, DiscrKeyKey::hash_key(key), 1, key)
         } else {
             eprintln!("PANIC: invalid key sequence");
-            empty()
+            Ok(empty())
         };
-        if which { state.set_post(root); } else { state.set_pre(root); }
+        let mut state = if which { state.try_update_post(add)? } else { state.try_update_pre(add)? };
         let hash = OriginKey::hash_key(origin);
-        let names = state.take_lemma_names();
-        state.set_lemma_names(phm::phm_insert(&mut OriginKey, names, hash, 1, origin.to_owned(), Obj::scalar(0))
+        state.update_lemma_names(|names| phm::phm_insert(&mut OriginKey, names, hash, 1, origin.to_owned(), Obj::scalar(0))
             .unwrap_or_else(|never| match never {}));
         Ok(state.into_obj())
 }
@@ -250,28 +236,29 @@ lean_rt::prim! {
     /// Update the theorem trie, unfold set, or equation-name map.
     fn add_entry[C: Core](rt: H<C>, state: Obj<lean::MetaSimpTheorems>, entry: Obj<lean::MetaSimpEntry>) -> Obj<lean::MetaSimpTheorems> {
         match entry.into_mut() {
-            MetaSimpEntryMut::Thm(mut e) => {
-                let theorem = e.take_field0();
+            MetaSimpEntryMut::Thm(e) => {
+                let MetaSimpEntryView::Thm(thm) = e.get().view() else { unreachable!("a theorem entry") };
+                let theorem = thm.field0().to_owned();
                 drop(e);
                 add_theorem_in(rt, state, theorem)
             }
-            MetaSimpEntryMut::ToUnfold(mut e) => {
-                let name = e.take_field0();
+            MetaSimpEntryMut::ToUnfold(e) => {
+                let MetaSimpEntryView::ToUnfold(unfold) = e.get().view() else { unreachable!("an unfold entry") };
+                let name = unfold.field0().to_owned();
                 drop(e);
                 let mut s = state.into_mut();
                 let hash = name.borrow().hash();
-                let old = s.take_to_unfold();
-                s.set_to_unfold(phm::phm_insert(&mut NameKey, old, hash, 1, name, Obj::scalar(0))
+                s.update_to_unfold(|old| phm::phm_insert(&mut NameKey, old, hash, 1, name, Obj::scalar(0))
                     .unwrap_or_else(|never| match never {}));
                 Ok(s.into_obj())
             }
-            MetaSimpEntryMut::ToUnfoldThms(mut e) => {
-                let (name, names) = (e.take_field0(), e.take_field1());
+            MetaSimpEntryMut::ToUnfoldThms(e) => {
+                let MetaSimpEntryView::ToUnfoldThms(unfold) = e.get().view() else { unreachable!("an unfold-theorems entry") };
+                let (name, names) = (unfold.field0().to_owned(), unfold.field1().to_owned());
                 drop(e);
                 let mut s = state.into_mut();
                 let hash = name.borrow().hash();
-                let old = s.take_to_unfold_thms();
-                s.set_to_unfold_thms(phm::phm_insert(&mut NameKey, old, hash, 1, name, names)
+                s.update_to_unfold_thms(|old| phm::phm_insert(&mut NameKey, old, hash, 1, name, names)
                     .unwrap_or_else(|never| match never {}));
                 Ok(s.into_obj())
             }
@@ -282,23 +269,19 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// Insert the instance in the trie and register and unerase a global name.
     fn add_instance[C: Core](rt: H<C>, state: Obj<lean::MetaInstances>, entry: Obj<lean::MetaInstanceEntry>) -> Obj<lean::MetaInstances> {
-        let mut state = state.into_mut();
+        let state = state.into_mut();
         let keys = entry.borrow().keys();
-        let root = state.take_discr_tree();
-        let root = if let Some(key) = keys.get(0) {
-            alter::<C, InstanceEntry>(rt, keys, entry.borrow(), root, DiscrKeyKey::hash_key(key), 1, key)?
+        let mut state = state.try_update_discr_tree(|root| if let Some(key) = keys.get(0) {
+            alter::<C, InstanceEntry>(rt, keys, entry.borrow(), root, DiscrKeyKey::hash_key(key), 1, key)
         } else {
             eprintln!("PANIC: invalid key sequence");
-            empty()
-        };
-        state.set_discr_tree(root);
+            Ok(empty())
+        })?;
         if let Some(name) = entry.borrow().global_name().get() {
             let hash = name.hash();
-            let names = state.take_instance_names();
-            state.set_instance_names(phm::phm_insert(&mut NameKey, names, hash, 1, name.to_owned(), entry.clone())
+            state.update_instance_names(|names| phm::phm_insert(&mut NameKey, names, hash, 1, name.to_owned(), entry.clone())
                 .unwrap_or_else(|never| match never {}));
-            let erased = state.take_erased();
-            state.set_erased(phm::phm_erase(&mut NameKey, erased, hash, name)
+            state.update_erased(|erased| phm::phm_erase(&mut NameKey, erased, hash, name)
                 .unwrap_or_else(|never| match never {}));
         }
         Ok(state.into_obj())

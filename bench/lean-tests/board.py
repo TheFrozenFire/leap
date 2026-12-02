@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from run import checkpoint_rows, shard_targets, test_file, test_rel
+import lean_version  # noqa: E402 (run puts bench/ on the path)
 
 out = Path(sys.argv[1]).resolve()
 repo = Path(__file__).resolve().parent.parent.parent
@@ -71,7 +72,7 @@ def compared(rows):
 
 
 ours = build_rows(out)
-lines = ['# Lean 4.35 test suite through leap', '']
+lines = [f'# Lean {lean_version.VERSION} test suite through leap', '']
 complete = all(n == count for n, count in shards)
 if shards:
     for k, (n, count) in enumerate(shards):

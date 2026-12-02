@@ -156,7 +156,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
         "Lean.Name.beq" => Bi::NameEq,
         "Lean.Name.quickLt" => Bi::NameLt,
-        "Lean.Name.quickCmp" | "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl" => Bi::NameCmp,
+        "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl" => Bi::NameCmp,
         "Lean.Name.str._override" => Bi::NameStr,
         "Lean.Name.num._override" => Bi::NameNum,
         "Array.size" => Bi::ArraySize,

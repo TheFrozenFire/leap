@@ -3915,8 +3915,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     }
     for variant in ["", "._redArg"] {
         rt.over(&format!("Lean.Elab.Term.saveState{variant}"), term_save_state, Own::Borrow);
-        rt.over(&format!("Lean.Elab.Term.SavedState.restore{variant}"), term_saved_state_restore, Own::Borrow);
     }
+    rt.over("Lean.Elab.Term.SavedState.restore", term_saved_state_restore, Own::Borrow);
     terms::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Lean.Meta.whnfD", whnf_fixed::<C, 1>()),

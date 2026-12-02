@@ -71,10 +71,10 @@ pub(super) fn pointer_insert<V>(map: Obj<PointerMap<V>>, key: Obj<lean::Expr>, v
     let found = pointer_find(map.borrow(), key.borrow()).is_some();
     let size = map.borrow().size().to_machine::<usize>().expect("a hash map size fits usize");
     let mut map = map.into_mut();
-    let mut buckets = map.take_buckets();
+    let mut buckets = map.replace_buckets(Obj::empty());
     let n = buckets.borrow().len();
     let i = pointer_bucket(key.borrow(), n);
-    let bucket = buckets.take(i);
+    let bucket = buckets.replace(i, Obj::<Bucket<V>>::nil());
     if found {
         // Keep the prefix and its order, reusing each exclusive list cell.
         let mut prefix = Vec::new();
@@ -89,7 +89,7 @@ pub(super) fn pointer_insert<V>(map: Obj<PointerMap<V>>, key: Obj<lean::Expr>, v
                 rest = entry.into_obj();
                 break;
             }
-            rest = entry.take_tail();
+            rest = entry.replace_tail(Obj::<Bucket<V>>::nil());
             prefix.push(entry);
         }
         for mut entry in prefix.into_iter().rev() {
@@ -104,12 +104,11 @@ pub(super) fn pointer_insert<V>(map: Obj<PointerMap<V>>, key: Obj<lean::Expr>, v
             let mut expanded = Obj::array_of((0..n * 2).map(|_| Obj::<Bucket<V>>::nil()));
             // Raw₀.expand folds buckets in array order and lists head to tail.
             for j in 0..n {
-                let mut bucket = buckets.take(j);
+                let mut bucket = buckets.replace(j, Obj::<Bucket<V>>::nil());
                 while let AssocListView::Cons(entry) = bucket.borrow().view() {
                     let k = pointer_bucket(entry.key(), n * 2);
                     let AssocListMut::Cons(mut entry) = bucket.into_mut() else { unreachable!("a bucket entry") };
-                    bucket = entry.take_tail();
-                    entry.set_tail(expanded.take(k));
+                    bucket = entry.replace_tail(expanded.replace(k, Obj::<Bucket<V>>::nil()));
                     expanded.put(k, entry.into_obj());
                 }
             }
@@ -170,9 +169,7 @@ impl ShareState for lean::AlphaShareState {
     fn set(state: Ref<Self>) -> Ref<AlphaSet> { state.set() }
     fn cached<'a>(state: Ref<'a, Self>, key: E) -> Option<E<'a>> { pointer_find(state.map(), key) }
     fn insert<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, key: Obj<lean::Expr>) -> R<Obj<Self>> {
-        let mut state = state.into_mut();
-        let set = alpha_insert(rt, state.take_set(), key, Obj::scalar(0))?;
-        state.set_set(set);
+        let state = state.into_mut().try_update_set(|set| alpha_insert(rt, set, key, Obj::scalar(0)))?;
         Ok(state.into_obj())
     }
     fn go<C: Core>(rt: &Rt<H<C>>) -> Fun<ShareArgs<'static, Self>, Obj<ShareResult<Self>>> { fns(rt).sharing.share }
@@ -183,18 +180,17 @@ impl ShareState for lean::AlphaShareState {
         let canonical = match prev { Some(term) => term.to_owned(), None => r };
         let mut state = state.into_mut();
         if fresh {
-            let set = alpha_insert(rt, state.take_set(), canonical.clone(), Obj::scalar(0))?;
-            state.set_set(set);
+            state = state.try_update_set(|set| alpha_insert(rt, set, canonical.clone(), Obj::scalar(0)))?;
         }
-        let mut map = pointer_insert(state.take_map(), e, canonical.clone());
-        if fresh { map = pointer_insert(map, canonical.clone(), canonical.clone()); }
-        state.set_map(map);
+        state.update_map(|map| {
+            let map = pointer_insert(map, e, canonical.clone());
+            if fresh { pointer_insert(map, canonical.clone(), canonical.clone()) } else { map }
+        });
         Ok((canonical, state.into_obj()))
     }
     fn found(state: Obj<Self>, e: Obj<lean::Expr>, form: Obj<lean::Expr>) -> Obj<Self> {
         let mut state = state.into_mut();
-        let map = pointer_insert(state.take_map(), e, form);
-        state.set_map(map);
+        state.update_map(|map| pointer_insert(map, e, form));
         state.into_obj()
     }
 }

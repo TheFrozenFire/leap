@@ -125,9 +125,7 @@ fn entries_of<'a, T: lean_rt::verified::Shape>(data: Ref<'a, lean::ModuleData>, 
         let (n, es) = (pair.fst(), pair.snd());
         if lean_rt::name::name_string(n.raw()) != ext { continue; }
         for e in es.iter() {
-            Shapes::check::<T>(e.raw()).map_err(|e| format!("an entry of {ext}: {e}"))?;
-            // SAFETY: checked to be a `T`.
-            out.push(unsafe { e.cast() });
+            out.push(e.check_shape::<T>().map_err(|e| format!("an entry of {ext}: {e}"))?);
         }
     }
     Ok(out)
@@ -148,12 +146,7 @@ fn perms(p: Ref<lean::ElabFixedParamPerms>) -> Result<(u32, Vec<Vec<Option<u32>>
 /// The module whose verified parts are `image`'s: `olean` of them its `.olean` parts (exported, server, private; one
 /// for a module outside the module system), the `module`-th of the build's layout ([`StockModule`]).
 pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, module: u32) -> Result<StockModule, String> {
-    let root = |i: usize| -> Result<Ref<'_, lean::ModuleData>, String> {
-        let o = image.root(i);
-        Shapes::check::<lean::ModuleData>(o).map_err(|e| format!("part {i}: {e}"))?;
-        // SAFETY: a value of the verified image, checked to be a `ModuleData`, which the image outlives here.
-        Ok(unsafe { Ref::from_raw(o).cast() })
-    };
+    let root = |i: usize| image.module_data(i).map_err(|e| format!("part {i}: {e}"));
     let (public, private) = (root(0)?, root(olean - 1)?);
     let h = &mut rt.host;
     let mut consts = Vec::with_capacity(private.constants().len());
