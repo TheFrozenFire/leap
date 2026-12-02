@@ -10,8 +10,9 @@
 #               refused for the header, the module built from source
 #   fault-P     the conversion aborted at phase P (read, decode, records, install; LEAP_TEST_OLEAN_FAULT): the build
 #               completes, every module from source, the abort the reason given
-#   mathlib     Mathlib.Logic.Equiv.Array's closure in the shared Mathlib checkout's own build (`lake exe cache get`):
-#               every module converted
+#   mathlib     the closure of Mathlib.Logic.Equiv.Array and Mathlib.Computability.TuringMachine.ToPartrec (whose
+#               `compile_inductive%` definitions name its inductive types in their `all`) in the shared Mathlib
+#               checkout's own build (`lake exe cache get`): every module converted
 set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
@@ -108,7 +109,7 @@ done
 
 cp -al "$S/ml-check" "$w/mathlib" 2>/dev/null || { rm -rf "$w/mathlib"; cp -r "$S/ml-check" "$w/mathlib"; }
 rm -rf "$w/mathlib/.lake/leap"
-build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array; code=$?
+build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array Mathlib.Computability.TuringMachine.ToPartrec; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 [ $code = 0 ] && [ "$n" -gt 0 ] && [ "$n" = "$all" ]
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted"

@@ -307,7 +307,17 @@ for n in os.listdir('/tmp'):
             cands.append((newest(p), p))
     except OSError:
         pass
-# The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/validate and stale
+# Jobs' work directories under ~/scratch (mathlib-cold.sh's and the like, which a job stopped outright leaves behind)
+# unused for six hours, as /tmp's.
+if os.path.isdir(f'{H}/scratch'):
+    for n in os.listdir(f'{H}/scratch'):
+        p = f'{H}/scratch/{n}'
+        try:
+            if time.time() - newest(p) > 6 * 3600:
+                cands.append((newest(p), p))
+        except OSError:
+            pass
+# The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/scratch, ~/validate and stale
 # build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
 # objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
