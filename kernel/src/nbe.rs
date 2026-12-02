@@ -3766,11 +3766,15 @@ impl<'a> Engine<'a> {
         self.fields_are_proofs(ty)
     }
 
-    /// Whether every binder of the telescope `ty` has a proposition as its type.
+    /// Whether every binder of the telescope `ty` has a proposition as its type,
+    /// ending in an inductive family application.
     fn fields_are_proofs(&mut self, ty: V) -> Result<bool> {
         let p = self.whnf(ty)?;
         if !self.view().is_pi(p) {
-            return Ok(true);
+            return Ok(matches!(
+                self.view().val(p),
+                Val::Neutral(Head::Const(_, _, Class::Inductive), _)
+            ));
         }
         let dom = self.lam_domain(p)?;
         if !self.is_prop_type(dom)? {
@@ -7202,5 +7206,55 @@ mod tests {
                 assert!(en.string_type(v, true).is_err(), "case={case} eng_unsafe={eng_unsafe}");
             }
         }
+    }
+
+    #[test]
+    fn fields_are_proofs_requires_inductive_head_at_telescope_end() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        let ax = env.str_name(0, "NonInd");
+        env.insert(Decl {
+            name: ax,
+            params: vec![],
+            ty: prop,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        });
+        let ind = env.str_name(0, "PropStruct");
+        let ctor = env.str_name(ind, "mk");
+        env.insert(Decl {
+            name: ind,
+            params: vec![],
+            ty: prop,
+            kind: Kind::Inductive {
+                params: 0,
+                indices: 0,
+                ctors: vec![ctor],
+                recursive: false,
+                reflexive: false,
+                nested: 0,
+                result: 0,
+                block: vec![ind],
+                index_levels: vec![],
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        });
+        let ax_e = t.constant(ax, &[]);
+        let ind_e = t.constant(ind, &[]);
+        let bad_tele = t.node(Node::Pi(ax_e, ax_e));
+        let bad_sort = t.node(Node::Pi(ax_e, prop));
+        let good_tele = t.node(Node::Pi(ax_e, ind_e));
+        let mut en = Engine::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let v_bad_tele = en.eval_term(bad_tele).unwrap();
+        let v_bad_sort = en.eval_term(bad_sort).unwrap();
+        let v_good_tele = en.eval_term(good_tele).unwrap();
+        assert!(!en.fields_are_proofs(v_bad_tele).unwrap());
+        assert!(!en.fields_are_proofs(v_bad_sort).unwrap());
+        assert!(en.fields_are_proofs(v_good_tele).unwrap());
     }
 }
