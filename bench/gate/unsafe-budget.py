@@ -22,12 +22,15 @@ UNSAFE = re.compile(r'\bunsafe\b')
 IDIOMS = re.compile(r'\binc\(|\bdec\(|\bas O\b|\.raw\(\)|\bfrom_raw\(|\bctor_get\(')
 
 
+# Comments, raw and plain string literals and character literals, matched left to right so that each starts where it
+# really starts (a plain string ending in `r"` opens no raw string; `'"'` opens no string); a lifetime `'a` stays code.
+LITERALS = re.compile('|'.join([r'//[^\n]*', r'/\*.*?\*/', r'(?<!\w)b?r(#*)".*?"\1', r'"(?:\\.|[^"\\])*"',
+                                 r"'(?:\\.|[^'\\])'"]), re.S)
+
+
 def code(text):
-    """TEXT without its comments (line and block) and string literals' contents."""
-    text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
-    text = re.sub(r'r(#*)".*?"\1', '""', text, flags=re.S)
-    text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text, flags=re.S)
-    return re.sub(r'//[^\n]*', '', text)
+    """TEXT without its comments and the contents of its string and character literals."""
+    return LITERALS.sub(lambda m: ' ' if m.group(0).startswith('/') else '""', text)
 
 
 def counts():
