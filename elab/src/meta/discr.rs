@@ -782,12 +782,14 @@ impl InstTrie {
     }
 
     fn base_vals_at(&self, keys: &[Key]) -> Option<&[u32]> {
-        let flat = self.base.as_ref()?.flat();
+        let base = self.base.as_ref()?;
+        let flat = base.flat();
         let mut node = 0u32;
         for &k in keys {
             node = if k == Key::Star { flat.star(node)? } else { flat.child(node, k)? };
         }
-        Some(flat.vals(node))
+        let x = &base.nodes[node as usize];
+        Some(&base.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize])
     }
 
     pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {
