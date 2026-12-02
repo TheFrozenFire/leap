@@ -711,6 +711,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 restored
             });
             if let Some(entry) = restored {
+                // A conversion of stock's `.olean` the cache kept: from stock's `.olean`, as converted now.
+                from_olean_module = cache.as_ref().is_some_and(|cache| super::user_cache::stand_in(cache, &entry));
                 if !entry.messages.is_empty() {
                     std::fs::write(cx.out.join(format!("{m}.messages")), &entry.messages).expect("module messages");
                     if top_out != cx.out {

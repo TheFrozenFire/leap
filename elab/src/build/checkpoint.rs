@@ -219,7 +219,8 @@ impl Stripe {
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
         if !self.restore(cx, k, m, row) { return Install::Stale; }
         held.present[k] = true;
-        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
+        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
+            || row["olean"] == true;
         if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
         Install::Installed
