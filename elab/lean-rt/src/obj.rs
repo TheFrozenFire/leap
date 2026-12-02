@@ -1241,21 +1241,26 @@ impl Obj {
     #[inline(always)]
     #[track_caller]
     pub fn set<F>(&mut self, i: usize, v: Obj<F>) {
-        self.exclusive_field("setting a field", i);
-        unsafe { self.set_unchecked(i, v.erase()) }
+        drop(self.replace(i, v));
     }
     /// Replace field `i` of an exclusive constructor by `v`, giving back the old value.
     #[inline(always)]
     #[track_caller]
     pub fn replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
-        self.exclusive_field("replacing a field", i);
-        unsafe { self.replace_unchecked(i, v.erase()) }
+        if self.borrow().ctor_layout().is_none_or(|(objs, _)| i >= objs) || !self.is_exclusive() { misuse("replacing a field", self.0); }
+        // SAFETY: field `i` of an exclusive constructor.
+        unsafe {
+            let old = ctor_get(self.0, i);
+            ctor_set(self.0, i, v.into_raw());
+            Obj::from_raw(old)
+        }
     }
     /// Replace element `i` of an exclusive array by `v`, giving back the old value.
     #[inline(always)]
     #[track_caller]
     pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
-        self.exclusive_element("replacing an element", i);
+        if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
+        // SAFETY: element `i` of an exclusive array.
         unsafe { Obj::from_raw(std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw())) }
     }
     /// Replace element `i` of an exclusive array by `v`, releasing the old value.
@@ -1268,70 +1273,35 @@ impl Obj {
     #[inline(always)]
     #[track_caller]
     pub fn set_usize_field(&mut self, i: usize, v: usize) {
-        self.exclusive_scalar("setting a USize field", i, 0, std::mem::size_of::<usize>());
-        unsafe { self.set_usize_unchecked(i, v) }
+        self.set_scalar_field(i, 0, v);
     }
     /// Write the scalar at byte `off` past the first `n` words of an exclusive constructor.
     #[inline(always)]
     #[track_caller]
     pub fn set_scalar_field<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        self.exclusive_scalar("setting a scalar field", n, off, std::mem::size_of::<S>());
-        unsafe { self.set_scalar_unchecked(n, off, v) }
-    }
-    #[inline(always)]
-    #[track_caller]
-    fn exclusive_field(&self, what: &str, i: usize) {
-        let r = self.borrow();
-        if !matches!(r.object_kind(), ObjKind::Ctor(_)) || i >= r.num_objs() || !self.is_exclusive() { misuse(what, self.0); }
-    }
-    #[inline(always)]
-    #[track_caller]
-    fn exclusive_element(&self, what: &str, i: usize) {
-        if self.borrow().object_kind() != ObjKind::Array || i >= unsafe { array_size(self.0) } || !self.is_exclusive() { misuse(what, self.0); }
-    }
-    /// That bytes `[off, off + len)` past the first `n` words of an exclusive constructor are its scalars.
-    #[inline(always)]
-    #[track_caller]
-    fn exclusive_scalar(&self, what: &str, n: usize, off: usize, len: usize) {
-        if !self.borrow().scalar_in_bounds(n, off, len) || !self.is_exclusive() { misuse(what, self.0); }
-    }
-    /// [`Obj::set`] at an object field the caller knows exists, of an exclusive constructor.
-    #[inline(always)]
-    pub(crate) unsafe fn set_unchecked(&mut self, i: usize, v: Obj) {
-        unsafe { drop(self.replace_unchecked(i, v)) }
-    }
-    /// [`Obj::replace`] at an object field the caller knows exists, of an exclusive constructor.
-    #[inline(always)]
-    pub(crate) unsafe fn replace_unchecked(&mut self, i: usize, v: Obj) -> Obj {
-        debug_assert!(self.is_exclusive());
-        unsafe {
-            let old = ctor_get(self.0, i);
-            ctor_set(self.0, i, v.into_raw());
-            Obj::from_raw(old)
-        }
-    }
-    /// Run `f` on object field `i`, which the caller knows exists, of an exclusive constructor, and store what it gives.
-    #[inline(always)]
-    pub(crate) unsafe fn update_unchecked(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
-        debug_assert!(self.is_exclusive());
-        unsafe {
-            let old = Obj::from_raw(ctor_get(self.0, i));
-            // The field holds no value of its type while `f` runs: unwinding out of it would leave the hole behind.
-            let guard = AbortOnUnwind;
-            let new = f(old);
-            std::mem::forget(guard);
-            ctor_set(self.0, i, new.into_raw());
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn set_usize_unchecked(&mut self, i: usize, v: usize) {
-        debug_assert!(self.is_exclusive());
-        unsafe { *(ctor_objs(self.0).add(i) as *mut usize) = v }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn set_scalar_unchecked<S: Copy>(&mut self, n: usize, off: usize, v: S) {
-        debug_assert!(self.is_exclusive());
+        if !self.borrow().scalar_in_bounds(n, off, std::mem::size_of::<S>()) || !self.is_exclusive() { misuse("setting a scalar field", self.0); }
+        // SAFETY: the bytes are the scalars of an exclusive constructor.
         unsafe { (ctor_scalar(self.0, n, off) as *mut S).write_unaligned(v) }
+    }
+    /// Run `f` on field `i` of an exclusive constructor and store what it gives.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn update(&mut self, i: usize, f: impl FnOnce(Obj) -> Obj) {
+        let old = self.replace(i, Obj::scalar(0));
+        // The field holds no value of its type while `f` runs: unwinding out of it would leave the hole behind.
+        let guard = AbortOnUnwind;
+        let new = f(old);
+        std::mem::forget(guard);
+        self.set(i, new);
+    }
+    /// Run `f` on field `i` of an exclusive constructor and store the value it gives. On its error the field holds a
+    /// boxed 0, which only a caller that drops the whole value may allow.
+    #[inline(always)]
+    #[track_caller]
+    pub(crate) fn try_update<E>(&mut self, i: usize, f: impl FnOnce(Obj) -> Result<Obj, E>) -> Result<(), E> {
+        let new = f(self.replace(i, Obj::scalar(0)))?;
+        self.set(i, new);
+        Ok(())
     }
 }
 
@@ -1371,17 +1341,14 @@ pub enum ObjKind {
 #[inline(never)]
 #[track_caller]
 pub(crate) fn misuse(what: &str, o: O) -> ! {
-    let found = if is_scalar(o) {
-        format!("the scalar {}", unbx(o))
-    } else {
-        let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-        match r.object_kind() {
-            ObjKind::Ctor(t) => format!("constructor {t} with {} object fields of {} bytes", unsafe { ctor_num_objs(o) }, unsafe { (*o).cs_sz }),
-            ObjKind::Array => format!("an array of {} elements", unsafe { array_size(o) }),
-            k => format!("{k:?}"),
-        }
+    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+    let found = match (r.object_kind(), r.ctor_layout(), r.array_len()) {
+        (ObjKind::Scalar, _, _) => format!("the scalar {}", r.unbox()),
+        (ObjKind::Ctor(t), Some((objs, bytes)), _) => format!("constructor {t} with {objs} object fields of {bytes} bytes"),
+        (ObjKind::Array, _, Some(n)) => format!("an array of {n} elements"),
+        (k, _, _) => format!("{k:?}"),
     };
-    panic!("{what} of {found}{}", if !is_scalar(o) && unsafe { is_shared(o) } { ", shared" } else { "" });
+    panic!("{what} of {found}{}", if r.is_shared() { ", shared" } else { "" });
 }
 
 impl<T> Obj<T> {
@@ -1487,22 +1454,21 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn field(self, i: usize) -> Ref<'a> {
-        if !matches!(self.object_kind(), ObjKind::Ctor(_)) || i >= unsafe { ctor_num_objs(self.0) } { misuse("reading a field", self.0); }
+        if self.ctor_layout().is_none_or(|(objs, _)| i >= objs) { misuse("reading a field", self.0); }
         Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
     }
     /// Element `i` of an array.
     #[inline(always)]
     #[track_caller]
     pub fn array_get(self, i: usize) -> Ref<'a> {
-        if self.object_kind() != ObjKind::Array || i >= unsafe { array_size(self.0) } { misuse("reading an element", self.0); }
+        if self.array_len().is_none_or(|n| i >= n) { misuse("reading an element", self.0); }
         Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
     }
     /// The size of an array.
     #[inline(always)]
     #[track_caller]
     pub fn array_size(self) -> usize {
-        if self.object_kind() != ObjKind::Array { misuse("reading an array's size", self.0); }
-        unsafe { array_size(self.0) }
+        self.array_len().unwrap_or_else(|| misuse("reading an array's size", self.0))
     }
     #[inline(always)]
     #[track_caller]
@@ -1521,8 +1487,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn num_objs(self) -> usize {
-        if !matches!(self.object_kind(), ObjKind::Ctor(_)) { misuse("counting the fields", self.0); }
-        unsafe { ctor_num_objs(self.0) }
+        self.ctor_layout().unwrap_or_else(|| misuse("counting the fields", self.0)).0
     }
     /// The scalar at byte `off` past the first `n` words of a constructor (the IR's `sproj[n, off]`).
     #[inline(always)]
@@ -1535,8 +1500,19 @@ impl<'a> Ref<'a> {
     /// fields and within its size.
     #[inline(always)]
     pub(crate) fn scalar_in_bounds(self, n: usize, off: usize, len: usize) -> bool {
-        matches!(self.object_kind(), ObjKind::Ctor(_)) && n >= unsafe { ctor_num_objs(self.0) }
-            && 8 + 8 * n + off + len <= unsafe { (*self.0).cs_sz } as usize
+        self.ctor_layout().is_some_and(|(objs, bytes)| n >= objs && 8 + 8 * n + off + len <= bytes)
+    }
+    /// The object fields and byte size of a constructor; none for another value.
+    #[inline(always)]
+    pub(crate) fn ctor_layout(self) -> Option<(usize, usize)> {
+        // SAFETY: the header of a constructor.
+        matches!(self.object_kind(), ObjKind::Ctor(_)).then(|| unsafe { (ctor_num_objs(self.0), (*self.0).cs_sz as usize) })
+    }
+    /// The size of an array; none for another value.
+    #[inline(always)]
+    pub(crate) fn array_len(self) -> Option<usize> {
+        // SAFETY: the size word of an array.
+        (self.object_kind() == ObjKind::Array).then(|| unsafe { array_size(self.0) })
     }
     /// Borrow the value of a cell that the runtime can keep unchanged.
     #[inline(always)]
@@ -2597,7 +2573,7 @@ mod tests {
         let old = pair.replace(0, Obj::string("b"));
         assert_eq!(old.borrow().str(), "a");
         assert_eq!(pair.borrow().field(0).str(), "b");
-        unsafe { pair.update_unchecked(1, |v| Obj::scalar(v.borrow().unbox() + 1)) };
+        pair.update(1, |v| Obj::scalar(v.borrow().unbox() + 1));
         assert_eq!(pair.borrow().field(1).unbox(), 3);
         assert!(panics(&mut || { pair.set(2, Obj::scalar(0)); }));
         assert!(panics(&mut || { pair.set_scalar_field::<u8>(2, 0, 1); }));
