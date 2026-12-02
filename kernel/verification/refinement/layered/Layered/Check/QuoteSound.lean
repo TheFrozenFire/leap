@@ -72,6 +72,50 @@ theorem quote_loop0_eval (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List) 
         exact (hpt j hj0 hu).2 (by omega)
 
 
+/-! ### Written nodes -/
+
+section
+variable {nodes : verified_arena.Arena expr_ast.Node} {i : U32}
+
+theorem Found.app {f a : U32} (hf : Found nodes (.App f a) i) : arenaCell nodes i.val = some (.App f a) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  obtain ⟨rfl, rfl⟩ := hs; exact hc
+
+theorem Found.lam {t b : U32} (hf : Found nodes (.Lam t b) i) : arenaCell nodes i.val = some (.Lam t b) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  obtain ⟨rfl, rfl⟩ := hs; exact hc
+
+theorem Found.pi {t b : U32} (hf : Found nodes (.Pi t b) i) : arenaCell nodes i.val = some (.Pi t b) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  obtain ⟨rfl, rfl⟩ := hs; exact hc
+
+theorem Found.proj {o k s : U32} (hf : Found nodes (.Proj o k s) i) :
+    arenaCell nodes i.val = some (.Proj o k s) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  obtain ⟨rfl, rfl, rfl⟩ := hs; exact hc
+
+theorem Found.bound {k : U32} (hf : Found nodes (.Bound k) i) : arenaCell nodes i.val = some (.Bound k) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  subst hs; exact hc
+
+theorem Found.free {k : U32} (hf : Found nodes (.Free k) i) : arenaCell nodes i.val = some (.Free k) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  subst hs; exact hc
+
+theorem Found.sort {l : U32} (hf : Found nodes (.«Sort» l) i) :
+    arenaCell nodes i.val = some (.«Sort» l) := by
+  obtain ⟨old, hc, hs⟩ := hf
+  cases old <;> simp [NodeSame] at hs
+  subst hs; exact hc
+
+end
+
 /-! ### The contract -/
 
 variable {rows : U32 → Option env.Decl}
@@ -193,5 +237,119 @@ theorem quote_sound_fn_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContrac
     obtain ⟨G', hp, hout, hm⟩ := hc.call (hinv.with_depths en.d i) (ho.with_depths en.d i) hr hb ha hcall
     exact ⟨G', hp.redepth (en := en) (z := i1) rfl hp.d, hout,
       fun g e he => (hm g e he).of_world_eq (engineWorld_congr rfl rfl rfl rfl)⟩
+
+variable (hF : NativeAuthorizedFrame)
+
+include hF in
+theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContract rows fs) :
+    QuoteLoopSoundSpec rows
+      (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1
+        (Proof.Quote.body fs)) := by
+  intro G Δ iter en e start out hinv ho he hargs h
+  dsimp only [Proof.Quote.body,
+    Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once_loop1] at h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hs1, he1⟩
+  · cases Result.ok_injective h
+    refine ⟨G, QuotePost.refl hinv ho, he, .refl, fun g W T Δ' L _ _ _ _ _ _ _ k n Γ ρ Ξ φ sub _ pre rest hlen _ _ hpre => ?_⟩
+    have : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst this
+    exact hpre
+  · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨w, hw, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, en1⟩, hq, h⟩ := bind_eq_ok h
+    have hi1v : i1.val = start.val := by
+      simp only [lift] at hi1; cases Result.ok_injective hi1; exact cast_usize_val start
+    have hi2v : i2.val = start.val + iter.start.val := by rw [usize_add_val hi2, hi1v]
+    obtain ⟨w0, a0, hw0, hr0, hb0, ha0⟩ := hargs iter.start.val (Nat.le_refl _) hlt
+    have hww : w0 = w := by
+      have := vec_index hw
+      rw [hi2v] at this
+      exact Option.some.inj (hw0.symm.trans this)
+    subst hww
+    obtain ⟨G1, hp1, hout1, hm1⟩ := hc.quote hinv ho hr0 hb0 ha0 hq
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective h
+      exact ⟨G1, hp1, hout1, fun _ h => by cases h⟩
+    | Ok val =>
+      obtain ⟨⟨e2, t⟩, happ, h⟩ := bind_eq_ok h
+      unfold term.Terms.app at happ
+      have he1' := hp1.lt ho he
+      have hval := hout1 val rfl
+      obtain ⟨rf, hrf⟩ := hp1.outer.decodes he1'
+      obtain ⟨ra, hra⟩ := hp1.outer.decodes hval
+      obtain ⟨hp2, he2, hfd2⟩ := QuotePost.node hF hp1.inv hp1.outer (n := .App e val) ⟨rf, ra, rfl, hrf, hra⟩
+        (fun _ hv => by cases hv) happ
+      have hp12 := hp1.trans hp2
+      have hc2 : (engineWorld { en1 with t := t }).node e2 = some (.App e val) := Found.app hfd2
+      have hrec := hc.loop hp12.inv hp12.outer he2 (G := G1) (iter := iter1) (start := start) ?_ h
+      · cases out with
+        | inl p =>
+          obtain ⟨en', e'⟩ := p
+          obtain ⟨G2, hp3, h3, hsp3, hmL⟩ := hrec
+          refine ⟨G2, hp12.trans hp3, h3, (AppSpineOver.app (hp3.wx.node _ _ hc2) .refl).trans hsp3,
+            fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr pre rest hlen hrepR htyR hpre => ?_⟩
+          obtain ⟨hX2, hT2⟩ := hp3.later hX hT
+          obtain ⟨hX1, hT1⟩ := hp2.later hX2 hT2
+          obtain ⟨a0', rest', rfl⟩ : ∃ a0' rest', rest = a0' :: rest' := by
+            cases rest with
+            | nil => simp at hlen; omega
+            | cons x xs => exact ⟨x, xs, rfl⟩
+          obtain ⟨x0, hx0, hrep0⟩ := hrepR iter.start.val w0 a0 (Nat.le_refl _) hlt hw0 hr0
+          simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hx0
+          subst hx0
+          obtain ⟨Tall, hTall⟩ := htyR
+          obtain ⟨⟨Tpa, hTpa⟩, -⟩ := applyArgs_typed_parts (f := .app pre a0') (args := rest') hTall
+          obtain ⟨_, _, _, hat0, _⟩ := Defeq.app_inv hTpa
+          have hcW : W.node e2 = some (.App e val) := hX2.node _ _ hc2
+          have hlev2 : TermLevelsIn W Δ.params e2 := hlev.of_spine (hsp3.mono hX)
+          have hargRB : ReadsBack L Γ Ξ φ sub val a0' :=
+            hm1 g val rfl W T Δ' L hX1 hT1 hO (hL.of_sub fun c hc => by
+                rcases hc with hc | hc
+                · exact .inr ⟨iter.start.val, w0, a0, Nat.le_refl _, hlt, hw0, hr0, hc⟩
+                · exact .inl hc)
+              hps hu (hlev2.app_inv hcW).2 Γ ρ Ξ φ sub hfr a0' hrep0 ⟨_, hat0⟩
+          have hRB2 : ReadsBack L Γ Ξ φ sub e2 (.app pre a0') :=
+            readsBack_app (hL.nodesAgree e2 _ hcW) hpre hargRB
+          have hd : ({ en1 with t := t } : nbe.Engine).d.val = en.d.val := by rw [hp12.d]
+          refine hmL g W T Δ' L hX hT hO ?_ hps hu hlev Γ ρ Ξ φ sub (by rw [hd]; exact hfr) (.app pre a0') rest'
+            (by simp only [List.length_cons] at hlen; rw [hs1, he1]; omega) ?_ ⟨Tall, hTall⟩ hRB2
+          · refine hL.of_sub fun c hc => ?_
+            rcases hc with hc | ⟨j, w', a', hj1, hj2, hw', hr', hcv⟩
+            · exact .inl hc
+            · rw [hs1] at hj1
+              rw [he1] at hj2
+              obtain ⟨w'', a'', hw'', hr'', -, -⟩ := hargs j (by omega) hj2
+              have hwe : w'' = w' := Option.some.inj ((hp12.ext.spine_args _ _ hw'').symm.trans hw')
+              subst hwe
+              have hae := Reads.functional (hr''.mono hp12.ext) hr'
+              subst hae
+              exact .inr ⟨j, w'', a'', by omega, hj2, hw'', hr'', hcv⟩
+          · intro j w' a' hj1 hj2 hw' hr'
+            rw [hs1] at hj1
+            rw [he1] at hj2
+            obtain ⟨w'', a'', hw'', hr'', -, -⟩ := hargs j (by omega) hj2
+            have hwe : w'' = w' := Option.some.inj ((hp12.ext.spine_args _ _ hw'').symm.trans hw')
+            subst hwe
+            have hae := Reads.functional (hr''.mono hp12.ext) hr'
+            subst hae
+            obtain ⟨x, hx, hrx⟩ := hrepR j w'' a'' (by omega) hj2 hw'' hr''
+            refine ⟨x, ?_, hrx⟩
+            rw [hs1]
+            have hj' : j - iter.start.val = (j - (iter.start.val + 1)) + 1 := by omega
+            rw [hj', List.getElem?_cons_succ] at hx
+            exact hx
+        | inr p =>
+          obtain ⟨G2, hp3, h3, hne⟩ := hrec
+          exact ⟨G2, hp12.trans hp3, h3, hne⟩
+      · intro j hj1 hj2
+        rw [hs1] at hj1
+        rw [he1] at hj2
+        obtain ⟨w', a', hw', hr', hb', ha'⟩ := hargs j (by omega) hj2
+        refine ⟨w', a', hp12.ext.spine_args _ _ hw', hr'.mono hp12.ext, ?_, ?_⟩
+        · rw [hp12.d]; exact hb'
+        · rw [hp12.ghost.valOrigin hr']; exact ha'
 
 end Layered.Check

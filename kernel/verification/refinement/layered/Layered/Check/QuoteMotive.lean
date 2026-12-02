@@ -130,8 +130,7 @@ def MotiveQuoteLoop (g : GenContextC) (en en' : nbe.Engine) (G' : Ghost) (Δ : C
       ∀ (pre : Expr L.ζ L.ps.length n) (rest : List (Expr L.ζ L.ps.length n)),
         rest.length = iter.«end».val - iter.start.val →
         (∀ j w a, iter.start.val ≤ j → j < iter.«end».val → en.s.spine_args.val[start.val + j]? = some w →
-          ReadsVal (EngineRd en) w a → ∃ h : j - iter.start.val < rest.length,
-            RepC W L Γ ρ a (rest[j - iter.start.val]'h)) →
+          ReadsVal (EngineRd en) w a → ∃ x, rest[j - iter.start.val]? = some x ∧ RepC W L Γ ρ a x) →
         (∃ T', L.E[Γ] ⊢ applyArgs pre rest : T') →
         ReadsBack L Γ Ξ φ sub e pre → ReadsBack L Γ Ξ φ sub e' (applyArgs pre rest)
 
