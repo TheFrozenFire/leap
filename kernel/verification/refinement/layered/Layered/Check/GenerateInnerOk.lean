@@ -118,6 +118,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
             (alloc.vec.Vec.deref names) = ok true) a) ∧
       inp1 = { inp with t := ck1.en.t, checks := ck1.en.s, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
       inp1.env.name_map = inp.env.name_map ∧ inp1.env.name_keys = inp.env.name_keys ∧
+      inp1.env.name_intern = inp.env.name_intern ∧
       res.val < arenaLen ck1.en.t.u.levels ∧ ils.val.length = inds.val.length ∧
       (∀ i ∈ inds.val.take ils.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
@@ -171,12 +172,12 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     exact this.imp fun _ _ h => LvlEval.mono hx h
   -- the recursive constructors and the formers' rows
   have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
-  obtain ⟨hinp1, hn1, hm1, hk1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
+  obtain ⟨hinp1, hn1, hm1, hk1, hi1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
     (fun i hi => by
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
-    hpart0, hxN1, hxL1, hres, hlv, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hres1, hils,
+    hpart0, hxN1, hxL1, hres, hlv, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
   rw [hrf] at hrec
   exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
@@ -222,6 +223,7 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
         ctors.val shapes.val ∧
       inp2 = { inp1 with t := ck3.en.t, checks := ck3.en.s, env := inp2.env } ∧ inp2.env.names = inp1.env.names ∧
       inp2.env.name_map = inp1.env.name_map ∧ inp2.env.name_keys = inp1.env.name_keys ∧
+      inp2.env.name_intern = inp1.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows1 n = some d → (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
           rows1) n = some d) ∧
@@ -244,14 +246,14 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
     have := hq3.xN; rw [ht2] at this; exact this
   have hxL3 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels := by
     have := hq3.xL; rw [ht2] at this; exact this
-  obtain ⟨hinp2, hn2, hm2', hk2', hsub2, hE2⟩ := declare_constructors_ok hdc hE3 (fun c hc => by
+  obtain ⟨hinp2, hn2, hm2', hk2', hi2', hsub2, hE2⟩ := declare_constructors_ok hdc hE3 (fun c hc => by
     obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hfs c hc
     exact ⟨⟨⟨raw, hr.mono hxN3, h0⟩, h2, h3⟩, h4⟩)
   obtain ⟨added, hadd⟩ := hq3.locals
   refine ⟨G3, Δ2', hq3.inv, hq3.outer, hX2.trans hq3.wx, hev3, hctx3, by rw [hq3.known]; exact hX2.known, hm3,
     hpar2, huns2, hpart2, hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
-    by rw [hinp2], hn2, hm2', hk2', hsub2, hE2⟩
+    by rw [hinp2], hn2, hm2', hk2', hi2', hsub2, hE2⟩
 
 #print axioms generate_phase2
 
@@ -472,6 +474,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
       ArenaExtends t9.scope.nodes inp5.t.scope.nodes ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
       inp5.env.names = e.names ∧ inp5.env.name_map = e.name_map ∧ inp5.env.name_keys = e.name_keys ∧
+      inp5.env.name_intern = e.name_intern ∧
       (∀ W, StoreInv W Ghost.init inp5.checks inp5.env) ∧
       (∀ (n : U32) (d0 : env.Decl), rows2 n = some d0 →
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) n
@@ -480,7 +483,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
   have hv2 : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules := by
     rw [← without_rules_val hwr]; simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
-  obtain ⟨hinp3, hn3, hm3, hk3, hnot3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
+  obtain ⟨hinp3, hn3, hm3, hk3, hi3, hnot3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
     rw [hv2] at hd
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
     exact (hrows d0 hd0).clear_rules)
@@ -492,12 +495,12 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
   have hE4 : EnvOK inp4.t inp4.env synthetic.Context.LIVE
       ((alloc.vec.Vec.deref v2).val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
     rw [hev4]; exact hE3.grow hxN4 hlw9.mem hlw4.mem hxL4
-  obtain ⟨ht5, hn5, hm5, hk5, hst5, hE5⟩ := install_rules_ok hir hE4 (fun d hd =>
+  obtain ⟨ht5, hn5, hm5, hk5, hi5, hst5, hE5⟩ := install_rules_ok hir hE4 (fun d hd =>
     (hrows d hd).mono hxN4 hlw9.mem hlw4.mem hxL4 (by rw [hev4, hn3]))
   have hfold := foldl_update_clearRules decls.val rows2
   rw [hv2, hfold] at hE5
   refine ⟨by rw [ht5]; exact hok4, by rw [ht5]; exact hlw4, by rw [ht5]; exact hinst4, by rw [ht5]; exact hxN4,
-    by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], by rw [hm5, hev4, hm3], by rw [hk5, hev4, hk3],
+    by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], by rw [hm5, hev4, hm3], by rw [hk5, hev4, hk3], by rw [hi5, hev4, hi3],
     fun W => (store_default_inv hst5).1, fun n d0 hd0 => ?_, by rw [ht5]; exact hE5⟩
   have hnm := hnot3 n d0 hd0
   rw [hv2, List.map_map] at hnm
@@ -938,7 +941,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hfin
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hall,
-    ⟨pqs, hrun⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
+    ⟨pqs, hrun⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hpinI hEI hKI hWI hPinI hstI hNR htys hctys hfs hi0 hpl hws
       hfd hrec hdci
   have hit1 : input1.t = ck1.en.t := by rw [hinp1]
@@ -948,7 +951,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     rw [known_new_name_map hmap1, hKI, hkn1]
   -- phase 2
   obtain ⟨G3, Δ3, hinv3, ho3, hX3, hev3, hctx3, hk3, hm3, hpar3, huns3, hpart3, hxN3, hxL3, hloc3, hcerts, hinp2,
-    hn2, hmap2, hkeys2, hsub2, hE2⟩ :=
+    hn2, hmap2, hkeys2, hint2, hsub2, hE2⟩ :=
     generate_phase2 hF hEH hinv1 ho1 hE1 hsub1 (by rw [hn1, hev1]) (by rw [hmap1, hev1]) (by rw [hkeys1, hev1])
       hknI1 hauth hctx1 hNR
       (fun n d hn hd hnone => by
@@ -1080,7 +1083,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       obtain ⟨x, hx⟩ := arenaCell_of_lt hEI.namesWF (hrn n (List.mem_of_getElem? hni))
       obtain rfl := Option.some.inj (hc.symm.trans (hIE _ _ hx))
       exact hrsv i n ind hni hind text hx ht
-  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, -, -, hstO, hpresO, hEO⟩ :=
+  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, -, -, -, hstO, hpresO, hEO⟩ :=
     generate_phase5 hccr hq8.outer.store hq8.outer.levels hq8.outer.inst hE9 hrows hwr hdcl hcr hir
   rw [vec_deref_val] at hEO
   have hN58 : ArenaExtends ck5.en.t.scope.nodes ck8.en.t.scope.nodes := by

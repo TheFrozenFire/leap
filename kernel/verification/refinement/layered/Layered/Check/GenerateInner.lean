@@ -422,6 +422,7 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       (∀ c ∈ sliceRest iter, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
       res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
         res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
+        res.2.env.name_intern = inp.env.name_intern ∧
         (∀ (n : U32) (d : env.Decl), rows n = some d → ((sliceRest iter).foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name
           (some (ctorRow np c))) rows) n = some d) ∧
@@ -441,7 +442,7 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨rfl, rfl, rfl, rfl, fun _ _ h => h, hE⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, hE⟩
   | some c =>
     simp only at h
     obtain ⟨d, hd, h⟩ := bind_eq_ok h
@@ -460,13 +461,13 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       obtain ⟨hdf, hf⟩ := hcs c (by rw [hcons]; exact List.mem_cons_self)
       have hrow : RowOK t inp.env (ctorRow np c) := RowOK.ctorRow hdf hf
       have hE' := hE.insert hins hrow
-      obtain ⟨hnone, -, hnames, hmap, hkeys⟩ := env_insert_rows hE.table hins
-      obtain ⟨hres, hn2, hm2, hk2, hsub2, hE2⟩ := ih iter1 { inp with env := e } res h hok _ hE' (fun c' hc' => by
+      obtain ⟨hnone, -, hnames, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
+      obtain ⟨hres, hn2, hm2, hk2, hi2, hsub2, hE2⟩ := ih iter1 { inp with env := e } res h hok _ hE' (fun c' hc' => by
         obtain ⟨⟨h1, h2, h3⟩, h4⟩ := hcs c' (by rw [hcons]; exact List.mem_cons_of_mem _ hc')
         exact ⟨⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩, h4⟩)
       rw [hcons, List.foldl_cons]
       refine ⟨by rw [hres], by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
-        fun n d hn => hsub2 n d ?_, hE2⟩
+        by rw [hi2]; exact hint, fun n d hn => hsub2 n d ?_, hE2⟩
       have hnone' : rows c.d.name = none := hnone
       have hne : n ≠ c.d.name := fun he => by rw [he, hnone'] at hn; cases hn
       exact (Function.update_of_ne hne _ rows).trans hn
@@ -477,7 +478,7 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
     (h : inductive.declare_constructors inp ctors np = ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hcs : ∀ c ∈ ctors.val, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows n = some d → (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c))) rows) n
         = some d) ∧
@@ -618,7 +619,7 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ i ∈ (sliceRest iter.fst).take (sliceRest iter.snd).length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       ∃ ds, List.Forall₂ (IndRow i0.params recursive names result) ((sliceRest iter.fst).zip (sliceRest iter.snd)) ds ∧
@@ -638,7 +639,7 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
     have ht : (sliceRest iter.fst).take (sliceRest iter.snd).length = [] := by
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz, ht]
-    exact ⟨rfl, rfl, rfl, rfl, (fun _ h => by cases h), [], .nil, (fun _ _ h => h), hE⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, (fun _ h => by cases h), [], .nil, (fun _ _ h => h), hE⟩
   · simp only at h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -696,12 +697,12 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
               identity := some a } := ⟨v3, a, hv3v, rfl⟩
         have hrow := RowOK.indRow hrowd (hfs i1 List.mem_cons_self) hres
         have hE' := hE.insert hins hrow
-        obtain ⟨hnone, -, hnames, hmap, hkeys⟩ := env_insert_rows hE.table hins
-        obtain ⟨hinp, hn2, hm2, hk2, hcs, ds, hds, hsub2, hE2⟩ := ih iter1 { inp with env := e } _ h inp' rfl _ hE' hres (fun i hi => by
+        obtain ⟨hnone, -, hnames, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
+        obtain ⟨hinp, hn2, hm2, hk2, hi2, hcs, ds, hds, hsub2, hE2⟩ := ih iter1 { inp with env := e } _ h inp' rfl _ hE' hres (fun i hi => by
           obtain ⟨h1, h2, h3⟩ := hfs i (List.mem_cons_of_mem _ hi)
           exact ⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩)
         refine ⟨by rw [hinp], by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
-          fun i hi => ?_, _ :: ds, by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds,
+          by rw [hi2]; exact hint, fun i hi => ?_, _ :: ds, by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds,
           fun n d hn => ?_, by simpa using hE2⟩
         swap
         · simp only [List.foldl_cons]
@@ -761,7 +762,8 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     (hE : EnvOK inp.t inp.env ctx rows) (hlw : InMemoryArenaWF inp.t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧ result.val < arenaLen inp.t.u.levels ∧
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
+      result.val < arenaLen inp.t.u.levels ∧
       (∀ i ∈ inds.val.take index_levels.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       ∃ ds, List.Forall₂ (IndRow i0.params recursive names result) (inds.val.zip index_levels.val) ds ∧
@@ -802,9 +804,9 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     have h' := Result.ok_injective h
     simp only [Prod.mk.injEq] at h'
     obtain ⟨-, rfl⟩ := h'
-    obtain ⟨hinp, hn, hm, hk, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_loop_ok inds ctors names recursive result hi0 _ inp _
+    obtain ⟨hinp, hn, hm, hk, hi, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_loop_ok inds ctors names recursive result hi0 _ inp _
       hs inp2 rfl rows hE hres (by simpa [sliceRest] using hfs)
-    exact ⟨hinp, hn, hm, hk, hres, by simpa [sliceRest] using hcs, ds, by simpa [sliceRest] using hds, hsub, hE2⟩
+    exact ⟨hinp, hn, hm, hk, hi, hres, by simpa [sliceRest] using hcs, ds, by simpa [sliceRest] using hds, hsub, hE2⟩
 
 #print axioms declare_checked_inductives_ok
 
@@ -1281,7 +1283,7 @@ theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 →
     (hE : EnvOK t inp.env ctx rows) (h : inductive.replace inp d = ok inp') (hrow : RowOK t inp.env d) :
     EnvOK t inp'.env ctx (Function.update rows d.name (some d)) ∧ inp' = { inp with env := inp'.env } := by
   obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed, hquot⟩ := hrow
-  obtain ⟨htab, hnames, hmap, -, -⟩ := replace_rows hE.table h
+  obtain ⟨htab, hnames, hmap, -, -, -⟩ := replace_rows hE.table h
   have hinp : inp' = { inp with env := inp'.env } := by
     unfold inductive.replace at h
     obtain ⟨⟨m1, back⟩, -, h⟩ := bind_eq_ok h
@@ -1341,7 +1343,7 @@ theorem install_rules_loop_ok {t : term.Terms} {ctx : synthetic.Context} :
       inductive.install_rules_loop iter inp = ok res →
       ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ sliceRest iter, RowOK t inp.env d) →
       res = { inp with env := res.env } ∧ res.env.names = inp.env.names ∧ res.env.name_map = inp.env.name_map ∧
-        res.env.name_keys = inp.env.name_keys ∧ EnvOK t res.env ctx ((sliceRest iter).foldl (fun r d => Function.update r d.name (some d)) rows) := by
+        res.env.name_keys = inp.env.name_keys ∧ res.env.name_intern = inp.env.name_intern ∧ EnvOK t res.env ctx ((sliceRest iter).foldl (fun r d => Function.update r d.name (some d)) rows) := by
   partial_induct inductive.install_rules_loop
   intro loop ih iter inp res h rows hE hrows
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -1356,7 +1358,7 @@ theorem install_rules_loop_ok {t : term.Terms} {ctx : synthetic.Context} :
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨rfl, rfl, rfl, rfl, hE⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, hE⟩
   | some d =>
     have hcons : sliceRest iter = d :: sliceRest iter1 := by
       cases hr : sliceRest iter with
@@ -1369,13 +1371,13 @@ theorem install_rules_loop_ok {t : term.Terms} {ctx : synthetic.Context} :
     obtain ⟨inp1, hrep, h⟩ := bind_eq_ok h
     have hrow := hrows d (by rw [hcons]; exact List.mem_cons_self)
     obtain ⟨hE1, hinp1⟩ := EnvOK.replace hE hrep hrow
-    obtain ⟨-, hnames, hmap, hkeys, -⟩ := replace_rows hE.table hrep
-    obtain ⟨hres, hn2, hm2, hk2, hE2⟩ := ih iter1 inp1 res h _ hE1 (fun d' hd' => by
+    obtain ⟨-, hnames, hmap, hkeys, hint, -⟩ := replace_rows hE.table hrep
+    obtain ⟨hres, hn2, hm2, hk2, hi2, hE2⟩ := ih iter1 inp1 res h _ hE1 (fun d' hd' => by
       obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hrows d' (by rw [hcons]; exact List.mem_cons_of_mem _ hd')
       exact ⟨h1, h2, h3, h4, h5, fun text hc ht => h6 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h7,
         h8⟩)
     rw [hcons, List.foldl_cons]
-    refine ⟨?_, by rw [hn2, hnames], by rw [hm2, hmap], by rw [hk2, hkeys], hE2⟩
+    refine ⟨?_, by rw [hn2, hnames], by rw [hm2, hmap], by rw [hk2, hkeys], by rw [hi2, hint], hE2⟩
     rw [hres, hinp1]
 
 /-- `inductive::install_rules` (`inductive.rs:1734-1739`): the full recursor rows replace their rule-free
@@ -1385,7 +1387,8 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
     (h : inductive.install_rules inp recs = ok inp') (hE : EnvOK t inp.env ctx rows)
     (hrows : ∀ d ∈ recs.val, RowOK t inp.env d) :
     inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧ nbe.Store.Insts.CoreDefaultDefault.default = ok inp'.checks ∧
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
+      nbe.Store.Insts.CoreDefaultDefault.default = ok inp'.checks ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) := by
   unfold inductive.install_rules at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
@@ -1394,8 +1397,8 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨inp1, hloop, h⟩ := bind_eq_ok h
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨hres, hn, hm, hk, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
-  exact ⟨by rw [hres], hn, hm, hk, hst, by simpa [sliceRest] using hE2⟩
+  obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
+  exact ⟨by rw [hres], hn, hm, hk, hi, hst, by simpa [sliceRest] using hE2⟩
 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
@@ -1403,6 +1406,7 @@ theorem declare_loop_frame :
       inductive.declare_loop iter inp = ok res → res.1 = .Ok () → ∀ rows, EnvRows inp.env rows →
         res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
           res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
+          res.2.env.name_intern = inp.env.name_intern ∧
           ∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ (sliceRest iter).map (·.name) := by
   partial_induct inductive.declare_loop
   intro loop ih iter inp res h hok rows hrows
@@ -1417,7 +1421,7 @@ theorem declare_loop_frame :
       | nil => rfl
       | cons _ _ => rw [hr] at hnx; simp at hnx
     rw [hnil]
-    exact ⟨rfl, rfl, rfl, rfl, fun _ _ _ h => by cases h⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ _ h => by cases h⟩
   | some d =>
     simp only at h
     obtain ⟨d1, hd1, hA⟩ := bind_eq_ok h
@@ -1429,13 +1433,14 @@ theorem declare_loop_frame :
     | Err _ => cases Result.ok_injective hB; cases hok
     | Ok u =>
       cases u
-      obtain ⟨hnone, htab, hn, hm, hk⟩ := env_insert_rows hrows hins
-      obtain ⟨h1, h2, h3, h4, h5⟩ := ih iter1 { inp with env := e } res hB hok _ htab
+      obtain ⟨hnone, htab, hn, hm, hk, hint⟩ := env_insert_rows hrows hins
+      obtain ⟨h1, h2, h3, h4, h4', h5⟩ := ih iter1 { inp with env := e } res hB hok _ htab
       have hcons : sliceRest iter = d :: sliceRest iter1 := by
         cases hr : sliceRest iter with
         | nil => rw [hr] at hnx; simp at hnx
         | cons x xs => rw [hr] at hnx hrest; simp at hnx; rw [hnx, hrest]; rfl
-      refine ⟨by rw [h1], by rw [h2]; exact hn, by rw [h3]; exact hm, by rw [h4]; exact hk, fun n d0 hn0 => ?_⟩
+      refine ⟨by rw [h1], by rw [h2]; exact hn, by rw [h3]; exact hm, by rw [h4]; exact hk, by rw [h4']; exact hint,
+        fun n d0 hn0 => ?_⟩
       have hne : n ≠ d.name := fun he => by rw [he, hnone] at hn0; cases hn0
       rw [hcons, List.map_cons, List.mem_cons, not_or]
       exact ⟨hne, h5 n d0 ((Function.update_of_ne hne _ rows).trans hn0)⟩
@@ -1447,15 +1452,15 @@ theorem declare_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.
     (h : inductive.declare inp decls = ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hrows : ∀ d ∈ decls.val, RowOK t inp.env d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ decls.val.map (·.name)) ∧
       EnvOK t inp'.env ctx (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows) := by
   unfold inductive.declare at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨h1, h2, h3, h4, h5⟩ := declare_loop_frame _ inp _ h rfl rows hE.table
-  exact ⟨h1, h2, h3, h4, by simpa [sliceRest] using h5, by simpa using declare_loop_envOK _ inp _ h rfl rows hE (by simpa using hrows)⟩
+  obtain ⟨h1, h2, h3, h4, h4', h5⟩ := declare_loop_frame _ inp _ h rfl rows hE.table
+  exact ⟨h1, h2, h3, h4, h4', by simpa [sliceRest] using h5, by simpa using declare_loop_envOK _ inp _ h rfl rows hE (by simpa using hrows)⟩
 
 #print axioms declare_ok
 

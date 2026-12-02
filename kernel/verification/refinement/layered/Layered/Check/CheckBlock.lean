@@ -48,7 +48,7 @@ theorem install_inductive_metadata_loop_ok (recursive reflexive : Bool) (nested 
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       res = { inp with env := res.env } ∧ res.env.names = inp.env.names ∧ res.env.name_map = inp.env.name_map ∧
-      res.env.name_keys = inp.env.name_keys ∧
+      res.env.name_keys = inp.env.name_keys ∧ res.env.name_intern = inp.env.name_intern ∧
       ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested result) ((sliceRest iter.fst).zip (sliceRest iter.snd)) ds ∧
         EnvOK t res.env ctx
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) := by
@@ -62,7 +62,7 @@ theorem install_inductive_metadata_loop_ok (recursive reflexive : Bool) (nested 
     have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz]
-    exact ⟨rfl, rfl, rfl, rfl, [], .nil, hE⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, [], .nil, hE⟩
   · simp only at h1
     obtain ⟨d, hd, h2⟩ := bind_eq_ok h1
     obtain ⟨v, hv, h3⟩ := bind_eq_ok h2
@@ -82,11 +82,11 @@ theorem install_inductive_metadata_loop_ok (recursive reflexive : Bool) (nested 
           identity := some a } := ⟨a, rfl⟩
     have hrow := RowOK.metaRow hrowd (hfs i1 List.mem_cons_self) hres
     obtain ⟨hE1, hinp1⟩ := EnvOK.replace hE hrep hrow
-    obtain ⟨-, hnames, hmap, hkeys, -⟩ := replace_rows hE.table hrep
-    obtain ⟨hres', hn2, hm2, hk2, ds, hds, hE2⟩ := ih iter1 inp1 res h6 _ hE1 hres (fun i hi => by
+    obtain ⟨-, hnames, hmap, hkeys, hint, -⟩ := replace_rows hE.table hrep
+    obtain ⟨hres', hn2, hm2, hk2, hi2, ds, hds, hE2⟩ := ih iter1 inp1 res h6 _ hE1 hres (fun i hi => by
       obtain ⟨h1, h2, h3⟩ := hfs i (List.mem_cons_of_mem _ hi)
       exact ⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩)
-    refine ⟨by rw [hres', hinp1], by rw [hn2, hnames], by rw [hm2, hmap], by rw [hk2, hkeys], _ :: ds,
+    refine ⟨by rw [hres', hinp1], by rw [hn2, hnames], by rw [hm2, hmap], by rw [hk2, hkeys], by rw [hi2, hint], _ :: ds,
       by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds, by simpa using hE2⟩
 
 /-- `inductive::install_inductive_metadata` (`inductive.rs:2925-2955`): the formers' rows are replaced by
@@ -99,7 +99,7 @@ theorem install_inductive_metadata_ok {t : term.Terms} {ctx : synthetic.Context}
     (hfs : ∀ i ∈ inds.val, DeclFacts t inp.env i.d) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
-      ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested result) (inds.val.zip index_levels.val) ds ∧
+      inp'.env.name_intern = inp.env.name_intern ∧ ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested result) (inds.val.zip index_levels.val) ds ∧
         EnvOK t inp'.env ctx
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) := by
   unfold inductive.install_inductive_metadata at h
@@ -110,10 +110,10 @@ theorem install_inductive_metadata_ok {t : term.Terms} {ctx : synthetic.Context}
   simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
   cases Result.ok_injective hiter
-  obtain ⟨hinp, hn, hm, hk, ds, hds, hE2⟩ :=
+  obtain ⟨hinp, hn, hm, hk, hi, ds, hds, hE2⟩ :=
     install_inductive_metadata_loop_ok recursive reflexive nested result _ inp inp' h2 rows hE hres
       (by simpa [sliceRest] using hfs)
-  exact ⟨hinp, hn, hm, hk, ds, by simpa [sliceRest] using hds, hE2⟩
+  exact ⟨hinp, hn, hm, hk, hi, ds, by simpa [sliceRest] using hds, hE2⟩
 
 #print axioms install_inductive_metadata_ok
 
@@ -627,7 +627,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRN : RecursorNamesFra
     exact ⟨hnn, hgi, hev2, hxN2, hxL2, hok2, hlw2, hinst2,
       by rw [hev2]; exact hE3.grow hxN2 hlwI.mem hlw2.mem hxL2, by rw [hev2]; exact hK3, by rw [hev2]; exact hst2,
       by rw [hev2]; exact hnt3 hnt1⟩
-  · obtain ⟨hinp5, hn5, -, -, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
+  · obtain ⟨hinp5, hn5, -, -, -, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
       (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
     rw [vec_deref_val, vec_deref_val] at hds
     obtain ⟨hev6, -⟩ := validate_all_safe hval' hE5.table hE5.namesWF

@@ -19,14 +19,15 @@ namespace Layered.Check
 theorem replace_rows {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (h : EnvRows inp.env rows) (hr : inductive.replace inp d = ok inp') :
     EnvRows inp'.env (Function.update rows d.name (some d)) ∧ inp'.env.names = inp.env.names ∧
-      inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧ inp'.t = inp.t := by
+      inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
+      inp'.env.name_intern = inp.env.name_intern ∧ inp'.t = inp.t := by
   unfold inductive.replace at hr
   obtain ⟨⟨m1, back⟩, hdm, hr⟩ := bind_eq_ok hr
   simp only [lift, alloc.sync.Arc.new, bind_ok] at hr
   obtain ⟨m2, hins, hr⟩ := bind_eq_ok hr
   cases Result.ok_injective hr
-  obtain ⟨h1, h2, h3, h4⟩ := decls_insert_rows h hdm rfl rfl rfl rfl hins
-  exact ⟨h1, h2, h3, h4, rfl⟩
+  obtain ⟨h1, h2, h3, h4, h5⟩ := decls_insert_rows h hdm rfl rfl rfl rfl rfl hins
+  exact ⟨h1, h2, h3, h4, h5, rfl⟩
 
 /-- Rows are read off the declaration map once the checking tables are dropped. -/
 theorem EnvRows.restore {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (h : EnvRows ev rows)
