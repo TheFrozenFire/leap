@@ -1977,11 +1977,13 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, const_refs.iter().copied(), &v);
     let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
     let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
+    let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
+    let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable };
+        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone() };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section)?;
     if regions.is_some() {
-        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, ir_immutable)?;
+        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, ir_immutable, ir_exts, ir_decls)?;
     }
     cx.export.add(m.to_string(), parse);
     Ok(())
@@ -2285,11 +2287,13 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, consts.iter().copied(), visibility);
     let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
     let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
+    let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
+    let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone() };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel)?;
     if regions.is_some() {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, ir_immutable)?;
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, ir_immutable, ir_exts, ir_decls)?;
     }
     Ok(())
 }
