@@ -791,4 +791,35 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
 
 #print axioms dep_for_ok
 
+
+/-! ### Without job recording -/
+
+/-- A node the plain dependency walk has reached. -/
+def MarkedB (deps : alloc.vec.Vec Bool) (u : U32) : Prop := deps.val[u.val]? = some true
+
+/-- Every reached node is pending in the worklist, or names only declared constants and has all its
+children reached. -/
+def ClosedB (inp : parse.Input) (nodes : Nat → Option expr_ast.Node) (deps : alloc.vec.Vec Bool)
+    (todo : List U32) : Prop :=
+  ∀ u x, MarkedB deps u → nodes u.val = some x →
+    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, Declared inp n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)
+
+/-- With nothing pending, a reached node names only declared constants at and below it. -/
+theorem ClosedB.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : alloc.vec.Vec Bool}
+    (h : ClosedB inp nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
+    MarkedB deps u → Declared inp n := by
+  induction hr with
+  | here hx hn =>
+    intro hm
+    rcases h _ _ hm hx with hm' | hm'
+    · cases hm'
+    · exact hm'.1 _ hn
+  | child hx hc _ ih =>
+    intro hm
+    rcases h _ _ hm hx with hm' | hm'
+    · cases hm'
+    · exact ih (hm'.2 _ hc)
+
+#print axioms ClosedB.reach
+
 end Layered.Check
