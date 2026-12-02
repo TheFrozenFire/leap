@@ -1,17 +1,14 @@
 import Layered.Check.FamAxBridge
 import Layered.Check.QuoteInv
-import Layered.Check.CheckSoundness
-import Layered.Check.Positive
-import Layered.Check.RecursorRule
+import Layered.Nbe.Sound.DerivesSound
 import Metalean.SetSemantics.Consistency.Extension
 
 /-!
 # Metalean Soundness Bridges for Inductive Declaration Admission
 
-Connects the outer physical checker certificates (`Layered.Check.QuoteInv`,
-`Layered.Check.Positive`, `Layered.Check.RecursorRule`), the 177-rule Route L soundness theorem
-(`Layered.Nbe.Sound.derives_sound`), and the family-only axiom elimination theorem
-(`Layered.Check.FamAxBridge`) to `Metalean` inductive block admission (`InductiveBlockWF`,
+Connects the outer physical checker certificates (`Layered.Check.QuoteInv`), the 177-rule Route L
+soundness theorem (`Layered.Nbe.Sound.derives_sound`), and the family-only axiom elimination
+theorem (`Layered.Check.FamAxBridge`) to `Metalean` inductive block admission (`InductiveBlockWF`,
 `EnvWF.snoc`, `Entry.SetSupported`, `Extend.setSupported`, head specifications, and ι-rules):
 
 1. **Open-context `Replays` & `WhnfCert` soundness** (`replays_infer_sort_sound`,
@@ -20,13 +17,14 @@ Connects the outer physical checker certificates (`Layered.Check.QuoteInv`,
    `(Γ, ρ, Ξ, φ, sub)` directly into `Metalean` typing and `TypeEq` / `Defeq` derivations.
 2. **Family-axiom world → `InductiveBlockWF` & `EnvWF` admission**
    (`inductiveBlockWF_of_famAx`, `inductiveBlockWF_ordinary`, `envWF_snoc_inductive_of_famAx`,
-   `famAx_replays_to_noRec`, `famAx_whnfCert_to_typeEqNoRec`): converts constructor recursive-field
-   and nested auxiliary-sort obligations checked in the family-only axiom environment
-   `famAxEnv E₀ I.params I.indices I.level` directly into `DefeqNoRec` / `TypeEqNoRec` /
-   `TeleWFNoRec`, producing `InductiveBlockWF E₀ I` and `EnvWF (E₀.snoc (.inductive I))`.
-3. **Universe, elimination, structure, K-like, and set-model support bridges**
+   `famAx_whnfCert_to_typeEqNoRec`): converts constructor recursive-field and nested auxiliary-sort
+   obligations checked in `famAxEnv E₀ I.params I.indices I.level` into `DefeqNoRec` /
+   `TypeEqNoRec` / `TeleWFNoRec` (bridging β-saturation of `famIndTerm` and `CtxEquivNoRec` /
+   `TeleEquivNoRec` transport for parametric and indexed nested inductives), producing
+   `InductiveBlockWF E₀ I` and `EnvWF (E₀.snoc (.inductive I))`.
+3. **Universe, elimination, structure, subsingleton, and set-model support bridges**
    (`levelOK_of_le`, `largeElim_of_one_le`, `largeElim_of_subsingleton`,
-   `recAllowed_of_largeElim`, `subsingleton_of_zero_ctors`, `subsingleton_of_k_like`,
+   `recAllowed_of_largeElim`, `subsingleton_of_zero_ctors`, `subsingleton_of_checks`,
    `isStructure_of_checks`, `setSmall_of_ordinary`, `setSupported_of_ordinary`,
    `setSupported_of_nested`, `model_extend_inductive`).
 4. **Post-admission former, constructor (canonical and permuted), recursor, and ι-rule typing**
@@ -172,7 +170,7 @@ theorem checker_defeq_sound {W : World} {g : GenContextC} {T : LocalTable}
     (hptB : ExprProjTeleOK L.E L.B L.nodes b b')
     (htyA : L.E[Γ] ⊢ a'.subst sub : Ta)
     (htyB : L.E[Γ] ⊢ b'.subst sub : Tb) :
-    (L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Ta) ∨
+    (L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Ta) ∧
     (L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Tb) := by
   let Δ' : Ctx := { Δ with locals := T Δ.context }
   have hMA : MotiveEval W g Δ' CEnv.empty a va := derives_sound hkm hEvA.derives_current
@@ -227,13 +225,15 @@ theorem checker_defeq_sound {W : World} {g : GenContextC} {T : LocalTable}
       hraRep hrbRep hEqA.right hEqB.right
     have hEqB' : L.E[Γ] ⊢ b'.subst sub ≡ rb : Ta :=
       (Defeq.retype L.hE hΓ hEqB.symm hrab.right).symm
-    exact .inl ((hEqA.trans hrab).trans hEqB'.symm)
+    have hAtTa : L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Ta := (hEqA.trans hrab).trans hEqB'.symm
+    exact ⟨hAtTa, (Defeq.retype L.hE hΓ hAtTa.symm htyB).symm⟩
   · have hMC : MotiveConv W g Δ' vb va := derives_sound hkm hdBA
     have hrba : L.E[Γ] ⊢ rb ≡ ra : Tb := hMC L hL_ba d Γ ρ rb ra Tb Ta hΓ hβ hLoc hvbB hvaB
       hrbRep hraRep hEqB.right hEqA.right
     have hEqA' : L.E[Γ] ⊢ a'.subst sub ≡ ra : Tb :=
       (Defeq.retype L.hE hΓ hEqA.symm hrba.right).symm
-    exact .inr ((hEqA'.trans hrba.symm).trans hEqB.symm)
+    have hAtTb : L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Tb := (hEqA'.trans hrba.symm).trans hEqB.symm
+    exact ⟨Defeq.retype L.hE hΓ hAtTb htyA, hAtTb⟩
 
 /-- **Open-context `WhnfCert` soundness:** any `WhnfCert W T Δ e w` (produced by
 `Checker::certify` / `Checker::whnf`) certifies that `e` and `w` denote well-formed `Metalean`
@@ -280,10 +280,7 @@ theorem whnfCert_sound {W : World} {g : GenContextC} {T : LocalTable}
       hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree havW
   have hEq := checker_defeq_sound hkm hEvE hEvW hConv L hL d Γ ρ Ξ φ sub e' w' (.sort lve) (.sort lvw)
     hΓ hSubTy hβ hLoc.2 hFree.1 havE havW hdenE hptE hdenW hptW htyE htyW
-  refine ⟨lve, lvw, e', w', hdenE, hptE, hdenW, hptW, htyE, htyW, ?_⟩
-  rcases hEq with h | h
-  · exact .single ⟨lve, h⟩
-  · exact .single ⟨lvw, h⟩
+  exact ⟨lve, lvw, e', w', hdenE, hptE, hdenW, hptW, htyE, htyW, .single ⟨lve, hEq.1⟩⟩
 
 /-- Direct bridge for `checker_whnf_ok`'s disjunction `w = e ∨ WhnfCert W T Δ e w`: given an
 already-typed denotation `e'` of `e`, produces a typed denotation `w'` of `w` with `TypeEq`. -/
@@ -336,13 +333,14 @@ theorem whnf_or_cert_sound {W : World} {g : GenContextC} {T : LocalTable}
 /-! ### 2. Family-Axiom World → `InductiveBlockWF` & `EnvWF` Admission -/
 
 /-- **Complete inductive block admission from the family-only axiom world:**
-constructs `InductiveBlockWF E₀ I` (both non-nested and nested blocks) when:
+constructs `InductiveBlockWF E₀ I` (both non-nested and parametric/indexed nested blocks) when:
 - parameters, indices, ordinary fields, recursive-field telescopes, and constructor target indices
   are well-formed in the predecessor environment `E₀`;
 - recursive-field indices and nested auxiliary-sort certificates (`params`, `ihTele`, `ihIndices`,
   `ihConv`) are checked in the pure-Metalean family-only axiom environment
-  `famAxEnv E₀ I.params I.indices I.level` (with `substFamAx E₀ I` translating them into
-  `DefeqNoRec` / `TypeEqNoRec` / `TeleWFNoRec` via `FamAxBridge`). -/
+  `famAxEnv E₀ I.params I.indices I.level`, and bridged to canonical `.ind .here` targets via
+  `DefeqNoRec` / `TypeEqNoRec` / `CtxEquivNoRec` / `TeleEquivNoRec` (discharged for parametric
+  and indexed nested inductives by `famIndTerm_apps_defeqNoRec`). -/
 theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
     (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
@@ -355,12 +353,18 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
         ((I.ctors s c).recursive f).tele)
     (hrecIdx : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
       (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))),
+      let Γ_rec := ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
+        (Sigs.Prefix.step (sig := .inductive ι) .refl)
+      let targetTy := (E₀.snoc (.inductive I)).allIndexType .here Level.param
+        ((ι.ctors s c).recursiveTarget f) (fun p => .var ⟨p.val, by omega⟩)
+        ((I.ctors s c).recursive f).indices i
       ∃ (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
           (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
-        substFamAx E₀ I idxFam = ((I.ctors s c).recursive f).indices i ∧
-        substFamAx E₀ I tyFam =
-          (E₀.snoc (.inductive I)).allIndexType .here Level.param ((ι.ctors s c).recursiveTarget f)
-            (fun p => .var ⟨p.val, by omega⟩) ((I.ctors s c).recursive f).indices i ∧
+        (substFamAx E₀ I idxFam = ((I.ctors s c).recursive f).indices i ∨
+          DefeqNoRec E₀ I Γ_rec (substFamAx E₀ I idxFam) (((I.ctors s c).recursive f).indices i)
+            (substFamAx E₀ I tyFam)) ∧
+        (substFamAx E₀ I tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_rec (substFamAx E₀ I tyFam) targetTy) ∧
         Defeq (famAxEnv E₀ I.params I.indices I.level)
           (((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
             (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
@@ -371,42 +375,51 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
     (hauxRel : ∀ a : Fin ι.nnested, 0 < ι.auxNctors a →
       I.level ≤ I.level.imax ((E₀.get (I.auxSorts a).head).block.level{(I.auxSorts a).levels}))
     (hauxParams : ∀ (a : Fin ι.nnested) (q : Fin (I.auxSorts a).containerSig.nparams),
+      let Γ_p := I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)
+      let targetTy := ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+        (I.auxSorts a).levels (I.auxSorts a).params q
       ∃ (pFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels ι.nparams),
-        substFamAx E₀ I pFam = (I.auxSorts a).params q ∧
-        substFamAx E₀ I tyFam =
-          ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
-            (I.auxSorts a).levels (I.auxSorts a).params q ∧
+        (substFamAx E₀ I pFam = (I.auxSorts a).params q ∨
+          DefeqNoRec E₀ I Γ_p (substFamAx E₀ I pFam) ((I.auxSorts a).params q)
+            (substFamAx E₀ I tyFam)) ∧
+        (substFamAx E₀ I tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_p (substFamAx E₀ I tyFam) targetTy) ∧
         Defeq (famAxEnv E₀ I.params I.indices I.level)
           (I.params.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
           pFam pFam tyFam)
     (hauxIhTele : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs),
+      let Γ_F := I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
+        (E₀.snoc (.inductive I)).allFieldTele .here Level.param .var (.inr a) c
       ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels 0
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields))
         (ihTeleFam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields)
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields +
             (ι.auxCtors a c).ihArity f)),
-        substFamAxCtx E₀ I Γ_fam =
-          I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
-            (E₀.snoc (.inductive I)).allFieldTele .here Level.param .var (.inr a) c ∧
-        substFamAxCtx E₀ I ihTeleFam = ((I.auxSorts a).ctors c).ihTele f ∧
+        CtxEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam) Γ_F ∧
+        TeleEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam)
+          (substFamAxCtx E₀ I ihTeleFam) (((I.auxSorts a).ctors c).ihTele f) ∧
         TeleWF (famAxEnv E₀ I.params I.indices I.level) (fun _ => True) Γ_fam ihTeleFam)
     (hauxIhIdx : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs)
       (i : Fin (ι.allNindices ((ι.auxCtors a c).ihTarget f))),
+      let Γ_I := (I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
+        (E₀.snoc (.inductive I)).allFieldTele .here Level.param .var (.inr a) c) ++
+        ((I.auxSorts a).ctors c).ihTele f
+      let targetTy := (E₀.snoc (.inductive I)).allIndexType .here Level.param
+        ((ι.auxCtors a c).ihTarget f) (fun p => .var ⟨p.val, by omega⟩)
+        (((I.auxSorts a).ctors c).ihIndices f) i
       ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels 0
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields +
             (ι.auxCtors a c).ihArity f))
         (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields +
             (ι.auxCtors a c).ihArity f)),
-        substFamAxCtx E₀ I Γ_fam =
-          (I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
-            (E₀.snoc (.inductive I)).allFieldTele .here Level.param .var (.inr a) c) ++
-            ((I.auxSorts a).ctors c).ihTele f ∧
-        substFamAx E₀ I idxFam = ((I.auxSorts a).ctors c).ihIndices f i ∧
-        substFamAx E₀ I tyFam =
-          (E₀.snoc (.inductive I)).allIndexType .here Level.param ((ι.auxCtors a c).ihTarget f)
-            (fun p => .var ⟨p.val, by omega⟩) (((I.auxSorts a).ctors c).ihIndices f) i ∧
+        CtxEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam) Γ_I ∧
+        (substFamAx E₀ I idxFam = ((I.auxSorts a).ctors c).ihIndices f i ∨
+          DefeqNoRec E₀ I Γ_I (substFamAx E₀ I idxFam) (((I.auxSorts a).ctors c).ihIndices f i)
+            (substFamAx E₀ I tyFam)) ∧
+        (substFamAx E₀ I tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_I (substFamAx E₀ I tyFam) targetTy) ∧
         Defeq (famAxEnv E₀ I.params I.indices I.level) Γ_fam idxFam idxFam tyFam)
     (hauxIhConv : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs),
       let E' := E₀.snoc (.inductive I)
@@ -414,18 +427,20 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
         E'.allFieldTele .here Level.param .var (.inr a) c
       let ac := (I.auxSorts a).ctors c
       let j := (ι.auxCtors a c).ihFieldPos f
+      let lhsTarget := Metalean.Ctx.get ⟨ι.nparams + j.val,
+        by dsimp [IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩ Γ_F
+      let rhsTarget := Metalean.Ctx.pi ((E'.get .here).block.sortType .here
+        ((ι.auxCtors a c).ihTarget f) Level.param (fun p => .var ⟨p.val, by omega⟩) (ac.ihIndices f))
+        (ac.ihTele f)
       ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels 0
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields))
         (lhsFam rhsFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields)),
-        substFamAxCtx E₀ I Γ_fam = Γ_F ∧
-        substFamAx E₀ I lhsFam =
-          Metalean.Ctx.get ⟨ι.nparams + j.val,
-            by dsimp [IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩ Γ_F ∧
-        substFamAx E₀ I rhsFam =
-          Metalean.Ctx.pi ((E'.get .here).block.sortType .here ((ι.auxCtors a c).ihTarget f)
-            Level.param (fun p => .var ⟨p.val, by omega⟩) (ac.ihIndices f))
-            (ac.ihTele f) ∧
+        CtxEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam) Γ_F ∧
+        (substFamAx E₀ I lhsFam = lhsTarget ∨
+          TypeEqNoRec E₀ I Γ_F lhsTarget (substFamAx E₀ I lhsFam)) ∧
+        (substFamAx E₀ I rhsFam = rhsTarget ∨
+          TypeEqNoRec E₀ I Γ_F (substFamAx E₀ I rhsFam) rhsTarget) ∧
         TypeEq (famAxEnv E₀ I.params I.indices I.level) Γ_fam lhsFam rhsFam) :
     InductiveBlockWF E₀ I where
   params := hp
@@ -437,32 +452,57 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
           indices := fun i => by
             obtain ⟨idxFam, tyFam, hidx, hty, hd⟩ := hrecIdx s c f i
             have hnr := famAx_to_noRec hp hi hd
-            rw [substFamAxCtx_of_prefix, hidx, hty] at hnr
-            exact hnr }
+            rw [substFamAxCtx_of_prefix] at hnr
+            rcases hidx with hEq | hDef
+            · rw [hEq] at hnr
+              rcases hty with hTyEq | hTeq
+              · rwa [hTyEq] at hnr
+              · exact typeEqNoRec_retype hTeq hnr
+            · rcases hty with hTyEq | hTeq
+              · rw [hTyEq] at hDef; exact hDef.right
+              · exact typeEqNoRec_retype hTeq hDef.right }
       targetIndices := htgt s c }
   auxSorts := fun a =>
     { relevance := hauxRel a
       params := fun q => by
         obtain ⟨pFam, tyFam, hpEq, htyEq, hd⟩ := hauxParams a q
         have hnr := famAx_to_noRec hp hi hd
-        rw [substFamAxCtx_of_prefix, hpEq, htyEq] at hnr
-        exact hnr
+        rw [substFamAxCtx_of_prefix] at hnr
+        rcases hpEq with hEq | hDef
+        · rw [hEq] at hnr
+          rcases htyEq with hTyEq | hTeq
+          · rwa [hTyEq] at hnr
+          · exact typeEqNoRec_retype hTeq hnr
+        · rcases htyEq with hTyEq | hTeq
+          · rw [hTyEq] at hDef; exact hDef.right
+          · exact typeEqNoRec_retype hTeq hDef.right
       ctors := fun c =>
         { ihTele := fun f => by
             obtain ⟨Γ_fam, ihTeleFam, hΓEq, hTeleEq, htwf⟩ := hauxIhTele a c f
-            have hnr := famAx_to_teleWFNoRec hp hi htwf
-            rw [hΓEq, hTeleEq] at hnr
-            exact hnr
+            exact teleWFNoRec_of_teleEquiv hΓEq hTeleEq (famAx_to_teleWFNoRec hp hi htwf)
           ihIndices := fun f i => by
             obtain ⟨Γ_fam, idxFam, tyFam, hΓEq, hidx, hty, hd⟩ := hauxIhIdx a c f i
-            have hnr := famAx_to_noRec hp hi hd
-            rw [hΓEq, hidx, hty] at hnr
-            exact hnr
+            have hnr := defeqNoRec_ctxEquiv hΓEq (famAx_to_noRec hp hi hd)
+            rcases hidx with hEq | hDef
+            · rw [hEq] at hnr
+              rcases hty with hTyEq | hTeq
+              · rwa [hTyEq] at hnr
+              · exact typeEqNoRec_retype hTeq hnr
+            · rcases hty with hTyEq | hTeq
+              · rw [hTyEq] at hDef; exact hDef.right
+              · exact typeEqNoRec_retype hTeq hDef.right
           ihConv := fun f => by
             obtain ⟨Γ_fam, lhsFam, rhsFam, hΓEq, hlhs, hrhs, hteq⟩ := hauxIhConv a c f
-            have hnr := famAx_to_typeEqNoRec hp hi hteq
-            rw [hΓEq, hlhs, hrhs] at hnr
-            exact hnr } }
+            have hnr := typeEqNoRec_ctxEquiv hΓEq (famAx_to_typeEqNoRec hp hi hteq)
+            rcases hlhs with hEq | hL
+            · rw [hEq] at hnr
+              rcases hrhs with hREq | hR
+              · rwa [hREq] at hnr
+              · exact typeEqNoRec_trans hnr hR
+            · have h1 := typeEqNoRec_trans hL hnr
+              rcases hrhs with hREq | hR
+              · rwa [hREq] at h1
+              · exact typeEqNoRec_trans h1 hR } }
 
 /-- Specialized admission theorem for non-nested (`ι.nnested = 0`) inductive blocks: discharges
 all `auxSorts` obligations automatically via `Fin.elim0`. -/
@@ -478,12 +518,18 @@ theorem inductiveBlockWF_ordinary {ζ₀ : Sigs} {ι : IndSig}
         ((I.ctors s c).recursive f).tele)
     (hrecIdx : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
       (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))),
+      let Γ_rec := ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
+        (Sigs.Prefix.step (sig := .inductive ι) .refl)
+      let targetTy := (E₀.snoc (.inductive I)).allIndexType .here Level.param
+        ((ι.ctors s c).recursiveTarget f) (fun p => .var ⟨p.val, by omega⟩)
+        ((I.ctors s c).recursive f).indices i
       ∃ (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
           (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
-        substFamAx E₀ I idxFam = ((I.ctors s c).recursive f).indices i ∧
-        substFamAx E₀ I tyFam =
-          (E₀.snoc (.inductive I)).allIndexType .here Level.param ((ι.ctors s c).recursiveTarget f)
-            (fun p => .var ⟨p.val, by omega⟩) ((I.ctors s c).recursive f).indices i ∧
+        (substFamAx E₀ I idxFam = ((I.ctors s c).recursive f).indices i ∨
+          DefeqNoRec E₀ I Γ_rec (substFamAx E₀ I idxFam) (((I.ctors s c).recursive f).indices i)
+            (substFamAx E₀ I tyFam)) ∧
+        (substFamAx E₀ I tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_rec (substFamAx E₀ I tyFam) targetTy) ∧
         Defeq (famAxEnv E₀ I.params I.indices I.level)
           (((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
             (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
@@ -599,11 +645,11 @@ theorem subsingleton_of_zero_ctors {ζ : Sigs} {ι : IndSig} {I : Inductive ζ �
     (fun s c => Fin.elim0 (c.cast (hempty s)))
     (fun s c => Fin.elim0 (c.cast (hempty s)))
 
-/-- K-like / subsingleton criterion (matching `inductive.rs` Prop subsingleton check):
-a non-nested block with at most 1 constructor per sort whose ordinary fields are in `Prop` or
-occur directly as target indices, and whose recursive fields (if any) only appear when
-`I.level = .zero`, satisfies `I.Subsingleton`. -/
-theorem subsingleton_of_k_like {ζ : Sigs} {ι : IndSig} {I : Inductive ζ ι}
+/-- Full Prop subsingleton elimination criterion (`Metalean.Inductive.Subsingleton`, covering
+`Eq`, `And`, `Acc`, and 0-field K-like inductives alike): a non-nested block with at most 1
+constructor per sort whose ordinary fields live in `Prop` or occur directly as target indices, and
+whose recursive fields (if any) only appear when `I.level = .zero`, satisfies `I.Subsingleton`. -/
+theorem subsingleton_of_checks {ζ : Sigs} {ι : IndSig} {I : Inductive ζ ι}
     (h0 : ι.nnested = 0)
     (huniq : ∀ s : Fin ι.nsorts, ι.nctors s ≤ 1)
     (hord : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
@@ -616,10 +662,25 @@ theorem subsingleton_of_k_like {ζ : Sigs} {ι : IndSig} {I : Inductive ζ ι}
     (fun s c c' => Fin.ext (by have := huniq s; omega))
     (fun s c => ⟨hord s c, hrec s c⟩)
 
+/-- Helper discharging `IsStructure.projectable` for `Type _`-valued structures (`1 ≤ I.level`)
+or `Prop`-valued fields (`l = 0`). -/
+theorem projectable_of_one_le_or_prop {ℓ : Nat} {l u : Level ℓ}
+    (h : Level.one ≤ u ∨ l = .zero) : l ≤ Level.imax l u := by
+  rcases h with h1 | h0
+  · intro ν
+    have hpos : 1 ≤ u.eval ν := h1 ν
+    simp only [Level.eval_imax, Nat.imax]
+    split
+    · omega
+    · exact Nat.le_max_left _ _
+  · rw [h0]
+    intro ν
+    simp
+
 /-- Structure criterion (`Metalean.Inductive.IsStructure`, matching `inductive.rs` structure /
-projection eligibility, including mutual non-recursive blocks after STOP-4):
-unique constructor `c`, no nesting, no indices on `s`, no recursive fields in the block, and every
-field is projectable (`Level.one ≤ I.level` or the field is in `Prop`). -/
+projection eligibility, including mutual non-recursive blocks after STOP-4 and `Sort u`-polymorphic
+structures): unique constructor `c`, no nesting, no indices on `s`, no recursive fields in the
+block, and every field is projectable (`field.level ≤ imax field.level I.level`). -/
 theorem isStructure_of_checks {ζ : Sigs} {ι : IndSig} {I : Inductive ζ ι}
     {s : Fin ι.nsorts} (c : Fin (ι.nctors s))
     (huniq : ι.nctors s = 1)
@@ -627,23 +688,14 @@ theorem isStructure_of_checks {ζ : Sigs} {ι : IndSig} {I : Inductive ζ ι}
     (hnoIdx : ι.nindices s = 0)
     (hnoRec : ∀ s' c', (ι.ctors s' c').nrecFields = 0)
     (hproj : ∀ f : Fin (ι.ctors s c).nfields,
-      Level.one ≤ I.level ∨ ((I.ctors s c).ordinary f).level = .zero) :
+      ((I.ctors s c).ordinary f).level ≤
+        Level.imax ((I.ctors s c).ordinary f).level I.level) :
     I.IsStructure s c where
   ctor_unique := fun c' => Fin.ext (by omega)
   no_nested := h0
   no_indices := ⟨fun i => Fin.elim0 (i.cast hnoIdx)⟩
   no_recursive := fun s' c' => ⟨fun r => Fin.elim0 (r.cast (hnoRec s' c'))⟩
-  projectable := fun f => by
-    rcases hproj f with h1 | h0f
-    · intro ν
-      have hpos : 1 ≤ I.level.eval ν := h1 ν
-      simp only [Level.eval_imax, Nat.imax]
-      split
-      · omega
-      · exact Nat.le_max_left _ _
-    · rw [h0f]
-      intro ν
-      simp
+  projectable := hproj
 
 /-- Ordinary non-nested smallness (`Inductive.SetSmall`) from universe bounds on ordinary fields
 and predecessor-scoped recursive fields. -/
@@ -840,10 +892,18 @@ theorem admitted_auxIota_sound {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {
     (hB.auxIotaRhs_hasType a c hallow hΓ hps hms hmins hfds hrecFds)
 
 #print axioms replays_infer_sort_sound
+#print axioms checker_defeq_sound
 #print axioms whnfCert_sound
 #print axioms whnf_or_cert_sound
 #print axioms inductiveBlockWF_of_famAx
+#print axioms inductiveBlockWF_ordinary
+#print axioms envWF_snoc_inductive_of_famAx
 #print axioms famAx_whnfCert_to_typeEqNoRec
+#print axioms subsingleton_of_checks
+#print axioms isStructure_of_checks
+#print axioms model_extend_inductive
+#print axioms admitted_ind_hasType
+#print axioms admitted_canonCtor_hasType
 #print axioms admitted_ctor_hasType
 #print axioms admitted_recr_hasType
 #print axioms admitted_iota_sound
