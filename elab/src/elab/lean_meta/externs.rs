@@ -3,7 +3,8 @@
 //! here only, as the host's functions.
 use super::{MetaHost, boundary, env};
 use crate::core::Core;
-use lean_rt::externs::{Extern, Model, t};
+use lean_rt::externs::{Extern, Model, t, ts};
+use lean_rt::overrides;
 use lean_rt::interp::{Own, Rt};
 
 /// The meta layer's externs, by Lean constant.
@@ -26,10 +27,10 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_expr_instantiate_rev_range", "Lean.Expr.instantiateRevRange", Opaque, boundary::instantiate_rev_range::<C>()),
         t("lean_expr_lift_loose_bvars", "Lean.Expr.liftLooseBVars", Opaque, boundary::lift_loose::<C>()),
         t("lean_expr_lower_loose_bvars", "Lean.Expr.lowerLooseBVars", Opaque, boundary::lower_loose::<C>()),
-        t("lean_expr_lt", "Lean.Expr.lt", Opaque, boundary::expr_lt::<C>()),
+        ts::<overrides::ExprLt, _>("lean_expr_lt", Opaque, boundary::expr_lt::<C>),
         t("lean_expr_mk_app_data", "Lean.Expr.mkAppData", Opaque, boundary::mk_app_data::<C>()),
         t("lean_expr_mk_data", "Lean.Expr.mkData", Opaque, boundary::mk_data::<C>()),
-        t("lean_expr_quick_lt", "Lean.Expr.quickLt", Opaque, boundary::expr_quick_lt::<C>()),
+        ts::<overrides::ExprQuickLt, _>("lean_expr_quick_lt", Opaque, boundary::expr_quick_lt::<C>),
         t("lean_replace_expr", "Lean.Expr.replaceImpl", Opaque, boundary::replace::<C>()),
         t("lean_kernel_check", "Lean.Kernel.check", Opaque, env::kernel_check::<C>()),
         t("lean_kernel_whnf", "Lean.Kernel.whnf", Opaque, env::kernel_whnf::<C>()),
@@ -38,7 +39,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_elab_add_decl_without_checking", "_private.Lean.Environment.0.Lean.Environment.addDeclWithoutChecking", Opaque, env::add_decl_without_checking::<C>()),
         t("lean_add_decl", "Lean.Kernel.Environment.addDeclCore", Opaque, env::kernel_add_decl::<C>()),
         t("lean_add_decl_without_checking", "Lean.Kernel.Environment.addDeclWithoutChecking", Opaque, env::kernel_add_decl_without_checking::<C>()),
-        t("lean_level_eq", "Lean.Level.beq", Opaque, boundary::level_beq::<C>()),
+        ts::<overrides::LevelBeq, _>("lean_level_eq", Opaque, boundary::level_beq::<C>),
         t("lean_mk_cases_on", "Lean.mkCasesOnImp", Opaque, env::mk_cases_on_imp::<C>()),
         t("lean_level_mk_data", "Lean.Level.mkData", Opaque, boundary::level_mk_data::<C>()),
         t("lean_infer_type", "Lean.Meta.inferType", Opaque, boundary::infer_type::<C>()),

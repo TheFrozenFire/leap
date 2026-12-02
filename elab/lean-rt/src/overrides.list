@@ -1,0 +1,3 @@
+Lean.Expr.lt as ExprLt
+Lean.Expr.quickLt as ExprQuickLt
+Lean.Level.beq as LevelBeq

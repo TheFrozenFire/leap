@@ -1809,15 +1809,6 @@ pub(super) fn eqv_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn equal_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, true)
 }
-pub(super) fn expr_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::lt(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, false)? as u64)
-}
-pub(super) fn expr_quick_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::lt(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, true)? as u64)
-}
-pub(super) fn level_beq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::level_eq(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() })? as u64)
-}
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = a[0] as O;
@@ -3451,9 +3442,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.lt (a : @&) (b : @&)`.
-    pub(super) fn expr_lt[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        expr_lt_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.lt`.
+    pub(super) fn expr_lt[C: Core](rt: H<C>) for lean_rt::overrides::ExprLt => (x, y) -> bool {
+        terms::lt(rt, x, y, false)
     }
 }
 
@@ -3472,9 +3463,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.quickLt (a : @&) (b : @&)`.
-    pub(super) fn expr_quick_lt[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        expr_quick_lt_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.quickLt`.
+    pub(super) fn expr_quick_lt[C: Core](rt: H<C>) for lean_rt::overrides::ExprQuickLt => (x, y) -> bool {
+        terms::lt(rt, x, y, true)
     }
 }
 
@@ -3486,9 +3477,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Level.beq (a : @&) (b : @&)`.
-    pub(super) fn level_beq[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        level_beq_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Level.beq`.
+    pub(super) fn level_beq[C: Core](rt: H<C>) for lean_rt::overrides::LevelBeq => (x, y) -> bool {
+        terms::level_eq(rt, x, y)
     }
 }
 
