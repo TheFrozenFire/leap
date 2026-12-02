@@ -401,4 +401,145 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
 
 #print axioms intern_name_tables
 
+
+/-! ### Display texts and the known constants -/
+
+theorem strOfString_toStr {b : String} (hb : b.toByteArray.size ≤ U32.max) : StdModel.strOfString b = ok (toStr b) := by
+  obtain ⟨x, hx⟩ : ∃ x, StdModel.strOfString b = ok x := by
+    unfold StdModel.strOfString
+    dsimp only
+    split
+    · exact ⟨_, rfl⟩
+    · rename_i hh
+      have hp := Slice.property (toStr b)
+      rw [toStr_eq b hb] at hp
+      simp only [toStrOfLe, Slice.from_val, List.length_map] at hp hh
+      exact absurd hp hh
+  rw [hx, (strOfString_eq_toStr hx hb).mpr rfl]
+
+/-- Text decoding of a literal returns the literal. -/
+theorem stringOfStr_toStr {b R : String} (hb : b.toByteArray.size ≤ U32.max)
+    (h : StdModel.stringOfStr (toStr b) = ok R) : R = b :=
+  (strOfString_eq_toStr (strOfString_stringOfStr h) hb).mp rfl
+
+/-- Two texts encoding to the same small bytes are equal. -/
+theorem strOfString_inj {R S : String} {x : Str} (hS : S.toByteArray.size ≤ U32.max)
+    (hR : StdModel.strOfString R = ok x) (hS' : StdModel.strOfString S = ok x) : R = S :=
+  (strOfString_eq_toStr hR hS).mp ((strOfString_eq_toStr hS' hS).mpr rfl)
+
+/-- The texts `synthetic::known` resolves (`synthetic.rs:107-113`). -/
+def knownTexts : List String :=
+  ["Nat", "Nat.zero", "Nat.succ", "String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil",
+    "List.cons", "Bool.true", "Bool.false", "eagerReduce", "And"]
+
+theorem known_call_eq {ev ev' : env.Environment} {t : Str} (h : nameGet ev' t = nameGet ev t) :
+    synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev' t =
+      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev t := by
+  unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call env.Environment.impl.name_map
+  unfold nameGet at h
+  simp only [bind_ok]
+  rw [h]
+
+/-- The known constants of an environment depend only on the lookups of the known texts. -/
+theorem known_new_of_texts {ev ev' : env.Environment} (h : ∀ K ∈ knownTexts, nameGet ev' (toStr K) = nameGet ev (toStr K))
+    (ctx : synthetic.Context) : nbe.Known.new ev' ctx = nbe.Known.new ev ctx := by
+  have k := fun K (hK : K ∈ knownTexts) => known_call_eq (h K hK)
+  unfold nbe.Known.new synthetic.known nbe.Known.resolved
+  simp only [nbe.EAGER_REDUCE_NAME, k "eagerReduce" (by simp [knownTexts]), k "Nat" (by simp [knownTexts]), k "Nat.zero" (by simp [knownTexts]), k "Nat.succ" (by simp [knownTexts]),
+    k "String" (by simp [knownTexts]), k "String.ofList" (by simp [knownTexts]), k "Char" (by simp [knownTexts]),
+    k "Char.ofNat" (by simp [knownTexts]), k "List" (by simp [knownTexts]), k "List.nil" (by simp [knownTexts]),
+    k "List.cons" (by simp [knownTexts]), k "Bool.true" (by simp [knownTexts]), k "Bool.false" (by simp [knownTexts]),
+    k "And" (by simp [knownTexts])]
+
+theorem guillemet_open_size : ("«" : String).toByteArray.size ≤ 4 := by
+  rw [String.size_toByteArray, show ("«" : String) = "".push '«' from rfl]
+  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
+  have := Char.utf8Size_le_four '«'
+  omega
+
+theorem guillemet_close_size : ("»" : String).toByteArray.size ≤ 4 := by
+  rw [String.size_toByteArray, show ("»" : String) = "".push '»' from rfl]
+  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
+  have := Char.utf8Size_le_four '»'
+  omega
+
+/-- The display text `Environment::intern_name` gives the structural key `pre.p` for a literal component
+`p`: the component, possibly escaped, alone under the root, or after the prefix's text and a dot. -/
+theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : alloc.sync.Arc Str}
+    (hp : p.toByteArray.size + 8 ≤ U32.max) (h : keyDisplay ev (.Str pre (toStr p)) = ok (some d)) :
+    ∃ S : String, (S = p ∨ S = "«" ++ p ++ "»") ∧
+      (StdModel.strOfString S = ok d ∨ ∃ P : String, StdModel.strOfString (P.push '.' ++ S) = ok d) := by
+  have hp0 : p.toByteArray.size ≤ U32.max := by omega
+  simp only [keyDisplay] at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨d', hd, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have haS : ∃ S : String, (S = p ∨ S = "«" ++ p ++ "»") ∧ StdModel.strOfString S = ok a ∧
+      S.toByteArray.size ≤ U32.max := by
+    split at ha
+    · obtain ⟨t0, ht0, ha⟩ := bind_eq_ok ha
+      obtain ⟨t1, ht1, ha⟩ := bind_eq_ok ha
+      obtain ⟨s2, hs2, ha⟩ := bind_eq_ok ha
+      obtain ⟨t2, ht2, ha⟩ := bind_eq_ok ha
+      obtain ⟨t3, ht3, ha⟩ := bind_eq_ok ha
+      simp only [alloc.string.String.new] at ht0
+      cases Result.ok_injective ht0
+      simp only [lift, alloc.sync.Arc.deref] at hs2
+      cases Result.ok_injective hs2
+      unfold alloc.string.String.push_str at ht1 ht2 ht3
+      obtain ⟨r1, hr1, ht1⟩ := bind_eq_ok ht1
+      obtain ⟨r2, hr2, ht2⟩ := bind_eq_ok ht2
+      obtain ⟨r3, hr3, ht3⟩ := bind_eq_ok ht3
+      cases Result.ok_injective ht1
+      cases Result.ok_injective ht2
+      cases Result.ok_injective ht3
+      have g1 := guillemet_open_size
+      have g2 := guillemet_close_size
+      rw [stringOfStr_toStr (by omega) hr1, stringOfStr_toStr hp0 hr2, stringOfStr_toStr (by omega) hr3] at ha
+      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromString.from, String.empty_append] at ha
+      refine ⟨"«" ++ p ++ "»", .inr rfl, ha, ?_⟩
+      simp only [String.toByteArray_append, ByteArray.size_append]
+      omega
+    · simp only [lift, alloc.sync.Arc.deref] at hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective ha
+      exact ⟨p, .inl rfl, by rw [alloc.sync.Arc.clone]; exact strOfString_toStr hp0, hp0⟩
+  obtain ⟨S, hS, hSa, hSb⟩ := haS
+  refine ⟨S, hS, ?_⟩
+  unfold joinDisplay at hd
+  split at hd
+  · cases Result.ok_injective hd
+    exact .inl (by rw [alloc.sync.Arc.clone]; exact hSa)
+  · obtain ⟨x1, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x2, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x3, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x4, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x5, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x6, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x7, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x8, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x9, e9, hd⟩ := bind_eq_ok hd
+    obtain ⟨x10, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨x11, e11, hd⟩ := bind_eq_ok hd
+    obtain ⟨x12, e12, hd⟩ := bind_eq_ok hd
+    obtain ⟨x13, e13, hd⟩ := bind_eq_ok hd
+    obtain ⟨x14, e14, hd⟩ := bind_eq_ok hd
+    simp only [alloc.string.String.push] at e12
+    cases Result.ok_injective e12
+    simp only [lift, alloc.sync.Arc.deref] at e13
+    cases Result.ok_injective e13
+    unfold alloc.string.String.push_str at e11 e14
+    obtain ⟨P, -, e11⟩ := bind_eq_ok e11
+    obtain ⟨R, hR, e14⟩ := bind_eq_ok e14
+    cases Result.ok_injective e11
+    cases Result.ok_injective e14
+    have hRS : R = S := strOfString_inj hSb (strOfString_stringOfStr hR) hSa
+    subst hRS
+    exact .inr ⟨x9 ++ P, hd⟩
+
+#print axioms keyDisplay_lit
+#print axioms known_new_of_texts
+
 end Layered.Check
