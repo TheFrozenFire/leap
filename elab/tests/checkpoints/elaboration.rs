@@ -510,3 +510,10 @@ fn private_sparse_cases_on_cache_privacy() {
     check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_reuse.lean"))]);
     check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_module.lean"))]);
 }
+
+/// `warn.classDefReducibility` is reported at the declaration's whole command, doc comment and modifiers included, or
+/// at the `mutual` block, as `elabMutualDef` logs it.
+#[test]
+fn class_def_warning_at_command() {
+    check_project(&[("CompPoly", include_str!("../fixtures/class_def_warning_ref.lean"))]);
+}
