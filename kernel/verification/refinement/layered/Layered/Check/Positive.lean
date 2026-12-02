@@ -3,7 +3,7 @@ import Layered.Check.Independent
 import Layered.Check.IndApp
 import Layered.Check.Local
 import Layered.Check.QuotientSteps
-import Layered.Check.TermStep
+import Layered.Check.QuoteInv
 
 /-!
 # Positivity of a Field (`inductive::positive`)
@@ -71,8 +71,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
       ScopeOnly ck.en.t ck'.en.t ∧ arenaCell ck'.en.t.scope.nodes r.val = some (.Free x) ∧
       ck'.en.env = ck.en.env ∧ ck'.en.context = ck.en.context ∧ ck'.en.known = ck.en.known ∧
-      ck'.gadgets = ck.gadgets ∧
-      ∃ G', Inv (engineWorld ck'.en) G' Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = [] := by
+      ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] := by
   unfold check.Checker.checked_local at h
   obtain ⟨⟨rr, en1⟩, hi, h⟩ := bind_eq_ok h
   cases rr with
@@ -99,15 +98,18 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       have hsc := checker_local_scope hloc
       obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ :=
         checker_local_ok (ck := { ck with en := en1 }) ho1.store hloc
-      obtain ⟨hinv2, ho2, -⟩ := hinv1.term_step hF ho1 hlv hst (by rw [hu]; exact ho1.levels)
+      obtain ⟨hinv2, ho2, hX2⟩ := hinv1.term_step hF ho1 hlv hst (by rw [hu]; exact ho1.levels)
         (ho1.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
         (fun k x hk => by
           change en1.«meta».val[k]? = some x at hk
           rw [hmeta1] at hk
           simp at hk)
         (fun hnil => by rw [hlv] at hnil; simp at hnil)
+      have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
+        ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
+          hX2, rfl⟩
       refine ⟨x, ?_, ?_, hst, ?_, ?_, hcell, hp1.sameEnv, hp1.sameSynContext, hp1.sameKnown, rfl,
-        G1, hinv2, ho2, hmeta1⟩
+        G1, (QuotePost.of_engine ho hp1).trans hq2, hmeta1⟩
       · rw [hx]; change en1.locals.val.length = _; rw [hp1.sameLocalsVec]
       · change lv.val = _; rw [hlv]; change en1.locals.val ++ _ = _; rw [hp1.sameLocalsVec]
       · change ArenaExtends ck.en.t.scope.nodes t'.scope.nodes; rw [← hp1.sameT]; exact hxt
@@ -298,7 +300,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               cases hro
             | Ok val =>
-              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, -, G2, hinv2, ho2, hmeta2⟩ :=
+              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, -, G2, hq2, hmeta2⟩ :=
                 checked_local_ok hF (ck := { ck1 with gadgets := some g }) hinv1.1 hinv1.2.1 hinv1.2.2 hcl
               obtain ⟨xs1, hpush, hs2⟩ := bind_eq_ok hs2
               have hxs1 := Layered.Nbe.vec_push hpush
@@ -322,7 +324,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
                     ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
                   OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en := by
-                obtain ⟨hi, hoo, -⟩ := hinv2.term_step hF ho2 (t' := t3) (lv := ck2.en.locals)
+                obtain ⟨hi, hoo, -⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
                   (lb := ck2.en.local_binders) (xs := []) (by simp) hok3 hlw3 hinst3 hx3
                   (by rw [hso]; exact ArenaExtends.refl _)
                   (fun k x hk => by
