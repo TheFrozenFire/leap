@@ -770,7 +770,7 @@ theorem lazy_proof_thm (a b : Nat) (h : a = b) : b = a := Eq.symm h
 ";
     let consumer = "\
 import CompPoly.Data.Bytes.Bias
-import Lean
+import Lean.Elab.Command
 
 open Lean Elab Command in
 #eval show CommandElabM Unit from do
