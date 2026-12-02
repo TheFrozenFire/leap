@@ -880,12 +880,6 @@ inductive PeelRaw : RawTerm → Nat → RawTerm → Prop
   | zero {r : RawTerm} : PeelRaw r 0 r
   | succ {ra rb rbF : RawTerm} {m : Nat} : PeelRaw rb m rbF → PeelRaw (.pi ra rb) (m + 1) rbF
 
-theorem forall₂_take' {α β : Type} {R : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β} (n : Nat), List.Forall₂ R l1 l2 → List.Forall₂ R (l1.take n) (l2.take n)
-  | _, _, 0, _ => by simp
-  | _, _, _ + 1, .nil => by simp
-  | _, _, n + 1, .cons h t => by simp only [List.take_succ_cons]; exact .cons h (forall₂_take' n t)
-
 include hF in
 /-- `Checker::telescope` instantiating a constructor type at the block's parameters
 (`inductive.rs:ctor_fields`): the walk takes the next parameter for each Π binder while parameters

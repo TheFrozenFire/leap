@@ -122,7 +122,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
-      (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs) ∧ params.val.length = i0.params.val ∧
+      (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ TeleScoped (fun _ => False) pqs) ∧
+      params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ inp.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
@@ -162,10 +163,11 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       hNR (fun _ _ _ hd hn => by rw [hd] at hn; cases hn)
   rw [hWM] at hX0
   -- the type formers and the parameter domains
-  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun⟩, hgI1, -, hlen, hils⟩ :=
+  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, -, hlen, hils⟩ :=
     check_formers_and_domains_ok hF hinv0 ho0 hm0
       (fun i hi => lt_of_lt_of_le (htys i hi) (by rw [htc, hsc]))
       (fun c hc => lt_of_lt_of_le (hctys c hc) (by rw [htc, hsc]))
+      (fun i hi => RawScoped.of_closed (hfs i hi).1 (by rw [htc, hsc]; exact ArenaExtends.refl _))
       (by simp [alloc.vec.Vec.new]) (fun g hg => by rw [hgn] at hg; cases hg) hfd res ils rfl
   simp only at hq1 hres hall hrun hlen hils hgI1
   have hX1 := hX0.trans hq1.wx
@@ -190,7 +192,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
-    hpart0, hxN1, hxL1, hres, hlv, hall, hgI1, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
+    hpart0, hxN1, hxL1, hres, hlv, hall, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
   rw [hrf] at hrec
   exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
@@ -945,7 +947,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hfin
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hall,
-    hgI1, ⟨pqs, hrun⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
+    hgI1, ⟨pqs, hrun, hTP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hpinI hEI hKI hWI hPinI hstI hNR htys hctys hfs hi0 hpl hws
       hfd hrec hdci
   have hit1 : input1.t = ck1.en.t := by rw [hinp1]

@@ -259,6 +259,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (htys : ∀ ind ∈ inds.val, ind.d.ty.val < arenaLen ck.en.t.scope.nodes)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (hcls : ∀ ind ∈ inds.val, RawScoped ck.en.t.scope.nodes ind.d.ty (fun _ => False))
     (hparams : params.val = []) (hgI : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.check_formers_and_domains ck inds ctors np params = ok out) :
     ∀ res ils, out.1 = .Ok (res, ils) →
@@ -266,7 +267,8 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
         (∀ ind ∈ inds.val,
           FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2 np.val
             ind.d.ty (np.val + ind.indices.val) ul) ∧
-        (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs) ∧
+        (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs ∧
+          TeleScoped (fun _ => False) pqs) ∧
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length := by
   intro res ils hout
@@ -283,8 +285,8 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
     | Err _ => cases Result.ok_injective h; cases hout
     | Ok _ =>
       cases Result.ok_injective h
-      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun⟩, hgI1, hmono1, hlen, hils⟩ :=
-        check_type_formers_ok hF hinv ho hmeta htys hparams hgI htf res ils hout
+      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, hmono1, hlen, hils⟩ :=
+        check_type_formers_ok hF hinv ho hmeta htys hcls hparams hgI htf res ils hout
       have hq01 := hq1
       obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hF hpd hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta)
         (fun c hc => lt_of_lt_of_le (hctys c hc)
@@ -292,7 +294,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
         (by simpa [alloc.vec.Vec.deref] using hrun.1)
       refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
         hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
-        ⟨pqs, hrun.grow hq2.xN hq2.locals⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
+        ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
         fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils⟩
 
 #print axioms check_formers_and_domains_ok

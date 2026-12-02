@@ -214,12 +214,6 @@ theorem MinorCert.scoped {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec
 
 /-! ### Motive infos -/
 
-theorem forall₂_varOK_functional {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec.Vec (U32 × Option U32)} :
-    ∀ {vs : List U32} {q1 q2 : List (U32 × RawTerm)}, List.Forall₂ (VarOK N L) vs q1 →
-      List.Forall₂ (VarOK N L) vs q2 → q1 = q2
-  | _, _, _, .nil, .nil => rfl
-  | _, _, _, .cons h1 t1, .cons h2 t2 => by rw [VarOK.functional h1 h2, forall₂_varOK_functional t1 t2]
-
 /-- A family's decoded motive info: its indices are a scoped telescope after the parameters, its major
 premise's type mentions the parameters and indices, and its motive's type only the parameters. -/
 theorem MotiveCert.scoped {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {n : Nat}

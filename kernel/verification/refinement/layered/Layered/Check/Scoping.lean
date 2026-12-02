@@ -621,6 +621,12 @@ theorem TeleScoped.append : ∀ {F : Nat → Prop} {qs rs : List (U32 × RawTerm
         · exact .inl (.inr rfl)
         · exact .inr ⟨p, hp, rfl⟩)⟩
 
+theorem TeleScoped.take : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)} (n : Nat), TeleScoped F qs →
+    TeleScoped F (qs.take n)
+  | _, [], n, _ => by cases n <;> trivial
+  | _, _ :: _, 0, _ => trivial
+  | _, _ :: _, n + 1, ⟨hq, hqs⟩ => ⟨hq, TeleScoped.take n hqs⟩
+
 theorem addQs_cons {F : Nat → Prop} {q : U32 × RawTerm} {qs : List (U32 × RawTerm)} {i : Nat}
     (h : addQs (fun i => F i ∨ i = q.1.val) qs i) : addQs F (q :: qs) i := by
   rcases h with (h | rfl) | ⟨p, hp, rfl⟩
