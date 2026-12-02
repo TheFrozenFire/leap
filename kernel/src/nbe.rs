@@ -907,7 +907,7 @@ pub struct Engine<'a> {
     /// the parser, which resolves them in `env`.
     pub(crate) context: &'a crate::synthetic::Context,
     s: Store,
-    params: Vec<Name>,
+    pub(crate) params: Vec<Name>,
     /// The locals of the term-level interface, which `Node::Free` refers to.
     /// Initialized before checking and only extended while checking.
     locals: Vec<(Expr, Option<Expr>)>,
