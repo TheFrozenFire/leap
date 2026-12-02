@@ -566,11 +566,42 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 #print axioms declOut_rowOK
 
+/-- The name tables of an environment: the name arena is well formed and every name the name map
+answers for a text has that text. -/
+def NameTablesOK (ev : env.Environment) : Prop :=
+  InMemoryArenaWF ev.names ∧ ∀ q n, nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q
+
+/-- Name tables are read off the names and the name map. -/
+theorem NameTablesOK.congr {ev ev' : env.Environment} (h : NameTablesOK ev) (hn : ev'.names = ev.names)
+    (hm : ev'.name_map = ev.name_map) : NameTablesOK ev' := by
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨by rw [hn]; exact h1, fun q n hq => ?_⟩
+  have hg : nameGet ev' q = nameGet ev q := by unfold nameGet; rw [hm]
+  rw [hn]
+  exact h2 q n (hg ▸ hq)
+
+/-- Interning names keeps the name tables. -/
+theorem NameTablesOK.intern {ev ev' : env.Environment} (h : NameTablesOK ev) (hg : NamesGrow ev ev')
+    (hkeep : NamesKeep ev ev') (hc : NewCells ev ev') : NameTablesOK ev' := by
+  obtain ⟨hw, hcons⟩ := h
+  obtain ⟨hw', hx⟩ := hkeep hw
+  refine ⟨hw', fun q n hq => ?_⟩
+  rcases hg.2 q with he | ⟨m, hm, hle⟩
+  · rw [he] at hq
+    exact hx _ _ (hcons q n hq)
+  · rw [hm] at hq
+    have hmn : m = n := Option.some.inj (Result.ok_injective hq)
+    subst hmn
+    refine hc hw q m hm fun hold => ?_
+    have := arenaCell_some_lt hw (hcons q m hold)
+    omega
+
 /-- `inductive::fresh_universe` interns a name (`u` or `u_N`) that is none of the known constants' or
 native references' names and none of the parameters: the known constants are unchanged and native
 authorization persists. -/
 def FreshUniverseFrame : Prop :=
-  ∀ (ev ev' : env.Environment) (ps : Slice U32) (n : U32), inductive.fresh_universe ev ps = ok (n, ev') →
+  ∀ (ev ev' : env.Environment) (ps : Slice U32) (n : U32), NameTablesOK ev →
+    inductive.fresh_universe ev ps = ok (n, ev') →
     nbe.Known.new ev' synthetic.Context.LIVE = nbe.Known.new ev synthetic.Context.LIVE ∧ n ∉ ps.val ∧
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
@@ -609,7 +640,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     (hpinI : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0)
     (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new inp.env synthetic.Context.LIVE = ok kn) (hWI : WorldOf inp.t inp.env kn W)
-    (hPinI : PinD2StringFallback W) (hstI : StoreInv W G inp.checks inp.env)
+    (hPinI : PinD2StringFallback W) (hstI : StoreInv W G inp.checks inp.env) (hntI : NameTablesOK inp.env)
     (hstrI : ∀ n, kn.string = some n →
       (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
       (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false))
@@ -997,7 +1028,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hb4
       obtain ⟨hok', hlw', hinst', hsc, hxL, hcell, hE', hnm⟩ :=
         elim_universe_ok ho5.store ho5.levels ho5.inst hE5 hfu' hlev
-      obtain ⟨hknE, hnps, hauthF⟩ := hfu _ _ _ _ hfu'
+      obtain ⟨hknE, hnps, hauthF⟩ := hfu _ _ _ _ ((hntI.congr hn1 hmap1).congr hn2 hmap2) hfu'
       refine ⟨hok', hlw', hinst', hsc, hxL, hE', hnm, hknE,
         fun m ha => hauthF ck5.en.t _ _ _ m ho5.store ho5.levels hE5 hE' (by rw [hsc]; exact ArenaExtends.refl _) hxL
           (fun _ _ h => h) (by rw [← hev5, ← hctx5]; exact ha), (fun ht => by cases ht),
