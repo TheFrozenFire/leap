@@ -729,4 +729,53 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
 #print axioms former_pairwise
 #print axioms with_saved_decls_ok
 
+/-- `Nested::check_container_levels` (`inductive.rs:2334-2366`) compares the auxiliary types' index
+levels with their containers' universe levels: only the terms, which grow and keep their invariants,
+change. -/
+def ContainerLevelsFrame : Prop :=
+  ∀ (nst : inductive.Nested) (inp inp' : parse.Input) (res : U32) (ils : Slice U32),
+    inductive.Nested.check_container_levels nst inp res ils = ok (.Ok (), inp') →
+    inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t
+
+/-- `Nested::restore_recursors` (`inductive.rs:2810-2843`) rewrites the generated recursors back to the
+nested types: only the terms, which grow and keep their invariants, change, and a recursor restored from
+admissible generated rows is admissible over the grown terms. -/
+def RestoreFrame : Prop :=
+  ∀ (nst : inductive.Nested) (inp inp' : parse.Input) (generated restored : alloc.vec.Vec env.Decl)
+    (recmap : Slice (U32 × U32)),
+    inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp') →
+    inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
+      ((∀ d ∈ generated.val, RowOK inp.t inp.env d) → ∀ d ∈ restored.val, RowOK inp'.t inp.env d)
+
+/-- The auxiliary run of a nested block after `generate_inner` (`inductive.rs:2874-2884`): when the
+auxiliary block's generation grows the terms of the saved-declaration input and the consistent name
+tables, and its generated recursors are admissible, the container-level check and the restoration keep
+the name tables and yield admissible restored recursors over the grown terms. -/
+theorem generate_nested_middle_ok (hCL : ContainerLevelsFrame) (hRR : RestoreFrame)
+    {input3 inpA inpB inpC : parse.Input} {nst : inductive.Nested} {res : U32} {ilsA : alloc.vec.Vec U32}
+    {generated decls : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
+    (hok3 : StoreOK input3.t.u.levels input3.t.scope) (hlw3 : LevelArenaWF input3.t.u.levels)
+    (hinst3 : InstOK input3.t) (hgA : TermsGrow input3.t inpA.t)
+    (hxA : ArenaExtends input3.env.names inpA.env.names) (hntA : NameTablesOK inpA.env)
+    (hresA : res.val < arenaLen inpA.t.u.levels) (hrowsA : ∀ d ∈ generated.val, RowOK inpA.t inpA.env d)
+    (hccl : inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB))
+    (hrr : inductive.Nested.restore_recursors nst inpB generated recmap = ok (.Ok decls, inpC)) :
+    TermsGrow input3.t inpC.t ∧ ArenaExtends input3.env.names inpC.env.names ∧ NameTablesOK inpC.env ∧
+      res.val < arenaLen inpC.t.u.levels ∧ ∀ d ∈ decls.val, RowOK inpC.t inpC.env d := by
+  obtain ⟨hinpB, hgB⟩ := hCL _ _ _ _ _ hccl
+  obtain ⟨hinpC, hgC, hrowsC⟩ := hRR _ _ _ _ _ _ hrr
+  have hevB : inpB.env = inpA.env := by rw [hinpB]
+  have hevC : inpC.env = inpB.env := by rw [hinpC]
+  obtain ⟨hokA, hlwA, hinstA, hxNA, hxLA⟩ := hgA hok3 hlw3 hinst3
+  obtain ⟨hokB, hlwB, hinstB, hxNB, hxLB⟩ := hgB hokA hlwA hinstA
+  obtain ⟨-, hlwC, -, -, hxLC⟩ := hgC hokB hlwB hinstB
+  refine ⟨(hgA.trans hgB).trans hgC, by rw [hevC, hevB]; exact hxA, by rw [hevC, hevB]; exact hntA,
+    Nat.lt_of_lt_of_le hresA (arenaLen_le_of_extends hlwA.mem hlwC.mem (hxLB.trans hxLC)), fun d hd => ?_⟩
+  rw [hevC]
+  exact hrowsC (fun d' hd' => by
+    rw [hevB]
+    exact (hrowsA d' hd').mono hxNB hlwA.mem hlwB.mem hxLB rfl) d hd
+
+#print axioms generate_nested_middle_ok
+
 end Layered.Check
