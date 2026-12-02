@@ -536,3 +536,10 @@ fn simp_congruence_instances_in_the_callers_zeta_delta() {
 fn grw_rule_tactic_block_runs_after_unification() {
     check_project(&[("CompPoly", include_str!("../fixtures/grw_by_after_unification.lean"))]);
 }
+
+/// A theorem given to `simp` erases its converse from the simp set in both directions, so a forward argument under a
+/// local `simp ←` attribute does not loop.
+#[test]
+fn simp_arg_erases_its_converse() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_erases_converse.lean"))]);
+}
