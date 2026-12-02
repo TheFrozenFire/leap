@@ -320,7 +320,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
             ArenaExtends input.env.names out.env.names)) := by
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, -, -, -, -, -, -, hlenR, -,
     ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hnt3, hp3, hrecR, htail⟩ :=
-    check_block_front hRA hbv hokI hlwI hEI hKI hstI hntI hpinA hnp h
+    check_block_front_generated hRA hbv hokI hlwI hEI hKI hstI hntI hpinA hnp h
   obtain ⟨nst, nst1, inp1, inp2, hnew, hrc, -⟩ := generate_nested_flat hgn
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, nst, inp1, nst1, inp2, i0, hi0, ht3,
     hgn, hnew, hrc, fun hmap hnp0 hpin => ?_⟩
