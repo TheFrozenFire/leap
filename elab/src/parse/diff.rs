@@ -419,7 +419,7 @@ pub fn main(args: &[String]) {
         let namespaces = crate::info::Info::read(std::path::Path::new(snap), stamp).namespaces;
         let export = Export::load(&export_path, &mut store.names);
         let i0 = crate::instr::count();
-        let mut ps = Parsers::new(&mut Src::new(&mut Plain { names: &mut store.names, ex: &store.ex, env: &env, ns: &TopScope }, None), &export);
+        let mut ps = Parsers::new(&mut Src::new(&mut crate::parse::parsers::PlainStore { st: &mut store, env: &env, ns: &TopScope }, None), &export);
         let build = crate::instr::count() - i0;
         let mism = check_builtin(&ps, &mut store.names, &export);
         println!("== {p}: builtin state rebuilt in {:.1} M instructions, {} table mismatches", build as f64 / 1e6, mism.len());

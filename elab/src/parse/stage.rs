@@ -50,8 +50,7 @@ pub fn main(args: &[String]) {
         pexport.remove(&layout.names[k]);
     }
     let mut ps = {
-        let st = &mut m.st;
-        let mut tables = Plain { names: &mut st.names, ex: &st.ex, env: &m.env, ns: &TopScope };
+        let mut tables = crate::parse::parsers::PlainStore { st: &mut m.st, env: &m.env, ns: &TopScope };
         Parsers::new(&mut Src::new(&mut tables, None), &pexport)
     };
     let mut e = Elab::new(m);
