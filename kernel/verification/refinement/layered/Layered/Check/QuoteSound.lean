@@ -1,6 +1,7 @@
 import Layered.Check.QuoteInv
 import Layered.Check.QuoteMotive
 import Layered.Nbe.Sound.DerivesSound
+import Layered.Check.InductiveSoundness
 
 /-!
 # Read-Back Soundness (`nbe.rs`: `quote`, `quote_body`)
@@ -1015,5 +1016,130 @@ theorem quote_sound : QuoteSoundSpec rows nbe.Engine.quote :=
   Proof.Quote.quote.eq_functions ▸ (quote_sound_contract hF).quote
 
 #print axioms quote_sound
+
+/-! ### Reduction -/
+
+/-- The read-back motive of `Checker::reduce` on a term `e`: in every later world and local frame, and in
+every reading frame with a typed substitution, the reduct `w` reads back as every typed reading of `e`. -/
+def ReduceMotive (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d : Nat) (e w : U32) : Prop :=
+  ∀ (W : Nbe.World) (T : LocalTable) (Δ' : Ctx) (L : LogicalWorld),
+    WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T → OFrame T Δ (.dependent Δ.context) Δ' →
+    WorldAgreesC W g (fun c => CTermNames W.node e c ∨ CCtxNames W.node Δ' c) L →
+    L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params w →
+    ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      QuoteFrame W L Δ' d Γ ρ Ξ φ sub → Metalean.Checker.Value.EnvTyped L.E Γ sub →
+      (∀ i, i < k → Avoids W e i) →
+      ∀ e' : Expr L.ζ L.ps.length k,
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' → ExprProjTeleOK L.E L.B L.nodes e e' →
+        (∃ T', L.E[Γ] ⊢ e'.subst sub : T') → ReadsBack L Γ Ξ φ sub w (e'.subst sub)
+
+include hF in
+/-- `Checker::reduce` (`check.rs:383-395`) returns `e` itself when it is in weak head normal form, and
+otherwise reads back its weak head normal form: either way the result reads back as `e`. -/
+theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.reduce ck e = Result.ok (.Ok w, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      w.val < arenaLen ck'.en.t.scope.nodes ∧ ∀ g, ReduceMotive g ck'.en G' Δ ck.en.d.val e w := by
+  unfold check.Checker.reduce at h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hr
+    refine ⟨G, QuotePost.refl hinv ho, rfl, he,
+      fun g W T Δ' L _ _ _ _ _ _ _ k n Γ ρ Ξ φ sub hfr _ _ e' hd hp _ => ?_⟩
+    obtain ⟨hΓ, hctx, hsub, -⟩ := hfr
+    exact readsBack_of_eq hΓ hctx hsub hd hp (fun _ h => h)
+  · obtain ⟨⟨r0, en1⟩, hev, h⟩ := bind_eq_ok h
+    cases r0 with
+    | Err _ =>
+      have := (Prod.mk.inj (Result.ok_injective h)).1
+      cases this
+    | Ok val =>
+      obtain ⟨G1, a, hp1, hr1, hb1, ha1, hre⟩ := eval_term_ok (engineWorld ck.en) ho.pinD2 hinv hev
+      have hq1 := QuotePost.of_engine ho hp1
+      obtain ⟨⟨r1, en2⟩, hwh, h⟩ := bind_eq_ok h
+      cases r1 with
+      | Err _ =>
+        have := (Prod.mk.inj (Result.ok_injective h)).1
+        cases this
+      | Ok val1 =>
+        unfold nbe.Engine.weak_head at hwh
+        obtain ⟨⟨r2, en2'⟩, hw2, hwh⟩ := bind_eq_ok hwh
+        cases r2 with
+        | Err _ =>
+          obtain ⟨_, hx⟩ := verdict_err hwh
+          cases hx
+        | Ok val2 =>
+          obtain ⟨hr, rfl⟩ := verdict_ok hwh
+          cases hr
+          obtain ⟨G2, hp2, hout2⟩ := engine_whnf_sound (engineWorld en1) hq1.outer.pinD2 hq1.inv hr1 (hb1 _) ha1 hw2
+          have hq2 := QuotePost.of_engine hq1.outer hp2
+          obtain ⟨⟨r3, en3⟩, hrb, h⟩ := bind_eq_ok h
+          obtain ⟨hr3, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          unfold nbe.Engine.read_back at hrb
+          obtain ⟨⟨r4, en4⟩, hq, hrb⟩ := bind_eq_ok hrb
+          cases r4 with
+          | Err _ =>
+            obtain ⟨_, hx⟩ := verdict_err hrb
+            rw [hx] at hr3
+            cases hr3
+          | Ok val4 =>
+            obtain ⟨hr4, rfl⟩ := verdict_ok hrb
+            rw [hr4] at hr3
+            cases hr3
+            obtain ⟨bv, hbr, hbsc, hbus, hwev⟩ := hout2
+            obtain ⟨G3, hq3, hout3, hm3⟩ := quote_sound hF hq2.inv hq2.outer hbr
+              (by rw [hp2.sameD]; exact hbsc _ (hb1 _)) (hbus Δ ha1) hq
+            refine ⟨G3, (hq1.trans hq2).trans hq3, rfl, hout3 _ rfl,
+              fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr hEnv hav e' hd hp hty => ?_⟩
+            obtain ⟨hX2, hT2⟩ := hq3.later hX hT
+            obtain ⟨hX1, hT1⟩ := hq2.later hX2 hT2
+            obtain ⟨hX0, -⟩ := hq1.later hX1 hT1
+            have hfr0 := hfr
+            obtain ⟨hΓ, hctx, hsub, hfa, hloc, hrig, -⟩ := hfr
+            have hME : MotiveEval W g Δ' CEnv.empty e a :=
+              derives_sound hL.knownMatch ((hre.mono hX0 hT1) Δ' hO)
+            have hLE : WorldAgreesC W g (Form.inputNames W Δ' (.eval CEnv.empty e a)) L :=
+              hL.of_sub fun c hc => by
+                rcases hc with hc | hc | hc
+                · exact .inr hc
+                · exact (CEnvNames.empty_cells hc).elim
+                · exact .inl hc
+            obtain ⟨T0, hT0⟩ := hty
+            obtain ⟨-, A, hRepA, hEqA⟩ := hME.2 L hLE ck.en.d.val Γ ρ L.ps L.hnodup k Ξ φ Level.param sub e'
+              hΓ hrig hloc.2 (CEnv.Below.mk (fun _ h => by cases h)) hfa.1 (cenvRepOn_empty_of_avoids hEnv hav) hd hp
+              ⟨T0, by simpa using hT0⟩
+            have hEqA' : ∀ T', L.E[Γ] ⊢ e'.subst sub : T' → L.E[Γ] ⊢ e'.subst sub ≡ A : T' :=
+              fun T' h => by simpa using hEqA T' (by simpa using h)
+            have hMW : MotiveWhnf W g Δ' a bv := derives_sound hL.knownMatch (Evidence.derives_at hwev hX1 hT2 hO ha1)
+            have hfootA : ∀ c, CValNames W.node a c →
+                CFootprint W g (fun c => CTermNames W.node e c ∨ CCtxNames W.node Δ' c) c :=
+              fun c hc => (hME.1 c hc).of_sub fun c' hc' => by
+                rcases hc' with hc' | hc' | hc'
+                · exact .inr hc'
+                · exact (CEnvNames.empty_cells hc').elim
+                · exact .inl hc'
+            have hLW : WorldAgreesC W g (Form.inputNames W Δ' (.whnf a bv)) L :=
+              hL.mono fun c hc => by
+                rcases hc with hc | hc
+                · exact .ofKey (.inr hc)
+                · exact hfootA c hc
+            obtain ⟨-, B, hRepB, hEqB⟩ := hMW.2 L hLW ck.en.d.val Γ ρ A hΓ hrig hloc.2 (hb1 _) hRepA
+              ⟨_, (hEqA' _ hT0).right⟩
+            have hLq : WorldAgreesC W g (fun c => CValNames W.node bv c ∨ CCtxNames W.node Δ' c) L :=
+              hL.mono fun c hc => by
+                rcases hc with hc | hc
+                · exact (hMW.1 c hc).mono fun c' hc' => by
+                    rcases hc' with hc' | hc'
+                    · exact .ofKey (.inr hc')
+                    · exact hfootA c' hc'
+                · exact .ofKey (.inr hc)
+            have hRB := hm3 g w rfl W T Δ' L hX hT hO hLq hps hu hlev Γ ρ Ξ φ sub
+              (by rw [hp2.sameD, hp1.sameD]; exact hfr0) B hRepB ⟨_, (hEqB _ (hEqA' _ hT0).right).right⟩
+            exact readsBack_trans hRB fun T' h => (hEqA' T' h).trans (hEqB T' (hEqA' T' h).right)
+
+#print axioms reduce_sound
 
 end Layered.Check
