@@ -11734,8 +11734,7 @@ theorem m1_chain_new_level_node_declare_flush
         split at h1
         · cases Option.some.inj h1
           dsimp only [RoleCoord.entryIndex, Head.map, Head.position]
-          show (Metalean.Checker.Value.punitSigs.length) ≠ 0
-          decide
+          exact (by decide : Metalean.Checker.Value.punitSigs.length ≠ 0)
         · cases h1
       support := fun _ => none }
   have hExt7 : BindingTableExtends emptyBinding B₇ (.step .refl) :=
