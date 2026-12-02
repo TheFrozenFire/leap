@@ -497,6 +497,46 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
 
 #print axioms openSteps_post
 
+open Layered.Nbe Layered.Nbe.Physical in
+/-- `open` over the operands keeps the checker invariants and gives every collected body and every
+opened local a raw reading in the final term store. -/
+theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+    {n q : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32} {es : List U32}
+    (hr : OpenRun n c ls bs es q c' ls' bs') :
+    ∀ {tes fs gs : List RawTerm},
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
+      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) es tes →
+      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) ls.val fs →
+      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) bs.val gs →
+      (ls.val ≠ [] → c.en.locals.val ≠ []) →
+      QuotePost rows G Δ c.en c'.en G ∧ c'.en.«meta».val = [] ∧ c'.gadgets = c.gadgets ∧
+        ∃ fs' gs', List.Forall₂ (RawTermDenotes (arenaCell c'.en.t.scope.nodes)) ls'.val fs' ∧
+          List.Forall₂ (RawTermDenotes (arenaCell c'.en.t.scope.nodes)) bs'.val gs' := by
+  induction hr with
+  | nil =>
+    intro tes fs gs hinv ho hmeta _ hfs hgs _
+    exact ⟨QuotePost.refl hinv ho, hmeta, rfl, fs, gs, hfs, hgs⟩
+  | @cons c ls bs e es q q' c1 ls1 body r t1 bs1 c' ls' bs' hs hsub hpush _ _ ih =>
+    intro tes fs gs hinv ho hmeta hes hfs hgs hne
+    cases hes with
+    | cons he hes =>
+      obtain ⟨hp1, hm1, hg1, hne1, tb, fs1, htb, hfs1⟩ := openSteps_post hF hs hinv ho hmeta he hfs hne
+      obtain ⟨hp2, hr2⟩ := subst_many_post hF (rows := rows) (values := alloc.vec.Vec.deref ls1) hp1.inv
+        hp1.outer hm1 (by simpa [alloc.vec.Vec.deref] using hne1) htb
+        (by simpa [alloc.vec.Vec.deref] using hfs1) hsub
+      have hx := hp1.xN.trans hp2.xN
+      have hbs1 := vec_push_val hpush
+      obtain ⟨hp3, hm3, hg3, fs', gs', hfs', hgs'⟩ := ih (tes := _) (fs := fs1) (gs := gs ++ [_]) hp2.inv
+        hp2.outer hm1 (hes.imp (fun _ _ h => RawTermDenotes.mono hx h))
+        (hfs1.imp (fun _ _ h => RawTermDenotes.mono hp2.xN h))
+        (by
+          rw [hbs1]
+          exact List.rel_append (hgs.imp (fun _ _ h => RawTermDenotes.mono hx h)) (.cons hr2 .nil))
+        hne1
+      exact ⟨(hp1.trans hp2).trans hp3, hm3, hg3.trans hg1, fs', gs', hfs', hgs'⟩
+
+#print axioms openRun_post
+
 /-! ### Reading opened bodies -/
 
 section
