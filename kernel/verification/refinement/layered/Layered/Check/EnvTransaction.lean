@@ -183,7 +183,7 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps) (hwfN : InMemoryArenaWF ev.names)
     (hwfK : InMemoryArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = ok (.Ok n, ev')) :
     EnvJournaled ev' (snaps ++ [ev]) ∧ EnvAgrees ev' ev ∧ n.val = arenaLen ev.names ∧
-      InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys := by
+      InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧ ev'.checking_cache = none := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
   unfold env.Environment.begin_transaction at h
   obtain ⟨b, -, h⟩ := bind_eq_ok h
@@ -217,6 +217,7 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
   have hI : ev'.name_intern = mi := by rw [← hev]
   have hN : ev'.names = a := by rw [← hev]
   have hK : ev'.name_keys = a1 := by rw [← hev]
+  have hC : ev'.checking_cache = none := by rw [← hev]
   obtain ⟨hjd', hsd, hfd'⟩ := journaled_begin _ _ _ hjd hmd
   obtain ⟨hjn', hsn, hfn'⟩ := journaled_begin _ _ _ hjn hmn
   obtain ⟨hji', hsi, hfi'⟩ := journaled_begin _ _ _ hji hmi
@@ -226,7 +227,7 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
   have hvK' : arenaVals ev'.name_keys = arenaVals ev.name_keys := by rw [hK, hvA1]
   unfold EnvJournaled EnvAgrees
   rw [hD, hM, hI, hN, hK]
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨hsd, hfd', hsn, hfn', hsi, hfi', hvA, hvA1⟩, ?_, hwfA, hwfA1⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨hsd, hfd', hsn, hfn', hsi, hfi', hvA, hvA1⟩, ?_, hwfA, hwfA1, hC⟩
   · simpa only [List.map_append, List.map_cons, List.map_nil] using hjd'
   · intro e he
     rcases List.mem_append.mp he with he | he
@@ -257,7 +258,8 @@ lookups. -/
 theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
     {snaps : List env.Environment} (hj : EnvJournaled ev (snaps ++ [e0]))
     (h : env.Environment.commit_transaction ev = ok ev') :
-    EnvJournaled ev' snaps ∧ EnvAgrees ev' ev ∧ ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys := by
+    EnvJournaled ev' snaps ∧ EnvAgrees ev' ev ∧ ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧
+      ev'.checking_cache = ev.checking_cache := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
   unfold env.Environment.commit_transaction at h
   obtain ⟨b, -, h⟩ := bind_eq_ok h
@@ -277,6 +279,7 @@ theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
   have hI : ev'.name_intern = mi := by rw [← hev]
   have hN : ev'.names = ev.names := by rw [← hev]
   have hK : ev'.name_keys = ev.name_keys := by rw [← hev]
+  have hC : ev'.checking_cache = ev.checking_cache := by rw [← hev]
   simp only [List.map_append, List.map_cons, List.map_nil] at hjd hjn hji
   obtain ⟨hjd', hsd, hfd'⟩ := journaled_commit _ _ _ hjd hmd
   obtain ⟨hjn', hsn, hfn'⟩ := journaled_commit _ _ _ hjn hmn
@@ -284,7 +287,7 @@ theorem env_commit_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environment}
   unfold EnvJournaled EnvAgrees
   rw [hD, hM, hI, hN, hK]
   refine ⟨⟨hjd', fun e he => ?_, hjn', fun e he => ?_, hji', fun e he => ?_, ?_⟩,
-    ⟨hsd, hfd', hsn, hfn', hsi, hfi', rfl, rfl⟩, rfl, rfl⟩
+    ⟨hsd, hfd', hsn, hfn', hsi, hfi', rfl, rfl⟩, rfl, rfl, hC⟩
   · rw [hfd', hfd e (List.mem_append_left _ he)]
   · rw [hfn', hfn e (List.mem_append_left _ he)]
   · rw [hfi', hfi e (List.mem_append_left _ he)]
@@ -299,7 +302,8 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
     (hwfK : InMemoryArenaWF ev.name_keys) (hn : n.val = (arenaVals e0.names).length)
     (hnk : n.val = (arenaVals e0.name_keys).length)
     (h : env.Environment.rollback_transaction ev n = ok ev') :
-    EnvJournaled ev' snaps ∧ EnvAgrees ev' e0 ∧ InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys := by
+    EnvJournaled ev' snaps ∧ EnvAgrees ev' e0 ∧ InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧
+      ev'.checking_cache = none := by
   obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
   unfold env.Environment.rollback_transaction at h
   obtain ⟨b, -, h⟩ := bind_eq_ok h
@@ -337,6 +341,7 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
   have hI : ev'.name_intern = mi := by rw [← hev]
   have hN : ev'.names = a2 := by rw [← hev]
   have hK : ev'.name_keys = a3 := by rw [← hev]
+  have hC : ev'.checking_cache = none := by rw [← hev]
   simp only [List.map_append, List.map_cons, List.map_nil] at hjd hjn hji
   obtain ⟨hjd', hsd, hfd'⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 hjd hmd
   obtain ⟨hjn', hsn, hfn'⟩ := journaled_rollback _ _ _ _ lawfulKey_arcStr hjn hmn
@@ -355,7 +360,7 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
   unfold EnvJournaled EnvAgrees
   rw [hD, hM, hI, hN, hK]
   refine ⟨⟨hjd', fun e he => ?_, hjn', fun e he => ?_, hji', fun e he => ?_, ?_⟩,
-    ⟨hsd, ?_, hsn, ?_, hsi, ?_, hvN, hvK⟩, hwfA2, hwfA3⟩
+    ⟨hsd, ?_, hsn, ?_, hsi, ?_, hvN, hvK⟩, hwfA2, hwfA3, hC⟩
   · rw [hfd', hfd e (List.mem_append_left _ he)]
   · rw [hfn', hfn e (List.mem_append_left _ he)]
   · rw [hfi', hfi e (List.mem_append_left _ he)]

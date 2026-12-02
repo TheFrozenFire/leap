@@ -301,4 +301,144 @@ theorem terms_rewind_restores (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {mark
 
 #print axioms terms_rewind_restores
 
+theorem arenaVals_eq_of_cells {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+    (hwb : InMemoryArenaWF b) (hc : ∀ k, arenaCell b k = arenaCell a k) : arenaVals b = arenaVals a :=
+  List.ext_getElem? fun k => by rw [← arenaCell_eq_vals hwb, ← arenaCell_eq_vals hwa, hc]
+
+/-- `Result::map_err` on an `Ok` verdict returns it and leaves the closure's terms untouched. -/
+def MapErrOkLaw : Prop :=
+  ∀ t, core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (.Ok ()) t =
+    Result.ok (.Ok (), t)
+
+theorem settle_batch_loop_empty (batch : Option parse.PendingBatch) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (t : term.Terms) (b : Bool)
+      (v : alloc.vec.Vec nbe.Store) (seen : alloc.vec.Vec Bool)
+      (earliest panic1 : Option (Usize × (error_ast.Error error.Diagnostic))) out,
+      parse.Input.settle_batch_loop iter t b v batch seen earliest panic1 = Result.ok out → iter.val = [] →
+        out = (t, b, v, seen, earliest, panic1) := by
+  partial_induct parse.Input.settle_batch_loop
+  intro loop ih iter t b v seen earliest panic1 out h hemp
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases intoIter_next hnext with ⟨rfl, -⟩ | ⟨d, -, hcons⟩
+  · simp only at h
+    exact (Result.ok_injective h).symm
+  · rw [hemp] at hcons
+    cases hcons
+
+/-- `Input::finish` with no batch in flight keeps the terms and the environment. -/
+theorem finish_idle (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
+    (h : parse.Input.finish inp = Result.ok (r, inp')) :
+    inp'.t = inp.t ∧ inp'.env = inp.env := by
+  unfold parse.Input.finish at h
+  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨r1, self1⟩, hset, h⟩ := bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold parse.Input.settle_batch at hset
+  simp only [core.option.Option.take, hpb, Aeneas.Std.uncurry_apply_pair,
+    core.option.Option.as_ref, core.option.Option.map_or, bind_ok] at hset
+  obtain ⟨seen0, _, hset⟩ := bind_eq_ok hset
+  obtain ⟨⟨v, v1⟩, htake, hset⟩ := bind_eq_ok hset
+  have hv : v = inp.pending := by
+    unfold core.mem.take at htake
+    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
+    exact (Prod.mk.inj (Result.ok_injective htake)).1.symm
+  subst hv
+  obtain ⟨iter, hit, hset⟩ := bind_eq_ok hset
+  unfold alloc.vec.IntoIteratorVec.into_iter at hit
+  cases Result.ok_injective hit
+  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, hset⟩ := bind_eq_ok hset
+  cases settle_batch_loop_empty none _ _ _ _ _ _ _ _ hloop hp
+  · obtain ⟨⟨self2, batch1, verdict⟩, hmatch, hset⟩ := bind_eq_ok hset
+    simp only at hmatch
+    obtain ⟨it2, hit2, hmatch⟩ := bind_eq_ok hmatch
+    unfold core.slice.Slice.iter at hit2
+    cases Result.ok_injective hit2
+    obtain ⟨⟨ball, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
+    cases ball with
+    | false => simp [massert] at hmatch
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
+      have hmInj := Result.ok_injective hmatch
+      simp only [Prod.mk.injEq] at hmInj
+      obtain ⟨rfl, rfl, rfl⟩ := hmInj
+      simp only [Aeneas.Std.uncurry_apply_pair] at hset
+      rw [hMapErr inp.t] at hset
+      simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at hset
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
+      exact ⟨rfl, rfl⟩
+
+/-- `Input::rollback` (`parse/transaction.rs:561-597`) with no batch in flight, to a checkpoint
+whose terms `t0` and environment `e0` the current ones extend, restores `t0`'s arenas and term-store
+invariants and an environment that agrees with `e0`, closing the checkpoint. -/
+theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
+    {cp : parse.transaction.Checkpoint} {t0 : term.Terms} {e0 : env.Environment}
+    {snaps : List env.Environment}
+    (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
+    (hpN : arenaVals t0.scope.nodes <+: arenaVals inp.t.scope.nodes)
+    (hpM : arenaVals t0.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
+    (hpL : arenaVals t0.u.levels <+: arenaVals inp.t.u.levels)
+    (hmN : cp.terms.1.val = arenaLen t0.scope.nodes) (hmL : cp.terms.2.val = arenaLen t0.u.levels)
+    (hj : EnvJournaled inp.env (snaps ++ [e0])) (hwfN : InMemoryArenaWF inp.env.names)
+    (hwfK : InMemoryArenaWF inp.env.name_keys) (hn : cp.names.val = (arenaVals e0.names).length)
+    (hnk : cp.names.val = (arenaVals e0.name_keys).length)
+    (h : parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp')) :
+    StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+      arenaVals inp'.t.scope.nodes = arenaVals t0.scope.nodes ∧
+      arenaVals inp'.t.scope.«meta» = arenaVals t0.scope.«meta» ∧
+      arenaVals inp'.t.u.levels = arenaVals t0.u.levels ∧
+      EnvJournaled inp'.env snaps ∧ EnvAgrees inp'.env e0 ∧ InMemoryArenaWF inp'.env.names ∧
+      InMemoryArenaWF inp'.env.name_keys ∧ inp'.env.checking_cache = none ∧
+      inp'.transaction = cp.parent ∧ inp'.transaction_failed = false := by
+  unfold parse.transaction.Input.rollback at h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Err e =>
+    simp only at h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    simp only at h
+    obtain ⟨⟨_, self1⟩, hfin, h⟩ := bind_eq_ok h
+    obtain ⟨v, -, h⟩ := bind_eq_ok h
+    obtain ⟨self2, hcl, h⟩ := bind_eq_ok h
+    obtain ⟨t, hfr, h⟩ := bind_eq_ok h
+    obtain ⟨t1, hrw, h⟩ := bind_eq_ok h
+    obtain ⟨self3, hff, h⟩ := bind_eq_ok h
+    obtain ⟨e, he, h⟩ := bind_eq_ok h
+    obtain ⟨im, -, h⟩ := bind_eq_ok h
+    obtain ⟨im1, -, h⟩ := bind_eq_ok h
+    obtain ⟨im2, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨iter, v1⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨v2, -, h⟩ := bind_eq_ok h
+    obtain ⟨v3, -, h⟩ := bind_eq_ok h
+    obtain ⟨v4, -, h⟩ := bind_eq_ok h
+    obtain ⟨v5, -, h⟩ := bind_eq_ok h
+    obtain ⟨mv, -, h⟩ := bind_eq_ok h
+    obtain ⟨-, hev⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨ht1, he1⟩ := finish_idle hMapErr hp hpb hfin
+    unfold parse.transaction.Input.clear_checking_stores at hcl
+    obtain ⟨_, -, hcl⟩ := bind_eq_ok hcl
+    obtain ⟨_, -, hcl⟩ := bind_eq_ok hcl
+    cases Result.ok_injective hcl
+    unfold declaration.identical.Input.forget_fingerprints at hff
+    obtain ⟨_, -, hff⟩ := bind_eq_ok hff
+    cases Result.ok_injective hff
+    rw [ht1] at hfr
+    rw [he1] at he
+    obtain ⟨hokF, hlwF, -, hcnF, hcmF, hclF, -⟩ :=
+      terms_freeze_ok hok hlw hinst (fun x o back hg => hArc x o back hg) hfr
+    have hvN := arenaVals_eq_of_cells hok.terms.nodesWF hokF.terms.nodesWF hcnF
+    have hvM := arenaVals_eq_of_cells hok.terms.metasWF hokF.terms.metasWF hcmF
+    have hvL := arenaVals_eq_of_cells hlw.mem hlwF.mem hclF
+    obtain ⟨hok', hlw', hinst', hN, hM, hL⟩ := terms_rewind_restores hArc hok0 hlw0 hokF hlwF
+      (hvN ▸ hpN) (hvM ▸ hpM) (hvL ▸ hpL) hmN hmL hrw
+    obtain ⟨hj', hag, hwN', hwK', hC⟩ := env_rollback_journaled hArc hj hwfN hwfK hn hnk he
+    subst hev
+    exact ⟨hok', hlw', hinst', hN, hM, hL, hj', hag, hwN', hwK', hC, rfl, rfl⟩
+
+#print axioms input_rollback_restores
+
 end Layered.Check
