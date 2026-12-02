@@ -36,14 +36,17 @@ curl -fsSL -o "$tmp/SHA256SUMS" "$url/releases/$lean/$tag/SHA256SUMS"
 (cd "$tmp" && sha256sum -c --quiet SHA256SUMS) || fail "the download does not match the release's SHA256SUMS"
 
 # An earlier install's releases (releases/TAG, before the layout named the Lean version: all Lean 4.35.0) move to
-# toolchains/4.35.0/TAG, with current and the toolchain link following them.
+# toolchains/4.35.0/TAG, with current and the toolchain link following them. Only a whole release moves, and never over
+# one there already: an older leap left running by `leap update` may write a stub releases/TAG back after the move.
 if [ -d "$home/releases" ]; then
   mkdir -p "$home/toolchains/4.35.0"
   for old in "$home"/releases/v*; do
     [ -d "$old" ] || continue
-    case $old in *.tmp) rm -rf "$old"; continue ;; esac
-    rm -rf "$home/toolchains/4.35.0/${old##*/}"
-    mv "$old" "$home/toolchains/4.35.0/${old##*/}"
+    if [ -x "$old/bin/leap" ] && [ ! -e "$home/toolchains/4.35.0/${old##*/}" ]; then
+      mv "$old" "$home/toolchains/4.35.0/${old##*/}"
+    else
+      rm -rf "$old"
+    fi
   done
   case $(readlink "$home/current" 2> /dev/null) in
     releases/*) ln -sfn "toolchains/4.35.0/$(readlink "$home/current" | cut -d/ -f2)" "$home/current"
@@ -90,6 +93,9 @@ case ${SHELL:-} in *fish) now="fish_add_path $home/bin" ;; *) now=$line ;; esac
 
 # A release with `lean` and `lake` is an elan toolchain: linked as `leap`, so that editors run leap's language server
 # in a project whose active elan toolchain is `leap`.
+# `leap update` runs this under leap's launcher, whose ELAN_HOME is the release's own elan directory (for Lake): the
+# user's elan is the one outside $LEAP_HOME.
+case ${ELAN_HOME:-} in "$home"/*) unset ELAN_HOME ;; esac
 elan=$(command -v elan 2> /dev/null || true)
 if [ -z "$elan" ] && [ -x "${ELAN_HOME:-$HOME/.elan}/bin/elan" ]; then
   elan="${ELAN_HOME:-$HOME/.elan}/bin/elan"
