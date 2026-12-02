@@ -1348,7 +1348,7 @@ pub(crate) fn misuse(what: &str, o: O) -> ! {
         (ObjKind::Array, _, Some(n)) => format!("an array of {n} elements"),
         (k, _, _) => format!("{k:?}"),
     };
-    panic!("{what} of {found}{}", if r.is_shared() { ", shared" } else { "" });
+    panic!("{what} of {found}{}", if !r.is_scalar() && r.is_shared() { ", shared" } else { "" });
 }
 
 impl<T> Obj<T> {
@@ -1468,7 +1468,11 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn array_size(self) -> usize {
-        self.array_len().unwrap_or_else(|| misuse("reading an array's size", self.0))
+        // A scalar array keeps its size where an array does.
+        match self.object_kind() {
+            ObjKind::Array | ObjKind::ScalarArray => unsafe { array_size(self.0) },
+            _ => misuse("reading an array's size", self.0),
+        }
     }
     #[inline(always)]
     #[track_caller]
@@ -1487,7 +1491,10 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     #[track_caller]
     pub fn num_objs(self) -> usize {
-        self.ctor_layout().unwrap_or_else(|| misuse("counting the fields", self.0)).0
+        match self.ctor_layout() {
+            Some((objs, _)) => objs,
+            None => misuse("counting the fields", self.0),
+        }
     }
     /// The scalar at byte `off` past the first `n` words of a constructor (the IR's `sproj[n, off]`).
     #[inline(always)]
