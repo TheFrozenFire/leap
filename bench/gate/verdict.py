@@ -94,7 +94,7 @@ def verus(out, failures):
             failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
 
 
-STOCK_OLEAN_CASES = ['convert', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
+STOCK_OLEAN_CASES = ['convert', 'no-olean', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always']
 
 
@@ -108,6 +108,18 @@ def stock_olean(out, failures):
             failures.append(('stock-olean', case, 'no result (see stock-olean.log)'))
         elif not r['pass']:
             failures.append(('stock-olean', case, first_line(r.get('detail'))))
+
+
+def checkpoints(out, failures):
+    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints/result.json):
+    must build and run to completion without crashing."""
+    path = out / 'checkpoints/result.json'
+    if not path.is_file():
+        failures.append(('checkpoints', '', 'no result (see checkpoints.log)'))
+        return
+    r = json.loads(path.read_text())
+    if not r.get('completed') or r.get('passed', 0) == 0:
+        failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
 
 
 def tests(out, failures):
@@ -150,6 +162,7 @@ def main():
     tests(out, failures)
     if any(name == 'core-tests' for name, *_ in shards):
         stock_olean(out, failures)
+        checkpoints(out, failures)
     verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),
                'failures': [{'part': p, 'item': i, 'first': f} for p, i, f in failures]}
     (out / 'verdict.json').write_text(json.dumps(verdict, indent=1) + '\n')
