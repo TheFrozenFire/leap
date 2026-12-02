@@ -438,7 +438,7 @@ theorem extendFreeStack_getElem {k : Nat} (φ₀ : U32 → Option (Var k)) :
         Option.map_some]
       congr 1
       ext
-      simp only [Fin.coe_castSucc, List.length_cons]
+      simp only [Fin.val_castSucc, List.length_cons]
       omega
 
 theorem extendFreeStack_not_mem {k : Nat} (φ₀ : U32 → Option (Var k)) :

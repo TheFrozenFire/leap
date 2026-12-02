@@ -14,8 +14,10 @@ rollback with no batch in flight gives back the checkpoint input's static world 
 The checkpoint identities come from `CHECKPOINTS` and `next_checkpoint`, which the extraction turns
 into closed pure externals (`generated/Kernel/FunsExternal.lean`). In the extracted model two
 `checkpoint()` calls therefore draw the same owner, and `owns_checkpoint` cannot tell an outer
-checkpoint's token from an inner one's. The theorems here take the token a caller passes as given and
-claim nothing about rejecting stale tokens; distinct identities are part of the host contract.
+checkpoint's token from an inner one's. A law asking for distinct identities would contradict this
+model, since `next_checkpoint` is a pure function of a constant. The theorems here take the token a caller
+passes as given and claim nothing about rejecting stale tokens: that needs an extraction in which the
+checkpoint counter is state.
 -/
 
 set_option autoImplicit false
@@ -424,7 +426,7 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
       EnvJournaled inp'.env snaps ∧ EnvAgrees inp'.env e0 ∧ InMemoryArenaWF inp'.env.names ∧
       InMemoryArenaWF inp'.env.name_keys ∧ inp'.env.checking_cache = none ∧
       inp'.transaction = cp.parent ∧ inp'.transaction_failed = false ∧
-      inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
+      inp'.pending.val = [] ∧ inp'.pending_batch = none ∧ inp'.jobs.val = [] ∧
       parse.views.ModuleViews.rollback inp.views inp'.t inp'.env cp.views = Result.ok inp'.views := by
   unfold parse.transaction.Input.rollback at h
   obtain ⟨r, -, h⟩ := bind_eq_ok h
@@ -435,7 +437,8 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
   | Ok _ =>
     simp only at h
     obtain ⟨⟨_, self1⟩, hfin, h⟩ := bind_eq_ok h
-    obtain ⟨v, -, h⟩ := bind_eq_ok h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    have hvE : v.val = [] := by unfold alloc.vec.Vec.clear at hv; cases Result.ok_injective hv; rfl
     obtain ⟨self2, hcl, h⟩ := bind_eq_ok h
     obtain ⟨t, hfr, h⟩ := bind_eq_ok h
     obtain ⟨t1, hrw, h⟩ := bind_eq_ok h
@@ -473,7 +476,7 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
       rw [← hvw1]
       exact hmv
     subst hev
-    exact ⟨hok', hlw', hinst', hN, hM, hL, hj', hag, hwN', hwK', hC, rfl, rfl, hp1, hb1, hmv'⟩
+    exact ⟨hok', hlw', hinst', hN, hM, hL, hj', hag, hwN', hwK', hC, rfl, rfl, hp1, hb1, hvE, hmv'⟩
 
 #print axioms input_rollback_restores
 
@@ -971,7 +974,7 @@ theorem input_rollback_world (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMa
       arenaVals inp'.t.scope.«meta» = arenaVals inpC.t.scope.«meta» ∧
       arenaVals inp'.t.u.levels = arenaVals inpC.t.u.levels ∧
       EnvAgrees inp'.env e0 ∧ EnvAgrees inp'.env inpC.env ∧
-      inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
+      inp'.pending.val = [] ∧ inp'.pending_batch = none ∧ inp'.jobs.val = [] ∧
       parse.views.ModuleViews.rollback inp.views inp'.t inp'.env cp.views = Result.ok inp'.views ∧
       EnvOK inp'.t inp'.env ctx rows ∧ NameTablesOK inp'.env ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
@@ -985,7 +988,7 @@ theorem input_rollback_world (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMa
     rw [hn, ← arenaVals_length hwNC, hag0.2.2.2.2.2.2.1]
   have hnk0 : cp.names.val = (arenaVals e0.name_keys).length := by
     rw [hn, hlenC, ← arenaVals_length hwKC, hag0.2.2.2.2.2.2.2]
-  obtain ⟨hok', hlw', hinst', hN, hM, hL, hj', hag', hwN', hwK', hC', htr, hfl, hp', hb', hvw'⟩ :=
+  obtain ⟨hok', hlw', hinst', hN, hM, hL, hj', hag', hwN', hwK', hC', htr, hfl, hp', hb', hjb', hvw'⟩ :=
     input_rollback_restores hArc hMapErr hp hpb hok hlw hinst hokC hlwC hpN hpM hpL hmN hmL hj hwfN hwfK
       hn0 hnk0 h
   have hagC : EnvAgrees inp'.env inpC.env := hag'.trans hag0.symm
@@ -997,7 +1000,7 @@ theorem input_rollback_world (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMa
     rw [known_new_of_texts (fun K _ => nameGet_agree hagC (toStr K)) ctx]
     exact hKC
   refine ⟨staticWorld_agree hAA hokC hok' hlwC hlw' hcN hcM hcL hagC hC' hCC hEC.table hwNC hwN' hwKC hwK',
-    hK', hN, hM, hL, hag', hagC, hp', hb', hvw', hEC.agree hcN hlL hagC (.inl hC') hwN', ?_, hok', hlw', hinst', hj', hC', htr, hfl⟩
+    hK', hN, hM, hL, hag', hagC, hp', hb', hjb', hvw', hEC.agree hcN hlL hagC (.inl hC') hwN', ?_, hok', hlw', hinst', hj', hC', htr, hfl⟩
   exact NameTablesOK.agree hNC hagC hwN' hwK'
 
 #print axioms input_rollback_world
@@ -1113,7 +1116,8 @@ theorem nested_transaction_trace (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) 
       nbe.Known.new i7.env synthetic.Context.LIVE = Result.ok kn ∧
       EnvOK i7.t i7.env synthetic.Context.LIVE (fun _ => none) ∧ NameTablesOK i7.env ∧
       StoreOK i7.t.u.levels i7.t.scope ∧ LevelArenaWF i7.t.u.levels ∧ InstOK i7.t ∧
-      EnvJournaled i7.env List.nil ∧ i7.transaction = none ∧ i7.transaction_failed = false := by
+      EnvJournaled i7.env List.nil ∧ i7.transaction = none ∧ i7.transaction_failed = false ∧
+      i7.pending.val = [] ∧ i7.pending_batch = none ∧ i7.jobs.val = [] := by
   have hArcB : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -1212,13 +1216,14 @@ theorem nested_transaction_trace (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) 
     hn1.trans (arenaLen_agree hnt0.1 hwN1 hag1.2.2.2.2.2.2.1).symm
   have hC0 : i0.env.checking_cache = none := env_new_cache (input_new_env hnew)
   -- the outer rollback
-  obtain ⟨hsw, hK7, -, -, -, -, -, -, -, -, hE7, hnt7, hok7, hlw7, hinst7, hJ7, -, htr7, hfl7⟩ :=
+  obtain ⟨hsw, hK7, -, -, -, -, -, hp7, hpb7, hj7, -, hE7, hnt7, hok7, hlw7, hinst7, hJ7, -, htr7, hfl7⟩ :=
     input_rollback_world hAA hArc hMapErr (e0 := i0.env) (snaps := []) hp6 hpb6 hok6 hlw6 hinst6 hnt6.1 hnt6.2.1
       hok1 hlw1 hE1 hnt1 hC1 hpN hpM hpL hcp1 hJ6 hag1 hn1' hkn hrb
-  refine ⟨hsw, hK7, hE7, hnt7, hok7, hlw7, hinst7, hJ7, ?_, hfl7⟩
+  refine ⟨hsw, hK7, hE7, hnt7, hok7, hlw7, hinst7, hJ7, ?_, hfl7, hp7, hpb7, hj7⟩
   rw [htr7, hpar1, hftr0]
   exact htr0
 
 #print axioms nested_transaction_trace
+#print axioms input_new_env
 
 end Layered.Check

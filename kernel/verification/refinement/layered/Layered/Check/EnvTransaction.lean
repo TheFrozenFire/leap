@@ -844,5 +844,13 @@ theorem reserve_for_export_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environ
 #print axioms arena_freeze_vals
 #print axioms arc_exclusive_mut_ok
 #print axioms lawfulKey_nameKey
+#print axioms map_default_undo
+#print axioms env_default_undo
+#print axioms name_map_mut_cache
+#print axioms env_new_cache
+#print axioms vec_reserve_eq
+#print axioms map_reserve_eq
+#print axioms base_reserve_eq
+#print axioms arena_reserve_eq
 
 end Layered.Check

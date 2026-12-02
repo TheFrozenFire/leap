@@ -839,5 +839,6 @@ end
 #print axioms journaled_remove
 
 #print axioms map_insert_undo_none
+#print axioms replay_undo_restore
 
 end Layered.Check
