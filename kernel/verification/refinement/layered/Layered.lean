@@ -20,6 +20,7 @@ import Layered.Check.InductiveClosed
 import Layered.Check.InductiveEndToEnd
 import Layered.Check.InductiveSoundness
 import Layered.Check.InternName
+import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
 import Layered.Check.NameScoping
 import Layered.Check.NativeFrame
