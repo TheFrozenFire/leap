@@ -218,6 +218,28 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
       (fun hnil => ho.pin hnil) hE' hkn hW hNat hPinD2 hst hopen
   exact ⟨G', Δ', hinv2, ho2, hX, hGl, hloc, hlb, hte, heve, hctx2, hm, hgad⟩
 
+theorem NatReservedOK.mono_world {W W' : World} (hX : WorldExtends W W') (h : NatReservedOK W) : NatReservedOK W' := by
+  obtain ⟨hz, hs⟩ := h
+  refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
+  · rw [hX.known] at hz' ⊢
+    obtain ⟨hk, d, hd, hsafe⟩ := hz z hz'
+    exact ⟨hk, d, hX.decl _ _ hd, hsafe⟩
+  · rw [hX.known] at hs' ⊢
+    obtain ⟨hk, d, hd, hsafe⟩ := hs s hs'
+    exact ⟨hk, d, hX.decl _ _ hd, hsafe⟩
+
+/-- The string fallback pin carries to an extending world whose known `String` constant was already
+declared. -/
+theorem PinD2StringFallback.mono_world {W W' : World} (hX : WorldExtends W W') (h : PinD2StringFallback W)
+    (hold : ∀ n, W'.known.string = some n → (W'.decl n).isSome → (W.decl n).isSome) : PinD2StringFallback W' := by
+  intro n hn
+  obtain ⟨hk, hd'⟩ := hn
+  have hk' : W.known.string = some n := by rw [← hX.known]; exact hk
+  obtain ⟨d, hd, hp, hs⟩ := h n ⟨hk', hold n hk hd'⟩
+  exact ⟨d, hX.decl _ _ hd, hp, hs⟩
+
+#print axioms PinD2StringFallback.mono_world
+
 #print axioms phase_continuing
 
 #print axioms checker_with_safety_ok
