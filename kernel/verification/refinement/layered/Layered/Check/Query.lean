@@ -537,6 +537,84 @@ theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Dec
 
 #print axioms openRun_post
 
+theorem openRun_bodies {n q : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32}
+    {es : List U32} (hr : OpenRun n c ls bs es q c' ls' bs') :
+    ∃ rs, bs'.val = bs.val ++ rs ∧ rs.length = es.length := by
+  induction hr with
+  | nil => exact ⟨[], by simp, rfl⟩
+  | @cons c ls bs e es q q' c1 ls1 body r t1 bs1 c' ls' bs' _ _ hpush _ _ ih =>
+    obtain ⟨rs, hrs, hl⟩ := ih
+    rw [vec_push_val hpush] at hrs
+    exact ⟨r :: rs, by simp [hrs], by simp [hl]⟩
+
+/-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:41-50`): after a successful flush, a fresh
+checker opens the operands' first `n` binders and `Checker::defeq` answers `true` on the opened bodies. -/
+theorem is_def_eq_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32}
+    {n : Usize} (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
+    ∃ inp1 s ck ck1 ls bs ra rb ck', parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
+      nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
+      check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
+      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
+      bs.val = [ra, rb] ∧
+      check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧
+      inp' = { inp1 with t := ck'.en.t } := by
+  unfold parse.query.Input.is_def_eq_under at h
+  obtain ⟨⟨r0, self1⟩, hfl, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    cases u
+    obtain ⟨⟨t, td⟩, ht, h⟩ := bind_eq_ok h
+    have htt : t = self1.t := by
+      unfold core.mem.take at ht
+      obtain ⟨d, -, ht⟩ := bind_eq_ok ht
+      exact (Prod.mk.inj (Result.ok_injective ht)).1.symm
+    subst htt
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨ck, hck, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r1, c, cb⟩, hcall, h⟩ := bind_eq_ok h
+    unfold parse.query.Input.is_def_eq_under.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolErrorDiagnostic.call_mut
+      at hcall
+    obtain ⟨sl, hsl, hc1⟩ := bind_eq_ok hcall
+    obtain ⟨rc, hop, hc2⟩ := bind_eq_ok hc1
+    obtain ⟨r2, c2⟩ := rc
+    cases r2 with
+    | Err e =>
+      simp only at hc2
+      cases Result.ok_injective hc2
+      obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h6)).1
+    | Ok p =>
+      obtain ⟨ls, bs⟩ := p
+      have hrun := open_ok hop
+      have hslv : sl.val = a :: b :: List.nil := by
+        rw [← Result.ok_injective hsl]
+        rfl
+      rw [hslv] at hrun
+      obtain ⟨rs, hrs, hlen⟩ := openRun_bodies hrun
+      simp only [alloc.vec.Vec.new] at hrs
+      obtain ⟨i3, hi3, hc3⟩ := bind_eq_ok hc2
+      obtain ⟨i4, hi4, hc4⟩ := bind_eq_ok hc3
+      have h3 := vec_index_usize_val hi3
+      have h4 := vec_index_usize_val hi4
+      match rs, hlen with
+      | [ra, rb], _ =>
+        rw [hrs] at h3 h4
+        obtain rfl : ra = i3 := by simpa using h3
+        obtain rfl : rb = i4 := by simpa using h4
+        obtain ⟨⟨r3, c3⟩, hdef, hc5⟩ := bind_eq_ok hc4
+        have hc := Result.ok_injective hc5
+        simp only [Prod.mk.injEq] at hc
+        obtain ⟨rfl, rfl, rfl⟩ := hc
+        obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
+        obtain ⟨hr1, rfl⟩ := Prod.mk.inj (Result.ok_injective h6)
+        unfold check.Checker.into_parts nbe.Engine.into_parts at hip
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
+        rw [hr1] at hdef
+        exact ⟨self1, s, _, c2, ls, bs, ra, rb, _, hfl, hs, hck, hrun, hrs, hdef, rfl⟩
+
+#print axioms is_def_eq_under_frame
+
 /-! ### Reading opened bodies -/
 
 section
