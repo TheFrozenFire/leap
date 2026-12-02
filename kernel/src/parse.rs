@@ -2314,7 +2314,7 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
 /// immediately follows the definitions and shared subterms it depends on.
 /// Every edge goes from an earlier job index `j < i` to `i`, so the graph is
 /// acyclic and every job is visited exactly once in O(|nodes| + |edges|). Its tables hold the jobs' names and the
-/// nodes their declarations reach, not the store's.
+/// pages of the nodes their declarations reach, not the store's.
 fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
     let n = jobs.len();
     let mut name_to_job: FxHashMap<Name, u32> = FxHashMap::default();
@@ -2322,7 +2322,9 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
         name_to_job.insert(job.decl.name, i as u32);
     }
     let contiguous = t.base_nodes().contiguous();
-    let mut owner: FxHashMap<Expr, u32> = FxHashMap::default();
+    // The job that reached each node first, plus one: 0 for none.
+    let mut owner: NodeMemo<u32> = NodeMemo::default();
+    owner.cover(t.nodes.len());
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
     let mut out_deg = vec![0u32; n];
@@ -2338,14 +2340,14 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
         }
         while let Some(e) = todo.pop() {
             let idx = e as usize;
-            let prev = owner.get(&e).copied().unwrap_or(u32::MAX);
+            let prev = owner.get(idx).wrapping_sub(1);
             if prev == iu {
                 continue;
             }
             let node = if idx < contiguous.len() { &contiguous[idx] } else { &t.nodes[idx] };
             match node {
                 Node::Const(name, _) => {
-                    owner.insert(e, iu);
+                    owner.replace(idx, iu + 1);
                     let dep = name_to_job.get(name).copied().unwrap_or(u32::MAX);
                     if dep < iu && dep_stamp[dep as usize] != iu {
                         dep_stamp[dep as usize] = iu;
@@ -2364,7 +2366,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         }
                         continue;
                     }
-                    owner.insert(e, iu);
+                    owner.replace(idx, iu + 1);
                     let dep = name_to_job.get(name).copied().unwrap_or(u32::MAX);
                     if dep < iu && dep_stamp[dep as usize] != iu {
                         dep_stamp[dep as usize] = iu;
@@ -2384,7 +2386,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         }
                         continue;
                     }
-                    owner.insert(e, iu);
+                    owner.replace(idx, iu + 1);
                     todo.push(*a);
                     todo.push(*b);
                 }
@@ -2398,7 +2400,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
                         }
                         continue;
                     }
-                    owner.insert(e, iu);
+                    owner.replace(idx, iu + 1);
                     todo.push(*a);
                     todo.push(*v);
                     todo.push(*b);
