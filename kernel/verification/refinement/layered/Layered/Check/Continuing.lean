@@ -30,7 +30,8 @@ theorem checker_continuing_inv {W : World} {G : Ghost} {t : term.Terms} {ev : en
     ∃ (G' : Ghost) (Δ : Ctx), Inv W G' Δ ck.en ∧ StoreInv W G' ck.en.s ev ∧ G'.locals = G.locals ∧
       ck.en.s.context = s.context ∧ Δ.context = s.context.val ∧ Δ.locals = G.locals s.context.val ∧
       ck.en.locals = locals ∧ ck.en.local_binders = lbs ∧ ck.en.t = t ∧ ck.en.env = ev ∧
-      ck.en.context = ctx ∧ ck.gadgets = none := by
+      ck.en.context = ctx ∧ ck.gadgets = none ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧
+      Δ.partial_ = false := by
   unfold check.Checker.continuing at h
   obtain ⟨e, hnew, h⟩ := bind_eq_ok h
   obtain ⟨e1, hil, h⟩ := bind_eq_ok h
@@ -42,6 +43,6 @@ theorem checker_continuing_inv {W : World} {G : Ghost} {t : term.Terms} {ev : en
   obtain ⟨ht, hev, hctx, -, -, -, -⟩ := engine_new_fields hnew
   obtain ⟨G', hgrown, hsinv, hGloc, hctxEq, -⟩ := engine_new_of_store_inv_grown hinv hnew
   refine ⟨G', _, hgrown e.t locals lbs (fun lid l hgl => by rw [hctxEq] at hgl ⊢; exact hopen lid l hgl) hw,
-    hsinv, hGloc, hctxEq, by rw [hctxEq], by rw [hctxEq], rfl, rfl, ht, hev, hctx, rfl⟩
+    hsinv, hGloc, hctxEq, by rw [hctxEq], by rw [hctxEq], rfl, rfl, ht, hev, hctx, rfl, rfl, rfl, rfl⟩
 
 end Layered.Check

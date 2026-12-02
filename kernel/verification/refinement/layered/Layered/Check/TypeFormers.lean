@@ -815,7 +815,8 @@ theorem check_type_formers_loop_ok (np : Usize) :
                 ind.d.ty (np.val + ind.indices.val) ul') ∧
             (∃ pqs', OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs') ∧
             params.val <+: out.2.2.val ∧
-            ((0 < iter.count.val ∨ iter.iter.slice.val.drop iter.iter.i ≠ []) → out.2.2.val.length = np.val) := by
+            ((0 < iter.count.val ∨ iter.iter.slice.val.drop iter.iter.i ≠ []) → out.2.2.val.length = np.val) ∧
+            ils'.val.length = ils.val.length + (iter.iter.slice.val.drop iter.iter.i).length := by
   partial_induct inductive.check_type_formers_loop
   intro loop ih iter ck params result ils out h0 G Δ ul hinv ho hmeta htys pqs hparams hp0 hpn hres res ils' hout
   obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
@@ -824,7 +825,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
     simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hout
     obtain ⟨rfl, rfl⟩ := hout
     refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams⟩,
-      List.prefix_refl _, fun h => ?_⟩
+      List.prefix_refl _, fun h => ?_, by rw [List.drop_eq_nil_of_le hge]; rfl⟩
     · rw [List.drop_eq_nil_of_le hge] at hind
       cases hind
     · rcases h with h | h
@@ -856,7 +857,13 @@ theorem check_type_formers_loop_ok (np : Usize) :
         obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2⟩, hkeep2, hlen2, hpre2, hbfs2⟩ := former_tele_ok hF
           hq1.inv hq1.outer (by rw [hq1.meta]; exact hmeta) (hq1.lt ho (htys _ hind)) (hparams.grow hq1.xN hq1.locals)
           (fun hf => hp0 (by simp only [decide_eq_true_eq] at hf; rw [hf]; rfl)) htel
-        obtain ⟨ils1, -, hD⟩ := bind_eq_ok hC
+        obtain ⟨ils1, hpush, hD⟩ := bind_eq_ok hC
+        have hils : ∀ (o : alloc.vec.Vec U32),
+            o.val.length = ils1.val.length + (iter1.iter.slice.val.drop iter1.iter.i).length →
+            o.val.length = ils.val.length + (iter.iter.slice.val.drop iter.iter.i).length := fun o ho' => by
+          rw [ho', hrem1, Layered.Nbe.vec_push hpush, hrem]
+          simp only [List.length_append, List.length_cons, List.length_nil]
+          omega
         split at hD
         · obtain ⟨_, _, hD'⟩ := bind_eq_ok hD
           cases Result.ok_injective hD'
@@ -909,14 +916,14 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   exact hpn (by omega)
               split at hG
               · rename_i h0c
-                obtain ⟨G4, ul', hq4, hul', hres', hall, hpF, hpreF, hlenF⟩ :=
+                obtain ⟨G4, ul', hq4, hul', hres', hall, hpF, hpreF, hlenF, hilsF⟩ :=
                   ih iter1 ck3 params1 l ils1 out hG G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
                     (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals)
                     (fun h => absurd h (by omega)) (fun _ => hlenP) hul1 res ils' hout
                 have hu := hul' hcount1
                 subst hu
                 refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_, hpF, hpre2.trans hpreF,
-                  fun _ => hlenF (.inl hcount1)⟩
+                  fun _ => hlenF (.inl hcount1), hils _ hilsF⟩
                 · rw [h0c] at hc; simp at hc
                 · rw [hrem] at hm
                   rcases List.mem_cons.mp hm with rfl | hm
@@ -936,14 +943,14 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     unfold universe.Terms.level_eq term.Universes.level_eq at hle
                     exact verified_universe_equivalent_sound_lvlEval hq3.outer.levels.mem hul1 hresM hle
                   subst hu1
-                  obtain ⟨G4, ul', hq4, hul', hres', hall, hpF, hpreF, hlenF⟩ :=
+                  obtain ⟨G4, ul', hq4, hul', hres', hall, hpF, hpreF, hlenF, hilsF⟩ :=
                     ih iter1 ck3 params1 result ils1 out hH G3 Δ ul1 hq3.inv hq3.outer (by rw [hq13.meta]; exact hmeta)
                       (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals)
                       (fun h => absurd h (by omega)) (fun _ => hlenP) hresM res ils' hout
                   have hu := hul' hcount1
                   subst hu
                   refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_, hpF, hpre2.trans hpreF,
-                    fun _ => hlenF (.inl hcount1)⟩
+                    fun _ => hlenF (.inl hcount1), hils _ hilsF⟩
                   rw [hrem] at hm
                   rcases List.mem_cons.mp hm with rfl | hm
                   · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF
@@ -967,7 +974,7 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
           FormerCert (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.2 np.val
             ind.d.ty (np.val + ind.indices.val) ul) ∧
         (∃ pqs, OpenedRun out.2.1.en.t.scope.nodes out.2.1.en.locals out.2.2.val pqs) ∧
-        (inds.val ≠ [] → out.2.2.val.length = np.val) := by
+        (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length := by
   intro res ils hout
   unfold inductive.check_type_formers at h
   obtain ⟨it, hit, hA⟩ := bind_eq_ok h
@@ -977,11 +984,11 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
   simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
     core.iter.traits.iterator.Iterator.enumerate.default] at hit2
   cases Result.ok_injective hit2
-  obtain ⟨G', ul', hq, -, hres, hall, hpF, -, hlenF⟩ := check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
+  obtain ⟨G', ul', hq, -, hres, hall, hpF, -, hlenF, hilsF⟩ := check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
     G Δ Lvl.zero hinv ho hmeta (fun ind hm => htys ind (by simpa using hm)) [] (by rw [hparams]; exact ⟨.nil, .nil⟩)
     (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) res ils hout
   exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm), hpF,
-    fun hne => hlenF (.inr (by simpa using hne))⟩
+    fun hne => hlenF (.inr (by simpa using hne)), by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hilsF⟩
 
 #print axioms check_type_formers_ok
 
