@@ -750,7 +750,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                             if std::mem::replace(&mut seen[j], true) { continue; }
                             todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
                             let n = &layout.names[j];
-                            let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.on_stand_ins[j] };
+                            let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.stand_in[j] };
                             if own && !crate::elab::lean_meta::toolchain_module(n) { out.push(n.clone()); }
                         }
                         out
@@ -893,6 +893,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         if from_cache { line["cached"] = json!(true); }
         if from_olean_module { line["olean"] = json!(true); }
         held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None)) || from_olean_module;
+        held.stand_in[k] = matches!(stood_in, Some(None)) || from_olean_module;
         if let Some(r) = stood_in {
             line["standIn"] = match r {
                 None => json!(true),
@@ -1832,7 +1833,6 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     olean_fault("read");
     let (stock, regions, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
     olean_fault("decode");
-    mixing(cx, &stock, leap_built)?;
     // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
     // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
@@ -1840,6 +1840,8 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     cx.e.new_file(name, stock.visibility["module"] == true);
     crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings)?;
+    // Over its imports, as its header has them.
+    mixing(cx, &stock, &regions.ir_decls, leap_built)?;
     let records = Records::Stock(images);
     let st = &mut cx.e.m.st;
     let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
@@ -1867,59 +1869,67 @@ fn olean_fault(phase: &str) {
 }
 
 /// The mixing rule: a module of stock's build stands in over imports leap built itself (`leap_built`, the toolchain's
-/// apart) only where what it takes from them is the same as stock's. Their declarations are (the compatibility
-/// contract), but an auxiliary one (`equiv::auxiliary`: `match_N`, `_proof_N`, `_simp_N`, …) leap built may be named
-/// apart from stock's, and the same name may denote another declaration of the same type, which the kernel accepts. Of
-/// a theorem that is any proof of its statement, which leap's kernel checks the module against: an auxiliary
-/// definition is not taken. Their compiled code is leap's compiler's: a module's compiled code may call a declaration
-/// of theirs and its boxed form, which are of the declaration, but not a function their compiler made (`_lambda_N`,
-/// `_redArg`, specializations, …), which stock's compiler may have made and named apart.
-fn mixing(cx: &Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[String]) -> Result<(), String> {
+/// apart) only where what it takes from them is the same as stock's.
+///
+/// Their declarations are (the compatibility contract), but an auxiliary one (`equiv::auxiliary`: `match_N`,
+/// `_proof_N`, `_simp_N`, …) leap built may be named apart from stock's, and the same name may denote another
+/// declaration of the same type, which the kernel accepts. Of a theorem that is any proof of its statement, which leap's
+/// kernel checks the module against: the module's constants and equation infos may mention an auxiliary theorem of
+/// theirs, not an auxiliary definition.
+///
+/// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
+/// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
+/// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
+/// code of a declaration of that import that is not auxiliary, or its boxed form, and leap's IR of it exists. A
+/// function their compiler made (`_lambda_N`, `_redArg`, a specialization `f._at_.g.spec_N` whatever `f` is) stock's
+/// compiler may have made and named apart. That a taken function takes what the call passes (its arity, and the
+/// ownership its parameters were inferred) rests on leap's IR of the import's declarations being stock's.
+fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_ir: &[String], leap_built: &[String]) -> Result<(), String> {
     if leap_built.is_empty() { return Ok(()) }
-    let meta = &cx.e.m;
-    let names = &meta.st.names;
-    let modules = meta.modules.as_ref().expect("the build's modules");
-    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
-    let theirs: FxHashSet<&str> = leap_built.iter().map(String::as_str).collect();
-    // The import that declares `n` when leap built it.
-    let leap_owner = |i: usize| {
-        let owner = names.display(modules.name(modules.of_const(i)));
-        theirs.contains(owner.as_str()).then_some(owner)
+    let theirs: FxHashSet<Name> = leap_built.iter().map(|m| crate::meta::discr::parse_name(&mut cx.e.m.st.names, m)).collect();
+    // The module of declaration `i` of the environment.
+    let owner = |meta: &crate::meta::Meta, i: usize| {
+        let modules = meta.modules.as_ref().expect("the build's modules");
+        modules.name(modules.of_const(i))
     };
-    for n in mentioned(&meta.st, &stock.consts) {
-        if own.contains(&n) || !super::equiv::auxiliary(names, n) { continue; }
-        let Some(i) = meta.env.index_of(n) else { continue };
-        if let Some(owner) = leap_owner(i) && !matches!(meta.env.at(&meta.st, i).kind, crate::env::Kind::Thm { .. }) {
-            return Err(format!("it mentions {}, an auxiliary definition of {owner}, which leap built: stock's may be another",
-                names.display(n)));
+    {
+        let meta = &cx.e.m;
+        let names = &meta.st.names;
+        let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+        let exprs = stock.consts.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten()
+            .chain(stock.wf.iter().flat_map(|(_, w)| [w.ty, w.value]))
+            .chain(stock.structural.iter().flat_map(|(_, s)| [s.ty, s.value]));
+        for n in mentioned_in(&meta.st, exprs.collect()) {
+            if own.contains(&n) || !super::equiv::auxiliary(names, n) { continue; }
+            let Some(i) = meta.env.index_of(n) else { continue };
+            let m = owner(meta, i);
+            if theirs.contains(&m) && !matches!(meta.env.at(&meta.st, i).kind, crate::env::Kind::Thm { .. }) {
+                return Err(format!("it mentions {}, an auxiliary definition of {}, which leap built: stock's may be another",
+                    names.display(n), names.display(m)));
+            }
         }
     }
+    let own_ir: FxHashSet<Name> = own_ir.iter().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, f)).collect();
     for &f in &stock.ir_uses {
-        // The declaration a function is of: itself, or the one its boxed form boxes.
-        let decl = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
-        // Its own functions: of its declarations, or made for them (named after one).
-        let mut p = f;
-        while p != Name::ANON && !own.contains(&p) { p = names.prefix(p); }
-        if p != Name::ANON { continue; }
-        if let Some(i) = meta.env.index_of(decl) {
-            if let Some(owner) = leap_owner(i) && super::equiv::auxiliary(names, decl) {
-                return Err(format!("its compiled code calls {}, of an auxiliary definition of {owner}, which leap built: stock's may be another",
-                    names.display(f)));
-            }
-            continue;
-        }
-        // A function a compiler made: of the declaration it is named after, its longest prefix that is one.
-        let mut p = names.prefix(f);
-        let made_for = loop {
-            if p == Name::ANON { break None; }
-            if let Some(i) = meta.env.index_of(p) { break Some(i); }
-            p = names.prefix(p);
+        if own_ir.contains(&f) { continue; }
+        let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, f)?;
+        let meta = &cx.e.m;
+        let names = &meta.st.names;
+        let Some((definer, has_ir)) = definer else {
+            return Err(format!("its compiled code calls {}, which none of its imports defines", names.display(f)));
         };
-        match made_for {
-            Some(i) if leap_owner(i).is_none() => {}
-            Some(i) => return Err(format!("its compiled code calls {}, which leap's compiler made for {}: stock's may be another",
-                names.display(f), leap_owner(i).expect("a module leap built"))),
-            None => return Err(format!("its compiled code calls {}, of no declaration its imports have", names.display(f))),
+        if !theirs.contains(&definer) { continue; }
+        // The declaration whose compiled code it is: itself, or the one its boxed form boxes.
+        let decl = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
+        let of_declaration = !super::equiv::auxiliary(names, decl)
+            && meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer);
+        if !of_declaration {
+            return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
+                names.display(f), names.display(definer)));
+        }
+        if !has_ir {
+            return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code",
+                names.display(f), names.display(definer)));
         }
     }
     Ok(())
@@ -2388,10 +2398,14 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
 
 /// The constants the constants `cs` mention, in their types and values.
 fn mentioned(st: &crate::env::Store, cs: &[crate::env::Const]) -> Vec<crate::name::Name> {
+    mentioned_in(st, cs.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten().collect())
+}
+
+/// The constants the expressions `todo` mention.
+fn mentioned_in(st: &crate::env::Store, mut todo: Vec<crate::expr::Expr>) -> Vec<crate::name::Name> {
     use crate::expr::E;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut out = rustc_hash::FxHashSet::default();
-    let mut todo: Vec<crate::expr::Expr> = cs.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten().collect();
     while let Some(e) = todo.pop() {
         if !seen.insert(e) {
             continue;

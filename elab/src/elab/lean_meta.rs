@@ -3093,6 +3093,14 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     Ok((stock, ExportedRegions { entries, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
+/// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
+/// import whose compiled code it is and whether the module's environment has IR of it; none when no import has it.
+pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, bool)>, String> {
+    let module = e.module;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
+}
+
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
 /// constants are installed ([`StockImages::records`]).
 pub struct StockImages {
