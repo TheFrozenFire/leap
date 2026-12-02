@@ -2,6 +2,7 @@ import Layered.Check.GenerateInner
 import Layered.Check.FreshEngine
 import Layered.Check.InternName
 import Layered.Check.RecursorClosed
+import Layered.Check.FreshUniverse
 
 /-!
 # `generate_inner` End to End
@@ -23,30 +24,6 @@ variable {rows : U32 → Option env.Decl} (hF : NativeAuthorizedFrame)
 
 theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
   simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
-
-/-- The native-arithmetic authorization of a name persists when the terms grow and the environment
-gains rows and names: the names and keys only grow, every lookup is the earlier one or a new name, each
-new answer names its own cell, and every earlier answer is kept. -/
-def AuthorizedMono : Prop :=
-  ∀ (t t' : term.Terms) (ev ev' : env.Environment) (rs rs' : U32 → Option env.Decl) (n : U32),
-    StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
-    EnvOK t' ev' synthetic.Context.LIVE rs' →
-    ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
-    (∀ m d, rs m = some d → rs' m = some d) →
-    NamesGrow ev ev' → NamesKeep ev ev' → NewCells ev ev' → ArenaExtends ev.name_keys ev'.name_keys →
-    (∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a)) →
-    native.authorized t ev synthetic.Context.LIVE n = ok true →
-    native.authorized t' ev' synthetic.Context.LIVE n = ok true
-
-/-- Equal name tables grow trivially. -/
-theorem names_eq_steps {ev ev' : env.Environment} (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
-    (hk : ev'.name_keys = ev.name_keys) :
-    NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
-      ∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a) := by
-  have hg : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
-  exact ⟨⟨by rw [hn], fun q => .inl (hg q)⟩, fun hw => ⟨by rw [hn]; exact hw, by rw [hn]; exact ArenaExtends.refl _⟩,
-    fun _ q m hq hne => absurd ((hg q).symm.trans hq) hne, by rw [hk]; exact ArenaExtends.refl _,
-    fun q a h => (hg q).trans h⟩
 
 /-- A row of a `foldl` of updates is a row of the start or the update of one of the list's members. -/
 theorem foldl_update_some {α : Type} (g : α → U32) (f : α → env.Decl) {n : U32} {d : env.Decl} :
@@ -706,21 +683,6 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 #print axioms declOut_rowOK
 
-/-- `inductive::fresh_universe` interns a name (`u` or `u_N`) that is none of the known constants' or
-native references' names and none of the parameters: the known constants are unchanged, the name tables
-stay well formed and native authorization persists. -/
-def FreshUniverseFrame : Prop :=
-  ∀ (ev ev' : env.Environment) (ps : Slice U32) (n : U32), NameTablesOK ev →
-    inductive.fresh_universe ev ps = ok (n, ev') →
-    nbe.Known.new ev' synthetic.Context.LIVE = nbe.Known.new ev synthetic.Context.LIVE ∧ n ∉ ps.val ∧
-    NameTablesOK ev' ∧ ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
-      EnvOK t' ev' synthetic.Context.LIVE rs' →
-      ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
-      (∀ m d, rs m = some d → rs' m = some d) →
-      native.authorized t ev synthetic.Context.LIVE m = ok true →
-      native.authorized t' ev' synthetic.Context.LIVE m = ok true
-
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
 theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
     (hs : nbe.Engine.impl.locals en = ok s)
@@ -743,7 +705,7 @@ the output's term store and environment satisfy the invariants, its checking sto
 environment holds exactly the input's rows, the formers', the constructors' and the generated
 recursors'. -/
 theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
-    (hccr : ComputationRulesFrame) (hfu : FreshUniverseFrame) (hNR : AuthorizedNatReserved)
+    (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {kn : nbe.Known} {W : World} {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
@@ -1148,7 +1110,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hb4
       obtain ⟨hok', hlw', hinst', hsc, hxL, hcell, hE', hnm⟩ :=
         elim_universe_ok ho5.store ho5.levels ho5.inst hE5 hfu' hlev
-      obtain ⟨hknE, hnps, hntE, hauthF⟩ := hfu _ _ _ _ hnt2 hfu'
+      obtain ⟨hknE, hnps, hntE, hauthF⟩ := fresh_universe_ok hauth hnt2 hfu'
       refine ⟨hok', hlw', hinst', hsc, hxL, hE', hnm, hknE, hntE,
         fun m ha => hauthF ck5.en.t _ _ _ m ho5.store ho5.levels hE5 hE' (by rw [hsc]; exact ArenaExtends.refl _) hxL
           (fun _ _ h => h) (by rw [← hev5, ← hctx5]; exact ha), (fun ht => by cases ht),

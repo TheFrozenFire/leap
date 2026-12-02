@@ -74,7 +74,7 @@ On pin `9f5a5d8b4d`, `Checker::local` allocates `Node::Free` into shared `Terms`
 arena-wide zero-free metadata pins `hpin2` (for `np ≠ 0`, whereas `np = 0` discharges `hpin2`
 automatically from `input1`) and `hpin7` (after phases 1–3 open parameters/indices/fields) are kept
 as explicit isolated guards pending the re-pin `View::has_free` cleanup, alongside the outer framing
-hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`, `hccr`, `hfu`, `hNR`,
+hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`, `hccr`, `hNR`,
 including `aeneas-pp` `Vec.insert` framing). All defining equations of `inds`, `ctors`, `recnames`,
 `nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`, `ck8`, `recps`, `kLike`, `elim`, `selfRec`,
 `decls`, `dsMeta`, and `out` are exported directly in the conclusion outside those guards.
@@ -1582,7 +1582,7 @@ strictly outside the subsequent guard implications (`nst1.mapping.val = []`, `hp
 theorem inductive_add_typed_generate_inner
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
-    (hccr : ComputationRulesFrame) (hfu : FreshUniverseFrame) (hNR : AuthorizedNatReserved)
+    (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope)
@@ -1826,7 +1826,7 @@ theorem inductive_add_typed_generate_inner
     ck5, G5, Δ5, b, t7, hi0', hinv1, hX1, hE_ck1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, hgI1, hrun1,
     hplen1, _, hCtorsFilt, hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
     hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Lv, hPhase45⟩ :=
-    generate_inner_ok hF hEH hauth hccr hfu hNR hok2 hlw2 hinst2 hpin2 hE2 hK2 hW2 hPin2' hst2' hnt2
+    generate_inner_ok hF hEH hauth hccr hNR hok2 hlw2 hinst2 hpin2 hE2 hK2 hW2 hPin2' hst2' hnt2
       hstr2
       (fun i hi => (hindF2 i hi).1)
       (fun c hc => (hctorF2 c hc).1)
@@ -2878,7 +2878,7 @@ Every defining equation and invariant of `inds`, `ctors`, `header`, `input1`, `i
 theorem inductive_add_typed_metalean_sound
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
-    (hccr : ComputationRulesFrame) (hfu : FreshUniverseFrame) (hNR : AuthorizedNatReserved)
+    (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn knOut : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope)
@@ -3273,7 +3273,7 @@ theorem inductive_add_typed_metalean_sound
   obtain ⟨inds, ctors, header, input1, input3, recnames, nst1, i0, hcb, hindsB, hctorsB, hnames,
     hnp, hinp1, hxN1, hxL1, hi0, hcI, hcC, hNodup, hTaken, hIndUnif, hCtorUnif, hrecLen, hRecTaken,
     ht3, hck3, hxNm3, hE3, hK3, hNN⟩ :=
-    inductive_add_typed_generate_inner hF hNP hRA hbv hEH hauth hccr hfu hNR
+    inductive_add_typed_generate_inner hF hNP hRA hbv hEH hauth hccr hNR
       hokI hlwI hinstI hEI hKI hstI hntI hpinA hSafeBlock hStrBlock h
   have hi0Unif := hIndUnif i0 (List.mem_of_getElem? hi0)
   have hi0Safe : i0.d.unsafe_ = false := by
