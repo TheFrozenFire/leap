@@ -202,4 +202,53 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
 
 #print axioms generate_phase2
 
+include hF in
+/-- The third phase of `generate_inner` (`inductive.rs:1036-1048`): a checker continuing from the second
+phase's locals over the environment with the constructors decides whether the family eliminates only
+into `Prop`. -/
+theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Checker} {G3 : Ghost} {Δ3 : Ctx}
+    {ev2 : env.Environment} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {params : Slice U32}
+    {v : alloc.vec.Vec U32} {unsafe_ : Bool}
+    (hinv3 : Inv (engineWorld ck3.en) G3 Δ3 ck3.en) (ho3 : OuterOK rows1 ck3.en)
+    (hE2 : EnvOK ck3.en.t ev2 synthetic.Context.LIVE rows2) (hsub2 : ∀ n d, rows1 n = some d → rows2 n = some d)
+    (hn2 : ev2.names = ck3.en.env.names) (hkn2 : nbe.Known.new ev2 synthetic.Context.LIVE = ok ck3.en.known)
+    (hauth : AuthorizedMono) (hctx3 : ck3.en.context = synthetic.Context.LIVE)
+    (hnat3 : NatReservedOK (engineWorld ck3.en))
+    (hold : ∀ n, ck3.en.known.string = some n → ((engineWorld ck3.en).decl n).isSome)
+    {ck4 : check.Checker}
+    (hc4 : check.Checker.continuing ck3.en.t ev2 synthetic.Context.LIVE ck3.en.s v unsafe_ ck3.en.locals
+      ck3.en.local_binders = ok ck4)
+    {res : U32} {b : Bool} {ck5 : check.Checker}
+    (heo : inductive.eliminates_only_into_prop ck4 inds ctors params res = ok (.Ok b, ck5))
+    (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen ck3.en.t.scope.nodes)
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck3.en.t.scope.nodes ck3.en.locals) params.val pqs) :
+    ∃ (G5 : Ghost) (Δ4 : Ctx), Inv (engineWorld ck5.en) G5 Δ4 ck5.en ∧ OuterOK rows2 ck5.en ∧
+      WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) ∧ ck5.en.env = ev2 ∧
+      ck5.en.context = synthetic.Context.LIVE ∧ ck5.en.known = ck3.en.known ∧ ck5.en.«meta».val = [] ∧
+      ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes ∧ ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels ∧
+      (b = false → term.Terms.positive ck3.en.t res = ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
+        (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
+          RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+          FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ4 ck5.en rc params.val.length pqs)) := by
+  obtain ⟨G4, Δ4, hinv4, ho4, hX4, -, hloc4, -, ht4, hev4, hctx4, hm4, -⟩ :=
+    phase_continuing (rows := rows1) (rows' := rows2) hinv3 ho3 hE2 hsub2
+      (by rw [hn2]; exact ArenaExtends.refl _) hkn2
+      (fun n ha => hauth _ _ _ _ rows1 rows2 n (ArenaExtends.refl _) (ArenaExtends.refl _) ho3.env.table
+        hE2.table hsub2 (by rw [hn2]; exact ArenaExtends.refl _) (by rw [← hctx3]; exact ha))
+      hnat3 (fun n hn _ => hold n hn) hc4
+  obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok hF heo hinv4 ho4 hm4
+    (fun c hc => by rw [ht4]; exact hctys c hc) (by rw [ht4, hloc4]; exact hps)
+  have hxN : ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes := by
+    have := hq5.xN; rw [ht4] at this; exact this
+  have hxL : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels := by
+    have := hq5.xL; rw [ht4] at this; exact this
+  refine ⟨G5, Δ4, hq5.inv, hq5.outer, hX4.trans hq5.wx, by rw [hq5.env, hev4], by rw [hq5.context, hctx4],
+    by rw [hq5.known]; exact hX4.known, by rw [hq5.«meta»]; exact hm4, hxN, hxL, fun hb0 => ?_⟩
+  rcases hb hb0 with h | h | ⟨h1, c0, rc, hc0, hr, hf⟩
+  · left; rw [ht4] at h; exact h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨h1, c0, rc, hc0, by rw [ht4] at hr; exact hr, hf⟩)
+
+#print axioms generate_phase3
+
 end Layered.Check
