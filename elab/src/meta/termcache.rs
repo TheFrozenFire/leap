@@ -127,34 +127,17 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
                 E::Let(name, self.key(st, t), self.key(st, v), self.key(st, b), nd)
             }
             E::Proj(name, index, arg) => {
-                let index = match index {
-                    crate::expr::ProjIndex::Small(i) => crate::expr::ProjIndex::Small(i),
-                    crate::expr::ProjIndex::Big(id) => {
-                        let value = &st.ex.bignats[id as usize];
-                        let key = *self.numeric_literals.entry(value.clone()).or_insert(id);
-                        crate::expr::ProjIndex::Big(key)
-                    }
-                };
+                let index = self.proj_index_key(st, index);
                 E::Proj(name, index, self.key(st, arg))
             }
             E::Const(name, levels) => {
-                let ls: smallvec::SmallVec<[Level; 4]> = st.lv.list_get(levels).into();
-                let keys = ls.into_iter().map(|l| self.level_key(st, l)).collect();
-                E::Const(name, *self.level_lists.entry(keys).or_insert(levels))
+                E::Const(name, self.level_list_key(st, levels))
             }
             E::Sort(level) => E::Sort(self.level_key(st, level)),
-            E::BigNat(id) => {
-                let value = &st.ex.bignats[id as usize];
-                let key = *self.numeric_literals.entry(value.clone()).or_insert(id);
-                E::BigNat(key)
-            }
-            E::Str(id) => {
-                let value = &st.ex.strs[id as usize];
-                let key = *self.string_literals.entry(value.clone()).or_insert(id);
-                E::Str(key)
-            }
+            E::BigNat(id) => E::BigNat(self.bignat_key(st, id)),
+            E::Str(id) => E::Str(self.str_key(st, id)),
             E::MData(kv, arg) => {
-                let kv = *self.metadata_maps.entry(st.kv_entries(kv).into()).or_insert(kv);
+                let kv = self.kv_key(st, kv);
                 E::MData(kv, self.key(st, arg))
             }
             // Lean's synthesis caches key a local by its FVarId, which every declaration for it shares.
@@ -166,7 +149,34 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
         key
     }
 
-    fn level_key(&mut self, st: &Store, level: Level) -> Level {
+    pub(crate) fn proj_index_key(&mut self, st: &Store, index: crate::expr::ProjIndex) -> crate::expr::ProjIndex {
+        match index {
+            crate::expr::ProjIndex::Small(i) => crate::expr::ProjIndex::Small(i),
+            crate::expr::ProjIndex::Big(id) => crate::expr::ProjIndex::Big(self.bignat_key(st, id)),
+        }
+    }
+
+    pub(crate) fn level_list_key(&mut self, st: &Store, levels: Levels) -> Levels {
+        let ls: smallvec::SmallVec<[Level; 4]> = st.lv.list_get(levels).into();
+        let keys = ls.into_iter().map(|l| self.level_key(st, l)).collect();
+        *self.level_lists.entry(keys).or_insert(levels)
+    }
+
+    pub(crate) fn bignat_key(&mut self, st: &Store, id: u32) -> u32 {
+        let value = &st.ex.bignats[id as usize];
+        *self.numeric_literals.entry(value.clone()).or_insert(id)
+    }
+
+    pub(crate) fn str_key(&mut self, st: &Store, id: u32) -> u32 {
+        let value = &st.ex.strs[id as usize];
+        *self.string_literals.entry(value.clone()).or_insert(id)
+    }
+
+    pub(crate) fn kv_key(&mut self, st: &Store, kv: KV) -> KV {
+        *self.metadata_maps.entry(st.kv_entries(kv).into()).or_insert(kv)
+    }
+
+    pub(crate) fn level_key(&mut self, st: &Store, level: Level) -> Level {
         if let Some(&key) = self.level_keys.get(&level) { return key; }
         let shape = match st.lv.get(level) {
             LNode::Succ(l) => LNode::Succ(self.level_key(st, l)),
