@@ -2321,8 +2321,9 @@ impl Exts {
         self.added_at.none_hidden.clone()
     }
 
-    /// The newest constants epoch.
-    pub fn epoch(&self) -> usize {
+    /// The newest constants epoch, of any branch: whether work made epochs, never the parent of one. Native work
+    /// extends the current epoch (`current_epoch`), the one the environment it works in sees.
+    pub fn newest_epoch(&self) -> usize {
         self.epochs.last()
     }
 
@@ -2466,7 +2467,7 @@ impl Exts {
             .or_else(|| binding.seen_by(&self.epochs, seen))
             .or_else(|| binding.before(epoch0)).cloned();
         if let Some(kept) = kept {
-            self.added_at.insert(n, kept.clone(), self.epoch());
+            self.added_at.insert(n, kept.clone(), self.newest_epoch());
             // The environment has an earlier installation of the name: the module's constant is that one again.
             return (kept.installation != binding.installation).then_some(Retracted::Superseded(binding, kept.installation));
         }
@@ -2579,7 +2580,7 @@ pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
         replayed_constants(rt, names, state);
         return;
     }
-    let epoch = rt.host.exts.epoch();
+    let epoch = rt.host.exts.current_epoch;
     let exts = &rt.host.exts;
     let unseen: Vec<Name> = names.iter().copied()
         .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
@@ -2823,7 +2824,7 @@ fn retain_installed_constant<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> [Option<St
 /// stay: Lean memoizes a realization for every branch, which replays it on demand.
 pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Dropped> {
     let seen = select_constants_epoch(rt, env);
-    if rt.host.exts.epoch() == epoch0 {
+    if rt.host.exts.newest_epoch() == epoch0 {
         return Ok(Dropped::default());
     }
     let restored = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
@@ -2846,7 +2847,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
         }
     }
     if !dropped.is_empty() && rt.trace_frames {
-        let epoch = rt.host.exts.epoch();
+        let epoch = rt.host.exts.newest_epoch();
         let names = &rt.elab().m.st_ref().names;
         eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
     }
