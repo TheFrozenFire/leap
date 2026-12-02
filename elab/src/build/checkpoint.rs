@@ -393,6 +393,19 @@ impl<'a> Zygote<'a> {
         ));
     }
 
+    /// How many selected modules remain unpublished (still needing elaboration or conversion).
+    pub(super) fn remaining_unpublished(&self) -> usize {
+        (self.layout.deps..self.layout.names.len())
+            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
+            .count()
+    }
+
+    /// Build shared image entry tables before forking multiple lanes.
+    pub(super) fn build_image_caches(&mut self) {
+        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+        crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
+    }
+
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
     pub(super) fn emit_progress(&mut self) {
         let mut wrote = false;
