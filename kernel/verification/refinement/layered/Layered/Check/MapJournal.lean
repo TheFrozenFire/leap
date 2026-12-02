@@ -657,4 +657,88 @@ end
 #print axioms journaled_rollback
 #print axioms map_get_snap
 
+section
+variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (SH : storage.StableHash K) (C : core.clone.Clone K)
+
+/-- `Map::entry` keeps the states of the open checkpoints: an occupied entry and an untouched vacant one
+write nothing, and filling a vacant entry inside a transaction is a `Map::insert`. -/
+theorem map_entry_journaled (CV : core.clone.Clone V) (hK : LawfulKey E C) {m : storage.Map K V} {k : K}
+    {e : storage.Entry K V} {back : storage.Entry K V → storage.Map K V} {snaps : List (MapSnap K V)}
+    (hj : Journaled m snaps) (he : storage.Map.entry H E SH C CV m k = ok (e, back)) :
+    (∀ t e', e = .Occupied t → Journaled (back e') snaps ∧ (back e').flat = m.flat) ∧
+    (∀ ve kk ve1 wkb, e = .Vacant ve →
+      storage.VacantEntry.with_key H E SH C ve = ok ((kk, ve1), wkb) →
+      (Journaled (back (.Vacant (wkb ve1))) snaps ∧ (back (.Vacant (wkb ve1))).flat = m.flat) ∧
+      ∀ v ve2, storage.VacantEntry.insert H E SH C ve1 v = ok ve2 →
+        Journaled (back (.Vacant (wkb ve2))) snaps ∧ (back (.Vacant (wkb ve2))).flat = m.flat) := by
+  have hlocal : storage.Map.local_entry H E SH C CV m k = ok (e, back) → m.undo = none →
+      ∀ e', Journaled (back e') snaps ∧ (back e').flat = m.flat := by
+    intro hl hu e'
+    have hs : snaps = [] := (journaled_none hu).mp hj
+    subst hs
+    unfold storage.Map.local_entry at hl
+    obtain ⟨⟨he0, eb⟩, -, hl⟩ := bind_eq_ok hl
+    cases he0 with
+    | Occupied oe =>
+      obtain ⟨t, -, hl⟩ := bind_eq_ok hl
+      obtain ⟨t1, -, hl⟩ := bind_eq_ok hl
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hl)
+      exact ⟨(journaled_none (m := { m with «local» := eb (.Occupied oe) }) hu).mpr rfl, rfl⟩
+    | Vacant ve =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hl)
+      refine ⟨(journaled_none ?_).mpr rfl, rfl⟩
+      exact hu
+  have hoverlay : storage.Map.overlay_entry H E SH C CV m k = ok (e, back) →
+      (∀ t e', e = .Occupied t → Journaled (back e') snaps ∧ (back e').flat = m.flat) ∧
+      (∀ ve kk ve1 wkb, e = .Vacant ve →
+        storage.VacantEntry.with_key H E SH C ve = ok ((kk, ve1), wkb) →
+        (Journaled (back (.Vacant (wkb ve1))) snaps ∧ (back (.Vacant (wkb ve1))).flat = m.flat) ∧
+        ∀ v ve2, storage.VacantEntry.insert H E SH C ve1 v = ok ve2 →
+          Journaled (back (.Vacant (wkb ve2))) snaps ∧ (back (.Vacant (wkb ve2))).flat = m.flat) := by
+    intro ho
+    unfold storage.Map.overlay_entry at ho
+    obtain ⟨o, -, ho⟩ := bind_eq_ok ho
+    cases o with
+    | some x =>
+      obtain ⟨t, -, ho⟩ := bind_eq_ok ho
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ho)
+      exact ⟨fun _ _ _ => ⟨hj, rfl⟩, fun _ _ _ _ hv => by cases hv⟩
+    | none =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ho)
+      refine ⟨fun t e' ht => (by cases ht), fun ve kk ve1 wkb hv hwk => ?_⟩
+      cases hv
+      unfold storage.VacantEntry.with_key at hwk
+      obtain ⟨t, ht, hwk⟩ := bind_eq_ok hwk
+      rw [hK.2] at ht
+      cases Result.ok_injective ht
+      obtain ⟨hk1, rfl⟩ := Prod.mk.inj (Result.ok_injective hwk)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk1
+      refine ⟨⟨hj, rfl⟩, fun v ve2 hins => ?_⟩
+      unfold storage.VacantEntry.insert at hins
+      obtain ⟨m1, hm1, hins⟩ := bind_eq_ok hins
+      cases Result.ok_injective hins
+      exact journaled_insert H E SH C hK hj hm1
+  unfold storage.Map.entry at he
+  by_cases hfn : m.flat = none
+  · by_cases hun : m.undo = none
+    · simp only [hfn, hun, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at he
+      have := hlocal he hun
+      exact ⟨fun _ e' _ => this e', fun _ _ _ _ _ _ => ⟨this _, fun _ _ _ => this _⟩⟩
+    · have hu' : m.undo.isNone = false := by
+        cases hu : m.undo with
+        | none => exact absurd hu hun
+        | some _ => rfl
+      simp only [core.option.Option.is_none, hfn, hu', Option.isNone_none, Bool.false_eq_true, ↓reduceIte] at he
+      exact hoverlay he
+  · have hf' : m.flat.isNone = false := by
+      cases hf : m.flat with
+      | none => exact absurd hf hfn
+      | some _ => rfl
+    simp only [core.option.Option.is_none, hf', Bool.false_eq_true, ↓reduceIte] at he
+    exact hoverlay he
+
+end
+
+#print axioms map_entry_journaled
+
 end Layered.Check

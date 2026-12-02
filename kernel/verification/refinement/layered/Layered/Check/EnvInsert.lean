@@ -20,7 +20,7 @@ theorem lawfulEq_u32 : LawfulEq core.cmp.EqU32 := by
   rw [Leap.Refinement.Models.eqSpec_u32 a b]
   congr
 
-private theorem decls_mut_back {ev : env.Environment} {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
+theorem decls_mut_back {ev : env.Environment} {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment}
     (h : env.Environment.decls_mut ev = ok (m, back)) (m' : storage.Map U32 (alloc.sync.Arc env.Decl)) :
     m = ev.decls ∧ (back m').decls = m' ∧ (back m').checking_cache = none ∧ (back m').names = ev.names ∧

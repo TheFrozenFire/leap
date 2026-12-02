@@ -819,4 +819,51 @@ theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' :
 #print axioms EnvOK.agree
 #print axioms NameTablesOK.agree
 
+/-- `Input::rollback` with no batch in flight, to the checkpoint taken at `inpC`, gives back `inpC`'s
+static world, environment invariant, name tables and term-store invariants, with the checkpoint closed
+(`parse/transaction.rs:561-597`). The checkpoint's journal entry `e0` agrees with `inpC`'s environment,
+as `env_begin_journaled` gives. -/
+theorem input_rollback_world (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+    {inp inpC inp' : parse.Input} {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
+    {snaps : List env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
+    (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hwfN : InMemoryArenaWF inp.env.names) (hwfK : InMemoryArenaWF inp.env.name_keys)
+    (hokC : StoreOK inpC.t.u.levels inpC.t.scope) (hlwC : LevelArenaWF inpC.t.u.levels)
+    (hEC : EnvOK inpC.t inpC.env ctx rows) (hNC : NameTablesOK inpC.env)
+    (hCC : inpC.env.checking_cache = none)
+    (hpN : arenaVals inpC.t.scope.nodes <+: arenaVals inp.t.scope.nodes)
+    (hpM : arenaVals inpC.t.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
+    (hpL : arenaVals inpC.t.u.levels <+: arenaVals inp.t.u.levels)
+    (hcp : term.Terms.checkpoint inpC.t = Result.ok cp.terms)
+    (hj : EnvJournaled inp.env (snaps ++ [e0])) (hag0 : EnvAgrees inpC.env e0)
+    (hn : cp.names.val = arenaLen inpC.env.names)
+    (h : parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp')) :
+    staticWorld inp'.t inp'.env ctx kn = staticWorld inpC.t inpC.env ctx kn ∧
+      EnvOK inp'.t inp'.env ctx rows ∧ NameTablesOK inp'.env ∧
+      StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+      EnvJournaled inp'.env snaps ∧ inp'.env.checking_cache = none ∧
+      inp'.transaction = cp.parent ∧ inp'.transaction_failed = false := by
+  have hwNC := hNC.1
+  have hwKC := hNC.2.1
+  have hlenC := hNC.2.2.1
+  obtain ⟨hmN, hmL⟩ := terms_checkpoint_spec hcp
+  have hn0 : cp.names.val = (arenaVals e0.names).length := by
+    rw [hn, ← arenaVals_length hwNC, hag0.2.2.2.2.2.2.1]
+  have hnk0 : cp.names.val = (arenaVals e0.name_keys).length := by
+    rw [hn, hlenC, ← arenaVals_length hwKC, hag0.2.2.2.2.2.2.2]
+  obtain ⟨hok', hlw', hinst', hN, hM, hL, hj', hag', hwN', hwK', hC', htr, hfl⟩ :=
+    input_rollback_restores hArc hMapErr hp hpb hok hlw hinst hokC hlwC hpN hpM hpL hmN hmL hj hwfN hwfK
+      hn0 hnk0 h
+  have hagC : EnvAgrees inp'.env inpC.env := hag'.trans hag0.symm
+  have hcN := arenaCell_agree hokC.terms.nodesWF hok'.terms.nodesWF hN
+  have hcM := arenaCell_agree hokC.terms.metasWF hok'.terms.metasWF hM
+  have hcL := arenaCell_agree hlwC.mem hlw'.mem hL
+  have hlL := arenaLen_agree hlwC.mem hlw'.mem hL
+  refine ⟨staticWorld_agree hAA hcN hcM hcL hagC hC' hCC hEC.table hwNC hwN' hwKC hwK',
+    hEC.agree hcN hlL hagC hC' hwN', ?_, hok', hlw', hinst', hj', hC', htr, hfl⟩
+  exact NameTablesOK.agree hNC hagC hwN' hwK'
+
+#print axioms input_rollback_world
+
 end Layered.Check
