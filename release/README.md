@@ -88,4 +88,4 @@ Both are being worked on: the targets are memory below stock everywhere, then 5Ã
 
 ## Releases and upgrades
 
-Run `leap update` (or `leap update --prune` to also remove older versions from `~/.leap/releases`) to upgrade to the latest release in place; your `elan` `leap` toolchain link and editor setup stay connected. Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.
+Run `leap update` (or `leap update --prune` to also remove older versions from `~/.leap/toolchains`) to upgrade to the latest release in place; your `elan` `leap` toolchain link and editor setup stay connected. Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.

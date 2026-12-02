@@ -7,6 +7,10 @@
 # leases.log.
 R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
 REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The Lean version the pool's VMs carry: main's (the host's main checkout's elab/lean-meta/lean-toolchain, the version's
+# one source), as LEAN_TOOLCHAIN (leanprover/lean4:vX.Y.Z) and LEAN_ELAN (elan's directory name of the toolchain).
+LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/elab/lean-meta/lean-toolchain")
+LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
 mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
@@ -129,7 +133,7 @@ seeded_paths() {
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
 # `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
 seed_paths() {
-  echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 /home/agent/.cargo/bin/cargo
+  echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/$LEAN_ELAN /home/agent/.cargo/bin/cargo
   case $1 in
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
@@ -197,7 +201,7 @@ vm_up() {
   # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host.
   if [ -n "${REMOTE_VM:-}" ]; then
     vm_prune_synced "$id" || return 1
-    vm_ssh "$id" "OWN=1 CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+    vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
@@ -284,7 +288,7 @@ vm_setup() {
   # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
   # from the slots' lease marks).
   ! vm_busy "$id" || busy=1
-  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
@@ -1223,7 +1227,7 @@ kernel_verify_build() {
     { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
   r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
 p=$1 A=/home/agent/rk-lake/artifacts
-check() { /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
+check() { /home/agent/.elan/toolchains/$LEAN_ELAN/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
 restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null)"
 bad=0 outs=0
 if [ -d $A ] && [ "$(cat $A/../.remote-verified 2>/dev/null)" != "$restore" ]; then

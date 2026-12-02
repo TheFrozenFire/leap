@@ -25,7 +25,9 @@ tag=$1
 repo=$(realpath "$2")
 set=$(realpath "$3")
 out=$(realpath -m "$4")
-toolchain=leanprover--lean4---v4.35.0
+# The Lean version the release builds (REPO's elab/lean-meta/lean-toolchain, the version's one source).
+lean_toolchain=$(cat "$repo/elab/lean-meta/lean-toolchain")
+toolchain=leanprover--lean4---v${lean_toolchain#leanprover/lean4:v}
 name=leap-$tag-linux-x86_64
 for f in format modules.txt leapmeta-key bin/cadical; do
   [ -e "$set/$f" ] || { echo "release/build.sh: $set has no $f: not an artifact toolchain set" >&2; exit 1; }
@@ -100,16 +102,16 @@ chmod +x "$root/libexec/rustc"
 LEAP_TOOLCHAIN=$root/toolchain ELAN_HOME=$root/elan PATH=$root/libexec:$PATH \
   "$root/bin/leap-elab" bundle-programs "$root/programs"
 
-python3 - "$root/metadata.json" "$tag" "$revision" "$set" <<'META'
+python3 - "$root/metadata.json" "$tag" "$revision" "$set" "$lean_toolchain" <<'META'
 import json, sys
 from pathlib import Path
-out, tag, revision, set_ = sys.argv[1:]
+out, tag, revision, set_, toolchain = sys.argv[1:]
 s = Path(set_)
 Path(out).write_text(json.dumps({
     "tag": tag,
     "revision": revision,
     "platform": "linux-x86_64",
-    "toolchain": "leanprover/lean4:v4.35.0",
+    "toolchain": toolchain,
     "artifactFormat": (s / "format").read_text().strip(),
     "leapmetaKey": (s / "leapmeta-key").read_text().strip(),
 }, indent=1) + "\n")

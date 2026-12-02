@@ -9,7 +9,8 @@ dist=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tag"])' "$dist/metadata.json")
 name=leap-$tag-linux-x86_64
-toolchain=leanprover--lean4---v4.35.0
+# The release's Lean version, from its metadata.
+toolchain=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["toolchain"].replace("/", "--").replace(":", "---"))' "$dist/metadata.json")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 tar -C "$work" -xzf "$dist/$name.tar.gz"
