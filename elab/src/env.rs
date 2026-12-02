@@ -826,7 +826,7 @@ impl<V> LaneSlotCache<V> {
         // SAFETY: `pages` is only mutated on the cold `get_or_init` path when no reference into `pages` is live;
         // each non-null pointer owns a `Box<V>` that stays at a fixed heap address until `Drop`.
         let ptr = unsafe {
-            (*self.pages.get())
+            (&*self.pages.get())
                 .get(i >> 9)
                 .and_then(|p| p.as_deref())
                 .map_or(std::ptr::null_mut(), |p| p[i & 511])
