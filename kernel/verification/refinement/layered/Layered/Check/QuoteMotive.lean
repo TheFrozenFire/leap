@@ -232,4 +232,50 @@ theorem motiveQuote_sort {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ :
     rw [LvlDenotes.unique L.hnodup (UnivDenotes_lvlDenotes hu₂ hre) hld]
     simp
 
+/-! ### Application -/
+
+section
+variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+  {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+
+theorem exprDenotes_app_inv {e f a : U32} {r : Expr ζ ps.length k} (hc : nodes e.val = some (.App f a))
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ f' a', r = .app f' a' ∧ ExprDenotes E K B nodes levels ps hnodup Ξ φ f f' ∧
+      ExprDenotes E K B nodes levels ps hnodup Ξ φ a a' := by
+  cases h with
+  | app hc' hf ha => rw [hc] at hc'; cases hc'; exact ⟨_, _, rfl, hf, ha⟩
+  | _ => simp_all
+
+end
+
+/-- Application congruence at every type of the application. -/
+theorem app_congr_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    {f a f₁ a₁ : Expr ζ ℓ n}
+    (hf : ∀ T, E[Γ] ⊢ f : T → E[Γ] ⊢ f ≡ f₁ : T) (ha : ∀ T, E[Γ] ⊢ a : T → E[Γ] ⊢ a ≡ a₁ : T) :
+    ∀ T, E[Γ] ⊢ .app f a : T → E[Γ] ⊢ .app f a ≡ .app f₁ a₁ : T := by
+  intro T ht
+  have ⟨_, _, hft, hat, hres⟩ := Defeq.app_inv ht
+  have ⟨_, hπ⟩ := hft.regular
+  have ⟨⟨_, ht₁⟩, ⟨_, ht'⟩⟩ := hπ.forallE_inv
+  have hmf := hf _ hft
+  have hma := ha _ hat
+  exact hres.symm.conv (.appDF ht₁ ht' hmf hma (ht'.inst_congr hma))
+
+/-- An `App` node over two read-back terms reads back as the application. -/
+theorem readsBack_app {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r e q : U32} {f' a' : Expr L.ζ L.ps.length n} (hc : L.nodes r.val = some (.App e q))
+    (hf : ReadsBack L Γ Ξ φ sub e f') (ha : ReadsBack L Γ Ξ φ sub q a') :
+    ReadsBack L Γ Ξ φ sub r (.app f' a') := by
+  obtain ⟨rf, hdf, hpf, hef, haf⟩ := hf
+  obtain ⟨ra, hda, hpa, hea, haa⟩ := ha
+  refine ⟨.app rf ra, .app hc hdf hda, .app hc hpf hpa, app_congr_all hef hea, fun r₂ h₂ T ht => ?_⟩
+  obtain ⟨f₂, a₂, rfl, hdf₂, hda₂⟩ := exprDenotes_app_inv hc h₂
+  have h1 := app_congr_all hef hea T ht
+  have h2 := app_congr_all (f₁ := f₂.subst sub) (a₁ := a₂.subst sub)
+    (fun T' h' => (hef T' h').trans (haf f₂ hdf₂ T' h')) (fun T' h' => (hea T' h').trans (haa a₂ hda₂ T' h')) T ht
+  exact h1.symm.trans h2
+
+
 end Layered.Check
