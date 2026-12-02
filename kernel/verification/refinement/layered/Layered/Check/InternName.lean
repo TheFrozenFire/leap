@@ -231,4 +231,174 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
 
 #print axioms intern_fresh_tables
 
+
+/-- `Environment::intern_name` (`env.rs:450-493`) on consistent name tables keeps them consistent; a
+text's lookup changes only for the key's display text. -/
+theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    (h : env.Environment.intern_name ev key = ok (n, ev')) :
+    NameTablesOK ev' ∧ ∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = ok (some d) ∧ q = d := by
+  unfold env.Environment.intern_name at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
+  have hilen : i.val = arenaLen ev.names := Leap.Refinement.Terms.arena_len_spec hi
+  have hfresh : n0.val = arenaLen ev.names := by
+    rw [← hilen]
+    obtain ⟨r', hr', hP⟩ := Leap.Refinement.Models.spec_exists
+      (core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec i)
+    rw [hr'] at hr
+    cases Result.ok_injective hr
+    by_cases hb : i.val ≤ U32.max
+    · obtain ⟨x, rfl, hx⟩ := hP.1 hb
+      unfold core.result.Result.expect at hn0
+      cases Result.ok_injective hn0
+      exact hx
+    · rw [hP.2 (by omega)] at hn0
+      unfold core.result.Result.expect at hn0
+      simp at hn0
+  have hb : arenaLen ev.names + 1 ≤ Usize.max + 1 := by
+    have h2 : i.val ≤ Usize.max := by scalar_tac
+    omega
+  obtain ⟨⟨e, back⟩, hent, h⟩ := bind_eq_ok h
+  cases e with
+  | Occupied found =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨hnt.congr_get rfl rfl rfl fun k => ?_, fun q => .inl rfl⟩
+    unfold internGet
+    exact map_get_entry_occupied _ _ _ _ _ _ _ _ lawfulEq_nameKey (f := id) (fun _ => rfl) lawfulEq_nameKey
+      hent _ k
+  | Vacant entry =>
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, hV⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok hV
+    have hkk : key1 = key := map_entry_with_key _ _ _ _ _ nameKey_clone hent hwk
+    subst hkk
+    have hnone : internGet ev key1 = ok none := map_get_entry_vacant_none _ _ _ _ _ lawfulEq_nameKey hent
+    cases s with
+    | inr p =>
+      cases key1 with
+      | Root =>
+        obtain ⟨m, -, hm⟩ := hnt.2.2.2.2.2.2.2.1 0 _ hnt.2.2.2.1
+        rw [hnone] at hm
+        simp at hm
+      | Str pre part =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨key2, pre, part⟩ := t
+      have hkd : ∀ d, joinDisplay ev pre part = ok d → keyDisplay ev key1 = ok (some d) ∧ key2 = key1 := by
+        intro d hd
+        cases key1 with
+        | Root => cases Result.ok_injective hs
+        | Str pre0 part0 =>
+          obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+          obtain ⟨b, hb', hs⟩ := bind_eq_ok hs
+          obtain ⟨a, ha, hs⟩ := bind_eq_ok hs
+          have heq := Result.ok_injective hs
+          simp only [Sum.inl.injEq, Prod.mk.injEq] at heq
+          obtain ⟨rfl, rfl, rfl⟩ := heq
+          refine ⟨?_, rfl⟩
+          rw [hs1] at ha
+          simp only [keyDisplay]
+          rw [hs1, bind_ok, hb', bind_ok, ha, bind_ok, hd, bind_ok]
+        | Num pre0 i0 =>
+          obtain ⟨t0, ht0, hs⟩ := bind_eq_ok hs
+          obtain ⟨t1, ht1, hs⟩ := bind_eq_ok hs
+          obtain ⟨a, ha, hs⟩ := bind_eq_ok hs
+          have heq := Result.ok_injective hs
+          simp only [Sum.inl.injEq, Prod.mk.injEq] at heq
+          obtain ⟨rfl, rfl, rfl⟩ := heq
+          refine ⟨?_, rfl⟩
+          simp only [keyDisplay]
+          rw [ht0, bind_ok, ht1, bind_ok, ha, bind_ok, hd, bind_ok]
+      have finish : ∀ (display : alloc.sync.Arc Str) (entry2 : storage.VacantEntry env.NameKey U32)
+          (a : verified_arena.Arena env.NameKey) (a2 : verified_arena.Arena (alloc.sync.Arc Str))
+          (m1 : storage.Map (alloc.sync.Arc Str) U32) (nmb : storage.Map (alloc.sync.Arc Str) U32 → env.Environment)
+          (m2 : storage.Map (alloc.sync.Arc Str) U32),
+          joinDisplay ev pre part = ok display →
+          storage.VacantEntry.insert env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+            env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone entry1 n0 = ok entry2 →
+          verified_arena.Arena.push ev.name_keys key2 = ok a →
+          verified_arena.Arena.push ev.names display = ok a2 →
+          env.Environment.name_map_mut
+            { ev with names := a2, name_keys := a, name_intern := back (.Vacant (wkb entry2)), checking_cache := none }
+            = ok (m1, nmb) →
+          storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) m1 display n0 = ok m2 →
+          NameTablesOK (nmb m2) ∧
+            ∀ q, nameGet (nmb m2) q = nameGet ev q ∨ ∃ d, keyDisplay ev key1 = ok (some d) ∧ q = d := by
+        intro display entry2 a a2 m1 nmb m2 hjd hins ha ha2 hnm hmins
+        obtain ⟨hkd1, rfl⟩ := hkd display hjd
+        obtain ⟨hm1, hb2⟩ := name_map_mut_eq hnm
+        obtain ⟨hmap, hnames, hkeys, hint⟩ := hb2 m2
+        obtain ⟨-, hgi⟩ := map_get_entry_vacant _ _ _ _ _ _ _ _ nameKey_clone lawfulEq_nameKey
+          (B := core.borrow.Borrow.Blanket env.NameKey) (f := id) (fun _ => rfl) lawfulEq_nameKey hent hwk hins
+        refine intern_fresh_tables hnt hfresh hb hkd1 hnone ha ha2 hnames hkeys (fun k => ?_) (fun q => ?_)
+        · unfold internGet
+          rw [hint]
+          exact hgi k
+        · have hmap' : alloc.sync.Arc.deref (nmb m2).name_map = m2 := by rw [hmap]; rfl
+          unfold nameGet
+          rw [hmap', map_get_insert _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr
+            (B := core.borrow.BorrowArc Str) (f := fun x => x) (fun _ => rfl) lawfulEq_str hmins q, hm1]
+      change (if pre = 0#u32 then _ else _) = ok (n, ev') at h
+      split at h
+      · rename_i hpre
+        obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
+        obtain ⟨a, ha, h⟩ := bind_eq_ok h
+        obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+        obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+        obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        simp only [lift, alloc.sync.Arc.clone] at ha1
+        cases Result.ok_injective ha1
+        exact finish _ entry2 a a2 m1 nmb m2 (by unfold joinDisplay; simp [hpre, alloc.sync.Arc.clone]) hins ha
+          ha2 hnm hmins
+      · rename_i hpre
+        obtain ⟨x1, e1, h⟩ := bind_eq_ok h
+        obtain ⟨x2, e2, h⟩ := bind_eq_ok h
+        obtain ⟨x3, e3, h⟩ := bind_eq_ok h
+        obtain ⟨x4, e4, h⟩ := bind_eq_ok h
+        obtain ⟨x5, e5, h⟩ := bind_eq_ok h
+        obtain ⟨x6, e6, h⟩ := bind_eq_ok h
+        obtain ⟨x7, e7, h⟩ := bind_eq_ok h
+        obtain ⟨x8, e8, h⟩ := bind_eq_ok h
+        obtain ⟨x9, e9, h⟩ := bind_eq_ok h
+        obtain ⟨x10, e10, h⟩ := bind_eq_ok h
+        obtain ⟨x11, e11, h⟩ := bind_eq_ok h
+        obtain ⟨x12, e12, h⟩ := bind_eq_ok h
+        obtain ⟨x13, e13, h⟩ := bind_eq_ok h
+        obtain ⟨x14, e14, h⟩ := bind_eq_ok h
+        obtain ⟨display, ed, h⟩ := bind_eq_ok h
+        have h10 : x10 = x3 := by rw [e3] at e10; exact (Result.ok_injective e10).symm
+        have h13 : x13 = x6 := by rw [e6] at e13; exact (Result.ok_injective e13).symm
+        have e11' := e11
+        have e14' := e14
+        rw [h10] at e11'
+        rw [h13] at e14'
+        have hjd : joinDisplay ev pre part = ok display := by
+          unfold joinDisplay
+          simp only [hpre, ↓reduceIte, e1, e2, e3, e4, e5, e6, e7, e8, e9, e11', e12, e14', bind_ok]
+          exact ed
+        obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
+        obtain ⟨a, ha, h⟩ := bind_eq_ok h
+        obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+        obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+        obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        simp only [lift, alloc.sync.Arc.clone] at ha1
+        cases Result.ok_injective ha1
+        exact finish display entry2 a a2 m1 nmb m2 hjd hins ha ha2 hnm hmins
+
+#print axioms intern_name_tables
+
 end Layered.Check
