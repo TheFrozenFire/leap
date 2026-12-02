@@ -6,6 +6,7 @@ import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
 import Layered.Check.Ctors
 import Layered.Check.Declarations
+import Layered.Check.EntryPointsSoundness
 import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
 import Layered.Check.FamAxBridge
