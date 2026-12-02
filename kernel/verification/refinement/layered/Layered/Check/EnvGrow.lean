@@ -60,4 +60,51 @@ theorem StoreInv.env_grow {W : World} {G : Ghost} {s : nbe.Store} {ev ev' : env.
   h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
     h.lastScopeValid (hheadsEnv := fun hh => HeadsTableOK.env_grow hh hE hE' hsub)
 
+/-! ### Environments with the same declarations -/
+
+theorem unknown_constant_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
+    env.Environment.unknown_constant ev' n = env.Environment.unknown_constant ev n := by
+  simp only [env.Environment.unknown_constant, hn]
+
+theorem get_closure_2_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
+    env.Environment.get.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev', n) () =
+      env.Environment.get.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () :=
+  unknown_constant_congr hn n
+
+theorem get_closure_3_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
+    env.Environment.get.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev', n) () =
+      env.Environment.get.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () :=
+  unknown_constant_congr hn n
+
+theorem env_get_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
+    (hd : ev'.decls = ev.decls) (hn : ev'.names = ev.names) (n : U32) :
+    env.Environment.get ev' n = env.Environment.get ev n := by
+  simp only [env.Environment.get, env.Environment.impl.checking_cache, hc, hd, core.option.Option.ok_or_else,
+    get_closure_2_congr hn, get_closure_3_congr hn]
+
+theorem view_decl_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.env.checking_cache)
+    (hd : vw'.env.decls = vw.env.decls) (hn : vw'.env.names = vw.env.names) (n : U32) :
+    nbe.View.decl vw' n = nbe.View.decl vw n := by
+  unfold nbe.View.decl
+  rw [env_get_congr hc hd hn]
+
+theorem view_class_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.env.checking_cache)
+    (hd : vw'.env.decls = vw.env.decls) (n : U32) : nbe.View.class vw' n = nbe.View.class vw n := by
+  simp only [nbe.View.class, env.Environment.impl.checking_cache, env.Environment.impl.decls, hc, hd]
+
+theorem contains_decl_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
+    (hd : ev'.decls = ev.decls) (n : U32) : ev'.contains_decl n = ev.contains_decl n := by
+  simp only [env.Environment.contains_decl, env.Environment.impl.checking_cache, hc, hd]
+
+/-- A store's invariant reads the environment only through its checking cache and declarations. -/
+theorem StoreInv.env_congr {W : World} {G : Ghost} {s : nbe.Store} {ev ev' : env.Environment}
+    (h : StoreInv W G s ev) (hc : ev'.checking_cache = ev.checking_cache) (hd : ev'.decls = ev.decls) :
+    StoreInv W G s ev' :=
+  h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
+    h.lastScopeValid (hheadsEnv := fun hh k v n ls hpack hhas => by
+      obtain ⟨c, hslot, hcls, hcont⟩ := hh k v n ls hpack hhas
+      refine ⟨c, hslot, fun vw hvw => ?_, by rw [contains_decl_congr hc hd]; exact hcont⟩
+      rw [view_class_congr (vw := { vw with env := ev }) (by rw [hvw]; exact hc) (by rw [hvw]; exact hd)]
+      exact hcls _ rfl)
+
 end Layered.Check

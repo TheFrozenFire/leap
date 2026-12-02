@@ -1,4 +1,4 @@
-import Layered.Check.CheckBlock
+import Layered.Check.NestedRestore
 
 /-!
 # Generating a Nested Inductive Block
@@ -729,51 +729,142 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
 #print axioms former_pairwise
 #print axioms with_saved_decls_ok
 
-/-- `Nested::check_container_levels` (`inductive.rs:2334-2366`) compares the auxiliary types' index
+/-- Substituting universe arguments of the arena into a level of the arena keeps the term invariants
+and only grows the levels. -/
+theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
+    (h : term.Terms.subst_level t l ps us = ok (r, t1))
+    (hus : StoreOK t.u.levels t.scope → ∀ x ∈ us.val, x.val < arenaLen t.u.levels) :
+    t1 = { t with u := t1.u } ∧ TermsGrow t t1 := by
+  unfold term.Terms.subst_level at h
+  obtain ⟨⟨r0, u1⟩, hsu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  refine ⟨rfl, fun hok hw hinst => ?_⟩
+  -- the substitution reads the level first, so it is in the arena
+  have hl : l.val < arenaLen t.u.levels := by
+    have hsu' := hsu
+    unfold term.Universes.subst_level at hsu'
+    dsimp only at hsu'
+    split at hsu'
+    · obtain ⟨⟨o, a, i⟩, hsub, -⟩ := bind_eq_ok hsu'
+      unfold verified_level_subst.substitute at hsub
+      obtain ⟨i0, hi0, hsub⟩ := bind_eq_ok hsub
+      simp only [lift] at hi0
+      cases Result.ok_injective hi0
+      obtain ⟨node, hget, -⟩ := bind_eq_ok hsub
+      have hc := arena_index_cell hw.mem
+        (show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index t.u.levels _ = ok node from hget)
+      rw [cast_usize_val] at hc
+      exact arenaCell_some_lt hw.mem hc
+    · obtain ⟨_, _, h'⟩ := bind_eq_ok hsu'
+      simp at h'
+  obtain ⟨lv, hlv⟩ := lvlEval_exists hw _ l rfl hl
+  obtain ⟨vals, hvals⟩ := lvlEval_list hw us.val (hus hok)
+  obtain ⟨hw1, hx1, -⟩ := universes_subst_level_lvlEval hw hvals hlv hsu
+  exact ⟨hok.mono_levels hx1 hw1.mem, hw1, hinst.level_grow hx1, ArenaExtends.refl _, hx1⟩
+
+/-- `Nested::check_container_levels`'s loop (`inductive.rs:2601-2626`) substitutes and compares levels:
+only the terms change, and they grow. -/
+theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive.Nested) (result : U32) :
+    ∀ (iter : core.slice.iter.Iter (U32 × U32)) (inp : parse.Input)
+      (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input),
+      inductive.Nested.check_container_levels_loop0 index_levels iter n inp result = ok out →
+      out.2 = { inp with t := out.2.t } ∧ TermsGrow inp.t out.2.t := by
+  partial_induct inductive.Nested.check_container_levels_loop0
+  intro loop ih iter inp out h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨rfl, TermsGrow.refl _⟩
+  | some p =>
+    obtain ⟨aux, occ⟩ := p
+    simp only at h
+    obtain ⟨head, -, h⟩ := bind_eq_ok h
+    obtain ⟨st, hst, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hst
+    cases Result.ok_injective hst
+    obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+    obtain ⟨n2, hn2, h⟩ := bind_eq_ok h
+    rw [node_clone] at hn2
+    cases Result.ok_injective hn2
+    cases n1 with
+    | Const container us =>
+      -- the universe arguments of the head node are levels of the arena
+      have hlev : ∀ tt : term.Terms, tt.scope = inp.t.scope → StoreOK tt.u.levels tt.scope →
+          ∀ x ∈ UniverseArgs.toList us, x.val < arenaLen tt.u.levels := fun tt hsc hok x hx => by
+        rw [hsc] at hok
+        have hc := arena_index_cell hok.terms.nodesWF hn1
+        exact hok.terms.levelsIn _ _ hc x hx
+      simp only at h
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective h
+        exact ⟨rfl, TermsGrow.refl _⟩
+      | Ok val =>
+        simp only at h
+        split at h
+        · obtain ⟨params, -, h⟩ := bind_eq_ok h
+          obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+          have hs2v := universe_args_slice hs2
+          obtain ⟨⟨level, t0⟩, hsl, h⟩ := bind_eq_ok h
+          obtain ⟨ht0, hg0⟩ := subst_level_grow hsl fun hok x hx =>
+            hlev inp.t rfl hok x (by rw [← hs2v]; exact hx)
+          obtain ⟨b, -, h⟩ := bind_eq_ok h
+          split at h
+          · obtain ⟨i1, -, h⟩ := bind_eq_ok h
+            obtain ⟨⟨o1, it2⟩, -, h⟩ := bind_eq_ok h
+            try simp only [Aeneas.Std.uncurry_apply_pair] at h
+            obtain ⟨r1, -, h⟩ := bind_eq_ok h
+            cases r1 with
+            | Err _ =>
+              simp only at h
+              obtain ⟨e1, -, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              exact ⟨rfl, hg0⟩
+            | Ok val1 =>
+              simp only at h
+              obtain ⟨⟨index1, t1⟩, hsl1, h⟩ := bind_eq_ok h
+              obtain ⟨ht1, hg1⟩ := subst_level_grow hsl1 fun hok x hx =>
+                hlev t0 (by rw [ht0]) hok x (by rw [← hs2v]; exact hx)
+              obtain ⟨i2, -, h⟩ := bind_eq_ok h
+              obtain ⟨b1, -, h⟩ := bind_eq_ok h
+              split at h
+              · obtain ⟨hrec, hgrec⟩ := ih _ _ _ h
+                exact ⟨by rw [hrec], (hg0.trans hg1).trans hgrec⟩
+              · obtain ⟨e, -, h⟩ := bind_eq_ok h
+                cases Result.ok_injective h
+                exact ⟨rfl, hg0.trans hg1⟩
+          · obtain ⟨e, -, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact ⟨rfl, hg0⟩
+        · obtain ⟨e, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact ⟨rfl, TermsGrow.refl _⟩
+    | _ =>
+      simp only at h
+      obtain ⟨e, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨rfl, TermsGrow.refl _⟩
+
+/-- `Nested::check_container_levels` (`inductive.rs:2600-2627`) compares the auxiliary types' index
 levels with their containers' universe levels: only the terms, which grow and keep their invariants,
 change. -/
-def ContainerLevelsFrame : Prop :=
-  ∀ (nst : inductive.Nested) (inp inp' : parse.Input) (res : U32) (ils : Slice U32),
-    inductive.Nested.check_container_levels nst inp res ils = ok (.Ok (), inp') →
-    inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t
-
-/-- The nested pass's state over the terms `t`: its parameters are opened locals of its saved locals,
-each parameter's type mentions only earlier parameters, and each container application it rewrites to
-mentions only parameters. -/
-def NestedRestoreOK (t : term.Terms) (nst : inductive.Nested) : Prop :=
-  nst.params.val.length = nst.np.val ∧
-  ∃ pqs, OpenedRun t.scope.nodes nst.locals nst.params.val pqs ∧
-    (∀ (k : Nat) (hk : k < pqs.length) (i : U32), FreeIn i (pqs[k]'hk).2 →
-      ∃ (j : Nat) (hj : j < k), (pqs[j]'(by omega)).1 = i) ∧
-    ∀ p ∈ nst.mapping.val, ∃ raw, RawTermDenotes (arenaCell t.scope.nodes) p.2 raw ∧
-      ∀ i, FreeIn i raw → ∃ q ∈ pqs, q.1 = i
-
-theorem NestedRestoreOK.mono {t t' : term.Terms} {nst : inductive.Nested} (h : NestedRestoreOK t nst)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : NestedRestoreOK t' nst := by
-  obtain ⟨hlen, pqs, hrun, hpar, hmap⟩ := h
-  exact ⟨hlen, pqs, hrun.grow hx ⟨[], by simp⟩, hpar, fun p hp => by
-    obtain ⟨raw, hr, hf⟩ := hmap p hp
-    exact ⟨raw, hr.mono hx, hf⟩⟩
-
-/-- `Nested::restore_recursors` (`inductive.rs:2810-2843`) rewrites the generated recursors back to the
-nested types on fresh checkers: only the terms, which grow and keep their invariants, and the checking
-store change; when the recursor names it renames to are interned names whose texts are not reserved and
-the nested pass's parameters and container applications are scoped as `NestedRestoreOK` states, a
-recursor restored from admissible generated rows is admissible over the grown terms. -/
-def RestoreFrame : Prop :=
-  ∀ (nst : inductive.Nested) (inp inp' : parse.Input) (generated restored : alloc.vec.Vec env.Decl)
-    (recmap : Slice (U32 × U32)),
-    inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp') →
-    inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ TermsGrow inp.t inp'.t ∧
-      ((∀ p ∈ recmap.val, RecGood inp.env p.2) → NestedRestoreOK inp.t nst →
-        (∀ d ∈ generated.val, RowOK inp.t inp.env d) → ∀ d ∈ restored.val, RowOK inp'.t inp.env d)
+theorem check_container_levels_ok {nst : inductive.Nested} {inp inp' : parse.Input} {res : U32}
+    {ils : Slice U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.Nested.check_container_levels nst inp res ils = ok (r, inp')) :
+    inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t := by
+  unfold inductive.Nested.check_container_levels at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact check_container_levels_loop_ok ils nst res iter inp _ h
 
 /-- The auxiliary run of a nested block after `generate_inner` (`inductive.rs:2874-2884`): when the
 auxiliary block's generation grows the terms of the saved-declaration input and the consistent name
 tables, its generated recursors are admissible, the recursor names it renames to are unreserved interned
 names and the nested pass's state is scoped as `NestedRestoreOK` states, the container-level check and the
 restoration keep the name tables and yield admissible restored recursors over the grown terms. -/
-theorem generate_nested_middle_ok (hCL : ContainerLevelsFrame) (hRR : RestoreFrame)
+theorem generate_nested_middle_ok
     {input3 inpA inpB inpC : parse.Input} {nst : inductive.Nested} {res : U32} {ilsA : alloc.vec.Vec U32}
     {generated decls : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
     (hok3 : StoreOK input3.t.u.levels input3.t.scope) (hlw3 : LevelArenaWF input3.t.u.levels)
@@ -785,20 +876,19 @@ theorem generate_nested_middle_ok (hCL : ContainerLevelsFrame) (hRR : RestoreFra
     (hrr : inductive.Nested.restore_recursors nst inpB generated recmap = ok (.Ok decls, inpC)) :
     TermsGrow input3.t inpC.t ∧ ArenaExtends input3.env.names inpC.env.names ∧ NameTablesOK inpC.env ∧
       res.val < arenaLen inpC.t.u.levels ∧ ∀ d ∈ decls.val, RowOK inpC.t inpC.env d := by
-  obtain ⟨hinpB, hgB⟩ := hCL _ _ _ _ _ hccl
-  obtain ⟨hinpC, hgC, hrowsC⟩ := hRR _ _ _ _ _ _ hrr
+  obtain ⟨hinpB, hgB⟩ := check_container_levels_ok hccl
   have hevB : inpB.env = inpA.env := by rw [hinpB]
-  have hevC : inpC.env = inpB.env := by rw [hinpC]
   obtain ⟨hokA, hlwA, hinstA, hxNA, hxLA⟩ := hgA hok3 hlw3 hinst3
   obtain ⟨hokB, hlwB, hinstB, hxNB, hxLB⟩ := hgB hokA hlwA hinstA
+  obtain ⟨hinpC, hgC, hrowsC⟩ := restore_recursors_ok hrr hokB (hnst.mono hxNB)
+    (fun p hp => by rw [hevB]; exact hrecmap p hp)
+    (fun d' hd' => by rw [hevB]; exact (hrowsA d' hd').mono hxNB hlwA.mem hlwB.mem hxLB rfl)
+  have hevC : inpC.env = inpB.env := by rw [hinpC]
   obtain ⟨-, hlwC, -, -, hxLC⟩ := hgC hokB hlwB hinstB
   refine ⟨(hgA.trans hgB).trans hgC, by rw [hevC, hevB]; exact hxA, by rw [hevC, hevB]; exact hntA,
     Nat.lt_of_lt_of_le hresA (arenaLen_le_of_extends hlwA.mem hlwC.mem (hxLB.trans hxLC)), fun d hd => ?_⟩
   rw [hevC]
-  exact hrowsC (fun p hp => by rw [hevB]; exact hrecmap p hp)
-    (hnst.mono hxNB) (fun d' hd' => by
-    rw [hevB]
-    exact (hrowsA d' hd').mono hxNB hlwA.mem hlwB.mem hxLB rfl) d hd
+  exact hrowsC d hd
 
 #print axioms generate_nested_middle_ok
 
