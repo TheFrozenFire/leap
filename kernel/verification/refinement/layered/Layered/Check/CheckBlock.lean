@@ -163,14 +163,15 @@ theorem reserved_recursor_names_ok {t : term.Terms} {ctx : synthetic.Context} {r
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
     (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) (hE : EnvOK t inp.env ctx rows) :
     recnames.val.length = names.val.length ∧ inp' = { inp with env := inp'.env } ∧
-      ArenaExtends inp.env.names inp'.env.names ∧ EnvOK t inp'.env ctx rows := by
+      ArenaExtends inp.env.names inp'.env.names ∧ EnvOK t inp'.env ctx rows ∧
+      (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   obtain ⟨hlen, hout, hk, hg, hkeep, hc⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
   exact ⟨by simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hlen, hout,
-    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc⟩
+    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc, fun hnt => hnt.intern hg hkeep hc⟩
 
 #print axioms reserved_recursor_names_ok
 
@@ -417,7 +418,7 @@ def NestedPassFrame : Prop :=
 /-- `inductive::reserved_recursor_names` interns names `X.rec`, which are none of the known constants' or
 native references' names: the known constants are unchanged and native authorization persists. -/
 def RecursorNamesFrame : Prop :=
-  ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32),
+  ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
     inductive.reserved_recursor_names inp names = ok (recnames, inp') →
     nbe.Known.new inp'.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
@@ -431,14 +432,14 @@ def RecursorNamesFrame : Prop :=
 /-- The store invariant carries across the interning of the recursor names. -/
 theorem StoreInvAt.recursor_names (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known}
-    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp'))
+    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hst : StoreInvAt inp.t inp.env kn inp.checks) :
     StoreInvAt inp.t inp'.env kn inp.checks := by
   intro en ht hev hctx hkn
   obtain ⟨G, hG⟩ := hst { en with env := inp.env } ht rfl hctx hkn
-  obtain ⟨-, -, hnx, hE'⟩ := reserved_recursor_names_ok h hE
-  obtain ⟨-, hauth⟩ := hRN _ _ _ _ h
+  obtain ⟨-, -, hnx, hE', -⟩ := reserved_recursor_names_ok h hE
+  obtain ⟨-, hauth⟩ := hRN _ _ _ _ hnt h
   have hX : WorldExtends (engineWorld { en with env := inp.env }) (engineWorld en) :=
     engineWorld_extends_grow (by rw [ht]; exact ArenaExtends.refl _) (by rw [ht]; exact ArenaExtends.refl _)
       hE.table (by rw [hev]; exact hE'.table) (fun _ _ h => h) hE.namesWF (by rw [hev]; exact hE'.namesWF)
@@ -463,7 +464,8 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRN : RecursorNamesFra
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
-    (hstI : StoreInvAt input.t input.env kn input.checks) (hnp : header.np.val < 2 ^ 32)
+    (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
+    (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
@@ -494,7 +496,8 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRN : RecursorNamesFra
         ArenaExtends input.t.u.levels inp2.t.u.levels ∧
         StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
         EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
-        nbe.Known.new inp2.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt inp2.t inp2.env kn inp2.checks) ∧
+        nbe.Known.new inp2.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt inp2.t inp2.env kn inp2.checks ∧
+        NameTablesOK inp2.env) ∧
       (∀ R : U32 → Option env.Decl, EnvOK out4.t out4.env synthetic.Context.LIVE R →
         res.val < arenaLen out4.t.u.levels → (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
         ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) ds ∧
@@ -595,15 +598,16 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRN : RecursorNamesFra
   rw [vec_deref_val, vec_deref_val, vec_deref_val, vec_deref_val, ht1, he1] at hcp'
   -- the recursor names
   have hE1 : EnvOK input1.t input1.env synthetic.Context.LIVE rows := by rw [ht1, he1]; exact hEI
-  obtain ⟨hlenR, hinp3, hnx3, hE3⟩ := reserved_recursor_names_ok hrrn hE1
+  have hnt1 : NameTablesOK input1.env := by rw [he1]; exact hntI
+  obtain ⟨hlenR, hinp3, hnx3, hE3, hnt3⟩ := reserved_recursor_names_ok hrrn hE1
   have hcrn' := check_recursor_names_sound hcrn
   rw [vec_deref_val, vec_deref_val, vec_deref_val] at hcrn'
   have ht3 : input3.t = input.t := by rw [hinp3]; exact ht1
   have hc3 : input3.checks = input.checks := by rw [hinp3]; exact hc1
   have hK3 : nbe.Known.new input3.env synthetic.Context.LIVE = ok kn := by
-    rw [(hRN _ _ _ _ hrrn).1, he1]; exact hKI
+    rw [(hRN _ _ _ _ hnt1 hrrn).1, he1]; exact hKI
   have hst3 : StoreInvAt input.t input3.env kn input.checks := by
-    have := StoreInvAt.recursor_names hRN hrrn (by rw [ht1]; exact hokI) (by rw [ht1]; exact hlwI) hE1
+    have := StoreInvAt.recursor_names hRN hnt1 hrrn (by rw [ht1]; exact hokI) (by rw [ht1]; exact hlwI) hE1
       (by rw [ht1, he1, hc1]; exact hstI)
     rw [ht1, hc1] at this
     exact this
@@ -621,7 +625,8 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRN : RecursorNamesFra
     have hev2 : inp2.env = input3.env := by rw [hinp2]
     rw [ht3] at hxN2 hxL2
     exact ⟨hnn, hgi, hev2, hxN2, hxL2, hok2, hlw2, hinst2,
-      by rw [hev2]; exact hE3.grow hxN2 hlwI.mem hlw2.mem hxL2, by rw [hev2]; exact hK3, by rw [hev2]; exact hst2⟩
+      by rw [hev2]; exact hE3.grow hxN2 hlwI.mem hlw2.mem hxL2, by rw [hev2]; exact hK3, by rw [hev2]; exact hst2,
+      by rw [hev2]; exact hnt3 hnt1⟩
   · obtain ⟨hinp5, hn5, -, -, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
       (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
     rw [vec_deref_val, vec_deref_val] at hds
