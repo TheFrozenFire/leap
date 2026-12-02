@@ -238,7 +238,56 @@ theorem PinD2StringFallback.mono_world {W W' : World} (hX : WorldExtends W W') (
   obtain ⟨d, hd, hp, hs⟩ := h n ⟨hk', hold n hk hd'⟩
   exact ⟨d, hX.decl _ _ hd, hp, hs⟩
 
+theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (h : check.Checker.with_safety t ev ctx s params unsafe_ = ok ck) :
+    ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ nbe.Known.new ev ctx = ok ck.en.known ∧
+      ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧ ck.en.locals.val = [] := by
+  unfold check.Checker.with_safety at h
+  obtain ⟨store1, -, h⟩ := bind_eq_ok h
+  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact engine_new_fields hnew
+
+/-- `Checker::with_safety` after earlier work on an engine `M`: over terms and an environment that
+extend `M`'s, the checker's engine satisfies `Inv` and `OuterOK` in a world extending `M`'s. -/
+theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : nbe.Engine} {G : Ghost}
+    {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
+    {ck : check.Checker}
+    (hst : StoreInv (engineWorld M) G s M.env) (hoM : OuterOK rows M)
+    (h : check.Checker.with_safety t ev synthetic.Context.LIVE s params unsafe_ = ok ck)
+    (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
+    (hpin : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t.scope.«meta» k = some m → m.free.val = 0)
+    (hE : EnvOK t ev synthetic.Context.LIVE rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
+    (hxN : ArenaExtends M.t.scope.nodes t.scope.nodes) (hxL : ArenaExtends M.t.u.levels t.u.levels)
+    (hnames : ArenaExtends M.env.names ev.names) (hkn : nbe.Known.new ev synthetic.Context.LIVE = ok M.known)
+    (hauth : ∀ n, native.authorized M.t M.env M.context n = ok true →
+      native.authorized t ev synthetic.Context.LIVE n = ok true)
+    (hold : ∀ n, M.known.string = some n → ((engineWorld ck.en).decl n).isSome → ((engineWorld M).decl n).isSome)
+    (hnat : NatReservedOK (engineWorld M)) :
+    ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows' ck.en ∧
+      WorldExtends (engineWorld M) (engineWorld ck.en) ∧ StoreInv (engineWorld ck.en) G' ck.en.s ev ∧
+      ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = M.known ∧
+      ck.en.locals.val = [] ∧ ck.en.«meta».val = [] ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧
+      Δ.partial_ = false ∧ ck.gadgets = none := by
+  obtain ⟨ht, hev, hctx, hknew, -, -, -⟩ := checker_with_safety_fields h
+  have hkn' : ck.en.known = M.known := Result.ok_injective (hknew.symm.trans hkn)
+  have hW : WorldOf t ev M.known (engineWorld ck.en) := fun en ht' hev' hc' hk' =>
+    engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
+  have hX : WorldExtends (engineWorld M) (engineWorld ck.en) :=
+    engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) hoM.env.table
+      (by rw [hev]; exact hE.table) hsub hoM.env.namesWF (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hnames)
+      hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
+  have hst' : StoreInv (engineWorld ck.en) G s ev :=
+    (StoreInv.env_grow hst hoM.env hE hsub).mono_world hX
+  obtain ⟨G', Δ, hinv, ho, -, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩ :=
+    checker_with_safety_ok (rows := rows') h hok hlw hinst hpin hE hkn hW
+      (fun _ _ => NatReservedOK.mono_world hX hnat)
+      (PinD2StringFallback.mono_world hX hoM.pinD2 (fun n hn hd => hold n (by rw [show M.known = (engineWorld M).known from rfl, ← hX.known]; exact hn) hd)) hst'
+  exact ⟨G', Δ, hinv, ho, hX, hst2, ht2, hev2, hctx2, hkn2, hl, hm, hpar, huns, hpart, hgad⟩
+
 #print axioms PinD2StringFallback.mono_world
+#print axioms checker_with_safety_extends
 
 #print axioms phase_continuing
 
