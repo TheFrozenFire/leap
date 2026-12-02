@@ -548,4 +548,101 @@ theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : allo
 #print axioms keyDisplay_lit
 #print axioms known_new_of_texts
 
+
+theorem string_size_le (l : List Char) : (String.ofList l).toByteArray.size ≤ 4 * l.length := by
+  induction l using List.reverseRecOn with
+  | nil => simp [String.ofList_nil]
+  | append_singleton l c ih =>
+    rw [String.ofList_append, ← String.singleton_eq_ofList, ← String.push_eq_append, String.size_toByteArray,
+      String.utf8ByteSize_push, ← String.size_toByteArray]
+    have := Char.utf8Size_le_four c
+    simp only [List.length_append, List.length_singleton]
+    omega
+
+theorem u32_max_val : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
+
+theorem lit_size (s : String) : s.toByteArray.size ≤ 4 * s.length := by
+  have := string_size_le s.toList
+  rwa [String.ofList_toList, String.length_toList] at this
+
+theorem lit_fits (s : String) (h : s.length ≤ 1000) : s.toByteArray.size ≤ U32.max := by
+  have := lit_size s
+  rw [u32_max_val]
+  omega
+
+/-- A recursor name's display text, `pre.rec` with the component possibly escaped, is none of the texts `K`
+that are short, differ from the bare component and do not end with it after a dot. -/
+theorem recDisplay_ne {ev : env.Environment} {pre : U32} {d : alloc.sync.Arc Str}
+    (h : keyDisplay ev (.Str pre (toStr "rec")) = ok (some d)) {K : String} (hKl : K.length ≤ 1000)
+    (h1 : K ≠ "rec") (h2 : K ≠ "«rec»") (h3 : ¬ ('.' :: "rec".toList) <:+ K.toList)
+    (h4 : ¬ ('.' :: "«rec»".toList) <:+ K.toList) : d ≠ toStr K := by
+  intro hdK
+  have hK := lit_fits K hKl
+  obtain ⟨S, hS, hd⟩ := keyDisplay_lit (p := "rec") (by
+    have := lit_size "rec"
+    have : ("rec" : String).length = 3 := by decide
+    rw [u32_max_val]
+    omega) h
+  have hS' : S = "rec" ∨ S = "«rec»" := by
+    rcases hS with rfl | rfl
+    · exact .inl rfl
+    · exact .inr (by decide)
+  rcases hd with hd | ⟨P, hd⟩
+  · have := (strOfString_eq_toStr hd hK).mp hdK
+    rcases hS' with rfl | rfl
+    · exact h1 this.symm
+    · exact h2 this.symm
+  · have hP := (strOfString_eq_toStr hd hK).mp hdK
+    have hsuf : ('.' :: S.toList) <:+ K.toList :=
+      ⟨P.toList, by rw [← hP]; simp [String.toList_append, String.toList_push]⟩
+    rcases hS' with rfl | rfl
+    · exact h3 hsuf
+    · exact h4 hsuf
+
+/-- The reserved texts as strings. -/
+def reservedStrings : List String := ["Nat", "Nat.zero", "Nat.succ", "Bool.true", "Bool.false"]
+
+theorem reservedTexts_eq : reservedTexts = reservedStrings.map toStr := rfl
+
+theorem rec_safe : ∀ K ∈ knownTexts ++ reservedStrings, K.length ≤ 1000 ∧ K ≠ "rec" ∧ K ≠ "«rec»" ∧
+    ¬ ('.' :: "rec".toList) <:+ K.toList ∧ ¬ ('.' :: "«rec»".toList) <:+ K.toList := by
+  decide
+
+theorem recDisplay_safe {ev : env.Environment} {pre : U32} {d : alloc.sync.Arc Str}
+    (h : keyDisplay ev (.Str pre (toStr "rec")) = ok (some d)) {K : String} (hK : K ∈ knownTexts ++ reservedStrings) :
+    d ≠ toStr K := by
+  obtain ⟨a, b, c, e, f⟩ := rec_safe K hK
+  exact recDisplay_ne h a b c e f
+
+/-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. -/
+theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (h : env.Environment.str_name ev pre part = ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev (.Str pre part) = ok (some d) ∧ q = d) ∧
+      arenaCell ev'.name_keys n.val = some (.Str pre part) := by
+  unfold env.Environment.str_name at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at ha
+  cases Result.ok_injective ha
+  exact intern_name_tables hnt h
+
+/-- A name interned under a recursor key has a display text that is not reserved. -/
+theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTablesOK ev)
+    (hk : arenaCell ev.name_keys n.val = some (.Str pre (toStr "rec"))) :
+    n.val < arenaLen ev.names ∧ ∀ text, arenaCell ev.names n.val = some text → text ∉ reservedTexts := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hnt
+  have hlt : n.val < arenaLen ev.names := by rw [h3]; exact arenaCell_some_lt h2 hk
+  refine ⟨hlt, fun text hc hr => ?_⟩
+  have hpos : 0 < n.val := by
+    rcases Nat.eq_zero_or_pos n.val with h0 | h0
+    · rw [h0, h4] at hk; cases hk
+    · exact h0
+  obtain ⟨d, hd, hcd⟩ := h9 n.val _ hpos hk
+  rw [hc] at hcd
+  cases hcd
+  rw [reservedTexts_eq, List.mem_map] at hr
+  obtain ⟨K, hK, hKe⟩ := hr
+  exact recDisplay_safe hd (List.mem_append_right _ hK) hKe.symm
+
+#print axioms rec_name_unreserved
+
 end Layered.Check
