@@ -44,3 +44,51 @@ impl Signature for LevelBeq {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Lean.Expr.data : Lean.Expr → Lean.Expr.Data`
+pub enum ExprData {}
+
+impl Signature for ExprData {
+    const NAME: &'static str = "Lean.Expr.data";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS], result: <u64 as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, );
+    type Result = u64;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Expr.equal : Lean.Expr → Lean.Expr → Bool`
+pub enum ExprEqual {}
+
+impl Signature for ExprEqual {
+    const NAME: &'static str = "Lean.Expr.equal";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Expr>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Expr.eqv : Lean.Expr → Lean.Expr → Bool`
+pub enum ExprEqv {}
+
+impl Signature for ExprEqv {
+    const NAME: &'static str = "Lean.Expr.eqv";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Expr>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Expr.hasLooseBVar : Lean.Expr → Nat → Bool`
+pub enum ExprHasLooseBVar {}
+
+impl Signature for ExprHasLooseBVar {
+    const NAME: &'static str = "Lean.Expr.hasLooseBVar";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Nat>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+

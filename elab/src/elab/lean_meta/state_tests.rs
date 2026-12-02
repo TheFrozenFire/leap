@@ -228,7 +228,7 @@ fn check_binding_context() {
         expr(&mut rt.host, app).into_raw()
     });
     for binders in [true, false] {
-        assert_eq!(super::super::boundary::eq_go(rt, &[left as u64, right as u64], binders).unwrap(), 1);
+        assert!(super::super::terms::expr_eq(rt, unsafe { Ref::from_raw(left).cast() }, unsafe { Ref::from_raw(right).cast() }, binders).unwrap());
     }
     let left_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     let right_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();

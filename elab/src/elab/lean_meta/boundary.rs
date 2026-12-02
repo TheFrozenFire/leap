@@ -1615,9 +1615,6 @@ fn set_aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     set_decl_ngen(&mut rt.host, a[0] as O)?;
     Ok(bx(0) as u64)
 }
-pub(super) fn e_data_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    handles::expr_data(rt, unsafe { arg(a, 0) })
-}
 /// `mkAppN`: a left fold of Lean's application constructor over borrowed arguments.
 fn mk_app_n_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut f = a[0] as O;
@@ -1790,24 +1787,14 @@ pub(super) fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         None => Ok(terms::lower(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
     }
 }
-pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let index: Ref<Nat> = unsafe { arg(a, 1).cast() };
-    let Some(i) = index.to_machine::<u32>() else { return Ok(0) };
-    let e = unsafe { arg(a, 0) };
-    if i >= handles::expr_range(rt, e)? { return Ok(0); }
-    match handles::known_expr(&mut rt.host, e)? {
-        Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i) as u64),
-        None => Ok(terms::has_loose_bvar(rt, unsafe { e.cast() }, i)? as u64),
+/// `Expr.hasLooseBVar e index`.
+pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, index: Ref<'_, Nat>) -> R<bool> {
+    let Some(i) = index.to_machine::<u32>() else { return Ok(false) };
+    if i >= handles::expr_range(rt, e.erase())? { return Ok(false); }
+    match handles::known_expr(&mut rt.host, e.erase())? {
+        Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i)),
+        None => terms::has_loose_bvar(rt, e, i),
     }
-}
-pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
-    Ok(terms::expr_eq(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, binders)? as u64)
-}
-pub(super) fn eqv_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    eq_go(rt, a, false)
-}
-pub(super) fn equal_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    eq_go(rt, a, true)
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -3344,9 +3331,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.data (e : @&)`.
-    pub(super) fn e_data[C: Core](rt: H<C>, e: Ref) -> u64 {
-        e_data_in(rt, &[e.raw() as u64])
+    /// `Expr.data`.
+    pub(super) fn e_data[C: Core](rt: H<C>) for lean_rt::overrides::ExprData => (e) -> u64 {
+        handles::expr_data(rt, e.erase())
     }
 }
 
@@ -3358,16 +3345,16 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.equal (a : @&) (b : @&)`.
-    pub(super) fn equal[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        equal_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.equal`.
+    pub(super) fn equal[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqual => (x, y) -> bool {
+        terms::expr_eq(rt, x, y, true)
     }
 }
 
 lean_rt::prim! {
-    /// `Expr.eqv (a : @&) (b : @&)`.
-    pub(super) fn eqv[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        eqv_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.eqv`.
+    pub(super) fn eqv[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqv => (x, y) -> bool {
+        terms::expr_eq(rt, x, y, false)
     }
 }
 
@@ -3386,9 +3373,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.hasLooseBVar (e : @&) (bvarIdx : @&)`.
-    pub(super) fn has_loose_bvar[C: Core](rt: H<C>, e: Ref, i: Ref) -> u8 {
-        has_loose_bvar_in(rt, &[e.raw() as u64, i.raw() as u64]).map(|r| r as u8)
+    /// `Expr.hasLooseBVar`.
+    pub(super) fn has_loose_bvar[C: Core](rt: H<C>) for lean_rt::overrides::ExprHasLooseBVar => (e, i) -> bool {
+        has_loose_bvar_of(rt, e, i)
     }
 }
 
@@ -4175,7 +4162,7 @@ mod expression_tests {
             let closed_object = rt.call_borrowing(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O;
             dec(name);
             let before = rt.elab().m.st.ex.local_len();
-            assert_eq!(has_loose_bvar_in(rt, &[closed_object as u64, bx(0) as u64]).unwrap(), 0);
+            assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(closed_object).cast() }, Obj::<Nat>::small(0).borrow()).unwrap());
             for handler in [lift_loose_in::<Native> as Prim<H<Native>>, lower_loose_in::<Native>] {
                 let result = handler(rt, &[closed_object as u64, bx(0) as u64, bx(1) as u64]).unwrap() as O;
                 assert_eq!(result, closed_object);
@@ -4214,7 +4201,7 @@ mod expression_tests {
             for term in [zero.erase(), external_zero] {
                 let value = term.borrow().raw() as u64;
                 for index in [bx(wide) as u64, heap.borrow().raw() as u64] {
-                    assert_eq!(has_loose_bvar_in(rt, &[value, index]).unwrap(), 0);
+                    assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(value as O).cast() }, unsafe { Ref::from_raw(index as O).cast() }).unwrap());
                     let lowered = owned(lower_loose_in(rt, &[value, bx(0) as u64, index])).unwrap();
                     assert!(lowered.borrow().same(term.borrow()));
                 }
