@@ -54,6 +54,7 @@ import Layered.Check.Stage1Bridge
 import Layered.Check.Strengthen
 import Layered.Check.Transaction
 import Layered.Check.TypeFormers
+import Layered.Check.VerifyRecsOk
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
