@@ -6,7 +6,7 @@ use crate::elab::Elab;
 use lean_rt::interp::{Host, R, Rt};
 use lean_rt::obj::*;
 use lean_rt::typed::Erased;
-use lean_rt::view::Str;
+use lean_rt::view::{IoResult, Str};
 use lean_rt::views as lean;
 use std::{cell::Cell, rc::Rc};
 
@@ -136,40 +136,44 @@ impl ScopeOptions {
 }
 
 /// `NameMap` lookup in the immutable tree selected by the caller.
-fn find(mut tree: O, key: O) -> Option<O> {
-    unsafe {
-        while !is_scalar(tree) {
-            match lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(ctor_get(tree, 1))) {
-                std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
-                std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
-                std::cmp::Ordering::Equal => return Some(ctor_get(tree, 2)),
-            }
+fn find<'a, V>(mut tree: Ref<'a, lean::TreeImpl<lean::Name, V>>, key: Ref<'_, lean::Name>) -> Option<Ref<'a, V>> {
+    loop {
+        let lean::TreeImplView::Inner(node) = tree.view() else { return None };
+        match lean_rt::name::name_quick_cmp(key.erase(), node.k().erase()) {
+            std::cmp::Ordering::Less => tree = node.l(),
+            std::cmp::Ordering::Greater => tree = node.r(),
+            std::cmp::Ordering::Equal => return Some(node.v()),
         }
     }
-    None
 }
 
-/// `OptionDecls` uses a name tree ordered by `Name.quickCmp`; read its current root on every query.
-fn declaration_in<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
-    let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[args[1]])? as O);
-    unsafe {
-        if tag(registry.0) != 0 { inc(registry.0); return Ok(registry.0 as u64); }
-        if let Some(value) = find(ctor_get(registry.0, 0), args[0] as O) {
-            inc(value);
-            return Ok(lean_rt::prims::sys::io_ok(value) as u64);
-        }
-        let name = env::State(rt.call_borrowing(rt.host.fns.option_registry[1], &[args[0], 1])? as O);
-        Ok(lean_rt::prims::sys::io_error_msg(&format!("Unknown option `{}`", str_ref(name.0))) as u64)
+/// `getOptionDecl name`: `OptionDecls` uses a name tree ordered by `Name.quickCmp`; read its current root on every
+/// query.
+fn declaration_in<C: Core>(rt: &mut Rt<MetaHost<C>>, name: Ref<'_, lean::Name>) -> R<Obj<IoResult<Any>>> {
+    let registry = match lean_rt::calls::get_option_decls(rt, Erased)?.into_result() {
+        Ok(registry) => registry,
+        Err(e) => return Ok(Obj::<IoResult<Any>>::error(e)),
+    };
+    if let Some(value) = find(registry.borrow(), name) {
+        return Ok(Obj::<IoResult<Any>>::ok(value.to_owned()));
+    }
+    let text = lean_rt::calls::name_to_string(rt, name.to_owned(), true)?;
+    // SAFETY: an `IO` error result.
+    Ok(unsafe { Obj::from_raw(lean_rt::prims::sys::io_error_msg(&format!("Unknown option `{}`", text.borrow().as_str()))).cast() })
+}
+
+/// The `Bool` option `name` of `opts`, or `default`.
+pub(super) fn bool_in(opts: Ref<'_, lean::Options>, name: Ref<'_, lean::Name>, default: bool) -> bool {
+    match find(opts.map(), name).map(|v| v.view()) {
+        Some(lean::DataValueView::OfBool(b)) => b.v(),
+        _ => default,
     }
 }
 
 pub(super) fn bool_value(opts: O, name: O, default: u64) -> u64 {
-    unsafe {
-        match find(ctor_get(opts, 0), name) {
-            Some(value) if tag(value) == 1 => *ctor_scalar(value, 0, 0) as u64,
-            _ => default,
-        }
-    }
+    // SAFETY: the caller's options and option name, borrowed.
+    let (opts, name) = unsafe { (Ref::from_raw(opts).cast(), Ref::from_raw(name).cast()) };
+    bool_in(opts, name, default != 0) as u64
 }
 
 fn bool_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
@@ -179,8 +183,8 @@ fn bool_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
 fn nat_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     unsafe {
         let option = a[1] as O;
-        let value = match find(ctor_get(a[0] as O, 0), ctor_get(option, 0)) {
-            Some(value) if tag(value) == 3 => ctor_get(value, 0),
+        let value = match find(Ref::from_raw(a[0] as O).cast::<lean::Options>().map(), Ref::from_raw(ctor_get(option, 0)).cast()).map(|v| v.view()) {
+            Some(lean::DataValueView::OfNat(n)) => n.v().raw(),
             _ => ctor_get(option, 1),
         };
         inc(value);
@@ -190,8 +194,8 @@ fn nat_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// `getOptionDecl (name) : IO OptionDecl`.
-    fn declaration[C: Core](rt: MetaHost<C>, name: Obj, _w: Erased) -> Obj {
-        super::owned(declaration_in(rt, &[name.borrow().raw() as u64, bx(0) as u64]))
+    fn declaration[C: Core](rt: MetaHost<C>, name: Obj<lean::Name>, _w: Erased) -> Obj {
+        declaration_in(rt, name.borrow()).map(Obj::erase)
     }
 }
 
@@ -246,7 +250,7 @@ pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     if let Some((_, setup)) = &rt.host.file_setup {
         return Ok(env::State::retain(unsafe { ctor_get(setup.0, 1) }).into_object());
     }
-    Ok(rt.call(rt.host.fns.options_empty, &[])? as O)
+    Ok(lean_rt::calls::options_empty(rt)?.into_raw())
 }
 
 /// Configure the module only after its imported initializers have registered their options.
@@ -554,7 +558,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[0]).unwrap() as O);
+            let registry = env::State(lean_rt::calls::get_option_decls(rt, Erased).unwrap().into_raw());
             let mut pending = vec![unsafe { ctor_get(registry.0, 0) }];
             let mut names = Vec::new();
             while let Some(tree) = pending.pop() {
@@ -573,7 +577,7 @@ mod tests {
                     if p.ty.is_obj() && !p.borrow { inc(arg as O); }
                 }
                 let expected = env::State(rt.call_ir(function, &args).unwrap() as O);
-                let actual = env::State(declaration_in(rt, &args).unwrap() as O);
+                let actual = env::State(declaration_in(rt, unsafe { Ref::from_raw(name.0).cast() }).unwrap().into_raw());
                 unsafe {
                     assert_eq!(tag(expected.0), tag(actual.0));
                     let (a, b) = (ctor_get(expected.0, 0), ctor_get(actual.0, 0));
