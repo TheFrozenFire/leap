@@ -3600,9 +3600,11 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     }
     contains_any(rt, env, name)
 }
-/// The module's asynchronously realized constants (`Elab::async_realized`) that environment `env` (borrowed) holds:
-/// Lean code that kept an asynchronous proof's environment (a tactic's `ContextInfo`, which a linter runs in after the
-/// command) finds the proof's realizations there, as Lean's `realizeConst` finds them on its branch.
+/// The module's asynchronously realized constants (`Elab::async_realized`) that environment `env` (borrowed) holds on
+/// the branch of the proof that made them: it holds the realization but not the declaration that proof is for, as an
+/// environment Lean code kept inside the proof does (a tactic's `ContextInfo`, which a linter runs in after the
+/// command). There Lean's `realizeConst` finds them on its branch; a later declaration's environment, which holds the
+/// declaration, realizes them again.
 pub(super) fn async_realized_in<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<rustc_hash::FxHashSet<Name>> {
     let count = rt.elab().async_realized.len();
     if let Some((e, n, held)) = &rt.host.exts.async_held && e.0 == env && *n == count {
@@ -3611,8 +3613,13 @@ pub(super) fn async_realized_in<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<rustc_h
     let names: Vec<Name> = rt.elab().async_realized.iter().copied().collect();
     let mut held = rustc_hash::FxHashSet::default();
     for n in names {
+        let Some(&owner) = rt.elab().async_owner.get(&n) else { continue };
         let name = super::syntax::lean_name_owned(&mut rt.host, n);
-        if contains_any(rt, env, name.borrow().raw())? != 0 {
+        if contains_any(rt, env, name.borrow().raw())? == 0 {
+            continue;
+        }
+        let owner = super::syntax::lean_name_owned(&mut rt.host, owner);
+        if contains_any(rt, env, owner.borrow().raw())? == 0 {
             held.insert(n);
         }
     }

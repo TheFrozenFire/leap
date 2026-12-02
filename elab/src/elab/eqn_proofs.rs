@@ -125,6 +125,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
+            self.async_owner.insert(n, self.decl_name);
         } else if !self.in_example && self.async_realized.remove(&n) {
             self.branch_only_realized.remove(&n);
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
