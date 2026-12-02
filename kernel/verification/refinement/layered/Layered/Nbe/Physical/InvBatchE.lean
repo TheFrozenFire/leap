@@ -107,7 +107,7 @@ theorem Inv.withProbe {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (p : Opt
     EnginePost W G Δ en { en with probe := p } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with probe := p }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -131,7 +131,7 @@ theorem Inv.withAborted {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (ab : 
     EnginePost W G Δ en { en with aborted := ab } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with aborted := ab }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -156,7 +156,7 @@ theorem Inv.withProbeAborted {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en)
     EnginePost W G Δ en { en with probe := p, aborted := ab } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with probe := p, aborted := ab }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -180,7 +180,7 @@ theorem Inv.withDepth {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (dp : U3
     EnginePost W G Δ en { en with depth := dp } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with depth := dp }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -319,7 +319,7 @@ theorem Inv.setEqual {W G Δ} {en : nbe.Engine}
         · exact hinv.cache.equal eager.val tbl hget k0 u hold
       · simp only [hi, ↓reduceIte] at ht0
         exact hinv.cache.equal idx t0 ht0 k0 u hk0
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -399,7 +399,7 @@ theorem Inv.setUnequal {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -479,7 +479,7 @@ theorem Inv.setIncongruent {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -532,7 +532,7 @@ theorem Inv.setSignature {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -734,7 +734,7 @@ theorem Inv.of_heartbeat {W G Δ} {en en' : nbe.Engine} {r : core.result.Result 
   have hmk : EnginePost W G Δ en { en with budget := b1 } G := by
     have hx : StoreExtends (EngineRd en) (EngineRd { en with budget := b1 }) :=
       StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact
       { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
         levels := hinv.levels

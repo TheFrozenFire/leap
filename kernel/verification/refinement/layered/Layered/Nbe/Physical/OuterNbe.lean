@@ -414,6 +414,7 @@ theorem EnginePost.trans_withD {W : World} {G G1 G2 : Ghost} {Δ : Ctx}
     sameKnown := h2.sameKnown.trans h1.sameKnown
     sameLocalsVec := h2.sameLocalsVec.trans h1.sameLocalsVec
     sameContext := h2.sameContext.trans h1.sameContext
+    sameGeneration := h2.sameGeneration.trans h1.sameGeneration
     sameParams := h2.sameParams.trans h1.sameParams
     sameScope := h2.sameScope.trans h1.sameScope
     sameUnsafe := h2.sameUnsafe.trans h1.sameUnsafe
