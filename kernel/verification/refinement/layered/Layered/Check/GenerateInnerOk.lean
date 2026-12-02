@@ -1,6 +1,7 @@
 import Layered.Check.GenerateInner
 import Layered.Check.FreshEngine
 import Layered.Check.InternName
+import Layered.Check.RecursorClosed
 
 /-!
 # `generate_inner` End to End
@@ -342,45 +343,148 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
 
 #print axioms generate_phase3
 
-/-- A `Positive` telescope walk of `check_ctor` records shapes that each denote: a recursive field's
-family handle denotes a raw term and its count is its index arity. -/
-theorem ctorTele_shapes {nodes : Nat → Option expr_ast.Node} {W : World} {T : LocalTable} {Δ : Ctx}
-    {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {inds : Slice inductive.Ind}
-    {lvls : Slice U32}
+/-- A telescope walk of `check_ctor` appends one bound handle per step. -/
+theorem ctorTele_grow {nodes : Nat → Option expr_ast.Node} {W : World} {T : LocalTable} {Δ : Ctx}
+    {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {f : inductive.Fields}
+    {inds : Slice inductive.Ind} {lvls : Slice U32}
     {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
-    {xs : List U32} (h : CtorTele nodes (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs s'' ef) :
-    ∀ rs, List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s.2.2.val rs →
-      ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s''.2.2.val rs' := by
+    {xs : List U32} (h : CtorTele nodes (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
+    ∃ rest, s''.1 = s.1 ++ rest := by
   induction h with
-  | stop => exact fun rs h => ⟨rs, h⟩
-  | @pi s s' s'' e a b x ef xs hc hp ht ih =>
-    intro rs hrs
-    obtain ⟨ck0, q, ra, d, -, -, -, -, -, -, -, hP, hFd⟩ := hp
-    by_cases hlt : s.1.length < np.val
-    · obtain ⟨-, -, hsh, -⟩ := hP hlt
-      exact ih rs (by rw [hsh]; exact hrs)
-    · obtain ⟨-, -, -, -, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
-      obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hsh⟩ := hpos rfl
-      rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, -, hsh, -, -, -, hi3⟩
-      · exact ih (rs ++ [none]) (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
-      · exact ih (rs ++ [some (_, xs'.len.val)])
-          (by rw [hsh]; exact List.rel_append hrs (.cons ⟨hi3, rfl⟩ .nil))
+  | stop => exact ⟨[], by simp⟩
+  | pi _ hp _ ih =>
+    obtain ⟨_, q, _, _, hs', -⟩ := hp
+    obtain ⟨rest, hr⟩ := ih
+    exact ⟨q :: rest, by rw [hr, hs']; simp⟩
 
-/-- The constructors' certificates of `check_ctors` and their types' raw terms give the raw
-constructors `recursor_declarations` reads. -/
+/-- A `Positive` telescope walk of `check_ctor` over a closed constructor type, after the block's scoped
+parameters, records shapes that each denote a closed raw term: a recursive field's shape binds the
+parameters, the earlier fields and its arguments over its family. -/
+theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
+    {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {inds : Slice inductive.Ind}
+    {lvls : Slice U32} {pqs : List (U32 × RawTerm)}
+    (hps : List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) ps.val pqs)
+    (hTP : TeleScoped (fun _ => False) pqs)
+    {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
+    {xs : List U32}
+    (h : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls)
+      s e xs s'' ef) :
+    ∀ re, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e re → (∀ i, ¬ FreeIn i re) →
+      TeleScoped (fun _ => False) s.1 → (s.1.length ≤ np.val → s.1 = pqs.take s.1.length) →
+      (∀ rest, s''.1 = s.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs rest) →
+      ∀ rs, List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s.2.2.val rs →
+        (∀ rsh n, some (rsh, n) ∈ rs → ∀ i, ¬ FreeIn i rsh) →
+        ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s''.2.2.val rs' ∧
+          ∀ rsh n, some (rsh, n) ∈ rs' → ∀ i, ¬ FreeIn i rsh := by
+  induction h with
+  | stop => exact fun _ _ _ _ _ _ rs h hc => ⟨rs, h, hc⟩
+  | @pi s s' s'' e a b x ef xs hc hp ht ih =>
+    intro re hre hcl hTs hpre hrest rs hrs hrsc
+    obtain ⟨ck0, q, ra, d, hs', -, -, -, -, hra, -, hP, hFd⟩ := hp
+    obtain ⟨ra0, rb0, hre0, hra0, hrb0⟩ := raw_inv hc hre
+    subst hre0
+    obtain rfl := RawTermDenotes.functional hra hra0
+    -- the bound handle's local
+    obtain ⟨r', hr'⟩ := ctorTele_grow ht
+    have hvq : VarOK ckF.en.t.scope.nodes ckF.en.locals x q ∧
+        ∀ rest, s''.1 = s'.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs rest := by
+      have h1 := hrest (q :: r') (by rw [hr', hs']; simp)
+      cases h1 with
+      | cons hx hxs =>
+        refine ⟨hx, fun rest hrs' => ?_⟩
+        have : rest = r' := by
+          rw [hr'] at hrs'
+          exact (List.append_cancel_left hrs').symm
+        rw [this]
+        exact hxs
+    have hraS : ∀ i, FreeIn i (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) →
+        addQs (fun _ => False) s.1 i.val := fun i hi => by
+      rcases freeIn_substBlock hi with h | ⟨y, hy, h⟩
+      · exact (hcl i (.inl h)).elim
+      · obtain ⟨p, hp, rfl⟩ := freeIn_frees hy h
+        exact .inr ⟨p, hp, rfl⟩
+    have hrb0c : ∀ i, ¬ FreeIn i rb0 := fun i hi => hcl i (.inr hi)
+    by_cases hlt : s.1.length < np.val
+    · -- a parameter: the block's next parameter
+      obtain ⟨hpx, -, hsh, -⟩ := hP hlt
+      have hpl : s.1.length < pqs.length := by
+        rw [← hps.length_eq]; exact (List.getElem?_eq_some_iff.mp hpx).1
+      obtain ⟨qp, hqp, hvp⟩ := forall₂_getElem?_some hps hpx
+      obtain rfl := VarOK.functional hvq.1 hvp
+      have hs1 : s'.1 = pqs.take s'.1.length := by
+        rw [hs', hpre (Nat.le_of_lt hlt), List.length_append, List.length_take, List.length_singleton,
+          Nat.min_eq_left (Nat.le_of_lt hpl), List.take_add_one, hqp]
+        simp
+      exact ih rb0 hrb0 hrb0c (by rw [hs1]; exact hTP.take _) (fun _ => hs1) hvq.2 rs (by rw [hsh]; exact hrs)
+        hrsc
+    · obtain ⟨-, -, -, ⟨g, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+      have hqS : ∀ i, FreeIn i q.2 → addQs (fun _ => False) s.1 i.val := fun i hi =>
+        hraS i (freeIn_unannotates hUn hi)
+      have hTs' : TeleScoped (fun _ => False) s'.1 := by
+        rw [hs']; exact hTs.append ⟨hqS, trivial⟩
+      have hpre' : s'.1.length ≤ np.val → s'.1 = pqs.take s'.1.length := fun hle => by
+        rw [hs', List.length_append, List.length_singleton] at hle
+        omega
+      obtain ⟨cA, cB, nm, po, -, hst, -, -, -, -, -, -, hxN, -, hlB, hout, hsh⟩ := hpos rfl
+      rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, hpo, hsh, -, hpps, hfam, hi3⟩
+      · exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [none])
+          (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
+          (fun rsh n hm i => by
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hrsc rsh n hm i
+            · simp at hm)
+      · -- a recursive field: its shape is closed
+        obtain ⟨raw', ps', hsteps, -, -, hsome⟩ := hout
+        obtain ⟨hfam', -, -, hxs', -⟩ := hsome fam xs' hpo
+        obtain rfl := RawTermDenotes.functional hfam (hfam'.mono hxN)
+        have hpq : pps = ps' :=
+          forall₂_varOK_functional hpps (by simpa using hxs'.imp fun _ _ hv => hv.grow hxN hlB)
+        subst hpq
+        have hE := hst.2.2.2.1
+        have hrows : ∀ n d value hints V, rows n = some d → d.kind = .Definition value hints →
+            RawTermDenotes (arenaCell cB.en.t.scope.nodes) value V → ∀ i, ¬ FreeIn i V := by
+          intro n d value hints V hd hk hV i hi
+          obtain ⟨raw, hr, h0⟩ := hE.valueClosed n d value hints hd hk
+          rw [RawTermDenotes.functional hV hr] at hi
+          exact freeBound_eq_zero_iff.mp h0 i hi
+        obtain ⟨hT, hR⟩ := hsteps.scoped hrows hraS
+        have hclosed : ∀ i, ¬ FreeIn i (bindRaw false (s.1 ++ pps) rfam) := by
+          intro i hi
+          rw [bindRaw_append] at hi
+          exact bindRaw_scoped hTs (fun j hj => bindRaw_scoped hT hR j hj) i hi
+        exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [some (bindRaw false (s.1 ++ pps) rfam, xs'.len.val)])
+          (by rw [hsh]; exact List.rel_append hrs (.cons ⟨hi3, rfl⟩ .nil))
+          (fun rsh n hm i => by
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hrsc rsh n hm i
+            · simp only [List.mem_singleton, Option.some.injEq, Prod.mk.injEq] at hm
+              obtain ⟨rfl, -⟩ := hm
+              exact hclosed i)
+
+/-- The constructors' certificates of `check_ctors` over closed constructor types, after the block's
+scoped parameters, give the raw constructors `recursor_declarations` reads, with closed types and
+shapes. -/
 theorem ctorRaw_of_certs {W : World} {T : LocalTable} {Δ : Ctx} {ck' : check.Checker}
-    {inds : Slice inductive.Ind} {params levels : Slice U32} {ul : Lvl} {Q : check.Checker → Prop} :
+    {inds : Slice inductive.Ind} {params levels : Slice U32} {ul : Lvl} {Q : check.Checker → Prop}
+    {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) params.val pqs)
+    (hTP : TeleScoped (fun _ => False) pqs) :
     ∀ {cs : List inductive.Ctor} {shs : List (alloc.vec.Vec (Option (U32 × Usize)))},
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, Q ck0 ∧
         CtorCert rows W T Δ ck0 ck' x inds params levels ul .Positive sh) cs shs →
-      (∀ c ∈ cs, ∃ raw, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) c.d.ty raw) →
-      ∃ crs, List.Forall₂ (CtorRaw ck'.en.t.scope.nodes) (cs.zip shs) crs
-  | _, _, .nil, _ => ⟨[], .nil⟩
-  | c :: cs, sh :: shs, .cons ⟨_, _, _, _, _, _, _, _, _, _, _, _, hT, _⟩ t, hty => by
-    obtain ⟨raw, hr⟩ := hty c List.mem_cons_self
-    obtain ⟨rs, hrs⟩ := ctorTele_shapes hT [] .nil
-    obtain ⟨crs, hcrs⟩ := ctorRaw_of_certs t fun c' hc' => hty c' (List.mem_cons_of_mem _ hc')
-    exact ⟨(c, raw, rs) :: crs, .cons ⟨rfl, hr, hrs⟩ hcrs⟩
+      (∀ c ∈ cs, ∃ raw, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) c.d.ty raw ∧ ∀ i, ¬ FreeIn i raw) →
+      ∃ crs, List.Forall₂ (CtorRaw ck'.en.t.scope.nodes) (cs.zip shs) crs ∧
+        ∀ cr ∈ crs, (∀ i, ¬ FreeIn i cr.2.1) ∧ ∀ rsh n, some (rsh, n) ∈ cr.2.2 → ∀ i, ¬ FreeIn i rsh
+  | _, _, .nil, _ => ⟨[], .nil, fun _ h => by cases h⟩
+  | c :: cs, sh :: shs, .cons ⟨_, _, i0, xs, qsF, _, _, _, hi0, _, hrun, _, hT, _⟩ t, hty => by
+    obtain ⟨raw, hr, hcl⟩ := hty c List.mem_cons_self
+    obtain ⟨rs, hrs, hrsc⟩ := ctorTele_shapes hps hTP hT raw hr hcl trivial
+      (fun _ => by simp) (fun rest he => by simp only [List.nil_append] at he; rw [← he]; exact hrun.1) [] .nil
+      (fun _ _ h => by cases h)
+    obtain ⟨crs, hcrs, hcrsc⟩ := ctorRaw_of_certs hps hTP t fun c' hc' => hty c' (List.mem_cons_of_mem _ hc')
+    refine ⟨(c, raw, rs) :: crs, .cons ⟨rfl, hr, hrs⟩ hcrs, fun cr hcr => ?_⟩
+    rcases List.mem_cons.mp hcr with rfl | hcr
+    · exact ⟨hcl, hrsc⟩
+    · exact hcrsc cr hcr
 
 /-- The eliminator universe of a family that may eliminate into any sort (`inductive.rs:1049-1056`):
 a fresh universe name, interned into the environment, and its level, interned into the term store. -/
@@ -634,10 +738,10 @@ store and environment satisfy the invariants, the formers are checked and declar
 constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is
 decided (phase 3), with their certificates. When the term store of the recursors' checker `t7` pins
 every node's free count to zero, that checker satisfies the premises of `recursor_declarations_ok` and
-runs `recursor_declarations` to the generated rows; when these rows' types and rule right-hand sides
-are closed, the output's term store and environment satisfy the invariants, its checking store is
-fresh, and its environment holds exactly the input's rows, the formers', the constructors' and the
-generated recursors'. -/
+runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed;
+the output's term store and environment satisfy the invariants, its checking store is fresh, and its
+environment holds exactly the input's rows, the formers', the constructors' and the generated
+recursors'. -/
 theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hfu : FreshUniverseFrame) (hNR : AuthorizedNatReserved)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
@@ -724,9 +828,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
           (b = true → elim = 0#u32 ∧ recps = i0.d.params) ∧
           (b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
             recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
-          ((∀ d ∈ decls.val, TermClosed ck8.en.t d.ty ∧ ∀ np ni nm nmin (rules : alloc.vec.Vec env.Rule) k ind,
-              d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, TermClosed ck8.en.t r.rhs) →
-            StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
+          (StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
             res.val < arenaLen out.t.u.levels ∧
             ArenaExtends inp.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends inp.t.u.levels out.t.u.levels ∧
             ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
@@ -1067,22 +1169,27 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   have htys7 : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes := fun i hi =>
     Nat.lt_of_lt_of_le (htys i hi)
       (arenaLen_le_of_extends hokI.terms.nodesWF ho7.store.terms.nodesWF (hxN15.trans hN57))
-  obtain ⟨crs, hcrs⟩ := ctorRaw_of_certs
+  obtain ⟨crs, hcrs, hcrsc⟩ := ctorRaw_of_certs
     (Q := fun ck0 : check.Checker => ck0.en.env = input1.env ∧ ck0.en.context = synthetic.Context.LIVE)
+    (pqs := pqs) (by rw [vec_deref_val]; exact hrun.1.imp fun _ _ hv => hv.grow hxN3 hloc3) hTP
     (hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, ⟨he, hc⟩, hcert⟩) (fun c hc => by
-    obtain ⟨⟨⟨raw, hr, -⟩, -, -⟩, -⟩ := hcfs c hc
-    exact ⟨raw, hr.mono hxN13⟩)
+    obtain ⟨⟨⟨raw, hr, h0⟩, -, -⟩, -⟩ := hcfs c hc
+    exact ⟨raw, hr.mono hxN13, freeBound_eq_zero_iff.mp h0⟩)
   have hcrs7 : List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs :=
     hcrs.imp fun _ _ hc => hc.mono (hxN5.trans hN57)
   have hlen : ctors.val.length = shapes.val.length := hcerts.length_eq
   have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False) := fun i hi =>
     RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57)
-  obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, hsn, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-    -, -, hdo, -⟩ :=
+  obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, hsn, -, -, -, -, -, -, -, -, hcertsM, hIs, -, -, -,
+    hMiv, hMivLen, -, hcertsMin, hR, -, hdo, hTPR⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
       (by rw [vec_deref_val]; exact hlen) hrlen hcls7
   refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,
-    hbt, fun hf => by rw [ht7]; exact hbf hf, fun hcl => ?_⟩
+    hbt, fun hf => by rw [ht7]; exact hbf hf, ?_⟩
+  -- the generated rows are closed
+  have hcl := recursor_rows_closed hTPR hcertsM hIs hMiv hcertsMin hR
+      (by rw [← hcrs7.length_eq, hMiv.length_eq, hMivLen, List.length_zip, ← hlen, Nat.min_self])
+    (by rw [hMiv.length_eq, hMivLen]) (fun cr hcr => hcrsc cr hcr) hdo
   -- phase 5
   have hIE : ArenaExtends inp.env.names e.names := by
     have : input2.env.names = inp.env.names := by rw [hn2, hn1]
