@@ -8,6 +8,8 @@
 #   once), into OUT/tests/ours-K.jsonl.
 # OUT/stock-olean: the cases of stock .olean reuse (bench/gate/stock-olean.sh), beside the tests, into
 #   OUT/stock-olean/results.jsonl.
+# OUT/checkpoints: the elaborator's checkpoints test binary (bench/gate/checkpoints.sh), run to completion after the
+#   tests so the CI catches crashes (SIGSEGV/SIGABRT/OOM), into OUT/checkpoints/result.json.
 set -uo pipefail
 out=$1
 here=bench/gate
@@ -34,5 +36,6 @@ done
 bash bench/gate/stock-olean.sh "$out/stock-olean" > "$out/stock-olean.log" 2>&1 &
 pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || status=1; done
+bash bench/gate/checkpoints.sh "$out/checkpoints" > "$out/checkpoints.log" 2>&1 || status=1
 rm -rf /tmp/gate-core /tmp/gate-lean
 exit "$status"
