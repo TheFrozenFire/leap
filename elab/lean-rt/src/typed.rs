@@ -15,13 +15,18 @@ pub enum Pass {
     Scalar(Ty),
 }
 
+/// `ty`, the IR's two irrelevant types (`◾`, and `void` of the world token) as one: both are passed as a boxed zero.
+fn irrelevant_as_erased(ty: Ty) -> Ty {
+    if ty == Ty::Void { Ty::Erased } else { ty }
+}
+
 impl Pass {
     /// How declaration parameter `p` is passed.
     pub fn of(p: &crate::ir::Param) -> Pass {
         match (p.ty.is_obj(), p.borrow) {
             (true, true) => Pass::Borrowed,
             (true, false) => Pass::Owned,
-            (false, _) => Pass::Scalar(p.ty),
+            (false, _) => Pass::Scalar(irrelevant_as_erased(p.ty)),
         }
     }
 }
@@ -40,7 +45,7 @@ impl Sig {
     pub fn check(&self, d: &DeclHead) -> Result<(), String> {
         let ir: Vec<Pass> = d.params.iter().map(Pass::of).collect();
         let result = match self.result {
-            Pass::Scalar(t) => t == d.ret,
+            Pass::Scalar(t) => t == irrelevant_as_erased(d.ret),
             Pass::Borrowed | Pass::Owned => d.ret.is_obj(),
         };
         if ir == self.params && result {
@@ -237,6 +242,14 @@ impl<T> Arg for Obj<T> {
     }
 }
 
+impl Give for Erased {
+    const PASS: Pass = Pass::Scalar(Ty::Erased);
+    #[inline(always)]
+    fn give(self) -> u64 {
+        bx(0) as u64
+    }
+}
+
 impl Arg for Erased {
     #[inline(always)]
     fn word(self) -> u64 {
@@ -255,6 +268,13 @@ impl Arg for f64 {
     #[inline(always)]
     fn word(self) -> u64 {
         self.to_bits()
+    }
+}
+
+impl Arg for f32 {
+    #[inline(always)]
+    fn word(self) -> u64 {
+        self.to_bits() as u64
     }
 }
 
@@ -301,6 +321,38 @@ args!(13, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12);
 args!(14, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13);
 args!(15, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14);
 args!(16, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
+args!(17, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16);
+args!(18, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17);
+args!(19, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18);
+args!(20, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19);
+args!(21, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20);
+args!(22, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21);
+args!(23, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22);
+args!(24, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23);
+args!(25, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24);
+args!(26, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25);
+args!(27, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26);
+args!(28, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27);
+args!(29, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28);
+args!(30, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29);
+args!(31, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30);
+args!(32, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31);
+args!(33, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32);
+args!(34, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33);
+args!(35, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34);
+args!(36, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35);
+args!(37, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36);
+args!(38, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37);
+args!(39, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38);
+args!(40, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39);
+args!(41, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40);
+args!(42, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41);
+args!(43, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42);
+args!(44, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43);
+args!(45, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43, A44);
+args!(46, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43, A44, A45);
+args!(47, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43, A44, A45, A46);
+args!(48, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43, A44, A45, A46, A47);
 
 /// A Lean function the host calls, taking `A` and giving `T` as its declaration does ([`Rt::typed_fn`] checks), with
 /// [`Rt::call_fn`].
@@ -332,6 +384,15 @@ impl<H: Host> crate::interp::Rt<H> {
             panic!("the host calls {}: {e}", self.name_of(f));
         }
         Fun(f, std::marker::PhantomData)
+    }
+
+    /// Call function `i` of [`crate::calls::CALLS`] with `args`, which its stub types as the declaration passes them.
+    #[inline(always)]
+    pub(crate) fn call_stub<A: Args, T: Param>(&mut self, i: usize, args: A) -> crate::interp::R<T> {
+        match self.calls.get(i) {
+            Some(&f) if f != crate::interp::UNRESOLVED => self.call_fn(Fun(f, std::marker::PhantomData), args),
+            _ => crate::interp::trap(format!("{} is not loaded", crate::calls::CALLS[i].0)),
+        }
     }
 
     /// Call `f` with `args`, lending its [`Ref`]s and giving its [`Obj`]s.

@@ -70,6 +70,8 @@ mod terms;
 mod trie;
 #[cfg(test)]
 mod views_current;
+#[cfg(test)]
+mod registrations_bound;
 
 use super::Elab;
 use super::tactic::Goals;
@@ -1635,6 +1637,10 @@ impl<C: Core> Meta<C> {
             ematch: Some(grind::EMatchFunctions::resolve(&mut rt)),
             grind_simprocs: Some(grind::SimprocFunctions::resolve(&mut rt)),
         };
+        // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
+        rt.resolve_calls().unwrap_or_else(|e| panic!("meta layer: {e}"));
+        let unresolved = rt.unresolved_calls();
+        assert!(unresolved.is_empty(), "meta layer: no functions {}", unresolved.join(", "));
         // `IO.appPath` locates toolchain programs such as `cadical` beside the executable: on a complete toolchain set
         // (no search path, `LEAP_TOOLCHAIN`), the set's `bin/lean`, beside its `bin/cadical`, as stock's installation
         // has them; on a search path, the installation it names.

@@ -334,8 +334,8 @@ crate::prim! {
 }
 crate::prim! {
     /// `Void.mk (x : Empty)`, which no value reaches.
-    pub(crate) fn void_mk(rt, _t: Erased, _x: Obj) -> u64 {
-        Ok(bx(0) as u64)
+    pub(crate) fn void_mk(rt, _t: Erased, _x: Obj) -> Erased {
+        Ok(Erased)
     }
 }
 crate::prim! {

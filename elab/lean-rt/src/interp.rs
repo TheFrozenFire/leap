@@ -671,6 +671,11 @@ impl<H: Host> ByText<H> {
         v.push((s.into(), f, own));
     }
 
+    /// The registered names.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.values().flatten().map(|e| &*e.0)
+    }
+
     /// The primitive named `n`, whose `text_hash` is `h`.
     fn get(&self, h: u64, n: O) -> Option<(Prim<H>, Own)> {
         let v = self.0.get(&h)?;
@@ -838,10 +843,15 @@ fn core_builtin(mut n: O) -> Option<Bi> {
     }
 }
 
+/// The id of a function the host calls that is not loaded.
+pub(crate) const UNRESOLVED: u32 = u32::MAX;
+
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
     signature_errors: Vec<String>,
+    /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
+    pub(crate) calls: Vec<u32>,
     by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
@@ -915,7 +925,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Share the immutable import directory with a runtime loaded from the same images.
@@ -1110,6 +1120,26 @@ impl<H: Host> Rt<H> {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.register_suffixes(name);
         self.specialized.insert(name, f, Own::Borrow);
+    }
+
+    /// The names registered as primitives and overrides ([`Rt::prim`], [`Rt::over`], [`Rt::over_typed`],
+    /// [`Rt::over_specialized`]) that no loaded function has: a registration that binds nothing. A specialized
+    /// override binds the function of its name or a specialization named under it.
+    pub fn unbound_registrations(&self) -> Vec<&str> {
+        let loaded: Vec<String> = self.fns.iter().map(|f| name_string(f.name)).collect();
+        let exact: rustc_hash::FxHashSet<&str> = loaded.iter().map(String::as_str).collect();
+        let mut out: Vec<&str> = [&self.prims, &self.overrides].into_iter().flat_map(|t| t.names()).filter(|n| !exact.contains(n))
+            .chain(self.specialized.names().filter(|n| !exact.contains(n) && !loaded.iter().any(|f| f.strip_prefix(*n).is_some_and(|r| r.starts_with('.')))))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The names registered as primitives and overrides, sorted.
+    pub fn registered_names(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = [&self.prims, &self.overrides, &self.specialized].into_iter().flat_map(|t| t.names()).collect();
+        out.sort_unstable();
+        out
     }
 
     /// The override of function `name`: its own, or that of the function it specializes.
@@ -1398,7 +1428,11 @@ impl<H: Host> Rt<H> {
 
     /// Find a function by dot-separated string components, releasing the temporary lookup name.
     pub fn find_str(&self, name: &str) -> Option<u32> {
-        let name = crate::images::mk_name(name);
+        // A numeric component is a number (a private name's).
+        let name = name.split('.').fold(bx(0), |n, c| match c.parse::<usize>() {
+            Ok(k) => crate::name::mk_name_num(n, k),
+            Err(_) => crate::name::mk_name_str(n, c),
+        });
         let result = self.find(name);
         dec(name);
         result
@@ -1567,6 +1601,27 @@ impl<H: Host> Rt<H> {
     }
 
     /// Refuse the primitives whose typed signatures disagree with the declarations they implement, all at once.
+    /// Resolve the functions the host calls ([`crate::calls`]) among those loaded: each one that is must take and give
+    /// what its stub passes, or this gives the disagreements. One that is not loaded traps when called.
+    pub fn resolve_calls(&mut self) -> Result<(), String> {
+        let mut wrong = Vec::new();
+        let calls = crate::calls::CALLS.iter().map(|(name, sig)| {
+            let Some(f) = self.find_str(name) else { return UNRESOLVED };
+            match &self.fns[f as usize].head {
+                Some(h) => if let Err(e) = sig.check(h) { wrong.push(format!("{name}: {e}")) },
+                None => wrong.push(format!("{name} has no declaration")),
+            }
+            f
+        }).collect();
+        self.calls = calls;
+        if wrong.is_empty() { Ok(()) } else { Err(format!("the host's calls disagree with their declarations:\n{}", wrong.join("\n"))) }
+    }
+
+    /// The functions the host calls that this runtime has not loaded.
+    pub fn unresolved_calls(&self) -> Vec<&'static str> {
+        crate::calls::CALLS.iter().zip(&self.calls).filter(|&(_, &f)| f == UNRESOLVED).map(|((name, _), _)| *name).collect()
+    }
+
     pub fn refuse_signature_errors(&mut self) {
         let errors = std::mem::take(&mut self.signature_errors);
         assert!(errors.is_empty(), "primitives disagree with their declarations:\n{}", errors.join("\n"));

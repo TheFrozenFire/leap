@@ -414,9 +414,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info::<C>());
     rt.over_typed("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search::<C>());
     rt.over_typed("Lean.Name.quickLt", name_quick_lt::<C>());
-    for name in ["Lean.Name.quickCmp", "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl"] {
-        rt.over_typed(name, name_quick_cmp::<C>());
-    }
+    rt.over_typed("_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl", name_quick_cmp::<C>());
     rt.over_typed("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized", levels_normalized_in::<C>());
     rt.over_typed("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2", level_list_eq::<C>());
     rt.over_typed("List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0", parent_contains::<C>());
