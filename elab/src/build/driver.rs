@@ -1107,6 +1107,8 @@ pub(crate) fn deps_snapshot_with_progress(
         }
         std::fs::write(temp.join(SET_PARTIAL_AXIOMS), bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"))
             .expect("write the set's partial axiom exports");
+        drop(partial_axioms);
+        drop(raw_partial_axioms);
         // Apply `head.jsonl` (renamed for the set's auxiliary declarations) before module records.
         let mut info = crate::info::Info::default();
         {
@@ -1159,6 +1161,7 @@ pub(crate) fn deps_snapshot_with_progress(
             let rec_bytes = a.section(Section::Records).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
             info.load_bytes(&mut st.names, rec_bytes, k as u32, &module.header.module);
         }
+        drop(const_index_map);
         startup_phase("cache lazy index & metadata", &mut phase);
         info.view(&st.names, |_, _| true);
         let max_const_name = lazy_consts.iter().map(|&(n, ..)| n.0 as usize + 1).max().unwrap_or(0);
@@ -1176,22 +1179,26 @@ pub(crate) fn deps_snapshot_with_progress(
         let env_names = st.names.len() as u32;
         on_phase("Preparing startup snapshot (writing cache)...");
         let fallback_artifacts = set.dir.join("artifacts");
-        let spec = crate::env::LazyDepsSpec {
-            fallback_artifacts_dir: &fallback_artifacts,
-            modules: &lazy_modules,
-            consts: &lazy_consts,
-            wf_lazy: &wf_lazy,
-            structural_lazy: &structural_lazy,
-            const_index: &const_index,
-            module_recs: &module_recs,
-            dups: &dups,
-            modules_txt: &modules_txt,
-            imports_txt: &imports_txt,
-            visibility_jsonl: &visibility_jsonl,
-            export_format: &export_format,
+        let stamp = {
+            let spec = crate::env::LazyDepsSpec {
+                fallback_artifacts_dir: &fallback_artifacts,
+                modules: &lazy_modules,
+                consts: &lazy_consts,
+                wf_lazy: &wf_lazy,
+                structural_lazy: &structural_lazy,
+                const_index: &const_index,
+                module_recs: &module_recs,
+                dups: &dups,
+                modules_txt: &modules_txt,
+                imports_txt: &imports_txt,
+                visibility_jsonl: &visibility_jsonl,
+                export_format: &export_format,
+            };
+            crate::env::save_lazy_deps(temp, &st.names, env_names, &spec).expect("save the dependencies' lazy snapshot")
         };
-        let stamp = crate::env::save_lazy_deps(temp, &st.names, env_names, &spec).expect("save the dependencies' lazy snapshot");
+        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, dups, modules_txt, imports_txt, visibility_jsonl, export_format, st));
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
+        drop(info);
         std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data")).expect("write the set's module data");
         startup_phase("cache snapshot write", &mut phase);
     }).expect("prepare dependency snapshot");
