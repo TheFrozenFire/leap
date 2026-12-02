@@ -9,6 +9,7 @@ import Layered.Check.Declarations
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
+import Layered.Check.EnvTransaction
 import Layered.Check.FamAxBridge
 import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse
