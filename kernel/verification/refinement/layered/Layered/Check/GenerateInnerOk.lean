@@ -430,7 +430,7 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
             · exact hrsc rsh n hm i
             · simp at hm)
       · -- a recursive field: its shape is closed
-        obtain ⟨raw', ps', hsteps, -, -, hsome⟩ := hout
+        obtain ⟨raw', ps', hsteps, -, -, hsome, -⟩ := hout
         obtain ⟨hfam', -, -, hxs', -⟩ := hsome fam xs' hpo
         obtain rfl := RawTermDenotes.functional hfam (hfam'.mono hxN)
         have hpq : pps = ps' :=
