@@ -1,5 +1,5 @@
 //! The imported instance index and the current module's activations and local attribute operations.
-use super::discr::{Key, Trie};
+use super::discr::{InstTrie, Key};
 use super::{MKind, Meta, Transparency as T, R};
 use crate::expr::E;
 use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent, InstanceViewChange};
@@ -17,7 +17,7 @@ pub struct LocalInsts {
     /// The number of instances in the local suffix.
     pub(super) local_count: usize,
     pub(super) scope: InstanceScope,
-    imports: Trie,
+    imports: InstTrie,
     scoped_imports: ScopedRegistrations,
     imported_records: usize,
     order: im::HashMap<u32, InstanceOrder, rustc_hash::FxBuildHasher>,
@@ -519,7 +519,7 @@ mod tests {
 #[derive(Clone)]
 pub struct EntriesSnapshot {
     info: crate::info::Info,
-    inst_trie: super::discr::Trie,
+    inst_trie: super::discr::InstTrie,
     local: LocalInsts,
     active: Vec<Name>,
     local_insts: Vec<(Name, u32)>,

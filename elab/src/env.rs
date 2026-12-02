@@ -812,6 +812,69 @@ impl<K: Eq + std::hash::Hash, V> LaneCache<K, V> {
     }
 }
 
+/// Two-level sparse pointer table (512 slots / 4 KiB per touched block) for per-lane lazy constant decoding:
+/// O(1) array lookup without hashing, and zero writes into inherited zygote slot pages after `fork()`.
+struct LaneSlotCache<V> {
+    pages: std::cell::UnsafeCell<Vec<Option<Box<[*mut V; 512]>>>>,
+}
+
+impl<V> LaneSlotCache<V> {
+    fn new() -> Self { Self { pages: std::cell::UnsafeCell::new(Vec::new()) } }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<&V> {
+        // SAFETY: `pages` is only mutated on the cold `get_or_init` path when no reference into `pages` is live;
+        // each non-null pointer owns a `Box<V>` that stays at a fixed heap address until `Drop`.
+        let ptr = unsafe {
+            (*self.pages.get())
+                .get(i >> 9)
+                .and_then(|p| p.as_deref())
+                .map_or(std::ptr::null_mut(), |p| p[i & 511])
+        };
+        (!ptr.is_null()).then(|| unsafe { &*ptr })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_or_init(&self, i: usize, init: impl FnOnce() -> V) -> &V {
+        if let Some(v) = self.get(i) {
+            return v;
+        }
+        // Compute before borrowing `pages` mutably so recursive lookups during `init` are safe.
+        let val = Box::new(init());
+        let page_idx = i >> 9;
+        let slot_idx = i & 511;
+        // SAFETY: no other reference into `pages` is live across this block.
+        let ptr = unsafe {
+            let pages = &mut *self.pages.get();
+            if pages.len() <= page_idx {
+                pages.resize_with(page_idx + 1, || None);
+            }
+            let page = pages[page_idx].get_or_insert_with(|| Box::new([std::ptr::null_mut(); 512]));
+            let slot = &mut page[slot_idx];
+            if slot.is_null() {
+                *slot = Box::into_raw(val);
+            }
+            *slot
+        };
+        // SAFETY: `ptr` points to a heap-allocated `Box<V>` owned by `self` until `Drop`.
+        unsafe { &*ptr }
+    }
+}
+
+impl<V> Drop for LaneSlotCache<V> {
+    fn drop(&mut self) {
+        for page in self.pages.get_mut().iter_mut().flatten() {
+            for &ptr in page.iter() {
+                if !ptr.is_null() {
+                    // SAFETY: every non-null slot was populated with `Box::into_raw` and is freed once here.
+                    drop(unsafe { Box::from_raw(ptr) });
+                }
+            }
+        }
+    }
+}
+
 pub struct Env {
     imported: Arc<ImportedConstants>,
     consts: LocalConstants,
@@ -828,7 +891,7 @@ pub struct Env {
     pub wf_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyWf>>,
     pub structural_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyStructural>>,
     /// Per-lane side caches enabled after `fork()` so lazy decodes never CoW inherited zygote slot arrays.
-    lane_decoded: Option<LaneCache<u32, Const>>,
+    lane_decoded: Option<LaneSlotCache<Const>>,
     lane_wf: Option<LaneCache<Name, WfEqnInfo>>,
     lane_structural: Option<LaneCache<Name, StructuralEqnInfo>>,
     revisions: MapVec<ConstantRevision>,
@@ -867,7 +930,7 @@ impl Env {
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
     pub fn layer_for_lane(&mut self) {
-        self.lane_decoded = Some(LaneCache::new());
+        self.lane_decoded = Some(LaneSlotCache::new());
         self.lane_wf = Some(LaneCache::new());
         self.lane_structural = Some(LaneCache::new());
     }
@@ -1061,10 +1124,12 @@ impl Env {
         let count = self.imported.len();
         if i < count {
             if let Some(c) = self.imported.get_if_decoded(i) { return c; }
+            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
             self.decode_imported_at(st, i)
         } else {
             let local = i - count;
             if let Some(c) = self.consts.get_if_decoded(local) { return c; }
+            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
             self.decode_local_at(st, i, local)
         }
     }
@@ -1072,7 +1137,7 @@ impl Env {
     #[inline(never)]
     fn decode_imported_at(&self, st: &Store, i: usize) -> &Const {
         if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i as u32, || self.imported.decode_value(i, &self.mapped, st));
+            return lane.get_or_init(i, || self.imported.decode_value(i, &self.mapped, st));
         }
         self.imported.get_with(i, &self.mapped, st)
     }
@@ -1080,7 +1145,7 @@ impl Env {
     #[inline(never)]
     fn decode_local_at(&self, st: &Store, i: usize, local: usize) -> &Const {
         if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i as u32, || self.consts.decode_value(local, &self.mapped, st));
+            return lane.get_or_init(i, || self.consts.decode_value(local, &self.mapped, st));
         }
         self.consts.at(local, &self.mapped, st)
     }
@@ -1090,11 +1155,11 @@ impl Env {
         let count = self.imported.len();
         if i < count {
             if let Some(c) = self.imported.get_if_decoded(i) { return c; }
-            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(&(i as u32)) { return c; }
+            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
             self.imported.get(i)
         } else {
             if let Some(c) = self.consts.get_if_decoded(i - count) { return c; }
-            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(&(i as u32)) { return c; }
+            if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
             self.consts.prefix.at(i - count)
         }
     }

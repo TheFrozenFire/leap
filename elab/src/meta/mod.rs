@@ -1567,7 +1567,7 @@ pub struct Meta {
     pub dq: defeq::DefEqState,
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
-    pub inst_trie: discr::Trie,
+    pub inst_trie: discr::InstTrie,
     /// Constants the elaborator must not see: the declaration being elaborated, `hidden_added` (the constants its
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
@@ -1813,7 +1813,7 @@ impl Meta {
             project_opts: Opts::default(),
             dq: defeq::DefEqState::default(),
             k,
-            inst_trie: discr::Trie::new(),
+            inst_trie: discr::InstTrie::new(),
             hidden: None,
             hidden_added: Vec::new(),
             branch_view: BranchView::default(),

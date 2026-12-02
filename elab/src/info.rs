@@ -1356,7 +1356,7 @@ pub struct Info {
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
     /// `inst_view` holds.
-    pub inst_trie: crate::meta::discr::Trie,
+    pub inst_trie: crate::meta::discr::InstTrie,
     /// The instances the current view sees.
     #[serde(skip)]
     pub(crate) inst_view: InstanceView,
@@ -1787,15 +1787,26 @@ impl Info {
         Ok(flushed)
     }
 
+    /// Number of in-memory overlay nodes accumulated in `inst_trie` (not yet flushed to a mapped `inst.bin`).
+    pub fn added_inst_trie_nodes(&self) -> usize {
+        self.inst_trie.added_node_count()
+    }
+
+    /// Flush accumulated `inst_trie` overlay merged with its mapped base into a new flat file at `path`,
+    /// map it as the new base, and clear the overlay. Returns the number of flushed overlay nodes.
+    pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
+        self.inst_trie.restage(path)
+    }
+
     /// Diagnostic summary of in-memory `Info` structure sizes (for `LEAP_ZYGOTE_MEM_STATS`).
     pub fn mem_stats(&self) -> String {
         let simp_thms: usize = self.simp_data.values().map(|s| s.thms.len()).sum();
         let simp_nodes: usize = self.simp_data.values().map(|s| s.pre.node_count() + s.post.node_count()).sum();
         let live_views = self.views.layers.iter().filter(|l| l.is_some()).count();
         format!(
-            "simp_sets={} simp_data_sets={} simp_data_thms={} simp_data_trie_nodes={} insts={} inst_trie_nodes={} added={} views_layers={}/{} proj_views={} bases={}",
+            "simp_sets={} simp_data_sets={} simp_data_thms={} simp_data_trie_nodes={} insts={} inst_trie_nodes={}/{} added={} views_layers={}/{} proj_views={} bases={}",
             self.simp_sets.sets.len(), self.simp_data.len(), simp_thms, simp_nodes,
-            self.instances.len(), self.inst_trie.node_count(), self.added.len(),
+            self.instances.len(), self.inst_trie.added_node_count(), self.inst_trie.node_count(), self.added.len(),
             live_views, self.views.layers.len(), self.views.project_views.len(), self.views.bases.len(),
         )
     }
