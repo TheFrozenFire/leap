@@ -662,9 +662,6 @@ pub struct Elab<C: Core> {
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
-    /// Those of `async_realized` the environment of the Lean code that called the running native work holds: an
-    /// asynchronous proof's, kept by a tactic's `ContextInfo` (`env::async_realized_in`). A request there finds them.
-    pub(crate) caller_realized: rustc_hash::FxHashSet<Name>,
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
@@ -976,7 +973,6 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_decls: Default::default(),
             async_realized: Default::default(),
-            caller_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
             private_realizations: Default::default(),
