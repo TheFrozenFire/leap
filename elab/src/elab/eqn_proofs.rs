@@ -104,19 +104,16 @@ impl<C: Core> Elab<C> {
     pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
         let made: rustc_hash::FxHashSet<Name> = self.async_log[self.async_linted..].iter().copied().collect();
         self.async_linted = self.async_log.len();
-        if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() { eprintln!("[lint begin] made {} log {}", made.len(), self.async_log.len()); }
         std::mem::replace(&mut self.linter_realized, made)
     }
 
     pub(crate) fn end_lint_realized(&mut self, outer: rustc_hash::FxHashSet<Name>) {
-        if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() { eprintln!("[lint end]"); }
         self.linter_realized = outer;
     }
 
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
             || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n));
-        if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() { eprintln!("[realizes] {} async {} linter {} async_proof {} -> {realizes}", self.m.st_ref().names.display(n), self.async_realized.contains(&n), self.linter_realized.contains(&n), self.async_proof); }
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
