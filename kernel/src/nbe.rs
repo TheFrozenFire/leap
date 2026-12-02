@@ -2981,10 +2981,14 @@ impl<'a> Engine<'a> {
     /// is `Char.ofNat` of a Nat literal. Other environments check the
     /// literal's own constructor form.
     fn string_type(&mut self, s: V, check: bool) -> Result<V> {
-        let string = self.view().known(self.known.string, "String")?;
-        let string = self.named(string, &[]);
+        let string_name = self.view().known(self.known.string, "String")?;
+        let string = self.named(string_name, &[]);
         if !check || self.string_expansion_supported() {
             return Ok(string);
+        }
+        let d = self.view().decl(string_name)?;
+        if d.unsafe_ || d.partial || !d.params.is_empty() {
+            return Err("invalid 'String' declaration".into());
         }
         let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_type of a non-string")
@@ -7159,5 +7163,44 @@ mod tests {
         assert!(en.view().has_free(f0));
         assert!(en.eval_term(f0).is_err());
         assert!(en.infer_term(true, f0).is_err());
+    }
+
+    #[test]
+    fn string_type_refuses_unsafe_partial_or_poly_string_in_every_scope() {
+        for case in 0..3 {
+            let mut t = Terms::new();
+            let mut env = Environment::new();
+            let one = t.succ(0);
+            let type0 = t.node(Node::Sort(one));
+            let u = env.str_name(0, "u");
+            let sname = env.str_name(0, "String");
+            let (params, kind, unsafe_, partial) = match case {
+                0 => (vec![], Kind::Axiom, true, false),
+                1 => (vec![], Kind::Definition { value: type0, hints: Hints::Opaque }, false, true),
+                _ => (vec![u], Kind::Axiom, false, false),
+            };
+            env.insert(Decl {
+                name: sname,
+                params,
+                ty: type0,
+                kind,
+                unsafe_,
+                partial,
+                identity: None,
+            });
+            let lit = t.node(Node::Str(Arc::from("hi")));
+            for eng_unsafe in [false, true] {
+                let mut en = Engine::with_safety(
+                    t.clone(),
+                    &env,
+                    &crate::synthetic::Context::LIVE,
+                    Store::default(),
+                    vec![],
+                    eng_unsafe,
+                );
+                let v = en.eval_term(lit).unwrap();
+                assert!(en.string_type(v, true).is_err(), "case={case} eng_unsafe={eng_unsafe}");
+            }
+        }
     }
 }
