@@ -103,7 +103,9 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       (∀ S, NamesFresh W S → (∀ ind ∈ inds.val, RawNamed inp.t.scope.nodes ind.d.ty S) →
         ∀ ind ∈ inds.val, ∃ xs, xs.length = i0.params.val + ind.indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
-            ind.d.ty i0.params.val xs ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
+            ind.d.ty i0.params.val xs ul ∧
+          ∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+            ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
       (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ TeleScoped (fun _ => False) pqs) ∧
       params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
@@ -184,7 +186,11 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     have hfr0 : NamesFresh (engineWorld ck.en) S :=
       (show NamesFresh (engineWorld { ck.en with t := inp.t }) S by rw [hWM]; exact hfr).engine hEM rfl rfl
         (by rw [htc]; exact hxNT)
-    exact hallC S hfr0 fun i hi => (hN i hi).mono (by rw [htc, hsc]; exact ArenaExtends.refl _)
+    intro ind hm
+    obtain ⟨xs, hl, hc, hvf⟩ :=
+      hallC S hfr0 (fun i hi => (hN i hi).mono (by rw [htc, hsc]; exact ArenaExtends.refl _)) ind hm
+    exact ⟨xs, hl, hc, fun k hk xi hcx lid l hgl hidx => hq1.inv.ghost_local hgl fun ty val h =>
+      hvf k hk xi hcx ty val (by rw [hidx] at h; exact h)⟩
   · rw [hrf] at hrec
     exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
 
@@ -755,7 +761,9 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       (∀ S, NamesFresh W S → (∀ ind ∈ inds.val, RawNamed inp.t.scope.nodes ind.d.ty S) →
         ∀ ind ∈ inds.val, ∃ xs, xs.length = i0.params.val + ind.indices.val ∧
           FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
-            ind.d.ty i0.params.val xs ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
+            ind.d.ty i0.params.val xs ul ∧
+          ∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+            ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
