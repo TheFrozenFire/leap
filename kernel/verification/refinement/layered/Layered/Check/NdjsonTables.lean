@@ -225,4 +225,13 @@ theorem indexMap_insert_ok {P : U32 → Prop} {m m' : parse.IndexMap} {i : inges
 
 #print axioms indexMap_insert_ok
 
+
+/-- Pushing a handle satisfying `P` onto the dense part keeps `IndexMapOK P`. -/
+theorem indexMap_push_ok {P : U32 → Prop} {m : parse.IndexMap} {x : U32} {d : alloc.vec.Vec U32}
+    (h : IndexMapOK P m) (hx : P x) (hp : alloc.vec.Vec.push m.dense x = ok d) :
+    IndexMapOK P { m with dense := d } :=
+  ⟨dense_push h.1 hx hp, h.2⟩
+
+#print axioms indexMap_push_ok
+
 end Layered.Check
