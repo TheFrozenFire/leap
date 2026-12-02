@@ -161,6 +161,65 @@ theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option
     obtain ⟨⟨op, s, hs, hop⟩, ha⟩ := h
     exact ⟨⟨op, s, view_name_grow hw hw' hnames hs, hop⟩, hauth n ha⟩
 
+theorem checker_continuing_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)}
+    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lbs = ok ck) :
+    ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ nbe.Known.new ev ctx = ok ck.en.known := by
+  unfold check.Checker.continuing at h
+  obtain ⟨e, hnew, h⟩ := bind_eq_ok h
+  obtain ⟨e1, hil, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold nbe.Engine.initialize_locals at hil
+  obtain ⟨b, -, hil⟩ := bind_eq_ok hil
+  obtain ⟨_, -, hil⟩ := bind_eq_ok hil
+  cases Result.ok_injective hil
+  obtain ⟨ht, hev, hctx, hkn, -⟩ := engine_new_fields hnew
+  exact ⟨ht, hev, hctx, hkn⟩
+
+/-- After a phase of `generate_inner`: the phase's checker is taken apart, the environment gains rows
+and names, and a continuing checker with the phase's locals satisfies `Inv` and `OuterOK` in a world
+that extends the phase's. -/
+theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
+    {ev' : env.Environment} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (hE' : EnvOK ck.en.t ev' synthetic.Context.LIVE rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
+    (hnames : ArenaExtends ck.en.env.names ev'.names)
+    (hkn : nbe.Known.new ev' synthetic.Context.LIVE = ok ck.en.known)
+    (hauth : ∀ n, native.authorized ck.en.t ck.en.env ck.en.context n = ok true →
+      native.authorized ck.en.t ev' synthetic.Context.LIVE n = ok true)
+    (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
+    (hPinD2 : PinD2StringFallback (engineWorld ck2.en))
+    (h : check.Checker.continuing ck.en.t ev' synthetic.Context.LIVE ck.en.s params unsafe_ ck.en.locals
+      ck.en.local_binders = ok ck2) :
+    ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
+      WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ G'.locals = G.locals ∧
+      ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
+      ck2.en.env = ev' ∧ ck2.en.context = synthetic.Context.LIVE ∧ ck2.en.«meta».val = [] ∧ ck2.gadgets = none := by
+  obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
+  have hkn2' : ck2.en.known = ck.en.known := Result.ok_injective (hkn2.symm.trans hkn)
+  have hW : WorldOf ck.en.t ev' ck.en.known (engineWorld ck2.en) := fun en ht hev hc hk =>
+    engineWorld_congr (ht.trans ht2.symm) (hev.trans hev2.symm) (hc.trans hctx2.symm) (hk.trans hkn2'.symm)
+  have hX : WorldExtends (engineWorld ck.en) (engineWorld ck2.en) :=
+    engineWorld_extends_grow (by rw [ht2]; exact ArenaExtends.refl _) (by rw [ht2]; exact ArenaExtends.refl _)
+      ho.env.table (by rw [hev2]; exact hE'.table) hsub ho.env.namesWF (by rw [hev2]; exact hE'.namesWF)
+      (by rw [hev2]; exact hnames) hkn2' (fun n ha => by rw [ht2, hev2, hctx2]; exact hauth n ha)
+  have hst : StoreInv (engineWorld ck2.en) G ck.en.s ev' :=
+    (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub).mono_world hX
+  have hopen : ∀ (lid : Nat) (l : LocalCode), G.locals ck.en.s.context.val lid = some l →
+      ∃ tyExpr, ck.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Evidence (engineWorld ck2.en) G.locals (.dependent ck.en.s.context.val) (.eval CEnv.empty tyExpr l.ty) := by
+    intro lid l hl
+    rw [hinv.frame.context] at hl ⊢
+    obtain ⟨tyExpr, h1, h2⟩ := hinv.extra.openLocals lid l hl
+    exact ⟨tyExpr, h1, h2.mono_world hX⟩
+  obtain ⟨G', Δ', hinv2, ho2, -, -, hGl, -, -, -, hloc, hlb, hte, heve, hm, hgad⟩ :=
+    checker_continuing_ok (rows := rows') h ho.store ho.levels ho.inst
+      (fun hnil => ho.pin hnil) hE' hkn hW hNat hPinD2 hst hopen
+  exact ⟨G', Δ', hinv2, ho2, hX, hGl, hloc, hlb, hte, heve, hctx2, hm, hgad⟩
+
+#print axioms phase_continuing
+
 #print axioms checker_with_safety_ok
 #print axioms checker_continuing_ok
 #print axioms engineWorld_extends_grow
