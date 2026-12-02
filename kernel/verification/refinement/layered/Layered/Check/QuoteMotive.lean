@@ -1,6 +1,7 @@
 import Layered.Check.Scoping
 import Layered.Nbe.Motives
 import Layered.Nbe.Physical.OuterNbe
+import Layered.Nbe.Sound.MetaleanHelpers
 
 /-!
 # The Read-Back Motive
@@ -18,6 +19,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Layered.Terms
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Physical
+open Layered.Nbe.Sound
 
 namespace Layered.Check
 
@@ -63,5 +65,108 @@ def MotiveQuote (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d 
         (∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ e ≡ r'.subst sub : T') ∧
         ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ →
           ∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ r'.subst sub ≡ r₂.subst sub : T'
+
+/-! ### Leaves -/
+
+section
+variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+  {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {e : U32} {r : Expr ζ ps.length k}
+
+theorem exprDenotes_nat_inv {b : num_bigint.biguint.BigUint} (hc : nodes e.val = some (.Nat b))
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ t, litN E B b.val = some t ∧ r = t.wkClosed := by
+  cases h with
+  | natLit hc' hl => rw [hc] at hc'; cases hc'; exact ⟨_, hl, rfl⟩
+  | _ => simp_all
+
+theorem exprDenotes_str_inv {s} (hc : nodes e.val = some (.Str s))
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ t, litS E B s = some t ∧ r = t.wkClosed := by
+  cases h with
+  | strLit hc' hl => rw [hc] at hc'; cases hc'; exact ⟨_, hl, rfl⟩
+  | _ => simp_all
+
+theorem exprDenotes_sort_inv {l : U32} (hc : nodes e.val = some (.«Sort» l))
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ u, UnivDenotes levels ps hnodup l u ∧ r = .sort u := by
+  cases h with
+  | sort hc' hu => rw [hc] at hc'; cases hc'; exact ⟨_, hu, rfl⟩
+  | _ => simp_all
+
+end
+
+theorem TermLevelsIn.sort_inv {W : Nbe.World} {ps : List U32} {e l : U32} (hc : W.node e = some (.«Sort» l))
+    (h : TermLevelsIn W ps e) : W.LevelUsesOnly l ps := by
+  cases h with
+  | sort hc' hu => rw [hc] at hc'; cases hc'; exact hu
+  | _ => simp_all
+
+/-- A closed reading `c` that every representation and every reading of the result agree on. -/
+theorem motiveQuote_conclusion {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r : U32} {e : Expr L.ζ L.ps.length n} {c : Expr L.ζ L.ps.length 0}
+    (he : e = c.wkClosed)
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r c.wkClosed)
+    (hpt : ExprProjTeleOK L.E L.B L.nodes r (c.wkClosed : Expr L.ζ L.ps.length k))
+    (huniq : ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ → r₂ = c.wkClosed) :
+    ∃ r' : Expr L.ζ L.ps.length k,
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
+      ExprProjTeleOK L.E L.B L.nodes r r' ∧
+      (∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ e ≡ r'.subst sub : T') ∧
+      ∀ r₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r₂ →
+        ∀ T', L.E[Γ] ⊢ e : T' → L.E[Γ] ⊢ r'.subst sub ≡ r₂.subst sub : T' := by
+  subst he
+  refine ⟨_, hden, hpt, fun T' h => by rw [Expr.wkClosed_subst]; exact h, fun r₂ h₂ T' h => ?_⟩
+  rw [huniq r₂ h₂, Expr.wkClosed_subst]
+  exact h
+
+/-- Read-back of a number. -/
+theorem motiveQuote_nat {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {d : Nat} {r : U32}
+    {b : num_bigint.biguint.BigUint} (hc : (engineWorld en').node r = some (.Nat b)) :
+    MotiveQuote g en' G' Δ d (.nat b.val) r := by
+  intro W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub _ _ _ _ _ _ _ _ e hrep _
+  have hcL := hL.nodesAgree r _ (hX.node r _ hc)
+  cases hrep with
+  | nat ht =>
+    refine motiveQuote_conclusion rfl (.natLit hcL ht) (.natLit hcL) fun r₂ h₂ => ?_
+    obtain ⟨t₂, ht₂, rfl⟩ := exprDenotes_nat_inv hcL h₂
+    rw [ht] at ht₂; cases ht₂; rfl
+
+/-- Read-back of a string literal returns its node. -/
+theorem motiveQuote_str {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {d : Nat} {r : U32} :
+    MotiveQuote g en' G' Δ d (.str r) r := by
+  intro W T Δ' L _ _ _ hL _ _ _ k n Γ ρ Ξ φ sub _ _ _ _ _ _ _ _ e hrep _
+  cases hrep with
+  | str hs ht =>
+    have hcL := hL.nodesAgree r _ hs
+    refine motiveQuote_conclusion rfl (.strLit hcL ht) (.strLit hcL) fun r₂ h₂ => ?_
+    obtain ⟨t₂, ht₂, rfl⟩ := exprDenotes_str_inv hcL h₂
+    rw [ht] at ht₂; cases ht₂; rfl
+
+/-- Read-back of a sort, whose exported level `l` evaluates as the value's level. -/
+theorem motiveQuote_sort {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {d : Nat} {r l : U32}
+    {u : Lvl} (hc : (engineWorld en').node r = some (.«Sort» l))
+    (hev : LvlEval (arenaCell en'.t.u.levels) l u) :
+    MotiveQuote g en' G' Δ d (.sort u) r := by
+  intro W T Δ' L hX _ _ hL hps _ hlev k n Γ ρ Ξ φ sub _ _ _ _ _ _ _ _ e hrep _
+  have hcW := hX.node r _ hc
+  have hcL := hL.nodesAgree r _ hcW
+  have huse : W.LevelUsesOnly l L.ps := hps ▸ hlev.sort_inv hcW
+  obtain ⟨rr, hrr⟩ := levelUsesOnly_toRawUnivDenotes hL L.hnodup huse
+  have hre : RawUnivEval L.srcLevels l u :=
+    hL.levelsAgree l u (hX.level l u (engineWorld_level.mpr hev))
+  have hld := rawUnivDenotes_lvlDenotes hrr hre
+  cases hrep with
+  | sort hlv =>
+    have hlv' := LvlDenotes.unique L.hnodup hlv hld
+    subst hlv'
+    refine motiveQuote_conclusion (c := .sort ⟦rr⟧) (by simp) (by simpa using .sort hcL ⟨rr, hrr, rfl⟩)
+      (by simpa using (ExprProjTeleOK.sort hcL : ExprProjTeleOK L.E L.B L.nodes r (Expr.sort ⟦rr⟧ : Expr L.ζ L.ps.length k)))
+      fun r₂ h₂ => ?_
+    obtain ⟨u₂, hu₂, rfl⟩ := exprDenotes_sort_inv hcL h₂
+    rw [LvlDenotes.unique L.hnodup (UnivDenotes_lvlDenotes hu₂ hre) hld]
+    simp
 
 end Layered.Check
