@@ -67,4 +67,160 @@ theorem LocalClosed.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.N
 
 #print axioms LocalClosed.reach
 
+
+theorem declared_congr {inp inp' : parse.Input} (hv : inp'.views = inp.views) (he : inp'.env = inp.env)
+    {n : U32} : Declared inp' n ↔ Declared inp n := by
+  unfold Declared parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
+  rw [hv, he]
+
+theorem record_edge_owner {g g' : parse.DepGraph} {dep user : U32}
+    (h : parse.DepGraph.record_edge g dep user = ok g') : g'.owner = g.owner := by
+  unfold parse.DepGraph.record_edge at h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      rfl
+    · cases Result.ok_injective h; rfl
+  · cases Result.ok_injective h; rfl
+
+theorem string_literal_support_package {self self1 : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = ok (r, self1)) :
+    ∃ b, self1 = { self with string_package := b } := by
+  unfold parse.Input.string_literal_support at h
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨self.string_package, rfl⟩
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨r1, -, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨self.string_package, rfl⟩
+    | Ok _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      split at h
+      · cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨true, rfl⟩
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨self.string_package, rfl⟩
+
+theorem marked_set {owner owner' : alloc.vec.Vec U32} {e : U32} {v : U32} (hv : v ≠ core.num.U32.MAX)
+    (hlen : e.val < owner.val.length) (h : owner'.val = owner.val.set e.val v) {u : U32} :
+    Marked owner' u ↔ u = e ∨ Marked owner u := by
+  unfold Marked
+  rw [h]
+  by_cases hu : u = e
+  · subst hu
+    simp only [List.getElem?_set_self hlen, Option.some.injEq, true_or, iff_true]
+    exact ⟨v, rfl, hv⟩
+  · have hne : u.val ≠ e.val := fun he => hu (UScalar.eq_of_val_eq he)
+    rw [List.getElem?_set_ne (Ne.symm hne)]
+    simp [hu]
+
+/-- One step of the walk keeps `LocalClosed`: the popped node either keeps its mark (or names no
+constant), or gets marked with its constants declared and its children pushed. -/
+theorem localClosed_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node}
+    {owner owner' : alloc.vec.Vec U32} {todo1 todo' : List U32} {e : U32} {G : List U32}
+    (hdecl : ∀ n, Declared inp' n ↔ Declared inp n)
+    (hlc : LocalClosed inp nodes owner (todo1 ++ [e]))
+    (hG : ∀ g ∈ G, Marked owner g ∨ g ∈ todo1 ++ [e] ∨ ∀ n, ¬ ConstReach nodes g n)
+    (hstep : (owner' = owner ∧ todo' = todo1 ∧ (Marked owner e ∨ ∀ n, ¬ ConstReach nodes e n)) ∨
+      (∃ v, v ≠ core.num.U32.MAX ∧ e.val < owner.val.length ∧ owner'.val = owner.val.set e.val v ∧
+        ∃ x, nodes e.val = some x ∧ (Marked owner e ∨ ∀ n ∈ nodeConsts x, Declared inp n) ∧
+          todo' = todo1 ++ nodeChildren x)) :
+    LocalClosed inp' nodes owner' todo' ∧
+      ∀ g ∈ G, Marked owner' g ∨ g ∈ todo' ∨ ∀ n, ¬ ConstReach nodes g n := by
+  rcases hstep with ⟨rfl, rfl, he⟩ | ⟨v, hv, hlen, hset, x, hx, hcon, rfl⟩
+  · refine ⟨fun u y hm hy => ?_, fun g hg => ?_⟩
+    · obtain ⟨h1, h2⟩ := hlc u y hm hy
+      refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
+      rcases h2 c hc with h | h | h
+      · exact .inl h
+      · rcases List.mem_append.mp h with h | h
+        · exact .inr (.inl h)
+        · simp only [List.mem_singleton] at h; subst h
+          rcases he with he | he
+          · exact .inl he
+          · exact .inr (.inr he)
+      · exact .inr (.inr h)
+    · rcases hG g hg with h | h | h
+      · exact .inl h
+      · rcases List.mem_append.mp h with h | h
+        · exact .inr (.inl h)
+        · simp only [List.mem_singleton] at h; subst h
+          rcases he with he | he
+          · exact .inl he
+          · exact .inr (.inr he)
+      · exact .inr (.inr h)
+  · have hmk := fun u => marked_set (owner := owner) (owner' := owner') hv hlen hset (u := u)
+    refine ⟨fun u y hm hy => ?_, fun g hg => ?_⟩
+    · rcases (hmk u).mp hm with rfl | hm0
+      · rw [hx] at hy; cases hy
+        refine ⟨fun n hn => (hdecl n).mpr ?_, fun c hc => .inr (.inl (List.mem_append_right _ hc))⟩
+        rcases hcon with hcon | hcon
+        · exact (hlc _ _ hcon hx).1 n hn
+        · exact hcon n hn
+      · obtain ⟨h1, h2⟩ := hlc u y hm0 hy
+        refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
+        rcases h2 c hc with h | h | h
+        · exact .inl ((hmk c).mpr (.inr h))
+        · rcases List.mem_append.mp h with h | h
+          · exact .inr (.inl (List.mem_append_left _ h))
+          · simp only [List.mem_singleton] at h; subst h
+            exact .inl ((hmk _).mpr (.inl rfl))
+        · exact .inr (.inr h)
+    · rcases hG g hg with h | h | h
+      · exact .inl ((hmk g).mpr (.inr h))
+      · rcases List.mem_append.mp h with h | h
+        · exact .inr (.inl (List.mem_append_left _ h))
+        · simp only [List.mem_singleton] at h; subst h
+          exact .inl ((hmk _).mpr (.inl rfl))
+      · exact .inr (.inr h)
+
+#print axioms localClosed_step
+
+
+private theorem owner_index {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = ok x) : v.val[i.val]? = some x := by
+  rw [alloc.vec.Vec.index_slice_index] at h
+  unfold alloc.vec.Vec.index_usize at h
+  cases hg : v.val[i.val]? with
+  | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
+  | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
+
+private theorem owner_set {v : alloc.vec.Vec U32} {i : Usize} {x : U32} {back : U32 → alloc.vec.Vec U32}
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) v i = ok (x, back)) :
+    ∀ y, (back y).val = v.val.set i.val y := by
+  rw [alloc.vec.Vec.index_mut_slice_index] at h
+  unfold alloc.vec.Vec.index_mut_usize at h
+  obtain ⟨x0, hx0, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact fun z => alloc.vec.Vec.set_val_eq v i z
+
+theorem non_job_owner_ne {v : U32} (h : parse.NON_JOB_OWNER = ok v) : v ≠ core.num.U32.MAX := by
+  intro he
+  subst he
+  unfold parse.NON_JOB_OWNER at h
+  have := UScalar.sub_equiv core.num.U32.MAX 1#u32
+  rw [h] at this
+  simp at this
+
+theorem checked_unowned_ne {v : U32} (h : parse.CHECKED_UNOWNED = ok v) : v ≠ core.num.U32.MAX := by
+  intro he
+  subst he
+  unfold parse.CHECKED_UNOWNED at h
+  have := UScalar.sub_equiv core.num.U32.MAX 2#u32
+  rw [h] at this
+  simp at this
+
+#print axioms owner_set
+
 end Layered.Check
