@@ -395,6 +395,52 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
   · exact has_occ_false hok.terms.nodesWF hraw (hrej actual ha np ni nm nmin rules k ind hk r hrr)
       (occ_of_constIn (by rw [hdv, homv]; exact hcom) hc)
 
+/-- The environment invariant moves to new rows over the same name tables when every new row is an old
+row or admissible. -/
+theorem EnvOK.of_rows {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
+    {R R' : U32 → Option env.Decl} (hE : EnvOK t ev ctx R) (htab : EnvRows ev' R') (hn : ev'.names = ev.names)
+    (hm : ev'.name_map = ev.name_map) (hrow : ∀ n d, R' n = some d → R n = some d ∨ RowOK t ev d) :
+    EnvOK t ev' ctx R' := by
+  refine ⟨htab, fun n d' hd => ?_, fun n d' val hints hd hk => ?_,
+    fun n d' np ni nm nmin rules k ind r hd hk hr => ?_,
+    fun n d' np ni ctors rec refl nst all res idx hd hk => ?_, fun n d' parent cparams fields hd hk => ?_,
+    fun n d' text hd hc ht => ?_, fun text n ht hr => ?_, fun n d' hd => ?_, hn ▸ hE.namesWF,
+    fun n d' q hd hk => ?_⟩
+  · rcases hrow n d' hd with e | ⟨h, -⟩
+    · exact hE.tyClosed n d' e
+    · exact h
+  · rcases hrow n d' hd with e | ⟨-, h, -⟩
+    · exact hE.valueClosed n d' val hints e hk
+    · exact h val hints hk
+  · rcases hrow n d' hd with e | ⟨-, -, h, -⟩
+    · exact hE.rhsClosed n d' np ni nm nmin rules k ind r e hk hr
+    · exact h np ni nm nmin rules k ind r hk hr
+  · rcases hrow n d' hd with e | ⟨-, -, -, h, -⟩
+    · exact hE.resLevel n d' np ni ctors rec refl nst all res idx e hk
+    · exact h np ni ctors rec refl nst all res idx hk
+  · rcases hrow n d' hd with e | ⟨-, -, -, -, h, -⟩
+    · exact hE.ctorFields n d' parent cparams fields e hk
+    · exact h parent cparams fields hk
+  · rw [hn] at hc
+    rcases hrow n d' hd with e | ⟨-, -, -, -, -, h, -⟩
+    · exact hE.reservedSafe n d' text e hc ht
+    · rw [htab.names n d' hd] at h
+      exact h text hc ht
+  · have hres : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+      unfold synthetic.resolve
+      simp only [env.Environment.impl.name_map, hm]
+    rw [hres] at hr
+    rw [hn]
+    exact hE.reservedNamed text n ht hr
+  · rw [hn]
+    rcases hrow n d' hd with e | ⟨-, -, -, -, -, -, h, -⟩
+    · exact hE.rowsNamed n d' e
+    · rw [htab.names n d' hd] at h
+      exact h
+  · rcases hrow n d' hd with e | ⟨-, -, -, -, -, -, -, h⟩
+    · exact hE.quotKind n d' q e hk
+    · exact h q hk
+
 #print axioms reject_omitted_loop_ok
 #print axioms declare_supplied_loop_ok
 #print axioms verify_recs_ok

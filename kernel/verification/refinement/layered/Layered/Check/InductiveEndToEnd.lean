@@ -1660,7 +1660,7 @@ private theorem generate_inner_exists_engine {inp out : parse.Input}
   obtain ⟨ck, -, _⟩ := bind_eq_ok h
   exact ⟨ck.en⟩
 
-private theorem foldl_update_mem_or {α : Type} (key : α → U32) (val : α → env.Decl) :
+theorem foldl_update_mem_or {α : Type} (key : α → U32) (val : α → env.Decl) :
     ∀ (xs : List α) (base : U32 → Option env.Decl) (n : U32) (d : env.Decl),
       xs.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (key x) (some (val x))) base n = some d →
       (∃ x ∈ xs, key x = n ∧ d = val x) ∨ (base n = some d ∧ ∀ x ∈ xs, key x ≠ n)
@@ -1689,7 +1689,7 @@ private theorem foldl_update_mem_index {α : Type} (key : α → U32) (val : α 
     exact .inl ⟨j, hj, hkn, hdv⟩
   · exact .inr hbase
 
-private theorem foldl_update_eq_of_forall_ne {α : Type} (key : α → U32) (val : α → env.Decl) :
+theorem foldl_update_eq_of_forall_ne {α : Type} (key : α → U32) (val : α → env.Decl) :
     ∀ (xs : List α) (base : U32 → Option env.Decl) (n : U32),
       (∀ x ∈ xs, key x ≠ n) →
       xs.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (key x) (some (val x))) base n = base n
@@ -1904,6 +1904,7 @@ theorem inductive_generate_inner_of_front
       (∀ W', StoreInv W' Ghost.init out4.checks out4.env) →
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
+      (∀ d ∈ decls.val, RowOK out4.t out4.env d) →
       (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
       EnvOK out4.t out4.env synthetic.Context.LIVE
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -2229,11 +2230,11 @@ theorem inductive_generate_inner_of_front
     exact ⟨_, _, _, _, rules, _, _, hdk⟩
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu', hsk, hMinLen, hDeclOut', hkEq, hbt, hbf, ?_⟩
-  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, -, _, hE4⟩ := hOut4
+  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, hRow4, _, hE4⟩ := hOut4
   have hindF4 : ∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d := fun i hi =>
     (hfs i hi).grow (hxN2.trans hxN4) hnt1.1 hE4.namesWF (hxNm2.trans hxNm4)
   exact hTail ds ck5 names hok4 hlw4 hinst4 hresLt (hxN12.trans hxN4) (hxL12.trans hxL4) hxN54 hxL54
-    (hxNm12.trans hxNm4) hnt4 hst4 hds1 hDeclRec hindF4 hE4 hnest0
+    (hxNm12.trans hxNm4) hnt4 hst4 hds1 hDeclRec hRow4 hindF4 hE4 hnest0
 
 /-- **Outer-Refinement Composition (`add_typed` → `check_block` → `generate_inner` →
 `recursor_declarations_ok`):** chains `add_typed_block_ok`, `check_block_generated_ok`,
@@ -2528,7 +2529,7 @@ theorem inductive_add_typed_generate_inner
                           d.unsafe_ = false ∧ d.«partial» = false)))
     hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hp3 hrecR
     hfs hcfs hstr
-    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec hindF4 hE4
+    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec _ hindF4 hE4
       hnest0 => by
       obtain ⟨dsMeta, hMetaRows, hckOut, hnmOut, _, _, _, hntOut, hokOut, hlwOut, hinstOut,
         hxNOut, hxLOut, hEOut, hRsvOut⟩ := hMeta _ hok4 hlw4 hinst4 hE4 hresLt hindF4
