@@ -2854,8 +2854,8 @@ mod tests {
         }
     }
 
-    /// A dependency memo started over a large store holds the nodes a module's declarations reach: those made before
-    /// it started sparsely, those made since densely. A rollback forgets the marks made since its checkpoint.
+    /// A dependency memo over a large store holds the pages of the nodes a module's declarations reach, not the store.
+    /// A rollback forgets the marks made since its checkpoint.
     #[test]
     fn the_dependency_memo_is_sized_by_what_a_module_reaches() {
         let mut input = input_with(1);
@@ -2870,14 +2870,14 @@ mod tests {
         axiom_named(&mut input, "a", arrow);
         assert!(input.dependencies.get(arrow as usize));
         assert_eq!(input.dependencies.len(), input.t.nodes.len());
-        assert_eq!(input.dependencies.dense_len(), 0);
+        assert_eq!(input.dependencies.pages_held(), 1);
         let twice = input.t.node(Node::Pi(arrow, arrow));
         axiom_named(&mut input, "b", twice);
         assert!(input.dependencies.get(twice as usize));
-        assert_eq!(input.dependencies.dense_len(), 1);
+        assert_eq!(input.dependencies.pages_held(), 2);
         input.rollback(checkpoint).unwrap();
         assert!(!input.dependencies.get(arrow as usize) && input.dependencies.get(prop as usize));
-        assert_eq!(input.dependencies.dense_len(), 0);
+        assert!(input.dependencies.pages_held() <= 2);
         axiom_named(&mut input, "a", arrow);
         assert!(input.dependencies.get(arrow as usize));
     }

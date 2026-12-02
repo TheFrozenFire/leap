@@ -1,152 +1,142 @@
-//! A memo over the store's node or level handles, sized by what a checker visits rather than by the store: the handles
-//! the store had when the memo started (an image's, a base worker's) are kept in a map of the entries written, the
-//! handles made since in a vector.
-use rustc_hash::FxHashMap;
+//! A memo over the store's node or level handles, sized by what a checker visits rather than by the store: the
+//! handles are grouped in pages, and a page is allocated when one of its handles is first written. A module that
+//! reaches a few regions of a large store holds those pages; one that reaches all of it holds what a vector over the
+//! store would, and a directory of a pointer per page.
 
-/// A total map from the handles below `len` to `T`, `T::default()` where nothing was written. Handles below `start`
-/// live in `sparse`, those from `start` in `dense` (`dense.len() == len - start`).
+const PAGE: usize = 4096;
+
+/// A total map from the handles below `len` to `T`, `T::default()` where nothing was written.
 #[derive(Clone)]
 pub(crate) struct NodeMemo<T> {
-    start: usize,
-    dense: Vec<T>,
-    sparse: FxHashMap<u32, T>,
+    len: usize,
+    pages: Vec<Option<Box<[T]>>>,
 }
 
 impl<T> Default for NodeMemo<T> {
     fn default() -> Self {
-        Self { start: 0, dense: Vec::new(), sparse: FxHashMap::default() }
+        Self { len: 0, pages: Vec::new() }
     }
 }
 
 impl<T: Copy + Default> NodeMemo<T> {
     /// The handles the memo covers: those below it.
     pub(crate) fn len(&self) -> usize {
-        self.start + self.dense.len()
+        self.len
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.len == 0
     }
 
-    /// Cover the handles below `len`. An empty memo starts at `len`: every handle that exists now is a sparse one.
+    /// Cover the handles below `len`.
     pub(crate) fn cover(&mut self, len: usize) {
-        if self.is_empty() {
-            self.start = len;
-        } else if self.len() < len {
-            self.dense.resize(len - self.start, T::default());
+        if self.len < len {
+            self.len = len;
         }
     }
 
     /// The value at `i`, which the memo covers.
     pub(crate) fn get(&self, i: usize) -> T {
-        assert!(i < self.len(), "node memo read beyond its handles");
-        if i >= self.start {
-            self.dense[i - self.start]
-        } else {
-            self.sparse.get(&(i as u32)).copied().unwrap_or_default()
+        assert!(i < self.len, "node memo read beyond its handles");
+        match self.pages.get(i / PAGE) {
+            Some(Some(page)) => page[i % PAGE],
+            _ => T::default(),
         }
     }
 
     /// Write `value` at `i`, which the memo covers, and return what was there.
     pub(crate) fn replace(&mut self, i: usize, value: T) -> T {
-        assert!(i < self.len(), "node memo write beyond its handles");
-        if i >= self.start {
-            std::mem::replace(&mut self.dense[i - self.start], value)
-        } else {
-            self.sparse.insert(i as u32, value).unwrap_or_default()
+        assert!(i < self.len, "node memo write beyond its handles");
+        let at = i / PAGE;
+        if self.pages.len() <= at {
+            self.pages.resize_with(at + 1, || None);
+        }
+        let page = self.pages[at].get_or_insert_with(|| vec![T::default(); PAGE].into_boxed_slice());
+        std::mem::replace(&mut page[i % PAGE], value)
+    }
+
+    /// Forget the handles from `len` on: covered again, they read the default.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        if len >= self.len {
+            return;
+        }
+        self.len = len;
+        let pages = len.div_ceil(PAGE);
+        self.pages.truncate(pages);
+        if let Some(Some(last)) = self.pages.last_mut().filter(|_| len % PAGE != 0) {
+            for value in &mut last[len % PAGE..] {
+                *value = T::default();
+            }
         }
     }
 
-    /// Forget the handles from `len` on. Below the memo's start that forgets the sparse handles too: a memo only
-    /// saves work, so what it forgets is computed again.
-    pub(crate) fn truncate(&mut self, len: usize) {
-        if len >= self.len() {
-            return;
-        }
-        if len >= self.start {
-            self.dense.truncate(len - self.start);
-        } else {
-            self.dense = Vec::new();
-            self.sparse = FxHashMap::default();
-            self.start = len;
-        }
+    /// Forget every handle.
+    pub(crate) fn clear(&mut self) {
+        self.len = 0;
+        self.pages = Vec::new();
+    }
+
+    /// The pages written.
+    #[cfg(test)]
+    pub(crate) fn pages_held(&self) -> usize {
+        self.pages.iter().filter(|page| page.is_some()).count()
     }
 
     /// The value at every handle the memo covers.
     #[cfg(test)]
     pub(crate) fn values(&self) -> Vec<T> {
-        (0..self.len()).map(|i| self.get(i)).collect()
-    }
-
-    /// The handles held densely: those made since the memo started.
-    #[cfg(test)]
-    pub(crate) fn dense_len(&self) -> usize {
-        self.dense.len()
-    }
-
-    /// Forget every handle: the next `cover` starts the memo afresh.
-    pub(crate) fn clear(&mut self) {
-        self.start = 0;
-        self.dense = Vec::new();
-        self.sparse = FxHashMap::default();
+        (0..self.len).map(|i| self.get(i)).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::NodeMemo;
+    use super::{NodeMemo, PAGE};
 
     #[test]
-    fn a_memo_is_dense_from_where_it_started_and_reads_default_elsewhere() {
+    fn a_memo_holds_the_pages_written_and_reads_default_elsewhere() {
         let mut m = NodeMemo::<u8>::default();
         assert!(m.is_empty());
-        m.cover(1000);
-        assert_eq!(m.len(), 1000);
-        assert_eq!(m.dense.len(), 0);
+        m.cover(100 * PAGE);
+        assert_eq!((m.len(), m.pages_held()), (100 * PAGE, 0));
         assert_eq!(m.get(7), 0);
         assert_eq!(m.replace(7, 3), 0);
-        assert_eq!(m.get(7), 3);
-        m.cover(1010);
-        assert_eq!(m.dense.len(), 10);
-        assert_eq!(m.replace(1005, 9), 0);
-        assert_eq!((m.get(1005), m.get(1004), m.get(7)), (9, 0, 3));
-        assert_eq!(m.sparse.len(), 1);
+        assert_eq!(m.replace(50 * PAGE + 1, 9), 0);
+        assert_eq!((m.get(7), m.get(8), m.get(50 * PAGE + 1), m.get(99 * PAGE)), (3, 0, 9, 0));
+        assert_eq!(m.pages_held(), 2);
+        m.cover(10);
+        assert_eq!(m.len(), 100 * PAGE);
     }
 
     #[test]
-    fn truncating_forgets_the_handles_from_the_length_on_and_below_the_start_all() {
+    fn truncating_forgets_the_handles_from_the_length_on() {
         let mut m = NodeMemo::<bool>::default();
-        m.cover(100);
-        m.cover(110);
+        m.cover(3 * PAGE);
         m.replace(3, true);
-        m.replace(50, true);
-        m.replace(105, true);
-        m.truncate(106);
-        assert!(m.get(105));
-        m.truncate(105);
-        assert_eq!(m.len(), 105);
-        m.cover(110);
-        assert!(!m.get(105));
-        m.truncate(40);
-        assert_eq!(m.len(), 40);
-        assert!(!m.get(3));
-        m.cover(60);
-        assert!(!m.get(50));
+        m.replace(PAGE + 5, true);
+        m.replace(PAGE + 6, true);
+        m.replace(2 * PAGE + 1, true);
+        m.truncate(PAGE + 6);
+        assert_eq!((m.len(), m.pages_held()), (PAGE + 6, 2));
+        m.cover(3 * PAGE);
+        assert!(m.get(3) && m.get(PAGE + 5));
+        assert!(!m.get(PAGE + 6) && !m.get(2 * PAGE + 1));
+        m.truncate(PAGE);
+        assert_eq!(m.pages_held(), 1);
         m.truncate(0);
         assert!(m.is_empty());
-        m.cover(30);
+        m.cover(10);
         assert!(!m.get(3));
     }
 
     #[test]
-    fn clearing_starts_the_memo_afresh() {
+    fn clearing_forgets_every_handle() {
         let mut m = NodeMemo::<u64>::default();
         m.cover(10);
         m.replace(2, 5);
         m.clear();
         assert!(m.is_empty());
         m.cover(20);
-        assert_eq!(m.len(), 20);
-        assert_eq!(m.get(2), 0);
+        assert_eq!((m.get(2), m.pages_held()), (0, 0));
     }
 }
