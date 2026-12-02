@@ -92,3 +92,87 @@ impl Signature for ExprHasLooseBVar {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Lean.Expr.instantiate : Lean.Expr → Array Lean.Expr → Lean.Expr`
+pub enum ExprInstantiate {}
+
+impl Signature for ExprInstantiate {
+    const NAME: &'static str = "Lean.Expr.instantiate";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Array<Expr>>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Expr.instantiate1 : Lean.Expr → Lean.Expr → Lean.Expr`
+pub enum ExprInstantiate1 {}
+
+impl Signature for ExprInstantiate1 {
+    const NAME: &'static str = "Lean.Expr.instantiate1";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Expr>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Expr.instantiateRev : Lean.Expr → Array Lean.Expr → Lean.Expr`
+pub enum ExprInstantiateRev {}
+
+impl Signature for ExprInstantiateRev {
+    const NAME: &'static str = "Lean.Expr.instantiateRev";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Array<Expr>>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Expr.instantiateRange : Lean.Expr → Nat → Nat → Array Lean.Expr → Lean.Expr`
+pub enum ExprInstantiateRange {}
+
+impl Signature for ExprInstantiateRange {
+    const NAME: &'static str = "Lean.Expr.instantiateRange";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Nat>, Ref<'a, Nat>, Ref<'a, Array<Expr>>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
+/// `Lean.Expr.instantiateRevRange : Lean.Expr → Nat → Nat → Array Lean.Expr → Lean.Expr`
+pub enum ExprInstantiateRevRange {}
+
+impl Signature for ExprInstantiateRevRange {
+    const NAME: &'static str = "Lean.Expr.instantiateRevRange";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Nat>, Ref<'a, Nat>, Ref<'a, Array<Expr>>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
+/// `Lean.Expr.abstract : Lean.Expr → Array Lean.Expr → Lean.Expr`
+pub enum ExprAbstract {}
+
+impl Signature for ExprAbstract {
+    const NAME: &'static str = "Lean.Expr.abstract";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Array<Expr>>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Expr.abstractRange : Lean.Expr → Nat → Array Lean.Expr → Lean.Expr`
+pub enum ExprAbstractRange {}
+
+impl Signature for ExprAbstractRange {
+    const NAME: &'static str = "Lean.Expr.abstractRange";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Ref<'a, Expr>, Ref<'a, Nat>, Ref<'a, Array<Expr>>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+

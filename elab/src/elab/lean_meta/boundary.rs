@@ -4105,6 +4105,12 @@ mod expression_tests {
             }).collect();
             for &o in &locals { inc(o); }
             let values = lean_rt::prims::array::mk_array(&locals);
+            // `instantiateRange` (`instantiateRevRange` when `rev`) of term `e` by `values[begin..end]`.
+            let inst_range_of = |rt: &mut Rt<H<Native>>, e: O, begin: usize, end: usize, rev: bool| {
+                let (begin, end) = (Obj::<Nat>::small(begin), Obj::<Nat>::small(end));
+                let (e, subst) = unsafe { (Ref::from_raw(e).cast(), Ref::from_raw(values).cast()) };
+                inst_range(rt, e, begin.borrow(), end.borrow(), subst, rev)
+            };
             let zero = elab.m.st.bvar(0);
             let one = elab.m.st.bvar(1);
             let app = elab.m.st.app(one, zero);
@@ -4125,11 +4131,9 @@ mod expression_tests {
                 }
                 for begin in 0..=locals.len() {
                     for end in begin..=locals.len() {
-                        let args = [term as u64, bx(begin) as u64, bx(end) as u64, values as u64];
-                        for handler in [instantiate_range_in::<Native> as Prim<H<Native>>, instantiate_rev_range_in::<Native>] {
-                            let result = handler(rt, &args).unwrap() as O;
-                            if begin == end || term == expr(&mut rt.host, closed).into_raw() { assert_eq!(result, term); }
-                            dec(result);
+                        for rev in [false, true] {
+                            let result = inst_range_of(rt, term, begin, end, rev).unwrap();
+                            if begin == end || term == expr(&mut rt.host, closed).into_raw() { assert_eq!(result.borrow().raw(), term); }
                         }
                     }
                 }
@@ -4151,8 +4155,8 @@ mod expression_tests {
             assert_eq!(closed_local, locals[0]);
             dec(closed_local);
             let closed = expr(&mut rt.host, closed).into_raw();
-            assert!(instantiate_range_in(rt, &[closed as u64, bx(2) as u64, bx(1) as u64, values as u64]).is_err());
-            assert!(instantiate_rev_range_in(rt, &[closed as u64, bx(0) as u64, bx(4) as u64, values as u64]).is_err());
+            assert!(inst_range_of(rt, closed, 2, 1, false).is_err());
+            assert!(inst_range_of(rt, closed, 0, 4, true).is_err());
             dec(values);
             for o in locals { dec(o); }
             rt.host.hs.end_declaration();
