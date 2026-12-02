@@ -777,6 +777,128 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
         · exact h6 q hq
         · have := hfreshR q hq; omega
 
+/-! ### Constructor fields -/
+
+/-- `rb` peels `m` Π binders to reach `rbF`. -/
+inductive PeelRaw : RawTerm → Nat → RawTerm → Prop
+  | zero {r : RawTerm} : PeelRaw r 0 r
+  | succ {ra rb rbF : RawTerm} {m : Nat} : PeelRaw rb m rbF → PeelRaw (.pi ra rb) (m + 1) rbF
+
+theorem forall₂_take' {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β} (n : Nat), List.Forall₂ R l1 l2 → List.Forall₂ R (l1.take n) (l2.take n)
+  | _, _, 0, _ => by simp
+  | _, _, _ + 1, .nil => by simp
+  | _, _, n + 1, .cons h t => by simp only [List.take_succ_cons]; exact .cons h (forall₂_take' n t)
+
+include hF in
+/-- `Checker::telescope` instantiating a constructor type at the block's parameters
+(`inductive.rs:ctor_fields`): the walk takes the next parameter for each Π binder while parameters
+remain, and ends with the body after the peeled binders, instantiated at the parameters it took. -/
+theorem tele_params_loop_ok (params : Slice U32) :
+    ∀ (self : check.Checker) (next : inductive.ctor_fields.closure) (values : alloc.vec.Vec U32) (body : U32)
+      (out : (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)) × check.Checker),
+      check.Checker.telescope_loop inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic self next values body = ok out → next = params →
+      ∀ vs rest ck', out = (.Ok (vs, rest), ck') →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld self.en) G Δ self.en → OuterOK rows self.en →
+        self.en.«meta».val = [] →
+      ∀ rb, RawTermDenotes (arenaCell self.en.t.scope.nodes) body rb →
+      ∀ pqs, List.Forall₂ (VarOK self.en.t.scope.nodes self.en.locals) params.val pqs →
+      ∀ m, m ≤ params.val.length → values.val = params.val.take m →
+      ∃ G' n rbF, QuotePost rows G Δ self.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+        m ≤ n ∧ n ≤ params.val.length ∧ vs.val = params.val.take n ∧ PeelRaw rb (n - m) rbF ∧
+        RawTermDenotes (arenaCell ck'.en.t.scope.nodes) rest
+          (rbF.substBlock ((pqs.take n).map fun q => RawTerm.free q.1) 0) := by
+  partial_induct check.Checker.telescope_loop
+  intro loop ih self next values body out h hnext vs rest ck' hout G Δ hinv ho hmeta rb hrb pqs hps m hm hvals
+  subst next hout
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+  obtain ⟨n, hn, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs4
+  cases Result.ok_injective hs4
+  simp only [lift] at hi2
+  cases Result.ok_injective hi2
+  have hcell := arena_index_cell ho.store.terms.nodesWF hn
+  rw [cast_usize_val] at hcell
+  have hdv : (alloc.vec.Vec.deref values).val = params.val.take m := by
+    rw [← hvals]; simp [alloc.vec.Vec.deref]
+  have hlen : values.val.length = m := by rw [hvals]; simp; omega
+  have hargs : List.Forall₂ (RawTermDenotes (arenaCell self.en.t.scope.nodes)) (alloc.vec.Vec.deref values).val
+      ((pqs.take m).map fun q => RawTerm.free q.1) := by
+    rw [hdv]; exact varOK_args (forall₂_take' m hps)
+  have hloc : (alloc.vec.Vec.deref values).val ≠ [] → self.en.locals.val ≠ [] := by
+    intro hne hnil
+    rw [hdv] at hne
+    obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨q, hq⟩ := forall₂_mem_left hps (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
+    have := hq.lt_len
+    rw [hnil] at this
+    simp at this
+  cases n with
+  | Pi a b =>
+    obtain ⟨ra, rb1, rfl, hra, hrb1⟩ := raw_inv hcell hrb
+    obtain ⟨⟨d, t⟩, hsm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hqS, -⟩ := subst_many_post hF hinv ho hmeta hloc hra hargs hsm
+    obtain ⟨⟨⟨r, self1⟩, next1⟩, hcm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    unfold inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at hcm
+    obtain ⟨o3, ho3c, hcm⟩ := bind_eq_ok hcm
+    have hcm' := Result.ok_injective hcm
+    try simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
+    obtain ⟨og, hog1, ho3c⟩ := bind_eq_ok ho3c
+    obtain ⟨o, ho2, ho3c⟩ := bind_eq_ok ho3c
+    have ho3e := (Result.ok_injective ho3c).symm
+    subst ho3e
+    simp only [Prod.mk.injEq] at hcm'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hcm'
+    have hog : og = params.val[m]? := by
+      rw [core_slice_get_eq hog1]; simp [alloc.vec.Vec.len, hlen]
+    have ho1' : o = og := by
+      unfold core.option.OptionShared0T.copied at ho2
+      cases og <;> simp_all
+    rw [ho1'] at h
+    clear ho1'
+    have hm0 : self.en.«meta».val = [] := hmeta
+    have hrbS : RawTermDenotes (arenaCell t.scope.nodes) body (.pi ra rb1) := hrb.mono hqS.xN
+    cases ho3 : og with
+    | none =>
+      rw [ho3] at h
+      simp only at h
+      obtain ⟨⟨rest0, t1⟩, hsm2, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+      obtain ⟨hqS2, hrS2⟩ := subst_many_post hF hqS.inv hqS.outer (by rw [hqS.meta]; exact hmeta) hloc hrbS
+        (hargs.imp fun _ _ h => h.mono hqS.xN) hsm2
+      exact ⟨G, m, .pi ra rb1, hqS.trans hqS2, by rw [hqS2.meta, hqS.meta]; exact hmeta, le_refl _, hm,
+        hvals, by simpa using PeelRaw.zero, hrS2⟩
+    | some v =>
+      rw [ho3] at h
+      simp only at h
+      obtain ⟨values1, hv1, h⟩ := bind_eq_ok h
+      have hv1v := Layered.Nbe.vec_push hv1
+      rw [ho3] at hog
+      obtain ⟨hlt, hpv⟩ := List.getElem?_eq_some_iff.mp hog.symm
+      obtain ⟨G', n', rbF, hqR, hmR, hle, hn', hvs, hpeel, hrR⟩ :=
+        ih _ _ _ _ _ h rfl vs rest ck' rfl G Δ hqS.inv hqS.outer (by rw [hqS.meta]; exact hmeta) rb1
+          (hrb1.mono hqS.xN) pqs (hps.imp fun _ _ hv => hv.grow hqS.xN hqS.locals) (m + 1) (by omega)
+          (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpv]; rfl)
+      refine ⟨G', n', rbF, hqS.trans hqR, hmR, by omega, hn', hvs, ?_, hrR⟩
+      have hsub : n' - m = (n' - (m + 1)) + 1 := by omega
+      rw [hsub]
+      exact .succ hpeel
+  | _ =>
+    all_goals
+      obtain ⟨⟨rest0, t⟩, hsm, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+      obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hmeta hloc hrb hargs hsm
+      exact ⟨G, m, rb, hqS, hmeta, le_refl _, hm, hvals, by simpa using PeelRaw.zero, hrS⟩
+
 #print axioms checker_pi_ok
 #print axioms binder_locals_loop_ok
 #print axioms scope_write_post
