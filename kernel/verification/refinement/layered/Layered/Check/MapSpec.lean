@@ -266,9 +266,212 @@ theorem map_get_insert [DecidableEq K] (C : core.clone.Clone K) (hE : LawfulEq E
       cases Result.ok_injective h
       exact finish _ (hashmap_insert _ E H hE hins) (fun _ _ => rfl) hflat.symm
 
+/-- `Map::entry` at a key it lacks, followed by `VacantEntry::with_key` and `VacantEntry::insert`
+(`storage.rs:300-360`): the committed map answers the inserted value at the key and the earlier lookup
+everywhere else, and the key the entry reports is the key looked up. -/
+theorem map_get_entry_vacant [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
+    (hC : ∀ x, C.clone x = ok x) (hE : LawfulEq E) (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
+    {m : storage.Map K V} {k kk : K} {v : V} {ve ve1 ve2 : storage.VacantEntry K V}
+    {back : storage.Entry K V → storage.Map K V} {wkb : storage.VacantEntry K V → storage.VacantEntry K V}
+    (he : storage.Map.entry H E S C CV m k = ok (.Vacant ve, back))
+    (hwk : storage.VacantEntry.with_key H E S C ve = ok ((kk, ve1), wkb))
+    (hins : storage.VacantEntry.insert H E S C ve1 v = ok ve2) :
+    kk = k ∧ ∀ q, storage.Map.get H E S H1 E1 S1 B (back (.Vacant (wkb ve2))) q =
+      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
+  have hover : storage.Map.overlay_entry H E S C CV m k = ok (.Vacant ve, back) →
+      kk = k ∧ ∀ q, storage.Map.get H E S H1 E1 S1 B (back (.Vacant (wkb ve2))) q =
+        if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
+    intro hov
+    unfold storage.Map.overlay_entry at hov
+    obtain ⟨o, -, hov⟩ := bind_eq_ok hov
+    cases o with
+    | some x =>
+      obtain ⟨_, _, hov⟩ := bind_eq_ok hov
+      cases (Prod.mk.inj (Result.ok_injective hov)).1
+    | none =>
+      obtain ⟨hv, hb⟩ := Prod.mk.inj (Result.ok_injective hov)
+      cases hv
+      subst hb
+      unfold storage.VacantEntry.with_key at hwk
+      obtain ⟨t, ht, hwk⟩ := bind_eq_ok hwk
+      rw [hC] at ht
+      cases Result.ok_injective ht
+      obtain ⟨hk1, hw1⟩ := Prod.mk.inj (Result.ok_injective hwk)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk1
+      subst hw1
+      unfold storage.VacantEntry.insert at hins
+      obtain ⟨map1, hmi, hins⟩ := bind_eq_ok hins
+      cases Result.ok_injective hins
+      exact ⟨rfl, fun q => map_get_insert H E S H1 E1 S1 C hE hB hE1 hmi q⟩
+  unfold storage.Map.entry at he
+  dsimp only at he
+  split at he
+  · split at he
+    · unfold storage.Map.local_entry at he
+      obtain ⟨⟨e, eb⟩, hent, he⟩ := bind_eq_ok he
+      cases e with
+      | Occupied o =>
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        cases (Prod.mk.inj (Result.ok_injective he)).1
+      | Vacant ent =>
+        obtain ⟨hv, hb⟩ := Prod.mk.inj (Result.ok_injective he)
+        cases hv
+        subst hb
+        unfold std.collections.hash.map.HashMap.entry at hent
+        obtain ⟨found, hf, hent⟩ := bind_eq_ok hent
+        rw [search_find (B := ⟨fun k => ok k⟩) (f := id) (fun _ => rfl) hE] at hf
+        cases found with
+        | some p => cases (Prod.mk.inj (Result.ok_injective hent)).1
+        | none =>
+          by_cases hsz : m.«local».contents.entries.length + 1 ≤ Usize.max
+          · simp only [hsz, ↓reduceDIte] at hent
+            obtain ⟨he1, he2⟩ := Prod.mk.inj (Result.ok_injective hent)
+            cases he1
+            subst he2
+            unfold storage.VacantEntry.with_key at hwk
+            obtain ⟨t, ht, hwk⟩ := bind_eq_ok hwk
+            simp only [std.collections.hash.map.VacantEntry.key] at ht
+            cases Result.ok_injective ht
+            obtain ⟨c, hc, hwk⟩ := bind_eq_ok hwk
+            rw [hC] at hc
+            cases Result.ok_injective hc
+            obtain ⟨hk1, hw1⟩ := Prod.mk.inj (Result.ok_injective hwk)
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk1
+            subst hw1
+            unfold storage.VacantEntry.insert at hins
+            simp only [std.collections.hash.map.VacantEntry.insert, bind_ok] at hins
+            cases Result.ok_injective hins
+            refine ⟨rfl, fun q => ?_⟩
+            by_cases hq : q = f k
+            · subst hq
+              simp only [↓reduceIte]
+              exact map_get_local H E S H1 E1 S1 hB hE1 (by simp only [find_put]; simp)
+            · simp only [hq, ↓reduceIte]
+              exact map_get_congr H E S H1 E1 S1 hB hE1 q (by simp only [find_put]; simp [hq]) rfl rfl
+          · simp only [hsz, ↓reduceDIte] at hent
+            simp at hent
+    · exact hover he
+  · exact hover he
+
+/-- `Map::entry` at a key it holds: committing the entry back leaves every lookup as it was. -/
+theorem map_get_entry_occupied [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
+    (hE : LawfulEq E) (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
+    {m : storage.Map K V} {k : K} {t : V} {back : storage.Entry K V → storage.Map K V}
+    (he : storage.Map.entry H E S C CV m k = ok (.Occupied t, back)) (e : storage.Entry K V) (q : Q) :
+    storage.Map.get H E S H1 E1 S1 B (back e) q = storage.Map.get H E S H1 E1 S1 B m q := by
+  have hover : storage.Map.overlay_entry H E S C CV m k = ok (.Occupied t, back) →
+      storage.Map.get H E S H1 E1 S1 B (back e) q = storage.Map.get H E S H1 E1 S1 B m q := by
+    intro hov
+    unfold storage.Map.overlay_entry at hov
+    obtain ⟨o, -, hov⟩ := bind_eq_ok hov
+    cases o with
+    | none => cases (Prod.mk.inj (Result.ok_injective hov)).1
+    | some x =>
+      obtain ⟨_, _, hov⟩ := bind_eq_ok hov
+      obtain ⟨-, hb⟩ := Prod.mk.inj (Result.ok_injective hov)
+      subst hb
+      rfl
+  unfold storage.Map.entry at he
+  dsimp only at he
+  split at he
+  · split at he
+    · unfold storage.Map.local_entry at he
+      obtain ⟨⟨en, eb⟩, hent, he⟩ := bind_eq_ok he
+      cases en with
+      | Vacant ent => cases (Prod.mk.inj (Result.ok_injective he)).1
+      | Occupied o =>
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨-, hb⟩ := Prod.mk.inj (Result.ok_injective he)
+        subst hb
+        unfold std.collections.hash.map.HashMap.entry at hent
+        obtain ⟨found, hf, hent⟩ := bind_eq_ok hent
+        rw [search_find (B := ⟨fun k => ok k⟩) (f := id) (fun _ => rfl) hE] at hf
+        cases found with
+        | none =>
+          by_cases hsz : m.«local».contents.entries.length + 1 ≤ Usize.max
+          · simp only [hsz, ↓reduceDIte] at hent
+            cases (Prod.mk.inj (Result.ok_injective hent)).1
+          · simp only [hsz, ↓reduceDIte] at hent
+            simp at hent
+        | some p =>
+          obtain ⟨he1, he2⟩ := Prod.mk.inj (Result.ok_injective hent)
+          cases he1
+          subst he2
+          have hfind := Result.ok_injective hf
+          have hmem : p ∈ m.«local».contents.entries := List.mem_of_find?_eq_some hfind
+          have hkey : p.1 = k := by simpa using List.find?_some hfind
+          have hsame : (KernelModel.updateValue m.«local».contents p.1 p.2).entries = m.«local».contents.entries := by
+            unfold KernelModel.updateValue
+            simp only
+            conv_rhs => rw [← List.map_id m.«local».contents.entries]
+            refine List.map_congr_left fun x hx => ?_
+            by_cases hx1 : x.1 = p.1
+            · simp only [hx1, ↓reduceIte, id]
+              have hu := m.«local».contents.unique
+              have : x = p := by
+                rw [List.nodup_iff_injective_get] at hu
+                obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+                obtain ⟨j, hj, hpj⟩ := List.getElem_of_mem hmem
+                have hij : i = j := by
+                  have := @hu ⟨i, by simpa using hi⟩ ⟨j, by simpa using hj⟩ (by simp [hx1, ← hpj])
+                  simpa using congrArg Fin.val this
+                subst hij; exact hpj.symm ▸ rfl
+              rw [this]
+            · simp [hx1]
+          exact map_get_congr H E S H1 E1 S1 hB hE1 q (by simp only; rw [hsame]) rfl rfl
+    · exact hover he
+  · exact hover he
+
+/-- `Map::entry` reports a vacant entry only at a key the map does not hold. -/
+theorem map_get_entry_vacant_none [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V) (hE : LawfulEq E)
+    {m : storage.Map K V} {k : K} {ve : storage.VacantEntry K V} {back : storage.Entry K V → storage.Map K V}
+    (he : storage.Map.entry H E S C CV m k = ok (.Vacant ve, back)) :
+    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok none := by
+  have hover : storage.Map.overlay_entry H E S C CV m k = ok (.Vacant ve, back) →
+      storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok none := by
+    intro hov
+    unfold storage.Map.overlay_entry at hov
+    obtain ⟨o, ho, hov⟩ := bind_eq_ok hov
+    cases o with
+    | none => exact ho
+    | some x =>
+      obtain ⟨_, _, hov⟩ := bind_eq_ok hov
+      cases (Prod.mk.inj (Result.ok_injective hov)).1
+  unfold storage.Map.entry at he
+  dsimp only at he
+  split at he
+  · rename_i hfl
+    split at he
+    · unfold storage.Map.local_entry at he
+      obtain ⟨⟨en, eb⟩, hent, he⟩ := bind_eq_ok he
+      cases en with
+      | Occupied o =>
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        cases (Prod.mk.inj (Result.ok_injective he)).1
+      | Vacant ent =>
+        unfold std.collections.hash.map.HashMap.entry at hent
+        obtain ⟨found, hf, hent⟩ := bind_eq_ok hent
+        rw [search_find (B := ⟨fun k => ok k⟩) (f := id) (fun _ => rfl) hE] at hf
+        cases found with
+        | some p => cases (Prod.mk.inj (Result.ok_injective hent)).1
+        | none =>
+          unfold storage.Map.get
+          rw [hashmap_get _ E H (f := id) (fun _ => rfl) H hE, Result.ok_injective hf, bind_ok]
+          simp only [Option.map_none]
+          simp only [core.option.Option.is_none] at hfl
+          simp [core.option.Option.is_none, hfl]
+    · exact hover he
+  · exact hover he
+
 end
 
 #print axioms map_get_insert
+#print axioms map_get_entry_vacant_none
+#print axioms map_get_entry_occupied
+#print axioms map_get_entry_vacant
 
 /-- Membership in a hash set. -/
 def SetMem {K S A : Type} (st : std.collections.hash.set.HashSet K S A) (k : K) : Prop :=
