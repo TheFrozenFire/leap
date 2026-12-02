@@ -483,6 +483,10 @@ impl<'a> Zygote<'a> {
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
     pub(super) fn install(&mut self) {
+        let remaining = self.remaining_unpublished();
+        if remaining == 0 {
+            return;
+        }
         let n = self.layout.names.len();
         let mut needed = vec![false; n];
         // A module to build needs its imports, and so does each import it needs: with the user's cache, a module is one
@@ -522,13 +526,17 @@ impl<'a> Zygote<'a> {
         let mut restaged_heap = false;
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
-            crate::elab::lean_meta::note_file_mappings();
-            self.restage_kernel();
-            restaged_heap |= self.restage_simp();
-            restaged_heap |= self.restage_inst();
+            if remaining > 1 {
+                crate::elab::lean_meta::note_file_mappings();
+                self.restage_kernel();
+                restaged_heap |= self.restage_simp();
+                restaged_heap |= self.restage_inst();
+            }
         }
-        self.absorb_learned();
-        self.absorb_parser_reports();
+        if remaining > 1 {
+            self.absorb_learned();
+            self.absorb_parser_reports();
+        }
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
         if installed && !restaged_heap && self.installed_count / 200 > installed_before / 200 {
             unsafe extern "C" { fn mi_collect(force: bool); }

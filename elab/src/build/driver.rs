@@ -586,19 +586,20 @@ fn build_with(
     }
     let top_out = out;
     let lane_out;
+    let mut save_lane_learning = false;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
-        crate::elab::lean_meta::note_file_mappings();
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         zygote.publish_cached();
         if zygote.remaining_unpublished() > 1 {
+            crate::elab::lean_meta::note_file_mappings();
             zygote.build_image_caches();
+            unsafe extern "C" { fn mi_collect(force: bool); }
+            unsafe { mi_collect(true); }
         }
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
-        unsafe extern "C" { fn mi_collect(force: bool); }
-        unsafe { mi_collect(true); }
         if *startup_only {
             drop(zygote);
             drop(cx.e.m.kernel.take());
@@ -614,6 +615,7 @@ fn build_with(
             }
             recovery::Fork::Lane(index) => index,
         };
+        save_lane_learning = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
@@ -625,7 +627,9 @@ fn build_with(
         if let Some(m) = cx.e.m.modules.as_mut() { m.layer_for_lane(); }
         cx.ps.layer_for_lane();
         crate::elab::lean_meta::layer_for_lane(&mut cx.e);
-        crate::elab::lean_meta::begin_learning();
+        if save_lane_learning {
+            crate::elab::lean_meta::begin_learning();
+        }
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
@@ -978,7 +982,7 @@ fn build_with(
     }
     status.flush().expect("write status");
     drop(status);
-    if recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+    if save_lane_learning && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
         super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
