@@ -759,7 +759,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     stages.stand_in += crate::instr::count_with_workers() - i0;
                     recovery.leave();
                     match r {
-                        Ok(()) => Some(()),
+                        Ok(messages) => Some(messages),
                         Err(e) => {
                             // A module the conversion cannot take is built from source, as if it had no `.olean`.
                             eprintln!("{m}: its stock .olean is not used: {e}");
@@ -771,10 +771,17 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     }
                 }
             {
-                let () = stood;
+                // The messages stock's build logged, which Lake replays for the module.
+                let messages = stood;
                 from_olean_module = true;
+                if !messages.is_empty() {
+                    std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
+                    if top_out != cx.out {
+                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
+                    }
+                }
                 if let (Some(cache), Some(key)) = (&cache, &key) {
-                    cache.record(key, &cx.artifacts.hash(k), "", &[], &layout.files[k], &cx.artifacts.dir);
+                    cache.record(key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
                 }
                 Status::Built { compared: None }
             } else if olean_only {
@@ -1813,10 +1820,10 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// Module `m` (the `k`-th) from its `.olean` of stock's build at `olean`, which Lake's build takes as up to date, as a
 /// stand-in of it ([`enter_stand_in`], [`install_stand_in`]): its constants, records, parser entries and extension
 /// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`, its source `file` and Lake's
-/// `settings` of it.
+/// `settings` of it. Returns the messages stock's build of it logged ([`crate::elab::lean_meta::StockFiles`]).
 fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
     imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[String], start: usize, stages: &mut Stages)
-    -> Result<(), String>
+    -> Result<String, String>
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
@@ -1848,7 +1855,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
         records, parse, regions: Some(regions) }, stages)?;
     olean_fault("install");
-    Ok(())
+    Ok(files.messages)
 }
 
 /// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test

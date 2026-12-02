@@ -2992,10 +2992,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
-/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR).
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the
+/// messages its build logged, which Lake replays for it, as a build's `M.messages` holds them ([`trace_messages`]).
 pub struct StockFiles {
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
+    pub messages: String,
 }
 
 impl StockFiles {
@@ -3022,8 +3024,30 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir })
+        Ok(StockFiles { olean, ir, messages: trace_messages(&json["log"]) })
     }
+}
+
+/// The messages of a Lake trace's `log`, its infos, warnings and errors in order, as `M.messages` holds a module's
+/// (`LINE:COLUMN: SEVERITY: TEXT`): Lake logs each as `FILE.lean:LINE:COLUMN: TEXT`; one without a position keeps its text.
+fn trace_messages(log: &serde_json::Value) -> String {
+    let mut out = String::new();
+    for entry in log.as_array().into_iter().flatten() {
+        let (Some(level), Some(message)) = (entry["level"].as_str(), entry["message"].as_str()) else { continue };
+        if !matches!(level, "info" | "warning" | "error") { continue; }
+        let position = message.find(".lean:").and_then(|i| {
+            let rest = &message[i + ".lean:".len()..];
+            let (line, rest) = rest.split_once(':')?;
+            let (column, text) = rest.split_once(": ")?;
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            (digits(line) && digits(column)).then(|| (line, column, text))
+        });
+        match position {
+            Some((line, column, text)) => out.push_str(&format!("{line}:{column}: {level}: {text}\n")),
+            None => { out.push_str(message); out.push('\n'); }
+        }
+    }
+    out
 }
 
 /// The toolchain whose stock files a build takes.
@@ -3262,6 +3286,22 @@ fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io:
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod trace_messages_tests {
+    /// A trace's infos, warnings and errors become the module's messages; its command line (a `trace`) does not.
+    #[test]
+    fn trace_messages() {
+        let log = serde_json::json!([
+            {"level": "trace", "message": ".> LEAN_PATH=/x lean A/B.lean"},
+            {"level": "warning", "message": "A/B.lean:550:10: `if_pos` has been deprecated\n\nHint: replace it"},
+            {"level": "info", "message": "A/B.lean:3:0: 3"},
+            {"level": "error", "message": "no position"},
+        ]);
+        assert_eq!(super::trace_messages(&log),
+            "550:10: warning: `if_pos` has been deprecated\n\nHint: replace it\n3:0: info: 3\nno position\n");
+    }
 }
 
 #[cfg(test)]

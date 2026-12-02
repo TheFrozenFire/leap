@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # From the Leap checkout, run the cold build and compare every built artifact to stock.
-# Usage: mathlib-build-and-compare.sh BUILD COMPARISON PIN [MODULES [WORKSPACE]]
+# Usage: mathlib-build-and-compare.sh BUILD COMPARISON PIN [MODULES [WORKSPACE [OLEAN]]]
 set -euo pipefail
 build=$1
 comparison=$2
