@@ -106,8 +106,64 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
     checker_continuing_inv hstore hopen h hwm
   exact ⟨G', Δ, hWe ▸ hinv, ho, hWe, hst, hGl, hctxs, hΔc, hΔl, hloc, hlb, hte, heve, hm, rfl⟩
 
+theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : InMemoryArenaWF vw1.env.names)
+    (hw2 : InMemoryArenaWF vw2.env.names) (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
+    (h : nbe.View.name vw1 n = ok s) : nbe.View.name vw2 n = ok s := by
+  unfold nbe.View.name env.Environment.impl.names at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+  rw [arena_index_of_cell hw2 (hx _ _ (arena_index_cell hw1 ha1))]
+  simpa using h
+
+theorem nat_op_choose_eq {M F : nbe.Engine} {n : U32}
+    (hgrow : ∀ s, nbe.View.name (engineView M) n = ok s → nbe.View.name (engineView F) n = ok s)
+    {op : nbe.NatOp} (h : (engineWorld M).natOp n = some op) : (engineWorld F).natOp n = some op := by
+  classical
+  simp only [engineWorld] at h ⊢
+  split at h
+  · rename_i hM
+    cases h
+    obtain ⟨s, hs, hop⟩ := hM.choose_spec
+    have hF : ∃ op s, nbe.View.name (engineView F) n = ok s ∧ nbe.nat_op s = ok (some op) :=
+      ⟨_, s, hgrow s hs, hop⟩
+    split
+    · rename_i hF'
+      obtain ⟨s', hs', hop'⟩ := hF'.choose_spec
+      rw [hgrow s hs] at hs'
+      cases Result.ok_injective hs'
+      rw [hop] at hop'
+      exact congrArg some (Option.some.inj (Result.ok_injective hop')).symm
+    · rename_i hnF
+      exact absurd hF hnF
+  · cases h
+
+/-- The world of an engine over an environment with more rows and an extended names arena extends the
+world of an engine over the earlier environment. -/
+theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
+    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
+    (hw : InMemoryArenaWF M.env.names) (hw' : InMemoryArenaWF F.env.names)
+    (hnames : ArenaExtends M.env.names F.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
+    WorldExtends (engineWorld M) (engineWorld F) where
+  node _ _ h := hxN _ _ h
+  srcLevel _ _ h := hxL _ _ h
+  level _ _ h := engineWorld_level.mpr (LvlEval.mono hxL (engineWorld_level.mp h))
+  decl n d h := by
+    rw [engineWorld_decl_rows hE] at h
+    rw [engineWorld_decl_rows hE']
+    obtain ⟨d0, h0, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [hsub n d0 h0]
+    rfl
+  known := hkn
+  natOp n op h := nat_op_choose_eq (fun s hs => view_name_grow hw hw' hnames hs) h
+  authorized n h := by
+    simp only [engineWorld] at h ⊢
+    obtain ⟨⟨op, s, hs, hop⟩, ha⟩ := h
+    exact ⟨⟨op, s, view_name_grow hw hw' hnames hs, hop⟩, hauth n ha⟩
+
 #print axioms checker_with_safety_ok
 #print axioms checker_continuing_ok
+#print axioms engineWorld_extends_grow
 
 #print axioms fresh_engine_outer
 
