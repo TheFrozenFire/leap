@@ -121,7 +121,7 @@ impl<C: Core> Elab<C> {
     fn elab_pipe_completion(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let e = self.elab_term(&stx.arg(0), None, true, true)?;
         let sorry = self.m.k().sorry_ax;
-        if !self.m.st_ref().ex.is_app_of(e, sorry, 2) {
+        if !self.m.st_ref().is_app_of(e, sorry, 2) {
             self.push_info_leaf(super::info_tree::Info::DotTermCompletion { stx: stx.clone(), lctx: self.m.lctx(), expr: e, expected });
         }
         self.invalid_field_notation(stx)
