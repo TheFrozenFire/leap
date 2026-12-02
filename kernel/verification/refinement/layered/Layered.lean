@@ -7,6 +7,7 @@ import Layered.Check.EnvOps
 import Layered.Check.FamAxBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveSoundness
+import Layered.Check.MinorPremise
 import Layered.Check.NativeFrame
 import Layered.Check.RecursorRule
 import Layered.Check.Recursors
