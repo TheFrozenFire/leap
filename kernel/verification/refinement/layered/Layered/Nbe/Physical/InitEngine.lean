@@ -1177,6 +1177,53 @@ theorem Inv.toStoreInv {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h :
 
 #print axioms Inv.toStoreInv
 
+/-- `nbe.Engine.new` preserves the underlying store's `generation` tag verbatim. -/
+theorem engine_new_same_generation
+    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
+    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {env : env.Environment} {context : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
+    {en : nbe.Engine}
+    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en) :
+    en.s.generation = s.generation := by
+  unfold nbe.Engine.new at hnew
+  rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
+  rw [hls] at hnew; dsimp only at hnew
+  obtain ⟨s1', hs1', hnew⟩ := bind_eq_ok hnew
+  obtain ⟨⟨_, _, _, _, s2', _⟩, hs2', hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  simp only [lift, bind_ok] at hnew
+  iterate 5 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  cases Result.ok_injective hnew
+  cases hs1C : s1' with
+  | inr r =>
+    rw [hs1C] at hs2'
+    cases Result.ok_injective hs2'
+    by_cases hsc0 : scope ≠ 0#u32
+    · have hbn : (scope != 0#u32) = true := bne_iff_ne.mpr hsc0
+      simp only [hbn, ↓reduceIte] at hs1'
+      obtain ⟨s2a, hs2a, hs1'⟩ := bind_eq_ok hs1'
+      split at hs2a
+      · obtain ⟨s3a, hs3a, hs2a⟩ := bind_eq_ok hs2a
+        split at hs3a
+        · obtain ⟨b2, _, hs3a⟩ := bind_eq_ok hs3a
+          split at hs3a
+          · cases Result.ok_injective hs3a; cases Result.ok_injective hs2a
+            cases Result.ok_injective hs1'; cases hs1C; rfl
+          · cases Result.ok_injective hs3a; cases Result.ok_injective hs2a
+            cases Result.ok_injective hs1'; cases hs1C
+        · cases Result.ok_injective hs3a; cases Result.ok_injective hs2a
+          cases Result.ok_injective hs1'; cases hs1C
+      · cases Result.ok_injective hs2a; cases Result.ok_injective hs1'; cases hs1C
+    · have hbn : (scope != 0#u32) = false := by simp [Classical.not_not.mp hsc0]
+      simp only [hbn, Bool.false_eq_true, ↓reduceIte] at hs1'
+      cases Result.ok_injective hs1'; cases hs1C
+  | inl _ =>
+    rw [hs1C] at hs2'
+    iterate 8 obtain ⟨_, _, hs2'⟩ := bind_eq_ok hs2'
+    obtain ⟨_, _, _, _, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hs2')
+    rfl
+
 /-- `engine_new_of_store_inv_grown` for the constructed engine itself. -/
 theorem engine_new_of_store_inv {W : World} {G : Ghost}
     {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
@@ -1278,51 +1325,15 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
         unsafe_ := unsafe_, partial_ := partial_,
         locals := G1.locals en.s.context.val, context := en.s.context.val } G'.locals :=
     fun _ => by rw [hGloc]
-  have hgenEn : en.s.generation = some generation := by
-    unfold nbe.Engine.new at hnew
-    rcases hls : s2.last_scope with ⟨v, b, b1, scope⟩
-    rw [hls] at hnew; dsimp only at hnew
-    obtain ⟨s1', hs1', hnew⟩ := bind_eq_ok hnew
-    obtain ⟨⟨_, _, _, _, s2', _⟩, hs2', hnew⟩ := bind_eq_ok hnew
-    obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, bind_ok] at hnew
-    iterate 5 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-    cases Result.ok_injective hnew
-    cases hs1C : s1' with
-    | inr r =>
-      rw [hs1C] at hs2'
-      cases Result.ok_injective hs2'
-      -- From `hs1'`, `s2' = s2`
-      by_cases hsc0 : scope ≠ 0#u32
-      · have hbn : (scope != 0#u32) = true := bne_iff_ne.mpr hsc0
-        simp only [hbn, ↓reduceIte] at hs1'
-        obtain ⟨s2a, hs2a, hs1'⟩ := bind_eq_ok hs1'
-        split at hs2a
-        · obtain ⟨s3a, hs3a, hs2a⟩ := bind_eq_ok hs2a
-          split at hs3a
-          · obtain ⟨b2, _, hs3a⟩ := bind_eq_ok hs3a
-            split at hs3a
-            · cases Result.ok_injective hs3a; cases Result.ok_injective hs2a
-              cases Result.ok_injective hs1'; cases hs1C; exact hgen2
-            · cases Result.ok_injective hs3a; cases Result.ok_injective hs2a
-              cases Result.ok_injective hs1'; cases hs1C
-          · cases Result.ok_injective hs3a; cases Result.ok_injective hs2a
-            cases Result.ok_injective hs1'; cases hs1C
-        · cases Result.ok_injective hs2a; cases Result.ok_injective hs1'; cases hs1C
-      · have hbn : (scope != 0#u32) = false := by simp [Classical.not_not.mp hsc0]
-        simp only [hbn, Bool.false_eq_true, ↓reduceIte] at hs1'
-        cases Result.ok_injective hs1'; cases hs1C
-    | inl _ =>
-      rw [hs1C] at hs2'
-      iterate 8 obtain ⟨_, _, hs2'⟩ := bind_eq_ok hs2'
-      obtain ⟨_, _, _, _, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hs2')
-      exact hgen2
+  have hgenEn : en.s.generation = some generation :=
+    (engine_new_same_generation hnew).trans hgen2
   exact ⟨G', _, hinv, hsinv', hcur, hgenEn, rfl, rfl, rfl, rfl, rfl, hlocNone, hd0⟩
 
 #print axioms universes_default_wf
 #print axioms store_default_inv
 #print axioms store_for_context_inv
 #print axioms store_new_local_context_inv
+#print axioms engine_new_same_generation
 #print axioms engine_new_of_store_inv
 #print axioms engine_new_default_inv
 #print axioms engine_new_for_context_inv

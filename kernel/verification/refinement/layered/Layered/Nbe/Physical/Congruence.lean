@@ -219,6 +219,7 @@ theorem under01Boolcongruent_stepclosure_step {W : World} {fs : Proof.Core.Funct
       sameKnown := hp2.sameKnown
       sameLocalsVec := hp2.sameLocalsVec
       sameContext := hp2.sameContext
+      sameGeneration := hp2.sameGeneration
       sameParams := hp2.sameParams
       sameScope := hp2.sameScope
       sameUnsafe := hp2.sameUnsafe

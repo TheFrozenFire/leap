@@ -216,7 +216,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
     by_cases heq : u.val = i.val
     · rw [heq, List.getElem?_set_self hlt, hgetI]; rfl
     · rw [List.getElem?_set_ne (Ne.symm heq)]
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -260,7 +260,7 @@ theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
     nbe.V.Insts.CoreDefaultDefault hcloneV hinv.clearable.insts hl'
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with insts := l' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -292,7 +292,7 @@ theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with const_types := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with const_types := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -325,7 +325,7 @@ theorem Inv.setTypes {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with types := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with types := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -357,7 +357,7 @@ theorem Inv.setLevelEqs {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with level_eqs := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with level_eqs := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -438,7 +438,7 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
       (hinv.cache.keyEnv.mono_same hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
       (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
   refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
     hread, hGv⟩
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -533,7 +533,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
         (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
         rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-    refine ⟨G, ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    refine ⟨G, ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       hread, hGv0⟩
     exact
       { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
@@ -655,7 +655,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         (by rw [hRdS])
         (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [hRdS] at hk; exact hk))
     refine ⟨G', ⟨?_, hx, hg, hEq'.2.1, hEq'.2.2.1, hEq'.2.2.2.1, hEq'.2.2.2.2.1, hEq'.2.2.2.2.2.1,
-      hEq'.2.2.2.2.2.2.1, by rw [hEq'.1], hEq'.2.2.2.2.2.2.2.2.2.1, hEq'.2.2.2.2.2.2.2.2.2.2.1,
+      hEq'.2.2.2.2.2.2.1, by rw [hEq'.1], by rw [hEq'.1], hEq'.2.2.2.2.2.2.2.2.2.1, hEq'.2.2.2.2.2.2.2.2.2.2.1,
       hEq'.2.2.2.2.2.2.2.2.2.2.2.1, hEq'.2.2.2.2.2.2.2.1, hEq'.2.2.2.2.2.2.2.2.1⟩,
       hread, hGv1⟩
     exact
@@ -784,6 +784,7 @@ theorem under_spec {T T2 : Type}
         sameKnown := hp2.sameKnown.trans hp1.sameKnown
         sameLocalsVec := hp2.sameLocalsVec.trans hp1.sameLocalsVec
         sameContext := hp2.sameContext.trans hp1.sameContext
+        sameGeneration := hp2.sameGeneration.trans hp1.sameGeneration
         sameParams := hp2.sameParams.trans hp1.sameParams
         sameScope := hp2.sameScope.trans hp1.sameScope
         sameUnsafe := hp2.sameUnsafe.trans hp1.sameUnsafe
@@ -837,7 +838,7 @@ theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hw'
@@ -1312,7 +1313,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
             have hcellOld := hcell0.back_of_envRep hx hσOld
             rw [hg.envOrigin hσOld]
             exact hinv.envOrigin e0 σOld j v0 hσOld hcellOld
-        refine ⟨G', ⟨?_, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+        refine ⟨G', ⟨?_, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
           _, hrepNew, ⟨rfl, rfl⟩, hGi2⟩
         exact
           { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
