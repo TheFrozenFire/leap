@@ -475,7 +475,7 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
     // input interns locals onto the same nodes as the input it was saved from.
     let mut free_names = Vec::new();
     for i in 0..input.t.nodes.len() {
-        let r = match &input.t.nodes[i] {
+        let r = input.t.nodes.with_uncached(i, |node| match node {
             Node::Bound(a) => [0, *a, 0, 0, 0],
             Node::Free(a) => {
                 if input.t.scope.free_names.get(&(*a, 0, 0)) == Some(i as u32) {
@@ -501,11 +501,11 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
                 let [a, b, c] = pool.bytes(s.as_bytes());
                 [10, a, b, c, 0]
             }
-        };
+        });
         out.u32s(NODES, &r)?;
     }
     for i in 0..input.t.meta.len() {
-        let m = input.t.meta[i];
+        let m = input.t.meta.with_uncached(i, |m| *m);
         out.u64s(META, &[
             m.loose(),
             m.mask(),
@@ -514,38 +514,44 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
     }
     let mut level_hashes = Vec::new();
     for i in 0..input.t.u.levels.len() {
-        let level = input.t.u.levels[i];
+        let level = input.t.u.levels.with_uncached(i, |l| *l);
         out.u32s(LEVELS, &level_record(level))?;
         level_hashes.push(level.stable_hash());
     }
     let mut name_hashes = Vec::new();
     let mut display_hashes = Vec::new();
     for i in 0..input.env.names().len() {
-        let key = &input.env.name_keys()[i];
-        let (tag, pre, component) = match key {
-            NameKey::Root => (0, 0, [0, 0, 0]),
-            NameKey::Str(pre, s) => (1, *pre, pool.bytes(s.as_bytes())),
-            NameKey::Num(pre, n) => (2, *pre, pool.bytes(&n.to_bytes_le())),
-        };
-        let display = pool.bytes(input.env.names()[i].as_bytes());
-        out.u32s(NAMES, &[
-            tag,
-            pre,
-            component[0],
-            component[1],
-            component[2],
-            display[0],
-            display[1],
-            display[2],
-        ])?;
-        name_hashes.push(key.stable_hash());
-        display_hashes.push(input.env.names()[i].stable_hash());
+        let (record, name_hash, display_hash) = input.env.name_keys().with_uncached(i, |key| {
+            input.env.names().with_uncached(i, |display_str| {
+                let (tag, pre, component) = match key {
+                    NameKey::Root => (0, 0, [0, 0, 0]),
+                    NameKey::Str(pre, s) => (1, *pre, pool.bytes(s.as_bytes())),
+                    NameKey::Num(pre, n) => (2, *pre, pool.bytes(&n.to_bytes_le())),
+                };
+                let display = pool.bytes(display_str.as_bytes());
+                (
+                    [
+                        tag,
+                        pre,
+                        component[0],
+                        component[1],
+                        component[2],
+                        display[0],
+                        display[1],
+                        display[2],
+                    ],
+                    key.stable_hash(),
+                    display_str.stable_hash(),
+                )
+            })
+        });
+        out.u32s(NAMES, &record)?;
+        name_hashes.push(name_hash);
+        display_hashes.push(display_hash);
     }
     let mut written = 0usize;
     let mut decl_index = vec![0; input.env.names().len()];
-    let mut entries = input.env.decls().iter().collect::<Vec<_>>();
-    entries.sort_by_key(|(name, _)| **name);
-    for (name, d) in entries {
+    input.env.decls().try_for_each_sorted_uncached(|name, d| -> io::Result<()> {
         let (ps, nps) = pool.words(&d.params);
         let (kind, mut payload) = match &d.kind {
             Kind::Axiom => (0, vec![]),
@@ -650,33 +656,42 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
             d.unsafe_ as u32 | (d.partial as u32) << 1,
             payload,
             n,
-        ])?;
-    }
+        ])
+    })?;
     out.u32s(WORDS, &pool.words)?;
     out.put(BYTES, &pool.bytes)?;
+    drop(pool);
     // Every hinted node, the base's and the input's own, under its key in the image written here.
-    let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(input.env.names().len()));
-    let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
-    for (_, &head) in input.t.hints.heads.entries() {
-        let mut next = Some(head);
-        while let Some(id) = next {
-            ids.push(id);
-            next = input.t.hints.previous.get(&id).copied();
+    {
+        let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(input.env.names().len()));
+        let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
+        for (_, &head) in input.t.hints.heads.entries() {
+            let mut next = Some(head);
+            while let Some(id) = next {
+                ids.push(id);
+                next = input.t.hints.previous.get(&id).copied();
+            }
         }
+        let entries = ids.into_iter().map(|id| {
+            input.t.nodes.with_uncached(id as usize, |node| {
+                let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
+                (key, crate::verified_node_eq::fingerprint(node), id)
+            })
+        }).collect();
+        let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
+        out.u32s(HINTS, &hints)?;
+        out.u32s(HINT_TABLE, &hint_directory)?;
     }
-    let entries = ids.into_iter().map(|id| {
-        let node = &input.t.nodes[id as usize];
-        let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
-        (key, crate::verified_node_eq::fingerprint(node), id)
-    }).collect();
-    let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
-    out.u32s(HINTS, &hints)?;
-    out.u32s(HINT_TABLE, &hint_directory)?;
     out.u64s(LEVEL_TABLE, &table(&level_hashes))?;
+    drop(level_hashes);
     out.u64s(NAME_TABLE, &table(&name_hashes))?;
+    drop(name_hashes);
     out.u64s(DISPLAY_TABLE, &table(&display_hashes))?;
+    drop(display_hashes);
     out.u32s(DECL_INDEX, &decl_index)?;
+    drop(decl_index);
     out.u32s(FREE_NAMES, &free_names)?;
+    drop(free_names);
     out.put(BOOTSTRAP, bootstrap)?;
     out.finish(input.count, source)
 }
@@ -1135,5 +1150,22 @@ mod tests {
         let partial = input.env.get(input.env.name_map()["partial"]).unwrap();
         assert!(partial.partial);
         assert!(!partial.unsafe_);
+    }
+    #[test]
+    fn encoding_a_mapped_base_does_not_populate_decoded_pages() {
+        let f = Fixture::new();
+        write(&fixture(), &f.0).unwrap();
+        let original = fs::read(path(&f.0)).unwrap();
+        let loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
+        let reencoded = encode(&loaded, &[], flat::identity(&f.0).unwrap(), io::Cursor::new(Vec::new()))
+            .unwrap()
+            .into_inner();
+        assert_eq!(reencoded, original);
+        assert_eq!(loaded.t.nodes.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.meta.base().decoded_pages(), 0);
+        assert_eq!(loaded.t.u.levels.base().decoded_pages(), 0);
+        assert_eq!(loaded.env.names().base().decoded_pages(), 0);
+        assert_eq!(loaded.env.name_keys().base().decoded_pages(), 0);
+        assert_eq!(crate::storage::PageCache::pages(loaded.env.decls()).unwrap().decoded_pages(), 0);
     }
 }
