@@ -489,4 +489,50 @@ theorem record_ok {inp inp' : parse.Input} {v : json.Value}
 
 #print axioms constant_ok
 
+/-! ### Mutual definition records -/
+
+/-- The members collected in an open mutual block. -/
+def cliqueDefs : Option parse.Clique → List declaration.MutualDefinition
+  | some c => c.defs.val
+  | none => []
+
+theorem unwrap_clique_ok {o : Option parse.Clique} {c : parse.Input.clique_member.closure} {cl : parse.Clique}
+    (h : core.option.Option.unwrap_or_else parse.Input.clique_member.closure.Insts.CoreOpsFunctionFnOnceTupleClique
+      o c = ok cl) : cl.defs.val = cliqueDefs o := by
+  cases o with
+  | some c0 => cases Result.ok_injective h; rfl
+  | none =>
+    unfold core.option.Option.unwrap_or_else at h
+    simp only [parse.Input.clique_member.closure.Insts.CoreOpsFunctionFnOnceTupleClique.call_once] at h
+    obtain ⟨v2, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    simp [cliqueDefs, alloc.vec.Vec.with_capacity]
+
+/-- `Input::clique_member` (`parse.rs:1212-1251`): the definition joins the open mutual block, which is
+kept open until its last member arrives and then declared, unsafe or partial, with
+`mutual_definition_block` on the input with the block closed. -/
+theorem clique_member_ok {inp inp' : parse.Input} {d : env.Decl} {all : alloc.vec.Vec U32}
+    {safety : declaration.Safety}
+    (h : parse.Input.clique_member inp d all safety = ok (.Ok (), inp')) :
+    ∃ (defs : alloc.vec.Vec declaration.MutualDefinition) (value : U32) (hints : env.Hints), d.kind = .Definition value hints ∧
+      defs.val = cliqueDefs inp.clique ++
+        [{ signature := { «name» := d.name, params := d.params, ty := d.ty }, value, hints }] ∧
+      ((∃ cl : parse.Clique, cl.defs = defs ∧ inp' = { inp with clique := some cl }) ∨
+        ∃ sf, (sf = .Unsafe ∨ sf = .Partial) ∧
+          declaration.Input.mutual_definition_block { inp with clique := none } defs sf = ok (.Ok (), inp')) := by
+  unfold parse.Input.clique_member at h
+  simp only [core.option.Option.take] at h
+  unwind h
+  all_goals first
+    | contradiction
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+       exact ⟨_, _, _, (by assumption), (by rw [Layered.Nbe.vec_push (by assumption), unwrap_clique_ok (by assumption)]),
+         .inl ⟨_, rfl, rfl⟩⟩)
+    | exact ⟨_, _, _, (by assumption), (by rw [Layered.Nbe.vec_push (by assumption), unwrap_clique_ok (by assumption)]),
+        .inr ⟨_, (by first | exact .inl ‹_› | exact .inr ‹_›), h⟩⟩
+    | exact absurd h (by simp)
+
+#print axioms clique_member_ok
+
 end Layered.Check
