@@ -658,6 +658,125 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
       simp at hl35
       omega
 
+/-- What `motive_info` certifies about the family `i` and its motive info, read in the engine `en`,
+world `W` and locals table `T`; its handles are fresh beyond `n0` locals. -/
+def MotiveCert (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (n0 : Nat) (pqs : List (U32 × RawTerm))
+    (levels : Slice U32) (elim : U32) (i : inductive.Ind) (info : inductive.Info) : Prop :=
+  ∃ (tyI eI : U32) (qsI : List (U32 × RawTerm)) (xM xMo : U32),
+    info.indices.val.length = i.indices.val ∧
+    InstPis W T Δ (arenaCell en.t.scope.nodes) i.d.ty pqs tyI ∧
+    PiPeel W T Δ (arenaCell en.t.scope.nodes) tyI qsI eI ∧
+    (∃ wF nF, (wF = eI ∨ WhnfCert W T Δ eI wF) ∧
+      arenaCell en.t.scope.nodes wF.val = some nF ∧ ∀ a b, nF ≠ .Pi a b) ∧
+    OpenedRun en.t.scope.nodes en.locals (info.indices.val ++ [info.major, info.motive])
+      (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+        (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ∧
+    ∀ q ∈ qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+        (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)], n0 ≤ q.1.val
+
+theorem MotiveCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine} {n0 : Nat}
+    {pqs : List (U32 × RawTerm)} {levels : Slice U32} {elim : U32} {i : inductive.Ind} {info : inductive.Info}
+    (h : MotiveCert W T Δ en n0 pqs levels elim i info) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
+    (hn : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) :
+    MotiveCert W' T' Δ en' n0 pqs levels elim i info := by
+  obtain ⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, ⟨wF, nF, hw, hc, hnp⟩, h5, h6⟩ := h
+  exact ⟨tyI, eI, qsI, xM, xMo, h1, h2.mono hX hg hn, h3.mono hX hg hn,
+    ⟨wF, nF, hw.imp id (·.mono hX hg), hn _ _ hc, hnp⟩, h5.grow hn hloc, h6⟩
+
+/-- The handles a motive info opens, in order. -/
+def infoHandles (info : inductive.Info) : List U32 := info.indices.val ++ [info.major, info.motive]
+
+theorem OpenedRun.append {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {vs ws : List U32} {qs rs : List (U32 × RawTerm)} (h1 : OpenedRun nodes locals vs qs)
+    (h2 : OpenedRun nodes locals ws rs) (hlt : ∀ q ∈ qs, ∀ r ∈ rs, q.1.val < r.1.val) :
+    OpenedRun nodes locals (vs ++ ws) (qs ++ rs) :=
+  ⟨forall₂_append' h1.1 h2.1, List.pairwise_append.mpr ⟨h1.2, h2.2, hlt⟩⟩
+
+include hF in
+/-- `inductive::motive_infos` loop (`inductive.rs:1526-1530`): each family of the block gets its motive
+info in turn; all their handles are fresh locals in order. -/
+theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
+    ∀ (iter : core.slice.iter.Iter inductive.Ind) (ck : check.Checker) (infos : alloc.vec.Vec inductive.Info)
+      (out : (core.result.Result (alloc.vec.Vec inductive.Info) (error_ast.Error error.Diagnostic)) ×
+        check.Checker),
+      inductive.motive_infos_loop params levels iter ck elim infos = ok out →
+      ∀ infos' ck', out = (.Ok infos', ck') →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → ck.en.«meta».val = [] →
+      (∀ i ∈ sliceRest iter, i.d.ty.val < arenaLen ck.en.t.scope.nodes) →
+      ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs →
+      ∀ qs, OpenedRun ck.en.t.scope.nodes ck.en.locals (infos.val.flatMap infoHandles) qs →
+      (∀ q ∈ pqs, q.1.val < ck.en.locals.val.length) →
+      ∃ G' rest qs', QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+        infos'.val = infos.val ++ rest ∧
+        List.Forall₂ (fun i info => ∃ n0, ck.en.locals.val.length ≤ n0 ∧
+          MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en n0 pqs levels elim i info) (sliceRest iter) rest ∧
+        OpenedRun ck'.en.t.scope.nodes ck'.en.locals (infos'.val.flatMap infoHandles) (qs ++ qs') ∧
+        ∀ q ∈ qs', ck.en.locals.val.length ≤ q.1.val := by
+  partial_induct inductive.motive_infos_loop
+  intro loop ih iter ck infos out h infos' ck' hout G Δ hinv ho hmeta htys pqs hps qs hopen hpl
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+    obtain ⟨rfl, rfl⟩ := h'
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    rw [hnil]
+    exact ⟨G, [], [], QuotePost.refl hinv ho, hmeta, by simp, .nil, by simpa using hopen,
+      fun _ hq => by cases hq⟩
+  | some i =>
+    have hcons : sliceRest iter = i :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons y ys => rw [hr] at ho1 hrest; simp at ho1 hrest; rw [ho1, hrest]
+    obtain ⟨⟨r, ck1⟩, hmi, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok info =>
+      obtain ⟨G1, tyI, eI, qsI, xM, xMo, hq1, hm1, h1, h2, h3, h4, h5, h6⟩ :=
+        motive_info_ok hF hmi hinv ho hmeta (htys i (by rw [hcons]; exact List.mem_cons_self)) hps
+      obtain ⟨infos1, hpush, h⟩ := bind_eq_ok h
+      have hiv := Layered.Nbe.vec_push hpush
+      have hl1 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
+        obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
+      have hopen1 : OpenedRun ck1.en.t.scope.nodes ck1.en.locals (infos1.val.flatMap infoHandles)
+          (qs ++ (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+            (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)])) := by
+        rw [hiv, List.flatMap_append]
+        refine (hopen.grow hq1.xN hq1.locals).append (by simpa [infoHandles] using h5) (fun q hq r hr => ?_)
+        obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+        have := hv.lt_len
+        have := h6 r hr
+        omega
+      obtain ⟨G', rest, qs', hqR, hmR, hinfR, hforR, hopenR, hfreshR⟩ :=
+        ih _ _ _ _ h infos' ck' rfl G1 Δ hq1.inv hq1.outer hm1
+          (fun j hj => hq1.lt ho (htys j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)))
+          pqs (hps.imp (fun _ _ hv => hv.grow hq1.xN hq1.locals)) _ hopen1
+          (fun q hq => by
+            obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+            have := hv.lt_len
+            omega)
+      refine ⟨G', info :: rest, (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+          (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ++ qs', hq1.trans hqR, hmR,
+        by rw [hinfR, hiv]; simp, ?_, by simpa using hopenR, fun q hq => ?_⟩
+      · rw [hcons]
+        refine .cons ⟨ck.en.locals.val.length, le_refl _,
+          MotiveCert.mono (⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, h4, h5, h6⟩ : MotiveCert (engineWorld ck1.en)
+            G1.locals Δ ck1.en ck.en.locals.val.length pqs levels elim i info) hqR.wx hqR.ghost.locals hqR.xN
+            hqR.locals⟩
+          (hforR.imp fun _ _ ⟨n0, hn0, hc⟩ => ⟨n0, Nat.le_trans hl1 hn0, hc⟩)
+      · rcases List.mem_append.mp hq with hq | hq
+        · exact h6 q hq
+        · have := hfreshR q hq; omega
+
 #print axioms checker_pi_ok
 #print axioms binder_locals_loop_ok
 #print axioms scope_write_post
@@ -666,5 +785,6 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
 #print axioms instantiate_pis_loop_ok
 #print axioms index_locals_loop_ok
 #print axioms motive_info_ok
+#print axioms motive_infos_loop_ok
 
 end Layered.Check
