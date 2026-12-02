@@ -181,9 +181,9 @@ structure StoreInv (W : World) (G : Ghost) (s : nbe.Store) (env : env.Environmen
 
 /-- Generic transport of `StoreInv` when all underlying arenas and value/env/eval/type caches are
 unchanged, while `insts`, `context`, `generation`, `scopes`, `last_scope`, and `G.scopes` may
-change monotonically. -/
-private theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
-    {env : env.Environment}
+change monotonically, and the environment may change where the interned constant heads stay valid. -/
+theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
+    {env : env.Environment} {env' : Kernel.env.Environment}
     (hinv : StoreInv W G s env)
     (hcl' : StoreClearable s')
     (hinsts : ∀ k v, LossyHas s'.insts k v → LossyHas s.insts k v)
@@ -226,10 +226,11 @@ private theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
     (hsids : s'.subst_ids = s.subst_ids := by rfl) (hlocids : s'.local_ids = s.local_ids := by rfl)
     (hnat : s'.native = s.native := by rfl) (hrules : s'.rules = s.rules := by rfl)
     (hcinf : s'.const_infer = s.const_infer := by rfl) (hclosed : s'.closed = s.closed := by rfl)
-    (hsig : s'.signatures = s.signatures := by rfl) :
-    StoreInv W G' s' env := by
+    (hsig : s'.signatures = s.signatures := by rfl)
+    (hheadsEnv : HeadsTableOK ⟨s', env⟩ → HeadsTableOK ⟨s', env'⟩ := by exact id) :
+    StoreInv W G' s' env' := by
   let R : Rd := ⟨s, env⟩
-  let R' : Rd := ⟨s', env⟩
+  let R' : Rd := ⟨s', env'⟩
   have hslotEq : ∀ v, R'.slotVal v = R.slotVal v := fun v => by simp [R, R', Rd.slotVal, hvals]
   have henvAtEq : ∀ e, R'.envAt e = R.envAt e := fun e => by simp [R, R', Rd.envAt, henvs]
   have hx : StoreExtends R R' := {
@@ -327,7 +328,8 @@ private theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
     varsOrigin := fun k v ht => by
       obtain ⟨l, ty, h1, h2, h3, h4⟩ := hinv.cache.varsOrigin k v (hvars ▸ ht)
       exact ⟨l, ty, h1, by rwa [hslotEq], by rwa [hslotEq], by rw [hGhan]; exact h4⟩
-    heads := hinv.cache.heads.mono hx rfl (fun _ _ h => hheads ▸ h)
+    heads := hheadsEnv (hinv.cache.heads.mono (R' := ⟨s', env⟩) ⟨hx.levels, hx.vals, hx.envs, hx.spines,
+      hx.spine_args, hx.frame_values, hx.lists, hx.nats, hx.substs, hx.locals⟩ rfl (fun _ _ h => hheads ▸ h))
     headsOrigin := fun k v ht => by
       obtain ⟨h1, h2⟩ := hinv.cache.headsOrigin k v (hheads ▸ ht)
       exact ⟨by rwa [hslotEq], by rw [hGhan]; exact h2⟩
@@ -884,7 +886,9 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
           locals := G.locals en.s.context.val }
       (∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
           (lb : alloc.vec.Vec (U32 × U32)),
-        (∀ lid, G.locals en.s.context.val lid = none) →
+        (∀ (lid : Nat) (l : LocalCode), G.locals en.s.context.val lid = some l →
+          ∃ tyExpr, lv.val[l.index]? = some (tyExpr, l.value) ∧
+            Evidence W G.locals (.dependent en.s.context.val) (.eval CEnv.empty tyExpr l.ty)) →
         WorldMatches W { en with t := t', locals := lv, local_binders := lb } →
         Inv W G' Δ { en with t := t', locals := lv, local_binders := lb }) ∧
       StoreInv W G' en.s env ∧
@@ -1126,9 +1130,8 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
       localsBacked := hsinv2.localsBacked
       localValues := fun i v hget => by simp [alloc.vec.Vec.new] at hget
       openLocals := fun lid l hgl => by
-        rw [hGloc] at hgl
-        rw [hfresh lid] at hgl
-        cases hgl
+        rw [hGloc] at hgl ⊢
+        exact hfresh lid l hgl
       native := hsinv2.native
       rules := hsinv2.rules
       strSupported := fun h => by cases h
@@ -1167,7 +1170,8 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
       en.s.context = s.context ∧
       en.d = 0#u32 := by
   obtain ⟨G', hgrown, hsinv, hGloc, hctx, hd⟩ := engine_new_of_store_inv_grown hinv hnew
-  exact ⟨G', hgrown en.t en.locals en.local_binders (fun lid => by rw [hctx]; exact hfresh lid) hw, hsinv,
+  exact ⟨G', hgrown en.t en.locals en.local_binders (fun lid l hgl => by rw [hctx, hfresh lid] at hgl; cases hgl) hw,
+    hsinv,
     hGloc, hctx, hd⟩
 
 /-! ### 4. Direct Initial-Engine Corollaries (`Store::default` and `Store::for_context`) -/
