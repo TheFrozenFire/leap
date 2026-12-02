@@ -1034,6 +1034,135 @@ theorem exprDenotes_openFree_aux {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
 
 #print axioms exprDenotes_openFree_aux
 
+/-- A term read under a telescope of `n` binders has no loose bound variable at or above `n`. -/
+theorem exprDenotes_maxBound {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e : U32} {e' : Expr ζ ps.length n}
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e e') :
+    ∀ {rb : RawTerm}, RawTermDenotes nodes e rb → rb.maxBound ≤ n := by
+  induction h with
+  | @bound n m Ξ φ e idx hlt hc =>
+    intro rb hrb
+    cases hrb with
+    | bound hc' => rw [hc] at hc'; cases hc'; simp only [RawTerm.maxBound]; omega
+    | _ => simp_all
+  | free hc =>
+    intro rb hrb
+    cases hrb with
+    | free _ => simp [RawTerm.maxBound]
+    | _ => simp_all
+  | sort hc =>
+    intro rb hrb
+    cases hrb with
+    | sort _ => simp [RawTerm.maxBound]
+    | _ => simp_all
+  | const hc =>
+    intro rb hrb
+    cases hrb with
+    | const _ => simp [RawTerm.maxBound]
+    | _ => simp_all
+  | @app n m Ξ φ e f a f' a' hc _ _ ihf iha =>
+    intro rb hrb
+    cases hrb with
+    | app hc' hrf hra =>
+      rw [hc] at hc'; cases hc'
+      have h1 := ihf hrf
+      have h2 := iha hra
+      simp only [RawTerm.maxBound]; omega
+    | _ => simp_all
+  | @lam n m Ξ φ e t b t' b' hc _ _ iht ihb =>
+    intro rb hrb
+    cases hrb with
+    | lam hc' hrt hrb' =>
+      rw [hc] at hc'; cases hc'
+      have h1 := iht hrt
+      have h2 := ihb hrb'
+      simp only [RawTerm.maxBound]; omega
+    | _ => simp_all
+  | @pi n m Ξ φ e t b t' b' hc _ _ iht ihb =>
+    intro rb hrb
+    cases hrb with
+    | pi hc' hrt hrb' =>
+      rw [hc] at hc'; cases hc'
+      have h1 := iht hrt
+      have h2 := ihb hrb'
+      simp only [RawTerm.maxBound]; omega
+    | _ => simp_all
+  | @letE n m Ξ φ e t v b t' v' b' hc _ _ _ iht ihv ihb =>
+    intro rb hrb
+    cases hrb with
+    | letE hc' hrt hrv hrb' =>
+      rw [hc] at hc'; cases hc'
+      have h1 := iht hrt
+      have h2 := ihv hrv
+      have h3 := ihb hrb'
+      simp only [RawTerm.maxBound]; omega
+    | _ => simp_all
+  | natLit hc =>
+    intro rb hrb
+    cases hrb with
+    | natLit _ => simp [RawTerm.maxBound]
+    | _ => simp_all
+  | strLit hc =>
+    intro rb hrb
+    cases hrb with
+    | strLit _ => simp [RawTerm.maxBound]
+    | _ => simp_all
+  | @proj ι η n m Ξ φ e owner idx s s' occ sSort c hi ls v ps_raw fieldIdx dec
+      hc hres hco hdec huniq hlt hfi _ hsty hok hgp ihs =>
+    intro rb hrb
+    cases hrb with
+    | proj hc' hrs =>
+      rw [hc] at hc'; cases hc'
+      simpa only [RawTerm.maxBound] using ihs hrs
+    | _ => simp_all
+
+/-- Substituting free variables for the block of bound variables at `d` leaves no loose bound
+variable at or above `d`. -/
+theorem maxBound_substBlock_free (xs : List U32) :
+    ∀ (rb : RawTerm) (d : Nat), rb.maxBound ≤ d + xs.length →
+      (rb.substBlock (xs.map .free) d).maxBound ≤ d
+  | .bound i, d, h => by
+    simp only [RawTerm.maxBound] at h
+    by_cases hi : i < d
+    · simp [RawTerm.substBlock, hi, RawTerm.maxBound]
+    · have hr : i - d < (xs.map RawTerm.free).length := by simp; omega
+      simp only [RawTerm.substBlock, hi, ↓reduceIte, hr, ↓reduceDIte, List.getElem_map, RawTerm.shift,
+        RawTerm.maxBound]
+      omega
+  | .free _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
+  | .sort _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
+  | .const _ _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
+  | .natLit _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
+  | .strLit _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
+  | .app f a, d, h => by
+    simp only [RawTerm.maxBound] at h
+    have h1 := maxBound_substBlock_free xs f d (by omega)
+    have h2 := maxBound_substBlock_free xs a d (by omega)
+    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
+  | .lam t b, d, h => by
+    simp only [RawTerm.maxBound] at h
+    have h1 := maxBound_substBlock_free xs t d (by omega)
+    have h2 := maxBound_substBlock_free xs b (d + 1) (by omega)
+    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
+  | .pi t b, d, h => by
+    simp only [RawTerm.maxBound] at h
+    have h1 := maxBound_substBlock_free xs t d (by omega)
+    have h2 := maxBound_substBlock_free xs b (d + 1) (by omega)
+    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
+  | .letE t v b, d, h => by
+    simp only [RawTerm.maxBound] at h
+    have h1 := maxBound_substBlock_free xs t d (by omega)
+    have h2 := maxBound_substBlock_free xs v d (by omega)
+    have h3 := maxBound_substBlock_free xs b (d + 1) (by omega)
+    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
+  | .proj _ _ s, d, h => by
+    simp only [RawTerm.maxBound] at h
+    have h1 := maxBound_substBlock_free xs s d h
+    simpa only [RawTerm.substBlock, RawTerm.maxBound] using h1
+
 end
 
 end Layered.Check
