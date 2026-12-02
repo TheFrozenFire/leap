@@ -1,5 +1,6 @@
 import Layered.Check.QuoteInv
 import Layered.Check.QuoteMotive
+import Layered.Nbe.Sound.DerivesSound
 
 /-!
 # Read-Back Soundness (`nbe.rs`: `quote`, `quote_body`)
@@ -351,5 +352,129 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
         refine ⟨w', a', hp12.ext.spine_args _ _ hw', hr'.mono hp12.ext, ?_, ?_⟩
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
+
+/-- A read-back term reads back, at sort types, every type convertible to it. -/
+theorem readsBackType_of_readsBack {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r : U32} {e R : Expr L.ζ L.ps.length n} (h : ReadsBack L Γ Ξ φ sub r R)
+    (hconv : ∀ u, L.E[Γ] ⊢ e : .sort u → L.E[Γ] ⊢ e ≡ R : .sort u) : ReadsBackType L Γ Ξ φ sub r e := by
+  obtain ⟨r', hd, hp, he, ha⟩ := h
+  exact ⟨r', hd, hp, fun u hu => (hconv u hu).trans (he _ (hconv u hu).right),
+    fun r₂ h₂ u hu => ha r₂ h₂ _ (hconv u hu).right⟩
+
+theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContract rows fs) :
+    QuoteBodySoundSpec rows (Proof.Quote.quote_body (Proof.Quote.body fs)) := by
+  intro G Δ en en' v x a b r hinv ho hrv hshape hrx hbv hbx hav hax h
+  dsimp only [Proof.Quote.body, Proof.Quote.quote_body] at h
+  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  obtain ⟨xv, hxv, h⟩ := bind_eq_ok h
+  obtain ⟨bb, hbb, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hxv
+  have hj := LocalOrigin.join_allows hav hax
+  split at h
+  · rename_i hbt
+    have hlam : ∃ d σ body, a = .lam d σ body := by
+      cases hrv with
+      | lam _ _ => exact ⟨_, _, _, rfl⟩
+      | neutral hv _ _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
+        rw [hsv] at hv; cases hv; simp only at hbb; cases Result.ok_injective hbb; cases hbt
+    obtain ⟨⟨r0, en1⟩, hap, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (engineWorld en) ho.pinD2 hinv hrv hrx hbv hbx hav hax hap
+    have hp1 := QuotePost.of_engine ho hp1e
+    cases r0 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+    | Ok val =>
+      obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hm2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+        (hus Δ hj) h
+      refine ⟨G2, hp1.trans hp2, hout2,
+        fun g e he W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr => ⟨?_, ?_⟩⟩
+      · intro f' x' _ hrepa hrepb htyped
+        obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        obtain ⟨hX0, -⟩ := hp1.later hX1 hT1
+        have hMA : MotiveApply W g Δ' a b vr :=
+          derives_sound hL.knownMatch (Evidence.derives_at hev hX0 hT1 hO hj)
+        have hLA : WorldAgreesC W g (Form.inputNames W Δ' (.apply a b vr)) L :=
+          hL.of_sub fun c hc => by
+            rcases hc with hc | hc | hc
+            · exact .inr (.inr hc)
+            · exact .inl hc
+            · exact .inr (.inl hc)
+        have ⟨hfrok, _, _, _, hloc, hrig, _⟩ := hfr
+        obtain ⟨-, R, hRepR, hEqR⟩ := hMA.2 L hLA en.d.val Γ ρ f' x' hfrok hrig hloc.2 hbv hbx hrepa hrepb htyped
+        have hLV : WorldAgreesC W g (fun c => CValNames W.node vr c ∨ CCtxNames W.node Δ' c) L :=
+          hL.mono fun c hc => by
+            rcases hc with hc | hc
+            · exact (hMA.1 c hc).of_sub fun c' hc' => by
+                rcases hc' with hc' | hc' | hc'
+                · exact .inr (.inr hc')
+                · exact .inl hc'
+                · exact .inr (.inl hc')
+            · exact .ofKey (.inr (.inr hc))
+        have hRB := hm2 g e he W T Δ' L hX hT hO hLV hps hu hlev Γ ρ Ξ φ sub (by rw [hp1.d]; exact hfr) R hRepR
+          (htyped.imp fun T hT => (hEqR T hT).right)
+        exact readsBack_trans hRB hEqR
+      · intro D B' u x' hpi
+        obtain ⟨_, _, _, rfl⟩ := hlam
+        exact absurd hpi (by simp [IsPi])
+  · rename_i hnb
+    have hpi : IsPi a := by
+      rcases hshape with ⟨d, σ, bd, rfl⟩ | hpi
+      · exfalso
+        cases hrv with
+        | lam hv _ =>
+          rw [hsv] at hv
+          cases hv
+          simp only at hbb
+          cases Result.ok_injective hbb
+          exact hnb rfl
+      · exact hpi
+    obtain ⟨⟨r0, en1⟩, hin, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1e, hout⟩ :=
+      engine_instantiate_sound (engineWorld en) ho.pinD2 hinv hrv hpi hrx hbv hbx hav hax hin
+    have hp1 := QuotePost.of_engine ho hp1e
+    cases r0 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (fun _ he => by cases he), fun _ _ he => by cases he⟩
+    | Ok val =>
+      obtain ⟨τ, hτr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hm2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+        (hus Δ hj) h
+      refine ⟨G2, hp1.trans hp2, hout2,
+        fun g e he W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr => ⟨?_, ?_⟩⟩
+      · intro f' x' hlam
+        obtain ⟨_, _, _, rfl⟩ := hlam
+        exact absurd hpi (by simp [IsPi])
+      · intro D B' u x' _ hrepa hpiTy hx'D hrepb
+        obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        obtain ⟨hX0, -⟩ := hp1.later hX1 hT1
+        have hMI : MotiveInst W g Δ' a b τ :=
+          derives_sound hL.knownMatch (Evidence.derives_at hev hX0 hT1 hO hj)
+        have hLI : WorldAgreesC W g (Form.inputNames W Δ' (.inst a b τ)) L :=
+          hL.of_sub fun c hc => by
+            rcases hc with hc | hc | hc
+            · exact .inr (.inr hc)
+            · exact .inl hc
+            · exact .inr (.inl hc)
+        have ⟨hfrok, _, _, _, hloc, hrig, _⟩ := hfr
+        obtain ⟨-, R, hRepR, hEqR⟩ :=
+          (hMI.2 L hLI en.d.val Γ ρ D B' u hfrok hrig hloc.2 hbv hbx hrepa hpiTy).1 x' hx'D (.inl hrepb)
+        obtain ⟨_, v', _, hB, _⟩ := Defeq.forallE_ty_inv hpiTy
+        have hBx : L.E[Γ] ⊢ B'.subst (Subst.id.extend x') : .sort v' := (Defeq.inst_congr hB hx'D).left
+        have hLV : WorldAgreesC W g (fun c => CValNames W.node τ c ∨ CCtxNames W.node Δ' c) L :=
+          hL.mono fun c hc => by
+            rcases hc with hc | hc
+            · exact (hMI.1 c hc).of_sub fun c' hc' => by
+                rcases hc' with hc' | hc' | hc'
+                · exact .inr (.inr hc')
+                · exact .inl hc'
+                · exact .inr (.inl hc')
+            · exact .ofKey (.inr (.inr hc))
+        have hRB := hm2 g e he W T Δ' L hX hT hO hLV hps hu hlev Γ ρ Ξ φ sub (by rw [hp1.d]; exact hfr) R hRepR
+          ⟨_, (hEqR v' hBx).right⟩
+        exact readsBackType_of_readsBack hRB hEqR
 
 end Layered.Check
