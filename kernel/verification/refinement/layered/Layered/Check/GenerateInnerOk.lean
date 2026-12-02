@@ -337,4 +337,102 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
 
 #print axioms generate_phase4
 
+/-- `inductive::check_computation_rules` (`inductive.rs:1742-1747`) changes only the term store and the
+checking store, growing the term store and keeping its invariants. -/
+def ComputationRulesFrame : Prop :=
+  ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
+    inductive.check_computation_rules inp recs = ok (.Ok (), inp') →
+    StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
+    inp' = { inp with t := inp'.t, checks := inp'.checks } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
+      LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+      ArenaExtends inp.t.u.levels inp'.t.u.levels
+
+/-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
+theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
+    (hn : ArenaExtends t.scope.nodes t'.scope.nodes) (hlw : InMemoryArenaWF t.u.levels)
+    (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
+    RowOK t' ev' d := by
+  obtain ⟨⟨r1, hr1, h1⟩, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  refine ⟨⟨r1, hr1.mono hn, h1⟩, fun val hints hk => ?_, fun np ni nm nmin rules k ind r hk hm => ?_,
+    fun np ni ctors rec refl nst all res idx hk =>
+      Nat.lt_of_lt_of_le (h4 np ni ctors rec refl nst all res idx hk) (arenaLen_le_of_extends hlw hlw' hl),
+    h5, by rw [hnm]; exact h6, by rw [hnm]; exact h7, h8⟩
+  · obtain ⟨r, hr, h0⟩ := h2 val hints hk
+    exact ⟨r, hr.mono hn, h0⟩
+  · obtain ⟨r', hr, h0⟩ := h3 np ni nm nmin rules k ind r hk hm
+    exact ⟨r', hr.mono hn, h0⟩
+
+theorem foldl_update_not_mem {n : U32} :
+    ∀ (ds : List env.Decl) (r : U32 → Option env.Decl), n ∉ ds.map (·.name) →
+      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r n = r n
+  | [], _, _ => rfl
+  | d :: ds, r, hn => by
+    simp only [List.map_cons, List.mem_cons, not_or] at hn
+    rw [List.foldl_cons, foldl_update_not_mem ds _ hn.2, Function.update_of_ne hn.1]
+
+theorem foldl_update_congr :
+    ∀ (ds : List env.Decl) (r r' : U32 → Option env.Decl), (∀ n, n ∉ ds.map (·.name) → r n = r' n) →
+      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r =
+        ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r'
+  | [], _, _, h => funext fun n => h n List.not_mem_nil
+  | d :: ds, r, r', h => by
+    rw [List.foldl_cons, List.foldl_cons]
+    refine foldl_update_congr ds _ _ fun n hn => ?_
+    by_cases hd : n = d.name
+    · subst hd; simp only [Function.update_self]
+    · rw [Function.update_of_ne hd, Function.update_of_ne hd]
+      exact h n (by simp only [List.map_cons, List.mem_cons, not_or]; exact ⟨hd, hn⟩)
+
+theorem clearRules_name (d : env.Decl) : (clearRules d).name = d.name := by
+  unfold clearRules; split <;> rfl
+
+/-- Installing the full rows over their rule-free ones leaves the full rows. -/
+theorem foldl_update_clearRules (ds : List env.Decl) (r : U32 → Option env.Decl) :
+    ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        ((ds.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r) =
+      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r :=
+  foldl_update_congr ds _ _ fun n hn => foldl_update_not_mem _ r (by
+    rw [List.map_map]; simpa only [Function.comp_def, clearRules_name] using hn)
+
+/-- The last phase of `generate_inner` (`inductive.rs:1061-1072`): the generated recursors are declared
+without their rules, the computation rules are checked, and the rules are installed, resetting the
+checking store. -/
+theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option env.Decl} {inp2 : parse.Input}
+    {t9 : term.Terms} {e : env.Environment} {s20 : nbe.Store} {decls : Slice env.Decl}
+    {v2 : alloc.vec.Vec env.Decl} {inp3 inp4 inp5 : parse.Input}
+    (hok9 : StoreOK t9.u.levels t9.scope) (hlw9 : LevelArenaWF t9.u.levels) (hinst9 : InstOK t9)
+    (hE9 : EnvOK t9 e synthetic.Context.LIVE rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
+    (hwr : inductive.without_rules decls = ok v2)
+    (hdc : inductive.declare { inp2 with t := t9, env := e, checks := s20 } (alloc.vec.Vec.deref v2) =
+      ok (.Ok (), inp3))
+    (hcr : inductive.check_computation_rules inp3 decls = ok (.Ok (), inp4))
+    (hir : inductive.install_rules inp4 decls = ok inp5) :
+    StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
+      ArenaExtends t9.scope.nodes inp5.t.scope.nodes ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
+      inp5.env.names = e.names ∧ (∀ W, StoreInv W Ghost.init inp5.checks inp5.env) ∧
+      EnvOK inp5.t inp5.env synthetic.Context.LIVE
+        (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
+  have hv2 : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules := by
+    rw [← without_rules_val hwr]; simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
+  obtain ⟨hinp3, hn3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
+    rw [hv2] at hd
+    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+    exact (hrows d0 hd0).clear_rules)
+  have ht3 : inp3.t = t9 := by rw [hinp3]
+  obtain ⟨hinp4, hok4, hlw4, hinst4, hxN4, hxL4⟩ :=
+    hccr inp3 inp4 decls hcr (by rw [ht3]; exact hok9) (by rw [ht3]; exact hlw9) (by rw [ht3]; exact hinst9)
+  rw [ht3] at hxN4 hxL4
+  have hev4 : inp4.env = inp3.env := by rw [hinp4]
+  have hE4 : EnvOK inp4.t inp4.env synthetic.Context.LIVE
+      ((alloc.vec.Vec.deref v2).val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
+    rw [hev4]; exact hE3.grow hxN4 hlw9.mem hlw4.mem hxL4
+  obtain ⟨ht5, hn5, hst5, hE5⟩ := install_rules_ok hir hE4 (fun d hd =>
+    (hrows d hd).mono hxN4 hlw9.mem hlw4.mem hxL4 (by rw [hev4, hn3]))
+  have hfold := foldl_update_clearRules decls.val rows2
+  rw [hv2, hfold] at hE5
+  refine ⟨by rw [ht5]; exact hok4, by rw [ht5]; exact hlw4, by rw [ht5]; exact hinst4, by rw [ht5]; exact hxN4,
+    by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], fun W => (store_default_inv hst5).1, by rw [ht5]; exact hE5⟩
+
+#print axioms generate_phase5
+
 end Layered.Check
