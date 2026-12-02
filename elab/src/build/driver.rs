@@ -1738,7 +1738,9 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
+    olean_fault("read");
     let (stock, entries, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
+    olean_fault("decode");
     mixing(cx, &stock, leap_built)?;
     // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
     // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
@@ -1762,7 +1764,15 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     }).collect();
     let parse = crate::parse::state::Module { imports, entries: stock.parser };
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
-        records, parse, entries: Some(entries) }, stages)
+        records, parse, entries: Some(entries) }, stages)?;
+    olean_fault("install");
+    Ok(())
+}
+
+/// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test
+/// sets): the process aborts there, as a fault converting a file would end it, and the build goes on from source.
+fn olean_fault(phase: &str) {
+    if std::env::var("LEAP_TEST_OLEAN_FAULT").is_ok_and(|p| p == phase) { std::process::abort(); }
 }
 
 /// The mixing rule: a module of stock's build stands in over imports leap built itself (`leap_built`, the toolchain's
@@ -1867,7 +1877,10 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
     let records = match records {
         Records::Lines(lines) => lines,
-        Records::Stock(images) => images.records(&mut cx.e, m)?,
+        Records::Stock(images) => {
+            olean_fault("records");
+            images.records(&mut cx.e, m)?
+        }
     };
     let meta = &mut cx.e.m;
     // A recursive unsafe block may refer to safe declarations exported between its members.
