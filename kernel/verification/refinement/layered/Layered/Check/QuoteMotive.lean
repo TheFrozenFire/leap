@@ -332,4 +332,60 @@ theorem readsBack_free {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : N
     rw [hv] at hv₂; cases hv₂
     simp only [Expr.subst, hsv]; exact h
 
+section
+variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+  {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {e : U32} {r : Expr ζ ps.length k}
+
+theorem exprDenotes_const_inv {c : U32} {us : expr_ast.universe_args.UniverseArgs}
+    (hc : nodes e.val = some (.Const c us)) (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ occ rc ls t, B.resolve c = some occ ∧ B.coord occ = some rc ∧
+      List.Forall₂ (UnivDenotes levels ps hnodup) (UniverseArgs.toList us) ls ∧
+      denoteCoord E B rc ls = some t ∧ r = t.wkClosed := by
+  cases h with
+  | const hc' hres hco hls hdt => rw [hc] at hc'; cases hc'; exact ⟨_, _, _, _, hres, hco, hls, hdt, rfl⟩
+  | _ => simp_all
+
+end
+
+/-- Universe arguments that denote levels and evaluate as `us` denote the levels `us` denotes. -/
+theorem univDenotes_of_lvlDenotes {ps : List U32} {hnd : ps.Nodup} {src : Nat → Option level_ast.Univ} :
+    ∀ {js : List U32} {us : List Lvl} {ls : List (Level ps.length)},
+      List.Forall₂ (fun j u => (∃ lv, UnivDenotes src ps hnd j lv) ∧ RawUnivEval src j u) js us →
+      List.Forall₂ (LvlDenotes ps) us ls → List.Forall₂ (UnivDenotes src ps hnd) js ls
+  | [], [], [], .nil, .nil => .nil
+  | _ :: _, _ :: _, _ :: _, .cons ⟨⟨lv, hlv⟩, hev⟩ h1, .cons hl h2 =>
+    .cons (by rw [← LvlDenotes.unique hnd (UnivDenotes_lvlDenotes hlv hev) hl]; exact hlv)
+      (univDenotes_of_lvlDenotes h1 h2)
+
+theorem univDenotes_unique {ps : List U32} {hnd : ps.Nodup} {src : Nat → Option level_ast.Univ} :
+    ∀ {js : List U32} {us : List Lvl} {ls ls' : List (Level ps.length)},
+      List.Forall₂ (RawUnivEval src) js us →
+      List.Forall₂ (UnivDenotes src ps hnd) js ls → List.Forall₂ (UnivDenotes src ps hnd) js ls' → ls = ls'
+  | [], [], [], [], .nil, .nil, .nil => rfl
+  | _ :: _, _ :: _, _ :: _, _ :: _, .cons hev h0, .cons hl h1, .cons hl' h2 => by
+    rw [LvlDenotes.unique hnd (UnivDenotes_lvlDenotes hl hev) (UnivDenotes_lvlDenotes hl' hev),
+      univDenotes_unique h0 h1 h2]
+
+/-- A constant node over universe arguments that denote and evaluate as the head's levels reads back as
+the constant the head represents. -/
+theorem readsBack_const {W : Nbe.World} {L : LogicalWorld} {k n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {r c : U32} {ua : expr_ast.universe_args.UniverseArgs} {us : List Lvl} {cls : nbe.Class}
+    {h' : Expr L.ζ L.ps.length n} (hc : L.nodes r.val = some (.Const c ua))
+    (hlv : List.Forall₂ (fun j u => (∃ lv, UnivDenotes L.srcLevels L.ps L.hnodup j lv) ∧
+      RawUnivEval L.srcLevels j u) (UniverseArgs.toList ua) us)
+    (hh : CHeadRep W L Γ ρ (.const c us cls) h') : ReadsBack L Γ Ξ φ sub r h' := by
+  cases hh with
+  | const hres hco hls hdt =>
+    have hden := univDenotes_of_lvlDenotes hlv hls
+    refine motiveQuote_conclusion rfl (.const hc hres hco hden hdt) (.const hc) fun r₂ h₂ => ?_
+    obtain ⟨occ₂, rc₂, ls₂, t₂, hres₂, hco₂, hls₂, hdt₂, rfl⟩ := exprDenotes_const_inv hc h₂
+    rw [hres] at hres₂; cases hres₂
+    rw [hco] at hco₂; cases hco₂
+    rw [univDenotes_unique (hlv.imp (fun _ _ h => h.2)) hls₂ hden, hdt] at hdt₂
+    cases hdt₂; rfl
+
 end Layered.Check
