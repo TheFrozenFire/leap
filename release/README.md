@@ -70,17 +70,17 @@ Because `elan` links `leap` to `~/.leap/current`, `elan update` does not update 
 - Builds of real projects from a clean checkout and an empty cache, with nothing from stock Lean: all of Mathlib, CompPoly, CompStark, the Aeneas library, Clean and veil. Their declarations, public interfaces, environment extension entries and messages match stock Lean's; proofs are checked by leap's own kernel.
 - Lean core with its compiled IR, and Lean's test suite (all of it runs; a handful of tests are recorded deviations from stock).
 - Projects with native code: `extern_lib`, `moreLinkObjs` and precompiled modules; executables.
-- Reusing stock builds: in a project that stock Lean 4.35.0 built, or whose dependencies `lake exe cache get` fetched, `leap build` converts each `.olean` file Lake takes as up to date instead of building its module. Each conversion is checked by leap's kernel, happens once and is kept in `~/.cache/leap` for every project. A file leap cannot verify (another Lean build, a changed or truncated file) is skipped with the reason printed, and its module is built from source. All of Mathlib converts: about 45 minutes the first time, then a no-op build takes seconds.
+- Reusing stock builds: in a project that stock Lean 4.35.0 built, or whose dependencies `lake exe cache get` fetched, `leap build` converts each `.olean` file Lake takes as up to date instead of building its module. Each conversion is checked by leap's kernel, happens once and is kept in `~/.cache/leap` for every project. A file leap cannot verify (another Lean build, a changed or truncated file) is skipped with the reason printed, and its module is built from source. All of Mathlib converts; later builds take the conversions from the cache.
 - Every release passes a nightly run of all of the above.
 
-## Speed and memory, as of v0.1.0
+## Speed and memory
 
 Measured on 8 CPUs, full cold builds, against stock `lake build` on the same machine:
 
 - Wall time: about 1.0–1.6× faster than stock on CompPoly, CompStark and Aeneas; about 1.4× on all of Mathlib (49.5 against 70.6 minutes).
-- Peak memory: below stock on CompPoly, CompStark and Aeneas. A cold build of all of Mathlib currently peaks near 14 GiB against stock's 5 GiB, so build Mathlib on a machine with at least 16 GiB.
+- Peak memory: below stock on CompPoly, CompStark and Aeneas. A cold build of all of Mathlib peaks near 14 GiB against stock's 5 GiB, so build Mathlib on a machine with at least 16 GiB.
 
-Both are being worked on: the targets are memory below stock everywhere, then 5× stock's speed.
+The targets are memory below stock everywhere, then 5× stock's speed.
 
 ## Not yet
 
@@ -91,4 +91,4 @@ Both are being worked on: the targets are memory below stock everywhere, then 5�
 
 ## Releases and upgrades
 
-Run `leap update` (or `leap update --prune` to also remove older versions from `~/.leap/toolchains`) to upgrade to the latest release in place; your `elan` `leap` toolchain link and editor setup stay connected. Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.
+Run `leap update` (or `leap update --prune` to also remove older versions from `~/.leap/toolchains`) to upgrade to the latest release in place; your `elan` `leap` toolchain link and editor setup stay connected. Each release records its artifact format in `metadata.json` next to its tarball, and `CHANGELOG.md` says what each release changed. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.
