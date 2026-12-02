@@ -3,14 +3,16 @@
 # from a fresh HOME over Lake's own build of the project, leap's cache out of reach; OUT/results.jsonl gets a row per
 # case, {case, pass, detail}, which verdict.py checks (every case present and passing).
 #   convert     bench/gate/stock-olean/tiny: every module converted; a rebuild does nothing
+#   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
 #   foreign     one .olean's header naming another Lean build, the hashes its build recorded updated to its bytes:
 #               refused for the header, the module built from source
 #   fault-P     the conversion aborted at phase P (read, decode, records, install; LEAP_TEST_OLEAN_FAULT): the build
 #               completes, every module from source, the abort the reason given
-#   mathlib     Mathlib.Logic.Equiv.Array's closure in the shared Mathlib checkout's own build (`lake exe cache get`):
-#               every module converted
+#   mathlib     the closure of Mathlib.Logic.Equiv.Array and Mathlib.Computability.TuringMachine.ToPartrec (whose
+#               `compile_inductive%` definitions name its inductive types in their `all`) in the shared Mathlib
+#               checkout's own build (`lake exe cache get`): every module converted
 set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
@@ -46,6 +48,11 @@ n=$(converted "$w/convert")
 s=$(date +%s%N); HOME_NAME=convert build convert-again "$w/convert"; again=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
 [ $code = 0 ] && [ "$n" = 3 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
 row convert $(( $? == 0 )) "exit $code, $n of 3 converted; rebuild exit $again in $ms ms"
+# `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
+HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?
+n=$(converted "$w/convert"); cached=$(cat "$w/convert"/.lake/leap/*/status.jsonl 2>/dev/null | grep -c '"cached":true')
+[ $code = 0 ] && [ "$n" = 0 ] && [ "$cached" = 0 ] && [ "$(rows "$w/convert")" -ge 3 ]
+row no-olean $(( $? == 0 )) "exit $code, $n converted, $cached from the cache"
 
 case_refused() {
   local name=$1 want=$2
@@ -102,7 +109,7 @@ done
 
 cp -al "$S/ml-check" "$w/mathlib" 2>/dev/null || { rm -rf "$w/mathlib"; cp -r "$S/ml-check" "$w/mathlib"; }
 rm -rf "$w/mathlib/.lake/leap"
-build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array; code=$?
+build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array Mathlib.Computability.TuringMachine.ToPartrec; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 [ $code = 0 ] && [ "$n" -gt 0 ] && [ "$n" = "$all" ]
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted"

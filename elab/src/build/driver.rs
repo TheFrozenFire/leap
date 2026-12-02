@@ -575,7 +575,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::elab::lean_meta::build_image_caches(&mut cx.e);
         crate::elab::lean_meta::assert_initializers_pending(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         if *startup_only { return Some(0); }
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {

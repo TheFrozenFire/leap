@@ -306,12 +306,14 @@ impl Held {
 /// module still unpublished imports, once, so that the processes forked after inherit it, and claims for each process
 /// it forks the ready module of highest priority among those whose imports it installed.
 /// What the zygote takes modules from the user's cache with: the cache, the key and artifacts of the set the build is
-/// over, and the plan's Lake settings by module.
+/// over, the plan's Lake settings by module, and whether it takes only leap's own builds (`--no-olean`:
+/// [`super::user_cache::leap_built`]).
 pub(super) struct CacheInputs<'a> {
     pub(super) cache: &'a super::user_cache::UserCache,
     pub(super) base: crate::artifact::Hash,
     pub(super) set_hashes: &'a [crate::artifact::Hash],
     pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    pub(super) leap_only: bool,
 }
 
 pub(super) struct Zygote<'a> {
@@ -414,6 +416,7 @@ impl<'a> Zygote<'a> {
                 let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
                 super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
+                    .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
             });
             for (k, entry) in ready.into_iter().zip(entries) {
                 let Some(entry) = entry else {
@@ -427,10 +430,12 @@ impl<'a> Zygote<'a> {
                     let file = self.cx.out.join(format!("{m}.messages"));
                     fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
                 }
-                // A plan's build, the one the user's cache serves, stands nothing in.
+                // A plan's build stands nothing in but the conversions of stock's `.olean` files the cache kept.
                 self.needs_verify[k] = true;
-                self.lane.publish(&self.stripe, k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
-                    "cached": true, "onStandIns": false}));
+                let mut row = serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                    "cached": true, "onStandIns": false});
+                if super::user_cache::stand_in(c.cache, &entry) { row["olean"] = serde_json::json!(true); }
+                self.lane.publish(&self.stripe, k, &row);
             }
         }
     }
