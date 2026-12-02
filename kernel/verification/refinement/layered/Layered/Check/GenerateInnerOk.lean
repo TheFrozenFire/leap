@@ -446,4 +446,63 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
 
 #print axioms generate_phase5
 
+/-- A recursor row whose type and rule right-hand sides are closed is admissible when its name is an
+interned name, reserved names are safe, and it is not partial. -/
+theorem RowOK.recursor {t : term.Terms} {ev : env.Environment} {d : env.Decl} {np ni nm nmin : Usize}
+    {rules : alloc.vec.Vec env.Rule} {k : Bool} {ind : U32}
+    (hk : d.kind = .Recursor np ni nm nmin rules k ind) (hty : TermClosed t d.ty)
+    (hrhs : ∀ r ∈ rules.val, TermClosed t r.rhs)
+    (hres : ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts → d.unsafe_ = false)
+    (hpart : d.«partial» = false) (hname : d.name.val < arenaLen ev.names) : RowOK t ev d := by
+  refine ⟨hty, ?_, ?_, ?_, ?_, fun text hc ht => ⟨hres text hc ht, hpart⟩, hname, ?_⟩
+  · intro _ _ h; rw [hk] at h; cases h
+  · intro _ _ _ _ _ _ _ r h hm
+    rw [hk] at h
+    cases h
+    exact hrhs r hm
+  · intro _ _ _ _ _ _ _ _ _ h; rw [hk] at h; cases h
+  · intro _ _ _ h; rw [hk] at h; cases h
+  · intro _ h; rw [hk] at h; cases h
+
+theorem mem_zipIdx_get {α : Type} : ∀ {l : List α} {k : Nat} {x : α × Nat}, x ∈ l.zipIdx k →
+    k ≤ x.2 ∧ l[x.2 - k]? = some x.1
+  | [], _, _, h => by cases h
+  | a :: l, k, x, h => by
+    rw [List.zipIdx_cons, List.mem_cons] at h
+    rcases h with rfl | h
+    · simp
+    · obtain ⟨h1, h2⟩ := mem_zipIdx_get h
+      refine ⟨by omega, ?_⟩
+      rw [show x.2 - k = (x.2 - (k + 1)) + 1 by omega, List.getElem?_cons_succ]
+      exact h2
+
+/-- The generated recursor rows are admissible when their types and rule right-hand sides are closed,
+their names are interned, and a recursor with a reserved name belongs to a safe family. -/
+theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
+    {N : verified_arena.Arena expr_ast.Node} {Pv Mv Miv : List (U32 × RawTerm)} {P M Mi : List RawTerm}
+    {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
+    {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))} {np nInds : Usize} {k : Bool}
+    {t : term.Terms} {ev : env.Environment} {decls : List env.Decl}
+    (hd : List.Forall₂ (DeclOut self inds N Pv Mv Miv P M Mi Rs Is np nInds k) decls (inds.zipIdx 0))
+    (hcl : ∀ d ∈ decls, TermClosed t d.ty ∧ ∀ np ni nm nmin (rules : alloc.vec.Vec env.Rule) k ind,
+      d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, TermClosed t r.rhs)
+    (hnm : ∀ n ∈ self.names.val, n.val < arenaLen ev.names)
+    (hrsv : ∀ (i : Nat) (n : U32) (ind : inductive.Ind), self.names.val[i]? = some n → inds[i]? = some ind →
+      ∀ text, arenaCell ev.names n.val = some text → text ∈ reservedTexts → ind.d.unsafe_ = false) :
+    ∀ d ∈ decls, RowOK t ev d := by
+  intro d hdm
+  have hd' := forall₂_imp_mem
+    (S := fun a b => b ∈ inds.zipIdx 0 ∧ DeclOut self inds N Pv Mv Miv P M Mi Rs Is np nInds k a b) hd
+    fun _ _ hab hb => ⟨hb, hab⟩
+  obtain ⟨ik, hik, hD⟩ := forall₂_mem_left hd' hdm
+  obtain ⟨iq, -, hname, -, hunsafe, hpart, -, rules, hk, -⟩ := hD
+  obtain ⟨-, hget⟩ := mem_zipIdx_get hik
+  rw [Nat.sub_zero] at hget
+  obtain ⟨hty, hrhs⟩ := hcl d hdm
+  exact RowOK.recursor hk hty (hrhs _ _ _ _ _ _ _ hk)
+    (fun text hc ht => by rw [hunsafe]; exact hrsv ik.2 d.name ik.1 hname hget text hc ht) hpart
+    (hnm _ (List.mem_of_getElem? hname))
+
+#print axioms declOut_rowOK
+
 end Layered.Check
