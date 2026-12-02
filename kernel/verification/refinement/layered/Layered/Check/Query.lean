@@ -1,4 +1,5 @@
 import Layered.Check.Transaction
+import Layered.Check.CheckBlockNested
 
 /-!
 # Queries (`parse/query.rs`)
@@ -170,5 +171,69 @@ theorem is_def_eq_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.
     exact ⟨self1, s, _, c3, hfl, hs, hck, hdef, rfl⟩
 
 #print axioms is_def_eq_under_zero_frame
+
+open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
+/-- `Input::is_def_eq_under` answering `true` with no binders to open (`parse/query.rs:40-49`): after its
+flush, over a flushed input satisfying the term-store and environment invariants, any two typed
+readings of the operands are definitionally equal in every logical world agreeing with the flushed
+input's static world on the operands' names. -/
+theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.Decl} {kn : nbe.Known}
+    {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize} (hn : n.val = 0)
+    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
+    ∃ inp1, parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧ inp' = { inp1 with t := inp'.t } ∧
+      (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
+        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
+        EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
+        nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
+        (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
+          NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
+        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
+        GenKnownMatch (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) g →
+        ∀ (L : LogicalWorld),
+          WorldAgreesC (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) g
+            (fun c => CTermNames (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).node a c ∨
+              CTermNames (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).node b c) L →
+          ∀ (a' b' Ta Tb : Expr L.ζ L.ps.length 0),
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) a a' →
+            ExprProjTeleOK L.E L.B L.nodes a a' →
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) b b' →
+            ExprProjTeleOK L.E L.B L.nodes b b' →
+            (L.E[.nil] ⊢ a' : Ta) → (L.E[.nil] ⊢ b' : Tb) → L.E[.nil] ⊢ a' ≡ b' : Ta) := by
+  obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hdef, hout⟩ := is_def_eq_under_zero_frame hn h
+  refine ⟨inp1, hfl, by rw [hout], ?_⟩
+  intro hok hlw hinst hpin hE hK hNat hPinD2 hkm L hL a' b' Ta Tb hdA hpA hdB hpB htA htB
+  have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
+    (env := inp1.env) hs).1
+  obtain ⟨G', Δ, hinv, -, hWe, -, -, -, -, -, hloc, -⟩ :=
+    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hpin hE hK
+      (worldOf_static _ _ _) hNat hPinD2 hst
+  rw [hWe] at hinv
+  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hPinD2 hinv hdef
+  have hnl : ∀ lid, G''.locals Δ.context lid = none := fun lid => by
+    cases hgl : G''.locals Δ.context lid with
+    | none => rfl
+    | some l =>
+      obtain ⟨_, hget, _⟩ := hpost.inv.extra.openLocals lid l hgl
+      rw [hpost.sameLocalsVec, hloc] at hget
+      cases hget
+  have hL' : WorldAgreesC (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) g
+      (OpenPairNames (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
+        { Δ with locals := G''.locals Δ.context } a b) L :=
+    hL.of_sub fun c hc => by
+      rcases hc with hctx | ha | hb
+      · obtain ⟨lid, l, hl, _⟩ := hctx
+        change G''.locals Δ.context lid = some l at hl
+        rw [hnl] at hl
+        cases hl
+      · exact .inl ha
+      · exact .inr hb
+  have hEq := checker_defeq_sound hkm hEvA hEvB hConv L hL' 0 .nil VarMap.empty .nil (fun _ => none) Subst.id
+    a' b' Ta Tb .nil (fun v => v.elim0) (fun _ h => absurd rfl h) (fun _ _ _ _ h => by cases h)
+    FreeMapSound.empty (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
+    hdA hpA hdB hpB (by rwa [Expr.subst_id]) (by rwa [Expr.subst_id])
+  rw [Expr.subst_id, Expr.subst_id] at hEq
+  exact hEq.1
+
+#print axioms is_def_eq_under_zero_sound
 
 end Layered.Check
