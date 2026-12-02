@@ -1040,6 +1040,7 @@ structure GadgetsSound (L : LogicalWorld) (unary binary : List (Option U32)) : P
     ∃ occ rc, L.B.resolve n = some occ ∧ L.B.coord occ = some rc ∧
       ∀ {ℓ m : Nat} (Γ : Metalean.Ctx L.ζ ℓ 0 m) (ls : List (Level ℓ))
         (t : Expr L.ζ ℓ 0) (A : Expr L.ζ ℓ m) (u : Level ℓ),
+        (L.E[Γ] ⊢ ok) →
         denoteCoord L.E L.B rc ls = some t →
         (L.E[Γ] ⊢ .app t.wkClosed A : .sort u) →
         (L.E[Γ] ⊢ .app t.wkClosed A ≡ A : .sort u)
@@ -1047,6 +1048,7 @@ structure GadgetsSound (L : LogicalWorld) (unary binary : List (Option U32)) : P
     ∃ occ rc, L.B.resolve n = some occ ∧ L.B.coord occ = some rc ∧
       ∀ {ℓ m : Nat} (Γ : Metalean.Ctx L.ζ ℓ 0 m) (ls : List (Level ℓ))
         (t : Expr L.ζ ℓ 0) (A y : Expr L.ζ ℓ m) (u : Level ℓ),
+        (L.E[Γ] ⊢ ok) →
         denoteCoord L.E L.B rc ls = some t →
         (L.E[Γ] ⊢ .app (.app t.wkClosed A) y : .sort u) →
         (L.E[Γ] ⊢ .app (.app t.wkClosed A) y ≡ A : .sort u)
@@ -1056,7 +1058,7 @@ annotations from a typed expression `e` (denoting `A`) produces an expression `e
 `A'` definitionally equal to `A` at `.sort u` (preserving `ExprProjTeleOK`). -/
 theorem unannotates_defeq {L : LogicalWorld} {unary binary : List (Option U32)}
     (hG : GadgetsSound L unary binary)
-    {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} (hΓ : L.E[Γ] ⊢ ok)
     {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)}
     {sub : Subst L.ζ L.ps.length k n}
     {r r' : RawTerm} (hun : Unannotates unary binary r r') :
@@ -1095,7 +1097,7 @@ theorem unannotates_defeq {L : LogicalWorld} {unary binary : List (Option U32)}
           rw [hco] at hco'; cases hco'
           have hty' : L.E[Γ] ⊢ .app (t0.wkClosed (n := n)) (a'.subst sub) : .sort u := by
             simpa [Expr.subst, Expr.wkClosed_subst] using hty
-          have hstep := heq Γ _ t0 (a'.subst sub) u hdt hty'
+          have hstep := heq Γ _ t0 (a'.subst sub) u hΓ hdt hty'
           obtain ⟨A', hden', hpt', hrest⟩ := ih hra hr' hda hpta hstep.right
           have hstep' : L.E[Γ] ⊢ (Expr.app (t0.wkClosed (n := k)) a').subst sub ≡ a'.subst sub : .sort u := by
             simpa [Expr.subst, Expr.wkClosed_subst] using hstep
@@ -1131,7 +1133,7 @@ theorem unannotates_defeq {L : LogicalWorld} {unary binary : List (Option U32)}
               rw [hco] at hco'; cases hco'
               have hty' : L.E[Γ] ⊢ .app (.app (t0.wkClosed (n := n)) (x'.subst sub)) (y'.subst sub) : .sort u := by
                 simpa [Expr.subst, Expr.wkClosed_subst] using hty
-              have hstep := heq Γ _ t0 (x'.subst sub) (y'.subst sub) u hdt hty'
+              have hstep := heq Γ _ t0 (x'.subst sub) (y'.subst sub) u hΓ hdt hty'
               obtain ⟨A', hden', hpt', hrest⟩ := ih hrx hr' hdx hptx hstep.right
               have hstep' : L.E[Γ] ⊢ (Expr.app (Expr.app (t0.wkClosed (n := k)) x') y').subst sub ≡ x'.subst sub : .sort u := by
                 simpa [Expr.subst, Expr.wkClosed_subst] using hstep
