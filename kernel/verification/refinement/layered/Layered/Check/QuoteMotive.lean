@@ -278,4 +278,58 @@ theorem readsBack_app {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.p
   exact h1.symm.trans h2
 
 
+/-! ### Heads -/
+
+section
+variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+  {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {e : U32} {r : Expr ζ ps.length k}
+
+theorem exprDenotes_bound_inv {i : U32} (hc : nodes e.val = some (.Bound i))
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ hlt : i.val < k, r = .var ⟨k - 1 - i.val, by omega⟩ := by
+  cases h with
+  | bound hlt hc' => rw [hc] at hc'; cases hc'; exact ⟨hlt, rfl⟩
+  | _ => simp_all
+
+theorem exprDenotes_free_inv {fv : U32} (hc : nodes e.val = some (.Free fv))
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
+    ∃ v, φ fv = some v ∧ r = .var v := by
+  cases h with
+  | free hc' hv => rw [hc] at hc'; cases hc'; exact ⟨_, hv, rfl⟩
+  | _ => simp_all
+
+end
+
+/-- The `Bound` node read-back writes for the rigid level `lvl` reads back as its variable. -/
+theorem readsBack_bound {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {r i : U32} {lvl : Nat} {x : Var n}
+    (hc : L.nodes r.val = some (.Bound i)) (hi : i.val = d - 1 - lvl) (hlvl : lvl < d)
+    (hx : ρ.rigid lvl = some x) : ReadsBack L Γ Ξ φ sub r (.var x) := by
+  obtain ⟨-, -, -, -, -, -, hdk, hslot⟩ := hfr
+  have hlt : i.val < k := by omega
+  have hv : (⟨k - 1 - i.val, by omega⟩ : Var k) = ⟨k - d + lvl, by omega⟩ := Fin.ext (by dsimp; omega)
+  have hsub : sub ⟨k - 1 - i.val, by omega⟩ = .var x := by rw [hv]; exact hslot lvl x hlvl hx
+  refine ⟨.var ⟨k - 1 - i.val, by omega⟩, .bound hlt hc, .bound hc, fun T h => ?_, fun r₂ h₂ T h => ?_⟩
+  · simp only [Expr.subst, hsub]; exact h
+  · obtain ⟨_, rfl⟩ := exprDenotes_bound_inv hc h₂
+    simp only [Expr.subst, hsub]; exact h
+
+/-- The `Free` node of a local reads back as the term the frame assigns the local. -/
+theorem readsBack_free {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {r fv : U32} {e : Expr L.ζ L.ps.length n}
+    (hc : L.nodes r.val = some (.Free fv)) (he : ρ.loc fv.val = some e) : ReadsBack L Γ Ξ φ sub r e := by
+  obtain ⟨-, -, -, hfa, -⟩ := hfr
+  obtain ⟨v, hv, hsv⟩ := hfa.2 fv e he
+  refine ⟨.var v, .free hc hv, .free hc, fun T h => ?_, fun r₂ h₂ T h => ?_⟩
+  · simp only [Expr.subst, hsv]; exact h
+  · obtain ⟨v₂, hv₂, rfl⟩ := exprDenotes_free_inv hc h₂
+    rw [hv] at hv₂; cases hv₂
+    simp only [Expr.subst, hsv]; exact h
+
 end Layered.Check
