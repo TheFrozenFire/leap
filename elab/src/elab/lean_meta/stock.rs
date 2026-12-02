@@ -82,7 +82,7 @@ fn constant<C: Core>(h: &mut H<C>, info: Ref<lean::ConstantInfo>) -> Result<Cons
         }
         V::ThmInfo(c) => {
             let v = c.val();
-            (Kind::Thm { value: expr(h, v.value())?, all: Block::of(name, names(h, v.all())) }, false)
+            (Kind::Thm { value: expr(h, v.value())?.into(), all: Block::of(name, names(h, v.all())) }, false)
         }
         V::OpaqueInfo(c) => {
             let v = c.val();
@@ -266,7 +266,7 @@ fn order(st: &crate::env::Store, consts: Vec<Const>) -> Result<Vec<Const>, Strin
     // The units each unit waits for: those of the module's constants its members mention.
     let mut waits: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); consts.len()];
     for (i, c) in consts.iter().enumerate() {
-        let mut todo: Vec<crate::expr::Expr> = [Some(c.ty), c.value()].into_iter().flatten().collect();
+        let mut todo: Vec<crate::expr::Expr> = [Some(c.ty), c.value_if_ready()].into_iter().flatten().collect();
         if let Kind::Rec { rules, all, .. } = &c.kind {
             todo.extend(rules.iter().map(|r| r.rhs));
             waits[unit[i]].extend(all.iter().filter_map(|n| index.get(n)).map(|&j| unit[j]));

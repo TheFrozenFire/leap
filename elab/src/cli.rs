@@ -3442,6 +3442,11 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
 fn quiet_build(build: &mut Command, out: &Path, log: &Path) {
     check_received_signal();
     prepare_managed_child(build);
+    // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
+    // (for example `options::resolve` -> `lake_options` during a checkpointed dependency run); isolate it
+    // from any outer build's lane/checkpoint/recovery variables so it never joins the outer build's store.
+    for v in crate::build::recovery::LANE_VARIABLES { build.env_remove(v); }
+    build.env("LEAP_BUILD_LANES", "1");
     let log_file = std::fs::File::create(log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
@@ -4502,9 +4507,9 @@ mod tests {
 
         let tmp = super::TempDir::new("leap-cache-clean-test");
         let tc_file = tmp.path().join("toolchains/v4.35.0/modules.txt");
-        let art_file = tmp.path().join("artifacts/aa/bb.leap");
-        let kept_file = tmp.path().join("artifacts/aa/cc.leap");
-        let set_file = tmp.path().join("sets/xyz/bb.leap");
+        let art_file = tmp.path().join("artifacts/aa/bb.oleap");
+        let kept_file = tmp.path().join("artifacts/aa/cc.oleap");
+        let set_file = tmp.path().join("sets/xyz/bb.oleap");
         let other_file = tmp.path().join("snapshots/s/modules.txt");
         for f in [&tc_file, &art_file, &set_file, &other_file] {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();

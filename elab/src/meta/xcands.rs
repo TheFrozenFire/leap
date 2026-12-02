@@ -96,12 +96,12 @@ impl Meta {
     pub(super) fn prepare_instance_lparams(&mut self) {
         let from = self.xcands.lparams.len();
         if from < self.info.instances.len() {
-            self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)));
+            self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.lparam_count(e.name).map_or(u32::MAX, |k| k as u32)));
         }
     }
 
     pub(super) fn push_instance_lparams(&mut self, n: Name) {
-        let k = self.env.get(n).map_or(u32::MAX, |c| c.lparams.len() as u32);
+        let k = self.env.lparam_count(n).map_or(u32::MAX, |k| k as u32);
         self.xcands.lparams.push(k);
     }
     /// Count only the first `n` instances' universe parameters.

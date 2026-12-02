@@ -48,7 +48,7 @@ impl<C: Core> Elab<C> {
         self.warn_if_uses_sorry(c, &[&axiom])?;
         self.install_const(axiom, export)?;
         self.register_name_prefixes(name)?;
-        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.m.set_hidden(&[]);
         let previous = std::mem::replace(&mut self.decl_attrs, true);

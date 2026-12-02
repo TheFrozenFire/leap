@@ -204,7 +204,7 @@ impl BranchModuleDelta {
         let constants = modules.constants(current)
             .filter(|&i| i >= m.env().imported_len() && i < m.env().len())
             .filter_map(|i| {
-                let c = m.env().at(i);
+                let c = m.env().at(m.st_ref(), i);
                 (m.branch_installation(c.name) == Some(i as u32) && m.sees_name_in_view(c.name))
                     .then(|| (c.clone(), modules.exported_form(current, i).expect("module constant export")))
             })
@@ -546,7 +546,7 @@ mod tests {
             lparams: Vec::new(),
             ty,
             kind: Kind::Thm {
-                value,
+                value: value.into(),
                 all: Block::Alone,
             },
             unsafe_: false,
@@ -594,7 +594,7 @@ mod tests {
         let value = main.m.st.mk(E::Nat(72));
         let constant = Const {
             name, lparams: Vec::new(), ty,
-            kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false,
+            kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false,
         };
         main.m.add_const(constant.clone(), Exported::Axiom);
         main.effects.consts.push(constant);
@@ -631,7 +631,7 @@ mod tests {
             packet.install(e).unwrap();
             let n = e.m.st.names.of("Proof.worker.helper");
             let expected = e.m.st.mk(E::Nat(72));
-            assert_eq!(e.m.find(n).unwrap().value(), Some(expected));
+            assert_eq!(e.m.find(n).and_then(|c| e.m.const_value(c)), Some(expected));
             let aux = e.m.st.names.of("Proof.worker.aux");
             assert!(e.m.find(aux).is_some());
             assert_eq!(e.module_matchers.len(), 1);

@@ -52,7 +52,7 @@ impl<C: Core> Elab<C> {
         if info.decl_names.first() != Some(&parent) || mutual && info.decl_names.len() < 2 {
             return None;
         }
-        let mut value = self.m.find(info.non_rec)?.value()?;
+        let mut value = self.m.find(info.non_rec).and_then(|c| self.m.const_value(c))?;
         while let E::Lam(_, _, _, body) = self.m.st_ref().get(value) {
             value = body;
         }
@@ -165,7 +165,7 @@ impl<C: Core> Elab<C> {
         let mut used = Vec::new();
         self.collect_lparams_pub(ty, &mut used);
         let lparams = infos[0].lparams.iter().copied().filter(|p| used.contains(p)).collect();
-        Ok(Const { name: theorem, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+        Ok(Const { name: theorem, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
     }
 
     /// Pointwise admissibility of the implication from an Option computation's successful result.
@@ -239,7 +239,7 @@ impl<C: Core> Elab<C> {
         let mut used = Vec::new();
         self.collect_lparams_pub(ty, &mut used);
         let lparams: Vec<Name> = infos[0].lparams.iter().copied().filter(|p| used.contains(p)).collect();
-        self.add_realized_const(info.decl_names[idx], Const { name: induct, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+        self.add_realized_const(info.decl_names[idx], Const { name: induct, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
     }
 
     /// The principle's value: Park induction on the packed fixpoint, its premise and conclusion unfolded into
@@ -247,7 +247,7 @@ impl<C: Core> Elab<C> {
     fn fixpoint_induction_value(&mut self, info: &EqnInfo, idx: usize, infos: &[Const], mutual: bool, strong: bool) -> R<Expr> {
         let n = infos.len();
         let xs = self.fixed_forall_telescope(&info.perms.perms[0], infos[0].ty)?;
-        let v0 = infos[0].value().expect("a definition");
+        let v0 = self.m.const_value(&infos[0]).expect("a definition");
         let body = self.fixed_instantiate_lambda(&info.perms.perms[0], v0, &xs)?;
         let body = self.eta_expr(body);
         let body = self.strip_pprod_projs(body);
@@ -451,7 +451,8 @@ impl<C: Core> Elab<C> {
             let us: Vec<_> = d.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let c = self.cnst(d.name, &us);
             let saved = self.m.lctx();
-            let (ys, _) = self.lambda_telescope(d.value().expect("a definition"));
+            let dv = self.m.const_value(d).expect("a definition");
+            let (ys, _) = self.lambda_telescope(dv);
             let app = self.m.st().apps(c, &ys);
             let expanded = self.m.mk_lambda(&ys, app);
             self.m.set_lctx(saved);
@@ -467,7 +468,7 @@ impl<C: Core> Elab<C> {
     fn fix_induction_value(&mut self, info: &EqnInfo, idx: usize, infos: &[Const], mutual: bool) -> R<Expr> {
         let n = infos.len();
         let xs = self.fixed_forall_telescope(&info.perms.perms[0], infos[0].ty)?;
-        let v0 = infos[0].value().expect("a definition");
+        let v0 = self.m.const_value(&infos[0]).expect("a definition");
         let body = self.fixed_instantiate_lambda(&info.perms.perms[0], v0, &xs)?;
         let body = self.eta_expr(body);
         let body = self.strip_pprod_projs(body);

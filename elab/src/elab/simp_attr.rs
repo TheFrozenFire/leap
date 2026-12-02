@@ -244,7 +244,7 @@ impl<C: Core> Elab<C> {
         // axiom. Inspect only its kind; the hidden target and unexposed bodies stay unavailable.
         let definition = self.m.find(decl).is_some_and(|c| {
             matches!(c.kind, Kind::Def { .. }) || (matches!(c.kind, Kind::Axiom) && !self.m.is_hidden(decl)
-                && self.m.env().get(decl).is_some_and(|original| matches!(original.kind, Kind::Def { .. })))
+                && self.m.env_get(decl).is_some_and(|original| matches!(original.kind, Kind::Def { .. })))
         });
         if !definition {
             return Ok(false);
@@ -363,8 +363,8 @@ impl<C: Core> Elab<C> {
         let name = self.with_aux_name_base(Name::ANON, |me| me.with_aux_name_base(decl, |me| me.mk_aux_decl_name("_simp")));
         let value = self.m.instantiate_mvars(value);
         let value = crate::env::strip_unexported_mdata(self.m.st(), value);
-        self.install_const(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }, crate::modules::Exported::AsIs)?;
-        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.install_const(Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false }, crate::modules::Exported::AsIs)?;
+        let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });
         let lparams = self.m.find(name).expect("the auxiliary lemma just added").lparams.clone();

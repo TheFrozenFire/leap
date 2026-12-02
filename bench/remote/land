@@ -18,8 +18,8 @@
 # working copy under the lock: the toolchain set, keyed beside main's, is published at once, before the push, the rest
 # right after the push. A landing that changes the artifact format needs its toolchain set made by the artifacts worker
 # first. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with
-# the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them with the
-# rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
+# the candidate over its toolchain set before the guard (deps-sets.sh, hours), which the guard's builds read, and
+# publishes them with the rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
 # checked for silent reverts (reverts.py): a file the push would set back to an earlier version of main, undoing main's
 # changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes. Exits nonzero,
 # saying why, on a merge conflict, a revert, a failed check or a push rejected for another reason.
@@ -114,7 +114,7 @@ leap_set() {
   [[ $leap =~ ^[0-9a-f]{64}$ && $main =~ ^[0-9a-f]{64}$ ]] || { echo "land: no artifact toolchain set name for ${head:0:12} or main" >&2; exit 1; }
   if [ ! -s "$s/deps/leap/$leap/format" ]; then
     local from=$s/deps/leap/$main format f
-    if [ -n "$staged" ]; then
+    if [ -n "$changed" ]; then
       format=$(python3 -B "$remote/artifact-format.py" key "$head")
       from=
       for f in $(ls -t "$s"/deps/leap/*/format); do
@@ -173,15 +173,17 @@ case $(git log -1 --format=%s "$candidate") in
   WIP*) echo "land: $(git log -1 --format='%h %s' "$candidate") is titled as work in progress; finish the branch with a commit on top and run land again" >&2; exit 1 ;;
 esac
 # The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
-# with the candidate, and the candidate's artifact toolchain set (leap_set).
-staged= deps=$HOME/code/leap-scratch/deps
-if python3 -B "$remote/artifact-format.py" changed "$checked" "$(git rev-parse HEAD)"; then
+# with the candidate, and the candidate's artifact toolchain set (leap_set), which making those sets reads too: it comes
+# first.
+staged= changed= deps=$HOME/code/leap-scratch/deps
+! python3 -B "$remote/artifact-format.py" changed "$checked" "$(git rev-parse HEAD)" || changed=1
+enter toolchain
+leap_set "$(git rev-parse HEAD)"
+if [ -n "$changed" ]; then
   enter sets
   sets "$(git rev-parse HEAD)"
   deps=$staged/deps
 fi
-enter toolchain
-leap_set "$(git rev-parse HEAD)"
 # Main moved during the steps above: merge it again now, so that a conflict refuses before the CI rather than after it,
 # with the compile check again when the new commits change sources, and the toolchain set of the new merge.
 enter premerge

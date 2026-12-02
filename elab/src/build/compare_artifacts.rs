@@ -72,7 +72,16 @@ pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Pa
         let section = |kind| artifact.section(kind).unwrap_or_else(|e| panic!("{name}: {e}"));
         let constants = section(Section::Constants);
         let data: ModuleData = serde_json::from_slice(section(Section::Module)).expect("artifact module data");
-        let records = std::str::from_utf8(section(Section::Records)).expect("UTF-8 artifact records");
+        let raw_records = section(Section::Records);
+        let decoded_records;
+        let records: &str = if crate::record_bin::is_binary(raw_records) {
+            let mut tmp_names = crate::name::Names::new();
+            let recs = crate::record_bin::decode(&mut tmp_names, raw_records).expect("artifact binary records");
+            decoded_records = recs.iter().map(|r| format!("{}\n", r.to_json(&tmp_names))).collect::<String>();
+            &decoded_records
+        } else {
+            std::str::from_utf8(raw_records).expect("UTF-8 artifact records")
+        };
         let (store, consts) = crate::ingest::read_module(std::mem::replace(&mut meta.st, Store::empty()), constants);
         meta.st = store;
         let consts: Vec<_> = consts.iter().collect();

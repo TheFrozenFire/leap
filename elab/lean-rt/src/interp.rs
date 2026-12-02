@@ -485,25 +485,31 @@ impl<H: Host> Functions<H> {
         changed: Vec::new(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
-        self.finish(|name| !is_scalar(name) && unsafe { !is_persistent(name) });
+        self.finish(|_, name| !is_scalar(name) && unsafe { !is_persistent(name) });
+    }
+
+    /// [`Functions::finish_imports`] when `0..image_prefix` came from a cached directory (all persistent image
+    /// pointers, left unread) and only `image_prefix..` was newly scanned.
+    pub(crate) fn finish_imports_from(&mut self, image_prefix: usize) {
+        self.finish(|id, name| id >= image_prefix && !is_scalar(name) && unsafe { !is_persistent(name) });
     }
 
     /// [`Functions::finish_imports`] for a directory restored from its cache, every name of which lies in a mapped
     /// image (the cache resolves each into one), a persistent object: none is held, and no name is read, so that the
     /// images' pages stay unread until their functions are used.
     pub(crate) fn finish_image_imports(&mut self) {
-        self.finish(|_| false);
+        self.finish(|_, _| false);
     }
 
     /// End the imports: the functions added so far become the imported directory, holding the names `heap` says are
     /// heap objects.
-    fn finish(&mut self, heap: impl Fn(O) -> bool) {
+    fn finish(&mut self, heap: impl Fn(usize, O) -> bool) {
         debug_assert!(self.imported.fns.is_empty());
         let fns = std::mem::take(&mut self.added).into_boxed_slice();
         let mut held_names = Vec::new();
         let mut shared_heads = Vec::new();
         for (id, fun) in fns.iter().enumerate() {
-            if heap(fun.name) {
+            if heap(id, fun.name) {
                 held_names.push(unsafe { Ref::from_raw(fun.name) }.to_owned());
             }
             if fun.head.as_ref().is_some_and(Head::needs_sharing) {
@@ -3489,7 +3495,7 @@ mod tests {
         for name in [a, b] { linked.install_head(name, None, Kind::Ir, false); }
         linked.fns.finish_imports();
         let imported = &linked.fns[first as usize] as *const _;
-        linked.imported_names = crate::load::FunctionIndex::new(&linked.fns);
+        linked.imported_names = crate::load::FunctionIndex::new_prefix(&linked.fns, linked.fns.len());
         assert_eq!(linked.fun_id(a), first);
         assert_eq!(linked.fun_id(b), second);
         let c = mk_name("Cache.third");

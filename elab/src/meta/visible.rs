@@ -2,7 +2,7 @@
 //! what a build of M sees.
 use super::Meta;
 use crate::info::ALWAYS;
-use crate::env::{Const, Kind, NestedRecursors, RecRule};
+use crate::env::{Const, Kind, LazyExpr, NestedRecursors, RecRule};
 use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
@@ -29,7 +29,7 @@ impl Meta {
     /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
     #[inline]
     pub(crate) fn seen<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
-        let (i, c) = self.env.get_indexed(n)?;
+        let (i, c) = self.env.get_indexed(&self.st, n)?;
         if self.is_kernel_only(i) {
             return KERNEL.then_some(c);
         }
@@ -79,19 +79,23 @@ impl Meta {
     }
     /// The well-founded-recursion equation information of function `n` (Lean's `WF.eqnInfoExt`), if it has some.
     pub fn wf_eqn_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> {
-        self.env.wf.get(&n)
+        self.env.wf_get(&self.st, n)
+    }
+    /// The structural-recursion equation information of function `n` (Lean's `Structural.eqnInfoExt`), if it has some.
+    pub fn structural_eqn_info(&self, n: Name) -> Option<&crate::env::StructuralEqnInfo> {
+        self.env.structural_get(&self.st, n)
     }
     /// Lean's `hasExposedBody`: whether `n` has its value in the current environment's public view.
     pub fn has_exposed_body(&self, n: Name) -> bool {
         if let Some(entry) = self.aux.entry(n) {
             self.find_aux(entry);
-            return entry.get(self.is_export_module()).is_some_and(|c| c.value().is_some());
+            return entry.get(self.is_export_module()).is_some_and(|c| c.has_value());
         }
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) {
-            return self.find(n).is_some_and(|c| c.value().is_some());
+            return self.find(n).is_some_and(|c| c.has_value());
         }
-        let Some((i, c)) = self.env.get_indexed(n) else { return false };
-        c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible_constants.as_ref())
+        let Some((i, c)) = self.env.get_indexed(&self.st, n) else { return false };
+        c.has_value() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible_constants.as_ref())
     }
     /// Lean's `env.isExporting`, which only a `module` file's environment takes on (`setExporting`): its public scope
     /// sees the public environment.
@@ -144,7 +148,7 @@ impl Meta {
         }
         self.select_kernel_branch();
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
-        let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
+        let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(&self.st, n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
         let mut checked = kernel.inductive(&mut self.st, block)?;
@@ -164,19 +168,30 @@ impl Meta {
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
         self.environment_generation += 1;
-        let st = &mut self.st;
-        let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
-        let ty = persist(c.ty);
         let kind = match c.kind {
-            Kind::Def { value, hints, all, partial } => Kind::Def { value: persist(value), hints, all, partial },
-            Kind::Thm { value, all } => Kind::Thm { value: persist(value), all },
-            Kind::Opaque { value, all } => Kind::Opaque { value: persist(value), all },
+            Kind::Def { value, hints, all, partial } => {
+                let value = self.st.persist(value).expect("the persistent segment is full");
+                Kind::Def { value, hints, all, partial }
+            }
+            Kind::Thm { value, all } => {
+                let value = if let Some(e) = value.get_ready() {
+                    LazyExpr::ready(self.st.persist(e).expect("the persistent segment is full"))
+                } else {
+                    value
+                };
+                Kind::Thm { value, all }
+            }
+            Kind::Opaque { value, all } => {
+                let value = self.st.persist(value).expect("the persistent segment is full");
+                Kind::Opaque { value, all }
+            }
             Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
-                let rules = rules.into_iter().map(|r| RecRule { rhs: persist(r.rhs), ..r }).collect();
+                let rules = rules.into_iter().map(|r| RecRule { rhs: self.st.persist(r.rhs).expect("the persistent segment is full"), ..r }).collect();
                 Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
             }
             k => k,
         };
+        let ty = self.st.persist(c.ty).expect("the persistent segment is full");
         let c = Const { ty, kind, ..c };
         // A recursive function's provisional axiom lives in the declaration overlay. Publishing its
         // definition must replace that lookup too, while earlier checkpoints retain their axiom.
@@ -206,6 +221,25 @@ impl Meta {
             kernel.published(&self.env, i);
         }
     }
+    /// Register an artifact-backed constant lazily during `Zygote::install` (`restore_artifact`) without decoding its
+    /// terms or constant record.
+    pub(crate) fn add_lazy_const(&mut self, name: Name, source: (u32, u32), lparams: u32, export: Exported) {
+        self.environment_generation += 1;
+        let i = match self.env.index_of(name) {
+            Some(_) if self.branch_hides(name) => self.env.push_repeated_lazy(name, source, lparams),
+            Some(j) if !self.sees_const(j) => self.env.push_repeated_lazy(name, source, lparams),
+            _ => self.env.push_lazy(name, source, lparams),
+        };
+        if self.environment_limit != usize::MAX { self.environment_limit = self.env.len(); }
+        if let Some(modules) = &mut self.modules {
+            let m = modules.current.expect("add_lazy_const outside a module");
+            modules.push_lazy_const(m, i, export);
+        }
+        self.branch_take_up(name);
+        if let Some(kernel) = &mut self.kernel {
+            kernel.published(&self.env, i);
+        }
+    }
     /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had
     /// (a refused declaration's preliminary constant): the modules after it see `c`.
     pub fn install_checked_const(&mut self, c: Const) {
@@ -223,7 +257,7 @@ impl Meta {
     /// alpha-equivalent, and the same value but for a theorem's.
     pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
         let Some(i) = self.loaded_copy(c.name) else { return false };
-        let k = self.env.at(i).clone();
+        let k = self.env.at(&self.st, i).clone();
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let same_value = match (&c.kind, &k.kind) {
@@ -250,7 +284,7 @@ impl Meta {
     /// values but a theorem's, alpha-equivalent). False when no stand-in made it or they differ.
     pub fn adopt_stand_in_realization(&mut self, c: &Const, export: Exported) -> bool {
         let Some(i) = self.loaded_copy(c.name) else { return false };
-        let k = self.env.at(i).clone();
+        let k = self.env.at(&self.st, i).clone();
         let Some(modules) = &self.modules else { return false };
         if !modules.is_stand_in(modules.of_const(i)) || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ {
             return false;
@@ -496,7 +530,7 @@ impl Meta {
                 let owner = modules.of_const(i as usize);
                 let r = *rank.get(owner as usize)?;
                 if owner == m || r == u32::MAX { return None; }
-                modules.as_seen(visible, i as usize, self.env.at(i as usize)).map(|c| (r, owner, c))
+                modules.as_seen(visible, i as usize, self.env.at(&self.st, i as usize)).map(|c| (r, owner, c))
             }).collect();
             // One copy per module, its last: a module that declares a name again after the kernel refused it (or
             // independently realizes it twice) exports one constant of the name, as Lean's import sees it.
@@ -540,7 +574,7 @@ impl Meta {
         let mut args = 0;
         while let E::App(f, _) = self.st.get(ty) { ty = f; args += 1; }
         let E::Const(n, _) = self.st.get(ty) else { return false };
-        let Some(decl) = self.env.get(n) else { return false };
+        let Some(decl) = self.env.get(&self.st, n) else { return false };
         let mut p = decl.ty;
         for _ in 0..args {
             let E::Pi(_, _, _, body) = self.st.get(p) else { return false };
@@ -584,9 +618,9 @@ mod tests {
         let before = m.environment_checkpoint();
         m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, ..prototype }, Exported::AsIs);
         assert!(matches!(m.find(name).unwrap().kind, Kind::Def { .. }));
-        assert!(matches!(m.env.get(name).unwrap().kind, Kind::Def { .. }));
+        assert!(matches!(m.env.get(&m.st, name).unwrap().kind, Kind::Def { .. }));
         assert!(m.restore_environment(&before));
-        assert!(m.env.get(name).is_none());
+        assert!(m.env.get(&m.st, name).is_none());
         assert!(matches!(m.find(name).unwrap().kind, Kind::Axiom));
     }
 

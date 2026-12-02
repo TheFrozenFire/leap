@@ -20,17 +20,18 @@ pub(crate) struct FunctionIndex {
 }
 
 impl FunctionIndex {
-    pub(crate) fn new<H: Host>(fns: &Functions<H>) -> Self {
-        Self::new_prefix(fns, fns.len())
+    pub(crate) fn new_prefix<H: Host>(fns: &Functions<H>, count: usize) -> Self {
+        let hashes: Vec<u64> = fns.iter().take(count).map(|fun| FxBuildHasher.hash_one(NameKey(fun.name))).collect();
+        Self::from_hashes(&hashes)
     }
 
-    pub(crate) fn new_prefix<H: Host>(fns: &Functions<H>, count: usize) -> Self {
+    pub(crate) fn from_hashes(hashes: &[u64]) -> Self {
+        let count = hashes.len();
         let len = u32::try_from(count).expect("IR function count");
         let id_mask = u32::MAX >> len.leading_zeros().min(31);
         let capacity = (count + count / 2 + 1).next_power_of_two();
         let mut slots = vec![0; capacity];
-        for (id, fun) in fns.iter().take(count).enumerate() {
-            let hash = FxBuildHasher.hash_one(NameKey(fun.name));
+        for (id, &hash) in hashes.iter().enumerate() {
             let mut i = hash as usize & (capacity - 1);
             while slots[i] != 0 { i = (i + 1) & (capacity - 1); }
             slots[i] = (id as u32 + 1) | ((hash >> 32) as u32 & !id_mask);
@@ -106,13 +107,18 @@ impl Regions {
 #[derive(Serialize, Deserialize)]
 enum Binding { Ir, Missing, Registered, Alias(u32), Expand(u32) }
 
-/// A function: its name, its declaration, how it is bound, and where its packed signature ([`DeclHead::pack`])
-/// begins in the directory's signatures file.
+/// A function: its name, its declaration, how it is bound, its cached name hash, and where its packed signature
+/// ([`DeclHead::pack`]) begins in the directory's signatures file.
 #[derive(Serialize, Deserialize)]
-struct Row { name: Location, declaration: Location, binding: Binding, signature: u32 }
+struct Row { name: Location, declaration: Location, binding: Binding, signature: u32, name_hash: u64 }
 
 #[derive(Serialize, Deserialize)]
 struct Directory {
+    /// Per-module `m.ir.fingerprint` in module order, for prefix reuse when a superset dependency set extends
+    /// an earlier startup cache.
+    modules: Vec<[u8; 32]>,
+    /// Hash of the runtime's host/primitive registrations and `first` flags.
+    registrations_hash: [u8; 32],
     rows: Vec<Row>,
     /// The signatures file beside the directory, named by its content hash, and its length.
     signatures: ([u8; 32], u64),
@@ -122,24 +128,45 @@ struct Directory {
     init_origins: Vec<(usize, bool)>,
     reduced: FxHashMap<u32, u32>,
     exported: FxHashMap<u32, u32>,
+    /// `@[export sym]` mappings `(symbol, fn_id)` from `0..modules.len()`, reused when extending a prefix.
+    exports: Vec<(String, u32)>,
 }
 
-pub(super) struct Cache { path: PathBuf, pub(super) key: blake3::Hash }
+pub(super) struct PrefixRestore {
+    pub(super) modules: usize,
+    pub(super) fns: usize,
+    pub(super) name_hashes: Vec<u64>,
+    pub(super) exports: Vec<(String, u32)>,
+    pub(super) signatures: &'static [u8],
+    pub(super) row_sig_offsets: Vec<u32>,
+}
+
+pub(super) struct Cache {
+    path: PathBuf,
+    pub(super) key: blake3::Hash,
+    registrations_hash: [u8; 32],
+    no_first_order: bool,
+}
 
 impl Cache {
     pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images, first: &[bool]) -> Option<Self> {
         if !rt.fns.is_empty() { return None; }
         let (path, identity) = images.registration_cache.as_ref()?;
+        let marked: Vec<u8> = (0..images.modules().len()).map(|i| first.get(i).copied().unwrap_or(false) as u8).collect();
+        let no_first_order = marked.iter().all(|&b| b == 0);
+        let mut rh = blake3::Hasher::new();
+        rh.update(&[u8::from(no_first_order)]);
+        for r in rt.registrations() {
+            rh.update(&(r.len() as u64).to_le_bytes());
+            rh.update(r.as_bytes());
+        }
+        let registrations_hash = *rh.finalize().as_bytes();
         let mut h = blake3::Hasher::new();
         h.update(identity.as_bytes());
         // The images whose IR registers first decide which declaration a shared name's function is.
-        let marked: Vec<u8> = (0..images.modules().len()).map(|i| first.get(i).copied().unwrap_or(false) as u8).collect();
         h.update(&marked);
-        for r in rt.registrations() {
-            h.update(&(r.len() as u64).to_le_bytes());
-            h.update(r.as_bytes());
-        }
-        Some(Self { path: path.clone(), key: h.finalize() })
+        h.update(&registrations_hash);
+        Some(Self { path: path.clone(), key: h.finalize(), registrations_hash, no_first_order })
     }
 
     pub(super) fn restore<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<bool, Error> {
@@ -152,7 +179,48 @@ impl Cache {
             return Ok(false);
         }
         let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return Ok(false) };
-        let Some(signatures) = map_signatures(&self.signatures_path(&dir.signatures.0), dir.signatures.1)? else { return Ok(false) };
+        Ok(Self::apply_directory(rt, im, dir, &self.path)?.is_some())
+    }
+
+    /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency
+    /// set (e.g. toolchain -> toolchain + deps) touches zero IR pages of modules `0..p`.
+    pub(super) fn restore_prefix<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<Option<PrefixRestore>, Error> {
+        if !self.no_first_order || im.startup_search_dirs.is_empty() {
+            return Ok(None);
+        }
+        let fps: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
+        let mut candidates = Vec::new();
+        for root in &im.startup_search_dirs {
+            let direct = root.join("ir-functions.bin");
+            if direct.is_file() { candidates.push(direct); }
+            let Ok(entries) = std::fs::read_dir(root) else { continue };
+            for entry in entries.flatten() {
+                let p = entry.path().join("ir-functions.bin");
+                if p.is_file() { candidates.push(p); }
+            }
+        }
+        let mut best: Option<(usize, PathBuf, Directory)> = None;
+        for cand in candidates {
+            let Ok(data) = std::fs::read(&cand) else { continue };
+            let Some((header, payload)) = data.split_at_checked(64) else { continue };
+            if &header[32..] != blake3::hash(payload).as_bytes() { continue; }
+            let Ok(dir) = bincode::deserialize::<Directory>(payload) else { continue };
+            let p = dir.modules.len();
+            if p == 0 || p > fps.len() || dir.registrations_hash != self.registrations_hash || dir.modules.as_slice() != &fps[..p] {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(bp, _, _)| p > *bp) {
+                best = Some((p, cand, dir));
+                if p == fps.len() { break; }
+            }
+        }
+        let Some((_, cand_path, dir)) = best else { return Ok(None) };
+        Self::apply_directory(rt, im, dir, &cand_path)
+    }
+
+    fn apply_directory<H: Host>(rt: &mut Rt<H>, im: &Images, dir: Directory, dir_path: &std::path::Path) -> Result<Option<PrefixRestore>, Error> {
+        let sig_path = signatures_path_beside(dir_path, &dir.signatures.0);
+        let Some(signatures) = map_signatures(&sig_path, dir.signatures.1)? else { return Ok(None) };
         let regions = Regions::new(im);
         let n = dir.rows.len();
         let valid = |id: &u32| (*id as usize) < n;
@@ -160,25 +228,30 @@ impl Cache {
             || !dir.names.slots.contains(&0)
             || dir.init_order.iter().any(|id| !valid(id))
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
+            || dir.exports.iter().any(|(_, id)| !valid(id))
             || dir.names.slots.iter().any(|&word| word != 0 && !(1..=n).contains(&((word & dir.names.id_mask) as usize)))
             || dir.rows.iter().any(|r| r.signature as usize >= signatures.len())
-        { return Ok(false); }
+        { return Ok(None); }
         // Keep the linked directory private until all its rows have been validated.
         let mut functions = Vec::with_capacity(n);
-        for Row { name, declaration, binding, signature } in dir.rows {
-            let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(false) };
-            if is_scalar(source) { return Ok(false); }
+        let mut name_hashes = Vec::with_capacity(n);
+        let mut row_sig_offsets = Vec::with_capacity(n);
+        for Row { name, declaration, binding, signature, name_hash } in dir.rows {
+            let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(None) };
+            if is_scalar(source) { return Ok(None); }
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
                 Binding::Alias(g) if valid(&g) => (Kind::Alias(g), false),
                 Binding::Expand(g) if valid(&g) => (Kind::Expand(g), false),
                 Binding::Registered => rt.registered_kind(name),
-                Binding::Alias(_) | Binding::Expand(_) => return Ok(false),
+                Binding::Alias(_) | Binding::Expand(_) => return Ok(None),
             };
             // These immutable mappings outlive the interpreter.
             let packed = signatures[signature as usize..].as_ptr();
             functions.push(Fun::new(name, Some(unsafe { Head::from_image_packed(source, packed) }), kind, host));
+            name_hashes.push(name_hash);
+            row_sig_offsets.push(signature);
         }
         rt.install_imports(functions);
         rt.imported_names = dir.names;
@@ -187,29 +260,53 @@ impl Cache {
         rt.init_origins = dir.init_origins;
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
-        Ok(true)
+        Ok(Some(PrefixRestore {
+            modules: dir.modules.len(),
+            fns: n,
+            name_hashes,
+            exports: dir.exports,
+            signatures,
+            row_sig_offsets,
+        }))
     }
 
-    pub(super) fn save<H: Host>(&self, rt: &Rt<H>, im: &Images) -> Result<(), Error> {
+    pub(super) fn save<H: Host>(
+        &self, rt: &Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
+    ) -> Result<(), Error> {
         let regions = Regions::new(im);
         let mut packed = Vec::new();
-        let row = |f: &Fun<H>| {
+        let prefix_fns = prefix.map_or(0, |p| p.fns);
+        if let Some(p) = prefix {
+            packed.extend_from_slice(p.signatures);
+        }
+        let mut all_hashes = Vec::with_capacity(rt.fns.len());
+        let mut rows = Vec::with_capacity(rt.fns.len());
+        for (id, f) in rt.fns.iter().enumerate() {
             let binding = match f.kind {
                 Kind::Ir => Binding::Ir, Kind::Prim(..) => Binding::Registered,
                 // A C function's address is this process's: the next one finds it again.
                 Kind::Missing | Kind::Foreign(_) => Binding::Missing,
                 Kind::Alias(g) => Binding::Alias(g), Kind::Expand(g) => Binding::Expand(g),
             };
-            let head = f.head.as_ref()?;
-            let signature = u32::try_from(packed.len()).expect("packed signatures below 4 GiB");
-            head.pack(&mut packed);
-            Some(Row { name: regions.locate(f.name)?, declaration: regions.locate(head.source())?, binding, signature })
-        };
-        let Some(rows) = rt.fns.iter().map(row).collect() else {
-            return Err(Error::Format("imported IR function outside its compacted images".into()));
-        };
+            let Some(head) = f.head.as_ref() else {
+                return Err(Error::Format("imported IR function missing head".into()));
+            };
+            let (signature, name_hash) = if id < prefix_fns {
+                let p = prefix.unwrap();
+                (p.row_sig_offsets[id], p.name_hashes[id])
+            } else {
+                let sig = u32::try_from(packed.len()).expect("packed signatures below 4 GiB");
+                head.pack(&mut packed);
+                (sig, FxBuildHasher.hash_one(NameKey(f.name)))
+            };
+            let (Some(name), Some(declaration)) = (regions.locate(f.name), regions.locate(head.source())) else {
+                return Err(Error::Format("imported IR function outside its compacted images".into()));
+            };
+            all_hashes.push(name_hash);
+            rows.push(Row { name, declaration, binding, signature, name_hash });
+        }
         let hash = *blake3::hash(&packed).as_bytes();
-        let signatures = self.signatures_path(&hash);
+        let signatures = signatures_path_beside(&self.path, &hash);
         if !signatures.exists() {
             let tmp = signatures.with_extension(format!("{}.tmp", std::process::id()));
             match std::fs::write(&tmp, &packed).and_then(|()| std::fs::rename(&tmp, &signatures)) {
@@ -219,9 +316,20 @@ impl Cache {
                 Ok(()) => {}
             }
         }
-        let dir = Directory { rows, signatures: (hash, packed.len() as u64), names: FunctionIndex::new(&rt.fns), inits: rt.inits.clone(),
-            init_order: rt.init_order.clone(), init_origins: rt.init_origins.clone(), reduced: rt.reduced_original.clone(),
-            exported: rt.exported_original.clone() };
+        let modules: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
+        let dir = Directory {
+            modules,
+            registrations_hash: self.registrations_hash,
+            rows,
+            signatures: (hash, packed.len() as u64),
+            names: FunctionIndex::from_hashes(&all_hashes),
+            inits: rt.inits.clone(),
+            init_order: rt.init_order.clone(),
+            init_origins: rt.init_origins.clone(),
+            reduced: rt.reduced_original.clone(),
+            exported: rt.exported_original.clone(),
+            exports,
+        };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -246,12 +354,10 @@ impl Cache {
     }
 }
 
-impl Cache {
-    /// The signatures file of content hash `hash`, beside the directory.
-    fn signatures_path(&self, hash: &[u8; 32]) -> PathBuf {
-        let name = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        self.path.with_file_name(format!("ir-signatures-{name}.bin"))
-    }
+/// The signatures file of content hash `hash`, beside `dir_path`.
+fn signatures_path_beside(dir_path: &std::path::Path, hash: &[u8; 32]) -> PathBuf {
+    let name = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    dir_path.with_file_name(format!("ir-signatures-{name}.bin"))
 }
 
 /// The signatures file at `path`, of `len` bytes, mapped for the process without readahead: a build decodes the
