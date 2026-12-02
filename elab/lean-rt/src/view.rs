@@ -27,8 +27,8 @@ pub enum Bool {}
 
 /// `ST.Ref σ T` (`IO.Ref T`): a cell.
 pub struct StRef<T>(PhantomData<fn() -> T>);
-/// The result of an `IO` (`EIO`, `BaseIO`, `ST`) action of value `T`: `ok` (tag 0) or `error` (tag 1).
-pub struct IoResult<T>(PhantomData<fn() -> T>);
+/// The result of an `IO` (`EIO`, `BaseIO`, `ST`) action of value `T`, `EST.Out`: `ok` (tag 0) or `error` (tag 1).
+pub type IoResult<T> = crate::views::EstOut<Any, Any, T>;
 
 /// A scalar field's Rust type, read from the word a host's scalar projection gives.
 pub trait Scalar: Copy {
@@ -434,7 +434,7 @@ impl<H: Host> Rt<H> {
     }
 }
 
-impl<'a, T> Ref<'a, IoResult<T>> {
+impl<'a, E, S, T> Ref<'a, crate::views::EstOut<E, S, T>> {
     /// The value of an `ok` result.
     #[inline(always)]
     pub fn ok(self) -> Option<Ref<'a, T>> {
@@ -448,7 +448,7 @@ impl<'a, T> Ref<'a, IoResult<T>> {
     }
 }
 
-impl<T> Obj<IoResult<T>> {
+impl<E, S, T> Obj<crate::views::EstOut<E, S, T>> {
     /// Move the value or error from an IO result. A shared result keeps its field; the caller gets its own reference to it.
     pub fn into_result(self) -> Result<Obj<T>, Obj> {
         let tag = self.borrow().tag();
@@ -468,17 +468,9 @@ impl<T> Obj<IoResult<T>> {
             if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
         }
     }
-    /// `ok v`.
-    pub fn ok(v: Obj<T>) -> Self {
-        unsafe { Obj::ctor(0, [v.erase()], 0).cast() }
-    }
-    /// `error e`.
-    pub fn error(e: Obj) -> Self {
-        unsafe { Obj::ctor(1, [e], 0).cast() }
-    }
     /// An `error` result, as a result of an action of any value.
     #[inline(always)]
-    pub fn rethrow<U>(self) -> Obj<IoResult<U>> {
+    pub fn rethrow<U>(self) -> Obj<crate::views::EstOut<E, S, U>> {
         assert!(self.borrow().tag() == 1, "rethrowing an ok result");
         unsafe { self.cast() }
     }
