@@ -70,8 +70,6 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
     let insts = state::lean_insts(rt, input.lctx)?;
     let opts = super::options::caller(rt)?;
-    // SAFETY: the caller's options, owned.
-    let opts = unsafe { Obj::from_raw(opts as O).cast::<lean::Options>() };
     let module_n = rt.elab().module;
     // Lean code's `mainModule` is its quotation context.
     let qctx = crate::elab::hygiene::quot_context(&mut rt.elab().m.st().names, module_n);

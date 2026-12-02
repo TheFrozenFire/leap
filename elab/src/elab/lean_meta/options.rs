@@ -6,6 +6,8 @@ use crate::elab::Elab;
 use lean_rt::interp::{Host, R, Rt};
 use lean_rt::obj::*;
 use lean_rt::typed::Erased;
+use lean_rt::view::Str;
+use lean_rt::views as lean;
 use std::{cell::Cell, rc::Rc};
 
 thread_local! {
@@ -275,50 +277,50 @@ pub(super) fn install_package<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: en
 /// Options used when importing the module, before any source command changes them.
 pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     if rt.host.file_setup.is_some() { return header(rt); }
-    memoized(rt, Vec::new())
+    memoized(rt, Vec::new()).map(Obj::into_raw)
 }
 
 /// The caller's owned options, including source scopes added since the enclosing native entry.
-pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
+pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Options>> {
     let scope = rt.elab().scope.options.clone();
     caller_scope(rt, &scope)
 }
 
-pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<u64> {
+pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean::Options>> {
     // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
     // (the command ran in them).
     let Some((base, from, _)) = INHERITED.get().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
-        return of_scope(rt, scope).map(|o| o.into_raw() as u64);
+        return of_scope(rt, scope);
     };
-    inc(base);
+    // SAFETY: the options `with_snapshot` holds while it runs.
+    let base = unsafe { Ref::from_raw(base).cast::<lean::Options>() }.to_owned();
     let entries: Vec<_> = scope.source().iter().skip(from).cloned().collect();
-    extend(rt, base, &entries).map(|o| o as u64)
+    extend(rt, base, &entries)
 }
 
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
-pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean_rt::views::Options>> {
+pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean::Options>> {
     if let Some((base, _, _)) = &scope.snapshot {
-        inc(base.0);
-        extend(rt, base.0, scope.source()).map(|o| unsafe { Obj::from_raw(o).cast() })
+        // SAFETY: the snapshot's options, which the scope holds.
+        let base = unsafe { Ref::from_raw(base.0).cast::<lean::Options>() }.to_owned();
+        extend(rt, base, scope.source())
     } else {
-        memoized(rt, scope.entries.as_ref().clone()).map(|o| unsafe { Obj::from_raw(o).cast() })
+        memoized(rt, scope.entries.as_ref().clone())
     }
 }
 
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
 /// combination is made once.
-fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<O> {
+fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<Obj<lean::Options>> {
     let key = (rt.elab().project_options.clone(), scope);
-    if let Some(&o) = rt.host.options_memo.get(&key) {
-        inc(o);
-        return Ok(o);
+    if let Some(o) = rt.host.options_memo.get(&key) {
+        return Ok(o.clone());
     }
-    let base = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let base = lean_rt::calls::options_empty(rt)?;
     let mut entries = key.0.clone();
     entries.extend(key.1.iter().cloned());
     let o = extend(rt, base, &entries)?;
-    inc(o);
-    rt.host.options_memo.insert(key, o);
+    rt.host.options_memo.insert(key, o.clone());
     Ok(o)
 }
 
@@ -365,7 +367,7 @@ mod branch_tests {
                     saved.with(|| {
                         let rt = &mut meta.rt;
                         let scope = rt.elab().scope.options.clone();
-                        let value = env::State(caller_scope(rt, &scope).unwrap() as O);
+                        let value = env::State(caller_scope(rt, &scope).unwrap().into_raw());
                         let key = env::State(lean_rt::images::mk_name("Elab.async"));
                         assert_eq!(bool_value(value.0, key.0, 1), expected);
                         assert_eq!(scope.iter().count(), 1);
@@ -376,17 +378,11 @@ mod branch_tests {
     }
 }
 
-fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: O, entries: &[(String, String)]) -> R<O> {
+fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: Obj<lean::Options>, entries: &[(String, String)]) -> R<Obj<lean::Options>> {
     if entries.is_empty() { return Ok(base); }
-    let entries: Vec<O> = entries.iter().map(|(key, value)| unsafe {
-        let pair = alloc_ctor(0, 2, 0);
-        ctor_set(pair, 0, mk_string(key));
-        ctor_set(pair, 1, mk_string(value));
-        pair
-    }).collect();
-    let entries = lean_rt::prims::array::mk_array(&entries);
-    let out = rt.call(rt.host.fns.scope_options, &[base as u64, entries as u64, bx(0) as u64])? as O;
-    env::est_value(rt, out, "environment options")
+    let entries = Obj::array_of(entries.iter().map(|(key, value)| Obj::pair(Obj::<Str>::string_of(key), Obj::<Str>::string_of(value))));
+    let out = lean_rt::calls::scope_options(rt, base, entries.borrow(), lean_rt::typed::Erased)?;
+    out.into_result().or_else(|e| env::io_error_trap(rt, e.into_raw(), "environment options"))
 }
 
 /// Execute native work with an owned option snapshot; restore the enclosing snapshot on every result.
@@ -398,7 +394,7 @@ pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: i
 /// Apply the caller's option changes to the native frame, preserving its other settings.
 pub(super) fn with_native<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
     let opts = env::State(opts);
-    let base = env::State(caller(rt)? as O);
+    let base = env::State(caller(rt)?.into_raw());
     with_native_from(rt, base, opts, f)
 }
 
@@ -644,10 +640,11 @@ mod tests {
             let rt = &mut layer.rt;
             rt.host.set_test_elab(&mut elab);
             rt.elab().m.opts_mut().elab_async = true;
-            let base = env::State(caller(rt).unwrap() as O);
+            let base = env::State(caller(rt).unwrap().into_raw());
             let changes = [("backward.isDefEq.respectTransparency".into(), "false".into())];
-            let changed = extend(rt, base.clone().into_object(), &changes).unwrap();
-            with_native(rt, changed, |rt| {
+            // SAFETY: the caller's options.
+            let changed = extend(rt, unsafe { Ref::from_raw(base.0).cast::<lean::Options>() }.to_owned(), &changes).unwrap();
+            with_native(rt, changed.into_raw(), |rt| {
                 assert!(!rt.elab().m.opts().respect_transparency);
                 let inner = with_native(rt, base.clone().into_object(), |rt| {
                     assert!(rt.elab().m.opts().respect_transparency);
@@ -681,14 +678,14 @@ mod tests {
             rt.elab().scope.options = ScopeOptions::forwarded(unsafe { Ref::from_raw(options.0).cast() }, Vec::new());
             let scopes = env::State(super::super::scopes::all(rt).unwrap().into_raw());
             super::super::scopes::set_native(rt, unsafe { Ref::from_raw(scopes.0).cast() }).unwrap().unwrap();
-            let roundtrip = env::State(caller(rt).unwrap() as O);
+            let roundtrip = env::State(caller(rt).unwrap().into_raw());
             assert_eq!(roundtrip.0, options.0);
             let mut native = crate::meta::Opts::default();
             native.max_synth_pending_depth = 1;
             for (key, value) in rt.elab().scope.options.iter() { native.set(key, value); }
             assert_eq!(native.max_synth_pending_depth, crate::meta::Opts::default().max_synth_pending_depth);
             rt.elab().scope.options.push(("autoImplicit".into(), "false".into()));
-            let extended = env::State(caller(rt).unwrap() as O);
+            let extended = env::State(caller(rt).unwrap().into_raw());
             assert_eq!(bool_value(extended.0, name.0, 0), 1);
             let auto = env::State(lean_rt::images::mk_name("autoImplicit"));
             assert_eq!(bool_value(extended.0, auto.0, 1), 0);

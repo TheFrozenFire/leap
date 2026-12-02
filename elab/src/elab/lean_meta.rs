@@ -333,7 +333,7 @@ pub struct MetaHost<C: Core> {
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
-    options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), Obj<lean_rt::views::Options>>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
     native_lib: Option<std::path::PathBuf>,
     /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
@@ -4294,7 +4294,7 @@ impl<C: Core> Elab<C> {
         let tr = |Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into());
         let module = rt.elab().module;
         let env = env::environment(rt, module).map_err(tr)?;
-        let opts = env::State(options::caller(rt).map_err(tr)? as O);
+        let opts = env::State(options::caller(rt).map_err(tr)?.into_raw());
         let stx = env::State(syntax::to_lean(&mut rt.host, header));
         let f = fun(rt, "Leap.runHeaderChecks");
         let args = [env.argument(rt, f, 0), opts.argument(rt, f, 1), stx.argument(rt, f, 2), bx(0) as u64];
@@ -4405,7 +4405,7 @@ impl<C: Core> Elab<C> {
         }
         // Materialize a `Lean.Message` for native-only diagnostics (parse errors, kernel refusals, etc.).
         let rt = &mut meta.rt;
-        let opts = options::caller(rt).map_err(|Trap(t)| t)?;
+        let opts = options::caller(rt).map_err(|Trap(t)| t)?.into_raw() as u64;
         let sev = bx(msg.severity as usize) as u64;
         let text_obj = mk_string(msg.text());
         let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
@@ -4786,7 +4786,7 @@ impl<C: Core> Elab<C> {
         };
         let rt = &mut meta.rt;
         let result = options::caller(rt).map(|opts| {
-            let opts = env::State(opts as O);
+            let opts = env::State(opts.into_raw());
             let mut enabled = 1;
             for key in ["linter.all", option] {
                 let name = rt.elab().m.n(key);
@@ -4982,7 +4982,7 @@ impl<C: Core> Elab<C> {
                 }))?;
             } else {
                 let logged = (|| {
-                    let opts = options::caller(rt)?;
+                    let opts = options::caller(rt)?.into_raw() as u64;
                     let text = mk_string(msg.formatted().expect("a message without structure is native"));
                     let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
                     let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
@@ -5011,7 +5011,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let result = (|| {
-            let opts = options::caller(rt)?;
+            let opts = options::caller(rt)?.into_raw() as u64;
             let sev = bx(severity as usize) as u64;
             let text_obj = mk_string(text);
             let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
@@ -5271,7 +5271,7 @@ impl<C: Core> Elab<C> {
 
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("kernel exception rendering requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let options = env::State(options::caller(rt).map_err(Ex::trap)? as O);
+        let options = env::State(options::caller(rt).map_err(Ex::trap)?.into_raw());
         let error = env::State(kernel_exception::kernel_error(rt, Some(report), "", options.0).map_err(Ex::trap)? as O);
         frame::exception(rt, unsafe { ctor_get(error.0, 0) }).map_err(Ex::trap)
     }
@@ -5282,7 +5282,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = (|| {
             let env = env::environment(rt, module)?;
-            let opts = env::State(options::caller(rt)? as O);
+            let opts = env::State(options::caller(rt)?.into_raw());
             let f = fun(rt, "Leap.simpLoopLinterEnabled");
             let result = rt.call_borrowing(f, &[env.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
             Ok(unbx(env::est_value(rt, result, "loopingSimpArgs linter option")?) != 0)
@@ -5645,7 +5645,7 @@ impl<C: Core> Elab<C> {
         let Some(term) = std::iter::once(c.ty).chain(c.value_if_ready()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
         let rt = &mut meta.rt;
-        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)? as O);
+        let opts = env::State(options::caller(rt).map_err(crate::meta::Ex::trap)?.into_raw());
         let text = kernel_exception::decl_term_text(rt, 3, c.name, term, opts.0).map_err(crate::meta::Ex::trap)?;
         let info = env::preliminary_constant(rt, c).map_err(crate::meta::Ex::trap)?;
         Ok(Some((text, info)))
