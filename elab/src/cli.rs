@@ -100,7 +100,7 @@ keeping the elan `leap` toolchain link and editor setup up to date.
 Options:
   --check             Check for a newer release without installing
   --force             Reinstall even if already on the target version
-  --prune             Remove older releases from ~/.leap/releases
+  --prune             Remove the installed releases other than the active one
   -h, --help          Print this help message"
     );
 }
@@ -1284,28 +1284,67 @@ fn fetch_latest_tag(url: &str) -> Result<String, String> {
     Ok(tag)
 }
 
-/// Remove older release directories under `$LEAP_HOME/releases/` except `keep_tag`.
+/// Remove the installed releases other than the active one: each `$LEAP_HOME/toolchains/LEAN/TAG` (and each
+/// `$LEAP_HOME/releases/TAG` of the layout before the Lean version was in it) but the release `current` points to,
+/// or, when `current` resolves to none of them, but `keep_tag`. A Lean version left without releases goes with its
+/// last one, and so do the toolchain links in `~/.cache/leap/toolchains` that pointed into what was removed.
 /// Returns `(count_removed, bytes_freed)`.
 fn prune_old_releases(home: &Path, keep_tag: &str) -> Result<(usize, u64), String> {
-    let releases = home.join("releases");
-    if !releases.is_dir() {
-        return Ok((0, 0));
+    prune_old_releases_in(home, keep_tag, &crate::elab::lean_meta::cache_dir().join("toolchains"))
+}
+
+fn prune_old_releases_in(home: &Path, keep_tag: &str, toolchain_links: &Path) -> Result<(usize, u64), String> {
+    let current = std::fs::canonicalize(home.join("current")).ok();
+    let read = |dir: &Path| -> Result<Vec<PathBuf>, String> {
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            out.push(entry.map_err(|e| format!("{}: {e}", dir.display()))?.path());
+        }
+        out.sort();
+        Ok(out)
+    };
+    // The release directories: `toolchains/LEAN/TAG`, then the old layout's `releases/TAG`.
+    let mut releases = Vec::new();
+    let mut versions = Vec::new();
+    for version in read(&home.join("toolchains"))? {
+        if version.is_dir() && !version.is_symlink() {
+            releases.extend(read(&version)?);
+            versions.push(version);
+        }
     }
+    releases.extend(read(&home.join("releases"))?);
+    let is_release = |path: &Path| {
+        path.is_dir() && !path.is_symlink() && path.file_name().and_then(|n| n.to_str()).is_some_and(is_valid_release_tag)
+    };
+    let active = |path: &Path| match &current {
+        Some(current) if releases.iter().any(|r| std::fs::canonicalize(r).ok().as_ref() == Some(current)) => {
+            std::fs::canonicalize(path).ok().as_ref() == Some(current)
+        }
+        _ => path.file_name().and_then(|n| n.to_str()) == Some(keep_tag),
+    };
+    let doomed: Vec<PathBuf> = releases.iter().filter(|r| is_release(r) && !active(r)).cloned().collect();
     let mut removed = 0usize;
     let mut freed = 0u64;
-    let rd = std::fs::read_dir(&releases).map_err(|e| format!("{}: {e}", releases.display()))?;
-    for entry in rd {
-        let entry = entry.map_err(|e| format!("{}: {e}", releases.display()))?;
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str == keep_tag || !is_valid_release_tag(&name_str) {
-            continue;
+    for path in &doomed {
+        freed = freed.saturating_add(freed_by(std::slice::from_ref(path)));
+        std::fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        removed += 1;
+    }
+    for dir in versions.iter().chain(std::iter::once(&home.join("releases"))) {
+        if dir.is_dir() && read(dir)?.is_empty() {
+            std::fs::remove_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let path = entry.path();
-        if path.is_dir() {
-            freed = freed.saturating_add(freed_by(&[path.clone()]));
-            std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            removed += 1;
+    }
+    // Toolchain links into a removed release dangle now: they go too.
+    for link in read(toolchain_links)? {
+        if let Ok(target) = std::fs::read_link(&link) {
+            let target = if target.is_absolute() { target } else { toolchain_links.join(target) };
+            if doomed.iter().any(|d| target.starts_with(d)) && !link.exists() {
+                std::fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
+            }
         }
     }
     Ok((removed, freed))
@@ -1353,7 +1392,7 @@ fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
         println!("leap is already up to date ({target}).");
         if parsed.prune {
             match prune_old_releases(&home, &target) {
-                Ok((0, _)) => println!("No older releases to remove in {}.", home.join("releases").display()),
+                Ok((0, _)) => println!("No older releases to remove in {}.", home.join("toolchains").display()),
                 Ok((n, bytes)) => {
                     let noun = if n == 1 { "release" } else { "releases" };
                     println!("Pruned {n} older {noun} ({}).", format_bytes(bytes));
@@ -4726,11 +4765,52 @@ mod tests {
         assert_eq!(super::installed_release_tag(tmp.path()), Some("v0.1.1".into()));
         // What the old release occupies on disk: its file's blocks, whatever the filesystem's block size.
         let on_disk = { use std::os::unix::fs::MetadataExt; std::fs::metadata(r0.join("bin")).unwrap().blocks() * 512 };
-        let (removed, freed) = super::prune_old_releases(tmp.path(), "v0.1.1").unwrap();
+        let links = tmp.path().join("cache-toolchains");
+        std::fs::create_dir_all(&links).unwrap();
+        let (removed, freed) = super::prune_old_releases_in(tmp.path(), "v0.1.1", &links).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(freed, on_disk);
         assert!(!r0.exists());
         assert!(r1.exists());
+    }
+
+    /// `--prune` in the layout with the Lean version in it keeps the release `current` points to, whatever the tag
+    /// the update targeted, removes the others across Lean versions (and the old layout's `releases/`), a Lean version
+    /// left empty, and the cache's toolchain links that pointed into a removed release.
+    #[cfg(unix)]
+    #[test]
+    fn prune_keeps_the_release_current_points_to() {
+        let tmp = super::TempDir::new("leap-prune-versions");
+        let home = tmp.path();
+        let release = |rel: &str| {
+            let dir = home.join(rel);
+            std::fs::create_dir_all(dir.join("toolchain")).unwrap();
+            std::fs::write(dir.join("metadata.json"), "{}").unwrap();
+            dir
+        };
+        let old = release("toolchains/4.35.0/v0.1.3");
+        let active = release("toolchains/4.35.0/v0.1.4");
+        let other_line = release("toolchains/4.37.0/v0.2.0");
+        let legacy = release("releases/v0.1.2");
+        std::os::unix::fs::symlink("toolchains/4.35.0/v0.1.4", home.join("current")).unwrap();
+        let links = home.join("cache-toolchains");
+        std::fs::create_dir_all(&links).unwrap();
+        std::os::unix::fs::symlink(active.join("toolchain"), links.join("leanprover--lean4---v4.35.0")).unwrap();
+        std::os::unix::fs::symlink(other_line.join("toolchain"), links.join("leanprover--lean4---v4.37.0")).unwrap();
+        std::os::unix::fs::symlink(home.join("elsewhere"), links.join("leanprover--lean4---v4.34.0")).unwrap();
+
+        assert_eq!(super::installed_release_tag(home), Some("v0.1.4".into()));
+        // The update's target tag does not decide what stays: `current` does.
+        let (removed, _) = super::prune_old_releases_in(home, "v9.9.9", &links).unwrap();
+        assert_eq!(removed, 3);
+        assert!(active.exists());
+        assert!(!old.exists() && !other_line.exists() && !legacy.exists());
+        assert!(!home.join("toolchains/4.37.0").exists() && !home.join("releases").exists());
+        assert!(links.join("leanprover--lean4---v4.35.0").exists());
+        assert!(std::fs::symlink_metadata(links.join("leanprover--lean4---v4.37.0")).is_err());
+        // A link that pointed elsewhere is not the pruning's.
+        assert!(std::fs::symlink_metadata(links.join("leanprover--lean4---v4.34.0")).is_ok());
+        assert_eq!(super::prune_old_releases_in(home, "v0.1.4", &links).unwrap().0, 0);
     }
 
     #[test]
