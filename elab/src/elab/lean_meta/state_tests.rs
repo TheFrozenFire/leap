@@ -225,18 +225,18 @@ fn check_binding_context() {
     let [left, right] = [x, y].map(|id| {
         let local = elab.m.st.fvar(id);
         let app = elab.m.st.app(local, prop);
-        expr(&mut rt.host, app).into_raw()
+        expr(&mut rt.host, app)
     });
+    // SAFETY: `handles::expr` gives `Expr`s.
+    let (l, r) = unsafe { (left.borrow().cast::<lean_rt::views::Expr>(), right.borrow().cast::<lean_rt::views::Expr>()) };
     for binders in [true, false] {
-        assert!(super::super::terms::expr_eq(rt, unsafe { Ref::from_raw(left).cast() }, unsafe { Ref::from_raw(right).cast() }, binders).unwrap());
+        assert!(super::super::terms::expr_eq(rt, l, r, binders).unwrap());
     }
     let left_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     let right_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let moved = FxHashMap::default();
-    assert_eq!(to_expr_moved(rt, left_ctx, right, &moved).unwrap(), to_expr(&mut rt.host, unsafe { Ref::from_raw(left) }).unwrap());
-    assert_eq!(to_expr_moved(rt, right_ctx, left, &moved).unwrap(), to_expr(&mut rt.host, unsafe { Ref::from_raw(right) }).unwrap());
-    dec(left);
-    dec(right);
+    assert_eq!(to_expr_moved(rt, left_ctx, right.borrow().raw(), &moved).unwrap(), to_expr(&mut rt.host, left.borrow()).unwrap());
+    assert_eq!(to_expr_moved(rt, right_ctx, left.borrow().raw(), &moved).unwrap(), to_expr(&mut rt.host, right.borrow()).unwrap());
     // Each context names its own declaration.
     to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
