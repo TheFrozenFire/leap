@@ -4275,7 +4275,9 @@ impl<C: Core> Elab<C> {
             let stx = syntax::to_lean(&mut meta.rt.host, stx);
             inc(stx);
             let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
+            let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command(f, &[stx as u64, array as u64], stx);
+            meta.rt.elab().end_lint_realized(outer);
             meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
             meta.rt.host.linter_time[1] += converted_time.elapsed();
             r

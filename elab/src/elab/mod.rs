@@ -662,6 +662,13 @@ pub struct Elab<C: Core> {
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
+    /// Each realization an asynchronous proof made, in order, and how many of them the frontend linters of the commands
+    /// before took (`lint_realized`).
+    async_log: Vec<Name>,
+    async_linted: usize,
+    /// While a command's frontend linters run: the realizations its asynchronous proofs made. A linter runs Lean code
+    /// in a tactic's `ContextInfo`, the proof's environment, which holds them: Lean's `realizeConst` finds them there.
+    pub(in crate::elab) linter_realized: rustc_hash::FxHashSet<Name>,
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
@@ -973,6 +980,9 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_decls: Default::default(),
             async_realized: Default::default(),
+            async_log: Vec::new(),
+            async_linted: 0,
+            linter_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
             private_realizations: Default::default(),
