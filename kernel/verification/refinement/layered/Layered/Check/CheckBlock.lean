@@ -3,8 +3,9 @@ import Layered.Check.GenerateInnerOk
 /-!
 # Checking an Inductive Block
 
-The steps of `inductive.rs:check_block` around the block's generation: the inductive metadata rows
-that replace the formers' rows once the block is generated.
+The steps of `inductive.rs:check_block` around the block's generation: the recursor names reserved
+for the block's types, and the inductive metadata rows that replace the formers' rows once the block
+is generated.
 -/
 
 set_option autoImplicit false
@@ -111,5 +112,62 @@ theorem install_inductive_metadata_ok {t : term.Terms} {ctx : synthetic.Context}
   exact ⟨hinp, hn, hm, hk, ds, by simpa [sliceRest] using hds, hE2⟩
 
 #print axioms install_inductive_metadata_ok
+
+/-- `inductive::reserved_recursor_names` loop (`inductive.rs:796-802`): each type gets a recursor name,
+interned into the environment, and only the environment changes. -/
+theorem reserved_recursor_names_loop_ok :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = ok out →
+      out.1.val.length = recnames.val.length + (sliceRest iter).length ∧ out.2 = { inp with env := out.2.env } ∧
+      DeclsKept inp.env out.2.env ∧ NamesGrow inp.env out.2.env ∧ NamesKeep inp.env out.2.env ∧
+      NewCells inp.env out.2.env := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    rw [hnil]
+    exact ⟨rfl, rfl, DeclsKept.refl _, NamesGrow.refl _, NamesKeep.refl _, NewCells.refl _⟩
+  | some n =>
+    simp only at h1
+    have hcons : sliceRest iter = n :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hsn
+    obtain ⟨hlen, hout, hk2, hg2, hkeep2, hc2⟩ := ih iter1 { inp with env := e } recnames1 out h3
+    refine ⟨?_, by rw [hout], hk.trans hk2, hg.trans hg2, hkeep.trans hkeep2, hc.trans hkeep hc2 hkeep2⟩
+    rw [hlen, Layered.Nbe.vec_push hpush, hcons]
+    simp only [List.length_append, List.length_cons, List.length_nil]
+    omega
+
+/-- `inductive::reserved_recursor_names` (`inductive.rs:796-802`): one recursor name per type, interned
+into the environment, which keeps the environment invariant; only the environment changes. -/
+theorem reserved_recursor_names_ok {t : term.Terms} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (h : inductive.reserved_recursor_names inp names = ok (recnames, inp')) (hE : EnvOK t inp.env ctx rows) :
+    recnames.val.length = names.val.length ∧ inp' = { inp with env := inp'.env } ∧
+      ArenaExtends inp.env.names inp'.env.names ∧ EnvOK t inp'.env ctx rows := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨hlen, hout, hk, hg, hkeep, hc⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  exact ⟨by simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hlen, hout,
+    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc⟩
+
+#print axioms reserved_recursor_names_ok
 
 end Layered.Check
