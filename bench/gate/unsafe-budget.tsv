@@ -35,7 +35,7 @@ elab/lean-rt/src/prims/uv/tcp.rs	47	92
 elab/lean-rt/src/prims/uv/timer.rs	13	17
 elab/lean-rt/src/prims/uv/udp.rs	31	59
 elab/lean-rt/src/prog.rs	20	56
-elab/lean-rt/src/region.rs	26	25
+elab/lean-rt/src/region.rs	25	25
 elab/lean-rt/src/segv.rs	11	0
 elab/lean-rt/src/tasks/blocking.rs	4	2
 elab/lean-rt/src/tasks/fiber.rs	9	0
