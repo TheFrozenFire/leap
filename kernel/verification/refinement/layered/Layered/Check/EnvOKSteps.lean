@@ -14,7 +14,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-private theorem resolve_live_get (ev : env.Environment) (ctx : synthetic.Context) (text : Str)
+theorem resolve_live_get (ev : env.Environment) (ctx : synthetic.Context) (text : Str)
     (hl : ctx.live = true) :
     synthetic.resolve ev ctx text = (do let o ← nameGet ev text; ok o) := by
   obtain ⟨r, hr⟩ := position_ok text
@@ -23,7 +23,7 @@ private theorem resolve_live_get (ev : env.Environment) (ctx : synthetic.Context
   simp only [hl, ↓reduceIte, env.Environment.impl.name_map, bind_ok, core.option.OptionShared0T.copied]
   rfl
 
-private theorem resolve_dead (ev ev' : env.Environment) (ctx : synthetic.Context) (text : Str)
+theorem resolve_dead (ev ev' : env.Environment) (ctx : synthetic.Context) (text : Str)
     (hl : ctx.live = false) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
   unfold synthetic.resolve
   simp only [hl, Bool.false_eq_true, ↓reduceIte]
