@@ -109,6 +109,9 @@ theorem vec_push_all {α : Type} {v v' : alloc.vec.Vec α} {a : α} (h : alloc.v
 
 /-! ### Reading the records -/
 
+theorem err_ne_ok {α β : Type} {e : β} {x : α} : (core.result.Result.Err e : core.result.Result α β) ≠ .Ok x :=
+  fun h => by cases h
+
 /-- A type record `read_inds` reads (`inductive.rs:641-671`). -/
 def IndRead (inp : parse.Input) (x : inductive.Ind) : Prop := BaseDeclOf inp x.d ∧ x.params.val < 2 ^ 32
 
@@ -144,7 +147,7 @@ theorem read_inds_ok {input input' : parse.Input} {v : json.Value} {inds : alloc
     | (obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
        subst h1
        exact ((read_inds_loop_ok _ _ _ _ _ _ _ _ (by assumption) (by simp [alloc.vec.Vec.new])).2 _ rfl).elim)
-    | cases (Prod.mk.inj (Result.ok_injective h)).1
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
 
 theorem read_ctors_loop_ok :
     ∀ (iter : json.Elements) (input : parse.Input) (d : json.Document) (i : U32)
@@ -176,7 +179,7 @@ theorem read_ctors_ok {input input' : parse.Input} {v : json.Value} {ctors : all
     | (obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
        subst h1
        exact ((read_ctors_loop_ok _ _ _ _ _ _ _ _ (by assumption) (by simp [alloc.vec.Vec.new])).2 _ rfl).elim)
-    | cases (Prod.mk.inj (Result.ok_injective h)).1
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
 
 theorem read_rec_loop_ok (r : json.Value) :
     ∀ (iter : json.Elements) (input : parse.Input) (d : json.Document) (i : U32) (rules : alloc.vec.Vec env.Rule)
@@ -247,7 +250,7 @@ theorem read_recs_ok {input input' : parse.Input} {v : json.Value} {recs : alloc
   all_goals first
     | (cases Result.ok_injective h
        exact ((read_recs_loop_ok _ _ _ _ (by assumption) (by simp [alloc.vec.Vec.new])).2 _ _ rfl).elim)
-    | (cases (Prod.mk.inj (Result.ok_injective h)).1; done)
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
     | (obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
        cases h1
        subst_vars
@@ -270,7 +273,7 @@ theorem add_export_ok {input out : parse.Input} {v : json.Value}
   unfold inductive.add at h
   unwind h
   all_goals first
-    | cases (Prod.mk.inj (Result.ok_injective h)).1
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
     | (have hcb := h
        obtain ⟨rfl, hI⟩ := read_inds_ok (by assumption)
        obtain ⟨rfl, hC⟩ := read_ctors_ok (by assumption)
@@ -337,5 +340,153 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
     exact (hI i0 (List.mem_of_getElem? (by simpa [vec_deref_val] using hi0))).2
 
 #print axioms add_export_block_ok
+
+/-! ### Constant records -/
+
+/-- The declaration a constant record `v` installs (`parse.rs:1141-1205`): what `base_decl` builds with the
+record's kind, a definition's flags replaced by its safety. An axiom has no value; a definition's value is
+the expression of the record's value field, read once for the kind and once for the value; an opaque
+constant or theorem has an expression of the record as its value. -/
+def ConstDecl (inp : parse.Input) (v : json.Value) (d : env.Decl) (value : Option U32) : Prop :=
+  ∃ kind d0, parse.Input.base_decl inp v kind = ok (.Ok d0) ∧
+    ((kind = .Axiom ∧ value = none ∧ d = d0) ∨
+      (∃ e hints x wa wb, kind = .Definition e hints ∧ value = some x ∧
+        parse.Input.expr inp wa = ok (.Ok e) ∧ parse.Input.expr inp wb = ok (.Ok x) ∧
+        json.Value.field v (toStr "value") = ok (.Ok wa) ∧ json.Value.field v (toStr "value") = ok (.Ok wb) ∧
+        ∃ u p, d = { d0 with unsafe_ := u, «partial» := p }) ∨
+      (kind = .Opaque ∧ d = d0 ∧ ∃ x w, value = some x ∧ parse.Input.expr inp w = ok (.Ok x)))
+
+/-- What `constant` does with a record: install a declaration, or add it to its mutual block. -/
+def ConstantArm (inp inp' : parse.Input) (v : json.Value) : Prop :=
+  (∃ d value thm, ConstDecl inp v d value ∧ parse.Input.declaration inp d value thm = ok (.Ok (), inp')) ∨
+  ∃ d all safety, BaseDeclOf inp d ∧ parse.Input.clique_member inp d all safety = ok (.Ok (), inp')
+
+deriving instance DecidableEq for parse.Constant
+
+theorem constant_eq_eval (a b : parse.Constant) :
+    parse.Constant.Insts.CoreCmpPartialEqConstant.eq a b = ok (decide (a = b)) := by
+  cases a <;> cases b <;> simp [parse.Constant.Insts.CoreCmpPartialEqConstant.eq, parse.Constant.read_discriminant]
+
+private theorem constant_axiom_ok {inp inp' : parse.Input} {v : json.Value}
+    (h : parse.Input.constant inp v .Axiom = ok (.Ok (), inp')) : ConstantArm inp inp' v := by
+  unfold parse.Input.constant at h
+  simp only [constant_eq_eval, bind_ok, decide_eq_true_eq] at h
+  unwind h
+  all_goals first
+    | contradiction
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+    | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inl ⟨rfl, rfl, rfl⟩⟩, h⟩
+
+private theorem constant_opaque_ok {inp inp' : parse.Input} {v : json.Value} {c : parse.Constant}
+    (hc : c = .Opaque ∨ c = .Theorem) (h : parse.Input.constant inp v c = ok (.Ok (), inp')) :
+    ConstantArm inp inp' v := by
+  rcases hc with rfl | rfl
+  all_goals
+    unfold parse.Input.constant at h
+    simp only [constant_eq_eval, bind_ok, decide_eq_true_eq] at h
+    unwind h
+  all_goals first
+    | contradiction
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+    | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inr (.inr ⟨rfl, rfl, _, _, rfl, (by assumption)⟩)⟩, h⟩
+
+private theorem constant_definition_ok {inp inp' : parse.Input} {v : json.Value}
+    (h : parse.Input.constant inp v .Definition = ok (.Ok (), inp')) : ConstantArm inp inp' v := by
+  unfold parse.Input.constant at h
+  simp only [constant_eq_eval, bind_ok] at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    have hp : p.1 ≠ .Ok () := by
+      unwind hs
+      all_goals first
+        | (cases Result.ok_injective hs; exact err_ne_ok)
+        | cases Result.ok_injective hs
+    cases Result.ok_injective h
+    exact absurd rfl hp
+  | inl c1 =>
+  have hc1 : c1 = .Definition := by
+    unwind hs
+    all_goals first
+      | (cases Result.ok_injective hs; rfl)
+      | cases Result.ok_injective hs
+  subst hc1
+  simp only at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases s1 with
+  | inr p =>
+    have hp : p.1 ≠ .Ok () := by
+      unwind hs1
+      all_goals first
+        | (cases Result.ok_injective hs1; exact err_ne_ok)
+        | cases Result.ok_injective hs1
+    cases Result.ok_injective h
+    exact absurd rfl hp
+  | inl p =>
+  obtain ⟨c2, kind⟩ := p
+  have hk : c2 = .Definition ∧ ∃ e hints wa, kind = .Definition e hints ∧
+      json.Value.field v (toStr "value") = ok (.Ok wa) ∧ parse.Input.expr inp wa = ok (.Ok e) := by
+    unwind hs1
+    all_goals first
+      | (cases Result.ok_injective hs1; exact ⟨rfl, _, _, _, rfl, (by assumption), (by assumption)⟩)
+      | cases Result.ok_injective hs1
+  obtain ⟨rfl, e, hints, wa, rfl, hfw, hew⟩ := hk
+  unwind h
+  all_goals first
+    | contradiction
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+    | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inr (.inl ⟨_, _, _, _, _, rfl, rfl, hew,
+        (by assumption), hfw, (by assumption), _, _, rfl⟩)⟩, h⟩
+    | (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+       exact .inr ⟨_, _, _, ⟨_, _, (by assumption)⟩, (by assumption)⟩)
+
+/-- `Input::constant` (`parse.rs:1141-1205`). -/
+theorem constant_ok {inp inp' : parse.Input} {v : json.Value} {c : parse.Constant}
+    (h : parse.Input.constant inp v c = ok (.Ok (), inp')) : ConstantArm inp inp' v := by
+  cases c with
+  | Axiom => exact constant_axiom_ok h
+  | Definition => exact constant_definition_ok h
+  | Opaque => exact constant_opaque_ok (.inl rfl) h
+  | Theorem => exact constant_opaque_ok (.inr rfl) h
+
+theorem with_clique_self {inp : parse.Input} {o : Option parse.Clique} (h : inp.clique = o) :
+    { inp with clique := o } = inp := by
+  subst h; rfl
+
+theorem record_loop_ok (v : json.Value) (i : parse.Input) (d : json.Document) (i1 : U32) :
+    ∀ (iter : core.array.iter.IntoIter (Str × parse.Constant) 4#usize) out,
+      parse.Input.record_loop v iter i d i1 = ok out →
+      ∀ inp', out = .inr (.Ok (), inp') → ∃ w, ConstantArm i inp' w := by
+  partial_induct parse.Input.record_loop
+  intro loop ih iter out h inp' hout
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact absurd hout Sum.inl_ne_inr)
+    | exact ih _ _ h _ hout
+    | (subst_vars
+       cases Result.ok_injective h
+       exact ⟨_, constant_ok (by assumption)⟩)
+
+/-- `Input::record` (`parse.rs:1021-1053`): an inductive or quotient record is added and its package
+finished; any other record is a constant. -/
+theorem record_ok {inp inp' : parse.Input} {v : json.Value}
+    (h : parse.Input.record inp v = ok (.Ok (), inp')) :
+    (∃ w r inp1, inductive.add inp w = ok (r, inp1) ∧ parse.Input.finish_package inp1 r = ok (.Ok (), inp')) ∨
+    (∃ w r inp1, quotient.add inp w = ok (r, inp1) ∧ parse.Input.finish_package inp1 r = ok (.Ok (), inp')) ∨
+    ∃ w, ConstantArm inp inp' w := by
+  unfold parse.Input.record at h
+  unwind h
+  all_goals try rw [with_clique_self ‹inp.clique = none›] at *
+  all_goals first
+    | exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+    | (subst_vars
+       exact .inl ⟨_, _, _, (by assumption), h⟩)
+    | (subst_vars
+       exact .inr (.inl ⟨_, _, _, (by assumption), h⟩))
+    | (subst_vars
+       cases Result.ok_injective h
+       exact .inr (.inr (record_loop_ok _ _ _ _ _ _ (by assumption) _ rfl)))
+
+#print axioms constant_ok
 
 end Layered.Check
