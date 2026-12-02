@@ -1,4 +1,5 @@
 import Layered.Builtins.Validate
+import Layered.Check.CheckBlock
 import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
 import Layered.Check.Ctors
