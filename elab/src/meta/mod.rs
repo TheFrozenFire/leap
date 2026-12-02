@@ -1169,9 +1169,17 @@ fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
+pub(super) fn clear_whnf_memo(memo: &mut [(u32, u32, u64, Transparency)]) {
+    memo.fill((0, 0, 0, Transparency::Reducible));
+}
+
 fn empty_infer_memo() -> Box<[(u32, u32, u64, bool)]> {
     // Every field is an integer or a flag, and epoch zero is invalid.
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
+}
+
+fn clear_infer_memo(memo: &mut [(u32, u32, u64, bool)]) {
+    memo.fill((0, 0, 0, false));
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -1999,8 +2007,8 @@ impl Meta {
     fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
-        self.whnf_memo = empty_whnf_memo();
-        self.infer_memo = empty_infer_memo();
+        clear_whnf_memo(&mut self.whnf_memo);
+        clear_infer_memo(&mut self.infer_memo);
         self.zeta_stash = [None, None];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
@@ -3129,7 +3137,7 @@ impl Meta {
             self.caches.matcher.clear();
             self.caches.clear_defeq_per_call();
             self.caches.binding.clear();
-            self.whnf_memo = empty_whnf_memo();
+            clear_whnf_memo(&mut self.whnf_memo);
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -3342,8 +3350,8 @@ impl Meta {
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.caches.infer.clear();
-            self.whnf_memo = empty_whnf_memo();
-            self.infer_memo = empty_infer_memo();
+            clear_whnf_memo(&mut self.whnf_memo);
+            clear_infer_memo(&mut self.infer_memo);
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
@@ -3639,7 +3647,11 @@ impl Meta {
         let stamp = self.view_stamp();
         let state = match self.stashed_views[view as usize].take() {
             Some((at, state)) if at == stamp => state,
-            _ => Box::new(self.fresh_view_state(shared)),
+            Some((_, mut state)) => {
+                self.reset_view_state(&mut state, shared);
+                state
+            }
+            None => Box::new(self.fresh_view_state(shared)),
         };
         let left = self.swap_view_state(state, !shared);
         self.stashed_views[self.view as usize] = Some((stamp, left));
@@ -3670,6 +3682,23 @@ impl Meta {
         ViewState {
             caches: Default::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
             zeta_stash: [None, None], synth: Default::default(), xcache, xcands,
+        }
+    }
+
+    /// Clear a stale `ViewState` in place, reusing its `whnf_memo` and `infer_memo` allocations.
+    fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
+        state.caches = Default::default();
+        clear_whnf_memo(&mut state.whnf_memo);
+        clear_infer_memo(&mut state.infer_memo);
+        state.dq = Default::default();
+        state.zeta_stash = [None, None];
+        state.synth = Default::default();
+        if shared {
+            state.xcache = Default::default();
+            state.xcands = Default::default();
+        } else {
+            state.xcache = self.xcache.environment();
+            state.xcands = self.xcands.environment(self.info.instances.len());
         }
     }
 
