@@ -421,6 +421,9 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       ∀ rows, EnvOK t inp.env ctx rows →
       (∀ c ∈ sliceRest iter, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
       res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
+        (∀ (n : U32) (d : env.Decl), rows n = some d → ((sliceRest iter).foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name
+          (some (ctorRow np c))) rows) n = some d) ∧
         EnvOK t res.2.env ctx ((sliceRest iter).foldl (fun r c => Function.update r c.d.name
           (some (ctorRow np c))) rows) := by
   partial_induct inductive.declare_constructors_loop
@@ -437,7 +440,7 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨rfl, rfl, hE⟩
+    exact ⟨rfl, rfl, fun _ _ h => h, hE⟩
   | some c =>
     simp only at h
     obtain ⟨d, hd, h⟩ := bind_eq_ok h
@@ -456,12 +459,15 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       obtain ⟨hdf, hf⟩ := hcs c (by rw [hcons]; exact List.mem_cons_self)
       have hrow : RowOK t inp.env (ctorRow np c) := RowOK.ctorRow hdf hf
       have hE' := hE.insert hins hrow
-      obtain ⟨-, -, hnames, -⟩ := env_insert_rows hE.table hins
-      obtain ⟨hres, hn2, hE2⟩ := ih iter1 { inp with env := e } res h hok _ hE' (fun c' hc' => by
+      obtain ⟨hnone, -, hnames, -⟩ := env_insert_rows hE.table hins
+      obtain ⟨hres, hn2, hsub2, hE2⟩ := ih iter1 { inp with env := e } res h hok _ hE' (fun c' hc' => by
         obtain ⟨⟨h1, h2, h3⟩, h4⟩ := hcs c' (by rw [hcons]; exact List.mem_cons_of_mem _ hc')
         exact ⟨⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩, h4⟩)
       rw [hcons, List.foldl_cons]
-      exact ⟨by rw [hres], by rw [hn2]; exact hnames, hE2⟩
+      refine ⟨by rw [hres], by rw [hn2]; exact hnames, fun n d hn => hsub2 n d ?_, hE2⟩
+      have hnone' : rows c.d.name = none := hnone
+      have hne : n ≠ c.d.name := fun he => by rw [he, hnone'] at hn; cases hn
+      exact (Function.update_of_ne hne _ rows).trans hn
 
 /-- `inductive::declare_constructors` (`inductive.rs:3002-3013`). -/
 theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input}
@@ -469,6 +475,9 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
     (h : inductive.declare_constructors inp ctors np = ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hcs : ∀ c ∈ ctors.val, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
     inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧
+      (∀ (n : U32) (d : env.Decl), rows n = some d → (ctors.val.foldl
+        (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c))) rows) n
+        = some d) ∧
       EnvOK t inp'.env ctx (ctors.val.foldl (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows) := by
   unfold inductive.declare_constructors at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
@@ -609,6 +618,8 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
       (∀ i ∈ (sliceRest iter.fst).take (sliceRest iter.snd).length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       ∃ ds, List.Forall₂ (IndRow i0.params recursive names result) ((sliceRest iter.fst).zip (sliceRest iter.snd)) ds ∧
+        (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
         EnvOK t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
   partial_induct inductive.declare_checked_inductives_loop
   intro loop ih iter inp out h inp' hout rows hE hres hfs
@@ -623,7 +634,7 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
     have ht : (sliceRest iter.fst).take (sliceRest iter.snd).length = [] := by
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz, ht]
-    exact ⟨rfl, rfl, (fun _ h => by cases h), [], .nil, hE⟩
+    exact ⟨rfl, rfl, (fun _ h => by cases h), [], .nil, (fun _ _ h => h), hE⟩
   · simp only at h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -681,12 +692,17 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
               identity := some a } := ⟨v3, a, hv3v, rfl⟩
         have hrow := RowOK.indRow hrowd (hfs i1 List.mem_cons_self) hres
         have hE' := hE.insert hins hrow
-        obtain ⟨-, -, hnames, -⟩ := env_insert_rows hE.table hins
-        obtain ⟨hinp, hn2, hcs, ds, hds, hE2⟩ := ih iter1 { inp with env := e } _ h inp' rfl _ hE' hres (fun i hi => by
+        obtain ⟨hnone, -, hnames, -⟩ := env_insert_rows hE.table hins
+        obtain ⟨hinp, hn2, hcs, ds, hds, hsub2, hE2⟩ := ih iter1 { inp with env := e } _ h inp' rfl _ hE' hres (fun i hi => by
           obtain ⟨h1, h2, h3⟩ := hfs i (List.mem_cons_of_mem _ hi)
           exact ⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩)
         refine ⟨by rw [hinp], by rw [hn2]; exact hnames, fun i hi => ?_, _ :: ds, by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds,
-          by simpa using hE2⟩
+          fun n d hn => ?_, by simpa using hE2⟩
+        swap
+        · simp only [List.foldl_cons]
+          refine hsub2 n d ?_
+          have hne : n ≠ i1.d.name := fun he => by rw [he] at hn; rw [hn] at hnone; cases hnone
+          rw [Function.update_of_ne hne]; exact hn
         rw [hfst, hsnd] at hi
         simp only [List.length_cons, List.take_succ_cons] at hi
         rcases List.mem_cons.mp hi with rfl | hi
@@ -743,6 +759,8 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
       (∀ i ∈ inds.val.take index_levels.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       ∃ ds, List.Forall₂ (IndRow i0.params recursive names result) (inds.val.zip index_levels.val) ds ∧
+        (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
         EnvOK inp.t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
   unfold inductive.declare_checked_inductives at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -778,9 +796,9 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     have h' := Result.ok_injective h
     simp only [Prod.mk.injEq] at h'
     obtain ⟨-, rfl⟩ := h'
-    obtain ⟨hinp, hn, hcs, ds, hds, hE2⟩ := declare_checked_inductives_loop_ok inds ctors names recursive result hi0 _ inp _
+    obtain ⟨hinp, hn, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_loop_ok inds ctors names recursive result hi0 _ inp _
       hs inp2 rfl rows hE hres (by simpa [sliceRest] using hfs)
-    exact ⟨hinp, hn, hres, by simpa [sliceRest] using hcs, ds, by simpa [sliceRest] using hds, hE2⟩
+    exact ⟨hinp, hn, hres, by simpa [sliceRest] using hcs, ds, by simpa [sliceRest] using hds, hsub, hE2⟩
 
 #print axioms declare_checked_inductives_ok
 

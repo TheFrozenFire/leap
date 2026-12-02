@@ -78,6 +78,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       (∀ i ∈ inds.val.take ils.val.length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
+      (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
       EnvOK ck1.en.t inp1.env synthetic.Context.LIVE (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
   -- the universe parameters
   obtain ⟨hsc, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
@@ -119,13 +121,13 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     have := hq1.outer.env; rw [hev1, hctx1] at this; exact this
   -- the recursive constructors and the formers' rows
   have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
-  obtain ⟨hinp1, hn1, hres1, hcs, ds, hds, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
+  obtain ⟨hinp1, hn1, hres1, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
     (fun i hi => by
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hxN1, hxL1,
     hres, hall, ⟨pqs, hrun⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hres1,
-    by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hE2⟩
+    by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
   rw [hrf] at hrec
   exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
 
