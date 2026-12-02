@@ -1385,7 +1385,7 @@ mod tests {
         let mut g = Graph::default();
         let mut memo = Memo::default();
         let read = |st: &mut Store, env: &Env, g: &mut Graph, memo: &mut Memo| {
-            let mut host = super::super::parsers::Plain { names: &mut st.names, ex: &st.ex, env, ns: &super::super::parsers::TopScope };
+            let mut host = super::super::parsers::PlainStore { st, env, ns: &super::super::parsers::TopScope };
             let mut src = Src::new(&mut host, None);
             Eval::new(&mut src, g, &k, memo).constant(n).unwrap()
         };
