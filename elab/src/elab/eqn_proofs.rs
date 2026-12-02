@@ -102,6 +102,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
             || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.caller_realized.contains(&n));
+        if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() {
+            eprintln!("[realizes] {} found {} async {} branch {} caller {} async_proof {} -> {realizes}", self.m.st_ref().names.display(n), self.m.find(n).is_some(), self.async_realized.contains(&n), self.branch_realized.contains(&n), self.caller_realized.contains(&n), self.async_proof);
+        }
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
