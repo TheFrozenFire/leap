@@ -446,6 +446,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             .collect()
     };
     m.info.plan_views(m.modules.as_ref().expect("the build's modules"), planned_modules.iter().copied());
+    m.modules.as_mut().expect("the build's modules").clear_closures();
     startup_phase("module visibility", &mut phase);
     let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
@@ -577,16 +578,21 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, leap_only });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
+        unsafe extern "C" { fn mi_collect(force: bool); }
+        unsafe { mi_collect(true); }
         if *startup_only { return Some(0); }
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
             recovery::Fork::Parent(code) => return Some(code),
             recovery::Fork::Lane(index) => index,
         };
-        drop(zygote);
+        zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        cx.e.m.info.layer_for_lane();
+        cx.e.m.env.layer_for_lane();
+        if let Some(m) = cx.e.m.modules.as_mut() { m.layer_for_lane(); }
         crate::elab::lean_meta::layer_for_lane(&mut cx.e);
         crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();
@@ -656,7 +662,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             }
         }
         if profiling { profile_module(m, true); }
-        if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
+        if stripe.is_some() && built_module.is_none() && !recovery::in_lane() {
+            crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]);
+        }
         built_module = Some(m.clone());
         let wall_start = std::time::Instant::now();
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
