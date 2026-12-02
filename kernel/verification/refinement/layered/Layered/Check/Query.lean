@@ -415,6 +415,88 @@ theorem open_ok {ck ck' : check.Checker} {es : Slice U32} {n : Usize} {ls bs : a
 
 #print axioms open_ok
 
+theorem rtd_lam_of_cell {nodes : Nat → Option expr_ast.Node} {e t b : U32} {te : RawTerm}
+    (hc : nodes e.val = some (.Lam t b)) (h : RawTermDenotes nodes e te) :
+    ∃ rt rb, te = .lam rt rb ∧ RawTermDenotes nodes t rt ∧ RawTermDenotes nodes b rb := by
+  cases h <;> simp_all
+
+theorem rtd_let_of_cell {nodes : Nat → Option expr_ast.Node} {e t v b : U32} {te : RawTerm}
+    (hc : nodes e.val = some (.Let t v b)) (h : RawTermDenotes nodes e te) :
+    ∃ rt rv rb, te = .letE rt rv rb ∧ RawTermDenotes nodes t rt ∧ RawTermDenotes nodes v rv ∧
+      RawTermDenotes nodes b rb := by
+  cases h <;> simp_all
+
+open Layered.Nbe Layered.Nbe.Physical in
+/-- `open`'s binder steps keep the checker invariants, leave the gadgets alone and give the body and the
+opened locals raw readings in the final term store. -/
+theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {q : Usize}
+    {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
+    (hs : OpenSteps q c ls e k c' ls' body) :
+    ∀ {te : RawTerm} {fs : List RawTerm},
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
+      RawTermDenotes (arenaCell c.en.t.scope.nodes) e te →
+      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) ls.val fs →
+      (ls.val ≠ [] → c.en.locals.val ≠ []) →
+      QuotePost rows G Δ c.en c'.en G ∧ c'.en.«meta».val = [] ∧ c'.gadgets = c.gadgets ∧
+        (ls'.val ≠ [] → c'.en.locals.val ≠ []) ∧
+        ∃ tb fs', RawTermDenotes (arenaCell c'.en.t.scope.nodes) body tb ∧
+          List.Forall₂ (RawTermDenotes (arenaCell c'.en.t.scope.nodes)) ls'.val fs' := by
+  induction hs with
+  | done =>
+    intro te fs hinv ho hmeta he hfs hne
+    exact ⟨QuotePost.refl hinv ho, hmeta, rfl, hne, te, fs, he, hfs⟩
+  | @lamFirst c ls e ty b ty1 t1 x c1 ls1 k c' ls' body _ hidx hty hloc hpush _ ih =>
+    intro te fs hinv ho hmeta he hfs hne
+    have hcell := arena_index_cell ho.store.terms.nodesWF hidx
+    rw [cast_usize_val] at hcell
+    obtain ⟨_, _, rfl, hrt, hrb⟩ := rtd_lam_of_cell hcell he
+    obtain ⟨hp1, hr1⟩ := subst_many_post hF (rows := rows) (values := alloc.vec.Vec.deref ls) hinv ho hmeta
+      (by simpa [alloc.vec.Vec.deref] using hne) hrt (by simpa [alloc.vec.Vec.deref] using hfs) hty
+    obtain ⟨x', -, hl1, hxc, hg1, hp2, hm2⟩ := checker_local_post hF (ck := { c with en := { c.en with t := t1 } }) hp1.inv hp1.outer hmeta hloc
+    have hls1 := vec_push_val hpush
+    have hx2 := hp1.xN.trans hp2.xN
+    obtain ⟨hp3, hm3, hg3, hne3, tb, fs', htb, hfs'⟩ := ih hp2.inv hp2.outer hm2
+      (RawTermDenotes.mono hx2 hrb)
+      (fs := fs ++ [.free x']) (by
+        rw [hls1]
+        exact List.rel_append (hfs.imp (fun _ _ h => RawTermDenotes.mono hx2 h)) (.cons (.free hxc) .nil))
+      (fun _ => by rw [hl1]; simp)
+    exact ⟨(hp1.trans hp2).trans hp3, hm3, hg3.trans hg1, hne3, tb, fs', htb, hfs'⟩
+  | @letFirst c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body _ hidx hty hv1 hloc hpush _ ih =>
+    intro te fs hinv ho hmeta he hfs hne
+    have hcell := arena_index_cell ho.store.terms.nodesWF hidx
+    rw [cast_usize_val] at hcell
+    obtain ⟨_, _, _, rfl, hrt, hrv, hrb⟩ := rtd_let_of_cell hcell he
+    obtain ⟨hp1, hr1⟩ := subst_many_post hF (rows := rows) (values := alloc.vec.Vec.deref ls) hinv ho hmeta
+      (by simpa [alloc.vec.Vec.deref] using hne) hrt (by simpa [alloc.vec.Vec.deref] using hfs) hty
+    obtain ⟨hp1v, hr1v⟩ := subst_many_post hF (rows := rows) (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+      hp1.inv hp1.outer hmeta (by simpa [alloc.vec.Vec.deref] using hne) (RawTermDenotes.mono hp1.xN hrv)
+      (by simpa [alloc.vec.Vec.deref] using hfs.imp (fun _ _ h => RawTermDenotes.mono hp1.xN h)) hv1
+    obtain ⟨x', -, hl1, hxc, hg1, hp2, hm2⟩ := checker_local_post hF (ck := { c with en := { c.en with t := t2 } }) hp1v.inv hp1v.outer hmeta hloc
+    have hls1 := vec_push_val hpush
+    have hx2 := (hp1.xN.trans hp1v.xN).trans hp2.xN
+    obtain ⟨hp3, hm3, hg3, hne3, tb, fs', htb, hfs'⟩ := ih hp2.inv hp2.outer hm2
+      (RawTermDenotes.mono hx2 hrb)
+      (fs := fs ++ [.free x']) (by
+        rw [hls1]
+        exact List.rel_append (hfs.imp (fun _ _ h => RawTermDenotes.mono hx2 h)) (.cons (.free hxc) .nil))
+      (fun _ => by rw [hl1]; simp)
+    exact ⟨((hp1.trans hp1v).trans hp2).trans hp3, hm3, hg3.trans hg1, hne3, tb, fs', htb, hfs'⟩
+  | @lamLater c ls e ty b k c' ls' body _ hidx _ ih =>
+    intro te fs hinv ho hmeta he hfs hne
+    have hcell := arena_index_cell ho.store.terms.nodesWF hidx
+    rw [cast_usize_val] at hcell
+    obtain ⟨_, _, rfl, hrt, hrb⟩ := rtd_lam_of_cell hcell he
+    exact ih hinv ho hmeta hrb hfs hne
+  | @letLater c ls e ty v b k c' ls' body _ hidx _ ih =>
+    intro te fs hinv ho hmeta he hfs hne
+    have hcell := arena_index_cell ho.store.terms.nodesWF hidx
+    rw [cast_usize_val] at hcell
+    obtain ⟨_, _, _, rfl, hrt, hrv, hrb⟩ := rtd_let_of_cell hcell he
+    exact ih hinv ho hmeta hrb hfs hne
+
+#print axioms openSteps_post
+
 /-! ### Reading opened bodies -/
 
 section
