@@ -345,6 +345,7 @@ fn build_session_layout(
         module: module_flags,
         deps,
         unbuildable: FxHashMap::default(),
+        oleans: vec![None; sourceless.len()],
         sourceless,
     })
 }
@@ -546,7 +547,6 @@ impl LspSession {
             .modules
             .iter()
             .zip(&set_data)
-            .filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built)
             .map(|(m, d)| {
                 (
                     m.header.module.clone(),

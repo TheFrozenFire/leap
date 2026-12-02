@@ -250,7 +250,8 @@ impl Stripe {
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
         if !self.restore(cx, k, m, row, verify) { return Install::Stale; }
         held.present[k] = true;
-        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
+        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
+            || row["olean"] == true;
         if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
         Install::Installed
@@ -1087,7 +1088,7 @@ mod tests {
         let stripe = Stripe::lane(dir.clone(), 0, 1);
         let n = 3;
         let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(); n], stock: vec![usize::MAX; n],
-            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n] };
+            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
         let mut lane = Lane::new(&stripe, &layout, &[true; 3], &[false; 3]);
         lane.publish(&stripe, 1, &serde_json::json!({"module": "M1"}));
         assert!(lane.is_published(1));
@@ -1123,7 +1124,7 @@ mod tests {
         let n = 2;
         let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, String::new())]],
             stock: vec![usize::MAX; n], files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0,
-            unbuildable: Default::default(), sourceless: vec![false; n] };
+            unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
         let builder = Stripe::lane(dir.clone(), 0, 2);
         assert!(builder.claim(0));
         builder.publish(0, &serde_json::json!({"module": "M0"}));

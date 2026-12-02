@@ -109,6 +109,22 @@ impl UserCache {
     }
 }
 
+/// Whether the artifact of `entry` is a stand-in of stock's build of the module (converted from its `.olean`).
+pub(crate) fn stand_in(cache: &UserCache, entry: &Entry) -> bool {
+    let path = crate::artifact::path(cache.store(), &entry.artifact);
+    crate::artifact::Artifact::map(&path, &entry.artifact).is_ok_and(|a| a.header.origin == crate::artifact::Origin::StandIn)
+}
+
+/// Whether the artifact of `entry` is leap's own build over leap's own builds: not a stand-in of stock's build of the
+/// module, and none in its import closure (its manifest's `stand_in` marks).
+pub(crate) fn leap_built(cache: &UserCache, entry: &Entry) -> bool {
+    let path = crate::artifact::path(cache.store(), &entry.artifact);
+    crate::artifact::Artifact::map(&path, &entry.artifact).and_then(|a| {
+        let own = a.header.origin != crate::artifact::Origin::StandIn;
+        Ok(own && a.manifest()?.iter().all(|i| !i.stand_in))
+    }).unwrap_or(false)
+}
+
 /// `path` (absolute) relative to the directory `dir` (absolute): `..` for each of `dir`'s components past their common
 /// prefix, then the rest of `path`.
 fn relative(dir: &Path, path: &Path) -> PathBuf {

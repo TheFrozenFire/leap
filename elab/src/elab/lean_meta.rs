@@ -11,6 +11,7 @@ mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;
+pub(crate) mod stock;
 pub(super) use env::State as PreliminaryConstant;
 mod frame;
 mod image_index;
@@ -2964,6 +2965,142 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     Ok(Some(ExportedRegions { entries, ir }))
 }
 
+/// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR).
+pub struct StockFiles {
+    pub olean: Vec<(std::path::PathBuf, u64)>,
+    pub ir: Vec<(std::path::PathBuf, u64)>,
+}
+
+impl StockFiles {
+    /// The files of the module whose `.olean` is `olean`, as the build's trace beside it (`.trace`) lists its outputs:
+    /// each `HASH.EXT` is the file of extension `EXT` beside the `.olean`, which must hash to `HASH`.
+    pub fn of(olean: &std::path::Path) -> Result<StockFiles, String> {
+        let base = olean.with_extension("");
+        let trace = base.with_extension("trace");
+        let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let outputs = &json["outputs"];
+        let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
+            let s = v.as_str().ok_or_else(|| format!("{}: an output that is not a file's hash", trace.display()))?;
+            let (hash, ext) = s.split_once('.').ok_or_else(|| format!("{}: output {s}", trace.display()))?;
+            let hash = u64::from_str_radix(hash, 16).map_err(|_| format!("{}: output {s}", trace.display()))?;
+            Ok((std::path::PathBuf::from(format!("{}.{ext}", base.display())), hash))
+        };
+        let olean = match &outputs["o"] {
+            serde_json::Value::Array(parts) if (1..=3).contains(&parts.len()) => parts.iter().map(file).collect::<Result<Vec<_>, _>>()?,
+            v @ serde_json::Value::String(_) => vec![file(v)?],
+            _ => return Err(format!("{}: no `.olean` outputs", trace.display())),
+        };
+        let ir = match (&outputs["rs"], &outputs["r"]) {
+            (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
+            (sig, ir) => vec![file(sig)?, file(ir)?],
+        };
+        Ok(StockFiles { olean, ir })
+    }
+}
+
+/// The toolchain whose stock files a build takes.
+const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
+    lean_rt::verified::Toolchain { version: "4.35.0", githash: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc" };
+
+/// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
+/// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries and IR
+/// compacted for its artifact, laid out as [`export_stand_in_entries`] lays out a stand-in's.
+pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
+    -> Result<(stock::StockModule, ExportedRegions, StockImages), String>
+{
+    use lean_rt::verified::{Image, Shapes};
+    let read = |files: &[(std::path::PathBuf, u64)]| {
+        let files: Vec<(&std::path::Path, u64)> = files.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+        Image::read(&files, &STOCK_TOOLCHAIN).map_err(|r| r.0)
+    };
+    // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
+    // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
+    let olean: &'static Image = Box::leak(Box::new(read(&files.olean)?));
+    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(Box::leak(Box::new(read(&files.ir)?))) };
+    let ir_root = match ir {
+        Some(ir) => {
+            let root = ir.root(files.ir.len() - 1);
+            Shapes::check::<lean_rt::views::ModuleData>(root).map_err(|e| format!("its IR: {e}"))?;
+            Some(root)
+        }
+        None => None,
+    };
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    let rt = &mut meta.rt;
+    let n = files.olean.len();
+    let mut stock = stock::read(rt, &olean, n, module)?;
+    // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
+    let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i));
+    let ir_data = ir_root.unwrap_or(parts[2]);
+    // SAFETY: checked to be a `ModuleData` (its IR's above, the `.olean`'s by `stock::read`).
+    let ir_view: Ref<'_, lean_rt::views::ModuleData> = unsafe { Ref::from_raw(ir_data).cast() };
+    stock.compiled = ir_view.entries().iter()
+        .any(|pair| lean_rt::name::name_string(pair.fst().raw()) == "Lean.IR.declMapExt" && pair.snd().len() > 0);
+    let (entries_root, ir_root) = env::stock_export(parts, ir_root);
+    // Their entries are the images' objects, persistent: only the arrays made here go.
+    let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));
+    let entries = compact_entries(rt, name, entries_root.0)?;
+    let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.0)?;
+    Ok((stock, ExportedRegions { entries, ir }, StockImages { olean, parts: n }))
+}
+
+/// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
+/// constants are installed ([`StockImages::records`]).
+pub struct StockImages {
+    olean: &'static lean_rt::verified::Image,
+    parts: usize,
+}
+
+impl StockImages {
+    /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
+    /// and whose extension entries are not ([`stock_records`]), begun as its header begins it (`begin_module`).
+    pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {
+        let name = crate::meta::discr::parse_name(&mut e.m.st().names, module);
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        let rt = &mut meta.rt;
+        let current = rt.elab().module;
+        let env = env::environment(rt, current).map_err(|t| t.0)?;
+        let n = self.parts;
+        let levels = [self.olean.root(0), self.olean.root(n.min(2) - 1), self.olean.root(n - 1)];
+        stock_records(rt, env.0, levels, name).map_err(|t| format!("its records: {}", t.0))
+    }
+}
+
+/// The records `TermElab.exportMeta` writes for `module`, known from its stock `.olean` data `levels` (exported, server
+/// and private `ModuleData`, borrowed), made by LeapMeta's `stockModuleRecords` in the lane's environment `env`
+/// (borrowed), which has the module's imports, their initializers run, and the module's constants.
+pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
+    let f = fun(rt, "Leap.stockModuleRecords");
+    let levels = lean_rt::prims::array::mk_array(&levels.map(|l| { inc(l); l }));
+    let name = syntax::lean_name_owned(&mut rt.host, module);
+    // The simp keys of `no_index` theorems run Lean's `MetaM`, whose contexts extend a frame's base: one of its own,
+    // which the engine leaves as it was. A stock module's conversion runs outside any frame.
+    if !rt.host.sync.versions.is_empty() {
+        return lean_rt::interp::trap("a stock module's records inside a native frame");
+    }
+    // The records read the environment and change nothing in it: the frame's metavariables are undone, and an
+    // environment the conversion changed traps.
+    let saved = rt.elab().m.save();
+    let stamp = { let e = rt.elab(); (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
+    let base = state::record_base(rt);
+    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]));
+    rt.host.sync.clear();
+    let e = rt.elab();
+    e.m.restore(saved);
+    let after = (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len());
+    if after != stamp {
+        dec(levels);
+        return lean_rt::interp::trap(format!("a stock module's records changed the environment: {stamp:?} to {after:?}"));
+    }
+    dec(levels);
+    let out = env::est_value(rt, out? as O, "a stock module's records")?;
+    let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
+    dec(out);
+    Ok(lines)
+}
+
 /// The objects reachable from `root` as a compacted region at `module`'s preferred address.
 fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> Result<lean_rt::region::Compacted, String> {
     let hash = blake3::hash(module.as_bytes());
@@ -3043,7 +3180,7 @@ fn core_module(name: &str) -> bool {
 
 /// Whether module `name` comes with the toolchain leap runs: Lean's own and the meta layer's (`LeapMeta`), whose code the
 /// environment's library compiles ahead.
-pub(self) fn toolchain_module(name: &str) -> bool {
+pub(crate) fn toolchain_module(name: &str) -> bool {
     core_module(name) || name.split('.').next() == Some("LeapMeta")
 }
 
@@ -4138,7 +4275,9 @@ impl<C: Core> Elab<C> {
             let stx = syntax::to_lean(&mut meta.rt.host, stx);
             inc(stx);
             let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
+            let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command(f, &[stx as u64, array as u64], stx);
+            meta.rt.elab().end_lint_realized(outer);
             meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
             meta.rt.host.linter_time[1] += converted_time.elapsed();
             r

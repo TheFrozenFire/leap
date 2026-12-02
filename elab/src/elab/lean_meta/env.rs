@@ -6300,22 +6300,27 @@ pub fn stand_in_export<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(O, O
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let stock_ir = rt.host.im.find_ir(module).map_err(|e| format!("{e}"))?;
-    if let Some(ir) = stock_ir {
-        let fields = [parts[0].root, parts[1].root, parts[2].root].map(|r| {
-            let entries = unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) };
-            inc(entries);
-            entries
-        });
-        let ir_entries = unsafe { ctor_get(ir.root, lean_rt::region::module_data::ENTRIES) };
-        inc(ir_entries);
-        Ok((mk(0, &fields, 0), ir_entries))
-    } else {
-        // Legacy stock module: split `Lean.IR.declMapExt` out into `Section::Ir`.
-        let raw_priv = unsafe { ctor_get(parts[2].root, lean_rt::region::module_data::ENTRIES) };
-        let (priv_kept, ir_entries) = split_decl_map_entries(raw_priv);
-        inc(priv_kept);
-        inc(priv_kept);
-        Ok((mk(0, &[priv_kept, priv_kept, priv_kept], 0), ir_entries))
+    Ok(stock_export([parts[0].root, parts[1].root, parts[2].root], stock_ir.map(|ir| ir.root)))
+}
+
+/// The entries of a module of stock's build, from the `ModuleData` of its `.olean` parts `levels` (exported, server,
+/// private) and of its `.ir` (none outside the module system), all borrowed: `(entries_root, ir_root)` as
+/// [`module_export`] lays them out. Without an `.ir`, the IR entries are the private part's `Lean.IR.declMapExt`.
+pub fn stock_export(levels: [O; 3], ir: Option<O>) -> (O, O) {
+    let entries = |r: O| unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) };
+    match ir {
+        Some(ir) => {
+            let fields = levels.map(|r| { let e = entries(r); inc(e); e });
+            let ir_entries = entries(ir);
+            inc(ir_entries);
+            (mk(0, &fields, 0), ir_entries)
+        }
+        None => {
+            let (kept, ir_entries) = split_decl_map_entries(entries(levels[2]));
+            inc(kept);
+            inc(kept);
+            (mk(0, &[kept, kept, kept], 0), ir_entries)
+        }
     }
 }
 
