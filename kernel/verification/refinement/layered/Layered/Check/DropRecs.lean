@@ -198,4 +198,182 @@ theorem rowReadsAsC_drop {L : LogicalWorld} {D : U32 → Prop} {S : Lean.Name �
 
 #print axioms rowReadsAsC_drop
 
+/-- The fixed spellings `g` resolves to a dropped name. -/
+def DroppedSpelling (g : GenContextC) (D : U32 → Prop) (sp : Lean.Name) : Prop := ∃ n, g.resolve sp = some n ∧ D n
+
+/-- The spellings the builtin and literal clauses of `WorldAgreesC` read their support from. -/
+def builtinSpellings : List Lean.Name :=
+  litSpellings ++ [`Nat, `Bool, `Bool.true, `Bool.false, `String]
+
+theorem cFootprint_sub {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 → Prop}
+    (hedge : ∀ n m, CRowEdge W' n m → CRowEdge W n m) {n : U32} (h : CFootprint W' g K n) :
+    CFootprint W g K n := by
+  induction h with
+  | ofKey hk => exact .ofKey hk
+  | ofSpelling hs => exact .ofSpelling hs
+  | step _ he ih => exact .step ih (hedge _ _ he)
+
+/-- `WorldAgreesC` survives a change of rows that drops the names `D` and replaces other rows by rows of
+the same safety and class reading in the smaller table as the old rows read, with the edges of the new
+rows among the old ones. -/
+theorem worldAgreesC_drop {W W' : Layered.Nbe.World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld} {D : U32 → Prop}
+    (hL : WorldAgreesC W g K L)
+    (hnode : W'.node = W.node) (hsrc : W'.srcLevel = W.srcLevel) (hlev : W'.level = W.level)
+    (hnatOp : W'.natOp = W.natOp) (hauth : W'.authorized = W.authorized)
+    (hrel : ∀ n, (D n ∧ W'.decl n = none) ∨ (¬ D n ∧ ((W.decl n = none ∧ W'.decl n = none) ∨
+      ∃ d₀ d, W.decl n = some d₀ ∧ W'.decl n = some d ∧ (d.Safe ↔ d₀.Safe) ∧
+        ∀ occ, L.B.resolve n = some occ → RowReadsAsC L d₀ occ →
+          RowReadsAsC (L.drop D (DroppedSpelling g D)) d occ)))
+    (hcls : ∀ n, ¬ D n → W'.cls n = W.cls n)
+    (hedge : ∀ n m, CRowEdge W' n m → CRowEdge W n m)
+    (hknown : GenKnownMatch W' g)
+    (hnative : ∀ op x y r, NativeResult W' op x y r → NativeResult W op x y r)
+    (hnativeName : ∀ op x y bname cls, NativeResult W' op x y (.neutral (.const bname List.nil cls) List.nil) →
+      ¬ D bname)
+    (hspell : ∀ sp ∈ builtinSpellings, ¬ DroppedSpelling g D sp) :
+    WorldAgreesC W' g K (L.drop D (DroppedSpelling g D)) := by
+  have hS : ∀ sp ∈ litSpellings, ¬ DroppedSpelling g D sp := fun sp hsp =>
+    hspell sp (List.mem_append_left _ hsp)
+  have hres : ∀ n, ¬ D n → (L.drop D (DroppedSpelling g D)).B.resolve n = L.B.resolve n := fun n hn =>
+    drop_resolve (B := L.B) (S := DroppedSpelling g D) hn
+  have hresD : ∀ n occ, (L.drop D (DroppedSpelling g D)).B.resolve n = some occ → ¬ D n ∧ L.B.resolve n = some occ :=
+    fun n occ h => by
+      by_cases hd : D n
+      · simp [LogicalWorld.drop, BindingTable.drop, hd] at h
+      · exact ⟨hd, (hres n hd).symm.trans h⟩
+  have hsup : ∀ sp, ¬ DroppedSpelling g D sp →
+      (L.drop D (DroppedSpelling g D)).B.support sp = L.B.support sp := fun sp hsp => by
+    simp [LogicalWorld.drop, BindingTable.drop, hsp]
+  have hlitC : ∀ {ℓ : Nat} (sp : Lean.Name) (us : List (Level ℓ)), sp ∈ builtinSpellings →
+      litC (L.drop D (DroppedSpelling g D)).E (L.drop D (DroppedSpelling g D)).B sp us = litC L.E L.B sp us :=
+    fun sp us hsp => litC_drop (B := L.B) (D := D) (hspell sp hsp)
+  refine ⟨?_, ?_, ?_, ?_, hknown, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hL.propProjMotiveOK⟩
+  · intro n d occ hd hocc
+    obtain ⟨hnD, hocc'⟩ := hresD n occ hocc
+    rcases hrel n with ⟨hD, -⟩ | ⟨-, ⟨-, hnone⟩ | ⟨d₀, d', hd₀, hd', -, htr⟩⟩
+    · exact absurd hD hnD
+    · rw [hnone] at hd; cases hd
+    · rw [hd'] at hd; cases hd
+      exact htr occ hocc' (hL.declSound n d₀ occ hd₀ hocc')
+  · intro n occ hocc
+    obtain ⟨hnD, hocc'⟩ := hresD n occ hocc
+    obtain ⟨d₀, hd₀, hsafe₀⟩ := hL.resolveSafe n occ hocc'
+    rcases hrel n with ⟨hD, -⟩ | ⟨-, ⟨hnone, -⟩ | ⟨d₁, d', hd₁, hd', hsf, -⟩⟩
+    · exact absurd hD hnD
+    · rw [hnone] at hd₀; cases hd₀
+    · rw [hd₁] at hd₀; cases hd₀
+      exact ⟨d', hd', hsf.mpr hsafe₀⟩
+  · intro n d hfoot hd hsafe
+    rcases hrel n with ⟨-, hnone⟩ | ⟨hnD, ⟨-, hnone⟩ | ⟨d₀, d', hd₀, hd', hsf, -⟩⟩
+    · rw [hnone] at hd; cases hd
+    · rw [hnone] at hd; cases hd
+    · rw [hd'] at hd; cases hd
+      obtain ⟨occ, hocc⟩ := hL.resolvesSafeFoot n d₀ (cFootprint_sub hedge hfoot) hd₀ (hsf.mp hsafe)
+      exact ⟨occ, (hres n hnD).trans hocc⟩
+  · intro sp hsp
+    have hsa := hL.spellingsAgree sp hsp
+    cases hg : g.resolve sp with
+    | none =>
+      rw [hg] at hsa
+      simp only at hsa ⊢
+      rw [hsup sp (fun ⟨n, hn, _⟩ => by rw [hg] at hn; cases hn)]
+      exact hsa
+    | some n =>
+      rw [hg] at hsa
+      simp only at hsa ⊢
+      rcases hrel n with ⟨hD, hnone⟩ | ⟨hnD, ⟨hnone₀, hnone⟩ | ⟨d₀, d', hd₀, hd', hsf, -⟩⟩
+      · rw [hnone]
+        simp [LogicalWorld.drop, BindingTable.drop, DroppedSpelling, hg, hD]
+      · rw [hnone]
+        rw [hnone₀] at hsa
+        rw [hsup sp (fun ⟨m, hm, hmD⟩ => by rw [hg] at hm; cases hm; exact hnD hmD)]
+        exact hsa
+      · rw [hd']
+        rw [hd₀] at hsa
+        have hns : ¬ DroppedSpelling g D sp := fun ⟨m, hm, hmD⟩ => by rw [hg] at hm; cases hm; exact hnD hmD
+        simp only [DeclInfo.Safe] at hsf
+        dsimp only at hsa ⊢
+        split
+        · rename_i hsafe
+          have hsafe₀ := hsf.mp hsafe
+          simp only [hsafe₀, and_self, ↓reduceIte] at hsa
+          obtain ⟨occ, hocc, hsp'⟩ := hsa
+          exact ⟨occ, (hres n hnD).trans hocc, (hsup sp hns).trans hsp'⟩
+        · rename_i hsafe
+          have hsafe₀ : ¬ (d₀.unsafe_ = false ∧ d₀.partial_ = false) := fun h => hsafe (hsf.mpr h)
+          simp only [hsafe₀, ↓reduceIte] at hsa
+          exact (hsup sp hns).trans hsa
+  · intro e nd h
+    rw [hnode] at h
+    exact hL.nodesAgree e nd h
+  · intro e nd h
+    rw [hnode]
+    exact hL.nodesAgreeInv e nd h
+  · intro n d occ ι η sSort c hd hocc hco
+    obtain ⟨hnD, hocc'⟩ := hresD n occ hocc
+    rcases hrel n with ⟨hD, -⟩ | ⟨-, ⟨-, hnone⟩ | ⟨d₀, d', hd₀, hd', -, -⟩⟩
+    · exact absurd hD hnD
+    · rw [hnone] at hd; cases hd
+    · rw [hd'] at hd; cases hd
+      obtain ⟨ind, np, nf, hk⟩ := hL.ctorCoordKind n d₀ occ η sSort c hd₀ hocc' hco
+      have hc := hcls n hnD
+      simp only [World.cls, classOf, hd', hd₀, hk] at hc
+      cases hkd : d.kind <;> rw [hkd] at hc <;> simp at hc
+      · exact ⟨_, _, _, rfl⟩
+      · split at hc <;> [simp at hc; (split at hc <;> [simp at hc; (split at hc <;> simp at hc)])]
+  · intro l u h
+    rw [hsrc] at h
+    exact hL.srcLevelsAgree l u h
+  · intro l u h
+    rw [hlev] at h
+    exact hL.levelsAgree l u h
+  · obtain ⟨h1, h2, h3, h4, h5⟩ := hL.reservedBuiltins
+    have hW : ∀ n d, W'.decl n = some d → d.Safe → ∃ d₀, W.decl n = some d₀ ∧ d₀.Safe := by
+      intro n d hd hs
+      rcases hrel n with ⟨-, hnone⟩ | ⟨-, ⟨-, hnone⟩ | ⟨d₀, d', hd₀, hd', hsf, -⟩⟩
+      · rw [hnone] at hd; cases hd
+      · rw [hnone] at hd; cases hd
+      · rw [hd'] at hd; cases hd; exact ⟨d₀, hd₀, hsf.mp hs⟩
+    have hmem : ∀ sp, sp ∈ [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false, `String,
+        `String.ofList] → sp ∈ builtinSpellings := by
+      intro sp hsp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsp
+      rcases hsp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [builtinSpellings, litSpellings]
+    refine ⟨fun n d hg hd hs => ?_, fun n d hg hd hs => ?_, fun n d hg hd hs => ?_, fun n d hg hd hs => ?_,
+      fun ofL hofL => ?_⟩
+    · obtain ⟨d₀, hd₀, hs₀⟩ := hW n d hd hs
+      obtain ⟨natT, hnat, hk⟩ := h1 n d₀ hg hd₀ hs₀
+      refine ⟨natT, (hlitC `Nat List.nil (hmem _ (by simp))).trans hnat, fun k => ?_⟩
+      obtain ⟨t, ht, htt⟩ := hk k
+      exact ⟨t, (litN_drop hS k).trans ht, htt⟩
+    · obtain ⟨d₀, hd₀, hs₀⟩ := hW n d hd hs
+      obtain ⟨t, ht⟩ := h2 n d₀ hg hd₀ hs₀
+      exact ⟨t, (hlitC `Nat.zero List.nil (hmem _ (by simp))).trans ht⟩
+    · obtain ⟨d₀, hd₀, hs₀⟩ := hW n d hd hs
+      obtain ⟨t, ht⟩ := h3 n d₀ hg hd₀ hs₀
+      exact ⟨t, (hlitC `Nat.succ List.nil (hmem _ (by simp))).trans ht⟩
+    · obtain ⟨d₀, hd₀, hs₀⟩ := hW n d hd hs
+      obtain ⟨boolT, bt, bf, hb, htr, hfl, ht1, ht2⟩ := h4 n d₀ hg hd₀ hs₀
+      exact ⟨boolT, bt, bf, (hlitC `Bool List.nil (hmem _ (by simp))).trans hb,
+        (hlitC `Bool.true List.nil (hmem _ (by simp))).trans htr, (hlitC `Bool.false List.nil (hmem _ (by simp))).trans hfl,
+        ht1, ht2⟩
+    · obtain ⟨strT, A, hstr, hty⟩ :=
+        h5 ofL ((hlitC `String.ofList List.nil (hmem _ (by simp))).symm.trans hofL)
+      exact ⟨strT, A, (hlitC `String List.nil (hmem _ (by simp))).trans hstr, hty⟩
+  · intro cname op x y r occ rc hcl hop hau hnr hocc hco
+    obtain ⟨hnD, hocc'⟩ := hresD cname occ hocc
+    have hcl' : W.ClassIs cname .Definition := by
+      unfold World.ClassIs at hcl ⊢
+      rw [← hcls cname hnD]
+      exact hcl
+    obtain ⟨h', a', b', T, r', hh, ha, hb, hz, hbn, hty⟩ :=
+      hL.nativeSound cname op x y r occ rc hcl' (by rw [← hnatOp]; exact hop) (by rw [← hauth]; exact hau)
+        (hnative op x y r hnr) hocc' hco
+    refine ⟨h', a', b', T, r', hh, (litN_drop hS x).trans ha, (litN_drop hS y).trans hb,
+      fun z hzr => (litN_drop hS z).trans (hz z hzr), fun bname cls hbr => ?_, hty⟩
+    obtain ⟨bocc, brc, hbo, hbc, hbd⟩ := hbn bname cls hbr
+    subst hbr
+    exact ⟨bocc, brc, (hres bname (hnativeName op x y bname cls hnr)).trans hbo, hbc, hbd⟩
+
+#print axioms worldAgreesC_drop
+
 end Layered.Check
