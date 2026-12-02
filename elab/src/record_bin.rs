@@ -589,8 +589,8 @@ mod tests {
     #[test]
     fn deeply_nested_json_value_round_trips_through_binary() {
         let mut names = Names::new();
-        let set = names.str(Name::ANONYMOUS, "grind");
-        let thm = names.str(Name::ANONYMOUS, "deep_grind_pattern");
+        let set = names.str(Name::ANON, "grind");
+        let thm = names.str(Name::ANON, "deep_grind_pattern");
         // Nest deeper than serde_json's default 128-level recursion limit.
         let mut deep = Value::from(0u64);
         for _ in 0..200 {
