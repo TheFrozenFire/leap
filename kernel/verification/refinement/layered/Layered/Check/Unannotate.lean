@@ -375,6 +375,29 @@ theorem GadgetsInv.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs
   let ⟨hu, hb⟩ := h g hg
   ⟨fun n hm => (hu n hm).mono hn hl (fun _ _ h => h), fun n hm => (hb n hm).mono hn hl (fun _ _ h => h)⟩
 
+theorem GadgetsOK.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {g : inductive.Gadgets}
+    (h : GadgetsOK t rows g) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsOK t' rows g :=
+  ⟨fun n hm => (h.1 n hm).mono hn hl (fun _ _ h => h), fun n hm => (h.2 n hm).mono hn hl (fun _ _ h => h)⟩
+
+theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {gs gs' : Option inductive.Gadgets}
+    (h : GadgetsInv t rows gs) (hgs : gs' = gs) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hl : ArenaExtends t.u.levels t'.u.levels) : GadgetsInv t' rows gs' := by
+  subst hgs; exact h.mono hn hl
+
+/-- The gadget set `inductive::unannotated` uses is canonical: the cached one, or the one `Gadgets::find`
+returns over the checker's rows. -/
+theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 → Option env.Decl}
+    (hrows : EnvRows ck.en.env rows) (hwn : InMemoryArenaWF ck.en.t.scope.nodes)
+    (hwl : InMemoryArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hsome : ∀ g0, ck.gadgets = some g0 → g = g0)
+    (hnone : ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) :
+    GadgetsInv ck.en.t rows (some g) := fun g' hg' => by
+  cases Option.some.inj hg'
+  cases hgs : ck.gadgets with
+  | none => exact gadgets_find_ok hrows hwn hwl (hnone hgs)
+  | some g0 => rw [hsome g0 hgs]; exact hg g0 hgs
+
 /-- `inductive::unannotated` keeps the cached gadgets canonical: a cached gadget set is kept, and a
 missing one is found by `Gadgets::find` over the checker's rows. -/
 theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 → Option env.Decl}
@@ -387,11 +410,7 @@ theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 �
         ∃ raw', RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   obtain ⟨g, rfl, hsome, hnone, hun⟩ := unannotated_ok hwn h
-  refine ⟨g, rfl, hsome, fun g' hg' => ?_, hun⟩
-  cases Option.some.inj hg'
-  cases hgs : ck.gadgets with
-  | none => exact gadgets_find_ok hrows hwn hwl (hnone hgs)
-  | some g0 => rw [hsome g0 hgs]; exact hg g0 hgs
+  exact ⟨g, rfl, hsome, gadgets_after hrows hwn hwl hg hsome hnone, hun⟩
 
 #print axioms unannotated_gadgets
 

@@ -184,6 +184,17 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
 
 #print axioms generate_phase1
 
+/-- A continuing checker caches no gadgets. -/
+theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {lb : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
+    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lb = ok ck) : ck.gadgets = none := by
+  unfold check.Checker.continuing at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
 include hF in
 /-- The second phase of `generate_inner` (`inductive.rs:1020-1035`): a checker continuing from the first
 phase's locals over the environment with the formers checks the constructors, which are declared. -/
@@ -235,9 +246,10 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
       hkn1 (fun n ha => hauth _ _ _ _ rows rows1 n ho1.store ho1.levels (by rw [← hctx1]; exact ho1.env) hE1
         (ArenaExtends.refl _) (ArenaExtends.refl _) hsub1 hn1 hmp1 hnk1 (by rw [← hctx1]; exact ha))
       hNR hstr hc2
-  obtain ⟨G3, hq3, hm3, hcerts⟩ := check_ctors_ok hF hEH hcc
+  obtain ⟨G3, hq3, -, hm3, hcerts⟩ := check_ctors_ok hF hEH hcc
     (fun x hx => ⟨hsafe x hx, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2 hm2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps)
+    (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
   have hev3 : ck3.en.env = inp1.env := by rw [hq3.env, hev2]
   have hctx3 : ck3.en.context = synthetic.Context.LIVE := by rw [hq3.context, hctx2]
   have hE3 : EnvOK ck3.en.t inp1.env synthetic.Context.LIVE rows1 := by

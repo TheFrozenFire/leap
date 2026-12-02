@@ -158,6 +158,7 @@ def PosState (c ck' : check.Checker) (rows : U32 → Option env.Decl) : Prop :=
     EnvOK ck'.en.t ck'.en.env ck'.en.context rows ∧
     ArenaExtends c.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends c.en.t.u.levels ck'.en.t.u.levels ∧
     ck'.en.env = c.en.env ∧ ck'.en.context = c.en.context ∧ ck'.en.known = c.en.known ∧
+    (GadgetsInv c.en.t rows c.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
     ∃ added, ck'.en.locals.val = c.en.locals.val ++ added
 
 macro "pos_err" hs:ident h:ident hro:ident : tactic => `(tactic| (
@@ -225,7 +226,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
           have hind := independent_sound hok.terms hr hri
           refine ⟨⟨G, QuotePost.refl hinv ho, hmeta⟩, ⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, ArenaExtends.refl _,
             ArenaExtends.refl _, rfl, rfl,
-            rfl, [], by simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp),
+            rfl, fun hg => hg, [], by simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp),
             fun _ => ⟨havoid, fun x hx i hi => hind x hx i (hx0 _ _ hi)⟩, fun _ _ hs => by cases hs⟩
   | inl _ =>
     simp only at h
@@ -237,6 +238,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
     have hctx1 : ck1.en.context = c.en.context := by rw [hck1]
     have hkn1 : ck1.en.known = c.en.known := by rw [hck1]
     have hloc1 : ck1.en.locals = c.en.locals := by rw [hck1]
+    have hgad1 : ck1.gadgets = c.gadgets := by rw [hck1]
     have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
     have hr1 : RawTermDenotes (arenaCell ck1.en.t.scope.nodes) e raw := hr.mono hx1
     have hx01 : ArenaExtends nodes0 ck1.en.t.scope.nodes := hx0.trans hx1
@@ -267,12 +269,13 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
       | Ok _ =>
         cases Result.ok_injective hs2
         simp only [Aeneas.Std.uncurry_apply_pair] at h
-        obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
+        obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, hsG, added, hadded⟩,
             raw', ps, hsteps, hfresh, hnone, hsome⟩ :=
           ih _ _ _ _ _ h o hro (henv1.trans hev) (hctx1.trans hcx) hok1 hlw1 hinst1 hE1 hx01 G Δ
             (hinv1.1.with_budget bud) (hinv1.2.1.with_budget bud) hinv1.2.2 raw1 hraw1
         refine ⟨⟨GR, (hq1.1.with_budget bud).trans hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hx1.trans hsx, hl1.trans hsl, hsenv.trans henv1, hsctx.trans hctx1,
-          hskn.trans hkn1, added, by rw [hadded]; change ck1.en.locals.val ++ _ = _; rw [hloc1]⟩,
+          hskn.trans hkn1, fun hg => hsG (hg.of_eq hgad1 hx1 hl1 : GadgetsInv ck1.en.t rows ck1.gadgets), added,
+          by rw [hadded]; change ck1.en.locals.val ++ _ = _; rw [hloc1]⟩,
           raw', ps, .expose (hstep.mono hsx hsl) hsteps, fun k hk => ?_, hnone, hsome⟩
         rw [hfresh k hk]; change ck1.en.locals.val.length + k = _; rw [hloc1]
     | none =>
@@ -306,7 +309,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
             simp only at hs2
             obtain ⟨⟨a1, ckg⟩, hun, hs2⟩ := bind_eq_ok hs2
             simp only [Aeneas.Std.uncurry_apply_pair] at hs2
-            obtain ⟨g, rfl, -, -, hunr⟩ := unannotated_ok hok1.terms.nodesWF hun
+            obtain ⟨g, rfl, hsomeg, hnoneg, hunr⟩ := unannotated_ok hok1.terms.nodesWF hun
             obtain ⟨A1, hA1, hUn⟩ := hunr ra hra
             obtain ⟨⟨r1, ck2⟩, hcl, hs2⟩ := bind_eq_ok hs2
             simp only [Aeneas.Std.uncurry_apply_pair] at hs2
@@ -317,7 +320,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               cases hro
             | Ok val =>
-              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, -, G2, hq2, hmeta2, -⟩ :=
+              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, hgad2, G2, hq2, hmeta2, -⟩ :=
                 checked_local_ok hF (ck := { ck1 with gadgets := some g }) hinv1.1 hinv1.2.1 hinv1.2.2 hcl
               obtain ⟨xs1, hpush, hs2⟩ := bind_eq_ok hs2
               have hxs1 := Layered.Nbe.vec_push hpush
@@ -354,7 +357,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
                     rw [this] at hnil
                     simp at hnil)
                 exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
-              obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
+              obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, hsG, added, hadded⟩,
                   raw', ps, hsteps, hfresh, hnone, hsome⟩ :=
                 ih _ _ _ _ _ h o hro (henv2.trans (henv1.trans hev)) (hctx2.trans (hctx1.trans hcx)) hok3 hlw3
                   hinst3 hE3 (hx01.trans hx13) G2 Δ hinv3.1 hinv3.2.1 hmeta2 _ hsubraw
@@ -370,7 +373,10 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               refine ⟨⟨GR, hq1.1.trans (hq2.trans (hinv3.2.2.trans hqR)), hmR⟩,
                 ⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
                 hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1),
-                hskn.trans (hkn2.trans hkn1), _, hlocs⟩,
+                hskn.trans (hkn2.trans hkn1),
+                fun hg => hsG ((gadgets_after (by rw [henv1, hev]; exact hE1.table) hok1.terms.nodesWF hlw1.mem
+                  (hg.of_eq hgad1 hx1 hl1) hsomeg hnoneg).of_eq hgad2 hx13 hl13 : GadgetsInv t3 rows ck2.gadgets),
+                _, hlocs⟩,
                 raw', (x, A1) :: ps, .peel havoidA (fun y hy i hi => hindA y hy i (hx01 _ _ hi)) ⟨_, _, hUn⟩ hsteps,
                 fun k hk => ?_, hnone, fun e' xs' hs => ?_⟩
               · cases k with
@@ -423,7 +429,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               Slice.ext _ _ (by rw [hns]; simp [alloc.vec.Vec.deref, hnames])
             rw [hnsEq, henv1, hctx1, hev, hcx] at havoid
             refine ⟨⟨G, hq1.1, hq1.2⟩, ⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1,
-              hx1, hl1, henv1, hctx1, hkn1,
+              hx1, hl1, henv1, hctx1, hkn1, fun hg => hg.of_eq hgad1 hx1 hl1,
               [], by rw [hloc1]; simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp), fun hn => by simp at hn,
               fun e' xs' hs => ?_⟩
             cases hs
