@@ -388,6 +388,51 @@ theorem generate_nested_flat {input out : parse.Input} {inds : Slice inductive.I
   obtain ⟨⟨rfl, rfl, rfl, hnn, rfl, rfl⟩, rfl⟩ := h6
   exact ⟨by rw [← hnn], generate_ok hgen⟩
 
+/-- `inductive::generate_nested` (`inductive.rs:2886-2900`) with supplied recursors only adds a check of the
+nested count, so an accepted run is the run with generated recursors. -/
+theorem generate_nested_export {input out : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {recnames : Slice U32} {records : inductive.BlockRecords}
+    {x : alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32}
+    (h : inductive.generate_nested input inds ctors recnames records = ok (.Ok x, out)) :
+    inductive.generate_nested input inds ctors recnames .Generated = ok (.Ok x, out) := by
+  cases records with
+  | Generated => exact h
+  | Export recs =>
+  unfold inductive.generate_nested at h ⊢
+  obtain ⟨⟨r, i1⟩, hr, h⟩ := bind_eq_ok h
+  rw [hr, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok nst =>
+  simp only at h ⊢
+  obtain ⟨⟨r1, n1, i2⟩, hr1, h⟩ := bind_eq_ok h
+  rw [hr1, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+  simp only at h ⊢
+  obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+  rw [hr2, bind_ok]
+  cases r2 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+  simp only at h ⊢
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  rw [bind_ok]
+  cases s with
+  | inl u =>
+    cases u
+    exact h
+  | inr p =>
+    unwind hs
+    all_goals first
+      | (cases Result.ok_injective hs
+         simp only at h
+         cases (Prod.mk.inj (Result.ok_injective h)).1)
+      | cases Result.ok_injective hs
+
 /-- Every live engine over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
 which the store `s` satisfies the store invariant in the engine's world. -/
 def StoreInvAt (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe.Store) : Prop :=
