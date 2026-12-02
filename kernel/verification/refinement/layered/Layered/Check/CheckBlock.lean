@@ -400,6 +400,25 @@ def PinD2At (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) : Prop :=
   ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = synthetic.Context.LIVE → en.known = kn →
     PinD2StringFallback (engineWorld en)
 
+/-- The string fallback pin reads the environment only through its declarations. -/
+theorem PinD2At.env_congr {t : term.Terms} {ev ev' : env.Environment} {kn : nbe.Known} (h : PinD2At t ev kn)
+    (hc : ev'.checking_cache = ev.checking_cache) (hd : ev'.decls = ev.decls) (hn : ev'.names = ev.names) :
+    PinD2At t ev' kn := by
+  intro en ht hev hctx hkn
+  have hfun : nbe.View.decl (engineView en) = nbe.View.decl (engineView { en with env := ev }) :=
+    funext fun m => view_decl_congr (vw := engineView { en with env := ev }) (vw' := engineView en)
+      (by simp only [engineView, hev, hc]) (by simp only [engineView, hev, hd]) (by simp only [engineView, hev, hn]) m
+  have hdec : (engineWorld en).decl = (engineWorld { en with env := ev }).decl := by
+    simp only [engineWorld]
+    rw [hfun]
+  have h0 := h { en with env := ev } ht rfl hctx hkn
+  intro n hK
+  have hK' : (engineWorld { en with env := ev }).Known (engineWorld { en with env := ev }).known.string n := by
+    obtain ⟨h1, h2⟩ := hK
+    exact ⟨h1, by rw [← hdec]; exact h2⟩
+  obtain ⟨d, hd', hrest⟩ := h0 n hK'
+  exact ⟨d, by rw [hdec]; exact hd', hrest⟩
+
 /-- The nested pass of `generate_nested` on a block it finds no nested occurrence in
 (`inductive.rs:2120-2170`): `Nested::new` opens the block's parameters in a checker over the input and
 `replace_ctors` rebuilds the constructors' types, so only the terms, which grow and keep their
