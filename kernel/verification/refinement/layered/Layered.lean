@@ -29,6 +29,7 @@ import Layered.Check.NestedRestore
 import Layered.Check.ParseSoundness
 import Layered.Check.Query
 import Layered.Check.QueryRead
+import Layered.Check.QueryReclose
 import Layered.Check.QuoteMotive
 import Layered.Check.QuoteSound
 import Layered.Check.RecursorClosed
