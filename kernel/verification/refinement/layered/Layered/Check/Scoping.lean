@@ -11,7 +11,7 @@ outside all binders.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms Layered.Terms Layered.Nbe
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
@@ -315,5 +315,62 @@ theorem CleanTerm.mono_nodes {W W' : World} {S_new : U32 → Bool} {F_ok : Nat �
 end
 
 #print axioms CleanTerm.mono_nodes
+
+/-! ### Cleanliness without new names -/
+
+theorem stringKnownClean_none (W : World) : StringKnownClean W (fun _ => false) :=
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+
+theorem knownClean_none (W : World) : KnownClean W (fun _ => false) :=
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+
+/-- Without new names, a term is clean when its free variables are allowed. -/
+theorem cleanTerm_none_iff {W : World} {F_ok : Nat → Prop} {e : U32} :
+    CleanTerm W (fun _ => false) F_ok e ↔ ∀ i, CTermFrees W.node e i → F_ok i :=
+  ⟨fun h => h.2.1, fun h => ⟨fun _ _ => rfl, h, fun _ => stringKnownClean_none W⟩⟩
+
+theorem noFrees_of_closed {en : nbe.Engine} {e : U32} (hc : TermClosed en.t e) :
+    ∀ i, ¬ CTermFrees (engineWorld en).node e i := by
+  obtain ⟨raw, hr, h0⟩ := hc
+  exact (freeBound_zero_iff_noFrees (fun _ => rfl) hr).mp h0
+
+/-- The world of an engine whose rows are closed is closed under its own rows without new names. -/
+theorem worldSubClosed_engine {en : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (hE : EnvOK en.t en.env ctx rows) : WorldSubClosed (engineWorld en) (engineWorld en) (fun _ => false) where
+  node_eq := rfl
+  srcLevel_eq := rfl
+  level_eq := rfl
+  known_eq := rfl
+  natOp_eq := rfl
+  authorized_eq := rfl
+  decl_clean := fun _ _ => rfl
+  decl_new := fun _ h => by cases h
+  row_closed := fun _ _ _ _ _ => rfl
+  decl_ty_clean := fun n d hd => by
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
+    exact cleanTerm_none_iff.mpr fun i hi => (noFrees_of_closed (hE.tyClosed n d' hr) i hi).elim
+  decl_def_clean := fun n d val hints hd _ hk => by
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
+    exact cleanTerm_none_iff.mpr fun i hi => (noFrees_of_closed (hE.valueClosed n d' val hints hr hk) i hi).elim
+  decl_rec_clean := fun n d np ni nm nmin rules k ind r hd hk hm => by
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
+    exact cleanTerm_none_iff.mpr fun i hi =>
+      (noFrees_of_closed (hE.rhsClosed n d' np ni nm nmin rules k ind r hr hk hm) i hi).elim
+
+/-- The locals of context `c` in `T` whose indices are allowed have clean types and values. -/
+def LocalsClean (W : World) (T : LocalTable) (c : Nat) (F_ok : Nat → Prop) : Prop :=
+  ∀ lid l, T c lid = some l → F_ok l.index →
+    CleanVal W (fun _ => false) F_ok l.ty ∧ ∀ e, l.value = some e → CleanTerm W (fun _ => false) F_ok e
+
+/-- A replayed judgment on clean inputs has clean outputs. -/
+theorem clean_out {W : World} {T : LocalTable} {Δ : Ctx} {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W W (fun _ => false)) (hL : LocalsClean W T Δ.context F_ok) {f : Form}
+    (h : Replays W T Δ f) (hin : CleanInputs W (fun _ => false) F_ok f) : CleanOutputs W (fun _ => false) F_ok f :=
+  (replays_strengthen_stage1 (T₀ := fun c lid => (T c lid).map (maskLocal W (fun _ => false) F_ok)) hSub
+    (knownClean_none W) ⟨fun lid l hl _ => by simp [hl], fun lid l hl hf => (hL lid l hl hf).1,
+      fun lid l e hl hf hv => (hL lid l hl hf).2 e hv⟩ h hin).1
+
+#print axioms worldSubClosed_engine
+#print axioms clean_out
 
 end Layered.Check
