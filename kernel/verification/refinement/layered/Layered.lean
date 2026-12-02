@@ -28,6 +28,7 @@ import Layered.Check.NativeFrame
 import Layered.Check.NestedRestore
 import Layered.Check.ParseSoundness
 import Layered.Check.Query
+import Layered.Check.QuoteMotive
 import Layered.Check.RecursorClosed
 import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
