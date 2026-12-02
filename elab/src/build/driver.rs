@@ -590,7 +590,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::instr::after_fork();
         // Rust allocations from fresh mimalloc pages of the lane's own: allocating into partially-free zygote pages
         // CoWs live zygote objects sharing the same 64 KiB page.
-        crate::switch_lane_allocator_after_fork();
+        unsafe extern "C" { fn leap_lane_allocator_after_fork(); }
+        unsafe { leap_lane_allocator_after_fork(); }
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
         cx.e.m.info.layer_for_lane();
