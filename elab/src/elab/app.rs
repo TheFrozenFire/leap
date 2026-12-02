@@ -182,6 +182,9 @@ pub(crate) struct TaskTerm {
     save_rec_app_syntax: bool,
     suppress_elab_errors: bool,
     pattern_refinement: Option<(usize, Vec<usize>)>,
+    /// The command's asynchronous realizations its frontend linters find (`Elab::linter_realized`): a linter's snapshot
+    /// task, which runs after the command, keeps the set of the linters' run that forked it.
+    linter_realized: rustc_hash::FxHashSet<Name>,
 }
 
 /// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
@@ -728,6 +731,7 @@ impl<C: Core> Elab<C> {
             save_rec_app_syntax: self.save_rec_app_syntax,
             suppress_elab_errors: self.suppress_elab_errors,
             pattern_refinement: self.pattern_refinement.clone(),
+            linter_realized: self.linter_realized.clone(),
         }
     }
 
@@ -738,7 +742,7 @@ impl<C: Core> Elab<C> {
         fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
             may_postpone, err_to_sorry, check_deprecated, tactic_recover, heed_elab_as_elim, depth, discarding_errors,
             term_reader, auto_bound, auto_bound_forbidden, in_pattern, holes_as_synthetic_opaque, ignore_tc_failures,
-            save_rec_app_syntax, suppress_elab_errors, pattern_refinement);
+            save_rec_app_syntax, suppress_elab_errors, pattern_refinement, linter_realized);
         swap(&mut self.let_recs_to_lift, &mut t.let_recs);
     }
 
