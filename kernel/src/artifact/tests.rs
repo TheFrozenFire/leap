@@ -555,11 +555,15 @@ fn generated_names_relocate_independently_of_submitted_names() {
     replayed.enter_module(2, "Consumer", &[1]).unwrap();
     let display = replayed.env.name("Witness");
     let former = replayed.visible_constant(display);
-    let constructor = replayed.env.name("Witness.intro");
+    let constructor_display = replayed.env.name("Witness.intro");
+    let constructor = replayed.visible_constant(constructor_display);
+    let pre_existing = replayed.env.name("Witness.rec_1");
     let recursor = replayed.env.name("Witness.rec");
     let recursor = replayed.visible_constant(recursor);
     assert_ne!(former, display);
     assert_eq!(recursor, replayed.env.str_name(former, "rec"));
+    assert_eq!(constructor, replayed.env.str_name(former, "intro"));
+    assert_eq!(replayed.visible_constant(pre_existing), pre_existing);
     assert!(
         matches!(replayed.env.get(constructor).unwrap().kind, Kind::Constructor { induct, .. } if induct == former)
     );

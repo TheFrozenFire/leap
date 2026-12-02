@@ -270,7 +270,8 @@ fn generated_names_of_a_copied_type_resolve_per_view() {
     let Kind::Recursor { minors, rules, .. } = &input.env.get(copied).unwrap().kind else { panic!("a recursor") };
     assert_eq!((*minors, rules.len()), (2, 2));
     let copied_mk = resolved(&mut input, 4, &[1], mk);
-    assert_eq!(input.env.names()[copied_mk as usize].as_ref(), "T.mk._leap_copy.#1");
+    assert_eq!(input.env.names()[copied_mk as usize].as_ref(), "T._leap_copy.#1.mk");
+    assert_eq!(input.display_name(copied_mk), mk);
     assert_eq!(resolved(&mut input, 5, &[0], mk), mk);
 }
 
@@ -962,4 +963,98 @@ fn a_rollback_or_an_ownership_starts_a_context_generation() {
     }
     drop(env);
     b.input.env.retire_snapshot(env_lease);
+}
+
+/// Constructors of a copied inductive stay inside the copied inductive's namespace (whether or not
+/// the constructor display name also collides with a hidden declaration), so a later inductive can
+/// nest the copied inductive without failing `replace_prefix`.
+#[test]
+fn copied_inductive_can_be_nested() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    // Module 0 declares `Box : Type → Type` with constructor `Box.mk`.
+    module(&mut input, 0, &[], |input| {
+        let one = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(one));
+        let box_name = input.env.name("Box");
+        let box_mk = input.env.str_name(box_name, "mk");
+        let box_name = input.declaration_name(box_name);
+        let box_mk = input.declaration_name(box_mk);
+        let box_ty = input.t.node(Node::Pi(type0, type0));
+        let b0 = input.t.node(Node::Bound(0));
+        let box_c = input.t.constant(box_name, &[]);
+        let box_a = input.t.app(box_c, b0);
+        let mk_ty = input.t.node(Node::Pi(type0, box_a));
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: box_name, params: vec![], ty: box_ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: box_mk, params: vec![], ty: mk_ty },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()
+    })
+    .unwrap();
+    // Module 1 (not importing 0) declares its own `Box` with constructors `Box.mk` (colliding) and
+    // `Box.val` (non-colliding), then declares `Tree` nesting `Box Tree`.
+    module(&mut input, 1, &[], |input| {
+        let one = input.t.succ(0);
+        let type0 = input.t.node(Node::Sort(one));
+        let box_disp = input.env.name("Box");
+        let mk_disp = input.env.str_name(box_disp, "mk");
+        let val_disp = input.env.str_name(box_disp, "val");
+        let box_name = input.declaration_name(box_disp);
+        let box_mk = input.declaration_name(mk_disp);
+        let box_val = input.declaration_name(val_disp);
+        assert_eq!(input.env.names()[box_name as usize].as_ref(), "Box._leap_copy.#1");
+        assert_eq!(input.env.names()[box_mk as usize].as_ref(), "Box._leap_copy.#1.mk");
+        assert_eq!(input.env.names()[box_val as usize].as_ref(), "Box._leap_copy.#1.val");
+        let box_ty = input.t.node(Node::Pi(type0, type0));
+        let b0 = input.t.node(Node::Bound(0));
+        let b1 = input.t.node(Node::Bound(1));
+        let box_c = input.t.constant(box_name, &[]);
+        let box_a0 = input.t.app(box_c, b0);
+        let box_a1 = input.t.app(box_c, b1);
+        let mk_ty = input.t.node(Node::Pi(type0, box_a0));
+        let val_inner = input.t.node(Node::Pi(b0, box_a1));
+        let val_ty = input.t.node(Node::Pi(type0, val_inner));
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: box_name, params: vec![], ty: box_ty },
+                indices: 0,
+                constructors: vec![
+                    Constructor { signature: Signature { name: box_mk, params: vec![], ty: mk_ty }, fields: 0, unsafe_: false },
+                    Constructor { signature: Signature { name: box_val, params: vec![], ty: val_ty }, fields: 1, unsafe_: false },
+                ],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()?;
+        let tree_name = input.env.name("Tree");
+        let node_name = input.env.str_name(tree_name, "node");
+        let tree_c = input.t.constant(tree_name, &[]);
+        let box_tree = input.t.app(box_c, tree_c);
+        let node_ty = input.t.node(Node::Pi(box_tree, tree_c));
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: tree_name, params: vec![], ty: type0 },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: node_name, params: vec![], ty: node_ty },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        }))?;
+        input.flush()
+    })
+    .unwrap();
 }

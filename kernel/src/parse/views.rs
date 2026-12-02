@@ -670,23 +670,73 @@ impl Input {
         }
         // A package registers its generated recursor names also when it omits a recursor, so a hidden block's
         // reserved name gets a copy like a hidden declaration's.
-        let exact = if self.env.taken(n) { self.views.visible(n) } else { !(protect && crate::synthetic::is_protected(&self.env, n)) };
+        if self.env.taken(n) && self.views.visible(n) {
+            return n;
+        }
+        let relocated = self.minted_prefix(n);
+        let exact = relocated.is_none()
+            && !self.env.taken(n)
+            && !(protect && crate::synthetic::is_protected(&self.env, n));
         if exact {
             return n;
         }
-        let marker = self.env.str_name(n, COPY);
-        let mut k: u32 = 1;
-        let copy = loop {
-            let copy = self.env.num_name(marker, k.into());
-            if !self.env.decls().contains_key(&copy) && !self.views.minted.contains_key(&copy) {
-                break copy;
+        let copy = match relocated {
+            Some(candidate)
+                if !self.env.taken(candidate) && !self.views.minted.contains_key(&candidate) =>
+            {
+                candidate
             }
-            k += 1;
+            _ => {
+                let base = relocated.unwrap_or(n);
+                let marker = self.env.str_name(base, COPY);
+                let mut k: u32 = 1;
+                loop {
+                    let copy = self.env.num_name(marker, k.into());
+                    if !self.env.taken(copy) && !self.views.minted.contains_key(&copy) {
+                        break copy;
+                    }
+                    k += 1;
+                }
+            }
         };
         self.views.minted.insert(copy, n);
         self.views.local.insert(n, copy);
         self.views.generation += 1;
         copy
+    }
+    /// If a proper prefix of `n` was minted as a copy in the current view, return `n` with its
+    /// longest such prefix replaced by that copy (so constructors of a copied inductive stay inside
+    /// its namespace, as nested inductive specialization requires).
+    fn minted_prefix(&mut self, n: Name) -> Option<Name> {
+        if self.views.minted.len() == 0 {
+            return None;
+        }
+        self.relocate_minted_prefix(n)
+    }
+    fn relocate_minted_prefix(&mut self, n: Name) -> Option<Name> {
+        match self.env.name_key(n).clone() {
+            NameKey::Root => None,
+            NameKey::Str(pre, s) => {
+                let relocated_pre = if let Some(&copy) = self.views.local.get(&pre)
+                    && self.views.minted.contains_key(&copy)
+                {
+                    copy
+                } else {
+                    self.relocate_minted_prefix(pre)?
+                };
+                Some(self.env.str_name(relocated_pre, &s))
+            }
+            NameKey::Num(pre, i) => {
+                let relocated_pre = if let Some(&copy) = self.views.local.get(&pre)
+                    && self.views.minted.contains_key(&copy)
+                {
+                    copy
+                } else {
+                    self.relocate_minted_prefix(pre)?
+                };
+                Some(self.env.num_name(relocated_pre, i))
+            }
+        }
     }
     /// The installed declaration spelling `text` names in the current view (`synthetic`): the declaration spelled
     /// exactly so, when the view sees it and routes the spelling to it. A copy is never a builtin, so a view routing
