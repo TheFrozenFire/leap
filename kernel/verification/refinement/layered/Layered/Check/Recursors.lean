@@ -367,4 +367,192 @@ theorem index_locals_loop_ok :
         obtain ⟨rfl, rfl⟩ := h'
         exact ⟨G1, [], hq1, hm1, by simpa using hopen.grow hq1.xN hq1.locals, fun _ hq => by cases hq⟩
 
+/-! ### Motives -/
+
+include hF in
+/-- `inductive::motive_info` (`inductive.rs:1492-1517`): an accepted call opens, after the block's
+parameters, the indices of a family as fresh locals, then its major premise at the family applied to
+the parameters and indices, then the motive at the Π type of the major premise and indices into the
+elimination sort. -/
+theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : inductive.Ind}
+    {params levels : Slice U32} {elim : U32} {info : inductive.Info}
+    (h : inductive.motive_info ck i params levels elim = ok (.Ok info, ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hty : i.d.ty.val < arenaLen ck.en.t.scope.nodes) {pqs : List (U32 × RawTerm)}
+    (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs) :
+    ∃ G' qs, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+      OpenedRun ck'.en.t.scope.nodes ck'.en.locals (info.indices.val ++ [info.major, info.motive]) qs ∧
+      ∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val := by
+  unfold inductive.motive_info at h
+  obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+  unfold inductive.instantiate_pis SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hip
+  obtain ⟨iter, hiter, hip⟩ := bind_eq_ok hip
+  cases Result.ok_injective hiter
+  obtain ⟨G1, hq1, hm1, hval⟩ := instantiate_pis_loop_ok hF _ _ _ _ hip _ _ rfl G Δ hinv ho hmeta hty
+    (fun p hp => by
+      simp only [sliceRest, List.drop_zero] at hp
+      obtain ⟨q, hq⟩ := forall₂_mem_left hps hp
+      exact ⟨q, hq⟩)
+  obtain ⟨⟨r1, ck2⟩, hil, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val1 =>
+  unfold inductive.index_locals at hil
+  obtain ⟨G2, qsI, hq2, hm2, hrunI, hfreshI⟩ := index_locals_loop_ok hF _ _ _ _ _ _ hil _ _ rfl G1 Δ hq1.inv
+    hq1.outer hm1 hval [] ⟨.nil, .nil⟩
+  simp only [List.nil_append] at hrunI
+  try simp only at h
+  split at h
+  · unwind h
+    all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨cf, t⟩, hcf, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨it, t1⟩, hit, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨it1, t2⟩, hit1, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨r2, ck3⟩, hcl3, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r2 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val2 =>
+  have hq12 := hq1.trans hq2
+  have hpsK : List.Forall₂ (VarOK ck2.en.t.scope.nodes ck2.en.locals) params.val pqs :=
+    hps.imp (fun _ _ hv => hv.grow hq12.xN hq12.locals)
+  obtain ⟨hqC, hrC⟩ := constant_post hF hq2.inv hq2.outer hcf
+  have hpsC : List.Forall₂ (VarOK t.scope.nodes ck2.en.locals) params.val pqs :=
+    hpsK.imp (fun _ _ hv => hv.grow hqC.xN ⟨[], by simp⟩)
+  have hnonP : params.val ≠ [] → ck2.en.locals.val ≠ [] := fun hne hnil => by
+    obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨q, hq⟩ := forall₂_mem_left hpsK (by rw [hp]; exact List.mem_cons_self)
+    have := hq.lt_len
+    rw [hnil] at this
+    simp at this
+  obtain ⟨hqA1, hrA1⟩ := apps_post hF (en := { ck2.en with t := t }) hqC.inv hqC.outer (by rw [hqC.meta]; exact hm2)
+    hnonP hrC (varOK_args hpsC) hit
+  have hrunI1 : OpenedRun t1.scope.nodes ck2.en.locals val1.val qsI :=
+    hrunI.grow (hqC.xN.trans hqA1.xN) ⟨[], by simp⟩
+  have hnonI : (alloc.vec.Vec.deref val1).val ≠ [] → ck2.en.locals.val ≠ [] := fun hne hnil => by
+    have hne' : val1.val ≠ [] := by simpa [alloc.vec.Vec.deref] using hne
+    obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne'
+    obtain ⟨q, hq⟩ := forall₂_mem_left hrunI1.1 (by rw [hp]; exact List.mem_cons_self)
+    have := hq.lt_len
+    rw [hnil] at this
+    simp at this
+  obtain ⟨hqA2, hrA2⟩ := apps_post hF (en := { ck2.en with t := t1 }) hqA1.inv hqA1.outer
+    (by rw [hqA1.meta, hqC.meta]; exact hm2) hnonI hrA1
+    (ras := qsI.map fun q => RawTerm.free q.1)
+    (by rw [show (alloc.vec.Vec.deref val1).val = val1.val by simp [alloc.vec.Vec.deref]]; exact varOK_args hrunI1.1)
+    hit1
+  obtain ⟨xM, hxM, hlocM, -, hxM3, -, hcellM, -, -, -, -, G3, hq3, hm3⟩ :=
+    checked_local_ok hF (ck := { ck2 with en := { ck2.en with t := t2 } }) hqA2.inv hqA2.outer
+      (by rw [hqA2.meta, hqA1.meta, hqC.meta]; exact hm2) hcl3
+  obtain ⟨rM, hrM⟩ : ∃ r, RawTermDenotes (arenaCell t2.scope.nodes) it1 r := ⟨_, hrA2⟩
+  have hq3' : QuotePost rows G2 Δ { ck2.en with t := t2 } ck3.en G3 := hq3
+  have hlocM' : ck3.en.locals.val = ck2.en.locals.val ++ [(it1, none)] := hlocM
+  have hxM' : xM.val = ck2.en.locals.val.length := hxM
+  obtain ⟨⟨sort, t3⟩, hsort, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨hiN, hoN, hXN, hxNN, hxLN, -, hrS⟩ :=
+    hq3'.inv.node_step hF hq3'.outer (n := .«Sort» elim) (r := .sort elim) rfl (fun _ hv => by cases hv) hsort
+  have hqN := QuotePost.of_terms hiN hoN hxNN hxLN hXN
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  have hs1v : s1.val = [val2] := by
+    simp only [lift] at hs1
+    cases Result.ok_injective hs1
+    rfl
+  obtain ⟨⟨mt, ck4⟩, hb1, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  have hlocM_ne : ck3.en.locals.val ≠ [] := by rw [hlocM']; simp
+  have hlocxM : ck3.en.locals.val[xM.val]? = some (it1, none) := by rw [hlocM', hxM']; simp
+  obtain ⟨hqB1, hmB1, hrB1⟩ := checker_bind_post hF (ck := { ck3 with en := { ck3.en with t := t3 } }) hqN.inv
+    hqN.outer (by rw [hqN.meta]; exact hm3) hlocM_ne
+    (xs := [(xM, rM)]) (by
+      rw [hs1v]
+      exact .cons ⟨it1, none, hxNN _ _ hcellM, hlocxM, (hrM.mono hxM3).mono hxNN⟩ .nil)
+    (by rw [hs1v]; simp) hrS hb1
+  obtain ⟨⟨mt1, ck5⟩, hb2, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  have hq3B := (hq3'.trans hqN).trans hqB1
+  have hrunI4 : OpenedRun ck4.en.t.scope.nodes ck4.en.locals val1.val qsI :=
+    hrunI1.grow ((hqA2.xN.trans hxM3).trans (hqN.xN.trans hqB1.xN)) (by
+      obtain ⟨ad, had⟩ := hq3B.locals
+      exact ⟨ad, had⟩)
+  have hIlt : ∀ q ∈ qsI, q.1.val < xM.val := fun q hq => by
+    obtain ⟨v, hv⟩ := forall₂_mem_right hrunI.1 hq
+    rw [hxM']; exact hv.lt_len
+  have hsmallI : (alloc.vec.Vec.deref val1).val.length < 2 ^ 32 := by
+    rw [show (alloc.vec.Vec.deref val1).val = val1.val by simp [alloc.vec.Vec.deref], hrunI.1.length_eq]
+    have hpw : (qsI.map fun q : U32 × RawTerm => q.1.val).Pairwise (· < ·) := List.pairwise_map.mpr hrunI.2
+    have hb := pairwise_lt_length_le hpw (fun n hn => by
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
+      exact hIlt q hq)
+    simp only [List.length_map] at hb
+    have : xM.val < 2 ^ 32 := by scalar_tac
+    omega
+  obtain ⟨hqB2, hmB2, hrB2⟩ := checker_bind_post hF hqB1.inv hqB1.outer hmB1
+    (by obtain ⟨ad, had⟩ := ((hqN.trans hqB1)).locals; rw [had]; simp [hlocM_ne])
+    (by rw [show (alloc.vec.Vec.deref val1).val = val1.val by simp [alloc.vec.Vec.deref]]; exact hrunI4.1)
+    hsmallI hrB1 hb2
+  obtain ⟨rMo, hrMo⟩ : ∃ r, RawTermDenotes (arenaCell ck5.en.t.scope.nodes) mt1 r := ⟨_, hrB2⟩
+  obtain ⟨⟨r3, ck6⟩, hcl6, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r3 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val3 =>
+  obtain ⟨xMo, hxMo, hlocMo, -, hxMo6, -, hcellMo, -, -, -, -, G6, hq6, hm6⟩ :=
+    checked_local_ok hF hqB2.inv hqB2.outer hmB2 hcl6
+  have h' := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+  obtain ⟨rfl, rfl⟩ := h'
+  have hq06 := (((((((hq1.trans hq2).trans hqC).trans hqA1).trans hqA2).trans hq3B).trans hqB2).trans hq6)
+  have hl35 : ck3.en.locals.val.length ≤ ck5.en.locals.val.length := by
+    obtain ⟨ad, had⟩ := hqB1.trans hqB2 |>.locals
+    have hlq := hqN.locals
+    obtain ⟨ad0, had0⟩ := hlq
+    rw [had, had0]; simp
+  have hrunM : OpenedRun ck5.en.t.scope.nodes ck5.en.locals (val1.val ++ [val2]) (qsI ++ [(xM, rM)]) :=
+    (hrunI4.grow hqB2.xN hqB2.locals).push
+      (⟨it1, none, (hxNN.trans (hqB1.xN.trans hqB2.xN)) _ _ hcellM, by
+        obtain ⟨ad, had⟩ := (hqN.trans hqB1).trans hqB2 |>.locals
+        rw [had, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlocxM).1]; exact hlocxM,
+        (hrM.mono hxM3).mono (hxNN.trans (hqB1.xN.trans hqB2.xN))⟩) hIlt
+  have hlocMo' : ck6.en.locals.val[xMo.val]? = some (mt1, none) := by rw [hlocMo, hxMo]; simp
+  refine ⟨G6, qsI ++ [(xM, rM), (xMo, rMo)], hq06, hm6, ?_, ?_⟩
+  · have hrun6 := (hrunM.grow hxMo6 ⟨[(mt1, none)], hlocMo⟩).push (v := val3) (q := (xMo, rMo))
+      ⟨mt1, none, hcellMo, hlocMo', hrMo.mono hxMo6⟩ (fun p hp => by
+        rcases List.mem_append.mp hp with hp | hp
+        · have := hIlt p hp
+          rw [hxMo]
+          rw [hlocM'] at hl35
+          simp at hl35
+          omega
+        · simp only [List.mem_singleton] at hp
+          subst hp
+          change xM.val < xMo.val
+          rw [hxMo, hxM']
+          rw [hlocM'] at hl35
+          simp at hl35
+          omega)
+    simpa using hrun6
+  · intro q hq
+    have hcl1 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
+      obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
+    have hcl2 : ck1.en.locals.val.length ≤ ck2.en.locals.val.length := by
+      obtain ⟨ad, had⟩ := hq2.locals; rw [had]; simp
+    simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hq
+    rcases hq with hq | rfl | rfl
+    · have := hfreshI q hq; omega
+    · change ck.en.locals.val.length ≤ xM.val; omega
+    · change ck.en.locals.val.length ≤ xMo.val
+      rw [hxMo]
+      rw [hlocM'] at hl35
+      simp at hl35
+      omega
+
 end Layered.Check
