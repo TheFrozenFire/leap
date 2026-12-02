@@ -955,7 +955,6 @@ struct View<'v, 'a: 'v> {
     meta: &'a [Meta],
     env: &'a Environment,
     context: &'a crate::synthetic::Context,
-    locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
 }
 
@@ -1524,7 +1523,6 @@ impl<'a> Engine<'a> {
             meta: self.meta,
             env: self.env,
             context: self.context,
-            locals: &self.locals,
             known: &self.known,
         }
     }
