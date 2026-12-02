@@ -1,27 +1,33 @@
 import Layered.Check.FamAxBridge
 import Layered.Check.QuoteInv
+import Layered.Check.Stage1Bridge
 import Layered.Nbe.Sound.DerivesSound
 import Metalean.SetSemantics.Consistency.Extension
 
 /-!
 # Metalean Soundness Bridges for Inductive Declaration Admission
 
-Connects the outer physical checker certificates (`Layered.Check.QuoteInv`), the 177-rule Route L
-soundness theorem (`Layered.Nbe.Sound.derives_sound`), and the family-only axiom elimination
-theorem (`Layered.Check.FamAxBridge`) to `Metalean` inductive block admission (`InductiveBlockWF`,
+Connects the outer physical checker certificates (`Layered.Check.QuoteInv`), the Stage-1 re-kinding
+and operational strengthening bridges (`Layered.Check.Stage1Bridge`), the 177-rule Route L soundness
+theorem (`Layered.Nbe.Sound.derives_sound`), and the family-only axiom elimination theorem
+(`Layered.Check.FamAxBridge`) to `Metalean` inductive block admission (`InductiveBlockWF`,
 `EnvWF.snoc`, `Entry.SetSupported`, `Extend.setSupported`, head specifications, and ι-rules):
 
 1. **Open-context `Replays` & `WhnfCert` soundness** (`replays_infer_sort_sound`,
-   `whnfCert_sound`, `whnf_or_cert_sound`, `checker_defeq_sound`): turns `Checker::infer_sort`,
-   `Checker::whnf`, and `Checker::defeq` certificates in arbitrary open checker-local frames
-   `(Γ, ρ, Ξ, φ, sub)` directly into `Metalean` typing and `TypeEq` / `Defeq` derivations.
-2. **Family-axiom world → `InductiveBlockWF` & `EnvWF` admission**
+   `whnfCert_sound`, `whnf_or_cert_sound`, `checker_defeq_sound`, plus Stage-1 B2-2 re-kinded
+   wrappers `stage1_rekind_*` and B3-Opt1 strengthened `E₀` wrappers `stage1_strengthen_*`):
+   turns `Checker::infer_sort`, `Checker::whnf`, and `Checker::defeq` certificates in arbitrary
+   open checker-local frames `(Γ, ρ, Ξ, φ, sub)` directly into `Metalean` typing and `TypeEq` /
+   `Defeq` derivations.
+2. **Two-world family-axiom → `InductiveBlockWF` & `EnvWF` admission**
    (`inductiveBlockWF_of_famAx`, `inductiveBlockWF_ordinary`, `envWF_snoc_inductive_of_famAx`,
-   `famAx_whnfCert_to_typeEqNoRec`): converts constructor recursive-field and nested auxiliary-sort
-   obligations checked in `famAxEnv E₀ I.params I.indices I.level` into `DefeqNoRec` /
-   `TypeEqNoRec` / `TeleWFNoRec` (bridging β-saturation of `famIndTerm` and `CtxEquivNoRec` /
-   `TeleEquivNoRec` transport for parametric and indexed nested inductives), producing
-   `InductiveBlockWF E₀ I` and `EnvWF (E₀.snoc (.inductive I))`.
+   `famAxTarget_whnfCert_to_typeEqNoRec`, `famAx_whnfCert_to_typeEqNoRec`,
+   `stage1_rekind_whnfCert_to_typeEqNoRec`): converts World-2 (`k = nsorts`) container-parameter
+   obligations (`AuxSortWF.params`) and World-1 (`k = nsorts + nnested`, `famTargetExtended`)
+   constructor recursive-field and nested auxiliary-sort obligations (`ihTele`, `ihIndices`,
+   `ihConv`) into `DefeqNoRec` / `TypeEqNoRec` / `TeleWFNoRec` (bridging β-saturation of
+   `famIndTerm` / `famAuxTerm` and `CtxEquivNoRec` / `TeleEquivNoRec` transport for parametric and
+   indexed nested inductives), producing `InductiveBlockWF E₀ I` and `EnvWF (E₀.snoc (.inductive I))`.
 3. **Universe, elimination, structure, subsingleton, and set-model support bridges**
    (`levelOK_of_le`, `largeElim_of_one_le`, `largeElim_of_subsingleton`,
    `recAllowed_of_largeElim`, `subsingleton_of_zero_ctors`, `subsingleton_of_checks`,
@@ -330,21 +336,275 @@ theorem whnf_or_cert_sound {W : World} {g : GenContextC} {T : LocalTable}
     have he12 : L.E[Γ] ⊢ e'.subst sub ≡ e'₂.subst sub typ := .single ⟨lve₃, he13.symm.trans he23⟩
     exact ⟨lvw, w', hdenW, hptW, htyW, he12.trans hteq⟩
 
-/-! ### 2. Family-Axiom World → `InductiveBlockWF` & `EnvWF` Admission -/
+/-! #### Stage-1 B2-2 (Re-kinded) & B3-Opt1 (Strengthened) Open-Context Wrappers -/
 
-/-- **Complete inductive block admission from the family-only axiom world:**
-constructs `InductiveBlockWF E₀ I` (both non-nested and parametric/indexed nested blocks) when:
-- parameters, indices, ordinary fields, recursive-field telescopes, and constructor target indices
-  are well-formed in the predecessor environment `E₀`;
-- recursive-field indices and nested auxiliary-sort certificates (`params`, `ihTele`, `ihIndices`,
-  `ihConv`) are checked in the pure-Metalean family-only axiom environment
-  `famAxEnv E₀ I.params I.indices I.level`, and bridged to canonical `.ind .here` targets via
-  `DefeqNoRec` / `TypeEqNoRec` / `CtxEquivNoRec` / `TeleEquivNoRec` (discharged for parametric
-  and indexed nested inductives by `famIndTerm_apps_defeqNoRec`). -/
+/-- **Stage-1 B2-2 `infer_sort` soundness:** lifts a Stage-1 `Replays` pair (`infer .full` + `whnf`
+to `.sort u`) from the physical world `W` (where `S_new` formers carry `.Inductive` with undeclared
+constructors) through `rekindWorld S_new W` directly into `Metalean` typing in `L` (e.g. `famAxEnv`). -/
+theorem stage1_rekind_infer_sort_sound {W : World} {S_new : U32 → Bool}
+    (hS1 : Stage1World W S_new) {g : GenContextC} {T : LocalTable}
+    {Δ : Ctx} {e : U32} {τ : CVal} {u : Lvl}
+    (hkm : GenKnownMatch (rekindWorld S_new W) g)
+    (hInf : Replays W T Δ (.infer .full CEnv.empty e τ))
+    (hWh : Replays W T Δ (.whnf τ (.sort u)))
+    (huns : Δ.unsafe_ = false)
+    (L : LogicalWorld)
+    (hL : WorldAgreesC (rekindWorld S_new W) g
+      (OpenTermNames (rekindWorld S_new W)
+        { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } e) L)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L.ζ L.ps.length k n)
+    (hΓ : L.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK (rekindWorld S_new W) L Γ ρ (retagLocalTable S_new T Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (hav : ∀ i, i < k → Avoids W e i) :
+    ∃ (lv : Level L.ps.length) (e' : Expr L.ζ L.ps.length k),
+      LvlDenotes L.ps u lv ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L.E L.B L.nodes e e' ∧
+      (L.E[Γ] ⊢ e'.subst sub : .sort lv) ∧
+      (∀ e₂ : Expr L.ζ L.ps.length k,
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e₂ →
+        L.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : .sort lv) :=
+  replays_infer_sort_sound hkm
+    (replays_infer_rekind_stage1 hS1 hInf)
+    (replays_whnf_rekind_stage1 hS1 hWh)
+    huns L hL hLps hLu d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree
+    (fun i hi => avoids_rekind_iff.mpr (hav i hi))
+
+/-- **Stage-1 B2-2 `Checker::defeq` soundness:** lifts Stage-1 evaluation and conversion certificates
+through `rekindWorld S_new W` directly into `Metalean` definitional equality in `L`. -/
+theorem stage1_rekind_defeq_sound {W : World} {S_new : U32 → Bool}
+    (hS1 : Stage1World W S_new) {g : GenContextC} {T : LocalTable}
+    {Δ : Ctx} {a b : U32} {va vb : CVal}
+    (hkm : GenKnownMatch (rekindWorld S_new W) g)
+    (hEvA : Replays W T Δ (.eval CEnv.empty a va))
+    (hEvB : Replays W T Δ (.eval CEnv.empty b vb))
+    (hConv : ConvReplays W T Δ va vb)
+    (L : LogicalWorld)
+    (hL : WorldAgreesC (rekindWorld S_new W) g
+      (OpenPairNames (rekindWorld S_new W)
+        { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } a b) L)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L.ζ L.ps.length k n)
+    (a' b' : Expr L.ζ L.ps.length k) (Ta Tb : Expr L.ζ L.ps.length n)
+    (hΓ : L.E[Γ] ⊢ ok)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsPartialOK (rekindWorld S_new W) L Γ ρ (retagLocalTable S_new T Δ.context))
+    (hFree : FreeMapSound ρ.loc φ sub)
+    (havA : ∀ i, i < k → Avoids W a i)
+    (havB : ∀ i, i < k → Avoids W b i)
+    (hdenA : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a a')
+    (hptA : ExprProjTeleOK L.E L.B L.nodes a a')
+    (hdenB : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ b b')
+    (hptB : ExprProjTeleOK L.E L.B L.nodes b b')
+    (htyA : L.E[Γ] ⊢ a'.subst sub : Ta)
+    (htyB : L.E[Γ] ⊢ b'.subst sub : Tb) :
+    (L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Ta) ∧
+    (L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Tb) :=
+  checker_defeq_sound hkm
+    (replays_eval_rekind_stage1 hS1 hEvA)
+    (replays_eval_rekind_stage1 hS1 hEvB)
+    (convReplays_rekind_stage1 hS1 hConv)
+    L hL d Γ ρ Ξ φ sub a' b' Ta Tb hΓ hSubTy hβ hLoc hFree
+    (fun i hi => avoids_rekind_iff.mpr (havA i hi))
+    (fun i hi => avoids_rekind_iff.mpr (havB i hi))
+    hdenA hptA hdenB hptB htyA htyB
+
+/-- **Stage-1 B2-2 `WhnfCert` soundness:** lifts a Stage-1 `WhnfCert` through `rekindWorld S_new W`
+into `Metalean` `TypeEq` in `L`. -/
+theorem stage1_rekind_whnfCert_sound {W : World} {S_new : U32 → Bool}
+    (hS1 : Stage1World W S_new) {g : GenContextC} {T : LocalTable}
+    {Δ : Ctx} {e w : U32}
+    (hkm : GenKnownMatch (rekindWorld S_new W) g)
+    (hcert : WhnfCert W T Δ e w)
+    (huns : Δ.unsafe_ = false)
+    (L : LogicalWorld)
+    (hL : WorldAgreesC (rekindWorld S_new W) g
+      (OpenPairNames (rekindWorld S_new W)
+        { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } e w) L)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L.ζ L.ps.length k n)
+    (hΓ : L.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK (rekindWorld S_new W) L Γ ρ (retagLocalTable S_new T Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (havE : ∀ i, i < k → Avoids W e i)
+    (havW : ∀ i, i < k → Avoids W w i) :
+    ∃ (lve lvw : Level L.ps.length) (e' w' : Expr L.ζ L.ps.length k),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L.E L.B L.nodes e e' ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ w w' ∧
+      ExprProjTeleOK L.E L.B L.nodes w w' ∧
+      (L.E[Γ] ⊢ e'.subst sub : .sort lve) ∧
+      (L.E[Γ] ⊢ w'.subst sub : .sort lvw) ∧
+      (L.E[Γ] ⊢ e'.subst sub ≡ w'.subst sub typ) :=
+  whnfCert_sound hkm (whnfCert_rekind_stage1 hS1 hcert) huns L hL hLps hLu
+    d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree
+    (fun i hi => avoids_rekind_iff.mpr (havE i hi))
+    (fun i hi => avoids_rekind_iff.mpr (havW i hi))
+
+/-- **Stage-1 B3-Opt1 `infer_sort` soundness in `E₀`:** strengthens a clean Stage-1 `infer_sort`
+certificate from `(W, T)` to predecessor world `(W₀, T₀)` (dropping both `S_new` and earlier
+recursive fields) and evaluates directly in the predecessor logical world `L₀`. -/
+theorem stage1_strengthen_infer_sort_sound {W₀ W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)
+    {g : GenContextC} {T₀ T : LocalTable} {Δ : Ctx} {e : U32} {τ : CVal} {u : Lvl}
+    (hT : LocalTableSubClosed W₀ S_new F_ok Δ.context T₀ T)
+    (he : CleanTerm W₀ S_new F_ok e)
+    (hkm : GenKnownMatch W₀ g)
+    (hInf : Replays W T Δ (.infer .full CEnv.empty e τ))
+    (hWh : Replays W T Δ (.whnf τ (.sort u)))
+    (huns : Δ.unsafe_ = false)
+    (L₀ : LogicalWorld)
+    (hL₀ : WorldAgreesC W₀ g (OpenTermNames W₀ { Δ with locals := T₀ Δ.context } e) L₀)
+    (hLps : L₀.ps = Δ.params) (hLu : L₀.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n)
+    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L₀.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK W₀ L₀ Γ ρ (T₀ Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (hav : ∀ i, i < k → Avoids W₀ e i) :
+    ∃ (lv : Level L₀.ps.length) (e' : Expr L₀.ζ L₀.ps.length k),
+      LvlDenotes L₀.ps u lv ∧
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes e e' ∧
+      (L₀.E[Γ] ⊢ e'.subst sub : .sort lv) ∧
+      (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
+        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e₂ →
+        L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : .sort lv) := by
+  obtain ⟨cτ, hInf'⟩ := replays_strengthen_stage1 hSub hKnown hT hInf ⟨cleanEnv_empty _ _ _, he⟩
+  obtain ⟨_, hWh'⟩ := replays_strengthen_stage1 hSub hKnown hT hWh cτ
+  exact replays_infer_sort_sound hkm hInf' hWh' huns L₀ hL₀ hLps hLu
+    d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree hav
+
+/-- **Stage-1 B3-Opt1 `Checker::defeq` soundness in `E₀`:** strengthens clean Stage-1 evaluation
+and conversion certificates to `(W₀, T₀)` and evaluates directly in `L₀`. -/
+theorem stage1_strengthen_defeq_sound {W₀ W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)
+    {g : GenContextC} {T₀ T : LocalTable} {Δ : Ctx} {a b : U32} {va vb : CVal}
+    (hT : LocalTableSubClosed W₀ S_new F_ok Δ.context T₀ T)
+    (ha : CleanTerm W₀ S_new F_ok a) (hb : CleanTerm W₀ S_new F_ok b)
+    (hkm : GenKnownMatch W₀ g)
+    (hEvA : Replays W T Δ (.eval CEnv.empty a va))
+    (hEvB : Replays W T Δ (.eval CEnv.empty b vb))
+    (hConv : ConvReplays W T Δ va vb)
+    (L₀ : LogicalWorld)
+    (hL₀ : WorldAgreesC W₀ g (OpenPairNames W₀ { Δ with locals := T₀ Δ.context } a b) L₀)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n)
+    (a' b' : Expr L₀.ζ L₀.ps.length k) (Ta Tb : Expr L₀.ζ L₀.ps.length n)
+    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L₀.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsPartialOK W₀ L₀ Γ ρ (T₀ Δ.context))
+    (hFree : FreeMapSound ρ.loc φ sub)
+    (havA : ∀ i, i < k → Avoids W₀ a i)
+    (havB : ∀ i, i < k → Avoids W₀ b i)
+    (hdenA : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ a a')
+    (hptA : ExprProjTeleOK L₀.E L₀.B L₀.nodes a a')
+    (hdenB : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ b b')
+    (hptB : ExprProjTeleOK L₀.E L₀.B L₀.nodes b b')
+    (htyA : L₀.E[Γ] ⊢ a'.subst sub : Ta)
+    (htyB : L₀.E[Γ] ⊢ b'.subst sub : Tb) :
+    (L₀.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Ta) ∧
+    (L₀.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : Tb) := by
+  obtain ⟨ca, hEvA'⟩ := replays_strengthen_stage1 hSub hKnown hT hEvA ⟨cleanEnv_empty _ _ _, ha⟩
+  obtain ⟨cb, hEvB'⟩ := replays_strengthen_stage1 hSub hKnown hT hEvB ⟨cleanEnv_empty _ _ _, hb⟩
+  exact checker_defeq_sound hkm hEvA' hEvB'
+    (convReplays_strengthen_stage1 hSub hKnown hT hConv ca cb)
+    L₀ hL₀ d Γ ρ Ξ φ sub a' b' Ta Tb hΓ hSubTy hβ hLoc hFree havA havB hdenA hptA hdenB hptB htyA htyB
+
+/-- **Stage-1 B3-Opt1 `WhnfCert` soundness in `E₀`:** strengthens a clean Stage-1 `WhnfCert` to
+`(W₀, T₀)` and yields `L₀.E[Γ] ⊢ e'.subst sub ≡ w'.subst sub typ` directly in `E₀`. -/
+theorem stage1_strengthen_whnfCert_sound {W₀ W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)
+    {g : GenContextC} {T₀ T : LocalTable} {Δ : Ctx} {e w : U32}
+    (hT : LocalTableSubClosed W₀ S_new F_ok Δ.context T₀ T)
+    (he : CleanTerm W₀ S_new F_ok e) (hw : CleanTerm W₀ S_new F_ok w)
+    (hkm : GenKnownMatch W₀ g)
+    (hcert : WhnfCert W T Δ e w)
+    (huns : Δ.unsafe_ = false)
+    (L₀ : LogicalWorld)
+    (hL₀ : WorldAgreesC W₀ g (OpenPairNames W₀ { Δ with locals := T₀ Δ.context } e w) L₀)
+    (hLps : L₀.ps = Δ.params) (hLu : L₀.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n)
+    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L₀.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK W₀ L₀ Γ ρ (T₀ Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (havE : ∀ i, i < k → Avoids W₀ e i)
+    (havW : ∀ i, i < k → Avoids W₀ w i) :
+    ∃ (lve lvw : Level L₀.ps.length) (e' w' : Expr L₀.ζ L₀.ps.length k),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes e e' ∧
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ w w' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes w w' ∧
+      (L₀.E[Γ] ⊢ e'.subst sub : .sort lve) ∧
+      (L₀.E[Γ] ⊢ w'.subst sub : .sort lvw) ∧
+      (L₀.E[Γ] ⊢ e'.subst sub ≡ w'.subst sub typ) :=
+  whnfCert_sound hkm (whnfCert_strengthen_stage1 hSub hKnown hT hcert he hw) huns L₀ hL₀ hLps hLu
+    d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree havE havW
+
+/-! ### 2. Two-World Family-Axiom → `InductiveBlockWF` & `EnvWF` Admission -/
+
+/-- **Complete two-world inductive block admission (non-nested and nested):**
+constructs `InductiveBlockWF E₀ I` following the exact non-circular two-world DAG of `inductive.rs`:
+1. **Stage 0 (`E₀`):** `params`, `indices`, `auxIndices` (with `hauxIdxEq` and `hlevelEq`),
+   `hord`, `hrecTele`, and `htgt`.
+2. **World 2 (`k = ι.nsorts`, primary-only `famAxEnv`):** `hauxParams` discharges `AuxSortWF.params`.
+3. **World 1 (`k = ι.nsorts + ι.nnested`, `famMapExtended`):** `famTargetExtended` (built from
+   Stage 0 + World 2 `AuxSortWF.params`) translates `hrecIdx`, `hauxIhTele`, `hauxIhIdx`, and
+   `hauxIhConv` directly into `DefeqNoRec` / `TypeEqNoRec` / `TeleWFNoRec`, supporting both
+   primary (`.inl s`) and auxiliary (`.inr a`) IH targets via `famIndTerm_apps_defeqNoRec` and
+   `famAuxTerm_apps_defeqNoRec`. -/
 theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
     (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    (auxIndices : (a : Fin ι.nnested) → Metalean.Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
     (hi : ∀ s : Fin ι.nsorts, TeleWF E₀ (fun _ => True) I.params (I.indices s))
+    (hauxIdx : ∀ a : Fin ι.nnested, TeleWF E₀ (fun _ => True) I.params (auxIndices a))
+    (hauxIdxEq : ∀ (a : Fin ι.nnested)
+      (i : Fin ((I.auxSorts a).containerSig.nindices (I.auxSorts a).sort)),
+      TypeEqNoRec E₀ I ((I.params ++ auxIndices a).map (.step .refl))
+        (((I.params ++ auxIndices a).map (.step .refl)).get
+          ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (I.auxSorts a).levels (I.auxSorts a).sort
+          (fun q => ((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i))
+    (hlevelEq : ∀ a : Fin ι.nnested,
+      (E₀.get (I.auxSorts a).head).block.level{(I.auxSorts a).levels} = I.level)
     (hord : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
       FieldWF E₀ (I.params ++ (I.ctors s c).ordinaryTeleAux f.val (by omega))
         ((I.ctors s c).ordinary f))
@@ -353,21 +613,22 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
         ((I.ctors s c).recursive f).tele)
     (hrecIdx : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
       (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))),
+      let M_ext := famMapExtended E₀ I auxIndices
       let Γ_rec := ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
         (Sigs.Prefix.step (sig := .inductive ι) .refl)
       let targetTy := (E₀.snoc (.inductive I)).allIndexType .here Level.param
         ((ι.ctors s c).recursiveTarget f) (fun p => .var ⟨p.val, by omega⟩)
         ((I.ctors s c).recursive f).indices i
-      ∃ (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
+      ∃ (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels
           (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
-        (substFamAx E₀ I idxFam = ((I.ctors s c).recursive f).indices i ∨
-          DefeqNoRec E₀ I Γ_rec (substFamAx E₀ I idxFam) (((I.ctors s c).recursive f).indices i)
-            (substFamAx E₀ I tyFam)) ∧
-        (substFamAx E₀ I tyFam = targetTy ∨
-          TypeEqNoRec E₀ I Γ_rec (substFamAx E₀ I tyFam) targetTy) ∧
-        Defeq (famAxEnv E₀ I.params I.indices I.level)
+        (substFamAxM M_ext idxFam = ((I.ctors s c).recursive f).indices i ∨
+          DefeqNoRec E₀ I Γ_rec (substFamAxM M_ext idxFam) (((I.ctors s c).recursive f).indices i)
+            (substFamAxM M_ext tyFam)) ∧
+        (substFamAxM M_ext tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_rec (substFamAxM M_ext tyFam) targetTy) ∧
+        Defeq M_ext.env
           (((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
-            (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
+            (famAxPrefix ζ₀ ι.nlevels (ι.nsorts + ι.nnested)))
           idxFam idxFam tyFam)
     (htgt : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
       I.IdxWF E₀ (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
@@ -388,40 +649,43 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
           (I.params.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
           pFam pFam tyFam)
     (hauxIhTele : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs),
+      let M_ext := famMapExtended E₀ I auxIndices
       let Γ_F := I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
         (E₀.snoc (.inductive I)).allFieldTele .here Level.param .var (.inr a) c
-      ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels 0
+      ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels 0
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields))
-        (ihTeleFam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
+        (ihTeleFam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields)
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields +
             (ι.auxCtors a c).ihArity f)),
-        CtxEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam) Γ_F ∧
-        TeleEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam)
-          (substFamAxCtx E₀ I ihTeleFam) (((I.auxSorts a).ctors c).ihTele f) ∧
-        TeleWF (famAxEnv E₀ I.params I.indices I.level) (fun _ => True) Γ_fam ihTeleFam)
+        CtxEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam) Γ_F ∧
+        TeleEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam)
+          (substFamAxCtxM M_ext ihTeleFam) (((I.auxSorts a).ctors c).ihTele f) ∧
+        TeleWF M_ext.env (fun _ => True) Γ_fam ihTeleFam)
     (hauxIhIdx : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs)
       (i : Fin (ι.allNindices ((ι.auxCtors a c).ihTarget f))),
+      let M_ext := famMapExtended E₀ I auxIndices
       let Γ_I := (I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
         (E₀.snoc (.inductive I)).allFieldTele .here Level.param .var (.inr a) c) ++
         ((I.auxSorts a).ctors c).ihTele f
       let targetTy := (E₀.snoc (.inductive I)).allIndexType .here Level.param
         ((ι.auxCtors a c).ihTarget f) (fun p => .var ⟨p.val, by omega⟩)
         (((I.auxSorts a).ctors c).ihIndices f) i
-      ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels 0
+      ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels 0
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields +
             (ι.auxCtors a c).ihArity f))
-        (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
+        (idxFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields +
             (ι.auxCtors a c).ihArity f)),
-        CtxEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam) Γ_I ∧
-        (substFamAx E₀ I idxFam = ((I.auxSorts a).ctors c).ihIndices f i ∨
-          DefeqNoRec E₀ I Γ_I (substFamAx E₀ I idxFam) (((I.auxSorts a).ctors c).ihIndices f i)
-            (substFamAx E₀ I tyFam)) ∧
-        (substFamAx E₀ I tyFam = targetTy ∨
-          TypeEqNoRec E₀ I Γ_I (substFamAx E₀ I tyFam) targetTy) ∧
-        Defeq (famAxEnv E₀ I.params I.indices I.level) Γ_fam idxFam idxFam tyFam)
+        CtxEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam) Γ_I ∧
+        (substFamAxM M_ext idxFam = ((I.auxSorts a).ctors c).ihIndices f i ∨
+          DefeqNoRec E₀ I Γ_I (substFamAxM M_ext idxFam) (((I.auxSorts a).ctors c).ihIndices f i)
+            (substFamAxM M_ext tyFam)) ∧
+        (substFamAxM M_ext tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_I (substFamAxM M_ext tyFam) targetTy) ∧
+        Defeq M_ext.env Γ_fam idxFam idxFam tyFam)
     (hauxIhConv : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)) (f : Fin (ι.auxCtors a c).nIhs),
+      let M_ext := famMapExtended E₀ I auxIndices
       let E' := E₀.snoc (.inductive I)
       let Γ_F := I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++
         E'.allFieldTele .here Level.param .var (.inr a) c
@@ -432,80 +696,94 @@ theorem inductiveBlockWF_of_famAx {ζ₀ : Sigs} {ι : IndSig}
       let rhsTarget := Metalean.Ctx.pi ((E'.get .here).block.sortType .here
         ((ι.auxCtors a c).ihTarget f) Level.param (fun p => .var ⟨p.val, by omega⟩) (ac.ihIndices f))
         (ac.ihTele f)
-      ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels 0
+      ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels 0
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields))
-        (lhsFam rhsFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels
+        (lhsFam rhsFam : Expr (famAxSigs ζ₀ ι.nlevels (ι.nsorts + ι.nnested)) ι.nlevels
           (ι.nparams + (ι.auxCtors a c).ctorNfields + (ι.auxCtors a c).ctorNrecFields)),
-        CtxEquivNoRec E₀ I (substFamAxCtx E₀ I Γ_fam) Γ_F ∧
-        (substFamAx E₀ I lhsFam = lhsTarget ∨
-          TypeEqNoRec E₀ I Γ_F lhsTarget (substFamAx E₀ I lhsFam)) ∧
-        (substFamAx E₀ I rhsFam = rhsTarget ∨
-          TypeEqNoRec E₀ I Γ_F (substFamAx E₀ I rhsFam) rhsTarget) ∧
-        TypeEq (famAxEnv E₀ I.params I.indices I.level) Γ_fam lhsFam rhsFam) :
-    InductiveBlockWF E₀ I where
-  params := hp
-  indices := hi
-  ctors := fun s c =>
-    { ordinary := hord s c
-      recursive := fun f =>
-        { tele := hrecTele s c f
-          indices := fun i => by
-            obtain ⟨idxFam, tyFam, hidx, hty, hd⟩ := hrecIdx s c f i
-            have hnr := famAx_to_noRec hp hi hd
-            rw [substFamAxCtx_of_prefix] at hnr
-            rcases hidx with hEq | hDef
-            · rw [hEq] at hnr
-              rcases hty with hTyEq | hTeq
-              · rwa [hTyEq] at hnr
-              · exact typeEqNoRec_retype hTeq hnr
-            · rcases hty with hTyEq | hTeq
-              · rw [hTyEq] at hDef; exact hDef.right
-              · exact typeEqNoRec_retype hTeq hDef.right }
-      targetIndices := htgt s c }
-  auxSorts := fun a =>
-    { relevance := hauxRel a
-      params := fun q => by
-        obtain ⟨pFam, tyFam, hpEq, htyEq, hd⟩ := hauxParams a q
-        have hnr := famAx_to_noRec hp hi hd
-        rw [substFamAxCtx_of_prefix] at hnr
-        rcases hpEq with hEq | hDef
-        · rw [hEq] at hnr
-          rcases htyEq with hTyEq | hTeq
-          · rwa [hTyEq] at hnr
-          · exact typeEqNoRec_retype hTeq hnr
-        · rcases htyEq with hTyEq | hTeq
-          · rw [hTyEq] at hDef; exact hDef.right
-          · exact typeEqNoRec_retype hTeq hDef.right
-      ctors := fun c =>
-        { ihTele := fun f => by
-            obtain ⟨Γ_fam, ihTeleFam, hΓEq, hTeleEq, htwf⟩ := hauxIhTele a c f
-            exact teleWFNoRec_of_teleEquiv hΓEq hTeleEq (famAx_to_teleWFNoRec hp hi htwf)
-          ihIndices := fun f i => by
-            obtain ⟨Γ_fam, idxFam, tyFam, hΓEq, hidx, hty, hd⟩ := hauxIhIdx a c f i
-            have hnr := defeqNoRec_ctxEquiv hΓEq (famAx_to_noRec hp hi hd)
-            rcases hidx with hEq | hDef
-            · rw [hEq] at hnr
-              rcases hty with hTyEq | hTeq
-              · rwa [hTyEq] at hnr
-              · exact typeEqNoRec_retype hTeq hnr
-            · rcases hty with hTyEq | hTeq
-              · rw [hTyEq] at hDef; exact hDef.right
-              · exact typeEqNoRec_retype hTeq hDef.right
-          ihConv := fun f => by
-            obtain ⟨Γ_fam, lhsFam, rhsFam, hΓEq, hlhs, hrhs, hteq⟩ := hauxIhConv a c f
-            have hnr := typeEqNoRec_ctxEquiv hΓEq (famAx_to_typeEqNoRec hp hi hteq)
-            rcases hlhs with hEq | hL
-            · rw [hEq] at hnr
-              rcases hrhs with hREq | hR
-              · rwa [hREq] at hnr
-              · exact typeEqNoRec_trans hnr hR
-            · have h1 := typeEqNoRec_trans hL hnr
-              rcases hrhs with hREq | hR
-              · rwa [hREq] at h1
-              · exact typeEqNoRec_trans h1 hR } }
+        CtxEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam) Γ_F ∧
+        (substFamAxM M_ext lhsFam = lhsTarget ∨
+          TypeEqNoRec E₀ I Γ_F lhsTarget (substFamAxM M_ext lhsFam)) ∧
+        (substFamAxM M_ext rhsFam = rhsTarget ∨
+          TypeEqNoRec E₀ I Γ_F (substFamAxM M_ext rhsFam) rhsTarget) ∧
+        TypeEq M_ext.env Γ_fam lhsFam rhsFam) :
+    InductiveBlockWF E₀ I := by
+  -- Step 1 (World 2, k = nsorts): discharge `AuxSortWF.params`
+  have hauxParams' : ∀ (a : Fin ι.nnested) (q : Fin (I.auxSorts a).containerSig.nparams),
+      DefeqNoRec E₀ I (I.params.map (.step .refl))
+        ((I.auxSorts a).params q) ((I.auxSorts a).params q)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (I.auxSorts a).levels (I.auxSorts a).params q) := fun a q => by
+    obtain ⟨pFam, tyFam, hpEq, htyEq, hd⟩ := hauxParams a q
+    have hnr := famAx_to_noRec hp hi hd
+    rw [substFamAxCtx_of_prefix] at hnr
+    rcases hpEq with hEq | hDef
+    · rw [hEq] at hnr
+      rcases htyEq with hTyEq | hTeq
+      · rwa [hTyEq] at hnr
+      · exact typeEqNoRec_retype hTeq hnr
+    · rcases htyEq with hTyEq | hTeq
+      · rw [hTyEq] at hDef; exact hDef.right
+      · exact typeEqNoRec_retype hTeq hDef.right
+  -- Step 2 (World 1, k = nsorts + nnested): construct extended target from Stage 0 + World 2
+  let T_ext : FamTarget E₀ I (ι.nsorts + ι.nnested) :=
+    famTargetExtended auxIndices hp hi hauxIdx hauxParams' hauxIdxEq hlevelEq
+  exact
+    { params := hp
+      indices := hi
+      ctors := fun s c =>
+        { ordinary := hord s c
+          recursive := fun f =>
+            { tele := hrecTele s c f
+              indices := fun i => by
+                obtain ⟨idxFam, tyFam, hidx, hty, hd⟩ := hrecIdx s c f i
+                have hnr := famAxTarget_to_noRec T_ext hd
+                dsimp only [T_ext, famTargetExtended] at hnr
+                rw [substFamAxCtxM_of_prefix] at hnr
+                rcases hidx with hEq | hDef
+                · rw [hEq] at hnr
+                  rcases hty with hTyEq | hTeq
+                  · rwa [hTyEq] at hnr
+                  · exact typeEqNoRec_retype hTeq hnr
+                · rcases hty with hTyEq | hTeq
+                  · rw [hTyEq] at hDef; exact hDef.right
+                  · exact typeEqNoRec_retype hTeq hDef.right }
+          targetIndices := htgt s c }
+      auxSorts := fun a =>
+        { relevance := hauxRel a
+          params := hauxParams' a
+          ctors := fun c =>
+            { ihTele := fun f => by
+                obtain ⟨Γ_fam, ihTeleFam, hΓEq, hTeleEq, htwf⟩ := hauxIhTele a c f
+                exact teleWFNoRec_of_teleEquiv hΓEq hTeleEq (famAxTarget_to_teleWFNoRec T_ext htwf)
+              ihIndices := fun f i => by
+                obtain ⟨Γ_fam, idxFam, tyFam, hΓEq, hidx, hty, hd⟩ := hauxIhIdx a c f i
+                have hnr := defeqNoRec_ctxEquiv hΓEq (famAxTarget_to_noRec T_ext hd)
+                dsimp only [T_ext, famTargetExtended] at hnr
+                rcases hidx with hEq | hDef
+                · rw [hEq] at hnr
+                  rcases hty with hTyEq | hTeq
+                  · rwa [hTyEq] at hnr
+                  · exact typeEqNoRec_retype hTeq hnr
+                · rcases hty with hTyEq | hTeq
+                  · rw [hTyEq] at hDef; exact hDef.right
+                  · exact typeEqNoRec_retype hTeq hDef.right
+              ihConv := fun f => by
+                obtain ⟨Γ_fam, lhsFam, rhsFam, hΓEq, hlhs, hrhs, hteq⟩ := hauxIhConv a c f
+                have hnr := typeEqNoRec_ctxEquiv hΓEq (famAxTarget_to_typeEqNoRec T_ext hteq)
+                dsimp only [T_ext, famTargetExtended] at hnr
+                rcases hlhs with hEq | hL
+                · rw [hEq] at hnr
+                  rcases hrhs with hREq | hR
+                  · rwa [hREq] at hnr
+                  · exact typeEqNoRec_trans hnr hR
+                · have h1 := typeEqNoRec_trans hL hnr
+                  rcases hrhs with hREq | hR
+                  · rwa [hREq] at h1
+                  · exact typeEqNoRec_trans h1 hR } } }
 
-/-- Specialized admission theorem for non-nested (`ι.nnested = 0`) inductive blocks: discharges
-all `auxSorts` obligations automatically via `Fin.elim0`. -/
+/-- Specialized admission theorem for non-nested (`ι.nnested = 0`) inductive blocks directly on
+the primary (`k = ι.nsorts`) family-axiom environment: discharges all `auxSorts` obligations
+automatically via `Fin.elim0`. -/
 theorem inductiveBlockWF_ordinary {ζ₀ : Sigs} {ι : IndSig}
     (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (h0 : ι.nnested = 0)
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
@@ -537,13 +815,27 @@ theorem inductiveBlockWF_ordinary {ζ₀ : Sigs} {ι : IndSig}
     (htgt : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
       I.IdxWF E₀ (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
         (fun p => .var ⟨p.val, by omega⟩) (I.ctors s c).targetIndices) :
-    InductiveBlockWF E₀ I :=
-  inductiveBlockWF_of_famAx E₀ I hp hi hord hrecTele hrecIdx htgt
-    (fun a => Fin.elim0 (a.cast h0))
-    (fun a => Fin.elim0 (a.cast h0))
-    (fun a => Fin.elim0 (a.cast h0))
-    (fun a => Fin.elim0 (a.cast h0))
-    (fun a => Fin.elim0 (a.cast h0))
+    InductiveBlockWF E₀ I where
+  params := hp
+  indices := hi
+  ctors := fun s c =>
+    { ordinary := hord s c
+      recursive := fun f =>
+        { tele := hrecTele s c f
+          indices := fun i => by
+            obtain ⟨idxFam, tyFam, hidx, hty, hd⟩ := hrecIdx s c f i
+            have hnr := famAx_to_noRec hp hi hd
+            rw [substFamAxCtx_of_prefix] at hnr
+            rcases hidx with hEq | hDef
+            · rw [hEq] at hnr
+              rcases hty with hTyEq | hTeq
+              · rwa [hTyEq] at hnr
+              · exact typeEqNoRec_retype hTeq hnr
+            · rcases hty with hTyEq | hTeq
+              · rw [hTyEq] at hDef; exact hDef.right
+              · exact typeEqNoRec_retype hTeq hDef.right }
+      targetIndices := htgt s c }
+  auxSorts := fun a => Fin.elim0 (a.cast h0)
 
 /-- Single-step `EnvWF` extension for an inductive block admitted from `famAxEnv`. -/
 theorem envWF_snoc_inductive_of_famAx {ζ₀ : Sigs} {ι : IndSig}
@@ -552,9 +844,51 @@ theorem envWF_snoc_inductive_of_famAx {ζ₀ : Sigs} {ι : IndSig}
     EnvWF (E₀.snoc (.inductive I)) :=
   EnvWF.snoc hE₀ (.inductive hBlock)
 
-/-- End-to-end bridge combining `whnfCert_sound` in a family-axiom world `L_fam`
-(`L_fam.E = famAxEnv E₀ I.params I.indices I.level`) directly with `famAx_to_typeEqNoRec`,
-producing `TypeEqNoRec E₀ I` from a `Checker::whnf` certificate in the family-only engine world. -/
+/-- End-to-end bridge combining `whnfCert_sound` in an arbitrary family-axiom world `T_fam`
+(`famTargetPrimary` for World 2 or `famTargetExtended` for World 1) with `famAxTarget_to_typeEqNoRec`. -/
+theorem famAxTarget_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
+    {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat}
+    (T_fam : FamTarget E₀ I kf)
+    {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} {e w : U32}
+    (hkm : GenKnownMatch W g)
+    (hcert : WhnfCert W T Δ e w)
+    (huns : Δ.unsafe_ = false)
+    (L : LogicalWorld)
+    (hE_eq : L.ζ = famAxSigs ζ₀ ι.nlevels kf)
+    (hEnv_eq : hE_eq ▸ L.E = T_fam.env)
+    (hL : WorldAgreesC W g (OpenPairNames W { Δ with locals := T Δ.context } e w) L)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L.ζ L.ps.length k n)
+    (hΓ : L.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK W L Γ ρ (T Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (havE : ∀ i, i < k → Avoids W e i)
+    (havW : ∀ i, i < k → Avoids W w i) :
+    ∃ (e' w' : Expr L.ζ L.ps.length k),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ w w' ∧
+      TypeEqNoRec E₀ I (substFamAxCtxM T_fam.toFamMap (hE_eq ▸ Γ))
+        (substFamAxM T_fam.toFamMap (hE_eq ▸ (e'.subst sub)))
+        (substFamAxM T_fam.toFamMap (hE_eq ▸ (w'.subst sub))) := by
+  obtain ⟨_, _, e', w', hdenE, _, hdenW, _, _, _, hteq⟩ :=
+    whnfCert_sound hkm hcert huns L hL hLps hLu d Γ ρ Ξ φ sub
+      hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree havE havW
+  refine ⟨e', w', hdenE, hdenW, ?_⟩
+  rcases L with ⟨ζL, EL, hEL, preL, BL, nodesL, srcL, psL, hndL, unsL⟩
+  dsimp only at hE_eq hEnv_eq Γ e' w' sub hteq ⊢
+  subst hE_eq
+  dsimp only at hEnv_eq ⊢
+  subst hEnv_eq
+  exact famAxTarget_to_typeEqNoRec T_fam hteq
+
+/-- Primary (`k = ι.nsorts`) specialization of `famAxTarget_whnfCert_to_typeEqNoRec`. -/
 theorem famAx_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
     {E₀ : Env ζ₀} (I : Inductive ζ₀ ι)
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
@@ -586,17 +920,51 @@ theorem famAx_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ w w' ∧
       TypeEqNoRec E₀ I (substFamAxCtx E₀ I (hE_eq ▸ Γ))
         (substFamAx E₀ I (hE_eq ▸ (e'.subst sub)))
-        (substFamAx E₀ I (hE_eq ▸ (w'.subst sub))) := by
-  obtain ⟨_, _, e', w', hdenE, _, hdenW, _, _, _, hteq⟩ :=
-    whnfCert_sound hkm hcert huns L hL hLps hLu d Γ ρ Ξ φ sub
-      hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree havE havW
-  refine ⟨e', w', hdenE, hdenW, ?_⟩
-  rcases L with ⟨ζL, EL, hEL, preL, BL, nodesL, srcL, psL, hndL, unsL⟩
-  dsimp only at hE_eq hEnv_eq Γ e' w' sub hteq ⊢
-  subst hE_eq
-  dsimp only at hEnv_eq ⊢
-  subst hEnv_eq
-  exact famAx_to_typeEqNoRec hp hi hteq
+        (substFamAx E₀ I (hE_eq ▸ (w'.subst sub))) :=
+  famAxTarget_whnfCert_to_typeEqNoRec (famTargetPrimary hp hi) hkm hcert huns L hE_eq hEnv_eq
+    hL hLps hLu d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree havE havW
+
+/-- **End-to-end Stage-1 B2-2 + `FamTarget` bridge:** lifts a physical Stage-1 `WhnfCert` through
+`rekindWorld S_new W` and translates directly into `TypeEqNoRec E₀ I` (covering both World 2
+`famTargetPrimary` and World 1 `famTargetExtended`). -/
+theorem stage1_rekind_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
+    {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat}
+    (T_fam : FamTarget E₀ I kf)
+    {W : World} {S_new : U32 → Bool} (hS1 : Stage1World W S_new)
+    {g : GenContextC} {T : LocalTable} {Δ : Ctx} {e w : U32}
+    (hkm : GenKnownMatch (rekindWorld S_new W) g)
+    (hcert : WhnfCert W T Δ e w)
+    (huns : Δ.unsafe_ = false)
+    (L : LogicalWorld)
+    (hE_eq : L.ζ = famAxSigs ζ₀ ι.nlevels kf)
+    (hEnv_eq : hE_eq ▸ L.E = T_fam.env)
+    (hL : WorldAgreesC (rekindWorld S_new W) g
+      (OpenPairNames (rekindWorld S_new W)
+        { retagCtx S_new Δ with locals := retagLocalTable S_new T Δ.context } e w) L)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L.ζ L.ps.length k n)
+    (hΓ : L.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hSubTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK (rekindWorld S_new W) L Γ ρ (retagLocalTable S_new T Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (havE : ∀ i, i < k → Avoids W e i)
+    (havW : ∀ i, i < k → Avoids W w i) :
+    ∃ (e' w' : Expr L.ζ L.ps.length k),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ w w' ∧
+      TypeEqNoRec E₀ I (substFamAxCtxM T_fam.toFamMap (hE_eq ▸ Γ))
+        (substFamAxM T_fam.toFamMap (hE_eq ▸ (e'.subst sub)))
+        (substFamAxM T_fam.toFamMap (hE_eq ▸ (w'.subst sub))) :=
+  famAxTarget_whnfCert_to_typeEqNoRec T_fam hkm (whnfCert_rekind_stage1 hS1 hcert) huns L
+    hE_eq hEnv_eq hL hLps hLu d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hSubTy hβ hLoc hFree
+    (fun i hi => avoids_rekind_iff.mpr (havE i hi))
+    (fun i hi => avoids_rekind_iff.mpr (havW i hi))
 
 /-! ### 3. Universe, Elimination, Structure, K-Like, and Set-Model Support Bridges -/
 
@@ -895,10 +1263,18 @@ theorem admitted_auxIota_sound {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {
 #print axioms checker_defeq_sound
 #print axioms whnfCert_sound
 #print axioms whnf_or_cert_sound
+#print axioms stage1_rekind_infer_sort_sound
+#print axioms stage1_rekind_defeq_sound
+#print axioms stage1_rekind_whnfCert_sound
+#print axioms stage1_strengthen_infer_sort_sound
+#print axioms stage1_strengthen_defeq_sound
+#print axioms stage1_strengthen_whnfCert_sound
 #print axioms inductiveBlockWF_of_famAx
 #print axioms inductiveBlockWF_ordinary
 #print axioms envWF_snoc_inductive_of_famAx
+#print axioms famAxTarget_whnfCert_to_typeEqNoRec
 #print axioms famAx_whnfCert_to_typeEqNoRec
+#print axioms stage1_rekind_whnfCert_to_typeEqNoRec
 #print axioms subsingleton_of_checks
 #print axioms isStructure_of_checks
 #print axioms model_extend_inductive
