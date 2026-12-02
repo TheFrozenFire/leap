@@ -3,7 +3,7 @@ import Layered.Check.EnvNames
 import Layered.Check.InternName
 
 /-!
-# Environment Transactions (`env.rs:231-269`)
+# Environment Transactions (`env.rs:229-267`)
 
 `Environment::begin_transaction` freezes the name arenas and opens a checkpoint on the declaration
 map, the name map and the name interner; `commit_transaction` closes it, and `rollback_transaction`
@@ -392,7 +392,7 @@ theorem pairwise_snoc_extend {l : List env.Environment} {x y : env.Environment}
   obtain ⟨h1, h2⟩ := hlx z hz x (List.mem_singleton_self x)
   exact ⟨h1.trans hxy.1, h2.trans hxy.2⟩
 
-/-- `Environment::insert` (`env.rs:609-631`) keeps the environments at the open checkpoints. -/
+/-- `Environment::insert` (`env.rs:629-645`) keeps the environments at the open checkpoints. -/
 theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {snaps : List env.Environment}
     (hj : EnvJournaled ev snaps) (hi : env.Environment.insert ev d = Result.ok (r, ev')) :
@@ -449,6 +449,98 @@ theorem name_map_mut_decls {ev : env.Environment} {m : storage.Map (alloc.sync.A
   unfold alloc.sync.Arc.make_mut at hmm
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
   rfl
+
+/-- Outside any transaction the environment's journal is empty. -/
+theorem EnvJournaled.nil {ev : env.Environment} (hd : ev.decls.undo = none) (hn : ev.name_map.undo = none)
+    (hi : ev.name_intern.undo = none) : EnvJournaled ev [] :=
+  ⟨(journaled_none hd).mpr rfl, fun _ h => (by cases h), (journaled_none hn).mpr rfl, fun _ h => (by cases h),
+    (journaled_none hi).mpr rfl, fun _ h => (by cases h), List.pairwise_singleton _ _⟩
+
+theorem map_default_undo {K V : Type} {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) : m.undo = none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h
+  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+  cases Result.ok_injective h2
+  rfl
+
+theorem env_default_undo {ev : env.Environment} (h : env.Environment.Insts.CoreDefaultDefault.default = Result.ok ev) :
+    ev.decls.undo = none ∧ ev.name_map.undo = none ∧ ev.name_intern.undo = none := by
+  unfold env.Environment.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h1⟩ := bind_eq_ok h
+  obtain ⟨a1, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨a2, ha2, h3⟩ := bind_eq_ok h2
+  obtain ⟨a3, -, h4⟩ := bind_eq_ok h3
+  obtain ⟨m, hm, h5⟩ := bind_eq_ok h4
+  obtain ⟨o, -, h6⟩ := bind_eq_ok h5
+  obtain ⟨ml, -, h7⟩ := bind_eq_ok h6
+  cases Result.ok_injective h7
+  unfold alloc.sync.Arc.default at ha ha2
+  dsimp only [storage.Map.Insts.CoreDefaultDefault] at ha ha2
+  exact ⟨map_default_undo ha, map_default_undo ha2, map_default_undo hm⟩
+
+/-- `Environment::new` (`env.rs:308-315`) has an empty journal. -/
+theorem env_new_journaled {ev : env.Environment} (h : env.Environment.new = Result.ok ev) : EnvJournaled ev [] := by
+  unfold env.Environment.new at h
+  obtain ⟨e, he, h1⟩ := bind_eq_ok h
+  obtain ⟨a, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨a1, -, h3⟩ := bind_eq_ok h2
+  obtain ⟨a2, -, h4⟩ := bind_eq_ok h3
+  obtain ⟨m, hm, h5⟩ := bind_eq_ok h4
+  obtain ⟨⟨m1, back⟩, hnm, h6⟩ := bind_eq_ok h5
+  obtain ⟨m2, hm2, h7⟩ := bind_eq_ok h6
+  cases Result.ok_injective h7
+  obtain ⟨hd, hn, hi⟩ := env_default_undo he
+  obtain ⟨hm1, hb2⟩ := name_map_mut_eq hnm
+  obtain ⟨hmap, -, -, hint⟩ := hb2 m2
+  have hdec := name_map_mut_decls hnm m2
+  refine EnvJournaled.nil (by rw [hdec]; exact hd) ?_ ?_
+  · rw [hmap]
+    exact (map_insert_undo_none _ _ _ _ (by rw [hm1]; exact hn) hm2).1
+  · rw [hint]
+    exact (map_insert_undo_none _ _ _ _ hi hm).1
+
+theorem name_map_mut_cache {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
+    {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
+    (h : env.Environment.name_map_mut ev = Result.ok (m, back)) (m' : storage.Map (alloc.sync.Arc Str) U32) :
+    (back m').checking_cache = none := by
+  unfold env.Environment.name_map_mut at h
+  obtain ⟨⟨i, i1⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨m0, mb⟩, hmm, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rfl
+
+/-- `Environment::new` has no checking cache. -/
+theorem env_new_cache {ev : env.Environment} (h : env.Environment.new = Result.ok ev) : ev.checking_cache = none := by
+  unfold env.Environment.new at h
+  obtain ⟨e, -, h1⟩ := bind_eq_ok h
+  obtain ⟨a, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨a1, -, h3⟩ := bind_eq_ok h2
+  obtain ⟨a2, -, h4⟩ := bind_eq_ok h3
+  obtain ⟨m, -, h5⟩ := bind_eq_ok h4
+  obtain ⟨⟨m1, back⟩, hnm, h6⟩ := bind_eq_ok h5
+  obtain ⟨m2, -, h7⟩ := bind_eq_ok h6
+  cases Result.ok_injective h7
+  exact name_map_mut_cache hnm m2
+
+/-- An extension of a well-formed in-memory arena extends its cells as a list. -/
+theorem arenaVals_prefix_of_extends {α : Type} {a b : verified_arena.Arena α} (hwa : InMemoryArenaWF a)
+    (hwb : InMemoryArenaWF b) (hx : ArenaExtends a b) : arenaVals a <+: arenaVals b := by
+  rw [List.prefix_iff_eq_take]
+  apply List.ext_getElem?
+  intro i
+  rw [List.getElem?_take]
+  split
+  · rename_i hi
+    obtain ⟨x, hx'⟩ : ∃ x, (arenaVals a)[i]? = some x := ⟨_, List.getElem?_eq_getElem hi⟩
+    rw [hx']
+    rw [← arenaCell_eq_vals hwa] at hx'
+    rw [← arenaCell_eq_vals hwb, hx i x hx']
+  · rename_i hi
+    exact List.getElem?_eq_none (by omega)
+
+#print axioms env_new_journaled
+#print axioms arenaVals_prefix_of_extends
 
 /-- `Environment::intern_name` (`env.rs:450-493`) keeps the environments at the open checkpoints: it
 fills the interner through its entry and appends to the name arenas and the name map. -/
@@ -558,5 +650,199 @@ theorem num_name_journaled {ev ev' : env.Environment} {pre n : U32} {num : num_b
 
 #print axioms env_insert_journaled
 #print axioms intern_name_journaled
+
+/-! ### The declaration paths' other writers -/
+
+theorem EnvJournaled.congr {ev ev' : env.Environment} {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hd : ev'.decls = ev.decls) (hm : ev'.name_map = ev.name_map) (hi : ev'.name_intern = ev.name_intern)
+    (hn : ev'.names = ev.names) (hk : ev'.name_keys = ev.name_keys) : EnvJournaled ev' snaps := by
+  obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+  unfold EnvJournaled
+  rw [hd, hm, hi]
+  exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw (by rw [hn]) (by rw [hk])⟩
+
+/-- Writing the declaration map through `Environment::decls_mut` with a step that keeps its journal and
+flat base keeps the environment's journal. -/
+theorem EnvJournaled.decls_write {ev : env.Environment} {snaps : List env.Environment}
+    {m1 m2 : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment} (hj : EnvJournaled ev snaps)
+    (hdm : env.Environment.decls_mut ev = Result.ok (m1, back))
+    (hw : Journaled m1 (snaps.map fun e => mapSnap e.decls) →
+      Journaled m2 (snaps.map fun e => mapSnap e.decls) ∧ m2.flat = m1.flat) :
+    EnvJournaled (back m2) snaps := by
+  obtain ⟨hm1, hdecls, -, hnames, hmap, hkeys, hint⟩ := decls_mut_back hdm m2
+  subst hm1
+  obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+  obtain ⟨hjd', hfd'⟩ := hw hjd
+  unfold EnvJournaled
+  rw [hdecls, hmap, hint]
+  exact ⟨hjd', fun e he => (hfd e he).trans hfd'.symm, hjn, hfn, hji, hfi,
+    pairwise_snoc_replace hpw (by rw [hnames]) (by rw [hkeys])⟩
+
+/-- `inductive::replace` (`inductive.rs:1928-1930`) keeps the environment's journal. -/
+theorem inductive_replace_journaled {inp out : parse.Input} {d : env.Decl} {snaps : List env.Environment}
+    (hj : EnvJournaled inp.env snaps) (h : inductive.replace inp d = Result.ok out) : EnvJournaled out.env snaps := by
+  unfold inductive.replace at h
+  obtain ⟨⟨m, back⟩, hdm, h1⟩ := bind_eq_ok h
+  obtain ⟨a, ha, h2⟩ := bind_eq_ok h1
+  obtain ⟨m1, hins, h3⟩ := bind_eq_ok h2
+  cases Result.ok_injective h3
+  simp only [lift] at ha
+  cases Result.ok_injective ha
+  exact hj.decls_write hdm fun hjm => journaled_insert _ _ _ _ lawfulKey_u32 hjm hins
+
+/-- `Environment::replace_view_declaration` (`env.rs:651-656`) keeps the environment's journal. -/
+theorem replace_view_declaration_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment}
+    {d : alloc.sync.Arc env.Decl} {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (h : env.Environment.replace_view_declaration ev d = Result.ok ev') : EnvJournaled ev' snaps := by
+  unfold env.Environment.replace_view_declaration at h
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h
+  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨_, -, h3⟩ := bind_eq_ok h2
+  obtain ⟨⟨m, back⟩, hex, h4⟩ := bind_eq_ok h3
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+  obtain ⟨d1, hd1, h5⟩ := bind_eq_ok h4
+  obtain ⟨m1, hins, h6⟩ := bind_eq_ok h5
+  cases Result.ok_injective h6
+  obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+  obtain ⟨hjd', hfd'⟩ := journaled_insert _ _ _ _ lawfulKey_u32 hjd hins
+  unfold EnvJournaled
+  rw [hback]
+  exact ⟨hjd', fun e he => (hfd e he).trans hfd'.symm, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw rfl rfl⟩
+
+/-- `inductive::verify_recs`'s removal loop (`inductive.rs:1896-1898`) keeps the declaration map's
+journal and flat base. -/
+theorem verify_recs_loop1_journaled :
+    ∀ (iter : core.slice.iter.Iter U32) (decls : storage.Map U32 (alloc.sync.Arc env.Decl)) out,
+      inductive.verify_recs_loop1 iter decls = Result.ok out →
+      ∀ snaps : List (MapSnap U32 (alloc.sync.Arc env.Decl)), Journaled decls snaps →
+        Journaled out snaps ∧ out.flat = decls.flat := by
+  partial_induct inductive.verify_recs_loop1
+  intro loop ih iter decls out h snaps hj
+  obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h1
+    exact ⟨hj, rfl⟩
+  | some n =>
+    obtain ⟨⟨b, decls1⟩, hrm, h2⟩ := bind_eq_ok h1
+    obtain ⟨hj1, hf1⟩ := journaled_remove _ _ _ _ lawfulKey_u32 hj hrm
+    obtain ⟨hj2, hf2⟩ := ih iter1 decls1 out h2 snaps hj1
+    exact ⟨hj2, hf2.trans hf1⟩
+
+theorem vec_reserve_eq {α A : Type} {v v' : alloc.vec.Vec α} {n : Usize}
+    (h : alloc.vec.Vec.reserve A v n = Result.ok v') : v' = v := by
+  unfold alloc.vec.Vec.reserve at h
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h
+  dsimp only at h1
+  split at h1
+  · exact (Result.ok_injective h1).symm
+  · simp at h1
+
+theorem map_reserve_eq {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
+    {m m' : storage.Map K V} {n : Usize} (h : storage.Map.reserve H E SH m n = Result.ok m') : m' = m := by
+  unfold storage.Map.reserve std.collections.hash.map.HashMap.reserve at h
+  obtain ⟨hm, h1, h2⟩ := bind_eq_ok h
+  obtain ⟨_, -, h3⟩ := bind_eq_ok h1
+  dsimp only at h3
+  split at h3
+  · cases Result.ok_injective h3
+    exact (Result.ok_injective h2).symm
+  · simp at h3
+
+theorem base_reserve_eq {α : Type} {b b' : storage.Base α} {n : Usize}
+    (h : storage.Base.reserve b n = Result.ok b') : b' = b := by
+  unfold storage.Base.reserve at h
+  split at h
+  · obtain ⟨v, hv, h1⟩ := bind_eq_ok h
+    cases vec_reserve_eq hv
+    exact (Result.ok_injective h1).symm
+  · obtain ⟨v, hv, h1⟩ := bind_eq_ok h
+    cases vec_reserve_eq hv
+    rename_i flat1 hf
+    cases Result.ok_injective h1
+    rw [← hf]
+
+theorem arena_reserve_eq (hArc : ArcGetMutLaw) {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
+    (h : verified_arena.Arena.reserve a n = Result.ok a') : a' = a := by
+  unfold verified_arena.Arena.reserve at h
+  split at h
+  · exact (Result.ok_injective h).symm
+  · obtain ⟨b, -, h1⟩ := bind_eq_ok h
+    split at h1
+    · obtain ⟨b1, -, h2⟩ := bind_eq_ok h1
+      obtain ⟨b2, -, h3⟩ := bind_eq_ok h2
+      split at h3
+      · obtain ⟨v, hv, h4⟩ := bind_eq_ok h3
+        cases vec_reserve_eq hv
+        exact (Result.ok_injective h4).symm
+      · split at h3
+        · obtain ⟨⟨b3, back⟩, hex, h4⟩ := bind_eq_ok h3
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨b4, hb4, h5⟩ := bind_eq_ok h4
+          cases base_reserve_eq hb4
+          cases Result.ok_injective h5
+          rw [hback]
+        · exact (Result.ok_injective h3).symm
+    · exact (Result.ok_injective h1).symm
+
+/-- `Environment::reserve_for_export` (`env.rs:317-328`) only reserves capacity: it keeps the
+environment's journal. -/
+theorem reserve_for_export_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
+    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (h : env.Environment.reserve_for_export ev nodes = Result.ok ev') : EnvJournaled ev' snaps := by
+  unfold env.Environment.reserve_for_export at h
+  obtain ⟨i, -, h1⟩ := bind_eq_ok h
+  split at h1
+  · cases Result.ok_injective h1
+    exact hj
+  obtain ⟨m, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨i1, -, h3⟩ := bind_eq_ok h2
+  split at h3
+  · cases Result.ok_injective h3
+    exact hj
+  obtain ⟨i2, -, h4⟩ := bind_eq_ok h3
+  obtain ⟨ne, -, h5⟩ := bind_eq_ok h4
+  obtain ⟨i3, -, h6⟩ := bind_eq_ok h5
+  obtain ⟨de, -, h7⟩ := bind_eq_ok h6
+  obtain ⟨a, ha, h8⟩ := bind_eq_ok h7
+  obtain ⟨a1, ha1, h9⟩ := bind_eq_ok h8
+  obtain ⟨m1, hm1, h10⟩ := bind_eq_ok h9
+  obtain ⟨⟨m2, nmb⟩, hnm, h11⟩ := bind_eq_ok h10
+  obtain ⟨m3, hm3, h12⟩ := bind_eq_ok h11
+  obtain ⟨⟨m4, dmb⟩, hdm, h13⟩ := bind_eq_ok h12
+  obtain ⟨m5, hm5, h14⟩ := bind_eq_ok h13
+  cases Result.ok_injective h14
+  cases arena_reserve_eq hArc ha
+  cases arena_reserve_eq hArc ha1
+  cases map_reserve_eq hm1
+  cases map_reserve_eq hm3
+  cases map_reserve_eq hm5
+  obtain ⟨hn2, hb2⟩ := name_map_mut_eq hnm
+  obtain ⟨hmap, hnames, hkeys, hint⟩ := hb2 m2
+  have hdec := name_map_mut_decls hnm m2
+  obtain ⟨hm4, hdecls, -, hnames', hmap', hkeys', hint'⟩ := decls_mut_back hdm m4
+  refine hj.congr ?_ ?_ ?_ ?_ ?_
+  · rw [hdecls, hm4, hdec]
+  · rw [hmap', hmap, hn2]
+    rfl
+  · rw [hint', hint]
+  · rw [hnames', hnames]
+  · rw [hkeys', hkeys]
+
+#print axioms inductive_replace_journaled
+#print axioms replace_view_declaration_journaled
+#print axioms verify_recs_loop1_journaled
+#print axioms reserve_for_export_journaled
+
+#print axioms str_name_journaled
+#print axioms num_name_journaled
+#print axioms EnvJournaled.nil
+#print axioms EnvJournaled.congr
+#print axioms EnvJournaled.decls_write
+#print axioms arena_truncate_vals
+#print axioms arena_freeze_vals
+#print axioms arc_exclusive_mut_ok
+#print axioms lawfulKey_nameKey
 
 end Layered.Check

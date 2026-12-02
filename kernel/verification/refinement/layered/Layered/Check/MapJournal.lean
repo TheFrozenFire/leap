@@ -741,4 +741,103 @@ end
 
 #print axioms map_entry_journaled
 
+theorem replay_undo_restore (σ : OverlayState K V) (k : K) (v : Option V) (b : Bool) {o : Option V} {t : Bool}
+    (ho : o = σ.1 k) (ht : t = σ.2 k) :
+    replay [(k, o, t)] (Function.update σ.1 k v, Function.update σ.2 k b) = σ := by
+  subst ho ht
+  exact replay_undo_update σ k v b
+
+section
+variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (SH : storage.StableHash K) (C : core.clone.Clone K)
+
+/-- `Map::remove` (`storage.rs:497-517`) keeps the states the open checkpoints restore: inside a
+transaction it records the key's earlier overlay value and tombstone. -/
+theorem journaled_remove (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {b : Bool}
+    {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.remove H E SH C m k = ok (b, m')) :
+    Journaled m' snaps ∧ m'.flat = m.flat := by
+  unfold storage.Map.remove at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    by_cases hf : m.flat = none
+    · by_cases hu : m.undo = none
+      · simp only [core.option.Option.is_none, hf, hu, Option.isNone_none, ↓reduceIte] at hs
+        obtain ⟨⟨o, hm⟩, -, hs1⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs1
+        cases Result.ok_injective h
+        exact ⟨(journaled_none (by rfl)).mpr ((journaled_none hu).mp hj), hf.symm⟩
+      · have hu' : m.undo.isNone = false := by
+          cases hx : m.undo with
+          | none => exact absurd hx hu
+          | some _ => rfl
+        simp only [core.option.Option.is_none, hf, hu', Option.isNone_none, Bool.false_eq_true, ↓reduceIte] at hs
+        cases Result.ok_injective hs
+    · have hf' : m.flat.isNone = false := by
+        cases hx : m.flat with
+        | none => exact absurd hx hf
+        | some _ => rfl
+      simp only [core.option.Option.is_none, hf', Bool.false_eq_true, ↓reduceIte] at hs
+      cases Result.ok_injective hs
+  | inl _ =>
+    simp only at h
+    obtain ⟨b1, -, h1⟩ := bind_eq_ok h
+    cases b1 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h1
+      cases Result.ok_injective h1
+      exact ⟨hj, rfl⟩
+    | true =>
+      simp only [↓reduceIte] at h1
+      obtain ⟨rem, hrem, h2⟩ := bind_eq_ok h1
+      obtain ⟨o, -, h3⟩ := bind_eq_ok h2
+      obtain ⟨hs1, hhs1, h4⟩ := bind_eq_ok h3
+      have hset : ∃ bb, setMem hs1 = Function.update (setMem m.removed) k bb := by
+        split at hhs1
+        · obtain ⟨t, ht, hh⟩ := bind_eq_ok hhs1
+          rw [hK.2] at ht
+          cases Result.ok_injective ht
+          obtain ⟨⟨_, hs2⟩, hins, hh2⟩ := bind_eq_ok hh
+          cases Result.ok_injective hh2
+          exact ⟨true, hs_insert _ E H hK.1 hins⟩
+        · cases Result.ok_injective hhs1
+          exact ⟨setMem m.removed k, (Function.update_eq_self _ _).symm⟩
+      have hremv : rem = setMem m.removed k := by
+        rw [hashset_contains _ E H (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) H hK.1] at hrem
+        cases Result.ok_injective hrem
+        simp [setMem, fmLook]
+      obtain ⟨⟨old, hm1⟩, hrm, h5⟩ := bind_eq_ok h4
+      obtain ⟨hl1, hl2⟩ := hm_remove _ E H hK.1 hrm
+      obtain ⟨i, -, h6⟩ := bind_eq_ok h5
+      obtain ⟨bb, hbb⟩ := hset
+      cases hu : m.undo with
+      | none =>
+        rw [hu] at h6
+        cases Result.ok_injective h6
+        exact ⟨(journaled_none (by rfl)).mpr ((journaled_none hu).mp hj), rfl⟩
+      | some u =>
+        rw [hu] at h6
+        obtain ⟨t, ht, h7⟩ := bind_eq_ok h6
+        rw [hK.2] at ht
+        cases Result.ok_injective ht
+        obtain ⟨v, hv, h8⟩ := bind_eq_ok h7
+        cases Result.ok_injective h8
+        obtain ⟨hp, hF⟩ := (journaled_some hu).mp hj
+        have ho : (fmLook hm1.contents, setMem hs1) =
+            (Function.update (overlay m).1 k none, Function.update (overlay m).2 k bb) := by
+          rw [hl1, hbb]
+          rfl
+        refine ⟨(journaled_some (u := { u with entries := v }) (by rfl)).mpr ⟨hp, hF.imp fun lv s hr => ⟨?_, ?_⟩⟩, rfl⟩
+        · change lv.2.val ≤ v.val.length
+          rw [Leap.Refinement.Models.vec_push_val hv, List.length_append]
+          exact Nat.le_add_right_of_le hr.1
+        · change (replay (v.val.drop lv.2.val) (fmLook hm1.contents, setMem hs1), lv.1) = s
+          rw [ho, ← hr.2, Leap.Refinement.Models.vec_push_val hv, List.drop_append_of_le_length hr.1, replay_append,
+            replay_undo_restore (overlay m) k none bb hl2 hremv]
+
+end
+
+#print axioms journaled_remove
+
+#print axioms map_insert_undo_none
+
 end Layered.Check

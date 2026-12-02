@@ -109,4 +109,6 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     cases (Prod.mk.inj (Result.ok_injective hi)).1
 
+#print axioms decls_mut_back
+
 end Layered.Check

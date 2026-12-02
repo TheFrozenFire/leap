@@ -113,7 +113,7 @@ theorem vec_index_usize_val {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : 
   | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
   | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
 
-/-- `Input::is_def_eq_under` with no binders to open (`parse/query.rs:40-49`) answers `true` only after
+/-- `Input::is_def_eq_under` with no binders to open (`parse/query.rs:41-50`) answers `true` only after
 a successful flush, from `Checker::defeq` on the operands themselves in a fresh checker over the
 flushed terms and environment, whose terms it keeps. -/
 theorem is_def_eq_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32}
@@ -173,7 +173,7 @@ theorem is_def_eq_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.
 #print axioms is_def_eq_under_zero_frame
 
 open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
-/-- `Input::is_def_eq_under` answering `true` with no binders to open (`parse/query.rs:40-49`): after its
+/-- `Input::is_def_eq_under` answering `true` with no binders to open (`parse/query.rs:41-50`): after its
 flush, over a flushed input satisfying the term-store and environment invariants, any two typed
 readings of the operands are definitionally equal in every logical world agreeing with the flushed
 input's static world on the operands' names. -/
@@ -235,5 +235,6 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
   exact hEq.1
 
 #print axioms is_def_eq_under_zero_sound
+
 
 end Layered.Check
