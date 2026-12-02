@@ -4676,38 +4676,6 @@ theorem flush_metalean_sound
 
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
-/-- General specification of `declaration.Signature.into_decl` for any `kind`, `unsafe_`, and
-`partial` flags (reuses `valid_name_ok`, `into_decl_loop_ok`, and `into_decl_loop_err`). -/
-theorem signature_into_decl_ok {inp : parse.Input} {sig : declaration.Signature}
-    {k : env.Kind} {u p : Bool} {d : env.Decl}
-    (h : declaration.Signature.into_decl sig inp k u p = Result.ok (.Ok d)) :
-    d.name = sig.name ∧ d.params = sig.params ∧ d.ty = sig.ty ∧
-    d.kind = k ∧ d.unsafe_ = u ∧ d.«partial» = p ∧ d.identity = none ∧
-    (∃ x, arenaCell inp.env.names d.name.val = some x) ∧
-    d.params.val.Nodup ∧
-    (∃ x, arenaCell inp.t.scope.nodes d.ty.val = some x) := by
-  unfold declaration.Signature.into_decl at h
-  obtain ⟨r, hr, h1⟩ := bind_eq_ok h
-  cases r with
-  | Err _ => cases Result.ok_injective h1
-  | Ok u0 =>
-    cases u0
-    simp only at h1
-    obtain ⟨iter, hiter, h2⟩ := bind_eq_ok h1
-    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter
-    cases Result.ok_injective hiter
-    obtain ⟨sres, hs, h3⟩ := bind_eq_ok h2
-    cases sres with
-    | inl r1 =>
-      cases Result.ok_injective h3
-      obtain ⟨e, he⟩ := into_decl_loop_err sig inp u p _ _ hs
-      cases he
-    | inr t =>
-      rcases t with ⟨nm, ty, u', p'⟩
-      cases Result.ok_injective h3
-      obtain ⟨_, hnd, hty, rfl, rfl, rfl, rfl⟩ := into_decl_loop_ok sig inp u p _ _ _ _ _ hs
-      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, valid_name_ok hr, hnd, hty⟩
-
 private theorem env_name_loop_tables (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
       NameTablesOK ev →
