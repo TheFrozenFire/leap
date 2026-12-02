@@ -705,6 +705,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
             ck7.en ∧
           ck7.en.«meta».val = [] ∧ WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧ ck7.en.t = t7 ∧
           Δ7.params = recps.val ∧ (∀ i ∈ inds.val, i.d.ty.val < arenaLen ck7.en.t.scope.nodes) ∧
+          (∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False)) ∧
           (∃ crs, List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs) ∧
           ctors.val.length = shapes.val.length ∧
           inductive.recursor_declarations ck7 inds ctors (alloc.vec.Vec.deref shapes) recnames
@@ -1063,12 +1064,13 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   have hcrs7 : List.Forall₂ (CtorRaw ck7.en.t.scope.nodes) (ctors.val.zip shapes.val) crs :=
     hcrs.imp fun _ _ hc => hc.mono (hxN5.trans hN57)
   have hlen : ctors.val.length = shapes.val.length := hcerts.length_eq
+  have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False) := fun i hi =>
+    RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57)
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, hsn, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
     -, -, hdo, -⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
-      (by rw [vec_deref_val]; exact hlen) hrlen
-      (fun i hi => RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57))
-  refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7, hp7, htys7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,
+      (by rw [vec_deref_val]; exact hlen) hrlen hcls7
+  refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,
     hbt, fun hf => by rw [ht7]; exact hbf hf, fun hcl => ?_⟩
   -- phase 5
   have hIE : ArenaExtends inp.env.names e.names := by

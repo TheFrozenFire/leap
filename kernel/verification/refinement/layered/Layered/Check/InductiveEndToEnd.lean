@@ -1831,14 +1831,14 @@ theorem inductive_add_typed_generate_inner
     hinv1, hX1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, hgI1, hrun1, hplen1, hCtorsFilt, hds1,
     hilsLen, hinv3, hX3, hΔ3p, hΔ3u, hΔ3pa, hcerts3, hinv5, hX5, hΔ5p, hΔ5u, hΔ5pa, hb5,
     ht7Sc, ht7Lv, fun hpin7 => ?_⟩
-  obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, hinv7, ho7, hmeta7, hX7, hck7t, _, htys7, ⟨crs, hcrs⟩,
+  obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, hinv7, ho7, hmeta7, hX7, hck7t, _, htys7, hcls7, ⟨crs, hcrs⟩,
     hlen7, hrd, hkEq, hbt, hbf, hOut4⟩ :=
     hPhase45 hpin7
   have hshEq : (alloc.vec.Vec.deref shapes).val = shapes.val := Slice.from_val shapes.val shapes.property
   obtain ⟨_, selfRec, i0R, Pv, _, Is, _, _, ms, _, _, Miv, Rs,
-    _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, _, _, hDeclOut⟩ :=
+    _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, _, _, hDeclOut, _⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hmeta7 htys7
-      (by rw [hshEq]; exact hcrs) (by rw [hshEq]; exact hlen7) hrlen2
+      (by rw [hshEq]; exact hcrs) (by rw [hshEq]; exact hlen7) hrlen2 hcls7
   have hi0REq : i0R = i0 := by
     have h1 : inds.val[0]? = some i0R := hi0R
     rw [hi0] at h1
