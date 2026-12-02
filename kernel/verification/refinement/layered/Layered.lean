@@ -24,6 +24,7 @@ import Layered.Check.RecursorDeclarations
 import Layered.Check.RecursorRule
 import Layered.Check.Recursors
 import Layered.Check.ReserveNames
+import Layered.Check.Scoping
 import Layered.Check.Stage1Bridge
 import Layered.Check.TypeFormers
 import Layered.Nbe.NbeSoundness
