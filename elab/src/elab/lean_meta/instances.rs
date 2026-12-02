@@ -157,8 +157,9 @@ mod tests {
             let pure = super::super::fun(rt, "Leap.addedInstances");
             let persistent = unsafe { ctor_get(extension.0, 1) };
             let mode = unsafe { ctor_get(ctor_get(persistent, 0), 2) };
-            let state = State(calls::pext_get_state(rt, Obj::scalar(0), unsafe { Ref::from_raw(persistent) }, env.clone().into_obj(),
-                unsafe { Ref::from_raw(mode) }, Obj::<lean::Name>::anonymous_impl()).unwrap().into_raw());
+            let (persistent_ref, mode_ref) = unsafe { (Ref::from_raw(persistent), Ref::from_raw(mode)) };
+            let state = State(calls::pext_get_state(rt, Obj::scalar(0), persistent_ref, env.clone().into_obj(), mode_ref,
+                Obj::<lean::Name>::anonymous_impl()).unwrap().into_raw());
             let instance = Obj::scalar(0);
             let empty = State(calls::phm_empty(rt, Erased, Erased, instance.borrow(), instance.borrow()).unwrap().into_raw());
             let mut below = State::retain(empty.0);
