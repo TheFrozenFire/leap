@@ -210,6 +210,130 @@ pub fn load_bootstrap_mapped_root(
     load_bootstrap_mapped(backing, sections, toolchain, threads).map(Input::into_root)
 }
 
+/// A quiescent input's snapshot projection kept in memory: the declarations, names, terms, levels, module registry
+/// and ownership that [`write_bootstrap`] writes and [`load_bootstrap_mapped`] reads back, without the codec, and no
+/// export indices, value stores or traversal caches. It keeps every native module identity named, as a fork of the
+/// input would, where an image keeps those of its sections. Nothing mutates it; every input [`thaw`] makes reads its tables:
+/// an image's records through one decode cache, the values written since as sealed chunks, and a copy of each map's
+/// entries since the image.
+pub struct Frozen {
+    nodes: Base<Node>,
+    meta: Base<Meta>,
+    hints: Option<Arc<crate::hint_index::HintIndex>>,
+    free_names: crate::verified_cache::Cache,
+    levels: Base<Univ>,
+    level_map: Map<Univ, u32>,
+    names: Base<Arc<str>>,
+    name_keys: Base<NameKey>,
+    name_map: Map<Arc<str>, crate::term::Name>,
+    name_intern: Map<NameKey, crate::term::Name>,
+    decls: Map<crate::term::Name, Arc<Decl>>,
+    views: crate::parse::FrozenViews,
+    count: usize,
+}
+
+/// Freeze `input`, which must be quiescent ([`Input::ensure_quiescent`]) and not an import root's, and which no fork
+/// or checking family may hold: what [`write_bootstrap`] would write of it, kept in memory. A refused input comes back
+/// unchanged.
+pub fn freeze(input: Input) -> Result<Arc<Frozen>, (io::Error, Input)> {
+    freeze_within(input, crate::parse::pages::LIMIT)
+}
+
+/// [`freeze`], giving the base fresh image caches when the shared ones hold more than `budget` decoded bytes.
+fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Error, Input)> {
+    if let Err(error) = input.ensure_quiescent() {
+        return Err((error, input));
+    }
+    let held = || io::Error::other("freezing an input that a fork or a checking family holds");
+    let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
+    let Some(meta) = input.t.scope.meta.seal_shared() else { return Err((held(), input)) };
+    let Some(levels) = input.t.u.levels.seal_shared() else { return Err((held(), input)) };
+    let Some(level_map) = input.t.u.map.frozen_map() else { return Err((held(), input)) };
+    let Some((names, name_keys, name_map, name_intern, decls)) = input.env.freeze_tables() else {
+        return Err((held(), input));
+    };
+    let views = input.freeze_views();
+    let mut frozen = Frozen {
+        nodes,
+        meta,
+        hints: input.t.scope.hints.packed.clone(),
+        free_names: input.t.scope.free_names.fork(),
+        levels,
+        level_map,
+        names,
+        name_keys,
+        name_map,
+        name_intern,
+        decls,
+        views,
+        count: input.count,
+    };
+    // Nothing is evicted from a cache other inputs read: past the budget, the new base reads its image through
+    // fresh caches, and the old ones end with the inputs reading them.
+    if frozen.shared_page_bytes() > budget {
+        frozen.renew_pages();
+    }
+    Ok(Arc::new(frozen))
+}
+
+impl Frozen {
+    /// The bytes decoded in this base's image caches that other inputs read through too.
+    fn shared_page_bytes(&self) -> usize {
+        self.nodes.shared_page_bytes()
+            + self.meta.shared_page_bytes()
+            + self.levels.shared_page_bytes()
+            + self.names.shared_page_bytes()
+            + self.name_keys.shared_page_bytes()
+            + self.level_map.shared_page_bytes()
+            + self.name_map.shared_page_bytes()
+            + self.name_intern.shared_page_bytes()
+            + self.decls.shared_page_bytes()
+    }
+    fn renew_pages(&mut self) {
+        self.nodes.renew_pages();
+        self.meta.renew_pages();
+        self.levels.renew_pages();
+        self.names.renew_pages();
+        self.name_keys.renew_pages();
+        self.level_map.renew_pages();
+        self.name_map.renew_pages();
+        self.name_intern.renew_pages();
+        self.decls.renew_pages();
+    }
+}
+
+/// A fresh input over `base`: what [`load_bootstrap_mapped`] gives for the image [`write_bootstrap`] would write of
+/// the frozen input, the same handles and declarations, with `threads` checking threads. Inputs thawed from one base
+/// are independent of each other and of it.
+pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
+    let mut terms = Terms::new();
+    terms.scope = Storage {
+        nodes: Arena::from_base(base.nodes.share()),
+        meta: Arena::from_base(base.meta.share()),
+        hints: TermHints { packed: base.hints.clone(), ..TermHints::default() },
+        free_names: base.free_names.fork(),
+        ..Storage::default()
+    };
+    terms.u = Universes { levels: Arena::from_base(base.levels.share()), map: Interner::from_base(base.level_map.clone()) };
+    let mut input = Input::new(threads);
+    input.t = terms;
+    input.env = Environment::from_loaded(
+        Arena::from_base(base.names.share()),
+        Arena::from_base(base.name_keys.share()),
+        base.name_map.clone(),
+        base.name_intern.clone(),
+        base.decls.clone(),
+    );
+    input.count = base.count;
+    input.thaw_views(&base.views);
+    input
+}
+
+/// An import root's input over `base` ([`thaw`], as [`load_bootstrap_mapped_root`] loads a root's).
+pub fn thaw_root(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
+    thaw(base, threads).into_root()
+}
+
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
@@ -700,6 +824,58 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    #[test]
+    fn frozen_is_send_and_sync() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Frozen>();
+    }
+
+    /// An input over a loaded image, the fixture's terms in its pages.
+    fn image_backed() -> Input {
+        from_image(encoded(&fixture()), NonZeroUsize::MIN).unwrap()
+    }
+
+    #[test]
+    fn freezing_refuses_a_root_and_an_open_transaction_and_hands_the_input_back() {
+        let frozen = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let (_, root) = freeze(thaw_root(&frozen, NonZeroUsize::MIN)).map(|_| ()).unwrap_err();
+        assert!(root.is_root());
+        let mut open = thaw(&frozen, NonZeroUsize::MIN);
+        let nodes = open.t.nodes.len();
+        let checkpoint = open.checkpoint().unwrap();
+        let sort = open.t.node(Node::Sort(1));
+        let (_, mut open) = freeze(open).map(|_| ()).unwrap_err();
+        assert_eq!(open.t.nodes[sort as usize], Node::Sort(1));
+        open.rollback(checkpoint).unwrap();
+        assert_eq!(open.t.nodes.len(), nodes);
+        assert!(freeze(open).is_ok());
+    }
+
+    /// Past the budget, a freeze gives the new base fresh image caches; the inputs of the old base keep reading
+    /// theirs, which ends with them.
+    #[test]
+    fn a_freeze_past_the_budget_gives_fresh_caches_and_the_old_ones_end_with_their_readers() {
+        use crate::storage::PageCache;
+        let first = freeze(image_backed()).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let reader = thaw(&first, NonZeroUsize::MIN);
+        let installer = thaw(&first, NonZeroUsize::MIN);
+        let last = installer.t.nodes.len() - 1;
+        assert_eq!(reader.t.nodes[last], installer.t.nodes[last]);
+        let decoded = reader.t.nodes.base().pages().unwrap();
+        assert!(decoded.bytes() > 0 && decoded.is_shared());
+        let second = freeze_within(installer, 0).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let renewed = second.nodes.pages().unwrap();
+        assert!(!renewed.same_cache(decoded));
+        assert_eq!(renewed.bytes(), 0);
+        assert!(first.nodes.pages().unwrap().same_cache(decoded));
+        let next = thaw(&second, NonZeroUsize::MIN);
+        assert_eq!(next.t.nodes[last], reader.t.nodes[last]);
+        drop(first);
+        assert!(!reader.t.nodes.base().pages().unwrap().is_shared());
+        drop(next);
+        assert!(!second.nodes.pages().unwrap().is_shared());
+    }
+
     /// `input` encoded into memory through the base writer, and loaded back.
     fn encoded(input: &Input) -> Arc<Image> {
         let bytes = encode(input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
