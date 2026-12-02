@@ -152,45 +152,6 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
 
 /-! ### The telescope step -/
 
-/-- Handles of checker locals in the order they were opened: `Free` nodes of recorded locals whose
-indices strictly increase. -/
-def OpenedRun (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.Vec (U32 × Option U32))
-    (vs : List U32) (qs : List (U32 × RawTerm)) : Prop :=
-  List.Forall₂ (VarOK nodes locals) vs qs ∧ qs.Pairwise (fun a b => a.1.val < b.1.val)
-
-theorem VarOK.lt_len {nodes : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
-    {v : U32} {q : U32 × RawTerm} (h : VarOK nodes locals v q) : q.1.val < locals.val.length := by
-  obtain ⟨_, _, _, hl, _⟩ := h
-  exact (List.getElem?_eq_some_iff.mp hl).1
-
-theorem VarOK.grow {a b : verified_arena.Arena expr_ast.Node} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
-    {v : U32} {q : U32 × RawTerm} (h : VarOK a locals v q) (hx : ArenaExtends a b)
-    (hl : ∃ added, locals'.val = locals.val ++ added) : VarOK b locals' v q := by
-  obtain ⟨added, hl⟩ := hl
-  have hlt := h.lt_len
-  obtain ⟨ty, val, hc, hloc, hr⟩ := h
-  exact ⟨ty, val, hx _ _ hc, by rw [hl, List.getElem?_append_left hlt]; exact hloc, hr.mono hx⟩
-
-theorem forall₂_append' {α β : Type} {R : α → β → Prop} {l1 m1 : List α} {l2 m2 : List β}
-    (h1 : List.Forall₂ R l1 l2) (h2 : List.Forall₂ R m1 m2) : List.Forall₂ R (l1 ++ m1) (l2 ++ m2) := by
-  induction h1 with
-  | nil => exact h2
-  | cons hr _ ih => exact .cons hr ih
-
-theorem OpenedRun.grow {a b : verified_arena.Arena expr_ast.Node} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
-    {vs : List U32} {qs : List (U32 × RawTerm)} (h : OpenedRun a locals vs qs) (hx : ArenaExtends a b)
-    (hl : ∃ added, locals'.val = locals.val ++ added) : OpenedRun b locals' vs qs :=
-  ⟨h.1.imp (fun _ _ hv => hv.grow hx hl), h.2⟩
-
-theorem OpenedRun.push {a : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
-    {vs : List U32} {qs : List (U32 × RawTerm)} {v : U32} {q : U32 × RawTerm} (h : OpenedRun a locals vs qs)
-    (hv : VarOK a locals v q) (hgt : ∀ p ∈ qs, p.1.val < q.1.val) :
-    OpenedRun a locals (vs ++ [v]) (qs ++ [q]) :=
-  ⟨forall₂_append' h.1 (.cons hv .nil), List.pairwise_append.mpr ⟨h.2, by simp, fun p hp b hb => by
-    simp only [List.mem_singleton] at hb
-    subst hb
-    exact hgt p hp⟩⟩
-
 theorem pairwise_lt_length_le {l : List Nat} {N : Nat} (h : l.Pairwise (· < ·)) (hb : ∀ a ∈ l, a < N) :
     l.length ≤ N := by
   have hk : ∀ k (hk : k < l.length), k ≤ l[k] := by
@@ -336,24 +297,6 @@ theorem ctor_binders_loop_ok :
     cases hr : sliceRest iter with
     | nil => rw [hr] at ho; simp at ho
     | cons z zs => rw [hr] at ho; simp at ho; subst ho; simp
-
-theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
-    (h : List.Forall₂ R l1 l2) {b : β} (hb : b ∈ l2) : ∃ a, R a b := by
-  induction h with
-  | nil => cases hb
-  | cons hr _ ih =>
-    rcases List.mem_cons.mp hb with rfl | hb
-    · exact ⟨_, hr⟩
-    · exact ih hb
-
-theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
-    (h : List.Forall₂ R l1 l2) {a : α} (ha : a ∈ l1) : ∃ b, R a b := by
-  induction h with
-  | nil => cases ha
-  | cons hr _ ih =>
-    rcases List.mem_cons.mp ha with rfl | ha
-    · exact ⟨_, hr⟩
-    · exact ih ha
 
 /-- The backward functions of `check_ctor`'s telescope step each replace one field of the closure
 state. -/
