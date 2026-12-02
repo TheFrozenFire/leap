@@ -55,13 +55,23 @@ impl Published {
     fn immutable<const DELTA: bool>(&mut self, root: O, previous: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         let mut pending = vec![(root, previous, false)];
         let mut path = rustc_hash::FxHashSet::default();
+        let mut open: Vec<bool> = Vec::new();
+        let mut root_ok = true;
+        let mark_failed = |open: &mut Vec<bool>, root_ok: &mut bool| {
+            if let Some(top) = open.last_mut() { *top = false; } else { *root_ok = false; }
+        };
         while let Some((o, prior, visited)) = pending.pop() {
             if visited {
                 path.remove(&o);
-                if unsafe { is_persistent(o) } {
-                    persistent.insert(o as usize);
+                let ok = open.pop().expect("open immutability frame");
+                if ok {
+                    if unsafe { is_persistent(o) } {
+                        persistent.insert(o as usize);
+                    } else {
+                        self.nodes.insert(State::retain(o));
+                    }
                 } else {
-                    self.nodes.insert(State::retain(o));
+                    mark_failed(&mut open, &mut root_ok);
                 }
                 continue;
             }
@@ -78,9 +88,16 @@ impl Published {
                     t if t <= MAX_CTOR_TAG => (ctor_objs(o), ctor_num_objs(o)),
                     ARRAY => (array_data(o), array_size(o)),
                     CLOSURE => (closure_args(o), closure_fixed(o)),
-                    PROMISE | REF | THUNK | TASK => return false,
+                    PROMISE => { mark_failed(&mut open, &mut root_ok); continue; }
+                    REF | THUNK if rc <= 0 => continue,
+                    REF | THUNK => { mark_failed(&mut open, &mut root_ok); continue; }
+                    TASK if !task_result(o).is_null() && task_result_converted(o) && task_result_stable(o) => continue,
+                    TASK => { mark_failed(&mut open, &mut root_ok); continue; }
                     EXTERNAL if external_kind(o) == super::super::env::K_EXTS
-                        || (matches!(super::handle_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => return false,
+                        || (matches!(super::handle_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => {
+                        mark_failed(&mut open, &mut root_ok);
+                        continue;
+                    }
                     _ => continue,
                 }
             };
@@ -88,6 +105,7 @@ impl Published {
             if o == root || rc != 1 {
                 if !path.insert(o) { return false; }
                 pending.push((o, bx(0), true));
+                open.push(true);
             }
             let fields = unsafe { std::slice::from_raw_parts(fields, count) };
             for (index, &field) in fields.iter().enumerate().rev() {
@@ -97,7 +115,7 @@ impl Published {
                 }
             }
         }
-        true
+        root_ok
     }
 
     /// Release dead roots and then children whose last parent was such a root. Scan after the
@@ -570,13 +588,28 @@ mod tests {
             assert!(!published.nodes.contains(&unique));
             assert_eq!(ref_count(unique), 1);
 
-            let mutable = alloc_ctor(0, 1, 0);
+            let thunk = alloc_cell(THUNK, bx(7), bx(0));
+            mark_persistent(thunk);
+            let with_thunk = alloc_ctor(0, 1, 0);
+            ctor_set(with_thunk, 0, thunk);
+            mark_persistent(with_thunk);
+            assert!(published.immutable::<false>(with_thunk, bx(0), &mut images, &mut persistent));
+            assert!(persistent.contains(with_thunk as usize));
+
+            let sibling = alloc_ctor(0, 1, 0);
+            ctor_set(sibling, 0, bx(0));
+            mark_mt(sibling);
+            let mutable = alloc_ctor(0, 2, 0);
             ctor_set(mutable, 0, alloc_cell(REF, bx(0), bx(0)));
+            ctor_set(mutable, 1, sibling);
             assert!(!published.immutable::<false>(mutable, bx(0), &mut images, &mut persistent));
             assert!(!published.nodes.contains(&mutable));
+            assert!(published.nodes.contains(&sibling));
             dec(mutable);
             dec(root);
             dec(shared);
+            published.collect(&mut persistent);
+            assert!(published.nodes.is_empty());
         }
     }
 
