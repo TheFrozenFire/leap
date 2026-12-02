@@ -188,4 +188,176 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : InMemoryArena
 
 #print axioms unannotated_ok
 
+/-- A gadget `n` with Lean's canonical definition over the rows `rows` and the terms `t`: a safe
+definition with one universe parameter `p` whose value is `fun (α : Sort p) => α` or, for a binary
+gadget, `fun (α : Sort p) _ => α`. -/
+def GadgetOK (t : term.Terms) (rows : U32 → Option env.Decl) (binary : Bool) (n : U32) : Prop :=
+  ∃ (d : env.Decl) (value : U32) (hints : env.Hints) (sort body l p : U32),
+    rows n = some d ∧ d.kind = .Definition value hints ∧ d.unsafe_ = false ∧ d.«partial» = false ∧
+    d.params.val = [p] ∧ arenaCell t.scope.nodes value.val = some (.Lam sort body) ∧
+    arenaCell t.scope.nodes sort.val = some (.«Sort» l) ∧ arenaCell t.u.levels l.val = some (.Param p) ∧
+    (binary = false → arenaCell t.scope.nodes body.val = some (.Bound 0#u32)) ∧
+    (binary = true → ∃ a b, arenaCell t.scope.nodes body.val = some (.Lam a b) ∧
+      arenaCell t.scope.nodes b.val = some (.Bound 1#u32))
+
+/-- The gadgets of `Gadgets::find` all have Lean's canonical definitions. -/
+def GadgetsOK (t : term.Terms) (rows : U32 → Option env.Decl) (g : inductive.Gadgets) : Prop :=
+  (∀ n, some n ∈ g.unary.val → GadgetOK t rows false n) ∧ (∀ n, some n ∈ g.binary.val → GadgetOK t rows true n)
+
+theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl} {binary : Bool} {n : U32}
+    (h : GadgetOK t rows binary n) (hn : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hl : ArenaExtends t.u.levels t'.u.levels) (hsub : ∀ m d, rows m = some d → rows' m = some d) :
+    GadgetOK t' rows' binary n := by
+  obtain ⟨d, value, hints, sort, body, l, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  exact ⟨d, value, hints, sort, body, l, p, hsub _ _ h1, h2, h3, h4, h5, hn _ _ h6, hn _ _ h7, hl _ _ h8,
+    fun hb => hn _ _ (h9 hb), fun hb => (h10 hb).imp fun _ ⟨b, hb1, hb2⟩ => ⟨b, hn _ _ hb1, hn _ _ hb2⟩⟩
+
+/-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
+theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
+    {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32} (hrows : EnvRows e rows)
+    (hwn : InMemoryArenaWF t.scope.nodes) (hwl : InMemoryArenaWF t.u.levels)
+    (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
+      (nm, binary) = ok (some n)) : GadgetOK t rows binary n := by
+  unfold inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call at h
+  obtain ⟨o, -, h1⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h1
+  | some val =>
+  simp only [env.Environment.impl.decls, bind_ok] at h1
+  obtain ⟨o1, ho1, h2⟩ := bind_eq_ok h1
+  have hm := hrows.map val
+  unfold lookupDeclInMap at hm
+  rw [show alloc.sync.Arc.deref e.decls = e.decls from rfl, hm] at ho1
+  cases Result.ok_injective ho1
+  cases hr : rows val with
+  | none => rw [hr] at h2; cases Result.ok_injective h2
+  | some d =>
+  rw [hr] at h2
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h2
+  cases hk : d.kind with
+  | Definition value hints =>
+    rw [hk] at h2
+    simp only at h2
+    cases hu : d.unsafe_
+    · cases hp : d.«partial»
+      · simp only [hu, hp, Bool.false_eq_true, ↓reduceIte] at h2
+        split at h2
+        · cases Result.ok_injective h2
+        rename_i hlen
+        have hlen1 : d.params.val.length = 1 := by
+          simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlen
+          have := congrArg UScalar.val hlen
+          simpa using this
+        obtain ⟨p, hpv⟩ := List.length_eq_one_iff.mp hlen1
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h2
+        simp only [bind_ok] at h2
+        obtain ⟨nv, hnv, h3⟩ := bind_eq_ok h2
+        have hcv := arena_index_cell hwn hnv
+        rw [cast_usize_val] at hcv
+        cases nv with
+        | Lam sort body =>
+          simp only at h3
+          obtain ⟨ns, hns, h4⟩ := bind_eq_ok h3
+          have hcs := arena_index_cell hwn hns
+          rw [cast_usize_val] at hcs
+          cases ns with
+          | «Sort» l =>
+            simp only at h4
+            obtain ⟨u, hu', h5⟩ := bind_eq_ok h4
+            have hcl := arena_index_cell hwl hu'
+            rw [cast_usize_val] at hcl
+            obtain ⟨b, hb, h6⟩ := bind_eq_ok h5
+            have hbp : b = true → u = .Param p := by
+              intro hbt
+              subst hbt
+              cases u with
+              | Param p' =>
+                simp only at hb
+                obtain ⟨i4, hi4, hb'⟩ := bind_eq_ok hb
+                have h0 := Layered.Nbe.vec_index hi4
+                rw [hpv] at h0
+                have this : ([p] : List U32)[0]? = some i4 := h0
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at this
+                split at hb'
+                · rename_i hpp; rw [hpp, this]
+                · cases Result.ok_injective hb'
+              | _ => cases Result.ok_injective hb
+            cases b with
+            | false => cases Result.ok_injective h6
+            | true =>
+              have hup := hbp rfl
+              subst hup
+              simp only [↓reduceIte] at h6
+              obtain ⟨s1, hs1, h7⟩ := bind_eq_ok h6
+              -- the body's final bound variable
+              have hfin : ∀ body1 : U32, s1 = .inl body1 → val = n ∧
+                  arenaCell t.scope.nodes body1.val = some (.Bound (core.convert.num.FromU32Bool.from binary)) := by
+                intro body1 hs1e
+                subst hs1e
+                simp only at h7
+                obtain ⟨n2, hn2, h8⟩ := bind_eq_ok h7
+                have hc2 := arena_index_cell hwn hn2
+                rw [cast_usize_val] at hc2
+                cases n2 with
+                | Bound i5 =>
+                  simp only at h8
+                  by_cases hi5 : i5 = core.convert.num.FromU32Bool.from binary
+                  · simp only [hi5, ↓reduceIte, core.bool.Bool.then_some] at h8
+                    exact ⟨Option.some.inj (Result.ok_injective h8), by rw [hc2, hi5]⟩
+                  · simp [hi5, core.bool.Bool.then_some] at h8
+                | _ => all_goals (simp [core.bool.Bool.then_some] at h8)
+              cases binary with
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+                have hs1e := (Result.ok_injective hs1).symm
+                obtain ⟨rfl, hb0⟩ := hfin body hs1e
+                exact ⟨d, value, hints, sort, body, l, p, hr, hk, hu, hp, hpv, hcv, hcs, hcl,
+                  fun _ => by rw [hb0]; rfl, (fun h => by cases h)⟩
+              | true =>
+                simp only [↓reduceIte] at hs1
+                obtain ⟨nb, hnb, hs2⟩ := bind_eq_ok hs1
+                have hcb := arena_index_cell hwn hnb
+                rw [cast_usize_val] at hcb
+                cases nb with
+                | Lam a1 b1 =>
+                  have hs1e := (Result.ok_injective hs2).symm
+                  obtain ⟨rfl, hb1⟩ := hfin b1 hs1e
+                  exact ⟨d, value, hints, sort, body, l, p, hr, hk, hu, hp, hpv, hcv, hcs, hcl,
+                    (fun h => by cases h), fun _ => ⟨a1, b1, hcb, by rw [hb1]; rfl⟩⟩
+                | _ =>
+                  all_goals
+                    have hs1e := (Result.ok_injective hs2).symm
+                    subst hs1e
+                    cases Result.ok_injective h7
+          | _ => cases Result.ok_injective h4
+        | _ => cases Result.ok_injective h3
+      · simp [hu, hp] at h2
+    · simp [hu] at h2
+  | _ => rw [hk] at h2; simp at h2
+
+#print axioms gadget_find_call_ok
+
+/-- `Gadgets::find` (`inductive.rs:363-395`) finds only gadgets with Lean's canonical definitions. -/
+theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
+    {rows : U32 → Option env.Decl} {g : inductive.Gadgets} (hrows : EnvRows e rows)
+    (hwn : InMemoryArenaWF t.scope.nodes) (hwl : InMemoryArenaWF t.u.levels)
+    (h : inductive.Gadgets.find t e ctx = ok g) : GadgetsOK t rows g := by
+  unfold inductive.Gadgets.find at h
+  obtain ⟨o, ho, h1⟩ := bind_eq_ok h
+  obtain ⟨o1, ho1, h2⟩ := bind_eq_ok h1
+  obtain ⟨o2, ho2, h3⟩ := bind_eq_ok h2
+  obtain ⟨o3, ho3, h4⟩ := bind_eq_ok h3
+  cases Result.ok_injective h4
+  refine ⟨fun n hn => ?_, fun n hn => ?_⟩
+  · have hm : some n = o ∨ some n = o1 := by simpa [Array.make] using hn
+    rcases hm with hm | hm
+    · rw [← hm] at ho; exact gadget_find_call_ok hrows hwn hwl ho
+    · rw [← hm] at ho1; exact gadget_find_call_ok hrows hwn hwl ho1
+  · have hm : some n = o2 ∨ some n = o3 := by simpa [Array.make] using hn
+    rcases hm with hm | hm
+    · rw [← hm] at ho2; exact gadget_find_call_ok hrows hwn hwl ho2
+    · rw [← hm] at ho3; exact gadget_find_call_ok hrows hwn hwl ho3
+
+#print axioms gadgets_find_ok
+
 end Layered.Check
