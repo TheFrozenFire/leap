@@ -2412,6 +2412,7 @@ impl<'a> Engine<'a> {
     /// absent-variable checks remain exact; bypasses quadratic sparse-frame
     /// construction on complete deep `App`/`Let`/`Proj` ladders once loose-variable
     /// bounds are verified.
+    #[cfg(test)]
     #[inline]
     fn fast_key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
         let meta = self.view().meta(e);
