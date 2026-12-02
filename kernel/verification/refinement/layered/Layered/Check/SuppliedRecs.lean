@@ -98,12 +98,12 @@ theorem _root_.Leap.EndStatement.LocalTele.toCtx_instL {ζ : Sigs} {ℓ ℓ' : N
 
 /-! ### Readings -/
 
-private theorem rtd_bound_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm} {k : Nat}
+theorem rtd_bound_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm} {k : Nat}
     (h : RawTermDenotes nodes e r) (hr : r = .bound k) : ∃ i : U32, nodes e.val = some (.Bound i) ∧ i.val = k := by
   cases h <;> cases hr
   exact ⟨_, ‹_›, rfl⟩
 
-private theorem rtd_natLit_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm} {k : Nat}
+theorem rtd_natLit_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm} {k : Nat}
     (h : RawTermDenotes nodes e r) (hr : r = .natLit k) :
     ∃ n : alloc.sync.Arc num_bigint.biguint.BigUint, nodes e.val = some (.Nat n) ∧ n.val = k := by
   cases h <;> cases hr
