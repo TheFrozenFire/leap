@@ -18,8 +18,11 @@ This module formalizes that staged family-only axiom extension:
   axiom `s` at levels `ls` to `(indHeadSpec (E₀.snoc (.inductive I)) .here s ls).term.wkClosed`.
 - `famAx_to_noRec`: every `Defeq` derivation in `famAxEnv` translates directly into
   `DefeqNoRec E₀ I` (for any `I : Inductive ζ₀ ι` with matching header `(params, indices, level)`),
-  plus `TypeEq`, `TeleWF`, and `NoSelfCtorRecr` corollaries, and `famAx_avoid_pre` for expressions
-  that do not mention any of the `m` family axioms.
+  plus `TypeEqNoRec` and `TeleWFNoRec` corollaries.
+- `famIndTerm_apps_defeqNoRec` and `CtxEquivNoRec` / `TeleEquivNoRec` transport: β-saturates
+  applied family-axiom terms `(famIndTerm E₀ I s ls).wkClosed.apps (Fin.append ps is)` to bare
+  `.ind .here s ls ps is` in `DefeqNoRec E₀ I` and transports `DefeqNoRec` / `TypeEqNoRec` /
+  `TeleWFNoRec` across `TypeEqNoRec`-equivalent contexts and telescopes.
 -/
 
 set_option autoImplicit false
@@ -2263,9 +2266,460 @@ theorem famAx_to_teleWFNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I 
     rw [substFamAxCtx_append] at h1
     exact h1
 
+/-! ### 5. β-Saturation of `famIndTerm` and `CtxEquivNoRec` / `TeleEquivNoRec` Transport -/
+
+/-- General β-saturation of a closed telescope λ-abstraction `(Δ.lam body).wkClosed.apps xs`
+in `DefeqR E K` (holds for `DefeqNoRec` without `EnvWF` or inversion). -/
+theorem ctx_lam_wkClosed_apps_beta_R {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n} :
+    ∀ {k : Nat} (Δ : Ctx ζ ℓ 0 k) (body ret : Expr ζ ℓ k) {uRet : Level ℓ}
+      (xs : Fin k → Expr ζ ℓ n),
+      TeleWFR E K (fun _ => True) .nil Δ →
+      DefeqR E K Δ ret ret (.sort uRet) →
+      DefeqR E K Δ body body ret →
+      SubstWFR E K Δ Γ xs →
+      DefeqR E K Γ (((Δ.lam body).wkClosed (n := n)).apps xs) (body.subst xs) (ret.subst xs)
+  | 0, .nil, body, ret, _, xs, _, _, hBody, hxs => by
+    have hsub := hBody.substitution hxs
+    have hwk : body.wkClosed (n := n) = body.subst xs := by
+      rw [← Expr.subst_closed (σ := xs)]
+    simpa [Ctx.lam, Expr.apps_zero, hwk] using hsub
+  | m + 1, .snoc Δ' A, body, ret, uRet, xs, hΔ, hRet, hBody, hxs => by
+    cases hΔ with
+    | snoc hΔ' hA =>
+      obtain ⟨uA, _, hATy⟩ := hA
+      have hATy : DefeqR E K Δ' A A (.sort uA) := by simpa using hATy
+      let xs' : Subst ζ ℓ m n := fun i => xs i.castSucc
+      let a : Expr ζ ℓ n := xs (Fin.last m)
+      have hxsEq : xs = Subst.extend xs' a := by
+        funext v
+        cases v using Fin.lastCases with
+        | last => simp [Subst.extend, a]
+        | cast i => simp [Subst.extend, xs']
+      have hxsExt : SubstWFR E K (Δ'.snoc A) Γ (Subst.extend xs' a) := hxsEq ▸ hxs
+      have hxs' : SubstWFR E K Δ' Γ xs' := fun v => by
+        have hv := hxsExt v.castSucc
+        rw [Ctx.get_snoc _ _ _ (Nat.ne_of_lt v.isLt), Expr.wk_subst_extend] at hv
+        simpa [Subst.extend] using hv
+      have ha : DefeqR E K Γ a a (A.subst xs') := by
+        have hv := hxsExt (Fin.last m)
+        rw [Ctx.get_last, Expr.wk_subst_extend] at hv
+        simpa [Subst.extend] using hv
+      have hAppL : DefeqR E K Γ
+          (((Δ'.lam (Expr.lam A body)).wkClosed (n := n)).apps xs')
+          ((Expr.lam A body).subst xs')
+          ((Expr.forallE A ret).subst xs') :=
+        ctx_lam_wkClosed_apps_beta_R Δ' (Expr.lam A body) (Expr.forallE A ret) xs'
+          hΔ' (.forallEDF hATy hRet hRet) (.lamDF hATy hRet hRet hBody hBody) hxs'
+      have hATy' : DefeqR E K Γ (A.subst xs') (A.subst xs') (.sort uA) :=
+        hATy.substitution hxs'
+      have hLift : SubstWFR E K (Δ'.snoc A) (Γ.snoc (A.subst xs')) xs'.lift :=
+        hxs'.lift ⟨uA, hATy⟩
+      have hRet' : DefeqR E K (Γ.snoc (A.subst xs')) (ret.subst xs'.lift) (ret.subst xs'.lift) (.sort uRet) :=
+        hRet.substitution hLift
+      have hBody' : DefeqR E K (Γ.snoc (A.subst xs')) (body.subst xs'.lift) (body.subst xs'.lift) (ret.subst xs'.lift) :=
+        hBody.substitution hLift
+      have hInstEq : ∀ e : Expr ζ ℓ (m + 1), (e.subst xs'.lift).inst a = e.subst xs := fun e => by
+        rw [Expr.inst, Expr.subst_subst, hxsEq]
+        congr 1; funext v
+        cases v using Fin.lastCases with
+        | last => simp [Subst.comp, Subst.lift, Subst.extend, Expr.subst]
+        | cast i =>
+          simp only [Subst.comp, Subst.lift, Fin.val_castSucc, i.isLt, ↓reduceDIte, Fin.eta]
+          rw [Expr.wk_subst_extend, Expr.subst_id]
+          simp [Subst.extend]
+      have hRetSub : DefeqR E K Γ (ret.subst xs) (ret.subst xs) (.sort uRet) :=
+        hRet.substitution hxs
+      have hBodySub : DefeqR E K Γ (body.subst xs) (body.subst xs) (ret.subst xs) :=
+        hBody.substitution hxs
+      have hStep1 : DefeqR E K Γ
+          ((((Δ'.lam (Expr.lam A body)).wkClosed (n := n)).apps xs').app a)
+          ((Expr.lam (A.subst xs') (body.subst xs'.lift)).app a)
+          ((ret.subst xs'.lift).inst a) :=
+        DefeqR.appDF hATy' hRet' hAppL ha (by rw [hInstEq]; exact hRetSub)
+      have hStep2 : DefeqR E K Γ
+          ((Expr.lam (A.subst xs') (body.subst xs'.lift)).app a)
+          ((body.subst xs'.lift).inst a)
+          ((ret.subst xs'.lift).inst a) :=
+        DefeqR.beta hATy' hRet' hBody' ha
+          (by rw [hInstEq]; exact hRetSub)
+          (by rw [hInstEq, hInstEq]; exact hBodySub)
+      have hComb := hStep1.trans hStep2
+      rw [hInstEq body, hInstEq ret] at hComb
+      have hAppsSnoc : (((Δ'.snoc A).lam body).wkClosed (n := n)).apps xs =
+          (((Δ'.lam (Expr.lam A body)).wkClosed (n := n)).apps xs').app a := by
+        simp only [Ctx.lam, Tele.foldr, Expr.apps, Fin.foldl_succ_last, xs', a]
+      rwa [hAppsSnoc]
+
+/-- **β-saturation of `famIndTerm` in `DefeqNoRec`:** applying the family-axiom translation
+`(famIndTerm E₀ I s ls).wkClosed` to well-typed parameters `ps` and indices `is` β-reduces
+definitionally to the bare inductive type former `.ind .here s ls ps is` at `.sort I.level{ls}`,
+using only `TeleWF` of `I.params` and `I.indices` (no `InductiveBlockWF` needed). -/
+theorem famIndTerm_apps_defeqNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
+    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι.nindices s) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (hps : ∀ p, DefeqNoRec E₀ I Γ (ps p) (ps p)
+      (((E₀.snoc (.inductive I)).get .here).block.paramType ls ps p))
+    (his : ∀ i, DefeqNoRec E₀ I Γ (is i) (is i)
+      (((E₀.snoc (.inductive I)).get .here).block.indexType ls s ps is i)) :
+    DefeqNoRec E₀ I Γ
+      (((famIndTerm E₀ I s ls).wkClosed (n := n)).apps (Fin.append ps is))
+      (.ind .here s ls ps is)
+      (.sort I.level{ls}) := by
+  let pStep : ζ₀ ⟶ ζ₀.snoc (.inductive ι) := .step .refl
+  have harg0 : TeleWF E₀ (fun _ => True) .nil (I.params ++ I.indices s) :=
+    hp.append (by simpa using hi s)
+  have harg : TeleWF E₀ (fun _ => True) .nil ((I.params ++ I.indices s){ls}) := by
+    simpa using harg0.instLevel (Q := fun _ => True) ls (fun _ => trivial)
+  have hargNoRec : TeleWFNoRec E₀ I (fun _ => True) .nil
+      (((I.params ++ I.indices s){ls}).map pStep) := by
+    simpa [Ctx.map] using teleWF_map_noRec (I := I) harg
+  have htele : (((E₀.snoc (.inductive I)).get .here).block.argTele s){ls} =
+      ((I.params ++ I.indices s){ls}).map pStep := by
+    change ((I.map pStep).argTele s){ls} = _
+    simp [Inductive.argTele, Inductive.map, Ctx.map_append, Ctx.map_instL]
+  have hgetVar := ctxWF_noRec_var hargNoRec
+  have hpsV : ∀ p : Fin ι.nparams,
+      DefeqNoRec E₀ I (((I.params ++ I.indices s){ls}).map pStep)
+        (.var ⟨p.val, by omega⟩) (.var ⟨p.val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get .here).block.paramType ls
+          (fun q => .var ⟨q.val, by omega⟩) p) := fun p => by
+    have hv := hgetVar ⟨p.val, by omega⟩
+    have hget : (((I.params ++ I.indices s){ls}).map pStep).get ⟨p.val, by omega⟩ =
+        ((E₀.snoc (.inductive I)).get .here).block.paramType ls
+          (fun q => .var ⟨q.val, by omega⟩) p := by
+      rw [ctx_get_eq_entry_subst, ← Ctx.entry_map, ← Ctx.entry_instL,
+        Ctx.entry_append_left I.params (I.indices s) (Nat.zero_le _) p.isLt (by omega)]
+      unfold Inductive.paramType
+      change (((I.params.entry (Nat.zero_le _) p.isLt){ls}).map pStep).subst _ =
+        (((I.params.map pStep).entry (Nat.zero_le _) p.isLt){ls}).subst _
+      rw [← Ctx.entry_map, Expr.map_instL]; rfl
+    rwa [hget] at hv
+  have hisV : ∀ i : Fin (ι.nindices s),
+      DefeqNoRec E₀ I (((I.params ++ I.indices s){ls}).map pStep)
+        (.var ⟨ι.nparams + i.val, by omega⟩) (.var ⟨ι.nparams + i.val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get .here).block.indexType ls s
+          (fun q => .var ⟨q.val, by omega⟩)
+          (fun j => .var ⟨ι.nparams + j.val, by omega⟩) i) := fun i => by
+    have hv := hgetVar ⟨ι.nparams + i.val, by omega⟩
+    have hget : (((I.params ++ I.indices s){ls}).map pStep).get ⟨ι.nparams + i.val, by omega⟩ =
+        ((E₀.snoc (.inductive I)).get .here).block.indexType ls s
+          (fun q => .var ⟨q.val, by omega⟩)
+          (fun j => .var ⟨ι.nparams + j.val, by omega⟩) i := by
+      rw [ctx_get_eq_entry_subst, ← Ctx.entry_map, ← Ctx.entry_instL]
+      dsimp only
+      rw [Ctx.entry_append_right I.params (I.indices s) (Nat.zero_le _) (by omega) (by omega)]
+      unfold Inductive.indexType
+      rw [Ctx.proj_eq_entry]
+      change ((((I.indices s).entry (by omega) (by omega)){ls}).map pStep).subst _ =
+        ((((I.indices s).map pStep).entry (by omega) (by omega)){ls}).subst _
+      rw [← Ctx.entry_map, Expr.map_instL]
+      congr 1; funext v
+      cases v using Fin.addCases with
+      | left q => simp [Fin.append_left]
+      | right j => simp [Fin.append_right]
+    rwa [hget] at hv
+  have hind : DefeqNoRec E₀ I (((I.params ++ I.indices s){ls}).map pStep)
+      (.ind .here s ls (fun p => .var ⟨p.val, by omega⟩) (fun i => .var ⟨ι.nparams + i.val, by omega⟩))
+      (.ind .here s ls (fun p => .var ⟨p.val, by omega⟩) (fun i => .var ⟨ι.nparams + i.val, by omega⟩))
+      (.sort I.level{ls}) :=
+    DefeqR.indDF (E := E₀.snoc (.inductive I)) (K := .noRec) hpsV hisV rfl
+  have hxs : SubstWFR (E₀.snoc (.inductive I)) .noRec
+      (((I.params ++ I.indices s){ls}).map pStep) Γ (Fin.append ps is) := fun v => by
+    cases v using Fin.addCases with
+    | left p =>
+      have hp' := hps p
+      have hty : ((((I.params ++ I.indices s){ls}).map pStep).get (Fin.castAdd (ι.nindices s) p)).subst
+          (Fin.append ps is) = ((E₀.snoc (.inductive I)).get .here).block.paramType ls ps p := by
+        rw [ctx_get_eq_entry_subst, ← Ctx.entry_map, ← Ctx.entry_instL,
+          Ctx.entry_append_left I.params (I.indices s) (Nat.zero_le _) p.isLt (by omega),
+          Expr.subst_subst]
+        unfold Inductive.paramType
+        change (((I.params.entry (Nat.zero_le _) p.isLt){ls}).map pStep).subst _ =
+          (((I.params.map pStep).entry (Nat.zero_le _) p.isLt){ls}).subst _
+        rw [← Ctx.entry_map, Expr.map_instL]
+        congr 1; funext q
+        simp only [Subst.comp, Expr.subst]
+        exact Fin.append_left ps is (q.castLE p.isLt.le)
+      rw [Fin.append_left, hty]
+      exact hp'
+    | right i =>
+      have hi' := his i
+      have hty : ((((I.params ++ I.indices s){ls}).map pStep).get (Fin.natAdd ι.nparams i)).subst
+          (Fin.append ps is) = ((E₀.snoc (.inductive I)).get .here).block.indexType ls s ps is i := by
+        rw [ctx_get_eq_entry_subst, ← Ctx.entry_map, ← Ctx.entry_instL, Expr.subst_subst]
+        have heq := Ctx.entry_append_right I.params (I.indices s) (Nat.zero_le _)
+          (Nat.le_add_right ι.nparams i.val) (Nat.add_lt_add_left i.isLt ι.nparams)
+        change ((((I.params ++ I.indices s).entry (Nat.zero_le _)
+            (Nat.add_lt_add_left i.isLt ι.nparams)){ls}).map pStep).subst _ = _
+        rw [heq]
+        unfold Inductive.indexType
+        rw [Ctx.proj_eq_entry]
+        change ((((I.indices s).entry (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt ι.nparams)){ls}).map pStep).subst _ =
+          ((((I.indices s).map pStep).entry (Nat.le_add_right _ _) (Nat.add_lt_add_left i.isLt ι.nparams)){ls}).subst _
+        rw [← Ctx.entry_map, Expr.map_instL]
+        congr 1; funext v
+        cases v using Fin.addCases with
+        | left q =>
+          simp only [Subst.comp, Expr.subst, Fin.append_left]
+          exact Fin.append_left ps is q
+        | right j =>
+          simp only [Subst.comp, Expr.subst, Fin.append_right]
+          exact Fin.append_right ps is (j.castLE i.isLt.le)
+      rw [Fin.append_right, hty]
+      exact hi'
+  have hbeta := ctx_lam_wkClosed_apps_beta_R
+    (Δ := ((I.params ++ I.indices s){ls}).map pStep)
+    (body := .ind .here s ls (fun p => .var ⟨p.val, by omega⟩) (fun i => .var ⟨ι.nparams + i.val, by omega⟩))
+    (ret := .sort I.level{ls})
+    (xs := Fin.append ps is)
+    hargNoRec .sortDF hind hxs
+  have hsubBody :
+      (Expr.ind .here s ls (fun p => .var ⟨p.val, by omega⟩) (fun i => .var ⟨ι.nparams + i.val, by omega⟩)).subst
+        (Fin.append ps is) = .ind .here s ls ps is := by
+    simp only [Expr.subst]
+    congr 1
+    · funext p; exact Fin.append_left ps is p
+    · funext i; exact Fin.append_right ps is i
+  have hterm : famIndTerm E₀ I s ls =
+      (((I.params ++ I.indices s){ls}).map pStep).lam
+        (.ind .here s ls (fun p => .var ⟨p.val, by omega⟩) (fun i => .var ⟨ι.nparams + i.val, by omega⟩)) := by
+    simp [famIndTerm, HeadSpec.term, indHeadSpec, htele]
+  rw [hterm]
+  rw [hsubBody] at hbeta
+  exact hbeta
+
+/-- Retyping a `DefeqNoRec` judgment along a `TypeEqNoRec` chain. -/
+theorem typeEqNoRec_retype {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {e₁ e₂ A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hAB : TypeEqNoRec E₀ I Γ A B) (he : DefeqNoRec E₀ I Γ e₁ e₂ A) :
+    DefeqNoRec E₀ I Γ e₁ e₂ B := by
+  induction hAB with
+  | single d =>
+    obtain ⟨_, hd⟩ := d
+    exact DefeqR.defeqDF hd he
+  | tail _ d ih =>
+    obtain ⟨_, hd⟩ := d
+    exact DefeqR.defeqDF hd ih
+
+/-- Symmetry of `TypeEqNoRec`. -/
+theorem typeEqNoRec_symm {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hAB : TypeEqNoRec E₀ I Γ A B) : TypeEqNoRec E₀ I Γ B A := by
+  induction hAB with
+  | single d =>
+    obtain ⟨u, hd⟩ := d
+    exact .single ⟨u, hd.symm⟩
+  | tail _ d ih =>
+    obtain ⟨u, hd⟩ := d
+    exact Relation.TransGen.trans (.single ⟨u, hd.symm⟩) ih
+
+/-- Transitivity of `TypeEqNoRec`. -/
+theorem typeEqNoRec_trans {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A B C : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hAB : TypeEqNoRec E₀ I Γ A B) (hBC : TypeEqNoRec E₀ I Γ B C) :
+    TypeEqNoRec E₀ I Γ A C :=
+  Relation.TransGen.trans hAB hBC
+
+/-- Weakening of `TypeEqNoRec` by one binder. -/
+theorem typeEqNoRec_wk {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    (t : Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hAB : TypeEqNoRec E₀ I Γ A B) : TypeEqNoRec E₀ I (Γ.snoc t) A.wk B.wk := by
+  induction hAB with
+  | single d =>
+    obtain ⟨u, hd⟩ := d
+    exact .single ⟨u, by simpa [Expr.wk] using hd.wk t⟩
+  | tail _ d ih =>
+    obtain ⟨u, hd⟩ := d
+    exact .tail ih ⟨u, by simpa [Expr.wk] using hd.wk t⟩
+
+/-- Substitution along `SubstWFR` for `TypeEqNoRec`. -/
+theorem typeEqNoRec_substitution {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat}
+    {Γ₁ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 m}
+    {σ : Subst (ζ₀.snoc (.inductive ι)) ℓ n m}
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hσ : SubstWFR (E₀.snoc (.inductive I)) .noRec Γ₁ Γ₂ σ)
+    (hAB : TypeEqNoRec E₀ I Γ₁ A B) :
+    TypeEqNoRec E₀ I Γ₂ (A.subst σ) (B.subst σ) := by
+  induction hAB with
+  | single d =>
+    obtain ⟨u, hd⟩ := d
+    exact .single ⟨u, by simpa [Expr.subst] using hd.substitution hσ⟩
+  | tail _ d ih =>
+    obtain ⟨u, hd⟩ := d
+    exact .tail ih ⟨u, by simpa [Expr.subst] using hd.substitution hσ⟩
+
+/-- Right endpoint of `TypeEqNoRec` is a well-formed type in `DefeqNoRec`. -/
+theorem typeEqNoRec_right_isType {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hAB : TypeEqNoRec E₀ I Γ A B) :
+    ∃ u, DefeqNoRec E₀ I Γ B B (.sort u) := by
+  cases hAB with
+  | single d => obtain ⟨u, hd⟩ := d; exact ⟨u, hd.right⟩
+  | tail _ d => obtain ⟨u, hd⟩ := d; exact ⟨u, hd.right⟩
+
+/-- Binder-by-binder `TypeEqNoRec` equivalence between two well-formed contexts of the same length. -/
+inductive CtxEquivNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) {ℓ : Nat} :
+    {n : Nat} → Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n → Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n → Prop where
+  | nil : CtxEquivNoRec E₀ I .nil .nil
+  | snoc {n : Nat} {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+      {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n} :
+      CtxEquivNoRec E₀ I Γ₁ Γ₂ →
+      TypeEqNoRec E₀ I Γ₁ A B →
+      CtxEquivNoRec E₀ I (Γ₁.snoc A) (Γ₂.snoc B)
+
+/-- Reflexivity of `CtxEquivNoRec` on any `TeleWFNoRec`-well-formed context. -/
+theorem CtxEquivNoRec.of_teleWF {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {P : Level ℓ → Prop} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    (h : TeleWFNoRec E₀ I P .nil Γ) : CtxEquivNoRec E₀ I Γ Γ := by
+  induction h with
+  | nil => exact .nil
+  | snoc _ ht ih =>
+    obtain ⟨u, _, hty⟩ := ht
+    exact .snoc ih (.single ⟨u, by simpa using hty⟩)
+
+/-- Extending a `CtxEquivNoRec` with a well-formed identical telescope suffix. -/
+theorem CtxEquivNoRec.append_wf {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat} {P : Level ℓ → Prop}
+    {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+    (h : CtxEquivNoRec E₀ I Γ₁ Γ₂) (hΔ : TeleWFNoRec E₀ I P Γ₁ Δ) :
+    CtxEquivNoRec E₀ I (Γ₁ ++ Δ) (Γ₂ ++ Δ) := by
+  induction hΔ with
+  | nil => exact h
+  | snoc _ ht ih =>
+    obtain ⟨u, _, hty⟩ := ht
+    exact .snoc ih (.single ⟨u, hty⟩)
+
+/-- Any `CtxEquivNoRec E₀ I Γ₁ Γ₂` makes `Subst.id` well-typed from `Γ₁` into `Γ₂` in `DefeqNoRec`. -/
+theorem CtxEquivNoRec.substId {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    (h : CtxEquivNoRec E₀ I Γ₁ Γ₂) :
+    SubstWFR (E₀.snoc (.inductive I)) .noRec Γ₁ Γ₂ Subst.id := by
+  induction h with
+  | nil => intro v; exact v.elim0
+  | @snoc m Γ₁ Γ₂ A B _ hAB ih =>
+    intro v
+    cases v using Fin.lastCases with
+    | last =>
+      have hAB₂ : TypeEqNoRec E₀ I Γ₂ A B := by
+        simpa [Expr.subst_id] using typeEqNoRec_substitution ih hAB
+      obtain ⟨u, hB⟩ := typeEqNoRec_right_isType hAB₂
+      have hBwk : DefeqNoRec E₀ I (Γ₂.snoc B) B.wk B.wk (.sort u) := by
+        simpa [Expr.wk] using hB.wk B
+      have hvar : DefeqNoRec E₀ I (Γ₂.snoc B) (.var (Fin.last m)) (.var (Fin.last m)) B.wk := by
+        simpa [Ctx.get_last] using
+          (DefeqR.var (E := E₀.snoc (.inductive I)) (K := .noRec) (Γ := Γ₂.snoc B) (v := Fin.last m)
+            (by simpa [Ctx.get_last] using hBwk))
+      have hBAwk : TypeEqNoRec E₀ I (Γ₂.snoc B) B.wk A.wk :=
+        typeEqNoRec_wk B (typeEqNoRec_symm hAB₂)
+      have hres := typeEqNoRec_retype hBAwk hvar
+      rw [Ctx.get_last, Expr.subst_id]
+      exact hres
+    | cast i =>
+      have hi := ih i
+      rw [Expr.subst_id] at hi
+      have hwk : DefeqNoRec E₀ I (Γ₂.snoc B) (.var i.castSucc) (.var i.castSucc) (Γ₁.get i).wk := by
+        simpa [Subst.id, Expr.wk] using hi.wk B
+      rw [Ctx.get_snoc Γ₁ A i.castSucc (Nat.ne_of_lt i.isLt), Expr.subst_id]
+      exact hwk
+
+/-- Context-conversion transport for `DefeqNoRec`. -/
+theorem defeqNoRec_ctxEquiv {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {e₁ e₂ T : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hCtx : CtxEquivNoRec E₀ I Γ₁ Γ₂) (hd : DefeqNoRec E₀ I Γ₁ e₁ e₂ T) :
+    DefeqNoRec E₀ I Γ₂ e₁ e₂ T := by
+  simpa [Expr.subst_id] using hd.substitution hCtx.substId
+
+/-- Context-conversion transport for `TypeEqNoRec`. -/
+theorem typeEqNoRec_ctxEquiv {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hCtx : CtxEquivNoRec E₀ I Γ₁ Γ₂) (ht : TypeEqNoRec E₀ I Γ₁ A B) :
+    TypeEqNoRec E₀ I Γ₂ A B := by
+  simpa [Expr.subst_id] using typeEqNoRec_substitution hCtx.substId ht
+
+/-- Context-conversion transport for `TeleWFNoRec`. -/
+theorem teleWFNoRec_ctxEquiv {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat} {P : Level ℓ → Prop}
+    {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+    (hCtx : CtxEquivNoRec E₀ I Γ₁ Γ₂) (hΔ : TeleWFNoRec E₀ I P Γ₁ Δ) :
+    TeleWFNoRec E₀ I P Γ₂ Δ := by
+  induction hΔ with
+  | nil => exact .nil
+  | snoc hΔ' ht ih =>
+    obtain ⟨u, hPu, hty⟩ := ht
+    exact .snoc ih ⟨u, hPu, defeqNoRec_ctxEquiv (hCtx.append_wf hΔ') hty⟩
+
+/-- Binder-by-binder `TypeEqNoRec` equivalence between two telescopes over `Γ`. -/
+inductive TeleEquivNoRec {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) {ℓ n : Nat}
+    (Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n) :
+    {m : Nat} → Ctx (ζ₀.snoc (.inductive ι)) ℓ n m → Ctx (ζ₀.snoc (.inductive ι)) ℓ n m → Prop where
+  | nil : TeleEquivNoRec E₀ I Γ .nil .nil
+  | snoc {m : Nat} {Δ₁ Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+      {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ m} :
+      TeleEquivNoRec E₀ I Γ Δ₁ Δ₂ →
+      TypeEqNoRec E₀ I (Γ ++ Δ₁) A B →
+      TeleEquivNoRec E₀ I Γ (Δ₁.snoc A) (Δ₂.snoc B)
+
+/-- Reflexivity of `TeleEquivNoRec` on any `TeleWFNoRec`-well-formed telescope. -/
+theorem TeleEquivNoRec.of_teleWF {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat} {P : Level ℓ → Prop}
+    {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+    (hΔ : TeleWFNoRec E₀ I P Γ Δ) : TeleEquivNoRec E₀ I Γ Δ Δ := by
+  induction hΔ with
+  | nil => exact .nil
+  | snoc _ ht ih =>
+    obtain ⟨u, _, hty⟩ := ht
+    exact .snoc ih (.single ⟨u, hty⟩)
+
+/-- Appending a `TeleEquivNoRec` to a `CtxEquivNoRec` produces a `CtxEquivNoRec`. -/
+theorem TeleEquivNoRec.toCtxEquiv {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat} {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Δ₁ Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+    (hΓ : CtxEquivNoRec E₀ I Γ₁ Γ₂) (hΔ : TeleEquivNoRec E₀ I Γ₁ Δ₁ Δ₂) :
+    CtxEquivNoRec E₀ I (Γ₁ ++ Δ₁) (Γ₂ ++ Δ₂) := by
+  induction hΔ with
+  | nil => exact hΓ
+  | snoc _ hAB ih => exact .snoc ih hAB
+
+/-- Transport `TeleWFNoRec E₀ I (fun _ => True)` across equivalent base contexts and telescopes. -/
+theorem teleWFNoRec_of_teleEquiv {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat} {Γ₁ Γ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Δ₁ Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+    (hΓ : CtxEquivNoRec E₀ I Γ₁ Γ₂) (hΔ : TeleEquivNoRec E₀ I Γ₁ Δ₁ Δ₂)
+    (hWF : TeleWFNoRec E₀ I (fun _ => True) Γ₁ Δ₁) :
+    TeleWFNoRec E₀ I (fun _ => True) Γ₂ Δ₂ := by
+  induction hΔ with
+  | nil => exact .nil
+  | snoc hΔ' hAB ih =>
+    cases hWF with
+    | snoc hWF' _ =>
+      obtain ⟨u, hB⟩ := typeEqNoRec_right_isType hAB
+      exact .snoc (ih hWF') ⟨u, trivial, defeqNoRec_ctxEquiv (hΔ'.toCtxEquiv hΓ) hB⟩
+
 #print axioms famAxEnv_envWF
 #print axioms famAx_to_noRec
 #print axioms famAx_to_typeEqNoRec
 #print axioms famAx_to_teleWFNoRec
+#print axioms famIndTerm_apps_defeqNoRec
+#print axioms defeqNoRec_ctxEquiv
+#print axioms typeEqNoRec_ctxEquiv
+#print axioms teleWFNoRec_of_teleEquiv
 
 end Layered.Check
