@@ -1883,7 +1883,7 @@ theorem inductive_add_typed_generate_inner
     exact ⟨_, _, _, _, rules, _, _, hdk⟩
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is,
     hinv7, hX7, hck7t, hrd, hsn, hsu', hsk, hMinLen, hDeclOut', hkEq, hbt, hbf, ?_⟩
-  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, _, hE4⟩ := hOut4
+  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, -, _, hE4⟩ := hOut4
   have hindF4 : ∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d := by
     intro i hi
     obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i hi

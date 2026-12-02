@@ -691,25 +691,25 @@ theorem PinD2At.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Option e
     (string_rows_worlds (en := { en with t := t }) (en' := en) (by rw [hev]; exact hE.table)
       (by rw [hev]; exact hE'.table) (fun _ _ _ hd hn => by rw [hd] at hn; cases hn))
 
-/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors. The block's
-types are closed, its names distinct and untaken, its metadata and constructor parameters uniform, and
-its recursor names fresh; the recursor names are interned, keeping the environment invariant, the known
-constants and the store invariant. When the nested pass finds no nested occurrence, the block is
-`generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
-reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
-replacing the formers' keep it. -/
-theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors, up to
+`generate_nested`. The block's types are closed, its names distinct and untaken, its metadata and
+constructor parameters uniform, and its recursor names fresh; the recursor names are interned, keeping
+the environment invariant, the known constants, the store invariant and the string fallback pin, and
+they are unreserved interned names. `generate_nested` runs on the input with the recursor names, and
+once its output satisfies the environment invariant over some rows, the metadata rows replacing the
+formers' keep it. -/
+theorem check_block_front (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
-    (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
+    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
     (hpinA : PinD2At input.t input.env kn)
     (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
-    ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
+    ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
       (ils : alloc.vec.Vec U32) (i0 : inductive.Ind),
       inds.val[0]? = some i0 ∧
@@ -731,20 +731,9 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
       input3.t = input.t ∧ input3.checks = input.checks ∧ ArenaExtends input.env.names input3.env.names ∧
       EnvOK input.t input3.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt input.t input3.env kn input.checks ∧
-      (nst1.mapping.val = [] → nested = 0#usize ∧
-        inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-          (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
-        inp2.env = input3.env ∧ ArenaExtends input.t.scope.nodes inp2.t.scope.nodes ∧
-        ArenaExtends input.t.u.levels inp2.t.u.levels ∧
-        StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-        EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
-        nbe.Known.new inp2.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt inp2.t inp2.env kn inp2.checks ∧
-        NameTablesOK inp2.env ∧ PinD2At inp2.t inp2.env kn ∧
-        (i0.params = 0#usize →
-          (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
-        ∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
-          ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) ∧
+      inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+        (alloc.vec.Vec.deref recnames) .Generated = ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
+      NameTablesOK input3.env ∧ PinD2At input.t input3.env kn ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
         InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
         res.val < arenaLen out4.t.u.levels → (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
@@ -876,49 +865,125 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
   rw [vec_deref_val] at hlenR
   rw [he1] at hnx3
   rw [ht1] at hE3
+  refine ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i,
+    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hnt3, hp3, hrecR,
+    fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
+  obtain ⟨hinp5, hn5, hm5, hk5, hi5, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
+    (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
+  rw [vec_deref_val, vec_deref_val] at hds
+  obtain ⟨hev6, hck6, hch6, hsafe6⟩ := validate_all_safe hval' hE5.table hE5.namesWF
+  have ht5 : input5.t = input4.t := by rw [hinp5]
+  have hc5 : input5.checks = input4.checks := by rw [hinp5]
+  obtain ⟨hok6, hlw6, hinst6, hxN6, hxL6⟩ :=
+    hch6.grow hbv (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR) (by rw [ht5]; exact hinstR)
+  rw [ht5] at hxN6 hxL6
+  have hE6 : EnvOK input6.t input6.env synthetic.Context.LIVE
+      (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) := by
+    rw [hev6]; exact hE5.grow hxN6 hlwR.mem hlw6.mem hxL6
+  unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  have hu1 := check_block_loop_mem _ _ _ hloop
+  refine ⟨ds, hds, by rw [hck6, hc5], by rw [hev6, hn5], by rw [hev6, hm5], by rw [hev6, hk5],
+    by rw [hev6, hi5], fun hnt => hnt.congr (by rw [hev6, hn5]) (by rw [hev6, hm5]) (by rw [hev6, hk5])
+      (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun n hn => ?_⟩
+  have hmem : SetMem used1 n := by
+    rw [hu1 n, hused n]
+    rcases hn with hn | hn
+    · exact .inl hn
+    · exact .inr (by simpa [sliceRest, alloc.vec.Vec.val] using hn)
+  obtain ⟨d, hd, hs⟩ := hsafe6 n hmem
+  exact ⟨d, hd, fun text hc ht => hs text (by rw [← hev6]; exact hc) ht⟩
+
+#print axioms check_block_front
+
+/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors. The block's
+types are closed, its names distinct and untaken, its metadata and constructor parameters uniform, and
+its recursor names fresh; the recursor names are interned, keeping the environment invariant, the known
+constants and the store invariant. When the nested pass finds no nested occurrence, the block is
+`generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
+reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
+replacing the formers' keep it. -/
+theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+    (hbv : BuiltinsValidateFrame)
+    {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
+    {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
+    (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
+    (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
+    (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
+    (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
+    (hpinA : PinD2At input.t input.env kn)
+    (hnp : header.np.val < 2 ^ 32)
+    (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
+    ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
+      (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
+      (ils : alloc.vec.Vec U32) (i0 : inductive.Ind),
+      inds.val[0]? = some i0 ∧
+      (∀ i ∈ inds.val, TermClosed input.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input.t c.d.ty) ∧
+      (blockNames inds.val ctors.val []).Nodup ∧
+      (∀ n ∈ blockNames inds.val ctors.val [], env.Environment.taken input.env n = ok false) ∧
+      (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
+        i.all.val = header.names.val) ∧
+      (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
+        ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
+          Uniform header.names.val header.levels.val header.np.val
+            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.NAT_LITERAL_NAMES)
+              (alloc.vec.Vec.deref header.names) = ok false)
+            (inductive.literal_has_occ input.env synthetic.Context.LIVE (Array.to_slice term.STRING_LITERAL_NAMES)
+              (alloc.vec.Vec.deref header.names) = ok false) 0 raw) ∧
+      recnames.val.length = header.names.val.length ∧
+      (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = ok false ∧ rn ∉ header.names.val ∧
+        ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
+      input3.t = input.t ∧ input3.checks = input.checks ∧ ArenaExtends input.env.names input3.env.names ∧
+      EnvOK input.t input3.env synthetic.Context.LIVE rows ∧
+      nbe.Known.new input3.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt input.t input3.env kn input.checks ∧
+      (nst1.mapping.val = [] → nested = 0#usize ∧
+        inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+          (alloc.vec.Vec.deref recnames) = ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
+        inp2.env = input3.env ∧ ArenaExtends input.t.scope.nodes inp2.t.scope.nodes ∧
+        ArenaExtends input.t.u.levels inp2.t.u.levels ∧
+        StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
+        EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
+        nbe.Known.new inp2.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt inp2.t inp2.env kn inp2.checks ∧
+        NameTablesOK inp2.env ∧ PinD2At inp2.t inp2.env kn ∧
+        (i0.params = 0#usize →
+          (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input.t.scope.«meta» k = some m → m.free.val = 0) →
+          ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
+        ∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
+          ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) ∧
+      (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
+        InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
+        res.val < arenaLen out4.t.u.levels → (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
+        ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) ds ∧
+          out.checks = out4.checks ∧ out.env.names = out4.env.names ∧ out.env.name_map = out4.env.name_map ∧
+          out.env.name_keys = out4.env.name_keys ∧ out.env.name_intern = out4.env.name_intern ∧
+          (NameTablesOK out4.env → NameTablesOK out.env) ∧ StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
+          ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+          EnvOK out.t out.env synthetic.Context.LIVE
+            (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
+          ∀ n, n ∈ blockNames inds.val ctors.val [] ∨ n ∈ decls.val.map (·.name) →
+            ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
+              = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
+                d.unsafe_ = false ∧ d.«partial» = false) := by
+  obtain ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i,
+    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hnt3, hp3, hrecR,
+    htail⟩ := check_block_front hRA hbv hokI hlwI hEI hKI hstI hntI hpinA hnp h
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
   refine ⟨input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result, index_levels, i,
-    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, fun hmap => ?_,
-    fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
-  · obtain ⟨hnn, hgi⟩ := hflat hmap
-    obtain ⟨hpin2, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hst2⟩ :=
-      hNP rows input3 inp1' inp2 _ _ nst nst1 kn (by rw [ht3]; exact hokI) (by rw [ht3]; exact hlwI)
-        (by rw [ht3]; exact hinstI) (by rw [ht3]; exact hE3) hK3 (by rw [ht3, hc3]; exact hst3)
-        (by rw [ht3]; exact hp3) hnew hrc hmap
-    have hev2 : inp2.env = input3.env := by rw [hinp2]
-    rw [ht3] at hxN2 hxL2
-    have hp2 := hp3.terms_grow hF hokI hlwI hE3 (hE3.grow hxN2 hlwI.mem hlw2.mem hxL2) hxN2 hxL2
-    exact ⟨hnn, hgi, hev2, hxN2, hxL2, hok2, hlw2, hinst2,
-      by rw [hev2]; exact hE3.grow hxN2 hlwI.mem hlw2.mem hxL2, by rw [hev2]; exact hK3, by rw [hev2]; exact hst2,
-      by rw [hev2]; exact hnt3,
-      by rw [hev2]; exact hp2,
-      fun hnp hpinI => hpin2 ⟨i, by simpa [vec_deref_val] using hi0, hnp⟩ (by rw [ht3]; exact hpinI),
-      by rw [hev2]; exact hrecR⟩
-  · obtain ⟨hinp5, hn5, hm5, hk5, hi5, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
-      (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
-    rw [vec_deref_val, vec_deref_val] at hds
-    obtain ⟨hev6, hck6, hch6, hsafe6⟩ := validate_all_safe hval' hE5.table hE5.namesWF
-    have ht5 : input5.t = input4.t := by rw [hinp5]
-    have hc5 : input5.checks = input4.checks := by rw [hinp5]
-    obtain ⟨hok6, hlw6, hinst6, hxN6, hxL6⟩ :=
-      hch6.grow hbv (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR) (by rw [ht5]; exact hinstR)
-    rw [ht5] at hxN6 hxL6
-    have hE6 : EnvOK input6.t input6.env synthetic.Context.LIVE
-        (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) := by
-      rw [hev6]; exact hE5.grow hxN6 hlwR.mem hlw6.mem hxL6
-    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter
-    cases Result.ok_injective hiter
-    have hu1 := check_block_loop_mem _ _ _ hloop
-    refine ⟨ds, hds, by rw [hck6, hc5], by rw [hev6, hn5], by rw [hev6, hm5], by rw [hev6, hk5],
-      by rw [hev6, hi5], fun hnt => hnt.congr (by rw [hev6, hn5]) (by rw [hev6, hm5]) (by rw [hev6, hk5])
-        (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun n hn => ?_⟩
-    have hmem : SetMem used1 n := by
-      rw [hu1 n, hused n]
-      rcases hn with hn | hn
-      · exact .inl hn
-      · exact .inr (by simpa [sliceRest, alloc.vec.Vec.val] using hn)
-    obtain ⟨d, hd, hs⟩ := hsafe6 n hmem
-    exact ⟨d, hd, fun text hc ht => hs text (by rw [← hev6]; exact hc) ht⟩
+    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, fun hmap => ?_, htail⟩
+  obtain ⟨hnn, hgi⟩ := hflat hmap
+  obtain ⟨hpin2, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hst2⟩ :=
+    hNP rows input3 inp1' inp2 _ _ nst nst1 kn (by rw [ht3]; exact hokI) (by rw [ht3]; exact hlwI)
+      (by rw [ht3]; exact hinstI) (by rw [ht3]; exact hE3) hK3 (by rw [ht3, hc3]; exact hst3)
+      (by rw [ht3]; exact hp3) hnew hrc hmap
+  have hev2 : inp2.env = input3.env := by rw [hinp2]
+  rw [ht3] at hxN2 hxL2
+  have hp2 := hp3.terms_grow hF hokI hlwI hE3 (hE3.grow hxN2 hlwI.mem hlw2.mem hxL2) hxN2 hxL2
+  exact ⟨hnn, hgi, hev2, hxN2, hxL2, hok2, hlw2, hinst2,
+    by rw [hev2]; exact hE3.grow hxN2 hlwI.mem hlw2.mem hxL2, by rw [hev2]; exact hK3, by rw [hev2]; exact hst2,
+    by rw [hev2]; exact hnt3,
+    by rw [hev2]; exact hp2,
+    fun hnp hpinI => hpin2 ⟨i, by simpa [vec_deref_val] using hi0, hnp⟩ (by rw [ht3]; exact hpinI),
+    by rw [hev2]; exact hrecR⟩
 
 #print axioms check_block_generated_ok
 

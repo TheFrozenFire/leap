@@ -796,6 +796,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
             ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
             ArenaExtends inp.env.names out.env.names ∧ NameTablesOK out.env ∧
             (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
+            (∀ d ∈ decls.val, RowOK out.t out.env d) ∧
             (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
               (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
               (ctors.val.foldl
@@ -1183,6 +1184,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     (hxN15.trans hN58).trans hxNO,
     (((hxL1.trans hxL3).trans hxL5).trans hL58).trans hxLO,
     hN58.trans hxNO, hL58.trans hxLO, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO, hstO,
+    fun d hd => (hrows d (by rw [vec_deref_val]; exact hd)).mono hxNO hq8.outer.levels.mem hlwO.mem hxLO hnO,
     fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO⟩
 
 #print axioms generate_inner_ok

@@ -1,6 +1,7 @@
 import Layered.Builtins.Validate
 import Layered.Check.AddTyped
 import Layered.Check.CheckBlock
+import Layered.Check.CheckBlockNested
 import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
 import Layered.Check.Ctors
