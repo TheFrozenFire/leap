@@ -383,7 +383,7 @@ theorem generate_auxiliary_split {inp out : parse.Input} {nst : inductive.Nested
       inductive.generate_inner inp (alloc.vec.Vec.deref nst.inds) (alloc.vec.Vec.deref nst.ctors) auxrecnames
         = ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
       inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB) ∧
-      ils.val = ilsA.val.take inds.val.length ∧
+      ils.val = ilsA.val.take inds.val.length ∧ ils.val.length = inds.val.length ∧
       inductive.Nested.restore_recursors nst inpB generated recmap = ok (.Ok restored, out) := by
   unfold inductive.generate_auxiliary at h
   obtain ⟨⟨ra, inpA⟩, hgen, g1⟩ := bind_eq_ok h
@@ -417,16 +417,21 @@ theorem generate_auxiliary_split {inp out : parse.Input} {nst : inductive.Nested
   have g8 := Result.ok_injective g7
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at g8
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := g8
-  have hs3v : s3.val = ilsA.val.take inds.val.length := by
+  have hs3v : s3.val = ilsA.val.take inds.val.length ∧ inds.val.length ≤ ilsA.val.length := by
     simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs3
     split at hs3
-    · cases Result.ok_injective hs3; simp [List.slice, Slice.len]; rfl
+    · rename_i hc
+      cases Result.ok_injective hs3
+      refine ⟨by simp [List.slice, Slice.len]; rfl, ?_⟩
+      have hc' : inds.val.length ≤ ilsA.slice.val.length := by simpa [Slice.len, alloc.vec.Vec.deref] using hc
+      exact hc'
     · simp at hs3
   have hilsv : ils1.val = s3.val := by
     have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 s3 (fun _ _ => rfl)
     rw [hils1, WP.spec_ok] at hsp
     rw [hsp]; rfl
-  exact ⟨inpA, inpB, generated, ilsA, generate_ok hgen, hccl, by rw [hilsv, hs3v], hrr⟩
+  exact ⟨inpA, inpB, generated, ilsA, generate_ok hgen, hccl, by rw [hilsv, hs3v.1],
+    by rw [hilsv, hs3v.1, List.length_take, Nat.min_eq_left hs3v.2], hrr⟩
 
 #print axioms generate_auxiliary_split
 
@@ -449,6 +454,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32) (s1 : nbe.Store) (v : alloc.vec.Vec env.Decl)
       (i0 : inductive.Ind),
       nested.val = nst1.mapping.val.length ∧
+      (∃ order, inductive.Nested.group_order nst1 inp2 = ok (.Ok order)) ∧
       inductive.Nested.set_nested_count nst1 nested = ok nst2 ∧
       inductive.Nested.recursor_names nst2 inp2 inds recnames = ok (.Ok (auxrecnames, recmap), input3) ∧
       inp0.env.decls = input3.env.decls ∧ inp0.env.checking_cache = input3.env.checking_cache ∧
@@ -458,7 +464,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       inductive.generate_inner inp0 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
         (alloc.vec.Vec.deref auxrecnames) = ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
       inductive.Nested.check_container_levels nst2 inpA res (alloc.vec.Vec.deref ilsA) = ok (.Ok (), inpB) ∧
-      ils.val = ilsA.val.take inds.val.length ∧
+      ils.val = ilsA.val.take inds.val.length ∧ ils.val.length = inds.val.length ∧
       inductive.Nested.restore_recursors nst2 inpB generated (alloc.vec.Vec.deref recmap) = ok (.Ok decls, inpC) ∧
       input4.env.decls = input3.env.decls ∧ input4.env.checking_cache = none ∧
       input4.env.names = inpC.env.names ∧ input4.env.name_map = inpC.env.name_map ∧
@@ -470,6 +476,7 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
       inductive.Nested.check_original_ctors nst2 input5 inds ctors res = ok (.Ok (), input6) ∧
       inductive.Nested.check_occurrences nst2 input6 = ok (.Ok (), input7) ∧
       inductive.declare_constructors input7 ctors i0.params = ok (.Ok (), input8) ∧
+      inductive.dependencies.check input8 inds ctors (alloc.vec.Vec.deref decls) = ok (.Ok ()) ∧
       inductive.without_rules (alloc.vec.Vec.deref decls) = ok v ∧
       inductive.declare input8 (alloc.vec.Vec.deref v) = ok (.Ok (), input9) ∧
       inductive.check_all_restored input9 (alloc.vec.Vec.deref decls) = ok (.Ok (), input10) ∧
@@ -485,10 +492,10 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
   obtain ⟨rfl, hrc2⟩ := Prod.mk.inj (Result.ok_injective hrc')
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrc2
   try simp only [Aeneas.Std.uncurry_apply_pair] at h2
-  obtain ⟨r2, -, h3⟩ := bind_eq_ok h2
+  obtain ⟨r2, hgo, h3⟩ := bind_eq_ok h2
   cases r2 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h3)).1
-  | Ok _ =>
+  | Ok order =>
   simp only at h3
   obtain ⟨s, hs, h4⟩ := bind_eq_ok h3
   cases Result.ok_injective hs
@@ -555,11 +562,14 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
   have e11 := map_err_eq hme12 () rfl
   subst e11
   try simp only at h17
-  obtain ⟨r13, -, h18⟩ := bind_eq_ok h17
-  obtain ⟨r14, -, h19⟩ := bind_eq_ok h18
+  obtain ⟨r13, hdep, h18⟩ := bind_eq_ok h17
+  obtain ⟨r14, hme14, h19⟩ := bind_eq_ok h18
   cases r14 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h19)).1
-  | Ok _ =>
+  | Ok u14 =>
+  cases u14
+  have e13 := map_err_eq hme14 () rfl
+  subst e13
   try simp only at h19
   obtain ⟨v, hwr, h20⟩ := bind_eq_ok h19
   obtain ⟨⟨r15, input9⟩, hdcl, h21⟩ := bind_eq_ok h20
@@ -600,11 +610,12 @@ theorem generate_nested_split {input out inp1 inp2 : parse.Input} {inds : Slice 
     with_saved_decls_ok hws
   change inductive.generate_auxiliary inp0 nst2 inds ctors (alloc.vec.Vec.deref auxrecnames)
     (alloc.vec.Vec.deref recmap) = _ at hcall
-  obtain ⟨inpA, inpB, generated, ilsA, hgi, hccl, hils, hrr⟩ := generate_auxiliary_split hcall
+  obtain ⟨inpA, inpB, generated, ilsA, hgi, hccl, hils, hilsl, hrr⟩ := generate_auxiliary_split hcall
   exact ⟨nst2, auxrecnames, recmap, input3, inp0, inpA, inpB, inp1a, input4, input5, input6, input7, input8,
-    input9, input10, input11, generated, ilsA, s1, v, i0, by rw [← hnn]; rfl, by rw [← hnn]; exact hsnc, hrn, hd0, hc0, hn0, hm0, hk0,
-    hi0', ht0, hch0, hgi, hccl, hils, hrr, hd4, hc4, hn4, hm4, hk4, hi4, ht4, hch4, hs1,
-    by simpa using slice_index_usize_eq hi0, hdi, hoc, hocc, hdc, hwr, hdcl, hcar, hcr, hir⟩
+    input9, input10, input11, generated, ilsA, s1, v, i0, by rw [← hnn]; rfl, ⟨order, hgo⟩,
+    by rw [← hnn]; exact hsnc, hrn, hd0, hc0, hn0, hm0, hk0,
+    hi0', ht0, hch0, hgi, hccl, hils, hilsl, hrr, hd4, hc4, hn4, hm4, hk4, hi4, ht4, hch4, hs1,
+    by simpa using slice_index_usize_eq hi0, hdi, hoc, hocc, hdc, hdep, hwr, hdcl, hcar, hcr, hir⟩
 
 #print axioms generate_nested_split
 
@@ -677,7 +688,10 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
     (hcr : inductive.check_computation_rules input10 (alloc.vec.Vec.deref decls) = ok (.Ok (), input11))
     (hir : inductive.install_rules input11 (alloc.vec.Vec.deref decls) = ok out) :
     ∃ ds, List.Forall₂ (NestedIndRow i0 recursive (inds.val.map (·.d.name)) res) (inds.val.zip ils.val) ds ∧
-      TermsGrow input3.t out.t ∧ ArenaExtends input3.env.names out.env.names ∧ NameTablesOK out.env ∧
+      TermsGrow input3.t out.t ∧ TermsGrow inpC.t out.t ∧ res.val < arenaLen out.t.u.levels ∧
+      out.env.names = inpC.env.names ∧ out.env.name_map = inpC.env.name_map ∧
+      out.env.name_keys = inpC.env.name_keys ∧ out.env.name_intern = inpC.env.name_intern ∧
+      ArenaExtends input3.env.names out.env.names ∧ NameTablesOK out.env ∧
       (∀ W, StoreInv W Ghost.init out.checks out.env) ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -703,8 +717,16 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
       hcar hcr hir (fun d hd => by
         have hlwC : InMemoryArenaWF inpC.t.u.levels := by rw [← ht4]; exact hlw4.mem
         rw [ht4]; exact (hrowsC d hd).mono (ArenaExtends.refl _) hlwC hlwC (ArenaExtends.refl _) hn4)
-  exact ⟨ds, hds, hg4.trans hgout, by rw [hnO]; exact hx4, hnt4.congr hnO hmO hkO hiO, hstO, hsubO, hEO⟩
+  obtain ⟨-, hlwO, -, -, hxLO⟩ := hgout hok4 hlw4 hinst4
+  exact ⟨ds, hds, hg4.trans hgout, by rw [← ht4]; exact hgout,
+    Nat.lt_of_lt_of_le (by rw [ht4]; exact hresC) (arenaLen_le_of_extends hlw4.mem hlwO.mem hxLO),
+    hnO.trans hn4, hmO.trans hm4, hkO.trans hk4, hiO.trans hi4, by rw [hnO]; exact hx4,
+    hnt4.congr hnO hmO hkO hiO, hstO, hsubO, hEO⟩
 
 #print axioms generate_nested_restored_ok
+#print axioms EnvOK.restored
+#print axioms DeclFacts.grow
+#print axioms former_pairwise
+#print axioms with_saved_decls_ok
 
 end Layered.Check
