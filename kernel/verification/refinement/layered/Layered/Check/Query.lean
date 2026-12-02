@@ -236,5 +236,183 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
 
 #print axioms is_def_eq_under_zero_sound
 
+/-! ### Opening binders -/
+
+/-- The binders `open` peels off a query operand (`parse/query.rs:54-84`): on the first operand
+(`q = 0`) every λ or let opens a checker local over its type, and its value for a let, with the earlier
+locals substituted for the bound variables; on the others it only steps under the binder. -/
+inductive OpenSteps (q : Usize) :
+    check.Checker → alloc.vec.Vec U32 → U32 → Nat → check.Checker → alloc.vec.Vec U32 → U32 → Prop
+  | done {c ls e} : OpenSteps q c ls e 0 c ls e
+  | lamFirst {c ls e ty b ty1 t1 x c1 ls1 k c' ls' body} :
+      q = 0#usize →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+        Result.ok (.Lam ty b) →
+      term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
+      check.Checker.local { c with en := { c.en with t := t1 } } ty1 none none = Result.ok (x, c1) →
+      alloc.vec.Vec.push ls x = Result.ok ls1 →
+      OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
+  | letFirst {c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body} :
+      q = 0#usize →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+        Result.ok (.Let ty v b) →
+      term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
+      term.Terms.subst_many t1 v (alloc.vec.Vec.deref ls) = Result.ok (v1, t2) →
+      check.Checker.local { c with en := { c.en with t := t2 } } ty1 (some v1) none = Result.ok (x, c1) →
+      alloc.vec.Vec.push ls x = Result.ok ls1 →
+      OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
+  | lamLater {c ls e ty b k c' ls' body} :
+      q ≠ 0#usize →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+        Result.ok (.Lam ty b) →
+      OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
+  | letLater {c ls e ty v b k c' ls' body} :
+      q ≠ 0#usize →
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index c.en.t.scope.nodes (UScalar.cast .Usize e) =
+        Result.ok (.Let ty v b) →
+      OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
+
+theorem usize_add_one_val {x y : Usize} (h : x + 1#usize = Result.ok y) : y.val = x.val + 1 := by
+  have hs := UScalar.add_equiv x 1#usize
+  rw [h] at hs
+  simp only [Result.match.ok] at hs
+  simpa using hs.2.1
+
+/-- The binder loop of `open` (`parse/query.rs:60-78`) peels the binders from position `i` to `n`. -/
+theorem open_loop0_loop0_ok (n q : Usize) :
+    ∀ (c : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
+      parse.query.open_loop0_loop0 c n locals q e i = Result.ok out → i.val ≤ n.val →
+        ∀ c' ls' body, out = Sum.inr (c', ls', body) → OpenSteps q c locals e (n.val - i.val) c' ls' body := by
+  partial_induct parse.query.open_loop0_loop0
+  intro loop ih c locals e i out h hle c' ls' body hout
+  subst hout
+  by_cases hlt : i < n
+  · have hlt' : i.val < n.val := hlt
+    simp only [hlt, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
+    obtain ⟨n1, hn1, h1⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h2⟩ := bind_eq_ok h1
+    have hk : n.val - i.val = (n.val - (i.val + 1)) + 1 := by omega
+    cases n1 with
+    | Lam ty b =>
+      by_cases hq : q = 0#usize
+      · simp only [hq, ↓reduceIte] at hs1
+        obtain ⟨⟨c1, ls1⟩, hin, h3⟩ := bind_eq_ok hs1
+        cases Result.ok_injective h3
+        obtain ⟨⟨ty1, t1⟩, hty, hin1⟩ := bind_eq_ok hin
+        obtain ⟨⟨x, ck⟩, hloc, hin2⟩ := bind_eq_ok hin1
+        obtain ⟨ls2, hpush, hin3⟩ := bind_eq_ok hin2
+        cases Result.ok_injective hin3
+        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
+        rw [hk]
+        refine .lamFirst hq hn1 hty hloc hpush ?_
+        have := usize_add_one_val hi2
+        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
+        rwa [this] at h'
+      · simp only [hq, ↓reduceIte] at hs1
+        obtain ⟨_, hx, h3⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hx
+        cases Result.ok_injective h3
+        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
+        rw [hk]
+        refine .lamLater hq hn1 ?_
+        have := usize_add_one_val hi2
+        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
+        rwa [this] at h'
+    | Let ty v b =>
+      by_cases hq : q = 0#usize
+      · simp only [hq, ↓reduceIte] at hs1
+        obtain ⟨⟨c1, ls1⟩, hin, h3⟩ := bind_eq_ok hs1
+        cases Result.ok_injective h3
+        obtain ⟨⟨ty1, t1⟩, hty, hin1⟩ := bind_eq_ok hin
+        obtain ⟨⟨v1, t2⟩, hv1, hin2⟩ := bind_eq_ok hin1
+        obtain ⟨⟨x, ck⟩, hloc, hin3⟩ := bind_eq_ok hin2
+        obtain ⟨ls2, hpush, hin4⟩ := bind_eq_ok hin3
+        cases Result.ok_injective hin4
+        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
+        rw [hk]
+        refine .letFirst hq hn1 hty hv1 hloc hpush ?_
+        have := usize_add_one_val hi2
+        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
+        rwa [this] at h'
+      · simp only [hq, ↓reduceIte] at hs1
+        obtain ⟨_, hx, h3⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hx
+        cases Result.ok_injective h3
+        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
+        rw [hk]
+        refine .letLater hq hn1 ?_
+        have := usize_add_one_val hi2
+        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
+        rwa [this] at h'
+    | _ =>
+      iterate 6 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective h2
+  · simp only [hlt, ↓reduceIte] at h
+    cases Result.ok_injective h
+    have : n.val - i.val = 0 := by have : ¬ i.val < n.val := hlt; omega
+    rw [this]
+    exact .done
+
+#print axioms open_loop0_loop0_ok
+
+/-- `open` over the operands from the `q`-th on (`parse/query.rs:54-84`): each operand's binders are
+peeled, its body has the opened locals substituted for its bound variables and is collected. -/
+inductive OpenRun (n : Usize) :
+    check.Checker → alloc.vec.Vec U32 → alloc.vec.Vec U32 → List U32 → Usize →
+      check.Checker → alloc.vec.Vec U32 → alloc.vec.Vec U32 → Prop
+  | nil {c ls bs q} : OpenRun n c ls bs List.nil q c ls bs
+  | cons {c ls bs e es q q' c1 ls1 body r t1 bs1 c' ls' bs'} :
+      OpenSteps q c ls e n.val c1 ls1 body →
+      term.Terms.subst_many c1.en.t body (alloc.vec.Vec.deref ls1) = Result.ok (r, t1) →
+      alloc.vec.Vec.push bs r = Result.ok bs1 →
+      q'.val = q.val + 1 →
+      OpenRun n { c1 with en := { c1.en with t := t1 } } ls1 bs1 es q' c' ls' bs' →
+      OpenRun n c ls bs (e :: es) q c' ls' bs'
+
+theorem open_loop0_ok (n : Usize) :
+    ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)) (c : check.Checker)
+      (locals bodies : alloc.vec.Vec U32) out,
+      parse.query.open_loop0 iter c n locals bodies = Result.ok out →
+        ∀ ls' bs' c', out = (.Ok (ls', bs'), c') →
+          OpenRun n c locals bodies (iter.iter.slice.val.drop iter.iter.i) iter.count c' ls' bs' := by
+  partial_induct parse.query.open_loop0
+  intro loop ih iter c locals bodies out h ls' bs' c' hout
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi, hc⟩
+  · obtain ⟨h1a, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
+    cases h1a
+    rw [List.drop_eq_nil_of_le hge]
+    exact .nil
+  · obtain ⟨sm, hs, h2⟩ := bind_eq_ok h1
+    cases sm with
+    | inl p =>
+      obtain ⟨e1, c1⟩ := p
+      cases (Prod.mk.inj (Result.ok_injective h2)).1
+    | inr p =>
+      obtain ⟨c1, ls1, body⟩ := p
+      have hsteps := open_loop0_loop0_ok n _ _ _ _ _ _ hs (Nat.zero_le _) _ _ _ rfl
+      obtain ⟨⟨r, t1⟩, hsub, h3⟩ := bind_eq_ok h2
+      obtain ⟨bs1, hpush, h4⟩ := bind_eq_ok h3
+      have hrun := ih _ _ _ _ _ h4 _ _ _ rfl
+      rw [List.drop_eq_getElem_cons hlt]
+      rw [hsl, hi] at hrun
+      exact .cons (by simpa using hsteps) hsub hpush hc hrun
+
+/-- `open` (`parse/query.rs:54-84`) peels each operand in turn, opening locals on the first. -/
+theorem open_ok {ck ck' : check.Checker} {es : Slice U32} {n : Usize} {ls bs : alloc.vec.Vec U32}
+    (h : parse.query.open ck es n = Result.ok (.Ok (ls, bs), ck')) :
+    OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) es.val 0#usize ck' ls bs := by
+  unfold parse.query.open at h
+  obtain ⟨it, hit, h1⟩ := bind_eq_ok h
+  obtain ⟨en, hen, h2⟩ := bind_eq_ok h1
+  unfold core.slice.Slice.iter at hit
+  cases Result.ok_injective hit
+  unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at hen
+  cases Result.ok_injective hen
+  simpa using open_loop0_ok n _ _ _ _ _ h2 _ _ _ rfl
+
+#print axioms open_ok
 
 end Layered.Check
