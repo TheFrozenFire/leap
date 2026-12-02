@@ -1,4 +1,5 @@
 import Layered.Check.Independent
+import Layered.Check.Strengthen
 
 /-!
 # Scoping of Raw Terms
@@ -91,5 +92,79 @@ theorem freeIn_bindRaw {i : U32} {lam : Bool} :
 
 #print axioms freeIn_bindRaw
 #print axioms freeBound_eq_zero_iff
+
+/-! ### Free locals of a term DAG and of its raw term -/
+
+section
+variable {node : U32 → Option expr_ast.Node} {nodes : Nat → Option expr_ast.Node}
+
+theorem cTermFrees_of_freeIn (hn : ∀ e, node e = nodes e.val) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw → ∀ {i : U32}, FreeIn i raw → CTermFrees node e i.val := by
+  intro e raw hr
+  induction hr with
+  | free h => intro i hi; simp only [FreeIn] at hi; subst hi; exact .free (by rw [hn]; exact h)
+  | app h _ _ ihf iha =>
+    intro i hi
+    rcases hi with hi | hi
+    · exact .appL (by rw [hn]; exact h) (ihf hi)
+    · exact .appR (by rw [hn]; exact h) (iha hi)
+  | lam h _ _ iht ihb =>
+    intro i hi
+    rcases hi with hi | hi
+    · exact .lamDom (by rw [hn]; exact h) (iht hi)
+    · exact .lamBody (by rw [hn]; exact h) (ihb hi)
+  | pi h _ _ iht ihb =>
+    intro i hi
+    rcases hi with hi | hi
+    · exact .piDom (by rw [hn]; exact h) (iht hi)
+    · exact .piBody (by rw [hn]; exact h) (ihb hi)
+  | letE h _ _ _ iht ihv ihb =>
+    intro i hi
+    rcases hi with hi | hi | hi
+    · exact .letTy (by rw [hn]; exact h) (iht hi)
+    · exact .letVal (by rw [hn]; exact h) (ihv hi)
+    · exact .letBody (by rw [hn]; exact h) (ihb hi)
+  | proj h _ ihs => intro i hi; exact .projRecv (by rw [hn]; exact h) (ihs hi)
+  | _ => intro i hi; simp [FreeIn] at hi
+
+theorem freeIn_of_cTermFrees (hn : ∀ e, node e = nodes e.val) :
+    ∀ {e : U32} {i : Nat}, CTermFrees node e i → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw →
+      ∃ v : U32, v.val = i ∧ FreeIn v raw := by
+  intro e i h
+  induction h with
+  | free h0 =>
+    intro raw hr
+    rw [hn] at h0
+    cases hr <;> simp_all
+    exact ⟨_, rfl, rfl⟩
+  | projRecv h0 _ ih =>
+    intro raw hr
+    rw [hn] at h0
+    cases hr <;> simp_all
+    rename_i rs hs
+    obtain ⟨v, hv, hf⟩ := ih (by assumption)
+    exact ⟨v, hv, hf⟩
+  | appL h0 _ ih | appR h0 _ ih | lamDom h0 _ ih | lamBody h0 _ ih | piDom h0 _ ih | piBody h0 _ ih
+  | letTy h0 _ ih | letVal h0 _ ih | letBody h0 _ ih =>
+    intro raw hr
+    rw [hn] at h0
+    cases hr <;> simp_all
+    obtain ⟨v, hv, hf⟩ := ih (by assumption)
+    exact ⟨v, hv, by simp [FreeIn, hf]⟩
+
+/-- A term is closed exactly when its DAG reaches no free variable. -/
+theorem freeBound_zero_iff_noFrees (hn : ∀ e, node e = nodes e.val) {e : U32} {raw : RawTerm}
+    (hr : RawTermDenotes nodes e raw) : raw.freeBound = 0 ↔ ∀ i, ¬ CTermFrees node e i := by
+  rw [freeBound_eq_zero_iff]
+  constructor
+  · intro h i hi
+    obtain ⟨v, -, hv⟩ := freeIn_of_cTermFrees hn hi hr
+    exact h v hv
+  · intro h i hi
+    exact h _ (cTermFrees_of_freeIn hn hr hi)
+
+end
+
+#print axioms freeBound_zero_iff_noFrees
 
 end Layered.Check
