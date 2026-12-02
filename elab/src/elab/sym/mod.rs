@@ -50,11 +50,12 @@ pub struct Shared {
     pub int: Expr,
 }
 
-/// The key of a term's alpha-equivalence class among shared terms (Lean's `AlphaKey`): a leaf itself, an inner node
-/// by its kind and its children's representatives, without binder names, binder infos and `let` types.
+/// The key of a term's alpha-equivalence class among shared terms (Lean's `AlphaKey`): a canonical leaf node
+/// (equating local and lazily-persisted copies of the same constant/sort/literal), or an inner node by its kind
+/// and its children's representatives, without binder names, binder infos and `let` types.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AKey {
-    Leaf(Expr),
+    Leaf(crate::expr::Node),
     App(Expr, Expr),
     Lam(Expr, Expr),
     Pi(Expr, Expr),
@@ -92,6 +93,9 @@ pub struct SymState {
     pub shared: Shared,
     pub ns: Ns,
     set: FxHashMap<AKey, Expr>,
+    /// Canonical leaf sub-keys (`Level`, `Levels`, `BigNat`, `Str`, `KV`) so local and lazily-persisted copies
+    /// of identical leaves collapse to one representative.
+    keys: crate::meta::termcache::ShapeKeys<false>,
     /// What each term already shared became.
     memo: FxHashMap<Expr, Expr>,
     infer: FxHashMap<Expr, Expr>,
@@ -113,6 +117,7 @@ impl<C: Core> Elab<C> {
             shared,
             ns,
             set: FxHashMap::default(),
+            keys: Default::default(),
             memo: FxHashMap::default(),
             infer: FxHashMap::default(),
             level: FxHashMap::default(),
@@ -185,13 +190,18 @@ impl<C: Core> Elab<C> {
             return Ok(r);
         }
         let st = self.m.st_ref();
-        let (key, rebuilt) = match st.get(e) {
-            E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => (AKey::Leaf(e), e),
-            E::Const(c, _) => {
-                if red && !s.set.contains_key(&AKey::Leaf(e)) && self.sym_is_unfold_reducible_candidate(s, c) {
+        let view = st.get(e);
+        let (key, rebuilt) = match view {
+            E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Nat(_) => (AKey::Leaf(crate::expr::Node::of(view)), e),
+            E::Sort(l) => (AKey::Leaf(crate::expr::Node::of(E::Sort(s.keys.level_key(st, l)))), e),
+            E::BigNat(id) => (AKey::Leaf(crate::expr::Node::of(E::BigNat(s.keys.bignat_key(st, id)))), e),
+            E::Str(id) => (AKey::Leaf(crate::expr::Node::of(E::Str(s.keys.str_key(st, id)))), e),
+            E::Const(c, us) => {
+                let key = AKey::Leaf(crate::expr::Node::of(E::Const(c, s.keys.level_list_key(st, us))));
+                if red && !s.set.contains_key(&key) && self.sym_is_unfold_reducible_candidate(s, c) {
                     return Err(Violation);
                 }
-                (AKey::Leaf(e), e)
+                (key, e)
             }
             E::App(f, a) => {
                 let f2 = self.share_go(s, f, red, proj)?;
@@ -219,17 +229,19 @@ impl<C: Core> Elab<C> {
                 (AKey::Let(nd, v2, b2), r)
             }
             E::MData(kv, b) => {
+                let kv_key = s.keys.kv_key(st, kv);
                 let b2 = self.share_go(s, b, red, proj)?;
                 let r = if b2 == b { e } else { self.m.st().mdata(kv, b2) };
-                (AKey::MData(kv, b2), r)
+                (AKey::MData(kv_key, b2), r)
             }
             E::Proj(n, i, b) => {
                 if proj {
                     return Err(Violation);
                 }
+                let i_key = s.keys.proj_index_key(st, i);
                 let b2 = self.share_go(s, b, red, proj)?;
                 let r = if b2 == b { e } else { self.m.st().mk(E::Proj(n, i, b2)) };
-                (AKey::Proj(n, i, b2), r)
+                (AKey::Proj(n, i_key, b2), r)
             }
         };
         let r = *s.set.entry(key).or_insert(rebuilt);
@@ -949,6 +961,7 @@ impl SymState {
             shared: Shared { true_: p, false_: p, nat_zero: p, btrue: p, bfalse: p, ord_eq: p, int: p },
             ns,
             set: FxHashMap::default(),
+            keys: Default::default(),
             memo: FxHashMap::default(),
             infer: FxHashMap::default(),
             level: FxHashMap::default(),
@@ -970,5 +983,48 @@ impl SymState {
     }
     pub fn is_bfalse(&self, e: Expr) -> bool {
         e == self.shared.bfalse
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::expr::Node;
+    use crate::meta::Meta;
+
+    #[test]
+    fn sym_share_equates_local_and_lazily_persisted_leaves() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let false_name = el.m.st().names.of("False");
+        let decide_name = el.m.st().names.of("decide");
+        // Intern `False` locally first (as elaborating `decide False = false` does).
+        let false_local = el.m.st().cnst(false_name, &[]);
+        let decide_local = el.m.st().cnst(decide_name, &[]);
+        let app_local = el.m.st().app(decide_local, false_local);
+
+        // Simulate mid-command lazy constant decoding persisting `False` with a distinct Expr ID.
+        let p_empty = el.m.st_ref().lv.intern_list_persisted_shared(&[]).unwrap();
+        let false_persisted = el
+            .m
+            .st_ref()
+            .ex
+            .intern_persisted_shared(&el.m.st_ref().lv, Node::of(E::Const(false_name, p_empty)))
+            .unwrap();
+        assert_ne!(false_local, false_persisted);
+
+        // `sym_new` sees the persisted `False` for `shared.false_`.
+        let mut s = el.sym_new(SymConfig::default());
+        assert_eq!(s.shared.false_, false_persisted);
+
+        // Sharing `decide false_local` must unify `false_local` with `s.shared.false_`.
+        let shared_false = el.sym_share_unchecked(&mut s, false_local);
+        assert_eq!(shared_false, s.shared.false_);
+        assert!(s.is_false(shared_false));
+
+        let shared_app = el.sym_share_unchecked(&mut s, app_local);
+        let (_, args) = el.m.st_ref().app_args(shared_app);
+        assert_eq!(args.len(), 1);
+        assert!(s.is_false(args[0]));
     }
 }
