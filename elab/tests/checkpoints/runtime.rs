@@ -283,3 +283,10 @@ def main : List String → IO UInt32
         assert_eq!(run_out, "All input consumed.", "iter {i} ({arg}): output={run_out:?}");
     }
 }
+
+/// Non-reducing `whnf` on stuck projections charges stock's light cost rather than a reducing step's, so `isDefEq` on
+/// deep `PProdN.proj` chains stays within stock's heartbeat budget.
+#[test]
+fn non_reducing_whnf_stays_within_stock_heartbeats() {
+    check_project(&[("AeneasMeta", include_str!("../fixtures/deep_proj_whnf_heartbeats.lean"))]);
+}

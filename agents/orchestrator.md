@@ -27,3 +27,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Skills are Gregor's to write: never edit one; propose the text to him instead.
 - Memory plan (panel, 12-01): ~/code/leap-scratch/panel/memory/plan.md, target (Gregor, 12-01: "how much RAM the build uses") cold all-Mathlib peak anonymous memory below stock's (3.87 GiB; leap 7.31 after restaging) with total Pss below stock's (13.04; leap 9.57). Owners: Lean-package steps 0, 1, 4, 6, 8; meta step 3; the new artifacts-and-memory worker (Gemini) steps 2, 5, 7, with meta's step 3 in one or two format bumps.
 - With the next message to the Lean-package worker: nothing pending (told about Jobs).
+- Wording (Gregor, 12-02): never say "Mathlib" as a stand-in for Lean packages or dependencies in general; name Mathlib only when it is specifically meant. Leap's target work is program verification, which has little to do with Mathlib.

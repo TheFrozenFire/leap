@@ -65,7 +65,7 @@ impl<C: Core> Elab<C> {
             let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?;
             let mark = rt.host.term_states.roots();
             let out = run(rt, spec.borrow());
-            rt.host.term_states.end_roots(mark);
+            boundary::end_term_state_roots(rt, mark);
             let env0 = env::State::retain(spec.borrow().env().raw());
             let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
                 unsafe { out.map_err(trap)?.cast() };

@@ -163,6 +163,13 @@ mod tests {
         assert!(!saved.contains_key(&1));
         assert!(matches!(original.kind, Kind::Def { partial: true, .. }));
         assert!(!original.unsafe_);
+
+        let mut lane = Axioms::from_indices([0]);
+        lane.layer_for_lane();
+        let lane_view = lane.get(&0, &original).unwrap();
+        assert!(matches!(lane_view.kind, Kind::Axiom));
+        assert!(lane.deferred.as_ref().unwrap().get(&0).unwrap().get().is_none(), "lane axiom view must not write inherited OnceCell");
+        assert!(std::ptr::eq(lane_view, lane.get(&0, &original).unwrap()));
     }
 
     #[test]
@@ -363,11 +370,10 @@ mod tests {
         let c = modules.add_module(st.names.of("C"), &[(a, false, true, false), (b, true, false, false)], true);
         let cls = st.names.of("Cls");
         let instance_leaf = |info: &Info| {
-            use crate::meta::discr::{Key, TrieRead};
-            info.inst_trie.child(0, Key::Const(cls, 0)).into_iter()
-                .flat_map(|node| info.inst_trie.vals(node))
-                .filter(|&&index| info.instance_visible(index))
-                .map(|&index| {
+            use crate::meta::discr::Key;
+            info.inst_trie.child_vals(Key::Const(cls, 0)).into_iter()
+                .filter(|&index| info.instance_visible(index))
+                .map(|index| {
                     let instance = &info.instances[index as usize];
                     (instance.name, instance.prio)
                 }).collect::<Vec<_>>()
@@ -903,6 +909,8 @@ struct Axioms {
     base: crate::shared::Shared<FxHashMap<u32, Const>>,
     added: im::HashMap<u32, std::rc::Rc<std::cell::OnceCell<Box<Const>>>, rustc_hash::FxBuildHasher>,
     deferred: Option<crate::shared::Shared<AxiomViews>>,
+    /// Per-lane side cache for deferred axiom views so forked lanes do not write into inherited `OnceCell` pages.
+    lane: Option<std::rc::Rc<std::cell::RefCell<FxHashMap<u32, Box<Const>>>>>,
 }
 
 /// Dependency constant positions are dense; the index holds only positions exported as axioms.
@@ -940,7 +948,7 @@ impl AxiomViews {
 
 impl From<FxHashMap<u32, Const>> for Axioms {
     fn from(base: FxHashMap<u32, Const>) -> Self {
-        Self { base: base.into(), added: Default::default(), deferred: None }
+        Self { base: base.into(), added: Default::default(), deferred: None, lane: None }
     }
 }
 
@@ -948,20 +956,30 @@ impl Axioms {
     fn from_indices(indices: impl IntoIterator<Item = u32>) -> Self {
         Self { deferred: Some(AxiomViews::from_indices(indices).into()), ..Self::default() }
     }
+    fn layer_for_lane(&mut self) {
+        self.lane = Some(Default::default());
+    }
     /// Dependency positions identify immutable constants, independently of the branch's name index.
     #[inline]
     fn get(&self, i: &u32, c: &Const) -> Option<&Const> {
         self.base.get(i).or_else(|| self.deferred.as_ref()?.get(i).map(|cell| match cell.get() {
             Some(view) => view.as_ref(),
-            None => Self::materialize(cell, c),
+            None => self.materialize(*i, cell, c),
         })).or_else(|| self.added.get(i).map(|cell| match cell.get() {
             Some(view) => view.as_ref(),
-            None => Self::materialize(cell, c),
+            None => self.materialize(*i, cell, c),
         }))
     }
     #[cold]
     #[inline(never)]
-    fn materialize<'a>(cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+    fn materialize<'a>(&'a self, i: u32, cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+        if let Some(lane) = &self.lane {
+            let mut map = lane.borrow_mut();
+            let entry = map.entry(i).or_insert_with(|| Box::new(c.exported_axiom()));
+            let ptr: *const Const = &**entry;
+            // SAFETY: `Box<Const>` has a stable heap address and entries are never removed or replaced while `self` lives.
+            return unsafe { &*ptr };
+        }
         cell.get_or_init(|| Box::new(c.exported_axiom())).as_ref()
     }
     fn contains_key(&self, i: &u32) -> bool {
@@ -1566,10 +1584,26 @@ impl Modules {
             Exported::Absent => None,
         }
     }
+    /// Number of cached import closures (diagnostic).
+    pub fn closures_len(&self) -> usize { self.closures.borrow().len() }
+    /// Drop cached import closures (for example after startup planning).
+    pub fn clear_closures(&self) { self.closures.borrow_mut().clear(); }
+    /// Isolate deferred axiom-view materialization and closure cache in a forked lane to avoid CoW.
+    pub fn layer_for_lane(&mut self) {
+        self.axioms.layer_for_lane();
+        self.closures = Default::default();
+        self.headers = Default::default();
+    }
     /// The declaration view of a file, including the declarations added by the file itself.
     pub fn visible(&self, m: u32) -> ModuleSet {
         let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
         self.import_closure(m, access, true)
+    }
+    /// Like [`Modules::visible`], without retaining the result in `self.closures` (used during startup planning).
+    pub fn visible_uncached(&self, m: u32) -> ModuleSet {
+        let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
+        if let Some(s) = self.closures.borrow().get(&(m, access, true)) { return s.clone(); }
+        self.compute_closure(m, access, true)
     }
     /// The modules `m`'s environment has: its whole import closure, which Lean's import loads whatever each import's
     /// visibility, as the kernel's view of `m` does.
@@ -1577,25 +1611,64 @@ impl Modules {
         self.import_closure(m, ImportAccess::Legacy, false)
     }
     fn import_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
+        const MAX_CLOSURES: usize = 256;
         let key = (m, level, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
-        let mut access = vec![0; m as usize / 32 + 1];
-        access[m as usize / 32] = (if level == ImportAccess::Exported { 1 } else { 3 }) << (2 * (m % 32));
-        let mut public = Vec::new();
-        if exported {
-            public.resize(m as usize / 64 + 1, 0);
-            set(&mut public, m);
-        }
-        let mut s = ModuleSet { access: access.into(), exported: public.into() };
-        for i in &self.imports[m as usize] {
-            let Some(child_level) = level.through(i) else { continue };
-            let child = self.import_closure(i.module, child_level, exported && level != ImportAccess::Legacy && i.public);
-            for (dest, src) in [(&mut s.access, &child.access), (&mut s.exported, &child.exported)] {
-                if dest.len() < src.len() { dest.resize(src.len(), 0); }
-                for (a, b) in dest.iter_mut().zip(src) { *a |= b; }
+        let s = self.compute_closure(m, level, exported);
+        let mut cache = self.closures.borrow_mut();
+        if cache.len() >= MAX_CLOSURES { cache.clear(); }
+        cache.insert(key, s.clone());
+        s
+    }
+    fn compute_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
+        #[inline]
+        fn state_bit(lvl: ImportAccess, exp: bool) -> u8 {
+            match (lvl, exp) {
+                (ImportAccess::Exported, false) => 1 << 0,
+                (ImportAccess::Exported, true) => 1 << 1,
+                (ImportAccess::All, false) => 1 << 2,
+                (ImportAccess::All, true) => 1 << 3,
+                (ImportAccess::Legacy, false) => 1 << 4,
+                (ImportAccess::Legacy, true) => 1 << 5,
             }
         }
-        self.closures.borrow_mut().insert(key, s.clone());
-        s
+        let n = self.imports.len();
+        let mut seen = vec![0u8; n];
+        let mut touched = Vec::new();
+        let mut stack = Vec::new();
+        let bit = state_bit(level, exported);
+        seen[m as usize] = bit;
+        touched.push(m);
+        stack.push((m, level, exported));
+        while let Some((u, lvl, exp)) = stack.pop() {
+            for i in &self.imports[u as usize] {
+                let Some(child_lvl) = lvl.through(i) else { continue };
+                let child_exp = exp && lvl != ImportAccess::Legacy && i.public;
+                let b = state_bit(child_lvl, child_exp);
+                let slot = &mut seen[i.module as usize];
+                if *slot & b != 0 { continue; }
+                if *slot == 0 { touched.push(i.module); }
+                *slot |= b;
+                stack.push((i.module, child_lvl, child_exp));
+            }
+        }
+        let max_u = touched.iter().copied().max().unwrap_or(m) as usize;
+        let mut access = vec![0u64; max_u / 32 + 1];
+        let mut public = Vec::new();
+        if exported {
+            let max_pub = touched.iter().copied()
+                .filter(|&u| seen[u as usize] & ((1 << 1) | (1 << 3) | (1 << 5)) != 0)
+                .max().unwrap_or(m) as usize;
+            public.resize(max_pub / 64 + 1, 0);
+        }
+        for u in touched {
+            let mask = seen[u as usize];
+            let val: u64 = if mask & ((1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)) != 0 { 3 } else { 1 };
+            access[u as usize / 32] |= val << (2 * (u % 32));
+            if exported && mask & ((1 << 1) | (1 << 3) | (1 << 5)) != 0 {
+                set(&mut public, u);
+            }
+        }
+        ModuleSet { access: access.into(), exported: public.into() }
     }
 }

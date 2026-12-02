@@ -13,7 +13,7 @@
 //! list, and does not share instance answers.
 //! The key assumes a fixed environment, as in the benchmark: where instances or reducibility change, entries
 //! must be keyed by, or cleared on, those changes.
-use super::discr::Trie;
+use super::discr::InstTrie;
 use super::{MKind, Meta, R};
 use crate::expr::Expr;
 use crate::name::Name;
@@ -62,15 +62,15 @@ mod tests {
 }
 
 impl Meta {
-    /// `dt_get_unify` on the instance tree, by priority (a stable sort), from an earlier declaration when it
+    /// `dt_get_unify_inst` on the instance tree, by priority (a stable sort), from an earlier declaration when it
     /// retrieved the same.
-    pub(crate) fn inst_unify(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
+    pub(crate) fn inst_unify(&mut self, trie: &InstTrie, body: Expr) -> R<Rc<[u32]>> {
         let mut scratch = std::mem::take(&mut self.xcands.scratch);
         let r = self.inst_unify_keyed(trie, body, &mut scratch);
         self.xcands.scratch = scratch;
         r
     }
-    fn inst_unify_keyed(&mut self, trie: &Trie, body: Expr, scratch: &mut (Vec<u32>, Vec<(bool, u32)>, Vec<u32>)) -> R<Rc<[u32]>> {
+    fn inst_unify_keyed(&mut self, trie: &InstTrie, body: Expr, scratch: &mut (Vec<u32>, Vec<(bool, u32)>, Vec<u32>)) -> R<Rc<[u32]>> {
         if self.xcands_key(body, scratch).is_none() {
             return self.inst_unify_go(trie, body);
         }
@@ -115,8 +115,8 @@ impl Meta {
         (n != u32::MAX).then_some(n as usize)
     }
 
-    fn inst_unify_go(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
-        let mut c = self.dt_get_unify(trie, body)?;
+    fn inst_unify_go(&mut self, trie: &InstTrie, body: Expr) -> R<Rc<[u32]>> {
+        let mut c = self.dt_get_unify_inst(trie, body)?;
         c.sort_by_key(|&i| self.info.instances[i as usize].prio);
         Ok(c.into())
     }

@@ -482,7 +482,7 @@ impl LspSession {
             .iter()
             .map(|m| {
                 let a = m.open();
-                let data: super::deps::SetModuleData = serde_json::from_slice(
+                let data: super::deps::SetModuleData = crate::json::from_slice_deep(
                     a.section(crate::artifact::Section::Module)
                         .unwrap_or_else(|e| panic!("{}: {e}", m.header.module)),
                 )
@@ -538,7 +538,7 @@ impl LspSession {
             &layout,
             partial_axioms,
         );
-        let set_data: Vec<super::deps::SetModuleData> = serde_json::from_slice(
+        let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
             &std::fs::read(snap.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
@@ -571,7 +571,7 @@ impl LspSession {
         let server_set = DependencySet::load(&server_set_dir);
         if let Some(srv_mod) = server_set.modules.iter().find(|m| m.header.module == "LeapServer") {
             let a = srv_mod.open();
-            let srv_data: super::deps::SetModuleData = serde_json::from_slice(
+            let srv_data: super::deps::SetModuleData = crate::json::from_slice_deep(
                 a.section(crate::artifact::Section::Module)
                     .map_err(|e| (0, format!("LeapServer module data: {e}")))?,
             )

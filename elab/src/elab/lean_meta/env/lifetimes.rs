@@ -180,6 +180,9 @@ impl Exts {
     /// retain their own states; a cold saved environment can replay its immutable exported entries. Replays
     /// outside the planned chains keep their cache roots only until the next module.
     pub(super) fn advance_import_plan(&mut self, module: &str) {
+        // A forked lane builds one module and exits via `_exit`: dropping inherited cached states
+        // frees zero physical RAM while CoW-dirtying inherited zygote pages.
+        if crate::build::recovery::in_lane() { return; }
         let Some(&current) = self.import_plan.modules.get(module) else { return };
         if current <= self.import_plan.current { return; }
         self.import_plan.current = current;

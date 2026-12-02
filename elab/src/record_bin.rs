@@ -378,7 +378,7 @@ impl<'a> Decoder<'a> {
         let n = self.u32()? as usize;
         (0..n).map(|_| {
             let s = self.str_ref()?;
-            serde_json::from_str(s).map_err(|e| format!("record json value: {e}"))
+            crate::json::from_str_deep(s).map_err(|e| format!("record json value: {e}"))
         }).collect()
     }
 
@@ -584,5 +584,35 @@ mod tests {
         for (a, b) in records.iter().zip(&decoded) {
             assert_eq!(a.to_json(&names), b.to_json(&names2));
         }
+    }
+
+    #[test]
+    fn deeply_nested_json_value_round_trips_through_binary() {
+        let mut names = Names::new();
+        let set = names.str(Name::ANON, "grind");
+        let thm = names.str(Name::ANON, "deep_grind_pattern");
+        // Nest deeper than serde_json's default 128-level recursion limit.
+        let mut deep = Value::from(0u64);
+        for _ in 0..200 {
+            deep = Value::Array(vec![deep]);
+        }
+        let records = vec![Record::GrindEmatch {
+            set,
+            thm,
+            proof: thm,
+            kind: "default".into(),
+            min_indexable: false,
+            num_params: 0,
+            patterns: vec![deep],
+            symbols: Vec::new(),
+            level_params: Vec::new(),
+            cnstrs: Vec::new(),
+            scope: None,
+        }];
+        let encoded = encode(&names, &records);
+        let mut names2 = Names::new();
+        let decoded = decode(&mut names2, &encoded).expect("decode deeply nested record json");
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(records[0].to_json(&names), decoded[0].to_json(&names2));
     }
 }
