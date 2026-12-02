@@ -150,6 +150,8 @@ pub struct Parsers {
     lane_decls: FxHashMap<Name, Option<(bool, Pid)>>,
     #[serde(skip)]
     lane_modules: FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>,
+    #[serde(skip)]
+    lane_aliases: FxHashMap<Name, V>,
 }
 
 /// What parsers are read from and run in: an environment's names, expressions and constants, the namespace scope
@@ -404,6 +406,7 @@ impl Parsers {
             lane_mode: false,
             lane_decls: FxHashMap::default(),
             lane_modules: FxHashMap::default(),
+            lane_aliases: FxHashMap::default(),
         }
     }
 
@@ -411,6 +414,7 @@ impl Parsers {
     pub fn layer_for_lane(&mut self) {
         self.lane_mode = true;
         self.g.layer_for_lane();
+        self.memo.layer_for_lane();
     }
 
     fn decl_get(&self, decl: &Name) -> Option<(bool, Pid)> {
@@ -619,8 +623,12 @@ impl Parsers {
             } else {
                 None
             };
-            self.g.aliases.insert(n, parser);
-            self.aliases.insert(n, v);
+            self.g.alias_insert(n, parser);
+            if self.lane_mode {
+                self.lane_aliases.insert(n, v);
+            } else {
+                self.aliases.insert(n, v);
+            }
             return Ok(());
         }
         let (cat, decl, p, prio) = self.eval(src, |e| -> R<_> {
@@ -667,7 +675,11 @@ impl Parsers {
                 parser_name(), if arity == 1 { "one argument" } else { "two arguments" })),
         }
         let args = compile_args(self, src)?;
-        let Some(alias) = self.aliases.get(&name).cloned() else {
+        let Some(alias) = (if self.lane_mode {
+            self.lane_aliases.get(&name).or_else(|| self.aliases.get(&name))
+        } else {
+            self.aliases.get(&name)
+        }).cloned() else {
             return self.eval(src, |e| e.lean_application(LeanParser::Alias(name), args));
         };
         let V::App(Head::Ctor(_), fields) = alias else { return Err("alias value".into()) };
@@ -1137,7 +1149,7 @@ impl Parsers {
     /// written in Lean: its unsupported node becomes the Lean parser's alias. A failure is recorded, so that a parse
     /// reaching it reports it unsupported.
     pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<()> {
-        let holes: Vec<Pid> = self.g.decl_nodes.iter().filter(|&(&p, &n)| n == d && matches!(self.g.nodes[p as usize], P::Unsupported(_))).map(|(&p, _)| p).collect();
+        let holes = self.g.unsupported_decl_holes(d);
         let r = self.eval(src, |e| e.lean_parser(d, Vec::new()));
         match r {
             Ok(p) => {
@@ -1147,7 +1159,7 @@ impl Parsers {
                 Ok(())
             }
             Err(e) => {
-                self.g.lean_unreadable.insert(d);
+                self.g.mark_lean_unreadable(d);
                 Err(e)
             }
         }
@@ -1155,7 +1167,7 @@ impl Parsers {
 
     /// Whether the parser declaration `d` was read but could not be, where Lean did not run.
     pub fn unreadable_without_lean(&self, d: Name) -> bool {
-        self.g.decl_nodes.iter().any(|(&p, &n)| n == d && matches!(self.g.nodes[p as usize], P::Unsupported(_)))
+        self.g.has_unsupported_decl_hole(d)
     }
 
     /// Record a parser declaration that cannot be read, so that a parse naming it fails rather than asks
