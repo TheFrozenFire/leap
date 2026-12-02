@@ -21,6 +21,7 @@ import Layered.Check.InductiveEndToEnd
 import Layered.Check.InductiveSoundness
 import Layered.Check.InternName
 import Layered.Check.MinorPremise
+import Layered.Check.NameScoping
 import Layered.Check.NativeFrame
 import Layered.Check.NestedRestore
 import Layered.Check.ParseSoundness

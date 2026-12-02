@@ -2099,38 +2099,6 @@ theorem rawUnivEval_of_lvlEval {src₁ src₂ : Nat → Option level_ast.Univ}
   | max hc _ _ ih1 ih2 => exact .max (by rw [← heq]; exact hc) ih1 ih2
   | imax hc _ _ ih1 ih2 => exact .imax (by rw [← heq]; exact hc) ih1 ih2
 
-/-- Clean telescope walk mirroring `TypeFormers.TeleSteps`: every genuine `WhnfCert` step
-`(e2, e3)` actually taken by the walk at depth `k` has its chosen reduct `e3` free-variable-closed
-under the active binders `F ∪ {xi}` and its constant names in `K` (without constraining unrelated
-convertible handles in the arena). -/
-inductive TeleStepsClean (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_ast.Node)
-    (K : U32 → Prop) : (Nat → Prop) → U32 → List (U32 × U32) → U32 → Prop where
-  | stop {F : Nat → Prop} {e : U32} {nd : expr_ast.Node}
-      (hc : nodes e.val = some nd) (hnp : ∀ a b, nd ≠ .Pi a b) :
-      TeleStepsClean W T Δ nodes K F e List.nil e
-  | pi {F : Nat → Prop} {e a b x e2 e3 ef : U32} {xs : List (U32 × U32)} {rb rx : RawTerm}
-      (hc : nodes e.val = some (.Pi a b))
-      (hrb : RawTermDenotes nodes b rb) (hrx : RawTermDenotes nodes x rx)
-      (he2 : RawTermDenotes nodes e2 (rb.substOne rx 0))
-      (hstep : e3 = e2 ∨
-        (WhnfCert W T Δ e2 e3 ∧
-          (∀ i, CTermFrees W.node e3 i → F i ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ i = xi.val) ∧
-          (∀ c, (CTermNames W.node e2 c ∨ CTermNames W.node e3 c) → K c)))
-      (hrest : TeleStepsClean W T Δ nodes K
-        (fun idx => F idx ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ idx = xi.val) e3 xs ef) :
-      TeleStepsClean W T Δ nodes K F e ((x, a) :: xs) ef
-
-/-- Every `TeleStepsClean` walk forgets to a `TypeFormers.TeleSteps` walk. -/
-theorem TeleStepsClean.toTeleSteps {W : World} {T : LocalTable} {Δ : Ctx}
-    {nodes : Nat → Option expr_ast.Node} {K : U32 → Prop}
-    {F : Nat → Prop} {w ef : U32} {xs : List (U32 × U32)}
-    (h : TeleStepsClean W T Δ nodes K F w xs ef) :
-    TeleSteps W T Δ nodes w xs ef := by
-  induction h with
-  | stop hc hnp => exact .stop hc hnp
-  | pi hc hrb hrx he2 hstep _ ih =>
-    exact .pi hc hrb hrx he2 (hstep.imp id And.left) ih
-
 /-- Per-prefix correspondence between a telescope binder list `xs` and a `Metalean` telescope
 `Δ_out : Ctx L.ζ L.ps.length n (n + xs.length)` extending `(Γ, φ)`: for every depth
 `n ≤ p ≤ n + xs.length`, the `p`-prefix `Δ_pre` of `Γ ++ Δ_out` has `(φ_p, ρ_p)` with
@@ -2689,44 +2657,6 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     | bound _ hc' | free hc' _ | sort hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
     | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
       rw [hLnd, hc] at hc'; cases hc'
-
-/-- Clean type-former certificate mirroring `TypeFormers.FormerCert`: pairs the checker's actual
-chosen WHNF reducts `(w, s)` and `TeleStepsClean` walk on binder list `xs` with their step-local
-free-variable/name cleanliness and binder distinctness (without universally quantifying over
-unrelated convertible handles in the arena). -/
-def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
-    (en : nbe.Engine) (gs : Option inductive.Gadgets) (params : alloc.vec.Vec U32) (K : U32 → Prop)
-    (ty : U32) (np : Nat) (xs : List (U32 × U32)) (ul : Lvl) : Prop :=
-  ∃ τ u w tyF s l,
-    Replays W T Δ (.infer .full CEnv.empty ty τ) ∧
-    Replays W T Δ (.whnf τ (.sort u)) ∧
-    (w = ty ∨ (WhnfCert W T Δ ty w ∧
-      (∀ i, ¬ CTermFrees W.node w i) ∧ (∀ c, CTermNames W.node w c → K c))) ∧
-    TeleStepsClean W T Δ (arenaCell en.t.scope.nodes) K (fun _ => False) w xs tyF ∧
-    (s = tyF ∨ (WhnfCert W T Δ tyF s ∧
-      (∀ c, (CTermNames W.node tyF c ∨ CTermNames W.node s c) → K c))) ∧
-    arenaCell en.t.scope.nodes s.val = some (.«Sort» l) ∧
-    LvlEval (arenaCell en.t.u.levels) l ul ∧
-    (∀ k (hk : k < xs.length), BinderFact W T Δ en gs params np k (xs[k]'hk)) ∧
-    (∃ qs, List.Forall₂ (VarOK en.t.scope.nodes en.locals) (xs.map (·.1)) qs ∧
-      ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' →
-        (qs[k]'hk).1.val < (qs[k']'hk').1.val) ∧
-    (∀ (k : Nat) (hk : k < xs.length),
-      ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
-        (∀ (j : Nat) (hj : j < k),
-          ∀ xj, arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
-            xj ≠ xi))
-
-/-- Every `FormerCertClean` certificate forgets to a `TypeFormers.FormerCert` certificate. -/
-theorem FormerCertClean.toFormerCert {W : World} {T : LocalTable} {Δ : Ctx}
-    {en : nbe.Engine} {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {K : U32 → Prop}
-    {ty : U32} {np n : Nat} {xs : List (U32 × U32)} {ul : Lvl}
-    (hLen : xs.length = n)
-    (h : FormerCertClean W T Δ en gs params K ty np xs ul) :
-    FormerCert W T Δ en gs params np ty n ul := by
-  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, hqs, _⟩ := h
-  exact ⟨τ, u, w, xs, tyF, s, l, hInf, hWh, hW.imp id And.left, hTS.toTeleSteps, hLen,
-    hS.imp id And.left, hCs, hLv, hBfs, hqs⟩
 
 /-- **`FormerCertClean` → `Metalean.TeleWF` + `TypeEq` + Parameter & Index Correspondence:**
 starts from `LocalsPartialOK` on `VarMap.empty`, strengthens every `WhnfCert` step (`ty ↦ w`,
@@ -6660,8 +6590,6 @@ theorem publicRule_iota_sound_aux {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀
 #print axioms worldSubClosed_refl
 #print axioms localsOK_filterMask_of_partialOK
 #print axioms binderLocal_of_open_eval
-#print axioms TeleStepsClean.toTeleSteps
-#print axioms FormerCertClean.toFormerCert
 #print axioms teleSteps_to_teleWF
 #print axioms formerCert_to_teleWF
 #print axioms levelOK_of_fieldCert

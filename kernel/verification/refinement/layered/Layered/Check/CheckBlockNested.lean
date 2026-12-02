@@ -226,7 +226,7 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   -- the auxiliary run
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ck5, _, _, _, t7,
-    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, ht7Lv,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, ht7Lv,
     hPhase45⟩ :=
     generate_inner_ok hF hEH hauth hccr hNR (by rw [ht0]; exact hokR) (by rw [ht0]; exact hlwR)
       (by rw [ht0]; exact hinstR) (by rw [ht0]; exact hpinR hnp0 hpin) hE0 hK0 hW0 hpin0 hst0 hnt0

@@ -99,7 +99,11 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
       List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
-        ind.d.ty (i0.params.val + ind.indices.val) ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
+        ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
+      (∀ S, NamesFresh W S → (∀ ind ∈ inds.val, RawNamed inp.t.scope.nodes ind.d.ty S) →
+        ∀ ind ∈ inds.val, ∃ xs, xs.length = i0.params.val + ind.indices.val ∧
+          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+            ind.d.ty i0.params.val xs ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
       (∃ pqs, OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ TeleScoped (fun _ => False) pqs) ∧
       params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
@@ -141,13 +145,13 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       hNR (fun _ _ _ hd hn => by rw [hd] at hn; cases hn)
   rw [hWM] at hX0
   -- the type formers and the parameter domains
-  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, -, hlen, hils⟩ :=
+  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, -, hlen, hils, hallC⟩ :=
     check_formers_and_domains_ok hF hinv0 ho0 hm0
       (fun i hi => lt_of_lt_of_le (htys i hi) (by rw [htc, hsc]))
       (fun c hc => lt_of_lt_of_le (hctys c hc) (by rw [htc, hsc]))
       (fun i hi => RawScoped.of_closed (hfs i hi).1 (by rw [htc, hsc]; exact ArenaExtends.refl _))
       (by simp [alloc.vec.Vec.new]) (fun g hg => by rw [hgn] at hg; cases hg) hfd res ils rfl
-  simp only at hq1 hres hall hrun hlen hils hgI1
+  simp only at hq1 hres hall hrun hlen hils hgI1 hallC
   have hX1 := hX0.trans hq1.wx
   have hev1 : ck1.en.env = inp.env := by rw [hq1.env, hev0]
   have hctx1 : ck1.en.context = synthetic.Context.LIVE := by rw [hq1.context, hctx0]
@@ -170,10 +174,19 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
       exact ⟨⟨raw, hr.mono hxN1, h0⟩, h2, h3⟩)
   refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, by rw [hq1.meta]; exact hm0, hpar0, huns0,
-    hpart0, hxN1, hxL1, hres, hlv, hall, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
+    hpart0, hxN1, hxL1, hres, hlv, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP⟩, hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
     by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2⟩
-  rw [hrf] at hrec
-  exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
+  · -- the input's world, read at the checker over the instantiated universe parameters
+    have hEM : EnvOK ({ ck.en with t := inp.t } : nbe.Engine).t ({ ck.en with t := inp.t } : nbe.Engine).env
+        synthetic.Context.LIVE rows := by
+      change EnvOK inp.t ck.en.env _ rows
+      rw [hevc]; exact hEI
+    have hfr0 : NamesFresh (engineWorld ck.en) S :=
+      (show NamesFresh (engineWorld { ck.en with t := inp.t }) S by rw [hWM]; exact hfr).engine hEM rfl rfl
+        (by rw [htc]; exact hxNT)
+    exact hallC S hfr0 fun i hi => (hN i hi).mono (by rw [htc, hsc]; exact ArenaExtends.refl _)
+  · rw [hrf] at hrec
+    exact has_recursive_ctor_false hq1.outer.store.terms.nodesWF hrec
 
 #print axioms generate_phase1
 
@@ -738,7 +751,11 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
       List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
-        ind.d.ty (i0.params.val + ind.indices.val) ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
+        ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
+      (∀ S, NamesFresh W S → (∀ ind ∈ inds.val, RawNamed inp.t.scope.nodes ind.d.ty S) →
+        ∀ ind ∈ inds.val, ∃ xs, xs.length = i0.params.val + ind.indices.val ∧
+          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+            ind.d.ty i0.params.val xs ul) ∧ GadgetsInv ck1.en.t rows ck1.gadgets ∧
       OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs ∧ params.val.length = i0.params.val ∧
       (recursive = false → ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) c.d.ty raw →
         ∀ a ∈ piDoms raw, ¬ Occ (alloc.vec.Vec.deref names).val
@@ -1020,7 +1037,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hfin
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hall,
-    hgI1, ⟨pqs, hrun, hTP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
+    hallC, hgI1, ⟨pqs, hrun, hTP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
     generate_phase1 hF hokI hlwI hinstI hpinI hEI hKI hWI hPinI hstI hNR htys hctys hfs hi0 hpl hws
       hfd hrec hdci
   have hit1 : input1.t = ck1.en.t := by rw [hinp1]
@@ -1118,7 +1135,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
         fun _ => ⟨n, hcell, vec_insert_zero hins, by rw [vec_deref_val] at hnps; exact hnps⟩⟩
   obtain ⟨hok7, hlw7, hinst7, hsc7, hxL7, hE7, hnm7, hknE, hntE, hauth7, hbt, hbf⟩ := hbranch
   refine ⟨i1, ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, val2, t7, hi0,
-    hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hall, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
+    hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
     hinv3, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hxL7, fun hpin => ?_⟩
