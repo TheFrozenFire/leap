@@ -3090,6 +3090,8 @@ impl<C: Core> Elab<C> {
     /// `preprocess.go`: the proofs and statements of `e : t`, under its binders.
     fn preprocess_go(&mut self, e: Expr, t: Expr, inv: bool, global: bool, out: &mut Vec<(Expr, Expr)>) -> R<()> {
         use crate::meta::msg_data::MsgData;
+        // `t` as stated: `mkEqTrue e`'s proposition is `e`'s type, which the rewrite reads back as its left side.
+        let stated = t;
         let t = self.m.whnf_r(t)?;
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             let saved = self.m.lctx();
@@ -3167,7 +3169,7 @@ impl<C: Core> Elab<C> {
                         MsgData::note(crate::md!["This simp theorem will rewrite", MsgData::InlineExpr(t), "to `True`, which should not be applied in the reverse direction"]),
                     ]);
                 }
-                self.mk_const_app("eq_true", &[], &[t, e])
+                self.mk_const_app("eq_true", &[], &[stated, e])
             }
         };
         let ty = self.m.infer(p)?;

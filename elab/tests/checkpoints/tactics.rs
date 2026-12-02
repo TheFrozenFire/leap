@@ -528,3 +528,10 @@ fn simp_all_explicit_local_hyp_does_not_self_simplify() {
 fn simp_congruence_instances_in_the_callers_zeta_delta() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_instance_caller_zeta.lean"))]);
 }
+
+/// A simp theorem that is no equation rewrites its statement as stated to `True`: an abbreviation in it stays folded
+/// for the match.
+#[test]
+fn simp_prop_theorem_matches_as_stated() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_prop_theorem_as_stated.lean"))]);
+}
