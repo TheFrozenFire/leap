@@ -572,3 +572,8 @@ fn simp_arg_nested_simp_unfolds_listed_let() {
 fn grw_postponed_rule_resumes_in_its_mvar_context() {
     check_project(&[("CompPoly", include_str!("../fixtures/grw_postponed_rule_context.lean"))]);
 }
+
+#[test]
+fn simp_arg_nested_simp_unfolds_listed_let_argument() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_nested_simp_unfolds_listed_let_argument.lean"))]);
+}
