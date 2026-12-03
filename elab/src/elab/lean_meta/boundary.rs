@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, Nat, Opt};
+use lean_rt::view::{Array, IoResult, Nat, Opt};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -810,52 +810,56 @@ fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
 
 /// An inductive type at the head has no reduction rule. Its arguments are not
 /// inspected by weak-head normalization, so a saved context need not be imported.
-fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
-    let state = unsafe { *cell_val(a[2] as O) };
-    let mctx = unsafe { ctor_get(state, 0) };
-    if !rt.host.frozen_mctxs.is_frozen(mctx) { return Ok(None); }
-    let core = a[3] as O;
-    if unsafe { *ctor_scalar(core, 3, 0) } != 0 { return Ok(None); }
-    let term = unsafe { Ref::from_raw(a[0] as O).cast::<lean::Expr>() };
+fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+    if !rt.host.frozen_mctxs.is_frozen(m.sref.get_owned().borrow().mctx().raw()) { return Ok(None); }
+    if m.cctx.diag() { return Ok(None); }
     let mut head = term;
     while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
     let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
     let name = constant.decl_name(rt)?;
-    let env = unsafe { Ref::from_raw(ctor_get(*cell_val(a[4] as O), 0)) };
-    let Some(info) = super::env::lookup_constant_info(rt, env, name)? else { return Ok(None) };
+    let core = m.csref.get_owned();
+    let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else { return Ok(None) };
     if !matches!(info.borrow().view(), lean::ConstantInfoView::InductInfo(_)) { return Ok(None); }
-    let name = super::syntax::native_name(&mut rt.host, name.raw());
+    let name = super::syntax::native_name_ref(&mut rt.host, name);
     let info = rt.elab().m.info();
     if info.matchers.contains_key(&name) || info.projections.contains_key(&name) { return Ok(None); }
-    let mut depth = core_recursion_depth(core);
-    if let Err(error) = depth.enter(0) { return ex_error(rt, error).map(Some); }
-    let label = unsafe { Obj::<Any>::from_raw(mk_string("whnf")) };
-    let checked = check_system(rt, &[label.borrow().raw() as u64, a[3], a[4]])? as O;
-    if unsafe { tag(checked) } != 0 { return Ok(Some(checked as u64)); }
-    dec(checked);
-    ok(term.to_owned().into_raw()).map(Some)
+    let mut depth = core_recursion_depth(m.cctx.raw());
+    if let Err(error) = depth.enter(0) { return io_result(ex_error(rt, error)).map(Some); }
+    let label = Obj::<lean_rt::view::Str>::string_of("whnf");
+    let checked: Obj<IoResult<Any>> = io_result(check_system(rt, &[label.borrow().raw() as u64, m.cctx.raw() as u64, m.csref.raw() as u64]))?;
+    if checked.borrow().tag() != 0 { return Ok(Some(checked.rethrow())); }
+    Ok(Some(Obj::<IoResult<lean::Expr>>::ok(term.to_owned())))
 }
 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
-pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if let Some(e) = whnf_value(rt, a[0] as O)? { return ok(e); }
-    if let Some(value) = whnf_frozen_inductive(rt, a)? { return Ok(value); }
-    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let e = entered_try!(rt, a[2] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[0] as O).cast() }));
-    let r = rt.elab().m.whnf(e);
+/// `whnf e` in the caller's `MetaM` (`m`).
+fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    if matches!(e.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_)) {
+        return Ok(Obj::<IoResult<lean::Expr>>::ok(e.to_owned()));
+    }
+    if let Some(value) = whnf_frozen_inductive(rt, e, m)? { return Ok(value); }
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, e));
+    let r = rt.elab().m.whnf(x);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[2] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
     if rt.elab().m.take_rec_depth_exceeded() {
-        leave(rt, a[2] as O, old, &[])?;
-        return ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        leave(rt, m.sref.raw(), old, &[])?;
+        return io_result(ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into())));
     }
-    leave(rt, a[2] as O, old, &[r])?;
-    ok(expr(&mut rt.host, r).into_raw())
+    leave(rt, m.sref.raw(), old, &[r])?;
+    Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
+}
+/// `whnf` on the words `[e, ctx, sref, cctx, csref, world]` (borrowed): the variants that change the context first.
+pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    // SAFETY: `whnf`'s arguments, borrowed for the call.
+    let (e, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), MetaRefs::of_words(&a[1..5])) };
+    whnf_of(rt, e, m).map(|o| o.into_raw() as u64)
 }
 
 /// `whnfD`, `whnfR` and `whnfI` change only the reader's transparency before calling `whnf`.
@@ -1561,6 +1565,45 @@ pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
     // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
     unsafe { Ref::from_raw(cell).cast() }
 }
+/// The `MetaM` reader and state references a call from Lean code passes (`Meta.Context`, its `Meta.State` reference,
+/// `Core.Context`, its `Core.State` reference), borrowed for the call.
+#[derive(Clone, Copy)]
+pub(super) struct MetaRefs<'a> {
+    pub(super) ctx: Ref<'a, lean::MetaContext>,
+    pub(super) sref: Ref<'a, lean_rt::view::StRef<lean::MetaState>>,
+    pub(super) cctx: Ref<'a, lean::CoreContext>,
+    pub(super) csref: Ref<'a, lean_rt::view::StRef<lean::CoreState>>,
+}
+
+impl<'a> MetaRefs<'a> {
+    /// The references a `MetaM` primitive's signature gives it.
+    pub(super) fn of(ctx: &'a Obj<lean::MetaContext>, sref: &'a Obj<lean_rt::view::StRef<lean::MetaState>>,
+        cctx: &'a Obj<lean::CoreContext>, csref: &'a Obj<lean_rt::view::StRef<lean::CoreState>>) -> Self {
+        MetaRefs { ctx: ctx.borrow(), sref: sref.borrow(), cctx: cctx.borrow(), csref: csref.borrow() }
+    }
+    /// Those of a raw primitive's words `[ctx, sref, cctx, csref]`.
+    ///
+    /// # Safety
+    /// The words are a `MetaM` call's references, alive for `'a`.
+    pub(super) unsafe fn of_words(a: &'a [u64]) -> Self {
+        unsafe { MetaRefs { ctx: Ref::from_raw(a[0] as O).cast(), sref: Ref::from_raw(a[1] as O).cast(), cctx: Ref::from_raw(a[2] as O).cast(), csref: Ref::from_raw(a[3] as O).cast() } }
+    }
+    /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
+    pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
+        super::env::elaborates_natively(rt, self.csref.get_owned().borrow().env().raw())
+    }
+    /// Set the engine up for the call (`enter`).
+    pub(super) fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta> {
+        enter(rt, self.ctx.raw(), self.sref.raw(), self.cctx.raw(), self.csref.raw())
+    }
+}
+
+/// A raw result word (`ok`, `ex_error`): an `IO` result.
+fn io_result<T>(r: R<u64>) -> R<Obj<IoResult<T>>> {
+    // SAFETY: the words those give are owned `IO` results.
+    r.map(|w| unsafe { Obj::from_raw(w as O).cast() })
+}
+
 /// Set field `field` of the structure the state reference `cell` (borrowed) holds to `v`: taken, updated in place when
 /// exclusive, put back, as `ST.Ref.modify` does, also for a reference shared between threads.
 pub(super) fn set_state_field<C: Core>(rt: &mut Rt<H<C>>, cell: O, field: usize, v: Obj) -> R<()> {
@@ -3379,8 +3422,11 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `whnf (e)` in `MetaM`.
-    pub(super) fn whnf[C: Core](rt: H<C>, e: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.borrow().raw(), &[e.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], whnf_in)
+    pub(super) fn whnf[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnf => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+            return rt.fallback_fn((e, ctx, sref, cctx, csref, w));
+        }
+        whnf_of(rt, e.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
     }
 }
 

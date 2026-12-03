@@ -46,7 +46,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_is_expr_def_eq", "Lean.Meta.isExprDefEqAux", Opaque, boundary::is_def_eq::<C>()),
         t("lean_is_level_def_eq", "Lean.Meta.isLevelDefEqAux", Opaque, boundary::is_level_def_eq::<C>()),
         t("lean_synth_pending", "Lean.Meta.synthPending", Opaque, boundary::synth_pending::<C>()),
-        t("lean_whnf", "Lean.Meta.whnf", Opaque, boundary::whnf::<C>()),
+        ts::<overrides::MetaWhnf, _>("lean_whnf", Opaque, boundary::whnf::<C>),
         t("lean_instantiate_expr_mvars", "Lean.instantiateExprMVarsImp", Opaque, boundary::instantiate_mvars::<C>()),
         t("lean_instantiate_level_mvars", "Lean.instantiateLevelMVarsImp", Opaque, boundary::instantiate_lmvars::<C>()),
         t("lean_eval_check_meta", "_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", Opaque, env::eval_check_meta::<C>()),
