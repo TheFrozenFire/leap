@@ -86,45 +86,6 @@ theorem declared_insert {a b : parse.Input} {rows : U32 → Option env.Decl} {d 
   · exact ⟨d, by rw [he, Function.update_self]⟩
   · exact ⟨d', by rw [Function.update_of_ne he]; exact hd'⟩
 
-theorem mark_dependency_dep_graph {self self' : parse.Input} {e : U32} {b : Bool}
-    (h : parse.Input.mark_dependency self e = Result.ok (b, self')) : self'.dep_graph = self.dep_graph := by
-  unfold parse.Input.mark_dependency at h
-  unwind h
-  all_goals (cases Result.ok_injective h; rfl)
-
-theorem string_literal_support_dep_graph {self self' : parse.Input}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.string_literal_support self = Result.ok (r, self')) : self'.dep_graph = self.dep_graph := by
-  obtain ⟨b, rfl⟩ := string_literal_support_package h
-  rfl
-
-theorem check_dependencies_loop_dep_graph :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
-      parse.Input.check_dependencies_loop_loop todo self = Result.ok res → res.2.1.dep_graph = self.dep_graph := by
-  partial_induct parse.Input.check_dependencies_loop_loop
-  intro loop ih todo self res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; first | rfl | exact string_literal_support_dep_graph ‹_›)
-    | (have h1 := ih _ _ _ h
-       first | exact h1 | exact h1.trans (string_literal_support_dep_graph ‹_›))
-
-theorem check_dependencies_loop_dep_graph' {todo : alloc.vec.Vec U32} {self : parse.Input}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) : res.2.1.dep_graph = self.dep_graph :=
-  check_dependencies_loop_dep_graph _ _ _ h
-
-/-- `check_dependencies` outside recording mode (`parse.rs:1719-1739`) leaves the dependency graph. -/
-theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hr : self.recording_deps = false)
-    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : self'.dep_graph = self.dep_graph := by
-  unfold parse.Input.check_dependencies parse.Input.check_dependencies_loop at h
-  simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
-  unwind h using [mark_dependency_dep_graph, check_dependencies_loop_dep_graph']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only)
-
 /-- The dependency facts the checks of `install` keep, for a bound arena `a`: outside recording mode the owner
 table stays. -/
 def InstallKeeps (inp : parse.Input) (a : verified_arena.Arena expr_ast.Node) (s : parse.Input) : Prop :=

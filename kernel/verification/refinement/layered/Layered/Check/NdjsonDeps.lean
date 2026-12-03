@@ -1253,6 +1253,45 @@ theorem check_dependencies_for_deps {self self' : parse.Input} {e owner : U32}
     | (simp at h; done)
     | (cases Result.ok_injective h; clear_steps; simp_all only [not_true_eq_false])
 
+theorem mark_dependency_dep_graph {self self' : parse.Input} {e : U32} {b : Bool}
+    (h : parse.Input.mark_dependency self e = ok (b, self')) : self'.dep_graph = self.dep_graph := by
+  unfold parse.Input.mark_dependency at h
+  unwind h
+  all_goals (cases ok_injective h; rfl)
+
+theorem string_literal_support_dep_graph {self self' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = ok (r, self')) : self'.dep_graph = self.dep_graph := by
+  obtain ⟨b, rfl⟩ := string_literal_support_package h
+  rfl
+
+theorem check_dependencies_loop_dep_graph :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
+      parse.Input.check_dependencies_loop_loop todo self = ok res → res.2.1.dep_graph = self.dep_graph := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases ok_injective h; first | rfl | exact string_literal_support_dep_graph ‹_›)
+    | (have h1 := ih _ _ _ h
+       first | exact h1 | exact h1.trans (string_literal_support_dep_graph ‹_›))
+
+theorem check_dependencies_loop_dep_graph' {todo : alloc.vec.Vec U32} {self : parse.Input}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (h : parse.Input.check_dependencies_loop_loop todo self = ok res) : res.2.1.dep_graph = self.dep_graph :=
+  check_dependencies_loop_dep_graph _ _ _ h
+
+/-- `check_dependencies` outside recording mode (`parse.rs:1719-1739`) leaves the dependency graph. -/
+theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hr : self.recording_deps = false)
+    (h : parse.Input.check_dependencies self e = ok (r, self')) : self'.dep_graph = self.dep_graph := by
+  unfold parse.Input.check_dependencies parse.Input.check_dependencies_loop at h
+  simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
+  unwind h using [mark_dependency_dep_graph, check_dependencies_loop_dep_graph']
+  all_goals first
+    | (simp at h; done)
+    | (cases ok_injective h; clear_steps; simp_all only)
+
 /-- The dependency table in use is closed: the owner table when recording jobs, with the plain table empty, and the
 plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=

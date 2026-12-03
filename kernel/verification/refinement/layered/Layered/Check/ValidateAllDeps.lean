@@ -118,6 +118,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
         ok res → ∀ inp', res = Sum.inl inp' → InMemoryArenaWF input.t.scope.nodes → DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         inp'.recording_deps = input.recording_deps ∧
+        (input.recording_deps = false → inp'.dep_graph = input.dep_graph) ∧
         (∀ r ∈ sliceRest iter, ∀ c, ConstReach (arenaCell input.t.scope.nodes) r.rhs c → Declared input c) ∧
         ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a input.t.scope.nodes →
           (∀ r ∈ sliceRest iter, ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
@@ -132,7 +133,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     cases Result.ok_injective h1
     cases hres
     have hnil : sliceRest iter = [] := List.head?_eq_none_iff.mp ho.symm
-    exact ⟨hdc, rfl, rfl, rfl, rfl, (by rw [hnil]; intro r hr; cases hr), fun _ _ _ _ hm => hm⟩
+    exact ⟨hdc, rfl, rfl, rfl, rfl, fun _ => rfl, (by rw [hnil]; intro r hr; cases hr), fun _ _ _ _ hm => hm⟩
   | some rule =>
     simp only at h1
     have hcons : sliceRest iter = rule :: sliceRest iter2 := by
@@ -146,8 +147,10 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     | Ok u =>
       cases u
       obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach, -⟩ := dep_ok hwf hdc hcd
-      obtain ⟨hdc', ht', he', hv', hr', hall, hmk'⟩ := ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
-      refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, hr'.trans h1r, fun r hr c hc => ?_,
+      obtain ⟨hdc', ht', he', hv', hr', hdg', hall, hmk'⟩ :=
+        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
+      refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, hr'.trans h1r,
+        fun h0 => (hdg' (h1r.trans h0)).trans (check_dependencies_dep_graph h0 hcd), fun r hr c hc => ?_,
         fun a hwa hxa hroots hm => hmk' a hwa (by rw [h1t]; exact hxa)
           (fun r hr => hroots r (by rw [hcons]; exact List.mem_cons_of_mem _ hr))
           (MarksBelow.of_dep hwf hwa hdc hxa (hroots rule (by rw [hcons]; exact List.mem_cons_self)) hm hcd)⟩
@@ -232,6 +235,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       inductive.validate_all_loop0 it inp = ok res → res.1 = .Ok () →
       EnvRows inp.env rows → StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       DepClosed inp →
+      (res.2.recording_deps = inp.recording_deps ∧ (inp.recording_deps = false → res.2.dep_graph = inp.dep_graph)) ∧
       DepClosed res.2 ∧
       (∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope.nodes →
         (∀ n ∈ it.remaining, ∀ d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
@@ -250,7 +254,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   · rename_i hrem
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
     cases Result.ok_injective h
-    exact ⟨hdc, fun _ _ _ _ hm => hm, fun n hn => by simp [hrem] at hn⟩
+    exact ⟨⟨rfl, fun _ => rfl⟩, hdc, fun _ _ _ _ hm => hm, fun n hn => by simp [hrem] at hn⟩
   rename_i x xs hrem
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
   simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, lift, bind_ok] at h
@@ -272,7 +276,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | Err e => cases Result.ok_injective h; cases hok
   | Ok u =>
   cases u
-  obtain ⟨h1t, h1e, h1v, -, hdc1, hreach1, -⟩ := dep_ok hsok.terms.nodesWF hdc hdep
+  obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach1, -⟩ := dep_ok hsok.terms.nodesWF hdc hdep
   try dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
@@ -287,7 +291,8 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
         exact (validate_rules_frame _ _ _ hs1).2 _ rfl
     · cases Result.ok_injective hsk
   have hsk' : ∀ p, sk = Sum.inl p → DepClosed p.1 ∧ p.1.t = inp.t ∧ p.1.env = inp.env ∧
-      p.1.views = inp.views ∧ p.2 = ⟨xs⟩ ∧
+      p.1.views = inp.views ∧ p.1.recording_deps = input1.recording_deps ∧
+      (input1.recording_deps = false → p.1.dep_graph = input1.dep_graph) ∧ p.2 = ⟨xs⟩ ∧
       (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
         ConstReach (arenaCell inp.t.scope.nodes) r.rhs c → Declared inp c) ∧
       ∀ a : verified_arena.Arena expr_ast.Node, InMemoryArenaWF a → ArenaExtends a inp.t.scope.nodes →
@@ -305,9 +310,9 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
         simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter]
           at hit2
         cases Result.ok_injective hit2
-        obtain ⟨hdc2, ht2, he2, hv2, -, hall, hmk2⟩ :=
+        obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hall, hmk2⟩ :=
           validate_rules_deps _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.nodesWF) hdc1
-        refine ⟨hdc2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, rfl,
+        refine ⟨hdc2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, hr2, hdg2, rfl,
           fun np ni nm nmin rules' k ind hk' r hr c hc => ?_,
           fun a hwa hxa hroots hm => hmk2 a hwa (by rw [h1t]; exact hxa)
             (fun r hr => hroots _ _ _ _ _ _ _ hk r (by simp only [sliceRest, List.drop_zero] at hr; exact hr)) hm⟩
@@ -317,12 +322,12 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       · cases Result.ok_injective hsk
     · rename_i hne
       cases Result.ok_injective hsk
-      exact ⟨hdc1, h1t, h1e, h1v, rfl, fun np ni nm nmin rules k ind hk' => absurd hk' (hne _ _ _ _ _ _ _),
+      exact ⟨hdc1, h1t, h1e, h1v, rfl, fun _ => rfl, rfl, fun np ni nm nmin rules k ind hk' => absurd hk' (hne _ _ _ _ _ _ _),
         fun _ _ _ _ hm => hm⟩
   split at h
   · rename_i p
     obtain ⟨input2, iter2⟩ := p
-    obtain ⟨hdc2, ht2, he2, hv2, hiter, hrules, hmk2⟩ := hsk' _ rfl
+    obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hiter, hrules, hmk2⟩ := hsk' _ rfl
     subst hiter
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
@@ -335,13 +340,15 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       hbv _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
     have hdc3 : DepClosed { input2 with t := t2 } :=
       DepClosed.grow hdc2 (by rw [ht2]; exact hsok) hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
-    obtain ⟨hdcR, hmkR, hrest⟩ :=
+    obtain ⟨⟨hrR, hdgR⟩, hdcR, hmkR, hrest⟩ :=
       ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
     have hx' : ArenaExtends inp.t.scope.nodes t2.scope.nodes := by rw [← ht2]; exact hxN3
     have hD : ∀ c, Declared ({ input2 with t := t2 } : parse.Input) c → Declared inp c := fun c hc =>
       (declared_congr hv2 he2).mp ((declared_congr rfl rfl).mp hc)
     have hxmem : x ∈ it.remaining := by rw [hrem]; exact List.mem_cons_self
-    refine ⟨hdcR, fun a hwa hxa hroots hm => hmkR a hwa (hxa.trans hx')
+    refine ⟨⟨hrR.trans (hr2.trans h1r), fun h0 => (hdgR (hr2.trans (h1r.trans h0))).trans
+        ((hdg2 (h1r.trans h0)).trans (check_dependencies_dep_graph h0 hdep))⟩,
+      hdcR, fun a hwa hxa hroots hm => hmkR a hwa (hxa.trans hx')
       (fun n hn d hd => hroots n (by rw [hrem]; exact List.mem_cons_of_mem _ hn) d hd)
       (hmk2 a hwa hxa (hroots x hxmem val hrx).2
         (MarksBelow.of_dep hsok.terms.nodesWF hwa hdc hxa (hroots x hxmem val hrx).1 hm hdep)), ?_⟩
@@ -372,7 +379,7 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
   intro n hn
-  exact (validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc).2.2 n
+  exact (validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
     ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, and marks
@@ -391,7 +398,7 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
   unfold inductive.validate_all
     std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
   simp only [bind_ok] at h
-  obtain ⟨hdc', hmk, -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨hdc', fun a hwa hxa hroots hm => hmk a hwa hxa
     (fun n hn => hroots n ((KernelModel.setOrder_perm used).mem_iff.mp hn)) hm⟩
 
