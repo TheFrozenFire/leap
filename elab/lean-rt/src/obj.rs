@@ -255,6 +255,68 @@ pub fn after_fork() {
     })
 }
 
+/// A small object's shape in the structure census: its tag; for a constructor, its object fields, its scalar bytes and
+/// the kinds of its first two fields ([`field_kind`]).
+pub type CensusShape = (u8, u16, u16, u16, u16);
+
+/// The kind of a field in a [`CensusShape`]: 0 a boxed scalar, 1 null, else 2 plus the object's tag, plus 0x100 when
+/// it is persistent (an image's or a region's).
+fn field_kind(x: Ref<'_>) -> u16 {
+    if x.is_scalar() { return 0; }
+    if x.addr() == 0 { return 1; }
+    (if x.is_persistent() { 0x100 } else { 0 }) | (x.obj_tag() as u16 + 2)
+}
+
+/// The structure census (`LEAP_STRUCTURE_CENSUS`, census builds only): this thread's live small objects in the chunks
+/// it owns, by shape, each with its count and bytes; and the bytes of its free cells. Each cell of a chunk's used part
+/// is on a free list or a live object, so the walk steps from cell to cell by [`Ref::cell_size`].
+pub fn census_small_objects() -> (rustc_hash::FxHashMap<CensusShape, (usize, usize)>, usize) {
+    // SAFETY: on the thread that owns them and between its allocations, the free lists, the chunks and their headers
+    // are this allocator's own, as `small_object_memory` reads them; a cell of a chunk's used part not on a free list
+    // is a live object, which `Ref::from_raw` borrows for the walk.
+    FREE.with(|f| unsafe {
+        let f = &*f.get();
+        let mut free: rustc_hash::FxHashMap<usize, usize> = Default::default();
+        for (class, &head) in f.heads.iter().enumerate() {
+            let mut cell = head;
+            while !cell.is_null() {
+                free.insert(cell as usize, class * 8);
+                cell = *(cell as *const *mut u8);
+            }
+        }
+        let (mut shapes, mut free_bytes) = (rustc_hash::FxHashMap::default(), 0usize);
+        for &chunk in &f.chunks {
+            let start = chunk as usize + CHUNK_HEADER;
+            let end = if chunk as usize + f.chunk_size == f.end as usize { f.next as usize } else { start + (*chunk).used };
+            let mut p = start;
+            while p < end {
+                let size = match free.get(&p) {
+                    Some(&size) => { free_bytes += size; size }
+                    None => {
+                        let r = Ref::from_raw(p as O);
+                        let size = r.cell_size();
+                        let shape = match r.object_kind() {
+                            ObjKind::Ctor(t) => {
+                                let n = r.num_objs();
+                                let kind = |i: usize| if i < n { field_kind(r.field(i)) } else { 0 };
+                                (t, n as u16, size.saturating_sub(8 + 8 * n) as u16, kind(0), kind(1))
+                            }
+                            _ => (r.obj_tag() as u8, 0, 0, 0, 0),
+                        };
+                        let e = shapes.entry(shape).or_insert((0usize, 0usize));
+                        e.0 += 1;
+                        e.1 += size;
+                        size
+                    }
+                };
+                if size == 0 { break; }
+                p += size;
+            }
+        }
+        (shapes, free_bytes)
+    })
+}
+
 /// Bytes reserved by this thread's small-object allocator.
 pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { let f = &*f.get(); f.reserved + f.permanent.reserved }) }
 
@@ -1623,6 +1685,14 @@ impl<'a, T> Ref<'a, T> {
             t => unknown_tag(t),
         }
     }
+    /// The bytes the allocator gave the object (its cell): the allocation size from its header, so an array's or a
+    /// string's capacity, not its length, rounded to the allocator's 8-byte classes; 0 for a boxed scalar.
+    #[inline]
+    pub fn cell_size(self) -> usize {
+        if is_scalar(self.0) { return 0; }
+        // SAFETY: a non-scalar `Ref` is a live object, whose header and capacity fields its allocation wrote.
+        align8(unsafe { byte_size(self.0) })
+    }
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
     #[inline(always)]
     pub fn obj_tag(self) -> usize {
@@ -2058,6 +2128,29 @@ pub unsafe fn copy_array(o: O, cap: usize) -> O {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Ref::cell_size` is the bytes the allocator took for the object: for each kind, what this thread's live
+    /// small-object bytes grew by when it was allocated.
+    #[test]
+    fn cell_size_is_what_the_allocator_took() {
+        fn check(kind: &str, make: impl FnOnce() -> Obj) {
+            let before = small_object_memory().1;
+            let o = make();
+            let took = small_object_memory().1 - before;
+            assert_eq!(o.borrow().cell_size(), took, "{kind}");
+        }
+        check("constructor", || Obj::ctor_of(1, [Obj::scalar(1), Obj::scalar(2)].into_iter(), 5));
+        check("array", || Obj::array([Obj::scalar(1), Obj::scalar(2), Obj::scalar(3)].into_iter()));
+        check("string", || Obj::string("cell size"));
+        check("closure", || Obj::closure(0, 3));
+        // SAFETY: each allocation is a fresh object with scalar fields, which the `Obj` owns.
+        unsafe {
+            check("scalar array", || Obj::from_raw(alloc_sarray(1, 0, 10)));
+            check("ref", || Obj::from_raw(alloc_cell(REF, bx(0), bx(0))));
+            check("thunk", || Obj::from_raw(alloc_cell(THUNK, bx(0), bx(0))));
+            check("big number", || Obj::from_raw(alloc_mpz(BigInt::from(1u128 << 100))));
+        }
+    }
 
     #[test]
     fn unshared_releases_the_consumed_reference_and_owns_the_copied_fields() {
