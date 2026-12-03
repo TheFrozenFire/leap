@@ -298,23 +298,25 @@ impl Terms {
                 return r;
             }
             let n = match t.nodes[e as usize].clone() {
-                Node::Free(i) if i <= hi => Node::Bound(depth + (hi - i)),
+                Node::Free(i) if i <= hi => {
+                    Node::Bound(depth.checked_add(hi - i).expect("abstracted bound variable index overflow"))
+                }
                 Node::App(a, b) => Node::App(
                     go(t, a, (lo, hi), depth, cache),
                     go(t, b, (lo, hi), depth, cache),
                 ),
                 Node::Lam(a, b) => Node::Lam(
                     go(t, a, (lo, hi), depth, cache),
-                    go(t, b, (lo, hi), depth + 1, cache),
+                    go(t, b, (lo, hi), depth.checked_add(1).expect("binder depth overflow"), cache),
                 ),
                 Node::Pi(a, b) => Node::Pi(
                     go(t, a, (lo, hi), depth, cache),
-                    go(t, b, (lo, hi), depth + 1, cache),
+                    go(t, b, (lo, hi), depth.checked_add(1).expect("binder depth overflow"), cache),
                 ),
                 Node::Let(a, v, b) => Node::Let(
                     go(t, a, (lo, hi), depth, cache),
                     go(t, v, (lo, hi), depth, cache),
-                    go(t, b, (lo, hi), depth + 1, cache),
+                    go(t, b, (lo, hi), depth.checked_add(1).expect("binder depth overflow"), cache),
                 ),
                 Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, (lo, hi), depth, cache)),
                 _ => return e,
@@ -608,6 +610,16 @@ mod tests {
         let result = terms.subst_at(body, domain, u32::MAX - 1);
         let expected = terms.node(Node::Lam(domain, domain));
         assert_eq!(result, expected);
+    }
+    #[test]
+    #[should_panic(expected = "abstracted bound variable index overflow")]
+    fn abstract_range_refuses_an_index_past_its_type() {
+        let mut terms = Terms::new();
+        let domain = terms.node(Node::Sort(0));
+        let local = terms.node(Node::Free(0));
+        let inner = terms.node(Node::Lam(domain, local));
+        let outer = terms.node(Node::Lam(domain, inner));
+        terms.abstract_range(outer, 0, u32::MAX - 1);
     }
     #[test]
     fn worker_scratch_is_isolated_and_can_be_reused() {
