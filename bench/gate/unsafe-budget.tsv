@@ -29,7 +29,7 @@ elab/lean-rt/src/prims/sys.rs	37	29
 elab/lean-rt/src/prims/uv/addr.rs	20	10
 elab/lean-rt/src/prims/uv/dns.rs	14	13
 elab/lean-rt/src/prims/uv/ffi.rs	1	0
-elab/lean-rt/src/prims/uv/mod.rs	21	3
+elab/lean-rt/src/prims/uv/mod.rs	29	11
 elab/lean-rt/src/prims/uv/signal.rs	11	18
 elab/lean-rt/src/prims/uv/system.rs	49	10
 elab/lean-rt/src/prims/uv/tcp.rs	47	92
