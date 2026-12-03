@@ -71,16 +71,36 @@ impl Op {
         })
     }
 
-    /// The operations whose native values this one's schemas build on, by spelling.
-    fn dependencies(self) -> &'static [&'static str] {
+    /// The spelling of the declaration this operation is.
+    fn spelling(self) -> &'static str {
+        match self {
+            Op::Add => "Nat.add",
+            Op::Sub => "Nat.sub",
+            Op::Mul => "Nat.mul",
+            Op::Pow => "Nat.pow",
+            Op::Div => "Nat.div",
+            Op::Mod => "Nat.mod",
+            Op::Gcd => "Nat.gcd",
+            Op::Beq => "Nat.beq",
+            Op::Ble => "Nat.ble",
+            Op::Land => "Nat.land",
+            Op::Lor => "Nat.lor",
+            Op::Xor => "Nat.xor",
+            Op::ShiftLeft => "Nat.shiftLeft",
+            Op::ShiftRight => "Nat.shiftRight",
+        }
+    }
+
+    /// The operations whose native values this one's schemas build on.
+    fn dependencies(self) -> &'static [Op] {
         match self {
             Op::Add | Op::Sub | Op::Beq | Op::Ble => &[],
-            Op::Mul => &["Nat.add"],
-            Op::Pow | Op::ShiftLeft => &["Nat.mul"],
-            Op::ShiftRight => &["Nat.div"],
-            Op::Div | Op::Mod => &["Nat.sub", "Nat.ble"],
-            Op::Gcd => &["Nat.mod", "Nat.beq"],
-            Op::Land | Op::Lor | Op::Xor => &["Nat.beq", "Nat.mod", "Nat.div", "Nat.add"],
+            Op::Mul => &[Op::Add],
+            Op::Pow | Op::ShiftLeft => &[Op::Mul],
+            Op::ShiftRight => &[Op::Div],
+            Op::Div | Op::Mod => &[Op::Sub, Op::Ble],
+            Op::Gcd => &[Op::Mod, Op::Beq],
+            Op::Land | Op::Lor | Op::Xor => &[Op::Beq, Op::Mod, Op::Div, Op::Add],
         }
     }
 }
@@ -119,7 +139,8 @@ fn verify(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut Fx
     let dependencies = op.dependencies();
     let mut i = 0;
     while i < dependencies.len() {
-        match closure.get(dependencies[i]) {
+        let dependency = dependencies[i];
+        match closure.get(dependency.spelling()) {
             Some(d) => {
                 if !authorized(t, env, context, verdicts, d) {
                     return false;
