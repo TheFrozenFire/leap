@@ -6,8 +6,8 @@ import Metalean.SetSemantics.Consistency.RelativeSoundness
 # Bridging Rust Nested Inductive Admission to `NestedSupported₀` and `Entry.SetSupported`
 
 Derives `Metalean`'s generalized nested-inductive set-model support certificate
-(`Inductive.NestedSupported₀ E₀ I` and `Entry.SetSupported E₀ (.inductive I)`, covering both
-positive-level and vanishing-level blocks) from Rust's nested inductive admission certificates:
+(`Inductive.NestedSupported₀ E₀ I` and `Entry.SetSupported E₀ (.inductive I)`) from Rust's
+nested inductive admission certificates:
 
 1. **Level-equality bridge (`level_eval_eq_of_terms_level_eq`, `levelRel_of_eval_eq`,
    `levelOk_of_eval_eq`):** turns `universe.Terms.level_eq` into pointwise `Level.eval` equality,
@@ -15,14 +15,17 @@ positive-level and vanishing-level blocks) from Rust's nested inductive admissio
    `NestedStateValid₀.levelOk` (`I.LevelOK L_st`) unconditionally — even when `I.level` can vanish.
 2. **Rust `Nested::check_container_levels` certificate extraction (`check_container_levels_cert`):**
    extracts from `inductive.Nested.check_container_levels` (`inductive.rs:2600-2627`) the exact
-   container `Const`, inductive row, substituted universe level, and `universe.Terms.level_eq`
-   acceptance for every `(aux, occurrence) ∈ nst.mapping.val`.
+   container `Const`, inductive row, substituted universe level, `LevelArenaWF tMid.u.levels`, and
+   `universe.Terms.level_eq` acceptance for every `(aux, occurrence) ∈ nst.mapping.val`.
 3. **Two-world `FamAx` → `NestedSupported₀` & `Entry.SetSupported` (`nestedStateValid₀_of_famAx`,
-   `nestedSupported₀_of_famAx`, `nested_block_admit_and_setSupported`):** translates World-2
-   (`famAxEnv`) state parameter typings and World-1 (`famMapExtended`) field conversion /
-   smallness / zero-level graph obligations into `InductiveBlockWF E₀ I`,
-   `EnvWF (E₀.snoc (.inductive I))`, `I.NestedSupported₀ E₀`, `Entry.SetSupported E₀ (.inductive I)`,
-   and set-theoretic model extension (`Env.Model.{0} (E₀.snoc (.inductive I))`) + consistency.
+   `nestedSupported₀_of_positive_states`, `nested_block_admit_and_setSupported`):** composes
+   `check_container_levels_cert`, `level_eval_eq_of_terms_level_eq`, `nestedStateValid₀_of_famAx`,
+   and `nestedSupported₀_of_positive_states` for positive-level (`Level.one ≤ I.level`) nested
+   blocks, deriving `InductiveBlockWF E₀ I`, `EnvWF (E₀.snoc (.inductive I))`,
+   `I.NestedSupported₀ E₀`, `Entry.SetSupported E₀ (.inductive I)`, and set-theoretic model
+   extension (`Env.Model.{0} (E₀.snoc (.inductive I))`) + consistency without assuming
+   `NestedSupported₀`. (Vanishing-level blocks additionally require `Metalean`'s zero-level graph
+   certificate alongside `nestedStateValid₀_of_famAx`.)
 -/
 
 set_option autoImplicit false
@@ -95,7 +98,9 @@ def ContainerLevelCert (inp inp' : parse.Input) (res : U32) (p : U32 × U32) : P
     (al : alloc.vec.Vec U32) (result1 index level : U32) (tPre tMid : term.Terms),
     tPre.scope = inp.t.scope ∧
     ArenaExtends inp.t.u.levels tPre.u.levels ∧
+    ArenaExtends tPre.u.levels tMid.u.levels ∧
     ArenaExtends tMid.u.levels inp'.t.u.levels ∧
+    LevelArenaWF tMid.u.levels ∧
     inductive.Nested.check_container_levels_loop0_loop0 { inp with t := tPre } p.2 = Result.ok head ∧
     arenaCell inp.t.scope.nodes head.val = some (.Const container us) ∧
     env.Environment.get inp.env container = Result.ok (.Ok val) ∧
@@ -204,14 +209,14 @@ private theorem check_container_levels_loop_cert (ils : Slice U32) (nst : induct
                 refine ⟨by rw [heqR], hscR.trans hsc1, (hg0.trans hg1).trans hgR, fun q hq => ?_⟩
                 rcases List.mem_cons.mp hq with rfl | hq'
                 · exact ⟨head, container, us, val, np, ni, ctors, rc, rf, ns, al, result1, index,
-                    level, inp.t, t0, rfl, ArenaExtends.refl _, hxL1.trans hxLR, hhead, hcell, hr,
-                    hvk, ⟨params, s2, hpar, hs2, hsl⟩, hb⟩
+                    level, inp.t, t0, rfl, ArenaExtends.refl _, hxL0, hxL1.trans hxLR, hlw0, hhead,
+                    hcell, hr, hvk, ⟨params, s2, hpar, hs2, hsl⟩, hb⟩
                 · obtain ⟨head', c', us', v', np', ni', ct', rc', rf', ns', al', r1', ix', lv',
-                    tPre', tMid', hscP, hxLP, hxLM, hhd', hcl', hr', hvk', hsub', hleq'⟩ :=
+                    tPre', tMid', hscP, hxLP, hxPM, hxLM, hlwM, hhd', hcl', hr', hvk', hsub', hleq'⟩ :=
                     hcertsR q (by rw [hrest]; exact hq')
                   exact ⟨head', c', us', v', np', ni', ct', rc', rf', ns', al', r1', ix', lv',
-                    tPre', tMid', hscP.trans hsc1, (hxL0.trans hxL1).trans hxLP, hxLM, hhd',
-                    by rw [← hsc1]; exact hcl', hr', hvk', hsub', hleq'⟩
+                    tPre', tMid', hscP.trans hsc1, (hxL0.trans hxL1).trans hxLP, hxPM, hxLM, hlwM,
+                    hhd', by rw [← hsc1]; exact hcl', hr', hvk', hsub', hleq'⟩
         | _ =>
           rw [hvk] at h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -424,13 +429,18 @@ theorem nestedSupported₀_of_positive_states {ζ₀ : Sigs} {ι : IndSig}
   rw [Level.eval_inst] at hzero
   omega
 
-/-- **General nested inductive block admission + `NestedSupported₀` + `Entry.SetSupported` +
-set-theoretic model extension (`nested_block_admit_and_setSupported`):**
-the nested counterpart to `ordinary_block_admit_and_setSupported` (`InductiveEndToEnd.lean:1140`).
-Combines `inductiveBlockWF_of_famAx`, `envWF_snoc_inductive_of_famAx`, `setSupported_of_nested`,
-and `model_extend_inductive` (handling both positive-level and vanishing-level nested blocks via
-`Inductive.NestedSupported₀`), deriving `InductiveBlockWF`, `EnvWF`, `Entry.SetSupported`, and
-for any predecessor model `m : Env.Model.{0} E₀`, a consistent extended model of `E₀.snoc (.inductive I)`. -/
+/-- **Positive-level nested inductive block admission + derived `NestedSupported₀` +
+`Entry.SetSupported` + set-theoretic model extension (`nested_block_admit_and_setSupported`):**
+the nested counterpart to `ordinary_block_admit_and_setSupported` (`InductiveEndToEnd.lean:1140`)
+for positive-level (`Level.one ≤ I.level`) nested blocks. Composes:
+1. `check_container_levels_cert` + `level_eval_eq_of_terms_level_eq` (extracting pointwise
+   container-level equalities from Rust `Nested::check_container_levels`),
+2. `nestedStateValid₀_of_famAx` (discharging every state's `NestedStateValid₀` from World-2
+   `famAxEnv` parameter typings and World-1 `FamTarget` field/smallness certificates),
+3. `nestedSupported₀_of_positive_states` (deriving `I.NestedSupported₀ E₀` without assuming it),
+4. `inductiveBlockWF_of_famAx`, `envWF_snoc_inductive_of_famAx`, `setSupported_of_nested`, and
+   `model_extend_inductive`, yielding `InductiveBlockWF`, `EnvWF`, `NestedSupported₀`,
+   `Entry.SetSupported`, and a consistent extended set-theoretic model from any `Env.Model.{0} E₀`. -/
 theorem nested_block_admit_and_setSupported {ζ₀ : Sigs} {ι : IndSig}
     (E₀ : Env ζ₀) (hE₀ : EnvWF E₀) (I : Inductive ζ₀ ι) (hne : ι.nnested ≠ 0)
     (auxIndices : (a : Fin ι.nnested) → Metalean.Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
@@ -547,13 +557,143 @@ theorem nested_block_admit_and_setSupported {ζ₀ : Sigs} {ι : IndSig}
         (substFamAxM M_ext rhsFam = rhsTarget ∨
           TypeEqNoRec E₀ I Γ_F (substFamAxM M_ext rhsFam) rhsTarget) ∧
         TypeEq M_ext.env Γ_fam lhsFam rhsFam)
-    (hnest : I.NestedSupported₀ E₀) :
+    -- Positive-level & Rust `check_container_levels` + `FamAx` state graph certificates:
+    {nst : inductive.Nested} {inp inp' : parse.Input} {res : U32} {ils : Slice U32}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
+    (hinst : InstOK inp.t)
+    (hCheckLevels : inductive.Nested.check_container_levels nst inp res ils = Result.ok (.Ok (), inp'))
+    (ps : List U32) (hnd : ps.Nodup) (hpsLen : ps.length = ι.nlevels)
+    (hresDen : ∃ uRes, LvlEval (arenaCell inp.t.u.levels) res uRes ∧ LvlDenotes ps uRes (hpsLen ▸ I.level))
+    (hpos : Level.one ≤ I.level)
+    (hordLvl : ∀ s c f, I.LevelOK ((I.ctors s c).ordinary f).level)
+    (hrecSmall : ∀ s c r,
+      TeleWF E₀ I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele) ((I.ctors s c).recursive r).tele)
+    (hrecIdxNoHere : ∀ s c r i,
+      ∃ e₀ : Expr ζ₀ ι.nlevels
+          (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity r),
+        ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl))
+    (hprimAuxUniform : ∀ s c r (a : Fin ι.nnested),
+      (ι.ctors s c).recursiveTarget r = .inr a →
+      ∀ q, ((I.auxSorts a).params q).SelfUniform le_rfl)
+    {kf : Nat} (T_ext : FamTarget E₀ I kf)
+    {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
+    (auxIdx : Fin ι.nnested → Fin nStates)
+    (haux : ∀ a, S (auxIdx a) = NestedState.ofAux I a)
+    (hStateLevelCert : ∀ k : Fin nStates, ∃ p ∈ nst.mapping.val,
+      ∀ (head container : U32) (us : expr_ast.universe_args.UniverseArgs)
+        (val : env.Decl) (np ni : Usize) (ctors : alloc.vec.Vec U32) (rc rf : Bool) (ns : Usize)
+        (al : alloc.vec.Vec U32) (result1 index level : U32) (tPre tMid : term.Terms),
+        tPre.scope = inp.t.scope →
+        ArenaExtends inp.t.u.levels tPre.u.levels →
+        ArenaExtends tPre.u.levels tMid.u.levels →
+        ArenaExtends tMid.u.levels inp'.t.u.levels →
+        LevelArenaWF tMid.u.levels →
+        inductive.Nested.check_container_levels_loop0_loop0 { inp with t := tPre } p.2 = Result.ok head →
+        arenaCell inp.t.scope.nodes head.val = some (.Const container us) →
+        env.Environment.get inp.env container = Result.ok (.Ok val) →
+        val.kind = .Inductive np ni ctors rc rf ns al result1 index →
+        (∃ (params : alloc.vec.Vec U32) (s2 : Slice U32),
+          alloc.vec.CloneVec.clone core.clone.CloneU32 val.params = Result.ok params ∧
+          expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok s2 ∧
+          term.Terms.subst_level tPre result1 (alloc.vec.Vec.deref params) s2 = Result.ok (level, tMid)) →
+        universe.Terms.level_eq tMid level res = Result.ok true →
+        ∃ uLvl, LvlEval (arenaCell tMid.u.levels) level uLvl ∧
+          LvlDenotes ps uLvl (hpsLen ▸ ((E₀.get (S k).head).block.level{(S k).levels})))
+    (hStateParams : ∀ (k : Fin nStates) (q : Fin (S k).sig.nparams),
+      let Γ_p := I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)
+      let targetTy := ((E₀.snoc (.inductive I)).get (.there (S k).head)).block.paramType
+        (S k).levels (S k).params q
+      ∃ (pFam tyFam : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ι.nlevels ι.nparams),
+        (substFamAx E₀ I pFam = (S k).params q ∨
+          DefeqNoRec E₀ I Γ_p (substFamAx E₀ I pFam) ((S k).params q) (substFamAx E₀ I tyFam)) ∧
+        (substFamAx E₀ I tyFam = targetTy ∨
+          TypeEqNoRec E₀ I Γ_p (substFamAx E₀ I tyFam) targetTy) ∧
+        Defeq (famAxEnv E₀ I.params I.indices I.level)
+          (I.params.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) pFam pFam tyFam)
+    (hStateCtors : ∀ (k : Fin nStates) (c : Fin ((S k).sig.nctors (S k).sort)),
+      let st := S k
+      let M_ext := T_ext.toFamMap
+      ∃ isChild : Fin (st.sig.ctors st.sort c).nfields → Bool,
+        (∀ (f : Fin (st.sig.ctors st.sort c).nfields), isChild f = false →
+          let Γ_f := st.ctorOrdCtx c f.val (Nat.le_of_lt f.isLt)
+          let lhs := st.substParams (((E₀.get st.head).block.ctors st.sort c).ordinary f).type
+          ∃ (ty₀ : Expr ζ₀ ι.nlevels (ι.nparams + f.val))
+            (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels kf) ι.nlevels 0 (ι.nparams + f.val))
+            (lhsFam rhsFam : Expr (famAxSigs ζ₀ ι.nlevels kf) ι.nlevels (ι.nparams + f.val)),
+            ty₀.avoidsVar (childAvoidMask (ι := ι) isChild f.val 0 (Nat.le_of_lt f.isLt)) ∧
+            CtxEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam) Γ_f ∧
+            (substFamAxM M_ext lhsFam = lhs ∨ TypeEqNoRec E₀ I Γ_f lhs (substFamAxM M_ext lhsFam)) ∧
+            (substFamAxM M_ext rhsFam = ty₀.map (.step .refl) ∨
+              TypeEqNoRec E₀ I Γ_f (substFamAxM M_ext rhsFam) (ty₀.map (.step .refl))) ∧
+            TypeEq T_ext.env Γ_fam lhsFam rhsFam) ∧
+        (∀ (f : Fin (st.sig.ctors st.sort c).nfields), isChild f = true →
+          let Γ_f := st.ctorOrdCtx c f.val (Nat.le_of_lt f.isLt)
+          let lhs := st.substParams (((E₀.get st.head).block.ctors st.sort c).ordinary f).type
+          ∃ (arity : Nat)
+            (tele : Metalean.Ctx ζ₀ ι.nlevels (ι.nparams + f.val) (ι.nparams + f.val + arity))
+            (target : Sum (Fin ι.nsorts) (Fin nStates))
+            (indices : Fin (NestedTarget.nindices S target) → Expr ζ₀ ι.nlevels (ι.nparams + f.val + arity)),
+            TeleAvoidsChild (ι := ι) isChild f.val (Nat.le_of_lt f.isLt) tele ∧
+            (∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels kf) ι.nlevels 0 (ι.nparams + f.val))
+              (lhsFam rhsFam : Expr (famAxSigs ζ₀ ι.nlevels kf) ι.nlevels (ι.nparams + f.val)),
+              let rhs := Metalean.Ctx.pi (NestedTarget.sortExpr S f.val arity target indices) (tele.map (.step .refl))
+              CtxEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam) Γ_f ∧
+              (substFamAxM M_ext lhsFam = lhs ∨ TypeEqNoRec E₀ I Γ_f lhs (substFamAxM M_ext lhsFam)) ∧
+              (substFamAxM M_ext rhsFam = rhs ∨ TypeEqNoRec E₀ I Γ_f (substFamAxM M_ext rhsFam) rhs) ∧
+              TypeEq T_ext.env Γ_fam lhsFam rhsFam) ∧
+            (NestedTarget.isLive S target →
+              ∃ (Γ_fam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels kf) ι.nlevels 0 (ι.nparams + f.val))
+                (teleFam : Metalean.Ctx (famAxSigs ζ₀ ι.nlevels kf) ι.nlevels
+                  (ι.nparams + f.val) (ι.nparams + f.val + arity)),
+                CtxEquivNoRec E₀ I (substFamAxCtxM M_ext Γ_fam) Γ_f ∧
+                substFamAxCtxM M_ext teleFam = tele.map (.step .refl) ∧
+                TeleWF T_ext.env I.LevelOK Γ_fam teleFam)) ∧
+        (∀ i : Fin (st.sig.nindices st.sort),
+          ∃ ti₀ : Expr ζ₀ ι.nlevels (ι.nparams + (st.sig.ctors st.sort c).nfields),
+            st.substParams (((E₀.get st.head).block.ctors st.sort c).targetIndices i) = ti₀.map (.step .refl)) ∧
+        (∀ (r : Fin (st.sig.ctors st.sort c).nrecFields) (j : Fin ((st.sig.ctors st.sort c).recursiveArity r)),
+          ∃ b₀ : Expr ζ₀ ι.nlevels (ι.nparams + (st.sig.ctors st.sort c).nfields + j.val),
+            st.substParams₂ ((((E₀.get st.head).block.ctors st.sort c).recursive r).tele.proj j) = b₀.map (.step .refl) ∧
+            b₀.avoidsVar (childAvoidMask (ι := ι) isChild (st.sig.ctors st.sort c).nfields j.val le_rfl)) ∧
+        (∀ (r : Fin (st.sig.ctors st.sort c).nrecFields)
+          (i : Fin (st.sig.allNindices ((st.sig.ctors st.sort c).recursiveTarget r))),
+          ∃ r₀ : Expr ζ₀ ι.nlevels (ι.nparams + (st.sig.ctors st.sort c).nfields + (st.sig.ctors st.sort c).recursiveArity r),
+            st.substParams₂ (((((E₀.get st.head).block.ctors st.sort c).recursive r).indices i).instSelf st.head) =
+              r₀.map (.step .refl)) ∧
+        (∀ r : Fin (st.sig.ctors st.sort c).nrecFields, ∃ k' : Fin nStates, NestedRecTargetMatches S st c r k')) :
     InductiveBlockWF E₀ I ∧
     EnvWF (E₀.snoc (.inductive I)) ∧
+    I.NestedSupported₀ E₀ ∧
     Entry.SetSupported E₀ (.inductive I) ∧
     (Env.Model.{0} E₀ →
       (E₀.snoc (.inductive I)).Con ∧
       (¬ ∃ e : Expr (ζ₀.snoc (.inductive ι)) 0 0, (E₀.snoc (.inductive I))[.nil] ⊢ e : Expr.falseTy)) := by
+  obtain ⟨_, _, _, hCerts⟩ := check_container_levels_cert hok hlw hinst hCheckLevels
+  obtain ⟨uRes, hResEv, hResDen⟩ := hresDen
+  have hStateLevelEq : ∀ (k : Fin nStates) (ν : Param ι.nlevels → Nat),
+      ((E₀.get (S k).head).block.level{(S k).levels}).eval ν = I.level.eval ν := by
+    intro k
+    obtain ⟨p, hpMem, hDenK⟩ := hStateLevelCert k
+    obtain ⟨head, container, us, val, np, ni, ctors, rc, rf, ns, al, result1, index, level,
+      tPre, tMid, hscP, hxLP, hxPM, hxLM, hlwM, hhd, hcl, hr, hvk, hsub, hleq⟩ := hCerts p hpMem
+    obtain ⟨uLvl, hLvlEv, hLvlDen⟩ := hDenK head container us val np ni ctors rc rf ns al
+      result1 index level tPre tMid hscP hxLP hxPM hxLM hlwM hhd hcl hr hvk hsub hleq
+    have hResEvMid : LvlEval (arenaCell tMid.u.levels) res uRes :=
+      hResEv.mono (hxLP.trans hxPM)
+    have hEvalEq := level_eval_eq_of_terms_level_eq hnd hlwM hLvlEv hResEvMid hLvlDen hResDen hleq
+    have hCastEval : ∀ {m n : Nat} (h : m = n) (lv : Level n) (ν : Param n → Nat),
+        (h ▸ lv : Level m).eval (fun i : Param m => ν ⟨i.val, h ▸ i.isLt⟩) = lv.eval ν := by
+      intro m n h; subst h; intro lv ν; rfl
+    intro ν
+    have hEqν := hEvalEq (fun i : Param ps.length => ν ⟨i.val, hpsLen ▸ i.isLt⟩)
+    rw [hCastEval hpsLen, hCastEval hpsLen] at hEqν
+    exact hEqν
+  have hValid : ∀ k : Fin nStates, Nonempty (NestedStateValid₀ (E₀ := E₀) (I := I) S (S k)) :=
+    fun k => nestedStateValid₀_of_famAx hp hi T_ext S (S k) (hStateLevelEq k)
+      (hStateParams k) (hStateCtors k)
+  have hnest : I.NestedSupported₀ E₀ :=
+    nestedSupported₀_of_positive_states hpos hordLvl hrecSmall hrecIdxNoHere hprimAuxUniform
+      S auxIdx hValid haux
   have hauxRel : ∀ a : Fin ι.nnested, 0 < ι.auxNctors a →
       I.level ≤ I.level.imax ((E₀.get (I.auxSorts a).head).block.level{(I.auxSorts a).levels}) :=
     fun a _ => levelRel_of_eval_eq (fun ν => by rw [hlevelEq a])
@@ -562,7 +702,7 @@ theorem nested_block_admit_and_setSupported {ζ₀ : Sigs} {ι : IndSig}
       hrecIdx htgt hauxRel hauxParams hauxIhTele hauxIhIdx hauxIhConv
   have hE' : EnvWF (E₀.snoc (.inductive I)) := envWF_snoc_inductive_of_famAx hE₀ I hBlock
   have hSupp : Entry.SetSupported E₀ (.inductive I) := setSupported_of_nested hne hnest
-  refine ⟨hBlock, hE', hSupp, fun m => ?_⟩
+  refine ⟨hBlock, hE', hnest, hSupp, fun m => ?_⟩
   let m' := (model_extend_inductive hE₀ hBlock hSupp m).1
   obtain ⟨hcon, hnf, _⟩ := model_sound hE' m'
   exact ⟨hcon, hnf⟩

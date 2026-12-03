@@ -22,6 +22,7 @@ import Layered.Check.FamAxBridge
 import Layered.Check.FootprintClosure
 import Layered.Check.FootprintConsistent
 import Layered.Check.FootprintRestrict
+import Layered.Check.FootprintRustBridge
 import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse
 import Layered.Check.GenerateInner

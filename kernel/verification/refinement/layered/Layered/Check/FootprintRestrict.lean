@@ -886,6 +886,141 @@ theorem stage1_strengthen_infer_full_cond {W₀ W : World} {S_drop : U32 → Boo
       (mask_below.2.2 hσB) (by rw [maskEnv_noSubst]; exact hσNoSub) hFree hσRep
   exact ⟨cτ, hτB, e', T', hden, hpt, hTRep, heT, huniq⟩
 
+/-- **Usage-conditional Stage-1 open-`σ` term-typing + conversion soundness in `W₀`** (mirroring
+`InductiveSoundness.stage1_strengthen_infer_term_sound`, consuming `maskEnv`/`maskVal`/`maskCtx`
+directly with `F_ok := fun _ => True` and conditional `KnownClean`). -/
+theorem stage1_strengthen_infer_term_cond {W₀ W : World} {S_drop : U32 → Bool}
+    (hSub : WorldSubClosed W₀ W S_drop)
+    {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e : U32} {D τ : CVal}
+    (hσClean : CleanEnvFor W₀ S_drop (fun _ => True) e σ)
+    (he : CleanTerm W₀ S_drop (fun _ => True) e)
+    (hDClean : CleanVal W₀ S_drop (fun _ => True) D)
+    (hLocTyClean : ∀ lid l, Δ.locals lid = some l → CleanVal W₀ S_drop (fun _ => True) l.ty)
+    (hLocValClean : ∀ lid l ev, Δ.locals lid = some l → l.value = some ev →
+      CleanTerm W₀ S_drop (fun _ => True) ev)
+    (hkm : GenKnownMatch W₀ g)
+    (hInf : Derives W Δ (.infer .full σ e τ))
+    (hConv : Derives W Δ (.conv D τ) ∨ Derives W Δ (.conv τ D))
+    (hCond : KnownClean W₀ S_drop ∨
+      (CleanNoNatWorld W S_drop ∧
+       NoNatLocals W S_drop (fun _ => True) Δ ∧
+       NoNatInputs W S_drop (fun _ => True) (.infer .full σ e τ) ∧
+       NoNatVal W S_drop (fun _ => True) D ∧
+       ∀ lid l, (maskCtx W₀ S_drop (fun _ => True) Δ).locals lid = some l →
+         NoNatVal W₀ S_drop (fun _ => True) l.ty ∧
+         ∀ ev, l.value = some ev → CleanNoNatTerm W₀ S_drop (fun _ => True) ev))
+    (huns : Δ.unsafe_ = false)
+    (L₀ : LogicalWorld)
+    (hL₀ : WorldAgreesC W₀ g
+      (fun c =>
+        Form.inputNames W₀ (maskCtx W₀ S_drop (fun _ => True) Δ)
+          (.infer .full (maskEnv W₀ S_drop (fun _ => True) σ) e
+            (maskVal W₀ S_drop (fun _ => True) τ)) c ∨
+        CValNames W₀.node (maskVal W₀ S_drop (fun _ => True) D) c) L₀)
+    (hLps : L₀.ps = Δ.params) (hLu : L₀.unsafe_ = false)
+    (d : Nat) {n k : Nat}
+    (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n)
+    (D' : Expr L₀.ζ L₀.ps.length n) (uD : Level L₀.ps.length)
+    (hΓ : L₀.E[Γ] ⊢ ok)
+    (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
+    (hSubEq : SubstEquiv L₀.E Γ sub Ξ.letSubst)
+    (hβ : RigidDomBelow ρ.rigid d)
+    (hLoc : LocalsOK W₀ L₀ Γ ρ (maskCtx W₀ S_drop (fun _ => True) Δ).locals)
+    (hσB : σ.Below d)
+    (hσNoSub : σ.noSubst = true)
+    (hDB : D.Below d)
+    (hDRep : RepC W₀ L₀ Γ ρ (maskVal W₀ S_drop (fun _ => True) D) D')
+    (hDSort : L₀.E[Γ] ⊢ D' : .sort uD)
+    (hFree : FreeMapAgrees ρ.loc φ sub)
+    (hσRep : CEnvRepOn W₀ L₀ Γ ρ (maskEnv W₀ S_drop (fun _ => True) σ) L₀.ps L₀.hnodup k
+      Level.param sub (fun i => ¬ Avoids W₀ e i)) :
+    ∃ (e' : Expr L₀.ζ L₀.ps.length k),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes e e' ∧
+      (L₀.E[Γ] ⊢ e'.subst sub : D') ∧
+      (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
+        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ e e₂ →
+        L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : D') := by
+  have hLocSub := localsSubClosed_maskCtx
+    (fun lid l hl _ => hLocTyClean lid l hl)
+    (fun lid l ev hl _ hev => hLocValClean lid l ev hl hev)
+  have hCondInf : KnownClean W₀ S_drop ∨
+      (CleanNoNatWorld W S_drop ∧ NoNatLocals W S_drop (fun _ => True) Δ ∧
+       NoNatInputs W S_drop (fun _ => True) (.infer .full σ e τ) ∧
+       ∀ lid l, (maskCtx W₀ S_drop (fun _ => True) Δ).locals lid = some l → True →
+         NoNatVal W₀ S_drop (fun _ => True) l.ty ∧
+         ∀ ev, l.value = some ev → CleanNoNatTerm W₀ S_drop (fun _ => True) ev) :=
+    hCond.imp id fun ⟨h1, h2, h3, _, h5⟩ => ⟨h1, h2, h3, fun lid l hl _ => h5 lid l hl⟩
+  obtain ⟨cτ, hInf₀⟩ := derives_strengthen_cond hSub hInf hLocSub ⟨hσClean, he⟩ hCondInf
+  have hMInf : MotiveInferFull W₀ g (maskCtx W₀ S_drop (fun _ => True) Δ)
+      (maskEnv W₀ S_drop (fun _ => True) σ) e (maskVal W₀ S_drop (fun _ => True) τ) :=
+    derives_sound hkm hInf₀
+  have hLInf : WorldAgreesC W₀ g
+      (Form.inputNames W₀ (maskCtx W₀ S_drop (fun _ => True) Δ)
+        (.infer .full (maskEnv W₀ S_drop (fun _ => True) σ) e
+          (maskVal W₀ S_drop (fun _ => True) τ))) L₀ :=
+    hL₀.of_sub (fun _ hc => .inl hc)
+  obtain ⟨hτB, e', T', hden, hpt, hTRep, heT, huniq⟩ :=
+    hMInf.2 huns L₀ hLInf hLps hLu d Γ ρ Ξ φ sub hΓ hCtxEq hSubEq hβ hLoc
+      (mask_below.2.2 hσB) (by rw [maskEnv_noSubst]; exact hσNoSub) hFree hσRep
+  obtain ⟨uT, huT⟩ := heT.regular
+  have hNoNatτ : ∀ (hNW : CleanNoNatWorld W S_drop) (hNL : NoNatLocals W S_drop (fun _ => True) Δ)
+      (hNI : NoNatInputs W S_drop (fun _ => True) (.infer .full σ e τ)),
+      NoNatVal W S_drop (fun _ => True) τ := fun hNW hNL hNI =>
+    (derives_swap_nat_known (W₁ := W) (W₂ := W) rfl rfl rfl rfl (fun _ _ => ⟨id, id⟩)
+      hNW hInf hNL hNI).1
+  have hTD : L₀.E[Γ] ⊢ T' ≡ D' : .sort uT := by
+    rcases hConv with hDτ | hτD
+    · have hCondC : KnownClean W₀ S_drop ∨
+          (CleanNoNatWorld W S_drop ∧ NoNatLocals W S_drop (fun _ => True) Δ ∧
+           NoNatInputs W S_drop (fun _ => True) (.conv D τ) ∧
+           ∀ lid l, (maskCtx W₀ S_drop (fun _ => True) Δ).locals lid = some l → True →
+             NoNatVal W₀ S_drop (fun _ => True) l.ty ∧
+             ∀ ev, l.value = some ev → CleanNoNatTerm W₀ S_drop (fun _ => True) ev) :=
+        hCond.imp id fun ⟨h1, h2, h3, h4, h5⟩ =>
+          ⟨h1, h2, ⟨h4, hNoNatτ h1 h2 h3⟩, fun lid l hl _ => h5 lid l hl⟩
+      have hC₀ := (derives_strengthen_cond hSub hDτ hLocSub ⟨hDClean, cτ⟩ hCondC).2
+      have hMC : MotiveConv W₀ g (maskCtx W₀ S_drop (fun _ => True) Δ)
+          (maskVal W₀ S_drop (fun _ => True) D) (maskVal W₀ S_drop (fun _ => True) τ) :=
+        derives_sound hkm hC₀
+      have hLC : WorldAgreesC W₀ g
+          (Form.inputNames W₀ (maskCtx W₀ S_drop (fun _ => True) Δ)
+            (.conv (maskVal W₀ S_drop (fun _ => True) D) (maskVal W₀ S_drop (fun _ => True) τ))) L₀ :=
+        hL₀.mono (fun c hc => by
+          rcases hc with hctx | hD | hτ
+          · exact .ofKey (.inl (.inl hctx))
+          · exact .ofKey (.inr hD)
+          · exact CFootprint.mono (fun _ h => .ofKey (.inl h)) (hMInf.1.1 c hτ))
+      have hDT : L₀.E[Γ] ⊢ D' ≡ T' : .sort uD :=
+        hMC L₀ hLC d Γ ρ D' T' (.sort uD) (.sort uT) hΓ hβ hLoc.2 (mask_below.1 hDB) hτB
+          hDRep hTRep hDSort huT
+      exact Defeq.retype L₀.hE hΓ hDT.symm huT
+    · have hCondC : KnownClean W₀ S_drop ∨
+          (CleanNoNatWorld W S_drop ∧ NoNatLocals W S_drop (fun _ => True) Δ ∧
+           NoNatInputs W S_drop (fun _ => True) (.conv τ D) ∧
+           ∀ lid l, (maskCtx W₀ S_drop (fun _ => True) Δ).locals lid = some l → True →
+             NoNatVal W₀ S_drop (fun _ => True) l.ty ∧
+             ∀ ev, l.value = some ev → CleanNoNatTerm W₀ S_drop (fun _ => True) ev) :=
+        hCond.imp id fun ⟨h1, h2, h3, h4, h5⟩ =>
+          ⟨h1, h2, ⟨hNoNatτ h1 h2 h3, h4⟩, fun lid l hl _ => h5 lid l hl⟩
+      have hC₀ := (derives_strengthen_cond hSub hτD hLocSub ⟨cτ, hDClean⟩ hCondC).2
+      have hMC : MotiveConv W₀ g (maskCtx W₀ S_drop (fun _ => True) Δ)
+          (maskVal W₀ S_drop (fun _ => True) τ) (maskVal W₀ S_drop (fun _ => True) D) :=
+        derives_sound hkm hC₀
+      have hLC : WorldAgreesC W₀ g
+          (Form.inputNames W₀ (maskCtx W₀ S_drop (fun _ => True) Δ)
+            (.conv (maskVal W₀ S_drop (fun _ => True) τ) (maskVal W₀ S_drop (fun _ => True) D))) L₀ :=
+        hL₀.mono (fun c hc => by
+          rcases hc with hctx | hτ | hD
+          · exact .ofKey (.inl (.inl hctx))
+          · exact CFootprint.mono (fun _ h => .ofKey (.inl h)) (hMInf.1.1 c hτ)
+          · exact .ofKey (.inr hD))
+      exact hMC L₀ hLC d Γ ρ T' D' (.sort uT) (.sort uD) hΓ hβ hLoc.2 hτB (mask_below.1 hDB)
+        hTRep hDRep huT hDSort
+  exact ⟨e', hden, hpt, Defeq.defeqDF hTD heT, fun e₂ hden₂ => Defeq.defeqDF hTD (huniq e₂ hden₂)⟩
+
 end ConditionalOpenFrame
 
 /-! ### 5. Unfiltered `RawOpTrace`, `RestrictedSeed`, `PreErasureClosed`, and Theorem II.A -/
@@ -898,6 +1033,9 @@ structure RawState where
   nodes : Nat → Option expr_ast.Node
   srcLevels : Nat → Option level_ast.Univ
   resOcc : U32 → Option Occurrence
+  eqAt : U32 → Occurrence → Prop := fun _ _ => False
+  quotAt : U32 → Occurrence → U32 → Occurrence → Prop := fun _ _ _ _ => False
+  quotMkAt : U32 → Occurrence → U32 → Occurrence → Prop := fun _ _ _ _ => False
 
 /-- Empty initial physical state (zero declarations, zero nodes, empty known builtins). -/
 def RawState.empty (srcLevels : Nat → Option level_ast.Univ) (W : World) : RawState where
@@ -906,6 +1044,89 @@ def RawState.empty (srcLevels : Nat → Option level_ast.Univ) (W : World) : Raw
   nodes := fun _ => none
   srcLevels := srcLevels
   resOcc := fun _ => none
+  eqAt := fun _ _ => False
+  quotAt := fun _ _ _ _ => False
+  quotMkAt := fun _ _ _ _ => False
+
+/-- Preservation of `eqAt`/`quotAt`/`quotMkAt` metadata across steps that do not install `Eq`/`Quot`. -/
+def RawMetaPreserved (S₁ S₂ : RawState) : Prop :=
+  S₂.eqAt = S₁.eqAt ∧ S₂.quotAt = S₁.quotAt ∧ S₂.quotMkAt = S₁.quotMkAt
+
+/-- World obtained by disabling the native-arithmetic shortcut on `nNew` alone, so `nNew` computes
+purely via its Lean definition without circularity. -/
+def _root_.Layered.Nbe.World.withoutAuth (W : World) (nNew : U32) : World :=
+  { W with authorized := fun m => m ≠ nNew ∧ W.authorized m }
+
+/-- Whether a `NatOp` returns `Bool` (`Beq`, `Ble`) rather than `Nat`. -/
+def natOpReturnsBool : nbe.NatOp → Bool
+  | .Beq | .Ble => true
+  | _ => false
+
+/-- An open-frame `Derives` certificate in `W` used during inductive-block checking (parameters,
+indices, ordinary/recursive constructor fields, target indices). -/
+structure IndOpenCert (W : World) where
+  Δ : Ctx
+  huns : Δ.unsafe_ = false
+  σ : CEnv
+  d : Nat
+  hσB : σ.Below d
+  hσNoSub : σ.noSubst = true
+  e : U32
+  τ : CVal
+  hInf : Derives W Δ (.infer .full σ e τ)
+
+/-- Cleanliness and conditional no-`Nat` premises for an open-frame inductive certificate under
+mask `S_drop` at world `W₀ = maskWorld W S_drop`. -/
+def IndOpenCertClean {W : World} (W₀ : World) (S_drop : U32 → Bool) (c : IndOpenCert W) : Prop :=
+  CleanEnvFor W₀ S_drop (fun _ => True) c.e c.σ ∧
+  CleanTerm W₀ S_drop (fun _ => True) c.e ∧
+  (∀ lid l, c.Δ.locals lid = some l → CleanVal W₀ S_drop (fun _ => True) l.ty) ∧
+  (∀ lid l ev, c.Δ.locals lid = some l → l.value = some ev → CleanTerm W₀ S_drop (fun _ => True) ev) ∧
+  (KnownClean W₀ S_drop ∨
+    (CleanNoNatWorld W S_drop ∧
+     NoNatLocals W S_drop (fun _ => True) c.Δ ∧
+     NoNatInputs W S_drop (fun _ => True) (.infer .full c.σ c.e c.τ) ∧
+     ∀ lid l, (maskCtx W₀ S_drop (fun _ => True) c.Δ).locals lid = some l →
+       NoNatVal W₀ S_drop (fun _ => True) l.ty ∧
+       ∀ ev, l.value = some ev → CleanNoNatTerm W₀ S_drop (fun _ => True) ev))
+
+/-- Strengthened open-frame typing output produced by `stage1_strengthen_infer_full_cond` on
+`c : IndOpenCert W` at `(W₀, L₀)`. -/
+def IndOpenCertSound {W : World} (W₀ : World) (S_drop : U32 → Bool) (L₀ : LogicalWorld)
+    (c : IndOpenCert W) : Prop :=
+  L₀.ps = c.Δ.params → L₀.unsafe_ = false →
+  ∀ {n k : Nat} (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
+    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ L₀.ps.length k n),
+    L₀.E[Γ] ⊢ ok →
+    CtxEquiv L₀.E Ξ.toCtx Γ →
+    SubstEquiv L₀.E Γ sub Ξ.letSubst →
+    RigidDomBelow ρ.rigid c.d →
+    LocalsOK W₀ L₀ Γ ρ (maskCtx W₀ S_drop (fun _ => True) c.Δ).locals →
+    FreeMapAgrees ρ.loc φ sub →
+    CEnvRepOn W₀ L₀ Γ ρ (maskEnv W₀ S_drop (fun _ => True) c.σ) L₀.ps L₀.hnodup k
+      Level.param sub (fun i => ¬ Avoids W₀ c.e i) →
+    CleanVal W₀ S_drop (fun _ => True) c.τ ∧
+    (maskVal W₀ S_drop (fun _ => True) c.τ).Below c.d ∧
+    ∃ (e' : Expr L₀.ζ L₀.ps.length k) (T' : Expr L₀.ζ L₀.ps.length n),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ c.e e' ∧
+      ExprProjTeleOK L₀.E L₀.B L₀.nodes c.e e' ∧
+      RepC W₀ L₀ Γ ρ (maskVal W₀ S_drop (fun _ => True) c.τ) T' ∧
+      (L₀.E[Γ] ⊢ e'.subst sub : T') ∧
+      (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
+        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ c.e e₂ →
+        L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : T')
+
+/-- Strengthened type-former denotation + typing output produced by `closedDeclDerives_strengthen_cond`
+and `closedDerives_metalean_sound` at `L₀`. -/
+def FormerDenoted (L₀ : LogicalWorld) (d : DeclInfo) (hnd : d.params.Nodup) : Prop :=
+  ∃ (lv : Level d.params.length) (ty' : Expr L₀.ζ d.params.length 0),
+    ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels d.params hnd .nil (fun _ => none) d.ty ty' ∧
+    ExprProjTeleOK L₀.E L₀.B L₀.nodes d.ty ty' ∧
+    (L₀.E[.nil] ⊢ ty' : .sort lv) ∧
+    (∀ ty₂ : Expr L₀.ζ d.params.length 0,
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels d.params hnd .nil (fun _ => none) d.ty ty₂ →
+      L₀.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv)
 
 /-- Append-only operational monotonicity across a single settled step adding `newNames`. -/
 def RawStepMono (S₀ S₁ : RawState) (newNames : U32 → Prop) : Prop :=
@@ -945,6 +1166,18 @@ structure SeedData (S₀ : RawState) where
     (B₀.coord o = some (.quotMk η) → ∃ m dm, S₀.W.decl m = some dm ∧ dm.kind = .Quot "ctor") ∧
     (B₀.coord o = some (.quotLift η) → ∃ m dm, S₀.W.decl m = some dm ∧ dm.kind = .Quot "lift") ∧
     (B₀.coord o = some (.quotInd η) → ∃ m dm, S₀.W.decl m = some dm ∧ dm.kind = .Quot "ind")
+  hEqAt : ∀ nEq occEq, S₀.eqAt nEq occEq →
+    ∃ ηeq : Head ζ₀ (.inductive Eq.sig),
+      B₀.resolve nEq = some occEq ∧ B₀.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
+      (E₀.get ηeq).block = Eq.block
+  hQuotAt : ∀ nQ occQ nEq occEq, S₀.quotAt nQ occQ nEq occEq →
+    ∃ ηq : Head ζ₀ .quot,
+      B₀.resolve nQ = some occQ ∧ B₀.coord occQ = some (.quotTy ηq) ∧
+      B₀.resolve nEq = some occEq ∧ B₀.coord occEq = some (.ind (E₀.get ηq).eqHead ⟨0, by decide⟩)
+  hQuotMkAt : ∀ nMk occMk nQ occQ, S₀.quotMkAt nMk occMk nQ occQ →
+    ∃ ηq : Head ζ₀ .quot,
+      B₀.resolve nQ = some occQ ∧ B₀.coord occQ = some (.quotTy ηq) ∧
+      B₀.resolve nMk = some occMk ∧ B₀.coord occMk = some (.quotMk ηq)
 
 /-- Fresh `punitEnv` seed with empty declarations and arbitrary initial `srcLevels`. -/
 def SeedData.ofEmpty {srcLevels : Nat → Option level_ast.Univ} {W : World}
@@ -965,6 +1198,9 @@ def SeedData.ofEmpty {srcLevels : Nat → Option level_ast.Univ} {W : World}
   hResOcc := fun n occ => by simp [emptyBinding, RawState.empty]
   hCoordDom := fun o rc h => by cases h
   hQuotCoord := fun _ _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩
+  hEqAt := fun _ _ h => h.elim
+  hQuotAt := fun _ _ _ _ h => h.elim
+  hQuotMkAt := fun _ _ _ _ h => h.elim
 
 /-- Structurally restricted seed `(ζ₀', E₀', preSeed', ι₀, B₀')` agreeing with `Keep` on the seed
 (specializing to `E₀' = E₀ = punitEnv` on fresh runs, or dropping unrelated seed modules for
@@ -992,6 +1228,18 @@ structure RestrictedSeed {S₀ : RawState} (seed : SeedData S₀) (Keep : Occurr
     seed.B₀.indDecor (ι₀.toHeadRen.apply η') = some dec →
     ∃ dec' : IndBlockDecor E₀' η', B₀'.indDecor η' = some dec' ∧
       dec = indBlockDecorMapHead ι₀.toHeadRen dec'
+  hEqAt' : ∀ nEq occEq, S₀.eqAt nEq occEq → Keep occEq = true →
+    ∃ ηeq' : Head ζ₀' (.inductive Eq.sig),
+      B₀'.resolve nEq = some occEq ∧ B₀'.coord occEq = some (.ind ηeq' ⟨0, by decide⟩) ∧
+      (E₀'.get ηeq').block = Eq.block
+  hQuotAt' : ∀ nQ occQ nEq occEq, S₀.quotAt nQ occQ nEq occEq → Keep occQ = true →
+    ∃ ηq' : Head ζ₀' .quot,
+      B₀'.resolve nQ = some occQ ∧ B₀'.coord occQ = some (.quotTy ηq') ∧
+      B₀'.resolve nEq = some occEq ∧ B₀'.coord occEq = some (.ind (E₀'.get ηq').eqHead ⟨0, by decide⟩)
+  hQuotMkAt' : ∀ nMk occMk nQ occQ, S₀.quotMkAt nMk occMk nQ occQ → Keep occMk = true →
+    ∃ ηq' : Head ζ₀' .quot,
+      B₀'.resolve nQ = some occQ ∧ B₀'.coord occQ = some (.quotTy ηq') ∧
+      B₀'.resolve nMk = some occMk ∧ B₀'.coord occMk = some (.quotMk ηq')
 
 /-- Trivial restricted seed for fresh `punitEnv` runs (`E₀' = E₀ = punitEnv`). -/
 def RestrictedSeed.ofEmpty {srcLevels : Nat → Option level_ast.Univ} {W : World}
@@ -1024,16 +1272,23 @@ def RestrictedSeed.ofEmpty {srcLevels : Nat → Option level_ast.Univ} {W : Worl
   hCoordMap := fun _ _ h => by cases h
   hCoordDom' := fun _ _ h => by cases h
   hDecorInj := fun _ _ h => by cases h
+  hEqAt' := fun _ _ h _ => h.elim
+  hQuotAt' := fun _ _ _ _ h _ => h.elim
+  hQuotMkAt' := fun _ _ _ _ h _ => h.elim
 
 /-- **Unfiltered operational trace (`RawOpTrace`):** a settled sequence of kernel admission steps
 starting from `S₀ : RawState`, with:
 - arbitrary safe axioms (NO `ClassicalAxiomOK` requirement — handles `sorryAx` and arbitrary
   unmodeled user axioms),
 - safe definitions and pre-erasure theorems / opaques (retaining pre-erasure submitted value `val`
-  and `thm` flag together with their `Derives` checking certificates),
-- safe `Quot` type-former steps (appending `.quot ηEq`) and role-only `Quot.{mk,lift,ind}` steps
-  (keeping `E` unchanged),
-- safe ordinary and nested inductive blocks (NO `SetSupported`/`NestedSupported₀` requirement), and
+  and `thm` flag together with their `Derives` checking certificates; authorized `Nat` ops carry
+  a non-circular `Derives (S₂.W.withoutAuth nNew)` conversion certificate strengthened via
+  `derives_strengthen_cond`, and `String.ofList` carries its pure syntactic `Pi` shape),
+- safe `Quot` type-former steps (appending `.quot ηEq` via `S₁.eqAt`) and role-only
+  `Quot.{mk,lift,ind}` steps (keeping `E` unchanged, via `S₁.quotAt`/`S₁.quotMkAt`),
+- safe ordinary and nested inductive blocks (carrying real `Derives` certificates + open-frame
+  `IndOpenCert`s strengthened via `stage1_strengthen_infer_full_cond`, with NO `S_drop` /
+  `WorldSubClosed` / `SetSupported` / `NestedSupported₀` premises), and
 - flagged (`unsafe_` or `partial`) / physical-only steps (adding no logical entry). -/
 inductive RawOpTrace : RawState → RawState → Type 1 where
   | nil (S : RawState) : RawOpTrace S S
@@ -1043,6 +1298,7 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hndNew : dNew.params.Nodup) (hSafe : dNew.Safe) (hKind : dNew.kind = .Axiom)
       (hDeclNew : S₂.W.decl nNew = some dNew) (hResNew : S₂.resOcc nNew = some occNew)
       (hMono : RawStepMono S₁ S₂ (· = nNew))
+      (hMeta : RawMetaPreserved S₁ S₂)
       (hNotRes : S₂.g.resolve `Nat ≠ some nNew ∧ S₂.g.resolve `Nat.zero ≠ some nNew ∧
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew ∧
         S₂.g.resolve `Bool.true ≠ some nNew ∧ S₂.g.resolve `Bool.false ≠ some nNew ∧
@@ -1059,6 +1315,7 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hndNew : dNew.params.Nodup) (hSafe : dNew.Safe) (hKind : dNew.kind = .Opaque)
       (hDeclNew : S₂.W.decl nNew = some dNew) (hResNew : S₂.resOcc nNew = some occNew)
       (hMono : RawStepMono S₁ S₂ (· = nNew))
+      (hMeta : RawMetaPreserved S₁ S₂)
       (hNotRes : S₂.g.resolve `Nat ≠ some nNew ∧ S₂.g.resolve `Nat.zero ≠ some nNew ∧
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew ∧
         S₂.g.resolve `Bool.true ≠ some nNew ∧ S₂.g.resolve `Bool.false ≠ some nNew ∧
@@ -1077,6 +1334,7 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hndNew : dNew.params.Nodup) (hSafe : dNew.Safe) (hKind : dNew.kind = .Definition val hints)
       (hDeclNew : S₂.W.decl nNew = some dNew) (hResNew : S₂.resOcc nNew = some occNew)
       (hMono : RawStepMono S₁ S₂ (· = nNew))
+      (hMeta : RawMetaPreserved S₁ S₂)
       (hNotRes : S₂.g.resolve `Nat ≠ some nNew ∧ S₂.g.resolve `Nat.zero ≠ some nNew ∧
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew ∧
         S₂.g.resolve `Bool.true ≠ some nNew ∧ S₂.g.resolve `Bool.false ≠ some nNew)
@@ -1085,41 +1343,31 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hInf : Derives S₁.W Δ (.infer .full CEnv.empty dNew.ty τ))
       (hWhnf : Derives S₁.W Δ (.whnf τ (.sort u)))
       (hCheck : Derives S₁.W Δ (.checkValue true CEnv.empty val dNew.ty))
-      (hStrOfList : ∀ (W_cur : World) {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
-        (B : BindingTable E pre) (ty₀ v₀ : Expr ζ dNew.params.length 0) (lu : Level dNew.params.length),
-        EnvWF E →
-        ExprDenotes E .all B S₁.nodes S₁.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀ →
-        (E[.nil] ⊢ ty₀ : .sort lu) → (E[.nil] ⊢ v₀ : ty₀) →
-        let E₁ := E.snoc (.def ty₀ v₀)
-        let B₁ := extendBindingSnocSingle B (.def ty₀ v₀) S₂.g W_cur nNew occNew
-          (.const .def dNew.params.length .here) rfl
-        S₂.g.resolve `String.ofList = some nNew →
-        ∀ ofL : Expr (ζ.snoc (.const .def dNew.params.length)) 0 0,
-          litC E₁ B₁ `String.ofList List.nil = some ofL →
-          ∃ strT A : Expr (ζ.snoc (.const .def dNew.params.length)) 0 0,
-            litC E₁ B₁ `String List.nil = some strT ∧ (E₁[.nil] ⊢ ofL : .forallE A strT.wk))
-      (hNatAuth : ∀ (S_drop : U32 → Bool), S_drop nNew = false →
-        ∀ (L₀ : LogicalWorld),
-          WorldAgreesC (maskWorld S₁.W S_drop) S₁.g (fun _ => True) L₀ →
-          ∀ (ty₀ v₀ : Expr L₀.ζ dNew.params.length 0) (lu : Level dNew.params.length),
-            ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀ →
-            ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) val v₀ →
-            (L₀.E[.nil] ⊢ ty₀ : .sort lu) → (L₀.E[.nil] ⊢ v₀ : ty₀) →
-            let E₁ := L₀.E.snoc (.def ty₀ v₀)
-            let W₁ := maskWorld S₂.W S_drop
-            let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₁ nNew occNew
-              (.const .def dNew.params.length .here) rfl
-            ∀ op x y r,
-              S₂.W.natOp nNew = some op → S₂.W.authorized nNew →
-              NativeResult W₁ op x y r →
-              ∃ (h' a' b' T r' : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0),
-                denoteCoord E₁ B₁ (.const .def dNew.params.length .here) List.nil = some h' ∧
-                litN E₁ B₁ x = some a' ∧ litN E₁ B₁ y = some b' ∧
-                (∀ z, r = .nat z → litN E₁ B₁ z = some r') ∧
-                (∀ bname cls, r = .neutral (.const bname List.nil cls) List.nil →
-                  ∃ bocc brc, B₁.resolve bname = some bocc ∧ B₁.coord bocc = some brc ∧
-                    denoteCoord E₁ B₁ brc List.nil = some r') ∧
-                (E₁[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)) :
+      (hStrOfList : S₂.g.resolve `String.ofList = some nNew →
+        ∃ (nStr : U32) (dStr : DeclInfo) (dom cod : U32) (us : expr_ast.universe_args.UniverseArgs),
+          S₁.W.decl nStr = some dStr ∧ dStr.Safe ∧ dStr.params = List.nil ∧ dNew.params = List.nil ∧
+          S₂.g.resolve `String = some nStr ∧
+          S₁.nodes dNew.ty.val = some (.Pi dom cod) ∧
+          S₁.nodes cod.val = some (.Const nStr us) ∧
+          UniverseArgs.toList us = List.nil)
+      (hNatAuth : S₂.W.authorized nNew →
+        ∃ op, S₂.W.natOp nNew = some op ∧
+          dNew.params = List.nil ∧
+          (∃ (dom₁ cod₁ dom₂ cod₂ nNat nRet : U32) (dNat dRet : DeclInfo)
+             (us₁ us₂ us₃ : expr_ast.universe_args.UniverseArgs),
+             S₁.W.decl nNat = some dNat ∧ dNat.Safe ∧ dNat.params = List.nil ∧
+             S₁.W.decl nRet = some dRet ∧ dRet.Safe ∧ dRet.params = List.nil ∧
+             S₂.g.resolve `Nat = some nNat ∧
+             (if natOpReturnsBool op then S₂.g.resolve `Bool = some nRet else nRet = nNat) ∧
+             S₁.nodes dNew.ty.val = some (.Pi dom₁ cod₁) ∧
+             S₁.nodes dom₁.val = some (.Const nNat us₁) ∧ UniverseArgs.toList us₁ = List.nil ∧
+             S₁.nodes cod₁.val = some (.Pi dom₂ cod₂) ∧
+             S₁.nodes dom₂.val = some (.Const nNat us₂) ∧ UniverseArgs.toList us₂ = List.nil ∧
+             S₁.nodes cod₂.val = some (.Const nRet us₃) ∧ UniverseArgs.toList us₃ = List.nil) ∧
+          (∀ x y r, NativeResult S₂.W op x y r →
+            ∃ Δn : Ctx, NoLocals Δn ∧ Δn.unsafe_ = false ∧ Δn.params = List.nil ∧
+              Derives (S₂.W.withoutAuth nNew) Δn
+                (.conv (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) r))) :
       RawOpTrace S₀ S₂
   | snocQuotTy {S₀ S₁ S₂ : RawState}
       (prev : RawOpTrace S₀ S₁)
@@ -1128,7 +1376,11 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hDeclNew : S₂.W.decl nNew = some dNew) (hResNew : S₂.resOcc nNew = some occNew)
       (hEqRes : S₁.resOcc nEq = some occEq)
       (hEqDecl : ∃ deq, S₁.W.decl nEq = some deq ∧ deq.Safe)
+      (hEqInstalled : S₁.eqAt nEq occEq)
       (hMono : RawStepMono S₁ S₂ (· = nNew))
+      (hMeta : S₂.eqAt = S₁.eqAt ∧ S₂.quotMkAt = S₁.quotMkAt ∧
+        ∀ nQ oQ nE oE, S₂.quotAt nQ oQ nE oE ↔
+          S₁.quotAt nQ oQ nE oE ∨ (nQ = nNew ∧ oQ = occNew ∧ nE = nEq ∧ oE = occEq))
       (hNotRes : S₂.g.resolve `Nat ≠ some nNew ∧ S₂.g.resolve `Nat.zero ≠ some nNew ∧
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew ∧
         S₂.g.resolve `Bool.true ≠ some nNew ∧ S₂.g.resolve `Bool.false ≠ some nNew ∧
@@ -1137,12 +1389,10 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (τ : CVal) (u : Lvl)
       (hInf : Derives S₁.W Δ (.infer .full CEnv.empty dNew.ty τ))
       (hWhnf : Derives S₁.W Δ (.whnf τ (.sort u)))
-      (hEqHead : ∀ (L₀ : LogicalWorld),
-        L₀.B.resolve nEq = some occEq →
-        ∃ (ηeq : Head L₀.ζ (.inductive Eq.sig)),
-          L₀.B.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
-          (L₀.E.get ηeq).block = Eq.block)
       (hHeadTy : ∀ (L₀ : LogicalWorld) (ηeq : Head L₀.ζ (.inductive Eq.sig)),
+        L₀.nodes = S₁.nodes → L₀.srcLevels = S₁.srcLevels →
+        L₀.B.resolve nEq = some occEq →
+        L₀.B.coord occEq = some (.ind ηeq ⟨0, by decide⟩) →
         (L₀.E.get ηeq).block = Eq.block →
         ∀ (ty₀ : Expr L₀.ζ dNew.params.length 0) (lu : Level dNew.params.length),
         ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀ →
@@ -1155,15 +1405,20 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       RawOpTrace S₀ S₂
   | snocQuotRole {S₀ S₁ S₂ : RawState}
       (prev : RawOpTrace S₀ S₁)
-      (nNew nQuot : U32) (dNew : DeclInfo) (occNew occQuot : Occurrence)
+      (nNew nQuot nEq : U32) (dNew : DeclInfo) (occNew occQuot occEq : Occurrence)
       (q : String) (qk : KQuotKind)
       (hqk : (q = "ctor" ∧ qk = .mk) ∨ (q = "lift" ∧ qk = .lift) ∨ (q = "ind" ∧ qk = .ind))
       (hndNew : dNew.params.Nodup) (hSafe : dNew.Safe) (hKind : dNew.kind = .Quot q)
       (hDeclNew : S₂.W.decl nNew = some dNew) (hResNew : S₂.resOcc nNew = some occNew)
       (hQuotRes : S₁.resOcc nQuot = some occQuot)
       (hQuotDecl : ∃ dq, S₁.W.decl nQuot = some dq ∧ dq.kind = .Quot "type" ∧ dq.Safe)
+      (hQuotInstalled : S₁.quotAt nQuot occQuot nEq occEq)
+      (hMkInstalled : q = "ind" → ∃ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot)
       (hFreshRole : ∀ m dm, S₁.W.decl m = some dm → dm.kind = .Quot q → False)
       (hMono : RawStepMono S₁ S₂ (· = nNew))
+      (hMeta : S₂.eqAt = S₁.eqAt ∧ S₂.quotAt = S₁.quotAt ∧
+        (∀ nMk oMk nQ oQ, S₂.quotMkAt nMk oMk nQ oQ ↔
+          S₁.quotMkAt nMk oMk nQ oQ ∨ (q = "ctor" ∧ nMk = nNew ∧ oMk = occNew ∧ nQ = nQuot ∧ oQ = occQuot)))
       (hNotRes : S₂.g.resolve `Nat ≠ some nNew ∧ S₂.g.resolve `Nat.zero ≠ some nNew ∧
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew ∧
         S₂.g.resolve `Bool.true ≠ some nNew ∧ S₂.g.resolve `Bool.false ≠ some nNew ∧
@@ -1174,8 +1429,13 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hWhnf : Derives S₁.W Δ (.whnf τ (.sort u)))
       (hHeadTy : ∀ (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quot)
         (ty₀ : Expr L₀.ζ dNew.params.length 0) (lu : Level dNew.params.length),
+        L₀.nodes = S₁.nodes → L₀.srcLevels = S₁.srcLevels →
         L₀.B.resolve nQuot = some occQuot →
         L₀.B.coord occQuot = some (.quotTy ηq) →
+        L₀.B.resolve nEq = some occEq →
+        L₀.B.coord occEq = some (.ind (L₀.E.get ηq).eqHead ⟨0, by decide⟩) →
+        (q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+          L₀.B.resolve nMk = some occMk ∧ L₀.B.coord occMk = some (.quotMk ηq)) →
         ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀ →
         (L₀.E[.nil] ⊢ ty₀ : .sort lu) →
         ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = dNew.params.length),
@@ -1188,7 +1448,7 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (prev : RawOpTrace S₀ S₁)
       (ι : IndSig)
       (rows : List (U32 × DeclInfo × Occurrence × IndBlockRole ι))
-      (hNonEmpty : rows ≠ [])
+      (hNonEmpty : rows ≠ List.nil)
       (hNamesNodup : (rows.map Prod.fst).Nodup)
       (hOccsNodup : (rows.map (fun r => r.2.2.1)).Nodup)
       (hRolesNodup : (rows.map (fun r => r.2.2.2)).Nodup)
@@ -1197,68 +1457,88 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hCtorKind : ∀ r ∈ rows, ∀ s c, r.2.2.2 = .ctor s c →
         ∃ ind np nf, r.2.1.kind = .Constructor ind np nf)
       (hNotDef : ∀ r ∈ rows, ∀ val hints, r.2.1.kind ≠ .Definition val hints)
+      (hNotStrOfList : ∀ r ∈ rows, S₂.g.resolve `String.ofList ≠ some r.1)
       (hBoolBeforeNatCmp : ∀ cname op, S₁.W.ClassIs cname .Definition →
         S₁.W.natOp cname = some op → S₁.W.authorized cname →
         ∀ r ∈ rows, S₂.g.resolve `Bool.true ≠ some r.1 ∧ S₂.g.resolve `Bool.false ≠ some r.1)
       (hMono : RawStepMono S₁ S₂ (fun n => ∃ r ∈ rows, r.1 = n))
-      (hAdmit : ∀ (S_drop : U32 → Bool),
-        (S_drop = fun _ => false) ∨
-        (WorldSubClosed (maskWorld S₁.W S_drop) S₁.W S_drop ∧
-         (∀ r ∈ rows, CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) r.2.1.ty ∧
-           (∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
-             ∀ rule ∈ rules.val, CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) rule.rhs)) ∧
-         (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
-           (CleanNoNatWorld S₁.W S_drop ∧
-            ∀ r ∈ rows, NoNatTerm S₁.W r.2.1.ty ∧
-              (∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
-                ∀ rule ∈ rules.val, NoNatTerm S₁.W rule.rhs)))) →
-        ∀ (L₀ : LogicalWorld),
-          WorldAgreesC (maskWorld S₁.W S_drop) S₁.g (fun _ => True) L₀ →
-          PropProjMotiveOKStable L₀.E L₀.pre →
-          L₀.nodes = S₁.nodes → L₀.srcLevels = S₁.srcLevels →
-          PSigma fun (I : Inductive L₀.ζ ι) =>
-          PSigma fun (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here) =>
-            InductiveBlockWF L₀.E I ∧
-            PropProjMotiveOKMapStable (L₀.E.snoc (.inductive I)) L₀.pre.step .here ∧
-            ∀ (hRoleInj : ∀ o₁ o₂ role, lookupNewRole rows o₁ = some role →
-                lookupNewRole rows o₂ = some role → o₁ = o₂)
-              (hBlock : InductiveBlockWF L₀.E I),
-              let W₁ := maskWorld S₂.W (fun n => if (rows.any fun r => r.1 == n) then false else S_drop n)
-              let B₁ := extendBindingSnocInd L₀.B I dec S₂.g W₁ rows hRoleInj
-              let L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
-                L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil List.nodup_nil false false
-              (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
-              ((∀ n d, S₂.g.resolve `Nat = some n → W₁.decl n = some d → d.Safe →
-                ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                  litC (L₀.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
-                  (∀ k : Nat, ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                    litN (L₀.E.snoc (.inductive I)) B₁ k = some t ∧
-                    ((L₀.E.snoc (.inductive I))[.nil] ⊢ t : natT))) ∧
-               (∀ n d, S₂.g.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe →
-                ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                  litC (L₀.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t) ∧
-               (∀ n d, S₂.g.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe →
-                ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                  litC (L₀.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t) ∧
-               (∀ n d, S₂.g.resolve `Bool = some n → W₁.decl n = some d → d.Safe →
-                ∃ boolT bt bf : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                  litC (L₀.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
-                  litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
-                  litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
-                  ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
-                  ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-               (∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-                ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
-                  litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-                  ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk)))) :
+      (eqRow : Option (U32 × Occurrence))
+      (hMeta : S₂.quotAt = S₁.quotAt ∧ S₂.quotMkAt = S₁.quotMkAt ∧
+        ∀ nE oE, S₂.eqAt nE oE ↔ S₁.eqAt nE oE ∨ eqRow = some (nE, oE))
+      -- Real `Derives` certificates for type formers (in `S₁.W`), open-frame telescope checks
+      -- (in `S₁.W`, strengthened via `stage1_strengthen_infer_full_cond`), and constructor/recursor
+      -- rows (in `S₂.W`):
+      (hFormerDerives : ∀ r ∈ rows, (∃ s, r.2.2.2 = .ind s) →
+        ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
+          NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
+          Derives S₁.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
+          Derives S₁.W Δ (.whnf τ (.sort u)))
+      (openCerts : List (IndOpenCert S₁.W))
+      (hCtorRecDerives : ∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
+        ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
+          NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
+          Derives S₂.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
+          Derives S₂.W Δ (.whnf τ (.sort u)))
+      -- Pure abstract-world inductive block builder (ZERO `S_drop`, ZERO `WorldSubClosed`,
+      -- ZERO `maskWorld` — consumes the strengthened `FormerDenoted` and `IndOpenCertSound`
+      -- outputs produced by `closedDeclDerives_strengthen_cond` and
+      -- `stage1_strengthen_infer_full_cond` inside `footprint_structural_restriction`!):
+      (hBuild : ∀ (W₁_cur W₂_cur : World) (L₀ : LogicalWorld),
+        WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀ →
+        PropProjMotiveOKStable L₀.E L₀.pre →
+        L₀.nodes = S₁.nodes → L₀.srcLevels = S₁.srcLevels →
+        (∀ r ∈ rows, W₂_cur.decl r.1 = some r.2.1) →
+        (∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d) →
+        (∀ n d, W₂_cur.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁_cur.decl n = some d) →
+        (∀ r (hr : r ∈ rows), (∃ s, r.2.2.2 = .ind s) →
+          FormerDenoted L₀ r.2.1 (hRowsSafe r hr).2.1) →
+        (∃ S_d : U32 → Bool, ∀ c ∈ openCerts, IndOpenCertSound W₁_cur S_d L₀ c) →
+        PSigma fun (I : Inductive L₀.ζ ι) =>
+        PSigma fun (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here) =>
+          InductiveBlockWF L₀.E I ∧
+          PropProjMotiveOKMapStable (L₀.E.snoc (.inductive I)) L₀.pre.step .here ∧
+          (∀ nE oE, eqRow = some (nE, oE) →
+            ∃ (hSig : ι = Eq.sig) (dE : DeclInfo),
+              (nE, dE, oE, .ind ⟨0, by rw [hSig]; decide⟩) ∈ rows ∧
+              hSig ▸ I = Eq.block) ∧
+          ∀ (hRoleInj : ∀ o₁ o₂ role, lookupNewRole rows o₁ = some role →
+              lookupNewRole rows o₂ = some role → o₁ = o₂)
+            (hBlock : InductiveBlockWF L₀.E I),
+            let B₁ := extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj
+            let L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
+              L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil List.nodup_nil false false
+            (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
+            ((∀ n d, S₂.g.resolve `Nat = some n → (∃ r ∈ rows, r.1 = n) →
+              W₂_cur.decl n = some d → d.Safe →
+              ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+                litC (L₀.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
+                (∀ k : Nat, ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+                  litN (L₀.E.snoc (.inductive I)) B₁ k = some t ∧
+                  ((L₀.E.snoc (.inductive I))[.nil] ⊢ t : natT))) ∧
+             (∀ n d, S₂.g.resolve `Nat.zero = some n → (∃ r ∈ rows, r.1 = n) →
+              W₂_cur.decl n = some d → d.Safe →
+              ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+                litC (L₀.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t) ∧
+             (∀ n d, S₂.g.resolve `Nat.succ = some n → (∃ r ∈ rows, r.1 = n) →
+              W₂_cur.decl n = some d → d.Safe →
+              ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+                litC (L₀.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t) ∧
+             (∀ n d, S₂.g.resolve `Bool = some n → (∃ r ∈ rows, r.1 = n) →
+              W₂_cur.decl n = some d → d.Safe →
+              ∃ boolT bt bf : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+                litC (L₀.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
+                litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
+                litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
+                ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
+                ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)))) :
       RawOpTrace S₀ S₂
   | snocFlagged {S₀ S₁ S₂ : RawState}
       (prev : RawOpTrace S₀ S₁)
       (newNames : U32 → Prop)
       (hFlagged : ∀ n d, newNames n → S₂.W.decl n = some d → ¬ d.Safe)
       (hNoNewRes : ∀ n, S₂.resOcc n = S₁.resOcc n)
-      (hMono : RawStepMono S₁ S₂ newNames) :
+      (hMono : RawStepMono S₁ S₂ newNames)
+      (hMeta : RawMetaPreserved S₁ S₂) :
       RawOpTrace S₀ S₂
 
 /-- World-level pre-erasure closure of all kept declarations already present in `S`:
@@ -1282,9 +1562,12 @@ def StatePreErasureClosed (S : RawState) (Keep : Occurrence → Bool) : Prop :=
         (CTermHasStr S.W.node r.rhs → StringKnownClean S.W S_drop)))
 
 /-- **Pre-erasure closure `PreErasureClosed tr Keep`** (blueprint §4.2 items 1–4):
-enforces pre-erasure syntactic + `CRowEdge` closure, atomic inductive-block closure, atomic
-`Quot` package closure (including companion `Eq`), and usage-conditional `KnownClean` /
-`StringKnownClean` + authorized native arithmetic closure at every kept step of `tr`. -/
+enforces pre-erasure syntactic + `CRowEdge` closure, atomic inductive-block closure (with
+predecessor-world checks for formers/openCerts and post-block checks for constructors/recursors
+so constructors like `Bool.false : Bool` may reference their own block's kept names),
+bidirectional atomic 4-row `Quot` package closure (`Keep occNew = Keep occQuot`, plus companion
+`Eq`), and usage-conditional `KnownClean` / `StringKnownClean` + authorized native arithmetic
+closure at every kept step of `tr`. -/
 def PreErasureClosed {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S₁ → (Occurrence → Bool) → Prop
   | _, .nil _, Keep => StatePreErasureClosed S₀ Keep
   | _, @RawOpTrace.snocAxiom _ S₁ _ prev _ dNew occNew .., Keep =>
@@ -1304,13 +1587,15 @@ def PreErasureClosed {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S
       CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) val ∧
       (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
         (CleanNoNatWorld S₁.W S_drop ∧ NoNatTerm S₁.W dNew.ty ∧ NoNatTerm S₁.W val)))
-  | _, @RawOpTrace.snocDef _ S₁ _ prev _ dNew occNew val .., Keep =>
+  | _, @RawOpTrace.snocDef _ S₁ S₂ prev nNew dNew occNew val .., Keep =>
     PreErasureClosed prev Keep ∧
     StatePreErasureClosed S₁ Keep ∧
+    StatePreErasureClosed S₂ Keep ∧
     (Keep occNew = true →
       let S_drop := dropOfKeep S₁.resOcc Keep
       CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) dNew.ty ∧
       CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) val ∧
+      (S₂.W.authorized nNew → KnownClean (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)) (dropOfKeep S₂.resOcc Keep)) ∧
       (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
         (CleanNoNatWorld S₁.W S_drop ∧ NoNatTerm S₁.W dNew.ty ∧ NoNatTerm S₁.W val)))
   | _, @RawOpTrace.snocQuotTy _ S₁ _ prev _ _ dNew occNew occEq .., Keep =>
@@ -1322,29 +1607,42 @@ def PreErasureClosed {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S
       CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) dNew.ty ∧
       (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
         (CleanNoNatWorld S₁.W S_drop ∧ NoNatTerm S₁.W dNew.ty)))
-  | _, @RawOpTrace.snocQuotRole _ S₁ _ prev _ _ dNew occNew occQuot .., Keep =>
+  | _, @RawOpTrace.snocQuotRole _ S₁ _ prev _ nQuot _ dNew occNew occQuot occEq q .., Keep =>
     PreErasureClosed prev Keep ∧
     StatePreErasureClosed S₁ Keep ∧
+    Keep occNew = Keep occQuot ∧
     (Keep occNew = true →
       let S_drop := dropOfKeep S₁.resOcc Keep
-      Keep occQuot = true ∧
+      Keep occEq = true ∧
+      (q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot → Keep occMk = true) ∧
       CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) dNew.ty ∧
       (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
         (CleanNoNatWorld S₁.W S_drop ∧ NoNatTerm S₁.W dNew.ty)))
-  | _, @RawOpTrace.snocInductive _ S₁ _ prev _ rows .., Keep =>
+  | _, @RawOpTrace.snocInductive _ S₁ S₂ prev _ rows _ _ _ _ _ _ _ _ _ _ _ _ _ openCerts .., Keep =>
     PreErasureClosed prev Keep ∧
     StatePreErasureClosed S₁ Keep ∧
+    StatePreErasureClosed S₂ Keep ∧
     (∀ r₁ ∈ rows, ∀ r₂ ∈ rows, Keep r₁.2.2.1 = Keep r₂.2.2.1) ∧
     (∀ r₀ ∈ rows, Keep r₀.2.2.1 = true →
-      let S_drop := dropOfKeep S₁.resOcc Keep
-      (∀ r ∈ rows, CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) r.2.1.ty ∧
+      let S_drop₁ := dropOfKeep S₁.resOcc Keep
+      let S_drop₂ := dropOfKeep S₂.resOcc Keep
+      -- Type formers checked in predecessor world `S₁.W` under `S_drop₁`:
+      (∀ r ∈ rows, (∃ s, r.2.2.2 = .ind s) →
+        CleanTerm (maskWorld S₁.W S_drop₁) S_drop₁ (fun _ => False) r.2.1.ty ∧
+        (KnownClean (maskWorld S₁.W S_drop₁) S_drop₁ ∨
+          (CleanNoNatWorld S₁.W S_drop₁ ∧ NoNatTerm S₁.W r.2.1.ty))) ∧
+      -- Open-frame inductive certificates checked in `S₁.W` under `S_drop₁`:
+      (∀ c ∈ openCerts, IndOpenCertClean (maskWorld S₁.W S_drop₁) S_drop₁ c) ∧
+      -- Constructors, recursors, and recursor RHSes checked in `S₂.W` under `S_drop₂`
+      -- (allowing references to the kept block's own names, e.g., `Bool.false : Bool`!):
+      (∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
+        CleanTerm (maskWorld S₂.W S_drop₂) S_drop₂ (fun _ => False) r.2.1.ty ∧
         (∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
-          ∀ rule ∈ rules.val, CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) rule.rhs)) ∧
-      (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
-        (CleanNoNatWorld S₁.W S_drop ∧
-         ∀ r ∈ rows, NoNatTerm S₁.W r.2.1.ty ∧
-           (∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
-             ∀ rule ∈ rules.val, NoNatTerm S₁.W rule.rhs))))
+          ∀ rule ∈ rules.val, CleanTerm (maskWorld S₂.W S_drop₂) S_drop₂ (fun _ => False) rule.rhs) ∧
+        (KnownClean (maskWorld S₂.W S_drop₂) S_drop₂ ∨
+          (CleanNoNatWorld S₂.W S_drop₂ ∧ NoNatTerm S₂.W r.2.1.ty ∧
+            ∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
+              ∀ rule ∈ rules.val, NoNatTerm S₂.W rule.rhs))))
   | _, .snocFlagged prev .., Keep =>
     PreErasureClosed prev Keep
 
@@ -1361,6 +1659,34 @@ def TraceHasPreBody {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S�
   | _, .snocQuotRole prev .., n, d, v => TraceHasPreBody prev n d v
   | _, .snocInductive prev .., n, d, v => TraceHasPreBody prev n d v
   | _, .snocFlagged prev .., n, d, v => TraceHasPreBody prev n d v
+
+/-- Declaring-predecessor body typing & forward transport witness for a kept safe `Definition`
+or `Opaque`/`Theorem` with pre-erasure body `val`, including `Defeq` comparison to arbitrary
+alternative full-world `ExprDenotes` readings at the declaring predecessor. -/
+def PreBodyAtPred (d : DeclInfo) (val : U32) : Prop :=
+  ∃ (S_pre : RawState) (ζ_pre : Sigs) (E_pre : Env ζ_pre) (_hE_pre : EnvWF E_pre)
+    (pre_p : punitEnv.as ⟶ E_pre.as) (B_pre : BindingTable E_pre pre_p)
+    (ζ'_pre : Sigs) (E'_pre : Env ζ'_pre) (_hE'_pre : EnvWF E'_pre)
+    (pre'_p : punitEnv.as ⟶ E'_pre.as) (ι_pre : SigsEmb ζ'_pre ζ_pre)
+    (B'_pre : BindingTable E'_pre pre'_p)
+    (hnd : d.params.Nodup) (u : Level d.params.length)
+    (T'_pre v'_pre : Expr ζ'_pre d.params.length 0),
+    EnvSub E'_pre E_pre ι_pre ∧
+    ExprDenotes E'_pre .all B'_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) d.ty T'_pre ∧
+    ExprDenotes E'_pre .all B'_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) val v'_pre ∧
+    (E'_pre[.nil] ⊢ T'_pre : .sort u) ∧
+    (E'_pre[.nil] ⊢ v'_pre : T'_pre) ∧
+    ExprDenotes E_pre .all B_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) d.ty
+      (T'_pre.mapHead ι_pre.toHeadRen) ∧
+    ExprDenotes E_pre .all B_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) val
+      (v'_pre.mapHead ι_pre.toHeadRen) ∧
+    (E_pre[.nil] ⊢ v'_pre.mapHead ι_pre.toHeadRen : T'_pre.mapHead ι_pre.toHeadRen) ∧
+    (∀ T_alt : Expr ζ_pre d.params.length 0,
+      ExprDenotes E_pre .all B_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) d.ty T_alt →
+      E_pre[.nil] ⊢ T'_pre.mapHead ι_pre.toHeadRen ≡ T_alt : .sort u) ∧
+    (∀ v_alt : Expr ζ_pre d.params.length 0,
+      ExprDenotes E_pre .all B_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) val v_alt →
+      E_pre[.nil] ⊢ v'_pre.mapHead ι_pre.toHeadRen ≡ v_alt : T'_pre.mapHead ι_pre.toHeadRen)
 
 /-- Concrete result bundle returned by Theorem II.A (`footprint_structural_restriction`),
 exposing the jointly realized `(E, pre, B)` and restricted `(E', pre', ι, B')` directly to
@@ -1380,6 +1706,8 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
   ι : SigsEmb ζ' ζ
   B' : BindingTable E' (seed'.preSeed'.trans pre')
   hSub : EnvSub E' E ι
+  hEmbExt : ∀ {sig : Sig} (η₀' : Head seed'.ζ₀' sig),
+    ι.toHeadRen.apply (η₀'.map pre'.sigs) = (seed'.ι₀.toHeadRen.apply η₀').map pre.sigs
   hBMap : BindingTableMap B' B ι.toHeadRen
   hAgrees : WorldAgreesC S₁.W S₁.g (fun _ => True)
     (LogicalWorld.mk ζ E hE (seed.preSeed.trans pre) B S₁.nodes S₁.srcLevels List.nil .nil false false)
@@ -1401,6 +1729,30 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
     (B.coord o = some (.quotMk η) → ∃ m dm, S₁.W.decl m = some dm ∧ dm.kind = .Quot "ctor") ∧
     (B.coord o = some (.quotLift η) → ∃ m dm, S₁.W.decl m = some dm ∧ dm.kind = .Quot "lift") ∧
     (B.coord o = some (.quotInd η) → ∃ m dm, S₁.W.decl m = some dm ∧ dm.kind = .Quot "ind")
+  hEqAt : ∀ nEq occEq, S₁.eqAt nEq occEq →
+    ∃ ηeq : Head ζ (.inductive Eq.sig),
+      B.resolve nEq = some occEq ∧ B.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
+      (E.get ηeq).block = Eq.block
+  hEqAt' : ∀ nEq occEq, S₁.eqAt nEq occEq → Keep occEq = true →
+    ∃ ηeq' : Head ζ' (.inductive Eq.sig),
+      B'.resolve nEq = some occEq ∧ B'.coord occEq = some (.ind ηeq' ⟨0, by decide⟩) ∧
+      (E'.get ηeq').block = Eq.block
+  hQuotAt : ∀ nQ occQ nEq occEq, S₁.quotAt nQ occQ nEq occEq →
+    ∃ ηq : Head ζ .quot,
+      B.resolve nQ = some occQ ∧ B.coord occQ = some (.quotTy ηq) ∧
+      B.resolve nEq = some occEq ∧ B.coord occEq = some (.ind (E.get ηq).eqHead ⟨0, by decide⟩)
+  hQuotAt' : ∀ nQ occQ nEq occEq, S₁.quotAt nQ occQ nEq occEq → Keep occQ = true →
+    ∃ ηq' : Head ζ' .quot,
+      B'.resolve nQ = some occQ ∧ B'.coord occQ = some (.quotTy ηq') ∧
+      B'.resolve nEq = some occEq ∧ B'.coord occEq = some (.ind (E'.get ηq').eqHead ⟨0, by decide⟩)
+  hQuotMkAt : ∀ nMk occMk nQ occQ, S₁.quotMkAt nMk occMk nQ occQ →
+    ∃ ηq : Head ζ .quot,
+      B.resolve nQ = some occQ ∧ B.coord occQ = some (.quotTy ηq) ∧
+      B.resolve nMk = some occMk ∧ B.coord occMk = some (.quotMk ηq)
+  hQuotMkAt' : ∀ nMk occMk nQ occQ, S₁.quotMkAt nMk occMk nQ occQ → Keep occMk = true →
+    ∃ ηq' : Head ζ' .quot,
+      B'.resolve nQ = some occQ ∧ B'.coord occQ = some (.quotTy ηq') ∧
+      B'.resolve nMk = some occMk ∧ B'.coord occMk = some (.quotMk ηq')
   hDecorInj : ∀ {ι₀ : IndSig} (η' : Head ζ' (.inductive ι₀))
     (dec : IndBlockDecor E (ι.toHeadRen.apply η')),
     B.indDecor (ι.toHeadRen.apply η') = some dec →
@@ -1412,8 +1764,7 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
     (∃ n occ rc', B'.resolve n = some occ ∧ Keep occ = true ∧
       B'.coord occ = some rc' ∧ rc'.entryIndex = η'.position)
   /-- Pre-erasure body transport for every kept `snocDef` or `snocOpaque` (including theorems)
-  in `tr`, both at the final `(E', E, ι)` and with `Defeq` comparison to alternative readings
-  at its declaring predecessor. -/
+  in `tr`, both at the final `(E', E, ι)` and at its declaring predecessor (`PreBodyAtPred`). -/
   hPreBody : ∀ n d val, TraceHasPreBody tr n d val →
     ∀ occ, B.resolve n = some occ → Keep occ = true →
       ∃ (hnd : d.params.Nodup) (u : Level d.params.length)
@@ -1428,7 +1779,8 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
           (v'.mapHead ι.toHeadRen) ∧
         (E[.nil] ⊢ v'.mapHead ι.toHeadRen : T'.mapHead ι.toHeadRen) ∧
         (∃ (k : ConstKind) (η' : Head ζ' (.const k d.params.length)),
-          (k = .opaque ∨ k = .def) ∧ B'.coord occ = some (.const k d.params.length η'))
+          (k = .opaque ∨ k = .def) ∧ B'.coord occ = some (.const k d.params.length η')) ∧
+        PreBodyAtPred d val
 
 /-! #### Internal Helper Lemmas for Theorem II.A's Step Induction -/
 
@@ -2728,6 +3080,788 @@ private theorem nativeResult_mask_step_back {S₁ S₂ : RawState} {Keep : Occur
       have hnb : ¬ newNames b := fun hn => (hNotBool b hn).2 (hkm₂.bool_false.symm.trans hRS.1)
       exact ⟨b, hRS1, hNamedBack hdb1 hnb hNm⟩
 
+private theorem exprDenotes_unique_defeq_closed {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {e : U32} {e₁ e₂ T : Expr ζ ps.length 0}
+    (h1 : ExprDenotes E .all B nodes srcLevels ps hnd .nil (fun _ => none) e e₁)
+    (h2 : ExprDenotes E .all B nodes srcLevels ps hnd .nil (fun _ => none) e e₂)
+    (hty : E[.nil] ⊢ e₁ : T) :
+    E[.nil] ⊢ e₁ ≡ e₂ : T := by
+  let L := LogicalWorld.mk ζ E hE pre B nodes srcLevels ps hnd false false
+  have hSubElim : ∀ x : Expr ζ ps.length 0, x.subst Fin.elim0 = x := fun x => by
+    have hEq : (Fin.elim0 : Subst ζ ps.length 0 0) = Subst.id := funext fun v => v.elim0
+    rw [hEq, Expr.subst_id]
+  have h := exprDenotes_unique_defeq (L := L) (Γ := .nil) (Ξ := .nil) (sub := Fin.elim0)
+    .nil CtxEquiv.nil (fun v => v.elim0) h1 h2 (by rwa [hSubElim])
+  rwa [hSubElim, hSubElim] at h
+
+private theorem lift_eqAt_snoc {ζ : Sigs} {sig : Sig} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre} {e : Entry ζ sig}
+    {B₁ : BindingTable (E.snoc e) pre.step}
+    (hext : BindingTableExtends B B₁ (.step .refl))
+    {S₁ S₂ : RawState} (hEq : S₂.eqAt = S₁.eqAt)
+    (hOld : ∀ nEq occEq, S₁.eqAt nEq occEq →
+      ∃ ηeq : Head ζ (.inductive Eq.sig),
+        B.resolve nEq = some occEq ∧ B.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
+        (E.get ηeq).block = Eq.block) :
+    ∀ nEq occEq, S₂.eqAt nEq occEq →
+      ∃ ηeq : Head (ζ.snoc sig) (.inductive Eq.sig),
+        B₁.resolve nEq = some occEq ∧ B₁.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
+        ((E.snoc e).get ηeq).block = Eq.block := by
+  intro nEq occEq h
+  rw [hEq] at h
+  obtain ⟨ηeq, hres, hco, hblk⟩ := hOld nEq occEq h
+  refine ⟨.there ηeq, hext.resolve_mono _ _ hres, hext.coord_mono _ _ hco, ?_⟩
+  cases hget : E.get ηeq with
+  | «inductive» I =>
+    rw [hget] at hblk; dsimp only [Entry.block] at hblk; subst hblk
+    simp only [Env.get, hget, Entry.map, Entry.block, inductive_map_eq_mapHead, eq_block_mapHead]
+
+private theorem lift_quotAt_snoc {ζ : Sigs} {sig : Sig} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre} {e : Entry ζ sig}
+    {B₁ : BindingTable (E.snoc e) pre.step}
+    (hext : BindingTableExtends B B₁ (.step .refl))
+    {S₁ S₂ : RawState} (hEq : S₂.quotAt = S₁.quotAt)
+    (hOld : ∀ nQ occQ nEq occEq, S₁.quotAt nQ occQ nEq occEq →
+      ∃ ηq : Head ζ .quot,
+        B.resolve nQ = some occQ ∧ B.coord occQ = some (.quotTy ηq) ∧
+        B.resolve nEq = some occEq ∧ B.coord occEq = some (.ind (E.get ηq).eqHead ⟨0, by decide⟩)) :
+    ∀ nQ occQ nEq occEq, S₂.quotAt nQ occQ nEq occEq →
+      ∃ ηq : Head (ζ.snoc sig) .quot,
+        B₁.resolve nQ = some occQ ∧ B₁.coord occQ = some (.quotTy ηq) ∧
+        B₁.resolve nEq = some occEq ∧ B₁.coord occEq = some (.ind ((E.snoc e).get ηq).eqHead ⟨0, by decide⟩) := by
+  intro nQ occQ nEq occEq h
+  rw [hEq] at h
+  obtain ⟨ηq, h1, h2, h3, h4⟩ := hOld nQ occQ nEq occEq h
+  refine ⟨.there ηq, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2,
+    hext.resolve_mono _ _ h3, ?_⟩
+  have hco := hext.coord_mono _ _ h4
+  cases hget : E.get ηq with
+  | quot ηeq =>
+    rw [hget] at hco
+    have hMapEq : Head.map (Env.Prefix.step (E₁ := E) (entry := e) Env.Prefix.refl).sigs ηeq = .there ηeq := rfl
+    simpa only [Env.get, hget, Entry.map, Entry.eqHead, RoleCoord.map, Head.map, id_eq, hMapEq] using hco
+
+private theorem lift_quotMkAt_snoc {ζ : Sigs} {sig : Sig} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre} {e : Entry ζ sig}
+    {B₁ : BindingTable (E.snoc e) pre.step}
+    (hext : BindingTableExtends B B₁ (.step .refl))
+    {S₁ S₂ : RawState} (hEq : S₂.quotMkAt = S₁.quotMkAt)
+    (hOld : ∀ nMk occMk nQ occQ, S₁.quotMkAt nMk occMk nQ occQ →
+      ∃ ηq : Head ζ .quot,
+        B.resolve nQ = some occQ ∧ B.coord occQ = some (.quotTy ηq) ∧
+        B.resolve nMk = some occMk ∧ B.coord occMk = some (.quotMk ηq)) :
+    ∀ nMk occMk nQ occQ, S₂.quotMkAt nMk occMk nQ occQ →
+      ∃ ηq : Head (ζ.snoc sig) .quot,
+        B₁.resolve nQ = some occQ ∧ B₁.coord occQ = some (.quotTy ηq) ∧
+        B₁.resolve nMk = some occMk ∧ B₁.coord occMk = some (.quotMk ηq) := by
+  intro nMk occMk nQ occQ h
+  rw [hEq] at h
+  obtain ⟨ηq, h1, h2, h3, h4⟩ := hOld nMk occMk nQ occQ h
+  exact ⟨.there ηq, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2,
+    hext.resolve_mono _ _ h3, hext.coord_mono _ _ h4⟩
+
+private theorem lift_eqAt_snoc_keep {ζ : Sigs} {sig : Sig} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre} {e : Entry ζ sig}
+    {B₁ : BindingTable (E.snoc e) pre.step}
+    (hext : BindingTableExtends B B₁ (.step .refl))
+    {S₁ S₂ : RawState} {Keep : Occurrence → Bool} (hEq : S₂.eqAt = S₁.eqAt)
+    (hOld : ∀ nEq occEq, S₁.eqAt nEq occEq → Keep occEq = true →
+      ∃ ηeq : Head ζ (.inductive Eq.sig),
+        B.resolve nEq = some occEq ∧ B.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
+        (E.get ηeq).block = Eq.block) :
+    ∀ nEq occEq, S₂.eqAt nEq occEq → Keep occEq = true →
+      ∃ ηeq : Head (ζ.snoc sig) (.inductive Eq.sig),
+        B₁.resolve nEq = some occEq ∧ B₁.coord occEq = some (.ind ηeq ⟨0, by decide⟩) ∧
+        ((E.snoc e).get ηeq).block = Eq.block := by
+  intro nEq occEq h hk
+  rw [hEq] at h
+  obtain ⟨ηeq, hres, hco, hblk⟩ := hOld nEq occEq h hk
+  refine ⟨.there ηeq, hext.resolve_mono _ _ hres, hext.coord_mono _ _ hco, ?_⟩
+  cases hget : E.get ηeq with
+  | «inductive» I =>
+    rw [hget] at hblk; dsimp only [Entry.block] at hblk; subst hblk
+    simp only [Env.get, hget, Entry.map, Entry.block, inductive_map_eq_mapHead, eq_block_mapHead]
+
+private theorem lift_quotAt_snoc_keep {ζ : Sigs} {sig : Sig} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre} {e : Entry ζ sig}
+    {B₁ : BindingTable (E.snoc e) pre.step}
+    (hext : BindingTableExtends B B₁ (.step .refl))
+    {S₁ S₂ : RawState} {Keep : Occurrence → Bool} (hEq : S₂.quotAt = S₁.quotAt)
+    (hOld : ∀ nQ occQ nEq occEq, S₁.quotAt nQ occQ nEq occEq → Keep occQ = true →
+      ∃ ηq : Head ζ .quot,
+        B.resolve nQ = some occQ ∧ B.coord occQ = some (.quotTy ηq) ∧
+        B.resolve nEq = some occEq ∧ B.coord occEq = some (.ind (E.get ηq).eqHead ⟨0, by decide⟩)) :
+    ∀ nQ occQ nEq occEq, S₂.quotAt nQ occQ nEq occEq → Keep occQ = true →
+      ∃ ηq : Head (ζ.snoc sig) .quot,
+        B₁.resolve nQ = some occQ ∧ B₁.coord occQ = some (.quotTy ηq) ∧
+        B₁.resolve nEq = some occEq ∧ B₁.coord occEq = some (.ind ((E.snoc e).get ηq).eqHead ⟨0, by decide⟩) := by
+  intro nQ occQ nEq occEq h hk
+  rw [hEq] at h
+  obtain ⟨ηq, h1, h2, h3, h4⟩ := hOld nQ occQ nEq occEq h hk
+  refine ⟨.there ηq, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2,
+    hext.resolve_mono _ _ h3, ?_⟩
+  have hco := hext.coord_mono _ _ h4
+  cases hget : E.get ηq with
+  | quot ηeq =>
+    rw [hget] at hco
+    have hMapEq : Head.map (Env.Prefix.step (E₁ := E) (entry := e) Env.Prefix.refl).sigs ηeq = .there ηeq := rfl
+    simpa only [Env.get, hget, Entry.map, Entry.eqHead, RoleCoord.map, Head.map, id_eq, hMapEq] using hco
+
+private theorem lift_quotMkAt_snoc_keep {ζ : Sigs} {sig : Sig} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre} {e : Entry ζ sig}
+    {B₁ : BindingTable (E.snoc e) pre.step}
+    (hext : BindingTableExtends B B₁ (.step .refl))
+    {S₁ S₂ : RawState} {Keep : Occurrence → Bool} (hEq : S₂.quotMkAt = S₁.quotMkAt)
+    (hOld : ∀ nMk occMk nQ occQ, S₁.quotMkAt nMk occMk nQ occQ → Keep occMk = true →
+      ∃ ηq : Head ζ .quot,
+        B.resolve nQ = some occQ ∧ B.coord occQ = some (.quotTy ηq) ∧
+        B.resolve nMk = some occMk ∧ B.coord occMk = some (.quotMk ηq)) :
+    ∀ nMk occMk nQ occQ, S₂.quotMkAt nMk occMk nQ occQ → Keep occMk = true →
+      ∃ ηq : Head (ζ.snoc sig) .quot,
+        B₁.resolve nQ = some occQ ∧ B₁.coord occQ = some (.quotTy ηq) ∧
+        B₁.resolve nMk = some occMk ∧ B₁.coord occMk = some (.quotMk ηq) := by
+  intro nMk occMk nQ occQ h hk
+  rw [hEq] at h
+  obtain ⟨ηq, h1, h2, h3, h4⟩ := hOld nMk occMk nQ occQ h hk
+  exact ⟨.there ηq, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2,
+    hext.resolve_mono _ _ h3, hext.coord_mono _ _ h4⟩
+
+private theorem exprDenotes_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e dom cod : U32} {t : Expr ζ ps.length n}
+    (hNode : nodes e.val = some (.Pi dom cod))
+    (h : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e t) :
+    ∃ (d' : Expr ζ ps.length n) (b' : Expr ζ ps.length (n + 1)),
+      t = .forallE d' b' ∧
+      ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ dom d' ∧
+      ExprDenotes E .all B nodes srcLevels ps hnd (Ξ.snocVar d') (Leap.EndStatement.liftFree φ) cod b' := by
+  cases h with
+  | pi h1 hd hb => rw [hNode] at h1; cases h1; exact ⟨_, _, rfl, hd, hb⟩
+  | _ => simp_all
+
+private theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e cname : U32} {us : expr_ast.universe_args.UniverseArgs}
+    {t : Expr ζ ps.length n}
+    (hNode : nodes e.val = some (.Const cname us))
+    (hUs : UniverseArgs.toList us = List.nil)
+    (h : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e t) :
+    ∃ (occ : Occurrence) (rc : RoleCoord (ζ := ζ)) (t₀ : Expr ζ ps.length 0),
+      B.resolve cname = some occ ∧ B.coord occ = some rc ∧
+      denoteCoord E B rc List.nil = some t₀ ∧ t = t₀.wkClosed := by
+  cases h with
+  | const h1 hres hco hus hden =>
+    rw [hNode] at h1; cases h1
+    rw [hUs] at hus; cases hus
+    exact ⟨_, _, _, hres, hco, hden, rfl⟩
+  | _ => simp_all
+
+/-- Pure syntactic derivation of the `String.ofList : A → String` reserved-builtin obligation in
+any logical world `L₀` (full or masked) where `dNew.ty` denotes `ty₀`. -/
+private theorem strOfList_of_syntax {S₁ S₂ : RawState}
+    {W₁_cur W₂_cur : World} {L₀ : LogicalWorld}
+    {nNew : U32} {dNew : DeclInfo} {occNew : Occurrence}
+    {hndNew : dNew.params.Nodup} {hSafe : dNew.Safe}
+    {ty₀ v₀ : Expr L₀.ζ dNew.params.length 0} {lu : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀)
+    (hLnd : L₀.nodes = S₁.nodes)
+    (hSupEq : L₀.B.support = supportOf S₁.g W₁_cur L₀.B.resolve)
+    (hDeclNew : W₂_cur.decl nNew = some dNew)
+    (hWMono : ∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d)
+    (hFreshRes : L₀.B.resolve nNew = none)
+    (hFreshOcc : L₀.B.coord occNew = none)
+    (hMono : RawStepMono S₁ S₂ (· = nNew))
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort lu)
+    (hvTy : L₀.E[.nil] ⊢ v₀ : ty₀)
+    (hStr : S₂.g.resolve `String.ofList = some nNew →
+      ∃ (nStr : U32) (dStr : DeclInfo) (dom cod : U32) (us : expr_ast.universe_args.UniverseArgs),
+        S₁.W.decl nStr = some dStr ∧ dStr.Safe ∧ dStr.params = List.nil ∧ dNew.params = List.nil ∧
+        S₂.g.resolve `String = some nStr ∧
+        S₁.nodes dNew.ty.val = some (.Pi dom cod) ∧
+        S₁.nodes cod.val = some (.Const nStr us) ∧
+        UniverseArgs.toList us = List.nil) :
+    S₂.g.resolve `String.ofList = some nNew →
+    let E₁ := L₀.E.snoc (.def ty₀ v₀)
+    let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₂_cur nNew occNew
+      (.const .def dNew.params.length .here) rfl
+    ∀ ofL : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
+      litC E₁ B₁ `String.ofList List.nil = some ofL →
+      ∃ strT A : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0,
+        litC E₁ B₁ `String List.nil = some strT ∧ (E₁[.nil] ⊢ ofL : .forallE A strT.wk) := by
+  intro hgStr
+  obtain ⟨nStr, dStr, dom, cod, us, _, _, _, hParams, hgString, hPi, hConst, hUs⟩ := hStr hgStr
+  generalize hps : dNew.params = ps at hndNew ty₀ v₀ lu htyD htyTy hvTy hParams
+  subst hParams
+  dsimp only [List.length_nil] at ty₀ v₀ lu htyD htyTy hvTy ⊢
+  let E₁ := L₀.E.snoc (.def ty₀ v₀)
+  let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₂_cur nNew occNew (.const .def 0 .here) rfl
+  intro ofL hofL
+  have hext := bindingTableExtends_snocSingle L₀.B (.def ty₀ v₀) S₁.g S₂.g W₁_cur W₂_cur
+    nNew occNew (.const .def 0 .here) rfl hFreshOcc hFreshRes hSupEq
+    hMono.2.2.2.2.2.2.2.2.2.1 hWMono
+  have hSupOfL : B₁.support `String.ofList = some occNew := by
+    change supportOf S₂.g W₂_cur (fun n => if n = nNew then some occNew else L₀.B.resolve n) `String.ofList = some occNew
+    simp [supportOf, hgStr, hDeclNew, hSafe.1, hSafe.2]
+  have hCoOfL : B₁.coord occNew = some (.const .def 0 .here) := by
+    change (if occNew = occNew then _ else _) = _; simp
+  have hOfLEq : ofL = .const .here Fin.elim0 := by
+    change litC E₁ B₁ `String.ofList List.nil = some ofL at hofL
+    simp only [litC, Bind.bind, hSupOfL, hCoOfL, Option.bind_some, denoteCoord, Option.map_eq_some_iff] at hofL
+    obtain ⟨ls, _, rfl⟩ := hofL
+    congr 1; funext v; exact v.elim0
+  subst hOfLEq
+  obtain ⟨A₀, B₀, rfl, _, hCod⟩ := exprDenotes_pi_inv (hLnd ▸ hPi) htyD
+  obtain ⟨occStr, rcStr, tStr₀, hResStr, hCoStr, hDenStr, rfl⟩ := exprDenotes_const_nil_inv (hLnd ▸ hConst) hUs hCod
+  obtain ⟨dStr₁, hdStr₁, hStrSafe⟩ := hL₀.resolveSafe nStr occStr hResStr
+  have hdStr₂ := hWMono nStr dStr₁ hdStr₁
+  have hResStr₁ : B₁.resolve nStr = some occStr := hext.resolve_mono nStr occStr hResStr
+  have hCoStr₁ : B₁.coord occStr = some (rcStr.map (.step .refl)) := hext.coord_mono occStr rcStr hCoStr
+  have hDenStr₁ : denoteCoord E₁ B₁ (rcStr.map (.step .refl)) List.nil = some (Expr.map (.step .refl) tStr₀) :=
+    denoteCoord_map_env hext hDenStr
+  have hSupStr₁ : B₁.support `String = some occStr := by
+    change supportOf S₂.g W₂_cur B₁.resolve `String = some occStr
+    simp [supportOf, hgString, hdStr₂, hStrSafe.1, hStrSafe.2, hResStr₁]
+  have hLitStr : litC E₁ B₁ `String List.nil = some (Expr.map (.step .refl) tStr₀) := by
+    simp only [litC, Bind.bind, hSupStr₁, hCoStr₁, Option.bind_some]
+    exact hDenStr₁
+  refine ⟨Expr.map (.step .refl) tStr₀, Expr.map (.step .refl) A₀, hLitStr, ?_⟩
+  have hEqFin : (Fin.elim0 : Param 0 → Level 0) = Level.param := funext fun i => i.elim0
+  have hConstTy : E₁[.nil] ⊢ (.const .here Fin.elim0 : Expr _ 0 0) :
+      Expr.wkClosed (((E₁.get (.here : Head _ (.const .def 0))).constType){Fin.elim0}) :=
+    DefeqR.constDF (K := .all) (Γ := .nil) (η := .here) (ls := Fin.elim0) (l := lu) (by
+      change E₁[.nil] ⊢ ((Expr.map (.step .refl) (.forallE A₀ tStr₀.wk)){Fin.elim0}) : .sort lu
+      rw [hEqFin, Expr.instL_param]
+      exact htyTy.map (.step .refl))
+  have hInstId : Expr.wkClosed (((E₁.get (.here : Head _ (.const .def 0))).constType){(Fin.elim0 : Param 0 → Level 0)}) =
+      .forallE (Expr.map (.step .refl) A₀) (Expr.map (.step .refl) tStr₀).wk := by
+    change (Expr.map (.step .refl) (.forallE A₀ tStr₀.wk)){Fin.elim0} = _
+    rw [hEqFin, Expr.instL_param]
+    simp only [Expr.map, Expr.map_wk]
+  rwa [hInstId] at hConstTy
+
+private theorem nativeResult_lift_from_mask {W : World} {S_drop : U32 → Bool}
+    {op : nbe.NatOp} {x y : Nat} {r : CVal}
+    (h : NativeResult (maskWorld W S_drop) op x y r) :
+    NativeResult W op x y r := by
+  have hDeclSub : ∀ n d, (maskWorld W S_drop).decl n = some d → W.decl n = some d := by
+    intro n d hd; simp only [maskWorld] at hd; split at hd <;> [cases hd; exact hd]
+  have hRes : ∀ {slot : Option U32} {b : U32},
+      (maskWorld W S_drop).ReservedSafe slot b → W.ReservedSafe slot b := by
+    rintro slot b ⟨h1, d, hd, hs⟩; exact ⟨h1, d, hDeclSub b d hd, hs⟩
+  have hNm : ∀ {b : U32} {d : DeclInfo}, (maskWorld W S_drop).decl b = some d →
+      ∀ {us r}, (maskWorld W S_drop).Named b us r → W.Named b us r := by
+    intro b d hd us r hnm
+    have hdW := hDeclSub b d hd
+    simpa only [World.Named, World.ClassFits, World.cls, hd, hdW] using hnm
+  cases op <;> simp only [NativeResult] at h ⊢
+  all_goals try exact h
+  · by_cases hxy : (x == y) = true
+    · simp only [ite_eq_left hxy] at h ⊢
+      obtain ⟨b, hRS, hN⟩ := h; have ⟨_, d, hd, _⟩ := hRS
+      exact ⟨b, hRes hRS, hNm hd hN⟩
+    · simp only [ite_eq_right hxy] at h ⊢
+      obtain ⟨b, hRS, hN⟩ := h; have ⟨_, d, hd, _⟩ := hRS
+      exact ⟨b, hRes hRS, hNm hd hN⟩
+  · by_cases hxy : x ≤ y
+    · simp only [ite_eq_left hxy] at h ⊢
+      obtain ⟨b, hRS, hN⟩ := h; have ⟨_, d, hd, _⟩ := hRS
+      exact ⟨b, hRes hRS, hNm hd hN⟩
+    · simp only [ite_eq_right hxy] at h ⊢
+      obtain ⟨b, hRS, hN⟩ := h; have ⟨_, d, hd, _⟩ := hRS
+      exact ⟨b, hRes hRS, hNm hd hN⟩
+
+private theorem cRowEdge_withoutAuth {W : World} {S_drop : U32 → Bool} {nNew n m : U32}
+    (h : CRowEdge (maskWorld (W.withoutAuth nNew) S_drop) n m) :
+    CRowEdge (maskWorld W S_drop) n m := by
+  cases h with
+  | ty hd hc => exact .ty hd hc
+  | defVal hd hs hk hc => exact .defVal hd hs hk hc
+  | recRuleCtor hd hk hr => exact .recRuleCtor hd hk hr
+  | recRuleRhs hd hk hr hc => exact .recRuleRhs hd hk hr hc
+  | ctorInduct hd hk => exact .ctorInduct hd hk
+  | recInduct hd hk => exact .recInduct hd hk
+  | indCtor hd hk hc => exact .indCtor hd hk hc
+  | indAll hd hk hm => exact .indAll hd hk hm
+
+private theorem worldSubClosed_withoutAuth {W : World} {S_drop : U32 → Bool} {nNew : U32}
+    (h : WorldSubClosed (maskWorld W S_drop) W S_drop) :
+    WorldSubClosed (maskWorld (W.withoutAuth nNew) S_drop) (W.withoutAuth nNew) S_drop where
+  node_eq := h.node_eq
+  srcLevel_eq := h.srcLevel_eq
+  level_eq := h.level_eq
+  known_eq := h.known_eq
+  natOp_eq := h.natOp_eq
+  authorized_eq := rfl
+  decl_clean := h.decl_clean
+  decl_new := h.decl_new
+  row_closed n d m hd hce := h.row_closed n d m hd (cRowEdge_withoutAuth hce)
+  decl_ty_clean n d hd := h.decl_ty_clean n d hd
+  decl_def_clean n d val hints hd hs hk := h.decl_def_clean n d val hints hd hs hk
+  decl_rec_clean n d np ni nm nmin rules k ind r hd hk hr :=
+    h.decl_rec_clean n d np ni nm nmin rules k ind r hd hk hr
+
+private theorem genKnownMatch_withoutAuth {W : World} {g : GenContextC} {nNew : U32}
+    (h : GenKnownMatch W g) : GenKnownMatch (W.withoutAuth nNew) g :=
+  ⟨h.nat, h.nat_zero, h.nat_succ, h.string, h.string_of_list, h.char_, h.char_of_nat,
+   h.list, h.list_nil, h.list_cons, h.bool_true, h.bool_false, h.eager_reduce, h.and_⟩
+
+private theorem cleanTerm_false (W : World) (e : U32) : CleanTerm W (fun _ => false) (fun _ => True) e :=
+  ⟨fun _ _ => rfl, fun _ _ => trivial,
+   fun _ => ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
+     fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩⟩
+
+mutual
+private theorem cleanVal_false (W : World) :
+    ∀ v : CVal, CleanVal W (fun _ => false) (fun _ => True) v
+  | .neutral h args => ⟨cleanHead_false W h, cleanSpine_false W args⟩
+  | .lam d (.mk _ cs) b =>
+    ⟨cleanTerm_false W d, cleanTerm_false W b,
+     cleanCells_false W _ 0 cs, cleanCells_false W _ 0 cs⟩
+  | .pi d (.mk _ cs) b =>
+    ⟨cleanTerm_false W d, cleanTerm_false W b,
+     cleanCells_false W _ 0 cs, cleanCells_false W _ 0 cs⟩
+  | .lamType d (.mk _ cs) b =>
+    ⟨cleanVal_false W d, cleanTerm_false W b, cleanCells_false W _ 0 cs⟩
+  | .sort _ => trivial
+  | .nat _ => trivial
+  | .str _ =>
+    ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
+     fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+  | .unused => trivial
+
+private theorem cleanHead_false (W : World) :
+    ∀ h : CHead, CleanHead W (fun _ => false) (fun _ => True) h
+  | .rigid _ ty => cleanVal_false W ty
+  | .loc _ _ ty _val => ⟨trivial, cleanVal_false W ty, fun e _ => cleanTerm_false W e⟩
+  | .const _ _ _ => rfl
+  | .proj _ _ recv => ⟨rfl, cleanVal_false W recv⟩
+
+private theorem cleanSpine_false (W : World) :
+    ∀ sp : List CVal, CleanSpine W (fun _ => false) (fun _ => True) sp
+  | List.nil => trivial
+  | a :: rest => ⟨cleanVal_false W a, cleanSpine_false W rest⟩
+
+private theorem cleanCells_false (W : World) (P : Nat → Prop) (k : Nat) :
+    ∀ cs : List (Option CVal), CleanCellsFor W (fun _ => false) (fun _ => True) P k cs
+  | List.nil => trivial
+  | none :: rest => cleanCells_false W P (k + 1) rest
+  | some a :: rest => ⟨fun _ => cleanVal_false W a, cleanCells_false W P (k + 1) rest⟩
+end
+
+mutual
+private theorem maskVal_false_eq (W : World) :
+    ∀ v : CVal, maskVal W (fun _ => false) (fun _ => True) v = v
+  | .neutral h args => by simp [maskVal, maskHead_false_eq W h, maskSpine_false_eq W args]
+  | .lam d (.mk s cs) b => by simp [maskVal, maskEnv, maskCells_false_eq W cs]
+  | .pi d (.mk s cs) b => by simp [maskVal, maskEnv, maskCells_false_eq W cs]
+  | .lamType d (.mk s cs) b => by simp [maskVal, maskEnv, maskVal_false_eq W d, maskCells_false_eq W cs]
+  | .sort _ => rfl
+  | .nat _ => rfl
+  | .str _ => rfl
+  | .unused => rfl
+
+private theorem maskHead_false_eq (W : World) :
+    ∀ h : CHead, maskHead W (fun _ => false) (fun _ => True) h = h
+  | .rigid _ ty => by simp [maskHead, maskVal_false_eq W ty]
+  | .loc _ _ ty _ => by simp [maskHead, maskVal_false_eq W ty]
+  | .const _ _ _ => rfl
+  | .proj _ _ recv => by simp [maskHead, maskVal_false_eq W recv]
+
+private theorem maskSpine_false_eq (W : World) :
+    ∀ sp : List CVal, maskSpine W (fun _ => false) (fun _ => True) sp = sp
+  | List.nil => rfl
+  | a :: rest => by simp [maskSpine, maskVal_false_eq W a, maskSpine_false_eq W rest]
+
+private theorem maskCells_false_eq (W : World) :
+    ∀ cs : List (Option CVal), maskCells W (fun _ => false) (fun _ => True) cs = cs
+  | List.nil => rfl
+  | none :: rest => by simp [maskCells, maskCells_false_eq W rest]
+  | some a :: rest => by simp [maskCells, cleanVal_false W a, maskVal_false_eq W a, maskCells_false_eq W rest]
+end
+
+private theorem maskEnv_false_eq (W : World) (σ : CEnv) :
+    maskEnv W (fun _ => false) (fun _ => True) σ = σ := by
+  cases σ with | mk s cs => simp [maskEnv, maskCells_false_eq W cs]
+
+private theorem maskCtx_false_eq (W : World) (Δ : Ctx) :
+    maskCtx W (fun _ => false) (fun _ => True) Δ = Δ := by
+  cases Δ with
+  | mk d ps sc uns part loc ctx =>
+    simp only [maskCtx, Ctx.mk.injEq, true_and, and_true]
+    funext lid
+    cases h : loc lid with
+    | none => rfl
+    | some l =>
+      cases l with
+      | mk idx ty val =>
+        simp [maskLocal, maskVal_false_eq W ty]
+
+/-- Direct full-world `IndOpenCertSound` at `S_drop = fun _ => false` (no strengthening needed). -/
+private theorem indOpenCertSound_full {W : World} {g : GenContextC} {L₀ : LogicalWorld}
+    (hAg : WorldAgreesC W g (fun _ => True) L₀) (c : IndOpenCert W) :
+    IndOpenCertSound W (fun _ => false) L₀ c := by
+  intro hps hunsL n k Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc hfm hRep
+  rw [maskCtx_false_eq] at hLoc
+  rw [maskEnv_false_eq] at hRep
+  rw [maskVal_false_eq]
+  have hM : MotiveInferFull W g c.Δ c.σ c.e c.τ := derives_sound hAg.knownMatch c.hInf
+  obtain ⟨hτB, e', T', hden, hpt, hTRep, heT, huniq⟩ :=
+    hM.2 c.huns L₀ (hAg.of_sub (fun _ _ => trivial)) hps hunsL c.d Γ ρ Ξ φ sub
+      hΓ hctx hsub hβ hLoc c.hσB c.hσNoSub hfm hRep
+  exact ⟨cleanVal_false W c.τ, hτB, e', T', hden, hpt, hTRep, heT, huniq⟩
+
+/-- Strengthens any open-frame `IndOpenCert W` to `IndOpenCertSound W₀ S_drop L₀ c` via
+`stage1_strengthen_infer_full_cond`. -/
+private theorem indOpenCertSound_of_clean {W W₀ : World} {S_drop : U32 → Bool}
+    {g : GenContextC} {L₀ : LogicalWorld}
+    (hSub : WorldSubClosed W₀ W S_drop)
+    (hAg : WorldAgreesC W₀ g (fun _ => True) L₀)
+    {c : IndOpenCert W} (hCl : IndOpenCertClean W₀ S_drop c) :
+    IndOpenCertSound W₀ S_drop L₀ c :=
+  fun hps hunsL _ _ Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc hfm hRep =>
+    stage1_strengthen_infer_full_cond hSub hCl.1 hCl.2.1 hCl.2.2.1 hCl.2.2.2.1
+      hAg.knownMatch c.hInf hCl.2.2.2.2 c.huns L₀ (hAg.of_sub (fun _ _ => trivial))
+      hps hunsL c.d Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc c.hσB c.hσNoSub hfm hRep
+
+/-- Non-circular derivation of the `nativeSound` obligation for a newly authorized `Nat` op
+definition `nNew`: when masked, strengthens `Derives (S₂.W.withoutAuth nNew) Δn (.conv ...)` into
+`maskWorld (S₂.W.withoutAuth nNew) S_drop₂` via `derives_strengthen_cond`; then applies
+`derives_sound` (`MotiveConv`) against the already-constructed `WorldAgreesC` for
+`W₂_cur.withoutAuth nNew`. -/
+private theorem nativeSound_of_derives_conv {S₁ S₂ : RawState}
+    {S_drop₂ : U32 → Bool} {W₁_cur : World} {L₀ : LogicalWorld}
+    {nNew : U32} {dNew : DeclInfo} {occNew : Occurrence}
+    {hndNew : dNew.params.Nodup}
+    {ty₀ v₀ : Expr L₀.ζ dNew.params.length 0} {lu : Level dNew.params.length}
+    (hL₀ : WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀)
+    (hLnd : L₀.nodes = S₁.nodes)
+    (hSupEq : L₀.B.support = supportOf S₁.g W₁_cur L₀.B.resolve)
+    (hDropNew : S_drop₂ nNew = false)
+    (hWMono : ∀ n d, W₁_cur.decl n = some d → (maskWorld S₂.W S_drop₂).decl n = some d)
+    (hFreshRes : L₀.B.resolve nNew = none)
+    (hFreshOcc : L₀.B.coord occNew = none)
+    (hMono : RawStepMono S₁ S₂ (· = nNew))
+    (hSubOrFull : S_drop₂ = (fun _ => false) ∨
+      (WorldSubClosed (maskWorld S₂.W S_drop₂) S₂.W S_drop₂ ∧
+       (S₂.W.authorized nNew → KnownClean (maskWorld S₂.W S_drop₂) S_drop₂)))
+    (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀)
+    (htyTy : L₀.E[.nil] ⊢ ty₀ : .sort lu)
+    (hvTy : L₀.E[.nil] ⊢ v₀ : ty₀)
+    (hAgNoAuth : WorldAgreesC ((maskWorld S₂.W S_drop₂).withoutAuth nNew) S₂.g (fun _ => True)
+      (LogicalWorld.mk _ (L₀.E.snoc (.def ty₀ v₀)) (.snoc L₀.hE (.def ⟨lu, htyTy⟩ hvTy))
+        L₀.pre.step
+        (extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g (maskWorld S₂.W S_drop₂) nNew occNew
+          (.const .def dNew.params.length .here) rfl)
+        S₂.nodes S₂.srcLevels List.nil .nil false false))
+    (hNatAuth : S₂.W.authorized nNew →
+      ∃ op, S₂.W.natOp nNew = some op ∧
+        dNew.params = List.nil ∧
+        (∃ (dom₁ cod₁ dom₂ cod₂ nNat nRet : U32) (dNat dRet : DeclInfo)
+           (us₁ us₂ us₃ : expr_ast.universe_args.UniverseArgs),
+           S₁.W.decl nNat = some dNat ∧ dNat.Safe ∧ dNat.params = List.nil ∧
+           S₁.W.decl nRet = some dRet ∧ dRet.Safe ∧ dRet.params = List.nil ∧
+           S₂.g.resolve `Nat = some nNat ∧
+           (if natOpReturnsBool op then S₂.g.resolve `Bool = some nRet else nRet = nNat) ∧
+           S₁.nodes dNew.ty.val = some (.Pi dom₁ cod₁) ∧
+           S₁.nodes dom₁.val = some (.Const nNat us₁) ∧ UniverseArgs.toList us₁ = List.nil ∧
+           S₁.nodes cod₁.val = some (.Pi dom₂ cod₂) ∧
+           S₁.nodes dom₂.val = some (.Const nNat us₂) ∧ UniverseArgs.toList us₂ = List.nil ∧
+           S₁.nodes cod₂.val = some (.Const nRet us₃) ∧ UniverseArgs.toList us₃ = List.nil) ∧
+        (∀ x y r, NativeResult S₂.W op x y r →
+          ∃ Δn : Ctx, NoLocals Δn ∧ Δn.unsafe_ = false ∧ Δn.params = List.nil ∧
+            Derives (S₂.W.withoutAuth nNew) Δn
+              (.conv (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) r))) :
+    ∀ op x y r,
+      (maskWorld S₂.W S_drop₂).natOp nNew = some op →
+      (maskWorld S₂.W S_drop₂).authorized nNew →
+      NativeResult (maskWorld S₂.W S_drop₂) op x y r →
+      let E₁ := L₀.E.snoc (.def ty₀ v₀)
+      let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g (maskWorld S₂.W S_drop₂) nNew occNew
+        (.const .def dNew.params.length .here) rfl
+      ∃ (h' a' b' T r' : Expr (L₀.ζ.snoc (.const .def dNew.params.length)) 0 0),
+        denoteCoord E₁ B₁ (.const .def dNew.params.length .here) List.nil = some h' ∧
+        litN E₁ B₁ x = some a' ∧ litN E₁ B₁ y = some b' ∧
+        (∀ z, r = .nat z → litN E₁ B₁ z = some r') ∧
+        (∀ bname cls, r = .neutral (.const bname List.nil cls) List.nil →
+          ∃ bocc brc, B₁.resolve bname = some bocc ∧ B₁.coord bocc = some brc ∧
+            denoteCoord E₁ B₁ brc List.nil = some r') ∧
+        (E₁[.nil] ⊢ .app (.app h' a') b' ≡ r' : T) := by
+  intro op x y r hop hauth hNR
+  have hauth₂ : S₂.W.authorized nNew := hauth
+  obtain ⟨op₀, hop₀, hParams, hSyn, hConvAll⟩ := hNatAuth hauth₂
+  have hopEq : op₀ = op := by
+    have h1 : S₂.W.natOp nNew = some op := hop
+    rw [hop₀] at h1; exact Option.some.inj h1
+  subst hopEq
+  obtain ⟨dom₁, cod₁, dom₂, cod₂, nNat, nRet, dNat, dRet, us₁, us₂, us₃,
+    _, _, _, _, _, _, hgNat, hgRet, hPi1, hDom1, hUs1, hPi2, hDom2, hUs2, hCod2, hUs3⟩ := hSyn
+  have hNRfull : NativeResult S₂.W op₀ x y r := nativeResult_lift_from_mask hNR
+  obtain ⟨Δn, hnlN, hunsN, hΔpsN, hDerConv⟩ := hConvAll x y r hNRfull
+  generalize hps : dNew.params = ps at hndNew ty₀ v₀ lu htyD htyTy hvTy hAgNoAuth hParams
+  subst hParams
+  dsimp only [List.length_nil] at ty₀ v₀ lu htyD htyTy hvTy hAgNoAuth ⊢
+  let W₂_cur := maskWorld S₂.W S_drop₂
+  let W₂_noAuth := W₂_cur.withoutAuth nNew
+  let E₁ := L₀.E.snoc (.def ty₀ v₀)
+  let hE₁ : EnvWF E₁ := .snoc L₀.hE (.def ⟨lu, htyTy⟩ hvTy)
+  let B₁ := extendBindingSnocSingle L₀.B (.def ty₀ v₀) S₂.g W₂_cur nNew occNew (.const .def 0 .here) rfl
+  let L₁ := LogicalWorld.mk _ E₁ hE₁ L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
+  have hext := bindingTableExtends_snocSingle L₀.B (.def ty₀ v₀) S₁.g S₂.g W₁_cur W₂_cur
+    nNew occNew (.const .def 0 .here) rfl hFreshOcc hFreshRes hSupEq
+    hMono.2.2.2.2.2.2.2.2.2.1 hWMono
+  -- Invert `dNew.ty` = `Nat → Nat → Ret` from `htyD`:
+  have hTyShape : ∃ (natT₀ retT₀ : Expr L₀.ζ 0 0),
+      ty₀ = .forallE natT₀ (.forallE natT₀.wk retT₀.wk.wk) ∧
+      litC E₁ B₁ `Nat List.nil = some (natT₀.map (.step .refl)) ∧
+      (if natOpReturnsBool op₀ then litC E₁ B₁ `Bool List.nil = some (retT₀.map (.step .refl))
+       else retT₀ = natT₀) := by
+    obtain ⟨natT₀, c1', rfl, hD1, hC1⟩ := exprDenotes_pi_inv (hLnd ▸ hPi1) htyD
+    obtain ⟨occN1, rcN1, natT₁, hResNat1, hCoNat1, hDenNat1, hd1Eq⟩ := exprDenotes_const_nil_inv (hLnd ▸ hDom1) hUs1 hD1
+    have hd1 : natT₀ = natT₁ := hd1Eq
+    subst hd1
+    obtain ⟨d2', c2', rfl, hD2, hC2⟩ := exprDenotes_pi_inv (hLnd ▸ hPi2) hC1
+    obtain ⟨occN2, rcN2, natT₂, hResNat2, hCoNat2, hDenNat2, rfl⟩ := exprDenotes_const_nil_inv (hLnd ▸ hDom2) hUs2 hD2
+    obtain ⟨occR, rcR, retT₀, hResRet, hCoRet, hDenRet, rfl⟩ := exprDenotes_const_nil_inv (hLnd ▸ hCod2) hUs3 hC2
+    rw [hResNat1] at hResNat2; cases hResNat2
+    rw [hCoNat1] at hCoNat2; cases hCoNat2
+    have hNatEq : natT₂ = natT₀ := Option.some.inj (hDenNat2.symm.trans hDenNat1)
+    obtain ⟨dN1, hdN1, hsN1⟩ := hL₀.resolveSafe nNat occN1 hResNat1
+    have hdN2 : W₂_cur.decl nNat = some dN1 := hWMono nNat dN1 hdN1
+    have hResN1' : B₁.resolve nNat = some occN1 := hext.resolve_mono nNat occN1 hResNat1
+    have hCoN1' : B₁.coord occN1 = some (rcN1.map (.step .refl)) := hext.coord_mono occN1 rcN1 hCoNat1
+    have hDenN1' : denoteCoord E₁ B₁ (rcN1.map (.step .refl)) List.nil = some (Expr.map (.step .refl) natT₀) :=
+      denoteCoord_map_env hext hDenNat1
+    have hSupNat : B₁.support `Nat = some occN1 := by
+      change supportOf S₂.g W₂_cur B₁.resolve `Nat = some occN1
+      simp [supportOf, hgNat, hdN2, hsN1.1, hsN1.2, hResN1']
+    have hLitNat : litC E₁ B₁ `Nat List.nil = some (Expr.map (.step .refl) natT₀) := by
+      simp only [litC, Bind.bind, hSupNat, hCoN1', Option.bind_some]
+      exact hDenN1'
+    refine ⟨natT₀, retT₀, by rw [hNatEq]; rfl, hLitNat, ?_⟩
+    split
+    · next hbool =>
+      simp only [hbool, ↓reduceIte] at hgRet
+      obtain ⟨dR1, hdR1, hsR1⟩ := hL₀.resolveSafe nRet occR hResRet
+      have hdR2 : W₂_cur.decl nRet = some dR1 := hWMono nRet dR1 hdR1
+      have hResR1' : B₁.resolve nRet = some occR := hext.resolve_mono nRet occR hResRet
+      have hCoR1' : B₁.coord occR = some (rcR.map (.step .refl)) := hext.coord_mono occR rcR hCoRet
+      have hDenR1' : denoteCoord E₁ B₁ (rcR.map (.step .refl)) List.nil = some (Expr.map (.step .refl) retT₀) :=
+        denoteCoord_map_env hext hDenRet
+      have hSupBool : B₁.support `Bool = some occR := by
+        change supportOf S₂.g W₂_cur B₁.resolve `Bool = some occR
+        simp [supportOf, hgRet, hdR2, hsR1.1, hsR1.2, hResR1']
+      simp only [litC, Bind.bind, hSupBool, hCoR1', Option.bind_some]
+      exact hDenR1'
+    · next hnb =>
+      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hgRet
+      subst hgRet
+      rw [hResNat1] at hResRet; cases hResRet
+      rw [hCoNat1] at hCoRet; cases hCoRet
+      rw [hDenNat1] at hDenRet; cases hDenRet
+      rfl
+  obtain ⟨natT₀, retT₀, hTyEq, hLitNat, hLitRet⟩ := hTyShape
+  let natT : Expr (L₀.ζ.snoc (.const .def 0)) 0 0 := Expr.map (.step .refl) natT₀
+  let retT : Expr (L₀.ζ.snoc (.const .def 0)) 0 0 := Expr.map (.step .refl) retT₀
+  let h' : Expr (L₀.ζ.snoc (.const .def 0)) 0 0 := .const .here Fin.elim0
+  have hDenH : denoteCoord E₁ B₁ (.const .def 0 .here) List.nil = some h' := by
+    simp only [denoteCoord, Option.map_eq_some_iff]
+    exact ⟨Fin.elim0, by unfold listToFinFun; simp; funext i; exact i.elim0, rfl⟩
+  have hTyH : E₁[.nil] ⊢ h' : .forallE natT (.forallE natT.wk retT.wk.wk) := by
+    have hEqFin : (Fin.elim0 : Param 0 → Level 0) = Level.param := funext fun i => i.elim0
+    have hConstTy : E₁[.nil] ⊢ h' :
+        Expr.wkClosed (((E₁.get (.here : Head _ (.const .def 0))).constType){(Fin.elim0 : Param 0 → Level 0)}) :=
+      DefeqR.constDF (K := .all) (Γ := .nil) (η := .here) (ls := Fin.elim0) (l := lu) (by
+        change E₁[.nil] ⊢ ((Expr.map (.step .refl) ty₀){Fin.elim0}) : .sort lu
+        rw [hEqFin, Expr.instL_param]
+        exact htyTy.map (.step .refl))
+    have hInstId : Expr.wkClosed (((E₁.get (.here : Head _ (.const .def 0))).constType){(Fin.elim0 : Param 0 → Level 0)}) =
+        .forallE natT (.forallE natT.wk retT.wk.wk) := by
+      change (Expr.map (.step .refl) ty₀){Fin.elim0} = _
+      rw [hEqFin, Expr.instL_param, hTyEq]
+      simp only [Expr.map, Expr.map_wk, natT, retT]
+    rwa [hInstId] at hConstTy
+  -- Obtain `nat_ok` literals for `x` and `y` in `E₁`:
+  have hNatSafeW2 : ∃ dN, W₂_noAuth.decl nNat = some dN ∧ dN.Safe := by
+    simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hLitNat
+    obtain ⟨_, ⟨occN, hsupN, _⟩, _⟩ := hLitNat
+    change supportOf S₂.g W₂_cur B₁.resolve `Nat = some occN at hsupN
+    cases hd : W₂_cur.decl nNat with
+    | none => simp [supportOf, hgNat, hd] at hsupN
+    | some dN =>
+      simp only [supportOf, hgNat, hd] at hsupN
+      by_cases hs : dN.unsafe_ = false ∧ dN.partial_ = false
+      · exact ⟨dN, hd, hs⟩
+      · simp [hs] at hsupN
+  obtain ⟨dN2, hdN2, hsN2⟩ := hNatSafeW2
+  obtain ⟨natT₁, hLitNat₁, hNatLitAll⟩ := hAgNoAuth.reservedBuiltins.1 nNat dN2 hgNat hdN2 hsN2
+  rw [hLitNat] at hLitNat₁; cases hLitNat₁
+  obtain ⟨a', haLit, haTy⟩ := hNatLitAll x
+  obtain ⟨b', hbLit, hbTy⟩ := hNatLitAll y
+  -- Type `.app (.app h' a') b' : retT`:
+  have hAppTy : E₁[.nil] ⊢ .app (.app h' a') b' : retT := by
+    obtain ⟨_, hForall1⟩ := hTyH.regular
+    obtain ⟨⟨_, hNatSort⟩, ⟨_, hCod1Sort⟩⟩ := hForall1.forallE_inv
+    have hApp1 : E₁[.nil] ⊢ .app h' a' : .forallE natT retT.wk := by
+      have h1 := DefeqR.appDF hNatSort hCod1Sort hTyH haTy (hCod1Sort.inst_congr haTy)
+      have hInst : (Expr.forallE natT.wk retT.wk.wk).inst a' = .forallE natT retT.wk := by
+        simp only [Expr.inst, Expr.subst, Expr.wk_subst_lift]
+        exact congrArg₂ Expr.forallE (Expr.inst_wk natT a') (congrArg Expr.wk (Expr.inst_wk retT a'))
+      rwa [hInst] at h1
+    obtain ⟨_, hForall2⟩ := hApp1.regular
+    obtain ⟨⟨_, hNatSort2⟩, ⟨_, hCod2Sort⟩⟩ := hForall2.forallE_inv
+    have hApp2 := DefeqR.appDF hNatSort2 hCod2Sort hApp1 hbTy (hCod2Sort.inst_congr hbTy)
+    simpa [Expr.inst_wk] using hApp2
+  -- Obtain `r'`, `RepC`, and typing of `r'` from `hNR`:
+  let RGoal : Prop :=
+    ∃ (r' Tr : Expr (L₀.ζ.snoc (.const .def 0)) 0 0),
+      (∀ z, r = .nat z → litN E₁ B₁ z = some r') ∧
+      (∀ bname cls, r = .neutral (.const bname List.nil cls) List.nil →
+        ∃ bocc brc, B₁.resolve bname = some bocc ∧ B₁.coord bocc = some brc ∧
+          denoteCoord E₁ B₁ brc List.nil = some r') ∧
+      RepC W₂_noAuth L₁ .nil VarMap.empty r r' ∧
+      (E₁[.nil] ⊢ r' : Tr) ∧
+      r.Below 0 ∧
+      CleanVal W₂_noAuth S_drop₂ (fun _ => True) r ∧
+      maskVal W₂_noAuth S_drop₂ (fun _ => True) r = r
+  have hRData : RGoal := by
+    have hNatCase : ∀ z, r = .nat z → RGoal := fun z hr => by
+      subst hr
+      obtain ⟨r', hrLit, hrTy⟩ := hNatLitAll z
+      refine ⟨r', natT, (fun z' hz' => by cases hz'; exact hrLit),
+        (fun _ _ h => by cases h), RepC.nat hrLit, hrTy, CVal.Below.nat, trivial, rfl⟩
+    -- Handle `Bool` result cases cleanly via `bool_ok`:
+    have hBoolDirect : ∀ (sp : Lean.Name) (b : U32) (cls : nbe.Class),
+        S₂.g.resolve sp = some b →
+        (sp = `Bool.true ∨ sp = `Bool.false) →
+        W₂_cur.ReservedSafe (S₂.g.resolve sp) b →
+        litC E₁ B₁ `Bool List.nil = some retT →
+        r = .neutral (.const b List.nil cls) List.nil → RGoal := fun sp b cls hgb hsp hRSb hBoolRet hr => by
+      obtain ⟨_, db, hdb, hsb⟩ := hRSb
+      subst hr
+      have hDropB : S_drop₂ b = false := by
+        cases hsb' : S_drop₂ b with
+        | false => rfl
+        | true => simp [W₂_cur, maskWorld, hsb'] at hdb
+      obtain ⟨bocc, hresB⟩ := hAgNoAuth.resolvesSafeFoot b db (.ofKey trivial) hdb hsb
+      obtain ⟨brc, _, _, _, hcoB, _⟩ := hAgNoAuth.declSound b db bocc hdb hresB
+      have hresB' : B₁.resolve b = some bocc := hresB
+      have hcoB' : B₁.coord bocc = some brc := hcoB
+      have hSupB : B₁.support sp = some bocc := by
+        change supportOf S₂.g W₂_cur B₁.resolve sp = some bocc
+        simp [supportOf, hgb, hdb, hsb.1, hsb.2, hresB']
+      simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hBoolRet
+      obtain ⟨_, ⟨occBool, hsupBool, _⟩, _⟩ := hBoolRet
+      change supportOf S₂.g W₂_cur B₁.resolve `Bool = some occBool at hsupBool
+      cases hgBool : S₂.g.resolve `Bool with
+      | none => simp [supportOf, hgBool] at hsupBool
+      | some nBool =>
+        cases hdBool : W₂_cur.decl nBool with
+        | none => simp [supportOf, hgBool, hdBool] at hsupBool
+        | some dBool =>
+          simp only [supportOf, hgBool, hdBool] at hsupBool
+          by_cases hsBool : dBool.unsafe_ = false ∧ dBool.partial_ = false
+          · obtain ⟨boolT, bt, bf, _, hbt, hbf, hbtTy, hbfTy⟩ :=
+              hAgNoAuth.reservedBuiltins.2.2.2.1 nBool dBool hgBool hdBool hsBool
+            have hbt' : litC E₁ B₁ `Bool.true List.nil = some bt := hbt
+            have hbf' : litC E₁ B₁ `Bool.false List.nil = some bf := hbf
+            rcases hsp with rfl | rfl
+            · simp only [litC, Bind.bind, hSupB, hcoB', Option.bind_some] at hbt'
+              refine ⟨bt, boolT, (fun _ h => by cases h),
+                (fun bn c h => by cases h; exact ⟨bocc, brc, hresB', hcoB', hbt'⟩),
+                RepC.neutral (args' := List.nil) (CHeadRep.const hresB' hcoB' .nil hbt') rfl (fun _ hi => by cases hi),
+                hbtTy, CVal.Below.neutral CHead.Below.const (fun _ hi => by cases hi),
+                ⟨hDropB, trivial⟩, rfl⟩
+            · simp only [litC, Bind.bind, hSupB, hcoB', Option.bind_some] at hbf'
+              refine ⟨bf, boolT, (fun _ h => by cases h),
+                (fun bn c h => by cases h; exact ⟨bocc, brc, hresB', hcoB', hbf'⟩),
+                RepC.neutral (args' := List.nil) (CHeadRep.const hresB' hcoB' .nil hbf') rfl (fun _ hi => by cases hi),
+                hbfTy, CVal.Below.neutral CHead.Below.const (fun _ hi => by cases hi),
+                ⟨hDropB, trivial⟩, rfl⟩
+          · simp [hsBool] at hsupBool
+    cases op₀ <;> simp only [NativeResult, natOpReturnsBool, ↓reduceIte, Bool.false_eq_true] at hNR hLitRet
+    all_goals try exact hNatCase _ hNR
+    · by_cases hxy : (x == y) = true
+      · simp only [ite_eq_left hxy] at hNR
+        obtain ⟨b, hRS, hN⟩ := hNR
+        have hkm₂ := hMono.2.2.2.2.2.2.2.2.1
+        obtain ⟨cls, _, rfl⟩ := hN
+        exact hBoolDirect `Bool.true b cls (hkm₂.bool_true.symm.trans hRS.1) (.inl rfl)
+          (by rwa [← hkm₂.bool_true]) hLitRet rfl
+      · simp only [ite_eq_right hxy] at hNR
+        obtain ⟨b, hRS, hN⟩ := hNR
+        have hkm₂ := hMono.2.2.2.2.2.2.2.2.1
+        obtain ⟨cls, _, rfl⟩ := hN
+        exact hBoolDirect `Bool.false b cls (hkm₂.bool_false.symm.trans hRS.1) (.inr rfl)
+          (by rwa [← hkm₂.bool_false]) hLitRet rfl
+    · by_cases hxy : x ≤ y
+      · simp only [ite_eq_left hxy] at hNR
+        obtain ⟨b, hRS, hN⟩ := hNR
+        have hkm₂ := hMono.2.2.2.2.2.2.2.2.1
+        obtain ⟨cls, _, rfl⟩ := hN
+        exact hBoolDirect `Bool.true b cls (hkm₂.bool_true.symm.trans hRS.1) (.inl rfl)
+          (by rwa [← hkm₂.bool_true]) hLitRet rfl
+      · simp only [ite_eq_right hxy] at hNR
+        obtain ⟨b, hRS, hN⟩ := hNR
+        have hkm₂ := hMono.2.2.2.2.2.2.2.2.1
+        obtain ⟨cls, _, rfl⟩ := hN
+        exact hBoolDirect `Bool.false b cls (hkm₂.bool_false.symm.trans hRS.1) (.inr rfl)
+          (by rwa [← hkm₂.bool_false]) hLitRet rfl
+  obtain ⟨r', Tr, hrNat, hrBool, hrRep, hrTy, hrB, hrClean, hrMask⟩ := hRData
+  -- Obtain `hDerConv'` in `W₂_noAuth` (directly if `S_drop₂ = fun _ => false`, or via
+  -- `derives_strengthen_cond` when masked):
+  have hDerConv' : Derives W₂_noAuth Δn
+      (.conv (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) r) := by
+    rcases hSubOrFull with rfl | ⟨hSubW₂, hKnownClean₂⟩
+    · simpa only [W₂_noAuth, W₂_cur, maskWorld_false] using hDerConv
+    · have hSubNoAuth : WorldSubClosed W₂_noAuth (S₂.W.withoutAuth nNew) S_drop₂ :=
+        worldSubClosed_withoutAuth hSubW₂
+      have hLocSub : LocalsSubClosed W₂_noAuth S_drop₂ (fun _ => True) Δn Δn :=
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl,
+         (fun lid l hl _ => by rw [hnlN lid] at hl; cases hl),
+         (fun lid l hl _ => by rw [hnlN lid] at hl; cases hl),
+         (fun lid l _ hl _ _ => by rw [hnlN lid] at hl; cases hl)⟩
+      have hCleanIn : CleanInputs W₂_noAuth S_drop₂ (fun _ => True)
+          (.conv (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) r) :=
+        ⟨⟨hDropNew, trivial, trivial, trivial⟩, hrClean⟩
+      have hKnownNoAuth : KnownClean W₂_noAuth S_drop₂ := hKnownClean₂ hauth₂
+      have hD := (derives_strengthen_cond hSubNoAuth hDerConv hLocSub hCleanIn (.inl hKnownNoAuth)).2
+      have hMaskLhs : maskVal W₂_noAuth S_drop₂ (fun _ => True)
+          (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) =
+          .neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil)) := rfl
+      simpa only [maskForm, hMaskLhs, hrMask] using hD
+  -- Apply `derives_sound` (`MotiveConv`) at `L₁`!
+  have hMC : MotiveConv W₂_noAuth S₂.g Δn (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) r :=
+    derives_sound hAgNoAuth.knownMatch hDerConv'
+  have hLhsRep : RepC W₂_noAuth L₁ .nil VarMap.empty
+      (.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))) (.app (.app h' a') b') := by
+    have hResNew₁ : B₁.resolve nNew = some occNew := by
+      change (if nNew = nNew then some occNew else _) = _
+      simp
+    have hCoNew₁ : B₁.coord occNew = some (.const .def 0 .here) := by
+      change (if occNew = occNew then _ else _) = _
+      simp
+    have hHeadRep : CHeadRep W₂_noAuth L₁ .nil VarMap.empty (.const nNew List.nil .Definition) h' :=
+      CHeadRep.const hResNew₁ hCoNew₁ .nil hDenH
+    refine RepC.neutral (args' := List.cons a' (List.cons b' List.nil)) hHeadRep rfl (fun i hi => ?_)
+    match i with
+    | 0 => exact RepC.nat haLit
+    | 1 => exact RepC.nat hbLit
+    | _ + 2 => simp at hi
+  have hLhsB : (CVal.neutral (.const nNew List.nil .Definition) (List.cons (.nat x) (List.cons (.nat y) List.nil))).Below 0 :=
+    CVal.Below.neutral CHead.Below.const (fun v hv => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl <;> exact CVal.Below.nat)
+  have hConvEq : E₁[.nil] ⊢ .app (.app h' a') b' ≡ r' : retT :=
+    hMC L₁ (hAgNoAuth.of_sub (fun _ _ => trivial)) 0 .nil VarMap.empty
+      (.app (.app h' a') b') r' retT Tr .nil (fun _ h => (h rfl).elim)
+      (fun lid l _ hl => by rw [hnlN lid] at hl; cases hl) hLhsB hrB hLhsRep hrRep hAppTy hrTy
+  exact ⟨h', a', b', retT, r', hDenH, haLit, hbLit, hrNat, hrBool, hConvEq⟩
+
 end StepHelpers
 
 /-! ### 6. Step Combinators & Theorem II.A (`footprint_structural_restriction`) -/
@@ -2754,6 +3888,17 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       (LogicalWorld.mk _ (R.E.snoc e) hE₁ (seed.preSeed.trans R.pre).step
         (extendBindingSnocSingle R.B e S₂.g S₂.W nNew occNew rcNew hrcIdx)
         S₂.nodes S₂.srcLevels List.nil .nil false false))
+    (hEqEq : S₂.eqAt = S₁.eqAt)
+    (hQuotMkEq : S₂.quotMkAt = S₁.quotMkAt)
+    (hQuotAt₁ : ∀ nQ occQ nEq occEq, S₂.quotAt nQ occQ nEq occEq →
+      let B₁ := extendBindingSnocSingle R.B e S₂.g S₂.W nNew occNew rcNew hrcIdx
+      ∃ ηq : Head (R.ζ.snoc sig) .quot,
+        B₁.resolve nQ = some occQ ∧ B₁.coord occQ = some (.quotTy ηq) ∧
+        B₁.resolve nEq = some occEq ∧ B₁.coord occEq = some (.ind ((R.E.snoc e).get ηq).eqHead ⟨0, by decide⟩))
+    (hQuotAt₁' : ∀ nQ occQ nEq occEq, S₂.quotAt nQ occQ nEq occEq → Keep occQ = true →
+      ∃ ηq' : Head R.ζ' .quot,
+        R.B'.resolve nQ = some occQ ∧ R.B'.coord occQ = some (.quotTy ηq') ∧
+        R.B'.resolve nEq = some occEq ∧ R.B'.coord occEq = some (.ind (R.E'.get ηq').eqHead ⟨0, by decide⟩))
     (hPreBodySub : ∀ n d val, TraceHasPreBody tr n d val →
       (n = nNew ∧ d = dNew) ∨ TraceHasPreBody prev n d val) :
     FootprintRestriction seed Keep seed' tr := by
@@ -2851,6 +3996,7 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       ι := .skip R.ι
       B' := R.B'
       hSub := .skip R.hSub
+      hEmbExt := fun η₀' => congrArg Head.there (R.hEmbExt η₀')
       hBMap := hBMap₁
       hAgrees := hAgrees₁
       hAgrees' := hAgrees₁'
@@ -2895,6 +4041,12 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
             (hNotQuotRole η).2.2 (fun o' η₀ => (R.hQuotCoord o' η₀).2.2)⟩
       hDecorInj := hDecorInj₁
+      hEqAt := lift_eqAt_snoc hext hEqEq R.hEqAt
+      hEqAt' := fun nEq occEq h hk => R.hEqAt' nEq occEq (hEqEq ▸ h) hk
+      hQuotAt := hQuotAt₁
+      hQuotAt' := hQuotAt₁'
+      hQuotMkAt := lift_quotMkAt_snoc hext hQuotMkEq R.hQuotMkAt
+      hQuotMkAt' := fun nMk occMk nQ occQ h hk => R.hQuotMkAt' nMk occMk nQ occQ (hQuotMkEq ▸ h) hk
       hEntriesCovered := R.hEntriesCovered
       hPreBody := fun n d val hPB occ hres hk => by
         rcases hPreBodySub n d val hPB with ⟨rfl, rfl⟩ | hPBprev
@@ -2910,12 +4062,12 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
           have hres₀ : R.B.resolve n = some occ := by
             change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
             simpa [ite_eq_right hne] using hres
-          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord'⟩ :=
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
             R.hPreBody n d val hPBprev occ hres₀ hk
           obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord'⟩ }
+          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
 
 /-- Shared combinator for any kept single-entry non-inductive step (`snocAxiom`, `snocOpaque`,
 `snocDef`, `snocQuotTy` with `Keep occNew = true`): extends `E'` by `snoc e'`, `E` by
@@ -2945,6 +4097,20 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       (LogicalWorld.mk _ (R.E.snoc (entryMapHead R.ι.toHeadRen e')) hE₁ (seed.preSeed.trans R.pre).step
         (extendBindingSnocSingle R.B (entryMapHead R.ι.toHeadRen e') S₂.g S₂.W nNew occNew rcNew hrcIdx)
         S₂.nodes S₂.srcLevels List.nil .nil false false))
+    (hEqEq : S₂.eqAt = S₁.eqAt)
+    (hQuotMkEq : S₂.quotMkAt = S₁.quotMkAt)
+    (hQuotAt₁ : ∀ nQ occQ nEq occEq, S₂.quotAt nQ occQ nEq occEq →
+      let e := entryMapHead R.ι.toHeadRen e'
+      let B₁ := extendBindingSnocSingle R.B e S₂.g S₂.W nNew occNew rcNew hrcIdx
+      ∃ ηq : Head (R.ζ.snoc sig) .quot,
+        B₁.resolve nQ = some occQ ∧ B₁.coord occQ = some (.quotTy ηq) ∧
+        B₁.resolve nEq = some occEq ∧ B₁.coord occEq = some (.ind ((R.E.snoc e).get ηq).eqHead ⟨0, by decide⟩))
+    (hQuotAt₁' : ∀ nQ occQ nEq occEq, S₂.quotAt nQ occQ nEq occEq → Keep occQ = true →
+      let B₁' := extendBindingSnocSingle R.B' e' S₂.g (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
+        nNew occNew rcNew' hrcIdx'
+      ∃ ηq' : Head (R.ζ'.snoc sig) .quot,
+        B₁'.resolve nQ = some occQ ∧ B₁'.coord occQ = some (.quotTy ηq') ∧
+        B₁'.resolve nEq = some occEq ∧ B₁'.coord occEq = some (.ind ((R.E'.snoc e').get ηq').eqHead ⟨0, by decide⟩))
     (hPreBodyNew : ∀ n d val, TraceHasPreBody tr n d val →
       (n = nNew ∧ d = dNew ∧
         ∃ (hnd : d.params.Nodup) (u : Level d.params.length)
@@ -3085,6 +4251,7 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       ι := .keep R.ι
       B' := B₁'
       hSub := hSub₁
+      hEmbExt := fun η₀' => congrArg Head.there (R.hEmbExt η₀')
       hBMap := hBMap₁
       hAgrees := hAgrees₁
       hAgrees' := hAgrees₁'
@@ -3128,6 +4295,12 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
             (hNotQuotRole η).2.2 (fun o' η₀ => (R.hQuotCoord o' η₀).2.2)⟩
       hDecorInj := hDecorInj₁
+      hEqAt := lift_eqAt_snoc hext hEqEq R.hEqAt
+      hEqAt' := lift_eqAt_snoc_keep hext' hEqEq R.hEqAt'
+      hQuotAt := hQuotAt₁
+      hQuotAt' := hQuotAt₁'
+      hQuotMkAt := lift_quotMkAt_snoc hext hQuotMkEq R.hQuotMkAt
+      hQuotMkAt' := lift_quotMkAt_snoc_keep hext' hQuotMkEq R.hQuotMkAt'
       hEntriesCovered := hEntriesCovered₁
       hPreBody := fun n d val hPB occ hres hk => by
         rcases hPreBodyNew n d val hPB with ⟨rfl, rfl, hnd, u, T', v', hdenT', hdenV', hTy', hV', k, η', hk0, hrcEq⟩ | ⟨hne, hPBprev⟩
@@ -3138,19 +4311,31 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             change (if n = n then some occNew else R.B.resolve n) = some occ at hres
             simp only [↓reduceIte, Option.some.injEq] at hres
             exact hres.symm
-          refine ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, k, η', hk0, ?_⟩
+          have hdenT_full := exprDenotes_mapHead R.hSub.toEnvMap (MapsToHeadRen.all_right .all _) R.hBMap hdenT'
+          have hdenV_full := exprDenotes_mapHead R.hSub.toEnvMap (MapsToHeadRen.all_right .all _) R.hBMap hdenV'
+          have hTy_full : R.E[.nil] ⊢ T'.mapHead R.ι.toHeadRen : .sort u := defeq_mapHead R.hSub.toEnvMap hTy'
+          have hV_full : R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen : T'.mapHead R.ι.toHeadRen :=
+            defeq_mapHead R.hSub.toEnvMap hV'
+          have hPred : PreBodyAtPred d val :=
+            ⟨S₁, R.ζ, R.E, R.hE, seed.preSeed.trans R.pre, R.B,
+             R.ζ', R.E', R.hE', seed'.preSeed'.trans R.pre', R.ι, R.B',
+             hnd, u, T', v', R.hSub, hdenT', hdenV', hTy', hV',
+             hdenT_full, hdenV_full, hV_full,
+             fun T_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenT_full hAlt hTy_full,
+             fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenV_full hAlt hV_full⟩
+          refine ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, ⟨k, η', hk0, ?_⟩, hPred⟩
           change (if occ = occNew then some rcNew' else _) = _
           simp only [hoccEq, ↓reduceIte, hrcEq]
         · have hres₀ : R.B.resolve n = some occ := by
             change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
             simpa [ite_eq_right hne] using hres
-          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, k, η', hk0, hco'⟩ :=
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, ⟨k, η', hk0, hco'⟩, hPred⟩ :=
             R.hPreBody n d val hPBprev occ hres₀ hk
           obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, k, .there η', hk0,
-            hext'.coord_mono occ (.const k d.params.length η') hco'⟩ }
+          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7,
+            ⟨k, .there η', hk0, hext'.coord_mono occ (.const k d.params.length η') hco'⟩, hPred⟩ }
 
 /-- Helper: build `WorldAgreesC` for `snocAxiom` on any `(W₀ → W₁)` world. -/
 private theorem agrees_snocAxiom_world {S₁ S₂ : RawState}
@@ -3761,23 +4946,23 @@ private theorem traceHasPreBody_declared {S₀ S₁ : RawState} {tr : RawOpTrace
     (h : TraceHasPreBody tr n d val) : S₁.W.decl n = some d := by
   induction tr with
   | nil => exact False.elim h
-  | snocAxiom prev _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ ih =>
+  | snocAxiom prev _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ _ ih =>
     exact hMono.1 n d (ih h)
-  | snocOpaque prev nNew dNew _ valNew _ _ _ _ hDeclNew _ hMono _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | snocOpaque prev nNew dNew _ valNew _ _ _ _ hDeclNew _ hMono _ _ _ _ _ _ _ _ _ _ _ _ ih =>
     rcases h with ⟨rfl, rfl, rfl⟩ | h'
     · exact hDeclNew
     · exact hMono.1 n d (ih h')
-  | snocDef prev nNew dNew _ valNew _ _ _ _ hDeclNew _ hMono _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | snocDef prev nNew dNew _ valNew _ _ _ _ hDeclNew _ hMono _ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
     rcases h with ⟨rfl, rfl, rfl⟩ | h'
     · exact hDeclNew
     · exact hMono.1 n d (ih h')
-  | snocQuotTy prev _ _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | snocQuotTy prev _ _ _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ _ _ ih =>
     exact hMono.1 n d (ih h)
-  | snocQuotRole prev _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ _ ih =>
+  | snocQuotRole prev _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ _ _ ih =>
     exact hMono.1 n d (ih h)
-  | snocInductive prev _ _ _ _ _ _ _ _ _ _ hMono _ ih =>
+  | snocInductive prev _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ ih =>
     exact hMono.1 n d (ih h)
-  | snocFlagged prev _ _ _ hMono ih =>
+  | snocFlagged prev _ _ _ hMono _ ih =>
     exact hMono.1 n d (ih h)
 
 private theorem mask_single_wMono {S₁ S₂ : RawState} {Keep : Occurrence → Bool} {nNew : U32}
@@ -3821,6 +5006,923 @@ private theorem mask_natOpEq {S₁ S₂ : RawState} {S_drop : U32 → Bool} {new
   have hdW : S₁.W.decl n = some d := by simp only [maskWorld] at h; split at h <;> [cases h; exact h]
   exact hMono.2.2.2.2.2.2.2.2.2.2.2.1 n d hdW
 
+private noncomputable def step_snocInductive
+    {S₀ S₁ S₂ : RawState} {seed : SeedData S₀}
+    {Keep : Occurrence → Bool} {seed' : RestrictedSeed seed Keep}
+    (prev : RawOpTrace S₀ S₁)
+    (R : FootprintRestriction seed Keep seed' prev)
+    (ι : IndSig)
+    (rows : List (U32 × DeclInfo × Occurrence × IndBlockRole ι))
+    (hNonEmpty : rows ≠ List.nil)
+    (hNamesNodup : (rows.map Prod.fst).Nodup)
+    (hOccsNodup : (rows.map (fun r => r.2.2.1)).Nodup)
+    (hRolesNodup : (rows.map (fun r => r.2.2.2)).Nodup)
+    (hRowsSafe : ∀ r ∈ rows, r.2.1.Safe ∧ r.2.1.params.Nodup ∧
+      S₂.W.decl r.1 = some r.2.1 ∧ S₂.resOcc r.1 = some r.2.2.1)
+    (hCtorKind : ∀ r ∈ rows, ∀ s c, r.2.2.2 = .ctor s c →
+      ∃ ind np nf, r.2.1.kind = .Constructor ind np nf)
+    (hNotDef : ∀ r ∈ rows, ∀ val hints, r.2.1.kind ≠ .Definition val hints)
+    (hNotStrOfList : ∀ r ∈ rows, S₂.g.resolve `String.ofList ≠ some r.1)
+    (hBoolBeforeNatCmp : ∀ cname op, S₁.W.ClassIs cname .Definition →
+      S₁.W.natOp cname = some op → S₁.W.authorized cname →
+      ∀ r ∈ rows, S₂.g.resolve `Bool.true ≠ some r.1 ∧ S₂.g.resolve `Bool.false ≠ some r.1)
+    (hMono : RawStepMono S₁ S₂ (fun n => ∃ r ∈ rows, r.1 = n))
+    (eqRow : Option (U32 × Occurrence))
+    (hMeta : S₂.quotAt = S₁.quotAt ∧ S₂.quotMkAt = S₁.quotMkAt ∧
+      ∀ nE oE, S₂.eqAt nE oE ↔ S₁.eqAt nE oE ∨ eqRow = some (nE, oE))
+    (hFormerDerives : ∀ r ∈ rows, (∃ s, r.2.2.2 = .ind s) →
+      ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
+        NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
+        Derives S₁.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
+        Derives S₁.W Δ (.whnf τ (.sort u)))
+    (openCerts : List (IndOpenCert S₁.W))
+    (hCtorRecDerives : ∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
+      ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
+        NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
+        Derives S₂.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
+        Derives S₂.W Δ (.whnf τ (.sort u)))
+    (hBuild : ∀ (W₁_cur W₂_cur : World) (L₀ : LogicalWorld),
+      WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀ →
+      PropProjMotiveOKStable L₀.E L₀.pre →
+      L₀.nodes = S₁.nodes → L₀.srcLevels = S₁.srcLevels →
+      (∀ r ∈ rows, W₂_cur.decl r.1 = some r.2.1) →
+      (∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d) →
+      (∀ n d, W₂_cur.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁_cur.decl n = some d) →
+      (∀ r (hr : r ∈ rows), (∃ s, r.2.2.2 = .ind s) →
+        FormerDenoted L₀ r.2.1 (hRowsSafe r hr).2.1) →
+      (∃ S_d : U32 → Bool, ∀ c ∈ openCerts, IndOpenCertSound W₁_cur S_d L₀ c) →
+      PSigma fun (I : Inductive L₀.ζ ι) =>
+      PSigma fun (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here) =>
+        InductiveBlockWF L₀.E I ∧
+        PropProjMotiveOKMapStable (L₀.E.snoc (.inductive I)) L₀.pre.step .here ∧
+        (∀ nE oE, eqRow = some (nE, oE) →
+          ∃ (hSig : ι = Eq.sig) (dE : DeclInfo),
+            (nE, dE, oE, .ind ⟨0, by rw [hSig]; decide⟩) ∈ rows ∧
+            hSig ▸ I = Eq.block) ∧
+        ∀ (hRoleInj : ∀ o₁ o₂ role, lookupNewRole rows o₁ = some role →
+            lookupNewRole rows o₂ = some role → o₁ = o₂)
+          (hBlock : InductiveBlockWF L₀.E I),
+          let B₁ := extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj
+          let L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I))
+            (.snoc L₀.hE (.inductive hBlock)) L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
+          (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
+          (∀ n d, S₂.g.resolve `Nat = some n → (∃ r ∈ rows, r.1 = n) → W₂_cur.decl n = some d → d.Safe →
+            ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+              litC L₁.E L₁.B `Nat List.nil = some natT ∧
+              (∀ k : Nat, ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+                litN L₁.E L₁.B k = some t ∧ (L₁.E[.nil] ⊢ t : natT))) ∧
+          (∀ n d, S₂.g.resolve `Nat.zero = some n → (∃ r ∈ rows, r.1 = n) → W₂_cur.decl n = some d → d.Safe →
+            ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0, litC L₁.E L₁.B `Nat.zero List.nil = some t) ∧
+          (∀ n d, S₂.g.resolve `Nat.succ = some n → (∃ r ∈ rows, r.1 = n) → W₂_cur.decl n = some d → d.Safe →
+            ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0, litC L₁.E L₁.B `Nat.succ List.nil = some t) ∧
+          (∀ n d, S₂.g.resolve `Bool = some n → (∃ r ∈ rows, r.1 = n) → W₂_cur.decl n = some d → d.Safe →
+            ∃ boolT bt bf : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+              litC L₁.E L₁.B `Bool List.nil = some boolT ∧
+              litC L₁.E L₁.B `Bool.true List.nil = some bt ∧
+              litC L₁.E L₁.B `Bool.false List.nil = some bf ∧
+              (L₁.E[.nil] ⊢ bt : boolT) ∧ (L₁.E[.nil] ⊢ bf : boolT)))
+    (hClosed : PreErasureClosed
+      (RawOpTrace.snocInductive prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
+        hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
+        hFormerDerives openCerts hCtorRecDerives hBuild) Keep) :
+    FootprintRestriction seed Keep seed'
+      (RawOpTrace.snocInductive prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
+        hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
+        hFormerDerives openCerts hCtorRecDerives hBuild) := by
+  dsimp only [PreErasureClosed] at hClosed
+  let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
+  let L₀' := LogicalWorld.mk R.ζ' R.E' R.hE' (seed'.preSeed'.trans R.pre') R.B' S₁.nodes S₁.srcLevels List.nil .nil false false
+  have hRoleInj := lookupNewRole_inj hOccsNodup hRolesNodup
+  have hResSub : ∀ n occ, R.B.resolve n = some occ → S₁.resOcc n = some occ :=
+    fun n occ h => ((R.hResOcc n occ).mp h).1
+  have hResSub' : ∀ n occ, R.B'.resolve n = some occ → S₁.resOcc n = some occ :=
+    fun n occ h => hResSub n occ ((R.hResKeep n occ).mp h).1
+  have hFreshFull : ∀ r ∈ rows, R.B.resolve r.1 = none ∧ (∀ m, R.B.resolve m ≠ some r.2.2.1) ∧ R.B.coord r.2.2.1 = none :=
+    fun r hr => freshOcc_of_rawStepMono hMono hResSub R.hCoordDom ⟨r, hr, rfl⟩ (hRowsSafe r hr).2.2.2
+  have hFreshRest : ∀ r ∈ rows, R.B'.resolve r.1 = none ∧ (∀ m, R.B'.resolve m ≠ some r.2.2.1) ∧ R.B'.coord r.2.2.1 = none :=
+    fun r hr => freshOcc_of_rawStepMono hMono hResSub' R.hCoordDom' ⟨r, hr, rfl⟩ (hRowsSafe r hr).2.2.2
+  have hHeadRow : ∃ r₀, r₀ ∈ rows := match rows, hNonEmpty with | r₀ :: _, _ => ⟨r₀, List.mem_cons_self⟩
+  let r₀ := Classical.choose hHeadRow
+  have hr₀ : r₀ ∈ rows := Classical.choose_spec hHeadRow
+  have hAtomic : ∀ r ∈ rows, Keep r.2.2.1 = Keep r₀.2.2.1 := fun r hr => hClosed.2.2.2.1 r hr r₀ hr₀
+  have hOldRes : ∀ n, ¬ (∃ r ∈ rows, r.1 = n) → S₂.resOcc n = S₁.resOcc n :=
+    hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hNotInRows : ∀ {n : U32} {occ : Occurrence}, R.B.resolve n = some occ → ¬ (∃ r ∈ rows, r.1 = n) := by
+    intro n occ hr ⟨r, hrm, hEq⟩
+    subst hEq; rw [(hFreshFull r hrm).1] at hr; cases hr
+  have hResOccInd : ∀ (I : Inductive R.ζ ι) (dec : IndBlockDecor (R.E.snoc (.inductive I)) .here),
+      let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
+      ∀ n occ, B₁.resolve n = some occ ↔ S₂.resOcc n = some occ ∧ ∃ d, S₂.W.decl n = some d ∧ d.Safe := by
+    intro I dec B₁ n occ
+    change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ ↔ _
+    cases hl : lookupNewOcc rows n with
+    | some o =>
+      obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+      have ⟨hs, _, hd2, hro2⟩ := hRowsSafe _ hmem
+      simp only [Option.some.injEq, hro2]
+      exact ⟨fun h => ⟨h, d, hd2, hs⟩, fun ⟨h, _⟩ => h⟩
+    | none =>
+      have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+        rintro ⟨⟨n', d, o, role⟩, hmem, rfl⟩
+        have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
+        rw [hl] at h1; cases h1
+      rw [R.hResOcc n occ, hOldRes n hnot]
+      constructor
+      · rintro ⟨hro, d, hd1, hs⟩; exact ⟨hro, d, hMono.1 n d hd1, hs⟩
+      · rintro ⟨hro, d, hd2, hs⟩; exact ⟨hro, d, (hMono.2.1 n d hd2).resolve_right hnot, hs⟩
+  have hQuotCoordInd : ∀ (I : Inductive R.ζ ι) (dec : IndBlockDecor (R.E.snoc (.inductive I)) .here),
+      let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
+      ∀ o (η : Head (R.ζ.snoc (.inductive ι)) .quot),
+        (B₁.coord o = some (.quotMk η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot "ctor") ∧
+        (B₁.coord o = some (.quotLift η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot "lift") ∧
+        (B₁.coord o = some (.quotInd η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot "ind") := by
+    intro I dec B₁ o η
+    have hStep : ∀ (q : String) (mk : ∀ {ζ : Sigs}, Head ζ .quot → RoleCoord (ζ := ζ)),
+        (∀ {ζ : Sigs} {rc : RoleCoord (ζ := ζ)} {η : Head (ζ.snoc (.inductive ι)) .quot},
+          rc.map (Sigs.Prefix.step (sig := .inductive ι) .refl) = mk η →
+          ∃ η₀ : Head ζ .quot, η = .there η₀ ∧ rc = mk η₀) →
+        (∀ role : IndBlockRole ι, role.toRoleCoord (ζ := R.ζ) ≠ mk η) →
+        (∀ o' (η₀ : Head R.ζ .quot), R.B.coord o' = some (mk η₀) →
+          ∃ m dm, S₁.W.decl m = some dm ∧ dm.kind = .Quot q) →
+        B₁.coord o = some (mk η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot q := by
+      intro q mk hinv hne hold hco
+      change (match lookupNewRole rows o with
+        | some role => some role.toRoleCoord
+        | none => (R.B.coord o).map (RoleCoord.map (.step .refl))) = some (mk η) at hco
+      cases hl : lookupNewRole rows o with
+      | some role =>
+        simp only [hl, Option.some.injEq] at hco; exact (hne role hco).elim
+      | none =>
+        simp only [hl, Option.map_eq_some_iff] at hco
+        obtain ⟨rc₀, hco₀, hEq⟩ := hco
+        obtain ⟨η₀, _, rfl⟩ := hinv hEq
+        obtain ⟨m, dm, hdm, hk⟩ := hold o η₀ hco₀
+        exact ⟨m, dm, hMono.1 m dm hdm, hk⟩
+    refine ⟨hStep "ctor" (fun η => .quotMk η)
+        (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
+        (fun role h => by cases role <;> cases h) (fun o' η₀ => (R.hQuotCoord o' η₀).1),
+      hStep "lift" (fun η => .quotLift η)
+        (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
+        (fun role h => by cases role <;> cases h) (fun o' η₀ => (R.hQuotCoord o' η₀).2.1),
+      hStep "ind" (fun η => .quotInd η)
+        (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
+        (fun role h => by cases role <;> cases h) (fun o' η₀ => (R.hQuotCoord o' η₀).2.2)⟩
+  have hBuildIndAgrees : ∀ {W₁_cur W₂_cur : World} {L_cur : LogicalWorld}
+      (hL₀ : WorldAgreesC W₁_cur S₁.g (fun _ => True) L_cur)
+      (hPropSt : PropProjMotiveOKStable L_cur.E L_cur.pre)
+      (hSupEq : L_cur.B.support = supportOf S₁.g W₁_cur L_cur.B.resolve)
+      (hLnd : L_cur.nodes = S₁.nodes) (hLlev : L_cur.srcLevels = S₁.srcLevels)
+      (hFreshR : ∀ r ∈ rows, L_cur.B.resolve r.1 = none ∧ (∀ m, L_cur.B.resolve m ≠ some r.2.2.1) ∧ L_cur.B.coord r.2.2.1 = none)
+      (hRowsW2 : ∀ r ∈ rows, W₂_cur.decl r.1 = some r.2.1)
+      (hWMono : ∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d)
+      (hWBack : ∀ n d, W₂_cur.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁_cur.decl n = some d)
+      (hNodeEq : W₂_cur.node = S₂.W.node) (hSrcEq : W₂_cur.srcLevel = S₂.W.srcLevel)
+      (hLvlEq : W₂_cur.level = S₂.W.level) (hKnown : GenKnownMatch W₂_cur S₂.g)
+      (hNatOpEq : ∀ n d, W₁_cur.decl n = some d → W₂_cur.natOp n = W₁_cur.natOp n ∧
+        (W₂_cur.authorized n ↔ W₁_cur.authorized n))
+      (hNatBack : ∀ cname op x y r, W₁_cur.ClassIs cname .Definition → W₁_cur.natOp cname = some op →
+        W₁_cur.authorized cname → NativeResult W₂_cur op x y r → NativeResult W₁_cur op x y r)
+      (I : Inductive L_cur.ζ ι) (dec : IndBlockDecor (L_cur.E.snoc (.inductive I)) .here)
+      (hBlock : InductiveBlockWF L_cur.E I)
+      (hPropHere : PropProjMotiveOKMapStable (L_cur.E.snoc (.inductive I)) L_cur.pre.step .here),
+      let B₁ := extendBindingSnocInd L_cur.B I dec S₂.g W₂_cur rows hRoleInj
+      let L₁ := LogicalWorld.mk _ (L_cur.E.snoc (.inductive I)) (.snoc L_cur.hE (.inductive hBlock))
+        L_cur.pre.step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
+      (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) →
+      ((∀ n d, S₂.g.resolve `Nat = some n → W₂_cur.decl n = some d → d.Safe →
+        ∃ natT : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+          litC (L_cur.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
+          (∀ k : Nat, ∃ t : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+            litN (L_cur.E.snoc (.inductive I)) B₁ k = some t ∧
+            ((L_cur.E.snoc (.inductive I))[.nil] ⊢ t : natT))) ∧
+       (∀ n d, S₂.g.resolve `Nat.zero = some n → W₂_cur.decl n = some d → d.Safe →
+        ∃ t : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+          litC (L_cur.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t) ∧
+       (∀ n d, S₂.g.resolve `Nat.succ = some n → W₂_cur.decl n = some d → d.Safe →
+        ∃ t : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+          litC (L_cur.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t) ∧
+       (∀ n d, S₂.g.resolve `Bool = some n → W₂_cur.decl n = some d → d.Safe →
+        ∃ boolT bt bf : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+          litC (L_cur.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
+          litC (L_cur.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
+          litC (L_cur.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
+          ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
+          ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
+       (∀ ofL : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+        litC (L_cur.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
+        ∃ strT A : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+          litC (L_cur.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
+          ((L_cur.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk))) →
+      WorldAgreesC W₂_cur S₂.g (fun _ => True) L₁ := by
+    intro W₁_cur W₂_cur L_cur hL₀ hPropSt hSupEq hLnd hLlev hFreshR hRowsW2 hWMono hWBack
+      hNodeEq hSrcEq hLvlEq hKnown hNatOpEq hNatBack I dec hBlock hPropHere B₁ L₁ hNewRows hReserved
+    have hext := bindingTableExtends_snocInd L_cur.B I dec S₁.g S₂.g W₁_cur W₂_cur rows
+      hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshR r hr).1) (fun r hr => (hFreshR r hr).2.2)
+      hSupEq hMono.2.2.2.2.2.2.2.2.2.1 hWMono
+    have hResSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₂_cur.decl n = some d ∧ d.Safe := by
+      intro n occ hr
+      change (match lookupNewOcc rows n with | some o => some o | none => L_cur.B.resolve n) = some occ at hr
+      cases hl : lookupNewOcc rows n with
+      | some o =>
+        obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+        exact ⟨d, hRowsW2 _ hmem, (hRowsSafe _ hmem).1⟩
+      | none =>
+        rw [hl] at hr
+        obtain ⟨d, hd1, hs⟩ := hL₀.resolveSafe n occ hr
+        exact ⟨d, hWMono n d hd1, hs⟩
+    have hResFoot : ∀ n d, CFootprint W₂_cur S₂.g (fun _ => True) n → W₂_cur.decl n = some d → d.Safe →
+        ∃ occ, B₁.resolve n = some occ := by
+      intro n d _ hd hs
+      cases hl : lookupNewOcc rows n with
+      | some o => exact ⟨o, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hl]⟩
+      | none =>
+        have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+          rintro ⟨⟨n', d', o', role'⟩, hmem, rfl⟩
+          have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d', role', hmem⟩
+          rw [hl] at h1; cases h1
+        obtain ⟨occ, hocc⟩ := hL₀.resolvesSafeFoot n d (.ofKey trivial) (hWBack n d hd hnot) hs
+        exact ⟨occ, hext.resolve_mono n occ hocc⟩
+    exact inductive_block_step_sound hL₀ hBlock S₂.nodes S₂.srcLevels List.nil .nil false false
+      B₁ hext (by rw [hLnd]; exact hMono.2.2.2.1) (by rw [hLlev]; exact hMono.2.2.2.2.1)
+      (fun η dec₁ h => by
+        change (L_cur.B.indDecor η).map _ = some dec₁ at h
+        cases h0 : L_cur.B.indDecor η with
+        | none => rw [h0] at h; cases h
+        | some dec₀ => rw [h0] at h; cases h; exact ⟨dec₀, rfl, rfl⟩)
+      (fun n d occ hd hr => by
+        change (match lookupNewOcc rows n with | some o => some o | none => L_cur.B.resolve n) = some occ at hr
+        cases hl : lookupNewOcc rows n with
+        | some o =>
+          rw [hl] at hr; cases hr
+          obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+          have hEq := (hRowsW2 _ hmem).symm.trans hd; cases hEq
+          exact .inr (hNewRows _ hmem)
+        | none =>
+          rw [hl] at hr
+          have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+            rintro ⟨⟨n', d', o', role'⟩, hmem, rfl⟩
+            have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d', role', hmem⟩
+            rw [hl] at h1; cases h1
+          exact .inl ⟨hWBack n d hd hnot, hr⟩)
+      hResSafe hResFoot
+      (supportOf_spellingsAgree S₂.g W₂_cur B₁.resolve (fun n d hd hs => hResFoot n d (.ofKey trivial) hd hs))
+      hKnown
+      (fun e nd h => (hMono.2.2.2.2.2.1 e nd).mp (hNodeEq ▸ h))
+      (fun e nd h => hNodeEq.symm ▸ (hMono.2.2.2.2.2.1 e nd).mpr h)
+      (fun n d occ ι' η sSort c hd hr hco hnotOld => by
+        change (match lookupNewOcc rows n with | some o => some o | none => L_cur.B.resolve n) = some occ at hr
+        cases hl : lookupNewOcc rows n with
+        | some o =>
+          rw [hl] at hr; cases hr
+          obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+          have hEq := (hRowsW2 _ hmem).symm.trans hd; cases hEq
+          have hlr : lookupNewRole rows occ = some role' := (lookupNewRole_some_iff hOccsNodup).mpr ⟨n, d', hmem⟩
+          change (match lookupNewRole rows occ with | some role => some role.toRoleCoord | none => _) =
+            some (.ctor η sSort c) at hco
+          rw [hlr] at hco
+          cases role' with
+          | ind s => cases hco
+          | recr s => cases hco
+          | ctor s c' => exact hCtorKind _ hmem s c' rfl
+        | none =>
+          rw [hl] at hr
+          have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+            rintro ⟨⟨n', d', o', role'⟩, hmem, rfl⟩
+            have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d', role', hmem⟩
+            rw [hl] at h1; cases h1
+          exact (hnotOld ⟨hWBack n d hd hnot, hr⟩).elim)
+      (fun l v h => hMono.2.2.2.2.2.2.1 l v (hSrcEq ▸ h))
+      (fun l v h => hMono.2.2.2.2.2.2.2.1 l v (hLvlEq ▸ h))
+      hReserved
+      (fun cname op x y r occ rc hcls hop hauth hnr hr hco => by
+        change (match lookupNewOcc rows cname with | some o => some o | none => L_cur.B.resolve cname) = some occ at hr
+        cases hl : lookupNewOcc rows cname with
+        | some o =>
+          exfalso
+          obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+          have h1 := hcls.1
+          have hd2 := hRowsW2 _ hmem
+          have hRow := hNewRows _ hmem
+          obtain ⟨rc', _, _, _, hco', _, _, _, _, _, hind, hctor, hrec, _⟩ := hRow
+          have hlr : lookupNewRole rows o = some role' := (lookupNewRole_some_iff hOccsNodup).mpr ⟨cname, d', hmem⟩
+          rw [hl] at hr; cases hr
+          change (match lookupNewRole rows occ with | some role => some role.toRoleCoord | none => _) = some rc' at hco'
+          rw [hlr] at hco'; cases hco'
+          -- Every row in an inductive block has kind Inductive/Constructor/Recursor (never Definition)
+          -- Wait: let's check via hcls.1 = .Definition!
+          cases hk : d'.kind with
+          | Definition val hints =>
+            exact hNotDef _ hmem val hints hk
+          | Quot q =>
+            simp only [World.cls, hd2, classOf, hk] at h1
+            split at h1 <;> [cases h1; split at h1 <;> [cases h1; split at h1 <;> cases h1]]
+          | _ => simp [World.cls, hd2, classOf, hk] at h1
+        | none =>
+          rw [hl] at hr
+          obtain ⟨d, hd1, _⟩ := hL₀.resolveSafe cname occ hr
+          have hd2 := hWMono cname d hd1
+          have hlrNone : lookupNewRole rows occ = none := by
+            cases hlr : lookupNewRole rows occ with
+            | none => rfl
+            | some role =>
+              obtain ⟨n', d', hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hlr
+              exact ((hFreshR _ hmem).2.1 cname hr).elim
+          change (match lookupNewRole rows occ with
+            | some role => some role.toRoleCoord
+            | none => (L_cur.B.coord occ).map (RoleCoord.map (.step .refl))) = some rc at hco
+          rw [hlrNone] at hco
+          simp only [Option.map_eq_some_iff] at hco
+          obtain ⟨rc₀, hco₀, rfl⟩ := hco
+          have hcls1 : W₁_cur.ClassIs cname .Definition := by
+            refine ⟨?_, hcls.2⟩
+            have h1 := hcls.1
+            simp only [World.cls, hd2] at h1
+            simp only [World.cls, hd1, h1]
+          have ⟨hop1, hauth1⟩ := hNatOpEq cname d hd1
+          exact ⟨rc₀, hcls1, hop1.symm.trans hop, hauth1.mp hauth,
+            hNatBack cname op x y r hcls1 (hop1.symm.trans hop) (hauth1.mp hauth) hnr, hr, hco₀, rfl⟩)
+      (PropProjMotiveOKStable.to_propProjMotiveOK (propProjMotiveOKStable_snoc_ind I hPropSt hPropHere))
+  have hStrOldInd : ∀ {W₁_cur W₂_cur : World} {L_cur : LogicalWorld}
+      (hSupEq : L_cur.B.support = supportOf S₁.g W₁_cur L_cur.B.resolve)
+      (hFreshR : ∀ r ∈ rows, L_cur.B.resolve r.1 = none ∧ (∀ m, L_cur.B.resolve m ≠ some r.2.2.1) ∧ L_cur.B.coord r.2.2.1 = none)
+      (hWMono : ∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d)
+      (hWBack : ∀ n d, W₂_cur.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁_cur.decl n = some d)
+      (hW1Sub : ∀ n, S₁.W.decl n = none → W₁_cur.decl n = none)
+      (I : Inductive L_cur.ζ ι) (dec : IndBlockDecor (L_cur.E.snoc (.inductive I)) .here),
+      let B₁ := extendBindingSnocInd L_cur.B I dec S₂.g W₂_cur rows hRoleInj
+      ∀ ofL : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
+        litC (L_cur.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
+        ∃ ofL₀ : Expr L_cur.ζ 0 0, litC L_cur.E L_cur.B `String.ofList List.nil = some ofL₀ ∧
+          ofL = ofL₀.map (.step .refl) := by
+    intro W₁_cur W₂_cur L_cur hSupEq hFreshR hWMono hWBack hW1Sub I dec B₁ ofL hofL
+    have hext := bindingTableExtends_snocInd L_cur.B I dec S₁.g S₂.g W₁_cur W₂_cur rows
+      hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshR r hr).1) (fun r hr => (hFreshR r hr).2.2)
+      hSupEq hMono.2.2.2.2.2.2.2.2.2.1 hWMono
+    simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hofL
+    obtain ⟨rc₁, ⟨occ, hsup, hco⟩, hden⟩ := hofL
+    cases hg2 : S₂.g.resolve `String.ofList with
+    | none =>
+      change supportOf S₂.g W₂_cur (fun m => match lookupNewOcc rows m with | some o => some o | none => L_cur.B.resolve m) `String.ofList = some occ at hsup
+      simp [supportOf, hg2] at hsup
+    | some n =>
+      have hnot : ¬ (∃ r ∈ rows, r.1 = n) := fun ⟨r, hr, hEq⟩ => hNotStrOfList r hr (hEq ▸ hg2)
+      have hlo : lookupNewOcc rows n = none := by
+        cases h : lookupNewOcc rows n with
+        | none => rfl
+        | some o =>
+          obtain ⟨d', role', hmem'⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
+          exact (hnot ⟨(n, d', o, role'), hmem', rfl⟩).elim
+      cases hd2 : W₂_cur.decl n with
+      | none =>
+        change supportOf S₂.g W₂_cur (fun m => match lookupNewOcc rows m with | some o => some o | none => L_cur.B.resolve m) `String.ofList = some occ at hsup
+        simp [supportOf, hg2, hd2] at hsup
+      | some d =>
+        change supportOf S₂.g W₂_cur (fun m => match lookupNewOcc rows m with | some o => some o | none => L_cur.B.resolve m) `String.ofList = some occ at hsup
+        simp only [supportOf, hg2, hd2] at hsup
+        by_cases hs : d.unsafe_ = false ∧ d.partial_ = false
+        · simp only [ite_eq_left hs, hlo] at hsup
+          have hd1 : W₁_cur.decl n = some d := hWBack n d hd2 hnot
+          have hg1 : S₁.g.resolve `String.ofList = some n := by
+            cases hg : S₁.g.resolve `String.ofList with
+            | none =>
+              have hnone := hW1Sub n (hMono.2.2.2.2.2.2.2.2.2.2.1 `String.ofList n hg2 hg)
+              rw [hnone] at hd1; cases hd1
+            | some m =>
+              have hm := hMono.2.2.2.2.2.2.2.2.2.1 `String.ofList m hg
+              rw [hg2] at hm; cases hm; rfl
+          have hsup0 : L_cur.B.support `String.ofList = some occ := by
+            rw [hSupEq]; simp [supportOf, hg1, hd1, hs, hsup]
+          have hlrNone : lookupNewRole rows occ = none := by
+            cases hlr : lookupNewRole rows occ with
+            | none => rfl
+            | some role =>
+              obtain ⟨n', d', hm⟩ := (lookupNewRole_some_iff hOccsNodup).mp hlr
+              exact ((hFreshR _ hm).2.1 n hsup).elim
+          change (match lookupNewRole rows occ with | some role => _ | none => (L_cur.B.coord occ).map (RoleCoord.map (.step .refl))) = some rc₁ at hco
+          rw [hlrNone] at hco; simp only [Option.map_eq_some_iff] at hco
+          obtain ⟨rc₀, hco₀, rfl⟩ := hco
+          have hdecInjStep : ∀ {ι₁ : IndSig} (η : Head L_cur.ζ (.inductive ι₁))
+              (dec₁ : IndBlockDecor (L_cur.E.snoc (.inductive I)) (η.map (.step .refl))),
+              B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+              ∃ dec₀ : IndBlockDecor L_cur.E η, L_cur.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl) := by
+            intro ι₁ η dec₁ h
+            change (L_cur.B.indDecor η).map _ = some dec₁ at h
+            cases h0 : L_cur.B.indDecor η with
+            | none => rw [h0] at h; cases h
+            | some dec₀ => rw [h0] at h; cases h; exact ⟨dec₀, rfl, rfl⟩
+          obtain ⟨ofL₀, hden₀, rfl⟩ := denoteCoord_map_env_inv (.step .refl) hext hdecInjStep hden
+          exact ⟨ofL₀, by simp only [litC, Bind.bind, hsup0, hco₀, hden₀, Option.bind_some], rfl⟩
+        · simp only [ite_eq_right hs] at hsup; cases hsup
+  cases hk : Keep r₀.2.2.1 with
+  | false =>
+    have hFormersFull : ∀ r (hr : r ∈ rows), (∃ s, r.2.2.2 = .ind s) →
+        FormerDenoted L₀ r.2.1 (hRowsSafe r hr).2.1 := by
+      intro r hr hs
+      obtain ⟨Δ, τ, u, hnl, huns, hΔps, hInf, hWhnf⟩ := hFormerDerives r hr hs
+      obtain ⟨lv, ty', h1, h2, h3, _, h4, _⟩ :=
+        closedDerives_metalean_sound (d := r.2.1) (hnd := (hRowsSafe r hr).2.1) (value := none) (thm := false)
+          R.hAgrees.knownMatch hnl huns hΔps hInf hWhnf (fun h => by cases h) (fun _ h => by cases h) L₀ R.hAgrees
+      exact ⟨lv, ty', h1, h2, h3, h4⟩
+    have hOpenFull : ∃ S_d : U32 → Bool, ∀ c ∈ openCerts, IndOpenCertSound S₁.W S_d L₀ c :=
+      ⟨fun _ => false, fun c _ => indOpenCertSound_full R.hAgrees c⟩
+    have hRes := hBuild S₁.W S₂.W L₀ R.hAgrees R.hPropStable rfl rfl
+      (fun r hr => (hRowsSafe r hr).2.2.1) hMono.1
+      (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot) hFormersFull hOpenFull
+    let I := hRes.1
+    let dec := hRes.2.1
+    have hBlock := hRes.2.2.1
+    have hPropHere : PropProjMotiveOKMapStable (L₀.E.snoc (.inductive I)) L₀.pre.step .here := hRes.2.2.2.1
+    have hEqRowFull := hRes.2.2.2.2.1
+    have hPost := hRes.2.2.2.2.2 hRoleInj hBlock
+    let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
+    let L₁ := LogicalWorld.mk _ (R.E.snoc (.inductive I)) (.snoc R.hE (.inductive hBlock))
+      (seed.preSeed.trans R.pre).step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
+    have hext := bindingTableExtends_snocInd R.B I dec S₁.g S₂.g S₁.W S₂.W rows
+      hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshFull r hr).1) (fun r hr => (hFreshFull r hr).2.2)
+      R.hSupportEq hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+    have hReservedFull := reservedBuiltins_lift_step (W₀ := S₁.W) (W₁ := S₂.W) (g₀ := S₁.g) (g₁ := S₂.g)
+      (L₀ := L₀) (L₁ := L₁) R.hAgrees (.step .refl) hext
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost.2.1 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost.2.2.1 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.zero
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost.2.2.2.1 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.succ
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost.2.2.2.2 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Bool
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun ofL hofL => .inl (hStrOldInd (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
+        R.hSupportEq hFreshFull hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
+        (fun _ h => h) I dec ofL hofL))
+    have hAg₁ := hBuildIndAgrees (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
+      R.hAgrees R.hPropStable R.hSupportEq rfl rfl hFreshFull (fun r hr => (hRowsSafe r hr).2.2.1)
+      hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
+      rfl rfl rfl hMono.2.2.2.2.2.2.2.2.1 hMono.2.2.2.2.2.2.2.2.2.2.2.1
+      (fun cname op x y r hcls hop hauth hnr =>
+        nativeResult_full_step_back hMono R.hAgrees.knownMatch
+          (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hcls hop hauth r hr) hnr)
+      I dec hBlock hPropHere hPost.1 hReservedFull
+    have hNewDrop : ∀ n, (∃ r ∈ rows, r.1 = n) → dropOfKeep S₂.resOcc Keep n = true := by
+      rintro n ⟨r, hr, rfl⟩
+      simp [dropOfKeep, KeepName, (hRowsSafe r hr).2.2.2, hAtomic r hr, hk]
+    have ⟨hAg₁', hSup₁'⟩ := worldAgrees_restricted_unchanged (L₀' := L₀')
+      R.hAgrees' R.hSupportEq' rfl rfl hMono hNewDrop hOldRes
+    have hBMap₁ := bindingTableMap_skip (.inductive I) B₁ R.hBMap hext
+    have hBExtRefl' : BindingTableExtends R.B' R.B' .refl :=
+      ⟨rfl, fun _ _ h => h,
+       fun _ rc h => by change R.B'.coord _ = some (rc.map .refl); rw [roleCoord_map_refl]; exact h,
+       fun _ _ h => h, fun _ d h => by rw [indBlockDecor_map_refl]; exact h⟩
+    exact
+      { ζ := R.ζ.snoc (.inductive ι), E := R.E.snoc (.inductive I)
+        hE := .snoc R.hE (.inductive hBlock), pre := R.pre.step, B := B₁
+        ζ' := R.ζ', E' := R.E', hE' := R.hE', pre' := R.pre', ι := .skip R.ι, B' := R.B'
+        hSub := .skip R.hSub
+        hEmbExt := fun η₀' => congrArg Head.there (R.hEmbExt η₀')
+        hBMap := hBMap₁
+        hAgrees := hAg₁, hAgrees' := hAg₁'
+        hPropStable := propProjMotiveOKStable_snoc_ind I R.hPropStable hPropHere
+        hPropStable' := R.hPropStable'
+        hSupportEq := rfl, hSupportEq' := hSup₁'
+        hResOcc := hResOccInd I dec
+        hResKeep := fun n occ => by
+          change R.B'.resolve n = some occ ↔
+            (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ ∧ Keep occ = true
+          cases hl : lookupNewOcc rows n with
+          | some o =>
+            obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+            simp only [Option.some.injEq]
+            exact ⟨(fun h => by rw [(hFreshRest _ hmem).1] at h; cases h),
+                   (fun ⟨h, hko⟩ => by subst h; rw [hAtomic _ hmem, hk] at hko; cases hko)⟩
+          | none => exact R.hResKeep n occ
+        hCoordMap := fun occ rc' hco => by
+          have hRcStep : roleCoordMapHead (SigsEmb.skip (sig := .inductive ι) R.ι).toHeadRen rc' =
+              (roleCoordMapHead R.ι.toHeadRen rc').map (.step .refl) := by cases rc' <;> rfl
+          rw [hRcStep]; exact hext.coord_mono occ _ (R.hCoordMap occ rc' hco)
+        hCoordDom := fun o rc hco => by
+          change (match lookupNewRole rows o with
+            | some role => some role.toRoleCoord
+            | none => (R.B.coord o).map (RoleCoord.map (.step .refl))) = some rc at hco
+          cases hl : lookupNewRole rows o with
+          | some role =>
+            obtain ⟨n, d, hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hl
+            have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
+            exact ⟨n, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hlo]⟩
+          | none =>
+            rw [hl] at hco; simp only [Option.map_eq_some_iff] at hco
+            obtain ⟨rc₀, hco₀, _⟩ := hco
+            obtain ⟨n, hn⟩ := R.hCoordDom o rc₀ hco₀
+            exact ⟨n, hext.resolve_mono n o hn⟩
+        hCoordDom' := R.hCoordDom'
+        hQuotCoord := hQuotCoordInd I dec
+        hEqAt := fun nE oE h => by
+          rcases (hMeta.2.2 nE oE).mp h with hOld | hEqR
+          · obtain ⟨ηe, h1, h2, h3⟩ := R.hEqAt nE oE hOld
+            refine ⟨.there ηe, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2, ?_⟩
+            cases hget : R.E.get ηe with
+            | «inductive» I₀ =>
+              rw [hget] at h3; dsimp only [Entry.block] at h3; subst h3
+              simp only [Env.get, hget, Entry.map, Entry.block, inductive_map_eq_mapHead, eq_block_mapHead]
+          · obtain ⟨hSig, dE, hmem, hBlk⟩ := hEqRowFull nE oE hEqR
+            have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨dE, _, hmem⟩
+            have hlr := (lookupNewRole_some_iff hOccsNodup).mpr ⟨nE, dE, hmem⟩
+            cases hSig
+            refine ⟨.here, by change (match lookupNewOcc rows nE with | some o => some o | none => _) = _; rw [hlo],
+              by dsimp only [B₁, extendBindingSnocInd]; rw [hlr]; rfl, ?_⟩
+            simp only [Env.get, Entry.map, Entry.block, I, hBlk, inductive_map_eq_mapHead, eq_block_mapHead]
+        hEqAt' := fun nE oE h hke => by
+          rcases (hMeta.2.2 nE oE).mp h with hOld | hEqR
+          · exact R.hEqAt' nE oE hOld hke
+          · obtain ⟨hSig, dE, hmem, _⟩ := hEqRowFull nE oE hEqR
+            have hke' := hAtomic _ hmem
+            rw [hk] at hke'; rw [hke'] at hke; cases hke
+        hQuotAt := lift_quotAt_snoc hext hMeta.1 R.hQuotAt
+        hQuotAt' := fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.1 ▸ h) hkq
+        hQuotMkAt := lift_quotMkAt_snoc hext hMeta.2.1 R.hQuotMkAt
+        hQuotMkAt' := fun nM oM nQ oQ h hkm => R.hQuotMkAt' nM oM nQ oQ (hMeta.2.1 ▸ h) hkm
+        hDecorInj := fun η' dec₁ hdec => by
+          change (R.B.indDecor (R.ι.toHeadRen.apply η')).map
+            (IndBlockDecor.map (E₁ := R.E) (E₂ := R.E.snoc (.inductive I)) (.step .refl)) = some dec₁ at hdec
+          cases h0 : R.B.indDecor (R.ι.toHeadRen.apply η') with
+          | none => rw [h0] at hdec; cases hdec
+          | some dec₀ =>
+            rw [h0] at hdec; cases hdec
+            obtain ⟨dec', hdec', rfl⟩ := R.hDecorInj η' dec₀ h0
+            refine ⟨dec', hdec', ?_⟩
+            cases dec'; simp only [IndBlockDecor.map, indBlockDecorMapHead]
+            congr 1; funext s c; rw [Ctx.map_eq_mapHead, Ctx.mapHead_comp]; rfl
+        hEntriesCovered := R.hEntriesCovered
+        hPreBody := fun n d v hPB occ hres hko => by
+          have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+            rintro ⟨r, hrm, rfl⟩
+            have hd := traceHasPreBody_declared (tr := prev) hPB
+            rw [(hMono.2.2.1 r.1 ⟨r, hrm, rfl⟩).1] at hd; cases hd
+          have hlo : lookupNewOcc rows n = none := by
+            cases h : lookupNewOcc rows n with
+            | none => rfl
+            | some o =>
+              obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
+              exact (hnot ⟨(n, d', o, role'), hmem, rfl⟩).elim
+          have hres₀ : R.B.resolve n = some occ := by
+            change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ at hres
+            rwa [hlo] at hres
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
+            R.hPreBody n d v hPB occ hres₀ hko
+          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+            lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
+              hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
+          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
+  | true =>
+    have hSubW := rawStepMono_worldSubClosed hClosed.2.1
+    have ⟨hFormerClean, hOpenClean, _hCtorClean⟩ := hClosed.2.2.2.2 r₀ hr₀ hk
+    let W₁' := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)
+    let W₂' := maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)
+    have hWMono' : ∀ n d, W₁'.decl n = some d → W₂'.decl n = some d := by
+      intro n d h
+      have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+        rintro ⟨r, hrm, rfl⟩
+        have hnone := (hMono.2.2.1 r.1 ⟨r, hrm, rfl⟩).1
+        simp only [W₁', maskWorld] at h; split at h <;> [cases h; (rw [hnone] at h; cases h)]
+      have hDropEq : dropOfKeep S₂.resOcc Keep n = dropOfKeep S₁.resOcc Keep n := by
+        simp [dropOfKeep, KeepName, hOldRes n hnot]
+      by_cases hsd : dropOfKeep S₁.resOcc Keep n = true
+      · simp [W₁', maskWorld, hsd] at h
+      · simp only [W₁', maskWorld, ite_eq_right hsd] at h
+        simp only [W₂', maskWorld, hDropEq, ite_eq_right hsd]; exact hMono.1 n d h
+    have hWBack' : ∀ n d, W₂'.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁'.decl n = some d := by
+      intro n d h hnot
+      have hDropEq : dropOfKeep S₂.resOcc Keep n = dropOfKeep S₁.resOcc Keep n := by
+        simp [dropOfKeep, KeepName, hOldRes n hnot]
+      by_cases hsd : dropOfKeep S₁.resOcc Keep n = true
+      · simp [W₂', maskWorld, hDropEq, hsd] at h
+      · simp only [W₂', maskWorld, hDropEq, ite_eq_right hsd] at h
+        simp only [W₁', maskWorld, ite_eq_right hsd]
+        exact (hMono.2.1 n d h).resolve_right hnot
+    have hRowsW2' : ∀ r ∈ rows, W₂'.decl r.1 = some r.2.1 := fun r hr => by
+      simp [W₂', maskWorld, dropOfKeep, KeepName, (hRowsSafe r hr).2.2.2, hAtomic r hr, hk, (hRowsSafe r hr).2.2.1]
+    -- Strengthen type formers via `closedDeclDerives_strengthen_cond` and open certificates
+    -- via `stage1_strengthen_infer_full_cond`!
+    have hFormers' : ∀ r (hr : r ∈ rows), (∃ s, r.2.2.2 = .ind s) →
+        FormerDenoted L₀' r.2.1 (hRowsSafe r hr).2.1 := by
+      intro r hr hs
+      obtain ⟨Δ, τ, u, hnl, huns, hΔps, hInf, hWhnf⟩ := hFormerDerives r hr hs
+      have ⟨hTyClean, hCond⟩ := hFormerClean r hr hs
+      have ⟨hInf', hWhnf', _⟩ := closedDeclDerives_strengthen_cond hSubW hnl (val := none)
+        hTyClean (fun _ h => by cases h) hInf hWhnf (fun _ h => by cases h)
+        (hCond.imp id fun ⟨h1, h2⟩ => ⟨h1, h2, fun _ h => by cases h⟩)
+      obtain ⟨lv, ty', h1, h2, h3, _, h4, _⟩ :=
+        closedDerives_metalean_sound (d := r.2.1) (hnd := (hRowsSafe r hr).2.1) (value := none) (thm := false)
+          R.hAgrees'.knownMatch hnl huns hΔps hInf' hWhnf' (fun h => by cases h) (fun _ h => by cases h) L₀' R.hAgrees'
+      exact ⟨lv, ty', h1, h2, h3, h4⟩
+    have hOpen' : ∃ S_d : U32 → Bool, ∀ c ∈ openCerts, IndOpenCertSound W₁' S_d L₀' c :=
+      ⟨dropOfKeep S₁.resOcc Keep, fun c hc =>
+        indOpenCertSound_of_clean hSubW R.hAgrees' (hOpenClean c hc)⟩
+    have hRes' := hBuild W₁' W₂' L₀' R.hAgrees' R.hPropStable' rfl rfl
+      hRowsW2' hWMono' hWBack' hFormers' hOpen'
+    let I' := hRes'.1
+    let dec' := hRes'.2.1
+    have hBlock' := hRes'.2.2.1
+    have hPropHere' : PropProjMotiveOKMapStable (L₀'.E.snoc (.inductive I')) L₀'.pre.step .here := hRes'.2.2.2.1
+    have hEqRowRest := hRes'.2.2.2.2.1
+    have hPost' := hRes'.2.2.2.2.2 hRoleInj hBlock'
+    let I := inductiveMapHead R.ι.toHeadRen I'
+    have hBlock : InductiveBlockWF R.E I := inductiveBlockWF_mapHead R.hSub.toEnvMap hBlock'
+    let dec : IndBlockDecor (R.E.snoc (.inductive I)) .here :=
+      indBlockDecorMapHead (E₂ := R.E.snoc (.inductive I)) (SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen dec'
+    let B₁' := extendBindingSnocInd R.B' I' dec' S₂.g W₂' rows hRoleInj
+    let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
+    have hSub₁ : EnvSub (R.E'.snoc (.inductive I')) (R.E.snoc (.inductive I)) (.keep R.ι) :=
+      EnvSub.keep R.hSub rfl
+    have ⟨hBMap₁, hCoordMap₁⟩ :=
+      bindingTableMap_keep_snocInd I' dec' S₂.g S₂.W (dropOfKeep S₂.resOcc Keep) rows hRoleInj R.hBMap
+        (fun n occ h => ((R.hResKeep n occ).mp h).1) R.hCoordMap
+    have hResSame₁ : ∀ n occ, B₁'.resolve n = some occ → B₁.resolve n = some occ := by
+      intro n occ h
+      change (match lookupNewOcc rows n with | some o => some o | none => R.B'.resolve n) = some occ at h
+      change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ
+      cases hl : lookupNewOcc rows n with
+      | some o => rwa [hl] at h
+      | none => rw [hl] at h; exact ((R.hResKeep n occ).mp h).1
+    have hDecorInj₁ : ∀ {ι₁ : IndSig} (η' : Head (R.ζ'.snoc (.inductive ι)) (.inductive ι₁))
+        (dec₁ : IndBlockDecor (R.E.snoc (.inductive I)) ((SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen.apply η')),
+        B₁.indDecor ((SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen.apply η') = some dec₁ →
+        ∃ dec₁' : IndBlockDecor (R.E'.snoc (.inductive I')) η', B₁'.indDecor η' = some dec₁' ∧
+          dec₁ = indBlockDecorMapHead (SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen dec₁' := by
+      intro ι₁ η' dec₁ hdec
+      cases η' with
+      | here =>
+        change some dec = some dec₁ at hdec; cases hdec
+        exact ⟨dec', rfl, rfl⟩
+      | there η₀' =>
+        change (R.B.indDecor (R.ι.toHeadRen.apply η₀')).map
+          (IndBlockDecor.map (E₁ := R.E) (E₂ := R.E.snoc (.inductive I)) (.step .refl)) = some dec₁ at hdec
+        cases h0 : R.B.indDecor (R.ι.toHeadRen.apply η₀') with
+        | none => rw [h0] at hdec; cases hdec
+        | some dec₀ =>
+          rw [h0] at hdec; cases hdec
+          obtain ⟨dec₀', hdec₀', rfl⟩ := R.hDecorInj η₀' dec₀ h0
+          refine ⟨dec₀'.map (E₁ := R.E') (E₂ := R.E'.snoc (.inductive I')) (.step .refl),
+            by change (R.B'.indDecor η₀').map _ = _; rw [hdec₀']; rfl, ?_⟩
+          cases dec₀'; simp only [IndBlockDecor.map, indBlockDecorMapHead]
+          congr 1; funext s c; rw [Ctx.map_eq_mapHead, Ctx.map_eq_mapHead, Ctx.mapHead_comp, Ctx.mapHead_comp]; rfl
+    have hPropHere : PropProjMotiveOKMapStable (R.E.snoc (.inductive I)) (seed.preSeed.trans R.pre).step .here :=
+      propProjMotiveOKMapStable_here_mapHead R.hSub.toEnvMap R.hBMap.1 hPropHere'
+    have hext := bindingTableExtends_snocInd R.B I dec S₁.g S₂.g S₁.W S₂.W rows
+      hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshFull r hr).1) (fun r hr => (hFreshFull r hr).2.2)
+      R.hSupportEq hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+    have hext' := bindingTableExtends_snocInd R.B' I' dec' S₁.g S₂.g W₁' W₂' rows
+      hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshRest r hr).1) (fun r hr => (hFreshRest r hr).2.2)
+      R.hSupportEq' hMono.2.2.2.2.2.2.2.2.2.1 hWMono'
+    let L₁' := LogicalWorld.mk _ (R.E'.snoc (.inductive I')) (.snoc R.hE' (.inductive hBlock'))
+      (seed'.preSeed'.trans R.pre').step B₁' S₂.nodes S₂.srcLevels List.nil .nil false false
+    let L₁ := LogicalWorld.mk _ (R.E.snoc (.inductive I)) (.snoc R.hE (.inductive hBlock))
+      (seed.preSeed.trans R.pre).step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
+    have hReservedRest := reservedBuiltins_lift_step (W₀ := W₁') (W₁ := W₂') (g₀ := S₁.g) (g₁ := S₂.g)
+      (L₀ := L₀') (L₁ := L₁') R.hAgrees' (.step .refl) hext'
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost'.2.1 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Nat
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost'.2.2.1 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Nat.zero
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost'.2.2.2.1 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Nat.succ
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · exact .inr (hPost'.2.2.2.2 n d hg2 hmem hd2 hs)
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Bool
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun ofL hofL => .inl (hStrOldInd (W₁_cur := W₁') (W₂_cur := W₂') (L_cur := L₀')
+        R.hSupportEq' hFreshRest hWMono' hWBack' mask_w1Sub I' dec' ofL hofL))
+    have hAg₁' := hBuildIndAgrees (W₁_cur := W₁') (W₂_cur := W₂') (L_cur := L₀')
+      R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl hFreshRest hRowsW2' hWMono' hWBack' rfl rfl rfl
+      (genKnownMatch_maskWorld_iff.mpr hMono.2.2.2.2.2.2.2.2.1) (mask_natOpEq hMono)
+      (fun cname op x y r hcls hop hauth hnr => by
+        have hclsFull : S₁.W.ClassIs cname .Definition := by
+          have h1 := hcls.1
+          simp only [World.cls, W₁', maskWorld] at h1
+          split at h1
+          · simp [classOf] at h1
+          · exact ⟨h1, hcls.2⟩
+        exact nativeResult_mask_step_back hMono
+          (genKnownMatch_maskWorld_iff.mp R.hAgrees'.knownMatch)
+          (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hclsFull hop hauth r hr) hnr)
+      I' dec' hBlock' hPropHere' hPost'.1 hReservedRest
+    have hNewRowsFull : ∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1 := fun r hr =>
+      rowReadsAsC_mapHead (L₁ := L₁') (L₂ := L₁) hSub₁.toEnvMap hBMap₁ hResSame₁ hCoordMap₁
+        rfl rfl hDecorInj₁ (hPost'.1 r hr)
+    have hReservedFull := reservedBuiltins_lift_step (W₀ := S₁.W) (W₁ := S₂.W) (g₀ := S₁.g) (g₁ := S₂.g)
+      (L₀ := L₀) (L₁ := L₁) R.hAgrees (.step .refl) hext
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · obtain ⟨r, hr, rfl⟩ := hmem
+          have hd2' := hRowsW2' r hr
+          have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
+          obtain ⟨natT', hnat', hk'⟩ := hPost'.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          refine .inr ⟨natT'.mapHead (SigsEmb.keep R.ι).toHeadRen,
+            litC_mapHead hSub₁.toEnvMap hBMap₁ hnat', fun k => ?_⟩
+          obtain ⟨t', ht', hty'⟩ := hk' k
+          exact ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litN_mapHead hSub₁.toEnvMap hBMap₁ ht',
+            defeq_mapHead hSub₁.toEnvMap hty'⟩
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · obtain ⟨r, hr, rfl⟩ := hmem
+          have hd2' := hRowsW2' r hr
+          have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
+          obtain ⟨t', ht'⟩ := hPost'.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          exact .inr ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ ht'⟩
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.zero
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · obtain ⟨r, hr, rfl⟩ := hmem
+          have hd2' := hRowsW2' r hr
+          have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
+          obtain ⟨t', ht'⟩ := hPost'.2.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          exact .inr ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ ht'⟩
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.succ
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun n d hg2 hd2 hs => by
+        by_cases hmem : ∃ r ∈ rows, r.1 = n
+        · obtain ⟨r, hr, rfl⟩ := hmem
+          have hd2' := hRowsW2' r hr
+          have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
+          obtain ⟨boolT', bt', bf', hb', hbt', hbf', htyT', htyF'⟩ := hPost'.2.2.2.2 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          exact .inr ⟨boolT'.mapHead _, bt'.mapHead _, bf'.mapHead _,
+            litC_mapHead hSub₁.toEnvMap hBMap₁ hb', litC_mapHead hSub₁.toEnvMap hBMap₁ hbt',
+            litC_mapHead hSub₁.toEnvMap hBMap₁ hbf', defeq_mapHead hSub₁.toEnvMap htyT',
+            defeq_mapHead hSub₁.toEnvMap htyF'⟩
+        · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Bool
+            (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
+          exact .inl ⟨hg1, d, hd1, hs⟩)
+      (fun ofL hofL => .inl (hStrOldInd (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
+        R.hSupportEq hFreshFull hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
+        (fun _ h => h) I dec ofL hofL))
+    have hAg₁ := hBuildIndAgrees (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
+      R.hAgrees R.hPropStable R.hSupportEq rfl rfl hFreshFull (fun r hr => (hRowsSafe r hr).2.2.1)
+      hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
+      rfl rfl rfl hMono.2.2.2.2.2.2.2.2.1 hMono.2.2.2.2.2.2.2.2.2.2.2.1
+      (fun cname op x y r hcls hop hauth hnr =>
+        nativeResult_full_step_back hMono R.hAgrees.knownMatch
+          (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hcls hop hauth r hr) hnr)
+      I dec hBlock hPropHere hNewRowsFull hReservedFull
+    exact
+      { ζ := R.ζ.snoc (.inductive ι), E := R.E.snoc (.inductive I)
+        hE := .snoc R.hE (.inductive hBlock), pre := R.pre.step, B := B₁
+        ζ' := R.ζ'.snoc (.inductive ι), E' := R.E'.snoc (.inductive I')
+        hE' := .snoc R.hE' (.inductive hBlock'), pre' := R.pre'.step, ι := .keep R.ι, B' := B₁'
+        hSub := hSub₁
+        hEmbExt := fun η₀' => congrArg Head.there (R.hEmbExt η₀')
+        hBMap := hBMap₁
+        hAgrees := hAg₁, hAgrees' := hAg₁'
+        hPropStable := propProjMotiveOKStable_snoc_ind I R.hPropStable hPropHere
+        hPropStable' := propProjMotiveOKStable_snoc_ind I' R.hPropStable' hPropHere'
+        hSupportEq := rfl, hSupportEq' := rfl
+        hResOcc := hResOccInd I dec
+        hResKeep := fun n occ => by
+          change (match lookupNewOcc rows n with | some o => some o | none => R.B'.resolve n) = some occ ↔
+            (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ ∧ Keep occ = true
+          cases hl : lookupNewOcc rows n with
+          | some o =>
+            obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
+            simp only [Option.some.injEq]
+            exact ⟨fun h => ⟨h, h ▸ (hAtomic _ hmem).trans hk⟩, fun ⟨h, _⟩ => h⟩
+          | none => exact R.hResKeep n occ
+        hCoordMap := hCoordMap₁
+        hCoordDom := fun o rc hco => by
+          change (match lookupNewRole rows o with
+            | some role => some role.toRoleCoord
+            | none => (R.B.coord o).map (RoleCoord.map (.step .refl))) = some rc at hco
+          cases hl : lookupNewRole rows o with
+          | some role =>
+            obtain ⟨n, d, hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hl
+            have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
+            exact ⟨n, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hlo]⟩
+          | none =>
+            rw [hl] at hco; simp only [Option.map_eq_some_iff] at hco
+            obtain ⟨rc₀, hco₀, _⟩ := hco
+            obtain ⟨n, hn⟩ := R.hCoordDom o rc₀ hco₀
+            exact ⟨n, hext.resolve_mono n o hn⟩
+        hCoordDom' := fun o rc' hco => by
+          change (match lookupNewRole rows o with
+            | some role => some role.toRoleCoord
+            | none => (R.B'.coord o).map (RoleCoord.map (.step .refl))) = some rc' at hco
+          cases hl : lookupNewRole rows o with
+          | some role =>
+            obtain ⟨n, d, hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hl
+            have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
+            exact ⟨n, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hlo]⟩
+          | none =>
+            rw [hl] at hco; simp only [Option.map_eq_some_iff] at hco
+            obtain ⟨rc₀', hco₀', _⟩ := hco
+            obtain ⟨n, hn⟩ := R.hCoordDom' o rc₀' hco₀'
+            exact ⟨n, hext'.resolve_mono n o hn⟩
+        hQuotCoord := hQuotCoordInd I dec
+        hEqAt := fun nE oE h => by
+          rcases (hMeta.2.2 nE oE).mp h with hOld | hEqR
+          · obtain ⟨ηe, h1, h2, h3⟩ := R.hEqAt nE oE hOld
+            refine ⟨.there ηe, hext.resolve_mono _ _ h1, hext.coord_mono _ _ h2, ?_⟩
+            cases hget : R.E.get ηe with
+            | «inductive» I₀ =>
+              rw [hget] at h3; dsimp only [Entry.block] at h3; subst h3
+              simp only [Env.get, hget, Entry.map, Entry.block, inductive_map_eq_mapHead, eq_block_mapHead]
+          · obtain ⟨hSig, dE, hmem, hBlk'⟩ := hEqRowRest nE oE hEqR
+            have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨dE, _, hmem⟩
+            have hlr := (lookupNewRole_some_iff hOccsNodup).mpr ⟨nE, dE, hmem⟩
+            cases hSig
+            refine ⟨.here, by change (match lookupNewOcc rows nE with | some o => some o | none => _) = _; rw [hlo],
+              by dsimp only [B₁, extendBindingSnocInd]; rw [hlr]; rfl, ?_⟩
+            simp only [Env.get, Entry.map, Entry.block, I, I', hBlk', inductive_map_eq_mapHead, eq_block_mapHead]
+        hEqAt' := fun nE oE h hke => by
+          rcases (hMeta.2.2 nE oE).mp h with hOld | hEqR
+          · obtain ⟨ηe', h1, h2, h3⟩ := R.hEqAt' nE oE hOld hke
+            refine ⟨.there ηe', hext'.resolve_mono _ _ h1, hext'.coord_mono _ _ h2, ?_⟩
+            cases hget : R.E'.get ηe' with
+            | «inductive» I₀' =>
+              rw [hget] at h3; dsimp only [Entry.block] at h3; subst h3
+              simp only [Env.get, hget, Entry.map, Entry.block, inductive_map_eq_mapHead, eq_block_mapHead]
+          · obtain ⟨hSig, dE, hmem, hBlk'⟩ := hEqRowRest nE oE hEqR
+            have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨dE, _, hmem⟩
+            have hlr := (lookupNewRole_some_iff hOccsNodup).mpr ⟨nE, dE, hmem⟩
+            cases hSig
+            refine ⟨.here, by change (match lookupNewOcc rows nE with | some o => some o | none => _) = _; rw [hlo],
+              by dsimp only [B₁', extendBindingSnocInd]; rw [hlr]; rfl, ?_⟩
+            simp only [Env.get, Entry.map, Entry.block, I', hBlk', inductive_map_eq_mapHead, eq_block_mapHead]
+        hQuotAt := lift_quotAt_snoc hext hMeta.1 R.hQuotAt
+        hQuotAt' := lift_quotAt_snoc_keep hext' hMeta.1 R.hQuotAt'
+        hQuotMkAt := lift_quotMkAt_snoc hext hMeta.2.1 R.hQuotMkAt
+        hQuotMkAt' := lift_quotMkAt_snoc_keep hext' hMeta.2.1 R.hQuotMkAt'
+        hDecorInj := hDecorInj₁
+        hEntriesCovered := fun η' => by
+          cases η' with
+          | here =>
+            right
+            have hlo : lookupNewOcc rows r₀.1 = some r₀.2.2.1 :=
+              (lookupNewOcc_some_iff hNamesNodup).mpr ⟨r₀.2.1, r₀.2.2.2, hr₀⟩
+            have hlr : lookupNewRole rows r₀.2.2.1 = some r₀.2.2.2 :=
+              (lookupNewRole_some_iff hOccsNodup).mpr ⟨r₀.1, r₀.2.1, hr₀⟩
+            exact ⟨r₀.1, r₀.2.2.1, r₀.2.2.2.toRoleCoord,
+              by change (match lookupNewOcc rows r₀.1 with | some o => some o | none => R.B'.resolve r₀.1) = _; rw [hlo],
+              hk,
+              by change (match lookupNewRole rows r₀.2.2.1 with | some role => some role.toRoleCoord | none => _) = _; rw [hlr],
+              IndBlockRole.toRoleCoord_entryIndex _⟩
+          | there η₀' =>
+            rcases R.hEntriesCovered η₀' with ⟨ηs, rfl⟩ | ⟨n, occ, rc', hres, hko, hco, hpos⟩
+            · exact .inl ⟨ηs, rfl⟩
+            · exact .inr ⟨n, occ, rc'.map (.step .refl), hext'.resolve_mono n occ hres, hko,
+                hext'.coord_mono occ rc' hco, by rw [roleCoord_entryIndex_map]; exact hpos⟩
+        hPreBody := fun n d v hPB occ hres hko => by
+          have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
+            rintro ⟨r, hrm, rfl⟩
+            have hd := traceHasPreBody_declared (tr := prev) hPB
+            rw [(hMono.2.2.1 r.1 ⟨r, hrm, rfl⟩).1] at hd; cases hd
+          have hlo : lookupNewOcc rows n = none := by
+            cases h : lookupNewOcc rows n with
+            | none => rfl
+            | some o =>
+              obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
+              exact (hnot ⟨(n, d', o, role'), hmem, rfl⟩).elim
+          have hres₀ : R.B.resolve n = some occ := by
+            change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ at hres
+            rwa [hlo] at hres
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, ⟨k, η', hk0, hco'⟩, hPred⟩ :=
+            R.hPreBody n d v hPB occ hres₀ hko
+          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+            lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
+              hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
+          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7,
+            ⟨k, .there η', hk0, hext'.coord_mono occ (.const k d.params.length η') hco'⟩, hPred⟩ }
+
 /-- **Theorem II.A (Structural Footprint Restriction).**
 Jointly constructs the full logical world `(ζ, E, pre, B)` and restricted logical world
 `(ζ', E', pre', ι, B')` from an unfiltered operational trace `tr : RawOpTrace S₀ S₁`,
@@ -3855,6 +5957,7 @@ noncomputable def footprint_structural_restriction
         ι := seed'.ι₀
         B' := seed'.B₀'
         hSub := seed'.hSub₀
+        hEmbExt := fun _ => rfl
         hBMap := seed'.hBMap₀
         hAgrees := seed.hAgrees
         hAgrees' := seed'.hAgrees'
@@ -3868,10 +5971,17 @@ noncomputable def footprint_structural_restriction
         hCoordDom := seed.hCoordDom
         hCoordDom' := seed'.hCoordDom'
         hQuotCoord := seed.hQuotCoord
+        hEqAt := seed.hEqAt
+        hEqAt' := seed'.hEqAt'
+        hQuotAt := seed.hQuotAt
+        hQuotAt' := seed'.hQuotAt'
+        hQuotMkAt := seed.hQuotMkAt
+        hQuotMkAt' := seed'.hQuotMkAt'
         hDecorInj := seed'.hDecorInj
         hEntriesCovered := fun η' => .inl ⟨η', rfl⟩
         hPreBody := fun _ _ _ h => h.elim }
-  | @snocFlagged S₁ S₂ prev newNames hFlagged hNoNewRes hMono ih =>
+  | @snocFlagged S₁ S₂ prev newNames hFlagged hNoNewRes hMono hMeta ih =>
+    dsimp only [PreErasureClosed] at hClosed
     let R := ih hClosed
     have hNewDrop : ∀ n, newNames n → dropOfKeep S₂.resOcc Keep n = true := by
       intro n hn
@@ -3902,7 +6012,7 @@ noncomputable def footprint_structural_restriction
     exact
       { ζ := R.ζ, E := R.E, hE := R.hE, pre := R.pre, B := R.B
         ζ' := R.ζ', E' := R.E', hE' := R.hE', pre' := R.pre', ι := R.ι, B' := R.B'
-        hSub := R.hSub, hBMap := R.hBMap
+        hSub := R.hSub, hEmbExt := R.hEmbExt, hBMap := R.hBMap
         hAgrees := hAgrees₁, hAgrees' := hAgrees₁'
         hPropStable := R.hPropStable, hPropStable' := R.hPropStable'
         hSupportEq := hSup₁, hSupportEq' := hSup₁'
@@ -3912,15 +6022,21 @@ noncomputable def footprint_structural_restriction
           ⟨fun h => let ⟨m, dm, hd, hk⟩ := (R.hQuotCoord o η).1 h; ⟨m, dm, hMono.1 m dm hd, hk⟩,
            fun h => let ⟨m, dm, hd, hk⟩ := (R.hQuotCoord o η).2.1 h; ⟨m, dm, hMono.1 m dm hd, hk⟩,
            fun h => let ⟨m, dm, hd, hk⟩ := (R.hQuotCoord o η).2.2 h; ⟨m, dm, hMono.1 m dm hd, hk⟩⟩
+        hEqAt := fun nEq oEq h => R.hEqAt nEq oEq (hMeta.1 ▸ h)
+        hEqAt' := fun nEq oEq h hk => R.hEqAt' nEq oEq (hMeta.1 ▸ h) hk
+        hQuotAt := fun nQ oQ nE oE h => R.hQuotAt nQ oQ nE oE (hMeta.2.1 ▸ h)
+        hQuotAt' := fun nQ oQ nE oE h hk => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hk
+        hQuotMkAt := fun nM oM nQ oQ h => R.hQuotMkAt nM oM nQ oQ (hMeta.2.2 ▸ h)
+        hQuotMkAt' := fun nM oM nQ oQ h hk => R.hQuotMkAt' nM oM nQ oQ (hMeta.2.2 ▸ h) hk
         hDecorInj := R.hDecorInj, hEntriesCovered := R.hEntriesCovered
         hPreBody := fun n d val hPB occ hres hk => by
-          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord'⟩ :=
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
             R.hPreBody n d val hPB occ hres hk
           obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' R.hSub R.hBMap
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord'⟩ }
-  | @snocAxiom S₁ S₂ prev nNew dNew occNew hndNew hSafe hKind hDeclNew hResNew hMono hNotRes
+          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
+  | @snocAxiom S₁ S₂ prev nNew dNew occNew hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf ih =>
     let R := ih hClosed.1
     let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
@@ -3944,6 +6060,9 @@ noncomputable def footprint_structural_restriction
       let lu := Classical.choose hEx
       let ty₀ := Classical.choose (Classical.choose_spec hEx)
       have hSpec := Classical.choose_spec (Classical.choose_spec hEx)
+      have hext := bindingTableExtends_snocSingle R.B (.axiom ty₀) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.const .axiom dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
       have hAg₁ := agrees_snocAxiom_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -3957,7 +6076,10 @@ noncomputable def footprint_structural_restriction
         (fun _ h => by cases h) nNew dNew occNew hSafe hDeclNew hResNew hk hMono
         (.const .axiom dNew.params.length .here) rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁ (fun _ _ _ h => .inr h)
+        hAg₁ hMeta.1 hMeta.2.2
+        (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
+        (fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq)
+        (fun _ _ _ h => .inr h)
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have ⟨hTyClean, hCond⟩ := hClosed.2.2 hk
@@ -3978,6 +6100,13 @@ noncomputable def footprint_structural_restriction
       have hOldRes : ∀ n, n ≠ nNew → S₂.resOcc n = S₁.resOcc n := hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       have hDeclNew' : (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).decl nNew = some dNew := by
         simp [maskWorld, dropOfKeep, KeepName, hResNew, hk, hDeclNew]
+      have hext := bindingTableExtends_snocSingle R.B (.axiom ty₀) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.const .axiom dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hext' := bindingTableExtends_snocSingle R.B' (.axiom ty₀') S₁.g S₂.g
+        (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
+        nNew occNew (.const .axiom dNew.params.length .here) rfl hFreshOcc' hFreshRes' R.hSupportEq'
+        hMono.2.2.2.2.2.2.2.2.2.1 (mask_single_wMono hMono)
       have hAg₁' := agrees_snocAxiom_world (L₀ := L₀') (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl hDeclNew'
         (mask_single_wMono hMono) (mask_single_wBack hMono) mask_w1Sub
@@ -4004,12 +6133,14 @@ noncomputable def footprint_structural_restriction
         (.const .axiom dNew.params.length .here) (.const .axiom dNew.params.length .here)
         rfl rfl rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁' hAg₁
+        hAg₁' hAg₁ hMeta.1 hMeta.2.2
+        (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
+        (lift_quotAt_snoc_keep hext' hMeta.2.1 R.hQuotAt')
         (fun n d val h => .inr ⟨(fun hEq => by
           subst hEq
           have hd := traceHasPreBody_declared (tr := prev) h
           rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h⟩)
-  | @snocOpaque S₁ S₂ prev nNew dNew occNew val thm hndNew hSafe hKind hDeclNew hResNew hMono hNotRes
+  | @snocOpaque S₁ S₂ prev nNew dNew occNew val thm hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf hthm hCheck ih =>
     let R := ih hClosed.1
     let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
@@ -4036,6 +6167,9 @@ noncomputable def footprint_structural_restriction
       have hVEx := hSpec.2.2.2.2.2 val rfl
       let v₀ := Classical.choose hVEx
       have hVSpec := Classical.choose_spec hVEx
+      have hext := bindingTableExtends_snocSingle R.B (.opaque ty₀) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.const .opaque dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
       have hAg₁ := agrees_snocOpaque_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -4049,7 +6183,10 @@ noncomputable def footprint_structural_restriction
         (fun _ h => by cases h) nNew dNew occNew hSafe hDeclNew hResNew hk hMono
         (.const .opaque dNew.params.length .here) rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁ (fun n d v h => by rcases h with ⟨rfl, rfl, rfl⟩ | h'; exact .inl ⟨rfl, rfl⟩; exact .inr h')
+        hAg₁ hMeta.1 hMeta.2.2
+        (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
+        (fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq)
+        (fun n d v h => by rcases h with ⟨rfl, rfl, rfl⟩ | h'; exact .inl ⟨rfl, rfl⟩; exact .inr h')
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have ⟨hTyClean, hValClean, hCond⟩ := hClosed.2.2 hk
@@ -4073,6 +6210,13 @@ noncomputable def footprint_structural_restriction
       have hOldRes : ∀ n, n ≠ nNew → S₂.resOcc n = S₁.resOcc n := hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       have hDeclNew' : (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).decl nNew = some dNew := by
         simp [maskWorld, dropOfKeep, KeepName, hResNew, hk, hDeclNew]
+      have hext := bindingTableExtends_snocSingle R.B (.opaque ty₀) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.const .opaque dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hext' := bindingTableExtends_snocSingle R.B' (.opaque ty₀') S₁.g S₂.g
+        (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
+        nNew occNew (.const .opaque dNew.params.length .here) rfl hFreshOcc' hFreshRes' R.hSupportEq'
+        hMono.2.2.2.2.2.2.2.2.2.1 (mask_single_wMono hMono)
       have hAg₁' := agrees_snocOpaque_world (L₀ := L₀') (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl hDeclNew'
         (mask_single_wMono hMono) (mask_single_wBack hMono) mask_w1Sub
@@ -4098,7 +6242,9 @@ noncomputable def footprint_structural_restriction
         (.const .opaque dNew.params.length .here) (.const .opaque dNew.params.length .here)
         rfl rfl rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁' hAg₁
+        hAg₁' hAg₁ hMeta.1 hMeta.2.2
+        (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
+        (lift_quotAt_snoc_keep hext' hMeta.2.1 R.hQuotAt')
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
           · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
@@ -4106,7 +6252,7 @@ noncomputable def footprint_structural_restriction
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
-  | @snocDef S₁ S₂ prev nNew dNew occNew val hints hndNew hSafe hKind hDeclNew hResNew hMono hNotRes
+  | @snocDef S₁ S₂ prev nNew dNew occNew val hints hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf hCheck hStrOfList hNatAuth ih =>
     let R := ih hClosed.1
     let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
@@ -4122,6 +6268,13 @@ noncomputable def footprint_structural_restriction
     have hNotRes4 : S₂.g.resolve `Nat ≠ some nNew ∧ S₂.g.resolve `Nat.zero ≠ some nNew ∧
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew :=
       ⟨hNotRes.1, hNotRes.2.1, hNotRes.2.2.1, hNotRes.2.2.2.1⟩
+    have hNatOpNoAuthFull : ∀ n d, S₁.W.decl n = some d →
+        (S₂.W.withoutAuth nNew).natOp n = S₁.W.natOp n ∧
+        ((S₂.W.withoutAuth nNew).authorized n ↔ S₁.W.authorized n) := by
+      intro n d hd1
+      have hne : n ≠ nNew := fun hEq => by subst hEq; rw [(hMono.2.2.1 n rfl).1] at hd1; cases hd1
+      have ⟨h1, h2⟩ := hMono.2.2.2.2.2.2.2.2.2.2.2.1 n d hd1
+      exact ⟨h1, ⟨fun h => h2.mp h.2, fun h => ⟨hne, h2.mpr h⟩⟩⟩
     cases hk : Keep occNew with
     | false =>
       have hEx := closedDerives_metalean_sound (d := dNew) (hnd := hndNew) (value := some val) (thm := false)
@@ -4133,6 +6286,31 @@ noncomputable def footprint_structural_restriction
       have hVEx := hSpec.2.2.2.2.2 val rfl
       let v₀ := Classical.choose hVEx
       have hVSpec := Classical.choose_spec hVEx
+      have hext := bindingTableExtends_snocSingle R.B (.def ty₀ v₀) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.const .def dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hStrFull := strOfList_of_syntax (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W)
+        (hndNew := hndNew) (hSafe := hSafe)
+        R.hAgrees rfl R.hSupportEq hDeclNew hMono.1 hFreshRes hFreshOcc hMono
+        hSpec.1 hSpec.2.2.1 hVSpec.2.2.1 hStrOfList
+      have hAgNoAuth := agrees_snocDef_world (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W.withoutAuth nNew)
+        (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
+        R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
+        (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
+        hFreshRes hFreshOccRes hFreshOcc hMono rfl rfl rfl (genKnownMatch_withoutAuth hMono.2.2.2.2.2.2.2.2.1)
+        hNatOpNoAuthFull
+        (fun op x y r hnr => nativeResult_full_step_back hMono R.hAgrees.knownMatch hNotBool hnr)
+        hNotRes4
+        (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
+        hSpec.1 hSpec.2.1 hSpec.2.2.1 hVSpec.1 hVSpec.2.1 hVSpec.2.2.1
+        hStrFull (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
+      have hNatFull := nativeSound_of_derives_conv (S_drop₂ := fun _ => false) (W₁_cur := S₁.W) (L₀ := L₀)
+        (hndNew := hndNew)
+        R.hAgrees rfl R.hSupportEq rfl
+        (fun n d hd => by rw [maskWorld_false]; exact hMono.1 n d hd)
+        hFreshRes hFreshOcc hMono (.inl rfl)
+        hSpec.1 hSpec.2.2.1 hVSpec.2.2.1
+        (by rw [maskWorld_false]; exact hAgNoAuth) hNatAuth
       have hAg₁ := agrees_snocDef_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -4142,21 +6320,22 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         hSpec.1 hSpec.2.1 hSpec.2.2.1 hVSpec.1 hVSpec.2.1 hVSpec.2.2.1
-        (hStrOfList S₂.W R.B ty₀ v₀ lu R.hE hSpec.1 hSpec.2.2.1 hVSpec.2.2.1)
-        (fun op x y r hop hauth hnr => by
-          have h := hNatAuth (fun _ => false) rfl L₀
-            (by rw [maskWorld_false]; exact R.hAgrees) ty₀ v₀ lu
-            hSpec.1 hVSpec.1 hSpec.2.2.1 hVSpec.2.2.1 op x y r hop hauth
-            (by rw [maskWorld_false]; exact hnr)
-          rw [maskWorld_false] at h; exact h)
+        hStrFull (fun op x y r hop hauth hnr => by
+          have h := hNatFull op x y r (by rw [maskWorld_false]; exact hop)
+            (by rw [maskWorld_false]; exact hauth) (by rw [maskWorld_false]; exact hnr)
+          rwa [maskWorld_false] at h)
       exact step_snocSingle_drop R (.def ty₀ v₀) (.snoc R.hE (.def ⟨lu, hSpec.2.2.1⟩ hVSpec.2.2.1))
         (fun _ h => by cases h) nNew dNew occNew hSafe hDeclNew hResNew hk hMono
         (.const .def dNew.params.length .here) rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁ (fun n d v h => by rcases h with ⟨rfl, rfl, rfl⟩ | h'; exact .inl ⟨rfl, rfl⟩; exact .inr h')
+        hAg₁ hMeta.1 hMeta.2.2
+        (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
+        (fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq)
+        (fun n d v h => by rcases h with ⟨rfl, rfl, rfl⟩ | h'; exact .inl ⟨rfl, rfl⟩; exact .inr h')
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
-      have ⟨hTyClean, hValClean, hCond⟩ := hClosed.2.2 hk
+      have hSubW₂ := rawStepMono_worldSubClosed hClosed.2.2.1
+      have ⟨hTyClean, hValClean, hAuthKnown, hCond⟩ := hClosed.2.2.2 hk
       have ⟨hInf', hWhnf', hCheck'⟩ := closedDeclDerives_strengthen_cond hSubW hnl (val := some val)
         hTyClean (fun v hv => by cases hv; exact hValClean) hInf hWhnf (fun v hv => by cases hv; exact hCheck)
         (hCond.imp id fun ⟨h1, h2, h3⟩ => ⟨h1, h2, fun v hv => by cases hv; exact h3⟩)
@@ -4179,21 +6358,53 @@ noncomputable def footprint_structural_restriction
       have hOldRes : ∀ n, n ≠ nNew → S₂.resOcc n = S₁.resOcc n := hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       have hDeclNew' : (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).decl nNew = some dNew := by
         simp [maskWorld, dropOfKeep, KeepName, hResNew, hk, hDeclNew]
-      have hMaskEq12 : maskWorld S₁.W (dropOfKeep S₂.resOcc Keep) = maskWorld S₁.W (dropOfKeep S₁.resOcc Keep) := by
-        cases hW : S₁.W with
-        | mk node srcL lvl decl kn nop auth =>
-          simp only [maskWorld, Layered.Nbe.World.mk.injEq, true_and, and_true]
-          funext n
-          by_cases hn : n = nNew
-          · subst hn
-            have hnone : decl n = none := by
-              have h1 := (hMono.2.2.1 n rfl).1; rw [hW] at h1; exact h1
-            simp [hnone]
-          · have hDropEq : dropOfKeep S₂.resOcc Keep n = dropOfKeep S₁.resOcc Keep n := by
-              simp [dropOfKeep, KeepName, hOldRes n hn]
-            rw [hDropEq]
       have hDropNewFalse : dropOfKeep S₂.resOcc Keep nNew = false := by
         simp [dropOfKeep, KeepName, hResNew, hk]
+      have hext := bindingTableExtends_snocSingle R.B (.def ty₀ v₀) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.const .def dNew.params.length .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hext' := bindingTableExtends_snocSingle R.B' (.def ty₀' v₀') S₁.g S₂.g
+        (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
+        nNew occNew (.const .def dNew.params.length .here) rfl hFreshOcc' hFreshRes' R.hSupportEq'
+        hMono.2.2.2.2.2.2.2.2.2.1 (mask_single_wMono hMono)
+      have hStrRest := strOfList_of_syntax (L₀ := L₀')
+        (W₁_cur := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep))
+        (W₂_cur := maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
+        (hndNew := hndNew) (hSafe := hSafe)
+        R.hAgrees' rfl R.hSupportEq' hDeclNew' (mask_single_wMono hMono) hFreshRes' hFreshOcc' hMono
+        hSpec'.1 hSpec'.2.2.1 hVSpec'.2.2.1 hStrOfList
+      have hStrFull := strOfList_of_syntax (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W)
+        (hndNew := hndNew) (hSafe := hSafe)
+        R.hAgrees rfl R.hSupportEq hDeclNew hMono.1 hFreshRes hFreshOcc hMono
+        htyD htyTy hvTy hStrOfList
+      have hNatOpNoAuthRest : ∀ n d, (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).decl n = some d →
+          ((maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).withoutAuth nNew).natOp n =
+            (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).natOp n ∧
+          (((maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).withoutAuth nNew).authorized n ↔
+            (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).authorized n) := by
+        intro n d hd1
+        have hdW1 : S₁.W.decl n = some d := by simp only [maskWorld] at hd1; split at hd1 <;> [cases hd1; exact hd1]
+        exact hNatOpNoAuthFull n d hdW1
+      have hAgNoAuth' := agrees_snocDef_world (L₀ := L₀')
+        (W₁_cur := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep))
+        (W₂_cur := (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).withoutAuth nNew)
+        (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
+        R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl hDeclNew'
+        (mask_single_wMono hMono) (mask_single_wBack hMono) mask_w1Sub
+        hFreshRes' hFreshOccRes' hFreshOcc' hMono rfl rfl rfl
+        (genKnownMatch_withoutAuth (genKnownMatch_maskWorld_iff.mpr hMono.2.2.2.2.2.2.2.2.1)) hNatOpNoAuthRest
+        (fun op x y r hnr => nativeResult_mask_step_back hMono
+          (genKnownMatch_maskWorld_iff.mp R.hAgrees'.knownMatch) hNotBool hnr)
+        hNotRes4
+        (fun sp n d hg hd hs hnot => reservedBuiltins_old_only_mask hMono hOldRes sp (fun m hm => hm ▸ hnot) n d hg hd hs)
+        hSpec'.1 hSpec'.2.1 hSpec'.2.2.1 hVSpec'.1 hVSpec'.2.1 hVSpec'.2.2.1
+        hStrRest (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
+      have hNatRest := nativeSound_of_derives_conv (S_drop₂ := dropOfKeep S₂.resOcc Keep)
+        (W₁_cur := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (L₀ := L₀')
+        (hndNew := hndNew)
+        R.hAgrees' rfl R.hSupportEq' hDropNewFalse (mask_single_wMono hMono)
+        hFreshRes' hFreshOcc' hMono (.inr ⟨hSubW₂, hAuthKnown⟩)
+        hSpec'.1 hSpec'.2.2.1 hVSpec'.2.2.1 hAgNoAuth' hNatAuth
       have hAg₁' := agrees_snocDef_world (L₀ := L₀') (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl hDeclNew'
         (mask_single_wMono hMono) (mask_single_wBack hMono) mask_w1Sub
@@ -4204,11 +6415,25 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only_mask hMono hOldRes sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         hSpec'.1 hSpec'.2.1 hSpec'.2.2.1 hVSpec'.1 hVSpec'.2.1 hVSpec'.2.2.1
-        (hStrOfList (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)) R.B' ty₀' v₀' lu R.hE' hSpec'.1 hSpec'.2.2.1 hVSpec'.2.2.1)
-        (fun op x y r hop hauth hnr =>
-          hNatAuth (dropOfKeep S₂.resOcc Keep) hDropNewFalse L₀'
-            (by rw [hMaskEq12]; exact R.hAgrees') ty₀' v₀' lu
-            hSpec'.1 hVSpec'.1 hSpec'.2.2.1 hVSpec'.2.2.1 op x y r hop hauth hnr)
+        hStrRest hNatRest
+      have hAgNoAuth := agrees_snocDef_world (L₀ := L₀) (W₁_cur := S₁.W) (W₂_cur := S₂.W.withoutAuth nNew)
+        (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
+        R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
+        (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
+        hFreshRes hFreshOccRes hFreshOcc hMono rfl rfl rfl (genKnownMatch_withoutAuth hMono.2.2.2.2.2.2.2.2.1)
+        hNatOpNoAuthFull
+        (fun op x y r hnr => nativeResult_full_step_back hMono R.hAgrees.knownMatch hNotBool hnr)
+        hNotRes4
+        (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
+        htyD htyP htyTy hvD hvP hvTy
+        hStrFull (fun _ _ _ _ _ hauth _ => (hauth.1 rfl).elim)
+      have hNatFull := nativeSound_of_derives_conv (S_drop₂ := fun _ => false) (W₁_cur := S₁.W) (L₀ := L₀)
+        (hndNew := hndNew)
+        R.hAgrees rfl R.hSupportEq rfl
+        (fun n d hd => by rw [maskWorld_false]; exact hMono.1 n d hd)
+        hFreshRes hFreshOcc hMono (.inl rfl)
+        htyD htyTy hvTy
+        (by rw [maskWorld_false]; exact hAgNoAuth) hNatAuth
       have hAg₁ := agrees_snocDef_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -4218,20 +6443,19 @@ noncomputable def footprint_structural_restriction
         hNotRes4
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
         htyD htyP htyTy hvD hvP hvTy
-        (hStrOfList S₂.W R.B ty₀ v₀ lu R.hE htyD htyTy hvTy)
-        (fun op x y r hop hauth hnr => by
-          have h := hNatAuth (fun _ => false) rfl L₀
-            (by rw [maskWorld_false]; exact R.hAgrees) ty₀ v₀ lu
-            htyD hvD htyTy hvTy op x y r hop hauth
-            (by rw [maskWorld_false]; exact hnr)
-          rw [maskWorld_false] at h; exact h)
+        hStrFull (fun op x y r hop hauth hnr => by
+          have h := hNatFull op x y r (by rw [maskWorld_false]; exact hop)
+            (by rw [maskWorld_false]; exact hauth) (by rw [maskWorld_false]; exact hnr)
+          rwa [maskWorld_false] at h)
       exact step_snocSingle_keep R (.def ty₀' v₀') (.snoc R.hE' (.def ⟨lu, hSpec'.2.2.1⟩ hVSpec'.2.2.1))
         (.snoc R.hE (.def ⟨lu, htyTy⟩ hvTy)) (fun _ h => by cases h)
         nNew dNew occNew hSafe hDeclNew hResNew hk hMono
         (.const .def dNew.params.length .here) (.const .def dNew.params.length .here)
         rfl rfl rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁' hAg₁
+        hAg₁' hAg₁ hMeta.1 hMeta.2.2
+        (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
+        (lift_quotAt_snoc_keep hext' hMeta.2.1 R.hQuotAt')
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
           · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
@@ -4240,7 +6464,7 @@ noncomputable def footprint_structural_restriction
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
   | @snocQuotTy S₁ S₂ prev nNew nEq dNew occNew occEq hndNew hSafe hKind hDeclNew hResNew hEqRes hEqDecl
-      hMono hNotRes Δ hnl huns hΔps τ u hInf hWhnf hEqHead hHeadTy ih =>
+      hEqInstalled hMono hMeta hNotRes Δ hnl huns hΔps τ u hInf hWhnf hHeadTy ih =>
     let R := ih hClosed.1
     let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
     let L₀' := LogicalWorld.mk R.ζ' R.E' R.hE' (seed'.preSeed'.trans R.pre') R.B' S₁.nodes S₁.srcLevels List.nil .nil false false
@@ -4256,9 +6480,6 @@ noncomputable def footprint_structural_restriction
         S₂.g.resolve `Nat.succ ≠ some nNew ∧ S₂.g.resolve `Bool ≠ some nNew ∧
         S₂.g.resolve `String.ofList ≠ some nNew :=
       ⟨hNotRes.1, hNotRes.2.1, hNotRes.2.2.1, hNotRes.2.2.2.1, hNotRes.2.2.2.2.2.2⟩
-    have hEqResB : R.B.resolve nEq = some occEq := by
-      obtain ⟨deq, hdeq, hdeqs⟩ := hEqDecl
-      exact (R.hResOcc nEq occEq).mpr ⟨hEqRes, deq, hdeq, hdeqs⟩
     cases hk : Keep occNew with
     | false =>
       have hEx := closedDerives_metalean_sound (d := dNew) (hnd := hndNew) (value := none) (thm := false)
@@ -4266,23 +6487,38 @@ noncomputable def footprint_structural_restriction
       let lu := Classical.choose hEx
       let ty₀ := Classical.choose (Classical.choose_spec hEx)
       have hSpec := Classical.choose_spec (Classical.choose_spec hEx)
-      have hEqEx := hEqHead L₀ hEqResB
+      have hEqEx := R.hEqAt nEq occEq hEqInstalled
       let ηeq := Classical.choose hEqEx
       have hEqSpec := Classical.choose_spec hEqEx
+      have hext := bindingTableExtends_snocSingle R.B (.quot ηeq) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.quotTy .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
       have hAg₁ := agrees_snocQuotTy_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
-        R.hAgrees hEqSpec.2 R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
+        R.hAgrees hEqSpec.2.2 R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
         hFreshRes hFreshOccRes hFreshOcc hMono rfl rfl rfl hMono.2.2.2.2.2.2.2.2.1
         hMono.2.2.2.2.2.2.2.2.2.2.2.1
         (fun op x y r hnr => nativeResult_full_step_back hMono R.hAgrees.knownMatch hNotBool hnr)
         hNotRes5
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
-        hSpec.1 hSpec.2.1 hSpec.2.2.1 (hHeadTy L₀ ηeq hEqSpec.2 ty₀ lu hSpec.1 hSpec.2.2.1)
-      exact step_snocSingle_drop R (.quot ηeq) (.snoc R.hE (.quot hEqSpec.2))
+        hSpec.1 hSpec.2.1 hSpec.2.2.1
+        (hHeadTy L₀ ηeq rfl rfl hEqSpec.1 hEqSpec.2.1 hEqSpec.2.2 ty₀ lu hSpec.1 hSpec.2.2.1)
+      exact step_snocSingle_drop R (.quot ηeq) (.snoc R.hE (.quot hEqSpec.2.2))
         (fun _ h => by cases h) nNew dNew occNew hSafe hDeclNew hResNew hk hMono
         (.quotTy .here) rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁ (fun _ _ _ h => .inr h)
+        hAg₁ hMeta.1 hMeta.2.1
+        (fun nQ oQ nE oE h => by
+          rcases (hMeta.2.2 nQ oQ nE oE).mp h with hOld | ⟨rfl, rfl, rfl, rfl⟩
+          · exact lift_quotAt_snoc hext (S₁ := S₁) (S₂ := S₁) rfl R.hQuotAt nQ oQ nE oE hOld
+          · refine ⟨.here, by change (if nQ = nQ then _ else _) = _; simp,
+              by change (if oQ = oQ then _ else _) = _; simp,
+              hext.resolve_mono _ _ hEqSpec.1, hext.coord_mono _ _ hEqSpec.2.1⟩)
+        (fun nQ oQ nE oE h hkq => by
+          rcases (hMeta.2.2 nQ oQ nE oE).mp h with hOld | ⟨rfl, rfl, rfl, rfl⟩
+          · exact R.hQuotAt' nQ oQ nE oE hOld hkq
+          · rw [hk] at hkq; cases hkq)
+        (fun _ _ _ h => .inr h)
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have ⟨hkEq, hTyClean, hCond⟩ := hClosed.2.2 hk
@@ -4294,13 +6530,15 @@ noncomputable def footprint_structural_restriction
       let lu := Classical.choose hEx'
       let ty₀' := Classical.choose (Classical.choose_spec hEx')
       have hSpec' := Classical.choose_spec (Classical.choose_spec hEx')
-      have hEqResB' : R.B'.resolve nEq = some occEq := (R.hResKeep nEq occEq).mpr ⟨hEqResB, hkEq⟩
-      have hEqEx' := hEqHead L₀' hEqResB'
+      have hEqEx' := R.hEqAt' nEq occEq hEqInstalled hkEq
       let ηeq' := Classical.choose hEqEx'
       have hEqSpec' := Classical.choose_spec hEqEx'
       let ηeq := R.ι.toHeadRen.apply ηeq'
+      have hEqResB : R.B.resolve nEq = some occEq := ((R.hResKeep nEq occEq).mp hEqSpec'.1).1
+      have hEqCo : R.B.coord occEq = some (.ind ηeq ⟨0, by decide⟩) :=
+        R.hCoordMap occEq (.ind ηeq' ⟨0, by decide⟩) hEqSpec'.2.1
       have hEqBlk : (R.E.get ηeq).block = Eq.block := by
-        rw [EnvMap.get_block R.hSub.toEnvMap, hEqSpec'.2, eq_block_mapHead]
+        rw [EnvMap.get_block R.hSub.toEnvMap, hEqSpec'.2.2, eq_block_mapHead]
       let ty₀ := ty₀'.mapHead R.ι.toHeadRen
       have htyD := exprDenotes_mapHead R.hSub.toEnvMap (MapsToHeadRen.all_right .all _) R.hBMap hSpec'.1
       have htyP := exprProjTeleOK_mapHead R.hSub.toEnvMap R.hBMap hSpec'.2.1
@@ -4308,8 +6546,15 @@ noncomputable def footprint_structural_restriction
       have hOldRes : ∀ n, n ≠ nNew → S₂.resOcc n = S₁.resOcc n := hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       have hDeclNew' : (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)).decl nNew = some dNew := by
         simp [maskWorld, dropOfKeep, KeepName, hResNew, hk, hDeclNew]
+      have hext := bindingTableExtends_snocSingle R.B (.quot ηeq) S₁.g S₂.g S₁.W S₂.W
+        nNew occNew (.quotTy .here) rfl hFreshOcc hFreshRes R.hSupportEq
+        hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hext' := bindingTableExtends_snocSingle R.B' (.quot ηeq') S₁.g S₂.g
+        (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) (maskWorld S₂.W (dropOfKeep S₂.resOcc Keep))
+        nNew occNew (.quotTy .here) rfl hFreshOcc' hFreshRes' R.hSupportEq'
+        hMono.2.2.2.2.2.2.2.2.2.1 (mask_single_wMono hMono)
       have hAg₁' := agrees_snocQuotTy_world (L₀ := L₀') (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
-        R.hAgrees' hEqSpec'.2 R.hPropStable' R.hSupportEq' rfl rfl hDeclNew'
+        R.hAgrees' hEqSpec'.2.2 R.hPropStable' R.hSupportEq' rfl rfl hDeclNew'
         (mask_single_wMono hMono) (mask_single_wBack hMono) mask_w1Sub
         hFreshRes' hFreshOccRes' hFreshOcc' hMono rfl rfl rfl
         (genKnownMatch_maskWorld_iff.mpr hMono.2.2.2.2.2.2.2.2.1) (mask_natOpEq hMono)
@@ -4317,7 +6562,8 @@ noncomputable def footprint_structural_restriction
           (genKnownMatch_maskWorld_iff.mp R.hAgrees'.knownMatch) hNotBool hnr)
         hNotRes5
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only_mask hMono hOldRes sp (fun m hm => hm ▸ hnot) n d hg hd hs)
-        hSpec'.1 hSpec'.2.1 hSpec'.2.2.1 (hHeadTy L₀' ηeq' hEqSpec'.2 ty₀' lu hSpec'.1 hSpec'.2.2.1)
+        hSpec'.1 hSpec'.2.1 hSpec'.2.2.1
+        (hHeadTy L₀' ηeq' rfl rfl hEqSpec'.1 hEqSpec'.2.1 hEqSpec'.2.2 ty₀' lu hSpec'.1 hSpec'.2.2.1)
       have hAg₁ := agrees_snocQuotTy_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees hEqBlk R.hPropStable R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -4326,18 +6572,30 @@ noncomputable def footprint_structural_restriction
         (fun op x y r hnr => nativeResult_full_step_back hMono R.hAgrees.knownMatch hNotBool hnr)
         hNotRes5
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
-        htyD htyP htyTy (hHeadTy L₀ ηeq hEqBlk ty₀ lu htyD htyTy)
-      exact step_snocSingle_keep R (.quot ηeq') (.snoc R.hE' (.quot hEqSpec'.2))
+        htyD htyP htyTy (hHeadTy L₀ ηeq rfl rfl hEqResB hEqCo hEqBlk ty₀ lu htyD htyTy)
+      exact step_snocSingle_keep R (.quot ηeq') (.snoc R.hE' (.quot hEqSpec'.2.2))
         (.snoc R.hE (.quot hEqBlk)) (fun _ h => by cases h)
         nNew dNew occNew hSafe hDeclNew hResNew hk hMono
         (.quotTy .here) (.quotTy .here) rfl rfl rfl
         (fun _ => ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h)⟩)
-        hAg₁' hAg₁
+        hAg₁' hAg₁ hMeta.1 hMeta.2.1
+        (fun nQ oQ nE oE h => by
+          rcases (hMeta.2.2 nQ oQ nE oE).mp h with hOld | ⟨rfl, rfl, rfl, rfl⟩
+          · exact lift_quotAt_snoc hext (S₁ := S₁) (S₂ := S₁) rfl R.hQuotAt nQ oQ nE oE hOld
+          · refine ⟨.here, by change (if nQ = nQ then _ else _) = _; simp,
+              by change (if oQ = oQ then _ else _) = _; simp,
+              hext.resolve_mono _ _ hEqResB, hext.coord_mono _ _ hEqCo⟩)
+        (fun nQ oQ nE oE h hkq => by
+          rcases (hMeta.2.2 nQ oQ nE oE).mp h with hOld | ⟨rfl, rfl, rfl, rfl⟩
+          · exact lift_quotAt_snoc_keep hext' (S₁ := S₁) (S₂ := S₁) rfl R.hQuotAt' nQ oQ nE oE hOld hkq
+          · refine ⟨.here, by change (if nQ = nQ then _ else _) = _; simp,
+              by change (if oQ = oQ then _ else _) = _; simp,
+              hext'.resolve_mono _ _ hEqSpec'.1, hext'.coord_mono _ _ hEqSpec'.2.1⟩)
         (fun n d v h => .inr ⟨(fun hEq => by
           subst hEq; have hd := traceHasPreBody_declared (tr := prev) h
           rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h⟩)
-  | @snocQuotRole S₁ S₂ prev nNew nQuot dNew occNew occQuot q qk hqk hndNew hSafe hKind
-      hDeclNew hResNew hQuotRes hQuotDecl hFreshRole hMono hNotRes
+  | @snocQuotRole S₁ S₂ prev nNew nQuot nEq dNew occNew occQuot occEq q qk hqk hndNew hSafe hKind
+      hDeclNew hResNew hQuotRes hQuotDecl hQuotInstalled hMkInstalled hFreshRole hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf hHeadTy ih =>
     let R := ih hClosed.1
     let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
@@ -4355,15 +6613,7 @@ noncomputable def footprint_structural_restriction
         S₂.g.resolve `String.ofList ≠ some nNew :=
       ⟨hNotRes.1, hNotRes.2.1, hNotRes.2.2.1, hNotRes.2.2.2.1, hNotRes.2.2.2.2.2.2⟩
     have hOldRes : ∀ n, n ≠ nNew → S₂.resOcc n = S₁.resOcc n := hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    have hQResB : R.B.resolve nQuot = some occQuot := by
-      obtain ⟨dq, hdq, _, hdqs⟩ := hQuotDecl
-      exact (R.hResOcc nQuot occQuot).mpr ⟨hQuotRes, dq, hdq, hdqs⟩
-    have hQEx : ∃ ηq : Head R.ζ .quot, R.B.coord occQuot = some (.quotTy ηq) := by
-      obtain ⟨dq, hdq, hdqk, _⟩ := hQuotDecl
-      have hQRow := R.hAgrees.declSound nQuot dq occQuot hdq hQResB
-      obtain ⟨rc, _, _, _, hco, _, _, _, _, _, _, _, _, hq⟩ := hQRow
-      obtain ⟨ηq, hty, _, _, _⟩ := hq "type" hdqk
-      exact ⟨ηq, hty rfl ▸ hco⟩
+    have hBi : Keep occNew = Keep occQuot := hClosed.2.2.1
     let mkRc : ∀ {ζ : Sigs}, Head ζ .quot → RoleCoord (ζ := ζ) :=
       match qk with | .type => .quotTy | .mk => .quotMk | .lift => .quotLift | .ind => .quotInd
     have hqRoleAll : ∀ {ζ : Sigs} (η : Head ζ .quot),
@@ -4443,8 +6693,19 @@ noncomputable def footprint_structural_restriction
           obtain ⟨m, dm, hdm, hk⟩ := (R.hQuotCoord o η).2.2 h; exact ⟨m, dm, hMono.1 m dm hdm, hk⟩
     cases hk : Keep occNew with
     | false =>
+      have hQEx := R.hQuotAt nQuot occQuot nEq occEq hQuotInstalled
       let ηq := Classical.choose hQEx
-      have hQCo : R.B.coord occQuot = some (.quotTy ηq) := Classical.choose_spec hQEx
+      have hQSpec := Classical.choose_spec hQEx
+      have hQResB : R.B.resolve nQuot = some occQuot := hQSpec.1
+      have hQCo : R.B.coord occQuot = some (.quotTy ηq) := hQSpec.2.1
+      have hEqResB : R.B.resolve nEq = some occEq := hQSpec.2.2.1
+      have hEqCo : R.B.coord occEq = some (.ind (R.E.get ηq).eqHead ⟨0, by decide⟩) := hQSpec.2.2.2
+      have hMkFull : q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+          R.B.resolve nMk = some occMk ∧ R.B.coord occMk = some (.quotMk ηq) := by
+        intro _ nMk occMk hmk
+        obtain ⟨ηq₂, _, hco₂, hresM, hcoM⟩ := R.hQuotMkAt nMk occMk nQuot occQuot hmk
+        rw [hQCo] at hco₂; cases hco₂
+        exact ⟨hresM, hcoM⟩
       have hEx := closedDerives_metalean_sound (d := dNew) (hnd := hndNew) (value := none) (thm := false)
         R.hAgrees.knownMatch hnl huns hΔps hInf hWhnf (fun h => by cases h) (fun _ h => by cases h) L₀ R.hAgrees
       let lu := Classical.choose hEx
@@ -4454,6 +6715,9 @@ noncomputable def footprint_structural_restriction
       let B₁ := extendBindingRoleOnly R.B S₂.g S₂.W nNew occNew (mkRc ηq) (hFreshRcFull ηq) hSP
       have hext := bindingTableExtends_roleOnly R.B S₁.g S₂.g S₁.W S₂.W nNew occNew (mkRc ηq)
         (hFreshRcFull ηq) hSP hFreshOcc hFreshRes R.hSupportEq hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hCoExt : ∀ {o rc}, R.B.coord o = some rc → B₁.coord o = some rc := fun hco => by
+        have h := hext.coord_mono _ _ hco
+        rwa [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at h
       have hAg₁ := agrees_snocQuotRole_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees (hqRoleAll ηq) (hrcKindAll ηq) (hFreshRcFull ηq) hSP R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -4462,7 +6726,8 @@ noncomputable def footprint_structural_restriction
         (fun op x y r hnr => nativeResult_full_step_back hMono R.hAgrees.knownMatch hNotBool hnr)
         hNotRes5
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
-        hSpec.1 hSpec.2.1 hSpec.2.2.1 (hHeadTy L₀ ηq ty₀ lu hQResB hQCo hSpec.1 hSpec.2.2.1)
+        hSpec.1 hSpec.2.1 hSpec.2.2.1
+        (hHeadTy L₀ ηq ty₀ lu rfl rfl hQResB hQCo hEqResB hEqCo hMkFull hSpec.1 hSpec.2.2.1)
       have hNewDrop : ∀ n, n = nNew → dropOfKeep S₂.resOcc Keep n = true := by
         intro n hn; subst hn; simp [dropOfKeep, KeepName, hResNew, hk]
       have ⟨hAg₁', hSup₁'⟩ := worldAgrees_restricted_unchanged (L₀' := L₀')
@@ -4470,12 +6735,10 @@ noncomputable def footprint_structural_restriction
       have hBMap₁ : BindingTableMap R.B' B₁ R.ι.toHeadRen :=
         ⟨R.hBMap.1,
          fun n occ rc' hres hco => let ⟨o₂, hr₂, hc₂⟩ := R.hBMap.2.1 n occ rc' hres hco
-           ⟨o₂, hext.resolve_mono _ _ hr₂,
-            by have h := hext.coord_mono _ _ hc₂; rwa [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at h⟩,
+           ⟨o₂, hext.resolve_mono _ _ hr₂, hCoExt hc₂⟩,
          fun η' d' hd => R.hBMap.2.2.1 η' d' hd,
          fun sp occ rc' hsup hco => let ⟨o₂, hs₂, hc₂⟩ := R.hBMap.2.2.2 sp occ rc' hsup hco
-           ⟨o₂, hext.support_mono _ _ hs₂,
-            by have h := hext.coord_mono _ _ hc₂; rwa [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at h⟩⟩
+           ⟨o₂, hext.support_mono _ _ hs₂, hCoExt hc₂⟩⟩
       have hBExtRefl' : BindingTableExtends R.B' R.B' .refl :=
         ⟨rfl, fun _ _ h => h,
          fun _ rc h => by change R.B'.coord _ = some (rc.map .refl); rw [roleCoord_map_refl]; exact h,
@@ -4483,7 +6746,7 @@ noncomputable def footprint_structural_restriction
       exact
         { ζ := R.ζ, E := R.E, hE := R.hE, pre := R.pre, B := B₁
           ζ' := R.ζ', E' := R.E', hE' := R.hE', pre' := R.pre', ι := R.ι, B' := R.B'
-          hSub := R.hSub, hBMap := hBMap₁
+          hSub := R.hSub, hEmbExt := R.hEmbExt, hBMap := hBMap₁
           hAgrees := hAg₁, hAgrees' := hAg₁'
           hPropStable := R.hPropStable, hPropStable' := R.hPropStable'
           hSupportEq := rfl, hSupportEq' := hSup₁'
@@ -4495,9 +6758,7 @@ noncomputable def footprint_structural_restriction
               exact ⟨(fun h => by have h1 := ((R.hResKeep n occ).mp h).1; rw [hFreshRes] at h1; cases h1),
                      (fun ⟨h, hko⟩ => by subst h; rw [hk] at hko; cases hko)⟩
             · simp only [ite_eq_right hn, R.hResKeep n occ]
-          hCoordMap := fun occ rc' hco => by
-            have h := hext.coord_mono occ _ (R.hCoordMap occ rc' hco)
-            rwa [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at h
+          hCoordMap := fun occ rc' hco => hCoExt (R.hCoordMap occ rc' hco)
           hCoordDom := fun o rc hco => by
             change (if o = occNew then some (mkRc ηq) else R.B.coord o) = some rc at hco
             by_cases ho : o = occNew
@@ -4506,6 +6767,25 @@ noncomputable def footprint_structural_restriction
               obtain ⟨n, hn⟩ := R.hCoordDom o rc hco; exact ⟨n, hext.resolve_mono n o hn⟩
           hCoordDom' := R.hCoordDom'
           hQuotCoord := hQuotCoord1Of ηq (hFreshRcFull ηq) hSP
+          hEqAt := fun nE oE h => by
+            obtain ⟨ηe, h1, h2, h3⟩ := R.hEqAt nE oE (hMeta.1 ▸ h)
+            exact ⟨ηe, hext.resolve_mono _ _ h1, hCoExt h2, h3⟩
+          hEqAt' := fun nE oE h hke => R.hEqAt' nE oE (hMeta.1 ▸ h) hke
+          hQuotAt := fun nQ oQ nE oE h => by
+            obtain ⟨η, h1, h2, h3, h4⟩ := R.hQuotAt nQ oQ nE oE (hMeta.2.1 ▸ h)
+            exact ⟨η, hext.resolve_mono _ _ h1, hCoExt h2, hext.resolve_mono _ _ h3, hCoExt h4⟩
+          hQuotAt' := fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq
+          hQuotMkAt := fun nMk oMk nQ oQ h => by
+            rcases (hMeta.2.2 nMk oMk nQ oQ).mp h with hOld | ⟨hqCtor, rfl, rfl, rfl, rfl⟩
+            · obtain ⟨η, h1, h2, h3, h4⟩ := R.hQuotMkAt nMk oMk nQ oQ hOld
+              exact ⟨η, hext.resolve_mono _ _ h1, hCoExt h2, hext.resolve_mono _ _ h3, hCoExt h4⟩
+            · refine ⟨ηq, hext.resolve_mono _ _ hQResB, hCoExt hQCo,
+                by change (if nMk = nMk then _ else _) = _; simp,
+                by change (if oMk = oMk then _ else _) = _; simp [(hqRoleAll ηq).2.1 hqCtor]⟩
+          hQuotMkAt' := fun nMk oMk nQ oQ h hkm => by
+            rcases (hMeta.2.2 nMk oMk nQ oQ).mp h with hOld | ⟨_, rfl, rfl, rfl, rfl⟩
+            · exact R.hQuotMkAt' nMk oMk nQ oQ hOld hkm
+            · rw [hk] at hkm; cases hkm
           hDecorInj := R.hDecorInj
           hEntriesCovered := R.hEntriesCovered
           hPreBody := fun n d v hPB occ hres hko => by
@@ -4515,15 +6795,16 @@ noncomputable def footprint_structural_restriction
             have hres₀ : R.B.resolve n = some occ := by
               change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
               simpa [ite_eq_right hne] using hres
-            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord'⟩ :=
+            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
               R.hPreBody n d v hPB occ hres₀ hko
             obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
               lift_preBody_step .refl hBExtRefl' R.hSub hBMap₁
                 hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord'⟩ }
+            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
-      have ⟨hkQ, hTyClean, hCond⟩ := hClosed.2.2 hk
+      have hkQ : Keep occQuot = true := hBi.symm.trans hk
+      have ⟨_, hMkKeep, hTyClean, hCond⟩ := hClosed.2.2.2 hk
       have ⟨hInf', hWhnf', _⟩ := closedDeclDerives_strengthen_cond hSubW hnl (val := none)
         hTyClean (fun _ h => by cases h) hInf hWhnf (fun _ h => by cases h)
         (hCond.imp id fun ⟨h1, h2⟩ => ⟨h1, h2, fun _ h => by cases h⟩)
@@ -4532,19 +6813,36 @@ noncomputable def footprint_structural_restriction
       let lu := Classical.choose hEx'
       let ty₀' := Classical.choose (Classical.choose_spec hEx')
       have hSpec' := Classical.choose_spec (Classical.choose_spec hEx')
-      have hQResB' : R.B'.resolve nQuot = some occQuot := (R.hResKeep nQuot occQuot).mpr ⟨hQResB, hkQ⟩
-      have hQEx' : ∃ ηq' : Head R.ζ' .quot, R.B'.coord occQuot = some (.quotTy ηq') := by
-        obtain ⟨dq, hdq, hdqk, _⟩ := hQuotDecl
-        have hdq' : (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).decl nQuot = some dq := by
-          simp [maskWorld, dropOfKeep, KeepName, hQuotRes, hkQ, hdq]
-        have hQRow' := R.hAgrees'.declSound nQuot dq occQuot hdq' hQResB'
-        obtain ⟨rc', _, _, _, hco', _, _, _, _, _, _, _, _, hq⟩ := hQRow'
-        obtain ⟨ηq', hty, _, _, _⟩ := hq "type" hdqk
-        exact ⟨ηq', hty rfl ▸ hco'⟩
+      have hQEx' := R.hQuotAt' nQuot occQuot nEq occEq hQuotInstalled hkQ
       let ηq' := Classical.choose hQEx'
-      have hQCo' : R.B'.coord occQuot = some (.quotTy ηq') := Classical.choose_spec hQEx'
+      have hQSpec' := Classical.choose_spec hQEx'
+      have hQResB' : R.B'.resolve nQuot = some occQuot := hQSpec'.1
+      have hQCo' : R.B'.coord occQuot = some (.quotTy ηq') := hQSpec'.2.1
+      have hEqResB' : R.B'.resolve nEq = some occEq := hQSpec'.2.2.1
+      have hEqCo' : R.B'.coord occEq = some (.ind (R.E'.get ηq').eqHead ⟨0, by decide⟩) := hQSpec'.2.2.2
       let ηq := R.ι.toHeadRen.apply ηq'
+      have hQResB : R.B.resolve nQuot = some occQuot := ((R.hResKeep nQuot occQuot).mp hQResB').1
       have hQCo : R.B.coord occQuot = some (.quotTy ηq) := R.hCoordMap occQuot (.quotTy ηq') hQCo'
+      have hEqResB : R.B.resolve nEq = some occEq := ((R.hResKeep nEq occEq).mp hEqResB').1
+      have hEqCo : R.B.coord occEq = some (.ind (R.E.get ηq).eqHead ⟨0, by decide⟩) := by
+        have h := R.hCoordMap occEq (.ind (R.E'.get ηq').eqHead ⟨0, by decide⟩) hEqCo'
+        have hEqHead : (R.E.get ηq).eqHead = R.ι.toHeadRen.apply (R.E'.get ηq').eqHead := by
+          have hget := R.hSub.toEnvMap ηq'
+          cases h1 : R.E'.get ηq' with
+          | quot ηe' => rw [h1] at hget; simp [ηq, hget, entryMapHead, Entry.eqHead]
+        simpa only [roleCoordMapHead, ← hEqHead] using h
+      have hMkRest : q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+          R.B'.resolve nMk = some occMk ∧ R.B'.coord occMk = some (.quotMk ηq') := by
+        intro hq nMk occMk hmk
+        obtain ⟨ηq₂', _, hco₂', hresM', hcoM'⟩ :=
+          R.hQuotMkAt' nMk occMk nQuot occQuot hmk (hMkKeep hq nMk occMk hmk)
+        rw [hQCo'] at hco₂'; cases hco₂'
+        exact ⟨hresM', hcoM'⟩
+      have hMkFull : q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+          R.B.resolve nMk = some occMk ∧ R.B.coord occMk = some (.quotMk ηq) := by
+        intro hq nMk occMk hmk
+        obtain ⟨hresM', hcoM'⟩ := hMkRest hq nMk occMk hmk
+        exact ⟨((R.hResKeep nMk occMk).mp hresM').1, R.hCoordMap occMk (.quotMk ηq') hcoM'⟩
       have hMkMap : roleCoordMapHead R.ι.toHeadRen (mkRc ηq') = mkRc ηq := by
         rcases hqk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
       have hFreshRc' : ∀ o, R.B'.coord o ≠ some (mkRc ηq') := fun o hco' =>
@@ -4565,6 +6863,12 @@ noncomputable def footprint_structural_restriction
         hMono.2.2.2.2.2.2.2.2.2.1 (mask_single_wMono hMono)
       have hext := bindingTableExtends_roleOnly R.B S₁.g S₂.g S₁.W S₂.W nNew occNew (mkRc ηq)
         (hFreshRcFull ηq) hSP hFreshOcc hFreshRes R.hSupportEq hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
+      have hCoExt : ∀ {o rc}, R.B.coord o = some rc → B₁.coord o = some rc := fun hco => by
+        have h := hext.coord_mono _ _ hco
+        rwa [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at h
+      have hCoExt' : ∀ {o rc'}, R.B'.coord o = some rc' → B₁'.coord o = some rc' := fun hco => by
+        have h := hext'.coord_mono _ _ hco
+        rwa [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at h
       have hAg₁' := agrees_snocQuotRole_world (L₀ := L₀') (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees' (hqRoleAll ηq') (hrcKindAll ηq') hFreshRc' hSP' R.hSupportEq' rfl rfl hDeclNew'
         (mask_single_wMono hMono) (mask_single_wBack hMono) mask_w1Sub
@@ -4574,7 +6878,8 @@ noncomputable def footprint_structural_restriction
           (genKnownMatch_maskWorld_iff.mp R.hAgrees'.knownMatch) hNotBool hnr)
         hNotRes5
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only_mask hMono hOldRes sp (fun m hm => hm ▸ hnot) n d hg hd hs)
-        hSpec'.1 hSpec'.2.1 hSpec'.2.2.1 (hHeadTy L₀' ηq' ty₀' lu hQResB' hQCo' hSpec'.1 hSpec'.2.2.1)
+        hSpec'.1 hSpec'.2.1 hSpec'.2.2.1
+        (hHeadTy L₀' ηq' ty₀' lu rfl rfl hQResB' hQCo' hEqResB' hEqCo' hMkRest hSpec'.1 hSpec'.2.2.1)
       have hAg₁ := agrees_snocQuotRole_world (L₀ := L₀) (hndNew := hndNew) (hSafe := hSafe) (hKind := hKind)
         R.hAgrees (hqRoleAll ηq) (hrcKindAll ηq) (hFreshRcFull ηq) hSP R.hSupportEq rfl rfl hDeclNew hMono.1
         (fun n d hd hne => (hMono.2.1 n d hd).resolve_right hne) (fun _ h => h)
@@ -4583,7 +6888,7 @@ noncomputable def footprint_structural_restriction
         (fun op x y r hnr => nativeResult_full_step_back hMono R.hAgrees.knownMatch hNotBool hnr)
         hNotRes5
         (fun sp n d hg hd hs hnot => reservedBuiltins_old_only hMono sp (fun m hm => hm ▸ hnot) n d hg hd hs)
-        htyD htyP htyTy (hHeadTy L₀ ηq ty₀ lu hQResB hQCo htyD htyTy)
+        htyD htyP htyTy (hHeadTy L₀ ηq ty₀ lu rfl rfl hQResB hQCo hEqResB hEqCo hMkFull htyD htyTy)
       have hResMap₁ : ∀ n occ, B₁'.resolve n = some occ → B₁.resolve n = some occ := by
         intro n occ h
         change (if n = nNew then some occNew else R.B'.resolve n) = some occ at h
@@ -4607,7 +6912,7 @@ noncomputable def footprint_structural_restriction
       exact
         { ζ := R.ζ, E := R.E, hE := R.hE, pre := R.pre, B := B₁
           ζ' := R.ζ', E' := R.E', hE' := R.hE', pre' := R.pre', ι := R.ι, B' := B₁'
-          hSub := R.hSub, hBMap := hBMap₁
+          hSub := R.hSub, hEmbExt := R.hEmbExt, hBMap := hBMap₁
           hAgrees := hAg₁, hAgrees' := hAg₁'
           hPropStable := R.hPropStable, hPropStable' := R.hPropStable'
           hSupportEq := rfl, hSupportEq' := rfl
@@ -4633,13 +6938,37 @@ noncomputable def footprint_structural_restriction
             · simp only [ite_eq_right ho] at hco
               obtain ⟨n, hn⟩ := R.hCoordDom' o rc' hco; exact ⟨n, hext'.resolve_mono n o hn⟩
           hQuotCoord := hQuotCoord1Of ηq (hFreshRcFull ηq) hSP
+          hEqAt := fun nE oE h => by
+            obtain ⟨ηe, h1, h2, h3⟩ := R.hEqAt nE oE (hMeta.1 ▸ h)
+            exact ⟨ηe, hext.resolve_mono _ _ h1, hCoExt h2, h3⟩
+          hEqAt' := fun nE oE h hke => by
+            obtain ⟨ηe', h1, h2, h3⟩ := R.hEqAt' nE oE (hMeta.1 ▸ h) hke
+            exact ⟨ηe', hext'.resolve_mono _ _ h1, hCoExt' h2, h3⟩
+          hQuotAt := fun nQ oQ nE oE h => by
+            obtain ⟨η, h1, h2, h3, h4⟩ := R.hQuotAt nQ oQ nE oE (hMeta.2.1 ▸ h)
+            exact ⟨η, hext.resolve_mono _ _ h1, hCoExt h2, hext.resolve_mono _ _ h3, hCoExt h4⟩
+          hQuotAt' := fun nQ oQ nE oE h hkq => by
+            obtain ⟨η', h1, h2, h3, h4⟩ := R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq
+            exact ⟨η', hext'.resolve_mono _ _ h1, hCoExt' h2, hext'.resolve_mono _ _ h3, hCoExt' h4⟩
+          hQuotMkAt := fun nMk oMk nQ oQ h => by
+            rcases (hMeta.2.2 nMk oMk nQ oQ).mp h with hOld | ⟨hqCtor, rfl, rfl, rfl, rfl⟩
+            · obtain ⟨η, h1, h2, h3, h4⟩ := R.hQuotMkAt nMk oMk nQ oQ hOld
+              exact ⟨η, hext.resolve_mono _ _ h1, hCoExt h2, hext.resolve_mono _ _ h3, hCoExt h4⟩
+            · refine ⟨ηq, hext.resolve_mono _ _ hQResB, hCoExt hQCo,
+                by change (if nMk = nMk then _ else _) = _; simp,
+                by change (if oMk = oMk then _ else _) = _; simp [(hqRoleAll ηq).2.1 hqCtor]⟩
+          hQuotMkAt' := fun nMk oMk nQ oQ h hkm => by
+            rcases (hMeta.2.2 nMk oMk nQ oQ).mp h with hOld | ⟨hqCtor, rfl, rfl, rfl, rfl⟩
+            · obtain ⟨η', h1, h2, h3, h4⟩ := R.hQuotMkAt' nMk oMk nQ oQ hOld hkm
+              exact ⟨η', hext'.resolve_mono _ _ h1, hCoExt' h2, hext'.resolve_mono _ _ h3, hCoExt' h4⟩
+            · refine ⟨ηq', hext'.resolve_mono _ _ hQResB', hCoExt' hQCo',
+                by change (if nMk = nMk then _ else _) = _; simp,
+                by change (if oMk = oMk then _ else _) = _; simp [(hqRoleAll ηq').2.1 hqCtor]⟩
           hDecorInj := R.hDecorInj
           hEntriesCovered := fun η' => by
             rcases R.hEntriesCovered η' with hseed | ⟨n, occ, rc', hres, hko, hco, hpos⟩
             · exact .inl hseed
-            · have hc := hext'.coord_mono occ rc' hco
-              rw [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at hc
-              exact .inr ⟨n, occ, rc', hext'.resolve_mono n occ hres, hko, hc, hpos⟩
+            · exact .inr ⟨n, occ, rc', hext'.resolve_mono n occ hres, hko, hCoExt' hco, hpos⟩
           hPreBody := fun n d v hPB occ hres hko => by
             have hne : n ≠ nNew := fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) hPB
@@ -4647,776 +6976,32 @@ noncomputable def footprint_structural_restriction
             have hres₀ : R.B.resolve n = some occ := by
               change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
               simpa [ite_eq_right hne] using hres
-            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, k, η', hk0, hco'⟩ :=
+            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, ⟨k, η', hk0, hco'⟩, hPred⟩ :=
               R.hPreBody n d v hPB occ hres₀ hko
             obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
               lift_preBody_step .refl hext' R.hSub hBMap₁
                 hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            have hc := hext'.coord_mono occ (.const k d.params.length η') hco'
-            rw [show Env.Prefix.refl.sigs = Sigs.Prefix.refl from rfl, roleCoord_map_refl] at hc
-            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, k, η', hk0, hc⟩ }
+            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7,
+              ⟨k, η', hk0, hCoExt' hco'⟩, hPred⟩ }
   | @snocInductive S₁ S₂ prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
-      hCtorKind hNotDef hBoolBeforeNatCmp hMono hAdmit ih =>
-    let R := ih hClosed.1
-    let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
-    let L₀' := LogicalWorld.mk R.ζ' R.E' R.hE' (seed'.preSeed'.trans R.pre') R.B' S₁.nodes S₁.srcLevels List.nil .nil false false
-    have hRoleInj := lookupNewRole_inj hOccsNodup hRolesNodup
-    have hResSub : ∀ n occ, R.B.resolve n = some occ → S₁.resOcc n = some occ :=
-      fun n occ h => ((R.hResOcc n occ).mp h).1
-    have hResSub' : ∀ n occ, R.B'.resolve n = some occ → S₁.resOcc n = some occ :=
-      fun n occ h => hResSub n occ ((R.hResKeep n occ).mp h).1
-    have hFreshFull : ∀ r ∈ rows, R.B.resolve r.1 = none ∧ (∀ m, R.B.resolve m ≠ some r.2.2.1) ∧ R.B.coord r.2.2.1 = none :=
-      fun r hr => freshOcc_of_rawStepMono hMono hResSub R.hCoordDom ⟨r, hr, rfl⟩ (hRowsSafe r hr).2.2.2
-    have hFreshRest : ∀ r ∈ rows, R.B'.resolve r.1 = none ∧ (∀ m, R.B'.resolve m ≠ some r.2.2.1) ∧ R.B'.coord r.2.2.1 = none :=
-      fun r hr => freshOcc_of_rawStepMono hMono hResSub' R.hCoordDom' ⟨r, hr, rfl⟩ (hRowsSafe r hr).2.2.2
-    have hHeadRow : ∃ r₀, r₀ ∈ rows := match rows, hNonEmpty with | r₀ :: _, _ => ⟨r₀, List.mem_cons_self⟩
-    let r₀ := Classical.choose hHeadRow
-    have hr₀ : r₀ ∈ rows := Classical.choose_spec hHeadRow
-    have hAtomic : ∀ r ∈ rows, Keep r.2.2.1 = Keep r₀.2.2.1 := fun r hr => hClosed.2.2.1 r hr r₀ hr₀
-    have hOldRes : ∀ n, ¬ (∃ r ∈ rows, r.1 = n) → S₂.resOcc n = S₁.resOcc n :=
-      hMono.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    have hNotInRows : ∀ {n : U32} {occ : Occurrence}, R.B.resolve n = some occ → ¬ (∃ r ∈ rows, r.1 = n) := by
-      intro n occ hr ⟨r, hrm, hEq⟩
-      subst hEq; rw [(hFreshFull r hrm).1] at hr; cases hr
-    have hResOccInd : ∀ (I : Inductive R.ζ ι) (dec : IndBlockDecor (R.E.snoc (.inductive I)) .here),
-        let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
-        ∀ n occ, B₁.resolve n = some occ ↔ S₂.resOcc n = some occ ∧ ∃ d, S₂.W.decl n = some d ∧ d.Safe := by
-      intro I dec B₁ n occ
-      change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ ↔ _
-      cases hl : lookupNewOcc rows n with
-      | some o =>
-        obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-        have ⟨hs, _, hd2, hro2⟩ := hRowsSafe _ hmem
-        simp only [Option.some.injEq, hro2]
-        exact ⟨fun h => ⟨h, d, hd2, hs⟩, fun ⟨h, _⟩ => h⟩
-      | none =>
-        have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-          rintro ⟨⟨n', d, o, role⟩, hmem, rfl⟩
-          have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
-          rw [hl] at h1; cases h1
-        rw [R.hResOcc n occ, hOldRes n hnot]
-        constructor
-        · rintro ⟨hro, d, hd1, hs⟩; exact ⟨hro, d, hMono.1 n d hd1, hs⟩
-        · rintro ⟨hro, d, hd2, hs⟩; exact ⟨hro, d, (hMono.2.1 n d hd2).resolve_right hnot, hs⟩
-    have hQuotCoordInd : ∀ (I : Inductive R.ζ ι) (dec : IndBlockDecor (R.E.snoc (.inductive I)) .here),
-        let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
-        ∀ o (η : Head (R.ζ.snoc (.inductive ι)) .quot),
-          (B₁.coord o = some (.quotMk η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot "ctor") ∧
-          (B₁.coord o = some (.quotLift η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot "lift") ∧
-          (B₁.coord o = some (.quotInd η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot "ind") := by
-      intro I dec B₁ o η
-      have hStep : ∀ (q : String) (mk : ∀ {ζ : Sigs}, Head ζ .quot → RoleCoord (ζ := ζ)),
-          (∀ {ζ : Sigs} {rc : RoleCoord (ζ := ζ)} {η : Head (ζ.snoc (.inductive ι)) .quot},
-            rc.map (Sigs.Prefix.step (sig := .inductive ι) .refl) = mk η →
-            ∃ η₀ : Head ζ .quot, η = .there η₀ ∧ rc = mk η₀) →
-          (∀ role : IndBlockRole ι, role.toRoleCoord (ζ := R.ζ) ≠ mk η) →
-          (∀ o' (η₀ : Head R.ζ .quot), R.B.coord o' = some (mk η₀) →
-            ∃ m dm, S₁.W.decl m = some dm ∧ dm.kind = .Quot q) →
-          B₁.coord o = some (mk η) → ∃ m dm, S₂.W.decl m = some dm ∧ dm.kind = .Quot q := by
-        intro q mk hinv hne hold hco
-        change (match lookupNewRole rows o with
-          | some role => some role.toRoleCoord
-          | none => (R.B.coord o).map (RoleCoord.map (.step .refl))) = some (mk η) at hco
-        cases hl : lookupNewRole rows o with
-        | some role =>
-          simp only [hl, Option.some.injEq] at hco; exact (hne role hco).elim
-        | none =>
-          simp only [hl, Option.map_eq_some_iff] at hco
-          obtain ⟨rc₀, hco₀, hEq⟩ := hco
-          obtain ⟨η₀, _, rfl⟩ := hinv hEq
-          obtain ⟨m, dm, hdm, hk⟩ := hold o η₀ hco₀
-          exact ⟨m, dm, hMono.1 m dm hdm, hk⟩
-      refine ⟨hStep "ctor" (fun η => .quotMk η)
-          (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
-          (fun role h => by cases role <;> cases h) (fun o' η₀ => (R.hQuotCoord o' η₀).1),
-        hStep "lift" (fun η => .quotLift η)
-          (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
-          (fun role h => by cases role <;> cases h) (fun o' η₀ => (R.hQuotCoord o' η₀).2.1),
-        hStep "ind" (fun η => .quotInd η)
-          (fun {ζ rc η} h => by cases rc <;> simp [RoleCoord.map, Head.map] at h; exact ⟨_, h.symm, rfl⟩)
-          (fun role h => by cases role <;> cases h) (fun o' η₀ => (R.hQuotCoord o' η₀).2.2)⟩
-    have hBuildIndAgrees : ∀ {W₁_cur W₂_cur : World} {L_cur : LogicalWorld}
-        (hL₀ : WorldAgreesC W₁_cur S₁.g (fun _ => True) L_cur)
-        (hPropSt : PropProjMotiveOKStable L_cur.E L_cur.pre)
-        (hSupEq : L_cur.B.support = supportOf S₁.g W₁_cur L_cur.B.resolve)
-        (hLnd : L_cur.nodes = S₁.nodes) (hLlev : L_cur.srcLevels = S₁.srcLevels)
-        (hFreshR : ∀ r ∈ rows, L_cur.B.resolve r.1 = none ∧ (∀ m, L_cur.B.resolve m ≠ some r.2.2.1) ∧ L_cur.B.coord r.2.2.1 = none)
-        (hRowsW2 : ∀ r ∈ rows, W₂_cur.decl r.1 = some r.2.1)
-        (hWMono : ∀ n d, W₁_cur.decl n = some d → W₂_cur.decl n = some d)
-        (hWBack : ∀ n d, W₂_cur.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) → W₁_cur.decl n = some d)
-        (hNodeEq : W₂_cur.node = S₂.W.node) (hSrcEq : W₂_cur.srcLevel = S₂.W.srcLevel)
-        (hLvlEq : W₂_cur.level = S₂.W.level) (hKnown : GenKnownMatch W₂_cur S₂.g)
-        (hNatOpEq : ∀ n d, W₁_cur.decl n = some d → W₂_cur.natOp n = W₁_cur.natOp n ∧
-          (W₂_cur.authorized n ↔ W₁_cur.authorized n))
-        (hNatBack : ∀ cname op x y r, W₁_cur.ClassIs cname .Definition → W₁_cur.natOp cname = some op →
-          W₁_cur.authorized cname → NativeResult W₂_cur op x y r → NativeResult W₁_cur op x y r)
-        (I : Inductive L_cur.ζ ι) (dec : IndBlockDecor (L_cur.E.snoc (.inductive I)) .here)
-        (hBlock : InductiveBlockWF L_cur.E I)
-        (hPropHere : PropProjMotiveOKMapStable (L_cur.E.snoc (.inductive I)) L_cur.pre.step .here),
-        let B₁ := extendBindingSnocInd L_cur.B I dec S₂.g W₂_cur rows hRoleInj
-        let L₁ := LogicalWorld.mk _ (L_cur.E.snoc (.inductive I)) (.snoc L_cur.hE (.inductive hBlock))
-          L_cur.pre.step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
-        (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) →
-        ((∀ n d, S₂.g.resolve `Nat = some n → W₂_cur.decl n = some d → d.Safe →
-          ∃ natT : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-            litC (L_cur.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
-            (∀ k : Nat, ∃ t : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-              litN (L_cur.E.snoc (.inductive I)) B₁ k = some t ∧
-              ((L_cur.E.snoc (.inductive I))[.nil] ⊢ t : natT))) ∧
-         (∀ n d, S₂.g.resolve `Nat.zero = some n → W₂_cur.decl n = some d → d.Safe →
-          ∃ t : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-            litC (L_cur.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t) ∧
-         (∀ n d, S₂.g.resolve `Nat.succ = some n → W₂_cur.decl n = some d → d.Safe →
-          ∃ t : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-            litC (L_cur.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t) ∧
-         (∀ n d, S₂.g.resolve `Bool = some n → W₂_cur.decl n = some d → d.Safe →
-          ∃ boolT bt bf : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-            litC (L_cur.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
-            litC (L_cur.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
-            litC (L_cur.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
-            ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧
-            ((L_cur.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) ∧
-         (∀ ofL : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-          litC (L_cur.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
-          ∃ strT A : Expr (L_cur.ζ.snoc (.inductive ι)) 0 0,
-            litC (L_cur.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
-            ((L_cur.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk))) →
-        WorldAgreesC W₂_cur S₂.g (fun _ => True) L₁ := by
-      intro W₁_cur W₂_cur L_cur hL₀ hPropSt hSupEq hLnd hLlev hFreshR hRowsW2 hWMono hWBack
-        hNodeEq hSrcEq hLvlEq hKnown hNatOpEq hNatBack I dec hBlock hPropHere B₁ L₁ hNewRows hReserved
-      have hext := bindingTableExtends_snocInd L_cur.B I dec S₁.g S₂.g W₁_cur W₂_cur rows
-        hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshR r hr).1) (fun r hr => (hFreshR r hr).2.2)
-        hSupEq hMono.2.2.2.2.2.2.2.2.2.1 hWMono
-      have hResSafe : ∀ n occ, B₁.resolve n = some occ → ∃ d, W₂_cur.decl n = some d ∧ d.Safe := by
-        intro n occ hr
-        change (match lookupNewOcc rows n with | some o => some o | none => L_cur.B.resolve n) = some occ at hr
-        cases hl : lookupNewOcc rows n with
-        | some o =>
-          obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-          exact ⟨d, hRowsW2 _ hmem, (hRowsSafe _ hmem).1⟩
-        | none =>
-          rw [hl] at hr
-          obtain ⟨d, hd1, hs⟩ := hL₀.resolveSafe n occ hr
-          exact ⟨d, hWMono n d hd1, hs⟩
-      have hResFoot : ∀ n d, CFootprint W₂_cur S₂.g (fun _ => True) n → W₂_cur.decl n = some d → d.Safe →
-          ∃ occ, B₁.resolve n = some occ := by
-        intro n d _ hd hs
-        cases hl : lookupNewOcc rows n with
-        | some o => exact ⟨o, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hl]⟩
-        | none =>
-          have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-            rintro ⟨⟨n', d', o', role'⟩, hmem, rfl⟩
-            have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d', role', hmem⟩
-            rw [hl] at h1; cases h1
-          obtain ⟨occ, hocc⟩ := hL₀.resolvesSafeFoot n d (.ofKey trivial) (hWBack n d hd hnot) hs
-          exact ⟨occ, hext.resolve_mono n occ hocc⟩
-      exact inductive_block_step_sound hL₀ hBlock S₂.nodes S₂.srcLevels List.nil .nil false false
-        B₁ hext (by rw [hLnd]; exact hMono.2.2.2.1) (by rw [hLlev]; exact hMono.2.2.2.2.1)
-        (fun η dec₁ h => by
-          change (L_cur.B.indDecor η).map _ = some dec₁ at h
-          cases h0 : L_cur.B.indDecor η with
-          | none => rw [h0] at h; cases h
-          | some dec₀ => rw [h0] at h; cases h; exact ⟨dec₀, rfl, rfl⟩)
-        (fun n d occ hd hr => by
-          change (match lookupNewOcc rows n with | some o => some o | none => L_cur.B.resolve n) = some occ at hr
-          cases hl : lookupNewOcc rows n with
-          | some o =>
-            rw [hl] at hr; cases hr
-            obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-            have hEq := (hRowsW2 _ hmem).symm.trans hd; cases hEq
-            exact .inr (hNewRows _ hmem)
-          | none =>
-            rw [hl] at hr
-            have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-              rintro ⟨⟨n', d', o', role'⟩, hmem, rfl⟩
-              have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d', role', hmem⟩
-              rw [hl] at h1; cases h1
-            exact .inl ⟨hWBack n d hd hnot, hr⟩)
-        hResSafe hResFoot
-        (supportOf_spellingsAgree S₂.g W₂_cur B₁.resolve (fun n d hd hs => hResFoot n d (.ofKey trivial) hd hs))
-        hKnown
-        (fun e nd h => (hMono.2.2.2.2.2.1 e nd).mp (hNodeEq ▸ h))
-        (fun e nd h => hNodeEq.symm ▸ (hMono.2.2.2.2.2.1 e nd).mpr h)
-        (fun n d occ ι' η sSort c hd hr hco hnotOld => by
-          change (match lookupNewOcc rows n with | some o => some o | none => L_cur.B.resolve n) = some occ at hr
-          cases hl : lookupNewOcc rows n with
-          | some o =>
-            rw [hl] at hr; cases hr
-            obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-            have hEq := (hRowsW2 _ hmem).symm.trans hd; cases hEq
-            have hlr : lookupNewRole rows occ = some role' := (lookupNewRole_some_iff hOccsNodup).mpr ⟨n, d', hmem⟩
-            change (match lookupNewRole rows occ with | some role => some role.toRoleCoord | none => _) =
-              some (.ctor η sSort c) at hco
-            rw [hlr] at hco
-            cases role' with
-            | ind s => cases hco
-            | recr s => cases hco
-            | ctor s c' => exact hCtorKind _ hmem s c' rfl
-          | none =>
-            rw [hl] at hr
-            have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-              rintro ⟨⟨n', d', o', role'⟩, hmem, rfl⟩
-              have h1 := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d', role', hmem⟩
-              rw [hl] at h1; cases h1
-            exact (hnotOld ⟨hWBack n d hd hnot, hr⟩).elim)
-        (fun l v h => hMono.2.2.2.2.2.2.1 l v (hSrcEq ▸ h))
-        (fun l v h => hMono.2.2.2.2.2.2.2.1 l v (hLvlEq ▸ h))
-        hReserved
-        (fun cname op x y r occ rc hcls hop hauth hnr hr hco => by
-          change (match lookupNewOcc rows cname with | some o => some o | none => L_cur.B.resolve cname) = some occ at hr
-          cases hl : lookupNewOcc rows cname with
-          | some o =>
-            exfalso
-            obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-            have h1 := hcls.1
-            have hd2 := hRowsW2 _ hmem
-            have hRow := hNewRows _ hmem
-            obtain ⟨rc', _, _, _, hco', _, _, _, _, _, hind, hctor, hrec, _⟩ := hRow
-            have hlr : lookupNewRole rows o = some role' := (lookupNewRole_some_iff hOccsNodup).mpr ⟨cname, d', hmem⟩
-            rw [hl] at hr; cases hr
-            change (match lookupNewRole rows occ with | some role => some role.toRoleCoord | none => _) = some rc' at hco'
-            rw [hlr] at hco'; cases hco'
-            -- Every row in an inductive block has kind Inductive/Constructor/Recursor (never Definition)
-            -- Wait: let's check via hcls.1 = .Definition!
-            cases hk : d'.kind with
-            | Definition val hints =>
-              exact hNotDef _ hmem val hints hk
-            | Quot q =>
-              simp only [World.cls, hd2, classOf, hk] at h1
-              split at h1 <;> [cases h1; split at h1 <;> [cases h1; split at h1 <;> cases h1]]
-            | _ => simp [World.cls, hd2, classOf, hk] at h1
-          | none =>
-            rw [hl] at hr
-            obtain ⟨d, hd1, _⟩ := hL₀.resolveSafe cname occ hr
-            have hd2 := hWMono cname d hd1
-            have hlrNone : lookupNewRole rows occ = none := by
-              cases hlr : lookupNewRole rows occ with
-              | none => rfl
-              | some role =>
-                obtain ⟨n', d', hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hlr
-                exact ((hFreshR _ hmem).2.1 cname hr).elim
-            change (match lookupNewRole rows occ with
-              | some role => some role.toRoleCoord
-              | none => (L_cur.B.coord occ).map (RoleCoord.map (.step .refl))) = some rc at hco
-            rw [hlrNone] at hco
-            simp only [Option.map_eq_some_iff] at hco
-            obtain ⟨rc₀, hco₀, rfl⟩ := hco
-            have hcls1 : W₁_cur.ClassIs cname .Definition := by
-              refine ⟨?_, hcls.2⟩
-              have h1 := hcls.1
-              simp only [World.cls, hd2] at h1
-              simp only [World.cls, hd1, h1]
-            have ⟨hop1, hauth1⟩ := hNatOpEq cname d hd1
-            exact ⟨rc₀, hcls1, hop1.symm.trans hop, hauth1.mp hauth,
-              hNatBack cname op x y r hcls1 (hop1.symm.trans hop) (hauth1.mp hauth) hnr, hr, hco₀, rfl⟩)
-        (PropProjMotiveOKStable.to_propProjMotiveOK (propProjMotiveOKStable_snoc_ind I hPropSt hPropHere))
-    cases hk : Keep r₀.2.2.1 with
-    | false =>
-      have hRes := hAdmit (fun _ => false) (.inl rfl)
-        L₀ (by rw [maskWorld_false]; exact R.hAgrees) R.hPropStable rfl rfl
-      let I := hRes.1
-      let dec := hRes.2.1
-      have hBlock := hRes.2.2.1
-      have hPropHere : PropProjMotiveOKMapStable (L₀.E.snoc (.inductive I)) L₀.pre.step .here := hRes.2.2.2.1
-      have hPost := hRes.2.2.2.2 hRoleInj hBlock
-      have hMaskEq : maskWorld S₂.W (fun n => if (rows.any fun r => r.1 == n) then false else false) = S₂.W := by
-        have hf : (fun n => if (rows.any fun r => r.1 == n) then false else false) = (fun _ => false) := by
-          funext n; split <;> rfl
-        rw [hf, maskWorld_false]
-      dsimp only at hPost
-      simp only [hMaskEq] at hPost
-      let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
-      have hext := bindingTableExtends_snocInd R.B I dec S₁.g S₂.g S₁.W S₂.W rows
-        hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshFull r hr).1) (fun r hr => (hFreshFull r hr).2.2)
-        R.hSupportEq hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
-      have hAg₁ := hBuildIndAgrees (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
-        R.hAgrees R.hPropStable R.hSupportEq rfl rfl hFreshFull (fun r hr => (hRowsSafe r hr).2.2.1)
-        hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
-        rfl rfl rfl hMono.2.2.2.2.2.2.2.2.1 hMono.2.2.2.2.2.2.2.2.2.2.2.1
-        (fun cname op x y r hcls hop hauth hnr =>
-          nativeResult_full_step_back hMono R.hAgrees.knownMatch
-            (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hcls hop hauth r hr) hnr)
-        I dec hBlock hPropHere hPost.1 hPost.2
-      have hNewDrop : ∀ n, (∃ r ∈ rows, r.1 = n) → dropOfKeep S₂.resOcc Keep n = true := by
-        rintro n ⟨r, hr, rfl⟩
-        simp [dropOfKeep, KeepName, (hRowsSafe r hr).2.2.2, hAtomic r hr, hk]
-      have ⟨hAg₁', hSup₁'⟩ := worldAgrees_restricted_unchanged (L₀' := L₀')
-        R.hAgrees' R.hSupportEq' rfl rfl hMono hNewDrop hOldRes
-      have hBMap₁ := bindingTableMap_skip (.inductive I) B₁ R.hBMap hext
-      have hBExtRefl' : BindingTableExtends R.B' R.B' .refl :=
-        ⟨rfl, fun _ _ h => h,
-         fun _ rc h => by change R.B'.coord _ = some (rc.map .refl); rw [roleCoord_map_refl]; exact h,
-         fun _ _ h => h, fun _ d h => by rw [indBlockDecor_map_refl]; exact h⟩
-      exact
-        { ζ := R.ζ.snoc (.inductive ι), E := R.E.snoc (.inductive I)
-          hE := .snoc R.hE (.inductive hBlock), pre := R.pre.step, B := B₁
-          ζ' := R.ζ', E' := R.E', hE' := R.hE', pre' := R.pre', ι := .skip R.ι, B' := R.B'
-          hSub := .skip R.hSub, hBMap := hBMap₁
-          hAgrees := hAg₁, hAgrees' := hAg₁'
-          hPropStable := propProjMotiveOKStable_snoc_ind I R.hPropStable hPropHere
-          hPropStable' := R.hPropStable'
-          hSupportEq := rfl, hSupportEq' := hSup₁'
-          hResOcc := hResOccInd I dec
-          hResKeep := fun n occ => by
-            change R.B'.resolve n = some occ ↔
-              (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ ∧ Keep occ = true
-            cases hl : lookupNewOcc rows n with
-            | some o =>
-              obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-              simp only [Option.some.injEq]
-              exact ⟨(fun h => by rw [(hFreshRest _ hmem).1] at h; cases h),
-                     (fun ⟨h, hko⟩ => by subst h; rw [hAtomic _ hmem, hk] at hko; cases hko)⟩
-            | none => exact R.hResKeep n occ
-          hCoordMap := fun occ rc' hco => by
-            have hRcStep : roleCoordMapHead (SigsEmb.skip (sig := .inductive ι) R.ι).toHeadRen rc' =
-                (roleCoordMapHead R.ι.toHeadRen rc').map (.step .refl) := by cases rc' <;> rfl
-            rw [hRcStep]; exact hext.coord_mono occ _ (R.hCoordMap occ rc' hco)
-          hCoordDom := fun o rc hco => by
-            change (match lookupNewRole rows o with
-              | some role => some role.toRoleCoord
-              | none => (R.B.coord o).map (RoleCoord.map (.step .refl))) = some rc at hco
-            cases hl : lookupNewRole rows o with
-            | some role =>
-              obtain ⟨n, d, hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hl
-              have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
-              exact ⟨n, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hlo]⟩
-            | none =>
-              rw [hl] at hco; simp only [Option.map_eq_some_iff] at hco
-              obtain ⟨rc₀, hco₀, _⟩ := hco
-              obtain ⟨n, hn⟩ := R.hCoordDom o rc₀ hco₀
-              exact ⟨n, hext.resolve_mono n o hn⟩
-          hCoordDom' := R.hCoordDom'
-          hQuotCoord := hQuotCoordInd I dec
-          hDecorInj := fun η' dec₁ hdec => by
-            change (R.B.indDecor (R.ι.toHeadRen.apply η')).map
-              (IndBlockDecor.map (E₁ := R.E) (E₂ := R.E.snoc (.inductive I)) (.step .refl)) = some dec₁ at hdec
-            cases h0 : R.B.indDecor (R.ι.toHeadRen.apply η') with
-            | none => rw [h0] at hdec; cases hdec
-            | some dec₀ =>
-              rw [h0] at hdec; cases hdec
-              obtain ⟨dec', hdec', rfl⟩ := R.hDecorInj η' dec₀ h0
-              refine ⟨dec', hdec', ?_⟩
-              cases dec'; simp only [IndBlockDecor.map, indBlockDecorMapHead]
-              congr 1; funext s c; rw [Ctx.map_eq_mapHead, Ctx.mapHead_comp]; rfl
-          hEntriesCovered := R.hEntriesCovered
-          hPreBody := fun n d v hPB occ hres hko => by
-            have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-              rintro ⟨r, hrm, rfl⟩
-              have hd := traceHasPreBody_declared (tr := prev) hPB
-              rw [(hMono.2.2.1 r.1 ⟨r, hrm, rfl⟩).1] at hd; cases hd
-            have hlo : lookupNewOcc rows n = none := by
-              cases h : lookupNewOcc rows n with
-              | none => rfl
-              | some o =>
-                obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
-                exact (hnot ⟨(n, d', o, role'), hmem, rfl⟩).elim
-            have hres₀ : R.B.resolve n = some occ := by
-              change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ at hres
-              rwa [hlo] at hres
-            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord'⟩ :=
-              R.hPreBody n d v hPB occ hres₀ hko
-            obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
-              lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
-                hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord'⟩ }
-    | true =>
-      have hSubW := rawStepMono_worldSubClosed hClosed.2.1
-      have ⟨hCleanRows, hCondRows⟩ := hClosed.2.2.2 r₀ hr₀ hk
-      have hRes' := hAdmit (dropOfKeep S₁.resOcc Keep) (.inr ⟨hSubW, hCleanRows, hCondRows⟩) L₀' R.hAgrees' R.hPropStable' rfl rfl
-      let I' := hRes'.1
-      let dec' := hRes'.2.1
-      have hBlock' := hRes'.2.2.1
-      have hPropHere' : PropProjMotiveOKMapStable (L₀'.E.snoc (.inductive I')) L₀'.pre.step .here := hRes'.2.2.2.1
-      have hPost' := hRes'.2.2.2.2 hRoleInj hBlock'
-      have hDropEq2 : (fun n => if (rows.any fun r => r.1 == n) then false else dropOfKeep S₁.resOcc Keep n) =
-          dropOfKeep S₂.resOcc Keep := by
-        funext n
-        by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · obtain ⟨r, hr, rfl⟩ := hmem
-          have hany : (rows.any fun r' => r'.1 == r.1) = true := List.any_eq_true.mpr ⟨r, hr, by simp⟩
-          simp [hany, dropOfKeep, KeepName, (hRowsSafe r hr).2.2.2, hAtomic r hr, hk]
-        · have hany : (rows.any fun r' => r'.1 == n) = false := by
-            cases h : rows.any (fun r' => r'.1 == n) with
-            | false => rfl
-            | true =>
-              obtain ⟨r, hr, hEq⟩ := List.any_eq_true.mp h
-              exact (hmem ⟨r, hr, beq_iff_eq.mp hEq⟩).elim
-          simp [hany, dropOfKeep, KeepName, hOldRes n hmem]
-      dsimp only at hPost'
-      simp only [hDropEq2] at hPost'
-      let I := inductiveMapHead R.ι.toHeadRen I'
-      have hBlock : InductiveBlockWF R.E I := inductiveBlockWF_mapHead R.hSub.toEnvMap hBlock'
-      let dec : IndBlockDecor (R.E.snoc (.inductive I)) .here :=
-        indBlockDecorMapHead (E₂ := R.E.snoc (.inductive I)) (SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen dec'
-      let W₂' := maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)
-      let B₁' := extendBindingSnocInd R.B' I' dec' S₂.g W₂' rows hRoleInj
-      let B₁ := extendBindingSnocInd R.B I dec S₂.g S₂.W rows hRoleInj
-      have hSub₁ : EnvSub (R.E'.snoc (.inductive I')) (R.E.snoc (.inductive I)) (.keep R.ι) :=
-        EnvSub.keep R.hSub rfl
-      have ⟨hBMap₁, hCoordMap₁⟩ :=
-        bindingTableMap_keep_snocInd I' dec' S₂.g S₂.W (dropOfKeep S₂.resOcc Keep) rows hRoleInj R.hBMap
-          (fun n occ h => ((R.hResKeep n occ).mp h).1) R.hCoordMap
-      have hResSame₁ : ∀ n occ, B₁'.resolve n = some occ → B₁.resolve n = some occ := by
-        intro n occ h
-        change (match lookupNewOcc rows n with | some o => some o | none => R.B'.resolve n) = some occ at h
-        change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ
-        cases hl : lookupNewOcc rows n with
-        | some o => rwa [hl] at h
-        | none => rw [hl] at h; exact ((R.hResKeep n occ).mp h).1
-      have hDecorInj₁ : ∀ {ι₁ : IndSig} (η' : Head (R.ζ'.snoc (.inductive ι)) (.inductive ι₁))
-          (dec₁ : IndBlockDecor (R.E.snoc (.inductive I)) ((SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen.apply η')),
-          B₁.indDecor ((SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen.apply η') = some dec₁ →
-          ∃ dec₁' : IndBlockDecor (R.E'.snoc (.inductive I')) η', B₁'.indDecor η' = some dec₁' ∧
-            dec₁ = indBlockDecorMapHead (SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen dec₁' := by
-        intro ι₁ η' dec₁ hdec
-        cases η' with
-        | here =>
-          change some dec = some dec₁ at hdec; cases hdec
-          exact ⟨dec', rfl, rfl⟩
-        | there η₀' =>
-          change (R.B.indDecor (R.ι.toHeadRen.apply η₀')).map
-            (IndBlockDecor.map (E₁ := R.E) (E₂ := R.E.snoc (.inductive I)) (.step .refl)) = some dec₁ at hdec
-          cases h0 : R.B.indDecor (R.ι.toHeadRen.apply η₀') with
-          | none => rw [h0] at hdec; cases hdec
-          | some dec₀ =>
-            rw [h0] at hdec; cases hdec
-            obtain ⟨dec₀', hdec₀', rfl⟩ := R.hDecorInj η₀' dec₀ h0
-            refine ⟨dec₀'.map (E₁ := R.E') (E₂ := R.E'.snoc (.inductive I')) (.step .refl),
-              by change (R.B'.indDecor η₀').map _ = _; rw [hdec₀']; rfl, ?_⟩
-            cases dec₀'; simp only [IndBlockDecor.map, indBlockDecorMapHead]
-            congr 1; funext s c; rw [Ctx.map_eq_mapHead, Ctx.map_eq_mapHead, Ctx.mapHead_comp, Ctx.mapHead_comp]; rfl
-      have hWMono' : ∀ n d, (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).decl n = some d →
-          W₂'.decl n = some d := by
-        intro n d h
-        have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-          rintro ⟨r, hrm, rfl⟩
-          have hnone := (hMono.2.2.1 r.1 ⟨r, hrm, rfl⟩).1
-          simp only [maskWorld] at h; split at h <;> [cases h; (rw [hnone] at h; cases h)]
-        have hDropEq : dropOfKeep S₂.resOcc Keep n = dropOfKeep S₁.resOcc Keep n := by
-          simp [dropOfKeep, KeepName, hOldRes n hnot]
-        by_cases hsd : dropOfKeep S₁.resOcc Keep n = true
-        · simp [maskWorld, hsd] at h
-        · simp only [maskWorld, ite_eq_right hsd] at h
-          simp only [W₂', maskWorld, hDropEq, ite_eq_right hsd]; exact hMono.1 n d h
-      have hWBack' : ∀ n d, W₂'.decl n = some d → ¬ (∃ r ∈ rows, r.1 = n) →
-          (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)).decl n = some d := by
-        intro n d h hnot
-        have hDropEq : dropOfKeep S₂.resOcc Keep n = dropOfKeep S₁.resOcc Keep n := by
-          simp [dropOfKeep, KeepName, hOldRes n hnot]
-        by_cases hsd : dropOfKeep S₁.resOcc Keep n = true
-        · simp [W₂', maskWorld, hDropEq, hsd] at h
-        · simp only [W₂', maskWorld, hDropEq, ite_eq_right hsd] at h
-          simp only [maskWorld, ite_eq_right hsd]
-          exact (hMono.2.1 n d h).resolve_right hnot
-      have hRowsW2' : ∀ r ∈ rows, W₂'.decl r.1 = some r.2.1 := fun r hr => by
-        simp [W₂', maskWorld, dropOfKeep, KeepName, (hRowsSafe r hr).2.2.2, hAtomic r hr, hk, (hRowsSafe r hr).2.2.1]
-      have hAg₁' := hBuildIndAgrees (W₁_cur := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep))
-        (W₂_cur := W₂') (L_cur := L₀') R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl
-        hFreshRest hRowsW2' hWMono' hWBack' rfl rfl rfl
-        (genKnownMatch_maskWorld_iff.mpr hMono.2.2.2.2.2.2.2.2.1) (mask_natOpEq hMono)
-        (fun cname op x y r hcls hop hauth hnr => by
-          have hclsFull : S₁.W.ClassIs cname .Definition := by
-            have h1 := hcls.1
-            simp only [World.cls, maskWorld] at h1
-            split at h1
-            · simp [classOf] at h1
-            · exact ⟨h1, hcls.2⟩
-          exact nativeResult_mask_step_back hMono
-            (genKnownMatch_maskWorld_iff.mp R.hAgrees'.knownMatch)
-            (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hclsFull hop hauth r hr) hnr)
-        I' dec' hBlock' hPropHere' hPost'.1 hPost'.2
-      have hPropHere : PropProjMotiveOKMapStable (R.E.snoc (.inductive I)) (seed.preSeed.trans R.pre).step .here :=
-        propProjMotiveOKMapStable_here_mapHead R.hSub.toEnvMap R.hBMap.1 hPropHere'
-      have hext := bindingTableExtends_snocInd R.B I dec S₁.g S₂.g S₁.W S₂.W rows
-        hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshFull r hr).1) (fun r hr => (hFreshFull r hr).2.2)
-        R.hSupportEq hMono.2.2.2.2.2.2.2.2.2.1 hMono.1
-      have hext' := bindingTableExtends_snocInd R.B' I' dec' S₁.g S₂.g
-        (maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)) W₂' rows
-        hNamesNodup hOccsNodup hRoleInj (fun r hr => (hFreshRest r hr).1) (fun r hr => (hFreshRest r hr).2.2)
-        R.hSupportEq' hMono.2.2.2.2.2.2.2.2.2.1 hWMono'
-      let L₁' := LogicalWorld.mk _ (R.E'.snoc (.inductive I')) (.snoc R.hE' (.inductive hBlock'))
-        (seed'.preSeed'.trans R.pre').step B₁' S₂.nodes S₂.srcLevels List.nil .nil false false
-      let L₁ := LogicalWorld.mk _ (R.E.snoc (.inductive I)) (.snoc R.hE (.inductive hBlock))
-        (seed.preSeed.trans R.pre).step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
-      have hNewRowsFull : ∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1 := fun r hr =>
-        rowReadsAsC_mapHead (L₁ := L₁') (L₂ := L₁) hSub₁.toEnvMap hBMap₁ hResSame₁ hCoordMap₁
-          rfl rfl hDecorInj₁ (hPost'.1 r hr)
-      have hReservedFull := reservedBuiltins_lift_step (W₀ := S₁.W) (W₁ := S₂.W) (g₀ := S₁.g) (g₁ := S₂.g)
-        (L₀ := L₀) (L₁ := L₁) R.hAgrees (.step .refl) hext
-        (fun n d hg2 hd2 hs => by
-          by_cases hmem : ∃ r ∈ rows, r.1 = n
-          · obtain ⟨r, hr, rfl⟩ := hmem
-            have hd2' := hRowsW2' r hr
-            have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-            obtain ⟨natT', hnat', hk'⟩ := hPost'.2.1 r.1 r.2.1 hg2 hd2' hs
-            refine .inr ⟨natT'.mapHead (SigsEmb.keep R.ι).toHeadRen,
-              litC_mapHead hSub₁.toEnvMap hBMap₁ hnat', fun k => ?_⟩
-            obtain ⟨t', ht', hty'⟩ := hk' k
-            exact ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litN_mapHead hSub₁.toEnvMap hBMap₁ ht',
-              defeq_mapHead hSub₁.toEnvMap hty'⟩
-          · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat
-              (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
-            exact .inl ⟨hg1, d, hd1, hs⟩)
-        (fun n d hg2 hd2 hs => by
-          by_cases hmem : ∃ r ∈ rows, r.1 = n
-          · obtain ⟨r, hr, rfl⟩ := hmem
-            have hd2' := hRowsW2' r hr
-            have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-            obtain ⟨t', ht'⟩ := hPost'.2.2.1 r.1 r.2.1 hg2 hd2' hs
-            exact .inr ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ ht'⟩
-          · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.zero
-              (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
-            exact .inl ⟨hg1, d, hd1, hs⟩)
-        (fun n d hg2 hd2 hs => by
-          by_cases hmem : ∃ r ∈ rows, r.1 = n
-          · obtain ⟨r, hr, rfl⟩ := hmem
-            have hd2' := hRowsW2' r hr
-            have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-            obtain ⟨t', ht'⟩ := hPost'.2.2.2.1 r.1 r.2.1 hg2 hd2' hs
-            exact .inr ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ ht'⟩
-          · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.succ
-              (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
-            exact .inl ⟨hg1, d, hd1, hs⟩)
-        (fun n d hg2 hd2 hs => by
-          by_cases hmem : ∃ r ∈ rows, r.1 = n
-          · obtain ⟨r, hr, rfl⟩ := hmem
-            have hd2' := hRowsW2' r hr
-            have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-            obtain ⟨boolT', bt', bf', hb', hbt', hbf', htyT', htyF'⟩ := hPost'.2.2.2.2.1 r.1 r.2.1 hg2 hd2' hs
-            exact .inr ⟨boolT'.mapHead _, bt'.mapHead _, bf'.mapHead _,
-              litC_mapHead hSub₁.toEnvMap hBMap₁ hb', litC_mapHead hSub₁.toEnvMap hBMap₁ hbt',
-              litC_mapHead hSub₁.toEnvMap hBMap₁ hbf', defeq_mapHead hSub₁.toEnvMap htyT',
-              defeq_mapHead hSub₁.toEnvMap htyF'⟩
-          · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Bool
-              (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
-            exact .inl ⟨hg1, d, hd1, hs⟩)
-        (fun ofL hofL => by
-          simp only [litC, Bind.bind, Option.bind_eq_some_iff] at hofL
-          obtain ⟨rc₁, ⟨occ, hsup, hco⟩, hden⟩ := hofL
-          cases hg2 : S₂.g.resolve `String.ofList with
-          | none =>
-            change supportOf S₂.g S₂.W (fun m => match lookupNewOcc rows m with | some o => some o | none => R.B.resolve m) `String.ofList = some occ at hsup
-            simp [supportOf, hg2] at hsup
-          | some n =>
-            by_cases hmem : ∃ r ∈ rows, r.1 = n
-            · obtain ⟨r, hr, rfl⟩ := hmem
-              have hlo : lookupNewOcc rows r.1 = some r.2.2.1 :=
-                (lookupNewOcc_some_iff hNamesNodup).mpr ⟨r.2.1, r.2.2.2, hr⟩
-              have hlr : lookupNewRole rows r.2.2.1 = some r.2.2.2 :=
-                (lookupNewRole_some_iff hOccsNodup).mpr ⟨r.1, r.2.1, hr⟩
-              have hd2 := (hRowsSafe r hr).2.2.1
-              have hs := (hRowsSafe r hr).1
-              have hoccEq : occ = r.2.2.1 := by
-                change supportOf S₂.g S₂.W (fun m => match lookupNewOcc rows m with | some o => some o | none => R.B.resolve m) `String.ofList = some occ at hsup
-                simp [supportOf, hg2, hd2, hs.1, hs.2, hlo] at hsup; exact hsup.symm
-              subst hoccEq
-              have hrcEq : rc₁ = r.2.2.2.toRoleCoord := by
-                change (match lookupNewRole rows r.2.2.1 with | some role => some role.toRoleCoord | none => _) = some rc₁ at hco
-                rw [hlr] at hco; cases hco; rfl
-              subst hrcEq
-              -- Compute ofL' in L₁' directly (same role!)
-              have hden' : ∃ ofL' : Expr (R.ζ'.snoc (.inductive ι)) 0 0,
-                  denoteCoord (R.E'.snoc (.inductive I')) B₁' r.2.2.2.toRoleCoord List.nil = some ofL' := by
-                cases hrl : r.2.2.2 with
-                | ind s =>
-                  rw [hrl] at hden
-                  simp only [IndBlockRole.toRoleCoord, denoteCoord, Option.map_eq_some_iff] at hden ⊢
-                  obtain ⟨ls, hls, _⟩ := hden; exact ⟨_, ls, hls, rfl⟩
-                | ctor s c =>
-                  rw [hrl] at hden
-                  simp only [IndBlockRole.toRoleCoord, denoteCoord, Bind.bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hden ⊢
-                  obtain ⟨_, _, ls, hls, _⟩ := hden
-                  exact ⟨_, dec', rfl, ls, hls, rfl⟩
-                | recr s =>
-                  rw [hrl] at hden
-                  simp only [IndBlockRole.toRoleCoord, denoteCoord, Bind.bind, Option.bind_eq_some_iff] at hden ⊢
-                  obtain ⟨d₁, hd₁, hrest⟩ := hden
-                  change some dec = some d₁ at hd₁; cases hd₁
-                  change (if dec'.onlyProp = true then _ else _) = _ at hrest
-                  split at hrest
-                  · next hop =>
-                    simp only [Option.bind_eq_some_iff] at hrest
-                    obtain ⟨ls, hls, _⟩ := hrest
-                    exact ⟨(recrHeadSpecWithPerm (R.E'.snoc (.inductive I')) .here s ls Level.zero dec').term,
-                      dec', rfl, by simp [hop, hls]⟩
-                  · cases hrest
-              obtain ⟨ofL', hden'⟩ := hden'
-              have hdenMap := denoteCoord_mapHead hSub₁.toEnvMap hBMap₁ hden'
-              have hRcMap : roleCoordMapHead (SigsEmb.keep (sig := .inductive ι) R.ι).toHeadRen r.2.2.2.toRoleCoord =
-                  r.2.2.2.toRoleCoord := by
-                rw [SigsEmb.toHeadRen_keep, IndBlockRole.toRoleCoord_mapHead]
-              rw [hRcMap] at hdenMap
-              rw [hdenMap] at hden; cases hden
-              have hlit' : litC (R.E'.snoc (.inductive I')) B₁' `String.ofList List.nil = some ofL' := by
-                have hsup' : B₁'.support `String.ofList = some r.2.2.1 := by
-                  change supportOf S₂.g W₂' (fun m => match lookupNewOcc rows m with | some o => some o | none => R.B'.resolve m) `String.ofList = some r.2.2.1
-                  simp [supportOf, hg2, hRowsW2' r hr, hs.1, hs.2, hlo]
-                have hco' : B₁'.coord r.2.2.1 = some r.2.2.2.toRoleCoord := by
-                  change (match lookupNewRole rows r.2.2.1 with | some role => some role.toRoleCoord | none => _) = _
-                  rw [hlr]
-                simp only [litC, Bind.bind, hsup', hco', hden', Option.bind_some]
-              obtain ⟨strT', A', hstr', hty'⟩ := hPost'.2.2.2.2.2 ofL' hlit'
-              refine .inr ⟨strT'.mapHead (SigsEmb.keep R.ι).toHeadRen,
-                A'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ hstr', ?_⟩
-              simpa [Expr.mapHead, Expr.mapHead_wk] using defeq_mapHead hSub₁.toEnvMap hty'
-            · have hlo : lookupNewOcc rows n = none := by
-                cases h : lookupNewOcc rows n with
-                | none => rfl
-                | some o =>
-                  obtain ⟨d', role', hmem'⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
-                  exact (hmem ⟨(n, d', o, role'), hmem', rfl⟩).elim
-              cases hd2 : S₂.W.decl n with
-              | none =>
-                change supportOf S₂.g S₂.W (fun m => match lookupNewOcc rows m with | some o => some o | none => R.B.resolve m) `String.ofList = some occ at hsup
-                simp [supportOf, hg2, hd2] at hsup
-              | some d =>
-                change supportOf S₂.g S₂.W (fun m => match lookupNewOcc rows m with | some o => some o | none => R.B.resolve m) `String.ofList = some occ at hsup
-                simp only [supportOf, hg2, hd2] at hsup
-                by_cases hs : d.unsafe_ = false ∧ d.partial_ = false
-                · simp only [ite_eq_left hs, hlo] at hsup
-                  have hd1 : S₁.W.decl n = some d := (hMono.2.1 n d hd2).resolve_right hmem
-                  have hg1 : S₁.g.resolve `String.ofList = some n := by
-                    cases hg : S₁.g.resolve `String.ofList with
-                    | none =>
-                      have hnone := hMono.2.2.2.2.2.2.2.2.2.2.1 `String.ofList n hg2 hg
-                      rw [hnone] at hd1; cases hd1
-                    | some m =>
-                      have hm := hMono.2.2.2.2.2.2.2.2.2.1 `String.ofList m hg
-                      rw [hg2] at hm; cases hm; rfl
-                  have hsup0 : R.B.support `String.ofList = some occ := by
-                    rw [R.hSupportEq]; simp [supportOf, hg1, hd1, hs, hsup]
-                  have hlrNone : lookupNewRole rows occ = none := by
-                    cases hlr : lookupNewRole rows occ with
-                    | none => rfl
-                    | some role =>
-                      obtain ⟨n', d', hm⟩ := (lookupNewRole_some_iff hOccsNodup).mp hlr
-                      exact ((hFreshFull _ hm).2.1 n hsup).elim
-                  change (match lookupNewRole rows occ with | some role => _ | none => (R.B.coord occ).map (RoleCoord.map (.step .refl))) = some rc₁ at hco
-                  rw [hlrNone] at hco; simp only [Option.map_eq_some_iff] at hco
-                  obtain ⟨rc₀, hco₀, rfl⟩ := hco
-                  have hdecInjStep : ∀ {ι₁ : IndSig} (η : Head R.ζ (.inductive ι₁))
-                      (dec₁ : IndBlockDecor (R.E.snoc (.inductive I)) (η.map (.step .refl))),
-                      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
-                      ∃ dec₀ : IndBlockDecor R.E η, R.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl) := by
-                    intro ι₁ η dec₁ h
-                    change (R.B.indDecor η).map _ = some dec₁ at h
-                    cases h0 : R.B.indDecor η with
-                    | none => rw [h0] at h; cases h
-                    | some dec₀ => rw [h0] at h; cases h; exact ⟨dec₀, rfl, rfl⟩
-                  obtain ⟨ofL₀, hden₀, rfl⟩ := denoteCoord_map_env_inv (.step .refl) hext hdecInjStep hden
-                  exact .inl ⟨ofL₀, by
-                    change litC R.E R.B `String.ofList List.nil = some ofL₀
-                    simp only [litC, Bind.bind, hsup0, hco₀, hden₀, Option.bind_some], rfl⟩
-                · simp only [ite_eq_right hs] at hsup; cases hsup)
-      have hAg₁ := hBuildIndAgrees (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
-        R.hAgrees R.hPropStable R.hSupportEq rfl rfl hFreshFull (fun r hr => (hRowsSafe r hr).2.2.1)
-        hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
-        rfl rfl rfl hMono.2.2.2.2.2.2.2.2.1 hMono.2.2.2.2.2.2.2.2.2.2.2.1
-        (fun cname op x y r hcls hop hauth hnr =>
-          nativeResult_full_step_back hMono R.hAgrees.knownMatch
-            (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hcls hop hauth r hr) hnr)
-        I dec hBlock hPropHere hNewRowsFull hReservedFull
-      exact
-        { ζ := R.ζ.snoc (.inductive ι), E := R.E.snoc (.inductive I)
-          hE := .snoc R.hE (.inductive hBlock), pre := R.pre.step, B := B₁
-          ζ' := R.ζ'.snoc (.inductive ι), E' := R.E'.snoc (.inductive I')
-          hE' := .snoc R.hE' (.inductive hBlock'), pre' := R.pre'.step, ι := .keep R.ι, B' := B₁'
-          hSub := hSub₁, hBMap := hBMap₁
-          hAgrees := hAg₁, hAgrees' := hAg₁'
-          hPropStable := propProjMotiveOKStable_snoc_ind I R.hPropStable hPropHere
-          hPropStable' := propProjMotiveOKStable_snoc_ind I' R.hPropStable' hPropHere'
-          hSupportEq := rfl, hSupportEq' := rfl
-          hResOcc := hResOccInd I dec
-          hResKeep := fun n occ => by
-            change (match lookupNewOcc rows n with | some o => some o | none => R.B'.resolve n) = some occ ↔
-              (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ ∧ Keep occ = true
-            cases hl : lookupNewOcc rows n with
-            | some o =>
-              obtain ⟨d, role, hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp hl
-              simp only [Option.some.injEq]
-              exact ⟨fun h => ⟨h, h ▸ (hAtomic _ hmem).trans hk⟩, fun ⟨h, _⟩ => h⟩
-            | none => exact R.hResKeep n occ
-          hCoordMap := hCoordMap₁
-          hCoordDom := fun o rc hco => by
-            change (match lookupNewRole rows o with
-              | some role => some role.toRoleCoord
-              | none => (R.B.coord o).map (RoleCoord.map (.step .refl))) = some rc at hco
-            cases hl : lookupNewRole rows o with
-            | some role =>
-              obtain ⟨n, d, hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hl
-              have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
-              exact ⟨n, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hlo]⟩
-            | none =>
-              rw [hl] at hco; simp only [Option.map_eq_some_iff] at hco
-              obtain ⟨rc₀, hco₀, _⟩ := hco
-              obtain ⟨n, hn⟩ := R.hCoordDom o rc₀ hco₀
-              exact ⟨n, hext.resolve_mono n o hn⟩
-          hCoordDom' := fun o rc' hco => by
-            change (match lookupNewRole rows o with
-              | some role => some role.toRoleCoord
-              | none => (R.B'.coord o).map (RoleCoord.map (.step .refl))) = some rc' at hco
-            cases hl : lookupNewRole rows o with
-            | some role =>
-              obtain ⟨n, d, hmem⟩ := (lookupNewRole_some_iff hOccsNodup).mp hl
-              have hlo := (lookupNewOcc_some_iff hNamesNodup).mpr ⟨d, role, hmem⟩
-              exact ⟨n, by change (match lookupNewOcc rows n with | some o => some o | none => _) = _; rw [hlo]⟩
-            | none =>
-              rw [hl] at hco; simp only [Option.map_eq_some_iff] at hco
-              obtain ⟨rc₀', hco₀', _⟩ := hco
-              obtain ⟨n, hn⟩ := R.hCoordDom' o rc₀' hco₀'
-              exact ⟨n, hext'.resolve_mono n o hn⟩
-          hQuotCoord := hQuotCoordInd I dec
-          hDecorInj := hDecorInj₁
-          hEntriesCovered := fun η' => by
-            cases η' with
-            | here =>
-              right
-              have hlo : lookupNewOcc rows r₀.1 = some r₀.2.2.1 :=
-                (lookupNewOcc_some_iff hNamesNodup).mpr ⟨r₀.2.1, r₀.2.2.2, hr₀⟩
-              have hlr : lookupNewRole rows r₀.2.2.1 = some r₀.2.2.2 :=
-                (lookupNewRole_some_iff hOccsNodup).mpr ⟨r₀.1, r₀.2.1, hr₀⟩
-              exact ⟨r₀.1, r₀.2.2.1, r₀.2.2.2.toRoleCoord,
-                by change (match lookupNewOcc rows r₀.1 with | some o => some o | none => R.B'.resolve r₀.1) = _; rw [hlo],
-                hk,
-                by change (match lookupNewRole rows r₀.2.2.1 with | some role => some role.toRoleCoord | none => _) = _; rw [hlr],
-                IndBlockRole.toRoleCoord_entryIndex _⟩
-            | there η₀' =>
-              rcases R.hEntriesCovered η₀' with ⟨ηs, rfl⟩ | ⟨n, occ, rc', hres, hko, hco, hpos⟩
-              · exact .inl ⟨ηs, rfl⟩
-              · exact .inr ⟨n, occ, rc'.map (.step .refl), hext'.resolve_mono n occ hres, hko,
-                  hext'.coord_mono occ rc' hco, by rw [roleCoord_entryIndex_map]; exact hpos⟩
-          hPreBody := fun n d v hPB occ hres hko => by
-            have hnot : ¬ (∃ r ∈ rows, r.1 = n) := by
-              rintro ⟨r, hrm, rfl⟩
-              have hd := traceHasPreBody_declared (tr := prev) hPB
-              rw [(hMono.2.2.1 r.1 ⟨r, hrm, rfl⟩).1] at hd; cases hd
-            have hlo : lookupNewOcc rows n = none := by
-              cases h : lookupNewOcc rows n with
-              | none => rfl
-              | some o =>
-                obtain ⟨d', role', hmem⟩ := (lookupNewOcc_some_iff hNamesNodup).mp h
-                exact (hnot ⟨(n, d', o, role'), hmem, rfl⟩).elim
-            have hres₀ : R.B.resolve n = some occ := by
-              change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ at hres
-              rwa [hlo] at hres
-            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, k, η', hk0, hco'⟩ :=
-              R.hPreBody n d v hPB occ hres₀ hko
-            obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
-              lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
-                hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, k, .there η', hk0,
-              hext'.coord_mono occ (.const k d.params.length η') hco'⟩ }
+      hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
+      hFormerDerives openCerts hCtorRecDerives hBuild ih =>
+    exact step_snocInductive prev (ih hClosed.1) ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
+      hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
+      hFormerDerives openCerts hCtorRecDerives hBuild hClosed
 
 /-! ### 7. Direct Corollaries of Theorem II.A (Exact Coverage & Target/Body Transport) -/
 
-/-- **Exact forward & reverse coverage of `Keep`:**
-every kept safe occurrence in `R.B` resolves to the exact same occurrence in `R.B'` with
-`roleCoordMapHead R.ι.toHeadRen rc' = rc`, and every entry of `R.E'` above `seed'.E₀'` arises
-from a kept safe occurrence in `Keep` (zero fabricated or unkept entries). -/
+/-- **Exact forward & reverse coverage of `Keep` (plus seed-embedding extension):**
+`R.ι` extends `seed'.ι₀`, every kept safe occurrence in `R.B` resolves to the exact same occurrence
+in `R.B'` with `roleCoordMapHead R.ι.toHeadRen rc' = rc`, and every entry of `R.E'` above
+`seed'.E₀'` arises from a kept safe occurrence in `Keep` (zero fabricated or unkept entries). -/
 theorem footprint_exact_coverage {S₀ S₁ : RawState} {seed : SeedData S₀}
     (tr : RawOpTrace S₀ S₁) (Keep : Occurrence → Bool)
     (seed' : RestrictedSeed seed Keep) (hClosed : PreErasureClosed tr Keep) :
     let R := footprint_structural_restriction tr Keep seed' hClosed
+    (∀ {sig : Sig} (η₀' : Head seed'.ζ₀' sig),
+      R.ι.toHeadRen.apply (η₀'.map R.pre'.sigs) = (seed'.ι₀.toHeadRen.apply η₀').map R.pre.sigs) ∧
     (∀ n occ, R.B'.resolve n = some occ ↔ R.B.resolve n = some occ ∧ Keep occ = true) ∧
     (∀ n occ rc, R.B.resolve n = some occ → R.B.coord occ = some rc → Keep occ = true →
       ∃ rc', R.B'.resolve n = some occ ∧ R.B'.coord occ = some rc' ∧
@@ -5426,7 +7011,7 @@ theorem footprint_exact_coverage {S₀ S₁ : RawState} {seed : SeedData S₀}
       (∃ n occ rc', R.B'.resolve n = some occ ∧ Keep occ = true ∧
         R.B'.coord occ = some rc' ∧ rc'.entryIndex = η'.position)) := by
   intro R
-  refine ⟨R.hResKeep, fun n occ rc hres hco hk => ?_, R.hEntriesCovered⟩
+  refine ⟨R.hEmbExt, R.hResKeep, fun n occ rc hres hco hk => ?_, R.hEntriesCovered⟩
   have hres' : R.B'.resolve n = some occ := (R.hResKeep n occ).mpr ⟨hres, hk⟩
   obtain ⟨d, hd', _⟩ := R.hAgrees'.resolveSafe n occ hres'
   obtain ⟨rc', _, _, _, hco', _⟩ := R.hAgrees'.declSound n d occ hd' hres'
@@ -5434,8 +7019,8 @@ theorem footprint_exact_coverage {S₀ S₁ : RawState} {seed : SeedData S₀}
   rw [hco] at hcoMap; cases hcoMap
   exact ⟨rc', hres', hco', rfl⟩
 
-/-- **Target entry, transported type, and pre-erasure body transport** for every kept safe
-declaration `th` in `tr`. -/
+/-- **Target entry, transported type, arbitrary-reading `Defeq` comparison, and pre-erasure body
+transport (both final-world and declaring-predecessor)** for every kept safe declaration `th` in `tr`. -/
 theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData S₀}
     (tr : RawOpTrace S₀ S₁) (Keep : Occurrence → Bool)
     (seed' : RestrictedSeed seed Keep) (hClosed : PreErasureClosed tr Keep)
@@ -5454,6 +7039,9 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
       ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) d.ty
         (T'.mapHead R.ι.toHeadRen) ∧
       (R.E'[.nil] ⊢ T' : .sort u) ∧
+      (∀ T_alt : Expr R.ζ d.params.length 0,
+        ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) d.ty T_alt →
+        R.E[.nil] ⊢ T'.mapHead R.ι.toHeadRen ≡ T_alt : .sort u) ∧
       denoteCoord R.E' R.B' rc' (List.ofFn Level.param) = some e_th' ∧
       (R.E'[.nil] ⊢ e_th' : T') ∧
       (∀ val, TraceHasPreBody tr th d val →
@@ -5465,7 +7053,11 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
           (R.E'[.nil] ⊢ v' : T₂') ∧
           ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd₂ .nil (fun _ => none) val
             (v'.mapHead R.ι.toHeadRen) ∧
-          (R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen : T₂'.mapHead R.ι.toHeadRen)) := by
+          (R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen : T₂'.mapHead R.ι.toHeadRen) ∧
+          (∀ v_alt : Expr R.ζ d.params.length 0,
+            ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd₂ .nil (fun _ => none) val v_alt →
+            R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen ≡ v_alt : T₂'.mapHead R.ι.toHeadRen) ∧
+          PreBodyAtPred d val) := by
   intro R
   have hres' : R.B'.resolve th = some occ := (R.hResKeep th occ).mpr ⟨hRes, hKeep⟩
   have hro : S₁.resOcc th = some occ := ((R.hResOcc th occ).mp hRes).1
@@ -5482,17 +7074,22 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
       funext i; simp
     rw [hf, Expr.instL_param]
   rw [hInstId] at heTy'
+  have hdenT_full := exprDenotes_mapHead R.hSub.toEnvMap (MapsToHeadRen.all_right .all _) R.hBMap hdenT'
+  have hTy_full : R.E[.nil] ⊢ T'.mapHead R.ι.toHeadRen : .sort u := defeq_mapHead R.hSub.toEnvMap hTy'
   refine ⟨rc', roleCoordMapHead R.ι.toHeadRen rc', hnd, u, T', e_th',
-    hres', hco', hco, rfl, hdenT',
-    exprDenotes_mapHead R.hSub.toEnvMap (MapsToHeadRen.all_right .all _) R.hBMap hdenT',
-    hTy', hdt', heTy', fun val hPB => ?_⟩
-  obtain ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, _, h6, h7, _⟩ := R.hPreBody th d val hPB occ hRes hKeep
-  exact ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, h6, h7⟩
+    hres', hco', hco, rfl, hdenT', hdenT_full, hTy',
+    fun T_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenT_full hAlt hTy_full,
+    hdt', heTy', fun val hPB => ?_⟩
+  obtain ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, _, h6, h7, _, hPred⟩ := R.hPreBody th d val hPB occ hRes hKeep
+  exact ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, h6, h7,
+    fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE h6 hAlt h7, hPred⟩
 
 end MainRestriction
 
 #print axioms exprProjTeleOK_mapHead
 #print axioms rowReadsAsC_mapHead
+#print axioms stage1_strengthen_infer_full_cond
+#print axioms stage1_strengthen_infer_term_cond
 #print axioms footprint_structural_restriction
 #print axioms footprint_exact_coverage
 #print axioms footprint_target_entry_and_body
