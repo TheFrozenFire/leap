@@ -105,4 +105,122 @@ theorem teleMatch_substN {a n k : Nat} (p : Perm k) {Δ Δ' : Ctx ζ ℓ a (a + 
   rw [hL, hR] at hj
   exact hj
 
+/-! ### Public minor premises under substitution -/
+
+/-- The substitution `publicCaseTele` reads a canonical-order field telescope's terms through: the base stays,
+and the `i`-th canonical field is the `p.toLean i`-th source field. -/
+def fieldPermSubst {n nf nr : Nat} (p : Perm (nf + nr)) : Subst ζ ℓ (n + nf + nr) (n + (nf + nr)) :=
+  fun v => if hlt : v.val < n then .var ⟨v.val, by omega⟩
+    else .var ⟨n + (p.toLean ⟨v.val - n, by omega⟩).val, by have := (p.toLean ⟨v.val - n, by omega⟩).isLt; omega⟩
+
+theorem fieldPermSubst_lt {n nf nr : Nat} (p : Perm (nf + nr)) (v : Var (n + nf + nr)) (h : v.val < n) :
+    fieldPermSubst (ζ := ζ) (ℓ := ℓ) p v = .var ⟨v.val, by omega⟩ := by
+  unfold fieldPermSubst
+  exact dite_eq_left_of_eq_true (eq_true h)
+
+theorem fieldPermSubst_comp {n m nf nr : Nat} (p : Perm (nf + nr)) (σ : Subst ζ ℓ n m) :
+    (fieldPermSubst (n := n) p).comp (σ.liftN (nf + nr)) =
+      ((σ.liftN nf).liftN nr).comp (fieldPermSubst (n := m) p) := by
+  funext v
+  simp only [Subst.comp]
+  by_cases hv : v.val < n
+  · have h1 : fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) p v = .var ⟨v.val, by omega⟩ := by
+      simp [fieldPermSubst, hv]
+    rw [h1]
+    simp only [Expr.subst]
+    rw [subst_liftN_apply_lt σ _ hv, subst_liftN_apply_lt _ _ (show v.val < n + nf by omega),
+      subst_liftN_apply_lt σ _ (show (⟨v.val, by omega⟩ : Fin (n + nf)).val < n from hv)]
+    rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename, Expr.rename_subst,
+      ← Expr.subst_vars]
+    congr 1
+    funext w
+    simp only [Subst.precomp, Ren.comp, Ren.wkN]
+    rw [fieldPermSubst_lt p _ (by simp)]
+    congr 1
+  · have h1 : fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) p v =
+        .var ⟨n + (p.toLean ⟨v.val - n, by omega⟩).val, by have := (p.toLean ⟨v.val - n, by omega⟩).isLt; omega⟩ := by
+      simp [fieldPermSubst, hv]
+    rw [h1]
+    simp only [Expr.subst]
+    rw [subst_liftN_apply_ge σ _ (by simp)]
+    have h2 : (σ.liftN nf).liftN nr v = .var ⟨m + (v.val - n), by omega⟩ := by
+      by_cases hv2 : v.val < n + nf
+      · rw [subst_liftN_apply_lt _ _ hv2, subst_liftN_apply_ge σ _ (by simp; omega)]
+        simp only [Expr.wkN_eq_rename, Expr.rename]
+        congr 1
+      · rw [subst_liftN_apply_ge _ _ (by omega)]
+        congr 1
+        apply Fin.ext
+        simp
+        omega
+    rw [h2]
+    simp only [Expr.subst, fieldPermSubst, show ¬ (m + (v.val - n) < m) by omega, ↓reduceDIte]
+    congr 1
+    apply Fin.ext
+    simp only [Nat.add_sub_cancel_left]
+
+theorem publicCaseTele_subst_inl (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n m : Nat}
+    (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
+    (d : IndBlockDecor E η) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)) (σ : Subst ζ ℓ n m) :
+    Ctx.substN₂ σ (ι.allCtorArity (.inl s₀) c) (ι.allCtorNIhs (.inl s₀) c) (publicCaseTele E η ls ps ms d (.inl s₀) c) =
+      publicCaseTele E η ls (fun i => (ps i).subst σ) (fun t => (ms t).subst σ) d (.inl s₀) c := by
+  unfold publicCaseTele
+  rw [Ctx.substN₂_append]
+  congr 1
+  · let _ := Subst.category ζ ℓ
+    exact ((Ctx.substFunctor (ι.allCtorArity (.inl s₀) c)).map_comp_apply (X := ι.nparams) ps σ _).symm
+  · rw [Ctx.ofTypes_substN]
+    congr 1
+    funext k
+    have hfp : ∀ {n' : Nat}, (fun v : Var (n' + ι.allCtorNfields (.inl s₀) c + ι.allCtorNrecFields (.inl s₀) c) =>
+        if hlt : v.val < n' then (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ (n' + ι.allCtorArity (.inl s₀) c))
+        else .var ⟨n' + ((d.ctorPerm (.inl s₀) c).toLean ⟨v.val - n', by dsimp [IndSig.allCtorArity]; omega⟩).val,
+          by have := ((d.ctorPerm (.inl s₀) c).toLean ⟨v.val - n', by dsimp [IndSig.allCtorArity]; omega⟩).isLt; omega⟩) =
+        fieldPermSubst (n := n') (d.ctorPerm (.inl s₀) c) := fun {n'} => rfl
+    simp only [hfp, Expr.subst_subst, fieldPermSubst_comp]
+    rw [← Expr.subst_subst]
+    congr 1
+    exact ((E.get η).block.ctors s₀ c).ihType_subst η ls ps ms _ σ
+
+theorem publicCaseType_subst_inl (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n m : Nat}
+    (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
+    (d : IndBlockDecor E η) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)) (σ : Subst ζ ℓ n m) :
+    (publicCaseType E η ls ps ms d (.inl s₀) c).subst σ =
+      publicCaseType E η ls (fun i => (ps i).subst σ) (fun t => (ms t).subst σ) d (.inl s₀) c := by
+  unfold publicCaseType
+  rw [Ctx.pi_subst₂, publicCaseTele_subst_inl]
+  congr 1
+  have hvar : ∀ (j : Fin (ι.allCtorArity (.inl s₀) c)),
+      (σ.liftN (ι.allCtorArity (.inl s₀) c)).liftN (ι.allCtorNIhs (.inl s₀) c)
+        (⟨n + j.val, by omega⟩ : Var (n + ι.allCtorArity (.inl s₀) c + ι.allCtorNIhs (.inl s₀) c)) =
+        .var ⟨m + j.val, by omega⟩ := by
+    intro j
+    rw [subst_liftN_apply_lt _ _ (by simp), subst_liftN_apply_ge σ _ (by simp)]
+    simp only [Expr.wkN_eq_rename, Expr.rename]
+    congr 1
+    apply Fin.ext
+    simp [Ren.wkN]
+  simp only [Expr.subst, Expr.subst_apps, Expr.wkN_subst, Env.allTargetIndex_subst, hvar]
+
+/-- A primary minor premise's slot of the public recursor telescope holds its public minor type at the
+telescope's parameter and motive variables, under any substitution. -/
+theorem publicRecrTele_get_case_subst (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) (s : ι.SortIdx)
+    (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (d : IndBlockDecor E η) (s₀ : Fin ι.nsorts)
+    (c : Fin (ι.nctors s₀)) {k : Nat} (τ : Subst ζ ℓ (ι.recrEnd s) k) :
+    (Ctx.get (IndSig.RecrBinder.case (s := s) (.inl s₀) c).resolve (publicRecrTele E η s ls l d)).subst τ =
+      publicCaseType E η ls (fun p => τ (IndSig.RecrBinder.param (s := s) p).resolve)
+        (fun t => τ (IndSig.RecrBinder.motive (s := s) t).resolve) d (.inl s₀) c := by
+  dsimp only [IndSig.RecrBinder.resolve, IndSig.motivesEnd, IndSig.casesEnd]
+  unfold publicRecrTele
+  rw [Ctx.get_snoc _ _ _ (Nat.ne_of_lt (by
+      simpa [Fin.val_castSucc] using (Fin.castAdd (ι.allNindices s)
+        (Fin.castAdd (Fin.sum ι.auxNctors)
+          (Fin.natAdd (ι.nparams + ι.nsorts + ι.nnested) (Fin.encodeSigma ι.nctors ⟨s₀, c⟩)))).isLt)),
+    Fin.castLT_castSucc, Ctx.get_append, Ctx.get_append, publicPrimaryCaseBinders, Ctx.get_append_ofTypes,
+    Fin.decodeSigma_encodeSigma]
+  simp only [Expr.wk_subst, Expr.wkN_eq_subst, Expr.subst_subst, publicCaseType_subst_inl]
+  congr 1
+  funext t
+  cases t <;> simp [Subst.comp, Expr.subst, Ren.wkN, Subst.wk]
+
 end Layered.Check
