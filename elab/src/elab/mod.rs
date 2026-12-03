@@ -720,6 +720,8 @@ pub struct Elab<C: Core> {
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
     pub(in crate::elab) replayed: Vec<Name>,
+    /// The keys of those realizations: an enclosing realization's memo takes their records with their constants.
+    pub(in crate::elab) replayed_keys: Vec<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -1004,6 +1006,7 @@ impl<C: Core> Elab<C> {
             realization_owners_generation: 0,
             realizations_of: Default::default(),
             replayed: Vec::new(),
+            replayed_keys: Vec::new(),
             async_branch: false,
             async_proof: false,
             command_heartbeats: None,
@@ -1150,6 +1153,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.clear();
         self.realized_undo.clear();
         self.replayed.clear();
+        self.replayed_keys.clear();
         self.pending.clear();
         self.level_errors.clear();
         self.synth.clear();
@@ -2958,7 +2962,7 @@ pub(in crate::elab) struct Realization {
     records: std::rc::Rc<[RealizationRecord]>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum RealizationRecord {
     Installed(crate::record::Record),
     Pending(crate::record::Record),
@@ -2974,6 +2978,7 @@ pub(in crate::elab) struct RealizationStart {
     pending: usize,
     aux_registrations: usize,
     replayed: usize,
+    replayed_keys: usize,
 }
 
 /// A realization's entries in the module's lists of constants, auxiliary declarations, auxiliary lemmas and matchers.
@@ -2997,22 +3002,24 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn realization_start(&self) -> RealizationStart {
         RealizationStart { consts: self.effects.consts.len(), aux_decls: self.aux_decls.len(), records: self.effects.entries.len(),
             pending: self.new_entries.len(), aux_registrations: self.aux_restore.len(),
-            replayed: self.replayed.len() }
+            replayed: self.replayed.len(), replayed_keys: self.replayed_keys.len() }
     }
 
-    /// The realization keyed on `key` made what the module's lists gained since `start`, with the constants of the
-    /// memoized realizations its nested requests found: memoized for every later request, whichever branch makes it.
+    /// The realization keyed on `key` made what the module's lists gained since `start`, with the constants and records
+    /// of the memoized realizations its nested requests found (Lean replays them into the realization's environment with
+    /// their extension entries): memoized for every later request, whichever branch makes it.
     pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart) {
         let mut seen = rustc_hash::FxHashSet::default();
         let consts: std::rc::Rc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
             .chain(self.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
             .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
             .filter(|&n| seen.insert(n)).collect();
-        let records = self.effects.entries.visible_since(start.records).cloned()
+        let records: Vec<RealizationRecord> = self.effects.entries.visible_since(start.records).cloned()
             .chain(self.aux_restore.iter().skip(start.aux_registrations).filter(|r| r.suspended.is_none()).filter_map(|r| self.aux_record(&r.restore)))
             .map(RealizationRecord::Installed)
             .chain(self.new_entries.visible_since(start.pending).cloned().map(RealizationRecord::Pending))
             .collect();
+        let records = self.with_replayed_records(records, start.replayed_keys);
         self.realized_consts.extend(consts.iter().copied());
         self.realized_by.insert(key, Realization { consts, records });
     }
@@ -3045,7 +3052,19 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn note_replay(&mut self, key: Name) {
         if let Some(r) = self.realized_by.get(&key) {
             self.replayed.extend(r.consts.iter().copied());
+            self.replayed_keys.push(key);
         }
+    }
+
+    /// `records` followed by those of the realizations replayed since `from` (`replayed_keys`) that it lacks.
+    fn with_replayed_records(&self, mut records: Vec<RealizationRecord>, from: usize) -> std::rc::Rc<[RealizationRecord]> {
+        for key in self.replayed_keys.get(from..).unwrap_or_default() {
+            let Some(r) = self.realized_by.get(key) else { continue };
+            for record in r.records.iter() {
+                if !records.contains(record) { records.push(record.clone()); }
+            }
+        }
+        records.into()
     }
 
     /// Realized constant `n` lives in the context of constant `owner`.
