@@ -115,6 +115,64 @@ def CtorRecUnused (nodes : Nat → Option expr_ast.Node) (np : Nat) (ct : induct
   ∀ (p : Nat) (ra rb : RawTerm), rawPiPeel rc p = some (.pi ra rb) → np ≤ p →
     (∃ y, sh[p - np]? = some (some y)) → ¬ rb.Occurs 0
 
+/-- The universe arguments of a constant whose level handles evaluate to a declaration's parameter levels
+read as that declaration's level parameters. -/
+theorem args_paramLevels {en : nbe.Engine} {ps : List U32} {lvls : List U32}
+    (hlv : List.Forall₂ (LvlEval (arenaCell en.t.u.levels)) lvls (paramLevels ps))
+    (us : expr_ast.universe_args.UniverseArgs) (lsC : List Lvl)
+    (hus : Leap.EndStatement.UniverseArgs.toList us = lvls) (hargs : (engineWorld en).args us = some lsC) :
+    List.Forall₂ (LvlDenotes ps) lsC (List.ofFn (Level.param (ℓ := ps.length))) := by
+  have hmap : ∀ (xs : List U32) (ys zs : List Lvl), xs.mapM (engineWorld en).level = some ys →
+      List.Forall₂ (LvlEval (arenaCell en.t.u.levels)) xs zs → ys = zs := by
+    intro xs
+    induction xs with
+    | nil => intro ys zs h hz; cases hz; simpa using h.symm
+    | cons x xs ih =>
+      intro ys zs h hz
+      cases hz with
+      | cons hx hxs =>
+        rw [List.mapM_cons] at h
+        cases hu : (engineWorld en).level x with
+        | none => simp [hu] at h
+        | some u =>
+          cases hr : xs.mapM (engineWorld en).level with
+          | none => simp [hu, hr] at h
+          | some ys' =>
+            simp [hu, hr] at h
+            subst h
+            rw [LvlEval.functional (engineWorld_level.mp hu) hx, ih ys' _ hr hxs]
+  unfold World.args at hargs
+  rw [hus] at hargs
+  rw [hmap lvls lsC _ hargs hlv]
+  rw [List.forall₂_iff_get]
+  refine ⟨by simp [paramLevels], fun i hi _ => ?_⟩
+  simp only [paramLevels, List.get_eq_getElem, List.getElem_map, List.getElem_ofFn]
+  intro ν φ hφ
+  have hi' : i < ps.length := by simp [paramLevels] at hi; exact hi
+  exact hφ ⟨i, hi'⟩
+
+/-- Opening a term by free variables keeps the constant at the head of its spine. -/
+theorem spine_head_const_of_substBlock {nm : U32} {us : List U32} {args : List RawTerm}
+    (hargs : ∀ a ∈ args, ∃ q, a = .free q) :
+    ∀ (r : RawTerm) (d : Nat), (RawTerm.spine (r.substBlock args d)).1 = .const nm us →
+      (RawTerm.spine r).1 = .const nm us
+  | .app f a, d, h => by
+    simp only [RawTerm.substBlock, RawTerm.spine] at h ⊢
+    exact spine_head_const_of_substBlock hargs f d h
+  | .bound i, d, h => by
+    simp only [RawTerm.substBlock] at h
+    split at h
+    · simp [RawTerm.spine] at h
+    · split at h
+      · obtain ⟨q, hq⟩ := hargs _ (List.getElem_mem _)
+        rw [hq] at h
+        simp [RawTerm.shift, RawTerm.spine] at h
+      · simp [RawTerm.spine] at h
+  | .const _ _, _, h => by simpa [RawTerm.substBlock, RawTerm.spine] using h
+  | .free _, _, h | .sort _, _, h | .lam _ _, _, h | .pi _ _, _, h
+  | .letE _ _ _, _, h | .proj _ _ _, _, h | .natLit _, _, h | .strLit _, _, h => by
+    simp [RawTerm.substBlock, RawTerm.spine] at h
+
 /-- A field step of a constructor walk appends exactly one shape. -/
 theorem ctorStep_field_shape {rows : U32 → Option env.Decl} {W : World} {T : LocalTable} {Δ : Ctx}
     {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {inds : Slice inductive.Ind}
