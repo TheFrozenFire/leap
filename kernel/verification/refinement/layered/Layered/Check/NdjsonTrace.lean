@@ -175,7 +175,7 @@ theorem readInv_declaration (hbv : BuiltinsValidateFrame) {pre mid : parse.Input
         cases hu : d.unsafe_ <;> cases hpa : d.«partial» <;> simp_all
       exact coupled_install_unsafe hbv hC hWA hu hKind hNamed h hP
   obtain ⟨hC', hWA', hfr⟩ := hcoup
-  exact ⟨⟨hC', hWA', hT', hdc', hdef', by rw [hmaps.2.2.2]; exact hclq⟩, harm, hfr⟩
+  exact ⟨⟨hC', hWA', hT', hdc', hdef', by rw [hmaps.2.2.2.1]; exact hclq⟩, harm, hfr⟩
 
 #print axioms readInv_declaration
 

@@ -6922,7 +6922,7 @@ private theorem with_saved_decls_outer_eq {T T1 : Type}
       s1.jobs = s0.jobs ∧ s1.pending = s0.pending ∧ s1.pending_batch = s0.pending_batch ∧
       s1.stores = s0.stores ∧ s1.views = s0.views ∧ s1.transaction = s0.transaction ∧
       s1.context = s0.context ∧ s1.generations = s0.generations ∧ s1.names = s0.names ∧ s1.levels = s0.levels ∧
-      s1.exprs = s0.exprs ∧ s1.clique = s0.clique)
+      s1.exprs = s0.exprs ∧ s1.clique = s0.clique ∧ s1.defer_submit = s0.defer_submit)
     (hs : parse.Input.with_saved_decls inst s f = Result.ok (r0, s')) :
     InputOuterEq s' s := by
   have hGuarded : ∀ (s0 s1 : parse.Input) (r1),

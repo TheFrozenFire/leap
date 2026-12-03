@@ -704,7 +704,7 @@ theorem constantArm_post (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} 
     · rcases hKind with hA | ⟨x, hints', hD, hvx⟩ | hO <;> rw [‹d.kind = _›] at hk <;> cases hk
     · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hxN, -, -, hmaps⟩ := hpost
       intro m hm
-      rw [hmaps.2.2.2] at hm
+      rw [hmaps.2.2.2.1] at hm
       exact ⟨termClosed_mono (hcq m hm).1 hxN, termClosed_mono (hcq m hm).2 hxN⟩
   · obtain ⟨hty, -⟩ := BaseDeclOf.basics hT hV hnt hb
     have hxc := expr_ok hT hx
