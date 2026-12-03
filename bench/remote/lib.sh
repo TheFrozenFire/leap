@@ -1125,7 +1125,7 @@ shared_gc() {
   # A pending dependency run of the last day (deps-run.sh resumes only those) keeps its generation.
   for f in "$R"/deps-pending/*; do
     pending=$(cat "$f" 2>/dev/null || true)
-    if [ -n "$pending" ] && [ -f "$pending/generation" ] && [ -n "$(find "$pending" -maxdepth 0 -mmin -1440)" ]; then
+    if [ -n "$pending" ] && [ -f "$pending/generation" ] && [ -n "$(find "$pending/generation" -mmin -1440)" ]; then
       keep+="$(cat "$pending/generation") "
     fi
   done

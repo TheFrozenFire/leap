@@ -16,7 +16,10 @@ MAX_AGE = 3 * 86400
 
 
 def age(path):
-    return time.time() - path.stat().st_mtime
+    """How long ago the run or staging directory PATH started: its oldest top-level file (its revision, parts.txt or
+    format-key, written at the start), not the directory's own time, which a pruning changes."""
+    files = [f.stat().st_mtime for f in path.iterdir() if f.is_file()]
+    return time.time() - (min(files) if files else path.stat().st_mtime)
 
 
 def size(path):
@@ -34,7 +37,7 @@ def kind(run):
 def main():
     dry = '--dry-run' in sys.argv
     pending = {p for p in (Path(f.read_text().strip()) for f in (R / 'deps-pending').glob('*')) if p.is_dir() and age(p) < 86400}
-    runs = sorted((r for r in D.iterdir() if r.is_dir() and kind(r)), key=lambda r: r.stat().st_mtime, reverse=True)
+    runs = sorted((r for r in D.iterdir() if r.is_dir() and kind(r)), key=age)
     keep, freed = set(), 0
     latest = {}
     for run in runs:
