@@ -82,8 +82,8 @@ git -C "$repo" fetch -q origin
 # The batch's base, resolved once: origin/main moves under other fetches of this repository meanwhile.
 base=$(git -C "$repo" rev-parse --verify origin/main^{commit})
 git -C "$repo" worktree add -q --detach "$tree" "$base"
-trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".*' EXIT
 runs=$(mktemp)
+trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".* "$runs"' EXIT
 # finish T STATUS DIR: rider T's verdict is DIR's (or, without DIR, its own OUT's already) and its status STATUS; the
 # leader's own is its exit status (own).
 # A passing rider's OUT/apart.txt lists the candidates it failed a run together with (APART): land stops before pushing
@@ -195,6 +195,5 @@ jq -nc --arg batch "$batch" --argjson asked "$asked" --argjson started "$started
   --slurpfile runs "$runs" --args \
   '{batch: $batch, asked: $asked, started: $started, ended: $ended, candidates: $ARGS.positional, runs: $runs}' \
   $(for t in "${riders[@]}"; do echo "${SHA[$t]}"; done) >> "$R/batches.jsonl"
-rm -f "$runs"
 cat "$out/verdict.txt"
 exit "$own"

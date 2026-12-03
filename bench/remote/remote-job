@@ -145,6 +145,9 @@ case ${1:-} in
       elif [ -d "$J/snapshot" ] && [ -n "$(find "$J/ended" -mmin +60 2> /dev/null)" ]; then rm -rf "$J/snapshot"; fi
     done
     find "$jobs/inbox" -type f -name '*.json' -mtime +7 -delete 2> /dev/null || true
+    # A checkout's home VM (lease's affinity/KEY, a preference only) not set for a week: the CI's and probes' checkouts
+    # are new paths each run, and homes() reads every file on each lease.
+    find "$R/affinity" -type f -mtime +7 -delete 2> /dev/null || true
     ;;
   wake)
     for inbox in "$jobs"/inbox/*/; do
