@@ -555,3 +555,8 @@ fn simp_prop_theorem_matches_as_stated() {
 fn dsimp_assigned_mvars_are_no_progress() {
     check_project(&[("CompPoly", include_str!("../fixtures/dsimp_assigned_mvars_no_progress.lean"))]);
 }
+
+#[test]
+fn size_of_fields_in_exported_view() {
+    check_project(&[("CompPoly", include_str!("../fixtures/size_of_fields_in_exported_view.lean"))]);
+}
