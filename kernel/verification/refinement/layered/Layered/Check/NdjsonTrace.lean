@@ -387,6 +387,85 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
   refine ⟨hE₁, ⟨hCp, hWAp, hTp, hdc', hdef', hcl'⟩,
     ⟨⟨⟨st.stepPre, st.preEq, fun h => (hrw' (st.preserves (by dsimp only [M1Target.toCheckedWorld] at h ⊢; rw [hW]; exact h))).2⟩, hst⟩⟩⟩
 
+/-- A definition record collected into the open mutual block (`parse.rs:1206-1240`), committed with its
+checkpoint, write log and rewind, keeps the read invariant and the logical world. -/
+theorem readInv_clique_collect (hArc : ArcGetMutLaw) {pre post mid : parse.Input} {e : env.Environment}
+    {v : json.Value} {T : M1Target} {hE : EnvWF T.E} {d : env.Decl} {all : alloc.vec.Vec U32}
+    {safety : declaration.Safety} {wa : json.Value} {x : U32} {hints : env.Hints} {cl : parse.Clique}
+    (hI : ReadInv pre T hE)
+    (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
+    (hlog : env.Environment.log_writes pre.env = Result.ok e)
+    (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
+    (hbd : BaseDeclOf { pre with env := e } d) (hk : d.kind = .Definition x hints)
+    (hx : parse.Input.expr { pre with env := e } wa = Result.ok (.Ok x))
+    (hcm : parse.Input.clique_member { pre with env := e } d all safety = Result.ok (.Ok (), mid))
+    (hmid : mid = { pre with env := e, clique := some cl }) :
+    ReadInv post T hE := by
+  obtain ⟨wl, rfl⟩ := log_writes_env hlog
+  rcases commit_inner_frame hc with hct | ⟨v', self1, nodes, lv, e', self2, written, e1, t, hct, hck, hlw', hrec',
+    htw, hrw, hkh, rfl⟩
+  · unfold parse.Input.commit_term at hct; cases (Prod.mk.inj (Result.ok_injective hct)).1
+  unfold parse.Input.commit_term at hct
+  obtain ⟨hv, rfl⟩ := Prod.mk.inj (Result.ok_injective hct)
+  cases hv
+  rw [hlw'] at hlog
+  cases Result.ok_injective hlog
+  rw [hrec] at hrec'
+  cases (Prod.mk.inj (Result.ok_injective hrec')).2
+  obtain ⟨hC, hWA, hT, hdc, hdefer, hclq⟩ := hI
+  obtain ⟨hCw, hWAw⟩ := coupled_written (hE₀ := hE) wl hC hWA
+  have hCw0 := hCw
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE0, -, -, -, -, hloc, -⟩ := hCw0
+  obtain ⟨defs, value, hints', hk', hdefs, hcases⟩ := clique_member_ok hcm
+  rw [hk] at hk'
+  obtain ⟨rfl, rfl⟩ := env.Kind.Definition.inj hk'
+  subst hmid
+  have hcl : cl.defs = defs := by
+    rcases hcases with ⟨cl', hcl', heq⟩ | ⟨sf, -, hmb⟩
+    · have := congrArg parse.Input.clique heq
+      simp only [Option.some.injEq] at this
+      rw [this]; exact hcl'
+    · have hfr := mutual_definition_block_frame (inp := { pre with env := { pre.env with written := wl }, clique := none })
+        (ctx := pre.context) hok hE0 hmb
+      have := congrArg parse.Input.clique hfr
+      simp at this
+  have hn := checkpoint_nodes hck
+  have hmb := DepClosed.marksBelow hok.terms.nodesWF hdc
+  obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ :=
+    commit_rewind_ok (self1 := { pre with env := { pre.env with written := wl } })
+      (self2 := { pre with env := { pre.env with written := wl }, clique := some cl }) hArc hok hok
+      (ArenaExtends.refl _) hn hdc hmb htw hrw hkh
+  subst he1
+  obtain ⟨hCp, hWAp⟩ := coupled_rewind (pre := pre) (mid := { pre with env := { pre.env with written := wl }, clique := some cl })
+    hC hCw hWAw hokT hinstT hu hcells (ArenaExtends.refl _) (ArenaExtends.refl _)
+    (ArenaExtends.refl _) (fun rows' hE' => by
+      have : rows' = rows := funext fun n => by
+        cases h1 : rows' n with
+        | none =>
+          cases h2 : rows n with
+          | none => rfl
+          | some d2 =>
+            have := (env_get_rows hE0.table n d2).mpr h2
+            rw [(env_get_rows hE'.table n d2).mp this] at h1; cases h1
+        | some d1 => exact ((env_get_rows hE0.table n d1).mp ((env_get_rows hE'.table n d1).mpr h1)).symm
+      subst this
+      exact hE0.rowsIn)
+    (fun n d h => by rw [env_get_congr rfl rfl rfl]; exact h) rfl le_rfl (Or.inl rfl) (fun j hj => Or.inl hj)
+    (fun s hs hg ctx hl hsg m hm =>
+      (authorizedEnvCongr pre.t pre.env { pre.env with written := wl } ctx m rfl rfl rfl rfl rfl rfl).mpr hm)
+  have hV := (show NoLocalViews _ from hloc).visible
+  obtain ⟨hty, -⟩ := BaseDeclOf.basics (inp := { pre with env := { pre.env with written := wl } }) hT hV hnt hbd
+  have hxc := expr_ok (inp := { pre with env := { pre.env with written := wl } }) hT hx
+  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  refine ⟨hCp, hWAp, ⟨hT.1, by rw [hu]; exact hT.2.1, hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ =>
+    ⟨raw, by rw [hcellsF]; exact hraw, h0⟩⟩, hdc', hdefer, fun m hm => ?_⟩
+  simp only [cliqueDefs, hcl, hdefs, List.mem_append, List.mem_singleton] at hm
+  rcases hm with hm | rfl
+  · exact ⟨(hclq m hm).1.of_cells hcellsF, (hclq m hm).2.of_cells hcellsF⟩
+  · exact ⟨hty.of_cells hcellsF, hxc.of_cells hcellsF⟩
+
+#print axioms readInv_clique_collect
+
 /-- One line of a read, with the premises of its typed analogue (`parse.rs:584-604`): the closure accepted
 line `k + 1` from `s` to `s'`, by one of the shapes below, and the target moves from `T` to `T'`. -/
 inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : ReadState) (T : M1Target)
@@ -734,6 +813,23 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
             ty₀{fun i : Param dParams.val.length => ls[i.val]'(by have := i.isLt; omega)} typ)) :
       ReadStep inst k s T line s' ⟨g₁, K₁, T.ζ, T.E, T.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩
 
+  /-- A definition record collected into the open mutual block. -/
+  | cliqueCollect {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 mid : parse.Input}
+      {v : json.Value} {e : env.Environment} {d : env.Decl} {all : alloc.vec.Vec U32} {safety : declaration.Safety}
+      {wa : json.Value} {x : U32} {hints : env.Hints} {cl : parse.Clique}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hc : parse.Input.commit i2 (.Other v) = Result.ok (.Ok (), s'.2.1))
+      (hlog : env.Environment.log_writes i2.env = Result.ok e)
+      (hrec : parse.Input.record { i2 with env := e } v = Result.ok (.Ok (), mid))
+      (hbd : BaseDeclOf { i2 with env := e } d) (hk : d.kind = .Definition x hints)
+      (hx : parse.Input.expr { i2 with env := e } wa = Result.ok (.Ok x))
+      (hcm : parse.Input.clique_member { i2 with env := e } d all safety = Result.ok (.Ok (), mid))
+      (hmid : mid = { i2 with env := e, clique := some cl }) :
+      ReadStep inst k s T line s' T
+
 /-- A read of the lines `ls`, numbered from `k + 1` on, with the premises of each line. -/
 inductive ReadTrace {T0 : Type} (inst : alloc.io.read.Read T0) :
     Nat → ReadState → M1Target → List (Slice U8) → ReadState → M1Target → Prop
@@ -853,6 +949,11 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
           ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe
           hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy⟩)
       exact ⟨hE₁, hI₁, ⟨⟨⟨st.stepPre, st.preEq, fun _ => st.preserves hI2.2.1⟩, hst⟩⟩⟩
+
+    | cliqueCollect _ _ hfl hA hc hlog hrec hbd hk hx hcm hmid =>
+      have hI2 := readInv_fast_line hI hfl hA
+      obtain ⟨-, hci⟩ := commit_accepted hc
+      exact readStep_inert (g₁ := T.g) (readInv_clique_collect hArc hI2 hci hlog hrec hbd hk hx hcm hmid)
 
 #print axioms ReadStep.sound
 
