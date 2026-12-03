@@ -773,4 +773,102 @@ theorem idxArgs_of_piApps {ζ : Sigs} {E : Env ζ} {ℓ n np k : Nat} (hE : EnvW
     obtain ⟨T', hT'⟩ := hys p (by omega)
     exact ⟨T', by rw [hxsF p (by omega)]; exact hT'⟩
 
+/-- The body of a raw term after peeling `k` Π binders. -/
+def rawPiPeel : RawTerm → Nat → Option RawTerm
+  | r, 0 => some r
+  | .pi _ b, k + 1 => rawPiPeel b k
+  | _, _ + 1 => none
+
+theorem rawPiPeel_succ {a b : RawTerm} : ∀ {k : Nat} {r : RawTerm},
+    rawPiPeel r k = some (.pi a b) → rawPiPeel r (k + 1) = some b := by
+  intro k
+  induction k with
+  | zero =>
+    intro r h
+    simp only [rawPiPeel, Option.some.injEq] at h
+    subst h
+    simp [rawPiPeel]
+  | succ k ih =>
+    intro r h
+    cases r <;> simp [rawPiPeel] at h ⊢
+    exact ih h
+
+/-- A Π telescope of an inference, every binder kept: along `k` peels of the raw reading of `e`, each domain
+strengthens into the world `W₀` with `S` masked (its cleanliness from `hClean`), reads in the frame and extends
+it (`hKeep` advances the motive `Q`, also told the binder's sort split). The walk reaches the telescope's body
+with its inference in the final frame. -/
+theorem rigidPis_walk {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g : GenContextC} {Δ Δ₀ : Ctx}
+    (hSub : WorldSubClosed W₀ W S) (hKnown : KnownClean W₀ S) (hLocSub : LocalsSubClosed W₀ S F Δ₀ Δ)
+    (hkm : GenKnownMatch W₀ g) (hu : Δ₀.unsafe_ = false) (L : LogicalWorld)
+    (hL : WorldAgreesC W₀ g (fun c => S c = false) L) (hLps : L.ps = Δ₀.params) (hLu : L.unsafe_ = false)
+    (hCtx : ∀ c, CCtxNames W₀.node Δ₀ c → S c = false)
+    {nodes : Nat → Option expr_ast.Node} (hnd : ∀ u : U32, W.node u = nodes u.val)
+    (Q : Nat → U32 → CVal → (n len : Nat) → Metalean.Ctx L.ζ L.ps.length 0 n →
+      LocalTele L.ζ L.ps.length len n → (U32 → Option (Var len)) → Subst L.ζ L.ps.length len n → Prop)
+    (hClean : ∀ (j : Nat) (e a b : U32) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
+      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → CleanTerm W₀ S F a)
+    (hKeep : ∀ (j : Nat) (e a b : U32) (τ bt : CVal) (u₁ u₂ : Lvl) {n len : Nat}
+      (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (Ξ : LocalTele L.ζ L.ps.length len n)
+      (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
+      (d' : Expr L.ζ L.ps.length len) (D' : Expr L.ζ L.ps.length n) (lv : Level L.ps.length),
+      nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → τ = .sort (u₁.imax u₂) →
+      Derives W Δ (.whnf bt (.sort u₂)) → (L.E[Γ] ⊢ ok) →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' → LvlDenotes L.ps u₁ lv →
+      (L.E[Γ] ⊢ d'.subst sub : .sort lv) → (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv) →
+      (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d₂ →
+        L.E[Γ] ⊢ d'.subst sub ≡ d₂.subst sub : .sort lv) →
+      Q (j + 1) b bt (n + 1) (len + 1) (Γ.snoc D') (Ξ.snocVar d') (liftFree φ) sub.lift) :
+    ∀ (k : Nat) (e : U32) (r rb : RawTerm), RawTermDenotes nodes e r → rawPiPeel r k = some rb →
+    ∀ (j : Nat) (σ : CEnv) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
+      (ρ : VarMap L.ζ L.ps.length n) (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
+      (sub : Subst L.ζ L.ps.length len n),
+      Q j e τ n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → (∃ kd, σ.Below kd) → CleanEnvFor W₀ S F e σ →
+      (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
+      LocalsOK W₀ L Γ ρ Δ₀.locals → σ.noSubst = true → FreeMapAgrees ρ.loc φ sub →
+      CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
+      ∃ (eF : U32) (σF : CEnv) (τF : CVal) (nF lenF : Nat) (ΓF : Metalean.Ctx L.ζ L.ps.length 0 nF)
+        (ρF : VarMap L.ζ L.ps.length nF) (ΞF : LocalTele L.ζ L.ps.length lenF nF)
+        (φF : U32 → Option (Var lenF)) (subF : Subst L.ζ L.ps.length lenF nF),
+        RawTermDenotes nodes eF rb ∧ Q (j + k) eF τF nF lenF ΓF ΞF φF subF ∧
+        Derives W Δ (.infer .full σF eF τF) ∧ (∃ kd, σF.Below kd) ∧ CleanEnvFor W₀ S F eF σF ∧
+        (L.E[ΓF] ⊢ ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
+        LocalsOK W₀ L ΓF ρF Δ₀.locals ∧ σF.noSubst = true ∧ FreeMapAgrees ρF.loc φF subF ∧
+        CEnvRepOn W₀ L ΓF ρF (maskEnv W₀ S F σF) L.ps L.hnodup lenF Level.param subF
+          (fun i => ¬ Avoids W₀ eF i) := by
+  intro k
+  induction k with
+  | zero =>
+    intro e r rb hr hpeel j σ τ n len Γ ρ Ξ φ sub hQ hInf hσB hσC hΓ hctx hsubEq hloc hσid hfm hσRep
+    simp only [rawPiPeel, Option.some.injEq] at hpeel
+    subst hpeel
+    exact ⟨e, σ, τ, n, len, Γ, ρ, Ξ, φ, sub, hr, by simpa using hQ, hInf, hσB, hσC, hΓ, hctx, hsubEq, hloc, hσid,
+      hfm, hσRep⟩
+  | succ k ih =>
+    intro e r rb hr hpeel j σ τ n len Γ ρ Ξ φ sub hQ hInf _ hσC hΓ hctx hsubEq hloc hσid hfm hσRep
+    obtain ⟨ra, rb', rfl, hpeel'⟩ : ∃ ra rb', r = .pi ra rb' ∧ rawPiPeel rb' k = some rb := by
+      cases r <;> simp [rawPiPeel] at hpeel
+      exact ⟨_, _, rfl, hpeel⟩
+    obtain ⟨a, b, hc, _, hrb⟩ : ∃ a b, nodes e.val = some (.Pi a b) ∧ RawTermDenotes nodes a ra ∧
+        RawTermDenotes nodes b rb' := by
+      cases hr with
+      | pi hc ha hb => exact ⟨_, _, hc, ha, hb⟩
+    have hndW : W.node e = some (.Pi a b) := by rw [hnd]; exact hc
+    have hndW₀ : W₀.node e = some (.Pi a b) := by rw [hSub.node_eq]; exact hndW
+    have hac := hClean j e a b τ Γ Ξ φ sub hc hQ
+    obtain ⟨σ', kk, d, bt, u₁, u₂, d', D', lv, ρ', _, hres, cd, hBodyInf, hBtWh, hτ, hdDen, _, hlv, hdTy, hDEq,
+        hdAlt, hΓD', hctx', hsubEq', hloc', hfm', hpush, hBnext⟩ :=
+      rigidPi_keep hSub hKnown hLocSub hkm hu L hL hLps hLu hCtx hInf hndW hac (cleanEnvFor_piDom hndW₀ hσC)
+        Γ ρ Ξ φ sub hΓ hctx hsubEq hloc hσid hfm hσRep
+    have hQ' := hKeep j e a b τ bt u₁ u₂ Γ Ξ φ sub d' D' lv hc hQ hτ hBtWh hΓ hdDen hlv hdTy hDEq hdAlt
+    obtain ⟨eF, σF, τF, nF, lenF, ΓF, ρF, ΞF, φF, subF, hrF, hQF, hrest⟩ :=
+      ih b rb' rb hrb hpeel' (j + 1) (σ'.push (.rigidVar kk d)) bt (Γ.snoc D') ρ' (Ξ.snocVar d') (liftFree φ)
+        sub.lift hQ' hBodyInf ⟨_, hBnext⟩
+        (cleanEnvFor_push (cleanEnvForBody_restricts hres (cleanEnvFor_piBody hndW₀ hσC)) ⟨cd, trivial⟩)
+        hΓD' hctx' hsubEq' hloc' (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid) hfm' hpush
+    exact ⟨eF, σF, τF, nF, lenF, ΓF, ρF, ΞF, φF, subF, hrF, by rw [show j + (k + 1) = j + 1 + k by omega]; exact hQF,
+      hrest⟩
+
+#print axioms rigidPis_walk
+
 end Layered.Check

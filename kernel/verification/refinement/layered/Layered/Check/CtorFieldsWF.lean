@@ -382,26 +382,6 @@ theorem ctorStep_shapes_append {rows : U32 → Option env.Decl} {W : World} {T :
     · exact ⟨_, hsh⟩
     · exact ⟨_, hsh⟩
 
-/-- The body of a raw term after peeling `k` Π binders. -/
-def rawPiPeel : RawTerm → Nat → Option RawTerm
-  | r, 0 => some r
-  | .pi _ b, k + 1 => rawPiPeel b k
-  | _, _ + 1 => none
-
-theorem rawPiPeel_succ {a b : RawTerm} : ∀ {k : Nat} {r : RawTerm},
-    rawPiPeel r k = some (.pi a b) → rawPiPeel r (k + 1) = some b := by
-  intro k
-  induction k with
-  | zero =>
-    intro r h
-    simp only [rawPiPeel, Option.some.injEq] at h
-    subst h
-    simp [rawPiPeel]
-  | succ k ih =>
-    intro r h
-    cases r <;> simp [rawPiPeel] at h ⊢
-    exact ih h
-
 /-- The walk over a constructor's telescope (whose raw reading is `rc`) in the phase-2 checker `ckF`, with a
 motive `P` on the walk state and the frame: a parameter binder's type and local come from the caller (`hParam`,
 from the former walk); each ordinary field's certificate gives its type in the current frame (`hOrd`), or, for
