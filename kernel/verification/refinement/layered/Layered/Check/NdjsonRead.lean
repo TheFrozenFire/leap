@@ -203,4 +203,81 @@ theorem readLineStep_cases {T0 : Type} {inst : alloc.io.read.Read T0} {s s' : Re
 
 #print axioms readLineStep_cases
 
+/-- An accepted `commit` (`parse.rs:620-624`) found the transaction ready and committed the record with
+`commit_inner`. -/
+theorem commit_accepted {self out : parse.Input} {record : ingest.Record}
+    (h : parse.Input.commit self record = Result.ok (.Ok (), out)) :
+    self.transaction_failed = false ∧ parse.Input.commit_inner self record = Result.ok (.Ok (), out) := by
+  unfold parse.Input.commit at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  unfold parse.transaction.Input.transaction_ready at hr
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    have hf : self.transaction_failed = false := by
+      cases hfl : self.transaction_failed
+      · rfl
+      · simp only [hfl, ↓reduceIte] at hr
+        obtain ⟨_, -, hr⟩ := bind_eq_ok hr
+        cases Result.ok_injective hr
+    refine ⟨hf, ?_⟩
+    simp only at h
+    obtain ⟨⟨res, self1⟩, hci, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    unfold parse.transaction.Input.transaction_result at h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases res with
+    | Err e =>
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+      · simp only [↓reduceIte] at h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok v =>
+      cases v
+      have hb' : b = false := by
+        simpa [core.result.Result.is_err] using (Result.ok_injective hb).symm
+      subst hb'
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact hci
+
+/-- An accepted general line (`parse.rs:662-675`): the first line is metadata, which leaves the input
+alone; every later line is a record the input commits. -/
+theorem general_line_accepted {inp inp' : parse.Input} {doc doc' : json.Document} {first : Bool} {line : Slice U8}
+    (h : parse.Input.general_line inp doc first line = Result.ok (.Ok (), inp', doc')) :
+    (first = true ∧ inp' = inp) ∨
+      (first = false ∧ ∃ record, parse.Input.commit inp record = Result.ok (.Ok (), inp')) := by
+  unfold parse.Input.general_line at h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  obtain ⟨r1, -, h⟩ := bind_eq_ok h
+  cases r1 with
+  | Err e =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨⟨r2, doc1⟩, -, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r2 with
+    | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val1 =>
+      simp only at h
+      cases first with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨-, hrest⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact .inl ⟨rfl, (Prod.mk.inj hrest).1.symm⟩
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨⟨r3, self1⟩, hc, h⟩ := bind_eq_ok h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        obtain ⟨hr3, hrest⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨rfl, -⟩ := Prod.mk.inj hrest
+        subst hr3
+        exact .inr ⟨rfl, val1, hc⟩
+
+#print axioms commit_accepted
+#print axioms general_line_accepted
+
 end Layered.Check
