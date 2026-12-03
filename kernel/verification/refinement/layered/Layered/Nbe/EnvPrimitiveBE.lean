@@ -1055,9 +1055,12 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                 · obtain ⟨_, _, hsum⟩ := bind_eq_ok hsum
                   obtain ⟨_, _, hsum⟩ := bind_eq_ok hsum
                   cases Result.ok_injective hsum
-            let i6 := UScalar.cast .Usize len
+            let i6 := Usize.wrapping_add (UScalar.cast .Usize p1.len) 1#usize
             have hi6Val : i6.val = p1.len.val + 1 := by
-              rw [cast_u32_usize_val, lenVal]
+              have fit : len.val ≤ 2 ^ 32 - 1 := by scalar_tac
+              have inc := usize_wrapping_succ_val (UScalar.cast .Usize p1.len)
+                (len := len.val) (by rw [cast_u32_usize_val, lenVal]; omega) (by omega)
+              simpa only [i6, cast_u32_usize_val] using inc
             obtain ⟨i8, hi8, h⟩ := bind_eq_ok h
             rw [dense_frame_val] at hi8; cases Result.ok_injective hi8
             split at h

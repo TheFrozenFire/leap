@@ -211,7 +211,7 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
     {rules : alloc.vec.Vec env.Rule} {k : Bool} {induct c : U32}
     {cus : List Lvl} {rule : env.Rule} {cparent : U32} {cparams fields : Usize}
     {m0 m1 m2 m3 : CVal} {σ₀ : CEnv} {rhsV : nbe.V} {rhs : CVal}
-    {prefixLen major_index : Usize}
+    {major_index : Usize}
     {r : core.result.Result (Option nbe.V) nbe.Failure}
     (hp08 : EnginePost W G Δ en en8 G8)
     (hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
@@ -225,7 +225,6 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
     (hdi : W.decl n = some di)
     (hdiKind : di.kind = .Recursor params indices motives minors rules k induct)
     (hlenUs : di.params.length = us.length)
-    (hprefixLen : prefixLen.val = params.val + motives.val + minors.val)
     (hmajVal : major_index.val = params.val + motives.val + minors.val + indices.val)
     (hm0At : args[params.val + motives.val + minors.val + indices.val]? = some m0)
     (hm0Mem : m0 ∈ args)
@@ -254,6 +253,8 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
         let v7 ← nbe.Engine.view en8
         let args ← nbe.View.args v7 sp
         let ctor_args ← nbe.View.args v7 csp
+        let paramsMotives ← lift (Usize.wrapping_add params motives)
+        let prefixLen ← lift (Usize.wrapping_add paramsMotives minors)
         let s8 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V) args { «end» := prefixLen }
         let applied1 ← smallvec.SmallVec.extend_from_slice (ArrayT16.Insts.SmallvecArray nbe.V) nbe.V.Insts.CoreMarkerCopy applied s8
         let i11 := Slice.len ctor_args
@@ -274,6 +275,16 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
   obtain ⟨vw, hvw, htail⟩ := bind_eq_ok htail
   obtain ⟨slArgs, hslArgs, htail⟩ := bind_eq_ok htail
   obtain ⟨slCtor, hslCtor, htail⟩ := bind_eq_ok htail
+  obtain ⟨paramsMotives, hp, htail⟩ := bind_eq_ok htail
+  obtain ⟨prefixLen, hpLen, htail⟩ := bind_eq_ok htail
+  have bound : params.val + motives.val + minors.val + indices.val ≤ Usize.max := by
+    rw [← hmajVal]
+    scalar_tac
+  have hpVal : paramsMotives.val = params.val + motives.val := by
+    rw [← Result.ok_injective hp]
+    exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+  have hprefixLen : prefixLen.val = params.val + motives.val + minors.val := by
+    rw [← Result.ok_injective hpLen, Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega), hpVal]
   obtain ⟨s8, hs8, htail⟩ := bind_eq_ok htail
   obtain ⟨app1, happ1, htail⟩ := bind_eq_ok htail
   obtain ⟨i12, hi12, htail⟩ := bind_eq_ok htail
@@ -1068,7 +1079,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                             exact iota_apply_tail ih hp08 hforVs0
                                               (hspH.mono hp08.ext) (hcVs.mono hp48.ext)
                                               (hforC.imp (fun _ _ hr => hr.mono hp48.ext))
-                                              hargsB hcargsSc hvsA hcVsU8 hdi hdiKind hlenUs hi3Val hmajVal
+                                              hargsB hcargsSc hvsA hcVsU8 hdi hdiKind hlenUs hmajVal
                                               hm0At hm0Mem hIotaK8 hIotaEta8 hWhnf8 hIotaLit8 hFind
                                               hcd hcdKind hfieldsEq hcargsLen hIotaCheckEv'
                                               hroot0 hrhsR hrhsCl hrhsO hrhsEv h
@@ -1137,7 +1148,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                                 exact iota_apply_tail ih hp011 hforVs0
                                                   (hspH.mono hp011.ext) (hcVs.mono hp411.ext)
                                                   (hforC.imp (fun _ _ hr => hr.mono hp411.ext))
-                                                  hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hi3Val hmajVal
+                                                  hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hmajVal
                                                   hm0At hm0Mem
                                                   (hIotaK8.mono_locals hp811.ghost.locals)
                                                   (hIotaEta8.mono_locals hp811.ghost.locals)
