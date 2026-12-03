@@ -4,7 +4,7 @@ OUT/verdict.txt, exit status 0 when the gate passes. The gate passes only when n
 of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with stock and IR-compatible; every module
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing;
-every case of stock .olean reuse (OUT/stock-olean, with the core-tests shard) passing. A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
+every case of stock .olean reuse (OUT/stock-olean, with the core-tests shard) passing; a language-server session surviving an edit (OUT/lsp, the same shard's). A shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
 deviations: bench/lean-tests/deviations.tsv for the Lean tests, bench/file-build/ir-deviations.tsv for Lean core's IR, and
 bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads)."""
 import json, sys
@@ -122,6 +122,17 @@ def checkpoints(out, failures):
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
 
 
+def lsp(out, failures):
+    """The language-server session (bench/lsp/session.py's OUT/lsp/lsp.json): present and passing."""
+    path = out / 'lsp/lsp.json'
+    if not path.is_file():
+        failures.append(('lsp', 'session', 'no result (see lsp.log)'))
+        return
+    r = json.loads(path.read_text())
+    if not r.get('pass'):
+        failures.append(('lsp', 'session', first_line(r.get('detail'))))
+
+
 def tests(out, failures):
     """The CI's Lean tests (tests.txt): each one's row (run.py's OUT/tests/ours-K.jsonl), all of them present."""
     import run
@@ -163,6 +174,7 @@ def main():
     if any(name == 'core-tests' for name, *_ in shards):
         stock_olean(out, failures)
         checkpoints(out, failures)
+        lsp(out, failures)
     verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),
                'failures': [{'part': p, 'item': i, 'first': f} for p, i, f in failures]}
     (out / 'verdict.json').write_text(json.dumps(verdict, indent=1) + '\n')
