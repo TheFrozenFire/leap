@@ -1181,14 +1181,9 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             Some(options) => options.0.clone(),
             None => env::State(rt.call(rt.host.fns.options_empty, &[])? as O),
         };
-        let some = |o: O| unsafe {
-            inc(o);
-            let c = alloc_ctor(1, 1, 0);
-            ctor_set(c, 0, o);
-            c
-        };
-        let cached = env::State(ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(t.thms.0)));
-        let full = env::State(current.as_ref().map_or(bx(0), |t| some(t.0)));
+        let some = |o: &env::State| Obj::<lean_rt::view::Opt<Any>>::some(o.ref_handle().to_owned()).into_raw();
+        let cached = env::State(ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(&t.thms)));
+        let full = env::State(current.as_ref().map_or(bx(0), some));
         let initial_messages = super::messages::current_logs(rt)?;
         let entry = rt.host.fns.simp_callback_env;
         let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
@@ -1196,26 +1191,25 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let ex = env::call_io(rt, entry, &args, "simp's callback environment")?;
         drop(spec);
         // `Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray)`.
-        if unsafe { tag(ex) } == 0 {
-            let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
-            dec(ex);
-            return Ok(Err(crate::meta::Ex::error(msg)));
+        // SAFETY: the call's owned result.
+        let result = unsafe { Obj::from_raw(ex) };
+        let ex = result.borrow();
+        if ex.obj_tag() == 0 {
+            return Ok(Err(crate::meta::Ex::error(ex.field(0).str().to_string())));
         }
         let mut objs = [bx(0); 7];
-        let mut t = unsafe { ctor_get(ex, 0) };
+        let mut t = ex.field(0);
         for o in objs.iter_mut() {
-            let x = unsafe { ctor_get(t, 0) };
-            inc(x);
-            *o = x;
-            t = unsafe { ctor_get(t, 1) };
+            *o = t.field(0).to_owned().into_raw();
+            t = t.field(1);
         }
         if is_scalar(full.0) {
-            let (thms, base) = unsafe { (ctor_get(t, 0), ctor_get(t, 1)) };
+            let state = |o: Ref<'_>| env::State(o.to_owned().into_raw());
             ctx.lean_thms = Some(LeanThms {
-                sets: ctx.sets.clone(), base: ctx.base, thms: env::State::retain(base), version: ctx.overlay_version, full: env::State::retain(thms),
+                sets: ctx.sets.clone(), base: ctx.base, thms: state(t.field(1)), version: ctx.overlay_version, full: state(t.field(0)),
             });
         }
-        dec(ex);
+        drop(result);
         let senv = Rc::new(SimpEnv { objs });
         state::run_entered(rt, senv.id());
         let outer_core = rt.host.core_state.replace(Some(objs[6]));
@@ -1370,20 +1364,16 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let result = (|| -> R<_> {
         let lctx = state::lean_lctx(rt, c)?;
         let insts = state::lean_insts(rt, c)?;
-        let meta_ctx2 = unsafe {
-            let m = copy_ctor(meta_ctx);
-            dec(ctor_get(m, 2));
-            dec(ctor_get(m, 3));
-            ctor_set(m, 2, lctx.into_raw());
-            ctor_set(m, 3, insts.into_raw());
-            m
-        };
-        let sctx2 = unsafe {
-            let s = copy_ctor(sctx);
-            *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
-            *ctor_scalar(s, 10, 8) = (*ctx).in_dsimp.into();
-            s
-        };
+        // SAFETY: the callback environment's `Meta.Context` and `Simp.Context`.
+        let (m, s): (Ref<'_, lean::MetaContext>, Ref<'_, lean::MetaSimpContext>) = unsafe { (Ref::from_raw(meta_ctx).cast(), Ref::from_raw(sctx).cast()) };
+        let mut m = m.to_owned().into_mut();
+        m.set_lctx(lctx);
+        m.set_local_instances(insts);
+        let meta_ctx2 = m.into_obj().into_raw();
+        let mut s = s.to_owned().into_mut();
+        s.set_discharge_depth(depth);
+        s.set_in_d_simp(unsafe { (*ctx).in_dsimp });
+        let sctx2 = s.into_obj().into_raw();
         let arg = expr(&mut rt.host, root).into_raw();
         let core_ctx = boundary::core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
         for o in [f, methods, sref, ms_ref, cs_ref] {
@@ -1415,18 +1405,12 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     cb.1 += t1 - t0;
     cb.2 += t2 - t1;
     cb.3 += crate::instr::count() - t2;
-    unsafe {
-        let v = ctor_get(r.borrow().raw(), 0);
-        inc(v);
-        let failed = tag(r.borrow().raw()) != 0;
-        drop(r);
-        if failed {
-            let ex = super::frame::exception(rt, v);
-            dec(v);
-            return Ok(Err(ex?));
-        }
-        Ok(Ok(v))
+    let (v, failed) = (r.borrow().field(0).to_owned(), r.borrow().obj_tag() != 0);
+    drop(r);
+    if failed {
+        return Ok(Err(super::frame::exception(rt, v.borrow().raw())?));
     }
+    Ok(Ok(v.into_raw()))
 }
 
 /// How many theorems the `Simp.State` in `sref` (borrowed) records as used.
@@ -1440,26 +1424,23 @@ fn simp_used_count<C: Core>(rt: &mut Rt<H<C>>, sref: O) -> R<usize> {
 fn simp_used_since<C: Core>(rt: &mut Rt<H<C>>, sref: O, n: usize) -> R<Vec<crate::elab::simp_stats::Origin>> {
     let f = rt.find_str("Leap.simpUsedSince").expect("Leap.simpUsedSince");
     let os = rt.call_borrowing(f, &[unsafe { *cell_val(sref) } as u64, bx(n) as u64])? as O;
-    let r = (0..unsafe { array_size(os) }).map(|i| native_origin(rt, unsafe { array_get(os, i) })).collect();
-    dec(os);
-    r
+    // SAFETY: `Leap.simpUsedSince`'s owned `Array Origin`.
+    let os: Obj<Array<lean::SimpOrigin>> = unsafe { Obj::from_raw(os).cast() };
+    os.borrow().iter().map(|o| native_origin(rt, o)).collect()
 }
 
 /// Lean's `Simp.Origin` (borrowed) as a native origin.
-fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<crate::elab::simp_stats::Origin> {
+fn native_origin<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::SimpOrigin>) -> R<crate::elab::simp_stats::Origin> {
     use crate::elab::simp_stats::Origin;
-    unsafe {
-        let n = ctor_get(o, 0);
-        Ok(match tag(o) {
-            0 => Origin::Decl { name: native_name(&mut rt.host, n), post: *ctor_scalar(o, 1, 0) != 0, inv: *ctor_scalar(o, 1, 1) != 0 },
-            1 => match rt.host.hs.fvar_of.get(&NameKey(n)) {
-                Some(&x) => Origin::Fvar(x),
-                None => Origin::Other(native_name(&mut rt.host, n)),
-            },
-            2 => Origin::Stx { id: native_name(&mut rt.host, n), stx: super::syntax::of_lean(&mut rt.host, Ref::from_raw(ctor_get(o, 1)))? },
-            _ => Origin::Other(native_name(&mut rt.host, n)),
-        })
-    }
+    Ok(match o.view() {
+        SimpOriginView::Decl(d) => Origin::Decl { name: native_name_ref(&mut rt.host, d.decl_name()), post: d.post() != 0, inv: d.inv() != 0 },
+        SimpOriginView::Fvar(x) => match rt.host.hs.fvar_of.get(&NameKey(x.fvar_id().raw())) {
+            Some(&id) => Origin::Fvar(id),
+            None => Origin::Other(native_name_ref(&mut rt.host, x.fvar_id())),
+        },
+        SimpOriginView::Stx(x) => Origin::Stx { id: native_name_ref(&mut rt.host, x.id()), stx: super::syntax::of_lean(&mut rt.host, x.ref_().erase())? },
+        SimpOriginView::Other(x) => Origin::Other(native_name_ref(&mut rt.host, x.name())),
+    })
 }
 
 fn engine<C: Core, T>(r: R<crate::meta::R<T>>) -> crate::meta::R<T> {
