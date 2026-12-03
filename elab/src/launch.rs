@@ -38,7 +38,7 @@ pub fn run_program(exe: &Path, args: &[String]) -> i32 {
     if !toolchain.names().any(|m| m == "LeapMeta") {
         fail(&format!("the installed toolchain set {} has no LeapMeta: a program runs on leap's own", toolchain_dir.display()));
     }
-    let set = program_set(exe, &toolchain, &payload.modules);
+    let set = program_set(exe, &toolchain, &payload.modules, payload.base);
     crate::cli::use_toolchain(&toolchain_dir);
     let exe = std::path::absolute(exe).expect("an absolute path");
     let (code, _, output) = crate::cli::run_main(&set, &payload.root, args, &exe, &std::env::current_dir().expect("the current directory"), &[]);
@@ -46,9 +46,10 @@ pub fn run_program(exe: &Path, args: &[String]) -> i32 {
     code
 }
 
-/// The dependency set of `modules` (a `modules.txt`, the toolchain set's modules first), made from the user cache's
-/// artifacts the first time and kept as a root of the cache.
-fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str) -> PathBuf {
+/// The dependency set of `modules` (a `modules.txt`, the toolchain set's modules first), its first `base_layer` the set the
+/// program's own modules were built over, made from the user cache's artifacts the first time and kept as a root of the
+/// cache.
+fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str, base_layer: usize) -> PathBuf {
     let listed: Vec<(String, Hash)> = modules.lines().map(|line| {
         let (module, hash) = line.split_once(' ').unwrap_or_else(|| fail(&format!("{}: a malformed module list", exe.display())));
         (module.to_owned(), of_hex(hash).unwrap_or_else(|e| fail(&format!("{}: {module}'s artifact hash: {e}", exe.display()))))
@@ -57,7 +58,12 @@ fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str) -> PathBuf 
     if listed.len() < base.len() || listed[..base.len()] != base[..] {
         fail(&format!("{}: its modules are not over the installed toolchain's; rerun `leap build`", exe.display()));
     }
-    let key = DependencySet::key_of(listed.iter().map(|(_, h)| h));
+    let layers = crate::build::deps::Layers { toolchain: toolchain.modules.len(), base: base_layer };
+    // Named by its modules and its layers over the toolchain.
+    let mut key = blake3::Hasher::new();
+    key.update(&DependencySet::key_of(listed.iter().map(|(_, h)| h)));
+    key.update(layers.text().as_bytes());
+    let key: Hash = *key.finalize().as_bytes();
     let cache = crate::elab::lean_meta::cache_dir();
     let dir = cache.join("sets").join(hex(&key));
     if !dir.join("modules.txt").is_file() {
@@ -67,7 +73,7 @@ fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str) -> PathBuf 
             fail(&format!("{}: {module}'s artifact is not in the user cache ({}); rerun `leap build`", exe.display(), store.display()));
         }
         std::fs::create_dir_all(dir.parent().expect("the sets' directory")).unwrap_or_else(|e| fail(&format!("{}: {e}", dir.display())));
-        DependencySet::write(&dir, toolchain, &store, own, &toolchain.dir.join("head.jsonl"));
+        DependencySet::write(&dir, toolchain, &store, own, &toolchain.dir.join("head.jsonl"), Some(layers));
     }
     // The cache keeps what a root names.
     let roots = cache.join("roots");
