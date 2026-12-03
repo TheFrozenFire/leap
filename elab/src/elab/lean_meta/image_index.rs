@@ -18,7 +18,7 @@ struct Location {
 }
 
 impl Location {
-    fn new(module: usize, private: bool, parts: &[Region; 3], array: O) -> Option<Self> {
+    fn new(module: usize, private: bool, parts: &[Region; 3], cold: Option<&[Region; 3]>, array: O) -> Option<Self> {
         for (part, region) in parts.iter().enumerate() {
             if let Some(offset) = (array as usize).checked_sub(region.begin)
                 && offset < region.size
@@ -26,11 +26,24 @@ impl Location {
                 return Some(Self { module: module.try_into().ok()?, private, part: part as u8, offset: offset as u64 });
             }
         }
+        if let Some(cold) = cold {
+            for (part, region) in cold.iter().enumerate() {
+                if let Some(offset) = (array as usize).checked_sub(region.begin)
+                    && offset < region.size
+                {
+                    return Some(Self { module: module.try_into().ok()?, private, part: (3 + part) as u8, offset: offset as u64 });
+                }
+            }
+        }
         None
     }
 
-    fn array(&self, parts: &[Region; 3]) -> Option<O> {
-        let r = parts.get(self.part as usize)?;
+    fn array(&self, parts: &[Region; 3], cold: Option<&[Region; 3]>) -> Option<O> {
+        let r = if self.part < 3 {
+            parts.get(self.part as usize)?
+        } else {
+            cold?.get((self.part - 3) as usize)?
+        };
         let offset = usize::try_from(self.offset).ok()?;
         // The first object follows the region header and root word. An array includes its two size words.
         if offset < 96 || offset % 8 != 0 || offset.checked_add(24)? > r.size { return None; }
@@ -43,36 +56,40 @@ type Directory = FxHashMap<Arc<str>, Vec<Location>>;
 #[derive(Serialize, Deserialize)]
 struct CachedIndex {
     build_id: String,
-    /// Per-module `(ir.fingerprint, olean[2].fingerprint)` in module order, enabling prefix reuse
+    /// Per-module `(ir.fingerprint, olean[2].fingerprint, cold_olean[2].fingerprint)` in module order, enabling prefix reuse
     /// when a larger dependency set extends an earlier startup cache.
-    modules: Vec<([u8; 32], [u8; 32])>,
+    modules: Vec<([u8; 32], [u8; 32], [u8; 32])>,
     directory: Directory,
 }
 
-fn module_fingerprints(images: &Images, regions: &[[Region; 3]]) -> Vec<([u8; 32], [u8; 32])> {
-    images.modules().iter().zip(regions).map(|(m, parts)| (m.ir.fingerprint, parts[2].fingerprint)).collect()
+fn module_fingerprints(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Vec<([u8; 32], [u8; 32], [u8; 32])> {
+    images.modules().iter().zip(regions).map(|(m, (parts, cold))| {
+        (m.ir.fingerprint, parts[2].fingerprint, cold.map_or([0; 32], |c| c[2].fingerprint))
+    }).collect()
 }
 
-fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
+fn key(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
-    for (m, parts) in images.modules().iter().zip(regions) {
+    for (m, (parts, cold)) in images.modules().iter().zip(regions) {
         let name = name_string(m.name);
         h.update(&(name.len() as u64).to_le_bytes());
         h.update(name.as_bytes());
         h.update(&m.ir.fingerprint);
         h.update(&parts[2].fingerprint);
+        h.update(&cold.map_or([0; 32], |c| c[2].fingerprint));
     }
     h.finalize()
 }
 
-fn resolve_directory(directory: &Directory, regions: &[[Region; 3]]) -> Option<ImageEntries> {
+fn resolve_directory(directory: &Directory, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Option<ImageEntries> {
     let mut indices = ImageEntries::default();
     for (name, entries) in directory {
         let rows = indices.entry(Arc::clone(name)).or_default();
         for loc in entries {
             let i = loc.module as usize;
-            let array = loc.array(regions.get(i)?)?;
+            let (parts, cold) = regions.get(i)?;
+            let array = loc.array(parts, cold.as_ref())?;
             if rows.last().is_some_and(|r| r.0 > i) { return None; }
             if rows.last().is_none_or(|r| r.0 != i) { rows.push((i, [std::ptr::null_mut(); 2])); }
             let slot = &mut rows.last_mut()?.1[usize::from(loc.private)];
@@ -100,7 +117,7 @@ fn decode_cached(raw: &[u8], expected_key: Option<blake3::Hash>) -> Option<Cache
     Some(cached)
 }
 
-fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<ImageEntries> {
+fn decode(raw: &[u8], key: blake3::Hash, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Option<ImageEntries> {
     let cached = decode_cached(raw, Some(key))?;
     resolve_directory(&cached.directory, regions)
 }
@@ -125,7 +142,7 @@ fn candidate_files(search_dirs: &[PathBuf], file_name: &str) -> Vec<PathBuf> {
 }
 
 /// Find the longest cached prefix of `fps` across `search_dirs`, without touching any mapped module pages.
-fn find_best_prefix(search_dirs: &[PathBuf], fps: &[([u8; 32], [u8; 32])]) -> Option<(usize, Directory)> {
+fn find_best_prefix(search_dirs: &[PathBuf], fps: &[([u8; 32], [u8; 32], [u8; 32])]) -> Option<(usize, Directory)> {
     let mut best: Option<(usize, Directory)> = None;
     for path in candidate_files(search_dirs, "olean-entries.bin") {
         let Ok(raw) = std::fs::read(&path) else { continue };
@@ -197,13 +214,18 @@ pub(super) fn release_entries_pages(images: &Images) {
         if let Some(parts) = module.mapped_olean() {
             release_scan_pages(&parts);
         }
+        if let Some(cold) = module.mapped_cold_olean() {
+            release_scan_pages(&cold);
+        }
     }
 }
 
 /// Index the images' extension arrays from their startup cache (`super::startup_cache`, by the images and the code
 /// that reads them) or extend the longest matching prefix cache, and name the runtime's function directory cache next to it.
 fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
-    let regions: Vec<_> = (0..images.modules().len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
+    let regions: Vec<_> = (0..images.modules().len())
+        .map(|i| Ok::<_, lean_rt::region::Error>((images.olean(i)?, images.modules()[i].mapped_cold_olean())))
+        .collect::<Result<_, _>>()?;
     let key = key(images, &regions);
     let dir = super::startup_cache(&key);
     let path = dir.join("olean-entries.bin");
@@ -232,10 +254,10 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         while chunk_start < images.modules().len() {
             let chunk_end = (chunk_start + CHUNK).min(images.modules().len());
             let mut ranges = Vec::with_capacity(chunk_end - chunk_start);
-            for parts in &regions[chunk_start..chunk_end] {
-                let mut seen = [0usize; 3];
+            for (parts, cold) in &regions[chunk_start..chunk_end] {
+                let mut seen = [0usize; 6];
                 let mut n = 0;
-                for r in parts {
+                for r in parts.iter().chain(cold.iter().flatten()) {
                     if r.begin == r.base && r.size > 0 && !seen[..n].contains(&r.begin) {
                         seen[n] = r.begin;
                         n += 1;
@@ -250,14 +272,17 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
                 for &(i, arrays) in rows {
                     for (side, array) in arrays.into_iter().enumerate() {
                         if array.is_null() { continue; }
-                        locations.push(Location::new(i, side == 1, &regions[i], array)
+                        locations.push(Location::new(i, side == 1, &regions[i].0, regions[i].1.as_ref(), array)
                             .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?);
                     }
                 }
             }
-            // Release scanned read-only pages of both module-system `.olean` parts and artifact `Section::Entries`.
-            for parts in &regions[chunk_start..chunk_end] {
+            // Release scanned read-only pages of both module-system `.olean` parts and artifact `Section::Entries`/`ColdEntries`.
+            for (parts, cold) in &regions[chunk_start..chunk_end] {
                 release_scan_pages(parts);
+                if let Some(cold) = cold {
+                    release_scan_pages(cold);
+                }
             }
             chunk_start = chunk_end;
         }
@@ -332,24 +357,32 @@ mod tests {
         let region = |begin| Region { base: 0, begin, size: 256, root: std::ptr::null_mut(), fingerprint: [0; 32] };
         let old = [region(4096), region(8192), region(12288)];
         let new = [region(16384), region(20480), region(24576)];
-        let loc = Location::new(0, true, &old, (old[0].begin + 128) as O).unwrap();
-        assert_eq!(loc.array(&new), Some((new[0].begin + 128) as O));
+        let cold_old = [region(32768), region(36864), region(40960)];
+        let cold_new = [region(49152), region(53248), region(57344)];
+        let ptr = |addr: usize| std::ptr::with_exposed_provenance_mut(addr);
+        let loc = Location::new(0, true, &old, Some(&cold_old), ptr(old[0].begin + 128)).unwrap();
+        assert_eq!(loc.part, 0);
+        assert_eq!(loc.array(&new, Some(&cold_new)), Some(ptr(new[0].begin + 128)));
+        let cold_loc = Location::new(0, true, &old, Some(&cold_old), ptr(cold_old[2].begin + 128)).unwrap();
+        assert_eq!(cold_loc.part, 5);
+        assert_eq!(cold_loc.array(&new, Some(&cold_new)), Some(ptr(cold_new[2].begin + 128)));
+        assert_eq!(cold_loc.array(&new, None), None);
         let key = blake3::hash(b"images");
         let serialize = |offset| {
             let loc = Location { offset, ..loc };
             let entries = Directory::from_iter([("ext".into(), vec![loc])]);
-            let cached = CachedIndex { build_id: env!("LEAP_IMAGE_CACHE_ID").to_string(), modules: vec![([0; 32], [0; 32])], directory: entries };
+            let cached = CachedIndex { build_id: env!("LEAP_IMAGE_CACHE_ID").to_string(), modules: vec![([0; 32], [0; 32], [0; 32])], directory: entries };
             let data = bincode::serialize(&cached).unwrap();
             [key.as_bytes().as_slice(), blake3::hash(&data).as_bytes(), &data].concat()
         };
         let mut raw = serialize(128);
-        let indices = decode(&raw, key, &[new]).unwrap();
+        let indices = decode(&raw, key, &[(new, None)]).unwrap();
         assert_eq!(indices["ext"][0].0, 0);
         assert!(indices["ext"][0].1[0].is_null());
         assert_eq!(indices["ext"][0].1[1] as usize, new[0].begin + 128);
-        assert!(decode(&raw, blake3::hash(b"replacement"), &[new]).is_none());
+        assert!(decode(&raw, blake3::hash(b"replacement"), &[(new, None)]).is_none());
         *raw.last_mut().unwrap() ^= 1;
-        assert!(decode(&raw, key, &[new]).is_none());
-        assert!(decode(&serialize(248), key, &[new]).is_none());
+        assert!(decode(&raw, key, &[(new, None)]).is_none());
+        assert!(decode(&serialize(248), key, &[(new, None)]).is_none());
     }
 }

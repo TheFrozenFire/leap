@@ -150,7 +150,11 @@ pub(super) fn restore_artifact_from(
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
     if load_entries {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, output.entries_immutable, output.ir_immutable, output.ir_exts, output.ir_decls).expect("read module entries");
+        crate::elab::lean_meta::install_module_entries(
+            &mut cx.e, module, &artifact, output.entries_immutable,
+            output.cold_entries_immutable, output.cold_entries_exts,
+            output.ir_immutable, output.ir_exts, output.ir_decls,
+        ).expect("read module entries");
     }
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
