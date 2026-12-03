@@ -362,7 +362,7 @@ pub(super) struct Zygote<'a> {
 impl<'a> Zygote<'a> {
     /// Append the structure census of the zygote's state to `path`, after `installs` installs.
     pub(super) fn census(&self, path: &std::path::Path, installs: usize) {
-        super::census::append(path, &self.cx.e.m, "zygote", &installs.to_string());
+        super::census::append(path, &self.cx.e.m, &self.cx.ps, "zygote", &installs.to_string());
     }
 
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,

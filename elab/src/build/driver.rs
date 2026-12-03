@@ -1005,7 +1005,7 @@ fn build_with(
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_workers();
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
-        super::census::append(&path, &cx.e.m, "lane", m);
+        super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
     }
     if recovery::in_lane() || !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
