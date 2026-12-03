@@ -141,8 +141,8 @@ HOME_NAME=mix build mix-again "$w/mix"; again=$?
 row mix-again $(( $? == 0 )) "exit $again; $(grep -c 'Built Mix\|Converted Mix' "$out/mix-again.log") modules built or converted again"
 
 # The mixing rule over an import of the dependency set that leap built: dep/top's modules over dep/base's Base, a path
-# dependency, which leap builds alone first. Top.Ok, which calls Base's declaration, converts; Top.Red, which calls
-# lenB._redArg, does not.
+# dependency, which leap builds alone first. Top.Ok, which calls Base's declaration, and Top.Red, which calls
+# lenB._redArg, convert.
 cp -r bench/gate/stock-olean/dep "$w/dep-base"
 (cd "$w/dep-base/top" && "$TC/lake" build) > "$out/dep-lake.log" 2>&1 || { row dep-set 0 "lake build of the dep project failed"; exit 1; }
 cp -r "$w/dep-base" "$w/dep"
@@ -223,6 +223,7 @@ build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array Mathlib.Computability.Turin
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 # Every module converted or refused with a reason. Three call toolchain instances leap's build names apart
 # (`instImpl._@…`, its recorded renames), and the modules over them that leap then built cannot take theirs: 848.
+grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log > "$out/mathlib-refused.txt" 2>/dev/null
 nrefused=$(grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | cut -d: -f1 | sort -u | wc -l)
 renamed=$(grep -h "names apart" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | wc -l)
 [ $code = 0 ] && [ "$n" -ge 848 ] && [ $(( n + nrefused )) = "$all" ] && [ "$renamed" -gt 0 ]
