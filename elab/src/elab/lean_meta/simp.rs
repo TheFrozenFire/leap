@@ -1236,8 +1236,6 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
     use crate::elab::simp::LocalProof;
     use crate::elab::simp_stats::{Origin, OriginId};
     use crate::level::LNode;
-    use super::syntax::lean_name;
-    use lean_rt::prims::array::mk_array;
 
     let mut thms = Vec::new();
     for t in &ctx.local {
