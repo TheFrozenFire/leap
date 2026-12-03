@@ -27,7 +27,7 @@ unsafe impl Send for Module {}
 unsafe impl Sync for Module {}
 
 impl Module {
-    fn mapped_olean(&self) -> Option<[Region; 3]> { self.olean.get().copied() }
+    pub fn mapped_olean(&self) -> Option<[Region; 3]> { self.olean.get().copied() }
 }
 
 /// A module's image made from elsewhere than its `.olean` and `.ir` on the search path (an artifact of our own build):
