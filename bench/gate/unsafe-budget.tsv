@@ -13,7 +13,7 @@ elab/lean-rt/src/load/directory.rs	5	1
 elab/lean-rt/src/name.rs	30	13
 elab/lean-rt/src/native.rs	92	20
 elab/lean-rt/src/native/abi.rs	33	0
-elab/lean-rt/src/obj.rs	321	92
+elab/lean-rt/src/obj.rs	324	98
 elab/lean-rt/src/ownership.rs	1	0
 elab/lean-rt/src/prepared.rs	2	1
 elab/lean-rt/src/prims/array.rs	1	1
