@@ -547,4 +547,199 @@ theorem TeleInst.append {ζ : Sigs} {E : Env ζ} {ℓ n a b : Nat} {Γ : Metalea
       obtain ⟨xs₁, xs₂, σ₁, rfl, h₁, h₂⟩ := TeleInst.append Δ₁ Δ₂ hti
       exact ⟨xs₁, xs₂ ++ [_], σ₁, by simp, h₁, .snoc h₂ hx⟩
 
+theorem TeleInst.length {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {ps : Subst ζ ℓ a n}
+    {b : Nat} {Δ : Metalean.Ctx ζ ℓ a b} {xs : List (Expr ζ ℓ n)} {σ : Subst ζ ℓ b n}
+    (h : TeleInst E Γ ps Δ xs σ) : xs.length + a = b := by
+  induction h with
+  | nil => simp
+  | snoc _ _ ih => simp; omega
+
+/-- A Π application splits at any point of its argument list. -/
+theorem PiApps.split {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {H : Expr ζ ℓ n}
+    (xs₁ : List (Expr ζ ℓ n)) :
+    ∀ (xs₂ : List (Expr ζ ℓ n)) {R : Expr ζ ℓ n}, PiApps E Γ H (xs₁ ++ xs₂) R →
+      ∃ R₁, PiApps E Γ H xs₁ R₁ ∧ PiApps E Γ R₁ xs₂ R := by
+  intro xs₂
+  induction xs₂ using List.reverseRecOn with
+  | nil => intro R h; exact ⟨R, by simpa using h, .nil⟩
+  | append_singleton ys y ih =>
+    intro R h
+    rw [← List.append_assoc] at h
+    obtain ⟨R₀, D, B, h₀, hR, hy, hB⟩ := h.snoc_inv
+    obtain ⟨R₁, h₁, h₂⟩ := ih h₀
+    exact ⟨R₁, h₁, .snoc h₂ hR hy hB⟩
+
+/-- `PiApps.tele` for a telescope over a prefix context, with the arguments as a function. -/
+theorem PiApps.teleFin {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {H : Expr ζ ℓ n} (ps : Subst ζ ℓ a n) {k : Nat} (X : Metalean.Ctx ζ ℓ a (a + k)) :
+    ∀ (T : Expr ζ ℓ (a + k)) {xs : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n},
+      PiApps E Γ H xs R → xs.length = k → (E[Γ] ⊢ H ≡ (X.pi T).subst ps typ) →
+      ∃ xsF : Fin k → Expr ζ ℓ n, (∀ (i : Fin k) (hi : i.val < xs.length), xsF i = xs[i.val]) ∧
+        (∀ p : Fin k, E[Γ] ⊢ xsF p : (X.entry (p := a + p.val) (by omega) (by omega)).subst
+          (Fin.append ps fun previous : Fin p.val => xsF (previous.castLE p.isLt.le))) ∧
+        (E[Γ] ⊢ R ≡ T.subst (Fin.append ps xsF) typ) := by
+  induction X using Tele.addInduction with
+  | nil =>
+    intro T xs R hpa hlen hH
+    obtain rfl : xs = [] := List.eq_nil_of_length_eq_zero hlen
+    rw [hpa.nil_inv]
+    exact ⟨Fin.elim0, fun i => i.elim0, fun p => p.elim0, by simpa using hH⟩
+  | snoc k X t ih =>
+    intro T xs R hpa hlen hH
+    have hne : xs ≠ [] := fun h => by subst h; simp at hlen
+    obtain ⟨xs₀, x, rfl⟩ : ∃ xs₀ x, xs = xs₀ ++ [x] :=
+      ⟨xs.dropLast, xs.getLast hne, (List.dropLast_append_getLast hne).symm⟩
+    obtain ⟨R₀, D, B, hpa₀, hR₀, hx, hBR⟩ := hpa.snoc_inv
+    obtain ⟨xsF₀, hxs₀, hty₀, hR₀σ⟩ := ih (.forallE t T) hpa₀ (by simpa using hlen) hH
+    have hpi : E[Γ] ⊢ .forallE D B ≡ .forallE (t.subst (Fin.append ps xsF₀))
+        (T.subst (Subst.lift (Fin.append ps xsF₀))) typ := hR₀.symm.trans hR₀σ
+    obtain ⟨hDt, hBT⟩ := TypeEq.forallE_inj hE hΓ hpi
+    have hx' : E[Γ] ⊢ x : t.subst (Fin.append ps xsF₀) := hDt.conv hx
+    have hext : Subst.extend (Fin.append ps xsF₀) x = Fin.append ps (Fin.snoc xsF₀ x) := by
+      simp [Subst.extend, ← Fin.append_snoc]
+    refine ⟨Fin.snoc xsF₀ x, fun i hi => ?_, fun p => ?_, ?_⟩
+    · cases i using Fin.lastCases with
+      | last =>
+        simp only [Fin.snoc_last, Fin.val_last]
+        have hl : xs₀.length = k := by simpa using hlen
+        rw [List.getElem_append_right (by omega)]
+        simp [hl]
+      | cast i =>
+        simp only [Fin.snoc_castSucc, Fin.val_castSucc]
+        have hl : xs₀.length = k := by simpa using hlen
+        rw [List.getElem_append_left (by omega)]
+        exact hxs₀ i (by omega)
+    · cases p using Fin.lastCases with
+      | last =>
+        have hfun : (fun previous : Fin (Fin.last k).val =>
+            (Fin.snoc xsF₀ x : Fin (k + 1) → Expr ζ ℓ n) (previous.castLE (Fin.last k).isLt.le)) = xsF₀ := by
+          funext q
+          have : q.castLE (Fin.last k).isLt.le = (q.castSucc : Fin (k + 1)) := Fin.ext rfl
+          rw [this, Fin.snoc_castSucc]
+        rw [hfun, Fin.snoc_last]
+        simpa using hx'
+      | cast p =>
+        have hfun : (fun previous : Fin p.castSucc.val =>
+            (Fin.snoc xsF₀ x : Fin (k + 1) → Expr ζ ℓ n) (previous.castLE p.castSucc.isLt.le)) =
+            fun previous : Fin p.val => xsF₀ (previous.castLE p.isLt.le) := by
+          funext q
+          have : q.castLE p.castSucc.isLt.le = ((q.castLE p.isLt.le).castSucc : Fin (k + 1)) := Fin.ext rfl
+          rw [this, Fin.snoc_castSucc]
+        rw [hfun, Fin.snoc_castSucc]
+        simpa using hty₀ p
+    · have h1 := TypeEq.instCongr hΓ hx hBT
+      rw [Expr.inst_subst_lift, hext] at h1
+      exact hBR.symm.trans h1
+
+/-- Arguments that each equal the corresponding variable instantiate a closed telescope by those variables. -/
+theorem TeleInst.vars {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {ps : Subst ζ ℓ 0 n} :
+    ∀ {b : Nat} {Δ : Metalean.Ctx ζ ℓ 0 b} {xs : List (Expr ζ ℓ n)} {σ : Subst ζ ℓ b n} (hb : b ≤ n),
+      TeleInst E Γ ps Δ xs σ →
+      (∀ (j : Nat) (hj : j < xs.length) (hjn : j < n), ∃ T, E[Γ] ⊢ xs[j] ≡ .var ⟨j, hjn⟩ : T) →
+      E[Γ] ⊢ σ ≡ (fun v : Var b => .var (v.castLE hb)) ⊣ Δ := by
+  intro b Δ xs σ hb h hxy
+  induction h with
+  | nil => exact SubstEq.nil
+  | @snoc b Δ xs₀ σ t x hti hx ih =>
+    have hlen := hti.length
+    have ih' := ih (by omega) fun j hj hjn => by
+      obtain ⟨T, hT⟩ := hxy j (by simp; omega) hjn
+      exact ⟨T, by rw [List.getElem_append_left hj] at hT; exact hT⟩
+    obtain ⟨T, hT⟩ := hxy xs₀.length (by simp) (by omega)
+    rw [List.getElem_append_right (Nat.le_refl _)] at hT
+    simp only [Nat.sub_self, List.getElem_cons_zero] at hT
+    have hlen' : xs₀.length = b := by omega
+    subst hlen'
+    have hxv : E[Γ] ⊢ x ≡ .var ⟨xs₀.length, by omega⟩ : t.subst σ := Defeq.retype hE hΓ hT hx
+    have h2 := SubstEq.extend hxv ih'
+    have hfun : (Subst.extend (fun v : Var xs₀.length => (Expr.var (v.castLE (by omega)) : Expr ζ ℓ n))
+        (.var ⟨xs₀.length, by omega⟩)) = fun v : Var (xs₀.length + 1) => .var (v.castLE hb) := by
+      funext v
+      cases v using Fin.lastCases with
+      | last => simp [Subst.extend_last]; rfl
+      | cast v => simp [Subst.extend_castSucc]
+    rw [hfun] at h2
+    simpa using h2
+
+/-- Arguments of a telescope `X` over `Γ₀`, typed under the substitution `σ₁`, stay typed after replacing each by
+an equal argument and `σ₁` by an equal substitution `σ₂`. -/
+theorem teleArgs_congr {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {Γ₀ : Metalean.Ctx ζ ℓ 0 a} (hΓ₀ : E[Γ₀] ⊢ ok) {P : Level ℓ → Prop}
+    {σ₁ σ₂ : Subst ζ ℓ a n} (hσ : E[Γ] ⊢ σ₁ ≡ σ₂ ⊣ Γ₀) {k : Nat} (X : Metalean.Ctx ζ ℓ a (a + k)) :
+    TeleWF E P Γ₀ X → ∀ (xs ys : Fin k → Expr ζ ℓ n),
+      (∀ p : Fin k, E[Γ] ⊢ xs p : (X.entry (p := a + p.val) (by omega) (by omega)).subst
+        (Fin.append σ₁ fun previous : Fin p.val => xs (previous.castLE p.isLt.le))) →
+      (∀ p : Fin k, ∃ T, E[Γ] ⊢ xs p ≡ ys p : T) →
+      ∀ p : Fin k, E[Γ] ⊢ ys p : (X.entry (p := a + p.val) (by omega) (by omega)).subst
+        (Fin.append σ₂ fun previous : Fin p.val => ys (previous.castLE p.isLt.le)) := by
+  induction X using Tele.addInduction with
+  | nil => intro _ _ _ _ _ p; exact p.elim0
+  | snoc k X t ih =>
+    intro hX xs ys hxs hxy
+    have .snoc hX' ⟨u, _, ht⟩ := hX
+    have hX'' : TeleWF E P Γ₀ X := hX'
+    have hxs' : ∀ p : Fin k, E[Γ] ⊢ xs p.castSucc : (Metalean.Ctx.entry X (p := a + p.val) (by omega) (by omega)).subst
+        (Fin.append σ₁ fun previous : Fin p.val => xs (previous.castLE p.castSucc.isLt.le)) := fun p => by
+      simpa using hxs p.castSucc
+    have hpre := ih hX'' (fun p => xs p.castSucc) (fun p => ys p.castSucc)
+      (fun p => by simpa using hxs' p) (fun p => hxy p.castSucc)
+    have hfam := SubstEq.extendFamily (xs₁ := fun p => xs p.castSucc) (xs₂ := fun p => ys p.castSucc) hX'' hσ
+      fun p => by
+        obtain ⟨T, hT⟩ := hxy p.castSucc
+        exact Defeq.retype hE hΓ hT (by simpa using hxs' p)
+    have hΓ₀X : E[Γ₀ ++ X] ⊢ ok := TeleWF.appendCtxWF hX'' hΓ₀
+    have htEq := Defeq.substitution_congr hΓ₀X hfam ht
+    intro p
+    cases p using Fin.lastCases with
+    | last =>
+      have hfx : (fun previous : Fin (Fin.last k).val => xs (previous.castLE (Fin.last k).isLt.le)) =
+          fun p : Fin k => xs p.castSucc := by
+        funext q; exact congrArg xs (Fin.ext rfl)
+      have hxl := hxs (Fin.last k)
+      rw [hfx] at hxl
+      simp only [Fin.val_last] at hxl
+      have hxl' : E[Γ] ⊢ xs (Fin.last k) : t.subst (Fin.append σ₁ fun p : Fin k => xs p.castSucc) := by
+        simpa using hxl
+      obtain ⟨T, hT⟩ := hxy (Fin.last k)
+      have hyl := (TypeEq.ofDefEq htEq).conv (Defeq.retype hE hΓ hT hxl').right
+      have hfy : (fun previous : Fin (Fin.last k).val => ys (previous.castLE (Fin.last k).isLt.le)) =
+          fun p : Fin k => ys p.castSucc := by
+        funext q; exact congrArg ys (Fin.ext rfl)
+      rw [hfy]
+      simpa using hyl
+    | cast p =>
+      have hfun : (fun previous : Fin p.castSucc.val => ys (previous.castLE p.castSucc.isLt.le)) =
+          fun previous : Fin p.val => ys ((previous.castLE p.isLt.le).castSucc) := by
+        funext q; exact congrArg ys (Fin.ext rfl)
+      rw [hfun]
+      simpa using hpre p
+
+/-- A type equal to the Π over a parameter telescope `P` followed by an index telescope `X`, applied to
+arguments equal to the parameter variables and then to the indices' arguments, types each index argument
+`ys p` at the `p`-th index type instantiated at the parameter variables and the earlier `ys`. -/
+theorem idxArgs_of_piApps {ζ : Sigs} {E : Env ζ} {ℓ n np k : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {H : Expr ζ ℓ n} {Q₁ Q₂ : Level ℓ → Prop} (P : Metalean.Ctx ζ ℓ 0 np)
+    (X : Metalean.Ctx ζ ℓ np (np + k)) (T : Expr ζ ℓ (np + k))
+    (hP : TeleWF E Q₁ .nil P) (hX : TeleWF E Q₂ P X)
+    (hH : E[Γ] ⊢ H ≡ (Metalean.Ctx.pi T (P ++ X)).subst Fin.elim0 typ)
+    {xs₁ xs₂ : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n} (hpa : PiApps E Γ H (xs₁ ++ xs₂) R)
+    (h₁ : xs₁.length = np) (h₂ : xs₂.length = k) (hnp : np ≤ n)
+    (hvars : ∀ (j : Nat) (hj : j < xs₁.length) (hjn : j < n), ∃ T, E[Γ] ⊢ xs₁[j] ≡ .var ⟨j, hjn⟩ : T)
+    (ys : Fin k → Expr ζ ℓ n) (hys : ∀ (i : Fin k) (hi : i.val < xs₂.length), ∃ T, E[Γ] ⊢ xs₂[i.val] ≡ ys i : T) :
+    ∀ p : Fin k, E[Γ] ⊢ ys p : (X.entry (p := np + p.val) (by omega) (by omega)).subst
+      (Fin.append (fun v : Var np => .var (v.castLE hnp)) fun previous : Fin p.val => ys (previous.castLE p.isLt.le)) := by
+  obtain ⟨R₁, hpa₁, hpa₂⟩ := hpa.split xs₁ xs₂
+  have hpi : Metalean.Ctx.pi T (P ++ X) = Metalean.Ctx.pi (Metalean.Ctx.pi T X) P := Tele.foldr_append _ _ _ _
+  rw [hpi] at hH
+  obtain ⟨σP, hti, hR₁⟩ := PiApps.tele hE hΓ Fin.elim0 P (Metalean.Ctx.pi T X) hpa₁ (by omega) hH
+  have hσP := TeleInst.vars hE hΓ hnp hti hvars
+  obtain ⟨xsF, hxsF, htyF, -⟩ := PiApps.teleFin hE hΓ σP X T hpa₂ h₂ hR₁
+  have hPok : E[P] ⊢ ok := by
+    have h := TeleWF.appendCtxWF hP Tele.Forall.nil
+    rwa [Tele.nil_append] at h
+  exact teleArgs_congr hE hΓ hPok hσP X hX xsF ys htyF fun p => by
+    obtain ⟨T', hT'⟩ := hys p (by omega)
+    exact ⟨T', by rw [hxsF p (by omega)]; exact hT'⟩
+
 end Layered.Check
