@@ -27,12 +27,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 namespace Layered.Check
 
-private theorem usize_sub_ok' {x y z : Usize} (h : x - y = Result.ok z) : y.val ≤ x.val ∧ z.val = x.val - y.val := by
-  have hs := UScalar.sub_equiv x y
-  rw [h] at hs
-  simp only [Result.match.ok] at hs
-  exact ⟨hs.1, by omega⟩
-
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
 theorem arena_drain_from_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
     {rem : alloc.vec.Vec α} (hwf : InMemoryArenaWF a)
@@ -45,8 +39,8 @@ theorem arena_drain_from_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified
   split at h
   · rename_i hge
     have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    have hsub := usize_sub_ok' hi2
+    have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
+      Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
     obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     unfold alloc.vec.Vec.split_off at hsp
@@ -56,7 +50,7 @@ theorem arena_drain_from_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified
       · simp only [arenaLen, alloc.vec.Vec.from_val, List.length_take] at hbd ⊢
         omega
       · simp only [arenaVals, alloc.vec.Vec.from_val]
-        rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub.2, hb]
+        rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub, hb]
     · simp at hsp
   · rename_i hlt
     have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
@@ -496,6 +490,7 @@ theorem EnvAgrees.trans {a b c : env.Environment} (h : EnvAgrees a b) (h' : EnvA
   ⟨h1.trans g1, h2.trans g2, h3.trans g3, h4.trans g4, h5.trans g5, h6.trans g6, h7.trans g7, h8.trans g8⟩
 
 theorem terms_checkpoint_spec {t : term.Terms} {mark : Usize × Usize}
+    (hn : InMemoryArenaWF t.scope.nodes) (hl : InMemoryArenaWF t.u.levels)
     (h : term.Terms.checkpoint t = Result.ok mark) :
     mark.1.val = arenaLen t.scope.nodes ∧ mark.2.val = arenaLen t.u.levels := by
   unfold term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
@@ -503,7 +498,7 @@ theorem terms_checkpoint_spec {t : term.Terms} {mark : Usize × Usize}
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
   obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨arena_len_spec hi1, arena_len_spec hi2⟩
+  exact ⟨arena_len_spec hn hi1, arena_len_spec hl hi2⟩
 
 /-! ### Module views across transactions -/
 
@@ -608,6 +603,7 @@ theorem input_checkpoint_frame {inp inp' : parse.Input} {cp : parse.transaction.
         obtain ⟨⟨views, mv⟩, hvb, h⟩ := bind_eq_ok h
         obtain ⟨⟨parent, o1⟩, hrep, h⟩ := bind_eq_ok h
         obtain ⟨p, hp, h⟩ := bind_eq_ok h
+        simp only [node_memo.NodeMemo.impl.len, bind_ok] at h
         obtain ⟨hcp, hinp⟩ := Prod.mk.inj (Result.ok_injective h)
         simp only [core.option.Option.replace] at hrep
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrep)
@@ -1021,7 +1017,7 @@ theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
   have hwNC := hNC.1
   have hwKC := hNC.2.1
   have hlenC := hNC.2.2.1
-  obtain ⟨hmN, hmL⟩ := terms_checkpoint_spec hcp
+  obtain ⟨hmN, hmL⟩ := terms_checkpoint_spec hokC.terms.nodesWF hlwC.mem hcp
   have hn0 : cp.names.val = (arenaVals e0.names).length := by
     rw [hn, ← arenaVals_length hwNC, hag0.2.2.2.2.2.2.1]
   have hnk0 : cp.names.val = (arenaVals e0.name_keys).length := by
@@ -1130,7 +1126,7 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
   unfold parse.Input.new at h
   obtain ⟨t, -, h1⟩ := bind_eq_ok h
   obtain ⟨e, he, h2⟩ := bind_eq_ok h1
-  iterate 11 obtain ⟨_, _, h2⟩ := bind_eq_ok h2
+  iterate 14 obtain ⟨_, -, h2⟩ := bind_eq_ok h2
   cases Result.ok_injective h2
   exact he
 

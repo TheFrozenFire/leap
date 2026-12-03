@@ -126,6 +126,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
       nodesWF := hwn'
       metasWF := hwm'
       len := by rw [hlm', hln']
+      nodesBound := by rw [hln', hn]; exact hok0.terms.nodesBound
       decodes := fun e he => by
         rw [funext hcn']
         exact hok0.terms.decodes e (by rw [← hn, ← hln']; exact he)
@@ -167,7 +168,7 @@ theorem DepClosed.rewind {a b : parse.Input} {N : Nat} (hdc : DepClosed a) (hmb 
       exact hdc.1.2 u hm
   | false =>
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hdc hmb ⊢
-    refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
+    refine ⟨fun u x hm hx => ?_, fun u hm => ?_, hdc.tail⟩
     · rw [hbelow _ (hmb u hm)] at hx
       exact (hdc.1 u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩
     · rw [hbelow _ (hmb u hm)]
@@ -387,14 +388,14 @@ theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.sc
     · exact arenaCell_some_lt hwf hx
 
 /-- `Terms::checkpoint` reads the lengths of the node and level arenas. -/
-theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize}
+theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : InMemoryArenaWF t.scope.nodes)
     (h : term.Terms.checkpoint t = Result.ok (nodes, lv)) : nodes.val = arenaLen t.scope.nodes := by
   unfold term.Terms.checkpoint at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨i1, -, h⟩ := bind_eq_ok h
   cases (Prod.mk.inj (Result.ok_injective h)).1
-  exact arena_len_spec hi
+  exact arena_len_spec hw hi
 
 /-- `Environment::take_writes` hands back the write log and closes it. -/
 theorem take_writes_env {e e1 : env.Environment} {written : alloc.vec.Vec U32}
@@ -554,7 +555,8 @@ theorem submit_depClosed
         cases ho
   | false =>
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hdc ⊢
-    exact ⟨fun u x hm hx => (hdc.1 u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => hD n (h1 n hn), h2⟩, hdc.2⟩
+    exact ⟨fun u x hm hx => (hdc.closed u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => hD n (h1 n hn), h2⟩,
+      hdc.present, hdc.tail⟩
 
 #print axioms terms_rewind_nodes_ok
 #print axioms submit_depClosed
