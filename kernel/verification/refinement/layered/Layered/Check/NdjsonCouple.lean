@@ -518,4 +518,44 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
 
 #print axioms coupled_rewind
 
+theorem log_writes_env {e e' : env.Environment} (h : env.Environment.log_writes e = Result.ok e') :
+    ∃ w, e' = { e with written := w } := by
+  unfold env.Environment.log_writes at h
+  obtain ⟨⟨o, o1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact ⟨o1, (Result.ok_injective h).symm⟩
+
+/-- The M1 coupling and world agreement read the environment only through its rows and name tables, so an
+environment differing from the input's only in its write log keeps them. -/
+theorem coupled_written {inp : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E}
+    (w : Option (alloc.vec.Vec U32)) (hC : M1InputCoupled inp T)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K
+      (T.toLogicalWorld inp hE₀)) :
+    M1InputCoupled { inp with env := { inp.env with written := w } } T ∧
+      WorldAgreesC (staticWorld inp.t { inp.env with written := w } inp.context inp.context.known) T.g T.K
+        (T.toLogicalWorld { inp with env := { inp.env with written := w } } hE₀) := by
+  have hW : ∀ ctx kn, staticWorld inp.t { inp.env with written := w } ctx kn = staticWorld inp.t inp.env ctx kn :=
+    fun _ _ => staticWorld_env_congr authorizedEnvCongr rfl rfl rfl rfl rfl rfl
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
+  have hEw : ∀ {ctx : synthetic.Context}, EnvOK inp.t inp.env ctx rows →
+      EnvOK inp.t { inp.env with written := w } ctx rows := fun h => h.env_congr rfl rfl rfl rfl
+  refine ⟨⟨rows, hok, hlw, hinst, hnt.congr_get rfl rfl rfl (fun _ => rfl), hEw hE, hlive, hgenLe,
+    fun slot text hs => ?_, hvwCur, hvwLoc, htf, hNoPb, fun s hs => ?_, hChkInv, fun job hj => ?_,
+    hJobsGenUniq, hCov⟩, by rw [hW]; exact hWA⟩
+  · rw [resolve_dead inp.env _ inp.context text hlive]
+    exact hknOK slot text hs
+  · rcases hStores s hs with hNone | ⟨ctx, G, hsgen, hclive, hcgen, hcctx, hcjb, hckn, hcE, hcinv, hcloc⟩
+    · exact Or.inl hNone
+    · refine Or.inr ⟨ctx, G, hsgen, hclive, hcgen, hcctx, hcjb, fun slot text hsm => ?_, hEw hcE,
+        by rw [hW]; exact Layered.Check.StoreInv.env_congr hcinv rfl rfl, hcloc⟩
+      rw [resolve_dead inp.env _ ctx text hclive]
+      exact hckn slot text hsm
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj
+    refine ⟨h1, h2, h3, h4, h5, h6, fun slot text hsm => ?_, hEw h8⟩
+    rw [resolve_dead inp.env _ job.context text h4]
+    exact h7 slot text hsm
+
+#print axioms coupled_written
+
 end Layered.Check
