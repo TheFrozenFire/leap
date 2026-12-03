@@ -169,4 +169,56 @@ theorem physCore_flushInput {s : parse.Input} (hT : IngestTablesOK s) (hdc : Dep
 
 #print axioms physCore_flushInput
 
+theorem IngestTablesOK.transferNames {a b : parse.Input} (hT : IngestTablesOK a)
+    (hm : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
+    (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env) (hxNm : ArenaExtends a.env.names b.env.names)
+    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels) :
+    IngestTablesOK b := by
+  obtain ⟨hn, hl, hx⟩ := hm
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hn]; exact hT.1.mono fun _ h => nameOK_of_names_extend hnta hntb hxNm h
+  · rw [hl]; exact hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, hxL _ _ hc⟩
+  · rw [hx]; exact hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩
+
+/-- The tables of an entry point carry over to an input whose arenas extend, with the same index maps and a closed
+dependency table in the same mode and with the same owner table. -/
+theorem PhysCore.frame' {a b : parse.Input} (h : PhysCore a) (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env)
+    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
+    (hxNm : ArenaExtends a.env.names b.env.names) (hmaps : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
+    (hdc : DepClosed b) (hrec : b.recording_deps = a.recording_deps) (hown : b.dep_graph.owner = a.dep_graph.owner) :
+    PhysCore b :=
+  ⟨h.1.transferNames hmaps hnta hntb hxNm hxN hxL, hrec.trans h.2.1, by rw [hown]; exact h.2.2.1, hdc⟩
+
+/-- The tables of an entry point carry over to an input whose arenas extend and whose declared constants stay,
+with the same index maps and dependency tables. -/
+theorem PhysCore.frame {a b : parse.Input} (h : PhysCore a) (hok : StoreOK a.t.u.levels a.t.scope)
+    (hca : a.views.current = none) (hcb : b.views.current = none)
+    (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env)
+    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
+    (hxNm : ArenaExtends a.env.names b.env.names)
+    (hget : ∀ n d, env.Environment.get a.env n = Result.ok (.Ok d) → env.Environment.get b.env n = Result.ok (.Ok d))
+    (hmaps : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs) (hdk : DepKeep b a) : PhysCore b :=
+  h.frame' hnta hntb hxN hxL hxNm hmaps
+    (DepClosed.grow h.2.2.2 hok hxN (fun n hn => (declared_iff_get hcb n).mpr
+      (let ⟨d, hd⟩ := (declared_iff_get hca n).mp hn; ⟨d, hget n d hd⟩)) hdk.1 hdk.2.2 hdk.2.1) hdk.1 hdk.2.2
+
+theorem get_update_mono {ev ev' : env.Environment} {rows : U32 → Option env.Decl} {m : U32} {x : env.Decl}
+    (hE : EnvRows ev rows) (hE' : EnvRows ev' (Function.update rows m (some x))) (hm : rows m = none)
+    (n : U32) (d : env.Decl) (h : env.Environment.get ev n = Result.ok (.Ok d)) :
+    env.Environment.get ev' n = Result.ok (.Ok d) := by
+  have hr := (env_get_rows hE n d).mp h
+  have hne : n ≠ m := fun he => by rw [he, hm] at hr; cases hr
+  exact (env_get_rows hE' n d).mpr (by rw [Function.update_of_ne hne]; exact hr)
+
+theorem finish_package_tables {inp inp' : parse.Input} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.finish_package inp r = Result.ok (.Ok (), inp')) : InputOuterEq inp' inp ∧ DepKeep inp' inp := by
+  unfold parse.Input.finish_package at h
+  obtain ⟨s, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨InputOuterEq.refl _, DepKeep.refl _⟩
+
 end Layered.Check
