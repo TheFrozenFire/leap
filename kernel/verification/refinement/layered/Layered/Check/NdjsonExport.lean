@@ -220,6 +220,10 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                     d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
                       ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name)) →
                   InputOuterEq out input →
+                  (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
+                    TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
+                    ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+                      TermClosed input.t r.rhs) →
                   nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut →
                     
                     omittedNames decls.val recs.val = [] ∧
@@ -479,7 +483,11 @@ theorem inductive_add_export_step
       (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧ DepClosed out ∧
       (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
       ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
-      InputOuterEq out input ∧ InductiveBlockWF L₀.E I ∧ Entry.SetSupported L₀.E (.inductive I) ∧
+      InputOuterEq out input ∧
+      (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
+        TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
+        ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+          TermClosed input.t r.rhs) ∧ InductiveBlockWF L₀.E I ∧ Entry.SetSupported L₀.E (.inductive I) ∧
       ∃ hE₁ : EnvWF (L₀.E.snoc (.inductive I)),
         WorldAgreesC (staticWorld out.t out.env synthetic.Context.LIVE knOut) g₁ K₁
           (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
@@ -502,9 +510,9 @@ theorem inductive_add_export_step
   have A4 := A3 ck1 G1 Δ1 ul params pqs names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31 d32 d33 d34 d35 d36 d37 d38 d39 d40
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, H5⟩ := H4
   have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
-  obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, HFIN⟩ := H5
+  obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, HFIN⟩ := H5
   obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
-    o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27
+    o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28
   have hDeclEqCk1 : ∀ n, (engineWorld ck1.en).decl n =
       (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n := fun n => by
     have hEW := engineWorld_eq_staticWorld (en := ck1.en) rfl rfl rfl rfl
@@ -556,7 +564,7 @@ theorem inductive_add_export_step
   have hdn := LogicalWorld.drop_nil (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁
     L₀.pre.step B₁ (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁) g₁
   rw [hdn] at hWA₁
-  refine ⟨⟨_, f12⟩, f3, f4, f5, f6, f11, f16, f17, ArenaExtends.trans f18 f7, ArenaExtends.trans f19 f8, f26, hWF, hSS,
+  refine ⟨⟨_, f12⟩, f3, f4, f5, f6, f11, f16, f17, ArenaExtends.trans f18 f7, ArenaExtends.trans f19 f8, f26, f27, hWF, hSS,
     hE₁, hWA₁, ⟨st.stepPre, st.preEq, fun hW => ?_⟩, hst⟩
   have := st.preserves hW
   rw [hnoOm] at this
