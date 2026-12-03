@@ -795,6 +795,33 @@ impl<'a> ConstSection<'a> {
     pub(crate) fn non_proof_node_count(&self) -> usize { self.num_non_proof_nodes }
     pub(crate) fn total_node_count(&self) -> usize { self.num_total_nodes }
 
+    /// Prefault only the name-table and declaration-name prefix pages of this section without touching constant bodies
+    /// or expression nodes (for parallel cold-disk indexing in `deps_snapshot`).
+    pub(crate) fn prefault_index(&self) {
+        let touch = |start: usize, len: usize| {
+            let end = start.saturating_add(len).min(self.bytes.len());
+            let mut p = start;
+            let mut acc = 0u8;
+            while p < end {
+                acc ^= self.bytes[p];
+                p += 4096;
+            }
+            if end > start {
+                acc ^= self.bytes[end - 1];
+            }
+            std::hint::black_box(acc);
+        };
+        touch(self.off_const_names, self.num_consts * 8);
+        touch(self.off_wf_names, self.num_wf * 4);
+        touch(self.off_structural_names, self.num_structural * 4);
+        touch(self.off_name_nodes, self.num_names * size_of::<LocalName>());
+        touch(self.off_sym_ends, self.num_syms * 4);
+        if self.num_syms > 0 {
+            let sym_bytes_len = self.u32_at(self.off_sym_ends, self.num_syms - 1) as usize;
+            touch(self.off_sym_bytes, sym_bytes_len);
+        }
+    }
+
     #[inline]
     fn u32_at(&self, off: usize, i: usize) -> u32 {
         let p = off + i * 4;
