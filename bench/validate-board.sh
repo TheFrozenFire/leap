@@ -65,7 +65,7 @@ sys.path.insert(0, f'{repo}/bench')
 from passes import check_builds, passes
 from performance import comparable_projects, cpu_settings, full_changes, full_projects, project_changes, regression, stock_costs
 items, heads = passes(out)
-(out / 'passes.txt').write_text(''.join(f'{p}\n' for p in sorted(items)))
+(out / 'passes.txt.tmp').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
 # finish out of order).
 rev = (out / 'revision').read_text().strip()
@@ -165,7 +165,10 @@ for h in heads:
 EOF
 find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl ! -name corpus.jsonl -delete 2>/dev/null || true
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
-find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl ! -name wall.json -exec rm -rf {} +
+[ ! -d "$out/files" ] || find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl ! -name wall.json -exec rm -rf {} +
 find "$out/rc-check" "$out/rc-check-interp" "$out/heap-check" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$out"/interp/*/verification "$out"/interp/*/files
 rm -rf "$b"
+# passes.txt last: it marks the run as having its board (the watcher's and the next runs' previous), so only once the
+# regression files and the cleanup are done.
+mv "$out/passes.txt.tmp" "$out/passes.txt"
