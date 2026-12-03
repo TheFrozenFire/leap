@@ -1113,6 +1113,11 @@ impl<H: Host> Rt<H> {
         self.overrides.insert(name, f.imp, Own::Typed(f.sig));
     }
 
+    /// Replace the function of generated signature `S` by primitive `f`, before the IR is added.
+    pub fn over_sig<S: crate::typed::Signature>(&mut self, f: crate::typed::SigPrim<H>) {
+        self.over_typed(S::NAME, crate::typed::Typed { imp: crate::typed::sig_imp(f), sig: S::SIG });
+    }
+
     /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The
     /// primitive sees the arguments of whichever variant was called (its declaration's parameters) and runs that
     /// variant's IR through [`Rt::fallback`] for the arguments it does not serve.

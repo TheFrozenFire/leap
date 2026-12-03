@@ -55,12 +55,9 @@ pub struct Fns {
     empty_mctx: u32,
     freeze_tree: u32,
     freeze_lctx_core: u32,
-    push_command_trees: u32,
     substitute: u32,
     pub reset_frontend_linters: u32,
-    push_core_trees: u32,
     command_trees: u32,
-    set_command_trees: u32,
 }
 
 impl Fns {
@@ -96,12 +93,9 @@ impl Fns {
             empty_mctx: f("Leap.emptyMCtx"),
             freeze_tree: f("Leap.freezeInfoTree"),
             freeze_lctx_core: f("Leap.freezeLCtxCore"),
-            push_command_trees: f("Leap.pushCommandInfoTrees"),
             substitute: f("Leap.substituteInfoTrees"),
             reset_frontend_linters: f("Leap.resetFrontendLinters"),
-            push_core_trees: f("Leap.pushCoreInfoTrees"),
             command_trees: f("Leap.commandInfoTrees"),
-            set_command_trees: f("Leap.setCommandInfoTrees"),
         }
     }
 }
@@ -238,6 +232,12 @@ fn some(x: O) -> O {
 }
 
 /// Call a helper with owned arguments, releasing those its declaration borrows.
+/// The Lean trees `ts`, as an array.
+fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<Any>> {
+    // SAFETY: each a Lean `InfoTree` that `ts` holds.
+    Obj::array_of(ts.iter().map(|t| unsafe { Ref::from_raw(t.0) }.to_owned()).collect::<Vec<_>>().into_iter())
+}
+
 fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
     debug_assert!(args.len() <= 64);
     let mut borrowed = rt.fns[f as usize].head.as_ref().expect("info helper signature").params.iter().enumerate()
@@ -1479,16 +1479,8 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
 pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &InfoAssignment) -> R<()> {
-    let ts = convert(rt, ts, holes)?;
-    let objs: Vec<O> = ts.iter().map(|t| {
-        inc(t.0);
-        t.0
-    }).collect();
-    let a = lean_rt::prims::array::mk_array(&objs);
-    let st = unsafe { *cell_val(s_ref) };
-    let st = call(rt, rt.host.info_fns.push_command_trees, &[st as u64, a as u64])?;
-    unsafe { *cell_val(s_ref) = st };
-    Ok(())
+    let ts = tree_array(&convert(rt, ts, holes)?);
+    super::boundary::lent_cell::<Any>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::push_command_info_trees(rt, st, ts.borrow())?, ())))
 }
 
 /// The trees of a Lean `Array InfoTree` (borrowed).
@@ -1659,14 +1651,12 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
     inc(mctx);
     let all: Vec<Tree> = ts.iter().cloned().chain(filled.iter().map(|(_, t)| (**t).clone())).collect();
     let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx, true)?;
-    let objs = |ts: &[LeanTree]| -> Vec<O> { ts.iter().map(|t| { inc(t.0); t.0 }).collect() };
     let (trees, vals) = converted.split_at(ts.len());
-    let ids: Vec<O> = filled.iter().map(|&(m, _)| handles::mvar_name(&mut rt.host, m).into_raw()).collect();
-    let (a, ids, vals) = (lean_rt::prims::array::mk_array(&objs(trees)), lean_rt::prims::array::mk_array(&ids), lean_rt::prims::array::mk_array(&objs(vals)));
-    let st = unsafe { *cell_val(s_ref) };
-    let st = call(rt, rt.host.info_fns.push_core_trees, &[st as u64, a as u64, ids as u64, vals as u64])?;
-    unsafe { *cell_val(s_ref) = st };
-    Ok(())
+    let ids: Vec<_> = filled.iter().map(|&(m, _)| handles::mvar_name(&mut rt.host, m)).collect();
+    let (trees, ids, vals) = (tree_array(trees), Obj::array_of(ids.into_iter()), tree_array(vals));
+    super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref).take_with(rt, |rt, st| {
+        Ok((lean_rt::calls::push_core_info_trees(rt, st, trees.borrow(), ids.borrow(), vals.borrow())?, ()))
+    })
 }
 
 /// The trees in the info state of the command state `s_ref` (`Command.State` in a reference) of Lean code, which can
@@ -1687,16 +1677,8 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     if ts.is_empty() {
         return Ok(());
     }
-    let frozen = convert(rt, &ts, &InfoAssignment::default())?;
-    let objs: Vec<O> = frozen.iter().map(|t| {
-        inc(t.0);
-        t.0
-    }).collect();
-    let a = lean_rt::prims::array::mk_array(&objs);
-    let st = unsafe { *cell_val(s_ref) };
-    let st = call(rt, rt.host.info_fns.set_command_trees, &[st as u64, a as u64])?;
-    unsafe { *cell_val(s_ref) = st };
-    Ok(())
+    let frozen = tree_array(&convert(rt, &ts, &InfoAssignment::default())?);
+    super::boundary::lent_cell::<Any>(s_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::set_command_info_trees(rt, st, frozen.borrow())?, ())))
 }
 
 #[cfg(test)]

@@ -756,7 +756,7 @@ impl<C: Core> Elab<C> {
         if ctx.caller_zeta.is_none() {
             ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
-        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let set = self.simp_zeta_set(ctx);
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let old_eta_not_classes = self.m.cfg_mut().eta_not_classes;
         self.m.cfg_mut().eta_not_classes = ctx.cfg.eta_struct == 1;
@@ -3291,6 +3291,19 @@ impl<C: Core> Elab<C> {
         (on, set)
     }
 
+    /// The `zetaDeltaSet` `simp` and `dsimp` run their steps in (`withSimpContext`'s `withTrackingZetaDeltaSet`): the
+    /// run's let variables, or the caller's set when the run names none. A nested `simp` keeps the let variables its
+    /// caller's arguments name, as one elaborated within another `simp`'s arguments does.
+    fn simp_zeta_set(&self, ctx: &SimpCtx) -> FxHashSet<u32> {
+        if ctx.cfg.zeta_delta {
+            Default::default()
+        } else if ctx.unfold_fvars.is_empty() {
+            ctx.caller_zeta.as_ref().map(|(_, set)| set.clone()).unwrap_or_default()
+        } else {
+            ctx.unfold_fvars.clone()
+        }
+    }
+
     /// `synthesizeInstance` in the caller's `zetaDelta` (`caller_zeta`).
     fn synth_arg(&mut self, ctx: &SimpCtx, x: Expr, ty: Expr) -> R<bool> {
         let (on, set) = self.caller_zeta(ctx);
@@ -3807,7 +3820,7 @@ impl<C: Core> Elab<C> {
         if ctx.caller_zeta.is_none() {
             ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
-        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let set = self.simp_zeta_set(ctx);
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
