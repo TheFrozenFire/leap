@@ -1,3 +1,4 @@
+import Layered.Check.CheckLevels
 import Layered.Check.QueryReclose
 import Layered.Check.QuoteSound
 
@@ -6,8 +7,9 @@ import Layered.Check.QuoteSound
 
 `Input::whnf_under` and `Input::infer_under` open the first `n` binders of their operand, reduce or infer
 its body, read the result back and close it over the opened locals again. Read-back soundness
-(`QuoteSound.lean`) gives the returned term a reading definitionally equal to what the query asks for, given
-that the returned term's levels use only the query's universe parameters.
+(`QuoteSound.lean`) gives the returned term a reading definitionally equal to what the query asks for, and the
+query's level check (`CheckLevels.lean`) certifies that the read-back result's levels use only the query's universe
+parameters.
 -/
 
 set_option autoImplicit false
@@ -25,7 +27,7 @@ theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U
     ∃ inp1 s ck ck', parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
       nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
       check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
-      check.Checker.reduce ck e = Result.ok (.Ok w, ck') ∧
+      check.Checker.reduce ck e = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) ∧
       inp' = { inp1 with t := ck'.en.t } := by
   unfold parse.query.Input.whnf_under at h
   obtain ⟨⟨r0, self1⟩, hfl, h⟩ := bind_eq_ok h
@@ -67,7 +69,7 @@ theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U
       obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h6)).1
     | Ok val1 =>
-      obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+      obtain ⟨rLv, hlv, hc4⟩ := bind_eq_ok hc4
       cases rLv with
       | Err _ =>
         have hc := Result.ok_injective hc4
@@ -75,7 +77,8 @@ theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U
         obtain ⟨rfl, -⟩ := hc
         obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
         cases (Prod.mk.inj (Result.ok_injective h6)).1
-      | Ok _ =>
+      | Ok u =>
+      cases u
       obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
       have hbt : b = true := by
         simp only [alloc.vec.Vec.is_empty, alloc.vec.Vec.new] at hb
@@ -91,7 +94,7 @@ theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U
       unfold check.Checker.into_parts nbe.Engine.into_parts at hip
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
       cases hr1
-      exact ⟨self1, s, _, c3, hfl, hs, hck, hred, rfl⟩
+      exact ⟨self1, s, _, c3, hfl, hs, hck, hred, hlv, rfl⟩
 
 #print axioms whnf_under_zero_frame
 
@@ -109,8 +112,7 @@ open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nb
 /-- `Input::whnf_under` with no binders to open (`parse/query.rs:14-24`): after its flush, over a flushed
 input satisfying the term-store and environment invariants, the returned term reads back as every typed
 reading of the operand, at the operand's type, in every logical world agreeing with the checker's final world
-on the operand's names and the materialized local frame, given that the returned term's levels use only the
-query's parameters. The checker keeps the flushed input's environment, context and known constants and extends
+on the operand's names and the materialized local frame. The checker keeps the flushed input's environment, context and known constants and extends
 its term store, which the returned input keeps with its invariants. The hypothesis that no scope record of the
 flushed input has a free variable is the one a fresh checker needs (`CheckSoundness.lean:630-631`). -/
 theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
@@ -135,7 +137,7 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck'.en) g (fun c => CTermNames (engineWorld ck'.en).node e c ∨
             CCtxNames (engineWorld ck'.en).node Δfin c) L →
-          L.ps = params.val → L.unsafe_ = false → TermLevelsIn (engineWorld ck'.en) params.val w →
+          L.ps = params.val → L.unsafe_ = false →
           ∀ (e₀ T : Expr L.ζ L.ps.length 0),
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e e₀ →
             ExprProjTeleOK L.E L.B L.nodes e e₀ → (L.E[.nil] ⊢ e₀ : T) →
@@ -144,7 +146,7 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
               ExprProjTeleOK L.E L.B L.nodes w w' ∧ (L.E[.nil] ⊢ w' : T) ∧ (L.E[.nil] ⊢ e₀ ≡ w' : T) ∧
               ∀ w₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) w w₂ →
                 L.E[.nil] ⊢ w' ≡ w₂ : T) := by
-  obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hred, hout⟩ := whnf_under_zero_frame hn h
+  obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hred, hlv, hout⟩ := whnf_under_zero_frame hn h
   refine ⟨inp1, s, ck, ck', hfl, hs, hck, hred, hout, ?_⟩
   intro hok hlw hinst hpin hE hK hNat hPinD2 he
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
@@ -161,7 +163,9 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   · rw [ht']; exact hq.outer.store
   · rw [ht']; exact hq.outer.levels
   · rw [ht']; exact hq.outer.inst
-  intro L hL hps hu hlev e₀ T hd hp hty
+  intro L hL hps hu e₀ T hd hp hty
+  have hlev : TermLevelsIn (engineWorld ck'.en) params.val w :=
+    hq.inv.frame.params.trans hpar ▸ check_levels_sound hq.outer.store hq.outer.levels hlv
   have hfr : QuoteFrame (engineWorld ck'.en) L { Δ with locals := G''.locals Δ.context } ck.en.d.val
       .nil VarMap.empty .nil (fun _ => none) Subst.id :=
     ⟨.nil, .nil, fun v => v.elim0, ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩, fun _ _ _ _ h => (by cases h),
@@ -185,7 +189,7 @@ theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec 
     ∃ inp1 s ck ck', parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
       nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
       check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
-      check.Checker.infer ck e true = Result.ok (.Ok w, ck') ∧
+      check.Checker.infer ck e true = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) ∧
       inp' = { inp1 with t := ck'.en.t } := by
   unfold parse.query.Input.infer_under at h
   obtain ⟨⟨r0, self1⟩, hfl, h⟩ := bind_eq_ok h
@@ -227,7 +231,7 @@ theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec 
       obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h6)).1
     | Ok val1 =>
-      obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+      obtain ⟨rLv, hlv, hc4⟩ := bind_eq_ok hc4
       cases rLv with
       | Err _ =>
         have hc := Result.ok_injective hc4
@@ -235,7 +239,8 @@ theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec 
         obtain ⟨rfl, -⟩ := hc
         obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
         cases (Prod.mk.inj (Result.ok_injective h6)).1
-      | Ok _ =>
+      | Ok u =>
+      cases u
       obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
       have hbt : b = true := by
         simp only [alloc.vec.Vec.is_empty, alloc.vec.Vec.new] at hb
@@ -251,7 +256,7 @@ theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec 
       unfold check.Checker.into_parts nbe.Engine.into_parts at hip
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
       cases hr1
-      exact ⟨self1, s, _, c3, hfl, hs, hck, hred, rfl⟩
+      exact ⟨self1, s, _, c3, hfl, hs, hck, hred, hlv, rfl⟩
 
 #print axioms infer_under_zero_frame
 
@@ -259,7 +264,7 @@ open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nb
 /-- `Input::infer_under` with no binders to open (`parse/query.rs:28-38`): after its flush, over a flushed
 input satisfying the term-store and environment invariants, the operand is well typed and the returned term reads
 back as its type, in every logical world agreeing with the checker's final world on the operand's names and the
-materialized local frame, given that the returned term's levels use only the query's parameters: the operand has
+materialized local frame: the operand has
 a reading typed at a reading of the returned term, which is a type, and all readings of either agree. The checker
 keeps the flushed input's environment, context and known constants and extends its term store, which the returned
 input keeps with its invariants. The hypothesis that no scope record of the flushed input has a free variable is
@@ -286,7 +291,7 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck'.en) g (fun c => CTermNames (engineWorld ck'.en).node e c ∨
             CCtxNames (engineWorld ck'.en).node Δfin c) L →
-          L.ps = params.val → L.unsafe_ = false → TermLevelsIn (engineWorld ck'.en) params.val w →
+          L.ps = params.val → L.unsafe_ = false →
           ∃ (e₀ T : Expr L.ζ L.ps.length 0) (u : Level L.ps.length),
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e e₀ ∧
             ExprProjTeleOK L.E L.B L.nodes e e₀ ∧
@@ -297,7 +302,7 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
               L.E[.nil] ⊢ e₀ ≡ e₂ : T) ∧
             ∀ T₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) w T₂ →
               L.E[.nil] ⊢ T ≡ T₂ : .sort u) := by
-  obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hinf, hout⟩ := infer_under_zero_frame hn h
+  obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hinf, hlv, hout⟩ := infer_under_zero_frame hn h
   refine ⟨inp1, s, ck, ck', hfl, hs, hck, hinf, hout, ?_⟩
   intro hok hlw hinst hpin hE hK hNat hPinD2 he
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
@@ -314,7 +319,9 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
   · rw [ht']; exact hq.outer.store
   · rw [ht']; exact hq.outer.levels
   · rw [ht']; exact hq.outer.inst
-  intro L hL hps hu hlev
+  intro L hL hps hu
+  have hlev : TermLevelsIn (engineWorld ck'.en) params.val w :=
+    hq.inv.frame.params.trans hpar ▸ check_levels_sound hq.outer.store hq.outer.levels hlv
   have hnl : NoLocals { Δ with locals := G''.locals Δ.context } := fun lid => by
     cases hgl : G''.locals Δ.context lid with
     | none => exact hgl
@@ -351,7 +358,7 @@ theorem whnf_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {
       check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
       OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (e :: List.nil) 0#usize ck1 ls bs ∧
       bs.val = [r] ∧ check.Checker.reduce ck1 r = Result.ok (.Ok w0, ck2) ∧
-      (ls.val = [] → w = w0 ∧ ck' = ck2) ∧
+      parse.query.check_levels ck2 w0 = Result.ok (.Ok ()) ∧ (ls.val = [] → w = w0 ∧ ck' = ck2) ∧
       (ls.val ≠ [] → check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 true = Result.ok (w, ck')) ∧
       inp' = { inp1 with t := ck'.en.t } := by
   unfold parse.query.Input.whnf_under at h
@@ -404,7 +411,7 @@ theorem whnf_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {
           obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
           cases (Prod.mk.inj (Result.ok_injective h6)).1
         | Ok w0 =>
-          obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+          obtain ⟨rLv, hlv, hc4⟩ := bind_eq_ok hc4
           cases rLv with
           | Err _ =>
             have hc := Result.ok_injective hc4
@@ -412,7 +419,8 @@ theorem whnf_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {
             obtain ⟨rfl, -⟩ := hc
             obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
             cases (Prod.mk.inj (Result.ok_injective h6)).1
-          | Ok _ =>
+          | Ok u =>
+          cases u
           obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
           have hbv : b = ls.val.isEmpty := by
             simp only [alloc.vec.Vec.is_empty] at hb
@@ -430,7 +438,7 @@ theorem whnf_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {
             unfold check.Checker.into_parts nbe.Engine.into_parts at hip
             obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
             cases hr1
-            exact ⟨self1, s, _, c2, ls, bs, _, _, c3, c3, hfl, hs, hck, hrun, hrs, hred, fun _ => ⟨rfl, rfl⟩,
+            exact ⟨self1, s, _, c2, ls, bs, _, _, c3, c3, hfl, hs, hck, hrun, hrs, hred, hlv, fun _ => ⟨rfl, rfl⟩,
               fun hne => absurd (List.isEmpty_iff.mp hls) hne, rfl⟩
           | false =>
             rw [hls] at hc5
@@ -444,7 +452,7 @@ theorem whnf_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {
             unfold check.Checker.into_parts nbe.Engine.into_parts at hip
             obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
             cases hr1
-            exact ⟨self1, s, _, c2, ls, bs, _, w0, c3, c4, hfl, hs, hck, hrun, hrs, hred,
+            exact ⟨self1, s, _, c2, ls, bs, _, w0, c3, c4, hfl, hs, hck, hrun, hrs, hred, hlv,
               fun hnil => by simp [hnil] at hls, fun _ => hbind, rfl⟩
 
 #print axioms whnf_under_frame
@@ -459,7 +467,7 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
       check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
       OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (e :: List.nil) 0#usize ck1 ls bs ∧
       bs.val = [r] ∧ check.Checker.infer ck1 r true = Result.ok (.Ok w0, ck2) ∧
-      (ls.val = [] → w = w0 ∧ ck' = ck2) ∧
+      parse.query.check_levels ck2 w0 = Result.ok (.Ok ()) ∧ (ls.val = [] → w = w0 ∧ ck' = ck2) ∧
       (ls.val ≠ [] → check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 false = Result.ok (w, ck')) ∧
       inp' = { inp1 with t := ck'.en.t } := by
   unfold parse.query.Input.infer_under at h
@@ -512,7 +520,7 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
           obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
           cases (Prod.mk.inj (Result.ok_injective h6)).1
         | Ok w0 =>
-          obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+          obtain ⟨rLv, hlv, hc4⟩ := bind_eq_ok hc4
           cases rLv with
           | Err _ =>
             have hc := Result.ok_injective hc4
@@ -520,7 +528,8 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
             obtain ⟨rfl, -⟩ := hc
             obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
             cases (Prod.mk.inj (Result.ok_injective h6)).1
-          | Ok _ =>
+          | Ok u =>
+          cases u
           obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
           have hbv : b = ls.val.isEmpty := by
             simp only [alloc.vec.Vec.is_empty] at hb
@@ -538,7 +547,7 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
             unfold check.Checker.into_parts nbe.Engine.into_parts at hip
             obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
             cases hr1
-            exact ⟨self1, s, _, c2, ls, bs, _, _, c3, c3, hfl, hs, hck, hrun, hrs, hred, fun _ => ⟨rfl, rfl⟩,
+            exact ⟨self1, s, _, c2, ls, bs, _, _, c3, c3, hfl, hs, hck, hrun, hrs, hred, hlv, fun _ => ⟨rfl, rfl⟩,
               fun hne => absurd (List.isEmpty_iff.mp hls) hne, rfl⟩
           | false =>
             rw [hls] at hc5
@@ -552,7 +561,7 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
             unfold check.Checker.into_parts nbe.Engine.into_parts at hip
             obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hip)
             cases hr1
-            exact ⟨self1, s, _, c2, ls, bs, _, w0, c3, c4, hfl, hs, hck, hrun, hrs, hred,
+            exact ⟨self1, s, _, c2, ls, bs, _, w0, c3, c4, hfl, hs, hck, hrun, hrs, hred, hlv,
               fun hnil => by simp [hnil] at hls, fun _ => hbind, rfl⟩
 
 #print axioms infer_under_frame
@@ -560,8 +569,7 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- `Input::whnf_under` with binders to open (`parse/query.rs:14-24`): after its flush, over a flushed input
 satisfying the term-store and environment invariants, in every logical world agreeing with the final checker's
-world on the opened body, the opened locals' types and the materialized local frame, given that the read-back
-reduct's levels use only the query's parameters: for every well-formed telescope read from the operand's peeled
+world on the opened body, the opened locals' types and the materialized local frame: for every well-formed telescope read from the operand's peeled
 binders and every typed reading of the peeled body, the returned term has `n` λs whose domains match the source
 binders as `QueryPost` asks, and a body read in the telescope as a term definitionally equal to the body's reading.
 The checker keeps the flushed input's environment, context and known constants and extends its term store, which
@@ -593,7 +601,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
           WorldAgreesC (engineWorld ck'.en) g (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
             CCtxNames (engineWorld ck'.en).node Δfin c) ∨
             ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
-          L.ps = params.val → L.unsafe_ = false → TermLevelsIn (engineWorld ck'.en) params.val w0 →
+          L.ps = params.val → L.unsafe_ = false →
           ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
             peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
           ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
@@ -607,7 +615,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
               TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) resBody w' T ∧
               ExprProjTeleOK L.E L.B L.nodes resBody w' ∧
               (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ w'.subst Ξ.letSubst : T)) := by
-  obtain ⟨inp1, s, ck, ck1, ls, bs, r, w0, ck2, ck', hfl, hs, hck, hrun, hbs, hred, -, hbind, hout⟩ :=
+  obtain ⟨inp1, s, ck, ck1, ls, bs, r, w0, ck2, ck', hfl, hs, hck, hrun, hbs, hred, hlv, -, hbind, hout⟩ :=
     whnf_under_frame h
   have hrun0 := hrun
   cases hrun with
@@ -686,7 +694,10 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   · rw [ht']; exact hpAll.outer.store
   · rw [ht']; exact hpAll.outer.levels
   · rw [ht']; exact hpAll.outer.inst
-  intro L hL hps hu hlev bs₁ body₁ hpeel1 m Ξ hP hwf e₁ T hd1 hp1' ht1
+  intro L hL hps hu bs₁ body₁ hpeel1 m Ξ hP hwf e₁ T hd1 hp1' ht1
+  have hlev : TermLevelsIn (engineWorld ck'.en) params.val w0 :=
+    TermLevelsIn.mono_world hpB.wx
+      (hq.inv.frame.params.trans hpar ▸ check_levels_sound hq.outer.store hq.outer.levels hlv)
   have hnd : ∀ u : U32, (engineWorld ck'.en).node u = L.nodes u.val := by
     intro u
     cases hw : (engineWorld ck'.en).node u with
@@ -761,8 +772,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- `Input::infer_under` with binders to open (`parse/query.rs:28-38`): after its flush, over a flushed input
 satisfying the term-store and environment invariants, in every logical world agreeing with the final checker's
-world on the opened body, the opened locals' types and the materialized local frame, given that the read-back
-type's levels use only the query's parameters: for safely scoped input and every well-formed telescope read from
+world on the opened body, the opened locals' types and the materialized local frame: for safely scoped input and every well-formed telescope read from
 its peeled binders, the returned term has `n` Πs whose domains match the source binders as `QueryPost` asks, and
 a body read in the telescope as a type of a reading of the peeled body. The checker keeps the flushed input's
 environment, context and known constants and extends its term store, which the returned input keeps with its
@@ -794,7 +804,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
           WorldAgreesC (engineWorld ck'.en) g (fun c => (CTermNames (engineWorld ck'.en).node r c ∨
             CCtxNames (engineWorld ck'.en).node Δfin c) ∨
             ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
-          L.ps = params.val → L.unsafe_ = false → TermLevelsIn (engineWorld ck'.en) params.val w0 →
+          L.ps = params.val → L.unsafe_ = false →
           ∀ {pre' : punitEnv.as ⟶ L.E.as} (B' : BindingTable L.E pre') (A : CapturedArenas),
             A.nodes = L.nodes → SafeScopedExpr B' A L.ps 0 e →
           ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
@@ -811,7 +821,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
               ExprProjTeleOK L.E L.B L.nodes body₁ e₀ ∧
               (L.E[Ξ.toCtx] ⊢ T.subst Ξ.letSubst : .sort uT) ∧
               (L.E[Ξ.toCtx] ⊢ e₀.subst Ξ.letSubst : T.subst Ξ.letSubst)) := by
-  obtain ⟨inp1, s, ck, ck1, ls, bs, r, w0, ck2, ck', hfl, hs, hck, hrun, hbs, hinf, -, hbind, hout⟩ :=
+  obtain ⟨inp1, s, ck, ck1, ls, bs, r, w0, ck2, ck', hfl, hs, hck, hrun, hbs, hinf, hlv, -, hbind, hout⟩ :=
     infer_under_frame h
   have hrun0 := hrun
   cases hrun with
@@ -890,7 +900,10 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
   · rw [ht']; exact hpAll.outer.store
   · rw [ht']; exact hpAll.outer.levels
   · rw [ht']; exact hpAll.outer.inst
-  intro L hL hps hu hlev pre' B' Ar hAr hsafe bs₁ body₁ hpeel1 m Ξ hP hwf
+  intro L hL hps hu pre' B' Ar hAr hsafe bs₁ body₁ hpeel1 m Ξ hP hwf
+  have hlev : TermLevelsIn (engineWorld ck'.en) params.val w0 :=
+    TermLevelsIn.mono_world hpB.wx
+      (hq.inv.frame.params.trans hpar ▸ check_levels_sound hq.outer.store hq.outer.levels hlv)
   have hnd : ∀ u : U32, (engineWorld ck'.en).node u = L.nodes u.val := by
     intro u
     cases hw : (engineWorld ck'.en).node u with
