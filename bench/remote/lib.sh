@@ -21,11 +21,12 @@ BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
-# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts).
+# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts); each call
+# has two minutes.
 bo() {
   local i r
   for i in $(seq 20); do
-    if r=$(boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
+    if r=$(timeout 120 boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
       printf '%s\n' "$r"
       return 0
     fi
@@ -578,16 +579,20 @@ busy_sample() {
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i status
+  local id=$1 i=0 status end=$((SECONDS + 1200))
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
-  for i in $(seq 60); do
-    case $(vm_state "$id") in ready|idle|running)
+  while [ "$SECONDS" -lt "$end" ]; do
+    i=$((i + 1))
+    case $(vm_state "$id") in
+    # A resume request the API refused leaves the VM stopped: it is asked again, every two minutes.
+    stopped) [ $((i % 6)) != 0 ] || bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true ;;
+    ready|idle|running)
       if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" "stat -f -c %T /home/agent
           findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {print \"restoring\"; exit}'" 2>/dev/null)" = ext2/ext3 ]; then
         status=0
         vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
-          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?
+          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; mkdir -p /home/agent/rk-lake/artifacts; exit 3' || status=$?
         case $status in
           0) ;;
           3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;
@@ -903,17 +908,21 @@ sync_packages() {
 }
 
 # vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
-# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts.
+# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
+# SHA (a push that failed would leave the clone's ref at an older revision).
 vm_tree() {
   local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
   ref=refs/remote-run/$(basename "$tree")
-  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
-  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" <<'SH'
+  sha=$(git -C "$repo" rev-parse --verify "$sha^{commit}") || return 1
+  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref" || return 1
+  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
-tree=$1 ref=$2 target=$3
+tree=$1 ref=$2 target=$3 sha=$4
 [ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
 git -C "$tree" checkout -q --detach -f "$ref"
 git -C "$tree" clean -fdq
+head=$(git -C "$tree" rev-parse HEAD)
+[ "$head" = "$sha" ] || { echo "vm_tree: $tree is at $head, not $sha" >&2; exit 1; }
 mkdir -p "$target"
 ln -sfn "$target" "$tree/elab/target"
 SH
@@ -1061,6 +1070,18 @@ shared_generation_for() {
   return 1
 }
 
+# shared_newest_for SHA: the newest kept generation SHA's builds can read (shared_build_check): the current one, unless
+# a landing changed the formats after SHA merged main (SHA's CI then reads the generation of its own formats).
+shared_newest_for() {
+  local n SHARED_PINNED
+  for n in $(ls "$GENERATIONS" | grep -E '^[0-9]+$' | sort -rn); do
+    SHARED_PINNED=$n
+    shared_build_check "$1" 2> /dev/null && { echo "$n"; return 0; }
+  done
+  say "no kept generation is one ${1:0:12} reads"
+  return 1
+}
+
 # shared_read_check SHA: whether SHA's jobs can read the pinned generation: its exports' format, its snapshot schema
 # and its dependency sets' artifact format are SHA's (what validation and the closure check need besides is in
 # shared_validation_check and shared_build_check).
@@ -1133,29 +1154,35 @@ shared_gc() {
 }
 
 # shared_publish CMD: publish the working copy's shared part as the next generation (see above), made by CMD.
-shared_publish() {
-  local cur new fd copied
+shared_publish() { shared_prepare && shared_commit "$1"; }
+
+# shared_prepare: the working copy's shared part as the next generation's directory, GENERATIONS/N.tmp (its files that
+# differ from the current generation's in GENERATIONS/N.copied), not yet published: shared_commit publishes it. A
+# landing prepares before its push, so that only the rename and the pointer follow the push.
+shared_prepare() {
+  local cur new copied
   mkdir -p "$GENERATIONS"
   cur=$(shared_generation)
   new=$(( cur + 1 ))
   rm -rf "$GENERATIONS/$new.tmp"
-  copied=$(mktemp)
+  copied=$GENERATIONS/$new.copied
   # The files that differ from the previous generation's (for the log below).
   [ ! -d "$GENERATIONS/$cur" ] || (cd "$HOME/code/leap-scratch" && rsync -anH --out-format='%n' \
-    --filter="merge $REMOTE_DIR/shared.filter" ./ "$GENERATIONS/$cur/") > "$copied"
+    --filter="merge $REMOTE_DIR/shared.filter" ./ "$GENERATIONS/$cur/") > "$copied" || return 1
   # The generation's files are the working copy's, hard-linked: one copy on disk. They are made read-only (on the
   # shared inode, so in the working copy too): a regeneration replaces a file (a new file renamed into place, as rsync,
   # mv and remote-run's copy-back do), which leaves the published one as it is; writing one in place, which would
   # change every generation holding it, fails instead.
+  # Each step is checked: callers run it as a condition, where set -e does not apply.
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
-    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/")
+    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/") || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
   # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
   # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
   local d root
   for d in "$GENERATIONS/$cur"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
-    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/"
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/" || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
   done
   # So does a directory two levels down that the working copy has and this filter does not name (another branch's
   # filter's /projects/NAME/***); one the working copy no longer has goes.
@@ -1164,8 +1191,9 @@ shared_publish() {
     [ -d "$d" ] || continue
     d=${d%/}
     rel=${d#"$GENERATIONS/$cur/"}
-    [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$HOME/code/leap-scratch/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ] &&
-      cp -al "$d" "$GENERATIONS/$new.tmp/$rel"
+    if [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$HOME/code/leap-scratch/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ]; then
+      cp -al "$d" "$GENERATIONS/$new.tmp/$rel" || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+    fi
   done
   for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
     [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
@@ -1173,7 +1201,21 @@ shared_publish() {
     rm -rf "$GENERATIONS/$new.tmp" "$copied"
     return 1
   done
-  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} +
+  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+}
+
+# shared_commit CMD: publish the generation shared_prepare made (GENERATIONS/N.tmp, N the current one's successor) as
+# made by CMD. A GENERATIONS/N that the pointer never named (a publication killed between its rename and the pointer)
+# is abandoned and goes first.
+shared_commit() {
+  local cur new fd copied
+  cur=$(shared_generation)
+  new=$(( cur + 1 ))
+  copied=$GENERATIONS/$new.copied
+  [ -d "$GENERATIONS/$new.tmp" ] || { say "no prepared generation $new to publish"; return 1; }
+  if [ -e "$GENERATIONS/$new" ]; then
+    find "$GENERATIONS/$new" -type d -exec chmod u+w {} + && rm -rf "$GENERATIONS/$new" || return 1
+  fi
   # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
   # previous generation's, counted per directory two levels down.
   printf '%s\t%s\t%s\t%s\n' "$new" "$(date -Is)" "$1" \
@@ -1182,8 +1224,8 @@ shared_publish() {
   # Under the lock, with the pointer: a collection reads both under it.
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
-  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
-  echo "$new" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
+  mv -T "$GENERATIONS/$new.tmp" "$GENERATIONS/$new" &&
+    echo "$new" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation" || { exec {fd}>&-; return 1; }
   exec {fd}>&-
   shared_gc
 }
