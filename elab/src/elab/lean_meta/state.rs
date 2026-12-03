@@ -620,9 +620,9 @@ fn call<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32, args: &[u64]) -> R<O> {
 }
 
 /// The Lean `LocalContext` of engine context `c`, owned independently of the cache.
-pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj> {
+pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<lean::LocalContext>> {
     if let Some(&o) = rt.host.sync.lctx_of.get(&c.0) {
-        return Ok(unsafe { Ref::from_raw(o) }.to_owned());
+        return Ok(unsafe { Ref::from_raw(o).cast() }.to_owned());
     }
     let f = rt.host.sync.f;
     let mut suffix = Vec::new();
@@ -686,7 +686,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj> {
     }
     rt.host.sync.lctx_of.insert(c.0, l);
     rt.host.sync.cache_context(l, c);
-    Ok(unsafe { Ref::from_raw(l) }.to_owned())
+    Ok(unsafe { Ref::from_raw(l).cast() }.to_owned())
 }
 
 /// The Lean `LocalInstances` of engine context `c`, with its own reference.

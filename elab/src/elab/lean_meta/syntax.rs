@@ -288,8 +288,9 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
 }
 
 /// A native syntax tree owned by the Lean caller.
-pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj {
-    unsafe { Obj::from_raw(to_lean(h, s)) }
+pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj<lean_rt::views::Syntax> {
+    // SAFETY: `to_lean` gives an owned `Syntax`.
+    unsafe { Obj::from_raw(to_lean(h, s)).cast() }
 }
 
 /// The `rawVal` of an identifier of name `n` without source text (the name's text as a substring), memoized by name

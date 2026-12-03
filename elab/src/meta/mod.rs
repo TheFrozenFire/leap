@@ -1384,7 +1384,7 @@ pub struct Postponed {
 
 pub(crate) enum PostponedOrigin {
     Native { reference: crate::syntax::Syntax, context: Option<DefEqContext> },
-    Lean { reference: lean_rt::obj::Obj, context: lean_rt::obj::Obj<lean_rt::view::Opt<lean_rt::views::DefEqContext>> },
+    Lean { reference: lean_rt::obj::Obj<lean_rt::views::Syntax>, context: lean_rt::obj::Obj<lean_rt::view::Opt<lean_rt::views::DefEqContext>> },
 }
 
 #[derive(Clone, Copy)]

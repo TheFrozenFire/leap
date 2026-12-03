@@ -66,8 +66,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     }
     let mctx = mctx_of(rt, &roots)?;
-    // SAFETY: `lean_lctx` gives a `LocalContext`.
-    let lctx = unsafe { state::lean_lctx(rt, input.lctx)?.cast::<lean::LocalContext>() };
+    let lctx = state::lean_lctx(rt, input.lctx)?;
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
     let insts = state::lean_insts(rt, input.lctx)?;
     let opts = super::options::caller(rt)?;
