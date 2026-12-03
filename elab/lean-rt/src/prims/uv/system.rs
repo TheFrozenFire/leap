@@ -1,12 +1,13 @@
 //! `Std.Internal.UV.System`: Lean's `runtime/uv/system.cpp`, the process's and the machine's facts through libuv.
 use super::ffi::*;
-use super::{alloc_req, except_error, except_ok, in_callback, uv_error, uv_fail, uv_loop, uv_status};
+use super::{alloc_req, except_error, except_ok, in_callback, ok_value, set_req_data, take_req_data, uv_error, uv_fail, uv_loop, uv_status};
+use crate::containers::ByteArray;
 use crate::interp::{Host, R};
 use crate::obj::*;
 use crate::prims::array::mk_array;
 use crate::prims::io::{ok, some, unit};
 use crate::prims::string::mk_string_from_bytes;
-use crate::tasks::{new_promise, resolve};
+use crate::tasks::{Promise, new_promise, resolve};
 use crate::typed::Erased;
 use libc::c_char;
 use std::ffi::{CStr, CString};
@@ -277,46 +278,45 @@ crate::prim! {
     }
 }
 
-/// A random-bytes request's promise and buffer (both owned).
+/// A random-bytes request's promise and the buffer libuv fills.
 struct RandomReq {
-    promise: O,
-    bytes: O,
+    promise: Obj<Promise>,
+    bytes: Vec<u8>,
 }
 extern "C" fn on_random<H: Host>(req: *mut uv_req_t, status: i32, _buf: *mut libc::c_void, len: usize) {
-    let r = unsafe { Box::from_raw(uv_req_get_data(req) as *mut RandomReq) };
+    // SAFETY: `random` gave the request its data; the request is freed once.
+    let r: RandomReq = unsafe { take_req_data(req) };
     unsafe { libc::free(req) };
     in_callback::<H>(|rt| {
         let v = if status < 0 {
-            dec(r.bytes);
             except_error(uv_error(status))
         } else {
-            unsafe { set_array_size(r.bytes, len) };
-            except_ok(r.bytes)
+            except_ok(Obj::<ByteArray>::of_slice(&r.bytes[..len]).erase())
         };
-        resolve(rt, r.promise, v)
+        resolve(rt, r.promise.borrow(), v)
     });
-    dec(r.promise);
 }
 crate::prim! {
     /// `System.random (size)`: the promise of `size` random bytes.
     pub(crate) fn random(rt, size: u64, _w: Erased) -> Obj {
         let req = alloc_req(10);
         let promise = new_promise(rt);
-        let bytes = unsafe { alloc_sarray(1, 0, size as usize) };
-        let data = Box::into_raw(Box::new(RandomReq { promise, bytes }));
-        unsafe { uv_req_set_data(req, data as *mut _) };
-        inc(promise);
+        let mut bytes = vec![0u8; size as usize];
+        let buf = bytes.as_mut_ptr();
+        // SAFETY: a fresh request; the buffer's memory stays where it is when the vector moves into the request.
+        unsafe { set_req_data(req, RandomReq { promise: promise.clone(), bytes }) };
         let cb: extern "C" fn(*mut uv_req_t, i32, *mut libc::c_void, usize) = on_random::<H>;
-        let r = unsafe { uv_random(uv_loop(), req, sarray_data(bytes) as *mut _, size as usize, 0, cb as *const libc::c_void) };
+        // SAFETY: the request and the buffer it owns, which libuv fills.
+        let r = unsafe { uv_random(uv_loop(), req, buf as *mut _, size as usize, 0, cb as *const libc::c_void) };
         if r < 0 {
-            drop(unsafe { Box::from_raw(data) });
-            dec(bytes);
-            dec(promise);
-            dec(promise);
-            unsafe { libc::free(req) };
+            // SAFETY: the request's data, which no callback takes, and the request.
+            unsafe {
+                drop(take_req_data::<RandomReq>(req));
+                libc::free(req);
+            }
             return uv_fail(r);
         }
-        ok(promise)
+        ok_value(promise)
     }
 }
 crate::prim! {

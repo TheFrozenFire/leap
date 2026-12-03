@@ -614,6 +614,7 @@ impl Input {
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
     pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
+        self.transaction_ready()?;
         if self.root {
             return Err("an import root's input enters its view with enter_root_view".into());
         }

@@ -159,26 +159,33 @@ lane() {
   fi
   while part=$(next_part "$queue"); [ -n "$part" ]; do
     ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    # The part reaches complete.txt, the reruns or incomplete.txt whatever its checks meet: the diagnostics below (the
+    # OOM counter, the VM's state) are best-effort, and a check that loses the connection makes the part incomplete.
     (
       t=$(date +%s)
-      oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
-      status=$(run_part "$id" "$part")
+      oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat") || oom=
+      status=$(run_part "$id" "$part") || status=1
       # Lost with its VM (unreachable for 10 minutes): the VM's failure; the part runs again on another slot (below).
       [ "$status" != 255 ] || vm_failed "$id" "validation part $part lost its connection"
-      why=$(part_incomplete "$id" "$part" "$status")
-      state=$(bo info "$id" | jq -r .sandbox.state)
+      why=$(part_incomplete "$id" "$part" "$status") || why="its completeness check failed"
+      state=$(bo info "$id" | jq -r .sandbox.state) || state=unknown
       cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
       echo "$part on $id ($cpu, $vtype): $(elapsed $t), exit $status, VM $state${why:+, incomplete: $why}" >> "$out/timing.txt"
       echo "$part $cpu, $vtype" >> "$out/cpus.txt"
-      [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
+      if [ -n "$oom" ] && oom_after=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat"); then
+        [ "$oom_after" = "$oom" ] || why="ran out of memory${why:+, $why}"
+      fi
       [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
       # A part's results reach the host as it completes, before complete.txt names it: the board (and the end-to-end
       # board, closure-board.py, whatever the other parts do) reads a completed part's results from the host only.
       [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
+      [ -n "$why" ] || [[ $part != files-* ]] || stamp_machine "$id" "${part#files-}"
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
       if [ -n "$why" ]; then
-        # Its partial results never reach the board; on its first try it runs again on a VM of its own.
+        # Its partial results never reach the board (a copy that failed partway left some on the host); on its first
+        # try it runs again on a VM of its own.
         vm_ssh "$id" "$(part_results "$part" | sed 's|^|rm -rf |')" || true
+        rm -rf $(part_results "$part")
         if [ "${i#rerun-}" = "$i" ]; then
           echo "$part" >> "$products/rerun-$i"
           say "validation part $part on $id is incomplete ($why); it runs again on a VM of its own"
@@ -189,20 +196,8 @@ lane() {
       fi
     )
   done
-  vm_ssh "$id" "rm -rf $out"
+  vm_ssh "$id" "rm -rf $out" || true
   # The wall times' machine, and stock's baselines measured on it, into the store.
-  local m f p
-  if m=$(machine "$id"); then
-    for f in "$out"/files/*/wall.json; do
-      [ -e "$f" ] && jq --arg m "$m" '.machine = $m' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    done
-    for f in "$out"/files/*.stock-wall.json; do
-      [ -e "$f" ] || continue
-      p=$(basename "$f" .stock-wall.json)
-      mkdir -p "$stock_store/$m"
-      jq --arg key "$(stock_key "$p")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$p.json"
-    done
-  fi
   native_objects_put "$id" /home/agent/validate/.native-marker
   # The lane's VM goes before its reruns lease theirs: each takes a validation VM other than this one, and a lane that
   # held its own meanwhile would wait on another lane's reruns, which wait on it.
@@ -215,6 +210,19 @@ lane() {
     (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &
   done
   wait
+}
+
+# stamp_machine ID PROJECT: the machine of VM ID (which ran PROJECT's file build) in its wall times, and stock's
+# baseline measured there into the store; each lane stamps only the parts it ran.
+stamp_machine() {
+  local m f
+  m=$(machine "$1") || return 0
+  f=$out/files/$2/wall.json
+  [ ! -e "$f" ] || { jq --arg m "$m" '.machine = $m' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || return 0
+  f=$out/files/$2.stock-wall.json
+  [ -e "$f" ] || return 0
+  mkdir -p "$stock_store/$m"
+  jq --arg key "$(stock_key "$2")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$2.json" || true
 }
 
 # fetch_results ID: the results of the parts done on VM ID that validate-board.sh reads and keeps, and their logs, into OUT.
@@ -320,9 +328,9 @@ for prev in "$(dirname "$out")"/*; do
   [ "$prev" != "$out" ] && [ "$(cat "$prev/revision" 2>/dev/null)" = "$sha" ] && [ ! -e "$prev/passes.txt" ] || continue
   for part in $(cat "$prev/complete.txt" 2>/dev/null); do
     ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    grep -qx "shared data generation $SHARED_PINNED" "$prev/timing.txt" || continue
     if [[ $part = perf-* ]]; then
       grep -qx "performance-suite $perf_suite" "$prev/cpus.txt" || continue
-      grep -qx "shared data generation $SHARED_PINNED" "$prev/timing.txt" || continue
     fi
     for r in $(part_results "$part"); do
       src=$prev${r#"$out"}

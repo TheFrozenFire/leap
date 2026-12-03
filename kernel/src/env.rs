@@ -508,7 +508,11 @@ impl Environment {
         self.name_keys.push(key);
         self.names.push(display.clone());
         self.checking_cache = None;
-        self.name_map_mut().insert(display, n);
+        // A display string names the first structural name interned with it: `«»` quoting does not escape `«` and `»`
+        // inside a part, so two names can share a display, and a later one never takes over a spelling.
+        if !self.name_map.contains_key(&display) {
+            self.name_map_mut().insert(display, n);
+        }
         n
     }
     pub fn replace_prefix(&mut self, n: Name, old: Name, new: Name) -> Option<Name> {
@@ -1034,6 +1038,16 @@ mod tests {
         assert!(matches!(snap_rb.get(a).unwrap().kind, Kind::Axiom));
         drop(snap_rb);
         env.retire_snapshot(snap_rb_lease);
+    }
+    #[test]
+    fn a_display_keeps_the_first_name_interned_with_it() {
+        let mut env = Environment::new();
+        let a = env.str_name(0, "«a");
+        let first = env.str_name(a, "b»");
+        let second = env.str_name(0, "«a».«b»");
+        assert_ne!(first, second);
+        assert_eq!(env.names()[first as usize], env.names()[second as usize]);
+        assert_eq!(env.name_map()[&env.names()[second as usize]], first);
     }
 }
 

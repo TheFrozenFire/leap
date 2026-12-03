@@ -2639,6 +2639,21 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
     env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
 }
 
+/// Release clean `Section::Ir` pages of imported images from this process's page tables (`MADV_DONTNEED`)
+/// after preparing functions (e.g. startup or `absorb_learned`).
+pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    image_index::release_ir_pages(&meta.rt.host.im);
+}
+
+/// Release clean `Section::Ir` and `Section::Entries` pages of imported dependency images from the
+/// zygote's page tables (`MADV_DONTNEED`) so unused pages are not kept resident or inherited by lanes.
+pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    image_index::release_ir_pages(&meta.rt.host.im);
+    image_index::release_entries_pages(&meta.rt.host.im);
+}
+
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
 /// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
 /// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
@@ -3282,24 +3297,37 @@ fn pending_ir_of(
 }
 
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
-/// ([`env::install_module_entries`]): the module this process just built or another process's, immutable when its
-/// region holds no mutable cells. Its `Section::Ir` stays unmapped until first IR access.
+/// ([`env::install_pending_module_entries`]): its `Section::Entries` and `Section::Ir` stay unmapped in the zygote
+/// and are mapped lazily in the first lane that reads them (legacy artifacts without `Section::Ir` map eagerly).
 pub(crate) fn install_module_entries<C: Core>(
     e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact,
     entries_immutable: Option<bool>, ir_immutable: Option<bool>,
     ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
 ) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
-    let (region, mut content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
-    let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
-    if let Some(ir) = &pending_ir {
-        let mut h = blake3::Hasher::new();
-        h.update(&content);
-        h.update(&ir.hash);
-        content = *h.finalize().as_bytes();
+    if pending_ir.is_some() {
+        let (offset, len, mut content) = artifact.place(crate::artifact::Section::Entries)
+            .map_err(|e| format!("{module}: {e}"))?;
+        let pending_entries = env::PendingModuleEntries {
+            path: artifact.path.clone(),
+            offset,
+            len,
+            hash: content,
+            immutable: entries_immutable,
+        };
+        if let Some(ir) = &pending_ir {
+            let mut h = blake3::Hasher::new();
+            h.update(&content);
+            h.update(&ir.hash);
+            content = *h.finalize().as_bytes();
+        }
+        env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_ir);
+        return Ok(());
     }
-    env::install_module_entries(&mut meta.rt, module, region, content, immutable, pending_ir);
+    let (region, content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+    env::install_module_entries(&mut meta.rt, module, region, content, immutable, None);
     Ok(())
 }
 
