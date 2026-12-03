@@ -320,6 +320,25 @@ crate::prim! {
     }
 }
 crate::prim! {
+    /// `System.getrusage`: `RUsage`, sixteen `UInt64`s, the two times in milliseconds.
+    pub(crate) fn getrusage(rt, _w: Erased) -> Obj {
+        let mut u: uv_rusage_t = unsafe { std::mem::zeroed() };
+        let r = unsafe { uv_getrusage(&mut u) };
+        if r < 0 {
+            return uv_fail(r);
+        }
+        let ms = |t: &uv_timeval_t| t.tv_sec as u64 * 1000 + t.tv_usec as u64 / 1000;
+        let fields = [ms(&u.ru_utime), ms(&u.ru_stime), u.ru_maxrss, u.ru_ixrss, u.ru_idrss, u.ru_isrss, u.ru_minflt, u.ru_majflt, u.ru_nswap, u.ru_inblock, u.ru_oublock, u.ru_msgsnd, u.ru_msgrcv, u.ru_nsignals, u.ru_nvcsw, u.ru_nivcsw];
+        unsafe {
+            let o = alloc_ctor(0, 0, 128);
+            for (i, f) in fields.into_iter().enumerate() {
+                *(ctor_scalar(o, 0, 8 * i) as *mut u64) = f;
+            }
+            ok(o)
+        }
+    }
+}
+crate::prim! {
     pub(crate) fn free_memory(rt, _w: Erased) -> Obj {
         ok(box_u64(unsafe { uv_get_free_memory() }))
     }
