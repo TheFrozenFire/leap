@@ -12,6 +12,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
+open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
@@ -31,6 +32,14 @@ def flushInput (self2 : parse.Input) : parse.Input :=
       param_todo := (alloc.vec.Vec.new Std.U32)
       param_marked := (alloc.vec.Vec.new (Std.U32 × Std.U8)) }
 
+/-- The dependency-recording mode a read takes (`parse.rs:521-527`): on with no transaction, no queued
+job and no checked dependency. -/
+def readRecording (inp : parse.Input) : Result Bool :=
+  if core.option.Option.is_none inp.transaction then do
+    let b2 ← alloc.vec.Vec.is_empty alloc.alloc.Global inp.jobs
+    if b2 then alloc.vec.Vec.is_empty alloc.alloc.Global inp.dependencies else Result.ok false
+  else Result.ok false
+
 /-- A successful `read` without a size hint (`parse.rs:488-603`): the input had not failed and reads an export;
 `ingest::lines` accepted the stream from the input with deferred submission and recording `b` on, at least one
 line, and the flush of the last input succeeded. -/
@@ -38,7 +47,7 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
     (h : parse.Input.read inst inp input none = Result.ok (.Ok (), out)) :
     inp.transaction_failed = false ∧ inp.root = false ∧
     ∃ (doc : json.Document) (b : Bool) (c c₁ c₂ : ReadState),
-      json.Document.Insts.CoreDefaultDefault.default = Result.ok doc ∧
+      json.Document.Insts.CoreDefaultDefault.default = Result.ok doc ∧ readRecording inp = Result.ok b ∧
       ingest.linesT0read_innerclosure inst inst input (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) =
         Result.ok (.Ok (), c, c₁, c₂) ∧
       c.1 ≠ 0#u64 ∧ parse.Input.flush (flushInput c₁.2.1) = Result.ok (.Ok (), out) := by
@@ -81,7 +90,7 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
         cases Result.ok_injective hr1
         simp only [bind_ok] at hri
         obtain ⟨doc, hdoc, hri⟩ := bind_eq_ok hri
-        obtain ⟨b1, -, hri⟩ := bind_eq_ok hri
+        obtain ⟨b1, hb1, hri⟩ := bind_eq_ok hri
         obtain ⟨⟨rr, ⟨lines, i1, d1⟩, ⟨n2, self2, d2⟩, c₂⟩, hl, hri⟩ := bind_eq_ok hri
         simp only [Aeneas.Std.uncurry_apply_pair] at hri
         cases rr with
@@ -117,7 +126,7 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
             obtain ⟨rfl, rfl, rfl, rfl⟩ : t = self2.t ∧ im = self2.names ∧ im1 = self2.levels ∧ im2 = self2.exprs := by
               simpa using hst'
             simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hri
-            refine ⟨doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, hdoc, ?_, hc0, hri⟩
+            refine ⟨doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, hdoc, hb1, ?_, hc0, hri⟩
             rw [hroot] at hl
             exact hl
       · rw [hroot] at hr1
@@ -128,5 +137,44 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
         cases (Prod.mk.inj (Result.ok_injective hri)).1
 
 #print axioms read_ok
+
+/-- **NDJSON read soundness (`read_sound`).** A successful `read` without a size hint, from an input coupled
+to the logical target `T₀`, with the read invariant's physical facts (ingest index maps, closed dependency
+tables in either recording mode, no open mutual block), moves the logical world by a declaration stream to a
+target coupled to the read's result, given a trace of the stream's lines with the premises of each line's typed
+analogue and the flush as a typed `flush` step. The stream's lines are those `ingest::lines` feeds
+(`IngestLinesLaw`). -/
+theorem read_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
+    (streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)) (hLaw : IngestLinesLaw streamLines)
+    {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input} {input : T0} {T₀ : M1Target}
+    (hE₀ : EnvWF T₀.E)
+    (hRead : parse.Input.read inst inp input none = Result.ok (.Ok (), out))
+    (hC : M1InputCoupled inp T₀)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T₀.g T₀.K (T₀.toLogicalWorld inp hE₀))
+    (hT : IngestTablesOK inp) (hdc : ∀ b, DepClosed { inp with defer_submit := true, recording_deps := b })
+    (hcl : inp.clique = none)
+    (hTr : ∀ (b : Bool) (doc : json.Document), json.Document.Insts.CoreDefaultDefault.default = Result.ok doc →
+      readRecording inp = Result.ok b →
+      ∃ (s : ReadState) (T₁ T₂ : M1Target),
+        ReadTrace inst 0 (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) T₀ (streamLines inst input)
+          s T₁ ∧ Nonempty (M1EntryStep (flushInput s.2.1, T₁) (out, T₂))) :
+    ∃ (T₂ : M1Target) (hE₂ : EnvWF T₂.E),
+      Nonempty (Σ' tr : DeclStream (T₀.toCheckedWorld inp hE₀) (T₂.toCheckedWorld out hE₂),
+        DeclStream.AllStepOK (Metalean.StepOK Entry.SetSupported) tr) ∧
+      M1InputCoupled out T₂ ∧
+      WorldAgreesC (staticWorld out.t out.env out.context out.context.known) T₂.g T₂.K (T₂.toLogicalWorld out hE₂) := by
+  obtain ⟨-, -, doc, b, c, c₁, c₂, hdoc, hrec, hl, -, hflush⟩ := read_ok hRead
+  obtain ⟨s, T₁, T₂, htr, ⟨hstep⟩⟩ := hTr b doc hdoc hrec
+  obtain ⟨s', hrun, -, hc₁, -⟩ := hLaw inst input _ c c₁ c₂ hl
+  have hss := htr.run_eq hrun
+  subst hss
+  have hI₀ : ReadInv { inp with defer_submit := true, recording_deps := b } T₀ hE₀ :=
+    ⟨hC, hWA, hT, hdc b, rfl, hcl⟩
+  obtain ⟨hE₁, hI₁, ⟨⟨tr, htr'⟩⟩⟩ := htr.sound hbv hArc hI₀
+  obtain ⟨hC₁, hWA₁, -⟩ := hI₁
+  obtain ⟨hE₂, ⟨⟨st, hC₂, hst⟩⟩⟩ := hstep.toDeclStep hE₁ hC₁ hWA₁
+  refine ⟨T₂, hE₂, ⟨⟨.snoc tr st, .snoc htr' hst⟩⟩, hC₂, (declStream_worldAgreesC (.snoc tr st) hWA).2⟩
+
+#print axioms read_sound
 
 end Layered.Check
