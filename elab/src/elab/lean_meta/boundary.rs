@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, IoResult, Nat, Opt};
+use lean_rt::view::{Array, IoResult, List, Nat, Opt};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -1214,28 +1214,25 @@ pub(super) fn infer_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r).into_raw())
 }
 
+/// `inferConstType name us` in the caller's `MetaM` (`m`): the constant's type at the levels `us`, which must be as
+/// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
+fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    let core = m.csref.get_owned();
+    // SAFETY: `find_const_val_in` gives an `Option ConstantVal`, owned.
+    let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(super::env::find_const_val_in(rt, core.borrow().env().raw(), name.raw())?).cast() };
+    let Some(cv) = found.borrow().get() else {
+        return io_result(lean_throw(rt, "Leap.throwUnknownConst", &[name.raw() as u64], &m.words()[2..]));
+    };
+    if cv.level_params().iter().count() == us.iter().count() {
+        return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref.erase(), Erased);
+    }
+    io_result(lean_throw(rt, "Leap.throwIncorrectLevels", &[name.raw() as u64, us.raw() as u64], &m.words()))
+}
+/// `inferConstType` on the words `[name, us, ctx, sref, cctx, csref, world]` (borrowed).
 fn infer_const_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let found = super::env::find_const_val_in(rt, env, a[0] as O)?;
-    if !is_scalar(found) {
-        let cv = unsafe { ctor_get(found, 0) };
-        let (mut ps, mut us) = (unsafe { ctor_get(cv, 1) }, a[1] as O);
-        while !is_scalar(ps) && !is_scalar(us) {
-            unsafe { ps = ctor_get(ps, 1); us = ctor_get(us, 1); }
-        }
-        if is_scalar(ps) && is_scalar(us) {
-            let result = rt.call_borrowing(rt.host.fns.core_type_inst, &[cv as u64, a[1], a[5], a[6]]);
-            dec(found);
-            return result;
-        }
-        dec(found);
-    }
-    // `getConstVal` and `throwIncorrectNumberOfLevels`.
-    let unknown = is_scalar(found);
-    if unknown {
-        return lean_throw(rt, "Leap.throwUnknownConst", &[a[0]], &a[4..6]);
-    }
-    lean_throw(rt, "Leap.throwIncorrectLevels", &[a[0], a[1]], &a[2..6])
+    // SAFETY: `inferConstType`'s arguments, borrowed for the call.
+    let (name, us, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), MetaRefs::of_words(&a[2..6])) };
+    infer_const_type_of(rt, name, us, m).map(|o| o.into_raw() as u64)
 }
 pub(super) fn is_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
@@ -3564,8 +3561,10 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `inferConstType (c) (us)` in `MetaM`.
-    fn infer_const_type[C: Core](rt: H<C>, name: Obj, us: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, us.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], infer_const_type_in)
+    fn infer_const_type[C: Core](rt: H<C>) for lean_rt::overrides::MetaInferConstType => (name, us, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((name, us, ctx, sref, cctx, csref, w)); }
+        infer_const_type_of(rt, name.borrow(), us.borrow(), m)
     }
 }
 
@@ -3840,7 +3839,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
         ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
-        ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type::<C>()),
         ("Lean.Meta.synthInstance?", synth_instance::<C>()),
         ("Lean.Meta.synthInstanceCore?", synth_instance::<C>()),
         ("Lean.mkAppN", mk_app_n::<C>()),
@@ -3870,6 +3868,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaInferConstType>(infer_const_type::<C>);
     rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConst>(get_unfoldable_const::<C>);
     rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConstNoEx>(get_unfoldable_const_no_ex::<C>);
     rt.over_sig::<lean_rt::overrides::MetaWhnfCoreGo>(whnf_core_go::<C>);
