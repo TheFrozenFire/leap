@@ -847,31 +847,18 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
     leave(rt, m.sref.raw(), old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
-/// `whnf` on the words `[e, ctx, sref, cctx, csref, world]` (borrowed): the variants that change the context first.
-pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    // SAFETY: `whnf`'s arguments, borrowed for the call.
-    let (e, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), MetaRefs::of_words(&a[1..5])) };
-    whnf_of(rt, e, m).map(|o| o.into_raw() as u64)
-}
 
-/// `whnfD`, `whnfR` and `whnfI` change only the reader's transparency before calling `whnf`.
-fn whnf_fixed_in<C: Core, const MODE: u8>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let context = a[1] as O;
-    let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
-    if unsafe { *ctor_scalar(ctor_get(keyed, 0), 0, 9) } == MODE { return whnf_in(rt, a); }
-    let set = rt.host.fns.config_set_transparency;
-    let keyed = rt.call_borrowing(set, &[MODE as u64, keyed as u64])? as O;
-    let context = unsafe {
-        let copy = copy_ctor(context);
-        dec(ctor_get(copy, MCTX_CONFIG));
-        ctor_set(copy, MCTX_CONFIG, keyed);
-        copy
-    };
-    let mut args = a.to_vec();
-    args[1] = context as u64;
-    let result = whnf_in(rt, &args);
-    dec(context);
-    result
+/// `whnfD`, `whnfR` and `whnfI` (`MODE`, a transparency) change only the reader's transparency before calling `whnf`.
+fn whnf_fixed_of<C: Core, const MODE: u8>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    let keyed = m.ctx.keyed_config();
+    if keyed.config().transparency() == MODE {
+        return whnf_of(rt, e, m);
+    }
+    let keyed = lean_rt::calls::config_set_transparency(rt, MODE, keyed.to_owned())?;
+    let mut ctx = m.ctx.to_owned().into_mut();
+    ctx.set_keyed_config(keyed);
+    let ctx = ctx.into_obj();
+    whnf_of(rt, e, MetaRefs { ctx: ctx.borrow(), ..m })
 }
 
 /// `Core.checkSystem`'s common case; Lean constructs cancellation and timeout exceptions.
@@ -1060,79 +1047,63 @@ fn whnf_core_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
-/// `whnfEasyCases (e) (k)` and the Meta and Core contexts and states (all borrowed): binders, sorts, literals and
-/// unassigned metavariables as they are, through annotations, assigned metavariables and the let variables
-/// `zetaDelta` unfolds (recorded under `trackZetaDelta`), `k` on the rest.
-fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (k, meta_ctx, ms_ref) = (a[1] as O, a[2] as O, a[3] as O);
-    let mut e = a[0] as O;
+/// `whnfEasyCases e k` in the caller's `MetaM` (`m`): binders, sorts, literals and unassigned metavariables as they
+/// are, through annotations, assigned metavariables and the let variables `zetaDelta` unfolds (recorded under
+/// `trackZetaDelta`), `k` on the rest.
+fn whnf_easy_cases_of<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, k: Obj<Any>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    let done = |e| Ok(Obj::<IoResult<lean::Expr>>::ok(e));
+    let mut e = e;
     loop {
-        match unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt)? {
-            ExprView::Bvar(_) | ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => { inc(e); return ok(e); }
-            ExprView::Mdata(v) => e = v.expr(rt)?.raw(),
+        let next = match e.borrow().view(rt)? {
+            ExprView::Bvar(_) | ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => return done(e),
+            ExprView::Mdata(v) => v.expr(rt)?.to_owned(),
             ExprView::Fvar(v) => {
-                let id = v.fvar_id(rt)?.raw();
-                let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
-                let Some(decl) = local_decl(lctx, id)? else {
-                    return lean_throw(rt, "Leap.throwUnknownFVarId", &[id as u64], &a[4..6]);
+                let id = v.fvar_id(rt)?;
+                let Some(decl) = super::phm::id_value(m.ctx.lctx().fvar_id_to_decl(), id) else {
+                    return io_result(lean_throw(rt, "Leap.throwUnknownFVarId", &[id.raw() as u64], &m.words()[2..]));
                 };
-                // `LocalDecl.ldecl` with `nondep := false`; its kind after `nondep`.
-                if unsafe { tag(decl) } != 1 || unsafe { *ctor_scalar(decl, 5, 0) } != 0 {
-                    inc(e);
-                    return ok(e);
+                let lean::LocalDeclView::Ldecl(decl) = decl.view() else { return done(e) };
+                if decl.nondep() {
+                    return done(e);
                 }
                 // `LocalDecl.isImplementationDetail`: any kind but `default`.
-                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } != 0;
-                let zeta_delta = config_key(meta_ctx) >> 15 & 1 == 1;
-                if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, meta_ctx, id)? {
-                    inc(e);
-                    return ok(e);
+                let impl_detail = decl.kind() != 0;
+                let zeta_delta = m.ctx.keyed_config().key() >> 15 & 1 == 1;
+                if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, m.ctx, id)? {
+                    return done(e);
                 }
-                if unsafe { *ctor_scalar(meta_ctx, MCTX_OBJS, 0) } != 0 {
-                    add_zeta_delta_fvar(rt, ms_ref, id)?;
+                if m.ctx.track_zeta_delta() {
+                    add_zeta_delta_fvar_ids(rt, m.sref.raw(), Obj::array_of(std::iter::once(id.to_owned())))?;
                 }
-                e = unsafe { ctor_get(decl, 4) };
+                decl.value().to_owned()
             }
             ExprView::Mvar(v) => {
-                let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
-                let name = v.mvar_id(rt)?.raw();
-                let v = rt.call_borrowing(rt.host.fns.assignment_helpers[0], &[mctx as u64, name as u64])? as O;
-                if is_scalar(v) {
-                    inc(e);
-                    return ok(e);
+                let st = m.sref.get_owned();
+                let assigned = lean_rt::calls::get_expr_assignment(rt, st.borrow().mctx(), v.mvar_id(rt)?)?;
+                match assigned.borrow().get() {
+                    Some(value) => value.to_owned(),
+                    None => return done(e),
                 }
-                // The value stays alive with Lean's metavariable context, which holds it.
-                e = unsafe { ctor_get(v, 0) };
-                dec(v);
             }
             // Applications, constants, projections and lets.
             _ => {
-                for &o in &[k, e, meta_ctx, ms_ref, a[4] as O, a[5] as O] {
-                    inc(o);
-                }
-                return Ok(rt.apply(k, &[e, meta_ctx, ms_ref, a[4] as O, a[5] as O, bx(0)])? as u64);
+                let args = [e.erase(), m.ctx.to_owned().erase(), m.sref.to_owned().erase(), m.cctx.to_owned().erase(), m.csref.to_owned().erase(), Obj::scalar(0)];
+                return rt.apply_obj(k, args);
             }
-        }
+        };
+        e = next;
     }
 }
 
 /// Whether the free variable `id` is in the caller's `zetaDeltaSet` (all borrowed).
-fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> {
-    // SAFETY: the `Meta.Context` and the free variable's id Lean code passed, borrowed.
-    let (mctx, id) = unsafe { (Ref::from_raw(meta_ctx).cast::<lean::MetaContext>(), Ref::from_raw(id)) };
+fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetaContext>, id: Ref<'_, lean::FVarId>) -> R<bool> {
     if mctx.zeta_delta_set().is_scalar() {
         return Ok(false);
     }
     let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
-    Ok(ids.borrow().iter().any(|x| lean_rt::name::name_eq(x.erase(), id)))
+    Ok(ids.borrow().iter().any(|x| lean_rt::name::name_eq(x.erase(), id.erase())))
 }
 
-/// Lean's `addZetaDeltaFVarId` on the Meta state reference `ms_ref` (borrowed; `id` borrowed).
-fn add_zeta_delta_fvar<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, id: O) -> R<()> {
-    // SAFETY: the free variable's id, a name, borrowed.
-    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
-    add_zeta_delta_fvar_ids(rt, ms_ref, Obj::array_of(std::iter::once(id)))
-}
 /// `Meta.State.zetaDeltaFVarIds` of the state `ms_ref` (borrowed) extended by `ids` (`Leap.addZetaDeltaFVarIds`).
 fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, ids: Obj<Array<lean::Name>>) -> R<()> {
     lent_cell::<lean::MetaState>(ms_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::add_zeta_delta_fvar_ids(rt, st, ids.borrow())?, ())))
@@ -2784,11 +2755,11 @@ fn term_registry_in<C: Core, T>(
 
 /// A registration of Lean code (`registerMVarErrorInfo`, `registerMVarArgName`, `registerLevelMVarErrorInfo`, each
 /// variant of which passes the term state `ts_ref`) in that term state's registries.
-fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: O, make: impl FnOnce(&mut Rt<H<C>>) -> R<super::LeanRegistration>) -> R<u64> {
-    with_term_state(rt, ts_ref, |rt| {
+fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: Ref<'_>, make: impl FnOnce(&mut Rt<H<C>>) -> R<super::LeanRegistration>) -> R<Obj<IoResult<Any>>> {
+    with_term_state(rt, ts_ref.raw(), |rt| {
         let registration = make(rt)?;
         rt.elab().push_lean_registration(registration);
-        ok(bx(0))
+        Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
     })
 }
 
@@ -3398,9 +3369,29 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `whnfD`, `whnfR` and `whnfI` (e) in `MetaM`.
-    fn whnf_fixed[C: Core, const MODE: u8](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[e.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], whnf_fixed_in::<C, MODE>)
+    /// `whnfD (e)` in `MetaM`.
+    fn whnf_d[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfD => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        whnf_fixed_of::<C, 1>(rt, e.borrow(), m)
+    }
+}
+
+lean_rt::prim! {
+    /// `whnfR (e)` in `MetaM`.
+    fn whnf_r[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfR => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        whnf_fixed_of::<C, 2>(rt, e.borrow(), m)
+    }
+}
+
+lean_rt::prim! {
+    /// `whnfI (e)` in `MetaM`.
+    fn whnf_i[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfI => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        whnf_fixed_of::<C, 3>(rt, e.borrow(), m)
     }
 }
 
@@ -3442,8 +3433,10 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `whnfEasyCases (e) (k)` in `MetaM`.
-    fn whnf_easy_cases[C: Core](rt: H<C>, e: Obj, k: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[e.borrow().raw() as u64, k.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], whnf_easy_cases_in)
+    fn whnf_easy_cases[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfEasyCases => (e, k, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((e, k, ctx, sref, cctx, csref, w)); }
+        whnf_easy_cases_of(rt, e, k, m)
     }
 }
 
@@ -3653,43 +3646,43 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Term.registerMVarErrorInfo (info)` in `TermElabM`.
-    fn register_mvar_error_info[C: Core](rt: H<C>, info: Obj<TermMVarErrorInfo>, _tctx: Ref, tsref: Ref, _ctx: Ref, _sref: Ref, _cctx: Ref, _csref: Ref, _w: Erased) -> Obj {
-        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::mvar_error(rt, info.borrow())))
+    fn register_mvar_error_info[C: Core](rt: H<C>) for lean_rt::overrides::TermRegisterMVarErrorInfo => (info, _tctx, tsref, _ctx, _sref, _cctx, _csref, _w) -> Obj<IoResult<Any>> {
+        register_in(rt, tsref.erase(), |rt| super::LeanRegistration::mvar_error(rt, info.borrow()))
     }
 }
 
 lean_rt::prim! {
     /// `Term.registerMVarErrorInfo._redArg (info) (tsref : @&)`.
-    fn register_mvar_error_info_red[C: Core](rt: H<C>, info: Obj<TermMVarErrorInfo>, tsref: Ref, _w: Erased) -> Obj {
-        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::mvar_error(rt, info.borrow())))
+    fn register_mvar_error_info_red[C: Core](rt: H<C>) for lean_rt::overrides::TermRegisterMVarErrorInfoRedArg => (info, tsref, _w) -> Obj<IoResult<Any>> {
+        register_in(rt, tsref.erase(), |rt| super::LeanRegistration::mvar_error(rt, info.borrow()))
     }
 }
 
 lean_rt::prim! {
     /// `Term.registerMVarArgName (mvarId) (argName)` in `TermElabM`.
-    fn register_mvar_arg_name[C: Core](rt: H<C>, id: Obj<lean::MVarId>, name: Obj<lean::Name>, _tctx: Ref, tsref: Ref, _ctx: Ref, _sref: Ref, _cctx: Ref, _csref: Ref, _w: Erased) -> Obj {
-        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::arg_name(rt, id.borrow(), name.borrow())))
+    fn register_mvar_arg_name[C: Core](rt: H<C>) for lean_rt::overrides::TermRegisterMVarArgName => (id, name, _tctx, tsref, _ctx, _sref, _cctx, _csref, _w) -> Obj<IoResult<Any>> {
+        register_in(rt, tsref.erase(), |rt| super::LeanRegistration::arg_name(rt, id.borrow(), name.borrow()))
     }
 }
 
 lean_rt::prim! {
     /// `Term.registerMVarArgName._redArg (mvarId) (argName) (tsref : @&)`.
-    fn register_mvar_arg_name_red[C: Core](rt: H<C>, id: Obj<lean::MVarId>, name: Obj<lean::Name>, tsref: Ref, _w: Erased) -> Obj {
-        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::arg_name(rt, id.borrow(), name.borrow())))
+    fn register_mvar_arg_name_red[C: Core](rt: H<C>) for lean_rt::overrides::TermRegisterMVarArgNameRedArg => (id, name, tsref, _w) -> Obj<IoResult<Any>> {
+        register_in(rt, tsref.erase(), |rt| super::LeanRegistration::arg_name(rt, id.borrow(), name.borrow()))
     }
 }
 
 lean_rt::prim! {
     /// `Term.registerLevelMVarErrorInfo (info)` in `TermElabM`.
-    fn register_level_mvar_error_info[C: Core](rt: H<C>, info: Obj<TermLevelMVarErrorInfo>, _tctx: Ref, tsref: Ref, _ctx: Ref, _sref: Ref, _cctx: Ref, _csref: Ref, _w: Erased) -> Obj {
-        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::level(rt, info.borrow())))
+    fn register_level_mvar_error_info[C: Core](rt: H<C>) for lean_rt::overrides::TermRegisterLevelMVarErrorInfo => (info, _tctx, tsref, _ctx, _sref, _cctx, _csref, _w) -> Obj<IoResult<Any>> {
+        register_in(rt, tsref.erase(), |rt| super::LeanRegistration::level(rt, info.borrow()))
     }
 }
 
 lean_rt::prim! {
     /// `Term.registerLevelMVarErrorInfo._redArg (info) (tsref : @&)`.
-    fn register_level_mvar_error_info_red[C: Core](rt: H<C>, info: Obj<TermLevelMVarErrorInfo>, tsref: Ref, _w: Erased) -> Obj {
-        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::level(rt, info.borrow())))
+    fn register_level_mvar_error_info_red[C: Core](rt: H<C>) for lean_rt::overrides::TermRegisterLevelMVarErrorInfoRedArg => (info, tsref, _w) -> Obj<IoResult<Any>> {
+        register_in(rt, tsref.erase(), |rt| super::LeanRegistration::level(rt, info.borrow()))
     }
 }
 
@@ -3773,10 +3766,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Elab.Term.SavedState.restore", term_saved_state_restore, Own::Borrow);
     terms::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
-        ("Lean.Meta.whnfD", whnf_fixed::<C, 1>()),
-        ("Lean.Meta.whnfR", whnf_fixed::<C, 2>()),
-        ("Lean.Meta.whnfI", whnf_fixed::<C, 3>()),
-        ("Lean.Meta.whnfEasyCases", whnf_easy_cases::<C>()),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
         ("Leap.keptFrameOptions", frame_options::<C>()),
         ("Leap.keptKeyedConfig", keyed_config::<C>()),
@@ -3797,13 +3786,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),
         ("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault", synthesize_using_default::<C>()),
-        ("Lean.Elab.Term.registerMVarErrorInfo", register_mvar_error_info::<C>()),
-        ("Lean.Elab.Term.registerMVarErrorInfo._redArg", register_mvar_error_info_red::<C>()),
-        ("Lean.Elab.Term.registerMVarArgName", register_mvar_arg_name::<C>()),
-        ("Lean.Elab.Term.registerMVarArgName._redArg", register_mvar_arg_name_red::<C>()),
         ("Lean.Elab.Term.logUnassignedUsingErrorInfos", log_unassigned_using_error_infos::<C>()),
-        ("Lean.Elab.Term.registerLevelMVarErrorInfo", register_level_mvar_error_info::<C>()),
-        ("Lean.Elab.Term.registerLevelMVarErrorInfo._redArg", register_level_mvar_error_info_red::<C>()),
         ("Lean.Elab.Term.logUnassignedLevelMVarsUsingErrorInfos", log_unassigned_levels::<C>()),
         ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars::<C>()),
         ("Lean.Meta.mkForallFVars", mk_forall_fvars::<C>()),
@@ -3825,6 +3808,16 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::MkAppN>(mk_app_n::<C>);
     rt.over_sig::<lean_rt::overrides::MetaMkAppM>(mk_app_m::<C>);
     rt.over_sig::<lean_rt::overrides::MetaMkAppMTerm>(mk_app_m_term::<C>);
+    rt.over_sig::<lean_rt::overrides::TermRegisterMVarErrorInfo>(register_mvar_error_info::<C>);
+    rt.over_sig::<lean_rt::overrides::TermRegisterMVarErrorInfoRedArg>(register_mvar_error_info_red::<C>);
+    rt.over_sig::<lean_rt::overrides::TermRegisterMVarArgName>(register_mvar_arg_name::<C>);
+    rt.over_sig::<lean_rt::overrides::TermRegisterMVarArgNameRedArg>(register_mvar_arg_name_red::<C>);
+    rt.over_sig::<lean_rt::overrides::TermRegisterLevelMVarErrorInfo>(register_level_mvar_error_info::<C>);
+    rt.over_sig::<lean_rt::overrides::TermRegisterLevelMVarErrorInfoRedArg>(register_level_mvar_error_info_red::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaWhnfD>(whnf_d::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaWhnfR>(whnf_r::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaWhnfI>(whnf_i::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaWhnfEasyCases>(whnf_easy_cases::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
@@ -3939,8 +3932,13 @@ mod expression_tests {
                 let set = rt.host.fns.config_set_transparency;
                 let keyed = rt.call_borrowing(set, &[mode, keyed as u64]).unwrap() as O;
                 let ctx = unsafe { let c = copy_ctor(context); dec(ctor_get(c, MCTX_CONFIG)); ctor_set(c, MCTX_CONFIG, keyed); c };
-                for (name, handler) in [("Lean.Meta.whnfD", whnf_fixed_in::<Native, 1> as Prim<H<Native>>),
-                    ("Lean.Meta.whnfR", whnf_fixed_in::<Native, 2>), ("Lean.Meta.whnfI", whnf_fixed_in::<Native, 3>)] {
+                fn fixed<const MODE: u8>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
+                    // SAFETY: `whnf`'s arguments, borrowed for the call.
+                    let (e, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), MetaRefs::of_words(&a[1..5])) };
+                    whnf_fixed_of::<Native, MODE>(rt, e, m).map(|o| o.into_raw() as u64)
+                }
+                for (name, handler) in [("Lean.Meta.whnfD", fixed::<1> as Prim<H<Native>>),
+                    ("Lean.Meta.whnfR", fixed::<2>), ("Lean.Meta.whnfI", fixed::<3>)] {
                     let f = super::super::fun(rt, name);
                     for term in [prop, identity, beta] {
                         let term = expr(&mut rt.host, term).into_raw();
