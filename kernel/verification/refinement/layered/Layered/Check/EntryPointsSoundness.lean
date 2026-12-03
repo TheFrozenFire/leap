@@ -392,7 +392,7 @@ theorem cache_has_of_empty {c : verified_cache.Cache} (he : c.data.contents.entr
   obtain ⟨k, _, hl⟩ := hc
   simp [KernelModel.FiniteMap.lookup, he] at hl
 
-private theorem terms_new_invariants {t : term.Terms}
+theorem terms_new_invariants {t : term.Terms}
     (ht : term.Terms.new = Result.ok t) :
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
     (∀ k, arenaCell t.scope.nodes k = none) ∧
