@@ -374,10 +374,11 @@ theorem ReadPhys.expr_record {inp inp' : parse.Input} {rows : U32 → Option env
 
 /-- The ingest index maps stay valid over an input with the same maps, whose name keys, nodes and levels
 extend. -/
-theorem IngestTablesOK.transfer {a b : parse.Input} (hT : IngestTablesOK a) (hm : MapsKeep b a)
+theorem IngestTablesOK.transfer {a b : parse.Input} (hT : IngestTablesOK a)
+    (hm : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
     (hK : ArenaExtends a.env.name_keys b.env.name_keys) (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
     (hxL : ArenaExtends a.t.u.levels b.t.u.levels) : IngestTablesOK b := by
-  obtain ⟨hn, hl, hx, -⟩ := hm
+  obtain ⟨hn, hl, hx⟩ := hm
   refine ⟨?_, ?_, ?_⟩
   · rw [hn]; exact hT.1.mono fun _ h => NameOK.mono hK h
   · rw [hl]; exact hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, hxL _ _ hc⟩
@@ -432,7 +433,7 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
   rw [htM] at hEM
   refine ⟨d1, hn1, hty1, hk1, ⟨by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
     by rw [henv']; exact hntM, by rw [ht', henv', hctx']; exact hEM,
-    hT.transfer hmaps (by rw [henv', hnkM]; exact ArenaExtends.refl _) (by rw [ht']; exact ArenaExtends.refl _)
+    hT.transfer ⟨hmaps.1, hmaps.2.1, hmaps.2.2.1⟩ (by rw [henv', hnkM]; exact ArenaExtends.refl _) (by rw [ht']; exact ArenaExtends.refl _)
       (by rw [ht']; exact ArenaExtends.refl _)⟩,
     by rw [hctx']; exact hliveM, by rw [henv', hctx']; exact hknM, by unfold NoLocalViews; rw [hvw']; exact hloc,
     hdc', hmk, by rw [heq, hdefM]; exact hdefer, by rw [ht']; exact ArenaExtends.refl _,
@@ -466,7 +467,7 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
   have hdef' : inp'.defer_submit = true := by rw [heq]; exact hcore.2.2.2.1.trans hdefer
   refine ⟨d1, hn1, hty1, hk1, ⟨hok', hlw', hinst', hnt.congr hnm hmap hkeys hint,
     by rw [hctx']; exact hE'.grow hxN hlw.mem hlw'.mem hxL,
-    hT.transfer hmaps (by rw [hkeys]; exact ArenaExtends.refl _) hxN hxL⟩,
+    hT.transfer ⟨hmaps.1, hmaps.2.1, hmaps.2.2.1⟩ (by rw [hkeys]; exact ArenaExtends.refl _) hxN hxL⟩,
     by rw [hctx']; exact hlive, fun slot text hs => ?_, by unfold NoLocalViews; rw [hvw']; exact hloc,
     hdc', hmk, hdef', hxN, hxL, by rw [hkeys]; exact ArenaExtends.refl _, hmaps⟩
   rw [hctx'] at hs ⊢
@@ -522,7 +523,8 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
     {written : alloc.vec.Vec U32} {e1 : env.Environment} {t : term.Terms} {rows1 rows2 : U32 → Option env.Decl}
     (hp1 : ReadPhys self1 rows1) (hok2 : StoreOK self2.t.u.levels self2.t.scope)
     (hlw2 : LevelArenaWF self2.t.u.levels) (hnt2 : NameTablesOK self2.env)
-    (hE2 : EnvOK self2.t self2.env self2.context rows2) (hm2 : MapsKeep self2 self1)
+    (hE2 : EnvOK self2.t self2.env self2.context rows2)
+    (hm2 : self2.names = self1.names ∧ self2.levels = self1.levels ∧ self2.exprs = self1.exprs)
     (hxN : ArenaExtends self1.t.scope.nodes self2.t.scope.nodes)
     (hxL : ArenaExtends self1.t.u.levels self2.t.u.levels)
     (hxK : ArenaExtends self1.env.name_keys self2.env.name_keys)
@@ -606,7 +608,8 @@ deferred submission. -/
 def ArmPost (inp inp' : parse.Input) : Prop :=
   ∃ rows2 : U32 → Option env.Decl,
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-    NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env inp'.context rows2 ∧ MapsKeep inp' inp ∧
+    NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env inp'.context rows2 ∧
+    (inp'.names = inp.names ∧ inp'.levels = inp.levels ∧ inp'.exprs = inp.exprs) ∧
     ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
     ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ RowsIn inp.t.scope.nodes rows2 ∧
     DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
@@ -622,7 +625,7 @@ theorem InstallPost.armPost {inp inp' : parse.Input} {rows : U32 → Option env.
     ArmPost inp inp' := by
   obtain ⟨d1, -, hty1, hk1, ⟨hok, hlw, hinst, hnt, hE, -⟩, hlive, hkn, hloc, hdc, hmk, hdef, hxN, hxL, hxK, hmaps⟩ :=
     hpost
-  refine ⟨_, hok, hlw, hinst, hnt, hE, hmaps, hxN, hxL, hxK,
+  refine ⟨_, hok, hlw, hinst, hnt, hE, ⟨hmaps.1, hmaps.2.1, hmaps.2.2.1⟩, hxN, hxL, hxK,
     hp.2.2.2.2.1.rowsIn.update (by rw [hty1]; exact hty) (fun val hints hk => hval val hints (hk1 ▸ hk))
       (fun np ni nm nmin rules k ind hk => hrec np ni nm nmin rules k ind (hk1 ▸ hk)),
     hdc, hmk, hlive, hkn, hloc, hdef⟩
