@@ -38,11 +38,25 @@ theorem declared_mono {pre post : parse.Input} {ctx ctx' : synthetic.Context} {r
   obtain ⟨d, hd⟩ := h
   exact ⟨d, (env_get_rows hE'.table n d).mpr (hsub n d ((env_get_rows hE.table n d).mp hd))⟩
 
+theorem TermClosed.of_cells {t t' : term.Terms} {e : U32} (h : TermClosed t e)
+    (hc : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) : TermClosed t' e := by
+  unfold TermClosed at h ⊢; rw [hc]; exact h
+
+theorem CliqueOK.grow {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
+    (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) : CliqueOK b := fun m hm => by
+  rw [hcl] at hm
+  exact ⟨termClosed_mono (h m hm).1 hx, termClosed_mono (h m hm).2 hx⟩
+
+theorem CliqueOK.of_cells {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
+    (hc : arenaCell b.t.scope.nodes = arenaCell a.t.scope.nodes) : CliqueOK b := fun m hm => by
+  rw [hcl] at hm
+  exact ⟨(h m hm).1.of_cells hc, (h m hm).2.of_cells hc⟩
+
 /-- The invariant of the input while a stream is read, coupled to the logical target `T`. -/
 def ReadInv (inp : parse.Input) (T : M1Target) (hE : EnvWF T.E) : Prop :=
   M1InputCoupled inp T ∧
     WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K (T.toLogicalWorld inp hE) ∧
-    IngestTablesOK inp ∧ DepClosed inp ∧ inp.defer_submit = true ∧ inp.clique = none
+    IngestTablesOK inp ∧ DepClosed inp ∧ inp.defer_submit = true ∧ CliqueOK inp
 
 /-- The premises of a builder step of the typed path (`strName`, `numName`): native authorization is
 unchanged, also for the contexts of the pooled stores. -/
@@ -71,7 +85,7 @@ theorem readInv_builder {pre post : parse.Input} {T : M1Target} {hE₀ : EnvWF T
   have hcur' : post.views.current = none := by rw [hfr.2.2.1]; exact hcur
   refine ⟨hC', hWA', hT', DepClosed.grow hdc hok hxN
     (declared_mono hcur hcur' hE (hE' rows hE) (fun _ _ h => h)) hdk.1 hdk.2.2 hdk.2.1,
-    by rw [hdef]; exact hdefer, by rw [hcl]; exact hclq⟩
+    by rw [hdef]; exact hdefer, hclq.grow hcl hxN⟩
 
 theorem readInv_fast_line {pre post : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E} {line : Slice U8}
     {o : Option Usize} (hI : ReadInv pre T hE₀) (h : parse.Input.fast_line pre line = Result.ok (o, post))
@@ -146,7 +160,8 @@ theorem readInv_declaration (hbv : BuiltinsValidateFrame) {pre mid : parse.Input
       (mid.context = pre.context ∨ pre.generations.val < mid.context.generation.val) ∧
       (∀ j ∈ mid.jobs.val, j ∈ pre.jobs.val ∨ j.context = mid.context) ∧
       ArenaExtends pre.env.names mid.env.names ∧
-      (∀ n d, env.Environment.get pre.env n = Result.ok (.Ok d) → env.Environment.get mid.env n = Result.ok (.Ok d)) := by
+      (∀ n d, env.Environment.get pre.env n = Result.ok (.Ok d) → env.Environment.get mid.env n = Result.ok (.Ok d)) ∧
+      mid.clique = pre.clique := by
   obtain ⟨hC, hWA, hT, hdc, hdefer, hclq⟩ := hI
   have hC0 := hC
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, hknOK, -, hloc, -⟩ := hC0
@@ -160,7 +175,7 @@ theorem readInv_declaration (hbv : BuiltinsValidateFrame) {pre mid : parse.Input
       · rw [hO] at hk; cases hk)
     (fun np ni nm nmin rules k ind hk => by
       rcases hKind with hA | ⟨x, hints', hD, hvx⟩ | hO <;> rw [‹d.kind = _›] at hk <;> cases hk)
-  obtain ⟨d1, -, -, -, ⟨-, -, -, -, -, hT'⟩, -, -, -, hdc', -, hdef', -, -, -, hmaps⟩ := hpost
+  obtain ⟨d1, -, -, -, ⟨-, -, -, -, -, hT'⟩, -, -, -, hdc', -, hdef', hxN, -, -, hmaps⟩ := hpost
   unfold parse.Input.declaration at h
   have hcoup : M1InputCoupled mid { T with g := g₁ } ∧
       WorldAgreesC (staticWorld mid.t mid.env mid.context mid.context.known) g₁ T.K
@@ -176,7 +191,8 @@ theorem readInv_declaration (hbv : BuiltinsValidateFrame) {pre mid : parse.Input
         cases hu : d.unsafe_ <;> cases hpa : d.«partial» <;> simp_all
       exact coupled_install_unsafe hbv hC hWA hu hKind hNamed h hP
   obtain ⟨hC', hWA', hfr⟩ := hcoup
-  exact ⟨⟨hC', hWA', hT', hdc', hdef', by rw [hmaps.2.2.2.1]; exact hclq⟩, harm, hfr⟩
+  exact ⟨⟨hC', hWA', hT', hdc', hdef', hclq.grow hmaps.2.2.2.1 hxN⟩, harm, hfr.1, hfr.2.1, hfr.2.2.1, hfr.2.2.2.1,
+    hfr.2.2.2.2.1, hfr.2.2.2.2.2, hmaps.2.2.2.1⟩
 
 #print axioms readInv_declaration
 
@@ -215,7 +231,7 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     ConstDecl.facts (inp := { pre with env := { pre.env with written := wl } }) hT
       (show NoLocalViews _ from hloc).visible hnt hcd
   obtain ⟨⟨hCm, hWAm, -, -, -, hclm⟩, ⟨rows2, hok2, hlw2, -, hnt2, hE2, hm2, hxN, hxL, hxK, hR, hdc2, hmk, -, -, -,
-    hdef2⟩, hst, hgen, hctx, hjb, hxNm, hsub⟩ :=
+    hdef2⟩, hst, hgen, hctx, hjb, hxNm, hsub, hclE⟩ :=
     readInv_declaration hbv hIw hjobs hKind hnamed hty hval hdecl hP
   have hn := checkpoint_nodes hck
   have hmb2 := hmk (DepClosed.marksBelow hok.terms.nodesWF hdc)
@@ -240,7 +256,7 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     (fun n d h => hsub n d (by rw [env_get_congr rfl rfl rfl]; exact h)) hst hgen hctx hjb
     (fun s hs hg ctx hl hsg m hm => hP.2.2.2.2.2 s hs hg ctx hl hsg m
       ((authorizedEnvCongr pre.t pre.env { pre.env with written := wl } ctx m rfl rfl rfl rfl rfl rfl).mpr hm))
-  exact ⟨hCp, hWAp, hphys.1.2.2.2.2.2, hphys.2.1, hdef2, hclm⟩
+  exact ⟨hCp, hWAp, hphys.1.2.2.2.2.2, hphys.2.1, hdef2, hclq.of_cells hclE (funext hcells)⟩
 
 #print axioms readInv_const_record
 
@@ -366,7 +382,8 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
       rw [hOm.maps.2.2.1]
       exact hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, by rw [hcellsF]; exact hraw, h0⟩⟩
   have hdef' : mid.defer_submit = true := hOm.2.2.2.2.2.2.2.2.2.2.2.2.2.trans hdefer
-  have hcl' : mid.clique = none := hOm.2.2.2.2.2.2.2.2.2.2.2.2.1.trans hclq
+  have hcl' : CliqueOK { mid with t := t, env := { mid.env with written := none } } :=
+    hclq.of_cells hOm.2.2.2.2.2.2.2.2.2.2.2.2.1 hcellsF
   refine ⟨hE₁, ⟨hCp, hWAp, hTp, hdc', hdef', hcl'⟩,
     ⟨⟨⟨st.stepPre, st.preEq, fun h => (hrw' (st.preserves (by dsimp only [M1Target.toCheckedWorld] at h ⊢; rw [hW]; exact h))).2⟩, hst⟩⟩⟩
 

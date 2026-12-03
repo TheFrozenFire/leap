@@ -169,7 +169,7 @@ theorem read_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
   have hss := htr.run_eq hrun
   subst hss
   have hI₀ : ReadInv { inp with defer_submit := true, recording_deps := b } T₀ hE₀ :=
-    ⟨hC, hWA, hT, hdc b, rfl, hcl⟩
+    ⟨hC, hWA, hT, hdc b, rfl, fun m hm => by simp [cliqueDefs, hcl] at hm⟩
   obtain ⟨hE₁, hI₁, ⟨⟨tr, htr'⟩⟩⟩ := htr.sound hbv hArc hI₀
   obtain ⟨hC₁, hWA₁, -⟩ := hI₁
   obtain ⟨hE₂, ⟨⟨st, hC₂, hst⟩⟩⟩ := hstep.toDeclStep hE₁ hC₁ hWA₁
