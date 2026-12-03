@@ -259,7 +259,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
                 simpa [bne_iff_ne] using hne
               have ⟨sl0, hsl0, hfor0⟩ := hlvls
               have hslEq : sl = sl0 := by
-                obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+                obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
                 unfold nbe.View.levels at hsl
                 simp only [lift, bind_ok] at hsl
                 have hg := vec_index_usize_eq hsl

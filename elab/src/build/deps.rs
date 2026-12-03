@@ -122,7 +122,7 @@ impl DependencySet {
             let a = &module.open();
             std::fs::write(e.join(format!("{k}.bin")), section(a, Section::Constants)).expect("write constants");
             std::fs::write(m.join(format!("{k}.jsonl")), section(a, Section::Records)).expect("write records");
-            let data: serde_json::Value = serde_json::from_slice(section(a, Section::Module)).expect("module data");
+            let data: serde_json::Value = crate::json::from_slice_deep(section(a, Section::Module)).expect("module data");
             writeln!(visibility, "{}", data["visibility"]).expect("write dependency visibility");
         }
         visibility.flush().expect("write dependency visibility");
@@ -137,7 +137,7 @@ impl DependencySet {
         let renaming = self.renaming(&mut crate::name::Names::new());
         let head = std::fs::read_to_string(self.dir.join("head.jsonl")).expect("the set's head.jsonl");
         let head: String = head.lines().filter(|l| !l.is_empty())
-            .map(|l| renaming.apply(serde_json::from_str(l).expect("a head.jsonl record")).to_string() + "\n").collect();
+            .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n").collect();
         std::fs::write(m.join("head.jsonl"), head).expect("write head.jsonl");
         (e, m)
     }
@@ -147,8 +147,39 @@ impl DependencySet {
     pub(crate) fn module_data(&self) -> Vec<SetModuleData> {
         self.modules.iter().map(|module| {
             let a = module.open();
-            serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
+            crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
         }).collect()
+    }
+
+    /// Read `Section::Module` once in parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning
+    /// `SetModuleData`, the raw `visibility` JSON line, and `partial_axioms` for each module in build order.
+    pub(crate) fn snapshot_module_data(&self) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            renames: Vec<(serde_json::Value, serde_json::Value)>,
+            recursion: serde_json::Value,
+            visibility: serde_json::Value,
+            #[serde(default)]
+            partial_axioms: Vec<serde_json::Value>,
+        }
+        let rows = super::par::map(&self.modules, |module| {
+            let a = module.open();
+            let raw: Raw = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
+                .expect("module data");
+            let is_module = raw.visibility["module"].as_bool().expect("module visibility flag");
+            let vis_line = raw.visibility.to_string();
+            let set_data = SetModuleData { renames: raw.renames, recursion: raw.recursion, visibility: SetVisibility { module: is_module } };
+            (set_data, vis_line, raw.partial_axioms)
+        });
+        let mut set_data = Vec::with_capacity(rows.len());
+        let mut visibility = Vec::with_capacity(rows.len());
+        let mut partial_axioms = Vec::with_capacity(rows.len());
+        for (d, v, p) in rows {
+            set_data.push(d);
+            visibility.push(v);
+            partial_axioms.push(p);
+        }
+        (set_data, visibility, partial_axioms)
     }
 
     /// The renaming of stock's auxiliary declarations to the set's modules' own ([`renames`]).
@@ -161,7 +192,7 @@ impl DependencySet {
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
         self.modules.iter().map(|module| {
             let a = module.open();
-            let data: ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
+            let data: ModuleData = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
             let entries = data.parser.as_array().expect("parser entries").iter()
                 .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
             (a.header.module.clone(), crate::parse::state::Module { imports: data.imports, entries })
@@ -328,4 +359,38 @@ impl SetModuleData {
 /// terms and records of the modules over the set) names stock's.
 pub(crate) fn renames(data: &[SetModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
     data.iter().map(|d| d.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()).collect()
+}
+
+pub(super) fn is_toolchain_module(name: &str) -> bool {
+    matches!(name, "Init" | "Std" | "Lean" | "Lake")
+        || name.starts_with("Init.")
+        || name.starts_with("Std.")
+        || name.starts_with("Lean.")
+        || name.starts_with("Lake.")
+}
+
+/// Find the largest non-toolchain prefix length `i` (after `Lean`) where a subsequent module was
+/// built over `modules[..i]` (its `base` equals the BLAKE3 hash of `0..i`), stopping at
+/// `stop_at` (inclusive of checking `stop_at`'s own `base`, if provided).
+pub(super) fn find_base_split<'a>(
+    modules: impl IntoIterator<Item = (&'a str, Hash, Hash)>,
+    stop_at: Option<&str>,
+) -> Option<usize> {
+    let mut split: Option<usize> = None;
+    let mut seen_lean = false;
+    let mut hasher = blake3::Hasher::new();
+    for (i, (module, hash, base)) in modules.into_iter().enumerate() {
+        let prefix_hash: Hash = *hasher.finalize().as_bytes();
+        if i > 0 && seen_lean && !is_toolchain_module(module) && base == prefix_hash {
+            split = Some(i);
+        }
+        if stop_at.is_some_and(|t| module == t) {
+            break;
+        }
+        if module == "Lean" {
+            seen_lean = true;
+        }
+        hasher.update(&hash);
+    }
+    split
 }

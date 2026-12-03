@@ -1356,7 +1356,7 @@ theorem view_env_agree_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
         | inr _ => exact .inl rfl
         | inl r => cases Result.ok_injective h; exact .inr rfl
       rw [hvwFields.1, hvwFields.2.1, hvwFields.2.2.2.2.1, hvwFields.2.2.2.2.2.1,
-        hvwFields.2.2.2.2.2.2.2] at hs1
+        hvwFields.2.2.2.2.2.2] at hs1
       have hlp1 := fun {σ1' σ2'} (hr1' : EnvRep (EngineRd en) i3 σ1') (hr2' : EnvRep (EngineRd en) i4 σ2') =>
         env_agree_loop1_spec hvw hinv.cache.envChain hr1' hr2' hs1 hs1Ok
       split at hs
@@ -2016,7 +2016,7 @@ theorem view_nat_zero_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View} {v : nbe.V
             | some z =>
               rw [hkz] at h; simp only [ok.injEq] at h
               congr 1; exact of_decide_eq_true h
-          rw [hvwF.2.2.2.2.2.2.2, hinv.world.known] at hkn
+          rw [hvwF.2.2.2.2.2.2, hinv.world.known] at hkn
           cases hr with
           | neutral hslot hh hspR =>
             rw [hsv] at hslot; cases hslot
@@ -2086,7 +2086,7 @@ theorem Inv.of_nat_predecessor {W G Δ} {en en' : nbe.Engine} {vw : nbe.View}
             | none => rw [hks] at hb; simp at hb
             | some s =>
               rw [hks] at hb; simp only [ok.injEq] at hb
-              rw [hvwF.2.2.2.2.2.2.2, hinv.world.known] at hks
+              rw [hvwF.2.2.2.2.2.2, hinv.world.known] at hks
               rw [hks]; congr 1; exact of_decide_eq_true hb
           obtain ⟨sl, hsl, hpred⟩ := bind_eq_ok hpred
           obtain ⟨v3, hv3, hpred⟩ := bind_eq_ok hpred

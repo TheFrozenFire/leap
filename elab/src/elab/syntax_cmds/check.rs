@@ -65,7 +65,7 @@ impl Host for Checker<'_> {
         if self.hidden.contains(&n) {
             return None;
         }
-        self.e.m.env.get(n)
+        self.e.m.env.get(&self.e.m.st, n)
     }
     fn finish_syntax(&mut self, out: &mut Out) -> R<()> {
         for (c, _) in &out.consts {
@@ -178,7 +178,7 @@ fn module_consts(e: &mut Elab<crate::meta::Meta>, lo: usize, hi: usize) -> FxHas
         let n = Name(i);
         if let Some(pos) = e.m.env.index_of(n)
             && (lo..hi).contains(&pos)
-            && let E::Const(t, _) = e.m.st.get(e.m.env.at(pos).ty)
+            && let E::Const(t, _) = e.m.st.get(e.m.env.at(&e.m.st, pos).ty)
             && types.contains(&t)
         {
             out.insert(n);
@@ -215,7 +215,7 @@ fn module_consts(e: &mut Elab<crate::meta::Meta>, lo: usize, hi: usize) -> FxHas
 
 /// Whether a produced constant is stock's: same type, value, hints and universe parameters.
 fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
-    let Some(stock) = e.m.env.get(ours.name) else { return Err("no stock constant of that name".into()) };
+    let Some(stock) = e.m.env.get(&e.m.st, ours.name) else { return Err("no stock constant of that name".into()) };
     if stock.ty != ours.ty {
         return Err("type".into());
     }
@@ -359,7 +359,7 @@ pub fn main(args: &[String]) {
         m.modules = Some(crate::modules::Modules::load(std::path::Path::new(snap), &mut m.st.names, &m.env));
         let export = Export::load(&format!("{dir}/export.jsonl"), &mut m.st.names);
         let mut ps = {
-            let mut tables = Plain { names: &mut m.st.names, ex: &m.st.ex, env: &m.env, ns: &TopScope };
+            let mut tables = crate::parse::parsers::PlainStore { st: &mut m.st, env: &m.env, ns: &TopScope };
             Parsers::new(&mut Src::new(&mut tables, None), &export)
         };
         let namespaces = m.info.namespaces.clone();
@@ -423,7 +423,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             continue;
         }
         let got = {
-            let mut tables = Plain { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, ns: &ns };
+            let mut tables = crate::parse::parsers::PlainStore { st: &mut e.m.st, env: &e.m.env, ns: &ns };
             let mut src = Src::new(&mut tables, None);
             match &mut fe {
                 None => {
@@ -436,7 +436,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         };
         let fe = fe.as_mut().unwrap();
         if idx == 0 {
-            let mut tables = Plain { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, ns: &ns };
+            let mut tables = crate::parse::parsers::PlainStore { st: &mut e.m.st, env: &e.m.env, ns: &ns };
             fe.start(ps, &mut Src::new(&mut tables, None), export);
             let m = e.module;
             e.new_file(m, got.to_syntax().has_atom("module"));
@@ -527,7 +527,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         let still: Vec<Name> = hidden.iter().copied().filter(|n| !made.contains_key(n)).collect();
         crate::core::Core::set_hidden(&mut e.m, &still);
         if let Some(s) = v.get("state") {
-            let mut tables = Plain { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, ns: &ns };
+            let mut tables = crate::parse::parsers::PlainStore { st: &mut e.m.st, env: &e.m.env, ns: &ns };
             apply_stock_state(ps, &mut Src::new(&mut tables, None), Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }

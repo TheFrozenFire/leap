@@ -486,3 +486,27 @@ fn let_subalgebra_tc_stays_within_stock_budget() {
 fn deriving_instance_in_command_visible_to_body_deriving() {
     check_project(&[("CompPoly", include_str!("../fixtures/deriving_in_cmd.lean"))]);
 }
+
+/// Rolling back speculative environment checkpoints (`mk_instance_name`, `with_discarded_environment`) must also
+/// roll back `marked_meta` so re-declaring an auto-param `_auto_N` on the real declaration still emits its
+/// `meta` record.
+#[test]
+fn section_auto_param_anon_instance_keeps_meta_record() {
+    check_project(&[("CompPoly", include_str!("../fixtures/section_auto_param_anon_instance.lean"))]);
+}
+
+/// `Nat` options beyond a machine word (`synthInstance.maxSize`, `maxHeartbeats`, `maxRecDepth`) are limits nothing
+/// reaches, as Lean's unbounded `Nat`s are.
+#[test]
+fn nat_options_beyond_u64() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nat_options_beyond_u64.lean"))]);
+}
+
+/// `sparseCasesOnCacheExt` keys on `isModule && !isExporting` rather than `isPrivateName`, so private
+/// declarations in non-`module` files share their `_sparseCasesOn` and matcher, while `module` files isolate
+/// non-exporting and exporting sparse `casesOn` combinators.
+#[test]
+fn private_sparse_cases_on_cache_privacy() {
+    check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_reuse.lean"))]);
+    check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_module.lean"))]);
+}

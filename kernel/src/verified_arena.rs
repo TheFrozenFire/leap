@@ -51,6 +51,16 @@ impl<T> Arena<T> {
     pub(crate) fn leased(&self) -> bool {
         self.leases > 0
     }
+    /// Seal this owner's values into its base and give a base sharing them (`Base::share`): the arena's sequence
+    /// does not change. `None` when the arena is a fork or forks of it are outstanding.
+    pub(crate) fn seal_shared(&mut self) -> Option<Base<T>> {
+        if self.private || self.leases > 0 || !self.freeze() {
+            return None;
+        }
+        let base = arc_exclusive_mut(&mut self.base);
+        base.seal();
+        Some(base.share())
+    }
     /// Make room for `n` more elements in an unshared arena; the contents do
     /// not change. When the frozen prefix is still empty, reserve `tail` so
     /// subsequent pushes write directly into it and the first `freeze()` swaps

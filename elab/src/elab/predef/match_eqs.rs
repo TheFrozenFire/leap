@@ -413,7 +413,7 @@ impl<C: Core> Elab<C> {
         for (n, (ty, heq_pos)) in names.iter().zip(r?) {
             if self.in_file {
                 let value = self.prove_cond_eq_thm(m, ty, heq_pos, mi.num_discrs as usize)?;
-                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
             } else {
                 self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
             }

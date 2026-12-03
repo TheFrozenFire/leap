@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Translate leap-kernel to Lean with Charon and Aeneas (zksecurity/aeneas-pp, branch leap-kernel,
-# rev 6ada8662; zksecurity/charon-pp, branch leap-kernel, rev 90d3f8dc).
+# rev 03c159c3; zksecurity/charon-pp, branch leap-kernel, rev 90d3f8dc).
 #
 # Modes:
 #   --mode=whole  Zero-sorry whole-crate translation of leap-kernel (no --start-from),

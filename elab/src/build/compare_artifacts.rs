@@ -14,11 +14,15 @@ use std::path::Path;
 
 /// Compare each built module in `status` to stock, using the exact artifacts in `set` for both its output and imports:
 /// its declarations, records and parser entries, and the elaboration data its importers read, which `meta-export`
-/// writes from its artifact ([`importer_records`]), against stock's records.
+/// writes from its artifact ([`importer_records`]), against stock's records. A module converted from stock's `.olean`
+/// (its row's `olean`) is compared as a built one; the set holds no other stand-in.
 pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Path, parser: &Path, out: &Path) {
-    let targets = built_artifacts(status);
+    let (targets, converted) = built_artifacts(status);
     let set = DependencySet::load(set_dir);
-    assert!(set.modules.iter().all(|m| m.header.origin == Origin::Built), "the workspace set contains stock stand-ins");
+    for m in &set.modules {
+        let name = m.header.module.as_str();
+        assert!(m.header.origin == Origin::Built || converted.contains(name), "{name}: the workspace set has a stock stand-in of it");
+    }
     let mut seen = FxHashSet::default();
     let indices: Vec<_> = set.names().enumerate().filter_map(|(k, name)| {
         assert!(seen.insert(name), "{name}: duplicate module in workspace set");
@@ -71,8 +75,17 @@ pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Pa
         let artifact = module.open();
         let section = |kind| artifact.section(kind).unwrap_or_else(|e| panic!("{name}: {e}"));
         let constants = section(Section::Constants);
-        let data: ModuleData = serde_json::from_slice(section(Section::Module)).expect("artifact module data");
-        let records = std::str::from_utf8(section(Section::Records)).expect("UTF-8 artifact records");
+        let data: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("artifact module data");
+        let raw_records = section(Section::Records);
+        let decoded_records;
+        let records: &str = if crate::record_bin::is_binary(raw_records) {
+            let mut tmp_names = crate::name::Names::new();
+            let recs = crate::record_bin::decode(&mut tmp_names, raw_records).expect("artifact binary records");
+            decoded_records = recs.iter().map(|r| format!("{}\n", r.to_json(&tmp_names))).collect::<String>();
+            &decoded_records
+        } else {
+            std::str::from_utf8(raw_records).expect("UTF-8 artifact records")
+        };
         let (store, consts) = crate::ingest::read_module(std::mem::replace(&mut meta.st, Store::empty()), constants);
         meta.st = store;
         let consts: Vec<_> = consts.iter().collect();
@@ -122,19 +135,24 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The built rows name the artifacts to compare. Failed and blocked modules have no output.
-fn built_artifacts(status: &Path) -> FxHashMap<String, Hash> {
+/// The built rows name the artifacts to compare, and which of them are conversions of stock's `.olean` files. Failed and
+/// blocked modules have no output.
+fn built_artifacts(status: &Path) -> (FxHashMap<String, Hash>, FxHashSet<String>) {
     let mut seen = FxHashSet::default();
     let mut targets = FxHashMap::default();
+    let mut converted = FxHashSet::default();
     for line in read(status).lines() {
         let row: Value = serde_json::from_str(line).expect("build status row");
         let name = row["module"].as_str().expect("build status module");
         assert!(seen.insert(name.to_owned()), "{name}: duplicate build status");
-        assert!(row["standIn"] != true && row["onStandIns"] != true, "{name}: built with a stock stand-in");
+        // No stand-in of a stock reference's export: a module built over stand-ins is over conversions, which the set's
+        // check in `compare` finds are its only stand-ins.
+        assert!(row["standIn"] != true, "{name}: a stock stand-in");
+        if row["olean"] == true { converted.insert(name.to_owned()); }
         if row["status"] == "built" {
             let hash = row["artifact"].as_str().expect("built module's artifact");
             targets.insert(name.to_owned(), artifact::of_hex(hash).expect("artifact hash"));
         }
     }
-    targets
+    (targets, converted)
 }

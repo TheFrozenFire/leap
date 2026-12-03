@@ -100,7 +100,7 @@ mod tests {
         let dependency = modules.add_module(m.st.names.of("Dependency"), &[], true);
         let current = m.st.names.of("Current");
         modules.add_module(current, &[(dependency, true, false, false)], true);
-        for (i, c) in m.env.since(0).enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
+        for (i, c) in m.env.since(&m.st, 0).enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
         m.info.classes.insert(class, Default::default());
         let record = serde_json::json!({"instance": ["global"], "class": ["Class"], "priority": 1000,
             "synthOrder": [], "scope": null, "keys": ["const:Class:0"]});
@@ -163,6 +163,13 @@ mod tests {
         assert!(!saved.contains_key(&1));
         assert!(matches!(original.kind, Kind::Def { partial: true, .. }));
         assert!(!original.unsafe_);
+
+        let mut lane = Axioms::from_indices([0]);
+        lane.layer_for_lane();
+        let lane_view = lane.get(&0, &original).unwrap();
+        assert!(matches!(lane_view.kind, Kind::Axiom));
+        assert!(lane.deferred.as_ref().unwrap().get(&0).unwrap().get().is_none(), "lane axiom view must not write inherited OnceCell");
+        assert!(std::ptr::eq(lane_view, lane.get(&0, &original).unwrap()));
     }
 
     #[test]
@@ -172,7 +179,7 @@ mod tests {
         let mut st = Store::empty();
         let mut env = Env::new(vec![]);
         env.push(Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false });
+            kind: Kind::Thm { value: st.prop().into(), all: crate::env::Block::Alone }, unsafe_: false });
         std::fs::write(dir.join("modules.txt"), "Origin\nRealizing\nPublic\nAll\n").unwrap();
         std::fs::write(dir.join("imports.txt"), "\n0p\n1p\n0pa\n").unwrap();
         let recs = [1, 1, 1, 1].map(|n| crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] });
@@ -199,7 +206,7 @@ mod tests {
             assert_eq!(restored.constants(m).collect::<Vec<_>>(), indices);
             let view = restored.visible(m);
             assert_eq!(original.exported_form(m, 0), restored.exported_form(m, 0));
-            let actual = restored.as_seen(&view, 0, env.at(0));
+            let actual = restored.as_seen(&view, 0, env.at(&st, 0));
             match m {
                 0 | 1 | 3 => assert!(matches!(actual.unwrap().kind, Kind::Thm { .. })),
                 2 => assert!(matches!(actual.unwrap().kind, Kind::Axiom)),
@@ -208,10 +215,10 @@ mod tests {
         }
         let mut branch = restored.clone();
         branch.reserve_constants(4);
-        branch.push_const(1, 4, env.at(0), Exported::AsIs);
+        branch.push_const(1, 4, env.at(&st, 0), Exported::AsIs);
         let mut sibling = restored.clone();
-        sibling.push_const(2, 4, env.at(0), Exported::Absent);
-        branch.adopt(2, 4, env.at(0), Exported::AsIs);
+        sibling.push_const(2, 4, env.at(&st, 0), Exported::Absent);
+        branch.adopt(2, 4, env.at(&st, 0), Exported::AsIs);
         assert_eq!(restored.constants(1).collect::<Vec<_>>(), Vec::<usize>::new());
         assert_eq!(branch.constants(0).collect::<Vec<_>>(), vec![0]);
         assert_eq!(branch.constants(1).collect::<Vec<_>>(), vec![4]);
@@ -363,11 +370,10 @@ mod tests {
         let c = modules.add_module(st.names.of("C"), &[(a, false, true, false), (b, true, false, false)], true);
         let cls = st.names.of("Cls");
         let instance_leaf = |info: &Info| {
-            use crate::meta::discr::{Key, TrieRead};
-            info.inst_trie.child(0, Key::Const(cls, 0)).into_iter()
-                .flat_map(|node| info.inst_trie.vals(node))
-                .filter(|&&index| info.instance_visible(index))
-                .map(|&index| {
+            use crate::meta::discr::Key;
+            info.inst_trie.child_vals(Key::Const(cls, 0)).into_iter()
+                .filter(|&index| info.instance_visible(index))
+                .map(|index| {
                     let instance = &info.instances[index as usize];
                     (instance.name, instance.prio)
                 }).collect::<Vec<_>>()
@@ -467,7 +473,7 @@ mod tests {
         let only_origin = st.names.of("OnlyOrigin");
         let all_origin = st.names.of("AllOrigin");
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
+            kind: Kind::Thm { value: st.prop().into(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let a = modules.add_module(origin, &[], true);
@@ -548,7 +554,7 @@ mod tests {
     fn realization_replay_replaces_only_its_owners_public_view() {
         let mut st = Store::empty();
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
+            kind: Kind::Thm { value: st.prop().into(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
@@ -600,7 +606,7 @@ mod tests {
         meta.forget_consts(&[imported, fresh]).unwrap();
         assert_eq!(meta.env.index_of(imported), Some(imported_slot));
         assert!(meta.find(imported).is_none());
-        assert!(meta.env.get(fresh).is_none());
+        assert!(meta.env.get(&meta.st, fresh).is_none());
         assert!(meta.find(fresh).is_none());
         meta.enter_module(origin);
         assert!(meta.find(imported).is_some());
@@ -901,8 +907,10 @@ pub enum Exported {
 #[derive(Clone, Default)]
 struct Axioms {
     base: crate::shared::Shared<FxHashMap<u32, Const>>,
-    added: im::HashMap<u32, std::rc::Rc<Const>, rustc_hash::FxBuildHasher>,
+    added: im::HashMap<u32, std::rc::Rc<std::cell::OnceCell<Box<Const>>>, rustc_hash::FxBuildHasher>,
     deferred: Option<crate::shared::Shared<AxiomViews>>,
+    /// Per-lane side cache for deferred axiom views so forked lanes do not write into inherited `OnceCell` pages.
+    lane: Option<std::rc::Rc<std::cell::RefCell<FxHashMap<u32, Box<Const>>>>>,
 }
 
 /// Dependency constant positions are dense; the index holds only positions exported as axioms.
@@ -940,7 +948,7 @@ impl AxiomViews {
 
 impl From<FxHashMap<u32, Const>> for Axioms {
     fn from(base: FxHashMap<u32, Const>) -> Self {
-        Self { base: base.into(), added: Default::default(), deferred: None }
+        Self { base: base.into(), added: Default::default(), deferred: None, lane: None }
     }
 }
 
@@ -948,17 +956,30 @@ impl Axioms {
     fn from_indices(indices: impl IntoIterator<Item = u32>) -> Self {
         Self { deferred: Some(AxiomViews::from_indices(indices).into()), ..Self::default() }
     }
+    fn layer_for_lane(&mut self) {
+        self.lane = Some(Default::default());
+    }
     /// Dependency positions identify immutable constants, independently of the branch's name index.
     #[inline]
     fn get(&self, i: &u32, c: &Const) -> Option<&Const> {
         self.base.get(i).or_else(|| self.deferred.as_ref()?.get(i).map(|cell| match cell.get() {
             Some(view) => view.as_ref(),
-            None => Self::materialize(cell, c),
-        })).or_else(|| self.added.get(i).map(std::rc::Rc::as_ref))
+            None => self.materialize(*i, cell, c),
+        })).or_else(|| self.added.get(i).map(|cell| match cell.get() {
+            Some(view) => view.as_ref(),
+            None => self.materialize(*i, cell, c),
+        }))
     }
     #[cold]
     #[inline(never)]
-    fn materialize<'a>(cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+    fn materialize<'a>(&'a self, i: u32, cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+        if let Some(lane) = &self.lane {
+            let mut map = lane.borrow_mut();
+            let entry = map.entry(i).or_insert_with(|| Box::new(c.exported_axiom()));
+            let ptr: *const Const = &**entry;
+            // SAFETY: `Box<Const>` has a stable heap address and entries are never removed or replaced while `self` lives.
+            return unsafe { &*ptr };
+        }
         cell.get_or_init(|| Box::new(c.exported_axiom())).as_ref()
     }
     fn contains_key(&self, i: &u32) -> bool {
@@ -966,7 +987,13 @@ impl Axioms {
     }
     fn insert(&mut self, i: u32, c: Const) {
         assert!(!self.base.contains_key(&i) && self.deferred.as_ref().is_none_or(|views| !views.contains_key(&i)), "a dependency axiom export is immutable");
-        self.added.insert(i, std::rc::Rc::new(c));
+        let cell = std::cell::OnceCell::new();
+        let _ = cell.set(Box::new(c));
+        self.added.insert(i, std::rc::Rc::new(cell));
+    }
+    fn insert_deferred(&mut self, i: u32) {
+        assert!(!self.base.contains_key(&i) && self.deferred.as_ref().is_none_or(|views| !views.contains_key(&i)), "a dependency axiom export is immutable");
+        self.added.insert(i, std::rc::Rc::new(std::cell::OnceCell::new()));
     }
     fn keys(&self) -> impl Iterator<Item = u32> {
         self.base.keys().copied().chain(self.deferred.iter().flat_map(|views| views.keys())).chain(self.added.keys().copied())
@@ -1190,6 +1217,18 @@ impl Modules {
             self.axioms.insert(i as u32, c.exported_axiom());
         }
     }
+    /// Note a lazy artifact-backed constant `i` of module `m` without decoding its `Const` (its axiom view is
+    /// materialized on first read).
+    pub(crate) fn push_lazy_const(&mut self, m: u32, i: usize, export: Exported) {
+        assert!(i >= self.of_const.len(), "constants noted out of order");
+        self.reserve_constants(i);
+        self.of_const.push(m);
+        self.by_module.entry(m).or_default().push(i as u32);
+        self.form.push(export);
+        if export == Exported::Axiom {
+            self.axioms.insert_deferred(i as u32);
+        }
+    }
     /// The environment's `i`-th constant, `c`, just added, is the `old`-th constant's module's in its place, exported
     /// as that one is: the `old`-th is none of the module's constants.
     pub fn replace_const(&mut self, old: usize, i: usize, c: &Const) {
@@ -1218,6 +1257,22 @@ impl Modules {
     pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
         if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
             self.axioms.insert(i as u32, c.exported_axiom());
+        }
+        if self.of_const[i] == m {
+            self.form[i] = export;
+        } else {
+            let owners = self.adopted.entry(i as u32).or_default();
+            if let Some((_, form)) = owners.iter_mut().find(|(owner, _)| *owner == m) {
+                *form = export;
+            } else {
+                owners.push((m, export));
+            }
+        }
+    }
+    /// Lazy variant of [`Modules::adopt`] that defers axiom-view creation until first read.
+    pub(crate) fn adopt_lazy(&mut self, m: u32, i: usize, export: Exported) {
+        if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
+            self.axioms.insert_deferred(i as u32);
         }
         if self.of_const[i] == m {
             self.form[i] = export;
@@ -1448,6 +1503,11 @@ impl Modules {
         };
         Some(if self.is_module[m as usize] { form } else { Exported::AsIs })
     }
+    /// Whether module `m`'s `.olean` part of level `private` holds constant `i`, without decoding the constant.
+    pub fn has_part_constant(&self, m: u32, i: usize, private: bool) -> bool {
+        if private || !self.is_module[m as usize] { return true; }
+        matches!(self.exported_form(m, i), Some(Exported::AsIs | Exported::Axiom))
+    }
     /// Module `m`'s constant `i`, `c`, as its `.olean` part of level `private` holds it: itself at the private level;
     /// at an exported one, as the module exports it (its axiom form, or nothing for a private declaration).
     pub fn part_constant<'a>(&'a self, m: u32, i: usize, c: &'a Const, private: bool) -> Option<&'a Const> {
@@ -1524,10 +1584,26 @@ impl Modules {
             Exported::Absent => None,
         }
     }
+    /// Number of cached import closures (diagnostic).
+    pub fn closures_len(&self) -> usize { self.closures.borrow().len() }
+    /// Drop cached import closures (for example after startup planning).
+    pub fn clear_closures(&self) { self.closures.borrow_mut().clear(); }
+    /// Isolate deferred axiom-view materialization and closure cache in a forked lane to avoid CoW.
+    pub fn layer_for_lane(&mut self) {
+        self.axioms.layer_for_lane();
+        self.closures = Default::default();
+        self.headers = Default::default();
+    }
     /// The declaration view of a file, including the declarations added by the file itself.
     pub fn visible(&self, m: u32) -> ModuleSet {
         let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
         self.import_closure(m, access, true)
+    }
+    /// Like [`Modules::visible`], without retaining the result in `self.closures` (used during startup planning).
+    pub fn visible_uncached(&self, m: u32) -> ModuleSet {
+        let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
+        if let Some(s) = self.closures.borrow().get(&(m, access, true)) { return s.clone(); }
+        self.compute_closure(m, access, true)
     }
     /// The modules `m`'s environment has: its whole import closure, which Lean's import loads whatever each import's
     /// visibility, as the kernel's view of `m` does.
@@ -1535,25 +1611,64 @@ impl Modules {
         self.import_closure(m, ImportAccess::Legacy, false)
     }
     fn import_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
+        const MAX_CLOSURES: usize = 256;
         let key = (m, level, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
-        let mut access = vec![0; m as usize / 32 + 1];
-        access[m as usize / 32] = (if level == ImportAccess::Exported { 1 } else { 3 }) << (2 * (m % 32));
-        let mut public = Vec::new();
-        if exported {
-            public.resize(m as usize / 64 + 1, 0);
-            set(&mut public, m);
-        }
-        let mut s = ModuleSet { access: access.into(), exported: public.into() };
-        for i in &self.imports[m as usize] {
-            let Some(child_level) = level.through(i) else { continue };
-            let child = self.import_closure(i.module, child_level, exported && level != ImportAccess::Legacy && i.public);
-            for (dest, src) in [(&mut s.access, &child.access), (&mut s.exported, &child.exported)] {
-                if dest.len() < src.len() { dest.resize(src.len(), 0); }
-                for (a, b) in dest.iter_mut().zip(src) { *a |= b; }
+        let s = self.compute_closure(m, level, exported);
+        let mut cache = self.closures.borrow_mut();
+        if cache.len() >= MAX_CLOSURES { cache.clear(); }
+        cache.insert(key, s.clone());
+        s
+    }
+    fn compute_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
+        #[inline]
+        fn state_bit(lvl: ImportAccess, exp: bool) -> u8 {
+            match (lvl, exp) {
+                (ImportAccess::Exported, false) => 1 << 0,
+                (ImportAccess::Exported, true) => 1 << 1,
+                (ImportAccess::All, false) => 1 << 2,
+                (ImportAccess::All, true) => 1 << 3,
+                (ImportAccess::Legacy, false) => 1 << 4,
+                (ImportAccess::Legacy, true) => 1 << 5,
             }
         }
-        self.closures.borrow_mut().insert(key, s.clone());
-        s
+        let n = self.imports.len();
+        let mut seen = vec![0u8; n];
+        let mut touched = Vec::new();
+        let mut stack = Vec::new();
+        let bit = state_bit(level, exported);
+        seen[m as usize] = bit;
+        touched.push(m);
+        stack.push((m, level, exported));
+        while let Some((u, lvl, exp)) = stack.pop() {
+            for i in &self.imports[u as usize] {
+                let Some(child_lvl) = lvl.through(i) else { continue };
+                let child_exp = exp && lvl != ImportAccess::Legacy && i.public;
+                let b = state_bit(child_lvl, child_exp);
+                let slot = &mut seen[i.module as usize];
+                if *slot & b != 0 { continue; }
+                if *slot == 0 { touched.push(i.module); }
+                *slot |= b;
+                stack.push((i.module, child_lvl, child_exp));
+            }
+        }
+        let max_u = touched.iter().copied().max().unwrap_or(m) as usize;
+        let mut access = vec![0u64; max_u / 32 + 1];
+        let mut public = Vec::new();
+        if exported {
+            let max_pub = touched.iter().copied()
+                .filter(|&u| seen[u as usize] & ((1 << 1) | (1 << 3) | (1 << 5)) != 0)
+                .max().unwrap_or(m) as usize;
+            public.resize(max_pub / 64 + 1, 0);
+        }
+        for u in touched {
+            let mask = seen[u as usize];
+            let val: u64 = if mask & ((1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)) != 0 { 3 } else { 1 };
+            access[u as usize / 32] |= val << (2 * (u % 32));
+            if exported && mask & ((1 << 1) | (1 << 3) | (1 << 5)) != 0 {
+                set(&mut public, u);
+            }
+        }
+        ModuleSet { access: access.into(), exported: public.into() }
     }
 }

@@ -21,8 +21,6 @@ namespace Layered.Check
 theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
     (hok : StoreOK en.t.u.levels en.t.scope) (hlw : LevelArenaWF en.t.u.levels)
     (hnb : NodeOverlayOK en) (hmb : MetaOverlayOK en)
-    (hpin : en.locals.val = [] →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell en.t.scope.«meta» k = some m → m.free.val = 0)
     (hE : EnvOK en.t en.env en.context rows) (hK : KnownOK en.env en.context en.known)
     (hNat : ∀ (n : U32), (engineWorld en).authorized n →
       (∀ z, (engineWorld en).known.nat_zero = some z →
@@ -37,7 +35,6 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   known := rfl
   metaHasFree := world_metaHasFree (fun _ _ h => h) hok.terms hmb
     (fun vw e n hvw hn => arenaCell_some_lt hok.terms.nodesWF (engineWorld_node hok.terms.nodesWF hnb vw e n hvw hn))
-    hpin
   metaHasFreeTrue := world_metaHasFreeTrue (fun _ _ h => h) hok.terms hmb
   metaShortBound := world_metaShortBound (fun _ _ h => h) hok.terms hmb
   metaPolymorphic := world_metaPolymorphic (fun _ _ h => h) hok.terms hmb (fun _ _ => engineWorld_level.mpr)

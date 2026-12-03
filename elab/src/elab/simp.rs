@@ -322,6 +322,9 @@ pub struct SimpCtx {
     pub local: Vec<LocalThm>,
     pub local_pre: Trie,
     pub local_post: Trie,
+    /// Prefix of `local` owned by an outer contextual-simp scope, which an inner `with_new_lemmas`
+    /// scope must not mutate in place before truncating back to `local_scope_start`.
+    pub(crate) local_scope_start: usize,
     pub cfg: SimpCfg,
     pub(super) user_config: Option<super::lean_meta::LeanSimpOptions>,
     /// The ground evaluator unfolds closed definitions after its own rewrites and simprocs.
@@ -390,8 +393,8 @@ pub struct SimpCtx {
     dsimp_cache: FxHashMap<Expr, Expr>,
     /// Simp's automatically generated congruence theorems, keyed by their function.
     congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
-    /// Each term's key in `cache`.
-    alpha_keys: FxHashMap<Expr, Expr>,
+    /// Each term's key in `cache`, invariant across mid-declaration persistent promotion.
+    alpha_keys: crate::meta::termcache::ShapeKeys<true>,
     /// The number of local declarations when the current run started (Lean's `Context.lctxInitIndices`, which
     /// `SimpM.run` sets): without `contextual`, the default discharger uses none introduced since.
     pub(super) lctx_init: usize,
@@ -443,6 +446,7 @@ impl SimpCtx {
             local: Vec::new(),
             local_pre: Trie::new(),
             local_post: Trie::new(),
+            local_scope_start: 0,
             cfg,
             user_config: None,
             seval: false,
@@ -477,7 +481,7 @@ impl SimpCtx {
             cache: SimpCache::default(),
             dsimp_cache: FxHashMap::default(),
             congr_cache: FxHashMap::default(),
-            alpha_keys: FxHashMap::default(),
+            alpha_keys: Default::default(),
             steps: 0,
             lctx_init: 0,
             stats: Default::default(),
@@ -776,7 +780,7 @@ impl<C: Core> Elab<C> {
         if self.trace_simp {
             eprintln!("simp {}", self.show(e));
         }
-        let key = ctx.cfg.memoize.then(|| self.alpha_key(&mut ctx.alpha_keys, e));
+        let key = ctx.cfg.memoize.then(|| ctx.alpha_keys.key(self.m.st_ref(), e));
         if let Some(&r) = key.as_ref().and_then(|key| ctx.cache.get(key)) {
             return Ok(r);
         }
@@ -854,45 +858,11 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `==` on `Expr` (`Expr.eqv`): equal up to binder names and annotations.
+    /// Lean's `==` on `Expr` (`Expr.eqv`): equal up to binder names and annotations, invariant across
+    /// mid-declaration promotion of closed terms to persistent storage.
     fn eqv(&mut self, ctx: &mut SimpCtx, a: Expr, b: Expr) -> bool {
-        a == b || self.alpha_key(&mut ctx.alpha_keys, a) == self.alpha_key(&mut ctx.alpha_keys, b)
-    }
-
-    /// `e` with its binders anonymous and default, the key of the terms `Expr.eqv` to it.
-    fn alpha_key(&mut self, keys: &mut FxHashMap<Expr, Expr>, e: Expr) -> Expr {
-        if let Some(&k) = keys.get(&e) {
-            return k;
-        }
-        let k = match self.m.st_ref().get(e) {
-            E::App(f, a) => {
-                let (f, a) = (self.alpha_key(keys, f), self.alpha_key(keys, a));
-                self.m.st().mk(E::App(f, a))
-            }
-            E::Lam(_, _, t, b) => {
-                let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
-                self.m.st().mk(E::Lam(Name::ANON, BI::Default, t, b))
-            }
-            E::Pi(_, _, t, b) => {
-                let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
-                self.m.st().mk(E::Pi(Name::ANON, BI::Default, t, b))
-            }
-            E::Let(_, t, v, b, nondep) => {
-                let (t, v, b) = (self.alpha_key(keys, t), self.alpha_key(keys, v), self.alpha_key(keys, b));
-                self.m.st().mk(E::Let(Name::ANON, t, v, b, nondep))
-            }
-            E::Proj(n, i, x) => {
-                let x = self.alpha_key(keys, x);
-                self.m.st().mk(E::Proj(n, i, x))
-            }
-            E::MData(kv, x) => {
-                let x = self.alpha_key(keys, x);
-                self.m.st().mk(E::MData(kv, x))
-            }
-            _ => e,
-        };
-        keys.insert(e, k);
-        k
+        let st = self.m.st_ref();
+        a == b || ctx.alpha_keys.key(st, a) == ctx.alpha_keys.key(st, b)
     }
 
     fn visit_pre_continue(&mut self, ctx: &mut SimpCtx, e: Expr, r: SRes) -> R<SRes> {
@@ -2073,15 +2043,19 @@ impl<C: Core> Elab<C> {
                     let domain = self.binding_domain(ty)?;
                     let cls = self.m.st().instantiate_rev(domain, &subst);
                     let arg_ty = self.m.infer(arg)?;
-                    let instance = if self.m.is_def_eq(arg_ty, cls)? {
-                        arg
-                    } else {
-                        match self.m.synth_instance(cls) {
-                            Ok(Some(v)) => v,
-                            Ok(None) | Err(Ex::Stuck) => return Ok(None),
-                            Err(e) => return Err(e),
+                    // Outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
+                    let (on, set) = self.caller_zeta(ctx);
+                    let found = self.m.with_zeta_delta(on, set, |m| {
+                        if m.is_def_eq(arg_ty, cls)? {
+                            return Ok(Some(arg));
                         }
-                    };
+                        match m.synth_instance(cls) {
+                            Ok(v) => Ok(v),
+                            Err(Ex::Stuck) => Ok(None),
+                            Err(e) => Err(e),
+                        }
+                    })?;
+                    let Some(instance) = found else { return Ok(None) };
                     proof = self.m.st().app(proof, instance);
                     subst.push(instance);
                     ty = self.binding_body(ty)?;
@@ -2449,6 +2423,7 @@ impl<C: Core> Elab<C> {
             return out;
         }
         let start = ctx.local.len();
+        let saved_scope = std::mem::replace(&mut ctx.local_scope_start, start);
         let cache = std::mem::take(&mut ctx.cache);
         let mut r = Ok(());
         for &x in xs {
@@ -2466,6 +2441,7 @@ impl<C: Core> Elab<C> {
             ctx.local_post.pop(&keys, i as u32);
         }
         ctx.local.truncate(start);
+        ctx.local_scope_start = saved_scope;
         ctx.overlay_version += 1;
         ctx.cache = cache;
         out
@@ -2648,8 +2624,12 @@ impl<C: Core> Elab<C> {
         };
         for gi in 0..sets.len() {
             let set = sets[gi];
-            let (mapped, added, added_from) = set.and_then(|set| self.m.simp_set(set))
-                .map_or((None, None, 0), |s| (s.trie(post), s.added_trie(post).map(std::ptr::from_ref), s.added_from()));
+            let simp_sets = self.m.info().simp_sets.clone();
+            let flat = set.and_then(|set| simp_sets.get(&set));
+            let mapped = flat.map(|f| if post { f.post } else { f.pre });
+            let added_from = flat.map_or(0, |f| f.len());
+            let added = set.and_then(|set| self.m.info().simp_data.get(&set))
+                .map(|s| std::ptr::from_ref(if post { &s.post } else { &s.pre }));
             // The set is not modified while computing query keys.
             let added = added.map(|t| unsafe { &*t });
             let local = (gi == 0).then(|| if post { &ctx.local_post } else { &ctx.local_pre });
@@ -2810,8 +2790,12 @@ impl<C: Core> Elab<C> {
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {
             if let Some(set) = set {
-                let s = me.m.simp_set(set).expect("the matched set");
-                let (indexed, added, from) = (s.trie(post), s.added_trie(post).map(|t| t as *const Trie), s.added_from());
+                let simp_sets = me.m.info().simp_sets.clone();
+                let flat = simp_sets.get(&set);
+                let indexed = flat.map(|f| if post { f.post } else { f.pre });
+                let from = flat.map_or(0, |f| f.len());
+                let added = me.m.info().simp_data.get(&set)
+                    .map(|s| (if post { &s.post } else { &s.pre }) as *const Trie);
                 if id < from {
                     if let Some(t) = indexed {
                         return Ok(me.m.dt_get_match_with_extra(&t, e)?.iter().any(|&(i, _)| i == id));
@@ -3114,6 +3098,8 @@ impl<C: Core> Elab<C> {
     /// `preprocess.go`: the proofs and statements of `e : t`, under its binders.
     fn preprocess_go(&mut self, e: Expr, t: Expr, inv: bool, global: bool, out: &mut Vec<(Expr, Expr)>) -> R<()> {
         use crate::meta::msg_data::MsgData;
+        // `t` as stated: `mkEqTrue e`'s proposition is `e`'s type, which the rewrite reads back as its left side.
+        let stated = t;
         let t = self.m.whnf_r(t)?;
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             let saved = self.m.lctx();
@@ -3191,7 +3177,7 @@ impl<C: Core> Elab<C> {
                         MsgData::note(crate::md!["This simp theorem will rewrite", MsgData::InlineExpr(t), "to `True`, which should not be applied in the reverse direction"]),
                     ]);
                 }
-                self.mk_const_app("eq_true", &[], &[t, e])
+                self.mk_const_app("eq_true", &[], &[stated, e])
             }
         };
         let ty = self.m.infer(p)?;
@@ -5139,7 +5125,7 @@ impl<C: Core> Elab<C> {
         let stored_ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(stored_ty);
         let r = self.simp_main(ctx, ty)?;
-        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() && r.expr == stored_ty {
+        if self.eqv(ctx, r.expr, ty) && r.proof.is_none() && self.m.st_ref().expr_equal(r.expr, stored_ty, true) {
             return Ok(HypResult::Same);
         }
         let xe = self.m.st().fvar(x);
@@ -5387,7 +5373,7 @@ impl<C: Core> Elab<C> {
                     };
                     let instantiated = el.m.instantiate_mvars(ty);
                     let result = el.simp_main(&mut ctx, instantiated)?;
-                    let unchanged = result.expr == if hyp.is_some() { ty } else { instantiated };
+                    let unchanged = el.m.st_ref().expr_equal(result.expr, if hyp.is_some() { ty } else { instantiated }, true);
                     if unchanged {
                         return el.throw_msg(crate::md![
                             "Tactic `unfold` failed to unfold `", subject.clone(), "` in",

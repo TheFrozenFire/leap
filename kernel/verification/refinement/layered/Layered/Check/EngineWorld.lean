@@ -18,7 +18,7 @@ namespace Layered.Check
 
 /-- The view an engine exposes (`nbe.rs:1140`). -/
 def engineView (en : nbe.Engine) : nbe.View :=
-  ⟨en.t, en.s, en.nodes, en.«meta», en.env, en.context, alloc.vec.Vec.deref en.locals, en.known⟩
+  ⟨en.t, en.s, en.nodes, en.«meta», en.env, en.context, en.known⟩
 
 theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = ok vw) :
     vw = engineView en := by

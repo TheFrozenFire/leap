@@ -64,6 +64,32 @@ theorem decls_insert_rows {ev ev0 : env.Environment} {rows : U32 → Option env.
     · rw [Function.update_of_ne hnd] at hn; exact h.names n d' hn
   all_goals (rw [hcache] at hc; cases hc)
 
+/-- `Environment::put` writes `d` at `d.name` and keeps the name tables. -/
+theorem env_put_rows {ev ev0 ev' : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (h : EnvRows ev rows) (hpu : env.Environment.put ev0 d = ok ev')
+    (hd : ev0.decls = ev.decls) (hn : ev0.names = ev.names) (hm : ev0.name_map = ev.name_map)
+    (hk : ev0.name_keys = ev.name_keys) (hint : ev0.name_intern = ev.name_intern) :
+    EnvRows ev' (Function.update rows d.name (some d)) ∧
+      ev'.names = ev.names ∧ ev'.name_map = ev.name_map ∧ ev'.name_keys = ev.name_keys ∧
+      ev'.name_intern = ev.name_intern := by
+  unfold env.Environment.put at hpu
+  cases hw : ev0.written with
+  | none =>
+    rw [hw] at hpu; dsimp only at hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact decls_insert_rows h hdm hd hn hm hk hint hins
+  | some w =>
+    rw [hw] at hpu; dsimp only at hpu
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+    obtain ⟨w1, _, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact decls_insert_rows h hdm hd hn hm hk hint hins
+
 /-- An accepted `Environment::insert` of `d` writes the row of `d.name`, which was undeclared. -/
 theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
     (h : EnvRows ev rows) (hi : env.Environment.insert ev d = ok (.Ok (), ev')) :
@@ -97,14 +123,12 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
     obtain ⟨sp, _, hi⟩ := bind_eq_ok hi
     split at hi
     · obtain ⟨i, _, hi⟩ := bind_eq_ok hi
-      obtain ⟨⟨m1, back⟩, hdm, hi⟩ := bind_eq_ok hi
-      obtain ⟨m2, hins, hi⟩ := bind_eq_ok hi
+      obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact decls_insert_rows h hdm rfl rfl rfl rfl rfl hins
-    · obtain ⟨⟨m1, back⟩, hdm, hi⟩ := bind_eq_ok hi
-      obtain ⟨m2, hins, hi⟩ := bind_eq_ok hi
+      exact env_put_rows h hpu rfl rfl rfl rfl rfl
+    · obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact decls_insert_rows h hdm rfl rfl rfl rfl rfl hins
+      exact env_put_rows h hpu rfl rfl rfl rfl rfl
   · simp only [↓reduceIte] at hi
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     cases (Prod.mk.inj (Result.ok_injective hi)).1

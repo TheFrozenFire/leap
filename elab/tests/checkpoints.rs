@@ -103,17 +103,16 @@ fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
 
 /// `f` of each IR declaration of `module` in the build of `project`.
 fn ir_decls<T>(project: &Project, module: &str, f: impl Fn(lean_rt::obj::O) -> T) -> Vec<T> {
-    use lean_rt::obj::{array_get, array_size, ctor_get};
+    use lean_rt::obj::{array_get, array_size};
 
     let out = project.0.join("out");
     let row = std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).find(|row| row["module"] == module).unwrap();
     let hash = leap_elab::artifact::of_hex(row["artifact"].as_str().unwrap()).unwrap();
     let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
-    let (offset, len, digest) = artifact.place(leap_elab::artifact::Section::Entries).unwrap();
+    let (offset, len, digest) = artifact.place(leap_elab::artifact::Section::Ir).unwrap();
     let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &digest).unwrap();
-    let ir = unsafe { ctor_get(region.root, 3) };
-    lean_rt::images::Images::index_entries(ir).get("Lean.IR.declMapExt")
+    lean_rt::images::Images::index_entries(region.root).get("Lean.IR.declMapExt")
         .map_or_else(Vec::new, |&decls| unsafe { (0..array_size(decls)).map(|k| f(array_get(decls, k))).collect() })
 }
 

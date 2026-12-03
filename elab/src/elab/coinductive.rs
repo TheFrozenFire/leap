@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
             // `mkSumOfProducts` runs in its own `MetaM.run'`, outside the section context.
             self.in_empty_lctx(|me| me.mk_sum_of_products(f, exported))?;
         }
-        let infos: Vec<Const> = functors.iter().map(|&f| self.m.env().get(f).cloned().expect("a declared flat type")).collect();
+        let infos: Vec<Const> = functors.iter().map(|&f| self.m.env_get(f).cloned().expect("a declared flat type")).collect();
         let Kind::Induct { nparams, .. } = infos[0].kind else { unreachable!("an inductive type") };
         let np = nparams as usize;
         let orig = np - infos.len();
@@ -134,8 +134,8 @@ impl<C: Core> Elab<C> {
             }).collect();
             infos.iter().map(|info| {
                 let ex = self.m.st().names.str(info.name, "existential");
-                let k = self.m.env().get(ex).cloned().expect("the existential form");
-                let v = k.value().expect("a definition");
+                let k = self.m.env_get(ex).cloned().expect("the existential form");
+                let v = self.m.const_value(&k).expect("a definition");
                 let v = self.m.st().instantiate_lparams(v, &k.lparams, &us);
                 let mut args = params.clone();
                 args.extend(&consts);
@@ -277,7 +277,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `generateCoinductiveConstructor`: the constructor `c` of the flat type `infos[i]` stated for the
     /// predicate, proved by rewriting with `functor_unfold` and applying `c`.
     fn coinductive_ctor(&mut self, users: &[Name], i: usize, orig: usize, c: Name, us: &[Level], exported: crate::modules::Exported) -> R<()> {
-        let k = self.m.env().get(c).cloned().expect("a constructor");
+        let k = self.m.env_get(c).cloned().expect("a constructor");
         let Kind::Ctor { nparams, .. } = k.kind else { unreachable!() };
         let np = nparams as usize;
         let lctx = self.m.lctx();
@@ -331,7 +331,7 @@ impl<C: Core> Elab<C> {
             _ => Vec::new(),
         }).collect();
         let cases_on = self.m.st().names.str(info.name, "casesOn");
-        let ck = self.m.env().get(cases_on).cloned().expect("the flat type's casesOn");
+        let ck = self.m.env_get(cases_on).cloned().expect("the flat type's casesOn");
         let lctx = self.m.lctx();
         let r = (|| {
             let (params, _) = self.forall_bounded(info.ty, orig)?;
@@ -441,7 +441,7 @@ impl<C: Core> Elab<C> {
     fn mk_sum_of_products(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
         use crate::meta::{msg_data::MsgData, trace::Class};
         self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["Generating existential form of ", MsgData::Name(ind)]);
-        let k = self.m.env().get(ind).cloned().expect("an inductive type");
+        let k = self.m.env_get(ind).cloned().expect("an inductive type");
         let Kind::Induct { nparams, ctors, .. } = k.kind.clone() else { return err("Needs to be a definition") };
         let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let lctx = self.m.lctx();
@@ -479,7 +479,7 @@ impl<C: Core> Elab<C> {
             return err("mk_iff: the equivalence proof has unassigned metavariables");
         }
         let name = self.m.st().names.str(ind, "existential_equiv");
-        self.add_derived(Const { name, lparams: k.lparams.clone(), ty: thm_ty, kind: Kind::Thm { value: proof, all: Block::Alone }, unsafe_: false }, exported, &[])?;
+        self.add_derived(Const { name, lparams: k.lparams.clone(), ty: thm_ty, kind: Kind::Thm { value: proof.into(), all: Block::Alone }, unsafe_: false }, exported, &[])?;
         let name = self.m.st().names.str(ind, "existential");
         self.add_opaque_def(name, k.lparams.clone(), ex_ty, ex, exported)
     }
@@ -529,7 +529,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `constrToProp`: the constructor `c` as the proposition `∃ bs, ⋀ idx = inst` over the indices `idxs`,
     /// fields equal to an index replaced by it (`compactRelation`).
     fn constr_to_prop(&mut self, us: &[Level], params: &[Expr], idxs: &[Expr], c: Name) -> R<(Shape, Expr)> {
-        let k = self.m.env().get(c).cloned().expect("a constructor");
+        let k = self.m.env_get(c).cloned().expect("a constructor");
         let ty = self.m.st().instantiate_lparams(k.ty, &k.lparams, us);
         let ty = self.instantiate_forall(ty, params)?;
         let (fields, concl) = self.m.forall_telescope(ty);

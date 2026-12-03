@@ -7,10 +7,6 @@ import Layered.Nbe.Physical.OuterNbe
 engine under the declaration's universe parameters. An accepted declaration has a certificate: its
 type infers to a type whose weak head is a sort (the sort of a proposition for a theorem), and its
 value, if any, checks against the type, in every frame of the engine's checking scope.
-
-The one accepting path not covered is the standard-path re-check after `check_value` failed with a
-pending diagnostic: building that diagnostic reads values back into the term arena, which the
-engine invariant does not follow. The theorem states it as an explicit alternative.
 -/
 
 set_option autoImplicit false
@@ -46,27 +42,6 @@ theorem verdict_err {T : Type} {en en' : nbe.Engine} {f : nbe.Failure}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨_, rfl⟩
 
-/-- A failure that carries no pending diagnostic leaves the engine untouched. -/
-theorem verdict_error_engine {T : Type} {en en' : nbe.Engine} {e0 : error_ast.Error error.Diagnostic}
-    {r : core.result.Result T (error_ast.Error error.Diagnostic)}
-    (h : nbe.diagnostic.verdict en (.Err (.Error e0)) = ok (r, en')) : en' = en := by
-  unfold nbe.diagnostic.verdict nbe.diagnostic.exception at h
-  obtain ⟨⟨e1, en1⟩, hex, h⟩ := bind_eq_ok h
-  unfold nbe.diagnostic.exception_loop0 at hex
-  simp only [bind_ok] at hex
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hex)
-  obtain ⟨⟨o, back⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
-  | some _ =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    rfl
-
 /-! ### 2. The certificate of an accepted declaration -/
 
 /-- What `check_typed` establishes for declaration `d` in the frames of `Δ`'s scope current
@@ -79,15 +54,6 @@ def DeclCertificate (W : World) (T : LocalTable) (Δ : Ctx) (d : env.Decl) (valu
     (thm = true → u = Lvl.zero) ∧
     (∀ v, value = some v → ∀ Δ', ScopeFrame T Δ Δ' →
       Derives W Δ' (.checkValue true CEnv.empty v d.ty))
-
-/-- The accepting re-check of `check_typed` on engine `en`: after checking the type of `d` (and,
-for a theorem, that its level is zero), `check_value` failed with a pending diagnostic. -/
-def DiagnosticFallback (en : nbe.Engine) (d : env.Decl) (value : Option U32) (thm : Bool) : Prop :=
-  ∃ v l en1 en2 pending e3, value = some v ∧
-    nbe.Engine.check_decl_type en d.ty = ok (.Ok l, en1) ∧
-    (thm = true → nbe.Engine.is_level_zero en1 l = ok (true, en2)) ∧
-    (thm = false → en2 = en1) ∧
-    nbe.Engine.check_value en2 v d.ty = ok (.Err (.Diagnostic pending), e3)
 
 theorem replay_mono_and {W : World} {T T' : LocalTable} {Δ : Ctx} {f g : Form}
     (hg : LocalTable.Grows T T')
@@ -126,14 +92,9 @@ local macro "mismatch_tail" : tactic => `(tactic| (
 theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {d : env.Decl} {value : Option U32} {thm : Bool}
     (hinv : Inv W G Δ en) (h : check.check_typed en d value thm = ok (.Ok (), en')) :
-    (∃ G', EnginePost W G Δ en en' G' ∧ DeclCertificate W G'.locals Δ d value thm) ∨
-      DiagnosticFallback en d value thm := by
-  have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W hPinD2
-  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
-  have hConv : ConvTypesSpec W nbe.Engine.conv_types := engine_conv_types_sound W hPinD2
+    ∃ G', EnginePost W G Δ en en' G' ∧ DeclCertificate W G'.locals Δ d value thm := by
   unfold check.check_typed at h
   obtain ⟨⟨r0, en1⟩, hdt, h⟩ := bind_eq_ok h
-  have hdt0 := hdt
   unfold nbe.Engine.check_decl_type at hdt
   obtain ⟨⟨rt, ent⟩, htel, hdt⟩ := bind_eq_ok hdt
   obtain ⟨G1, hp1, htelOut⟩ := check_telescope_sound W hPinD2 hinv htel
@@ -150,7 +111,6 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
     unfold core.result.Result.map_err at hme
     cases Result.ok_injective hme
     obtain ⟨τ, u, hlR, hinfE, hwhE⟩ := htelOut l rfl
-    have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
     have hoA : (evalOrigin W Δ G.handles nbe.ROOT d.ty).Allows Δ :=
       evalOrigin_allows_of_env (by rw [hinv.cache.substRootsOrigin.1]; trivial)
     -- The type part of the certificate, in the frames of `G1`.
@@ -161,28 +121,23 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     -- The theorem check.
     have hS : ∀ en2, s = .inl en2 → ∃ G2, EnginePost W G Δ en en2 G2 ∧
-        LocalTable.Grows G1.locals G2.locals ∧ (thm = true → u = Lvl.zero) ∧
-        (thm = true → nbe.Engine.is_level_zero en1 l = ok (true, en2)) ∧
-        (thm = false → en2 = en1) := by
+        LocalTable.Grows G1.locals G2.locals ∧ (thm = true → u = Lvl.zero) := by
       intro en2 hsEq
       subst hsEq
       cases thm with
       | false =>
         cases Result.ok_injective hs
-        exact ⟨G1, hp1, fun _ _ _ h' => h', fun hc => (by cases hc), fun hc => (by cases hc),
-          fun _ => rfl⟩
+        exact ⟨G1, hp1, fun _ _ _ h' => h', fun hc => (by cases hc)⟩
       | true =>
         simp only [↓reduceIte] at hs
         obtain ⟨⟨b, en2'⟩, hlz, hs⟩ := bind_eq_ok hs
-        have hlz0 := hlz
         unfold nbe.Engine.is_level_zero at hlz
         have h0R : (EngineRd en1).LvlReads 0#u32 Lvl.zero := LvlEval.zero_of_wf hp1.inv.levels
         obtain ⟨hp2, hbeq, _⟩ := Inv.of_level_eq hp1.inv hlR h0R hlz
         cases b with
         | true =>
           cases Result.ok_injective hs
-          exact ⟨G1, hp1.trans hp2, fun _ _ _ h' => h', fun _ => hbeq rfl, fun _ => hlz0,
-            fun hc => (by cases hc)⟩
+          exact ⟨G1, hp1.trans hp2, fun _ _ _ h' => h', fun _ => hbeq rfl⟩
         | false =>
           obtain ⟨_, _, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
@@ -203,11 +158,11 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
       cases Result.ok_injective h
       exact absurd rfl hp
     | inl en2 =>
-      obtain ⟨G2, hp2, hg12, hthm, hlz2, heq2⟩ := hS en2 rfl
+      obtain ⟨G2, hp2, hg12, hthm⟩ := hS en2 rfl
       cases value with
       | none =>
         cases Result.ok_injective h
-        refine .inl ⟨G2, hp2, τ, u, replay_mono_and hg12 htyD, hthm, fun v hv => by cases hv⟩
+        exact ⟨G2, hp2, τ, u, replay_mono_and hg12 htyD, hthm, fun v hv => by cases hv⟩
       | some v =>
         obtain ⟨⟨r2, en3⟩, hcdv, h⟩ := bind_eq_ok h
         unfold nbe.Engine.check_decl_value at hcdv
@@ -222,7 +177,7 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
           | true =>
             cases Result.ok_injective hs1
             cases Result.ok_injective h
-            refine .inl ⟨G3, hp2.trans hp3, τ, u, replay_mono_and hg13 htyD, hthm,
+            refine ⟨G3, hp2.trans hp3, τ, u, replay_mono_and hg13 htyD, hthm,
               fun v' hv' => ?_⟩
             cases hv'
             exact ScopedEvidence.replay hp3.inv.frame.scopeEntry (hcvOut rfl) rfl
@@ -233,90 +188,38 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
             mismatch_tail
         | Err f =>
           obtain ⟨e, rfl⟩ := verdict_err hcdv
-          cases f with
-          | Diagnostic pending => exact .inr ⟨v, l, _, en2, pending, en3', rfl, hdt0, hlz2, heq2, hcv⟩
-          | Error e0 =>
-            have hen3 := verdict_error_engine hcdv
-            subst hen3
-            cases e with
-            | Unsupported _ =>
+          cases e with
+          | Unsupported _ =>
+            cases Result.ok_injective hs1
+            cases Result.ok_injective h
+          | Invalid _ =>
+            obtain ⟨⟨r3, en4⟩, _, hs1⟩ := bind_eq_ok hs1
+            cases r3 with
+            | Err _ =>
               cases Result.ok_injective hs1
               cases Result.ok_injective h
-            | Invalid _ =>
-              have hp23 := hp2.trans hp3
-              have hroot3 : EnvRep (EngineRd en3) nbe.ROOT CEnv.empty := hroot.mono hp23.ext
-              have hrootA3 : (G3.handles.env nbe.ROOT).Allows Δ := by
-                rw [hp3.inv.cache.substRootsOrigin.1]; trivial
-              obtain ⟨⟨r3, en4⟩, hit, hs1⟩ := bind_eq_ok hs1
-              unfold nbe.Engine.infer_term at hit
-              obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
-              obtain ⟨G4, hp4, hinfOut⟩ := hInfer hp3.inv hroot3 CEnv.Below.root hrootA3 hinf
-              cases ri with
+            | Ok _ =>
+              obtain ⟨⟨r4, en5⟩, _, hs1⟩ := bind_eq_ok hs1
+              cases r4 with
               | Err _ =>
-                obtain ⟨_, rfl⟩ := verdict_err hit
                 cases Result.ok_injective hs1
                 cases Result.ok_injective h
-              | Ok val1 =>
-                obtain ⟨rfl, rfl⟩ := verdict_ok hit
-                obtain ⟨vt, hvtR, hvtSc, hvtUs, hvtEv⟩ := hinfOut
-                have hvtEv' : ScopedEvidence W G4 (evalOrigin W Δ G3.handles nbe.ROOT v) Δ.scope
-                    (.infer .full CEnv.empty v vt) := hvtEv
-                obtain ⟨⟨r4, en5⟩, het, hs1⟩ := bind_eq_ok hs1
-                unfold nbe.Engine.eval_term at het
-                obtain ⟨⟨re, ene⟩, hev, het⟩ := bind_eq_ok het
-                have hrootA4 : (G4.handles.env nbe.ROOT).Allows Δ := by
-                  rw [hp4.inv.cache.substRootsOrigin.1]; trivial
-                obtain ⟨G5, hp5, hevOut⟩ := hEval hp4.inv (hroot3.mono hp4.ext) CEnv.Below.root
-                  hrootA4 hev
-                cases re with
+              | Ok _ =>
+                obtain ⟨⟨r5, en6⟩, _, hs1⟩ := bind_eq_ok hs1
+                cases r5 with
                 | Err _ =>
-                  obtain ⟨_, rfl⟩ := verdict_err het
                   cases Result.ok_injective hs1
                   cases Result.ok_injective h
-                | Ok val2 =>
-                  obtain ⟨rfl, rfl⟩ := verdict_ok het
-                  obtain ⟨tv, htvR, htvSc, htvUs, htvEv⟩ := hevOut
-                  obtain ⟨⟨r5, en6⟩, hta, hs1⟩ := bind_eq_ok hs1
-                  unfold nbe.Engine.types_agree at hta
-                  obtain ⟨⟨rc, enc⟩, hcvt, hta⟩ := bind_eq_ok hta
-                  have hvA : (evalOrigin W Δ G3.handles nbe.ROOT v).Allows Δ :=
-                    evalOrigin_allows_of_env hrootA3
-                  have htA : (evalOrigin W Δ G5.handles nbe.ROOT d.ty).Allows Δ :=
-                    evalOrigin_allows_of_env (by rw [hp5.inv.cache.substRootsOrigin.1]; trivial)
-                  have hvtA5 : (G5.handles.val val1).Allows Δ := by
-                    rw [hp5.ghost.valOrigin hvtR]; exact hvtUs Δ hvA
-                  obtain ⟨G6, hp6, hcvtOut⟩ := hConv hp5.inv (hvtR.mono hp5.ext) htvR
-                    (by rw [hp5.sameD]; exact hvtSc _ CEnv.Below.root)
-                    (htvSc _ CEnv.Below.root) hvtA5 (htvUs Δ htA) hcvt
-                  cases rc with
-                  | Err _ =>
-                    obtain ⟨_, rfl⟩ := verdict_err hta
+                | Ok val3 =>
+                  cases val3 with
+                  | true =>
                     cases Result.ok_injective hs1
                     cases Result.ok_injective h
-                  | Ok val3 =>
-                    obtain ⟨rfl, rfl⟩ := verdict_ok hta
+                  | false =>
                     cases Result.ok_injective hs1
+                    exfalso
                     dsimp only at h
-                    cases val3 with
-                    | false =>
-                      exfalso
-                      mismatch_tail
-                    | true =>
-                      cases Result.ok_injective h
-                      have hg36 : LocalTable.Grows G3.locals G6.locals :=
-                        grows_trans (grows_post hp4) (grows_trans (grows_post hp5) (grows_post hp6))
-                      refine .inl ⟨G6, ((hp23.trans hp4).trans hp5).trans hp6, τ, u,
-                        replay_mono_and (grows_trans hg13 hg36) htyD, hthm, fun v' hv' Δ' hf => ?_⟩
-                      cases hv'
-                      have hinfD := replay_mono (grows_trans (grows_post hp5) (grows_post hp6))
-                        (ScopedEvidence.replay hp4.inv.frame.scopeEntry hvtEv' hvA) Δ' hf
-                      have hevD := replay_mono (grows_post hp6) (Evidence.replay htvEv htA) Δ' hf
-                      rcases ConversionEvidence.replay (hcvtOut rfl)
-                          (LocalOrigin.join_allows_refines hvtA5 (htvUs Δ htA)).1 Δ' hf with hc | hc
-                      · exact .checkValueBase (dir := true) hinfD hevD (fun _ => hc)
-                          (fun hd => by cases hd)
-                      · exact .checkValueBase (dir := false) hinfD hevD (fun hd => by cases hd)
-                          (fun _ => hc)
+                    mismatch_tail
 
 /-! ### 4. `check_declaration` -/
 
@@ -375,21 +278,10 @@ private theorem vec_clone_u32_val {v v' : alloc.vec.Vec U32}
   rw [hs, WP.spec_ok] at hsp
   exact (congrArg Slice.val hsp).symm
 
-/-- The engine `check_declaration` checks declaration `d` on (`check.rs:16-38`). -/
-def DeclEngine (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
-    (store : nbe.Store) (d : env.Decl) (lim : limits.Limits) (en0 : nbe.Engine) : Prop :=
-  ∃ frozen b1 b2 v en i dl b3, term.Terms.frozen t = ok frozen ∧
-    term.Frozen.impl.nodes frozen = ok b1 ∧ term.Frozen.impl.meta frozen = ok b2 ∧
-    alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok v ∧
-    nbe.Engine.new t (some b1) (some b2) env1 context store v d.unsafe_ d.partial = ok en ∧
-    limits.Limits.impl.max_rec_depth lim = ok i ∧ limits.recursion_limit i nbe.DEPTH_LIMIT = ok dl ∧
-    limits.Budget.from lim = ok b3 ∧ en0 = { { en with depth_limit := dl } with budget := b3 }
-
 /-- `check_declaration` (`check.rs:16-53`): over a store satisfying `StoreInv` and an engine world
 `W` matching the engine it builds, an accepted declaration has a certificate
-in the root frame of its checking scope (depth `0`, its universe parameters and safety), unless it
-was accepted by the standard-path re-check after a pending diagnostic. The returned store and terms
-are an engine's that satisfies `Inv` for the certificate's ghost. -/
+in the root frame of its checking scope (depth `0`, its universe parameters and safety). The
+returned store and terms are an engine's that satisfies `Inv` for the certificate's ghost. -/
 theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
     {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
@@ -403,9 +295,8 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
     (h : check.check_declaration t env1 context store d value thm lim = ok (t', store', .Ok ())) :
     ∃ Δ : Ctx, Δ.depth = 0 ∧ Δ.params = d.params.val ∧ Δ.unsafe_ = d.unsafe_ ∧
       Δ.partial_ = d.partial ∧
-      ((∃ G' en', Inv W G' Δ en' ∧ en'.t = t' ∧ en'.s = store' ∧
-          DeclCertificate W G'.locals Δ d value thm) ∨
-        ∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) := by
+      ∃ G' en', Inv W G' Δ en' ∧ en'.t = t' ∧ en'.s = store' ∧
+        DeclCertificate W G'.locals Δ d value thm := by
   unfold check.check_declaration at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -448,11 +339,8 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
   let Δ0 : Ctx :=
     { depth := 0, context := en.s.context.val, params := v.val, scope := en.scope.val,
       unsafe_ := d.unsafe_, partial_ := d.partial, locals := G.locals en.s.context.val }
-  refine ⟨Δ0, rfl, vec_clone_u32_val hv, rfl, rfl, ?_⟩
-  rcases check_typed_sound W hPinD2 hinv1 hct with ⟨G2, hp, hcert⟩ | hfb
-  · exact .inl ⟨G2, en2, hp.inv, rfl, rfl, hcert⟩
-  · exact .inr ⟨_, ⟨frozen, b1, b2, v, en, i, dl, b3, hfrozen, hb1, hb2, hv, hnew, hi, hdl, hb3, rfl⟩,
-      hfb⟩
+  obtain ⟨G2, hp, hcert⟩ := check_typed_sound W hPinD2 hinv1 hct
+  exact ⟨Δ0, rfl, vec_clone_u32_val hv, rfl, rfl, G2, en2, hp.inv, rfl, rfl, hcert⟩
 
 #print axioms check_typed_sound
 #print axioms check_declaration_sound

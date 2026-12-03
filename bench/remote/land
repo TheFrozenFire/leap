@@ -18,10 +18,11 @@
 # working copy under the lock: the toolchain set, keyed beside main's, is published at once, before the push, the rest
 # right after the push. A landing that changes the artifact format needs its toolchain set made by the artifacts worker
 # first. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with
-# the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them with the
-# rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
+# the candidate over its toolchain set before the guard (deps-sets.sh, hours), which the guard's builds read, and
+# publishes them with the rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
 # checked for silent reverts (reverts.py): a file the push would set back to an earlier version of main, undoing main's
-# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes. Exits nonzero,
+# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes; and for the unsafe
+# ratchet (bench/gate/unsafe-budget.py): a Rust file above its budget stops it. Exits nonzero,
 # saying why, on a merge conflict, a revert, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
@@ -47,6 +48,8 @@ git show origin/main:bench/remote/land | cmp -s - "$(readlink -f "$0")" ||
 # What frees a worker's VM for a landing (WORKER-RULES.md, 'Your VM').
 free_disk="on $REMOTE_VM only (your own VM), delete leftovers: ~/.cache/leap/{projects,startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*, and the builds of your own checkouts you no longer use; never the rest of ~/code/leap-scratch (the shared data, which jobs read) and nothing on a pool VM; if that is not enough, ask infra"
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
+# Documentation: what no build, test or script reads.
+docs='\.md$|^(ideas|discussion|refs)/'
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
 merge() {
@@ -61,6 +64,14 @@ merge() {
     exit 1
   }
   python3 -B "$remote/reverts.py" "$checked" HEAD || exit 1
+  # The unsafe ratchet: no Rust file of the elaborator's crates has more `unsafe` sites or raw-object idioms than main's
+  # budget table gives it (a new file 0). A landing that lowers a count lowers its budget at the push (lower_budget).
+  local over
+  over=$(python3 -B "$remote/../gate/unsafe-budget.py" check "$checked") || {
+    echo "land: these files have more Rust \`unsafe\` sites or raw-object idioms (inc(, dec(, as O, .raw(), from_raw(, ctor_get() than their budget in bench/gate/unsafe-budget.tsv, which only the orchestrator raises: use the typed layer (Obj, Ref, views, prim!) instead, or ask the orchestrator for an exception:" >&2
+    echo "$over" >&2
+    exit 1
+  }
   # A malformed Stock-Cost trailer would credit nothing and say so only in validation's log.
   local bad
   bad=$(cd "$remote/.." && python3 -B -c 'import sys
@@ -70,20 +81,33 @@ for c, line, fields in stock_cost_trailers(*sys.argv[1:]):
         print(f"  {c[:12]}: {line}")' "$PWD" "$checked" HEAD)
   [ -z "$bad" ] || { echo "land: these Stock-Cost trailers are malformed (Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON, METRIC one of performance.py's MODULE_METRICS); reword the commits while unpushed:"; echo "$bad"; exit 1; } >&2
 }
+# lower_budget: the budgets of the files whose counts this landing lowered below main's, lowered in a commit of its own,
+# made just before each push under land.lock: made at an earlier merge, two landings lowering one file would conflict on
+# the table at their next merge.
+lower_budget() {
+  python3 -B "$remote/../gate/unsafe-budget.py" lower "$checked"
+  git diff --quiet -- bench/gate/unsafe-budget.tsv || git commit -q -m "unsafe budget: lowered to this landing's counts" -- bench/gate/unsafe-budget.tsv
+}
 # check: the merged tree compiles, every target (cargo check --all-targets, the tests included) and lean-meta's lake
 # build (remote-run's REMOTE_BUILD=check, on a host slot); a failure stops the landing.
 check() {
   echo "land: checking that $(git rev-parse --short HEAD) compiles, its tests included" >&2
   REMOTE_BUILD=check "$remote/remote-run" true || { echo "land: the merged tree does not compile (above); fix it and run land again" >&2; exit 1; }
 }
-# guard: the CI on the merged candidate (bench/gate/gate.sh, on the gate VMs): it lands only when nothing in the CI's
-# scope fails. A main that moves after it passed merges again without it, when the merge is clean (below).
+# guard: the CI on the merged candidate (bench/gate/gate.sh, on the gate VMs), none for one that changes only documentation
+# (docs): it lands only when nothing in the CI's scope fails. A main that moves after it passed merges again without it,
+# when the merge is clean (below).
 # A landing that changes the module exports' or the artifacts' format runs the compatibility guard (guards.sh) instead:
 # the CI reads the published stock exports and dependency sets, which it would not read, and the guard builds on the
 # candidate's own (the staged sets, $deps, and its exports).
 guard() {
   local dir=$s/gates/$(basename "$PWD")-$(date +%m%d-%H%M%S) head
   head=$(git rev-parse HEAD)
+  # A landing that changes only documentation (docs) runs no CI: nothing the CI builds or runs reads it.
+  if ! git diff --name-only "$checked" HEAD | grep -qvE "$docs"; then
+    echo "land: $(git rev-parse --short HEAD) changes only documentation; no CI" >&2
+    return
+  fi
   if [ "$deps" != "$HOME/code/leap-scratch/deps" ] ||
       [ "$(python3 -B "$remote/export-format.py" rev "$head")" != "$(python3 -B "$remote/export-format.py" rev "$checked")" ]; then
     "$PWD/bench/file-build/guards.sh" "$checked" "$deps" ||
@@ -114,7 +138,7 @@ leap_set() {
   [[ $leap =~ ^[0-9a-f]{64}$ && $main =~ ^[0-9a-f]{64}$ ]] || { echo "land: no artifact toolchain set name for ${head:0:12} or main" >&2; exit 1; }
   if [ ! -s "$s/deps/leap/$leap/format" ]; then
     local from=$s/deps/leap/$main format f
-    if [ -n "$staged" ]; then
+    if [ -n "$changed" ]; then
       format=$(python3 -B "$remote/artifact-format.py" key "$head")
       from=
       for f in $(ls -t "$s"/deps/leap/*/format); do
@@ -173,15 +197,17 @@ case $(git log -1 --format=%s "$candidate") in
   WIP*) echo "land: $(git log -1 --format='%h %s' "$candidate") is titled as work in progress; finish the branch with a commit on top and run land again" >&2; exit 1 ;;
 esac
 # The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
-# with the candidate, and the candidate's artifact toolchain set (leap_set).
-staged= deps=$HOME/code/leap-scratch/deps
-if python3 -B "$remote/artifact-format.py" changed "$checked" "$(git rev-parse HEAD)"; then
+# with the candidate, and the candidate's artifact toolchain set (leap_set), which making those sets reads too: it comes
+# first.
+staged= changed= deps=$HOME/code/leap-scratch/deps
+! python3 -B "$remote/artifact-format.py" changed "$checked" "$(git rev-parse HEAD)" || changed=1
+enter toolchain
+leap_set "$(git rev-parse HEAD)"
+if [ -n "$changed" ]; then
   enter sets
   sets "$(git rev-parse HEAD)"
   deps=$staged/deps
 fi
-enter toolchain
-leap_set "$(git rev-parse HEAD)"
 # Main moved during the steps above: merge it again now, so that a conflict refuses before the CI rather than after it,
 # with the compile check again when the new commits change sources, and the toolchain set of the new merge.
 enter premerge
@@ -273,6 +299,7 @@ while :; do
   fi
   again=
   enter push
+  lower_budget
   while ! git push -q origin HEAD:main 2> "$err"; do
     git fetch -q origin
     git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
@@ -291,6 +318,7 @@ while :; do
       again=1
       break
     fi
+    lower_budget
   done
   [ -n "$again" ] || break
   echo "land: the merge changed what the shared data must be; staging it again" >&2

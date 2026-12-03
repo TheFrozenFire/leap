@@ -4,6 +4,7 @@
 # /home/agent/.elan, Rust 1.99.1 with llvm-tools in /home/agent/.cargo and .rustup, perf counters readable
 # (perf_event_paranoid 1), and the job environment /home/agent/.remote-env, which puts no-op stand-ins for
 # systemd-run and heavy-run first on PATH: a job has the whole VM, so leap.slice and the heavy slot do not apply.
+# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version).
 # SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch, CACHED_PACKAGES the Lake packages
 # whose builds it leaves out (lib.sh's vm_setup).
 set -euo pipefail
@@ -59,11 +60,11 @@ export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
-[ -d $H/.elan/toolchains/leanprover--lean4---v4.35.0 ] || $H/.elan/bin/elan toolchain install leanprover/lean4:v4.35.0
+[ -d $H/.elan/toolchains/$LEAN_ELAN ] || $H/.elan/bin/elan toolchain install $LEAN_TOOLCHAIN
 # The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say). A full disk
 # can leave elan's settings empty, which elan then refuses to read; it writes them anew when they are missing.
 [ -s $H/.elan/settings.toml ] || rm -f $H/.elan/settings.toml
-$H/.elan/bin/elan default leanprover/lean4:v4.35.0 > /dev/null 2>&1
+$H/.elan/bin/elan default $LEAN_TOOLCHAIN > /dev/null 2>&1
 # elan's proxies (lake, lean, ...) are hard links to elan, which a Boat disk restore can lose; elan runs as any of them
 # through a symlink too.
 for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ] || ln -s elan $H/.elan/bin/$p; done
@@ -307,7 +308,17 @@ for n in os.listdir('/tmp'):
             cands.append((newest(p), p))
     except OSError:
         pass
-# The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/validate and stale
+# Jobs' work directories under ~/scratch (mathlib-cold.sh's and the like, which a job stopped outright leaves behind)
+# unused for six hours, as /tmp's.
+if os.path.isdir(f'{H}/scratch'):
+    for n in os.listdir(f'{H}/scratch'):
+        p = f'{H}/scratch/{n}'
+        try:
+            if time.time() - newest(p) > 6 * 3600:
+                cands.append((newest(p), p))
+        except OSError:
+            pass
+# The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/scratch, ~/validate and stale
 # build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
 # objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently

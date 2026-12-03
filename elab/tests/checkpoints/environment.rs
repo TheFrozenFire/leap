@@ -185,10 +185,10 @@ fn example_lean_attribute_sees_the_example() {
     check_project(&[("CompPoly", include_str!("../fixtures/example_lean_attribute.lean"))]);
 }
 
-/// A sequential build's trace: the startup unit, then each module's stages, elaboration waiting for its imports'
-/// writes, on the main thread and the kernel worker.
+/// A one-lane build's trace: the startup unit, a lane-startup unit for each module's process, then each module's stages
+/// in its process, the importer's elaboration waiting for its import's restore from the artifact.
 #[test]
-fn sequential_trace_orders_modules_by_imports() {
+fn one_lane_trace_orders_modules_by_imports() {
     let project = fixture(&[
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/compiler_producer.lean")),
         ("CompPoly", include_str!("../fixtures/compiler_importer.lean")),
@@ -201,20 +201,24 @@ fn sequential_trace_orders_modules_by_imports() {
     assert!(units[0].get("perModule").is_none());
     assert!(units[0]["instructions"].as_u64().unwrap() > 0);
     let unit = |name: &str| units.iter().find(|u| u["unit"] == name).unwrap_or_else(|| panic!("{name}: {units:?}"));
+    assert_eq!(unit("lane-startup")["perModule"], true);
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
-    assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
-    assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
+    assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/restore"]));
+    assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/restore"]));
     assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
     for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
-        assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
-        assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
         assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
         // Each unit also weighs its user and kernel cycles, the speed number's weight.
         assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
-    assert_eq!(units.len(), 9, "{units:?}");
+    let names: std::collections::HashSet<&str> = units.iter().filter_map(|u| u["unit"].as_str()).collect();
+    for u in &units {
+        for after in u["after"].as_array().into_iter().flatten() {
+            assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
+        }
+    }
 }
 
 /// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
@@ -400,7 +404,7 @@ fn lanes_build_each_module_once() {
     let hashes = artifacts(&out);
     assert_eq!(artifacts(&sequential), hashes);
     for (module, hash) in hashes {
-        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        let path = PathBuf::from("artifacts").join(format!("{hash}.oleap"));
         assert_eq!(std::fs::read(sequential.join(&path)).unwrap(), std::fs::read(out.join(path)).unwrap(), "{module}");
     }
 }
@@ -629,7 +633,7 @@ fn leap_install(root: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
     let leap_home = root.join("home");
     let cache = leap_home.join(".cache/leap");
     fs::create_dir_all(cache.join("toolchains")).unwrap();
-    symlink(set, cache.join("toolchains").join("leanprover--lean4---v4.35.0")).unwrap();
+    symlink(set, cache.join("toolchains").join(env!("LEAN_ELAN"))).unwrap();
     symlink(home.join(".cache/leap/native"), cache.join("native")).unwrap();
     (leap, leap_home, elan)
 }
@@ -641,13 +645,13 @@ fn frontend_lakefiles_check_in_separate_environments() {
     let fixture = Project::temporary("lakefiles");
     let root = &fixture.0;
     let (leap, leap_home, elan) = leap_install(root);
-    let toolchain = "leanprover--lean4---v4.35.0";
+    let toolchain = env!("LEAN_ELAN");
 
     for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
         let workspace = root.join(name);
         fs::create_dir_all(workspace.join("dependency")).unwrap();
         for (path, source) in [
-            ("lean-toolchain", "leanprover/lean4:v4.35.0\n"),
+            ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
             ("lakefile.lean", include_str!("../fixtures/frontend_lakefiles/lakefile.lean")),
             ("dependency/lakefile.lean", include_str!("../fixtures/frontend_lakefiles/dependency/lakefile.lean")),
             ("Root.lean", "import Dep\nexample : dependencyValue = 2 := rfl\n"),
@@ -711,7 +715,7 @@ fn leap_exe_runs_a_program_whose_initializer_runs_a_task() {
     let workspace = root.join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     for (path, source) in [
-        ("lean-toolchain", "leanprover/lean4:v4.35.0\n"),
+        ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
         ("lakefile.lean", "import Lake\nopen Lake DSL\n\npackage prog\n\nlean_lib Prog\n\nlean_exe prog where\n  root := `Main\n"),
         // `IO.Process.output` reads the child's output in a task it waits for, as Mathlib's `Cache.IO` does in one.
         ("Prog.lean", "initialize answer : Nat ← do\n  let out ← IO.Process.output { cmd := \"echo\", args := #[\"41\"] }\n  return out.stdout.trimAscii.toString.toNat!\n"),
@@ -752,7 +756,63 @@ fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
     let hashes = artifacts(&restaged);
     assert_eq!(artifacts(&unrestaged), hashes);
     for (module, hash) in hashes {
-        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        let path = PathBuf::from("artifacts").join(format!("{hash}.oleap"));
         assert_eq!(std::fs::read(unrestaged.join(&path)).unwrap(), std::fs::read(restaged.join(path)).unwrap(), "{module}");
     }
+}
+
+/// Restoring a module artifact in a lanes build keeps imported theorem proofs lazy (`K_THM_VAL`) and
+/// materializes the exact proof expression when Lean meta code projects `TheoremVal.value`.
+#[test]
+fn restored_artifact_materializes_lazy_theorem_proof_on_value_projection() {
+    let producer = "\
+theorem lazy_proof_thm (a b : Nat) (h : a = b) : b = a := Eq.symm h
+";
+    let consumer = "\
+import CompPoly.Data.Bytes.Bias
+import Lean.Elab.Command
+
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let some (.thmInfo val) := env.find? `lazy_proof_thm
+    | throwError \"missing lazy_proof_thm\"
+  unless val.levelParams.isEmpty do
+    throwError \"unexpected levelParams\"
+  -- Projecting `val.value` forces the lazy `K_THM_VAL` handle to decode the proof from the mapped `.oleap`.
+  let proof := val.value
+  let mut hasSymm := false
+  for c in proof.getUsedConstants do
+    if c == ``Eq.symm then hasSymm := true
+  unless hasSymm do
+    throwError \"materialized theorem proof missing Eq.symm: {proof}\"
+  -- Add a renamed theorem using the materialized proof so the kernel also checks it.
+  liftCoreM <| addDecl <| .thmDecl {
+    name := `lazy_proof_thm_copy
+    levelParams := val.levelParams
+    type := val.type
+    value := proof
+  }
+
+example (x y : Nat) (h : x = y) : y = x := lazy_proof_thm_copy x y h
+";
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", producer),
+        ("CompPoly", consumer),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    assert_eq!(statuses(&out, &stderr).len(), 2, "{stderr}");
+}
+
+/// A module sees the initializers of its import closure alone. In one lane, a module built after a sibling it does not
+/// import sees neither the option the sibling registers nor what the dependency modules the sibling imports register
+/// (a parser alias, an option, a simp set), and their importer sees them.
+#[test]
+fn a_sibling_module_s_initializers_do_not_leak() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/initializers_sibling_a.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/initializers_sibling_b.lean")),
+        ("CompPoly", include_str!("../fixtures/initializers_sibling_c.lean")),
+    ]);
 }

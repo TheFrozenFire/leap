@@ -507,3 +507,46 @@ fn wf_param_marks_left_by_preprocessing() {
 fn unchanged_hypotheses_and_macro_patterns() {
     check_project(&[("CompPoly", include_str!("../fixtures/unchanged_hypothesis_tactics.lean"))]);
 }
+
+/// `change ... at h` wraps the reverted goal in `replaceTargetDefEq`'s `@id` checkpoint so `instantiateMVars`
+/// does not beta-reduce away the changed hypothesis type before `decreasing_by` collects its local context.
+#[test]
+fn change_local_decl_preserves_type_for_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/change_local_decl_wf_decreasing.lean"))]);
+}
+
+/// Passing a local hypothesis explicitly to `simp_all [h]` replaces its `.stx` entry with `.fvar h`
+/// (`DiscrTree.insertVal` + `BEq SimpTheorem`) so `h` does not self-simplify to `True` and get cleared.
+#[test]
+fn simp_all_explicit_local_hyp_does_not_self_simplify() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_all_local_hyp_arg.lean"))]);
+}
+
+/// `simp`'s congruence through an instance argument synthesizes the new instance in the caller's `zetaDelta`, which
+/// unfolds a let variable simp's own configuration does not.
+#[test]
+fn simp_congruence_instances_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_instance_caller_zeta.lean"))]);
+}
+
+/// Postponed `by` tactic blocks inside `Term.withSynthesize` follow `Term.State` rather than `MetavarContext`:
+/// `Meta.setMCtx` rollbacks (even after `MetavarContext` version collection) keep pending tactics intact, while
+/// `Term.SavedState.restore` rolls them back.
+#[test]
+fn grw_rule_tactic_block_runs_after_unification() {
+    check_project(&[("CompPoly", include_str!("../fixtures/grw_by_after_unification.lean"))]);
+}
+
+/// A theorem given to `simp` erases its converse from the simp set in both directions, so a forward argument under a
+/// local `simp ←` attribute does not loop.
+#[test]
+fn simp_arg_erases_its_converse() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_erases_converse.lean"))]);
+}
+
+/// A simp theorem that is no equation rewrites its statement as stated to `True`: an abbreviation in it stays folded
+/// for the match.
+#[test]
+fn simp_prop_theorem_matches_as_stated() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_prop_theorem_as_stated.lean"))]);
+}

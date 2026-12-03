@@ -1809,8 +1809,7 @@ theorem storeInv_of_meta_replace
   have hCls4Eq : classOf ((rows4 n).map declInfo) = .Opaque := by
     let vw0 : nbe.View :=
       ⟨out4.t, out4.checks, alloc.vec.Vec.deref (alloc.vec.Vec.new _),
-        alloc.vec.Vec.deref (alloc.vec.Vec.new _), out4.env, synthetic.Context.LIVE,
-        alloc.vec.Vec.deref (alloc.vec.Vec.new _), emptyKnown⟩
+        alloc.vec.Vec.deref (alloc.vec.Vec.new _), out4.env, synthetic.Context.LIVE, emptyKnown⟩
     exact (view_class_rows_env hE4.table (vw := vw0) rfl (hcls4 vw0 rfl)).symm
   have hNotMeta : ∀ dm ∈ dsMeta, dm.name ≠ n := by
     intro dm hdm heq

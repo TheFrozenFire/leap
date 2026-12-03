@@ -115,8 +115,6 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
     (hwF : WorldMatches (engineWorld F) F)
     (hok : StoreOK M.t.u.levels M.t.scope) (hlw : LevelArenaWF M.t.u.levels)
     (hnb : NodeOverlayOK M) (hmb : MetaOverlayOK M)
-    (hpin : M.locals.val = [] →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell M.t.scope.«meta» k = some m → m.free.val = 0)
     (hE : EnvOK M.t M.env M.context rows)
     (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
@@ -134,7 +132,6 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
   known := hkn.symm.trans hwF.known
   metaHasFree := world_metaHasFree (fun _ _ h => hxN _ _ h) hok.terms hmb
     (fun vw e n hvw hn => arenaCell_some_lt hok.terms.nodesWF (engineWorld_node hok.terms.nodesWF hnb vw e n hvw hn))
-    hpin
   metaHasFreeTrue := world_metaHasFreeTrue (fun _ _ h => hxN _ _ h) hok.terms hmb
   metaShortBound := world_metaShortBound (fun _ _ h => hxN _ _ h) hok.terms hmb
   metaPolymorphic := world_metaPolymorphic (fun _ _ h => hxN _ _ h) hok.terms hmb

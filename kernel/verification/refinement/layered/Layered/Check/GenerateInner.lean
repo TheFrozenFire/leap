@@ -1303,9 +1303,8 @@ theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 →
   obtain ⟨htab, hnames, hmap, -, -, -⟩ := replace_rows hE.table h
   have hinp : inp' = { inp with env := inp'.env } := by
     unfold inductive.replace at h
-    obtain ⟨⟨m1, back⟩, -, h⟩ := bind_eq_ok h
     simp only [lift, alloc.sync.Arc.new, bind_ok] at h
-    obtain ⟨m2, -, h⟩ := bind_eq_ok h
+    obtain ⟨e1, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     rfl
   have hres' : ∀ text, synthetic.resolve inp'.env ctx text = synthetic.resolve inp.env ctx text := by

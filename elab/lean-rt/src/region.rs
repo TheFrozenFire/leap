@@ -12,6 +12,8 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::io::Write;
 
 const HEADER: usize = 88;
+/// The Lean version whose images these are (`elab/lean-meta/lean-toolchain`), at offset 7 of the header.
+const LEAN_VERSION: &str = env!("LEAN_VERSION");
 /// The header's version byte of an image holding closures (`CompactedRegion.save`'s `allowClosures`). Its closures name
 /// their functions, which the reading process resolves ([`closures`]), so stock Lean, whose version 3 relocates native
 /// function pointers instead, refuses it.
@@ -28,6 +30,14 @@ pub struct Region {
     pub root: O,
     /// File identity of this image and the images its pointers refer to.
     pub fingerprint: [u8; 32],
+}
+
+impl Region {
+    /// The root object, borrowed for the rest of the process: a mapped region is never unmapped.
+    pub fn root(&self) -> crate::obj::Ref<'static> {
+        // SAFETY: the region's root, mapped for the process's lifetime.
+        unsafe { crate::obj::Ref::from_raw(self.root) }
+    }
 }
 
 #[derive(Debug)]
@@ -75,8 +85,8 @@ fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, finger
     if &hdr[0..5] != b"olean" || (hdr[5] != 2 && hdr[5] != CLOSURE_VERSION) {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
     }
-    if &hdr[7..13] != b"4.35.0" {
-        return Err(Error::Format(format!("{}: not written by Lean 4.35.0", path.display())));
+    if &hdr[7..7 + LEAN_VERSION.len()] != LEAN_VERSION.as_bytes() {
+        return Err(Error::Format(format!("{}: not written by Lean {LEAN_VERSION}", path.display())));
     }
     let base = usize::from_le_bytes(hdr[80..88].try_into().unwrap());
     let fd = f.as_raw_fd();
@@ -244,6 +254,8 @@ pub fn holds_mutable_cells(r: &Region) -> bool {
 /// A compacted region's bytes.
 pub struct Compacted {
     pub bytes: Vec<u8>,
+    /// Whether the compacted region contains any mutable cell (`Ref`, `Thunk`, `Task`).
+    pub has_mutable_cells: bool,
 }
 
 /// The objects reachable from `root` as a compacted region at base address `base`, which [`map_section`] maps
@@ -320,6 +332,7 @@ impl Compactor {
         let mut b: Vec<u8> = Vec::new();
         let mut out = vec![0u8; HEADER + 8];
         let mut has_closures = false;
+        let mut has_mutable_cells = false;
         // Each closure's function name, by the closure.
         let mut fun_names: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
         // The objects whose children are being written: an object met again among them is a cycle, which only a
@@ -360,6 +373,7 @@ impl Compactor {
                         ARRAY => todo.extend((0..array_size(o)).map(|i| (array_get(o, i), false))),
                         SCALAR_ARRAY | STRING | MPZ => {}
                         THUNK | TASK | REF => {
+                            has_mutable_cells = true;
                             let v = if t == REF && shared_ref(o) {
                                 let value = read_ref(o, false);
                                 ref_values.insert(o as usize, Replacement(value));
@@ -549,14 +563,14 @@ impl Compactor {
         };
         out[..5].copy_from_slice(b"olean");
         out[5] = if has_closures { CLOSURE_VERSION } else { 2 };
-        out[7..13].copy_from_slice(b"4.35.0");
+        out[7..7 + LEAN_VERSION.len()].copy_from_slice(LEAN_VERSION.as_bytes());
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
         out[HEADER..HEADER + 8].copy_from_slice(&root_ptr.to_le_bytes());
         let end = out.len();
         self.replacements.extend(replaced.into_values());
         self.replacements.extend(ref_values.into_values());
         self.size = start + end;
-        Ok(Compacted { bytes: out })
+        Ok(Compacted { bytes: out, has_mutable_cells })
     }
 }
 
@@ -622,7 +636,7 @@ mod tests {
         let mut bytes = vec![0; HEADER + 8];
         bytes[..5].copy_from_slice(b"olean");
         bytes[5] = 2;
-        bytes[7..13].copy_from_slice(b"4.35.0");
+        bytes[7..7 + super::LEAN_VERSION.len()].copy_from_slice(super::LEAN_VERSION.as_bytes());
         bytes[HEADER..].copy_from_slice(&1usize.to_le_bytes());
         std::fs::write(&path, &bytes).unwrap();
         let time = path.metadata().unwrap().modified().unwrap();
@@ -669,15 +683,16 @@ mod tests {
         let content = *blake3::hash(&entries.bytes).as_bytes();
         let r = map_section(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
         assert!(!holds_mutable_cells(&r));
+        let root = r.root();
+        let a = root.field(0);
+        assert_eq!(a.array_size(), 4);
+        assert!(a.array_get(0).same(root.field(1)));
+        assert_eq!(a.array_get(0).str(), "entry");
+        assert_eq!(a.array_get(2).str(), "handle");
+        assert_eq!(a.array_get(3).unbox(), 5);
+        assert!(a.is_persistent());
         unsafe {
-            let a = ctor_get(r.root, 0);
-            assert_eq!(array_size(a), 4);
-            assert_eq!(array_get(a, 0), ctor_get(r.root, 1));
-            assert_eq!(str_ref(array_get(a, 0)), "entry");
-            assert_eq!(mpz_value(array_get(a, 1)), num_bigint::BigInt::from(-1) << 100);
-            assert_eq!(str_ref(array_get(a, 2)), "handle");
-            assert_eq!(array_get(a, 3), bx(5));
-            assert_eq!(ref_count(a), 0);
+            assert_eq!(mpz_value(a.array_get(1).raw()), num_bigint::BigInt::from(-1) << 100);
             libc::munmap(r.begin as *mut libc::c_void, r.size);
         }
         std::fs::remove_dir_all(dir).unwrap();

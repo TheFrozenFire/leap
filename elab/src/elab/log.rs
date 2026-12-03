@@ -421,7 +421,7 @@ impl<C: Core> Elab<C> {
         let st = self.m.st();
         if let Some(mut c) = r.fallback.replacement(st, &consts[i]) {
             c.ty = st.persist(c.ty).expect("the persistent segment is full");
-            if self.m.env().get(name).is_some() {
+            if self.m.env_get(name).is_some() {
                 self.m.kernel_holds(c.clone());
                 self.refused_consts.push(name);
             }

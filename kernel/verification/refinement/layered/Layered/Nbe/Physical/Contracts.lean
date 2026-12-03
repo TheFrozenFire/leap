@@ -104,7 +104,7 @@ theorem view_val_spec {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {xv : nbe.Va
     (hvw : nbe.Engine.view en = ok vw) (hval : nbe.View.val vw v = ok xv) :
     ∃ slot, en.s.vals.val[v.val]? = some slot ∧ slot.val = xv ∧
       (EngineRd en).slotVal v = some xv := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.val at hval
   simp only [lift, bind_ok] at hval
   obtain ⟨sl, hsl, hval⟩ := bind_eq_ok hval
@@ -119,7 +119,7 @@ theorem view_spine_len_spec {en : nbe.Engine} {vw : nbe.View} {sp len : U32}
     (hsp : SpineHandles (EngineRd en) sp vs)
     (hlen : nbe.View.spine_len vw sp = ok len) :
     len.val = vs.length := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.spine_len at hlen
   simp only [lift, bind_ok] at hlen
   obtain ⟨nd, hnd, hlen⟩ := bind_eq_ok hlen
@@ -136,7 +136,7 @@ theorem view_args_spec {en : nbe.Engine} {vw : nbe.View} {sp : U32}
     (hsp : SpineHandles (EngineRd en) sp vs)
     (hargs : nbe.View.args vw sp = ok sl) :
     sl.val = vs := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.args at hargs
   simp only [lift, bind_ok] at hargs
   obtain ⟨nd, hnd, hargs⟩ := bind_eq_ok hargs
@@ -172,7 +172,7 @@ theorem view_nat_value_spec {en : nbe.Engine} {vw : nbe.View} {v : nbe.V}
     (hread : ReadsVal (EngineRd en) v a)
     (hnat : nbe.View.nat_value vw v = ok (some bu)) :
     a = .nat bu.val := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.nat_value at hnat
   obtain ⟨v1, hv1, hnat⟩ := bind_eq_ok hnat
   obtain ⟨sl, _, _, hsv⟩ := view_val_spec hvw hv1
@@ -222,7 +222,7 @@ theorem view_root_of_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     (hrep : EnvRep (EngineRd en) env1 σ)
     (hroot : nbe.View.root_of vw env1 = ok root) :
     EnvRep (EngineRd en) root (.mk σ.substOpt []) ∧ G.handles.env root = .independent := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.root_of at hroot
   simp only [lift, bind_ok] at hroot
   obtain ⟨nd, hnd, hroot⟩ := bind_eq_ok hroot
@@ -283,13 +283,15 @@ theorem world_args_empty {W : World} {us : expr_ast.universe_args.UniverseArgs}
 
 /-! ### 2. `FastKeyEnvSpec` Hypothesis (Outside `Proof.Core`) -/
 
-/-- Specification for `nbe.Engine.fast_key_env` (sparse-environment pruning outside `Proof.Core`). -/
+/-- Specification for `nbe.Engine.fast_key_env_with_meta` (sparse-environment pruning outside `Proof.Core`). -/
 def FastKeyEnvSpec (W : World) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
+  ∀ {G Δ} {en en' : nbe.Engine} {vw : nbe.View} {env1 : nbe.EnvId} {e : U32}
+    {m : scope_backend.Meta} {σ : CEnv}
     {r : core.result.Result nbe.EnvId nbe.Failure},
     Inv W G Δ en → EnvRep (EngineRd en) env1 σ → ¬ HasFree W e →
     (G.handles.env env1).Allows Δ →
-    nbe.Engine.fast_key_env en env1 e = ok (r, en') →
+    nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+    nbe.Engine.fast_key_env_with_meta en env1 e m = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
       | .Err _ => True
@@ -2068,10 +2070,10 @@ def CheckedTypeClosure2Spec (W : World)
 
 def ProjTypeLoop0Spec (W : World)
     (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → U32 → U32 → Bool →
-      nbe.V → U32 → nbe.List → U32 → Usize → Usize → alloc.vec.Vec U32 → U32 → U32 →
-      alloc.vec.Vec U32 → U32 → Usize → Usize → Bool → Bool → Usize → alloc.vec.Vec U32 →
-      U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Bool → nbe.Ty →
-      Usize →
+      nbe.V → U32 → nbe.List → U32 → U32 → alloc.vec.Vec U32 → U32 →
+      Usize → Usize → alloc.vec.Vec U32 → Bool → Bool → Usize → alloc.vec.Vec U32 →
+      U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) →
+      Usize → Usize → U32 → Bool → nbe.Ty → Usize →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
@@ -2079,10 +2081,11 @@ def ProjTypeLoop0Spec (W : World)
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine))) : Prop :=
   ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {s st : nbe.V} {n i : U32}
     {check1 : Bool} {st1 : nbe.V} {sn : U32} {ls : nbe.List} {sp : U32}
-    {params indices : Usize} {ctors : alloc.vec.Vec U32} {result i1 : U32}
-    {v : alloc.vec.Vec U32} {i2 : U32} {params1 indices1 : Usize} {b b1 : Bool}
-    {i3 : Usize} {v1 : alloc.vec.Vec U32} {result1 i4 : U32} {b2 b3 : Bool}
-    {opt : Option (alloc.sync.Arc env.Identity)} {prop : Bool} {ty : nbe.Ty} {start : Usize}
+    {i1 : U32} {v : alloc.vec.Vec U32} {i2 : U32}
+    {params indices : Usize} {ctors : alloc.vec.Vec U32} {b b1 : Bool}
+    {i3 : Usize} {v1 : alloc.vec.Vec U32} {result i4 : U32} {b2 b3 : Bool}
+    {opt : Option (alloc.sync.Arc env.Identity)} {params1 indices1 : Usize} {result1 : U32}
+    {prop : Bool} {ty : nbe.Ty} {start : Usize}
     {s1 : Slice expr_ast.Node} {s2 : Slice scope_backend.Meta} {e : env.Environment} {c : synthetic.Context}
     {s3 : Slice expr_ast.Node} {s4 : Slice scope_backend.Meta} {e1 : env.Environment} {c1 : synthetic.Context}
     {s5 : Slice expr_ast.Node} {s6 : Slice scope_backend.Meta} {e2 : env.Environment} {c2 : synthetic.Context}
@@ -2103,8 +2106,8 @@ def ProjTypeLoop0Spec (W : World)
     (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
     UsableBy o (tyOrigin W Δ G.handles ty) →
     tyAllows G.handles Δ ty →
-    fn iter en s st n i check1 st1 sn ls sp params indices ctors result i1 v i2
-      params1 indices1 b b1 i3 v1 result1 i4 b2 b3 opt prop ty start
+    fn iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1 i3 v1 result i4
+      b2 b3 opt params1 indices1 result1 prop ty start
       s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 = ok out →
     (∀ r en', out = .inl (r, en') →
       ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err) ∧
@@ -2122,10 +2125,10 @@ def ProjTypeLoop0Spec (W : World)
 
 def ProjTypeLoop0Loop0Spec (W : World)
     (fn : core.ops.range.Range U32 → nbe.Engine → nbe.V → nbe.V → U32 → U32 → Bool →
-      nbe.V → U32 → nbe.List → U32 → Usize → Usize → alloc.vec.Vec U32 → U32 → U32 →
-      alloc.vec.Vec U32 → U32 → Usize → Usize → Bool → Bool → Usize → alloc.vec.Vec U32 →
-      U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Bool → nbe.Ty →
-      Usize →
+      nbe.V → U32 → nbe.List → U32 → U32 → alloc.vec.Vec U32 → U32 →
+      Usize → Usize → alloc.vec.Vec U32 → Bool → Bool → Usize → alloc.vec.Vec U32 →
+      U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) →
+      Usize → Usize → U32 → Bool → nbe.Ty → Usize →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
@@ -2134,10 +2137,11 @@ def ProjTypeLoop0Loop0Spec (W : World)
       Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine))) : Prop :=
   ∀ {G Δ} {iter : core.ops.range.Range U32} {en : nbe.Engine} {s st : nbe.V} {n i : U32}
     {check1 : Bool} {st1 : nbe.V} {sn : U32} {ls : nbe.List} {sp : U32}
-    {params indices : Usize} {ctors : alloc.vec.Vec U32} {result i1 : U32}
-    {v : alloc.vec.Vec U32} {i2 : U32} {params1 indices1 : Usize} {b b1 : Bool}
-    {i3 : Usize} {v1 : alloc.vec.Vec U32} {result1 i4 : U32} {b2 b3 : Bool}
-    {opt : Option (alloc.sync.Arc env.Identity)} {prop : Bool} {ty : nbe.Ty} {start : Usize}
+    {i1 : U32} {v : alloc.vec.Vec U32} {i2 : U32}
+    {params indices : Usize} {ctors : alloc.vec.Vec U32} {b b1 : Bool}
+    {i3 : Usize} {v1 : alloc.vec.Vec U32} {result i4 : U32} {b2 b3 : Bool}
+    {opt : Option (alloc.sync.Arc env.Identity)} {params1 indices1 : Usize} {result1 : U32}
+    {prop : Bool} {ty : nbe.Ty} {start : Usize}
     {s1 : Slice expr_ast.Node} {s2 : Slice scope_backend.Meta} {e : env.Environment} {c : synthetic.Context}
     {s3 : Slice expr_ast.Node} {s4 : Slice scope_backend.Meta} {e1 : env.Environment} {c1 : synthetic.Context}
     {s5 : Slice expr_ast.Node} {s6 : Slice scope_backend.Meta} {e2 : env.Environment} {c2 : synthetic.Context}
@@ -2155,8 +2159,8 @@ def ProjTypeLoop0Loop0Spec (W : World)
     UsableBy o (G.handles.val s) →
     UsableBy o (tyOrigin W Δ G.handles ty) →
     tyAllows G.handles Δ ty →
-    fn iter en s st n i check1 st1 sn ls sp params indices ctors result i1 v i2
-      params1 indices1 b b1 i3 v1 result1 i4 b2 b3 opt prop ty start
+    fn iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1 i3 v1 result i4
+      b2 b3 opt params1 indices1 result1 prop ty start
       s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 s9 s10 e4 c4 = ok out →
     (∀ r en', out = .inl (r, en') →
       ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err) ∧

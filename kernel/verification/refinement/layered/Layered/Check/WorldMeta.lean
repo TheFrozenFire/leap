@@ -297,14 +297,11 @@ private theorem view_free {vw : nbe.View} {e i : U32} (h : nbe.View.free vw e = 
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
   exact ⟨m, hm, (Result.ok_injective h).symm⟩
 
-/-- `metaHasFree` on pin `9f5a5d8b4d`, where `has_free` is `false` whenever the engine has no
-locals: for such engines it needs every metadata cell's free bound to be `0`. -/
+/-- `metaHasFree`: `View.has_free` checks `meta.free > 0` directly in every engine state. -/
 theorem world_metaHasFree (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
     (hnodeLt : ∀ (vw : nbe.View) (e : U32) (n : expr_ast.Node),
-      nbe.Engine.view en = ok vw → nbe.View.node vw e = ok n → e.val < arenaLen en.t.scope.nodes)
-    (hpin : en.locals.val = [] →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell en.t.scope.«meta» k = some m → m.free.val = 0) :
+      nbe.Engine.view en = ok vw → nbe.View.node vw e = ok n → e.val < arenaLen en.t.scope.nodes) :
     ∀ (vw : nbe.View) (e : U32) (b : Bool),
       nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false →
       ((∃ m, nbe.View.impl.meta vw e = ok m) ∨ ∃ n, nbe.View.node vw e = ok n) → ¬ HasFree W e := by
@@ -319,34 +316,17 @@ theorem world_metaHasFree (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.va
   unfold nbe.Engine.view at hvw'
   cases Result.ok_injective hvw'
   unfold nbe.View.has_free at hhf
-  obtain ⟨emp, hemp, hhf⟩ := bind_eq_ok hhf
+  obtain ⟨i, hi, hhf⟩ := bind_eq_ok hhf
+  cases Result.ok_injective hhf
   obtain ⟨raw, hraw⟩ := hok.decodes e hlt
   have hpos := hasFree_raw hW hfree hraw
-  split at hhf
-  · rename_i hE
-    have hnil : en.locals.val = [] := by
-      unfold core.slice.Slice.is_empty at hemp
-      cases Result.ok_injective hemp
-      simpa [alloc.vec.Vec.deref, Slice.from_val] using hE
-    have hmlt : e.val < arenaLen en.t.scope.«meta» := by rw [hok.len]; exact hlt
-    obtain ⟨m, hm⟩ : ∃ m, arenaCell en.t.scope.«meta» e.val = some m := by
-      rw [arenaCell_eq_append hok.metasWF]
-      refine ⟨_, List.getElem?_eq_getElem ?_⟩
-      unfold arenaLen at hmlt
-      simp only [List.length_append, ← hok.metasWF.baseLen]
-      exact hmlt
-    have := hpin hnil e.val m hm
-    rw [hok.free e m raw hm hraw] at this
-    omega
-  · obtain ⟨i, hi, hhf⟩ := bind_eq_ok hhf
-    cases Result.ok_injective hhf
-    obtain ⟨m, hm, rfl⟩ := view_free hi
-    obtain ⟨hcell, _⟩ := view_meta_exact hok hmb rfl hm
-    have h0 : ¬ (0#u32 < m.free) := by simpa using hb
-    apply h0
-    change 0 < m.free.val
-    rw [hok.free e m raw hcell hraw]
-    exact hpos
+  obtain ⟨m, hm, rfl⟩ := view_free hi
+  obtain ⟨hcell, _⟩ := view_meta_exact hok hmb rfl hm
+  have h0 : ¬ (0#u32 < m.free) := by simpa using hb
+  apply h0
+  change 0 < m.free.val
+  rw [hok.free e m raw hcell hraw]
+  exact hpos
 
 theorem world_metaHasFreeTrue (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
@@ -357,15 +337,12 @@ theorem world_metaHasFreeTrue (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes 
   unfold nbe.Engine.view at hvw'
   cases Result.ok_injective hvw'
   unfold nbe.View.has_free at hhf
-  obtain ⟨emp, _, hhf⟩ := bind_eq_ok hhf
-  split at hhf
-  · cases Result.ok_injective hhf
-  · obtain ⟨i, hi, hhf⟩ := bind_eq_ok hhf
-    obtain ⟨m, hm, rfl⟩ := view_free hi
-    obtain ⟨hcell, raw, hraw, hex⟩ := view_meta_exact hok hmb rfl hm
-    have hpos : 0 < m.free.val := by simpa using (Result.ok_injective hhf).symm
-    rw [hex.free] at hpos
-    exact hasFree_of_raw hW hraw hpos
+  obtain ⟨i, hi, hhf⟩ := bind_eq_ok hhf
+  obtain ⟨m, hm, rfl⟩ := view_free hi
+  obtain ⟨hcell, raw, hraw, hex⟩ := view_meta_exact hok hmb rfl hm
+  have hpos : 0 < m.free.val := by simpa using (Result.ok_injective hhf).symm
+  rw [hex.free] at hpos
+  exact hasFree_of_raw hW hraw hpos
 
 /-! ### Polymorphism -/
 

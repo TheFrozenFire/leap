@@ -27,7 +27,7 @@ impl<C: Core> Elab<C> {
         if !self.m.opts().warn_sorry || (!realized && self.has_errors()?) {
             return Ok(());
         }
-        let exprs: Vec<Expr> = consts.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        let exprs: Vec<Expr> = consts.iter().flat_map(|c| std::iter::once(c.ty).chain(self.m.const_value(c))).collect();
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
             return Ok(());
         }

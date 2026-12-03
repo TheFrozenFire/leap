@@ -233,9 +233,9 @@ pub fn lookup(entry: &Path, plan: &Path) -> Option<Plan> {
 }
 
 /// Keep `plan`, which the file `file` holds, made by a run that observed `observed`, as the entry `entry`, unless the
-/// run started a process other than a query; the entries beyond the [`KEEP`] most recently used go.
-pub fn store(entry: &Path, file: &Path, plan: &Plan, observed: &Observed) {
-    let Some(snapshot) = snapshot(observed, plan, None) else { return };
+/// run started a process other than a query; the entries beyond the [`KEEP`] most recently used go. Whether it kept it.
+pub fn store(entry: &Path, file: &Path, plan: &Plan, observed: &Observed) -> bool {
+    let Some(snapshot) = snapshot(observed, plan, None) else { return false };
     let plans = entry.parent().expect("the plans' directory");
     // Written beside its place and renamed into it, so that an entry exists only complete.
     let work = entry.with_extension(format!("tmp{}", std::process::id()));
@@ -252,6 +252,18 @@ pub fn store(entry: &Path, file: &Path, plan: &Plan, observed: &Observed) {
     for (_, old) in entries.into_iter().skip(KEEP) {
         let _ = std::fs::remove_dir_all(old);
     }
+    true
+}
+
+/// Take what the observations of entry `entry` give now as what its plan was made from: after a file its run read
+/// changed in a way that leaves its plan the same.
+pub fn refresh(entry: &Path) {
+    let read = |name: &str| std::fs::read(entry.join(name)).ok();
+    let Some(observed) = read("observed.json").and_then(|b| serde_json::from_slice::<Observed>(&b).ok()) else { return };
+    let Some(snapshot) = snapshot(&observed, &Plan::load(&entry.join("plan.json")), None) else { return };
+    let staging = entry.join(format!("snapshot.json.tmp{}", std::process::id()));
+    std::fs::write(&staging, serde_json::to_vec(&snapshot).expect("a snapshot as JSON")).expect("write a plan's entry");
+    std::fs::rename(&staging, entry.join("snapshot.json")).expect("write a plan's entry");
 }
 
 /// The rows (a JSON object by module) of an entry `entry` of the resolver's `options` (`cli::lake_options`), and what

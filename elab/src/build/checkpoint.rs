@@ -106,9 +106,9 @@ impl Stripe {
     }
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value) -> bool {
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
-        let Some([ingest, kernel, rest]) = restore_artifact(cx, k, module, &hash) else { return false };
+        let Some([ingest, kernel, rest]) = restore_artifact(cx, k, module, &hash, verify) else { return false };
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
@@ -117,35 +117,74 @@ impl Stripe {
 
 /// Import module `k`, `module`, from its artifact `hash` in the build's store, which must be the artifact this build
 /// would make of it (its header and manifest the build's): the instructions it took (reading, the kernel section, the
-/// rest), or none when it is another's.
-pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash) -> Option<[u64; 3]> {
+/// rest), or none when it is another's. When `verify` is true (artifacts arriving from outside this build's own lanes),
+/// every section's BLAKE3 hash is checked before installing.
+pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash, verify: bool) -> Option<[u64; 3]> {
+    let store = cx.artifacts.dir.clone();
+    restore_artifact_from(cx, &store, k, module, hash, verify, true)
+}
+
+/// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping section verification or
+/// `lean_meta::install_module_entries` when `module` is already mapped as a dependency image in `lean-rt`.
+pub(super) fn restore_artifact_from(
+    cx: &mut Cx,
+    store: &Path,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    verify: bool,
+    load_entries: bool,
+) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
-    let artifact = Artifact::open(&cx.artifacts.dir, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-    artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+    let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    if verify {
+        artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+    }
     if artifact.header != cx.artifacts.header(k, artifact.header.origin)
         || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
     let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
+    let output: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("module data");
     if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
         return None;
     }
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
-    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+    if load_entries {
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, output.entries_immutable, output.ir_immutable, output.ir_exts, output.ir_decls).expect("read module entries");
+    }
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
-    let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, index, section(Section::Constants), FxHashMap::default());
-    meta.st = st;
-    for (n, mut w) in wf {
-        w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
-        w.value = meta.st.persist(w.value).expect("persist well-founded value");
-        meta.env.wf.insert(n, w);
+    let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let sec = super::const_section::ConstSection::parse(section(Section::Constants))
+        .unwrap_or_else(|e| panic!("{module}: parse constants: {e}"));
+    let mut name_memo = super::const_section::DecodeMemo::default();
+    let mut const_entries = Vec::with_capacity(sec.const_count());
+    let mut wf_names = Vec::with_capacity(sec.wf_count());
+    let mut structural_names = Vec::with_capacity(sec.structural_count());
+    {
+        let empty = FxHashMap::default();
+        let mut sink = super::const_section::MutStoreSink { st: &mut meta.st, persist: true, renamed: &empty };
+        for i in 0..sec.const_count() {
+            let (name_id, lparams) = sec.const_name_and_lparams(i);
+            let name = sec.decode_name(name_id, &mut sink, &mut name_memo);
+            const_entries.push((i as u32, name, lparams));
+        }
+        for i in 0..sec.wf_count() {
+            let name = sec.decode_name(sec.wf_name_id(i), &mut sink, &mut name_memo);
+            wf_names.push((i as u32, name));
+        }
+        for i in 0..sec.structural_count() {
+            let name = sec.decode_name(sec.structural_name_id(i), &mut sink, &mut name_memo);
+            structural_names.push((i as u32, name));
+        }
     }
-    for (n, mut s) in structural {
-        s.ty = meta.st.persist(s.ty).expect("persist structural type");
-        s.value = meta.st.persist(s.value).expect("persist structural value");
-        meta.env.structural.insert(n, s);
+    let mapped = crate::env::MappedModule::deferred(artifact.path.clone(), const_off, const_len);
+    let mapped_mod = meta.env.add_mapped_module(mapped);
+    for (wf_idx, name) in wf_names {
+        meta.env.push_lazy_wf(name, mapped_mod, wf_idx, index);
+    }
+    for (struct_idx, name) in structural_names {
+        meta.env.push_lazy_structural(name, mapped_mod, struct_idx, index);
     }
     let mut forms = FxHashMap::default();
     for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
@@ -153,12 +192,17 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
             forms.insert(crate::info::name(&mut meta.st.names, n), form);
         }
     }
-    let first = meta.env.len();
-    cx.artifacts.record_partial_axioms(k, &meta.st, &consts, &output.visibility);
-    for c in consts {
-        let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        if !meta.adopt_const(&c, form) {
+    cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
+    for (const_idx, name, lparams) in const_entries {
+        let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
+        if meta.loaded_copy(name).is_some() {
+            let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
+            if meta.adopt_const(&c, form) {
+                continue;
+            }
             meta.add_const(c, form);
+        } else {
+            meta.add_lazy_const(name, (mapped_mod, const_idx), lparams, form);
         }
     }
     let t1 = crate::instr::count_with_workers();
@@ -177,8 +221,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     let t2 = crate::instr::count_with_workers();
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
-    for line in std::str::from_utf8(section(Section::Records)).expect("UTF-8 records").lines() {
-        let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
+    for record in crate::record_bin::decode(&mut meta.st.names, section(Section::Records)).expect("checkpoint records") {
         meta.add_held_entry(&record);
     }
     crate::elab::lean_meta::drop_records(module);
@@ -197,21 +240,32 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
+        self.install_checked(cx, layout, k, row, held, true)
+    }
+
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
-        if !self.restore(cx, k, m, row) { return Install::Stale; }
+        if !self.restore(cx, k, m, row, verify) { return Install::Stale; }
         held.present[k] = true;
-        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
+        held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
+            || row["olean"] == true;
         if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
         Install::Installed
     }
 
-    /// Withdraw module `k`'s checkpoint, which is not this build's, so that a lane builds and publishes it again.
+    /// Withdraw module `k`'s checkpoint, which is not this build's, and release its claim, so that any lane builds and
+    /// publishes it again: the lane that claimed it takes back its claims only when forked again, and other lanes would
+    /// wait for it meanwhile.
     fn unpublish(&self, k: usize) {
         fs::remove_dir_all(self.dir.join(k.to_string())).expect("withdraw a stale checkpoint");
+        match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("release module {k}'s claim: {e}"),
+            _ => {}
+        }
     }
 
     pub(super) fn report_restores(&self) {
@@ -252,12 +306,14 @@ impl Held {
 /// module still unpublished imports, once, so that the processes forked after inherit it, and claims for each process
 /// it forks the ready module of highest priority among those whose imports it installed.
 /// What the zygote takes modules from the user's cache with: the cache, the key and artifacts of the set the build is
-/// over, and the plan's Lake settings by module.
+/// over, the plan's Lake settings by module, and whether it takes only leap's own builds (`--no-olean`:
+/// [`super::user_cache::leap_built`]).
 pub(super) struct CacheInputs<'a> {
     pub(super) cache: &'a super::user_cache::UserCache,
     pub(super) base: crate::artifact::Hash,
     pub(super) set_hashes: &'a [crate::artifact::Hash],
     pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    pub(super) leap_only: bool,
 }
 
 pub(super) struct Zygote<'a> {
@@ -277,6 +333,13 @@ pub(super) struct Zygote<'a> {
     /// The lanes' root, where its kernel images are written ([`Zygote::restage_kernel`]), and how many it wrote.
     root: std::path::PathBuf,
     restages: usize,
+    /// Restaged flat simp files written by [`Zygote::restage_simp`] and the last file written (unlinked on next restage).
+    simp_restages: usize,
+    last_simp_file: Option<std::path::PathBuf>,
+    /// Restaged flat instance-trie files written by [`Zygote::restage_inst`] and the last file written.
+    inst_restages: usize,
+    last_inst_file: Option<std::path::PathBuf>,
+    installed_count: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
     /// The modules whose processes' parser reports it read.
@@ -289,6 +352,8 @@ pub(super) struct Zygote<'a> {
     /// Live progress stream (`progress.jsonl` in the build's output directory), written as modules publish.
     progress: fs::File,
     reported: Vec<bool>,
+    /// Modules whose checkpoint came from outside this run's lanes (pre-existing checkpoint or user cache) and must be verified.
+    needs_verify: Vec<bool>,
 }
 
 impl<'a> Zygote<'a> {
@@ -301,9 +366,31 @@ impl<'a> Zygote<'a> {
         let progress = fs::File::options().create(true).write(true).append(true)
             .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
+        let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
+        let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
+            simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n] }
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n], needs_verify };
+        zygote.restage_inst();
+        zygote
+    }
+
+    /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
+    /// them does not touch or CoW-dirty inherited zygote pages.
+    pub(super) fn forget_in_lane(self) {
+        let Zygote {
+            cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
+            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, parser_reports, cache: _,
+            uncached, published, progress, reported, needs_verify,
+        } = self;
+        drop(trace);
+        drop(progress);
+        let Lane { selected, priority, owned, local, queue, deps: _, imports, published: lp, claimed, watch, gone, released: _, held: _, starved: _ } = lane;
+        drop(watch);
+        std::mem::forget((
+            stripe, selected, priority, owned, local, queue, imports, lp, claimed, gone,
+            settled, root, last_simp_file, last_inst_file, learned, parser_reports, uncached, published, reported, needs_verify,
+        ));
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -356,7 +443,8 @@ impl<'a> Zygote<'a> {
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
                 let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
-                super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key))
+                super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
+                    .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
             });
             for (k, entry) in ready.into_iter().zip(entries) {
                 let Some(entry) = entry else {
@@ -370,9 +458,12 @@ impl<'a> Zygote<'a> {
                     let file = self.cx.out.join(format!("{m}.messages"));
                     fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
                 }
-                // A plan's build, the one the user's cache serves, stands nothing in.
-                self.lane.publish(&self.stripe, k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
-                    "cached": true, "onStandIns": false}));
+                // A plan's build stands nothing in but the conversions of stock's `.olean` files the cache kept.
+                self.needs_verify[k] = true;
+                let mut row = serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                    "cached": true, "onStandIns": false});
+                if super::user_cache::stand_in(c.cache, &entry) { row["olean"] = serde_json::json!(true); }
+                self.lane.publish(&self.stripe, k, &row);
             }
         }
     }
@@ -389,6 +480,7 @@ impl<'a> Zygote<'a> {
                 for &j in &self.lane.imports[d] { needed[j] = true; }
             }
         }
+        let installed_before = self.installed_count;
         let mut installed = false;
         for k in self.layout.deps..n {
             if !needed[k] || self.settled[k] || !self.lane.is_published(k) { continue; }
@@ -396,7 +488,7 @@ impl<'a> Zygote<'a> {
             if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            let install = self.stripe.install(self.cx, self.layout, k, &row, self.held);
+            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k]);
             if install == Install::Stale {
                 self.stripe.unpublish(k);
                 self.lane.withdraw(k);
@@ -409,18 +501,100 @@ impl<'a> Zygote<'a> {
                     "after": [format!("{m}/write")], "resource": "zygote"});
                 std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
                 installed = true;
+                self.installed_count += 1;
             }
             self.settled[k] = true;
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
+        let mut restaged_heap = false;
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
             crate::elab::lean_meta::note_file_mappings();
             self.restage_kernel();
+            restaged_heap |= self.restage_simp();
+            restaged_heap |= self.restage_inst();
         }
-        self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
         self.absorb_parser_reports();
+        self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
+        if installed && !restaged_heap && self.installed_count / 200 > installed_before / 200 {
+            unsafe extern "C" { fn mi_collect(force: bool); }
+            unsafe { mi_collect(true); }
+        }
+        if installed && std::env::var_os("LEAP_ZYGOTE_MEM_STATS").is_some()
+            && self.installed_count / 100 > installed_before / 100
+        {
+            let anon_kib = fs::read_to_string("/proc/self/status").ok()
+                .and_then(|s| s.lines().find_map(|l| l.strip_prefix("RssAnon:")?.split_whitespace().next()?.parse::<u64>().ok()))
+                .unwrap_or(0);
+            let closures = self.cx.e.m.modules.as_ref().map_or(0, |m| m.closures_len());
+            let renamed: usize = self.cx.renamed.values().map(Vec::len).sum();
+            let export_entries: usize = self.cx.export.modules.values().map(|m| m.entries.len()).sum();
+            eprintln!(
+                "[zygote-mem] installed={} RssAnon={} MiB | {} | env_consts={} mapped_mods={} names={} closures={} renamed={} export_mods={}({}) learned={} parsers={}",
+                self.installed_count, anon_kib / 1024, self.cx.e.m.info.mem_stats(),
+                self.cx.e.m.env.len(), self.cx.e.m.env.mapped_count(), self.cx.e.m.st.names.len(),
+                closures, renamed, self.cx.export.modules.len(), export_entries,
+                self.learned.len(), self.parser_reports.len(),
+            );
+        }
+    }
+
+    /// Once the in-memory `simp_data` accumulated in the zygote passes [`simp_restage_threshold`], flush it merged
+    /// with the mapped `simp_sets` into a flat file in `root`, mmap it, and drop the in-memory tries/maps so the
+    /// zygote's anon heap stays compact and lanes share the simp tables via file-backed page cache.
+    fn restage_simp(&mut self) -> bool {
+        let added = self.cx.e.m.info.added_simp_thms();
+        if added < simp_restage_threshold() { return false; }
+        self.simp_restages += 1;
+        let path = self.root.join(format!("simp-{}.bin", self.simp_restages));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        match self.cx.e.m.info.restage_simp(&path) {
+            Ok(flushed) => {
+                unsafe extern "C" { fn mi_collect(force: bool); }
+                unsafe { mi_collect(true); }
+                if let Some(old) = self.last_simp_file.replace(path) {
+                    let _ = fs::remove_file(old);
+                }
+                let unit = serde_json::json!({"unit": format!("simp-restage-{}", self.simp_restages), "module": null, "stage": "restore",
+                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                    "after": [], "resource": "zygote"});
+                std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                eprintln!("simp restage {}: flushed {} added simp theorems to flat file", self.simp_restages, flushed);
+                true
+            }
+            Err(e) => { eprintln!("simp restage {} skipped: {e}", self.simp_restages); false }
+        }
+    }
+
+    /// Once the in-memory `inst_trie` overlay in the zygote passes [`inst_restage_threshold`], flush it merged with
+    /// its mapped base into a flat file in `root`, mmap it, and drop the in-memory nodes so the zygote's anon heap
+    /// stays compact and lanes share the instance trie via read-only file-backed page cache.
+    fn restage_inst(&mut self) -> bool {
+        let added = self.cx.e.m.info.added_inst_trie_nodes();
+        if added < inst_restage_threshold() { return false; }
+        self.inst_restages += 1;
+        let path = self.root.join(format!("inst-{}.bin", self.inst_restages));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        match self.cx.e.m.info.restage_inst(&path) {
+            Ok(flushed) => {
+                // Drop any clones of the pre-restage overlay held by `Meta` / `LocalInsts` before reclaiming.
+                self.cx.e.m.initialize_instance_view();
+                self.cx.e.reset();
+                unsafe extern "C" { fn mi_collect(force: bool); }
+                unsafe { mi_collect(true); }
+                if let Some(old) = self.last_inst_file.replace(path) {
+                    let _ = fs::remove_file(old);
+                }
+                let unit = serde_json::json!({"unit": format!("inst-restage-{}", self.inst_restages), "module": null, "stage": "restore",
+                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                    "after": [], "resource": "zygote"});
+                std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                eprintln!("inst restage {}: flushed {} overlay instance-trie nodes to flat file", self.inst_restages, flushed);
+                true
+            }
+            Err(e) => { eprintln!("inst restage {} skipped: {e}", self.inst_restages); false }
+        }
     }
 
     /// Once the kernel sections its kernel worker replayed since its image pass [`restage_threshold`], replace the
@@ -458,7 +632,7 @@ impl<'a> Zygote<'a> {
             let report = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
             let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
-            read += self.cx.ps.read_reported(&mut src, &report);
+            read += self.cx.ps.read_reported(&mut src, &self.cx.export, m, &report);
         }
         if read > 0 { eprintln!("[learned] {read} parser declarations read"); }
     }
@@ -919,7 +1093,7 @@ mod tests {
         let stripe = Stripe::lane(dir.clone(), 0, 1);
         let n = 3;
         let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(); n], stock: vec![usize::MAX; n],
-            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n] };
+            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
         let mut lane = Lane::new(&stripe, &layout, &[true; 3], &[false; 3]);
         lane.publish(&stripe, 1, &serde_json::json!({"module": "M1"}));
         assert!(lane.is_published(1));
@@ -945,6 +1119,29 @@ mod tests {
         assert!(!admits(1, low, &[true, false, false], &[2].into()));
         assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
     }
+
+    /// A checkpoint withdrawn after its lane published it is free for any lane: the lane that built it does not take it
+    /// back when forked again, and another lane claims it.
+    #[test]
+    fn a_withdrawn_checkpoint_is_free_for_any_lane() {
+        let dir = std::env::temp_dir().join(format!("leap-withdraw-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let n = 2;
+        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, String::new())]],
+            stock: vec![usize::MAX; n], files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0,
+            unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
+        let builder = Stripe::lane(dir.clone(), 0, 2);
+        assert!(builder.claim(0));
+        builder.publish(0, &serde_json::json!({"module": "M0"}));
+        builder.unpublish(0);
+        let again = Lane::new(&builder, &layout, &[true; 2], &[false; 2]);
+        assert!(again.queue.is_empty(), "the builder takes back no withdrawn module");
+        let other = Stripe::lane(dir.clone(), 1, 2);
+        let mut lane = Lane::new(&other, &layout, &[true; 2], &[false; 2]);
+        assert_eq!(lane.best(&other, |_| true).0, Some(0));
+        assert!(other.claim(0));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
@@ -959,4 +1156,16 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 /// modules, or by default 64 MiB.
 fn restage_threshold() -> u64 {
     std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(64 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
+}
+
+/// The number of in-memory simp theorems the zygote accumulates before restaging them to a flat mapped file
+/// ([`Zygote::restage_simp`]): `LEAP_SIMP_RESTAGE_THMS`, or by default 4,000.
+fn simp_restage_threshold() -> usize {
+    std::env::var("LEAP_SIMP_RESTAGE_THMS").map_or(4_000, |v| v.parse().expect("LEAP_SIMP_RESTAGE_THMS is a number"))
+}
+
+/// The number of in-memory instance-trie overlay nodes the zygote accumulates before restaging them to a flat mapped
+/// file ([`Zygote::restage_inst`]): `LEAP_INST_RESTAGE_NODES`, or by default 15,000.
+fn inst_restage_threshold() -> usize {
+    std::env::var("LEAP_INST_RESTAGE_NODES").map_or(15_000, |v| v.parse().expect("LEAP_INST_RESTAGE_NODES is a number"))
 }

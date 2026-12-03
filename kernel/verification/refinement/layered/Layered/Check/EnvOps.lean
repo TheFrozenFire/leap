@@ -22,11 +22,10 @@ theorem replace_rows {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
       inp'.env.name_intern = inp.env.name_intern ∧ inp'.t = inp.t := by
   unfold inductive.replace at hr
-  obtain ⟨⟨m1, back⟩, hdm, hr⟩ := bind_eq_ok hr
   simp only [lift, alloc.sync.Arc.new, bind_ok] at hr
-  obtain ⟨m2, hins, hr⟩ := bind_eq_ok hr
+  obtain ⟨e1, hpu, hr⟩ := bind_eq_ok hr
   cases Result.ok_injective hr
-  obtain ⟨h1, h2, h3, h4, h5⟩ := decls_insert_rows h hdm rfl rfl rfl rfl rfl hins
+  obtain ⟨h1, h2, h3, h4, h5⟩ := env_put_rows h hpu rfl rfl rfl rfl rfl
   exact ⟨h1, h2, h3, h4, h5, rfl⟩
 
 /-- Rows are read off the declaration map once the checking tables are dropped. -/

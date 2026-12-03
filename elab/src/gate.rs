@@ -233,7 +233,7 @@ impl Compare<'_> {
     /// is a definition (stock adds an instance of a proposition as a theorem, whose value is a proof). A stock constant
     /// outside the environment is not compared (the kernel checked ours).
     fn decl(&mut self, env: &Env, st: &Store, c: &Const, stock: Name, stages: (&'static str, &'static str)) -> Result<(), (&'static str, String)> {
-        let Some(s) = env.get(stock) else { return Ok(()) };
+        let Some(s) = env.get(st, stock) else { return Ok(()) };
         let (params, ty) = (s.lparams.clone(), s.ty);
         let value = match s.kind {
             Kind::Def { value, .. } => Some(value),
@@ -258,7 +258,7 @@ impl Compare<'_> {
         if matches!(c.kind, Kind::Thm { .. } | Kind::Opaque { .. }) {
             return Ok(());
         }
-        match (c.value(), value) {
+        match (env.value(st, c), value) {
             (Some(v), Some(w)) => match self.diff(st, v, w) {
                 Some(d) => Err((stages.1, at(st, "value", d))),
                 None => Ok(()),
@@ -398,7 +398,7 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, env: &Env, b: &Block, watch:
         declared = true;
         let mut consts = Vec::new();
         constants(st, &renames, d.ty, &mut consts);
-        if let Some(v) = d.value() {
+        if let Some(v) = d.ready_value() {
             constants(st, &renames, v, &mut consts);
         }
         if let Some(c) = consts.iter().map(|&c| st.names.display(c)).find(|c| hidden(c)) {
@@ -436,7 +436,7 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, env: &Env, b: &Block, watch:
 pub fn decl(name: Name, lparams: &[Name], ty: Expr, value: Expr, kind: Part) -> Const {
     let kind = match kind {
         Part::Def => Kind::Def { value, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
-        Part::Thm => Kind::Thm { value, all: crate::env::Block::Alone },
+        Part::Thm => Kind::Thm { value: value.into(), all: crate::env::Block::Alone },
         Part::Opaque => Kind::Opaque { value, all: crate::env::Block::Alone },
         Part::Axiom => Kind::Axiom,
     };

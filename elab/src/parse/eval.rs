@@ -325,7 +325,7 @@ pub struct Eval<'a, 'b> {
     pub k: &'a Kinds,
     prims: &'a FxHashMap<Name, (Prim, usize)>,
     kn: &'a Known,
-    consts: &'a mut FxHashMap<Name, V>,
+    consts: &'a mut crate::shared::LaneMap<Name, V>,
     /// The file's text, for the substrings of syntax values.
     pub text: Rc<str>,
     /// The parser declarations being evaluated, innermost last.
@@ -371,13 +371,16 @@ impl Builtins {
 /// Evaluated constants are local to the evaluator; builtin names are shared across commands.
 #[derive(Default)]
 pub struct Memo {
-    consts: FxHashMap<Name, V>,
+    consts: crate::shared::LaneMap<Name, V>,
     builtins: Rc<OnceCell<Builtins>>,
 }
 
 impl Memo {
     pub(super) fn fresh(&self) -> Self {
-        Self { consts: FxHashMap::default(), builtins: self.builtins.clone() }
+        Self { consts: crate::shared::LaneMap::default(), builtins: self.builtins.clone() }
+    }
+    pub(super) fn layer_for_lane(&mut self) {
+        self.consts.layer_for_lane();
     }
 }
 
@@ -479,7 +482,7 @@ impl<'a, 'b> Eval<'a, 'b> {
 
     /// The number of arguments of `c` when it is a function to parsers.
     fn parser_fn_arity(&self, c: Name) -> Option<usize> {
-        let ci = self.src.env().get(c)?;
+        let ci = self.src.env_get(c)?;
         if !matches!(ci.kind, Kind::Def { .. }) {
             return None;
         }
@@ -523,20 +526,20 @@ impl<'a, 'b> Eval<'a, 'b> {
 
     pub(super) fn lean_application(&mut self, parser: LeanParser, ps: Vec<Pid>) -> R<Pid> {
         let key = (parser, ps);
-        if let Some(&p) = self.g.lean_apps.get(&key) {
+        if let Some(p) = self.g.lean_app_get(&key) {
             return Ok(p);
         }
         let (h, info) = self.src.lean_eval(parser, &key.1, self.g)
             .map_err(|e| format!("Lean parser {}: {e}", self.src.names().display(parser.name())))?;
         let p = self.g.add(P::Lean(h, parser.name(), Rc::new(info)));
-        self.g.lean_apps.insert(key, p);
+        self.g.lean_app_insert(key, p);
         Ok(p)
     }
 
     fn proj(&mut self, v: V, i: u32) -> R<V> {
         match v {
             V::App(Head::Ctor(c), args) => {
-                let np = match &self.src.env().get(c).ok_or("unknown constructor")?.kind {
+                let np = match &self.src.env_get(c).ok_or("unknown constructor")?.kind {
                     Kind::Ctor { nparams, .. } => *nparams as usize,
                     _ => return Err(format!("projection {i} of {} (under {:?})", self.src.names().display(c), self.trail.iter().rev().take(4).map(|n| self.src.names().display(*n)).collect::<Vec<_>>())),
                 };
@@ -569,7 +572,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             Partial(Name, Expr, u8),
             Opaque,
         }
-        let c = self.src.env().get(n).ok_or_else(|| format!("unknown constant {}", self.src.names().display(n)))?;
+        let c = self.src.env_get(n).ok_or_else(|| format!("unknown constant {}", self.src.names().display(n)))?;
         let of = match &c.kind {
             Kind::Ctor { .. } => Of::Ctor,
             Kind::Rec { .. } => Of::Rec,
@@ -582,8 +585,8 @@ impl<'a, 'b> Eval<'a, 'b> {
         let of = match of {
             Of::Opaque => {
                 let imp = self.src.names_mut().mk(n, Part::Str(self.kn.unsafe_rec));
-                let Some(c) = self.src.env().get(imp) else { return Err(format!("opaque {}", self.src.names().display(n))) };
-                let Some(value) = c.value() else { return Err(format!("opaque {}", self.src.names().display(n))) };
+                let Some(c) = self.src.env_get(imp) else { return Err(format!("opaque {}", self.src.names().display(n))) };
+                let Some(value) = c.ready_value() else { return Err(format!("opaque {}", self.src.names().display(n))) };
                 match self.parser_fn_params(c.ty) {
                     Some(k) => Of::Partial(imp, value, k),
                     None => Of::Def(value, false),
@@ -621,7 +624,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     /// A parser declaration: a node that refers to its definition, so that the definition may refer to it.
     fn parser_const(&mut self, n: Name, value: Expr) -> R<V> {
         let hole = self.g.add(P::Hole(n));
-        self.g.decl_nodes.insert(hole, n);
+        self.g.decl_node_insert(hole, n);
         self.consts.insert(n, V::P(hole));
         self.stack.push(n);
         let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
@@ -660,7 +663,7 @@ impl<'a, 'b> Eval<'a, 'b> {
                     Head::Rec(r) => self.recursor(r, args),
                     Head::Partial(imp, k) => {
                         if args.len() == k as usize {
-                            let value = self.src.env().get(imp).and_then(|c| c.value()).ok_or("partial def without a value")?;
+                            let value = self.src.env_get(imp).and_then(|c| c.ready_value()).ok_or("partial def without a value")?;
                             self.partial_app(imp, value, args)
                         } else {
                             Ok(V::App(h, Rc::new(args)))
@@ -719,7 +722,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     }
 
     fn recursor(&mut self, r: Name, args: Vec<Th>) -> R<V> {
-        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.src.env().get(r).unwrap().kind else { unreachable!() };
+        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.src.env_get(r).unwrap().kind else { unreachable!() };
         let (np, nmot, nmin) = (*nparams as usize, *nmotives as usize, *nminors as usize);
         let major = np + nmot + nmin + *nindices as usize;
         if args.len() <= major {
@@ -932,7 +935,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     /// The parser the definition of combinator `c` applied to `args` unfolds to.
     fn unfold(&mut self, c: &str, args: &[Th]) -> R<Pid> {
         let n = self.src.names_mut().of(c);
-        let body = self.src.env().get(n).and_then(|c| c.value()).ok_or_else(|| format!("the definition of {c}"))?;
+        let body = self.src.env_get(n).and_then(|c| c.ready_value()).ok_or_else(|| format!("the definition of {c}"))?;
         let mut f = self.eval(&Rc::new(Vec::new()), body)?;
         for x in args {
             f = self.apply(f, x.clone())?;
@@ -1018,19 +1021,19 @@ impl<'a, 'b> Eval<'a, 'b> {
             SymbolNoAntiquot => {
                 let s = self.str(&a[0])?;
                 let id = self.g.add(P::SymbolNoAntiquot(s.trim_ascii().into()));
-                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                self.g.symbol_insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
                 V::P(id)
             }
             NonReservedSymbolNoAntiquot => {
                 let (s, i) = (self.str(&a[0])?, self.bool(&a[1])?);
                 let id = self.g.add(P::NonReservedSymbolNoAntiquot(s.trim_ascii().into(), i));
-                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                self.g.symbol_insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
                 V::P(id)
             }
             UnicodeSymbolNoAntiquot => {
                 let (s, t, keep) = (self.str(&a[0])?, self.str(&a[1])?, self.bool(&a[2])?);
                 let id = self.g.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
-                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: Some(t), preserve: keep });
+                self.g.symbol_insert(id, super::engine::Written { sym: s, ascii: Some(t), preserve: keep });
                 V::P(id)
             }
             NumLit => return self.add(P::Lit { kind: k.num, key: "num".into(), desc: "numeral".into() }),
@@ -1325,7 +1328,7 @@ impl Interp for Rt<'_, '_> {
     }
     fn is_parser_decl(&mut self, n: Name) -> bool {
         let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.src.names_mut().of(t)).collect();
-        self.src.env().get(n).is_some_and(|c| matches!(self.src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
+        self.src.env_get(n).is_some_and(|c| matches!(self.src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
     }
     fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let resolved = self.src.resolve_global(id, opened);
@@ -1385,7 +1388,7 @@ mod tests {
         let mut g = Graph::default();
         let mut memo = Memo::default();
         let read = |st: &mut Store, env: &Env, g: &mut Graph, memo: &mut Memo| {
-            let mut host = super::super::parsers::Plain { names: &mut st.names, ex: &st.ex, env, ns: &super::super::parsers::TopScope };
+            let mut host = super::super::parsers::PlainStore { st, env, ns: &super::super::parsers::TopScope };
             let mut src = Src::new(&mut host, None);
             Eval::new(&mut src, g, &k, memo).constant(n).unwrap()
         };

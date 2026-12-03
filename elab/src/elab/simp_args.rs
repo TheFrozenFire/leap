@@ -3,7 +3,7 @@
 //! `SimpTheorems.erase`), the hypotheses of `*` last. The results per argument are what the unused-argument linter and
 //! `simp?` read.
 use super::Elab;
-use super::simp::{LocalThm, SimpCtx};
+use super::simp::{LocalProof, LocalThm, SimpCtx};
 use super::simp_stats::{Origin, OriginId};
 use crate::core::Core;
 use crate::expr::{E, Expr};
@@ -375,7 +375,7 @@ impl<C: Core> Elab<C> {
         let env = self.m.env();
         let names = &self.m.st_ref().names;
         let mut seen = rustc_hash::FxHashSet::default();
-        let candidates: Vec<_> = env.since(env.imported_len()).filter_map(|c| {
+        let candidates: Vec<_> = env.since(self.m.st_ref(), env.imported_len()).filter_map(|c| {
             let n = c.name;
             if !matches!(c.kind, crate::env::Kind::Def { .. }) || self.m.module_of(n).is_some()
                 || self.m.info().red(n) == crate::info::Red::InstanceReducible
@@ -414,7 +414,7 @@ impl<C: Core> Elab<C> {
     fn original_kind_is_def(&mut self, c: Name) -> bool {
         let is_def = |k: &crate::env::Kind| matches!(k, crate::env::Kind::Def { .. });
         match self.m.find(c).map(|ci| ci.kind.clone()) {
-            Some(crate::env::Kind::Axiom) => self.m.env().get(c).is_some_and(|o| is_def(&o.kind)),
+            Some(crate::env::Kind::Axiom) => self.m.env_get(c).is_some_and(|o| is_def(&o.kind)),
             Some(k) => is_def(&k),
             None => false,
         }
@@ -434,16 +434,40 @@ impl<C: Core> Elab<C> {
         Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()))
     }
 
-    /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
-    /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
+    /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, its converse
+    /// erased if present: `eraseFwdIfBwd`); a declaration to unfold.
+    /// Lean's `BEq SimpTheorem`: two local simp theorems match when their proof terms are equal (`Expr.eqv`).
+    fn local_proof_eq(&self, a: LocalProof, b: LocalProof) -> bool {
+        match (a, b) {
+            (LocalProof::Const(x), LocalProof::Const(y)) => x == y,
+            (LocalProof::ConstPre(x, i, r), LocalProof::ConstPre(y, j, s)) => x == y && i == j && r == s,
+            (LocalProof::Eqn1(x), LocalProof::Eqn1(y)) => x == y,
+            (LocalProof::Term(x, _), LocalProof::Term(y, _)) => self.m.st_ref().expr_eqv(x, y),
+            _ => false,
+        }
+    }
+
     pub(crate) fn apply_simp_entry(&mut self, ctx: &mut SimpCtx, e: SimpEntry) {
         ctx.overlay_version += 1;
         match e {
             SimpEntry::Thm(thm) => {
                 self.note_added_origin(ctx, &thm.origin);
-                let i = ctx.local.len() as u32;
-                if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
-                ctx.local.push(thm);
+                // Lean's `DiscrTree.insertVal` with `BEq SimpTheorem` (`e₁.proof == e₂.proof`, issue #2155):
+                // if this leaf already holds a theorem with the same proof, replace it in place rather than
+                // keeping a duplicate entry with a stale origin (e.g. `simp_all [h]` where `[h]` adds `.stx`
+                // and `SimpAll.initEntries` then replaces it with `.fvar h`).
+                let scope_start = ctx.local_scope_start;
+                if let Some(slot) = ctx.local[scope_start..].iter_mut().find(|prev| {
+                    prev.post == thm.post
+                        && self.local_proof_eq(prev.proof, thm.proof)
+                        && prev.keys == thm.keys
+                }) {
+                    *slot = thm;
+                } else {
+                    let i = ctx.local.len() as u32;
+                    if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
+                    ctx.local.push(thm);
+                }
             }
             SimpEntry::ToUnfold(n) => {
                 ctx.unfold.insert(n);
@@ -451,17 +475,17 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// What adding a theorem of origin `o` does besides indexing it: no longer erased (`uneraseSimpEntry`), the forward
-    /// theorem of a `←` one erased if present (`eraseFwdIfBwd`), a lemma of the set (`lemmaNames`).
+    /// What adding a theorem of origin `o` does besides indexing it: no longer erased (`uneraseSimpEntry`), its
+    /// converse erased if present, the forward theorem of a `←` one and the `←` theorem of a forward one
+    /// (`eraseFwdIfBwd`, by `Origin.converse`), a lemma of the set (`lemmaNames`).
     pub(crate) fn note_added_origin(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.remove(&id);
         ctx.overlay_version += 1;
-        if let Origin::Decl { name, post, inv: true } = *o {
-            let fwd = Origin::Decl { name, post, inv: false };
-            if self.is_lemma(ctx, &fwd) {
-                self.erase_core(ctx, &fwd);
-            }
+        if let Some(c) = o.converse()
+            && self.is_lemma(ctx, &c)
+        {
+            self.erase_core(ctx, &c);
         }
         ctx.lemma_names.insert(id);
     }

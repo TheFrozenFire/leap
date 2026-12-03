@@ -48,7 +48,7 @@ impl<C: Core> Elab<C> {
         self.warn_if_uses_sorry(c, &[&axiom])?;
         self.install_const(axiom, export)?;
         self.register_name_prefixes(name)?;
-        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.m.set_hidden(&[]);
         let previous = std::mem::replace(&mut self.decl_attrs, true);
@@ -124,7 +124,15 @@ impl<C: Core> Elab<C> {
         let messages = self.messages.clone();
         // `runTermElabM`'s universe names: the scope's.
         let level_names = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
-        if self.with_exporting(self.scope.public, |me| me.elab_section_vars(&vars, vars.len())).is_err() {
+        let saved = self.save_elab();
+        let before = self.aux_decls.len();
+        let var_res = self.with_command_aux_names(|me| {
+            me.with_exporting(me.scope.public, |me| me.elab_section_vars(&vars, vars.len()))
+        });
+        if var_res.is_ok() {
+            self.publish_aux_decls_from(before)?;
+        } else {
+            self.restore_elab(&saved);
             self.messages = messages;
         }
         self.level_names = level_names;
@@ -198,6 +206,7 @@ impl<C: Core> Elab<C> {
         let matchers = self.module_matchers.len();
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
+        let marked_meta = self.marked_meta.len();
         let namespaces = self.new_namespaces.len();
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
@@ -225,6 +234,9 @@ impl<C: Core> Elab<C> {
         self.m.restore_realization(inner);
         super::lean_meta::restore_environment::<C>(&lean_environment, true);
         self.in_example = outer;
+        if !super::lean_meta::in_forwarded_command::<C>() {
+            self.freeze_diagnostics();
+        }
         super::lean_meta::forget_terms::<C>();
         self.scope = scope;
         self.new_entries.truncate(entries);
@@ -237,6 +249,7 @@ impl<C: Core> Elab<C> {
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.aux_restore.truncate(aux_restore);
+        self.marked_meta.truncate(marked_meta);
         // The namespaces its auxiliary declarations registered go with it (those already exported stay visible).
         for ns in self.new_namespaces.drain(namespaces..) {
             self.file_namespaces.remove(&ns);

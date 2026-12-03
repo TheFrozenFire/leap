@@ -264,107 +264,103 @@ theorem WorldMatches.binder_avoids {W : World} {en : nbe.Engine} (hw : WorldMatc
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     (hw : WorldMatches W en)
     (ht : en'.t = en.t) (hnodes : en'.nodes = en.nodes) (hmeta : en'.«meta» = en.«meta»)
-    (henv : en'.env = en.env) (hknown : en'.known = en.known) (hlocs : en'.locals = en.locals)
+    (henv : en'.env = en.env) (hknown : en'.known = en.known) (_hlocs : en'.locals = en.locals)
     (hctx : en'.context = en.context := by rfl) :
     WorldMatches W en' where
   srcLevels := ht ▸ hw.srcLevels
   node vw e n hvw hnd := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, hnv, _, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, hnv, _, _, _, _⟩ := view_spec hvw
     exact hw.node _ e n hvw0 (by
       rw [view_node_eq_of_fields (hnv.trans hnodes).symm (htv.trans ht).symm]
       exact hnd)
   decl vw n d hvw hd := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, _, _⟩ := view_spec hvw
     have hEq : nbe.View.decl vw n = nbe.View.decl
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) n := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) n := by
       unfold nbe.View.decl; rw [henvV, henv]
     exact hw.decl _ n d hvw0 (hEq ▸ hd)
   cls vw n c hvw hc := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, _, _⟩ := view_spec hvw
     exact hw.cls _ n c hvw0 (by rw [view_class_env_only (henvV.trans henv).symm]; exact hc)
   known := hknown.trans hw.known
   metaHasFree vw e b hvw hhf hfalse hread := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, hlv, _⟩ := view_spec hvw
-    have hlvEq : vw.locals = en.locals.deref := Slice.ext _ _ (by
-      simp only [alloc.vec.Vec.deref, Slice.from_val]; rw [hlv, hlocs])
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.has_free vw e = nbe.View.has_free
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.has_free nbe.View.free nbe.View.impl.meta
-      rw [hlvEq, hmv, hmeta, htv, ht]
+      rw [hmv, hmeta, htv, ht]
     have hmEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta
       rw [hmv, hmeta, htv, ht]
-    obtain ⟨_, _, hnv, _, _, _, _, _⟩ := view_spec hvw
+    obtain ⟨_, _, hnv, _, _, _, _⟩ := view_spec hvw
     have hnEq : nbe.View.node vw e = nbe.View.node
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e :=
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e :=
       view_node_eq_of_fields (hnv.trans hnodes) (htv.trans ht)
     exact hw.metaHasFree _ e b hvw0 (hEq ▸ hhf) hfalse (by rw [← hmEq, ← hnEq]; exact hread)
   metaHasFreeTrue vw e hvw hhf := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, hlv, _⟩ := view_spec hvw
-    have hlvEq : vw.locals = en.locals.deref := Slice.ext _ _ (by
-      simp only [alloc.vec.Vec.deref, Slice.from_val]; rw [hlv, hlocs])
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.has_free vw e = nbe.View.has_free
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.has_free nbe.View.free nbe.View.impl.meta
-      rw [hlvEq, hmv, hmeta, htv, ht]
+      rw [hmv, hmeta, htv, ht]
     exact hw.metaHasFreeTrue _ e hvw0 (hEq ▸ hhf)
   metaShortBound vw e m sb hvw hm hsb h0 := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaShortBound _ e m sb hvw0 (hEq ▸ hm) hsb h0
   metaPolymorphic vw e m hvw hm hp hnf := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaPolymorphic _ e m hvw0 (hEq ▸ hm) hp hnf
   metaKeySupportClosed vw e m hvw hm hks := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaKeySupportClosed _ e m hvw0 (hEq ▸ hm) hks
   metaKeySupportMasked vw e m hvw hm hks := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaKeySupportMasked _ e m hvw0 (hEq ▸ hm) hks
   metaMask vw e m bits hvw hm hmask hne := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaMask _ e m bits hvw0 (hEq ▸ hm) hmask hne
   metaShortBoundLe vw e m sb hvw hm hsb hle := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaShortBoundLe _ e m sb hvw0 (hEq ▸ hm) hsb hle
   levelZero := hw.levelZero
@@ -378,30 +374,30 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   nodeAvoids := hw.nodeAvoids
   knownReserved vw k what n hvw hkind hkn := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨_, _, _, _, henvV, hctxV, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, hctxV, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.known vw k what = nbe.View.impl.known
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) k what := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) k what := by
       unfold nbe.View.impl.known nbe.View.decl
       rw [henvV, henv, hctxV, hctx]
     rw [hknown] at hkind
     exact hw.knownReserved _ k what n hvw0 hkind (hEq ▸ hkn)
   knownDecl vw k what n hvw hkind hkn := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨_, _, _, _, henvV, hctxV, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, hctxV, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.known vw k what = nbe.View.impl.known
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) k what := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) k what := by
       unfold nbe.View.impl.known nbe.View.decl
       rw [henvV, henv, hctxV, hctx]
     rw [hknown] at hkind
     exact hw.knownDecl _ k what n hvw0 hkind (hEq ▸ hkn)
   natOpMatch vw n s op hvw hnm hop := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, _, _⟩ := view_spec hvw
     have hEq : nbe.View.name vw n = nbe.View.name
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) n := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) n := by
       unfold nbe.View.name
       rw [henvV, henv]
     exact hw.natOpMatch _ n s op hvw0 (hEq ▸ hnm) hop
@@ -414,10 +410,10 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     exact hw.stringSchemaSupported hsup
   nonrecStructure vw n hvw hnr := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
-    obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
+        en.env en.context en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, _, _⟩ := view_spec hvw
     have hEq : nbe.View.nonrec_structure vw n = nbe.View.nonrec_structure
-        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) n := by
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.known) n := by
       unfold nbe.View.nonrec_structure
       rw [henvV, henv]
     exact hw.nonrecStructure _ n hvw0 (hEq ▸ hnr)
@@ -975,7 +971,7 @@ theorem constant_engine_eq {e e' : nbe.Engine} {n : U32} {levels : nbe.List} {v 
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨c, hc, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, _, _, hvwEnv, _, _, _⟩ := view_spec hvw
+    obtain ⟨_, _, _, _, hvwEnv, _, _⟩ := view_spec hvw
     have hcAll : ∀ vw', vw'.env = e.env → nbe.View.class vw' n = ok c := by
       intro vw' h'; rw [view_class_env_only (h'.trans hvwEnv.symm)]; exact hc
     obtain ⟨hvLen, hvalsEq, _, he1, _, _⟩ := push_spec hpush
@@ -2056,7 +2052,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
   obtain ⟨heq, hheadsHas, hcases⟩ := constant_engine_eq h
   have hcW : c = W.cls n := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
-        en.env en.context en.locals.deref en.known) := rfl
+        en.env en.context en.known) := rfl
     exact hinv.world.cls _ n c hvw0 (hcCls _ rfl)
   have hfit : W.ClassFits n c := .inl hcW
   have hvRead : ReadsVal (EngineRd en') v (.neutral (.const n us c) []) :=

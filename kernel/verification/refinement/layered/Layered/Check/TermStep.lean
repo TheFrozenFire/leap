@@ -48,7 +48,7 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
 
 theorem OuterOK.world {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     WorldMatches (engineWorld en) en :=
-  engineWorld_matches h.store h.levels h.nodes h.metas h.pin h.env h.known h.nat
+  engineWorld_matches h.store h.levels h.nodes h.metas h.env h.known h.nat
 
 /-- The world of an engine reads only its terms, environment, context and known constants. -/
 theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.env = en.env)
@@ -117,7 +117,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
         · rw [hX.known] at hs' ⊢
           exact (hs s hs').mono_world hX }
   have hwM : WorldMatches (engineWorld { en with t := t', locals := lv, local_binders := lb }) en :=
-    engineWorld_matches_prefix ho'.world ho.store ho.levels ho.nodes ho.metas ho.pin ho.env hxN hxL
+    engineWorld_matches_prefix ho'.world ho.store ho.levels ho.nodes ho.metas ho.env hxN hxL
       rfl rfl rfl hauth
   exact ⟨Inv.withLocals (hinv.mono_world hX hwM) t' lv lb xs hlv ho'.world, ho', hX⟩
 

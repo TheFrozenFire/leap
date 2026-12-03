@@ -688,7 +688,7 @@ impl<C: Core> Elab<C> {
                     };
                     if me.info.enabled {
                         let proj = members.inherited_projections[&n];
-                        let params = me.m.env().get(proj).expect("an inherited field projection").lparams.clone();
+                        let params = me.m.env_get(proj).expect("an inherited field projection").lparams.clone();
                         let levels: Vec<_> = params.into_iter().map(|p| me.m.st().lv.param(p)).collect();
                         let c = me.m.st().cnst(proj, &levels);
                         me.add_term_info(id, c, None, None, super::info_tree::Elaborator::Anonymous, false);
@@ -1518,13 +1518,13 @@ impl<C: Core> Elab<C> {
 
     fn mk_projections_in_context(&mut self, s: Name, state: &StructureState) -> R<Vec<Name>> {
         let class = state.class;
-        let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
+        let Some(info) = self.m.env_get(s).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, ctors, .. } = &info.kind else { return err("not an inductive type") };
         let &[ctor_name] = ctors.as_slice() else {
             return err(format!("cannot generate projections for `{}`, does not have exactly one constructor", self.m.st_ref().names.display(s)));
         };
         let predicate = self.is_inductive_predicate_name(s)?;
-        let ctor = self.m.env().get(ctor_name).expect("registered structure constructor").ty;
+        let ctor = self.m.env_get(ctor_name).expect("registered structure constructor").ty;
         let np = *nparams as usize;
         let lvls: Vec<Level> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let (params, mut t) = self.forall_bounded(ctor, np)?;
@@ -1582,7 +1582,7 @@ impl<C: Core> Elab<C> {
                 let value = el.with_lambda_binder_infos(value, &bis);
                 let unsafe_ = el.mentions_unsafe(ty) || el.mentions_unsafe(value);
                 let kind = match (is_prop, unsafe_) {
-                    (true, false) => Kind::Thm { value, all: crate::env::Block::Alone },
+                    (true, false) => Kind::Thm { value: value.into(), all: crate::env::Block::Alone },
                     (true, true) => Kind::Opaque { value, all: crate::env::Block::Alone },
                     (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
                 };
@@ -1615,7 +1615,7 @@ impl<C: Core> Elab<C> {
         &mut self, s: Name, proj: Name, parent: Name, terms: [Expr; 2], fields: &[Name], ancestors: &[Name],
         class: bool,
     ) -> R<()> {
-        let info = self.m.env().get(s).cloned().expect("a structure");
+        let info = self.m.env_get(s).cloned().expect("a structure");
         let universes: Vec<_> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         let r = (|| {
@@ -1648,7 +1648,7 @@ impl<C: Core> Elab<C> {
             let value = self.eta_struct_reduce(value, ancestors)?;
             let value = self.m.mk_lambda(&binders, value)?;
             let kind = match (is_prop, info.unsafe_) {
-                (true, false) => Kind::Thm { value, all: Block::Alone },
+                (true, false) => Kind::Thm { value: value.into(), all: Block::Alone },
                 (true, true) => Kind::Opaque { value, all: Block::Alone },
                 (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false },
             };
@@ -1700,7 +1700,7 @@ impl<C: Core> Elab<C> {
     /// its stored fields, while the flat constructor binds every non-parent field in declaration order.
     pub(super) fn mk_flat_ctor(&mut self, s: Name, state: &StructureState, context: &StructureParameters) -> R<Const> {
         let ctor = state.view.ctor;
-        let lparams = self.m.env().get(s).expect("published structure").lparams.clone();
+        let lparams = self.m.env_get(s).expect("published structure").lparams.clone();
         let levels: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         self.m.set_lctx(state.field_context);

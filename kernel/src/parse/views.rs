@@ -1,9 +1,11 @@
 //! Module views: which declarations a module of a file build sees, as Lean resolves names per import closure.
 //!
 //! Two modules outside each other's import closures may each declare the same name. The second declaration is
-//! installed under a fresh structural name `n._leap_copy.k` (a copy of display name `n`), which only
-//! [`Input::declaration_name`] mints, so every installed declaration keeps a unique name and everything after
-//! name resolution works on these names unchanged. A module's view maps each display name with several copies to
+//! installed under a fresh structural copy name (either `n._leap_copy.k` or, when a proper prefix of `n` was
+//! already copied in the current module, under that copied prefix so inductive constructors stay inside their
+//! inductive's namespace), which only [`Input::declaration_name`] mints, so every installed declaration keeps a
+//! unique name and everything after name resolution works on these names unchanged. A module's view maps each display
+//! name with several copies to
 //! the one its import closure sees; two visible copies are an import clash unless one subsumes the other as stock's
 //! `subsumesInfo` decides (equal types and universe parameters, a theorem over a theorem or an axiom, or two
 //! propositional axioms), and then resolve to the subsuming one.
@@ -15,7 +17,7 @@ use super::{DeclarationIdentity, Input, ModuleIdentity};
 use crate::check::Result;
 use crate::env::{Decl, Environment, Identity, Kind, NameKey};
 use crate::expr_ast::Node;
-use crate::storage::Map;
+use crate::storage::{Base, Map};
 use crate::term::{Expr, Name, Terms};
 use std::sync::Arc;
 
@@ -30,11 +32,11 @@ pub(crate) struct ModuleViews {
     /// The ordinal of each module entered, by the caller's module index.
     modules: Map<u32, u32>,
     ordinals_by_name: Map<Arc<str>, u32>,
-    names: Vec<Arc<str>>,
+    names: Base<Arc<str>>,
     /// Direct requirements, by ordinal, used to order mutually subsuming copies.
-    parents: Vec<Vec<u32>>,
+    parents: Base<Vec<u32>>,
     /// Each module's import closure, itself included, as a bitset over ordinals.
-    closures: Vec<Vec<u64>>,
+    closures: Base<Vec<u64>>,
     /// The number of base modules, which take the first ordinals.
     base: usize,
     /// The module of each declaration installed in a module, and of the base declarations given one.
@@ -45,7 +47,7 @@ pub(crate) struct ModuleViews {
     /// Committed kernel sections by caller module index.
     pub(super) artifacts: Map<u32, Arc<super::artifact::Installed>>,
     /// Logical module names by ordinal. Unnamed modules use their local ordinal.
-    identities: Vec<Option<Arc<str>>>,
+    identities: Base<Option<Arc<str>>>,
     /// Section-local row indices for native declarations.
     declaration_rows: Map<Name, (u32, u32)>,
     next_row: u32,
@@ -56,7 +58,7 @@ pub(crate) struct ModuleViews {
     /// The display name of each installed copy.
     copy_of: Map<Name, Name>,
     /// The display names that have copies, in the order they got their first.
-    repeated: Vec<Name>,
+    repeated: Base<Name>,
     /// The current module's ordinal.
     current: Option<u32>,
     /// The current view's declaration of each display name it does not resolve to itself.
@@ -81,6 +83,37 @@ pub(crate) struct ViewsMark {
 }
 
 impl ModuleViews {
+    /// Seal the module sequences, whose values `share` gives out from now on.
+    pub(crate) fn seal(&mut self) {
+        self.names.seal();
+        self.parents.seal();
+        self.closures.seal();
+        self.identities.seal();
+        self.repeated.seal();
+    }
+    /// The registry and ownership these views hold outside a module, as a loaded image restores them: the sealed
+    /// module sequences shared, the maps copied, no current module.
+    pub(crate) fn share(&self) -> Self {
+        assert!(self.current.is_none(), "share views inside a module");
+        Self {
+            modules: self.modules.clone(),
+            ordinals_by_name: self.ordinals_by_name.clone(),
+            names: self.names.share(),
+            parents: self.parents.share(),
+            closures: self.closures.share(),
+            base: self.base,
+            owner: self.owner.clone(),
+            native_modules: self.native_modules.clone(),
+            native_indices: self.native_indices.clone(),
+            artifacts: self.artifacts.clone(),
+            identities: self.identities.share(),
+            declaration_rows: self.declaration_rows.clone(),
+            copies: self.copies.clone(),
+            copy_of: self.copy_of.clone(),
+            repeated: self.repeated.share(),
+            ..Self::default()
+        }
+    }
     pub(super) fn is_empty(&self) -> bool {
         self.current.is_none() && self.local.len() == 0
     }
@@ -398,6 +431,13 @@ impl ModuleViews {
             self.next_row += 1;
         }
         if display == n {
+            if let Some(copies) = self.copies.get(&display) {
+                let mut copies = copies.clone();
+                if !copies.contains(&n) {
+                    copies.push(n);
+                    self.copies.insert(display, copies);
+                }
+            }
             return;
         }
         let mut copies = match self.copies.get(&display) {
@@ -646,11 +686,13 @@ impl Input {
         self.views.local.get(&n).copied().unwrap_or(n)
     }
     /// The name to declare display name `n` under in the current view: its visible declaration, or `n` when no
-    /// declaration has or reserves it ([`Environment::taken`]); when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
-    /// for `n` from now on in this view. An import root's input declares a protected name
-    /// ([`crate::synthetic::is_protected`]) under a fresh copy also when no declaration has it, so that nothing a running
-    /// program declares is a builtin or resolves a spelling. A root's primitive quotients are copies too, which the
-    /// quotient check reads through the root's view (`quotient::declare`). Without a view, `n`.
+    /// declaration has or reserves it ([`Environment::taken`]) and no proper prefix of `n` is a copy declared in the
+    /// current view; when all existing declarations are invisible, or a proper prefix of `n` was copied in this view
+    /// (so constructors of a copied inductive stay inside its namespace), a fresh copy, which
+    /// [`Input::visible_constant`] returns for `n` from now on in this view. An import root's input declares a
+    /// protected name ([`crate::synthetic::is_protected`]) under a fresh copy also when no declaration has it, so that
+    /// nothing a running program declares is a builtin or resolves a spelling. A root's primitive quotients are copies
+    /// too, which the quotient check reads through the root's view (`quotient::declare`). Without a view, `n`.
     pub fn declaration_name(&mut self, n: Name) -> Name {
         let protect = self.root;
         self.view_declaration_name(n, protect)
@@ -670,23 +712,84 @@ impl Input {
         }
         // A package registers its generated recursor names also when it omits a recursor, so a hidden block's
         // reserved name gets a copy like a hidden declaration's.
-        let exact = if self.env.taken(n) { self.views.visible(n) } else { !(protect && crate::synthetic::is_protected(&self.env, n)) };
+        if self.env.taken(n) && self.views.visible(n) {
+            return n;
+        }
+        // Do not relocate names crafted with the reserved `_leap_copy` component: leave them to `screen_copy_name`.
+        let relocated = if has_copy_component(&self.env, n) {
+            None
+        } else {
+            self.minted_prefix(n)
+        };
+        let exact = relocated.is_none()
+            && !self.env.taken(n)
+            && !(protect && crate::synthetic::is_protected(&self.env, n));
         if exact {
             return n;
         }
-        let marker = self.env.str_name(n, COPY);
-        let mut k: u32 = 1;
-        let copy = loop {
-            let copy = self.env.num_name(marker, k.into());
-            if !self.env.decls().contains_key(&copy) && !self.views.minted.contains_key(&copy) {
-                break copy;
+        let copy = match relocated {
+            Some(candidate)
+                if !self.env.taken(candidate) && !self.views.minted.contains_key(&candidate) =>
+            {
+                candidate
             }
-            k += 1;
+            _ => {
+                let base = relocated.unwrap_or(n);
+                let marker = self.env.str_name(base, COPY);
+                let mut k: u32 = 1;
+                loop {
+                    let copy = self.env.num_name(marker, k.into());
+                    if !self.env.taken(copy) && !self.views.minted.contains_key(&copy) {
+                        break copy;
+                    }
+                    k += 1;
+                }
+            }
         };
         self.views.minted.insert(copy, n);
         self.views.local.insert(n, copy);
         self.views.generation += 1;
         copy
+    }
+    /// Whether `copy` is a copy minted or already installed in the current module's view.
+    fn is_current_view_copy(&self, copy: Name) -> bool {
+        self.views.minted.contains_key(&copy)
+            || (self.views.copy_of.contains_key(&copy)
+                && self.views.owner.get(&copy) == self.views.current.as_ref())
+    }
+    /// If a proper prefix of `n` is a copy in the current view, return `n` with its longest such
+    /// prefix replaced by that copy (so constructors of a copied inductive stay inside its
+    /// namespace, as nested inductive specialization requires).
+    fn minted_prefix(&mut self, n: Name) -> Option<Name> {
+        if self.views.local.len() == 0 {
+            return None;
+        }
+        self.relocate_minted_prefix(n)
+    }
+    fn relocate_minted_prefix(&mut self, n: Name) -> Option<Name> {
+        match self.env.name_key(n).clone() {
+            NameKey::Root => None,
+            NameKey::Str(pre, s) => {
+                let relocated_pre = if let Some(&copy) = self.views.local.get(&pre)
+                    && self.is_current_view_copy(copy)
+                {
+                    copy
+                } else {
+                    self.relocate_minted_prefix(pre)?
+                };
+                Some(self.env.str_name(relocated_pre, &s))
+            }
+            NameKey::Num(pre, i) => {
+                let relocated_pre = if let Some(&copy) = self.views.local.get(&pre)
+                    && self.is_current_view_copy(copy)
+                {
+                    copy
+                } else {
+                    self.relocate_minted_prefix(pre)?
+                };
+                Some(self.env.num_name(relocated_pre, i))
+            }
+        }
     }
     /// The installed declaration spelling `text` names in the current view (`synthetic`): the declaration spelled
     /// exactly so, when the view sees it and routes the spelling to it. A copy is never a builtin, so a view routing
@@ -751,7 +854,7 @@ impl Input {
     pub(crate) fn copies(&self) -> (Vec<(Name, Vec<Name>)>, Vec<Name>) {
         let mut copies: Vec<(Name, Vec<Name>)> = self.views.copies.iter().map(|(&d, c)| (d, c.clone())).collect();
         copies.sort();
-        (copies, self.views.repeated.clone())
+        (copies, self.views.repeated.iter().copied().collect())
     }
     /// Changes whenever the current view's resolution of some display name changes.
     pub fn view_generation(&self) -> u64 {

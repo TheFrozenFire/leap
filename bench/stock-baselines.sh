@@ -8,10 +8,11 @@
 # line whose replay fails stops the script.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lean-version.sh"
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 s=${SCRATCH:-$HOME/code/leap-scratch}
-lean=$HOME/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean
+lean=$HOME/.elan/toolchains/$LEAN_ELAN/bin/lean
 cc -O2 -shared -fPIC -I"$(dirname "$(dirname "$lean")")/include" -o "$out/libinstructions.so" "$here/term-elab/instructions.c"
 
 # replay CORPUS PROJECT OUT [PROJECT_NAME] [-D...]: OUT/baseline.jsonl for CORPUS's lines (of PROJECT_NAME's only, if

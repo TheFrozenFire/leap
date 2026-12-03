@@ -43,11 +43,25 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
   obtain ⟨ht, hev, hctx, hkn, hn, hm, hl, -⟩ := engine_new_fields hen
   exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl⟩
 
+private theorem prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n : U32}
+    (hroot : inp.root = false) (h : quotient.prerequisite inp text = ok (n, inp')) :
+    ∃ e', env.Environment.name inp.env text = ok (n, e') ∧ inp' = { inp with env := e' } := by
+  unfold quotient.prerequisite at h
+  obtain ⟨⟨n0, e'⟩, hnm, h⟩ := bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  unfold parse.Input.is_root at hb
+  rw [hroot] at hb
+  cases Result.ok_injective hb
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨e', hnm, rfl⟩
+
 theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hk : d.kind = .Quot k)
     (hks : ∃ x, StdModel.strOfString k = ok x)
+    (hroot : inp.root = false)
     (h : quotient.declare inp d kind = ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       env.Environment.name inp.env (toStr "Quot") = ok (quot, eA) ∧
@@ -159,6 +173,13 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   | inl expected =>
   have hexp := hexp expected rfl
   dsimp only at h3
+  obtain ⟨bRoot, hbRoot, h3⟩ := bind_eq_ok h3
+  unfold parse.Input.is_root at hbRoot
+  rw [hroot] at hbRoot
+  cases Result.ok_injective hbRoot
+  obtain ⟨⟨input1, display⟩, hdisp, h3⟩ := bind_eq_ok h3
+  simp only [Bool.false_eq_true, ↓reduceIte] at hdisp
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdisp)
   obtain ⟨names, hnames, h4⟩ := bind_eq_ok h3
   simp only [lift, bind_ok] at h4
   obtain ⟨nm, hnm, h5⟩ := bind_eq_ok h4
@@ -185,10 +206,11 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   have hnmCell := arena_index_cell hnw hnm
   obtain ⟨b2, hb2, h7⟩ := bind_eq_ok h6
   obtain ⟨count, hcount, h8⟩ := bind_eq_ok h7
-  split at h8
-  · obtain ⟨_, _, h8⟩ := bind_eq_ok h8
+  by_cases hlenc : (alloc.vec.Vec.len d.params != count) = true
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hlenc)] at h8
+    obtain ⟨_, _, h8⟩ := bind_eq_ok h8
     cases (Prod.mk.inj (Result.ok_injective h8)).1
-  rename_i hlenc
+  rw [ite_eq_right_of_eq_false _ _ (eq_false hlenc)] at h8
   have kb := str_eq_ok hb2
   have hcnt : count = if kind = toStr "lift" then 2#usize else 1#usize := by
     by_cases hk : kind = toStr "lift"
@@ -226,8 +248,10 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       refine ⟨by rw [tA1], hokA, hwA, hiA, hxA, ArenaExtends.refl _, fun hk => ?_⟩
       exact absurd (by rw [hcnt, ite_eq_left_of_eq_true _ _ (eq_true hk)]) hc2
   obtain ⟨hscope1, hok1, hw1, hi1, hx1, hxA1, hcV⟩ := hT1
-  obtain ⟨⟨quot, eA⟩, hquot, h12⟩ := bind_eq_ok h11
-  obtain ⟨⟨mk, eB⟩, hmk, h13⟩ := bind_eq_ok h12
+  obtain ⟨⟨quot, input2⟩, hquot0, h12⟩ := bind_eq_ok h11
+  obtain ⟨eA, hquot, rfl⟩ := prerequisite_nonroot (inp := { inp with t := t1 }) hroot hquot0
+  obtain ⟨⟨mk, input3⟩, hmk0, h13⟩ := bind_eq_ok h12
+  obtain ⟨eB, hmk, rfl⟩ := prerequisite_nonroot (inp := { inp with t := t1, env := eA }) hroot hmk0
   obtain ⟨b3, hb3, h14⟩ := bind_eq_ok h13
   obtain ⟨s2, hs2, h15⟩ := bind_eq_ok h14
   have hEB : EnvOK inp.t eB synthetic.Context.LIVE rows := (hE.name hquot).name hmk
@@ -236,8 +260,10 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       Str.Insts.CoreCmpPartialEqStr.eq, bind_tc_ok] at hb3
     rw [← Result.ok_injective hb3]
     simp
-  have hs2' : (s2 = Sum.inl eB ∧ (kind ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧
-      dq.unsafe_ = false ∧ dq.«partial» = false)) ∨ ∃ e x, s2 = Sum.inr (core.result.Result.Err e, x) := by
+  have hs2' : (s2 = Sum.inl { inp with t := t1, env := eB } ∧
+      (kind ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧
+        dq.unsafe_ = false ∧ dq.«partial» = false)) ∨
+      ∃ e x, s2 = Sum.inr (core.result.Result.Err e, x) := by
     split at hs2
     · rename_i hbt
       obtain ⟨r1, hr1, hs2⟩ := bind_eq_ok hs2
@@ -362,7 +388,8 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
   swap
   · cases (Prod.mk.inj (Result.ok_injective h17)).1
   dsimp only at h17
-  obtain ⟨⟨eq, e3⟩, heq, h18⟩ := bind_eq_ok h17
+  obtain ⟨⟨eq, input5⟩, heq0, h18⟩ := bind_eq_ok h17
+  obtain ⟨e3, heq, rfl⟩ := prerequisite_nonroot (inp := { inp with t := t1, env := eB }) hroot heq0
   have hE3 : EnvOK inp.t e3 synthetic.Context.LIVE rows := ((hE.name hquot).name hmk).name heq
   have hK3 : NamesKeep inp.env e3 := ((name_keep hquot).trans (name_keep hmk)).trans (name_keep heq)
   obtain ⟨hnw3, hnx3⟩ := hK3 hnw
@@ -386,12 +413,26 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     split at h20
     case h_2 => obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
     rename_i hni
-    split at h20
-    · obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
-    rename_i hplen
-    split at h20
-    · obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
-    rename_i hclen
+    obtain ⟨s4All, _, h20⟩ := bind_eq_ok h20
+    obtain ⟨b6All, _, h20⟩ := bind_eq_ok h20
+    cases b6All with
+    | true =>
+      rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h20
+      obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
+    | false =>
+    rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h20
+    by_cases hnst0 : (nst != 0#usize) = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hnst0)] at h20
+      obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hnst0)] at h20
+    by_cases hplen : (alloc.vec.Vec.len val.params != 1#usize) = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hplen)] at h20
+      obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hplen)] at h20
+    by_cases hclen : (alloc.vec.Vec.len ctors != 1#usize) = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hclen)] at h20
+      obtain ⟨_, _, h20⟩ := bind_eq_ok h20; cases (Prod.mk.inj (Result.ok_injective h20)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hclen)] at h20
     have hvlen : val.params.val.length = 1 := by simpa using hplen
     obtain ⟨i7, hi7, h21⟩ := bind_eq_ok h20
     have hctors : ctors.val = [i7] := by
@@ -410,7 +451,41 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     | Err e => cases (Prod.mk.inj (Result.ok_injective h23)).1
     | Ok val1 =>
     try dsimp only at h23
-    obtain ⟨i8, hi8, h24⟩ := bind_eq_ok h23
+    obtain ⟨⟨d1Eq, b7Eq⟩, hd1Eq, h23a⟩ := bind_eq_ok h23
+    clear h23
+    have hd1EqVal : d1Eq = val1 := by
+      split at hd1Eq
+      · split at hd1Eq
+        · split at hd1Eq
+          · split at hd1Eq <;> exact (Prod.mk.inj (Result.ok_injective hd1Eq)).1.symm
+          · exact (Prod.mk.inj (Result.ok_injective hd1Eq)).1.symm
+        · exact (Prod.mk.inj (Result.ok_injective hd1Eq)).1.symm
+      · exact (Prod.mk.inj (Result.ok_injective hd1Eq)).1.symm
+    subst d1Eq
+    change (if b7Eq = true then _ else _) = _ at h23a
+    cases b7Eq with
+    | false =>
+      rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h23a
+      obtain ⟨_, _, h23a⟩ := bind_eq_ok h23a; cases (Prod.mk.inj (Result.ok_injective h23a)).1
+    | true =>
+    rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h23a
+    by_cases hvu : val.unsafe_ = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hvu)] at h23a
+      obtain ⟨_, _, h23a⟩ := bind_eq_ok h23a; cases (Prod.mk.inj (Result.ok_injective h23a)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hvu)] at h23a
+    by_cases hvp : val.partial = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hvp)] at h23a
+      obtain ⟨_, _, h23a⟩ := bind_eq_ok h23a; cases (Prod.mk.inj (Result.ok_injective h23a)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hvp)] at h23a
+    by_cases hdu : val1.unsafe_ = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hdu)] at h23a
+      obtain ⟨_, _, h23a⟩ := bind_eq_ok h23a; cases (Prod.mk.inj (Result.ok_injective h23a)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hdu)] at h23a
+    by_cases hdp : val1.partial = true
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hdp)] at h23a
+      obtain ⟨_, _, h23a⟩ := bind_eq_ok h23a; cases (Prod.mk.inj (Result.ok_injective h23a)).1
+    rw [ite_eq_right_of_eq_false _ _ (eq_false hdp)] at h23a
+    obtain ⟨i8, hi8, h24⟩ := bind_eq_ok h23a
     obtain ⟨⟨eu, t2⟩, heu, h25⟩ := bind_eq_ok h24
     obtain ⟨ht2, hok2, hw2, hin2, hx2, hcell2⟩ := terms_level_ok hok1 hw1 hi1 heu
     obtain ⟨⟨t3, _⟩, ht3, h26⟩ := bind_eq_ok h25

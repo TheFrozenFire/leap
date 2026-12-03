@@ -7,11 +7,12 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+source "$repo/bench/lean-version.sh"
 project=$(cd "${1:?usage: cold.sh PROJECT}" && pwd)
 scratch=${SCRATCH:-$HOME/code/leap-scratch}
 name=$(cd "$repo" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
 [[ $name =~ ^[0-9a-f]{64}$ ]] || { echo "leapmeta-key.py dir HEAD: not a set name: $name" >&2; exit 2; }
-base=$HOME/.cache/leap/toolchains/leanprover--lean4---v4.35.0
+base=$HOME/.cache/leap/toolchains/$LEAN_ELAN
 mkdir -p "$(dirname "$base")"
 ln -sfn "$scratch/deps/leap/$name" "$base.$$" && mv -T "$base.$$" "$base"
 rm -rf "$HOME"/.cache/leap/{index,artifacts,sets,resolver}

@@ -14,8 +14,13 @@ fn container() {
             DirectImport { module: "Bé".into(), public: false, all: true, meta: true }] };
     let manifest = vec![Import { module: "A".into(), hash: [1; 32], stand_in: false }, Import { module: "Bé".into(), hash: [2; 32], stand_in: true }];
     let region = vec![9u8; 4096 + 3];
-    let sections: [(Section, &[u8]); 5] = [(Section::Constants, b"c"), (Section::Records, b""), (Section::Entries, &region),
-        (Section::Module, b"{}"), (Section::Kernel, b"kernel")];
+    let ir_region = vec![7u8; 4096 + 1];
+    let states_region = vec![5u8; 16];
+    let sections: [(Section, &[u8]); 7] = [
+        (Section::Constants, b"c"), (Section::Records, b""), (Section::Entries, &region),
+        (Section::Module, b"{}"), (Section::Kernel, b"kernel"),
+        (Section::Ir, &ir_region), (Section::States, &states_region),
+    ];
     let hash = store(&dir, &header, &manifest, &sections).unwrap();
     let bytes = std::fs::read(path(&dir, &hash)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -88,7 +93,7 @@ fn constants() {
         c(n(&mut st, "Format.def"), &[u], nat_ty, Kind::Def { value: lam, hints: Hints::Regular(3), all: Block::Alone, partial: false }),
         c(n(&mut st, "Format.abbrev"), &[], nat_ty, Kind::Def { value: annotated, hints: Hints::Abbrev, all: Block::Alone, partial: true }),
         c(n(&mut st, "Format.opaqueHints"), &[], nat_ty, Kind::Def { value: small, hints: Hints::Opaque, all: Block::Mutual(vec![nat, x]), partial: false }),
-        c(n(&mut st, "Format.thm"), &[], prop, Kind::Thm { value: prop, all: Block::Alone }),
+        c(n(&mut st, "Format.thm"), &[], prop, Kind::Thm { value: prop.into(), all: Block::Alone }),
         c(n(&mut st, "Format.opaque"), &[], nat_ty, Kind::Opaque { value: small, all: Block::Alone }),
         c(n(&mut st, "Quot"), &[u], sort, Kind::Quot(0)),
         c(n(&mut st, "Quot.mk"), &[u], sort, Kind::Quot(1)),
@@ -107,13 +112,24 @@ fn constants() {
 #[test]
 fn records() {
     let mut names = crate::name::Names::new();
-    let mut out = String::new();
+    let mut recs = Vec::new();
+    let mut expected_jsonl = String::new();
     for line in include_str!("format_fixtures/records.jsonl").lines() {
         let record = crate::record::Record::from_json(&mut names, &crate::json::J::parse(line)).unwrap_or_else(|e| panic!("{line}: {e:?}"));
-        out.push_str(&record.to_json(&names).to_string());
-        out.push('\n');
+        expected_jsonl.push_str(&record.to_json(&names).to_string());
+        expected_jsonl.push('\n');
+        recs.push(record);
     }
-    assert_format("records", out.as_bytes());
+    let bytes = crate::record_bin::encode(&names, &recs);
+    let mut names2 = crate::name::Names::new();
+    let roundtrip = crate::record_bin::decode(&mut names2, &bytes).expect("decode binary records fixture");
+    let mut got_jsonl = String::new();
+    for r in &roundtrip {
+        got_jsonl.push_str(&r.to_json(&names2).to_string());
+        got_jsonl.push('\n');
+    }
+    assert_eq!(got_jsonl, expected_jsonl);
+    assert_format("records", &bytes);
 }
 
 #[test]

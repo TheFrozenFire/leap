@@ -136,12 +136,7 @@ impl Version {
             cursor = &branch.ancestor;
         }
         let from = cursor.0.trail;
-        if history.revision != m.assignment_revision() || history.end != m.trail.len() {
-            history.revision = m.assignment_revision();
-            history.end = m.trail.len();
-            history.floor = history.end;
-            history.live.0.clear();
-        }
+        history.sync(m);
         for pos in (from..history.floor).rev() {
             if let Some(var) = undo_variable(&m.trail[pos]) {
                 history.live.add(var, pos);
@@ -149,6 +144,54 @@ impl Version {
         }
         history.floor = history.floor.min(from);
         Indexed { from, branches, history }
+    }
+
+    /// Local-bearing expression metavariable assignments active at this version, below `limit`.
+    /// Maintained lazily along the trail so elaboration pays nothing when no tactic info is projected,
+    /// and kept incrementally synced across trail mutations and rollbacks so adjacent live conversions
+    /// preserve structural sharing of the `im::OrdMap`.
+    pub(super) fn fvar_assignments(&self, m: &Meta, history: &mut History, limit: u32) -> im::OrdMap<u32, Expr> {
+        let mut cursor = self;
+        let mut branches = smallvec::SmallVec::<[&Branch; 4]>::new();
+        while let Some(branch) = cursor.0.branch.get() {
+            branches.push(branch);
+            cursor = &branch.ancestor;
+        }
+        let from = cursor.0.trail;
+        history.sync(m);
+        let ex = &m.st.ex;
+        let fvars = history.fvars.get_or_insert_with(|| FVarHistory::new(m));
+        while fvars.cursor > 0 && fvars.log[fvars.cursor - 1].pos >= from {
+            fvars.cursor -= 1;
+            let step = &fvars.log[fvars.cursor];
+            match step.before {
+                Some(e) => { fvars.cursor_map.insert(step.mvar, e); }
+                None => { fvars.cursor_map.remove(&step.mvar); }
+            }
+        }
+        while fvars.cursor < fvars.log.len() && fvars.log[fvars.cursor].pos < from {
+            let step = &fvars.log[fvars.cursor];
+            match step.after {
+                Some(e) => { fvars.cursor_map.insert(step.mvar, e); }
+                None => { fvars.cursor_map.remove(&step.mvar); }
+            }
+            fvars.cursor += 1;
+        }
+        let mut map = fvars.cursor_map.clone();
+        for branch in branches.into_iter().rev() {
+            for change in branch.writes[branch.start..].iter().rev() {
+                if let Change::Assignment(i, val) = *change {
+                    match val.filter(|&e| ex.has_fvar(e)) {
+                        Some(e) => { map.insert(i, e); }
+                        None => { map.remove(&i); }
+                    }
+                }
+            }
+        }
+        if map.get_max().is_some_and(|&(k, _)| k >= limit) {
+            map = map.split(&limit).0;
+        }
+        map
     }
 }
 
@@ -180,19 +223,152 @@ impl Index {
     }
 }
 
+struct FVarStep {
+    pos: usize,
+    mvar: u32,
+    before: Option<Expr>,
+    after: Option<Expr>,
+}
+
+struct FVarHistory {
+    root_state_id: u64,
+    undo_epoch: u64,
+    tip_len: usize,
+    tip_map: im::OrdMap<u32, Expr>,
+    /// Fvar-bearing assignment transitions along `m.trail[0..tip_len]`, sorted by increasing `pos`.
+    log: Vec<FVarStep>,
+    /// Index in `0..=log.len()`: `cursor_map` is the state immediately after `log[0..cursor]`.
+    cursor: usize,
+    cursor_map: im::OrdMap<u32, Expr>,
+}
+
+impl FVarHistory {
+    fn new(m: &Meta) -> Self {
+        let ex = &m.st.ex;
+        let mut tip_map = im::OrdMap::new();
+        for (i, &slot) in m.massign.iter().enumerate() {
+            if let Some(e) = slot && ex.has_fvar(e) {
+                tip_map.insert(i as u32, e);
+            }
+        }
+        let mut log = Vec::new();
+        Self::collect_steps(m, 0, &mut log);
+        let cursor = log.len();
+        let cursor_map = tip_map.clone();
+        Self {
+            root_state_id: m.root_state_id(),
+            undo_epoch: m.undo_epoch,
+            tip_len: m.trail.len(),
+            tip_map,
+            log,
+            cursor,
+            cursor_map,
+        }
+    }
+
+    /// Append all fvar-bearing assignment transitions in `m.trail[from..m.trail.len()]` in increasing `pos` order.
+    fn collect_steps(m: &Meta, from: usize, out: &mut Vec<FVarStep>) {
+        let to = m.trail.len();
+        if from >= to { return; }
+        let ex = &m.st.ex;
+        let start = out.len();
+        let mut next_assign: FxHashMap<u32, Option<Expr>> = FxHashMap::default();
+        for pos in (from..to).rev() {
+            let (i, before) = match m.trail[pos] {
+                Undo::Assign(i) => (i, None),
+                Undo::SetAssignment(i, old) | Undo::Reassign(i, old) => (i, Some(old)),
+                _ => continue,
+            };
+            let after = next_assign.insert(i, before).unwrap_or_else(|| m.assignment(i));
+            let before_fvar = before.filter(|&e| ex.has_fvar(e));
+            let after_fvar = after.filter(|&e| ex.has_fvar(e));
+            if before_fvar != after_fvar {
+                out.push(FVarStep { pos, mvar: i, before: before_fvar, after: after_fvar });
+            }
+        }
+        out[start..].reverse();
+    }
+
+    /// Incrementally rewind and advance `tip_map` and `log` to match `m`. Returns `false` if `m` was reset
+    /// or its root state invalidated outside the trail.
+    fn sync(&mut self, m: &Meta) -> bool {
+        if self.root_state_id != m.root_state_id() {
+            return false;
+        }
+        let common = m.unchanged_trail_prefix(self.undo_epoch, self.tip_len);
+        let mut changed = false;
+        while self.log.last().is_some_and(|step| step.pos >= common) {
+            let step = self.log.pop().unwrap();
+            match step.before {
+                Some(e) => { self.tip_map.insert(step.mvar, e); }
+                None => { self.tip_map.remove(&step.mvar); }
+            }
+            changed = true;
+        }
+        let added_start = self.log.len();
+        Self::collect_steps(m, common, &mut self.log);
+        for step in &self.log[added_start..] {
+            match step.after {
+                Some(e) => { self.tip_map.insert(step.mvar, e); }
+                None => { self.tip_map.remove(&step.mvar); }
+            }
+            changed = true;
+        }
+        self.tip_len = m.trail.len();
+        self.undo_epoch = m.undo_epoch;
+        if changed {
+            self.cursor = self.log.len();
+            self.cursor_map = self.tip_map.clone();
+        }
+        true
+    }
+}
+
 /// Only the writes reached by a reader's versions are indexed, once for all its projections. A projection
 /// visits the writes of its reachable variables, without scanning unrelated undo entries at each node.
 pub(crate) struct History {
     live: Index,
     revision: u64,
+    undo_epoch: u64,
+    root_state_id: u64,
     end: usize,
     floor: usize,
     branches: FxHashMap<*const Change, (Rc<[Change]>, Index)>,
+    fvars: Option<FVarHistory>,
 }
 
 impl Default for History {
     fn default() -> Self {
-        Self { live: Index::default(), revision: u64::MAX, end: 0, floor: 0, branches: FxHashMap::default() }
+        Self {
+            live: Index::default(),
+            revision: u64::MAX,
+            undo_epoch: u64::MAX,
+            root_state_id: u64::MAX,
+            end: 0,
+            floor: 0,
+            branches: FxHashMap::default(),
+            fvars: None,
+        }
+    }
+}
+
+impl History {
+    fn sync(&mut self, m: &Meta) {
+        if self.revision != m.assignment_revision()
+            || self.end != m.trail.len()
+            || self.undo_epoch != m.undo_epoch
+            || self.root_state_id != m.root_state_id()
+        {
+            self.revision = m.assignment_revision();
+            self.undo_epoch = m.undo_epoch;
+            self.root_state_id = m.root_state_id();
+            self.end = m.trail.len();
+            self.floor = self.end;
+            self.live.0.clear();
+            if let Some(fvars) = &mut self.fvars && !fvars.sync(m) {
+                self.fvars = None;
+            }
+        }
     }
 }
 
@@ -227,16 +403,6 @@ impl Indexed<'_> {
             }
         }
         (decl, assignment, delayed)
-    }
-
-    pub(super) fn assignment(&self, m: &Meta, id: u32) -> Option<Expr> {
-        let mut assignment = m.assignment(id);
-        for change in self.changes(m, Variable::Expr(id)) {
-            if let Change::Assignment(_, value) = change {
-                assignment = value;
-            }
-        }
-        assignment
     }
 
     pub(super) fn level(&self, m: &Meta, id: u32) -> (u32, Option<Level>) {
