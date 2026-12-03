@@ -16,6 +16,15 @@ def lenA {α : Type} : List α → Nat
 which an importer that specialises it the same way calls (the specialisation cache, `specCacheExt`). -/
 def wrapAll (xs : List Nat) : Option (List Nat) := xs.mapM some
 
+/-- Its `_redArg` form keeps `a`, `k` (unboxed) and `b`, and drops `α`, the instance and `_skipped`, between kept ones. -/
+@[noinline] def pick {α : Type} [Inhabited α] (a : α) (_skipped : Nat) (k : UInt8) (b : α) : α := if k = 0 then a else b
+
+/-- In `IO`: its world parameter is `void`, which a call passes `◾`. -/
+@[noinline] def report (n : Nat) : IO Unit := IO.println s!"report {n}"
+
+/-- Uses none of its parameters: its `_redArg` form takes a single `void` one. -/
+@[noinline] def emptyA {α : Type} : Array α := #[]
+
 /-- A scalar parameter: its closure form is `bump._boxed`. -/
 def bump (x : UInt8) : UInt8 := x + 1
 
@@ -23,3 +32,6 @@ def bump (x : UInt8) : UInt8 := x + 1
 
 /-- Its proof is abstracted as `safe._proof_1`. -/
 def safe : Fin 3 := ⟨2, by decide⟩
+
+/-- A theorem: a declaration of no compiled code (the gate calls it through `LEAP_TEST_IR_USE`). -/
+theorem scale_zero (n : Nat) : scale 0 n = 1 := by simp [scale]
