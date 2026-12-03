@@ -5,7 +5,7 @@ use crate::elab::log::{Message, MessageLog, Severity};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
 use std::rc::{Rc, Weak};
-use lean_rt::view::Nat;
+use lean_rt::view::{Nat, StRef};
 use lean_rt::views as lean;
 
 #[derive(Default, Clone, Copy)]
@@ -18,14 +18,6 @@ pub(super) struct Functions {
     text: u32,
     data_text: u32,
     force: u32,
-    core_get: u32,
-    core_set: u32,
-    command_get: u32,
-    command_set: u32,
-    core_tasks: u32,
-    core_set_tasks: u32,
-    command_tasks: u32,
-    command_set_tasks: u32,
     snapshot_messages: u32,
     append_native_task: u32,
 }
@@ -41,14 +33,6 @@ impl Functions {
             text: fun(rt, "Leap.messageText"),
             data_text: fun(rt, "Leap.messageDataText"),
             force: fun(rt, "Leap.forceDiagnostic"),
-            core_get: fun(rt, "Leap.coreStateMessages"),
-            core_set: fun(rt, "Leap.setCoreMessages"),
-            command_get: fun(rt, "Leap.commandStateMessages"),
-            command_set: fun(rt, "Leap.setCommandMessages"),
-            core_tasks: fun(rt, "Leap.coreStateSnapshotTasks"),
-            core_set_tasks: fun(rt, "Leap.setCoreSnapshotTasks"),
-            command_tasks: fun(rt, "Leap.commandStateSnapshotTasks"),
-            command_set_tasks: fun(rt, "Leap.setCommandSnapshotTasks"),
             snapshot_messages: fun(rt, "Leap.snapshotMessages"),
             append_native_task: fun(rt, "Leap.appendNativeSnapshotTask"),
         }
@@ -457,40 +441,50 @@ pub(super) enum Caller { Core(O), Command(O) }
 impl Caller {
     pub(super) fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
 
+    /// The caller's state reference, which it owns while the native call runs.
+    fn state(self) -> Ref<'static, StRef<Any>> {
+        // SAFETY: the suspended caller keeps its state reference alive for the native call.
+        unsafe { Ref::from_raw(self.cell()).cast() }
+    }
+
     fn get<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let fns = &rt.host.fns.messages;
-        let get = match self { Self::Core(_) => fns.core_get, Self::Command(_) => fns.command_get };
-        let state = unsafe { *cell_val(self.cell()) };
-        Ok(env::State(rt.call_borrowing(get, &[state as u64])? as O))
+        let state = self.state().get_owned();
+        let log = match self {
+            // SAFETY: a Core caller's reference holds a `Core.State`.
+            Self::Core(_) => lean_rt::calls::core_state_messages(rt, unsafe { state.borrow().cast() })?,
+            Self::Command(_) => lean_rt::calls::command_state_messages(rt, state.borrow())?,
+        };
+        Ok(env::State(log.into_raw()))
     }
 
     fn set<C: Core>(self, rt: &mut Rt<MetaHost<C>>, log: LeanMessageLog) -> RuntimeResult<()> {
-        let fns = &rt.host.fns.messages;
-        let set = match self { Self::Core(_) => fns.core_set, Self::Command(_) => fns.command_set };
-        self.update(rt, set, log.0.0)
+        // SAFETY: the log holds a `MessageLog`.
+        let log: Obj<lean::MessageLog> = unsafe { Ref::from_raw(log.0.0).cast() }.to_owned();
+        self.state().take_with(rt, |rt, state| Ok((match self {
+            // SAFETY: a Core caller's reference holds a `Core.State`.
+            Self::Core(_) => lean_rt::calls::set_core_messages(rt, unsafe { state.cast() }, log)?.erase(),
+            Self::Command(_) => lean_rt::calls::set_command_messages(rt, state, log)?,
+        }, ())))
     }
 
     fn get_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let fns = &rt.host.fns.messages;
-        let get = match self { Self::Core(_) => fns.core_tasks, Self::Command(_) => fns.command_tasks };
-        let state = unsafe { *cell_val(self.cell()) };
-        Ok(env::State(rt.call_borrowing(get, &[state as u64])? as O))
+        let state = self.state().get_owned();
+        let tasks = match self {
+            // SAFETY: a Core caller's reference holds a `Core.State`.
+            Self::Core(_) => lean_rt::calls::core_state_snapshot_tasks(rt, unsafe { state.borrow().cast() })?,
+            Self::Command(_) => lean_rt::calls::command_state_snapshot_tasks(rt, state.borrow())?,
+        };
+        Ok(env::State(tasks.into_raw()))
     }
 
     fn set_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>, tasks: LeanSnapshotTasks) -> RuntimeResult<()> {
-        let fns = &rt.host.fns.messages;
-        let set = match self { Self::Core(_) => fns.core_set_tasks, Self::Command(_) => fns.command_set_tasks };
-        self.update(rt, set, tasks.0.0)
-    }
-
-    /// The caller's state replaced by `set (state) (value)` (`value` borrowed).
-    fn update<C: Core>(self, rt: &mut Rt<MetaHost<C>>, set: u32, value: O) -> RuntimeResult<()> {
-        let cell = unsafe { cell_val(self.cell()) };
-        let state = unsafe { *cell };
-        let updated = rt.call_borrowing(set, &[state as u64, value as u64])? as O;
-        unsafe { *cell = updated; }
-        dec(state);
-        Ok(())
+        // SAFETY: the snapshot tasks are an `Array`.
+        let tasks: Obj<lean_rt::view::Array<Any>> = unsafe { Ref::from_raw(tasks.0.0).cast() }.to_owned();
+        self.state().take_with(rt, |rt, state| Ok((match self {
+            // SAFETY: a Core caller's reference holds a `Core.State`.
+            Self::Core(_) => lean_rt::calls::set_core_snapshot_tasks(rt, unsafe { state.cast() }, tasks)?.erase(),
+            Self::Command(_) => lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?,
+        }, ())))
     }
 }
 
