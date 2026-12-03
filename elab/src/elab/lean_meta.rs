@@ -2646,6 +2646,21 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
     env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
 }
 
+/// Release clean `Section::Ir` pages of imported images from this process's page tables (`MADV_DONTNEED`)
+/// after preparing functions (e.g. startup or `absorb_learned`).
+pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    image_index::release_ir_pages(&meta.rt.host.im);
+}
+
+/// Release clean `Section::Ir` and `Section::Entries` pages of imported dependency images from the
+/// zygote's page tables (`MADV_DONTNEED`) so unused pages are not kept resident or inherited by lanes.
+pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    image_index::release_ir_pages(&meta.rt.host.im);
+    image_index::release_entries_pages(&meta.rt.host.im);
+}
+
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
 /// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
 /// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
