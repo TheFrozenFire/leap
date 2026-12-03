@@ -7525,6 +7525,125 @@ theorem declare_ok_dispatch
   obtain ⟨htf0, htf', hdi, hcases⟩ := declare_ok_dispatch_with hIF h
   exact ⟨htf0, htf', (declare_inner_views_frame hMapErr1 hdi).1, hdi, hcases⟩
 
+/-- `quotient::declare` of a quotient row followed by `finish_package` (`quotient.rs:17-63`,
+`parse.rs:1146-1151`), shared by the typed `declare` and the NDJSON `quot` record. -/
+theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : String} {kindStr : Str}
+    {rows : U32 → Option env.Decl}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
+    (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
+    (hE : EnvOK inp.t inp.env inp.context rows)
+    (hlive : inp.context.live = false)
+    (hroot : inp.root = false) (htf : inp.transaction_failed = false)
+    (hdk : decl.kind = .Quot s) (hStrEq : StdModel.strOfString s = Result.ok kindStr)
+    (hqd : quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1))
+    (hfp : parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp')) :
+    ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
+      env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+      env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
+      env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
+      ((kindStr = toStr "type" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot")) ∨
+       (kindStr = toStr "ctor" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.mk")) ∨
+       (kindStr = toStr "lift" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.lift")) ∨
+       (kindStr = toStr "ind" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.ind"))) ∧
+      decl.params.val.length = (if kindStr = toStr "lift" then 2 else 1) ∧
+      arenaCell ck6.en.t.u.levels u.val = decl.params.val[0]?.map level_ast.Univ.Param ∧
+      (kindStr = toStr "lift" → arenaCell ck6.en.t.u.levels v.val = decl.params.val[1]?.map level_ast.Univ.Param) ∧
+      RawTermDenotes (arenaCell inp.t.scope.nodes) decl.ty (quotSigRaw kindStr quot mk eq u v) ∧
+      (kindStr ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧ dq.unsafe_ = false ∧
+        dq.«partial» = false) ∧
+      ((kindStr = toStr "lift" ∨ kindStr = toStr "ind") → ∃ dm, rows mk = some dm ∧ dm.kind = .Quot "ctor" ∧
+        dm.unsafe_ = false ∧ dm.«partial» = false) ∧
+      (∃ (eqi eqc : env.Decl) (c eu : U32) (TC : RawTerm),
+        rows eq = some eqi ∧
+        (∃ np ni ctors rc rf ns al rs ix, eqi.kind = .Inductive np ni ctors rc rf ns al rs ix ∧
+          np.val = 2 ∧ ni.val = 1 ∧ ctors.val = [c]) ∧
+        eqi.params.val.length = 1 ∧ rows c = some eqc ∧
+        arenaCell ck6.en.t.u.levels eu.val = eqi.params.val[0]?.map level_ast.Univ.Param ∧
+        RawTermDenotes (arenaCell inp.t.scope.nodes) eqi.ty (eqTypeRaw eu) ∧
+        RawTermDenotes (arenaCell inp.t.scope.nodes) eqc.ty TC ∧
+        RawLvlMap (LevelSubst (arenaCell ck6.en.t.u.levels) eqc.params.val (eqi.params.val.map Lvl.param)) TC
+          (eqReflRaw eq eu)) ∧
+      decl.unsafe_ = false ∧ decl.«partial» = false ∧
+      rows decl.name = none ∧
+      NameTablesOK inp'.env ∧
+      EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
+      EnvOK inp.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
+      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
+      DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
+      EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
+      nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
+      ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+      StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
+      NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
+      ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
+      inp'.t = inp1.t ∧ inp'.env = inp1.env ∧
+      inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
+      inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
+      inp'.transaction_failed = false ∧ inp'.context = inp.context ∧
+      inp'.generations = inp.generations ∧
+      (∀ W' ev', StoreInv W' Ghost.init inp'.checks ev') ∧
+      ∀ (g : GenContextC) (G : Ghost),
+        let W := engineWorld ck6.en
+        StoreInv W G inp.checks e3 →
+        GenKnownMatch W g →
+        (∀ (n : U32), W.authorized n →
+          (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
+          (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)) →
+        (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
+          EnvOK inp'.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
+          StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
+        ∀ (L : LogicalWorld),
+          WorldAgreesC W g (CTermNames W.node decl.ty) L →
+          L.ps = decl.params.val → L.unsafe_ = false →
+          ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) decl.ty ty' ∧
+            ExprProjTeleOK L.E L.B L.nodes decl.ty ty' ∧
+            (L.E[.nil] ⊢ ty' : .sort lv) ∧
+            ∀ (ty₂ : Expr L.ζ L.ps.length 0),
+              ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) decl.ty ty₂ →
+              (L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
+  obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, htf1, hctx, hgenEq, hstOut⟩ := finish_package_ok hfp
+  obtain ⟨hO, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
+  have hnt' : NameTablesOK inp'.env := by rw [hevEq]; exact hnt1Of hnt
+  have hStrOk : ∃ x, StdModel.strOfString s = Result.ok x := ⟨kindStr, hStrEq⟩
+  have hELive : EnvOK inp.t inp.env synthetic.Context.LIVE rows := envOK_live_of_nameTablesOK hE hnt
+  obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
+    hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
+    huns, hpart, hE1, hnone, hN3, hNM3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
+    hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, hPost⟩ :=
+    quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hroot hqd
+  have hCtxEq : inp'.context = inp.context := hctx.trans hO.2.2.2.2.2.2.2.1
+  have hExtNames : ArenaExtends inp.env.names inp'.env.names := by
+    rw [hevEq, hN3]; exact (hNK3 hE.namesWF).2
+  have hDeadRes : ∀ (t0 : term.Terms) (hEL : EnvOK t0 inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl))),
+      EnvOK t0 inp'.env inp'.context (Function.update rows decl.name (some decl)) := fun t0 hEL =>
+    envOK_change_ctx hEL (fun text n hrt hres => by
+      rw [hCtxEq] at hres
+      have hres0 : synthetic.resolve inp.env inp.context text = Result.ok (some n) := by
+        unfold synthetic.resolve at hres ⊢
+        simp only [hlive, Bool.false_eq_true, ↓reduceIte] at hres ⊢
+        exact hres
+      exact hExtNames n.val text (hE.reservedNamed text n hrt hres0))
+  refine ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
+    hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
+    huns, hpart, hnone, hnt', by rw [hevEq]; exact hE1, hDeadRes inp.t (by rw [hevEq]; exact hE1),
+    by rw [hevEq]; exact hN3, by rw [hevEq]; exact hNM3,
+    hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
+    hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, htEq, hevEq,
+    hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
+    hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htf1.trans (hO.2.2.2.2.2.2.1.trans htf), hCtxEq,
+    hgenEq.trans hO.2.2.2.2.2.2.2.2.1, hstOut, ?_⟩
+  intro g G W hstW hgkmW hauthW
+  obtain ⟨⟨hE1', hok1', hlw1', hinst1', hxN', hxL', hxLc'⟩, hMeta⟩ :=
+    hPost g G hstW hgkmW hauthW
+  have hE' : EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) := by
+    rw [htEq, hevEq]; exact hE1'
+  exact ⟨⟨hE', hDeadRes inp'.t hE', by rw [htEq]; exact hok1', by rw [htEq]; exact hlw1',
+    by rw [htEq]; exact hinst1', by rw [htEq]; exact hxN', by rw [htEq]; exact hxL',
+    by rw [htEq]; exact hxLc'⟩, hMeta⟩
+
 /-- **Entry-Point Quotient Declaration Metalean Soundness (`R1` + `B2` fixed):**
 eliminates `hNoMod'`, `hStrOk`, and `hDeclKind` completely, composes `declare_ok_dispatch_with` +
 `quotient_declare_metalean_sound` + `finish_package_ok`, exports `decl.params.val.Nodup`,
@@ -7645,50 +7764,17 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
   obtain ⟨_, htfOut, _, hCases⟩ := declare_ok_dispatch_with hIF h
   rcases hCases with ⟨hid, _⟩ | ⟨_, kindStr, s, decl, inp1, hks, hs, hsig, hqd, hfp⟩
   · rw [hFresh] at hid; cases Result.ok_injective hid
-  · obtain ⟨_, htEq, hevEq, hjb, hpd, hpb, hst, hvw, htr, _, hctx, hgenEq, hstOut⟩ := finish_package_ok hfp
-    obtain ⟨hO, -, hnt1Of⟩ := quotient_declare_outer_tables hqd
-    have hnt' : NameTablesOK inp'.env := by rw [hevEq]; exact hnt1Of hnt
-    obtain ⟨_, _, _, hdk, _, _, _, _, hnd, _⟩ := signature_into_decl_ok hsig
+  · obtain ⟨_, _, _, hdk, _, _, _, _, hnd, _⟩ := signature_into_decl_ok hsig
     have hStrEq : StdModel.strOfString s = Result.ok kindStr := by
       unfold core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
         alloc.string.String.Insts.CoreConvertFromShared0Str.from at hs
       exact strOfString_stringOfStr hs
-    have hStrOk : ∃ x, StdModel.strOfString s = Result.ok x := ⟨kindStr, hStrEq⟩
-    have hELive : EnvOK inp.t inp.env synthetic.Context.LIVE rows := envOK_live_of_nameTablesOK hE hnt
-    obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
-      hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
-      huns, hpart, hE1, hnone, hN3, hNM3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
-      hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, hPost⟩ :=
-      quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hroot hqd
-    have hCtxEq : inp'.context = inp.context := hctx.trans hO.2.2.2.2.2.2.2.1
-    have hExtNames : ArenaExtends inp.env.names inp'.env.names := by
-      rw [hevEq, hN3]; exact (hNK3 hE.namesWF).2
-    have hDeadRes : ∀ (t0 : term.Terms) (hEL : EnvOK t0 inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl))),
-        EnvOK t0 inp'.env inp'.context (Function.update rows decl.name (some decl)) := fun t0 hEL =>
-      envOK_change_ctx hEL (fun text n hrt hres => by
-        rw [hCtxEq] at hres
-        have hres0 : synthetic.resolve inp.env inp.context text = Result.ok (some n) := by
-          unfold synthetic.resolve at hres ⊢
-          simp only [hlive, Bool.false_eq_true, ↓reduceIte] at hres ⊢
-          exact hres
-        exact hExtNames n.val text (hE.reservedNamed text n hrt hres0))
-    refine ⟨kindStr, s, decl, inp1, quot, mk, eq, u, v, eA, eB, e3, ck6,
-      hks, hStrEq, hsig, hdk, hnd, hqd, hfp, hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
-      huns, hpart, hnone, hnt', by rw [hevEq]; exact hE1, hDeadRes inp.t (by rw [hevEq]; exact hE1),
-      by rw [hevEq]; exact hN3, by rw [hevEq]; exact hNM3,
-      hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
-      hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, htEq, hevEq,
-      hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
-      hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htfOut, hCtxEq,
-      hgenEq.trans hO.2.2.2.2.2.2.2.2.1, hstOut, ?_⟩
-    intro g G W hstW hgkmW hauthW
-    obtain ⟨⟨hE1', hok1', hlw1', hinst1', hxN', hxL', hxLc'⟩, hMeta⟩ :=
-      hPost g G hstW hgkmW hauthW
-    have hE' : EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) := by
-      rw [htEq, hevEq]; exact hE1'
-    exact ⟨⟨hE', hDeadRes inp'.t hE', by rw [htEq]; exact hok1', by rw [htEq]; exact hlw1',
-      by rw [htEq]; exact hinst1', by rw [htEq]; exact hxN', by rw [htEq]; exact hxL',
-      by rw [htEq]; exact hxLc'⟩, hMeta⟩
+    have htf0 : inp.transaction_failed = false := by
+      obtain ⟨_, _, _, _, _, _, _, _, _, htf1, _⟩ := finish_package_ok hfp
+      rw [← (quotient_declare_outer_tables hqd).1.2.2.2.2.2.2.1, ← htf1]; exact htfOut
+    obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6, hrest⟩ :=
+      quotient_package_entry_sound hok hlw hinst hnt hE hlive hroot htf0 hdk hStrEq hqd hfp
+    exact ⟨kindStr, s, decl, inp1, quot, mk, eq, u, v, eA, eB, e3, ck6, hks, hStrEq, hsig, hdk, hnd, hqd, hfp, hrest⟩
 
 /-- **Entry-Point Inductive Declaration Metalean Soundness (`R1` + `B2` fixed):**
 eliminates `hNoMod'` completely and genuinely composes `declare_ok_dispatch_with` +
