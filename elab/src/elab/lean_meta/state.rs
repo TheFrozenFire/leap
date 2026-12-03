@@ -700,7 +700,7 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<Array<lean
 }
 
 /// The elements of a `PersistentArray`, in order.
-fn pa_elems<'a, T>(pa: Ref<'a, PersistentArray<T>>, out: &mut Vec<Ref<'a, T>>) {
+pub(super) fn pa_elems<'a, T>(pa: Ref<'a, PersistentArray<T>>, out: &mut Vec<Ref<'a, T>>) {
     fn node<'a, T>(n: Ref<'a, PersistentArrayNode<T>>, out: &mut Vec<Ref<'a, T>>) {
         match n.view() {
             PersistentArrayNodeView::Node(n) => n.cs().iter().for_each(|c| node(c, out)),

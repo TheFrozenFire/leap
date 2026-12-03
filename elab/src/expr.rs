@@ -806,6 +806,9 @@ pub struct Exprs {
 }
 
 impl Exprs {
+    /// The structure census's bytes of a stored node: the node and its properties.
+    pub fn census_node_bytes() -> usize { std::mem::size_of::<StoredNode>() + 4 }
+
     pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
         assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
         assert_eq!(base.nodes.len(), base.properties.len());

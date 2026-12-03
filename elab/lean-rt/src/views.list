@@ -135,3 +135,14 @@ Lean.IR.DeclInfo as IrDeclInfo
 Lean.JsonNumber
 Lean.Json
 Lean.Meta.SimpCongrTheorem
+Lean.Meta.Match.MatchEqns
+Lean.DeclNameGenerator
+IO.CancelToken
+Lean.Elab.Term.State as TermState
+Lean.Elab.Tactic.Context as TacticContext
+Lean.Elab.Command.Context as CommandContext
+Lean.Elab.Command.State as CommandState
+Lean.Elab.AutoBoundImplicitContext
+Leap.NativeLetRec
+Lean.Elab.Term.SavedState as TermSavedState
+Lean.Meta.SavedState as MetaSavedState
