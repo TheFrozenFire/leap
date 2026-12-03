@@ -748,14 +748,8 @@ pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
-    let f = rt.host.fns.mk_error;
-    let m = mk_string(msg);
-    let e = rt.call(f, &[m as u64])? as O;
-    unsafe {
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, e);
-        Ok(r as u64)
-    }
+    let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
+    Ok(Obj::<IoResult<Any>>::error(e).into_raw() as u64)
 }
 
 fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
@@ -1780,8 +1774,7 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
     let mut objs = Vec::with_capacity(infos.len());
     for (id, reference, kind) in infos {
         let m = mvar(rt, id);
-        // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
-        let r: Obj<lean::Syntax> = unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, &reference)).cast() };
+        let r = lean_syntax(&mut rt.host, &reference);
         let info = match kind {
             ExportedKind::Hole => lean_rt::calls::mvar_error_hole(rt, m.borrow(), r)?,
             ExportedKind::ImplicitArg(ctx, app) => {
@@ -2094,56 +2087,41 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
-    match e {
-        crate::meta::Ex::Error(msg) => {
+    use crate::meta::Ex;
+    let ex: Obj = match e {
+        Ex::Error(msg) => {
             let Some(data) = observed_structure(rt, &msg)? else {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
                 let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
-                let reference = super::syntax::to_lean(&mut rt.host, &reference);
-                let m = mk_string(&text);
-                let ex = rt.call(rt.host.fns.mk_error_at, &[reference as u64, m as u64])? as O;
-                return Ok(super::syntax::mk(1, &[ex]) as u64);
+                let reference = lean_syntax(&mut rt.host, &reference);
+                lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             };
             let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
             data.bind(rt, &reference)?;
-            let reference = super::syntax::to_lean(&mut rt.host, &reference);
-            let data = data.data(rt)?;
-            let ex = super::syntax::mk(0, &[reference, data.into_object()]);
-            Ok(super::syntax::mk(1, &[ex]) as u64)
+            let reference = lean_syntax(&mut rt.host, &reference);
+            // `Exception.error ref msg`.
+            Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
         }
-        crate::meta::Ex::AutoBound(n) => {
-            let f = rt.find_str("Leap.mkAutoBoundException").expect("auto-bound exception constructor");
-            let n = super::syntax::lean_name(&mut rt.host, n);
-            let ex = rt.call(f, &[n as u64])? as O;
-            unsafe {
-                let r = alloc_ctor(1, 1, 0);
-                ctor_set(r, 0, ex);
-                Ok(r as u64)
-            }
+        Ex::AutoBound(n) => {
+            let n = super::syntax::lean_name_owned(&mut rt.host, n);
+            lean_rt::calls::mk_auto_bound_exception(rt, n)?
         }
-        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic | crate::meta::Ex::AbortTerm | crate::meta::Ex::Abort => {
-            let f = match e {
-                crate::meta::Ex::Stuck => rt.host.fns.mk_stuck_exception,
-                crate::meta::Ex::Postpone => rt.host.fns.mk_postpone_exception,
-                crate::meta::Ex::AbortTerm => rt.host.fns.mk_abort_term_exception,
-                crate::meta::Ex::Abort => rt.host.fns.mk_abort_command_exception,
-                _ => rt.host.fns.mk_abort_tactic_exception,
-            };
-            let e = rt.call(f, &[bx(0) as u64])? as O;
-            unsafe {
-                let r = alloc_ctor(1, 1, 0);
-                ctor_set(r, 0, e);
-                Ok(r as u64)
-            }
-        }
-        crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
-        crate::meta::Ex::UnsupportedSyntax => {
-            let f = rt.find_str("Leap.mkUnsupportedSyntaxException").expect("unsupported-syntax exception constructor");
-            let ex = rt.call(f, &[bx(0) as u64])? as O;
-            Ok(super::syntax::mk(1, &[ex]) as u64)
-        }
-    }
+        Ex::Stuck => lean_rt::calls::mk_stuck_exception(rt, Obj::scalar(0))?,
+        Ex::Postpone => lean_rt::calls::mk_postpone_exception(rt, Obj::scalar(0))?,
+        Ex::AbortTerm => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
+        Ex::Abort => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
+        Ex::AbortTactic => lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?,
+        Ex::Internal(ex) => ex.value.into_obj(),
+        Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
+    };
+    Ok(Obj::<IoResult<Any>>::error(ex).into_raw() as u64)
+}
+
+/// The Lean syntax of `s`, owned.
+fn lean_syntax<C: Core>(h: &mut H<C>, s: &crate::syntax::Syntax) -> Obj<lean::Syntax> {
+    // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
+    unsafe { Obj::from_raw(super::syntax::to_lean(h, s)).cast() }
 }
 
 #[derive(Clone, Copy)]
@@ -2533,8 +2511,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
 /// `Leap.registerNativeLetRecs` on the `let rec` blocks `blocks` in the caller's term state (`t`): its `TermElabM`
 /// result.
 fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_rec::LetRecToLift>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
-    // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
-    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| -> Obj<lean::Syntax> { unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, s)).cast() } };
+    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| lean_syntax(&mut rt.host, s);
     let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| super::syntax::lean_name_owned(&mut rt.host, n);
     let mut objs = Vec::with_capacity(blocks.len());
     for block in blocks {

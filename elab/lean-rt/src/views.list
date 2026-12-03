@@ -146,4 +146,3 @@ Lean.Elab.AutoBoundImplicitContext
 Leap.NativeLetRec
 Lean.Elab.Term.SavedState as TermSavedState
 Lean.Meta.SavedState as MetaSavedState
-Lean.Exception
