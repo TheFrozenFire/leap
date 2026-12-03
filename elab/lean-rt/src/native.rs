@@ -82,7 +82,7 @@ pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
             let value = ctor_get(name, 1);
             let matches = match (component, tag(name)) {
                 (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
-                (Comp::Num(number), 2) => value == bx(*number as usize),
+                (Comp::Num(number), 2) => Ref::from_raw(value).cast::<crate::view::Nat>().to_machine::<u64>() == Some(*number),
                 _ => false,
             };
             if !matches {

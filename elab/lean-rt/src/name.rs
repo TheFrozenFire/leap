@@ -375,7 +375,7 @@ pub fn mk_name_str(p: O, s: &str) -> O {
 pub fn mk_name_num(p: O, k: usize) -> O {
     // SAFETY: the caller hands over a name.
     let p = unsafe { Obj::from_raw(p).cast::<Name>() };
-    Obj::<Name>::num_impl(mix_hash(hash(p.borrow()), k as u64), p, Obj::<Nat>::small(k)).into_raw()
+    Obj::<Name>::num_impl(mix_hash(hash(p.borrow()), k as u64), p, Obj::<Nat>::of_u64(k as u64)).into_raw()
 }
 
 /// `Name.str` in immutable-cache storage, consuming its prefix.
@@ -396,7 +396,7 @@ pub fn mk_cached_name_num(p: O, k: usize) -> O {
         let o = alloc_cached_ctor(2, 2, 8);
         let h = mix_hash(name_hash_raw(p), k as u64);
         ctor_set(o, 0, p);
-        ctor_set(o, 1, bx(k));
+        ctor_set(o, 1, crate::prims::num::mk_nat_u64(k as u64));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
         o
     }
