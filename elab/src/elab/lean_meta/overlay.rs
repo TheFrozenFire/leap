@@ -151,13 +151,27 @@ fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: O, f: &str) -> R<Vec<crat
     }).collect()
 }
 
+/// The value of Lean's IO function `f` on `args` (borrowed), which builds `what`.
+fn io_value<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<State> {
+    let out = rt.call_borrowing(f, args)?;
+    Ok(State(super::env::est_value(rt, out as O, what)?))
+}
+
 /// Take up the local simp entries Lean code added in `env` beyond `env0` (both borrowed; `Leap.localSimpRecords`): the
 /// native elaborator's local simp entries of the scope the command leaves, those it already holds (its own, which it
 /// gave Lean's state too) aside.
 pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<()> {
+    // Comparing the simp sets' states would build them, from all the imports, in every module.
+    // `Leap.simpSets`' pairs (name, `SimpExtension`): a `ScopedEnvExtension`'s `ext`, its `toEnvExtension`, its `idx`.
+    let sets = rt.find_str("Leap.simpSets").expect("Leap.simpSets");
+    let sets = io_value(rt, sets, &[bx(0) as u64], "Leap.simpSets")?;
+    let indices: Vec<usize> = {
+        let a = sets.ref_handle();
+        (0..a.array_size()).map(|k| a.array_get(k).field(1).field(1).field(0).field(0).unbox()).collect()
+    };
+    if !super::env::extension_states_differ(rt, env0, env, &indices)? { return Ok(()); }
     let f = rt.find_str("Leap.localSimpRecords").expect("Leap.localSimpRecords");
-    let out = rt.call_borrowing(f, &[env0 as u64, env as u64, bx(0) as u64]);
-    let out = State(super::env::est_value(rt, out? as O, "Leap.localSimpRecords")?);
+    let out = io_value(rt, f, &[env0 as u64, env as u64, bx(0) as u64], "Leap.localSimpRecords")?;
     let records = decode_records(rt, out.0, "Leap.localSimpRecords")?;
     let e = rt.elab();
     let depth = e.scope.simp_depth;

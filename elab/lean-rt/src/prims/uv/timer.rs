@@ -1,12 +1,13 @@
 //! `Std.Internal.UV.Timer`: Lean's `runtime/uv/timer.cpp`. A timer fires once, or every period when repeating; `next`
 //! gives the promise its next firing resolves.
 use super::ffi::*;
-use super::{alloc_handle, close, handle_object, in_callback, start_timer, uv_fail, uv_loop};
+use super::{Handle, UvState, alloc_handle, handle_ref, in_callback, new_handle, ok_value, start_timer, uv_fail, uv_loop};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
-use crate::prims::io::{ok, unit};
-use crate::tasks::{new_promise, promise_resolved, resolve};
+use crate::prims::io::unit;
+use crate::tasks::{Promise, new_promise, resolve};
 use crate::typed::Erased;
+use std::cell::Cell;
 
 pub const K_TIMER: usize = 201;
 
@@ -17,43 +18,53 @@ enum State {
     Finished,
 }
 
-struct Timer {
+pub(crate) struct Timer {
     uv: *mut uv_handle_t,
     timeout: u64,
     repeating: bool,
-    state: State,
-    /// The promise of the next firing (owned), if any.
-    promise: O,
+    state: Cell<State>,
+    /// The promise of the next firing, if any.
+    promise: Cell<Option<Obj<Promise>>>,
+    /// The timer's own object while it runs: the loop keeps it alive.
+    running: Cell<Option<Obj<Handle<Timer>>>>,
 }
 
-unsafe fn finalize(data: usize) {
-    let t = unsafe { Box::from_raw(data as *mut Timer) };
-    if !t.promise.is_null() {
-        dec(t.promise);
+impl UvState for Timer {
+    const KIND: usize = K_TIMER;
+    fn handle(&self) -> *mut uv_handle_t { self.uv }
+}
+
+impl Timer {
+    /// The pending promise, borrowed for `f`.
+    fn with_promise<T>(&self, f: impl FnOnce(Option<Ref<'_, Promise>>) -> T) -> T {
+        let p = self.promise.take();
+        let r = f(p.as_ref().map(Obj::borrow));
+        self.promise.set(p);
+        r
     }
-    close(t.uv);
-}
-
-fn timer<'a>(o: O) -> &'a mut Timer {
-    unsafe { &mut *(external_data(o) as *mut Timer) }
+    /// The pending promise, another reference to it.
+    fn promise(&self) -> Option<Obj<Promise>> {
+        self.with_promise(|p| p.map(Ref::to_owned))
+    }
 }
 
 extern "C" fn on_timer<H: Host>(h: *mut uv_handle_t) {
-    let obj = handle_object(h);
+    let obj = handle_ref::<Timer>(h);
     in_callback::<H>(|rt| {
-        let t = timer(obj);
+        let t = obj.state();
+        let promise = t.promise();
         if t.repeating {
-            if !t.promise.is_null() && !promise_resolved(t.promise) {
-                resolve(rt, t.promise, bx(0))?;
+            if let Some(p) = &promise && !p.borrow().is_resolved() {
+                resolve(rt, p.borrow(), Obj::scalar(0))?;
             }
         } else {
-            if !t.promise.is_null() {
-                resolve(rt, t.promise, bx(0))?;
+            if let Some(p) = &promise {
+                resolve(rt, p.borrow(), Obj::scalar(0))?;
             }
             unsafe { uv_timer_stop(t.uv) };
-            t.state = State::Finished;
+            t.state.set(State::Finished);
             // The loop no longer keeps the timer alive.
-            dec(obj);
+            drop(t.running.take());
         }
         Ok(())
     });
@@ -68,61 +79,53 @@ crate::prim! {
             unsafe { libc::free(uv) };
             return uv_fail(r);
         }
-        let t = Box::new(Timer { uv, timeout, repeating: repeating != 0, state: State::Initial, promise: std::ptr::null_mut() });
-        let obj = unsafe { alloc_external_owned(K_TIMER, Box::into_raw(t) as usize, finalize) };
-        unsafe { uv_handle_set_data(uv, obj as *mut _) };
-        ok(obj)
+        let t = Timer { uv, timeout, repeating: repeating != 0, state: Cell::new(State::Initial), promise: Cell::new(None), running: Cell::new(None) };
+        ok_value(new_handle(t))
     }
 }
 
 /// Start timer `obj`, with a new promise for its first firing.
-fn start<H: Host>(rt: &mut Rt<H>, obj: O) -> R<Obj> {
-    let t = timer(obj);
+fn start<H: Host>(rt: &mut Rt<H>, obj: Ref<'_, Handle<Timer>>) -> R<Obj> {
+    let t = obj.state();
     let promise = new_promise(rt);
-    t.promise = promise;
-    t.state = State::Running;
+    t.promise.set(Some(promise.clone()));
+    t.state.set(State::Running);
     // The loop keeps the timer alive while it runs.
-    inc(obj);
-    inc(promise);
+    t.running.set(Some(obj.to_owned()));
     let (timeout, repeat) = if t.repeating { (0, t.timeout) } else { (t.timeout, 0) };
     let r = unsafe { start_timer(t.uv, on_timer::<H>, timeout, repeat) };
     if r != 0 {
-        dec(obj);
+        drop(t.running.take());
         return uv_fail(r);
     }
-    ok(promise)
+    ok_value(promise)
 }
 
 crate::prim! {
     /// `Timer.next (timer : @&)`: the promise of the timer's next firing, starting it the first time.
-    pub(crate) fn timer_next(rt, obj: Ref, _w: Erased) -> Obj {
-        let o = obj.raw();
-        let t = timer(o);
-        match (t.repeating, t.state) {
-            (_, State::Initial) => start(rt, o),
+    pub(crate) fn timer_next(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        let t = obj.state();
+        let promise = match (t.repeating, t.state.get()) {
+            (_, State::Initial) => return start(rt, obj),
             (true, State::Running) => {
-                if t.promise.is_null() || promise_resolved(t.promise) {
-                    if !t.promise.is_null() {
-                        dec(t.promise);
-                    }
-                    t.promise = new_promise(rt);
+                if t.with_promise(|p| p.is_none_or(|p| p.is_resolved())) {
+                    t.promise.set(Some(new_promise(rt)));
                 }
-                inc(t.promise);
-                ok(t.promise)
+                t.promise().expect("a running timer's promise")
             }
-            _ if !t.promise.is_null() => {
-                inc(t.promise);
-                ok(t.promise)
-            }
-            _ => ok(new_promise(rt)),
-        }
+            _ => match t.promise() {
+                Some(p) => p,
+                None => new_promise(rt),
+            },
+        };
+        ok_value(promise)
     }
 }
 crate::prim! {
     /// `Timer.reset (timer : @&)`: a running timer starts its period over.
-    pub(crate) fn timer_reset(rt, obj: Ref, _w: Erased) -> Obj {
-        let t = timer(obj.raw());
-        if t.state != State::Running {
+    pub(crate) fn timer_reset(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        let t = obj.state();
+        if t.state.get() != State::Running {
             return unit();
         }
         unsafe { uv_timer_stop(t.uv) };
@@ -132,33 +135,27 @@ crate::prim! {
 }
 crate::prim! {
     /// `Timer.stop (timer : @&)`: the timer stops, its promise dropped.
-    pub(crate) fn timer_stop(rt, obj: Ref, _w: Erased) -> Obj {
-        let o = obj.raw();
-        let t = timer(o);
-        if !t.promise.is_null() {
-            dec(t.promise);
-            t.promise = std::ptr::null_mut();
-        }
-        if t.state == State::Running {
+    pub(crate) fn timer_stop(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        let t = obj.state();
+        drop(t.promise.take());
+        if t.state.get() == State::Running {
             unsafe { uv_timer_stop(t.uv) };
-            t.state = State::Finished;
-            dec(o);
+            t.state.set(State::Finished);
+            drop(t.running.take());
         }
         unit()
     }
 }
 crate::prim! {
     /// `Timer.cancel (timer : @&)`: the pending promise is dropped; a one-shot timer stops and can start again.
-    pub(crate) fn timer_cancel(rt, obj: Ref, _w: Erased) -> Obj {
-        let o = obj.raw();
-        let t = timer(o);
-        if t.state == State::Running && !t.promise.is_null() {
-            dec(t.promise);
-            t.promise = std::ptr::null_mut();
+    pub(crate) fn timer_cancel(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        let t = obj.state();
+        if t.state.get() == State::Running && t.with_promise(|p| p.is_some()) {
+            drop(t.promise.take());
             if !t.repeating {
                 unsafe { uv_timer_stop(t.uv) };
-                t.state = State::Initial;
-                dec(o);
+                t.state.set(State::Initial);
+                drop(t.running.take());
             }
         }
         unit()
