@@ -1938,7 +1938,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<
         // Native code is installed for functions of the module's image only, or by name for a module compiled from its
         // declarations.
         let off = match source {
-            Source::Image(..) => match (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
+            Source::Image(..) => match decls[*decl].addr().checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
             Source::Declarations => 0,
         };
         let fi = funs.len();

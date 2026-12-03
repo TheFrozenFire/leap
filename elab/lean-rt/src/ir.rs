@@ -552,11 +552,13 @@ impl<R: Resolve> Dec<'_, R> {
                                 let info = c.info();
                                 // A constructor's name is its type's, one component longer, and one more for the
                                 // implementation of a type with computed fields (`Lean.Expr.const._impl`).
-                                let prefix = |n: Ref<'_, lean::Name>| match n.view() {
-                                    NameView::Str(s) => Some((s.pre(), s.str().bytes() == b"_impl")),
-                                    NameView::Num(m) => Some((m.pre(), false)),
-                                    NameView::Anonymous => None,
-                                };
+                                fn prefix(n: Ref<'_, lean::Name>) -> Option<(Ref<'_, lean::Name>, bool)> {
+                                    match n.view() {
+                                        NameView::Str(s) => Some((s.pre(), s.str().bytes() == b"_impl")),
+                                        NameView::Num(m) => Some((m.pre(), false)),
+                                        NameView::Anonymous => None,
+                                    }
+                                }
                                 if let Some((pre, implemented)) = prefix(info.name()) {
                                     tid = pre;
                                     if implemented && let Some((pre, _)) = prefix(tid) { tid = pre; }
