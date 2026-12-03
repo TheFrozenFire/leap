@@ -10,7 +10,7 @@
 #                  over a damaged stock .olean of the import: refused
 #   mix-again   a second build of the mix project: nothing built or converted again
 #   dep-set     the mixing rule over a dependency package leap built (bench/gate/stock-olean/dep): calls of its
-#               declaration and its _redArg form convert
+#               declaration and its _redArg form convert, and run
 #   mix-*       the mixing rule (bench/gate/stock-olean/mix): over a Mix.A and a module Mix.ModA leap built, modules
 #               that use their declarations, their boxed and reduced-arity (_redArg) forms, in calls and closures (from a
 #               module importing a module too), and an auxiliary theorem convert, and run; ones that call a
@@ -142,8 +142,8 @@ for i in 0 1 2; do
 done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
   && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
-  && grep -q "calls scale, which leap's build of Mix.A compiles to (.*, stock's to none" "$out/mix-head-0.why" \
-  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (.* via (.*, stock's to none" "$out/mix-head-1.why" \
+  && grep -q "calls scale, which leap's build of Mix.A compiles to (@& tobj, @& tobj) → tobj, stock's to none" "$out/mix-head-0.why" \
+  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (◾, @& tobj) → tobj via (1), stock's to none" "$out/mix-head-1.why" \
   && grep -q "of Mix.A, whose stock build is not read: .*Mix/A.olean: its hash" "$out/mix-head-2.why"
 row mix-undefined $(( $? == 0 )) "$(cat "$out"/mix-Mix.nowhere.why "$out"/mix-scale_zero.why "$out"/mix-head-*.why | sed 's/.*not used: //' | tr '\n' ';')"
 
@@ -154,16 +154,18 @@ row mix-again $(( $? == 0 )) "exit $again; $(grep -c 'Built Mix\|Converted Mix' 
 
 # The mixing rule over an import of the dependency set that leap built: dep/top's modules over dep/base's Base, a path
 # dependency, which leap builds alone first. Top.Ok, which calls Base's declaration, and Top.Red, which calls
-# lenB._redArg, convert.
+# lenB._redArg, convert; Top.Run is edited, so that leap builds it and runs their converted code.
 cp -r bench/gate/stock-olean/dep "$w/dep-base"
 (cd "$w/dep-base/top" && "$TC/lake" build) > "$out/dep-lake.log" 2>&1 || { row dep-set 0 "lake build of the dep project failed"; exit 1; }
 cp -r "$w/dep-base" "$w/dep"
+echo '-- an edit' >> "$w/dep/top/Top/Run.lean"
 HOME_NAME=dep build dep-base "$w/dep/top" --no-olean Base; a=$?
 HOME_NAME=dep build dep "$w/dep/top"; code=$?
 drow() { cat "$w/dep/top"/.lake/leap/*/status.jsonl 2>/dev/null | grep -h "\"module\":\"$1\""; }
 dwhy() { grep -h "$1: its stock .olean is not used" "$w/dep/top"/.lake/leap/*.log 2>/dev/null | head -1; }
 uses=$(cd "$w/dep-base/top" && "$TC/lake" env "$TC/lean" --run "$w/mix-base/IrUses.lean" Top.Red useLenB 2>&1)
 [ $a = 0 ] && [ $code = 0 ] && [[ $(drow Base) != *'"olean":true'* && $(drow Top.Ok) == *'"olean":true'* && $(drow Top.Red) == *'"olean":true'* ]] \
+  && grep -q "info: Top/Run.lean:.*(8, 4)" "$out/dep.log" \
   && [[ $uses == *"useLenB: #[lenB._redArg,"* ]]
 row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red $([[ $(drow Top.Red) == *'"olean":true'* ]] && echo converted || echo "built: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)"), calling $uses"
 
