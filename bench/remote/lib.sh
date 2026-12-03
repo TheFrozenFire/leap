@@ -903,17 +903,21 @@ sync_packages() {
 }
 
 # vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
-# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts.
+# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
+# SHA (a push that failed would leave the clone's ref at an older revision).
 vm_tree() {
   local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
   ref=refs/remote-run/$(basename "$tree")
-  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
-  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" <<'SH'
+  sha=$(git -C "$repo" rev-parse --verify "$sha^{commit}") || return 1
+  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref" || return 1
+  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
-tree=$1 ref=$2 target=$3
+tree=$1 ref=$2 target=$3 sha=$4
 [ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
 git -C "$tree" checkout -q --detach -f "$ref"
 git -C "$tree" clean -fdq
+head=$(git -C "$tree" rev-parse HEAD)
+[ "$head" = "$sha" ] || { echo "vm_tree: $tree is at $head, not $sha" >&2; exit 1; }
 mkdir -p "$target"
 ln -sfn "$target" "$tree/elab/target"
 SH
