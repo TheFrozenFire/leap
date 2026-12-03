@@ -682,7 +682,7 @@ theorem inductive_add_export_generate_inner
     hok1, hlw1, hinst1, hE1, hK1, hst1, hnt1, -, -⟩ :=
     add_export_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI hT hV h
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, hcR, hNodup,
-    -, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, -, hExp, hd3⟩ :=
+    -, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, -, hExp, hd3, -⟩ :=
     check_block_front hRA hok1 hlw1 hE1 hK1 hst1 hnt1 hnp hcb
   obtain ⟨-, input5, input6, hvr, hmeta, hval⟩ := hExp recs rfl
   have hev1 : input1.env = input.env := by rw [hinp1]

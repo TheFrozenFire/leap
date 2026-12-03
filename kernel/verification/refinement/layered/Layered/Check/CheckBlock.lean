@@ -812,7 +812,11 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
           inductive.install_inductive_metadata input5 (alloc.vec.Vec.deref inds) recursive reflexive nested res
             (alloc.vec.Vec.deref ils) = ok input6 ∧
           inductive.validate_all input6 used = ok (.Ok (), out)) ∧
-      DepFields input3 input := by
+      DepFields input3 input ∧
+      ∃ (input1 : parse.Input) (s2 : Slice inductive.Ind) (s3 : Slice inductive.Ctor)
+        (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
+        inductive.check_block_literals input s2 s3 recursors = ok (r, input1) ∧
+        inductive.reserved_recursor_names input1 (alloc.vec.Vec.deref header.names) = ok (recnames, input3) := by
   have hRN := recursorNamesFrame_of hRA
   unfold inductive.check_block at h
   obtain ⟨r, hcl, h1⟩ := bind_eq_ok h
@@ -952,7 +956,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
   refine ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i, used,
     hi0, hcI, hcC, fun rc hrc => ?_, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn,
     ⟨input1, ht1, he1, hc1, hrrn⟩, hnt3, hrecR, hused, fun hG => ?_, fun recs hE => ?_,
-    by rw [hinp3]; exact hd1⟩
+    by rw [hinp3]; exact hd1, input1, _, _, _, hlit, hrrn⟩
   · cases recursors with
     | Generated => cases hrc
     | Export rs =>
