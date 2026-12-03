@@ -71,7 +71,9 @@ bdir=$HOME/code/leap-scratch/gates/batch-$batch
 mkdir -p "$bdir"
 tree=$(mktemp -d /tmp/batch.XXXXXX)
 git -C "$repo" fetch -q origin
-git -C "$repo" worktree add -q --detach "$tree" origin/main
+# The batch's base, resolved once: origin/main moves under other fetches of this repository meanwhile.
+base=$(git -C "$repo" rev-parse --verify origin/main^{commit})
+git -C "$repo" worktree add -q --detach "$tree" "$base"
 trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".*' EXIT
 runs=$(mktemp)
 # finish T STATUS DIR: rider T's verdict is DIR's (or, without DIR, its own OUT's already) and its status STATUS; the
@@ -85,8 +87,9 @@ finish() {
   [ -e "$t" ] || return 0
   echo "$status" > "$t.status.tmp" && mv "$t.status.tmp" "$t.status"
 }
-# run T...: the CI on the candidates T, merged onto origin/main in order (one candidate: its own SHA), into its own
-# directory; prints the directory, returns the CI's status.
+# run T...: the CI on the candidates T, merged onto the batch's base in order (one candidate: its own SHA), into its
+# own directory; prints the directory, returns the CI's status. A merge that fails, or a head without every candidate
+# in it, fails the run without a CI (it runs as a condition, where set -e does not apply: each step is checked).
 run() {
   local head dir n=$# status=0 t
   dir=$bdir/run-$(($(wc -l < "$runs") + 1))
@@ -94,13 +97,26 @@ run() {
   if [ "$n" = 1 ]; then
     head=${SHA[$1]}
   else
+    head=
     git -C "$tree" merge --abort > /dev/null 2>&1 || true
-    git -C "$tree" checkout -q -f --detach origin/main
-    for t in "$@"; do git -C "$tree" merge -q --no-edit -m "batch $batch: ${SHA[$t]}" "${SHA[$t]}" > /dev/null; done
-    head=$(git -C "$tree" rev-parse HEAD)
+    if git -C "$tree" checkout -q -f --detach "$base"; then
+      head=$base
+      for t in "$@"; do
+        git -C "$tree" merge -q --no-edit -m "batch $batch: ${SHA[$t]}" "${SHA[$t]}" > /dev/null 2>&1 || { head=; break; }
+      done
+    fi
+    [ -z "$head" ] || head=$(git -C "$tree" rev-parse --verify HEAD) || head=
+    for t in "$@"; do
+      [ -z "$head" ] || git -C "$tree" merge-base --is-ancestor "${SHA[$t]}" "$head" || head=
+    done
   fi
-  GATE_SLOT=$slot GATE_ASKED=$asked GATE_STARTED=$(date +%s) bash "$(git -C "$tree" rev-parse --show-toplevel)/bench/gate/gate.sh" "$head" "$dir" \
-    > "$dir.log" 2>&1 || status=$?
+  if [ -n "$head" ]; then
+    GATE_SLOT=$slot GATE_ASKED=$asked GATE_STARTED=$(date +%s) bash "$(git -C "$tree" rev-parse --show-toplevel)/bench/gate/gate.sh" "$head" "$dir" \
+      > "$dir.log" 2>&1 || status=$?
+  else
+    status=1
+    printf 'gate FAILS: the merge queue batch %s could not merge these candidates onto main at %s\n' "$batch" "${base:0:12}" > "$dir/verdict.txt"
+  fi
   printf 'batch %s: %s candidates (%s)\n' "$batch" "$n" "$(for t in "$@"; do echo "${SHA[$t]:0:12}"; done | paste -sd' ')" >> "$dir/verdict.txt"
   jq -nc --arg dir "$dir" --arg head "$head" --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" \
     --args '{dir: $dir, head: $head, pass: $pass, candidates: $ARGS.positional}' $(for t in "$@"; do echo "${SHA[$t]}"; done) >> "$runs"
@@ -119,9 +135,9 @@ decide() {
   decide "${@:1:$half}"
   decide "${@:$((half + 1))}"
 }
-# The candidates that merge onto origin/main together, in arrival order; one that conflicts with those before it is
+# The candidates that merge onto the base together, in arrival order; one that conflicts with those before it is
 # left out, its verdict saying so.
-git -C "$tree" checkout -q --detach origin/main
+git -C "$tree" checkout -q --detach "$base"
 merging=()
 for t in "${riders[@]}"; do
   c=${SHA[$t]}
