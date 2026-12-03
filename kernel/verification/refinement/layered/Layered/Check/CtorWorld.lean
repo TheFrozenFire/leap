@@ -113,9 +113,9 @@ closed, keeps its known names clean, and agrees with the logical world the maske
 with, read at the phase-2 arenas; a native operation the phase-2 world authorizes on a settled name is one
 the phase-1 world authorizes (`hAuthBack`). -/
 theorem ctorWorld_masked {e₀ e₁ : nbe.Engine} {rows rows₁ : U32 → Option env.Decl}
-    {names : List U32} {g : GenContextC} {S : U32 → Bool} {L : LogicalWorld}
-    (hE₀ : EnvOK e₀.t e₀.env synthetic.Context.LIVE rows)
-    (hE₁ : EnvOK e₁.t e₁.env synthetic.Context.LIVE rows₁)
+    {names : List U32} {g : GenContextC} {S : U32 → Bool} {L : LogicalWorld} {ctx₀ ctx₁ : synthetic.Context}
+    (hE₀ : EnvOK e₀.t e₀.env ctx₀ rows)
+    (hE₁ : EnvOK e₁.t e₁.env ctx₁ rows₁)
     (hrows : ∀ n, n ∉ names → rows₁ n = rows n)
     (hkn : e₁.known = e₀.known) (hnames : e₁.env.names = e₀.env.names)
     (hxN : ArenaExtends e₀.t.scope.nodes e₁.t.scope.nodes)
