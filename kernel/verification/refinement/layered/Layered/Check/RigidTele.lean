@@ -179,7 +179,8 @@ theorem rigidPi_keep {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g :
       SubstEquiv L.E (Γ.snoc D') sub.lift (Ξ.snocVar d').letSubst ∧
       LocalsOK W₀ L (Γ.snoc D') ρ' Δ₀.locals ∧ FreeMapAgrees ρ'.loc (liftFree φ) sub.lift ∧
       CEnvRepOn W₀ L (Γ.snoc D') ρ' (maskEnv W₀ S F (σ'.push (.rigidVar k d))) L.ps L.hnodup (len + 1)
-        Level.param sub.lift (fun i => ¬ Avoids W₀ body i) := by
+        Level.param sub.lift (fun i => ¬ Avoids W₀ body i) ∧
+      (σ'.push (.rigidVar k d)).Below (k + 1) := by
   obtain ⟨σ', dt, u₁, d, k, bt, u₂, hag, hres, hDomInf, hDtWh, hEvD, hσ'B, hdB, hBodyInf, hBtWh, hτ⟩ :=
     derives_inferFull_pi_inv hInf hnd
   have hσ'C : CleanEnvFor W₀ S F dom σ' := cleanEnvFor_restricts hres hσC
@@ -210,7 +211,7 @@ theorem rigidPi_keep {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g :
       hΓ hctx hsubEq RigidDomBelow.restrict (hloc.restrictRigid (k := k)) ((mask_below).2.2 hσ'B)
       (by rw [maskEnv_noSubst]; simp only [CEnv.noSubst, hres.1]; exact hσid) hfm hσ'Dr
   refine ⟨σ', k, d, bt, u₁, u₂, d', D', lv₁, _, hag, hres, cd, hBodyInf, hBtWh, hτ, hdDen, hdpt, hlv₁, hdTy, hDEq,
-    hdAlt, hΓD', hctx', hsubEq', hloc', hfm', ?_⟩
+    hdAlt, hΓD', hctx', hsubEq', hloc', hfm', ?_, (hσ'B.mono (Nat.le_succ k)).push (Nbe.CVal.Below.rigidVar hdB)⟩
   rw [maskEnv_push_clean (a := .rigidVar _ _) ⟨cd, trivial⟩]
   exact hpush _ (cEnvRepOn_frame (ρ₁ := ρ) (ρ₂ := ρr) ((mask_below).2.2 hσ'B) rfl (restrictRigid_agree ρ.rigid k)
     (hσ'Rep.mono (fun _ hi hav => hi (avoids_pi_body' hnd₀ hav))))
@@ -272,8 +273,9 @@ theorem rigidPi_skip {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {Δ 
       SubstEquiv L.E Γ (sub.extend (.sort .zero)) (Ξ.snocLet (.sort .zero) (.sort .zero)).letSubst ∧
       FreeMapAgrees ρ.loc (liftFree φ) (sub.extend (.sort .zero)) ∧
       CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F (σ'.push (.rigidVar k d))) L.ps L.hnodup (len + 1)
-        Level.param (sub.extend (.sort .zero)) (fun i => ¬ Avoids W₀ body i) := by
-  obtain ⟨σ', _, u₁, d, k, bt, u₂, hag, hres, _, _, _, _, _, hBodyInf, hBtWh, hτ⟩ :=
+        Level.param (sub.extend (.sort .zero)) (fun i => ¬ Avoids W₀ body i) ∧
+      (σ'.push (.rigidVar k d)).Below (k + 1) := by
+  obtain ⟨σ', _, u₁, d, k, bt, u₂, hag, hres, _, _, _, hσ'B, hdB, hBodyInf, hBtWh, hτ⟩ :=
     derives_inferFull_pi_inv hInf hnd
   have hnd₀ : W₀.node e = some (.Pi dom body) := by rw [hSub.node_eq]; exact hnd
   have hav0₀ : Avoids W₀ body 0 := (avoids_world_eq hSub.node_eq).mpr hav0
@@ -282,7 +284,8 @@ theorem rigidPi_skip {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {Δ 
     cEnvRepOn_of_agree_restricts (maskEnv_agree hSub.node_eq hag) (maskEnv_restricts hres) hσRep
   obtain ⟨hctx', hsubEq', hfm', _⟩ :=
     rigidBinder_skip (W := W₀) (σ := maskEnv W₀ S F σ') Γ ρ Ξ φ sub (.sort .zero) .unused hctx hsubEq hfm
-  refine ⟨σ', k, d, bt, u₁, u₂, hag, hres, hBodyInf, hBtWh, hτ, hctx', hsubEq', hfm', ?_⟩
+  refine ⟨σ', k, d, bt, u₁, u₂, hag, hres, hBodyInf, hBtWh, hτ, hctx', hsubEq', hfm', ?_,
+    (hσ'B.mono (Nat.le_succ k)).push (Nbe.CVal.Below.rigidVar hdB)⟩
   obtain ⟨o, ho⟩ := maskEnv_push W₀ S F σ' (.rigidVar k d)
   rw [ho]
   exact cEnvRepOn_cons_unused o (fun h => h hav0₀)
@@ -302,6 +305,34 @@ theorem NodeSpine.not_lam {node : U32 → Option expr_ast.Node} {e h : U32} {arg
   cases hs with
   | head _ => exact hh
   | app hnd _ => intro d b hl; rw [hnd] at hl; cases hl
+
+private theorem forall₂_snoc' {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β} {a : α} {b : β}
+    (h : List.Forall₂ R l₁ l₂) (hab : R a b) : List.Forall₂ R (l₁ ++ [a]) (l₂ ++ [b]) := by
+  induction h with
+  | nil => exact .cons hab .nil
+  | cons hxy _ ih => exact .cons hxy ih
+
+/-- A node's application spine follows the spine of the raw term it denotes. -/
+theorem nodeSpine_of_raw {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
+    (hr : RawTermDenotes nodes e r) :
+    ∃ (h : U32) (args : List U32), NodeSpine (fun u : U32 => nodes u.val) h e args ∧
+      RawTermDenotes nodes h (RawTerm.spine r).1 ∧ List.Forall₂ (RawTermDenotes nodes) args (RawTerm.spine r).2 := by
+  induction hr with
+  | app hc _ ha ihf _ =>
+    obtain ⟨h, args, hs, hh, hargs⟩ := ihf
+    exact ⟨h, args ++ [_], .app hc hs, by simpa [RawTerm.spine] using hh,
+      by simpa [RawTerm.spine] using forall₂_snoc' hargs ha⟩
+  | bound hc => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .bound hc, .nil⟩
+  | free hc => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .free hc, .nil⟩
+  | sort hc => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .sort hc, .nil⟩
+  | const hc => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .const hc, .nil⟩
+  | lam hc ht hb => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .lam hc ht hb, .nil⟩
+  | pi hc ht hb => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .pi hc ht hb, .nil⟩
+  | letE hc ht hv hb =>
+    exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .letE hc ht hv hb, .nil⟩
+  | proj hc hs' => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .proj hc hs', .nil⟩
+  | natLit hc => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .natLit hc, .nil⟩
+  | strLit hc => exact ⟨_, [], .head (fun f a h => by rw [hc] at h; cases h), .strLit hc, .nil⟩
 
 /-- A type `H` applied step by step through Π types to the arguments `xs`, with result type `R`. -/
 inductive PiApps {ζ : Sigs} {ℓ n : Nat} (E : Env ζ) (Γ : Metalean.Ctx ζ ℓ 0 n) (H : Expr ζ ℓ n) :

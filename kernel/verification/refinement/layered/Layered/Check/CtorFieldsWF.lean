@@ -1242,44 +1242,45 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs sF ef) :
     ∀ (σ : CEnv) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
-      Q s n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → CleanEnvFor W₀ S F e σ →
+      Q s n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → (∃ k, σ.Below k) → CleanEnvFor W₀ S F e σ →
       (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
       LocalsOK W₀ L Γ ρ Δ₀.locals → σ.noSubst = true → FreeMapAgrees ρ.loc φ sub →
       CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
       ∃ (σF : CEnv) (τF : CVal) (nF lenF : Nat) (ΓF : Metalean.Ctx L.ζ L.ps.length 0 nF)
         (ρF : VarMap L.ζ L.ps.length nF) (ΞF : LocalTele L.ζ L.ps.length lenF nF)
         (φF : U32 → Option (Var lenF)) (subF : Subst L.ζ L.ps.length lenF nF),
-        Q sF nF lenF ΓF ΞF φF subF ∧ Derives W Δ (.infer .full σF ef τF) ∧ CleanEnvFor W₀ S F ef σF ∧
+        Q sF nF lenF ΓF ΞF φF subF ∧ Derives W Δ (.infer .full σF ef τF) ∧ (∃ k, σF.Below k) ∧
+        CleanEnvFor W₀ S F ef σF ∧
         (L.E[ΓF] ⊢ ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
         LocalsOK W₀ L ΓF ρF Δ₀.locals ∧ σF.noSubst = true ∧ FreeMapAgrees ρF.loc φF subF ∧
         CEnvRepOn W₀ L ΓF ρF (maskEnv W₀ S F σF) L.ps L.hnodup lenF Level.param subF
           (fun i => ¬ Avoids W₀ ef i) := by
   induction hct with
   | stop _ _ =>
-    intro σ τ n len Γ ρ Ξ φ sub hQ hInf hσC hΓ hctx hsubEq hloc hσid hfm hσRep
-    exact ⟨σ, τ, n, len, Γ, ρ, Ξ, φ, sub, hQ, hInf, hσC, hΓ, hctx, hsubEq, hloc, hσid, hfm, hσRep⟩
+    intro σ τ n len Γ ρ Ξ φ sub hQ hInf hσB hσC hΓ hctx hsubEq hloc hσid hfm hσRep
+    exact ⟨σ, τ, n, len, Γ, ρ, Ξ, φ, sub, hQ, hInf, hσB, hσC, hΓ, hctx, hsubEq, hloc, hσid, hfm, hσRep⟩
   | @pi s s' s'' e a b x ef xs' hc hstep hrest ih =>
-    intro σ τ n len Γ ρ Ξ φ sub hQ hInf hσC hΓ hctx hsubEq hloc hσid hfm hσRep
+    intro σ τ n len Γ ρ Ξ φ sub hQ hInf _ hσC hΓ hctx hsubEq hloc hσid hfm hσRep
     have hndW : W.node e = some (.Pi a b) := by rw [hnd]; exact hc
     have hndW₀ : W₀.node e = some (.Pi a b) := by rw [hSub.node_eq]; exact hndW
     by_cases hkeep : s.1.length < np.val ∨ s'.2.2.val = s.2.2.val ++ [none]
     · have hac := hKeepClean s s' e a b x hc hstep hkeep
       obtain ⟨σ', k, d, bt, _, _, d', D', lv, ρ', _, hres, cd, hBodyInf, _, _, hdDen, _, _, hdTy, hDEq, hdAlt,
-          hΓD', hctx', hsubEq', hloc', hfm', hpush⟩ :=
+          hΓD', hctx', hsubEq', hloc', hfm', hpush, hBnext⟩ :=
         rigidPi_keep hSub hKnown hLocSub hkm hu L hL hLps hLu hCtx hInf hndW hac (cleanEnvFor_piDom hndW₀ hσC)
           Γ ρ Ξ φ sub hΓ hctx hsubEq hloc hσid hfm hσRep
       exact ih (σ'.push (.rigidVar k d)) bt (Γ.snoc D') ρ' (Ξ.snocVar d') (liftFree φ) sub.lift
-        (hKeep s s' a x Γ Ξ φ sub d' D' lv hstep hkeep hQ hΓ hdDen hdTy hDEq hdAlt) hBodyInf
+        (hKeep s s' a x Γ Ξ φ sub d' D' lv hstep hkeep hQ hΓ hdDen hdTy hDEq hdAlt) hBodyInf ⟨_, hBnext⟩
         (cleanEnvFor_push (cleanEnvForBody_restricts hres (cleanEnvFor_piBody hndW₀ hσC)) ⟨cd, trivial⟩)
         hΓD' hctx' hsubEq' hloc' (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid)
         hfm' hpush
     · have hnp : np.val ≤ s.1.length := Nat.le_of_not_lt (fun h => hkeep (.inl h))
       have hrec : s'.2.2.val ≠ s.2.2.val ++ [none] := fun h => hkeep (.inr h)
       have hav := hSkipAv s s' e a b x hc hstep hnp hrec
-      obtain ⟨σ', k, d, bt, _, _, _, hres, hBodyInf, _, _, hctx', hsubEq', hfm', hpush⟩ :=
+      obtain ⟨σ', k, d, bt, _, _, _, hres, hBodyInf, _, _, hctx', hsubEq', hfm', hpush, hBnext⟩ :=
         rigidPi_skip (F := F) hSub L hInf hndW hav Γ ρ Ξ φ sub hctx hsubEq hfm hσRep
       exact ih (σ'.push (.rigidVar k d)) bt Γ ρ (Ξ.snocLet (.sort .zero) (.sort .zero)) (liftFree φ)
-        (sub.extend (.sort .zero)) (hSkip s s' a x Γ Ξ φ sub hstep hnp hrec hQ) hBodyInf
+        (sub.extend (.sort .zero)) (hSkip s s' a x Γ Ξ φ sub hstep hnp hrec hQ) hBodyInf ⟨_, hBnext⟩
         (cleanEnvFor_push_avoid (cleanEnvForBody_restricts hres (cleanEnvFor_piBody hndW₀ hσC))
           ((avoids_world_eq hSub.node_eq).mpr hav))
         hΓ hctx' hsubEq' hloc (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid)
