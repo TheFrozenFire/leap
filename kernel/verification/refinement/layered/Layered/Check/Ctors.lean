@@ -152,24 +152,6 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
 
 /-! ### The telescope step -/
 
-theorem pairwise_lt_length_le {l : List Nat} {N : Nat} (h : l.Pairwise (· < ·)) (hb : ∀ a ∈ l, a < N) :
-    l.length ≤ N := by
-  have hk : ∀ k (hk : k < l.length), k ≤ l[k] := by
-    intro k
-    induction k with
-    | zero => intro _; exact Nat.zero_le _
-    | succ k ih =>
-      intro hk
-      have h1 := List.pairwise_iff_getElem.mp h k (k + 1) (by omega) hk (by omega)
-      have h2 := ih (by omega)
-      omega
-  cases hl : l.length with
-  | zero => exact Nat.zero_le _
-  | succ n =>
-    have h1 := hk n (by omega)
-    have h2 := hb (l[n]'(by omega)) (List.getElem_mem (by omega : n < l.length))
-    omega
-
 /-- Field domains avoid the block's names, literal occurrences included. -/
 def PosAvoid (ev : env.Environment) (cx : synthetic.Context) (nm : alloc.vec.Vec U32) (a : RawTerm) : Prop :=
   ¬ Occ (alloc.vec.Vec.deref nm).val

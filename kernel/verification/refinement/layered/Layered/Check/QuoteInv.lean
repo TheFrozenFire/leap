@@ -233,13 +233,6 @@ theorem clean_found {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (hf : Found 
   obtain ⟨old, hc, hs⟩ := hf
   exact CleanTerm.of_same (hX.node i old hc) hs h
 
-theorem usize_add_val {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
-  have hadd : UScalar.add a b = ok c := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
-
 theorem range_next_cases {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
     (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok (o, iter')) :
     (iter.«end».val ≤ iter.start.val ∧ o = none ∧ iter = iter') ∨
@@ -395,8 +388,11 @@ theorem quote_loop_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     obtain ⟨⟨r, en1⟩, hq, h⟩ := bind_eq_ok h
     have hi1v : i1.val = start.val := by
       simp only [lift] at hi1; cases Result.ok_injective hi1; exact cast_usize_val start
-    have hi2v : i2.val = start.val + iter.start.val := by rw [usize_add_val hi2, hi1v]
     obtain ⟨w0, a0, hw0, hr0, hb0, ha0⟩ := hargs iter.start.val (Nat.le_refl _) hlt
+    have hi2v : i2.val = start.val + iter.start.val := by
+      have hsum := usize_wrapping_add_index_val (slots := en.s.spine_args) hi2
+        (by simpa only [hi1v] using hw0)
+      simpa only [hi1v] using hsum
     have hww : w0 = w := by
       have := vec_index hw
       rw [hi2v] at this
@@ -477,17 +473,10 @@ theorem reads_neutral_inv {R : Rd} {v : nbe.V} {a : CVal} {hd : nbe.Head} {sp : 
   | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
     rw [hsv] at hv; cases hv
 
-theorem u32_add_one_val {x y : U32} (h : x + 1#u32 = ok y) : y.val = x.val + 1 := by
-  have hadd : UScalar.add x 1#u32 = ok y := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
-
-theorem u32_sub_one_val {x y : U32} (h : x - 1#u32 = ok y) (hx : 1 ≤ x.val) : y.val = x.val - 1 := by
-  have hsp := UScalar.sub_spec (x := x) (y := 1#u32) hx
-  rw [h, WP.spec_ok] at hsp
-  exact hsp.1
+theorem u32_sub_one_val {x y : U32}
+    (h : lift (x.wrapping_sub 1#u32) = ok y) (hx : 1 ≤ x.val) : y.val = x.val - 1 := by
+  rw [← Result.ok_injective h]
+  exact Leap.Refinement.Models.uscalar_wrapping_sub_val x 1#u32 hx
 
 include hF in
 theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs) :
@@ -707,7 +696,10 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
         obtain ⟨⟨res, en4⟩, hqb, h⟩ := bind_eq_ok h
         obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
         have hd2 : en2.d = en.d := hp12.d
-        have hiv : i.val = en.d.val + 1 := by rw [u32_add_one_val hi, hp3.d, hd2]
+        have hiv : i.val = en.d.val + 1 := by
+          rw [← Result.ok_injective hi]
+          change (en3.d.wrapping_add 1#u32).val = _
+          rw [hp3.d, Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr), hd2, show (1#u32).val = 1 from rfl]
         have hxb : (CVal.rigidVar en2.d.val D).Below i.val :=
           .neutral (.rigid (by rw [hd2]; omega) (hDsc _ (CVal.Below.mono (by omega) hb))) (fun _ hm => nomatch hm)
         have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha
