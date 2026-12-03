@@ -26,4 +26,4 @@ An engine never checks schemas itself; it only reads verdicts from its store. A 
 
 ## Caching
 
-Verdicts are recorded per operation name in the checking store, which serves the jobs of one context generation (`synthetic`): a mask or rollback starts a fresh store. A verdict depends only on declarations already installed, so it stays valid while the environment grows. Exhausting the fixed budget is part of the deterministic verdict, never a transient failure.
+Verdicts are recorded per operation name in a checking store. A verdict depends only on the operations' definitions and on the result heads the context resolves: the environment only grows, except through a rollback, which drops every store, and a partial-axiom mask, which swaps only partial definitions, which no check unfolds, for axioms of their types. So a job's store of an earlier context generation hands its verdicts to the fresh store of the next one when the next context resolves the heads alike, and the store of inductive and quotient checks keeps them across packages and masks. Exhausting the fixed budget is part of the deterministic verdict, never a transient failure.

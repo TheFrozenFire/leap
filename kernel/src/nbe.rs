@@ -442,6 +442,8 @@ pub struct Store {
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
+    /// The result heads its native verdicts were checked with (`synthetic::Context::heads`).
+    verdict_heads: [Option<Name>; 5],
 }
 
 impl Default for Store {
@@ -504,6 +506,7 @@ impl Default for Store {
             native: Default::default(),
             signatures: Default::default(),
             generation: None,
+            verdict_heads: [None; 5],
         };
         store.init();
         store
@@ -573,6 +576,7 @@ impl Store {
             native: _,
             signatures: _,
             generation: _,
+            verdict_heads: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -642,6 +646,7 @@ impl Store {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
             generation: self.generation,
+            verdict_heads: self.verdict_heads,
             ..Self::default()
         };
     }
@@ -649,7 +654,7 @@ impl Store {
     /// This store afresh, keeping its native verdicts, which depend only on declarations installed before them: for a
     /// store that serves the checks of the next package.
     pub(crate) fn reset_keeping_verdicts(&mut self) {
-        *self = Self { native: std::mem::take(&mut self.native), ..Self::default() };
+        *self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
     }
 
     /// The native verdicts, by operation (`native::authorized`).
@@ -666,13 +671,18 @@ impl Store {
     pub(crate) fn generation(&self) -> Option<u64> {
         self.generation
     }
-    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
-    /// generation's jobs.
-    pub(crate) fn for_context(mut self, generation: u64) -> Self {
-        if self.generation.is_some_and(|g| g != generation) {
-            self = Self::default();
+    /// This store for a job of `context`: a fresh store unless its values are of that context generation's jobs. A
+    /// fresh store keeps the native verdicts when `context` resolves the result heads alike: a verdict depends only on
+    /// the operations' definitions, which a later generation keeps (only a rollback, which drops every store, removes
+    /// declarations, and a mask swaps only partial definitions, which no check unfolds), and on those heads.
+    pub(crate) fn for_context(mut self, context: &crate::synthetic::Context) -> Self {
+        let heads = context.heads();
+        if self.generation.is_some_and(|g| g != context.generation) {
+            let native = if self.verdict_heads == heads { std::mem::take(&mut self.native) } else { FxHashMap::default() };
+            self = Self { native, ..Self::default() };
         }
-        self.generation = Some(generation);
+        self.generation = Some(context.generation);
+        self.verdict_heads = heads;
         self
     }
 

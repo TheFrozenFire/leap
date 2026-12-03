@@ -2643,7 +2643,7 @@ fn check_job(
     #[cfg(test)]
     let before = store.generation();
     // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
-    let store = store.for_context(job.context.generation);
+    let store = store.for_context(&job.context);
     #[cfg(test)]
     tests::store_probe(env, job, before, &store);
     check_validated(t, env, store, job)
@@ -2879,8 +2879,8 @@ mod tests {
         assert_eq!(store.generation(), Some(late.context.generation));
     }
 
-    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store,
-    /// without the native authorisations a job of an earlier one recorded, which a job of the same generation keeps.
+    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
+    /// keeps the native verdicts a job of an earlier one recorded, as the later context resolves the result heads alike.
     #[test]
     fn a_store_serves_one_context_generation() {
         use crate::declaration::{Declaration, Signature};
@@ -2920,7 +2920,7 @@ mod tests {
         assert_eq!(kept.authorizations(), 3);
         let (_, fresh, r) = check_job(base.fork(), &env, kept, other);
         r.unwrap();
-        assert_eq!(fresh.authorizations(), 0);
+        assert_eq!(fresh.authorizations(), 3);
         assert_eq!(fresh.generation(), Some(other.context.generation));
         drop(base);
         input.t.retire(lease);
@@ -3322,8 +3322,9 @@ mod tests {
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
     /// and in the cold re-check. The worker walks `gens_x`, a theorem whose check records a native authorisation, to
     /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `eagerReduce`) and the one after at
-    /// `gens_y` (after `Char`), which records an authorisation too, and returns that store. The re-check of a later
-    /// batch, which `settle_batch` hands the last store a worker returned, checks `gens_d0` (after `String`) with it.
+    /// `gens_y` (after `Char`), each with a fresh store keeping the verdicts, and returns that store. The re-check of a
+    /// later batch, which `settle_batch` hands the last store a worker returned, checks `gens_d0` (after `String`) with
+    /// it.
     #[test]
     fn a_batch_over_context_generations_serves_each_check_its_generations_store() {
         use crate::declaration::{Declaration, Safety, Signature};
@@ -3372,7 +3373,7 @@ mod tests {
         input.flush().unwrap();
         let (before, kept) = store_of("gens_a_last");
         assert!(before == Some(a) && kept > 0, "{before:?} {kept}");
-        assert_eq!(store_of("gens_b0"), (Some(a), 0));
+        assert_eq!(store_of("gens_b0"), (Some(a), kept));
         assert_eq!(store_of("gens_y").0, Some(b));
         let returned = input.stores.last().unwrap();
         assert!(returned.generation() == Some(c) && returned.authorizations() > 0);
@@ -3398,7 +3399,8 @@ mod tests {
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
         assert!(error.contains("gens_late"), "{error}");
         input.release_batch(batch);
-        assert_eq!(store_of("gens_d0"), (Some(c), 0));
+        assert_eq!(store_of("gens_d0").0, Some(c));
+        assert!(store_of("gens_d0").1 > 0);
     }
 
     /// Declarations `fd_{tag}{i}` for `i < count`, each `Prop → Prop`.

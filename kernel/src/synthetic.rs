@@ -74,6 +74,12 @@ impl Context {
         let known = crate::nbe::Known::resolved(|text| position(text).and_then(|i| names[i]));
         Self { generation, names, known, live: false }
     }
+    /// The heads native arithmetic results are built from (`native`): `Nat`, `Nat.zero`, `Nat.succ`, `Bool.true` and
+    /// `Bool.false`, as this context resolves them.
+    pub(crate) fn heads(&self) -> [Option<Name>; 5] {
+        let k = &self.known;
+        [k.nat, k.nat_zero, k.nat_succ, k.bool_true, k.bool_false]
+    }
     /// Whether this is [`Context::LIVE`].
     pub(crate) fn live(&self) -> bool {
         self.live
