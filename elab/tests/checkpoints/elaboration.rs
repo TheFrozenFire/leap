@@ -523,5 +523,5 @@ fn dangling_dot_completion() {
 fn let_rec_do_block_uses_parameters() {
     let project = check_project(&[("CompPoly", include_str!("../fixtures/let_rec_do_uses.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
-    assert!(!messages.contains("unused variable"), "{messages}");
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
 }
