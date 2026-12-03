@@ -795,7 +795,7 @@ mod tests {
         let foo = st.names.of("foo");
         let bar = st.names.of("bar");
         let prop = st.prop();
-        let ty_bar = st.sort(st.lv.succ(st.lv.zero()));
+        let ty_bar = st.sort(st.lv.succ(crate::level::Level::ZERO));
         let c_foo = Const { name: foo, lparams: vec![], ty: prop, kind: Kind::Def { value: prop, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: true }, unsafe_: false };
         let c_bar = Const { name: bar, lparams: vec![], ty: ty_bar, kind: Kind::Def { value: prop, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
 
@@ -806,7 +806,7 @@ mod tests {
             form: vec![].into(), axioms: Default::default(), adopted: FxHashMap::default().into(),
         };
         let ma = base.add_module(a_mod, &[], true);
-        let mb = base.add_module(b_mod, &[(a_mod, true, false, false)], true);
+        let mb = base.add_module(b_mod, &[(ma, true, false, false)], true);
 
         // Sibling clones push distinct constants at the same index 0.
         let mut left = base.clone();
