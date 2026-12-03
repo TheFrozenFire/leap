@@ -1,5 +1,5 @@
 import Layered.Check.NdjsonDeps
-import Layered.Check.Unwind
+import Layered.Check.UniverseScopeFrame
 
 /-!
 # The Install-Time Footprint (`parse.rs:1188-1290`)
@@ -40,83 +40,12 @@ theorem DepClosed.tables {a b : parse.Input} (hab : DepTablesEq a b) (h : DepClo
     exact fun h => ⟨⟨fun u x hm hx => ⟨fun n hn => (declared_congr hv he).mpr ((h.1.1 u x hm hx).1 n hn),
       (h.1.1 u x hm hx).2⟩, h.1.2⟩, h.2⟩
 
-theorem level_param_bit_tables {self self' : parse.Input} {nm : U32} {o : Option U64}
-    (h : parse.Input.level_param_bit self nm = ok (o, self')) : DepTablesEq self' self := by
-  unfold parse.Input.level_param_bit at h
-  unwind h
-  all_goals (cases Result.ok_injective h; exact DepTablesEq.refl _)
-
-theorem level_mask_loop_tables :
-    ∀ (iter : core.ops.range.Range Usize) (i i' : parse.Input),
-      parse.Input.level_mask_loop iter i = ok i' → DepTablesEq i' i := by
-  partial_induct parse.Input.level_mask_loop
-  intro loop ih iter i i' h
-  unwind h using [level_param_bit_tables]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [DepTablesEq, and_true])
-    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [DepTablesEq, and_true])
-
-theorem level_mask_loop_tables' {iter : core.ops.range.Range Usize} {i i' : parse.Input}
-    (h : parse.Input.level_mask_loop iter i = ok i') : DepTablesEq i' i :=
-  level_mask_loop_tables iter i i' h
-
-theorem level_mask_tables {self self' : parse.Input} {l : U32} {m : U64}
-    (h : parse.Input.level_mask self l = ok (m, self')) : DepTablesEq self' self := by
-  unfold parse.Input.level_mask at h
-  unwind h using [level_mask_loop_tables']
-  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [DepTablesEq, and_true])
-
-theorem params_within_fast_loop0_loop0_tables :
-    ∀ (i : parse.Input) (root : U32) (decl_mask : U64) (mask_id : U8) (nodes_len : Usize)
-      (root_id : U8) (out : parse.Input × Bool × Bool),
-      parse.Input.params_within_fast_loop0_loop0 i root decl_mask mask_id nodes_len root_id = ok out →
-      DepTablesEq out.1 i := by
-  partial_induct parse.Input.params_within_fast_loop0_loop0
-  intro loop ih i root decl_mask mask_id nodes_len root_id out h
-  unwind h using [level_mask_tables]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [DepTablesEq, and_true])
-    | (have h1 := ih _ _ _ _ _ _ _ h; clear_steps; simp_all only [DepTablesEq, and_true])
-
-theorem params_within_fast_loop0_loop0_tables' {i : parse.Input} {root : U32}
-    {decl_mask : U64} {mask_id : U8} {nodes_len : Usize} {root_id : U8}
-    {out : parse.Input × Bool × Bool}
-    (h : parse.Input.params_within_fast_loop0_loop0 i root decl_mask mask_id nodes_len root_id = ok out) :
-    DepTablesEq out.1 i :=
-  params_within_fast_loop0_loop0_tables i root decl_mask mask_id nodes_len root_id out h
-
-theorem params_within_fast_loop0_loop1_tables :
-    ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter (U32 × U8))) (i i' : parse.Input),
-      parse.Input.params_within_fast_loop0_loop1 iter i = ok i' → DepTablesEq i' i := by
-  partial_induct parse.Input.params_within_fast_loop0_loop1
-  intro loop ih iter i i' h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact DepTablesEq.refl _)
-    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [DepTablesEq, and_true])
-
-theorem params_within_fast_loop0_loop1_tables'
-    {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter (U32 × U8))} {i i' : parse.Input}
-    (h : parse.Input.params_within_fast_loop0_loop1 iter i = ok i') : DepTablesEq i' i :=
-  params_within_fast_loop0_loop1_tables iter i i' h
-
-theorem params_within_fast_loop0_tables (params : Slice U32) (root : U32) :
-    ∀ (iter : core.slice.iter.Iter U32) (self : parse.Input) (decl_mask : U64) (out : Bool × parse.Input),
-      parse.Input.params_within_fast_loop0 params iter self root decl_mask = ok out →
-      DepTablesEq out.2 self := by
-  partial_induct parse.Input.params_within_fast_loop0
-  intro loop ih iter self decl_mask out h
-  unwind h using [level_param_bit_tables, level_mask_tables,
-    params_within_fast_loop0_loop0_tables', params_within_fast_loop0_loop1_tables']
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [DepTablesEq, and_true])
-    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [DepTablesEq, and_true])
-
-theorem params_within_fast_tables {self self' : parse.Input} {root : U32} {params : Slice U32} {b : Bool}
+theorem params_within_fast_tables {self self' : parse.Input} {root : U32}
+    {params : Slice U32} {b : Bool}
     (h : parse.Input.params_within_fast self root params = ok (b, self')) : DepTablesEq self' self := by
-  unfold parse.Input.params_within_fast at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact params_within_fast_loop0_tables params root _ self 0#u64 (b, self') h
+  change DepTablesEq (restoreUniverseScopeCaches self self') self
+  rw [params_within_fast_frame h]
+  exact DepTablesEq.refl self
 
 /-- `check_universe_scope` (`parse.rs:1525-1548`) succeeds without touching the dependency tables. -/
 theorem universe_scope_tables {self self' : parse.Input} {root : U32} {params : Slice U32} {nm : U32}
@@ -150,7 +79,6 @@ and at or below its value, is declared in the input it started from. -/
 theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     (hsafe : d.unsafe_ = false) (hpart : d.«partial» = false)
     (hwf : InMemoryArenaWF inp.t.scope.nodes) (hdc : DepClosed inp)
-    (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
     (∀ n, ConstReach (arenaCell inp.t.scope.nodes) d.ty n → Declared inp n) ∧
       ∀ v, value = some v → ∀ n, ConstReach (arenaCell inp.t.scope.nodes) v n → Declared inp n := by
@@ -229,17 +157,7 @@ theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Optio
     obtain ⟨⟨r2, self1⟩, hd1, hs2⟩ := bind_eq_ok hs2
     cases r2
     case Err => cases Result.ok_injective hs2
-    have hji : job_idx ≠ core.num.U32.MAX := by
-      simp only [lift] at hj
-      cases Result.ok_injective hj
-      intro he
-      have hl : (alloc.vec.Vec.len inp.jobs).val = inp.jobs.val.length := by simp [alloc.vec.Vec.len]
-      have h1 : (UScalar.cast .U32 (alloc.vec.Vec.len inp.jobs)).val = inp.jobs.val.length := by
-        rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq, hl]
-        exact Nat.mod_eq_of_lt (by omega)
-      rw [he] at h1
-      have h2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
-      omega
+    have hji := next_job_index_not_max hj
     have hX : DepTablesEq ({ inp with dep_graph := { inp.dep_graph with stamp := sv, in_deg := iv, out_deg := ov } } : parse.Input) inp :=
       DepTablesEq.refl _
     obtain ⟨t1, e1, w1, rd1, dc1, fp1⟩ := dep_for_closed hd1 hji hwf (hdc.tables hX) hrec
