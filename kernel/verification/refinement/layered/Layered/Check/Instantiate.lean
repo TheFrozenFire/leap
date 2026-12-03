@@ -980,6 +980,104 @@ theorem identity_ok {source : verified_arena.Arena level_ast.Univ} {params args 
       obtain ⟨_, _, hc⟩ := identity_loop_ok params args source 0#usize hsm hw k (Nat.zero_le _) hp
       exact hc
 
+/-- `verified_level_subst::identity_loop` on arguments that are the `Param` levels of the parameters
+answers that the substitution is the identity. -/
+theorem identity_loop_cells (params args : Slice U32) :
+    ∀ (source : verified_arena.Arena level_ast.Univ) (i : Usize) r,
+      verified_level_subst.identity_loop params args source i = ok r → InMemoryArenaWF source →
+      (∀ k, i.val ≤ k → ∀ hk : k < params.val.length, ∃ hka : k < args.val.length,
+        arenaCell source (args.val[k]'hka).val = some (.Param (params.val[k]'hk))) →
+      r = .inr () := by
+  partial_induct verified_level_subst.identity_loop
+  intro loop ih source i r h hw hcell
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    have hlt' : i.val < params.val.length := by simpa [Slice.len] using hlt
+    obtain ⟨hka, hc⟩ := hcell i.val le_rfl hlt'
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    have hget2 := slice_index_eq' hi2
+    rw [List.getElem?_eq_getElem hka] at hget2
+    cases Option.some.inj hget2
+    simp only [lift, bind_ok] at h
+    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    have hlen := arena_len_spec hi4
+    obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+    have hsm' : ∃ i7 : Usize, sm = .inr (source, i7) ∧ i7.val = i.val + 1 := by
+      split at hsm
+      · rename_i hge
+        exfalso
+        have h1 := arenaCell_some_lt hw hc
+        have h2 : (UScalar.cast .Usize (args.val[i.val]'hka)).val ≥ i4.val := hge
+        rw [cast_usize_val] at h2
+        omega
+      · obtain ⟨u, hu, hsm⟩ := bind_eq_ok hsm
+        have hcu := arena_get hu hw
+        rw [cast_usize_val, hc] at hcu
+        cases hcu
+        obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
+        obtain ⟨i6, hi6, hs1⟩ := bind_eq_ok hs1
+        have hget6 := slice_index_eq' hi6
+        rw [List.getElem?_eq_getElem hlt'] at hget6
+        cases Option.some.inj hget6
+        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hs1
+        obtain ⟨i7, hi7, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hsm
+        refine ⟨i7, rfl, ?_⟩
+        have := UScalar.add_equiv i 1#usize
+        rw [hi7] at this
+        exact this.2.1
+    obtain ⟨i7, rfl, hv7⟩ := hsm'
+    simp only at h
+    exact ih source i7 r h hw (fun k hk hlt => hcell k (by omega) hlt)
+  · exact (Result.ok_injective h).symm
+
+theorem identity_cells {source : verified_arena.Arena level_ast.Univ} {params args : Slice U32} {b : Bool}
+    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = ok b)
+    (hc : List.Forall₂ (fun l p => arenaCell source l.val = some (.Param p)) args.val params.val) : b = true := by
+  have hlen : args.val.length = params.val.length := hc.length_eq
+  unfold verified_level_subst.identity at h
+  dsimp only at h
+  split at h
+  · rename_i hne
+    have heq : Slice.len params = Slice.len args := UScalar.eq_of_val_eq (by simpa [Slice.len] using hlen.symm)
+    simp [heq] at hne
+  · obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+    have := identity_loop_cells params args source 0#usize sm hsm hw (fun k _ hk => by
+      have hka : k < args.val.length := by omega
+      exact ⟨hka, by simpa using (List.forall₂_iff_get.mp hc).2 k hka (by omega)⟩)
+    subst this
+    exact (Result.ok_injective h).symm
+
+/-- `Terms::instantiate_levels` (`term.rs:324-390`) at the `Param` levels of the parameters returns its
+term unchanged. -/
+theorem instantiate_levels_identity {t t' : term.Terms} {e r : U32} {ps us : Slice U32}
+    (hw : LevelArenaWF t.u.levels)
+    (hc : List.Forall₂ (fun l p => arenaCell t.u.levels l.val = some (.Param p)) us.val ps.val)
+    (h : term.Terms.instantiate_levels t e ps us = ok (r, t')) : r = e ∧ t' = t := by
+  unfold term.Terms.instantiate_levels at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.is_empty at hb
+  cases Result.ok_injective hb
+  split at h
+  · cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    cases Result.ok_injective hs
+    simp only [lift, bind_ok] at h
+    obtain ⟨m, hm, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      have hb1t := identity_cells hw.mem hb1 hc
+      subst hb1t
+      simp only [↓reduceIte] at h
+      cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+    · cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+
 theorem params_of_identity {levels : Nat → Option level_ast.Univ} {ps us : List U32}
     {vals : List Lvl} (hlen : ps.length = us.length)
     (hcell : ∀ k (hk : k < us.length) (hp : k < ps.length), levels (us[k]'hk).val = some (.Param (ps[k]'hp)))

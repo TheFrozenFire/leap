@@ -101,6 +101,57 @@ theorem terms_param_levels_lvl {t t' : term.Terms} {ps : Slice U32} {ls : alloc.
   cases Result.ok_injective hiter
   simpa [sliceRest] using param_levels_loop_lvl _ _ _ _ hp hw [] (by simp [alloc.vec.Vec.with_capacity, paramLevels])
 
+theorem param_levels_loop_cells :
+    ∀ (iter : core.slice.iter.Iter U32) (u : term.Universes) (acc : alloc.vec.Vec U32)
+      (res : alloc.vec.Vec U32 × term.Universes),
+      term.Universes.param_levels_loop iter u acc = ok res → LevelArenaWF u.levels →
+      ∀ pre, List.Forall₂ (fun l p => arenaCell u.levels l.val = some (.Param p)) acc.val pre →
+        List.Forall₂ (fun l p => arenaCell res.2.levels l.val = some (.Param p)) res.1.val
+          (pre ++ sliceRest iter) := by
+  partial_induct term.Universes.param_levels_loop
+  intro loop ih iter u acc res h hw pre hfor
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    rw [hnil]
+    simpa using hfor
+  | some p =>
+    have hcons : sliceRest iter = p :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
+    simp only at h
+    obtain ⟨⟨i, u1⟩, hl, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨acc1, hacc, h⟩ := bind_eq_ok h
+    obtain ⟨hw1, hx1, hc1⟩ := universes_level_spec hw hl
+    have hfor1 : List.Forall₂ (fun l p => arenaCell u1.levels l.val = some (.Param p)) acc1.val (pre ++ [p]) := by
+      rw [Layered.Nbe.vec_push hacc]
+      exact forall₂_append' (hfor.imp fun _ _ he => hx1 _ _ he) (.cons hc1 .nil)
+    have := ih iter1 u1 acc1 res h hw1 (pre ++ [p]) hfor1
+    rw [hcons]
+    simpa using this
+
+/-- `Terms::param_levels` (`term.rs`) interns one `Param` level per parameter, in order. -/
+theorem terms_param_levels_cells {t t' : term.Terms} {ps : Slice U32} {ls : alloc.vec.Vec U32}
+    (h : term.Terms.param_levels t ps = ok (ls, t')) (hw : LevelArenaWF t.u.levels) :
+    List.Forall₂ (fun l p => arenaCell t'.u.levels l.val = some (.Param p)) ls.val ps.val := by
+  unfold term.Terms.param_levels at h
+  obtain ⟨⟨v, u⟩, hp, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold term.Universes.param_levels at hp
+  obtain ⟨iter, hiter, hp⟩ := bind_eq_ok hp
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  simpa [sliceRest] using param_levels_loop_cells _ _ _ _ hp hw [] (by simp [alloc.vec.Vec.with_capacity])
+
 include hF in
 /-- `inductive::binder_locals` (`inductive.rs:1459-1470`): the first `n` Π binders of `ty` become fresh
 checked locals in order. -/

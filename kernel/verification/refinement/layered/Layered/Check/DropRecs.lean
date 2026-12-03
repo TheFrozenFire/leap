@@ -113,6 +113,86 @@ theorem exprDenotes_drop {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     exact .proj hc (by rw [drop_resolve (hav _ (.inl rfl))]; exact hres) hco hdec huniq hlt hfi
       (ihs rs hs fun c h => hav c (.inr h)) hty hK hgp
 
+/-- Every constant a read term mentions resolves in the binding table it is read in. -/
+theorem exprDenotes_constIn_resolve {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e : U32} {e' : Expr ζ ps.length n}
+    (hd : ExprDenotes E K B nodes levels ps hnd Ξ φ e e') :
+    ∀ raw, RawTermDenotes nodes e raw → ∀ c, ConstIn c raw → ∃ occ, B.resolve c = some occ := by
+  induction hd with
+  | bound _ hc =>
+    intro raw hr c h
+    have hraw := raw_inv hc hr
+    simp only [RawOfNode] at hraw
+    subst hraw
+    exact (h : False).elim
+  | free hc _ =>
+    intro raw hr c h
+    have hraw := raw_inv hc hr
+    simp only [RawOfNode] at hraw
+    subst hraw
+    exact (h : False).elim
+  | sort hc _ =>
+    intro raw hr c h
+    have hraw := raw_inv hc hr
+    simp only [RawOfNode] at hraw
+    subst hraw
+    exact (h : False).elim
+  | const hc hres _ _ _ =>
+    intro raw hr c h
+    have hraw := raw_inv hc hr
+    simp only [RawOfNode] at hraw
+    subst hraw
+    obtain rfl : _ = c := h
+    exact ⟨_, hres⟩
+  | app hc _ _ ihf iha =>
+    intro raw hr c h
+    obtain ⟨rf, ra, rfl, hf, ha⟩ := raw_inv hc hr
+    rcases h with h | h
+    · exact ihf rf hf c h
+    · exact iha ra ha c h
+  | lam hc _ _ iht ihb =>
+    intro raw hr c h
+    obtain ⟨rt, rb, rfl, ht, hb⟩ := raw_inv hc hr
+    rcases h with h | h
+    · exact iht rt ht c h
+    · exact ihb rb hb c h
+  | pi hc _ _ iht ihb =>
+    intro raw hr c h
+    obtain ⟨rt, rb, rfl, ht, hb⟩ := raw_inv hc hr
+    rcases h with h | h
+    · exact iht rt ht c h
+    · exact ihb rb hb c h
+  | letE hc _ _ _ iht ihv ihb =>
+    intro raw hr c h
+    obtain ⟨rt, rv, rb, rfl, ht, hv, hb⟩ := raw_inv hc hr
+    rcases h with h | h | h
+    · exact iht rt ht c h
+    · exact ihv rv hv c h
+    · exact ihb rb hb c h
+  | natLit hc _ =>
+    intro raw hr c h
+    have hraw := raw_inv hc hr
+    simp only [RawOfNode] at hraw
+    subst hraw
+    exact (h : False).elim
+  | strLit hc _ =>
+    intro raw hr c h
+    have hraw := raw_inv hc hr
+    simp only [RawOfNode] at hraw
+    subst hraw
+    exact (h : False).elim
+  | proj hc hres _ _ _ _ _ _ _ _ _ ihs =>
+    intro raw hr c h
+    obtain ⟨rs, rfl, hs⟩ := raw_inv hc hr
+    rcases h with rfl | h
+    · exact ⟨_, hres⟩
+    · exact ihs rs hs c h
+
+#print axioms exprDenotes_constIn_resolve
+
 /-- `ExprProjTeleOK` of a term naming no dropped constant holds under the smaller table. -/
 theorem exprProjTeleOK_drop {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {D : U32 → Prop} {S : Lean.Name → Prop}

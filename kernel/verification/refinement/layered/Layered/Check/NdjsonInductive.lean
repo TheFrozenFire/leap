@@ -62,7 +62,7 @@ theorem BaseDeclOf.declFacts {inp : parse.Input} {d : env.Decl} (hT : IngestTabl
     (hnt : NameTablesOK inp.env) (h : BaseDeclOf inp d) (hu : d.unsafe_ = false) :
     DeclFacts inp.t inp.env d := by
   obtain ⟨v, kind, h⟩ := h
-  obtain ⟨-, hp, -, ⟨w, hw⟩, w', hw'⟩ := base_decl_ok h
+  obtain ⟨-, hp, -, ⟨w, hw⟩, ⟨w', hw'⟩, -⟩ := base_decl_ok h
   obtain ⟨k, hk⟩ := constant_name_ok hT hV hw'
   refine ⟨expr_ok hT hw, fun _ _ _ => ⟨hu, hp⟩, ?_⟩
   rw [hnt.2.2.1]
@@ -88,6 +88,12 @@ private theorem uint_tail {E F : Type} {inst : core.ops.function.FnOnce parse.ui
       cases Result.ok_injective hy
       rw [cast_usize_val]
       exact u.hBounds
+
+
+/-- A declaration `base_decl` builds has distinct universe parameters (`parse.rs:465-468`). -/
+theorem BaseDeclOf.params_nodup {inp : parse.Input} {d : env.Decl} (h : BaseDeclOf inp d) : d.params.val.Nodup := by
+  obtain ⟨v, kind, h⟩ := h
+  simpa [vec_deref_val] using has_duplicates_false (base_decl_ok h).2.2.2.2.2
 
 /-- `parse::uint` (`parse.rs:303-311`) reads a `u32`. -/
 theorem uint_lt {v : json.Value} {k : Str} {n : Usize} (h : parse.uint v k = ok (.Ok n)) : n.val < 2 ^ 32 := by
@@ -295,7 +301,7 @@ theorem VisibleOK.with_t {inp : parse.Input} {t' : term.Terms} (hV : VisibleOK i
 /-- `inductive::add` (`inductive.rs:474-482`) on an input satisfying the invariants: the block is
 `check_block`'s run with the supplied recursors on the input with the header's universe levels interned,
 which satisfies every invariant `check_block_front` reads; the safe records it reads have the facts that
-make them admissible. -/
+make them admissible, and every supplied recursor is total with distinct universe parameters. -/
 theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
     {input out : parse.Input} {v : json.Value} {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
@@ -310,8 +316,9 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
       (∀ i ∈ inds.val, i.d.unsafe_ = false → DeclFacts input1.t input1.env i.d) ∧
       (∀ c ∈ ctors.val, (c.d.unsafe_ = false → DeclFacts input1.t input1.env c.d) ∧ c.fields.val ≤ 2 ^ 32) ∧
       (∀ r ∈ recs.val, r.d.unsafe_ = false → DeclFacts input1.t input1.env r.d) ∧
+      (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       header.names.val = inds.val.map (·.d.name) ∧ header.np.val < 2 ^ 32 ∧
-      input1 = { input with t := input1.t } ∧
+      input1 = { input with t := input1.t } ∧ input1.t.scope = input.t.scope ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
       StoreOK input1.t.u.levels input1.t.scope ∧ LevelArenaWF input1.t.u.levels ∧ InstOK input1.t ∧
       EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
@@ -331,7 +338,8 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
   refine ⟨inds, ctors, header, recs, input1, hcb, fun i hi hu => ?_,
     fun c hc => ⟨fun hu => (hC c hc).1.declFacts hT1 hV1 hnt1 hu, Nat.le_of_lt (hC c hc).2⟩,
     fun r hr hu => (hR r hr).declFacts hT1 hV1 hnt1 hu,
-    by simpa [vec_deref_val] using hnames, ?_, hinp1, hxN, hxL, hok1, hlw1, hinst1, by rw [hev]; exact hE1,
+    fun r hr => ⟨by obtain ⟨_, _, hb⟩ := hR r hr; exact (base_decl_ok hb).2.1, (hR r hr).params_nodup⟩,
+    by simpa [vec_deref_val] using hnames, ?_, hinp1, hsc, hxN, hxL, hok1, hlw1, hinst1, by rw [hev]; exact hE1,
     by rw [hev]; exact hKI, by rw [hev, hck]; exact hstI.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hnt1,
     by rw [hev]; exact hpinA.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hT1, hV1⟩
   · rw [hev]
@@ -488,6 +496,7 @@ theorem record_ok {inp inp' : parse.Input} {v : json.Value}
        exact .inr (.inr (record_loop_ok _ _ _ _ _ _ (by assumption) _ rfl)))
 
 #print axioms constant_ok
+#print axioms record_ok
 
 /-! ### Mutual definition records -/
 

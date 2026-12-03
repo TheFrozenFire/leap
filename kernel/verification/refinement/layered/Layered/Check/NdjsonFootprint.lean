@@ -37,7 +37,8 @@ theorem DepClosed.tables {a b : parse.Input} (hab : DepTablesEq a b) (h : DepClo
   · simp only [Bool.false_eq_true, ↓reduceIte]
     exact fun h => h.congr (fun n => declared_congr hv he)
   · simp only [↓reduceIte]
-    exact fun h u x hm hx => ⟨fun n hn => (declared_congr hv he).mpr ((h u x hm hx).1 n hn), (h u x hm hx).2⟩
+    exact fun h => ⟨fun u x hm hx => ⟨fun n hn => (declared_congr hv he).mpr ((h.1 u x hm hx).1 n hn),
+      (h.1 u x hm hx).2⟩, h.2⟩
 
 theorem level_param_bit_tables {self self' : parse.Input} {nm : U32} {o : Option U64}
     (h : parse.Input.level_param_bit self nm = ok (o, self')) : DepTablesEq self' self := by

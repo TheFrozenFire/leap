@@ -132,7 +132,7 @@ def WalkOK (N : Nat → Option expr_ast.Node) (clean : expr_ast.Node → Prop)
     (todo : List U32) : Prop :=
   ∀ x, SetMem seen x → ∃ n, N x.val = some n ∧ clean n ∧ ∀ c ∈ nodeChildren n, SetMem seen c ∨ c ∈ todo
 
-private theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
+theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
     (h : alloc.vec.Vec.pop alloc.alloc.Global v = ok (o, v')) :
     (o = none ∧ v.val = []) ∨ ∃ e, o = some e ∧ v.val = v'.val ++ [e] := by
   unfold alloc.vec.Vec.pop at h
