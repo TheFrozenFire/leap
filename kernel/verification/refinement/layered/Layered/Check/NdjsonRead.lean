@@ -411,7 +411,7 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
-  obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs)
+  obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs)
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
   obtain ⟨_, _, _, d1, inpMid, lim, hn1, _, hty1, hk1, _, _, htM, _, _, _, _, hvwM, _, _, hdefM, _, _, hnkM, _,
     hntM, hliveM, _, hknM, _, hEM, _, hfin⟩ := input_install_safe_ok hok hnt hE hlive hkn hloc hSafe hKind hNamed h
@@ -451,7 +451,7 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
-  obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs)
+  obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs)
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
   obtain ⟨-, inp1, d1, hcore, heq, hn1, -, hty1, hk1, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
     install_uninterpreted_ok hok hE hu hNamed hKind h

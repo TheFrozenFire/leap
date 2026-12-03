@@ -86,22 +86,63 @@ theorem declared_insert {a b : parse.Input} {rows : U32 → Option env.Decl} {d 
   · exact ⟨d, by rw [he, Function.update_self]⟩
   · exact ⟨d', by rw [Function.update_of_ne he]; exact hd'⟩
 
-/-- The dependency facts the checks of `install` keep, for a bound arena `a`. -/
+theorem mark_dependency_dep_graph {self self' : parse.Input} {e : U32} {b : Bool}
+    (h : parse.Input.mark_dependency self e = Result.ok (b, self')) : self'.dep_graph = self.dep_graph := by
+  unfold parse.Input.mark_dependency at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+theorem string_literal_support_dep_graph {self self' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = Result.ok (r, self')) : self'.dep_graph = self.dep_graph := by
+  obtain ⟨b, rfl⟩ := string_literal_support_package h
+  rfl
+
+theorem check_dependencies_loop_dep_graph :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
+      parse.Input.check_dependencies_loop_loop todo self = Result.ok res → res.2.1.dep_graph = self.dep_graph := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | rfl | exact string_literal_support_dep_graph ‹_›)
+    | (have h1 := ih _ _ _ h
+       first | exact h1 | exact h1.trans (string_literal_support_dep_graph ‹_›))
+
+theorem check_dependencies_loop_dep_graph' {todo : alloc.vec.Vec U32} {self : parse.Input}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) : res.2.1.dep_graph = self.dep_graph :=
+  check_dependencies_loop_dep_graph _ _ _ h
+
+/-- `check_dependencies` outside recording mode (`parse.rs:1719-1739`) leaves the dependency graph. -/
+theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hr : self.recording_deps = false)
+    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : self'.dep_graph = self.dep_graph := by
+  unfold parse.Input.check_dependencies parse.Input.check_dependencies_loop at h
+  simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
+  unwind h using [mark_dependency_dep_graph, check_dependencies_loop_dep_graph']
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; clear_steps; simp_all only)
+
+/-- The dependency facts the checks of `install` keep, for a bound arena `a`: outside recording mode the owner
+table stays. -/
 def InstallKeeps (inp : parse.Input) (a : verified_arena.Arena expr_ast.Node) (s : parse.Input) : Prop :=
   InputInstallCoreEq s inp ∧ s.recording_deps = inp.recording_deps ∧ DepClosed s ∧
-    (MarksBelow inp (arenaLen a) → MarksBelow s (arenaLen a))
+    (MarksBelow inp (arenaLen a) → MarksBelow s (arenaLen a)) ∧
+    (inp.recording_deps = false → s.dep_graph.owner = inp.dep_graph.owner)
 
 theorem InstallKeeps.refl {inp : parse.Input} {a : verified_arena.Arena expr_ast.Node} (hdc : DepClosed inp) :
     InstallKeeps inp a inp :=
-  ⟨InputInstallCoreEq.refl _, rfl, hdc, id⟩
+  ⟨InputInstallCoreEq.refl _, rfl, hdc, id, fun _ => rfl⟩
 
 theorem InstallKeeps.tables {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node}
     (hk : InstallKeeps inp a s) (hc : InputInstallCoreEq s' s) (ht : DepTablesEq s' s) :
     InstallKeeps inp a s' := by
   obtain ⟨-, -, -, hr, ho, hd⟩ := ht
   refine ⟨hc.trans hk.1, hr.trans hk.2.1, hk.2.2.1.tables ⟨hc.1, hc.2.1, hc.2.2.2.2.2.2.2.2.1, hr, ho, hd⟩,
-    fun hm u hu => ?_⟩
-  refine hk.2.2.2 hm u ?_
+    fun hm u hu => ?_, fun h0 => ho.trans (hk.2.2.2.2 h0)⟩
+  refine hk.2.2.2.1 hm u ?_
   unfold DepMarked at hu ⊢
   rw [hr, ho, hd] at hu
   exact hu
@@ -114,7 +155,9 @@ theorem InstallKeeps.dep {inp s s' : parse.Input} {a : verified_arena.Arena expr
   have hwf' : InMemoryArenaWF s.t.scope.nodes := by rw [ht]; exact hwf
   obtain ⟨-, -, -, hr, hdc', -, -⟩ := dep_ok hwf' hk.2.2.1 h
   exact ⟨(check_dependencies_install_core h).trans hk.1, hr.trans hk.2.1, hdc', fun hm =>
-    MarksBelow.of_dep hwf' hwa hk.2.2.1 (by rw [ht]; exact hx) hroot (hk.2.2.2 hm) h⟩
+    MarksBelow.of_dep hwf' hwa hk.2.2.1 (by rw [ht]; exact hx) hroot (hk.2.2.2.1 hm) h,
+    fun h0 => (congrArg parse.DepGraph.owner (check_dependencies_dep_graph (hk.2.1.trans h0) h)).trans
+      (hk.2.2.2.2 h0)⟩
 
 theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root owner : U32}
     (hk : InstallKeeps inp a s) (hid : owner ≠ core.num.U32.MAX) (hrec : s.recording_deps = true)
@@ -125,7 +168,8 @@ theorem InstallKeeps.dep_for {inp s s' : parse.Input} {a : verified_arena.Arena 
   have hwf' : InMemoryArenaWF s.t.scope.nodes := by rw [ht]; exact hwf
   obtain ⟨-, -, -, hr, hdc', -⟩ := dep_for_closed h hid hwf' hk.2.2.1 hrec
   exact ⟨(check_dependencies_for_install_core h).trans hk.1, hr.trans hk.2.1, hdc', fun hm =>
-    MarksBelow.of_dep_for hid hwf' hwa hk.2.2.1 hrec (by rw [ht]; exact hx) hroot (hk.2.2.2 hm) h⟩
+    MarksBelow.of_dep_for hid hwf' hwa hk.2.2.1 hrec (by rw [ht]; exact hx) hroot (hk.2.2.2.1 hm) h,
+    fun h0 => by rw [hk.2.1, h0] at hrec; cases hrec⟩
 
 theorem InstallKeeps.scope {inp s s' : parse.Input} {a : verified_arena.Arena expr_ast.Node} {root : U32}
     {params : Slice U32} {nm : U32} (hk : InstallKeeps inp a s)
@@ -140,7 +184,7 @@ theorem InstallKeeps.grow {inp s s' : parse.Input} {a : verified_arena.Arena exp
     (hr : s'.recording_deps = s.recording_deps) (ho : s'.dep_graph.owner = s.dep_graph.owner)
     (hd : s'.dependencies = s.dependencies) :
     DepClosed s' ∧ (MarksBelow inp (arenaLen a) → MarksBelow s' (arenaLen a)) := by
-  refine ⟨DepClosed.grow hk.2.2.1 hok hx hdecl hr ho hd, fun hm u hu => hk.2.2.2 hm u ?_⟩
+  refine ⟨DepClosed.grow hk.2.2.1 hok hx hdecl hr ho hd, fun hm u hu => hk.2.2.2.1 hm u ?_⟩
   unfold DepMarked at hu ⊢
   rw [hr, ho, hd] at hu
   exact hu
@@ -173,7 +217,9 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell a) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    (DepClosed inp' ∧ (MarksBelow inp (arenaLen a) → MarksBelow inp' (arenaLen a))) ∧ MapsKeep inp' inp := by
+    (DepClosed inp' ∧ (MarksBelow inp (arenaLen a) → MarksBelow inp' (arenaLen a))) ∧ MapsKeep inp' inp ∧
+      inp'.recording_deps = inp.recording_deps ∧
+      (inp.recording_deps = false → inp'.dep_graph.owner = inp.dep_graph.owner) := by
   have hwf := hok.terms.nodesWF
   unfold parse.Input.install at h
   obtain ⟨r0, _, h⟩ := bind_eq_ok h
@@ -363,7 +409,8 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     cases (Prod.mk.inj (Result.ok_injective h)).2
     have hok2 : StoreOK self2.t.u.levels self2.t.scope := by rw [ht2]; exact hok1
     obtain ⟨-, -, -, hxt, -⟩ := hbv _ _ _ _ _ _ hval1 hok2 (by rw [ht2, hc1.1]; exact hlw) (by rw [ht2, hc1.1]; exact hinst)
-    refine ⟨hK1.grow hok1 (by rw [← ht2]; exact hxt) (fun n hn => ?_) hr2 (by rw [hg2]) hd2, hmI⟩
+    refine ⟨hK1.grow hok1 (by rw [← ht2]; exact hxt) (fun n hn => ?_) hr2 (by rw [hg2]) hd2, hmI,
+      hr2.trans hK1.2.1, fun h0 => (congrArg parse.DepGraph.owner hg2).trans (hK1.2.2.2.2 h0)⟩
     refine declared_insert (a := self2) (b := { self2 with t := t1, env := e }) (by rw [he2]; exact hrows1) rfl hins n ?_
     exact (declared_congr hv2 he2).mpr hn
   · -- a checked row and its job
@@ -409,9 +456,11 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     cases Result.ok_injective hd1
     cases Result.ok_injective ha1
     have hins' := insert_arc_new hins
+    have hgo : self3.dep_graph.owner = self1.dep_graph.owner := by rw [hg3]; exact hdgo.trans (by rw [hg2])
     refine ⟨hK1.grow hok1 (by rw [ht3, ht2]; exact ArenaExtends.refl _) (fun n hn => ?_) (hr3.trans hr2)
-      (by rw [hg3]; exact hdgo.trans (by rw [hg2])) (hd3.trans hd2),
-      MapsKeep.trans (b := self3) ⟨rfl, rfl, rfl, rfl, by rw [hdf]⟩ (hm3.trans hmI)⟩
+      hgo (hd3.trans hd2),
+      MapsKeep.trans (b := self3) ⟨rfl, rfl, rfl, rfl, by rw [hdf]⟩ (hm3.trans hmI),
+      (hr3.trans hr2).trans hK1.2.1, fun h0 => hgo.trans (hK1.2.2.2.2 h0)⟩
     refine declared_insert (a := self3) (b := { self3 with env := e }) (by rw [he3, he2]; exact hrows1) rfl hins' n ?_
     exact (declared_congr (hv3.trans hv2) (he3.trans he2)).mpr hn
 
