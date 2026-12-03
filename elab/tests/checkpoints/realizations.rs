@@ -415,3 +415,13 @@ fn an_overlapping_match_s_realized_splitter_records_its_sparse_cases_on_reducibl
         ("CompPoly", include_str!("../fixtures/sparse_splitter_overlap_user.lean")),
     ]);
 }
+
+/// The splitter of a well-founded function's match with an equation hypothesis and an overlapping catch-all, realized
+/// for the imported function by a public theorem's `simp only`: its sparse `casesOn` is recorded reducible here.
+#[test]
+fn a_well_founded_match_s_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_wf_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_wf_user.lean")),
+    ]);
+}
