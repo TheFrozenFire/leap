@@ -82,7 +82,7 @@ pub(super) mod testing {
     use super::*;
     use lean_rt::interp::{Host, Rt};
     use lean_rt::obj::Any;
-    use lean_rt::view::{Array, Opt, Str};
+    use lean_rt::view::{Array, Str};
 
     /// A Core context whose recursion limit is `limit`, with Lean's empty options, its other fields empty.
     pub(in crate::elab::lean_meta) fn core_context<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, limit: usize) -> Obj<lean::CoreContext> {
@@ -92,7 +92,7 @@ pub(super) mod testing {
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
         let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
-            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
+            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
         Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), false, false)
     }
 
@@ -116,7 +116,7 @@ pub(super) mod testing {
         let z = || Obj::scalar(0);
         let caches = Obj::<lean::CoreCache>::new(empty_map(), empty_map());
         let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
-        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, messages, z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
+        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
         rt.new_ref(state)
     }
 }
