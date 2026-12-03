@@ -318,7 +318,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
       (∀ r ∈ recs.val, r.d.unsafe_ = false → DeclFacts input1.t input1.env r.d) ∧
       (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       header.names.val = inds.val.map (·.d.name) ∧ header.np.val < 2 ^ 32 ∧
-      input1 = { input with t := input1.t } ∧
+      input1 = { input with t := input1.t } ∧ input1.t.scope = input.t.scope ∧
       ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
       StoreOK input1.t.u.levels input1.t.scope ∧ LevelArenaWF input1.t.u.levels ∧ InstOK input1.t ∧
       EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
@@ -339,7 +339,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
     fun c hc => ⟨fun hu => (hC c hc).1.declFacts hT1 hV1 hnt1 hu, Nat.le_of_lt (hC c hc).2⟩,
     fun r hr hu => (hR r hr).declFacts hT1 hV1 hnt1 hu,
     fun r hr => ⟨by obtain ⟨_, _, hb⟩ := hR r hr; exact (base_decl_ok hb).2.1, (hR r hr).params_nodup⟩,
-    by simpa [vec_deref_val] using hnames, ?_, hinp1, hxN, hxL, hok1, hlw1, hinst1, by rw [hev]; exact hE1,
+    by simpa [vec_deref_val] using hnames, ?_, hinp1, hsc, hxN, hxL, hok1, hlw1, hinst1, by rw [hev]; exact hE1,
     by rw [hev]; exact hKI, by rw [hev, hck]; exact hstI.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hnt1,
     by rw [hev]; exact hpinA.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hT1, hV1⟩
   · rw [hev]
