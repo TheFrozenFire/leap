@@ -596,6 +596,12 @@ vm_resume() {
           3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;
           *) say "$id: checking its restored disk's hard links failed"; return 1 ;;
         esac
+        # A restore can leave files empty: in the clone, an empty ref or object file is never valid (a broken pack fails
+        # every push to the VM, and each job on it fails fast), so they go, and pushes send those objects again.
+        local emptied
+        emptied=$(vm_ssh_for 120 "$id" 'g=/home/agent/code/leap/.git; find $g/refs $g/objects -type f -size 0 -print -delete 2>/dev/null | wc -l') ||
+          { say "$id: checking its restored clone failed"; return 1; }
+        [ "${emptied:-0}" = 0 ] || say "$id: its restored clone had $emptied empty ref or object files; removed them"
         rm -f "$R/stopped/$id"
         lease_log resume "$id"
         return 0
