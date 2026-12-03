@@ -139,7 +139,7 @@ theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
       ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
   unfold DepClosed at hdc
   simp only [hrec, ↓reduceIte] at hdc
-  obtain ⟨h1, h2, h3, h0, h4, h5⟩ := dep_for_ok hid hwf hdc h
+  obtain ⟨h1, h2, h3, h0, h4, h5, -⟩ := dep_for_ok hid hwf hdc h
   refine ⟨h1, h2, h3, h0, ?_, h5⟩
   unfold DepClosed
   simp only [h0, hrec, h1, ↓reduceIte]
@@ -265,7 +265,7 @@ theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Optio
     obtain ⟨⟨r2, self1⟩, hd1, hs2⟩ := bind_eq_ok hs2
     cases r2
     case Err => cases Result.ok_injective hs2
-    obtain ⟨t1, e1, w1, rd1, dc1, fp1⟩ := dep_ok hwf hdc hd1
+    obtain ⟨t1, e1, w1, rd1, dc1, fp1, -⟩ := dep_ok hwf hdc hd1
     refine ⟨fp1, fun v hv n hr => ?_⟩
     rw [← hv1] at hv
     subst hv
@@ -277,7 +277,7 @@ theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Optio
     cases r4
     case Err => cases Result.ok_injective hs2
     have hT2 : self2.t = inp.t := ht2.1.trans t1
-    obtain ⟨-, -, -, -, -, fp2⟩ := dep_ok (by rw [hT2]; exact hwf) (dc1.tables ht2) hd2
+    obtain ⟨-, -, -, -, -, fp2, -⟩ := dep_ok (by rw [hT2]; exact hwf) (dc1.tables ht2) hd2
     rw [hT2] at fp2
     exact (declared_congr (ht2.2.2.1.trans w1) (ht2.2.1.trans e1)).mp (fp2 n hr)
 
