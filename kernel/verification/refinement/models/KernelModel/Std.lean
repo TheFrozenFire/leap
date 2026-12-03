@@ -179,7 +179,7 @@ def jsonNext (self : json.Elements) : Result (Option json.Value × json.Elements
   if self.next = self.end then .ok (none, self)
   else
     let index ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) self.array.doc.links self.next
-    let next ← self.next + 1#usize
+    let next := Usize.wrapping_add self.next 1#usize
     .ok (some {self.array with index}, {self with next})
 
 def jsonIterator : Iterator json.Elements json.Value := {next := jsonNext}

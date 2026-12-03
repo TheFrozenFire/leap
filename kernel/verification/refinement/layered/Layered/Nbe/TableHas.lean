@@ -81,16 +81,13 @@ theorem u32_list_zip_eq : ∀ (a b : List U32), a.length = b.length →
 theorem pack_val {a b : Std.U32} {k : Std.U64} (h : table.pack a b = ok k) :
     k.val = a.val * 2 ^ 32 + b.val := by
   unfold table.pack at h
-  have h32 : (32#i32 : Std.I32).toNat = 32 := rfl
-  have h32' : ((32#i32 : Std.I32) : Int) = 32 := rfl
-  simp only [lift, core.convert.num.FromU64U32.from, bind_ok, HShiftLeft.hShiftLeft,
-    UScalar.shiftLeft_IScalar, UScalar.shiftLeft, h32, h32', UScalarTy.numBits] at h
-  simp only [show (32 : Int) ≥ 0 by decide, show 32 < 64 by decide, ite_true, bind_ok] at h
+  simp only [lift, core.convert.num.FromU64U32.from, bind_ok] at h
   rw [← Result.ok_injective h]
   have ha := a.hBounds; have hb := b.hBounds
   simp only [UScalarTy.numBits, UScalar.val] at ha hb
   rw [UScalar.val_or]
-  simp only [UScalar.val]
+  change ((BitVec.setWidth 64 a.bv).shiftLeft 32).toNat |||
+    (BitVec.setWidth 64 b.bv).toNat = a.bv.toNat * 2 ^ 32 + b.bv.toNat
   have e1 : ((BitVec.setWidth 64 a.bv).shiftLeft 32).toNat = a.bv.toNat * 2 ^ 32 := by
     rw [BitVec.shiftLeft_eq, BitVec.toNat_shiftLeft, BitVec.toNat_setWidth,
       Nat.mod_eq_of_lt (by omega), Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega)]
@@ -107,7 +104,7 @@ theorem pack_inj {a b a' b' : Std.U32} (h : a.val * 2 ^ 32 + b.val = a'.val * 2 
   exact ⟨UScalar.eq_of_val_eq h2, UScalar.eq_of_val_eq h1⟩
 
 theorem memo_key_words_read (key : U64) : table.words key = ok (memoKeyWords key) := by
-  have shifted : (key >>> 32#i32) = ok (⟨key.bv >>> (32 : Nat)⟩ : U64) := rfl
+  have shifted : UScalar.wrapping_shr_IScalar key 32#i32 = (⟨key.bv >>> (32 : Nat)⟩ : U64) := rfl
   simp only [table.words, shifted, lift, bind_ok, memoKeyWords]
 
 theorem memo_key_words_inj {left right : U64}
@@ -310,17 +307,11 @@ theorem grow_loop0_has (old : List (table.Slot T)) :
 theorem grow_has {t t' : table.Table T} (h : table.Table.grow C D t = ok t') {k y}
     (hk : TableHas t' k y) : TableHas t k y := by
   unfold table.Table.grow at h
-  obtain ⟨n, -, h⟩ := bind_eq_ok h
-  obtain ⟨m, -, h⟩ := bind_eq_ok h
-  simp only [lift, bind_ok] at h
-  let size := core.cmp.impls.OrdUsize.max n m
+  simp only [lift, bind_ok, core.mem.replace] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
-  simp only [core.mem.replace] at h
-  obtain ⟨i3, -, h⟩ := bind_eq_ok h
-  obtain ⟨i4, -, h⟩ := bind_eq_ok h
-  obtain ⟨i5, -, h⟩ := bind_eq_ok h
-  obtain ⟨i6, -, h⟩ := bind_eq_ok h
-  obtain ⟨mask, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨iter, hi, h⟩ := bind_eq_ok h
   simp only [alloc.vec.IntoIteratorVec.into_iter] at hi
   cases Result.ok_injective hi
@@ -335,7 +326,7 @@ theorem grow_has {t t' : table.Table T} (h : table.Table.grow C D t = ok t') {k 
     exact table_slot_clone_key C call
   have occupied : memoKeyWords k ≠ table.EMPTY := fun empty =>
     hk.2 (memo_key_words_inj (empty.trans memo_key_words_empty.symm))
-  refine ⟨grow_loop0_has t.slots.val _ _ _ _ mask rfl (fun p hp => hp) ?_ h _ hk.1 occupied, hk.2⟩
+  refine ⟨grow_loop0_has t.slots.val _ _ _ _ _ rfl (fun p hp => hp) ?_ h _ hk.1 occupied, hk.2⟩
   intro p hp hpe
   exact absurd (hv' p hp) hpe
 
