@@ -258,3 +258,10 @@ fn extra_mod_uses_of_tactic_shapes() {
         ("CompPoly", include_str!("../fixtures/extra_mod_uses_tactic_shapes.lean")),
     ]);
 }
+
+/// SplitIf's simprocs that an equation proof applies inside its realization record no extra module use: the
+/// realization keeps them (`Kernel.Model.BigUint`'s `rw [digits]`).
+#[test]
+fn extra_mod_uses_of_an_equation_proof_s_split_if_stay_in_its_realization() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_equation_simp_if.lean"))]);
+}
