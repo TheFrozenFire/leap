@@ -257,7 +257,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
           omega
         have K1 : InstallKeeps inp a
             ({ inp with dep_graph := { inp.dep_graph with stamp := sv, in_deg := iv, out_deg := ov } } : parse.Input) :=
-          K0.tables ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ (DepTablesEq.refl _)
+          K0.tables ⟨rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩ (DepTablesEq.refl _)
         have K2 := K1.dep_for hji hrec hwf hwa hx hty hd1
         obtain ⟨⟨r3, sB⟩, hu1, hs2⟩ := bind_eq_ok hs2
         cases r3

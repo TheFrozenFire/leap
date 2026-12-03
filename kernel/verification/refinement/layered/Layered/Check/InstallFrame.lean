@@ -20,17 +20,18 @@ def InputOuterEq (a b : parse.Input) : Prop :=
   a.jobs = b.jobs ∧ a.pending = b.pending ∧ a.pending_batch = b.pending_batch ∧
   a.stores = b.stores ∧ a.views = b.views ∧ a.transaction = b.transaction ∧
   a.transaction_failed = b.transaction_failed ∧ a.context = b.context ∧
-  a.generations = b.generations
+  a.generations = b.generations ∧ a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs
 
 theorem InputOuterEq.refl (a : parse.Input) : InputOuterEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem InputOuterEq.trans {a b c : parse.Input}
     (h1 : InputOuterEq a b) (h2 : InputOuterEq b c) : InputOuterEq a c :=
   ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.1.trans h2.2.2.2.1,
    h1.2.2.2.2.1.trans h2.2.2.2.2.1, h1.2.2.2.2.2.1.trans h2.2.2.2.2.2.1,
    h1.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.2.1,
-   h1.2.2.2.2.2.2.2.2.trans h2.2.2.2.2.2.2.2.2⟩
+   h1.2.2.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.2.2.2.1,
+   h1.2.2.2.2.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.2.2.2.2.1, h1.2.2.2.2.2.2.2.2.2.2.2.trans h2.2.2.2.2.2.2.2.2.2.2.2⟩
 
 /-- Core fields of `parse.Input` untouched by dependency/scope/fingerprint passes inside `parse.Input.install`. -/
 def InputInstallCoreEq (a b : parse.Input) : Prop :=

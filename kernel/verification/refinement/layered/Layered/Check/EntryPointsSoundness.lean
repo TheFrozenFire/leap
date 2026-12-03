@@ -5662,8 +5662,8 @@ theorem input_install_safe_ok
                     by
                       dsimp only [inpMid]
                       rcases hgenStep3 with ⟨hc3, hg3⟩ | ⟨hlt3, hcg3, hres3, heag3, hand3⟩
-                      · exact Or.inl ⟨hc3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.1, hg3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.2⟩
-                      · refine Or.inr ⟨by rw [← hCore20.2.2.2.2.2.2.2.2.2.2.2.2]; exact hlt3, hcg3, fun text n hres => ?_, ?_, ?_⟩
+                      · exact Or.inl ⟨hc3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.1, hg3.trans hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
+                      · refine Or.inr ⟨by rw [← hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlt3, hcg3, fun text n hres => ?_, ?_, ?_⟩
                         · unfold nameGet
                           rw [he4NM]
                           apply hres3 text n
@@ -6921,7 +6921,8 @@ private theorem with_saved_decls_outer_eq {T T1 : Type}
     (hcall : ∀ s0 s1 r1, inst.call_once f s0 = Result.ok (r1, s1) →
       s1.jobs = s0.jobs ∧ s1.pending = s0.pending ∧ s1.pending_batch = s0.pending_batch ∧
       s1.stores = s0.stores ∧ s1.views = s0.views ∧ s1.transaction = s0.transaction ∧
-      s1.context = s0.context ∧ s1.generations = s0.generations)
+      s1.context = s0.context ∧ s1.generations = s0.generations ∧ s1.names = s0.names ∧ s1.levels = s0.levels ∧
+      s1.exprs = s0.exprs)
     (hs : parse.Input.with_saved_decls inst s f = Result.ok (r0, s')) :
     InputOuterEq s' s := by
   have hGuarded : ∀ (s0 s1 : parse.Input) (r1),
@@ -7679,7 +7680,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, htEq, hevEq,
       hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
       hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htfOut, hCtxEq,
-      hgenEq.trans hO.2.2.2.2.2.2.2.2, hstOut, ?_⟩
+      hgenEq.trans hO.2.2.2.2.2.2.2.2.1, hstOut, ?_⟩
     intro g G W hstW hgkmW hauthW
     obtain ⟨⟨hE1', hok1', hlw1', hinst1', hxN', hxL', hxLc'⟩, hMeta⟩ :=
       hPost g G hstW hgkmW hauthW
@@ -8183,7 +8184,7 @@ theorem inductive_declare_entry_sound
     exact ⟨inp1, hadd, hfp, htEq, hevEq,
       hjb.trans hO.1, hpd.trans hO.2.1, hpb.trans hO.2.2.1, hst.trans hO.2.2.2.1,
       hvw.trans hO.2.2.2.2.1, htr.trans hO.2.2.2.2.2.1, htfOut, hCtxEq,
-      hgenEq.trans hO.2.2.2.2.2.2.2.2,
+      hgenEq.trans hO.2.2.2.2.2.2.2.2.1,
       hstOut, hDeadCtx, hKOut1,
       inductive_add_typed_metalean_sound nativeAuthorizedFrame hNP hRA hbv authorizedMono hccr hNR
         hokI hlwI hinstI hELive hKI hstI hntI hSafeBlock hadd hKOut1
