@@ -560,3 +560,10 @@ fn dsimp_assigned_mvars_are_no_progress() {
 fn size_of_fields_in_exported_view() {
     check_project(&[("CompPoly", include_str!("../fixtures/size_of_fields_in_exported_view.lean"))]);
 }
+
+/// A postponed term and a tactic block resume in their metavariable's local context (`mvarId.withContext`), not the one
+/// they were postponed in: `grw`'s rule matching under a binder extends it with the bound variable.
+#[test]
+fn grw_postponed_rule_resumes_in_its_mvar_context() {
+    check_project(&[("CompPoly", include_str!("../fixtures/grw_postponed_rule_context.lean"))]);
+}

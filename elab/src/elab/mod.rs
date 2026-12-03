@@ -300,9 +300,11 @@ pub enum SynthKind {
     /// `.coe header? expectedType e f? mkErrorMsg?`: the error header (empty for none), the application whose argument
     /// `e` is (for "Application type mismatch"), and `calc`'s message for its endpoints.
     Coe { e: Expr, expected: Expr, header: String, f: Option<Expr>, calc: Option<calc::Endpoints> },
-    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
-    /// A tactic's saved term reader and the conditions under which it is ready to run.
-    Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
+    /// A postponed term, resumed in its metavariable's local context (`resumePostponed`'s `mvarId.withContext`).
+    Postponed { stx: Syntax, context: std::rc::Rc<SavedTermContext> },
+    /// A tactic's saved term reader and the conditions under which it is ready to run, in its metavariable's local
+    /// context (`runTactic`'s `mvarId.withContext`).
+    Tactic { stx: Syntax, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
 }
 
 /// The lexical context of a term or tactic resumed by synthetic metavariable synthesis.
@@ -1417,7 +1419,7 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, context, kind, delay_on_mvars } => {
+            SynthKind::Tactic { stx, context, kind, delay_on_mvars } => {
                 if self.m.is_assigned(id) {
                     return Ok(true);
                 }
@@ -1431,12 +1433,12 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
+                self.run_saved_tactic(id, &stx, &context, kind)?;
                 Ok(true)
             }
-            SynthKind::Postponed { stx, lctx, context } => {
+            SynthKind::Postponed { stx, context } => {
                 let s = self.save_elab();
-                let r = self.with_saved_term_context(&context, lctx, |me| me.with_ref(&stx, |me| {
+                let r = self.with_saved_term_context(&context, id, |me| me.with_ref(&stx, |me| {
                     let expected = me.m.mdecl(id).ty;
                     let expected = me.m.instantiate_mvars(expected);
                     me.with_info_hole(id, |me| {
@@ -1570,8 +1572,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
-        self.with_saved_term_context(context, lctx, |me| {
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
+        self.with_saved_term_context(context, id, |me| {
             let auto_bound = me.auto_bound.take();
             let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.run_tactic(id, stx, kind)));
             me.auto_bound = auto_bound;
@@ -1583,9 +1585,9 @@ impl<C: Core> Elab<C> {
     fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
         for mut id in self.m.collect_mvars(e) {
             while let Some(delayed) = self.m.delayed(id) { id = delayed.pending; }
-            if let Some(SynthKind::Tactic { stx, lctx, context, kind, .. }) = self.synth.get(&id).cloned() {
+            if let Some(SynthKind::Tactic { stx, context, kind, .. }) = self.synth.get(&id).cloned() {
                 if !self.m.is_assigned(id) {
-                    self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
+                    self.run_saved_tactic(id, &stx, &context, kind)?;
                 }
                 self.synth.remove(&id);
             }
@@ -2079,12 +2081,12 @@ impl<C: Core> Elab<C> {
         };
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, self.postponed_term(stx.clone(), self.m.lctx()));
+        self.register(id, self.postponed_term(stx.clone()));
         Ok(mv)
     }
 
-    fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
-        SynthKind::Postponed { stx, lctx, context: std::rc::Rc::new(self.save_term_context()) }
+    fn postponed_term(&self, stx: Syntax) -> SynthKind {
+        SynthKind::Postponed { stx, context: std::rc::Rc::new(self.save_term_context()) }
     }
 
     fn save_term_context(&self) -> SavedTermContext {
@@ -2100,8 +2102,10 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn with_saved_term_context<T>(&mut self, context: &SavedTermContext, lctx: Ctx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// `f` resuming synthetic metavariable `id`: in its local context and the saved term context.
+    fn with_saved_term_context<T>(&mut self, context: &SavedTermContext, id: u32, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let outer = self.m.lctx();
+        let lctx = self.m.mdecl(id).lctx;
         self.m.set_lctx(lctx);
         let opens = std::mem::replace(&mut self.scope.opens, context.opens.clone());
         let scope_options = std::mem::replace(&mut self.scope.options, context.scope_options.clone());

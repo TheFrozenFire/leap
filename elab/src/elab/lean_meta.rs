@@ -2363,7 +2363,6 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
-        let lctx = e.m.mdecl(id).lctx;
         let mut reference = None;
         let kind = match unsafe { tag(p) } {
             0 => {
@@ -2400,12 +2399,12 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 };
                 let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
+                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
                 let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
-                crate::elab::SynthKind::Postponed { stx, lctx, context }
+                crate::elab::SynthKind::Postponed { stx, context }
             }
         };
         let elab = rt.elab();
