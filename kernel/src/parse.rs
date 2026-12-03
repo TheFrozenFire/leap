@@ -1312,7 +1312,7 @@ impl Input {
                 self.check_uninterpreted_expr(value, &d.params, scope, rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
         } else if self.recording_deps {
-            let job_idx = self.jobs.len() as u32;
+            let job_idx = self.next_job_index();
             if self.dep_graph.in_deg.len() <= job_idx as usize {
                 self.dep_graph.in_deg.resize(job_idx as usize + 1, 0);
                 self.dep_graph.out_deg.resize(job_idx as usize + 1, 0);
@@ -1350,7 +1350,7 @@ impl Input {
             self.count += 1;
             return Ok(());
         }
-        let job_idx = self.jobs.len() as u32;
+        let job_idx = self.next_job_index();
         if self.recording_deps {
             let name_idx = d.name as usize;
             if self.dep_graph.name_to_job.len() <= name_idx {
@@ -1697,6 +1697,11 @@ impl Input {
         let result = self.check_dependencies_loop(&mut todo);
         self.dep_todo = todo;
         result
+    }
+    /// The index the next queued job takes, below the owner markers `CHECKED_UNOWNED` and `NON_JOB_OWNER`.
+    fn next_job_index(&self) -> u32 {
+        assert!(self.jobs.len() < CHECKED_UNOWNED as usize, "too many queued jobs");
+        self.jobs.len() as u32
     }
     /// Check dependencies while recording job ownership and dependency edges
     /// in a single pass during whole-stream import.
@@ -2330,6 +2335,7 @@ fn level_mask_of(levels: &crate::arena::Arena<Univ>, masks: &mut NodeMemo<Option
 /// pages of the nodes their declarations reach, not the store's.
 fn reorder_jobs(jobs: &[Job], t: &Terms) -> Vec<usize> {
     let n = jobs.len();
+    assert!(n < CHECKED_UNOWNED as usize, "too many queued jobs");
     let mut name_to_job: FxHashMap<Name, u32> = FxHashMap::default();
     for (i, job) in jobs.iter().enumerate() {
         name_to_job.insert(job.decl.name, i as u32);
@@ -4550,6 +4556,7 @@ mod query;
 pub(crate) mod pages;
 #[path = "parse/checkers.rs"]
 mod checkers;
+pub use checkers::{bind as bind_checkers, pool as checker_pool, Pool as CheckerPool};
 pub use transaction::Checkpoint;
 pub(crate) use views::COPY;
 #[cfg(test)]

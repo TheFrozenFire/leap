@@ -614,6 +614,7 @@ impl Input {
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
     pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
+        self.transaction_ready()?;
         if self.root {
             return Err("an import root's input enters its view with enter_root_view".into());
         }
@@ -808,7 +809,7 @@ impl Input {
                 names[i] = self.spelling(text);
             }
             if self.context_reset || !self.context.resolves_as(&names) {
-                self.generations += 1;
+                self.generations = self.generations.checked_add(1).expect("spelling context generation overflow");
                 self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
             }
             self.context_source = source;

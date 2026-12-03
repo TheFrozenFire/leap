@@ -2695,7 +2695,7 @@ impl<C: Core> Elab<C> {
                     let (origin, inv, proof, perm, rfl, erased) = {
                         let s = self.m.simp_set(set).expect("the set");
                         let t = s.thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, s.erased(t.origin, t.inv))
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, self.with_simp_scope(|scope| s.erased(t.origin, t.inv, scope)))
                     };
                     let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, false, LocalProof::Const(proof));

@@ -350,7 +350,8 @@ pub fn lake_olean(name: &str, file: &Path) -> Option<PathBuf> {
 
 /// Whether the trace beside module `name`'s `.olean` (`olean`), of source `file`, records its source as it is now: the
 /// input naming the source has its Lake hash (`verified::lake_hash` of its text, its line endings Lake's). A trace
-/// naming no source is left to Lake's check.
+/// naming no source (one `lake exe cache get` fetched records its outputs and dependency hash alone) is left to Lake's
+/// check.
 pub fn source_traced(name: &str, file: &Path, olean: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(olean.with_extension("trace")) else { return false };
     let Ok(trace) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
