@@ -207,6 +207,49 @@ private theorem nameTablesOK_of_cells_eq {ev ev' : env.Environment}
       obtain ⟨d, hd, h0⟩ := hdisp i k hpos hc
       exact ⟨d, (hKD k).trans hd, by rw [hcn']; exact h0⟩⟩
 
+theorem flushNameTablesOK_of_cells_eq {ev ev' : env.Environment}
+    (hnt : FlushNameTablesOK ev)
+    (hm : ev'.name_map = ev.name_map)
+    (hwn' : InMemoryArenaWF ev'.names) (hwk' : InMemoryArenaWF ev'.name_keys)
+    (hln' : arenaLen ev'.names = arenaLen ev.names)
+    (hlk' : arenaLen ev'.name_keys = arenaLen ev.name_keys)
+    (hcn' : ∀ k, arenaCell ev'.names k = arenaCell ev.names k)
+    (hck' : ∀ k, arenaCell ev'.name_keys k = arenaCell ev.name_keys k) :
+    FlushNameTablesOK ev' := by
+  obtain ⟨hwn, hwk, hlen, hroot, hempty, hng, hdisp⟩ := hnt
+  have hNG : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
+  have hIdxN : ∀ i : Usize,
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i := by
+    intro i
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+    have h1 : verified_arena.Arena.try_get ev'.names i = Result.ok (arenaCell ev'.names i.val) := by
+      rw [arena_try_get_eq_append i hwn', arenaCell_eq_append hwn']
+    have h2 : verified_arena.Arena.try_get ev.names i = Result.ok (arenaCell ev.names i.val) := by
+      rw [arena_try_get_eq_append i hwn, arenaCell_eq_append hwn]
+    unfold verified_arena.Arena.try_get at h1 h2
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h1 h2 ⊢
+    rw [h1, h2, hcn']
+  have hJD : ∀ pre a, joinDisplay ev' pre a = joinDisplay ev pre a := by
+    intro pre a
+    unfold joinDisplay
+    by_cases hp : pre = 0#u32
+    · simp [hp]
+    · simp only [hp, ↓reduceIte]
+      have hcast : ∀ i1 : Usize,
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev'.names i1 =
+          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names i1 := hIdxN
+      congr 1; funext i1; rw [hcast i1]
+  have hKD : ∀ k, keyDisplay ev' k = keyDisplay ev k := by
+    intro k; cases k <;> simp only [keyDisplay, hJD]
+  refine ⟨hwn', hwk', by rw [hln', hlk']; exact hlen,
+    by rw [hck']; exact hroot, by rw [hcn']; exact hempty,
+    fun q n hq => by rw [hcn']; exact hng q n (hNG q ▸ hq),
+    fun i k hpos hc => by
+      rw [hck'] at hc
+      obtain ⟨d, hd, h0⟩ := hdisp i k hpos hc
+      exact ⟨d, (hKD k).trans hd, by rw [hcn']; exact h0⟩⟩
+
 private theorem envOK_of_cells_eq {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hE : EnvOK t ev ctx rows)
@@ -2410,7 +2453,7 @@ theorem snapshot_for_checking_framing {ev ev' : env.Environment}
 
 /-- `env.Environment.retire_snapshot` preserves `decls`, `name_map`, `name_intern`,
 `checking_cache`, `InMemoryArenaWF`, `arenaLen`, `arenaCell names`, `arenaCell name_keys`,
-and `NameTablesOK`. -/
+and `FlushNameTablesOK`. -/
 theorem retire_snapshot_framing {ev ev' : env.Environment} {lease : env.SnapshotLease}
     (h : env.Environment.retire_snapshot ev lease = Result.ok ev') :
     ev'.decls = ev.decls ∧
@@ -2526,7 +2569,7 @@ private theorem settle_batch_loop_terms_stores (batch : Option parse.PendingBatc
 
 /-- **Full physical framing of `parse.Input.finish` (both `pending_batch = none` and `some pb`):**
 frames `t` (`StoreOK`, `LevelArenaWF`, `InstOK`, `arenaLen`, all `arenaCell`s via `terms_retire_ok`),
-`env` (`decls`, `name_map`, `name_intern`, `checking_cache`, `NameTablesOK`, `EnvOK` via
+`env` (`decls`, `name_map`, `name_intern`, `checking_cache`, `FlushNameTablesOK`, `EnvOK` via
 `retire_snapshot_framing`), `context`, `checks`, `views`, `transaction`, `transaction_failed`, and
 tracks every store returned to `inp'.stores`. -/
 theorem finish_framing
@@ -2535,7 +2578,7 @@ theorem finish_framing
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
+    (hinst : InstOK inp.t) (hnt : FlushNameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows)
     (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :
     inp'.pending.val = [] ∧
     inp'.pending_batch = none ∧
@@ -2560,7 +2603,7 @@ theorem finish_framing
     inp'.env.checking_cache = inp.env.checking_cache ∧
     (∀ k, arenaCell inp'.env.names k = arenaCell inp.env.names k) ∧
     (∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) ∧
-    NameTablesOK inp'.env ∧
+    FlushNameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env ctx rows ∧
     (∀ s ∈ inp'.stores.val, s ∈ inp.stores.val ∨
       ∃ d ∈ inp.pending.val, ∃ lr pan cov,
@@ -2656,7 +2699,7 @@ theorem finish_framing
         ⟨by rw [hnb]; exact hnt.1.unpacked, by rw [hnb]; exact hnt.1.baseLen, by rw [hlnE]; exact hnt.1.bounded⟩
       have hwk' : InMemoryArenaWF eRet.name_keys :=
         ⟨by rw [hkb]; exact hnt.2.1.unpacked, by rw [hkb]; exact hnt.2.1.baseLen, by rw [hlkE]; exact hnt.2.1.bounded⟩
-      have hnt' := nameTablesOK_of_cells_eq hnt hnm hni hwn' hwk' hlnE hlkE hcnE hckE
+      have hnt' := flushNameTablesOK_of_cells_eq hnt hnm hwn' hwk' hlnE hlkE hcnE hckE
       have hE' := envOK_of_cells_eq hE hdecls hnm hcc hwn' hlnE hcnE hcn1 hll1
       exact ⟨hv1_iter.1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hok1, hlw1, hinst1, hln1, hll1,
         hcn1, hcm1, hcl1, hdecls, hnm, hni, hcc, hcnE, hckE, hnt', hE', hst1⟩
@@ -2789,7 +2832,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
 /-- **Direct `parse.Input.submit_jobs` soundness (zero `submitBatchLaws` — uses ONLY `poolRunAndWaitLaw`):**
 when `submit_jobs` returns `.Ok ()`, it clears `jobs`, installs `pending_batch = some pb` with
 `pb.jobs.val = inp.jobs.val`, exports the frozen `tBase` (`tail = []`), preserves `decls`/`name_map`/
-`checking_cache`/`NameTablesOK`/`EnvOK`/`arenaCell` on BOTH `pb.env` and `inp'`, and attributes
+`checking_cache`/`FlushNameTablesOK`/`EnvOK`/`arenaCell` on BOTH `pb.env` and `inp'`, and attributes
 EVERY dispatched worker handle `d ∈ inp'.pending.val` directly to `parse.worker_entry` on a
 private-forked `terms` sharing `tBase`'s `.base` arenas and a valid `st` from the store pool. -/
 theorem submit_jobs_ok
@@ -2806,7 +2849,7 @@ theorem submit_jobs_ok
     (Pstore : nbe.Store → Prop) (hDefStore : ∀ s, nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s → Pstore s)
     (hPs : ∀ s ∈ inp.stores.val, Pstore s)
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
-    (hnt : NameTablesOK inp.env)
+    (hnt : FlushNameTablesOK inp.env)
     (h : parse.Input.submit_jobs inp store_budget = Result.ok (.Ok (), inp')) :
     ∃ (pb : parse.PendingBatch) (tBase : term.Terms),
       inp'.pending_batch = some pb ∧
@@ -2824,7 +2867,7 @@ theorem submit_jobs_ok
       inp'.env.checking_cache = inp.env.checking_cache ∧
       (∀ k, arenaCell inp'.env.names k = arenaCell inp.env.names k) ∧
       (∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) ∧
-      NameTablesOK inp'.env ∧
+      FlushNameTablesOK inp'.env ∧
       (∀ (ctx : synthetic.Context) (rows : U32 → Option env.Decl),
         EnvOK inp.t inp.env ctx rows → EnvOK inp'.t inp'.env ctx rows) ∧
       inp'.views = inp.views ∧
@@ -2901,8 +2944,8 @@ theorem submit_jobs_ok
     obtain ⟨heD, heNM, heNI, heCC, heNWF, heKWF, heLenN, heLenK, heNames, heKeys,
       h1D, h1NM, _, _, _, _, h1Names, h1Keys, h1EnvOK⟩ :=
       snapshot_for_checking_framing hnt.1 hnt.2.1 hArcGetMut hSnap
-    have hntSnap : NameTablesOK eSnap :=
-      nameTablesOK_of_cells_eq hnt heNM heNI heNWF heKWF heLenN heLenK heNames heKeys
+    have hntSnap : FlushNameTablesOK eSnap :=
+      flushNameTablesOK_of_cells_eq hnt heNM heNWF heKWF heLenN heLenK heNames heKeys
     let pb : parse.PendingBatch :=
       { snapshot := snap, jobs := vJobs, env := env1, order := order,
         reordered := decide (alloc.vec.Vec.len vJobs ≥ parse.REORDER_MIN_JOBS),
@@ -3581,14 +3624,14 @@ def MapFields (a b : parse.Input) : Prop :=
 
 /-- **Ok-path frame for `parse.Input.finish`:** settling the pending batch keeps the dependency tables, the
 ingest index maps and the open mutual block, every node/level/name/name-key arena cell, `StoreOK`/`LevelArenaWF`/
-`InstOK`/`NameTablesOK`, and `env.decls`/`name_map`/`name_intern`/`checking_cache`. -/
+`InstOK`/`FlushNameTablesOK`, and `env.decls`/`name_map`/`name_intern`/`checking_cache`. -/
 theorem finish_dep_frame
     (hMapErrOk : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {a b : parse.Input}
     (hokA : StoreOK a.t.u.levels a.t.scope) (hlwA : LevelArenaWF a.t.u.levels) (hinstA : InstOK a.t)
-    (hntA : NameTablesOK a.env) (hfin : parse.Input.finish a = Result.ok (.Ok (), b)) :
+    (hntA : FlushNameTablesOK a.env) (hfin : parse.Input.finish a = Result.ok (.Ok (), b)) :
     DepFields b a ∧ MapFields b a ∧
       StoreOK b.t.u.levels b.t.scope ∧ LevelArenaWF b.t.u.levels ∧ InstOK b.t ∧
       (∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k) ∧
@@ -3597,7 +3640,7 @@ theorem finish_dep_frame
       b.env.name_intern = a.env.name_intern ∧ b.env.checking_cache = a.env.checking_cache ∧
       (∀ k, arenaCell b.env.names k = arenaCell a.env.names k) ∧
       (∀ k, arenaCell b.env.name_keys k = arenaCell a.env.name_keys k) ∧
-      NameTablesOK b.env := by
+      FlushNameTablesOK b.env := by
   unfold parse.Input.finish at hfin
   simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at hfin
   obtain ⟨⟨r, self1⟩, hset, hfin⟩ := bind_eq_ok hfin
@@ -3670,7 +3713,7 @@ theorem finish_dep_frame
         ⟨by rw [hnb]; exact hntA.1.unpacked, by rw [hnb]; exact hntA.1.baseLen, by rw [hlnE]; exact hntA.1.bounded⟩
       have hwk' : InMemoryArenaWF eRet.name_keys :=
         ⟨by rw [hkb]; exact hntA.2.1.unpacked, by rw [hkb]; exact hntA.2.1.baseLen, by rw [hlkE]; exact hntA.2.1.bounded⟩
-      have hnt' := nameTablesOK_of_cells_eq hntA hnm hni hwn' hwk' hlnE hlkE hcnE hckE
+      have hnt' := flushNameTablesOK_of_cells_eq hntA hnm hwn' hwk' hlnE hlkE hcnE hckE
       exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, hok1, hlw1, hinst1, hcn1, hcl1,
         hdecls, hnm, hni, hcc, hcnE, hckE, hnt'⟩
 
@@ -3680,7 +3723,7 @@ theorem finish_dep_frame
 on `.Ok ()`, `parse.Input.submit` preserves `views`, `recording_deps`, `dependencies`, keeps
 `dep_graph.owner` either unchanged (when `jobs` was empty) or reset to `[]` (when `submit_jobs`
 took `dep_graph`), preserves every node/level/name/name-key arena cell, `StoreOK`/`LevelArenaWF`/
-`InstOK`/`NameTablesOK`, `env.decls`/`name_map`/`name_intern`/`checking_cache`, and every declared
+`InstOK`/`FlushNameTablesOK`, `env.decls`/`name_map`/`name_intern`/`checking_cache`, and every declared
 dependency visible via `parse.views.Input.get_dependency`. -/
 theorem submit_dep_frame
     (hMapErrOk : ∀ r t t',
@@ -3692,7 +3735,7 @@ theorem submit_dep_frame
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     {inp inp' : parse.Input} {store_budget : Usize}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
+    (hinst : InstOK inp.t) (hnt : FlushNameTablesOK inp.env)
     (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
     MapFields inp' inp ∧ inp'.views = inp.views ∧ inp'.recording_deps = inp.recording_deps ∧
     inp'.dependencies = inp.dependencies ∧
@@ -3704,7 +3747,7 @@ theorem submit_dep_frame
     inp'.env.name_intern = inp.env.name_intern ∧ inp'.env.checking_cache = inp.env.checking_cache ∧
     (∀ k, arenaCell inp'.env.names k = arenaCell inp.env.names k) ∧
     (∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) ∧
-    NameTablesOK inp'.env ∧
+    FlushNameTablesOK inp'.env ∧
     (∀ n d, parse.views.Input.get_dependency inp n = Result.ok (.Ok d) →
       parse.views.Input.get_dependency inp' n = Result.ok (.Ok d)) := by
   obtain ⟨inp1, hfin, _, _, _, hbr⟩ := submit_ok (fun r t t' hm => (hMapErrOk r t t' hm).1) h
@@ -3742,7 +3785,7 @@ theorem submit_dep_frame
     obtain ⟨⟨⟨_, _⟩, eSnap⟩, hSnap, hsub⟩ := bind_eq_ok hsub
     obtain ⟨hdS, hnmS, hniS, hccS, hwnS, hwkS, hlnS, hlkS, hcnES, hckES, _⟩ :=
       snapshot_for_checking_framing hnt1.1 hnt1.2.1 hArcGetMut hSnap
-    have hntS := nameTablesOK_of_cells_eq hnt1 hnmS hniS hwnS hwkS hlnS hlkS hcnES hckES
+    have hntS := flushNameTablesOK_of_cells_eq hnt1 hnmS hwnS hwkS hlnS hlkS hcnES hckES
     obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
     obtain ⟨_, _, hsub⟩ := bind_eq_ok hsub
     obtain ⟨⟨self1, dispRes⟩, hD, hsub⟩ := bind_eq_ok hsub
@@ -4245,7 +4288,7 @@ composes `flush_ok`, `finish_framing`, `submit_jobs_ok`, `batchWorkerInv_of_fork
 `batchWorkerInv_step` (with `terms_rewind_private_at_base` + `check_one_metalean_sound`),
 `finish_batch_metalean_sound`, `worker_entry_store_ok`, and `retire_snapshot_framing` inside a
 single `parse.Input.flush` call. When `inp.pending_batch = none`, `flush` drains `inp'` with full
-physical invariants (`StoreOK`, `LevelArenaWF`, `InstOK`, `NameTablesOK`, `EnvOK`, `jobs = []`,
+physical invariants (`StoreOK`, `LevelArenaWF`, `InstOK`, `FlushNameTablesOK`, `EnvOK`, `jobs = []`,
 `pending = []`, `pending_batch = none`, `StorePoolEntryOK` on `inp'.stores`, `views`, `transaction`,
 `transaction_failed = false`, `context`, `generations`, `checks`, all `arenaCell`s) AND yields
 `DeclMetaleanSound` on `inp'` for EVERY job in `inp.jobs.val`. -/
@@ -4270,7 +4313,7 @@ theorem flush_metalean_sound
     {gOf : synthetic.Context → GenContextC}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t)
-    (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env inp.context rows)
+    (hnt : FlushNameTablesOK inp.env) (hE : EnvOK inp.t inp.env inp.context rows)
     (hNoPb : inp.pending_batch = none)
     (hStores : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s)
     (hJobsSafe : ∀ job ∈ inp.jobs.val, job.decl.unsafe_ = false)
@@ -4319,7 +4362,7 @@ theorem flush_metalean_sound
     inp'.env.checking_cache = inp.env.checking_cache ∧
     (∀ k, arenaCell inp'.env.names k = arenaCell inp.env.names k) ∧
     (∀ k, arenaCell inp'.env.name_keys k = arenaCell inp.env.name_keys k) ∧
-    NameTablesOK inp'.env ∧
+    FlushNameTablesOK inp'.env ∧
     EnvOK inp'.t inp'.env inp'.context rows ∧
     (∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows s) ∧
     ∀ idx : Nat, (hidx : idx < inp.jobs.val.length) →
@@ -11407,9 +11450,9 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst',
-        hcn', _, hcl', _, _, _, _, hcnE', hckE', hnt', hE', hStores', _⟩ :=
+        hcn', _, hcl', _, _, hni', _, hcnE', hckE', hntF', hE', hStores', _⟩ :=
         flush_metalean_sound (gOf := fun _ => T.g) hPool hCatch hArcGetMut hMapErrOk
-          hok hlw hinst hnt hE hNoPb hStores
+          hok hlw hinst hnt.flush hE hNoPb hStores
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
@@ -11417,6 +11460,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj) hRust
+      have hnt' : NameTablesOK inp'.env := NameTablesOK.of_flush hntF' hnt hni' hckE'
       have hWEq : staticWorld inp'.t inp'.env inp'.context inp'.context.known =
           staticWorld inp.t inp.env inp.context inp.context.known := by
         rw [hctx']
@@ -11465,15 +11509,16 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst',
-        hcn', _, hcl', _, _, _, _, hcnE', hckE', hnt', hE', hStores', hJobsSoundIdx⟩ :=
+        hcn', _, hcl', _, _, hni', _, hcnE', hckE', hntF', hE', hStores', hJobsSoundIdx⟩ :=
         flush_metalean_sound (gOf := gOf) hPool hCatch hArcGetMut hMapErrOk
-          hok hlw hinst hnt hE hNoPb hStores
+          hok hlw hinst hnt.flush hE hNoPb hStores
           (fun j hj => (hJobsInv j hj).1)
           hJobsKindOrName
           (fun j hj => ⟨(hJobsInv j hj).2.2.2.1, (hJobsInv j hj).2.2.2.2.1, (hJobsInv j hj).2.2.2.2.2.1⟩)
           (fun j hj => (hJobsInv j hj).2.2.2.2.2.2.1)
           (fun j hj => (hJobsInv j hj).2.2.2.2.2.2.2)
           hJobsGenUniq hJobsWorld hRust
+      have hnt' : NameTablesOK inp'.env := NameTablesOK.of_flush hntF' hnt hni' hckE'
       have hWEq : staticWorld inp'.t inp'.env inp'.context inp'.context.known =
           staticWorld inp.t inp.env inp.context inp.context.known := by
         rw [hctx']
@@ -12205,7 +12250,7 @@ theorem m1_chain_new_level_node_declare_flush
   obtain ⟨_, _, hjb7Empty, _, _, _, _, hCtx76, _, _, _, _, _,
     hcn76, _, hcl76, _, _, _, _, hcnE76, hckE76, _, hE6', _, _⟩ :=
     flush_metalean_sound (gOf := fun _ => emptyGen) hPool hCatch hArcGetMut hMapErrOk
-      hok6 hlw6 hinst6 hnt6 hE6C hNoPb6 hStores6
+      hok6 hlw6 hinst6 hnt6.flush hE6C hNoPb6 hStores6
       (fun j hj => (hJobsInv6 j hj).1)
       (fun j hj => by rw [hjb6, List.mem_singleton] at hj; subst hj; exact .inl ⟨valIdx, hints, hd1k⟩)
       (fun j hj => ⟨(hJobsInv6 j hj).2.2.2.1, (hJobsInv6 j hj).2.2.2.2.1, (hJobsInv6 j hj).2.2.2.2.2.1⟩)

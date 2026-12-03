@@ -223,7 +223,7 @@ theorem flush_physCore
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
-    (hnt : NameTablesOK inp.env) (hP : PhysCore inp)
+    (hnt : FlushNameTablesOK inp.env) (hP : PhysCore inp)
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     PhysCore inp' ∧ inp'.clique = none := by
   obtain ⟨sb, i1, hsub, hfin, hcl⟩ := flush_steps h
@@ -439,12 +439,12 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
   | @flushEmpty inp inp' _ _ _ hArcGetMut hMapErrOk _ hRust =>
     dsimp only at hC₀ hC₁ hP ⊢
     obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
-    obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt hP hRust
+    obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt.flush hP hRust
     exact ⟨h1, fun _ => h2⟩
   | @flushBatch inp inp' _ _ _ _ hArcGetMut hMapErrOk _ _ _ hRust _ =>
     dsimp only at hC₀ hC₁ hP ⊢
     obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
-    obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt hP hRust
+    obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt.flush hP hRust
     exact ⟨h1, fun _ => h2⟩
   | @declareQuotType inp inp' sig T₀ hroot hFresh hRust hStoreAuth ηeq hEqBlock
       hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj

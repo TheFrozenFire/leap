@@ -555,11 +555,11 @@ theorem flush_derives_certs
   obtain ⟨htf0, htf', hjb', hpd', hpb', hvw', htr', hctx', hgen', hchk',
     hok', hlw', hinst', hcn', hcm', hcl', hdecls', hnm', hni', hcc', hcnE', hckE',
     hnt', hE', hStores', _⟩ :=
-    flush_metalean_sound hPool hCatch hArcGetMut hMapErrOk hok hlw hinst hnt hE hNoPb
+    flush_metalean_sound hPool hCatch hArcGetMut hMapErrOk hok hlw hinst hnt.flush hE hNoPb
       hStores hJobsSafe hJobsKindOrName hJobsDeadCtx hJobsDead hJobsEnv hJobsGenUniq hJobsWorld h
   refine ⟨htf0, htf', hjb', hpd', hpb', hvw', htr', hctx', hgen', hchk',
     hok', hlw', hinst', hcn', hcm', hcl', hdecls', hnm', hni', hcc', hcnE', hckE',
-    hnt', hE', hStores', ?_⟩
+    NameTablesOK.of_flush hnt' hnt hni' hckE', hE', hStores', ?_⟩
   let knOf : synthetic.Context → nbe.Known := fun c => c.known
   have hMapErr1 : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
@@ -567,7 +567,7 @@ theorem flush_derives_certs
   obtain ⟨_, _, _, _, _, _, _, _, inp1, inp2, hfin1, hMid, hfin2⟩ := flush_ok hMapErr1 h
   obtain ⟨_, _, hjb1, _, _, _, hctx1, _, _, hok1, hlw1, hinst1, _, hll1,
     hcn1, hcm1, hcl1, hdecls1, hnm1, _, hcc1, hcnE1, hckE1, hnt1, hE1, hst1⟩ :=
-    finish_framing hMapErrOk hok hlw hinst hnt hE hfin1
+    finish_framing hMapErrOk hok hlw hinst hnt.flush hE hfin1
   have hLenFromCells : ∀ {α : Type} {a b : verified_arena.Arena α},
       InMemoryArenaWF a → InMemoryArenaWF b → (∀ k, arenaCell b k = arenaCell a k) →
       arenaLen b = arenaLen a := by

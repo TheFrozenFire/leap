@@ -511,7 +511,7 @@ theorem submit_depClosed
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     {inp inp' : parse.Input} {store_budget : Usize}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : Leap.Refinement.Levels.LevelArenaWF inp.t.u.levels)
-    (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env) (hdc : DepClosed inp)
+    (hinst : InstOK inp.t) (hnt : FlushNameTablesOK inp.env) (hdc : DepClosed inp)
     (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
     DepClosed inp' ∧ ∀ N, MarksBelow inp N → MarksBelow inp' N := by
   obtain ⟨-, -, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
