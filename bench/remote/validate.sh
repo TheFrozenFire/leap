@@ -179,6 +179,7 @@ lane() {
       # A part's results reach the host as it completes, before complete.txt names it: the board (and the end-to-end
       # board, closure-board.py, whatever the other parts do) reads a completed part's results from the host only.
       [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
+      [ -n "$why" ] || [[ $part != files-* ]] || stamp_machine "$id" "${part#files-}"
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
       if [ -n "$why" ]; then
         # Its partial results never reach the board (a copy that failed partway left some on the host); on its first
@@ -197,18 +198,6 @@ lane() {
   done
   vm_ssh "$id" "rm -rf $out" || true
   # The wall times' machine, and stock's baselines measured on it, into the store.
-  local m f p
-  if m=$(machine "$id"); then
-    for f in "$out"/files/*/wall.json; do
-      [ -e "$f" ] && jq --arg m "$m" '.machine = $m' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    done
-    for f in "$out"/files/*.stock-wall.json; do
-      [ -e "$f" ] || continue
-      p=$(basename "$f" .stock-wall.json)
-      mkdir -p "$stock_store/$m"
-      jq --arg key "$(stock_key "$p")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$p.json"
-    done
-  fi
   native_objects_put "$id" /home/agent/validate/.native-marker
   # The lane's VM goes before its reruns lease theirs: each takes a validation VM other than this one, and a lane that
   # held its own meanwhile would wait on another lane's reruns, which wait on it.
@@ -221,6 +210,19 @@ lane() {
     (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &
   done
   wait
+}
+
+# stamp_machine ID PROJECT: the machine of VM ID (which ran PROJECT's file build) in its wall times, and stock's
+# baseline measured there into the store; each lane stamps only the parts it ran.
+stamp_machine() {
+  local m f
+  m=$(machine "$1") || return 0
+  f=$out/files/$2/wall.json
+  [ ! -e "$f" ] || { jq --arg m "$m" '.machine = $m' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } || return 0
+  f=$out/files/$2.stock-wall.json
+  [ -e "$f" ] || return 0
+  mkdir -p "$stock_store/$m"
+  jq --arg key "$(stock_key "$2")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$2.json" || true
 }
 
 # fetch_results ID: the results of the parts done on VM ID that validate-board.sh reads and keeps, and their logs, into OUT.
@@ -326,9 +328,9 @@ for prev in "$(dirname "$out")"/*; do
   [ "$prev" != "$out" ] && [ "$(cat "$prev/revision" 2>/dev/null)" = "$sha" ] && [ ! -e "$prev/passes.txt" ] || continue
   for part in $(cat "$prev/complete.txt" 2>/dev/null); do
     ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    grep -qx "shared data generation $SHARED_PINNED" "$prev/timing.txt" || continue
     if [[ $part = perf-* ]]; then
       grep -qx "performance-suite $perf_suite" "$prev/cpus.txt" || continue
-      grep -qx "shared data generation $SHARED_PINNED" "$prev/timing.txt" || continue
     fi
     for r in $(part_results "$part"); do
       src=$prev${r#"$out"}
