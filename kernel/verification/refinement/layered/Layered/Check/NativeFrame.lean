@@ -112,4 +112,103 @@ theorem level_frame (t' : term.Terms) (hwL' : InMemoryArenaWF t'.u.levels) :
 
 #print axioms level_frame
 
+/-- `Environment::same_name` and `native::same_name_modulo_copy`, named apart for their replays. -/
+noncomputable def sameNameReplay := env.Environment.same_name
+noncomputable def smcReplay := native.same_name_modulo_copy
+
+/-- `Environment::same_name` answers the same when the first environment's name keys grow. -/
+theorem same_name_frame {ev ev' other : env.Environment} (hw : InMemoryArenaWF ev.name_keys)
+    (hw' : InMemoryArenaWF ev'.name_keys) (hx : ArenaExtends ev.name_keys ev'.name_keys) :
+    ∀ (n m : U32) (r : Bool), env.Environment.same_name ev n other m = ok r →
+      sameNameReplay ev' n other m = ok r := by
+  partial_induct env.Environment.same_name
+  intro loop ih n m r h
+  unfold sameNameReplay
+  rw [env.Environment.same_name.eq_def]
+  dsimp only at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨nk, hnk, h⟩ := bind_eq_ok h
+  rw [index_ext hw hw' hx hnk, bind_ok]
+  obtain ⟨nk1, hnk1, h⟩ := bind_eq_ok h
+  rw [hnk1, bind_ok]
+  cases nk <;> cases nk1 <;> simp only at h ⊢ <;> try exact h
+  all_goals
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    rw [hb1, bind_ok]
+    cases b1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact h
+    · simp only [↓reduceIte] at h ⊢
+      exact ih _ _ _ h
+
+set_option hygiene false in
+/-- The tail of `same_name_modulo_copy` that compares the two names' keys. -/
+local macro "smc_tail" : tactic => `(tactic| (
+  simp only [bind_ok] at h ⊢
+  obtain ⟨nk2, hnk2, h⟩ := bind_eq_ok h
+  rw [hnk2, bind_ok]
+  cases nk2 <;> simp only at h ⊢ <;> try exact h
+  all_goals
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    rw [hb1, bind_ok]
+    cases b1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact h
+    · simp only [↓reduceIte] at h ⊢
+      exact hrec _ _ _ h))
+
+/-- `native::same_name_modulo_copy` answers the same when the first environment's name keys grow. -/
+theorem same_name_modulo_copy_frame {ev ev' other : env.Environment} (hw : InMemoryArenaWF ev.name_keys)
+    (hw' : InMemoryArenaWF ev'.name_keys) (hx : ArenaExtends ev.name_keys ev'.name_keys) :
+    ∀ (n m : U32) (r : Bool), native.same_name_modulo_copy ev n other m = ok r →
+      smcReplay ev' n other m = ok r := by
+  partial_induct native.same_name_modulo_copy
+  intro loop ih n m r h
+  have hrec : ∀ q m' b, loop q m' = ok b → native.same_name_modulo_copy ev' q other m' = ok b :=
+    fun q m' b hb => ih _ _ _ hb
+  unfold smcReplay
+  rw [native.same_name_modulo_copy.eq_def]
+  dsimp only at h ⊢
+  simp only [env.Environment.impl.name_keys, lift, bind_ok] at h ⊢
+  obtain ⟨nk, hnk, h0⟩ := bind_eq_ok h
+  have hnk' := index_ext hw hw' hx hnk
+  simp only [hnk, hnk', bind_ok] at h ⊢
+  clear h0
+  cases nk with
+  | Num p a =>
+    simp only at h ⊢
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨nk1, hnk1, hs⟩ := bind_eq_ok hs
+    have hnk1' := index_ext hw hw' hx hnk1
+    simp only [hnk1', bind_ok]
+    obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+    cases nk1 with
+    | Str q s2 =>
+      simp only at hs1 ⊢
+      obtain ⟨b, hb, hs1⟩ := bind_eq_ok hs1
+      simp only [hb, bind_ok]
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hs1 ⊢
+        cases Result.ok_injective hs1
+        simp only at hs ⊢
+        cases Result.ok_injective hs
+        smc_tail
+      · simp only [↓reduceIte] at hs1 ⊢
+        obtain ⟨b1, hb1, hs1⟩ := bind_eq_ok hs1
+        simp only [hrec _ _ _ hb1, bind_ok]
+        cases Result.ok_injective hs1
+        simp only at hs ⊢
+        cases Result.ok_injective hs
+        simp only at h ⊢
+        exact h
+    | _ =>
+      simp only at hs1 ⊢
+      cases Result.ok_injective hs1
+      simp only at hs ⊢
+      cases Result.ok_injective hs
+      smc_tail
+  | _ => smc_tail
+
+#print axioms same_name_modulo_copy_frame
+
 end Layered.Check
