@@ -795,7 +795,7 @@ mod tests {
         let foo = st.names.of("foo");
         let bar = st.names.of("bar");
         let prop = st.prop();
-        let ty_bar = st.sort(st.lv.succ(crate::level::Level::ZERO));
+        let ty_bar = crate::expr::Expr(99);
         let c_foo = Const { name: foo, lparams: vec![], ty: prop, kind: Kind::Def { value: prop, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: true }, unsafe_: false };
         let c_bar = Const { name: bar, lparams: vec![], ty: ty_bar, kind: Kind::Def { value: prop, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
 
