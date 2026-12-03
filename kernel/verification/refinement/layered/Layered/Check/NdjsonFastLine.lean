@@ -17,9 +17,10 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Term
 namespace Layered.Check
 
 /-- What a fast line keeps: the input changes only in its terms, environment, name and expression maps
-and the copy-component flag of its views, and the invariants hold. -/
+and the copy-component flag of its views, which it only sets, and the invariants hold. -/
 abbrev FastLinePost (inp inp' : parse.Input) (ctx : synthetic.Context) (rows : U32 → Option env.Decl) : Prop :=
   (∃ (tt : term.Terms) (ev : env.Environment) (nm xm : parse.IndexMap) (b : Bool),
+    (inp.views.read_copy_component = true → b = true) ∧
     inp' = { inp with t := tt, env := ev, exprs := xm, names := nm, views := { inp.views with read_copy_component := b } }) ∧
   StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
   NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' ∧
@@ -33,7 +34,7 @@ variable {inp : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option en
 include hok hlw hinst hnt hE hT
 
 theorem fastLinePost_refl : FastLinePost inp inp ctx rows :=
-  ⟨⟨inp.t, inp.env, inp.names, inp.exprs, inp.views.read_copy_component, rfl⟩, hok, hlw, hinst, hnt, hE, hT,
+  ⟨⟨inp.t, inp.env, inp.names, inp.exprs, inp.views.read_copy_component, id, rfl⟩, hok, hlw, hinst, hnt, hE, hT,
     ArenaExtends.refl _, ArenaExtends.refl _, DeclsKept.refl _, NamesKeep.refl _⟩
 
 /-- A node imported over handles of the expression map, pushed onto its dense part. -/
@@ -54,7 +55,7 @@ theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Te
     refine ⟨vals, ?_, ?_⟩
     · rw [hsc]; exact hv
     · rw [hsc]; exact hc.mono hxN (ArenaExtends.refl _)
-  refine ⟨⟨t', inp.env, inp.names, _, inp.views.read_copy_component, rfl⟩, hok', by rw [hu]; exact hlw, hinst', hnt,
+  refine ⟨⟨t', inp.env, inp.names, _, inp.views.read_copy_component, id, rfl⟩, hok', by rw [hu]; exact hlw, hinst', hnt,
     hE.grow hxN hlw.mem (by rw [hu]; exact hlw.mem) (by rw [hu]; exact ArenaExtends.refl _),
     ⟨hT.1, hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, by rw [hu]; exact hc⟩,
       indexMap_push_ok (hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩) ⟨r, hden, hf⟩ hp⟩,
@@ -67,20 +68,21 @@ theorem fast_str_name_leaf {self1 : parse.Input} {pre n : U32} {part : Str} {e :
     (hs : env.Environment.str_name self1.env pre part = ok (n, e))
     (hp : alloc.vec.Vec.push self1.names.dense n = ok d) :
     FastLinePost inp { self1 with env := e, names := { self1.names with dense := d } } ctx rows := by
-  have hself1 : ∃ b, self1 = { inp with views := { inp.views with read_copy_component := b } } := by
+  have hself1 : ∃ b, (inp.views.read_copy_component = true → b = true) ∧
+      self1 = { inp with views := { inp.views with read_copy_component := b } } := by
     unfold parse.views.Input.read_name_part at hs1
     obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
     obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
     split at hs1
     · obtain ⟨c, -, hs1⟩ := bind_eq_ok hs1
       split at hs1
-      · cases Result.ok_injective hs1; exact ⟨true, rfl⟩
-      · cases Result.ok_injective hs1; exact ⟨inp.views.read_copy_component, rfl⟩
-    · cases Result.ok_injective hs1; exact ⟨inp.views.read_copy_component, rfl⟩
-  obtain ⟨bv, rfl⟩ := hself1
+      · cases Result.ok_injective hs1; exact ⟨true, fun _ => rfl, rfl⟩
+      · cases Result.ok_injective hs1; exact ⟨inp.views.read_copy_component, id, rfl⟩
+    · cases Result.ok_injective hs1; exact ⟨inp.views.read_copy_component, id, rfl⟩
+  obtain ⟨bv, hbv, rfl⟩ := hself1
   obtain ⟨hnt', _, hcell, hxk⟩ := str_name_tables hnt hs
   obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hs
-  exact ⟨⟨inp.t, e, _, inp.exprs, bv, rfl⟩, hok, hlw, hinst, hnt', hE.intern hk hg hkeep hc,
+  exact ⟨⟨inp.t, e, _, inp.exprs, bv, hbv, rfl⟩, hok, hlw, hinst, hnt', hE.intern hk hg hkeep hc,
     ⟨indexMap_push_ok (hT.1.mono fun _ hv => hv.mono hxk) ⟨_, hcell⟩ hp, hT.2.1, hT.2.2⟩,
     ArenaExtends.refl _, ArenaExtends.refl _, hk, hkeep⟩
 
@@ -96,7 +98,7 @@ theorem fast_num_name_leaf {pre n : U32} {i : num_bigint.biguint.BigUint} {e : e
   have hg := intern_name_grow hs
   have hkeep := intern_name_keep hs
   have hc := intern_name_cells hs
-  exact ⟨⟨inp.t, e, _, inp.exprs, inp.views.read_copy_component, rfl⟩, hok, hlw, hinst, hnt',
+  exact ⟨⟨inp.t, e, _, inp.exprs, inp.views.read_copy_component, id, rfl⟩, hok, hlw, hinst, hnt',
     hE.intern hk hg hkeep hc,
     ⟨indexMap_push_ok (hT.1.mono fun _ hv => hv.mono hxk) ⟨_, hcell⟩ hp, hT.2.1, hT.2.2⟩,
     ArenaExtends.refl _, ArenaExtends.refl _, hk, hkeep⟩
