@@ -384,6 +384,25 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hmid : mid = { i2 with env := e, clique := some cl }) :
       ReadStep inst k s T line s' T
 
+  /-- A definition record that completes the open mutual block, which installs the block as uninterpreted rows, with
+  the premises of the typed `declareConst`. -/
+  | cliqueComplete {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 mid : parse.Input}
+      {v : json.Value} {e : env.Environment} {d : env.Decl} {all : alloc.vec.Vec U32} {safety : declaration.Safety}
+      {wa : json.Value} {x : U32} {hints : env.Hints} {g₁ : GenContextC}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hc : parse.Input.commit i2 (.Other v) = Result.ok (.Ok (), s'.2.1))
+      (hlog : env.Environment.log_writes i2.env = Result.ok e)
+      (hrec : parse.Input.record { i2 with env := e } v = Result.ok (.Ok (), mid))
+      (hbd : BaseDeclOf { i2 with env := e } d) (hk : d.kind = .Definition x hints)
+      (hx : parse.Input.expr { i2 with env := e } wa = Result.ok (.Ok x))
+      (hcm : parse.Input.clique_member { i2 with env := e } d all safety = Result.ok (.Ok (), mid))
+      (hmid : mid.clique = none) (hjobs : i2.jobs.val.length < 2 ^ 32 - 1)
+      (hP : RowPremises { i2 with env := e } mid T g₁) :
+      ReadStep inst k s T line s' { T with g := g₁ }
+
   /-- A safe inductive record whose recursors are all supplied, with the premises of the typed
   `declareInductive` and the binding obligations `ExportIndAdmit`. -/
   | exportInd {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
@@ -615,6 +634,10 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
       exact readStep_inert (g₁ := T.g) (readInv_clique_collect hArc hI2 hci hlog hrec hbd hk hx hcm hmid)
+    | cliqueComplete _ _ hfl hA hc hlog hrec hbd hk hx hcm hmid hjobs hP =>
+      have hI2 := readInv_fast_line hI hfl hA
+      obtain ⟨-, hci⟩ := commit_accepted hc
+      exact readStep_inert (readInv_clique_complete hbv hArc hI2 hjobs hci hlog hrec hbd hk hx hcm hmid hP)
 
     | exportInd hNP hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
         KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ hext hLiveBridge0 hLiveBridge1 hMono hCovNew hAdmit =>

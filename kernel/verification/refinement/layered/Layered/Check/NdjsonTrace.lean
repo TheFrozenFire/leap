@@ -466,4 +466,73 @@ theorem readInv_clique_collect (hArc : ArcGetMutLaw) {pre post mid : parse.Input
 
 #print axioms readInv_clique_collect
 
+/-- A definition record that completes the open mutual block (`parse.rs:1225-1263`), which then installs the block
+as uninterpreted rows (`declaration.rs:310-338`), committed with its checkpoint, write log and rewind
+(`parse.rs:681-694`), keeps the read invariant with the target's generation context moved to `g₁` under the
+premises of the typed `declareConst`. -/
+theorem readInv_clique_complete (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {pre post mid : parse.Input}
+    {T : M1Target} {hE₀ : EnvWF T.E} {g₁ : GenContextC} {v : json.Value} {e : env.Environment} {d : env.Decl}
+    {all : alloc.vec.Vec U32} {safety : declaration.Safety} {wa : json.Value} {x : U32} {hints : env.Hints}
+    (hI : ReadInv pre T hE₀) (hjobs : pre.jobs.val.length < 2 ^ 32 - 1)
+    (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
+    (hlog : env.Environment.log_writes pre.env = Result.ok e)
+    (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
+    (hbd : BaseDeclOf { pre with env := e } d) (hk : d.kind = .Definition x hints)
+    (hx : parse.Input.expr { pre with env := e } wa = Result.ok (.Ok x))
+    (hcm : parse.Input.clique_member { pre with env := e } d all safety = Result.ok (.Ok (), mid))
+    (hmid : mid.clique = none) (hP : RowPremises { pre with env := e } mid T g₁) :
+    ReadInv post { T with g := g₁ } hE₀ := by
+  obtain ⟨wl, rfl⟩ := log_writes_env hlog
+  rcases commit_inner_frame hc with hct | ⟨v', self1, nodes, lv, e', self2, written, e1, t, hct, hck, hlw', hrec', htw,
+    hrw, hkh, rfl⟩
+  · unfold parse.Input.commit_term at hct; cases (Prod.mk.inj (Result.ok_injective hct)).1
+  unfold parse.Input.commit_term at hct
+  obtain ⟨hv, rfl⟩ := Prod.mk.inj (Result.ok_injective hct)
+  cases hv
+  rw [hlw'] at hlog
+  cases Result.ok_injective hlog
+  rw [hrec] at hrec'
+  cases (Prod.mk.inj (Result.ok_injective hrec')).2
+  obtain ⟨hC, hWA, hT, hdc, hdefer, hclq⟩ := hI
+  obtain ⟨hCw, hWAw⟩ := coupled_written (hE₀ := hE₀) wl hC hWA
+  have hCw0 := hCw
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, hknOK, -, hloc, -⟩ := hCw0
+  obtain ⟨defs, _, _, -, -, hcases⟩ := clique_member_ok hcm
+  obtain ⟨sf, -, hmb⟩ : ∃ sf, (sf = .Unsafe ∨ sf = .Partial) ∧ declaration.Input.mutual_definition_block
+      { pre with env := { pre.env with written := wl }, clique := none } defs sf = Result.ok (.Ok (), mid) := by
+    rcases hcases with ⟨cl, -, heq⟩ | h
+    · rw [heq] at hmid; cases hmid
+    · exact h
+  have hp : ReadPhys { pre with env := { pre.env with written := wl } } rows := ⟨hok, hlw, hinst, hnt, hE, hT⟩
+  obtain ⟨⟨rows2, hok2, hlw2, -, hnt2, hE2, hm2, hxN, hxL, hxK, hR, hdc2, hmk, -, -, -, hdef2⟩, -⟩ :=
+    constantArm_post (v := v) hbv hp hlive hknOK hloc hdc hdefer hjobs hclq (.inr ⟨d, all, safety, hbd, ⟨wa, x, hints, hk, hx⟩, hcm⟩)
+  obtain ⟨hCm, hWAm, hst, hgen, hctx, hjb, hxNm, hsub⟩ :=
+    coupled_mutual_block (inp := { pre with env := { pre.env with written := wl }, clique := none }) hCw hWAw hmb hP
+  have hn := checkpoint_nodes hck
+  have hmb2 := hmk (DepClosed.marksBelow hok.terms.nodesWF hdc)
+  obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
+  have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
+    hmb2 hn htw hrw hkh
+  subst he1
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+    intro rows' hE'
+    have : rows' = rows2 := funext fun n => by
+      cases h1 : rows' n with
+      | none =>
+        cases h2 : rows2 n with
+        | none => rfl
+        | some d2 =>
+          have := (env_get_rows hE2.table n d2).mpr h2
+          rw [(env_get_rows hE'.table n d2).mp this] at h1; cases h1
+      | some d1 => exact ((env_get_rows hE2.table n d1).mp ((env_get_rows hE'.table n d1).mpr h1)).symm
+    subst this
+    exact hR
+  obtain ⟨hCp, hWAp⟩ := coupled_rewind (pre := pre) hC hCm hWAm hokT hinstT hu hcells hxN hxL hxNm hrows2
+    (fun n d h => hsub n d (by rw [env_get_congr rfl rfl rfl]; exact h)) hst hgen hctx hjb
+    (fun s hs hg ctx hl hsg m hm => hP.2.2.2.2.2 s hs hg ctx hl hsg m
+      ((authorizedEnvCongr pre.t pre.env { pre.env with written := wl } ctx m rfl rfl rfl rfl rfl rfl).mpr hm))
+  exact ⟨hCp, hWAp, hphys.1.2.2.2.2.2, hphys.2.1, hdef2, fun m hm => by simp [cliqueDefs, hmid] at hm⟩
+
+#print axioms readInv_clique_complete
+
 end Layered.Check
