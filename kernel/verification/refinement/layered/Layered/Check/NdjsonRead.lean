@@ -372,4 +372,63 @@ theorem ReadPhys.expr_record {inp inp' : parse.Input} {rows : U32 → Option env
 #print axioms ReadPhys.level_record
 #print axioms ReadPhys.expr_record
 
+/-- The ingest index maps stay valid over an input with the same maps, whose name keys, nodes and levels
+extend. -/
+theorem IngestTablesOK.transfer {a b : parse.Input} (hT : IngestTablesOK a) (hm : MapsKeep b a)
+    (hK : ArenaExtends a.env.name_keys b.env.name_keys) (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hxL : ArenaExtends a.t.u.levels b.t.u.levels) : IngestTablesOK b := by
+  obtain ⟨hn, hl, hx⟩ := hm
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hn]; exact hT.1.mono fun _ h => NameOK.mono hK h
+  · rw [hl]; exact hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, hxL _ _ hc⟩
+  · rw [hx]; exact hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩
+
+/-- The local module views are empty. -/
+def NoLocalViews (inp : parse.Input) : Prop :=
+  storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    inp.views.«local» = Result.ok 0#usize
+
+/-- A safe declaration installed while submission is deferred (`parse.rs:1276-1369`) keeps the physical read
+invariant with its row added, the dead context and its known constants, the dependency table in use and its
+marks, and leaves the terms alone. -/
+theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl}
+    (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
+    (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hSafe : d.unsafe_ = false ∧ d.«partial» = false)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNamed : d.name.val < arenaLen inp.env.names)
+    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    ∃ d1 : env.Decl, d1.name = d.name ∧ ReadPhys inp' (Function.update rows d.name (some d1)) ∧
+      inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
+      DepClosed inp' ∧
+      (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
+      inp'.defer_submit = true ∧ inp'.t = inp.t := by
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
+  obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs
+    hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
+  obtain ⟨_, _, _, d1, inpMid, lim, hn1, _, _, _, _, _, htM, _, _, _, _, hvwM, _, _, hdefM, _, _, hnkM, _,
+    hntM, hliveM, _, hknM, _, hEM, _, hfin⟩ := input_install_safe_ok hok hnt hE hlive hkn hloc hSafe hKind hNamed h
+  have heq : inp' = { inpMid with count := inp'.count } := by
+    rcases hfin with heq | ⟨hdf, -⟩
+    · exact heq
+    · rw [hdefM, hdefer] at hdf
+      cases hdf
+  have ht' : inp'.t = inp.t := by rw [heq]; exact htM
+  have henv' : inp'.env = inpMid.env := by rw [heq]
+  have hctx' : inp'.context = inpMid.context := by rw [heq]
+  have hvw' : inp'.views = inp.views := by rw [heq]; exact hvwM
+  rw [htM] at hEM
+  refine ⟨d1, hn1, ⟨by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
+    by rw [henv']; exact hntM, by rw [ht', henv', hctx']; exact hEM,
+    hT.transfer hmaps (by rw [henv', hnkM]; exact ArenaExtends.refl _) (by rw [ht']; exact ArenaExtends.refl _)
+      (by rw [ht']; exact ArenaExtends.refl _)⟩,
+    by rw [hctx']; exact hliveM, by rw [henv', hctx']; exact hknM, by unfold NoLocalViews; rw [hvw']; exact hloc,
+    hdc', hmk, by rw [heq, hdefM]; exact hdefer, ht'⟩
+
+#print axioms ReadPhys.install_safe
+
 end Layered.Check

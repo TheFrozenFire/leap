@@ -41,26 +41,35 @@ theorem MarksBelow.of_dep_for {self self' : parse.Input} {root owner_id : U32}
   · obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
     exact arenaCell_some_lt hwa hy
 
+/-- The ingest index maps of two inputs agree. -/
+def MapsKeep (a b : parse.Input) : Prop :=
+  a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs
+
+theorem MapsKeep.trans {a b c : parse.Input} (h1 : MapsKeep a b) (h2 : MapsKeep b c) : MapsKeep a c :=
+  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
+
+theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b := h.2.2.2.2.2.2.2.2.2
+
 /-- `fingerprint_of` changes only its cache. -/
 theorem fingerprint_of_frame {self self' : parse.Input} {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of self e = Result.ok (r, self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
       self'.dep_graph = self.dep_graph ∧ self'.dependencies = self.dependencies ∧
-      self'.defer_submit = self.defer_submit ∧ self'.jobs = self.jobs := by
+      self'.defer_submit = self.defer_submit ∧ self'.jobs = self.jobs ∧ MapsKeep self' self := by
   unfold declaration.identical.fingerprint_of at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
 
 /-- `Input::context` changes only the context and its bookkeeping. -/
 theorem views_context_frame {s s' : parse.Input} {c : alloc.sync.Arc synthetic.Context}
     (hc : parse.views.Input.context s = Result.ok (c, s')) :
     s'.t = s.t ∧ s'.env = s.env ∧ s'.views = s.views ∧ s'.recording_deps = s.recording_deps ∧
       s'.dep_graph = s.dep_graph ∧ s'.dependencies = s.dependencies ∧ s'.defer_submit = s.defer_submit ∧
-      s'.jobs = s.jobs := by
+      s'.jobs = s.jobs ∧ MapsKeep s' s := by
   unfold parse.views.Input.context at hc
   unwind hc
-  all_goals (cases Result.ok_injective hc; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective hc; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
 
 /-- Inserting a row keeps every declared constant declared. -/
 theorem declared_insert {a b : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
@@ -146,7 +155,8 @@ theorem insert_arc_new {ev ev' : env.Environment} {x : env.Decl}
 /-- The fields of the input the tail of `install` leaves. -/
 def TailFrame (a b : parse.Input) : Prop :=
   a.t = b.t ∧ a.env = b.env ∧ a.views = b.views ∧ a.recording_deps = b.recording_deps ∧
-    a.dep_graph = b.dep_graph ∧ a.dependencies = b.dependencies ∧ a.defer_submit = b.defer_submit ∧ a.jobs = b.jobs
+    a.dep_graph = b.dep_graph ∧ a.dependencies = b.dependencies ∧ a.defer_submit = b.defer_submit ∧ a.jobs = b.jobs ∧
+    MapsKeep a b
 
 /-- `install` (`parse.rs:1276-1369`) while submission is deferred keeps the dependency table in use closed;
 when the declaration's type and value decode in an arena the input extends, it marks nothing outside it. -/
@@ -159,7 +169,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell a) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    DepClosed inp' ∧ (MarksBelow inp (arenaLen a) → MarksBelow inp' (arenaLen a)) := by
+    (DepClosed inp' ∧ (MarksBelow inp (arenaLen a) → MarksBelow inp' (arenaLen a))) ∧ MapsKeep inp' inp := by
   have hwf := hok.terms.nodesWF
   unfold parse.Input.install at h
   obtain ⟨r0, _, h⟩ := bind_eq_ok h
@@ -331,9 +341,10 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     unwind hs2 using [fingerprint_of_frame]
     all_goals first
       | (simp at hs2; done)
-      | (cases Result.ok_injective hs2; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
-      | (cases Result.ok_injective hs2; clear_steps; simp_all only [TailFrame, and_true])
-  obtain ⟨ht2, he2, hv2, hr2, hg2, hd2, hdf2, -⟩ := hF2
+      | (cases Result.ok_injective hs2; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+      | (cases Result.ok_injective hs2; clear_steps; simp_all only [TailFrame, MapsKeep, and_true])
+  obtain ⟨ht2, he2, hv2, hr2, hg2, hd2, hdf2, -, hm2⟩ := hF2
+  have hmI : MapsKeep self2 inp := hm2.trans hK1.1.2.2.2.2.maps
   dsimp only at h
   split at h
   · -- an uninterpreted row
@@ -347,7 +358,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     cases (Prod.mk.inj (Result.ok_injective h)).2
     have hok2 : StoreOK self2.t.u.levels self2.t.scope := by rw [ht2]; exact hok1
     obtain ⟨-, -, -, hxt, -⟩ := hbv _ _ _ _ _ _ hval1 hok2 (by rw [ht2, hc1.1]; exact hlw) (by rw [ht2, hc1.1]; exact hinst)
-    refine hK1.grow hok1 (by rw [← ht2]; exact hxt) (fun n hn => ?_) hr2 (by rw [hg2]) hd2
+    refine ⟨hK1.grow hok1 (by rw [← ht2]; exact hxt) (fun n hn => ?_) hr2 (by rw [hg2]) hd2, hmI⟩
     refine declared_insert (a := self2) (b := { self2 with t := t1, env := e }) (by rw [he2]; exact hrows1) rfl hins n ?_
     exact (declared_congr hv2 he2).mpr hn
   · -- a checked row and its job
@@ -364,7 +375,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
         rfl
     obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
     obtain ⟨⟨ctx, self3⟩, hctx, h⟩ := bind_eq_ok h
-    obtain ⟨ht3, he3, hv3, hr3, hg3, hd3, hdf3, -⟩ := views_context_frame hctx
+    obtain ⟨ht3, he3, hv3, hr3, hg3, hd3, hdf3, -, hm3⟩ := views_context_frame hctx
     obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
     obtain ⟨⟨r2, e⟩, hins, h⟩ := bind_eq_ok h
     cases r2
@@ -381,8 +392,8 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     cases Result.ok_injective hd1
     cases Result.ok_injective ha1
     have hins' := insert_arc_new hins
-    refine hK1.grow hok1 (by rw [ht3, ht2]; exact ArenaExtends.refl _) (fun n hn => ?_) (hr3.trans hr2)
-      (by rw [hg3]; exact hdgo.trans (by rw [hg2])) (hd3.trans hd2)
+    refine ⟨hK1.grow hok1 (by rw [ht3, ht2]; exact ArenaExtends.refl _) (fun n hn => ?_) (hr3.trans hr2)
+      (by rw [hg3]; exact hdgo.trans (by rw [hg2])) (hd3.trans hd2), hm3.trans hmI⟩
     refine declared_insert (a := self3) (b := { self3 with env := e }) (by rw [he3, he2]; exact hrows1) rfl hins' n ?_
     exact (declared_congr (hv3.trans hv2) (he3.trans he2)).mpr hn
 
@@ -412,8 +423,8 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
       · exact ⟨hty0, fun _ h => by cases h⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hwb⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hw'⟩
-    exact install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs hok.terms.nodesWF
-      (ArenaExtends.refl _) hcore.1 hcore.2 hdecl
+    exact (install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs hok.terms.nodesWF
+      (ArenaExtends.refl _) hcore.1 hcore.2 hdecl).1
   · obtain ⟨defs, -, -, -, -, hcl⟩ := clique_member_ok hcm
     rcases hcl with ⟨cl, -, rfl⟩ | ⟨sf, -, hmb⟩
     · exact ⟨hdc.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun hm u hu => hm u hu⟩
