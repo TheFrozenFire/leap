@@ -280,4 +280,88 @@ theorem ctx_pi_append' {a b c : Nat} (Δ₁ : Ctx ζ ℓ a b) (Δ₂ : Ctx ζ �
     (Δ₁ ++ Δ₂).pi e = Δ₁.pi (Δ₂.pi e) := by
   simp only [Ctx.pi, Tele.foldr_append]
 
+/-- A slot of a context extended by a substituted telescope holds the substituted type of the telescope's slot. -/
+theorem get_append_substN {a b k : Nat} (Γ₀ : Ctx ζ ℓ 0 a) (Γ : Ctx ζ ℓ 0 b) (σ : Subst ζ ℓ a b)
+    (Δ : Ctx ζ ℓ a (a + k)) (v : Fin k) :
+    (Γ ++ Ctx.substN σ k Δ).get (Fin.natAdd b v) = ((Γ₀ ++ Δ).get (Fin.natAdd a v)).subst (σ.liftN k) := by
+  induction Δ using Tele.addInduction with
+  | nil => exact v.elim0
+  | snoc k Δ t ih =>
+    cases v using Fin.lastCases with
+    | last =>
+      have h1 : (Fin.natAdd b (Fin.last k) : Fin (b + (k + 1))) = Fin.last (b + k) := Fin.ext rfl
+      have h2 : (Fin.natAdd a (Fin.last k) : Fin (a + (k + 1))) = Fin.last (a + k) := Fin.ext rfl
+      rw [h1, h2]
+      change ((Γ ++ Ctx.substN σ k Δ).snoc (t.subst (σ.liftN k))).get (Fin.last (b + k)) =
+        (((Γ₀ ++ Δ).snoc t).get (Fin.last (a + k))).subst (σ.liftN k).lift
+      rw [Ctx.get_last, Ctx.get_last, Expr.wk_subst_lift]
+    | cast w =>
+      have h1 : (Fin.natAdd b w.castSucc : Fin (b + (k + 1))) = (Fin.natAdd b w).castSucc := Fin.ext rfl
+      have h2 : (Fin.natAdd a w.castSucc : Fin (a + (k + 1))) = (Fin.natAdd a w).castSucc := Fin.ext rfl
+      rw [h1, h2]
+      change ((Γ ++ Ctx.substN σ k Δ).snoc (t.subst (σ.liftN k))).get (Fin.natAdd b w).castSucc =
+        (((Γ₀ ++ Δ).snoc t).get (Fin.natAdd a w).castSucc).subst (σ.liftN k).lift
+      rw [Ctx.get_castSucc, Ctx.get_castSucc, ih w, Expr.wk_subst_lift]
+
+theorem subst_wkN_comp {a b k : Nat} (σ : Subst ζ ℓ a b) (e : Expr ζ ℓ a) :
+    e.subst (fun v => (σ v).wkN k) = (e.subst σ).wkN k := by
+  rw [Expr.wkN_eq_subst (e.subst σ), Expr.subst_subst]
+  congr 1
+  funext v
+  simp only [Subst.comp]
+  rw [Expr.wkN_eq_subst]
+
+/-- The canonical field slots of a primary minor premise's case context, read through the parameters `ps`,
+hold the field telescope's slots over the parameter context. -/
+theorem caseTele_field_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n : Nat}
+    (Γ : Ctx ζ ℓ 0 n) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (ms : ι.SortIdx → Expr ζ ℓ n) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (o : Fin ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) :
+    (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + o.val, by
+      change n + o.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields; omega⟩ =
+      (((E.get η).block.params{ls} ++ ((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).get
+          ⟨ι.nparams + o.val, by
+            change ι.nparams + o.val < ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega⟩).subst
+        fun v => ((((Subst.liftN ps (ι.ctors s₀ c).nfields).liftN (ι.ctors s₀ c).nrecFields) v).wkN
+          (ι.ctors s₀ c).nrecFields) := by
+  rw [subst_wkN_comp]
+  have hO : ((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls ps =
+      Ctx.substN ps (ι.ctors s₀ c).nfields (((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls .var) := by
+    unfold Ctor.ordinaryFieldTele
+    rw [Ctor.ordinaryFieldTeleAux_subst]
+    rfl
+  have hR : ((E.get η).block.ctors s₀ c).recursiveFieldTeleAux (E.get η).block η ls
+        (fun i => (ps i).wkN (ι.ctors s₀ c).nfields) (Expr.boundVars n (ι.ctors s₀ c).nfields 0)
+        (ι.ctors s₀ c).nrecFields le_rfl =
+      Ctx.substN (Subst.liftN ps (ι.ctors s₀ c).nfields) (ι.ctors s₀ c).nrecFields
+        (((E.get η).block.ctors s₀ c).recursiveFieldTeleAux (E.get η).block η ls
+          (fun i => (Expr.var i).wkN (ι.ctors s₀ c).nfields) (Expr.boundVars ι.nparams (ι.ctors s₀ c).nfields 0)
+          (ι.ctors s₀ c).nrecFields le_rfl) := by
+    rw [Ctor.recursiveFieldTeleAux_subst]
+    congr 1
+    · funext i; rw [Expr.wkN_subst]; rfl
+    · have h := Expr.boundVars_subst (σ := ps) (ι.ctors s₀ c).nfields 0
+      simpa [Subst.liftN] using h.symm
+  simp only [Env.allCaseTele_inl, Inductive.caseTele, Ctor.fieldTele]
+  rw [hO, hR, ← Tele.append_assoc, ← Tele.append_assoc, ← Tele.append_assoc]
+  by_cases ho : o.val < (ι.ctors s₀ c).nfields
+  · have h1 : (⟨n + o.val, by omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+        (ι.ctors s₀ c).nrecFields)) =
+        Fin.castAdd _ (Fin.castAdd _ (Fin.natAdd n ⟨o.val, ho⟩)) := Fin.ext rfl
+    have h2 : (⟨ι.nparams + o.val, by omega⟩ : Fin (ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) =
+        Fin.castAdd _ (Fin.natAdd ι.nparams ⟨o.val, ho⟩) := Fin.ext rfl
+    rw [h1, h2, Ctx.get_append, Ctx.get_append, Ctx.get_append,
+      get_append_substN (E.get η).block.params{ls}]
+    rw [Expr.wkN_subst]
+  · have hr : o.val - (ι.ctors s₀ c).nfields < (ι.ctors s₀ c).nrecFields := by omega
+    have h1 : (⟨n + o.val, by omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+        (ι.ctors s₀ c).nrecFields)) =
+        Fin.castAdd _ (Fin.natAdd (n + (ι.ctors s₀ c).nfields) ⟨o.val - (ι.ctors s₀ c).nfields, hr⟩) :=
+      Fin.ext (by simp; omega)
+    have h2 : (⟨ι.nparams + o.val, by omega⟩ : Fin (ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) =
+        Fin.natAdd (ι.nparams + (ι.ctors s₀ c).nfields) ⟨o.val - (ι.ctors s₀ c).nfields, hr⟩ :=
+      Fin.ext (by simp; omega)
+    rw [h1, h2, Ctx.get_append, get_append_substN ((E.get η).block.params{ls} ++
+      ((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls .var)]
+
 end Layered.Check
