@@ -12,8 +12,9 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::io::Write;
 
 const HEADER: usize = 88;
-/// The Lean version whose images these are (`elab/lean-meta/lean-toolchain`), at offset 7 of the header.
+/// The Lean version whose images these are (`elab/lean-meta/lean-toolchain`), at offset 7 of the header (33-byte NUL-padded field).
 const LEAN_VERSION: &str = env!("LEAN_VERSION");
+const _: () = assert!(LEAN_VERSION.len() < 33);
 /// The header's version byte of an image holding closures (`CompactedRegion.save`'s `allowClosures`). Its closures name
 /// their functions, which the reading process resolves ([`closures`]), so stock Lean, whose version 3 relocates native
 /// function pointers instead, refuses it.
@@ -85,7 +86,7 @@ fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, finger
     if &hdr[0..5] != b"olean" || (hdr[5] != 2 && hdr[5] != CLOSURE_VERSION) {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
     }
-    if &hdr[7..7 + LEAN_VERSION.len()] != LEAN_VERSION.as_bytes() {
+    if &hdr[7..7 + LEAN_VERSION.len()] != LEAN_VERSION.as_bytes() || hdr[7 + LEAN_VERSION.len()] != 0 {
         return Err(Error::Format(format!("{}: not written by Lean {LEAN_VERSION}", path.display())));
     }
     let base = usize::from_le_bytes(hdr[80..88].try_into().unwrap());

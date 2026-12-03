@@ -13,41 +13,31 @@ fn declaration(m: O) -> O {
 
 #[test]
 fn context_maps_release_each_owned_reference_at_declaration_end() {
+    use lean_rt::view::Opt;
     let mut sync = Sync::<crate::meta::Meta>::new(Fns::default());
-    // A `LocalContext` with one declaration slot: `decls` is a `PersistentArray` (root, tail, size, tailOff, shift).
-    let slot = unsafe { alloc_ctor(1, 1, 0) };
-    unsafe { ctor_set(slot, 0, bx(0)) };
-    let lctx = unsafe {
-        let root = alloc_ctor(0, 1, 0);
-        ctor_set(root, 0, lean_rt::prims::array::mk_array(&[]));
-        let decls = alloc_ctor(0, 4, 8);
-        ctor_set(decls, 0, root);
-        ctor_set(decls, 1, lean_rt::prims::array::mk_array(&[slot]));
-        ctor_set(decls, 2, bx(1));
-        ctor_set(decls, 3, bx(0));
-        let l = alloc_ctor(0, 3, 0);
-        ctor_set(l, 0, bx(0));
-        ctor_set(l, 1, decls);
-        ctor_set(l, 2, bx(0));
-        l
-    };
-    sync.cache_context(lctx, Ctx(1));
-    assert_eq!(sync.converted_prefix(&[slot]), Some((1, Ctx(1))));
-    assert_eq!(sync.converted_prefix(&[slot, slot]), Some((1, Ctx(1))));
-    assert_eq!(sync.converted_prefix(&[bx(0), slot]), None);
-    assert_eq!(unsafe { ref_count(lctx) }, 2);
-    sync.cache_context(lctx, Ctx(2));
-    assert_eq!(unsafe { ref_count(lctx) }, 2);
-    assert_eq!(sync.ctx_of[&(lctx as usize)], Ctx(2));
-    inc(lctx);
-    sync.lctx_of.insert(2, lctx);
+    // A `LocalContext` with one declaration slot, in its `decls` array's tail.
+    let x = Obj::<lean::Name>::of_str("x");
+    let decl = Obj::<lean::LocalDecl>::cdecl(Obj::small(0), x.clone(), x, Obj::<lean::Expr>::bvar_impl(0, Obj::small(0)), 0, 0);
+    let slot = Obj::<Opt<lean::LocalDecl>>::some(decl);
+    let decls = Obj::<lean::PersistentArray<Opt<lean::LocalDecl>>>::new(
+        Obj::<lean::PersistentArrayNode<Opt<lean::LocalDecl>>>::node(Obj::<Array<_>>::empty()),
+        Obj::<Array<_>>::array_of(std::iter::once(slot.clone())), Obj::small(1), 5, Obj::small(0));
+    let lctx = Obj::<lean::LocalContext>::new(super::super::metam::testing::empty_map(), decls, Obj::<lean::TreeImpl<_, _>>::leaf());
+    let (s, none) = (slot.borrow(), Obj::<Opt<lean::LocalDecl>>::none());
+    sync.cache_context(lctx.borrow(), Ctx(1));
+    assert_eq!(sync.converted_prefix(&[s]), Some((1, Ctx(1))));
+    assert_eq!(sync.converted_prefix(&[s, s]), Some((1, Ctx(1))));
+    assert_eq!(sync.converted_prefix(&[none.borrow(), s]), None);
+    assert!(!lctx.is_exclusive(), "the reverse map holds the context");
+    sync.cache_context(lctx.borrow(), Ctx(2));
+    assert_eq!(sync.ctx_of[&lctx.borrow().addr()].1, Ctx(2));
+    sync.lctx_of.insert(2, lctx.clone());
     sync.end_declaration();
-    assert_eq!(unsafe { ref_count(lctx) }, 1);
+    assert!(lctx.is_exclusive(), "ending the declaration releases both maps' references");
     assert!(sync.ctx_of.is_empty());
-    assert_eq!(sync.converted_prefix(&[slot]), None);
+    assert_eq!(sync.converted_prefix(&[s]), None);
     sync.end_declaration();
-    assert_eq!(unsafe { ref_count(lctx) }, 1);
-    dec(lctx);
+    assert!(lctx.is_exclusive());
 }
 
 #[test]
@@ -852,14 +842,13 @@ fn callback_frames_continue_while_the_engine_grew() {
         let scope = elab.m.enter_depth_scope();
         let (first_context, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
         let made = elab.m.new_mvar(ty, MKind::Natural);
-        let changed = hand_over(rt, unsafe { Obj::from_raw(first_context).cast() }, &[made]).unwrap().into_raw();
-        dec(changed);
+        drop(hand_over(rt, first_context, &[made]).unwrap());
         run_callback_left(rt, 1, checkpoint, true);
         assert_eq!(rt.host.sync.depth, 0);
         let (continued, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
         assert_eq!(rt.host.sync.depth, elab.m.mctx_depth() as usize,
             "continuing a callback's context at its current depth synchronizes the engine depth");
-        dec(continued);
+        drop(continued);
         run_callback_left(rt, 1, checkpoint, true);
         drop(run_left(rt, 1));
         elab.m.exit_depth_scope(scope);

@@ -47,7 +47,7 @@ fn to_lean<C: Core>(rt: &mut Rt<H<C>>, header: Name, scope: &Scope) -> R<Obj<lea
     let ns = syntax::lean_name_owned(&mut rt.host, scope.ns);
     let opens = open_decls(&mut rt.host, &scope.opens);
     let levels = scope.univs.iter().fold(Obj::list_of(std::iter::empty()), |l, &n| Obj::<List<lean::Name>>::cons(syntax::lean_name_owned(&mut rt.host, n), l));
-    let decls = Obj::<Array<lean_rt::obj::Any>>::array_of(scope.var_decls.iter().map(|d| syntax::to_lean_owned(&mut rt.host, d)));
+    let decls = Obj::<Array<lean_rt::obj::Any>>::array_of(scope.var_decls.iter().map(|d| syntax::to_lean_owned(&mut rt.host, d).erase()));
     let uids = Obj::<Array<lean::Name>>::array_of(scope.var_uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)));
     let included = name_list(&mut rt.host, &scope.includes);
     let omitted = name_list(&mut rt.host, &scope.omits);
