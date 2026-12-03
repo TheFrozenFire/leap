@@ -127,6 +127,11 @@ run() {
   # shared data would fail the CI's language-server check for want of it: its halves run instead.
   local why=
   [ -n "$head" ] || why="could not merge these candidates onto main at ${base:0:12}"
+  # The merge's generated call stubs must match their list (calls-check.py): two candidates' added calls merge as
+  # text into stubs that point at other rows.
+  if [ -n "$head" ] && [ "$n" != 1 ] && ! python3 -B "$repo/bench/gate/calls-check.py" "$tree" > "$dir/calls-check.txt"; then
+    head= why="merges calls.rs into stubs that do not match calls.list (calls-check.txt)"
+  fi
   if [ -n "$head" ] && [ "$n" != 1 ] &&
       [ ! -s "$HOME/code/leap-scratch/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head")/format" ]; then
     head= why="has no artifact toolchain set for these candidates together"

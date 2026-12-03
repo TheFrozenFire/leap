@@ -72,6 +72,10 @@ merge() {
     exit 1
   }
   python3 -B "$remote/reverts.py" "$checked" HEAD || exit 1
+  # Generated call stubs (calls.rs) that a text merge of two sides' calls left pointing at other rows compile, and
+  # fail at run time.
+  python3 -B "$remote/../gate/calls-check.py" "$PWD" >&2 ||
+    { echo "land: after the merge, calls.rs does not match calls.list (above): regenerate it on your VM, commit and run land again" >&2; exit 1; }
   # The unsafe ratchet: no Rust file of the elaborator's crates has more `unsafe` sites or raw-object idioms than main's
   # budget table gives it (a new file 0). A landing that lowers a count lowers its budget at the push (lower_budget).
   local over
