@@ -190,6 +190,16 @@ pub(super) fn release_ir_pages(images: &Images) {
     }
 }
 
+/// Release clean mapped dependency `.olean` / `Section::Entries` pages from the zygote's page tables so
+/// pages faulted during startup or `build_image_caches` are not retained or inherited by forked lanes.
+pub(super) fn release_entries_pages(images: &Images) {
+    for module in images.modules() {
+        if let Some(parts) = module.mapped_olean() {
+            release_scan_pages(&parts);
+        }
+    }
+}
+
 /// Index the images' extension arrays from their startup cache (`super::startup_cache`, by the images and the code
 /// that reads them) or extend the longest matching prefix cache, and name the runtime's function directory cache next to it.
 fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {

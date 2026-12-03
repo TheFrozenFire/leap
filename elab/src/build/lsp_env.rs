@@ -667,6 +667,7 @@ impl LspSession {
             set_renamed,
             set_renamed_stock,
             renamed: FxHashMap::default(),
+            stock_ir_heads: FxHashMap::default(),
             out: work_dir.clone(),
             artifacts,
         };

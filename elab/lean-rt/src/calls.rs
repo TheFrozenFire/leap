@@ -945,6 +945,30 @@ pub fn apply_parser_alias<H: Host>(rt: &mut Rt<H>, name: Obj<Name>, args: Ref<'_
     rt.call_stub(155, (name, args, field2, ))
 }
 
+/// `Leap.irSig : Lean.IR.Decl → String`
+#[inline(always)]
+pub fn ir_sig<H: Host>(rt: &mut Rt<H>, d: Ref<'_, Any>) -> R<Obj<Str>> {
+    rt.call_stub(156, (d, ))
+}
+
+/// `Leap.irVia : Lean.IR.Decl → Option String`
+#[inline(always)]
+pub fn ir_via<H: Host>(rt: &mut Rt<H>, d: Obj<Any>) -> R<Obj<Opt<Str>>> {
+    rt.call_stub(157, (d, ))
+}
+
+/// `Leap.irNames : Lean.ModuleData → Array Lean.Name`
+#[inline(always)]
+pub fn ir_names<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Array<Name>>> {
+    rt.call_stub(158, (d, ))
+}
+
+/// `Leap.irHeadsAt : Lean.ModuleData → Array Lean.Name → Array (Option (Prod String (Option String)))`
+#[inline(always)]
+pub fn ir_heads_at<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>, names: Obj<Array<Name>>) -> R<Obj<Array<Opt<Prod<Str, Opt<Str>>>>>> {
+    rt.call_stub(159, (d, names, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -1103,4 +1127,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Parser.parserAliasesRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
     ("Leap.parserAliasEntries", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Prod<Nat, Prod<Name, Prod<Opt<Name>, Prod<Opt<Nat>, Any>>>>>>>> as Param>::PASS }),
     ("Leap.applyParserAlias", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.irSig", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.irVia", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Opt<Str>> as Param>::PASS }),
+    ("Leap.irNames", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
+    ("Leap.irHeadsAt", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS], result: <Obj<Array<Opt<Prod<Str, Opt<Str>>>>> as Param>::PASS }),
 ];
