@@ -138,10 +138,10 @@ theorem finish_journaled
     EnvJournaled inp'.env snaps ∧ NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t := by
   obtain ⟨-, -, -, -, -, -, -, -, -, hok', hlw', hinst', -, -, -, -, -,
-    hd, hm, hi, -, hcn, hck, hnt', hE', -⟩ := finish_framing hMapErrOk hok hlw hinst hnt hE h
+    hd, hm, hi, -, hcn, hck, hnt', hE', -⟩ := finish_framing hMapErrOk hok hlw hinst hnt.flush hE h
   exact ⟨hj.congr_vals hd hm hi
     (arenaVals_eq_of_cells hnt.1 hnt'.1 hcn)
-    (arenaVals_eq_of_cells hnt.2.1 hnt'.2.1 hck), hnt', hE', hok', hlw', hinst'⟩
+    (arenaVals_eq_of_cells hnt.2.1 hnt'.2.1 hck), NameTablesOK.of_flush hnt' hnt hi hck, hE', hok', hlw', hinst'⟩
 
 /-- `parse.Input.submit_jobs` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem submit_jobs_journaled
@@ -166,10 +166,11 @@ theorem submit_jobs_journaled
     hd, hm, hi, -, hcn, hck, hnt', hE', -, -, -, -, -, -,
     -, -, -, -, -, -, -, -, -, -, hok', hlw', hinst', -⟩ :=
     submit_jobs_ok hPool hArcGetMut (fun _ => True) (fun _ _ => trivial) (fun _ _ => trivial)
-      hok hlw hinst hnt h
+      hok hlw hinst hnt.flush h
   exact ⟨hj.congr_vals hd hm hi
     (arenaVals_eq_of_cells hnt.1 hnt'.1 hcn)
-    (arenaVals_eq_of_cells hnt.2.1 hnt'.2.1 hck), hnt', hE' ctx rows hE, hok', hlw', hinst'⟩
+    (arenaVals_eq_of_cells hnt.2.1 hnt'.2.1 hck), NameTablesOK.of_flush hnt' hnt hi hck, hE' ctx rows hE, hok', hlw',
+    hinst'⟩
 
 /-- `parse.Input.submit` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem submit_journaled

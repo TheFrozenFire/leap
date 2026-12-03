@@ -686,4 +686,97 @@ theorem coupled_written {inp : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E}
 
 #print axioms coupled_written
 
+/-- An environment with the same declarations and names whose checking cache is cleared has the same rows. -/
+theorem EnvOK.cache_none {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows) (hd : ev'.decls = ev.decls)
+    (hc : ev'.checking_cache = none) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map) :
+    EnvOK t ev' ctx rows where
+  table :=
+    { map := fun n => by rw [hd]; exact h.table.map n
+      names := h.table.names
+      dense := fun c ds e => by rw [hc] at e; cases e
+      metaAbsent := fun c ms e => by rw [hc] at e; cases e
+      metaClass := fun c ms e => by rw [hc] at e; cases e
+      metaNonrec := fun c ms e => by rw [hc] at e; cases e
+      metaPresent := fun c ms e => by rw [hc] at e; cases e }
+  tyClosed := h.tyClosed
+  valueClosed := h.valueClosed
+  rhsClosed := h.rhsClosed
+  resLevel := h.resLevel
+  ctorFields := h.ctorFields
+  reservedSafe n d text hd' hc' ht := h.reservedSafe n d text hd' (by rw [← hn]; exact hc') ht
+  reservedNamed text n ht hr := by
+    rw [hn]
+    exact h.reservedNamed text n ht (by rw [← resolve_name_map hm]; exact hr)
+  rowsNamed n d hd' := by rw [hn]; exact h.rowsNamed n d hd'
+  namesWF := by rw [hn]; exact h.namesWF
+  quotKind := h.quotKind
+
+theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
+    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) {vw : nbe.View}
+    (hvw : vw.env = ev') (n : U32) : nbe.View.class vw n = nbe.View.class { vw with env := ev } n := by
+  obtain ⟨c, hc⟩ := view_class_total hE' hvw n
+  obtain ⟨c', hc'⟩ := view_class_total hE (vw := { vw with env := ev }) rfl n
+  rw [hc, hc', view_class_rows_env hE'.table hvw hc, view_class_rows_env hE.table rfl hc']
+
+theorem contains_decl_rows_congr {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (hr : EnvRows ev rows)
+    (hr' : EnvRows ev' rows) (n : U32) : ev'.contains_decl n = ev.contains_decl n := by
+  obtain ⟨b, hb⟩ := contains_decl_total hr' n
+  obtain ⟨b', hb'⟩ := contains_decl_total hr n
+  rw [hb, hb']
+  have h1 := contains_decl_rows hr' hb
+  have h2 := contains_decl_rows hr hb'
+  cases b <;> cases b' <;> simp_all
+
+/-- A store's invariant reads the environment only through its rows. -/
+theorem StoreInv.env_congr_rows {W : World} {G : Ghost} {s : nbe.Store} {t t' : term.Terms}
+    {ev ev' : env.Environment} {ctx ctx' : synthetic.Context} {rows : U32 → Option env.Decl}
+    (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) : StoreInv W G s ev' :=
+  h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
+    h.lastScopeValid (hheadsEnv := fun hh k v n ls hpack hhas => by
+      obtain ⟨c, hslot, hcls, hcont⟩ := hh k v n ls hpack hhas
+      refine ⟨c, hslot, fun vw hvw => ?_, by rw [contains_decl_rows_congr hE.table hE'.table]; exact hcont⟩
+      rw [view_class_rows_congr hE hE' hvw]
+      exact hcls _ rfl)
+
+/-- The M1 coupling holds of an input whose environment keeps the declarations, the name tables and the rows,
+whatever its checking cache. -/
+theorem coupled_env_rows {inp : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E} {ev' : env.Environment}
+    (hC : M1InputCoupled inp T)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K
+      (T.toLogicalWorld inp hE₀))
+    (hd : ev'.decls = inp.env.decls) (hc : ev'.checking_cache = inp.env.checking_cache ∨ ev'.checking_cache = none)
+    (hn : ev'.names = inp.env.names) (hm : ev'.name_map = inp.env.name_map)
+    (hk : ev'.name_keys = inp.env.name_keys) (hi : ev'.name_intern = inp.env.name_intern) :
+    M1InputCoupled { inp with env := ev' } T ∧
+      WorldAgreesC (staticWorld inp.t ev' inp.context inp.context.known) T.g T.K
+        (T.toLogicalWorld { inp with env := ev' } hE₀) := by
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
+  have hEw : ∀ {ctx : synthetic.Context}, EnvOK inp.t inp.env ctx rows → EnvOK inp.t ev' ctx rows := fun h => by
+    rcases hc with hc | hc
+    · exact h.env_congr hd hc hn hm
+    · exact h.cache_none hd hc hn hm
+  have hW : ∀ {ctx : synthetic.Context} kn, ctx.live = false → EnvOK inp.t inp.env ctx rows →
+      staticWorld inp.t ev' ctx kn = staticWorld inp.t inp.env ctx kn :=
+    fun _ hl hE1 => staticWorld_congr_env_cells hl hE1 (hEw hE1) (fun _ => rfl) (fun _ => rfl)
+      (fun _ => by rw [hn]) (fun _ => by rw [hk])
+  refine ⟨⟨rows, hok, hlw, hinst, hnt.congr_get hn hm hk (fun _ => by unfold internGet; rw [hi]), hEw hE, hlive,
+    hgenLe, fun slot text hs => ?_, hvwCur, hvwLoc, htf, hNoPb, fun s hs => ?_, hChkInv, fun job hj => ?_,
+    hJobsGenUniq, hCov⟩, by rw [hW _ hlive hE]; exact hWA⟩
+  · rw [resolve_dead inp.env _ inp.context text hlive]
+    exact hknOK slot text hs
+  · rcases hStores s hs with hNone | ⟨ctx, G, hsgen, hclive, hcgen, hcctx, hcjb, hckn, hcE, hcinv, hcloc⟩
+    · exact Or.inl hNone
+    · refine Or.inr ⟨ctx, G, hsgen, hclive, hcgen, hcctx, hcjb, fun slot text hsm => ?_, hEw hcE,
+        by rw [hW _ hclive hcE]; exact Layered.Check.StoreInv.env_congr_rows hcinv hcE (hEw hcE), hcloc⟩
+      rw [resolve_dead inp.env _ ctx text hclive]
+      exact hckn slot text hsm
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj
+    refine ⟨h1, h2, h3, h4, h5, h6, fun slot text hsm => ?_, hEw h8⟩
+    rw [resolve_dead inp.env _ job.context text h4]
+    exact h7 slot text hsm
+
+#print axioms coupled_env_rows
+
 end Layered.Check

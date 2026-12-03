@@ -93,6 +93,30 @@ def NameTablesOK (ev : env.Environment) : Prop :=
     (∀ (i : Nat) k, 0 < i → arenaCell ev.name_keys i = some k →
       ∃ d, keyDisplay ev k = ok (some d) ∧ arenaCell ev.names i = some d)
 
+/-- The name tables a flush keeps once the ingest tables are released: `NameTablesOK` without the interning
+table, which a flush never reads. -/
+def FlushNameTablesOK (ev : env.Environment) : Prop :=
+  InMemoryArenaWF ev.names ∧ InMemoryArenaWF ev.name_keys ∧ arenaLen ev.names = arenaLen ev.name_keys ∧
+    arenaCell ev.name_keys 0 = some .Root ∧ arenaCell ev.names 0 = some (toStr "") ∧
+    (∀ q n, nameGet ev q = ok (some n) → arenaCell ev.names n.val = some q) ∧
+    (∀ (i : Nat) k, 0 < i → arenaCell ev.name_keys i = some k →
+      ∃ d, keyDisplay ev k = ok (some d) ∧ arenaCell ev.names i = some d)
+
+theorem NameTablesOK.flush {ev : env.Environment} (h : NameTablesOK ev) : FlushNameTablesOK ev :=
+  let ⟨h1, h2, h3, h4, h5, h6, _, _, h9⟩ := h
+  ⟨h1, h2, h3, h4, h5, h6, h9⟩
+
+/-- The name tables of an environment whose flush tables hold, with the interning table and the name keys of an
+environment whose name tables hold. -/
+theorem NameTablesOK.of_flush {ev ev' : env.Environment} (h' : FlushNameTablesOK ev') (h : NameTablesOK ev)
+    (hi : ev'.name_intern = ev.name_intern) (hk : ∀ k, arenaCell ev'.name_keys k = arenaCell ev.name_keys k) :
+    NameTablesOK ev' := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h9⟩ := h'
+  obtain ⟨-, -, -, -, -, -, h7, h8, -⟩ := h
+  have hig : ∀ k, internGet ev' k = internGet ev k := fun k => by unfold internGet; rw [hi]
+  exact ⟨h1, h2, h3, h4, h5, h6, fun k n hq => by rw [hk]; exact h7 k n (hig k ▸ hq),
+    fun i k hc => by rw [hk] at hc; obtain ⟨n, hn, hq⟩ := h8 i k hc; exact ⟨n, hn, (hig k).trans hq⟩, h9⟩
+
 theorem joinDisplay_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (pre : U32)
     (a : alloc.sync.Arc Str) : joinDisplay ev' pre a = joinDisplay ev pre a := by
   unfold joinDisplay; rw [hn]

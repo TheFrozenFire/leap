@@ -57,8 +57,10 @@ theorem authorizedMono : AuthorizedMono := by
 
 #print axioms authorizedMono
 
-theorem authorizedEnvCongr : AuthorizedEnvCongr := by
-  intro t ev ev' ctx n hd _ hn hm hk _
+/-- Native authorization reads the environment only through its declarations and name tables. -/
+theorem nativeMatch_env_congr {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context} {n : U32}
+    (hd : ev'.decls = ev.decls) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
+    (hk : ev'.name_keys = ev.name_keys) : NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n := by
   have hget : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
   have hK : IndexExtends ev.name_keys ev'.name_keys := by rw [hk]; exact IndexExtends.refl _
   have hK' : IndexExtends ev'.name_keys ev.name_keys := by rw [hk]; exact IndexExtends.refl _
@@ -69,6 +71,8 @@ theorem authorizedEnvCongr : AuthorizedEnvCongr := by
       (fun text m h => (resolve_congr hget ctx text).symm.trans h) (fun m d h => by rw [← hd]; exact h)
   · exact NativeMatch.mono (ArenaExtends.refl _) (ArenaExtends.refl _) hK hM
       (fun text m h => (resolve_congr hget ctx text).trans h) (fun m d h => by rw [hd]; exact h)
+
+theorem authorizedEnvCongr : AuthorizedEnvCongr := fun _ _ _ _ _ hd _ hn hm hk _ => nativeMatch_env_congr hd hn hm hk
 
 #print axioms authorizedEnvCongr
 

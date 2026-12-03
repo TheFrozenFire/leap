@@ -1,6 +1,7 @@
 import Layered.Check.AddTyped
 import Layered.Check.InductiveBridge
 import Layered.Check.ParseSoundness
+import Layered.Check.ValidateAllDeps
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
@@ -2423,6 +2424,8 @@ theorem inductive_add_typed_generate_inner
                         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
                     let rowsFinal := dsMeta.foldl
                       (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows4
+                    (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+                      (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
                     List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                     StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
                     NameTablesOK out.env ∧
@@ -2443,7 +2446,7 @@ theorem inductive_add_typed_generate_inner
     add_typed_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI h
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, hcI, hcC, hNodup, hTaken, hIndUnif, hCtorUnif, hrecLen, hRecTaken, ht3, hck3, hxNm3,
-    hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hMeta⟩ :=
+    hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hd3, hTailCalls, hMeta⟩ :=
     check_block_front_generated hRA hbv hok1 hlw1 hE1 hK1 hst1 hnt1 hnp hcb
   have hev1 : input1.env = input.env := by rw [hinp1]
   have hfs : ∀ i ∈ inds.val, DeclFacts input1.t input1.env i.d := fun i hi => by
@@ -2471,6 +2474,8 @@ theorem inductive_add_typed_generate_inner
                         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
                     let rowsFinal := dsMeta.foldl
                       (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows4
+                    (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+                      (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
                     List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                     StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
                     NameTablesOK out.env ∧
@@ -2488,13 +2493,35 @@ theorem inductive_add_typed_generate_inner
                           d.unsafe_ = false ∧ d.«partial» = false)))
     hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hrecR
     hfs hcfs
-    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec _ _ _ _ hindF4 hE4
+    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec _ hfr4 _ _ hindF4 hE4
       hnest0 => by
       obtain ⟨dsMeta, hMetaRows, hckOut, hnmOut, _, _, _, hntOut, hokOut, hlwOut, hinstOut,
         hxNOut, hxLOut, hEOut, hRsvOut⟩ := hMeta _ hok4 hlw4 hinst4 hE4 hresLt hindF4
       have hstOut : ∀ W', StoreInv W' Ghost.init out.checks out.env :=
         storeInv_of_meta_replace hckOut hst4 hds1 (hnest0 ▸ hMetaRows) hDeclRec hE4 hEOut
-      exact ⟨dsMeta, hnest0 ▸ hMetaRows, hokOut, hlwOut, hinstOut, hntOut hnt4, hxN4.trans hxNOut,
+      have hDep : DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+          (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner) := by
+        intro hdc
+        obtain ⟨used1, input5, hmeta5, hval5⟩ := hTailCalls
+        have hd4 : DepFields out4 input := by
+          rw [hfr4]; exact hd3.trans (by rw [hinp1]; exact DepFields.refl _)
+        have hdc4 : DepClosed out4 :=
+          DepClosed.grow hdc hokI hxN4 (fun n hn => declared_of_rows hE4.table hd4.1 hn
+            (foldl_update_isSome _ _ _ (foldl_update_isSome _ _ _ (foldl_update_isSome _ _ _
+              (declared_rows hEI.table hn))))) hd4.2.1 hd4.2.2.2 hd4.2.2.1
+        obtain ⟨hinp5, -, -, -, -, ds5, -, hE5⟩ := install_inductive_metadata_ok hmeta5 hE4 hresLt
+          (fun i hi => hindF4 i (by rw [vec_deref_val] at hi; exact hi))
+        have ht5 : input5.t = out4.t := by rw [hinp5]
+        have hdc5 : DepClosed input5 :=
+          DepClosed.grow hdc4 hok4 (by rw [ht5]; exact ArenaExtends.refl _)
+            (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn
+              (foldl_update_isSome _ _ _ (declared_rows hE4.table hn))) (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
+        obtain ⟨hdcO, hrO, hgO⟩ := validate_all_frame hbv hval5 hE5.table (by rw [ht5]; exact hok4)
+          (by rw [ht5]; exact hlw4) (by rw [ht5]; exact hinst4) hdc5
+        have hr5 : input5.recording_deps = input.recording_deps := by rw [hinp5]; exact hd4.2.1
+        have ho5 : input5.dep_graph.owner = input.dep_graph.owner := by rw [hinp5]; exact hd4.2.2.2
+        exact ⟨hdcO, hrO.trans hr5, fun h0 => (congrArg parse.DepGraph.owner (hgO (hr5.trans h0))).trans ho5⟩
+      exact ⟨dsMeta, hDep, hnest0 ▸ hMetaRows, hokOut, hlwOut, hinstOut, hntOut hnt4, hxN4.trans hxNOut,
         hxL4.trans hxLOut, (by rw [hnmOut]; exact hxNm4), hxN54.trans hxNOut, hxL54.trans hxLOut, hckOut, hstOut,
         hEOut, hRsvOut⟩)
   exact ⟨inds, ctors, header, input1, input3, recnames, nst1, i0,
@@ -3908,6 +3935,8 @@ theorem inductive_add_typed_metalean_sound
                         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
                     let rowsFinal := dsMeta.foldl
                       (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows4
+                    (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
+                      (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
                     List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                     StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
                     NameTablesOK out.env ∧
@@ -4176,9 +4205,9 @@ theorem inductive_add_typed_metalean_sound
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, ?_⟩
-  obtain ⟨dsMeta, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
+  obtain ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
-  refine ⟨dsMeta, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
+  refine ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1
     ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub

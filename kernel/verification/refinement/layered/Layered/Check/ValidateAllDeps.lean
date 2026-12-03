@@ -404,6 +404,38 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
 
 #print axioms validate_all_dep_marks
 
+
+/-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, the recording mode,
+and outside it the dependency graph. -/
+theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (h : inductive.validate_all inp used = ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hdc : DepClosed inp) :
+    DepClosed inp' ∧ inp'.recording_deps = inp.recording_deps ∧
+      (inp.recording_deps = false → inp'.dep_graph = inp.dep_graph) := by
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  exact ⟨hdc', hr, hg⟩
+
+#print axioms validate_all_frame
+
+theorem foldl_update_isSome {α : Type} (key : α → U32) (val : α → env.Decl) {R : U32 → Option env.Decl}
+    (ds : List α) {n : U32} (h : ∃ d, R n = some d) :
+    ∃ d, ds.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (key x) (some (val x))) R n = some d := by
+  induction ds generalizing R with
+  | nil => exact h
+  | cons x xs ih =>
+    refine ih ?_
+    beta_reduce
+    by_cases hx : n = key x
+    · subst hx
+      exact ⟨val x, by simp⟩
+    · rw [Function.update_of_ne hx]
+      exact h
+
 /-- A declared constant has a row. -/
 theorem declared_rows {inp : parse.Input} {rows : U32 → Option env.Decl} (hr : EnvRows inp.env rows) {n : U32}
     (h : Declared inp n) : ∃ d, rows n = some d := by
