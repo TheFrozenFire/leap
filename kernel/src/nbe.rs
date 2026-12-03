@@ -1585,16 +1585,17 @@ impl<'a> Engine<'a> {
             return l;
         }
         if len == 2 {
-            let a = levels[0];
-            let b = levels[1];
-            let key = pack(a, b);
-            if let Some(l) = self.s.list2.get(key) {
+            let key = pack(levels[0], levels[1]);
+            // `u64::MAX` is the table's empty marker: that pair goes through `list_ids`.
+            if key != u64::MAX {
+                if let Some(l) = self.s.list2.get(key) {
+                    return l;
+                }
+                let l = List(id(self.s.lists.len()));
+                self.s.lists.push(levels.into());
+                self.s.list2.insert(key, l);
                 return l;
             }
-            let l = List(id(self.s.lists.len()));
-            self.s.lists.push(levels.into());
-            self.s.list2.insert(key, l);
-            return l;
         }
         if let Some(&l) = self.s.list_ids.get(levels) {
             return l;
@@ -1668,7 +1669,7 @@ impl<'a> Engine<'a> {
         let ps = self.s.spines[prefix_sp as usize];
         let pstart = ps.start as usize;
         let plen = ps.len as usize;
-        let total = plen + extra.len();
+        let total = plen.checked_add(extra.len()).expect("spine length overflow");
         let hash = neu_hash_parts(head, &self.s.spine_args[pstart..pstart + plen], extra);
         let vals = &self.s.vals;
         let spines = &self.s.spines;
@@ -5774,6 +5775,28 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The level pair packing to the universe table's empty marker interns like any other list.
+    #[test]
+    fn the_maximal_level_pair_interns_once() {
+        let environment = Environment::new();
+        let mut en = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let levels = [u32::MAX, u32::MAX];
+        let list = en.list(&levels);
+        assert_eq!(en.list(&levels), list);
+        assert_eq!(en.view().levels(list), levels);
+        assert_eq!(en.s.list2.len(), 0);
+    }
 
     /// Local context identities never wrap onto a context whose locals the store still holds.
     #[test]
