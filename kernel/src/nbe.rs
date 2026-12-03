@@ -17,6 +17,7 @@
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
 use crate::table::{Lossy, Probe, Table, pack};
+use crate::native::Op;
 use crate::{
     env::*,
     error::{Error, KernelException, LocalContext, LocalDeclaration, Presentation},
@@ -758,20 +759,20 @@ pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 /// Names the engine treats specially, resolved once per engine or snapshot.
 #[derive(Clone, Copy)]
 pub(crate) struct Known {
-    nat: Option<Name>,
-    nat_zero: Option<Name>,
-    nat_succ: Option<Name>,
-    string: Option<Name>,
-    string_of_list: Option<Name>,
-    char_: Option<Name>,
-    char_of_nat: Option<Name>,
-    list: Option<Name>,
-    list_nil: Option<Name>,
-    list_cons: Option<Name>,
-    bool_true: Option<Name>,
-    bool_false: Option<Name>,
-    eager_reduce: Option<Name>,
-    and: Option<Name>,
+    pub(crate) nat: Option<Name>,
+    pub(crate) nat_zero: Option<Name>,
+    pub(crate) nat_succ: Option<Name>,
+    pub(crate) string: Option<Name>,
+    pub(crate) string_of_list: Option<Name>,
+    pub(crate) char_: Option<Name>,
+    pub(crate) char_of_nat: Option<Name>,
+    pub(crate) list: Option<Name>,
+    pub(crate) list_nil: Option<Name>,
+    pub(crate) list_cons: Option<Name>,
+    pub(crate) bool_true: Option<Name>,
+    pub(crate) bool_false: Option<Name>,
+    pub(crate) eager_reduce: Option<Name>,
+    pub(crate) and: Option<Name>,
 }
 
 impl Known {
@@ -828,49 +829,8 @@ pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3],
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NatOp {
-    Add,
-    Sub,
-    Mul,
-    Pow,
-    Div,
-    Mod,
-    Gcd,
-    Beq,
-    Ble,
-    Land,
-    Lor,
-    Xor,
-    ShiftLeft,
-    ShiftRight,
-}
-
-fn nat_op(name: &str) -> Option<NatOp> {
-    if !name.as_bytes().starts_with(b"Nat.") {
-        return None;
-    }
-    Some(match &name["Nat.".len()..] {
-        "add" => NatOp::Add,
-        "sub" => NatOp::Sub,
-        "mul" => NatOp::Mul,
-        "pow" => NatOp::Pow,
-        "div" => NatOp::Div,
-        "mod" => NatOp::Mod,
-        "gcd" => NatOp::Gcd,
-        "beq" => NatOp::Beq,
-        "ble" => NatOp::Ble,
-        "land" => NatOp::Land,
-        "lor" => NatOp::Lor,
-        "xor" => NatOp::Xor,
-        "shiftLeft" => NatOp::ShiftLeft,
-        "shiftRight" => NatOp::ShiftRight,
-        _ => return None,
-    })
-}
-
 pub(crate) fn named_reduction(name: &str) -> bool {
-    name == EAGER_REDUCE_NAME || nat_op(name).is_some()
+    name == EAGER_REDUCE_NAME || Op::of(name).is_some()
 }
 
 /// Lean's default bound, in bytes, on the numerals its kernel computes by
@@ -926,6 +886,8 @@ pub struct Engine<'a> {
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
+    /// Binary Nat operations may compute natively (`native`); off while checking the schemas that authorize them.
+    native: bool,
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
@@ -1475,6 +1437,7 @@ impl<'a> Engine<'a> {
             known,
             string_expansion_supported: None,
             eager: false,
+            native: true,
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
@@ -1485,6 +1448,23 @@ impl<'a> Engine<'a> {
             probe: None,
             aborted: false,
         }
+    }
+
+    /// An engine owning the term storage `t` with a fresh store, checking closed terms without universe parameters
+    /// and with binary Nat operations never computing natively, within `heartbeats` and nesting depth `depth`: the
+    /// engine that checks the schemas authorizing native arithmetic (`native`).
+    pub(crate) fn without_native(
+        t: Terms,
+        env: &'a Environment,
+        context: &'a crate::synthetic::Context,
+        heartbeats: u64,
+        depth: u32,
+    ) -> Self {
+        let mut en = Self::new(t, None, None, env, context, Store::default(), Vec::new(), false, false);
+        en.native = false;
+        en.budget = crate::limits::Budget::fixed(heartbeats);
+        en.depth_limit = depth;
+        en
     }
 
     pub(crate) fn limit_recursion(&mut self, max_rec_depth: u32) {
@@ -3211,7 +3191,7 @@ impl<'a> Engine<'a> {
             && self.s.vals[v.0 as usize].red == NONE
             && !self.eager
             && self.view().spine_len(sp) == 2
-            && nat_op(self.view().name(n)).is_some()
+            && Op::of(self.view().name(n)).is_some()
         {
             let (a0, a1) = {
                 let args = self.view().args(sp);
@@ -3313,26 +3293,18 @@ impl<'a> Engine<'a> {
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
-    /// operation's whole defining package is the pinned reference, whenever
-    /// both arguments reduce to numerals (as in Lean's weak head
+    /// operation's definition satisfies its equation schemas (`native`),
+    /// whenever both arguments reduce to numerals (as in Lean's weak head
     /// normalization; conversion's lazy delta step restricts it, see
     /// `delta_step`).
     fn native_arithmetic(&mut self, n: Name, sp: u32, whnf: bool) -> Result<Option<V>> {
-        if self.view().spine_len(sp) != 2 {
+        if !self.native || self.view().spine_len(sp) != 2 {
             return Ok(None);
         }
-        let Some(op) = nat_op(self.view().name(n)) else {
+        let Some(op) = Op::of(self.view().name(n)) else {
             return Ok(None);
         };
-        let authorized = match self.s.native.get(&n) {
-            Some(&yes) => yes,
-            None => {
-                let yes = crate::native::authorized(&self.t, self.env, self.context, n);
-                self.s.native.insert(n, yes);
-                yes
-            }
-        };
-        if !authorized {
+        if !crate::native::authorized(&mut self.t, self.env, self.context, &mut self.s.native, n) {
             return Ok(None);
         }
         let (arg0, arg1) = {
@@ -3346,7 +3318,7 @@ impl<'a> Engine<'a> {
         let Some(b) = self.as_nat(arg1)? else {
             return Ok(None);
         };
-        let left = if op == NatOp::Add && b.is_one() && whnf && self.probe.is_none()
+        let left = if op == Op::Add && b.is_one() && whnf && self.probe.is_none()
             && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
         {
             self.increment_operand(arg0, n, arg1)?
@@ -3357,8 +3329,8 @@ impl<'a> Engine<'a> {
             return Ok(None);
         };
         let result = match op {
-            NatOp::Beq | NatOp::Ble => {
-                let yes = if op == NatOp::Beq { a == b } else { a <= b };
+            Op::Beq | Op::Ble => {
+                let yes = if op == Op::Beq { a == b } else { a <= b };
                 let k = if yes {
                     self.view().known(self.known.bool_true, "Bool.true")?
                 } else {
@@ -3366,34 +3338,34 @@ impl<'a> Engine<'a> {
                 };
                 return Ok(Some(self.named(k, &[])));
             }
-            NatOp::Add => a + b,
-            NatOp::Sub => {
+            Op::Add => a + b,
+            Op::Sub => {
                 if a >= b {
                     a - b
                 } else {
                     BigUint::zero()
                 }
             }
-            NatOp::Mul => a * b,
-            NatOp::Div => {
+            Op::Mul => a * b,
+            Op::Div => {
                 if b.is_zero() {
                     BigUint::zero()
                 } else {
                     a / b
                 }
             }
-            NatOp::Mod => {
+            Op::Mod => {
                 if b.is_zero() {
                     a
                 } else {
                     a % b
                 }
             }
-            NatOp::Gcd => a.gcd(&b),
-            NatOp::Land => a & b,
-            NatOp::Lor => a | b,
-            NatOp::Xor => a ^ b,
-            NatOp::Pow => {
+            Op::Gcd => a.gcd(&b),
+            Op::Land => a & b,
+            Op::Lor => a | b,
+            Op::Xor => a ^ b,
+            Op::Pow => {
                 let e = native_count(&b, "Nat.pow")?;
                 // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
                 if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
@@ -3404,7 +3376,7 @@ impl<'a> Engine<'a> {
                 }
                 a.pow(e)
             }
-            NatOp::ShiftLeft => {
+            Op::ShiftLeft => {
                 if a.is_zero() {
                     a
                 } else {
@@ -3418,7 +3390,7 @@ impl<'a> Engine<'a> {
                     a << e
                 }
             }
-            NatOp::ShiftRight => crate::native::shift_right(a, &b),
+            Op::ShiftRight => crate::native::shift_right(a, &b),
         };
         Ok(Some(self.nat(result)))
     }
@@ -5805,7 +5777,7 @@ mod tests {
     #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
-        input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
+        input.read(include_bytes!("../tests/nat-init-4.35.0.ndjson").as_slice(), None).unwrap();
         let mut engine = Engine::new(
             std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );

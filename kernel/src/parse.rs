@@ -116,15 +116,6 @@ impl IndexMap {
     fn fresh(&self, n: u64) -> Option<()> {
         (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
     }
-    #[inline]
-    fn get_small(&self, n: u64) -> Option<u32> {
-        if let Ok(idx) = usize::try_from(n)
-            && let Some(&v) = self.dense.get(idx)
-        {
-            return Some(v);
-        }
-        self.sparse.get(&Index::Small(n)).copied()
-    }
 }
 impl FromIterator<(Index, u32)> for IndexMap {
     fn from_iter<T: IntoIterator<Item = (Index, u32)>>(values: T) -> Self {
@@ -805,159 +796,6 @@ impl Input {
             _ => return None,
         };
         Some(len)
-    }
-    /// Fast byte-level parser for expression/name lines with arbitrary (possibly
-    /// sparse) `u64` export indices, **valid only for the embedded
-    /// `nat_reference/*.ndjson` streams** loaded by `native::Reference::load`
-    /// (verified bit-for-bit against the pinned images by `nat_reference::image_tests`).
-    ///
-    /// Unlike the general reader, this helper skips `read_name_part` (reserved copy
-    /// component screening), skips `visible_constant` (module view remapping), and
-    /// appends compound nodes without structural deduplication. Do not call it on
-    /// untrusted exports or inputs with a module view, transaction, or declarations.
-    pub(crate) fn fast_native_reference_line(&mut self, rest: &[u8]) -> Option<usize> {
-        assert!(
-            self.views.is_empty()
-                && self.transaction.is_none()
-                && self.jobs.is_empty()
-                && self.count == 0,
-            "fast_native_reference_line is only valid for embedded native reference streams"
-        );
-        let mut c = Exact::new(rest);
-        let len = match rest.get(2)? {
-            b'a' => {
-                c.literal(b"{\"app\":{\"arg\":")?;
-                let a = self.exprs.get_small(c.natural()?)?;
-                c.literal(b",\"fn\":")?;
-                let f = self.exprs.get_small(c.natural()?)?;
-                c.literal(b"},\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_compound(Node::App(f, a));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'b' => {
-                c.literal(b"{\"bvar\":")?;
-                let bv = u32::try_from(c.natural()?).ok()?;
-                c.literal(b",\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_node(Node::Bound(bv));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'f' => {
-                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.sparse_binder_fields(&mut c)?;
-                c.literal(b",\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_compound(Node::Pi(d, b));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'i' if rest.get(3) == Some(&b'e') => {
-                c.literal(b"{\"ie\":")?;
-                let id = c.natural()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                if c.literal(b",\"lam\":{\"binderInfo\":").is_some() {
-                    c.binder_info()?;
-                    let (d, b) = self.sparse_binder_fields(&mut c)?;
-                    c.literal(b"}")?;
-                    let len = c.line_end()?;
-                    let e = self.t.import_compound(Node::Lam(d, b));
-                    self.exprs.insert(Index::Small(id), e);
-                    len
-                } else if c.literal(b",\"sort\":").is_some() {
-                    let l = self.levels.get_small(c.natural()?)?;
-                    c.literal(b"}")?;
-                    let len = c.line_end()?;
-                    let e = self.t.import_node(Node::Sort(l));
-                    self.exprs.insert(Index::Small(id), e);
-                    len
-                } else {
-                    return None;
-                }
-            }
-            b'c' => {
-                c.literal(b"{\"const\":{\"name\":")?;
-                let n = self.names.get_small(c.natural()?)?;
-                c.literal(b",\"us\":[")?;
-                let mut us = Vec::new();
-                if c.literal(b"]").is_none() {
-                    loop {
-                        us.push(self.levels.get_small(c.natural()?)?);
-                        if c.literal(b"]").is_some() {
-                            break;
-                        }
-                        c.literal(b",")?;
-                    }
-                }
-                c.literal(b"},\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_node(Node::Const(n, us.into()));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'i' if rest.get(3) == Some(&b'n') => {
-                c.literal(b"{\"in\":")?;
-                let id = c.natural()?;
-                if self.names.get_small(id).is_some() {
-                    return None;
-                }
-                let (n, len) = if c.literal(b",\"str\":{\"pre\":").is_some() {
-                    let pre = self.names.get_small(c.natural()?)?;
-                    c.literal(b",\"str\":")?;
-                    let part = c.plain_string()?;
-                    c.literal(b"}}")?;
-                    let len = c.line_end()?;
-                    (self.env.str_name(pre, part), len)
-                } else {
-                    c.literal(b",\"num\":{\"i\":")?;
-                    let i = c.natural()?;
-                    c.literal(b",\"pre\":")?;
-                    let pre = self.names.get_small(c.natural()?)?;
-                    c.literal(b"}}")?;
-                    let len = c.line_end()?;
-                    (self.env.num_name(pre, BigUint::from(i)), len)
-                };
-                self.names.insert(Index::Small(id), n);
-                len
-            }
-            _ => return None,
-        };
-        Some(len)
-    }
-    fn sparse_binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
-        c.literal(b",\"body\":")?;
-        let b = self.exprs.get_small(c.natural()?)?;
-        c.literal(b",\"name\":")?;
-        self.names.get_small(c.natural()?)?;
-        c.literal(b",\"type\":")?;
-        let d = self.exprs.get_small(c.natural()?)?;
-        c.literal(b"}")?;
-        Some((d, b))
     }
     /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
     /// body.
@@ -2989,7 +2827,7 @@ mod tests {
         let (mut input, a, d) = arithmetic_after_definition();
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
         let early = variant(queued(&input, d), Some(five));
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let at = input.t.constant(a, &[]);
         let later = axiom_named(&mut input, "later", at);
         let late = variant(&early, Some(five));
@@ -3017,7 +2855,7 @@ mod tests {
         use crate::env::Hints;
         let (mut input, _, d) = arithmetic_after_definition();
         let early = variant(queued(&input, d), queued(&input, d).value);
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let nat = input.env.name_map()["Nat"];
         let natt = input.t.constant(nat, &[]);
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
@@ -3047,7 +2885,7 @@ mod tests {
     fn a_store_serves_one_context_generation() {
         use crate::declaration::{Declaration, Signature};
         let (mut input, a, _) = arithmetic_after_definition();
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
@@ -3075,10 +2913,11 @@ mod tests {
         assert!(other.context.generation > job.context.generation);
         let (_, warm, r) = check_job(base.fork(), &env, Store::default(), job);
         r.unwrap();
-        assert_eq!(warm.authorizations(), 1);
+        // `Nat.div`'s verdict and those of `Nat.sub` and `Nat.ble`, which its schemas build on.
+        assert_eq!(warm.authorizations(), 3);
         let (_, kept, r) = check_job(base.fork(), &env, warm, same);
         r.unwrap();
-        assert_eq!(kept.authorizations(), 1);
+        assert_eq!(kept.authorizations(), 3);
         let (_, fresh, r) = check_job(base.fork(), &env, kept, other);
         r.unwrap();
         assert_eq!(fresh.authorizations(), 0);
@@ -3490,7 +3329,7 @@ mod tests {
         use crate::declaration::{Declaration, Safety, Signature};
         use crate::env::Hints;
         let mut input = input_with(1);
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
@@ -4482,7 +4321,7 @@ mod tests {
 
         // Exit code preservation: earlier exit-code-1 type error beats a later exit-code-2 decline.
         // An inductive whose type reduces `Nat.pow 2 (2^32)` declines with exit code 2 on its own.
-        let nat_ref = include_str!("nat_reference/v4.34.1.ndjson");
+        let nat_ref = include_str!("../tests/nat-init-4.35.0.ndjson");
         let decline_inductive = concat!(
             "{\"il\":1000001,\"succ\":0}\n",
             "{\"il\":1000002,\"succ\":1000001}\n",

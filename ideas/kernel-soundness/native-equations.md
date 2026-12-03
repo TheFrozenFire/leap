@@ -1,0 +1,27 @@
+# Native arithmetic by checked equations
+
+leap-kernel computes the fourteen binary `Nat` operations (`add`, `sub`, `mul`, `pow`, `div`, `mod`, `gcd`, `beq`, `ble`, `land`, `lor`, `xor`, `shiftLeft`, `shiftRight`) on numerals with big integers. An operation computes natively only after its installed definition is shown to satisfy a fixed, finite set of equation schemas, from which `op (N a) (N b) ≡ N (f a b)` (or the `Bool` literal of `f a b`) follows for all numerals by induction in the metatheory. The schemas are those of metalean's verified accelerations (`Checker/Fast/Acceleration/`), targeting Lean 4.35's definitions; leap supports one Lean version at a time. Rust: `kernel/src/native.rs`.
+
+## Schemas
+
+A schema is static first-order data `Γ ⊢ lhs ≡ rhs : T`, or a typing schema `Γ ⊢ e : T` (`lhs = rhs`). Rust checks it on closed terms: `Π Γ, T` is a type, `fun Γ => lhs` and `fun Γ => rhs` both check against `Π Γ, T`, and the two lambdas convert. All three steps are leap-kernel's own closed-term inference and conversion. A single generic lemma recovers an open metalean `Rule Γ lhs rhs T` from such a check: invert the Π typing (`pi_isType_inv`), weaken, apply both lambdas to the context variables with dependent application congruence and β-reduce. No η or Π-extensionality is involved.
+
+The families, each with the congruence schemas the inductions use:
+
+- **Primitive recursion** (`add`, `sub` with `pred`, `mul` over `add`, `pow` over `mul`, `beq`, `ble`, `shiftLeft` over `mul`): the base and successor equations on the second argument (both arguments for `beq`, `ble`), as in metalean's `AccelVerify`.
+- **`shiftRight`** over `div`: `x >>> 0 ≡ x`, `x >>> succ y ≡ (x >>> y) / 2`.
+- **Fuel recursion** (`div` by `Nat.div.go`, `mod` by `Nat.modCore.go` plus `mod`'s zero/successor wrapper): the entry tests `1 ≤ y` with `Nat.decLe` and starts `go y hy (succ x) x (Nat.lt_succ_self x)`; each step tests `y ≤ x` and recurs on `x - y` with the proof `Nat.div_rec_fuel_lemma x y fuel hy hle h`, whose typing is a schema. These build on `sub` and on `ble` through `Nat.decLe`.
+- **`WellFounded.Nat.fix`** (`gcd`, and `land`, `lor`, `xor` through `Nat.bitwise`): the functional `G` taken from the definition body, `fix.go` unfolding with a recursion witness `WellFounded.Nat.fix._proof_1 … : μ y < k` (typed by a schema), `eager`, and the per-operation step: `gcd`'s zero test and call on `⟨n % m, m⟩` with its private `_proof_1`, or `bitwise`'s zero tests, halving call with its private `_proof_1`, and low-bit test, with the boolean function's truth table checked by four schemas. These build on `mod`, `beq` (and `div`, `add` for the bitwise ops).
+- **Decidability** (structure `Decidable` of Lean 4.35, `Bool.Reflects`): `dite` at `Nat` reduces by the boolean of `Decidable.intro`, in both branches; `Nat.decLe`, `instDecidableEqNat` and `instDecidableEqBool` unfold to `Decidable.intro` of `ble`, `beq` and the literal comparison.
+
+## Helpers and witnesses
+
+Besides the operation and the builtins (`Nat`, `Nat.zero`, `Nat.succ`, `Bool.true`, `Bool.false`, as the check's context resolves them), a schema names constants found in the operation's definition closure: the constants reachable from its value through definition values (never theorem bodies), indexed by spelling with the copy components `._leap_copy.k` and private prefixes dropped. A missing or ambiguous spelling fails closed. Spellings are hints: soundness rests on the schemas alone, so a helper of the right spelling but wrong meaning just fails them. The proofs a definition applies (`Nat.div_rec_fuel_lemma`, `fix._proof_1`, the private `_proof_1`s) are taken from the body this way, never library lemmas such as `Nat.mod_lt`, which a sliced root may lack. The result heads come from the context's builtins; `Bool` is the type of `Bool.true`, required only by the operations whose schemas mention it, so a root without `Bool` keeps `add`, `sub`, `mul`, `pow` and `shiftLeft`.
+
+## No circularity
+
+The schemas run on a fresh engine with native arithmetic off (a plain flag on the engine), a fresh store, a fixed heartbeat budget and nesting limit, independent of the job's limits: a verdict is a function of the definitions and the context alone. Schemas mention only variables and the literals `0`, `1`, `2`. An operation whose schemas build on another (`mul` on `add`) requires that operation's own verdict first; the dependency order is acyclic.
+
+## Caching
+
+Verdicts are recorded per operation name in the checking store, which serves the jobs of one context generation (`synthetic`): a mask or rollback starts a fresh store. A verdict depends only on declarations already installed, so it stays valid while the environment grows. Exhausting the fixed budget is part of the deterministic verdict, never a transient failure.

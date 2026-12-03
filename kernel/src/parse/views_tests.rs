@@ -539,7 +539,7 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
     use crate::declaration::Safety;
     let mut input = Input::new(NonZeroUsize::MIN);
     module(&mut input, 0, &[], bool_type).unwrap();
-    let reference = include_str!("../nat_reference/v4.35.0.ndjson");
+    let reference = include_str!("../../tests/nat-init-4.35.0.ndjson");
     let renamed = reference.replace(r#"{"in":493,"str":{"pre":0,"str":"Bool"}}"#, concat!(
         r#"{"in":900001,"str":{"pre":0,"str":"Bool"}}"#, "\n",
         r#"{"in":900002,"str":{"pre":900001,"str":"_leap_copy"}}"#, "\n",
@@ -585,9 +585,59 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
     assert!(result.is_ok(), "{result:?}");
     // The package's `Nat.beq` is not native: its results would be module 0's constructors.
     let beq = input.env.name_map()["Nat.beq"];
-    assert!(!crate::native::authorized(&input.t, &input.env, &crate::synthetic::Context::LIVE, beq));
+    assert!(!crate::native::verdict(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, beq));
 }
 
+
+/// A module whose view installs `Nat.add` and the names under it as copies, `Nat.add._leap_copy.#1`: `Nat.mul`'s
+/// schemas find the copy as its addition, so `Nat.mul` computes natively and a huge product checks by `rfl`.
+#[test]
+fn an_operation_over_a_copied_helper_is_native() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let reference = include_str!("../../tests/nat-init-4.35.0.ndjson");
+    let renamed = reference.replace(r#"{"in":209,"str":{"pre":71,"str":"add"}}"#, concat!(
+        r#"{"in":900001,"str":{"pre":71,"str":"add"}}"#, "\n",
+        r#"{"in":900002,"str":{"pre":900001,"str":"_leap_copy"}}"#, "\n",
+        r#"{"in":209,"num":{"i":1,"pre":900002}}"#));
+    assert_ne!(renamed, reference);
+    let (names, rest): (Vec<&str>, Vec<&str>) = renamed.lines().skip(1).partition(|l| l.starts_with(r#"{"in":"#));
+    let header = renamed.lines().next().unwrap();
+    let [names, rest] = [names, rest].map(|ls| std::iter::once(header).chain(ls).map(|l| format!("{l}\n")).collect::<String>());
+    let result = module(&mut input, 0, &[], |input| {
+        input.read(names.as_bytes(), None)?;
+        let all = input.env.name_keys().len() as Name;
+        for n in 0..all {
+            if has_copy_component(&input.env, n) {
+                let original = uncopied(&mut input.env, n);
+                input.views.minted.insert(n, original);
+            }
+        }
+        input.read(rest.as_bytes(), None)?;
+        let add = input.env.name_map()["Nat.add"];
+        assert!(!input.env.decls().contains_key(&add));
+        let [nat, mul, eq, refl] = ["Nat", "Nat.mul", "Eq", "Eq.refl"].map(|s| input.env.name_map()[s]);
+        let one = input.t.succ(0);
+        let natt = input.t.constant(nat, &[]);
+        let [big, product] = [num_bigint::BigUint::from(1u32) << 40usize, num_bigint::BigUint::from(1u32) << 80usize]
+            .map(|k| input.t.node(Node::Nat(std::sync::Arc::new(k))));
+        let mulf = input.t.constant(mul, &[]);
+        let lhs = input.t.apps(mulf, &[big, big]);
+        let eqf = input.t.constant(eq, &[one]);
+        let ty = input.t.apps(eqf, &[natt, lhs, product]);
+        let reflf = input.t.constant(refl, &[one]);
+        let value = input.t.apps(reflf, &[natt, product]);
+        let x = input.env.name("x");
+        input.declare(Declaration::Theorem { signature: Signature { name: x, params: vec![], ty }, value })?;
+        input.flush()
+    });
+    assert!(result.is_ok(), "{result:?}");
+    let copy = input.env.name_map()["Nat.add._leap_copy.#1"];
+    assert!(crate::native::verdict(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, copy));
+    for op in ["Nat.mul", "Nat.pow", "Nat.shiftLeft", "Nat.land"] {
+        let n = input.env.name_map()[op];
+        assert!(crate::native::verdict(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, n), "{op}");
+    }
+}
 
 /// After a failed check, the module registry and the checking stores change only through a rollback.
 #[test]
@@ -788,17 +838,16 @@ fn propext_is_not_validated_against_a_views_copies() {
     assert_eq!(result.map_err(|e| e.to_string()), Err("propext: unknown constant Iff".into()));
 }
 
-/// The pinned arithmetic package as a base, its `PProd.rec` owned by base module 0 of two. A module importing base
-/// module 0 proves `Nat.pow 2 2^20 = 2^2^20` by `Eq.refl` through the native shortcut. A module importing base module
-/// 1 does not see the whole package, so it unfolds the power and runs out of heartbeats, also when its check gets
-/// the store the first module's check left; in the other order the first module still succeeds.
+/// The arithmetic definitions as a base, their `PProd.rec` owned by base module 0 of two. A module importing either
+/// base module proves `Nat.pow 2 2^20 = 2^2^20` by `Eq.refl` through the native shortcut, in either order: `Nat.pow`'s
+/// schemas hold of the installed definitions, which a check unfolds whatever its view names.
 #[test]
-fn a_native_result_does_not_reach_a_view_without_its_package() {
+fn a_native_result_does_not_depend_on_what_the_view_names() {
     use std::sync::atomic::AtomicBool;
     static NEVER: AtomicBool = AtomicBool::new(false);
     for order in [[2, 3], [3, 2]] {
         let mut input = Input::new(NonZeroUsize::MIN);
-        input.read(include_str!("../nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
         let rec = input.env.name_map()["PProd.rec"];
         input.base_owner(rec, 0).unwrap();
@@ -822,8 +871,7 @@ fn a_native_result_does_not_reach_a_view_without_its_package() {
             });
             results.push((m, result.is_ok()));
         }
-        assert_eq!(results.iter().find(|r| r.0 == 2).unwrap().1, true, "{order:?}");
-        assert_eq!(results.iter().find(|r| r.0 == 3).unwrap().1, false, "{order:?}");
+        assert_eq!(results, order.map(|m| (m, true)), "{order:?}");
     }
 }
 
