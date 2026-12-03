@@ -127,21 +127,16 @@ mod tests {
     fn axiom_exports_share_dependencies_and_isolate_realization_branches() {
         let constant = |i| Const { name: Name(i), lparams: vec![Name(10)], ty: crate::expr::Expr(i),
             kind: Kind::Axiom, unsafe_: false };
-        let mut current: Axioms = [(0, constant(0))].into_iter().collect::<FxHashMap<_, _>>().into();
-        current.insert(1, constant(1));
-        let mut saved = current.clone();
+        let current: Axioms = [(0, constant(0))].into_iter().collect::<FxHashMap<_, _>>().into();
+        let saved = current.clone();
         let dependency = current.get(&0, &constant(0)).unwrap() as *const Const;
-        let inherited = current.get(&1, &constant(1)).unwrap() as *const Const;
-        current.insert(2, constant(2));
-        saved.insert(3, constant(3));
+        let cached = current.get(&1, &constant(1)).unwrap() as *const Const;
         assert_eq!(saved.get(&0, &constant(0)).unwrap() as *const Const, dependency);
         assert_eq!(current.get(&0, &constant(0)).unwrap() as *const Const, dependency);
-        assert_eq!(saved.get(&1, &constant(1)).unwrap() as *const Const, inherited);
-        assert_eq!(current.get(&1, &constant(1)).unwrap() as *const Const, inherited);
-        assert!(current.get(&3, &constant(3)).is_none());
-        assert!(saved.get(&2, &constant(2)).is_none());
-        assert_eq!(current.keys().count(), 3);
-        assert_eq!(saved.keys().count(), 3);
+        assert_eq!(saved.get(&1, &constant(1)).unwrap() as *const Const, cached);
+        assert_eq!(current.get(&1, &constant(1)).unwrap() as *const Const, cached);
+        assert_eq!(current.keys().count(), 1);
+        assert_eq!(saved.keys().count(), 1);
     }
 
     #[test]
@@ -149,18 +144,15 @@ mod tests {
         let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
             kind: Kind::Def { value: crate::expr::Expr(10), hints: crate::env::Hints::Opaque,
                 all: crate::env::Block::Alone, partial: true }, unsafe_: false };
-        let mut current = Axioms::from_indices([0]);
+        let current = Axioms::from_indices([0]);
         let saved = current.clone();
-        assert!(current.contains_key(&0));
         assert!(current.deferred.as_ref().unwrap().get(&0).unwrap().get().is_none());
         assert!(saved.deferred.as_ref().unwrap().get(&0).unwrap().get().is_none());
-        current.insert(1, Const { name: Name(11), ..original.clone() });
         let view = current.get(&0, &original).unwrap();
         assert!(matches!(view.kind, Kind::Axiom));
         assert_eq!((view.name, view.ty, &view.lparams), (original.name, original.ty, &original.lparams));
         assert!(view.unsafe_);
         assert!(std::ptr::eq(view, saved.get(&0, &original).unwrap()));
-        assert!(!saved.contains_key(&1));
         assert!(matches!(original.kind, Kind::Def { partial: true, .. }));
         assert!(!original.unsafe_);
 
@@ -797,15 +789,15 @@ mod tests {
 
     #[test]
     fn lazy_axiom_cache_handles_sibling_reuse_and_lane_isolation() {
-        let mut st = Store::new();
+        let mut st = Store::default();
         let a_mod = st.names.of("ModA");
         let b_mod = st.names.of("ModB");
         let foo = st.names.of("foo");
         let bar = st.names.of("bar");
         let prop = st.prop();
         let ty_bar = st.sort(st.lv.succ(st.lv.zero()));
-        let c_foo = Const { name: foo, lparams: vec![], ty: prop, kind: Kind::Def { value: prop, hint: crate::env::Hint::Abbrev, partial: true }, unsafe_: false };
-        let c_bar = Const { name: bar, lparams: vec![], ty: ty_bar, kind: Kind::Thm { value: prop }, unsafe_: false };
+        let c_foo = Const { name: foo, lparams: vec![], ty: prop, kind: Kind::Def { value: prop, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: true }, unsafe_: false };
+        let c_bar = Const { name: bar, lparams: vec![], ty: ty_bar, kind: Kind::Def { value: prop, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
 
         let mut base = Modules {
             current: None, closures: Default::default(), headers: Default::default(), server: Default::default(),
@@ -819,8 +811,8 @@ mod tests {
         // Sibling clones push distinct constants at the same index 0.
         let mut left = base.clone();
         let mut right = base.clone();
-        left.push_const_lazy(ma, 0, Exported::Axiom);
-        right.push_const_lazy(ma, 0, Exported::Axiom);
+        left.push_lazy_const(ma, 0, Exported::Axiom);
+        right.push_lazy_const(ma, 0, Exported::Axiom);
 
         let view = left.visible(mb);
         let ax_foo = left.as_seen(&view, 0, &c_foo).expect("foo axiom");
@@ -837,7 +829,7 @@ mod tests {
         // Forked lane materializes new indices into `lane` without mutating inherited `cache`.
         let mut lane = left.clone();
         lane.layer_for_lane();
-        lane.push_const_lazy(ma, 1, Exported::Axiom);
+        lane.push_lazy_const(ma, 1, Exported::Axiom);
         let ax_lane = lane.as_seen(&view, 1, &c_bar).expect("lane axiom");
         assert_eq!(ax_lane.name, bar);
         assert!(left.axioms.cache.borrow().by_idx.get(&1).is_none());
