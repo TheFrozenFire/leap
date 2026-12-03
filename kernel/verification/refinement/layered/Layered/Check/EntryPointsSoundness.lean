@@ -5790,7 +5790,7 @@ private theorem quotient_prerequisite_outer_tables {inp inp' : parse.Input} {tex
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨InputOuterEq.refl _, DepKeep.refl _, fun hnt => env_name_tables hnt he⟩
 
-private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
+theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     InputOuterEq inp' inp ∧ DepKeep inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
   have hInsNT : ∀ {e1 e2 : env.Environment} {d0 : env.Decl},
@@ -10450,6 +10450,7 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
         PropProjMotiveOK (LogicalWorld.mk _ (T₀.E.snoc (.quot ηeq)) hE₁ T₀.pre.step B₁
           (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
     ∃ hE₁ : EnvWF (T₀.E.snoc (.quot ηeq)),
+      (ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
       Nonempty (Σ' (st : DeclStreamStep (T₀.toCheckedWorld inp hE₀)
           (M1Target.toCheckedWorld ⟨g₁, K₁, _, T₀.E.snoc (.quot ηeq), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁)),
         M1InputCoupled inp' ⟨g₁, K₁, _, T₀.E.snoc (.quot ηeq), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ ∧
@@ -10459,7 +10460,8 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
   have hAll :
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
         g₁ K₁ (T₁.toLogicalWorld inp' hE₁) ∧
-      M1InputCoupled inp' T₁ := by
+      M1InputCoupled inp' T₁ ∧
+      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels := by
     obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
       htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
     obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
@@ -10576,8 +10578,8 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
           rcases hCov n d' hr hu hp with ⟨occ, hocc⟩ | ⟨j, hj, hjn⟩
           · exact Or.inl ⟨occ, hext.resolve_mono n occ hocc⟩
           · exact Or.inr ⟨j, by rw [hjb']; exact hj, hjn⟩
-    exact ⟨hWA1, hC₁⟩
-  exact ⟨hE₁, ⟨⟨⟨.step .refl, rfl, fun _ => hAll.1⟩, hAll.2, .step .refl trivial⟩⟩⟩
+    exact ⟨hWA1, hC₁, hxN', hxL'⟩
+  exact ⟨hE₁, ⟨hAll.2.2.1, hAll.2.2.2⟩, ⟨⟨⟨.step .refl, rfl, fun _ => hAll.1⟩, hAll.2.1, .step .refl trivial⟩⟩⟩
 
 
 /-- A member of the quotient package (`Quot.mk`, `Quot.lift`, `Quot.ind`) declared from `inp` by
@@ -11516,9 +11518,10 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       (strOfString_eq_toStr hStrEq (b := "type") (by
         have : ("type").toByteArray.size = 4 := by decide
         rw [this]; scalar_tac)).mp hksEq
-    exact quot_type_step hE₀ hC₀ hWA₀ hroot hdk hsEq hStrEq hqd hfp hStoreAuth ηeq hEqBlock hndNew occNew ty₀
-      htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe
-      hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy hPropProj
+    obtain ⟨hE₁, -, hst⟩ := quot_type_step hE₀ hC₀ hWA₀ hroot hdk hsEq hStrEq hqd hfp hStoreAuth ηeq hEqBlock
+      hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew
+      hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy hPropProj
+    exact ⟨hE₁, hst⟩
   | @declareQuotMember inp inp' sig kind T₀ hroot hFresh hRust hStoreAuth η rcNew hqRole hrcKind
       hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj
       hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
