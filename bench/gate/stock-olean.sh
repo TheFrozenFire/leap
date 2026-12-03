@@ -132,7 +132,7 @@ done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
   && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
   && grep -q "calls scale, which leap's build of Mix.A compiles to (.*, stock's to () → tobj" "$out/mix-head-0.why" \
-  && grep -q "calls lenA, which leap's build of Mix.A compiles to (.* via (.*, stock's to () → tobj" "$out/mix-head-1.why"
+  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (.* via (.*, stock's to () → tobj" "$out/mix-head-1.why"
 row mix-undefined $(( $? == 0 )) "$(cat "$out"/mix-Mix.nowhere.why "$out"/mix-scale_zero.why "$out"/mix-head-*.why | sed 's/.*not used: //' | tr '\n' ';')"
 
 # A second build of the mix project, with the same cache: nothing is built or converted again.
