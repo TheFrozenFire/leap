@@ -167,6 +167,12 @@ enum Request {
     Quit,
 }
 
+/// How a client tells that the kernel process serving it ended: before its request (no request of its ran) or while
+/// its request ran. A lane panics with them, and its zygote builds the lane's module again
+/// (`crate::build::recovery::replay_after`).
+pub const LOST_IDLE: &str = "kernel lost while idle";
+pub const LOST_IN_REQUEST: &str = "kernel lost during a request";
+
 /// The heartbeat budget of a tentative check's last `candidates` declarations, none with 0.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Budget { candidates: usize, heartbeats: u64, max_rec_depth: u32 }
@@ -404,7 +410,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::Fork(name.to_owned()));
-                EndpointId::from_bytes(&w.done()?)
+                EndpointId::from_bytes(&w.answer()??)
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -687,7 +693,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::RegisterModule { index, name: name.into() });
-                w.done()?;
+                w.answer()??;
                 w.registered.push((index, name.into()));
                 Ok(())
             }
@@ -703,7 +709,7 @@ impl BuildKernel {
                 w.finish()?;
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
-                w.done()?;
+                w.answer()??;
                 w.installed.push((index, hash));
                 w.replayed += len;
                 Ok(())
@@ -719,7 +725,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections));
-                w.done().map(|_| ())
+                w.answer()?.map(|_| ())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -732,7 +738,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections.clone()));
-                w.done()?;
+                w.answer()??;
                 w.installed = sections;
                 w.replayed = 0;
                 Ok(())
@@ -762,7 +768,7 @@ impl BuildKernel {
         assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
             && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
         old.request(&Request::WriteImage(image.to_path_buf(), old.installed.clone()));
-        let replacement = old.done().and_then(|_| {
+        let replacement = old.answer()?.and_then(|_| {
             let mut new = Self::start()?;
             new.load_bootstrap_image(image, old.installed.clone())?;
             let installed: rustc_hash::FxHashSet<u32> = old.installed.iter().map(|&(k, _)| k).collect();
@@ -775,7 +781,7 @@ impl BuildKernel {
         let _ = std::fs::remove_file(image);
         let Self::Background(mut new) = replacement? else { unreachable!("a started kernel worker") };
         old.request(&Request::Retire);
-        old.done()?;
+        old.answer()??;
         old.ended = true;
         new.registered = std::mem::take(&mut old.registered);
         new.retired = std::mem::take(&mut old.retired);
@@ -785,6 +791,42 @@ impl BuildKernel {
         new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
         *self = Self::Background(new);
         Ok(())
+    }
+
+    /// Whether the kernel process can still be reached.
+    pub fn alive(&mut self) -> bool {
+        match self {
+            Self::Background(w) => w.lost.is_none() && w.child.as_mut().is_none_or(|child| matches!(child.try_wait(), Ok(None))),
+            #[cfg(test)]
+            Self::Local(_) => true,
+        }
+    }
+
+    /// A kernel process of its own that holds the dependencies' image of `sources`, the build's modules it lists, and
+    /// `imported`, its imported sections with their partial axioms, installed in order.
+    pub fn from_sources(sources: &KernelSources, imported: Vec<(NativeModule, SectionAt)>) -> Result<Self, String> {
+        let mut kernel = Self::start()?;
+        let (path, sections) = sources.image.as_ref().ok_or("a kernel from its sources needs the dependencies' image")?;
+        kernel.load_bootstrap_image(path, sections.clone())?;
+        let in_image: rustc_hash::FxHashSet<u32> = sections.iter().map(|&(k, _)| k).collect();
+        for (index, name) in &sources.registered {
+            if !in_image.contains(index) { kernel.register_module(*index, name)?; }
+        }
+        for (module, at) in imported {
+            kernel.import_section(module, at)?;
+        }
+        Ok(kernel)
+    }
+
+    /// Take `new` (a kernel [`Self::from_sources`]) in place of this one, whose process ended: the counters carry on.
+    pub fn replace_lost(&mut self, new: Self) {
+        let (Self::Background(old), Self::Background(mut new)) = (&mut *self, new) else { unreachable!("file builds use the kernel process") };
+        if let Some(child) = &mut old.child { let _ = child.wait(); }
+        old.ended = true;
+        new.retired = std::mem::take(&mut old.retired);
+        new.earlier = old.earlier + old.reported;
+        new.charge();
+        *self = Self::Background(new);
     }
 
     /// A kernel of its own for import root `root` (a running Lean program's environment of its own imports,
@@ -940,6 +982,8 @@ pub struct Worker {
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
     pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
     deferred_failure: Option<String>,
+    /// Why the kernel process can no longer be reached, once a request or an answer failed.
+    lost: Option<String>,
     kept: Kept,
     branch: Option<crate::meta::BranchView>,
     /// The native constant index selected for the worker's tentative layers.
@@ -1129,7 +1173,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, deferred_failure: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, deferred_failure: None, lost: None,
             kept: Kept::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(), ended: false,
             reported: Totals::default(), earlier: Totals::default(),
@@ -1141,11 +1185,25 @@ impl Worker {
     fn request(&mut self, request: &Request) {
         // Any other request makes the open tentative layers part of the module, as the worker does.
         if settles(request) { self.kept.settle(); }
-        send(&mut self.input, request).expect("send request to kernel worker");
+        // A kernel process that ended is reported by the answer awaited next.
+        if let Err(e) = send(&mut self.input, request) { self.lost.get_or_insert(e); }
     }
 
+    /// The answer to the request sent last; a kernel process that ended panics ([`Self::answer`]).
     fn done(&mut self) -> Result<Vec<u8>, String> {
-        self.read_done().expect("receive reply from kernel worker")
+        self.answer().unwrap_or_else(|lost| panic!("{lost}"))
+    }
+
+    /// The answer to the request sent last, or why there is none: the kernel process ended before the request
+    /// ([`LOST_IDLE`]) or while it ran ([`LOST_IN_REQUEST`]).
+    fn answer(&mut self) -> Result<Result<Vec<u8>, String>, String> {
+        if let Some(e) = &self.lost {
+            return Err(format!("{LOST_IDLE}: {e}"));
+        }
+        self.read_done().map_err(|e| {
+            self.lost = Some(e.clone());
+            format!("{LOST_IN_REQUEST}: {e}")
+        })
     }
 
     /// [`Self::done`], interrupting the worker's check once `cancelled` while it waits.

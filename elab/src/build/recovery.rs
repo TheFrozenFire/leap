@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitStatus;
 use std::time::Duration;
+use crate::kernel::worker::{LOST_IDLE, LOST_IN_REQUEST};
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 
@@ -55,8 +56,16 @@ impl Cause {
     }
 }
 
+/// A module whose build lost its kernel process this often fails: its own Lean code ends that process.
+const KERNEL_LOSSES: u32 = 3;
+
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Failure {
+    /// Whether the kernel process ended while a request of the module's build ran ([`LOST_IN_REQUEST`]): it builds
+    /// again with a kernel process of its own.
+    pub kernel_lost: bool,
+    /// How often its build lost its kernel process ([`KERNEL_LOSSES`]).
+    pub kernel_losses: u32,
     pub build: Option<Cause>,
     pub restore: Option<Cause>,
     pub stand_in: Option<Cause>,
@@ -237,8 +246,19 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
             return Ok(Some(code));
         }
     }};
+    // The kernel process the lane used ended: the lane runs again, and the module builds again, unless it was the
+    // module's request that ended a kernel process of its own.
+    let lost = match &cause {
+        Cause::Panic(message) if message.contains(LOST_IN_REQUEST) => Some(true),
+        Cause::Panic(message) if message.contains(LOST_IDLE) => Some(false),
+        _ => None,
+    };
     let bytes = match fs::read(active_file) {
         Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && lost.is_some() => {
+            eprintln!("file build worker lost its kernel outside an active module: {}", cause.reason());
+            return Ok(None);
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             if timed_out {
                 eprintln!("file build worker exceeded {} CPU seconds outside a module", MODULE_CPU_LIMIT.as_secs());
@@ -251,6 +271,16 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
     };
     let Position { module, phase } = serde_json::from_slice(&bytes)?;
     let failure = failures.entry(module.clone()).or_default();
+    if let Some(in_request) = lost
+        && !(in_request && failure.kernel_lost)
+        && failure.kernel_losses < KERNEL_LOSSES
+    {
+        failure.kernel_losses += 1;
+        eprintln!("module {module}: {}, building it again{}", cause.reason(), if in_request { " with a kernel process of its own" } else { "" });
+        failure.kernel_lost |= in_request;
+        remove_outputs(out, &module)?;
+        return Ok(None);
+    }
     let (slot, stage) = match phase {
         Phase::Build => (&mut failure.build, "build"),
         Phase::Restore => (&mut failure.restore, "checkpoint restore"),

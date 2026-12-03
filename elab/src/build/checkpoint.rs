@@ -211,7 +211,7 @@ pub(super) fn restore_artifact_from(
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let modules = meta.modules.as_ref().expect("the build's modules");
     let native = cx.artifacts.native(k, modules);
-    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(native.clone(), at.clone())
+    meta.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone())).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
@@ -704,10 +704,10 @@ impl<'a> Zygote<'a> {
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
     /// kernel.
     pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
-        let kernel = self.cx.e.m.kernel.as_mut()?;
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let session = kernel.fork(&name).unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        let session = self.cx.e.m.with_live_kernel(|kernel| kernel.fork(&name))?
+            .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
         Some((name, session))
     }
 
