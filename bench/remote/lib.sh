@@ -21,11 +21,12 @@ BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
-# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts).
+# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts); each call
+# has two minutes.
 bo() {
   local i r
   for i in $(seq 20); do
-    if r=$(boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
+    if r=$(timeout 120 boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
       printf '%s\n' "$r"
       return 0
     fi
@@ -578,16 +579,20 @@ busy_sample() {
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i status
+  local id=$1 i=0 status end=$((SECONDS + 1200))
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
-  for i in $(seq 60); do
-    case $(vm_state "$id") in ready|idle|running)
+  while [ "$SECONDS" -lt "$end" ]; do
+    i=$((i + 1))
+    case $(vm_state "$id") in
+    # A resume request the API refused leaves the VM stopped: it is asked again, every two minutes.
+    stopped) [ $((i % 6)) != 0 ] || bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true ;;
+    ready|idle|running)
       if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" "stat -f -c %T /home/agent
           findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {print \"restoring\"; exit}'" 2>/dev/null)" = ext2/ext3 ]; then
         status=0
         vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
-          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?
+          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; mkdir -p /home/agent/rk-lake/artifacts; exit 3' || status=$?
         case $status in
           0) ;;
           3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;

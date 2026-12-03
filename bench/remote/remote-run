@@ -110,7 +110,13 @@ hold_until_idle() {
   (
     trap '' HUP INT TERM
     while [ $((SECONDS - t)) -lt 21600 ]; do
-      case $(bo info "$vm" 2> /dev/null | jq -r '.sandbox.state // "gone"') in ready|idle|running) ;; *) break ;; esac
+      # Only a VM Boat reports stopped or gone ends the hold: while the API does not answer, the work may still run.
+      if info=$(bo info "$vm" 2> /dev/null); then
+        case $(jq -r '.sandbox.state // "gone"' <<< "$info") in ready|idle|running) ;; *) break ;; esac
+      else
+        sleep 60
+        continue
+      fi
       a=$(vm_ssh_for 60 "$vm" "for J in $dir/build $dir/current; do
         [ -s \$J/pgid ] && [ ! -e \$J/status ] && kill -0 -\$(cat \$J/pgid) 2> /dev/null && { echo alive; exit; }; done; echo idle" 2> /dev/null)
       [ "$a" != idle ] || break
