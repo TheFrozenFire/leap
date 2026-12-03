@@ -107,6 +107,14 @@ def CtorRigidMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀
         (∀ i : Fin (ι.nindices s), j = np + i.val →
           e'.subst sub = exprRecast hnl hn ((I.ctors s c).targetIndices i)))
 
+/-- The binders after a recursive field of a physical constructor `ct` with field shapes `sh` and the
+constructor's target do not mention that field. -/
+def CtorRecUnused (nodes : Nat → Option expr_ast.Node) (np : Nat) (ct : inductive.Ctor)
+    (sh : List (Option (U32 × Usize))) : Prop :=
+  ∀ (rc : RawTerm), RawTermDenotes nodes ct.d.ty rc →
+  ∀ (p : Nat) (ra rb : RawTerm), rawPiPeel rc p = some (.pi ra rb) → np ≤ p →
+    (∃ y, sh[p - np]? = some (some y)) → ¬ rb.Occurs 0
+
 /-- A field step of a constructor walk appends exactly one shape. -/
 theorem ctorStep_field_shape {rows : U32 → Option env.Decl} {W : World} {T : LocalTable} {Δ : Ctx}
     {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {inds : Slice inductive.Ind}
@@ -190,11 +198,9 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
     (hnl : ι.nlevels = L.ps.length) (hnp : ι.nparams = np.val)
     (hM : CtorRigidMatch L.B L.nodes L.srcLevels L.ps L.hnodup I hnl np.val hnp s c ct sF.2.2.val)
     (hNF : sF.2.2.val.countP (·.isNone) = (ι.ctors s c).nfields)
-    (hRecOcc : ∀ (p : Nat) (ra rb : RawTerm), rawPiPeel rc p = some (.pi ra rb) → np.val ≤ p →
-      (∃ y, sF.2.2.val[p - np.val]? = some (some y)) → ¬ rb.Occurs 0)
+    (hRecU : CtorRecUnused L.nodes np.val ct sF.2.2.val)
     {nI : U32} {usL : List U32}
-    (hhead : ∀ rbody, rawPiPeel rc (np.val + sF.2.2.val.length) = some rbody →
-      (RawTerm.spine rbody).1 = .const nI usL)
+    (hhead : ∀ rbody, RawTermDenotes L.nodes ef rbody → (RawTerm.spine rbody).1 = .const nI usL)
     {dI : DeclInfo} (hdI : W.decl nI = some dI) (hdIp : dI.params = L.ps)
     (hdIC : CleanTerm (maskWorld W S) S (fun _ => False) dI.ty)
     (hHeadLv : ∀ (us : expr_ast.universe_args.UniverseArgs) (lsC : List Lvl),
@@ -330,7 +336,7 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
         | none => exact (hrec ho).elim
         | some y => exact ⟨y, rfl⟩
       obtain ⟨_, _, hshAt⟩ := hShapeAt st st' b xs' _ hrest ho hlen hnp'
-      exact avoids_of_raw hW hrb 0 (hRecOcc st.1.length ra rb hpeel hnp' ⟨y, hshAt⟩))
+      exact avoids_of_raw hW hrb 0 (hRecU rc hrcL st.1.length ra rb hpeel hnp' ⟨y, hshAt⟩))
     (hSkip := by
       intro st st' e' a b x xs' n len Γ Ξ φ sub hc hstep hrest hnp' hrec hQ
       obtain ⟨hφ, hlen, hfs, ⟨r, hr, hpeel⟩, _, hpost⟩ := hQ
@@ -372,7 +378,7 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
   rw [hN] at hpeelF hfsF
   obtain ⟨hargLen, hTgtArgs⟩ := hTgt rbody hpeelF
   obtain ⟨h, args, hsp, hhR, hargsR⟩ := nodeSpine_of_raw hrbody
-  rw [hhead rbody hpeelF] at hhR
+  rw [hhead rbody hrbody] at hhR
   obtain ⟨us, hhC, hus⟩ : ∃ us, L.nodes h.val = some (.Const nI us) ∧
       Leap.EndStatement.UniverseArgs.toList us = usL := by
     cases hhR with
