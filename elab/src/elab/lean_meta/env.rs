@@ -9759,4 +9759,53 @@ mod import_tests {
         assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(300)));
         assert_eq!(exts.dependency_states.len(), 2);
     }
+
+    #[test]
+    fn pending_module_entries_lane_layering_and_overwrite() {
+        let mut exts = Exts::default();
+        let m1 = exts.intern_module("Test.Mod1");
+        let m2 = exts.intern_module("Test.Mod2");
+        let p1 = PendingModuleEntries {
+            path: std::path::PathBuf::from("/tmp/m1.oleap"),
+            offset: 4096,
+            len: 8192,
+            hash: [1u8; 32],
+            immutable: Some(true),
+        };
+        let p2 = PendingModuleEntries {
+            path: std::path::PathBuf::from("/tmp/m2.oleap"),
+            offset: 8192,
+            len: 4096,
+            hash: [2u8; 32],
+            immutable: Some(false),
+        };
+        exts.pending_module_entries.insert(m1, p1);
+        exts.pending_module_entries.insert(m2, p2);
+        assert!(exts.module_entries.get(&m1).is_none());
+        assert_eq!(exts.pending_module_entries.get(&m1).unwrap().offset, 4096);
+
+        // Freeze for a forked lane: pending descriptors stay read-only in zygote layer,
+        // and lane-mapped entries insert into lane `own` layer without mutating zygote.
+        exts.layer_for_lane();
+        assert_eq!(exts.pending_module_entries.get(&m1).unwrap().offset, 4096);
+        assert_eq!(exts.pending_module_entries.get(&m2).unwrap().offset, 8192);
+
+        let empty_parts: [ModuleEntryPart; 3] = [Box::new([]), Box::new([]), Box::new([])];
+        exts.module_entries.insert(m1, empty_parts);
+        assert!(exts.module_entries.get(&m1).is_some());
+        assert!(exts.module_entries.get(&m2).is_none());
+
+        // Overwriting a module in lane mode shadows its pending descriptor.
+        let p1_new = PendingModuleEntries {
+            path: std::path::PathBuf::from("/tmp/m1_new.oleap"),
+            offset: 16384,
+            len: 4096,
+            hash: [3u8; 32],
+            immutable: Some(true),
+        };
+        exts.module_entries.remove_own(&m1);
+        exts.pending_module_entries.insert(m1, p1_new);
+        assert!(exts.module_entries.get(&m1).is_none());
+        assert_eq!(exts.pending_module_entries.get(&m1).unwrap().offset, 16384);
+    }
 }
