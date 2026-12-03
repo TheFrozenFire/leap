@@ -95,7 +95,7 @@ theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32
     | inl t =>
       obtain ⟨key2, pre, part⟩ := t
       simp only [lift, bind_ok] at h
-      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
       split at h
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨rfl, .inr rfl⟩

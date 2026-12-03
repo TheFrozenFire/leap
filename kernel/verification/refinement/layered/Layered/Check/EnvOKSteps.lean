@@ -30,13 +30,13 @@ theorem resolve_dead (ev ev' : env.Environment) (ctx : synthetic.Context) (text 
 
 /-- After interning, a name resolves as before or to a name past the earlier arena. -/
 theorem resolve_grow {ev ev' : env.Environment} {ctx : synthetic.Context} {text : Str} {n : U32}
-    (hg : NamesGrow ev ev') (h : synthetic.resolve ev' ctx text = ok (some n)) :
+    (hg : NamesGrow ev ev') (hb : arenaLen ev'.names ≤ Usize.max) (h : synthetic.resolve ev' ctx text = ok (some n)) :
     synthetic.resolve ev ctx text = ok (some n) ∨ arenaLen ev.names ≤ n.val := by
   cases hl : ctx.live
   · rw [resolve_dead ev ev' ctx text hl] at h; exact .inl h
   · rw [resolve_live_get ev' ctx text hl] at h
     rw [resolve_live_get ev ctx text hl]
-    rcases hg.2 text with e | ⟨n', e, hn'⟩
+    rcases hg.2 hb text with e | ⟨n', e, hn'⟩
     · rw [e] at h; exact .inl h
     · rw [e, bind_ok] at h
       cases Result.ok_injective h
