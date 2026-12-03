@@ -183,11 +183,15 @@ pub struct DeclHead {
 }
 
 /// A signature's name and body: a name the host gives a declaration of its own (with no body), or the declaration
-/// it was read from, which it holds.
+/// it was read from.
 #[derive(Clone)]
 enum Parts {
     Given { name: O },
-    Of(Obj<lean::IrDecl>),
+    /// A declaration the signature holds.
+    Held(Obj<lean::IrDecl>),
+    /// A declaration that outlives the signature: an image's, or its [`Head`]'s source. Reading it writes no
+    /// reference count, so a lane decoding the heads it inherited copies none of their pages.
+    Lasting(Ref<'static, lean::IrDecl>),
 }
 
 impl DeclHead {
@@ -196,24 +200,30 @@ impl DeclHead {
         Self { params, ret, ext, parts: Parts::Given { name } }
     }
 
-    pub fn name(&self) -> O {
+    /// The declaration the signature was read from.
+    fn decl(&self) -> Option<Ref<'_, lean::IrDecl>> {
         match &self.parts {
-            Parts::Given { name } => *name,
-            Parts::Of(d) => match d.borrow().view() {
+            Parts::Given { .. } => None,
+            Parts::Held(d) => Some(d.borrow()),
+            Parts::Lasting(d) => Some(*d),
+        }
+    }
+
+    pub fn name(&self) -> O {
+        let Parts::Given { name } = self.parts else {
+            return match self.decl().expect("a declaration Lean defines").view() {
                 IrDeclView::Fdecl(x) => x.f().raw(),
                 IrDeclView::Extern(x) => x.f().raw(),
-            },
-        }
+            };
+        };
+        name
     }
 
     /// The body of a declaration Lean defines (none for an `extern` one or one the host implements).
     pub fn body(&self) -> Option<Ref<'_, lean::IrFnBody>> {
-        match &self.parts {
-            Parts::Of(d) => match d.borrow().view() {
-                IrDeclView::Fdecl(x) => Some(x.body()),
-                IrDeclView::Extern(_) => None,
-            },
-            Parts::Given { .. } => None,
+        match self.decl()?.view() {
+            IrDeclView::Fdecl(x) => Some(x.body()),
+            IrDeclView::Extern(_) => None,
         }
     }
 
@@ -263,7 +273,7 @@ impl DeclHead {
             }).collect()
         });
         // SAFETY: the caller's: `decl` is the image declaration the signature was packed from.
-        Self { params, ret, ext, parts: Parts::Of(unsafe { Ref::from_raw(decl).cast() }.to_owned()) }
+        Self { params, ret, ext, parts: Parts::Lasting(unsafe { Ref::from_raw(decl).cast() }) }
     }
 }
 
@@ -363,8 +373,8 @@ impl std::ops::Deref for Head {
             std::sync::Arc::new(if self.packed != 0 {
                 unsafe { DeclHead::unpack(self.packed as *const u8, self.source()) }
             } else {
-                // SAFETY: the head holds its source declaration.
-                decode_head(unsafe { Ref::from_raw(self.source()).cast() })
+                // SAFETY: the head holds its source declaration for as long as its decoded signature lives.
+                decode_lasting(unsafe { Ref::from_raw(self.source()).cast() })
             })
         })
     }
@@ -413,7 +423,19 @@ fn decode_params(a: Ref<'_, Array<lean::IrParam>>) -> Vec<Param> {
 
 /// The signature of declaration `d`, which holds it.
 pub fn decode_head(d: Ref<'_, lean::IrDecl>) -> DeclHead {
-    let (params, ret, ext) = match d.view() {
+    let (params, ret, ext) = signature(d);
+    DeclHead { params, ret, ext, parts: Parts::Held(d.to_owned()) }
+}
+
+/// The signature of declaration `d`, which outlives it.
+fn decode_lasting(d: Ref<'static, lean::IrDecl>) -> DeclHead {
+    let (params, ret, ext) = signature(d);
+    DeclHead { params, ret, ext, parts: Parts::Lasting(d) }
+}
+
+/// The parameters, result type and `extern` symbols of declaration `d`.
+fn signature(d: Ref<'_, lean::IrDecl>) -> (Vec<Param>, Ty, Option<Vec<String>>) {
+    match d.view() {
         IrDeclView::Fdecl(x) => (decode_params(x.xs()), decode_ty(x.type_()), None),
         // `ExternAttrData` is a structure with the single field `entries : List ExternEntry`; a `standard` entry
         // (constructor 2) names the C symbol.
@@ -421,8 +443,7 @@ pub fn decode_head(d: Ref<'_, lean::IrDecl>) -> DeclHead {
             let syms = x.ext().iter().filter(|e| !e.is_scalar() && e.obj_tag() == 2).map(|e| e.field(1).str().to_string()).collect();
             (decode_params(x.xs()), decode_ty(x.type_()), Some(syms))
         }
-    };
-    DeclHead { params, ret, ext, parts: Parts::Of(d.to_owned()) }
+    }
 }
 
 /// Resolves function names to function ids while decoding.
