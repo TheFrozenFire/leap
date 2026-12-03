@@ -295,7 +295,7 @@ impl StructuredMessage {
                 None => format(rt),
             };
             let text = env::State(text? as O);
-            Ok(unsafe { str_ref(text.0) }.to_owned())
+            Ok(text.ref_handle().str().to_owned())
         })();
         formatted.unwrap_or_else(|Trap(error)| error)
     }
@@ -411,7 +411,7 @@ impl StructuredMessage {
         // A wrapped tactic error may be discarded before either reader runs.
         let action = pending.action.prepare(rt)?;
         let out = state::isolated(rt, |rt| pending.force(rt, &action))?;
-        let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
+        let (data, trees) = (env::State(out.ref_handle().field(0).to_owned().into_raw()), info::lean_trees(out.ref_handle().field(1).raw()));
         rt.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
         Ok(data)
@@ -441,18 +441,23 @@ pub(super) enum Caller { Core(O), Command(O) }
 impl Caller {
     pub(super) fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
 
-    /// The caller's state reference, which it owns while the native call runs.
-    fn state(self) -> Ref<'static, StRef<Any>> {
-        // SAFETY: the suspended caller keeps its state reference alive for the native call.
-        unsafe { Ref::from_raw(self.cell()).cast() }
+    /// The caller's state reference, which it owns while the native call runs: a `Core.State`'s or a
+    /// `Command.State`'s.
+    fn state(self) -> Result<Ref<'static, StRef<lean::CoreState>>, Ref<'static, StRef<Any>>> {
+        // SAFETY: the suspended caller keeps its state reference alive for the native call, and a Core caller's
+        // reference holds a `Core.State`.
+        unsafe {
+            match self {
+                Self::Core(cell) => Ok(Ref::from_raw(cell).cast()),
+                Self::Command(cell) => Err(Ref::from_raw(cell).cast()),
+            }
+        }
     }
 
     fn get<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let state = self.state().get_owned();
-        let log = match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::core_state_messages(rt, unsafe { state.borrow().cast() })?,
-            Self::Command(_) => lean_rt::calls::command_state_messages(rt, state.borrow())?,
+        let log = match self.state() {
+            Ok(core) => lean_rt::calls::core_state_messages(rt, core.get_owned().borrow())?,
+            Err(command) => lean_rt::calls::command_state_messages(rt, command.get_owned().borrow())?,
         };
         Ok(env::State(log.into_raw()))
     }
@@ -460,19 +465,16 @@ impl Caller {
     fn set<C: Core>(self, rt: &mut Rt<MetaHost<C>>, log: LeanMessageLog) -> RuntimeResult<()> {
         // SAFETY: the log holds a `MessageLog`.
         let log: Obj<lean::MessageLog> = unsafe { Ref::from_raw(log.0.0).cast() }.to_owned();
-        self.state().take_with(rt, |rt, state| Ok((match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::set_core_messages(rt, unsafe { state.cast() }, log)?.erase(),
-            Self::Command(_) => lean_rt::calls::set_command_messages(rt, state, log)?,
-        }, ())))
+        match self.state() {
+            Ok(core) => core.take_with(rt, |rt, state| Ok((lean_rt::calls::set_core_messages(rt, state, log)?, ()))),
+            Err(command) => command.take_with(rt, |rt, state| Ok((lean_rt::calls::set_command_messages(rt, state, log)?, ()))),
+        }
     }
 
     fn get_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let state = self.state().get_owned();
-        let tasks = match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::core_state_snapshot_tasks(rt, unsafe { state.borrow().cast() })?,
-            Self::Command(_) => lean_rt::calls::command_state_snapshot_tasks(rt, state.borrow())?,
+        let tasks = match self.state() {
+            Ok(core) => lean_rt::calls::core_state_snapshot_tasks(rt, core.get_owned().borrow())?,
+            Err(command) => lean_rt::calls::command_state_snapshot_tasks(rt, command.get_owned().borrow())?,
         };
         Ok(env::State(tasks.into_raw()))
     }
@@ -480,11 +482,10 @@ impl Caller {
     fn set_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>, tasks: LeanSnapshotTasks) -> RuntimeResult<()> {
         // SAFETY: the snapshot tasks are an `Array`.
         let tasks: Obj<lean_rt::view::Array<Any>> = unsafe { Ref::from_raw(tasks.0.0).cast() }.to_owned();
-        self.state().take_with(rt, |rt, state| Ok((match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::set_core_snapshot_tasks(rt, unsafe { state.cast() }, tasks)?.erase(),
-            Self::Command(_) => lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?,
-        }, ())))
+        match self.state() {
+            Ok(core) => core.take_with(rt, |rt, state| Ok((lean_rt::calls::set_core_snapshot_tasks(rt, state, tasks)?, ()))),
+            Err(command) => command.take_with(rt, |rt, state| Ok((lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?, ()))),
+        }
     }
 }
 
@@ -834,7 +835,7 @@ pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         let environment = lean.environment.take().expect("an unformatted message keeps its environment");
         let text = environment.with(rt, |rt| rt.call_borrowing(rt.host.fns.messages.text, &[lean.message.0 as u64, bx(0) as u64]));
         let text = match text {
-            Ok(text) => { let text = env::State(text as O); unsafe { str_ref(text.0) }.to_owned() }
+            Ok(text) => env::State(text as O).ref_handle().str().to_owned(),
             Err(Trap(e)) => e,
         };
         m.text.set(text).expect("the message's text is unset");
