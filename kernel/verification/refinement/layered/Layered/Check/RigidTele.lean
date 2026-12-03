@@ -373,15 +373,15 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
     (sub : Subst L.ζ L.ps.length len n)
     (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hρ : RigidDomBelow ρ.rigid kd) (hloc : LocalsOK W₀ L Γ ρ Δ₀.locals) (hfm : FreeMapAgrees ρ.loc φ sub)
-    {h : U32} (hhL : ∀ d b, W.node h ≠ some (.Lam d b)) (H : Expr L.ζ L.ps.length n)
-    (hHead : ∀ σ' τ₀, Derives W Δ (.infer .full σ' h τ₀) →
-      CleanVal W₀ S F τ₀ ∧ (maskVal W₀ S F τ₀).Below kd ∧ RepC W₀ L Γ ρ (maskVal W₀ S F τ₀) H ∧
-        ∃ u, L.E[Γ] ⊢ H : .sort u) :
+    {h : U32} (hhL : ∀ d b, W.node h ≠ some (.Lam d b)) (Ph : Expr L.ζ L.ps.length n → Prop)
+    (hHead : ∀ σ' τ₀, Derives W Δ (.infer .full σ' h τ₀) → σ'.Below kd →
+      CleanVal W₀ S F τ₀ ∧ (maskVal W₀ S F τ₀).Below kd ∧ ∃ H, RepC W₀ L Γ ρ (maskVal W₀ S F τ₀) H ∧
+        (∃ u, L.E[Γ] ⊢ H : .sort u) ∧ Ph H) :
     ∀ {e : U32} {args : List U32}, NodeSpine W.node h e args →
     ∀ {σ : CEnv} {τ : CVal}, Derives W Δ (.infer .full σ e τ) → σ.Below kd → σ.noSubst = true →
       CleanEnvFor W₀ S F e σ → (∀ a ∈ args, CleanTerm W₀ S F a) →
       CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
-      ∃ (xs' : List (Expr L.ζ L.ps.length len)) (R : Expr L.ζ L.ps.length n),
+      ∃ (H : Expr L.ζ L.ps.length n) (xs' : List (Expr L.ζ L.ps.length len)) (R : Expr L.ζ L.ps.length n), Ph H ∧
         List.Forall₂ (fun a a' => ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a a' ∧
           ∀ a₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a a₂ →
             ∃ T, L.E[Γ] ⊢ a'.subst sub ≡ a₂.subst sub : T) args xs' ∧
@@ -391,9 +391,9 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
   intro e args hs
   induction hs with
   | head _ =>
-    intro σ τ hInf _ _ _ _ _
-    obtain ⟨cτ, hτB, hτRep, hH⟩ := hHead σ τ hInf
-    exact ⟨[], H, .nil, .nil, cτ, hτB, hτRep, hH⟩
+    intro σ τ hInf hσB _ _ _ _
+    obtain ⟨cτ, hτB, H, hτRep, hH, hPh⟩ := hHead σ τ hInf hσB
+    exact ⟨H, [], H, hPh, .nil, .nil, cτ, hτB, hτRep, hH⟩
   | @app e f a fargs hnd hsf ih =>
     intro σ τ hInf hσB hσid hσC hargs hσRep
     have hnd₀ : W₀.node e = some (.App f a) := by rw [hSub.node_eq]; exact hnd
@@ -408,7 +408,7 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
       cEnvRepOn_of_agree_restricts (maskEnv_agree hSub.node_eq hag) (maskEnv_restricts hres) hσRep
     have haC : CleanTerm W₀ S F a := hargs a (List.mem_append_right _ (List.mem_singleton_self a))
     have haσC : CleanEnvFor W₀ S F a σ' := cleanEnvFor_appR hnd₀ hσ'C
-    obtain ⟨xs₀, R₀, hden₀, hPA, cT, hTB, hTRep, uR, hRsort⟩ :=
+    obtain ⟨H, xs₀, R₀, hPh, hden₀, hPA, cT, hTB, hTRep, uR, hRsort⟩ :=
       ih hFInf hσ'B hσ'id (cleanEnvFor_appL hnd₀ hσ'C)
         (fun x hx => hargs x (List.mem_append_left _ hx))
         (hσ'Rep.mono (fun _ hi hav => hi (avoids_app_left' hnd₀ hav)))
@@ -496,7 +496,7 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
             (.inr ⟨rfl, piAvoids_mask_world_eq hSub.node_eq hAv⟩)
         exact ⟨R, cτ, hτB, hRRep, hBR _ (hB₀Ty.inst_congr haD₀)⟩
     obtain ⟨R, cτ, hτB, hRRep, hBR⟩ := hstep
-    refine ⟨xs₀ ++ [a'], R, forall₂_snoc hden₀ ⟨haDen, fun a₂ h₂ => ⟨_, haAlt a₂ h₂⟩⟩, ?_, cτ, hτB, hRRep,
+    refine ⟨H, xs₀ ++ [a'], R, hPh, forall₂_snoc hden₀ ⟨haDen, fun a₂ h₂ => ⟨_, haAlt a₂ h₂⟩⟩, ?_, cτ, hτB, hRRep,
       ⟨_, hBR.right⟩⟩
     simp only [List.map_append, List.map_cons, List.map_nil]
     exact hPA.snoc (TypeEq.ofDefEq hRP') haD₀ (TypeEq.ofDefEq hBR)
