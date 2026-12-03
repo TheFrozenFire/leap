@@ -51,7 +51,7 @@ case ${1:-} in
     printf '%s\n' "$T3CODE_THREAD_ID" > "$J/thread"
     echo "$kind" > "$J/kind"
     git -C "$top" rev-parse HEAD > "$J/sha"
-    realpath "$(git -C "$top" rev-parse --git-common-dir)" > "$J/repo"
+    git -C "$top" rev-parse --path-format=absolute --git-common-dir > "$J/repo"
     # The checkout's state beyond its commit, as remote-run syncs it: changed and untracked files (copied), and deleted
     # ones (listed).
     : > "$J/changed"; : > "$J/deleted"
