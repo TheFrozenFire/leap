@@ -12,35 +12,47 @@ pub type Result<T> = std::result::Result<T, crate::error::Error>;
 /// (a proposition for a theorem) and its value, if any, has that type. The
 /// term storage and the store are handed back with the verdict. Its spellings
 /// resolve in `context`, the one captured when it was declared: a panic for
-/// [`crate::synthetic::Context::LIVE`], which a check of a job never uses.
+/// [`crate::synthetic::Context::LIVE`], which a check of a job never uses. A check that reaches a binary Nat
+/// operation without a native verdict in `store` stops; the operation's verdict is recorded and the declaration
+/// checked again from the start.
 pub fn check_declaration(
-    t: Terms,
+    mut t: Terms,
     env: &Environment,
     context: &crate::synthetic::Context,
-    store: Store,
+    mut store: Store,
     d: &Decl,
     value: Option<Expr>,
     theorem: bool,
     limits: crate::limits::Limits,
 ) -> (Terms, Store, Result<()>) {
     assert!(!context.live(), "a declaration checks in the context captured when it was declared");
-    let frozen = t.frozen();
-    let mut en = Engine::new(
-        t,
-        Some(frozen.nodes()),
-        Some(frozen.meta()),
-        env,
-        context,
-        store,
-        d.params.clone(),
-        d.unsafe_,
-        d.partial,
-    );
-    en.limit_recursion(limits.max_rec_depth());
-    en.budget = crate::limits::Budget::from(limits);
-    let r = check_typed(&mut en, d, value, theorem);
-    let r = en.budget.finish(r);
-    let (mut t, store) = en.into_parts();
+    let r = loop {
+        let frozen = t.frozen();
+        let mut en = Engine::new(
+            t,
+            Some(frozen.nodes()),
+            Some(frozen.meta()),
+            env,
+            context,
+            store,
+            d.params.clone(),
+            d.unsafe_,
+            d.partial,
+        );
+        en.native_on_demand();
+        en.limit_recursion(limits.max_rec_depth());
+        en.budget = crate::limits::Budget::from(limits);
+        let r = check_typed(&mut en, d, value, theorem);
+        let r = en.budget.finish(r);
+        let wanted = en.wanted();
+        (t, store) = en.into_parts();
+        match wanted {
+            Some(op) => {
+                crate::native::authorized(&mut t, env, context, store.verdicts(), op);
+            }
+            None => break r,
+        }
+    };
     let r = match r {
         Ok(()) => Ok(()),
         Err(error) => {

@@ -984,7 +984,7 @@ impl Input {
         }
     }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
-        self.checks = Store::default();
+        self.checks.reset_keeping_verdicts();
         result?;
         self.count += 1;
         Ok(())

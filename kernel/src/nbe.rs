@@ -646,6 +646,17 @@ impl Store {
         };
     }
 
+    /// This store afresh, keeping its native verdicts, which depend only on declarations installed before them: for a
+    /// store that serves the checks of the next package.
+    pub(crate) fn reset_keeping_verdicts(&mut self) {
+        *self = Self { native: std::mem::take(&mut self.native), ..Self::default() };
+    }
+
+    /// The native verdicts, by operation (`native::authorized`).
+    pub(crate) fn verdicts(&mut self) -> &mut FxHashMap<Name, bool> {
+        &mut self.native
+    }
+
     /// The operations it holds a native authorisation decision for.
     #[cfg(test)]
     pub(crate) fn authorizations(&self) -> usize {
@@ -829,6 +840,20 @@ pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3],
     )
 }
 
+/// When an engine computes binary Nat operations natively. The verdicts are its store's (`Store::verdicts`), which
+/// only the engine's owner records: an engine never checks equation schemas itself, so the engine that checks them
+/// is not part of the evaluation it authorizes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Native {
+    /// Never: the engine checking equation schemas (`native`).
+    Off,
+    /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
+    /// owner records the verdicts first (`native::record`).
+    Recorded,
+    /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
+    OnDemand,
+}
+
 pub(crate) fn named_reduction(name: &str) -> bool {
     name == EAGER_REDUCE_NAME || Op::of(name).is_some()
 }
@@ -886,8 +911,10 @@ pub struct Engine<'a> {
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
-    /// Binary Nat operations may compute natively (`native`); off while checking the schemas that authorize them.
-    native: bool,
+    /// When binary Nat operations compute natively.
+    native: Native,
+    /// The operation whose missing verdict stopped this check ([`Native::OnDemand`]).
+    wanted: Option<Name>,
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
@@ -1437,7 +1464,8 @@ impl<'a> Engine<'a> {
             known,
             string_expansion_supported: None,
             eager: false,
-            native: true,
+            native: Native::Recorded,
+            wanted: None,
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
@@ -1461,10 +1489,21 @@ impl<'a> Engine<'a> {
         depth: u32,
     ) -> Self {
         let mut en = Self::new(t, None, None, env, context, Store::default(), Vec::new(), false, false);
-        en.native = false;
+        en.native = Native::Off;
         en.budget = crate::limits::Budget::fixed(heartbeats);
         en.depth_limit = depth;
         en
+    }
+
+    /// Make a missing native verdict stop the check ([`Native::OnDemand`]).
+    pub(crate) fn native_on_demand(&mut self) {
+        self.native = Native::OnDemand;
+    }
+
+    /// The operation whose missing verdict stopped the check, which its owner authorizes (`native::authorized`)
+    /// before checking again.
+    pub(crate) fn wanted(&self) -> Option<Name> {
+        self.wanted
     }
 
     pub(crate) fn limit_recursion(&mut self, max_rec_depth: u32) {
@@ -3293,19 +3332,29 @@ impl<'a> Engine<'a> {
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
-    /// operation's definition satisfies its equation schemas (`native`),
+    /// store records that the operation's definition satisfies its equation
+    /// schemas (`native::authorized`),
     /// whenever both arguments reduce to numerals (as in Lean's weak head
     /// normalization; conversion's lazy delta step restricts it, see
     /// `delta_step`).
     fn native_arithmetic(&mut self, n: Name, sp: u32, whnf: bool) -> Result<Option<V>> {
-        if !self.native || self.view().spine_len(sp) != 2 {
+        if self.native == Native::Off || self.view().spine_len(sp) != 2 {
             return Ok(None);
         }
         let Some(op) = Op::of(self.view().name(n)) else {
             return Ok(None);
         };
-        if !crate::native::authorized(&mut self.t, self.env, self.context, &mut self.s.native, n) {
-            return Ok(None);
+        match self.s.native.get(&n) {
+            Some(&true) => {}
+            Some(&false) => return Ok(None),
+            None => {
+                if self.native == Native::OnDemand {
+                    self.wanted = Some(n);
+                    self.budget.stop();
+                    self.heartbeat()?;
+                }
+                return Ok(None);
+            }
         }
         let (arg0, arg1) = {
             let args = self.view().args(sp);
@@ -5784,6 +5833,7 @@ mod tests {
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
             let name = input.env.name_map()[name];
+            assert!(crate::native::authorized(&mut engine.t, &input.env, &crate::synthetic::Context::LIVE, &mut engine.s.native, name));
             let function = engine.named(name, &[]);
             let left = engine.neutral_apply(function, zero);
             let application = engine.neutral_apply(left, zero);

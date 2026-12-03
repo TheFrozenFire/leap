@@ -71,6 +71,24 @@ impl Op {
         })
     }
 
+    /// Every operation.
+    const ALL: [Op; 14] = [
+        Op::Add,
+        Op::Sub,
+        Op::Mul,
+        Op::Pow,
+        Op::Div,
+        Op::Mod,
+        Op::Gcd,
+        Op::Beq,
+        Op::Ble,
+        Op::Land,
+        Op::Lor,
+        Op::Xor,
+        Op::ShiftLeft,
+        Op::ShiftRight,
+    ];
+
     /// The spelling of the declaration this operation is.
     fn spelling(self) -> &'static str {
         match self {
@@ -107,7 +125,8 @@ impl Op {
 
 /// Whether operation `n` computes natively in `env`, as a check in `context` resolves the builtins: the verdict
 /// `verdicts` holds for it, or else the one its schemas give, which it records with those of the operations they
-/// build on. The schemas are checked on terms appended to `t` and removed again.
+/// build on. The schemas are checked on terms appended to `t` and removed again. Only the owners of checks call it,
+/// for the operation a check stopped at (`Engine::wanted`); no engine does.
 pub(crate) fn authorized(
     t: &mut Terms,
     env: &Environment,
@@ -121,6 +140,19 @@ pub(crate) fn authorized(
     let verdict = verify(t, env, context, verdicts, n);
     verdicts.insert(n, verdict);
     verdict
+}
+
+/// Record in `verdicts` the verdict of each operation `env` declares under its spelling that has none yet: for the
+/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`).
+pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>) {
+    let mut i = 0;
+    while i < Op::ALL.len() {
+        let op = Op::ALL[i];
+        if let Some(&n) = env.name_map().get(op.spelling()) {
+            authorized(t, env, context, verdicts, n);
+        }
+        i += 1;
+    }
 }
 
 fn verify(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>, n: Name) -> bool {

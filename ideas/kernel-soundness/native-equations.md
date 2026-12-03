@@ -20,7 +20,9 @@ Besides the operation and the builtins (`Nat`, `Nat.zero`, `Nat.succ`, `Bool.tru
 
 ## No circularity
 
-The schemas run on a fresh engine with native arithmetic off (a plain flag on the engine), a fresh store, a fixed heartbeat budget and nesting limit, independent of the job's limits: a verdict is a function of the definitions and the context alone. Schemas mention only variables and the literals `0`, `1`, `2`. An operation whose schemas build on another (`mul` on `add`) requires that operation's own verdict first; the dependency order is acyclic.
+The schemas run on a fresh engine with native arithmetic off, a fresh store, a fixed heartbeat budget and nesting limit, independent of the job's limits: a verdict is a function of the definitions and the context alone. Schemas mention only variables and the literals `0`, `1`, `2`. An operation whose schemas build on another (`mul` on `add`) requires that operation's own verdict first; the dependency order is acyclic.
+
+An engine never checks schemas itself; it only reads verdicts from its store. A declaration check or a `Kernel.whnf`/`isDefEq`/`check` query that reaches an operation without a verdict stops through its budget, records the operation as wanted, and its owner (`check_declaration`, `Input::query`) checks the operation's schemas and runs the check again from the start. So no evaluation calls the schema check, and the schema check's engine is not part of the evaluation it authorizes. The checks of inductive types and quotients use the verdicts their store already has.
 
 ## Caching
 

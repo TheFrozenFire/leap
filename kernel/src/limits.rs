@@ -94,6 +94,11 @@ impl Budget {
         Budget { left: heartbeats, cancel: CancelToken::never(), reached: None }
     }
 
+    /// Spend what is left: every later heartbeat fails.
+    pub(crate) fn stop(&mut self) {
+        self.left = 0;
+    }
+
     /// A declaration check's budget within `limits`.
     pub(crate) fn from(limits: Limits) -> Self {
         Budget { left: limits.heartbeats, cancel: limits.cancel, reached: None }

@@ -18,6 +18,7 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
 /// `quotDecl` takes whichever `Eq` its environment has, of the primitive shape.
 pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     input.check_closed(d.name, d.ty)?;
+    crate::native::record(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, input.checks.verdicts());
     let expected = match kind {
         "type" => "Quot",
         "ctor" => "Quot.mk",
