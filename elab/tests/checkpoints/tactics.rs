@@ -560,3 +560,8 @@ fn dsimp_assigned_mvars_are_no_progress() {
 fn size_of_fields_in_exported_view() {
     check_project(&[("CompPoly", include_str!("../fixtures/size_of_fields_in_exported_view.lean"))]);
 }
+
+#[test]
+fn simp_arg_nested_simp_unfolds_listed_let() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_nested_simp_unfolds_listed_let.lean"))]);
+}

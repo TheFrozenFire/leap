@@ -81,8 +81,9 @@ impl<C: Core> Elab<C> {
         let el = rt.elab();
         el.m.set_lctx(ctx);
         el.m.set_transparency(transparency);
-        if let Some(cell) = core_state { frame::give_macro_scope(cell); }
+        let scope = core_state.map_or(Ok(()), |cell| frame::give_macro_scope(rt, cell));
         rt.host.sync.resume(versions);
+        scope.map_err(trap)?;
         result
     }
 }
