@@ -14,18 +14,32 @@ use crate::name::Name;
 impl<C: Core> Elab<C> {
     /// Whether `owner` has a realization context (`Environment.realizeValue`'s lookup): an imported constant always
     /// (`importRealizationCtx?`), a constant of the module once its elaborator or Lean code enabled realizations for it
-    /// (`enableRealizationsForConst`), outside an inductive command's attribute frames that run before it does.
+    /// (`enableRealizationsForConst`), outside an inductive command's attribute frames that run before it does. Inside
+    /// a realization, the environment is the one its owner's context holds, with the owner's own context added: an
+    /// imported owner's, the environment after import, has no context of the module's constants; a module constant's,
+    /// the one where it got its context, has the contexts of the constants that got theirs before it.
     pub(super) fn can_realize_for(&self, owner: Name) -> bool {
         if self.is_imported_const(owner) { return true; }
-        self.realizations_enabled.contains(&owner)
-            && self.realization_barriers.iter().all(|block| !block.contains(&owner))
+        let Some(&at) = self.realizations_enabled.get(&owner) else { return false };
+        if self.realization_barriers.iter().any(|block| block.contains(&owner)) { return false; }
+        match self.realizing.last() {
+            None => true,
+            Some(&running) => running == owner
+                || !self.is_imported_const(running) && self.realizations_enabled.get(&running).is_some_and(|&r| at <= r),
+        }
     }
 
     /// Give the module's constant `c` a realization context, where Lean's elaborators call `enableRealizationsForConst`:
     /// its realizations see the reducibility it has now.
     pub(in crate::elab) fn enable_realizations(&mut self, c: Name) {
         self.equation_views.enable(c, &self.m.info().red);
-        self.realizations_enabled.insert(c);
+        self.enable_realization_context(c);
+    }
+
+    /// Record that `c` has a realization context from now on, after those given before.
+    pub(in crate::elab) fn enable_realization_context(&mut self, c: Name) {
+        let next = self.realizations_enabled.len();
+        self.realizations_enabled.entry(c).or_insert(next);
     }
 
     /// Whether `n` is a constant of an imported module: of another module of the build, or of the dependencies'

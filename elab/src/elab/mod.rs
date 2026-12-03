@@ -691,10 +691,11 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
-    /// The realizations running (`realizeConst`'s action), native and Lean code's: their `extraModUses` and
-    /// `indirectModUseExt` entries stay in the realization's environment, which `realizeConst` replays into its caller
-    /// without them (`extraModUses`' `replay?` keeps only the entries the caller has, `indirectModUseExt` has none).
-    pub(in crate::elab) realization_depth: usize,
+    /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
+    /// realization runs in the environment its owner's context holds ([`Elab::can_realize_for`]); its `extraModUses`
+    /// and `indirectModUseExt` entries stay there, as `realizeConst` replays it into its caller without them
+    /// (`extraModUses`' `replay?` keeps only the entries the caller has, `indirectModUseExt` has none).
+    pub(in crate::elab) realizing: Vec<Name>,
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
@@ -705,8 +706,9 @@ pub struct Elab<C: Core> {
     /// memoizes a realization for every branch.
     pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
     /// The module's constants with a realization context (`enableRealizationsForConst`), from where Lean's elaborators
-    /// and Lean code give them one: only these, and imported constants, have constants realized for them.
-    pub(in crate::elab) realizations_enabled: rustc_hash::FxHashSet<Name>,
+    /// and Lean code give them one, each with its place in the order they got one: only these, and imported constants,
+    /// have constants realized for them.
+    pub(in crate::elab) realizations_enabled: rustc_hash::FxHashMap<Name, usize>,
     /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
     /// stay memoized and return to the module when a request replays them into its environment.
     pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
@@ -992,7 +994,7 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
-            realization_depth: 0,
+            realizing: Vec::new(),
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),
