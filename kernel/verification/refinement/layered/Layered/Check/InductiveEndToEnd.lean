@@ -1905,7 +1905,7 @@ theorem inductive_generate_inner_of_front
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
       (∀ d ∈ decls.val, RowOK out4.t out4.env d) →
       out4 = { input3 with t := out4.t, env := out4.env, checks := out4.checks } →
-      (∀ d ∈ decls.val, d.name ∈ recnames.val) →
+      (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) →
       (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
       EnvOK out4.t out4.env synthetic.Context.LIVE
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -2229,14 +2229,14 @@ theorem inductive_generate_inner_of_front
     have hdo := hDeclOut'.get (i := j) hj (by simp; omega)
     obtain ⟨_, _, _, _, _, _, _, rules, hdk, _⟩ := hdo
     exact ⟨_, _, _, _, rules, _, _, hdk⟩
-  have hDeclNames : ∀ d ∈ decls.val, d.name ∈ recnames.val := by
-    intro d hd
-    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hd
+  have hDeclNames : ∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name := by
+    intro j hj
     have hlenD : decls.val.length = inds.val.length := by
       have := hDeclOut'.length_eq; simpa using this
     obtain ⟨_, _, hnm, _⟩ := hDeclOut'.get (i := j) hj (by simp; omega)
     rw [hsn] at hnm
-    exact List.mem_of_getElem? hnm
+    simp at hnm
+    exact hnm
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu', hsk, hMinLen, hDeclOut', hkEq, hbt, hbf, ?_⟩
   obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, hRow4, _, hE4, hfr4⟩ := hOut4
