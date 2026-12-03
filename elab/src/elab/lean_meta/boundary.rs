@@ -798,14 +798,9 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 
 /// Weak-head normalization returns binders, sorts and literals with their original
 /// subterms. Lean code can index those subterms by pointer after hash-consing them.
-fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
-    let term = unsafe { Ref::from_raw(e).cast::<lean::Expr>() };
-    if matches!(term.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_)) {
-        inc(e);
-        Ok(Some(e))
-    } else {
-        Ok(None)
-    }
+fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+    let value = matches!(e.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_));
+    Ok(value.then(|| Obj::<IoResult<lean::Expr>>::ok(e.to_owned())))
 }
 
 /// An inductive type at the head has no reduction rule. Its arguments are not
@@ -834,9 +829,7 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 /// `whnf e` in the caller's `MetaM` (`m`).
 fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    if matches!(e.view(rt)?, ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_)) {
-        return Ok(Obj::<IoResult<lean::Expr>>::ok(e.to_owned()));
-    }
+    if let Some(value) = whnf_value(rt, e)? { return Ok(value); }
     if let Some(value) = whnf_frozen_inductive(rt, e, m)? { return Ok(value); }
     let old = m.enter(rt)?;
     let x = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, e));
@@ -1051,20 +1044,21 @@ fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 /// `whnfCore (e)` and the Meta and Core contexts and states: the engine's, in the caller's settings.
-fn whnf_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if let Some(e) = whnf_value(rt, a[0] as O)? { return ok(e); }
-    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let e = entered_try!(rt, a[2] as O, old, to_expr(&mut rt.host, unsafe { arg(a, 0) }));
-    let r = rt.elab().m.whnf_core(e);
+/// `whnfCore e` in the caller's `MetaM` (`m`).
+fn whnf_core_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    if let Some(value) = whnf_value(rt, e)? { return Ok(value); }
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, m.sref.raw(), old, to_expr(&mut rt.host, e.erase()));
+    let r = rt.elab().m.whnf_core(x);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[2] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
-    leave(rt, a[2] as O, old, &[r])?;
-    ok(expr(&mut rt.host, r).into_raw())
+    leave(rt, m.sref.raw(), old, &[r])?;
+    Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
 /// `whnfEasyCases (e) (k)` and the Meta and Core contexts and states (all borrowed): binders, sorts, literals and
@@ -3494,9 +3488,20 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `whnfCore (e)` and `whnfCore.go (e)` in `MetaM`.
-    fn whnf_core[C: Core](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[e.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], whnf_core_in)
+    /// `whnfCore (e)` in `MetaM`.
+    fn whnf_core[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfCore => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        whnf_core_of(rt, e.borrow(), m)
+    }
+}
+
+lean_rt::prim! {
+    /// `whnfCore.go (e)` in `MetaM`.
+    fn whnf_core_go[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfCoreGo => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        whnf_core_of(rt, e.borrow(), m)
     }
 }
 
@@ -3820,8 +3825,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnfI", whnf_fixed::<C, 3>()),
         ("Lean.Meta.getUnfoldableConst?", get_unfoldable_const::<C>()),
         ("Lean.Meta.getUnfoldableConstNoEx?", get_unfoldable_const_no_ex::<C>()),
-        ("Lean.Meta.whnfCore", whnf_core::<C>()),
-        ("_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go", whnf_core::<C>()),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases::<C>()),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
         ("Lean.Meta.Match.isMatchEqnTheorem", is_match_eqn_theorem::<C>()),
@@ -3867,6 +3870,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkAppM'", mk_app_m_term::<C>()),
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
+    rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaWhnfCoreGo>(whnf_core_go::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
