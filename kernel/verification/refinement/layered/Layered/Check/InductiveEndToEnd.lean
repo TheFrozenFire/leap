@@ -2842,13 +2842,14 @@ theorem ordinaryFields_of_phase2
   obtain ⟨j, hj, hjs, hM, -⟩ := hCtorMatch s c
   have hjmem : ctors.val[j]'hj ∈ ctors.val := List.getElem_mem hj
   obtain ⟨ck0, -, -, hcert⟩ := hcerts3.get hj hjs
-  obtain ⟨i0', xs, qsF, rfF, bodyF, rbF, hi0', -, hOR, -, hct, -⟩ := hcert
+  obtain ⟨i0', xs, qsF, rfF, bodyF, rbF, hi0', -, hOR, -, hct, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hnpX,
+    -, -⟩ := hcert
   have hi0eq : i0' = i0 := by
     have hsv : inds.slice.val = inds.val := rfl
     have h1 : inds.slice.val[0]? = some i0' := hi0'
     rw [hsv, hi0] at h1
     exact (Option.some.inj h1).symm
-  rw [hi0eq] at hct
+  rw [hi0eq] at hct hnpX
   obtain ⟨rc, hrc, hrcB, hrcF⟩ := hCtorClosed _ hjmem
   have hrcN : ∀ c', ConstIn c' rc → S c' = false ∨ c' ∈ inds.slice.val.map (·.d.name) := fun c' hc' => by
     have hsv : inds.slice.val = inds.val := rfl
@@ -2934,7 +2935,8 @@ theorem ordinaryFields_of_phase2
           (exprProjTeleOK_mono_arenas hxN13 hpt1) hty1 heq1.symm
       exact ⟨hBelow3 lid l hl hvn.symm, hvn.symm, hCleanTy, T_slot, hRep, hEqT⟩)
     (hM.2 rc hrc) (fun m hm => hFresh m hm) (fun nm hnm => hLitFresh nm hnm) hM.1
-  exact hfinal f
+    (by rw [← hOR.1.length_eq]; exact hnpX)
+  exact hfinal.1 f
 
 #print axioms ordinaryFields_of_phase2
 

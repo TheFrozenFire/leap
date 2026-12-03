@@ -7,6 +7,13 @@ A constructor's target `I_s params indices` is checked only inside the inference
 type, under rigid binders. This module walks that inference (`ctorRigid_walk`), reads the target's spine
 through the former's type (`rigidSpine_read`) and concludes the target indices' well-formedness for the
 logical inductive that the constructor's rigid readings correspond to (`CtorRigidMatch`).
+
+Coverage. The reading covers constructors satisfying two syntactic conditions that the kernel does not
+check in this form:
+- `CtorRigidMatch` reads each parameter binder's domain as the inductive's parameter type itself; the kernel
+  only requires the two to be definitionally equal.
+- `CtorRecUnused` asks that the binders after a recursive field and the target do not mention that field;
+  the kernel checks the independence of later fields after exposing their heads.
 -/
 
 set_option autoImplicit false
@@ -220,16 +227,6 @@ theorem params_end_ctxEquiv {ζ : Sigs} {E : Env ζ} {ι : IndSig} {ℓ np m : N
   subst hm
   rw [splitTele0_self] at h
   subst hnl hnp
-  exact h
-
-/-- A constructor walk that has bound all ordinary fields reaches `I`'s whole constructor context. -/
-theorem ctxEquiv_ordinaryTele_full {ζ : Sigs} {E : Env ζ} {ι : IndSig} {ℓ n : Nat} (I : Inductive ζ ι)
-    {s : Fin ι.nsorts} (c : Fin (ι.nctors s)) (hnl : ι.nlevels = ℓ) {Γ : Metalean.Ctx ζ ℓ 0 n} {m : Nat}
-    (hm : m = (ι.ctors s c).nfields) (hr : m ≤ (ι.ctors s c).nfields) (hk : ι.nparams + m = n)
-    (hk' : ι.nparams + (ι.ctors s c).nfields = n)
-    (h : CtxEquiv E Γ (ctxRecast hnl hk (I.params ++ (I.ctors s c).ordinaryTeleAux m hr))) :
-    CtxEquiv E Γ (ctxRecast hnl hk' (I.params ++ (I.ctors s c).ordinaryTele)) := by
-  subst hm
   exact h
 
 /-- **Target indices from the constructor type's inference.** The rigid walk over the constructor type's
