@@ -646,4 +646,39 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
                   · exact (hn3 rfl).elim
                   · exact (hn4 rfl).elim
 
+#print axioms InputOuterEq.refl
+#print axioms InputOuterEq.trans
+#print axioms InputInstallCoreEq.refl
+#print axioms InputInstallCoreEq.trans
+#print axioms string_literal_support_install_core
+#print axioms mark_dependency_install_core
+#print axioms check_dependencies_loop_install_core
+#print axioms check_dependencies_for_loop_install_core
+#print axioms check_dependencies_loop_install_core'
+#print axioms check_dependencies_for_loop_install_core'
+#print axioms check_dependencies_install_core
+#print axioms check_dependencies_for_install_core
+#print axioms check_uninterpreted_expr_loop0_loop0_eq
+#print axioms check_uninterpreted_expr_loop0_loop0_eq'
+#print axioms check_uninterpreted_expr_loop0_install_core
+#print axioms check_uninterpreted_expr_install_core
+#print axioms level_param_bit_install_core
+#print axioms level_mask_loop_install_core
+#print axioms level_mask_loop_install_core'
+#print axioms level_mask_install_core
+#print axioms params_within_fast_loop0_loop0_install_core
+#print axioms params_within_fast_loop0_loop0_install_core'
+#print axioms params_within_fast_loop0_loop1_install_core
+#print axioms params_within_fast_loop0_loop1_install_core'
+#print axioms params_within_fast_loop0_install_core
+#print axioms params_within_fast_install_core
+#print axioms check_universe_scope_install_core
+#print axioms fingerprint_of_install_core
+#print axioms mutual_definitions_loop0_loop0_outer_eq
+#print axioms mutual_definitions_loop0_loop0_outer_eq'
+#print axioms mutual_definitions_loop0_outer_eq
+#print axioms mutual_definition_block_outer_eq
+#print axioms reserved_shape_axiom_name
+#print axioms builtins_validate_nonreserved_eq
+
 end Layered.Check
