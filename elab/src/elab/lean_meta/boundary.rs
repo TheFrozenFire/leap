@@ -664,15 +664,8 @@ fn advance_ngen<C: Core>(rt: &mut Rt<H<C>>, cs_ref: O, drawn: u64) -> R<()> {
     if drawn == 0 {
         return Ok(());
     }
-    let st = unsafe { *cell_val(cs_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.advanceNGen").expect("Leap.advanceNGen");
-    let st2 = rt.call(f, &[st as u64, lean_rt::prims::num::mk_nat_u64(drawn) as u64])? as O;
-    unsafe {
-        dec(*cell_val(cs_ref));
-        *cell_val(cs_ref) = st2;
-    }
-    Ok(())
+    let n = Obj::<Nat>::of_u64(drawn);
+    lent_cell::<lean::CoreState>(cs_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::advance_ngen(rt, st, n.borrow())?, ())))
 }
 
 /// Bring back the engine's Meta settings `enter` replaced: the let variables `whnf` unfolded under
@@ -1589,7 +1582,7 @@ pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
     set_core_decl_ngen(rt, state, g)
 }
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
-pub(super) fn lent_cell<'a>(cell: O) -> Ref<'a, lean_rt::view::StRef<Any>> {
+pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
     // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
     unsafe { Ref::from_raw(cell).cast() }
 }
@@ -1956,11 +1949,9 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, ms_ref, old, &roots)?;
     hand_realizations(rt, realized0, a[8] as O);
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
-    let gl = super::lean_goals(&mut rt.host, &goals);
-    unsafe {
-        dec(*cell_val(ts_ref));
-        *cell_val(ts_ref) = gl;
-    }
+    // SAFETY: the goals, owned.
+    let gl = unsafe { Obj::from_raw(super::lean_goals(&mut rt.host, &goals)) };
+    drop(lent_cell(ts_ref).swap(rt, gl)?);
     match r {
         Ok(()) => ok(bx(0)),
         Err(e) => ex_error(rt, e),

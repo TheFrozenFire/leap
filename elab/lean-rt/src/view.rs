@@ -431,10 +431,16 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Move the value out of this cell, update it without running Lean code, and put it back through
     /// `ST.Ref.set`. The cell is empty while `f` runs; it can read no runtime state.
     pub fn modify<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(Obj<T>) -> (Obj<T>, U)) -> R<U> {
+        self.take_with(rt, |_, value| Ok(f(value)))
+    }
+
+    /// Move the value out of this cell, owned, give it to `f`, which may run Lean code that does not read this cell
+    /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`. An error of `f` leaves it empty.
+    pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
         let cell = self.raw();
         assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
         let value = unsafe { Obj::from_raw(read_ref(cell, true)).cast() };
-        let (value, result) = f(value);
+        let (value, result) = f(rt, value)?;
         crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
         Ok(result)
     }
