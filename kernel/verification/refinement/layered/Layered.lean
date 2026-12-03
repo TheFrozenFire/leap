@@ -48,6 +48,7 @@ import Layered.Check.NdjsonFootprint
 import Layered.Check.NdjsonInductive
 import Layered.Check.NdjsonInstall
 import Layered.Check.NdjsonRead
+import Layered.Check.NdjsonReadSound
 import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTrace
 import Layered.Check.NdjsonTables
