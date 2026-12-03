@@ -37,7 +37,7 @@ struct LayeredSet {
 impl LayeredSet {
     #[inline]
     fn contains(&self, key: &Name) -> bool {
-        self.base.contains(key) || self.own.contains(key)
+        self.base.contains(key) || (!self.own.is_empty() && self.own.contains(key))
     }
 
     #[inline]
