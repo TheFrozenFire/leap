@@ -551,7 +551,7 @@ variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
   {pre₁ : punitEnv.as ⟶ E₁.as} {pre₂ : punitEnv.as ⟶ E₂.as}
   {ℓ : Nat} {ι : IndSig}
 
-private theorem headSpec_term_mapHead (r : HeadRen ζ₁ ζ₂) (H₁ : HeadSpec ζ₁ ℓ) (H₂ : HeadSpec ζ₂ ℓ)
+theorem headSpec_term_mapHead (r : HeadRen ζ₁ ζ₂) (H₁ : HeadSpec ζ₁ ℓ) (H₂ : HeadSpec ζ₂ ℓ)
     (ha : H₁.arity = H₂.arity)
     (ht : H₁.tele.mapHead r = H₂.tele.castEnd ha.symm)
     (hb : H₁.body.mapHead r = cast (by rw [ha]) H₂.body) :
@@ -670,21 +670,21 @@ private theorem publicCaseType_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E�
           simpa only [inductiveMapHead, auxSortMapHead, Expr.mapHead_wkN] using h1
       exact haux (E₂.get (r.apply η)).block (hE.get_block η)
 
-private theorem primaryMotiveBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+theorem primaryMotiveBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) :
     (E₁.primaryMotiveBinders η ls l).mapHead r =
       E₂.primaryMotiveBinders (r.apply η) ls l := by
   simp only [Env.primaryMotiveBinders, ctx_ofTypes_mapHead, env_allMotiveType_mapHead hE]
   rfl
 
-private theorem auxMotiveBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+theorem auxMotiveBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) :
     (E₁.auxMotiveBinders η ls l).mapHead r =
       E₂.auxMotiveBinders (r.apply η) ls l := by
   simp only [Env.auxMotiveBinders, ctx_ofTypes_mapHead, env_allMotiveType_mapHead hE]
   rfl
 
-private theorem publicPrimaryCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+theorem publicPrimaryCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (d : IndBlockDecor E₁ η) :
     (publicPrimaryCaseBinders E₁ η ls d).mapHead r =
       publicPrimaryCaseBinders E₂ (r.apply η) ls (indBlockDecorMapHead r d) := by
@@ -694,7 +694,7 @@ private theorem publicPrimaryCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE :
   congr 1
   funext x; cases x <;> rfl
 
-private theorem publicAuxCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+theorem publicAuxCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ) (d : IndBlockDecor E₁ η) :
     (publicAuxCaseBinders E₁ η ls d).mapHead r =
       publicAuxCaseBinders E₂ (r.apply η) ls (indBlockDecorMapHead r d) := by
@@ -704,7 +704,7 @@ private theorem publicAuxCaseBinders_mapHead {r : HeadRen ζ₁ ζ₂} (hE : Env
   congr 1
   funext x; cases x <;> rfl
 
-private theorem publicRecrTele_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
+theorem publicRecrTele_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     (η : Head ζ₁ (.inductive ι)) (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E₁ η) :
     (publicRecrTele E₁ η s ls l d).mapHead r =
