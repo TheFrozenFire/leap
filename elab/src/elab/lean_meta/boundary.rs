@@ -1079,7 +1079,8 @@ fn whnf_easy_cases_of<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, k: Obj<Any
             }
             ExprView::Mvar(v) => {
                 let st = m.sref.get_owned();
-                let assigned = lean_rt::calls::get_expr_assignment(rt, st.borrow().mctx(), v.mvar_id(rt)?)?;
+                let id = v.mvar_id(rt)?;
+                let assigned = lean_rt::calls::get_expr_assignment(rt, st.borrow().mctx(), id)?;
                 match assigned.borrow().get() {
                     Some(value) => value.to_owned(),
                     None => return done(e),
