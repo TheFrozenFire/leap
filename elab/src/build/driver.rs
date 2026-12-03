@@ -2005,7 +2005,9 @@ fn same_sig(leap: &Head, stock: Option<&Head>) -> bool {
 
 /// Whether a reduced-arity form (`_redArg`), whose parameters are those of its declaration the compiled body still uses,
 /// keeps the same ones in leap's build as in stock's: both builds' wrappers of it (heads `leap` and `stock`) are of one
-/// interface and apply it, passing it their parameters at the same positions.
+/// interface and apply it, passing it their parameters at the same positions. A wrapper that applies none shows nothing,
+/// and the form is refused; except a form that reads no argument ([`reads_no_argument`]): every parameter `void` or `◾`,
+/// whose equal interfaces pin its arity, borrows and result, so which parameters it keeps cannot change what it reads.
 fn same_mask(leap: Option<&Head>, stock: Option<&Head>) -> bool {
     match (leap, stock) {
         (Some((sig, Some(via))), Some((stock_sig, Some(stock_via)))) => sig == stock_sig && via == stock_via && !via.contains('?'),
