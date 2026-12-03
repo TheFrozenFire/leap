@@ -74,7 +74,7 @@ fn child(tree: O, index: usize, value: O) -> State {
     unsafe {
         let children = ctor_get(tree, 2);
         inc(children);
-        let children = State(lean_rt::prims::array::exclusive(children, usize::from(index == array_size(children))));
+        let children = State(lean_rt::containers::exclusive_array(children, usize::from(index == array_size(children))));
         if index < array_size(children.0) { dec(array_get(children.0, index)); }
         else { set_array_size(children.0, index + 1); }
         inc(value);

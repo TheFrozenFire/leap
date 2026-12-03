@@ -157,7 +157,7 @@ impl<C: Core> crate::elab::Elab<C> {
         let mut out: Vec<Syntax> = self.term_reader.expansions.iter().rev().take(n).map(|(before, _)| before.clone()).collect();
         if out.len() < n && let Some(base) = self.term_reader.macros.clone() && let Some(mut meta) = super::Meta::enter(self) {
             for entry in base.borrow().iter().take(n - out.len()) {
-                out.push(syntax::of_lean(&mut meta.rt.host, entry.before())
+                out.push(syntax::of_lean(&mut meta.rt.host, entry.before().erase())
                     .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
             }
         }

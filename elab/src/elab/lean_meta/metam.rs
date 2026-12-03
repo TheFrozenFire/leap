@@ -89,12 +89,11 @@ pub(super) mod testing {
         let empty = super::super::fun(rt, "Lean.Options.empty");
         let empty: lean_rt::typed::Fun<(), Obj<lean::Options>> = rt.typed_fn(empty);
         let options = rt.call_fn(empty, ()).expect("Lean's empty options");
-        let z = || Obj::scalar(0);
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
-        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), z(), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
+        let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
             Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::<Opt<Any>>::none(), traces);
-        Obj::<lean::CoreContext>::new(cold, Obj::small(0), z(), false, false)
+        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), false, false)
     }
 
     /// A state cell with Lean's default fields and the engine's initial metavariable context.
@@ -116,7 +115,8 @@ pub(super) mod testing {
     pub(in crate::elab::lean_meta) fn core_state<H: Host>(rt: &mut Rt<H>, env: Obj) -> Obj<StRef<lean::CoreState>> {
         let z = || Obj::scalar(0);
         let caches = Obj::<lean::CoreCache>::new(empty_map(), empty_map());
-        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
+        let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
+        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, messages, z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
         rt.new_ref(state)
     }
 }
