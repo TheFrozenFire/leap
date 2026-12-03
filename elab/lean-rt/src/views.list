@@ -144,3 +144,5 @@ Lean.Elab.Command.Context as CommandContext
 Lean.Elab.Command.State as CommandState
 Lean.Elab.AutoBoundImplicitContext
 Leap.NativeLetRec
+Lean.Elab.Term.SavedState as TermSavedState
+Lean.Meta.SavedState as MetaSavedState
