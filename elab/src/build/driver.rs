@@ -1906,7 +1906,7 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         if let Some(&f) = stock.ir_uses.iter().find(|&&f| cx.set_renamed_stock.contains(&called(f))) {
             return Err(format!("its compiled code calls {}, which leap's build of its imports names apart", names.display(f)));
         }
-        if let Some(&n) = stock.compiler_uses.iter().find(|n| cx.set_renamed_stock.contains(n)) {
+        if let Some(&n) = stock.compiler_uses.0.iter().chain(&stock.compiler_uses.1).find(|n| cx.set_renamed_stock.contains(n)) {
             return Err(format!("its compiler data names {}, which leap's build of its imports names apart", names.display(n)));
         }
     }
@@ -1960,13 +1960,17 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
     // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,
     // reusing a specialisation): what it names that an import leap built defines is a declaration of that import that is
     // not auxiliary, not a function its compiler made.
+    // A body's or specialisation's name no import defines leap's compiler would call by it; a key's, which no key of
+    // leap's names, matches none (`ToExpr`'s markers among them).
     let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
-    for &n in &stock.compiler_uses {
+    let (bodies, keys) = &stock.compiler_uses;
+    for (&n, in_key) in bodies.iter().map(|n| (n, false)).chain(keys.iter().map(|n| (n, true))) {
         if own.contains(&n) || own_ir.contains(&n) { continue; }
         let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, n)?;
         let meta = &cx.e.m;
         let names = &meta.st.names;
         let Some((definer, _)) = definer else {
+            if in_key { continue; }
             return Err(format!("its compiler data names {}, which none of its imports defines", names.display(n)));
         };
         if !theirs.contains(&definer) { continue; }
