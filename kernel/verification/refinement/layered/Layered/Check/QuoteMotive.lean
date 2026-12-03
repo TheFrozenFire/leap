@@ -423,7 +423,7 @@ theorem readsBack_proj {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : N
         .ind η sSort ls (fun p => ((ps_raw p).rename (localTeleEmb Ξ)).subst Ξ.letSubst) hi.elim := by
       simp only [hlet]
       exact ctxEquiv_toLeft hctx hmajLet.right
-    refine readsBack_of_eq hΓ hctx hsub (.proj hc hres hco hdec huniq hlt hfi hsd hs_let hst hgp)
+    refine readsBack_of_eq hΓ hctx hsub (.proj hc hres hco hdec huniq hlt hfi hsd hs_let hst ⟨hfi ▸ hgp, hpt⟩)
       (.proj hc hres hco hdec huniq hlt hfi hspt hpt) fun T hT => ?_
     rw [Metalean.Checker.Value.canonicalProjTerm_subst]
     obtain ⟨hps, -⟩ := canonicalProjTerm_typing_inv L.hE hT

@@ -287,7 +287,7 @@ theorem sound_proj {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
           Metalean.Checker.Value.canonicalProjTerm_subst]
     rw [htermEq] at hT₀
     have hGP' : Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs)
-        sSort c hi (fun j => (lsP j){ls}) (v{ls}) fieldIdx := hGP.instL ls
+        sSort c hi (fun j => (lsP j){ls}) (v{ls}) fieldIdx := (hfi ▸ hGP.1).instL ls
     obtain ⟨hps_ty, hs_ind⟩ := canonicalProjTerm_typing_inv L.hE hT₀
     have hσS : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W s i) :=
       hσ.mono (fun _ hi hav => hi (Avoids.proj_recv hnd hav))
