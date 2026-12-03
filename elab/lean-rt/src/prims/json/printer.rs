@@ -114,16 +114,17 @@ impl Queue<'_> {
 }
 
 crate::prim! {
-    /// `Lean.Json.compress (j : @&)`.
-    fn compress(rt, j: Ref<Json>) -> Obj<Str> {
-        let queue = Queue { kinds: vec![0], values: vec![j], keys: Vec::new() };
+    /// `Lean.Json.compress (j)`.
+    fn compress(rt, j: Obj<Json>) -> Obj<Str> {
+        let queue = Queue { kinds: vec![0], values: vec![j.borrow()], keys: Vec::new() };
         Ok(Obj::string_of(&queue.render(String::new())))
     }
 }
 
 crate::prim! {
-    /// `Lean.Json.compress.go (acc : @&) (q : @&)`: its work queue `{ kinds, values, keys }`.
-    fn compress_go(rt, acc: Ref<Str>, q: Ref) -> Obj<Str> {
+    /// `Lean.Json.compress.go (acc) (q)`: its work queue `{ kinds, values, keys }`.
+    fn compress_go(rt, acc: Obj<Str>, q: Obj) -> Obj<Str> {
+        let (acc, q) = (acc.borrow(), q.borrow());
         let field = |i| q.field(i).downcast::<Array<Any>>().map_err(crate::interp::Trap);
         let kinds = field(0)?.iter().map(|k| k.unbox()).collect();
         let values = q.field(1).downcast::<Array<Json>>().map_err(crate::interp::Trap)?.iter().collect();
@@ -173,6 +174,7 @@ mod tests {
         let go = rt.fns.iter().position(|f| crate::name::name_string(f.name) == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap() as u32;
         assert_eq!(rt.fns[go as usize].head.as_ref().unwrap().params.len(), 2);
         let check = |rt: &mut Rt<_>, value| {
+            inc(value);
             let native = (compress::<_>().imp)(rt, &[value as u64]).unwrap() as O;
             let stock = rt.call_borrowing(reference, &[value as u64]).unwrap() as O;
             unsafe { assert_eq!(str_ref(native), str_ref(stock)); }
@@ -203,6 +205,7 @@ mod tests {
                 crate::prims::array::mk_array(&[]),
             ]);
             let acc = mk_string("prefix[");
+            inc(acc); inc(q);
             let native = (compress_go::<_>().imp)(&mut rt, &[acc as u64, q as u64]).unwrap() as O;
             let stock = rt.call_borrowing(go, &[acc as u64, q as u64]).unwrap() as O;
             unsafe { assert_eq!(str_ref(native), str_ref(stock)); }
