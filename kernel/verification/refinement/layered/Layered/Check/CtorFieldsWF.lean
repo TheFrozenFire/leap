@@ -668,8 +668,385 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         obtain ⟨p, hp, hpe⟩ := hDom idx hidx
         exact ⟨p, by rw [hs']; exact List.mem_append_left _ hp, hpe⟩
 
+/-! ### The ordinary fields of a logical constructor read from the walk -/
+
+/-- A context moved to another level count and binder count. -/
+def ctxRecast {ζ : Sigs} {ℓ ℓ' n n' : Nat} (hℓ : ℓ = ℓ') (hn : n = n') (Γ : Metalean.Ctx ζ ℓ 0 n) :
+    Metalean.Ctx ζ ℓ' 0 n' := hℓ ▸ hn ▸ Γ
+
+/-- An expression moved to another level count and binder count. -/
+def exprRecast {ζ : Sigs} {ℓ ℓ' n n' : Nat} (hℓ : ℓ = ℓ') (hn : n = n') (e : Expr ζ ℓ n) : Expr ζ ℓ' n' :=
+  hℓ ▸ hn ▸ e
+
+/-- A level moved to another level count. -/
+def levelRecast {ℓ ℓ' : Nat} (hℓ : ℓ = ℓ') (l : Level ℓ) : Level ℓ' := hℓ ▸ l
+
+theorem ctxRecast_snoc {ζ : Sigs} {ℓ ℓ' n n' : Nat} (hℓ : ℓ = ℓ') (hn : n = n') (hn1 : n + 1 = n' + 1)
+    (Γ : Metalean.Ctx ζ ℓ 0 n) (A : Expr ζ ℓ n) :
+    ctxRecast hℓ hn1 (Γ.snoc A) = (ctxRecast hℓ hn Γ).snoc (exprRecast hℓ hn A) := by
+  subst hℓ hn; rfl
+
+theorem typing_recast {ζ : Sigs} {E : Env ζ} {ℓ ℓ' n n' : Nat} (hℓ : ℓ = ℓ') (hn : n = n')
+    (Γ : Metalean.Ctx ζ ℓ 0 n) (t : Expr ζ ℓ n) (l : Level ℓ) :
+    (E[ctxRecast hℓ hn Γ] ⊢ exprRecast hℓ hn t : .sort (levelRecast hℓ l)) ↔ (E[Γ] ⊢ t : .sort l) := by
+  subst hℓ hn; rfl
+
+theorem levelOK_of_recast {ℓ ℓ' : Nat} (hℓ : ℓ = ℓ') {l lI : Level ℓ}
+    (h : levelRecast hℓ lI = .zero ∨ levelRecast hℓ l ≤ levelRecast hℓ lI) : Level.imax l lI ≤ lI := by
+  subst hℓ
+  rcases h with h | h
+  · exact Level.imax_le_right_of_eq_zero h
+  · intro ν
+    simp only [Level.eval_imax]
+    exact Nat.imax_le (h ν) (Nat.le_refl _)
+
+theorem ctx_zero_eq_nil {ζ : Sigs} {ℓ : Nat} (Γ : Metalean.Ctx ζ ℓ 0 0) : Γ = .nil := by
+  cases Γ
+  rfl
+
+/-- The frame variable of the `j`-th binder of a constructor telescope with `np` parameters and field shapes
+`sh`: the parameters and the ordinary fields in order; recursive fields take none. -/
+def ctorBinderVar (np : Nat) (sh : List (Option (U32 × Usize))) (j : Nat) : Nat :=
+  if j < np then j else np + (sh.take (j - np)).countP (·.isNone)
+
+/-- `φ` sends the local of every parameter and ordinary-field binder among `qs` to its frame variable. -/
+def CtorFreeSpec {n : Nat} (np : Nat) (sh : List (Option (U32 × Usize))) (qs : List (U32 × RawTerm))
+    (φ : U32 → Option (Var n)) : Prop :=
+  ∀ j (hj : j < qs.length), (j < np ∨ sh[j - np]? = some none) →
+    (φ (qs[j]'hj).1).map Fin.val = some (ctorBinderVar np sh j)
+
+theorem ctorFreeSpec_snoc {n np : Nat} {sh : List (Option (U32 × Usize))} {qs : List (U32 × RawTerm)}
+    {φ : U32 → Option (Var n)} {q : U32 × RawTerm} (h : CtorFreeSpec np sh qs φ)
+    (hfresh : ∀ p ∈ qs, p.1 ≠ q.1) (hv : ctorBinderVar np sh qs.length = n) :
+    CtorFreeSpec np sh (qs ++ [q]) (extendFree φ q.1) := by
+  intro j hj hcond
+  by_cases hjl : j < qs.length
+  · have hne : (qs[j]'hjl).1 ≠ q.1 := hfresh _ (List.getElem_mem hjl)
+    have h1 := h j hjl hcond
+    simp only [List.getElem_append_left hjl, extendFree, hne, ↓reduceIte, liftFree, Option.map_map]
+    simpa using h1
+  · have hjq : j = qs.length := by simp at hj; omega
+    subst hjq
+    simp [extendFree, hv]
+
+theorem ctorFreeSpec_snoc_rec {n np : Nat} {sh : List (Option (U32 × Usize))} {qs : List (U32 × RawTerm)}
+    {φ : U32 → Option (Var n)} {q : U32 × RawTerm} (h : CtorFreeSpec np sh qs φ)
+    (hnp : np ≤ qs.length) (hrec : sh[qs.length - np]? ≠ some none) :
+    CtorFreeSpec np sh (qs ++ [q]) φ := by
+  intro j hj hcond
+  by_cases hjl : j < qs.length
+  · simpa [List.getElem_append_left hjl] using h j hjl hcond
+  · have hjq : j = qs.length := by simp at hj; omega
+    subst hjq
+    rcases hcond with h' | h'
+    · omega
+    · exact (hrec h').elim
+
+/-- The walk over a constructor's telescope types its logical constructor's ordinary fields: the parameters
+are the caller's `Δp` (equivalent to `I.params`, with the slots of their locals given by `hParamSlot`), each
+ordinary field's certificate types the logical field `hMatch` identifies with it, at the level `hMatch` binds
+to the certificate's sort, and no ordinary field's domain mentions the block or a recursive field (`hNoExp`). -/
+theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenContextC} {T : LocalTable}
+    {Δ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
+    {inds : Slice inductive.Ind} {lvls : Slice U32}
+    (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
+    (hStr : StringKnownClean W S) (hkm : GenKnownMatch W g) (huns : Δ.unsafe_ = false)
+    (L : LogicalWorld) (hL : WorldAgreesC (maskWorld W S) g (fun c => S c = false) L)
+    (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
+    (hnd : ∀ u : U32, W.node u = arenaCell ckF.en.t.scope.nodes u.val)
+    (hLnd : L.nodes = arenaCell ckF.en.t.scope.nodes)
+    (hGad : ∀ g', GadgetsOK ckF.en.t rows g' → GadgetsSound L g'.unary.val g'.binary.val)
+    (hOpen : ∀ lid l, T Δ.context lid = some l →
+      ∃ tyExpr, ckF.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
+    (hBelow : ∀ lid l, T Δ.context lid = some l → l.value = none → l.ty.Below 0)
+    {ct : inductive.Ctor} {xs : List U32} {sF : CtorWalkState} {ef : U32}
+    (hct : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls)
+      ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ct.d.ty xs sF ef)
+    (hOR : OpenedRun ckF.en.t.scope.nodes ckF.en.locals xs sF.1)
+    {rc : RawTerm} (hrc : RawTermDenotes (arenaCell ckF.en.t.scope.nodes) ct.d.ty rc)
+    (hrcN : ∀ c, ConstIn c rc → S c = false ∨ c ∈ inds.val.map (·.d.name))
+    (hrcF : ∀ i : U32, ¬ FreeIn i rc) (hrcB : rc.maxBound ≤ 0)
+    {ι : IndSig} (I : Inductive L.ζ ι) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+    (hnl : ι.nlevels = L.ps.length) (hnp : ι.nparams = np.val)
+    (hul : LvlDenotes L.ps ul (levelRecast hnl I.level))
+    (Δp : Metalean.Ctx L.ζ L.ps.length 0 np.val) (hΔp : TeleWF L.E (fun _ => True) .nil Δp)
+    (hΔpI : CtxEquiv L.E Δp (ctxRecast hnl hnp I.params))
+    (hParamSlot : ∀ (f : Nat) (hf : f < np.val) (qs : List (U32 × RawTerm)) (q : U32 × RawTerm)
+      (t : List (U32 × RawTerm)) (x : U32) (ρ : VarMap L.ζ L.ps.length f) (φ : U32 → Option (Var f)),
+      sF.1 = qs ++ q :: t → qs.length = f → ps.val[f]? = some x →
+      arenaCell ckF.en.t.scope.nodes x.val = some (.Free q.1) →
+      CtorFreeSpec np.val sF.2.2.val qs φ → φ q.1 = none → RigidDomBelow ρ.rigid 0 →
+      LocalsPartialOK W L (splitTele0 (p := f) (q := np.val - f) (Δp.castEnd (by omega))).1 ρ (T Δ.context) →
+      FreeMapAgrees ρ.loc φ Subst.id →
+      (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
+        CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+        (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ.loc idx).isSome) eVal)) →
+      (∀ idx, (ρ.loc idx).isSome → ∃ p ∈ qs, p.1.val = idx) →
+      ∀ lid l, T Δ.context lid = some l → l.index = q.1.val →
+        l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+        ∃ T_slot, RepC W L (splitTele0 (p := f) (q := np.val - f) (Δp.castEnd (by omega))).1 ρ l.ty T_slot ∧
+          (L.E[(splitTele0 (p := f) (q := np.val - f) (Δp.castEnd (by omega))).1] ⊢
+            Metalean.Ctx.entry Δp (Nat.zero_le f) hf ≡ T_slot typ))
+    (hMatch : ∀ (p : Nat) (ra rb : RawTerm) (k : Fin (ι.ctors s c).nfields),
+      rawPiPeel rc p = some (.pi ra rb) → np.val ≤ p → sF.2.2.val[p - np.val]? = some none →
+      (sF.2.2.val.take (p - np.val)).countP (·.isNone) = k.val →
+      ∀ (qs : List (U32 × RawTerm)), qs.length = p → (qs.map (·.1)).Nodup →
+      ∀ (f : Nat) (hkf : ι.nparams + k.val = f) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f)
+        (φ : U32 → Option (Var f)), CtorFreeSpec np.val sF.2.2.val qs φ →
+      ∀ d, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (qs.map fun q => RawTerm.free q.1) 0) →
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d
+          (exprRecast hnl hkf ((I.ctors s c).ordinary k).type) ∧
+        ∀ τ u, Replays W T Δ (.infer .full CEnv.empty d τ) → Replays W T Δ (.whnf τ (.sort u)) →
+          LvlDenotes L.ps u (levelRecast hnl ((I.ctors s c).ordinary k).level))
+    (hNoExp : ∀ (st : CtorWalkState) (ra rb : RawTerm) (nm : alloc.vec.Vec U32),
+      np.val ≤ st.1.length → rawPiPeel rc st.1.length = some (.pi ra rb) → nm.val = inds.val.map (·.d.name) →
+      (∃ t, sF.1 = st.1 ++ t) → sF.2.2.val[st.1.length - np.val]? = some none →
+      PosAvoid ckF.en.env ckF.en.context nm (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) ∧
+      PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref st.2.1)
+        (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0))
+    (hNF : sF.2.2.val.countP (·.isNone) = (ι.ctors s c).nfields) :
+    ∀ k : Fin (ι.ctors s c).nfields,
+      FieldWF L.E (I.params ++ (I.ctors s c).ordinaryTeleAux k.val (by omega)) ((I.ctors s c).ordinary k) ∧
+      I.LevelOK ((I.ctors s c).ordinary k).level := by
+  have hPw := hOR.2
+  let P : CtorWalkState → (f : Nat) → Metalean.Ctx L.ζ L.ps.length 0 f → (U32 → Option (Var f)) → Prop :=
+    fun st f Γ φ =>
+      st.2.2.val.length = st.1.length - np.val ∧
+      CtorFreeSpec np.val sF.2.2.val st.1 φ ∧
+      (∀ hle : st.1.length ≤ np.val, ∃ hf : f = st.1.length,
+        Γ = (splitTele0 (p := f) (q := np.val - f) (Δp.castEnd (by omega))).1) ∧
+      (np.val ≤ st.1.length → ∃ (hr : st.2.2.val.countP (·.isNone) ≤ (ι.ctors s c).nfields)
+          (hk : ι.nparams + st.2.2.val.countP (·.isNone) = f),
+        CtxEquiv L.E Γ (ctxRecast hnl hk (I.params ++ (I.ctors s c).ordinaryTeleAux _ hr))) ∧
+      (∀ k : Fin (ι.ctors s c).nfields, k.val < st.2.2.val.countP (·.isNone) →
+        FieldWF L.E (I.params ++ (I.ctors s c).ordinaryTeleAux k.val (by omega)) ((I.ctors s c).ordinary k) ∧
+        I.LevelOK ((I.ctors s c).ordinary k).level)
+  -- the parameters end at `Δp`, equivalent to `I.params`
+  have hEnd : ∀ (m : Nat) (hm : m = np.val) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 m) (hk : ι.nparams + 0 = m)
+      (hr : 0 ≤ (ι.ctors s c).nfields),
+      Γ' = (splitTele0 (p := m) (q := np.val - m) (Δp.castEnd (by omega))).1 →
+      CtxEquiv L.E Γ' (ctxRecast hnl hk (I.params ++ (I.ctors s c).ordinaryTeleAux 0 hr)) := by
+    intro m hm Γ' hk hr hΓ'
+    subst hm
+    rw [hΓ', splitTele0_self]
+    exact hΔpI
+  -- the opened locals so far are distinct from the next one
+  have hFreshQ : ∀ (st : CtorWalkState) (q : U32 × RawTerm) (t : List (U32 × RawTerm)),
+      sF.1 = st.1 ++ q :: t → (∀ p ∈ st.1, p.1 ≠ q.1) ∧ (st.1.map (·.1)).Nodup := by
+    intro st q t ht
+    have h := hPw
+    rw [ht] at h
+    obtain ⟨h1, _, h3⟩ := List.pairwise_append.mp h
+    refine ⟨fun p hp he => ?_, List.pairwise_map.mpr (h1.imp fun hab he => ?_)⟩
+    · have := h3 p hp q (by simp)
+      rw [he] at this
+      exact Nat.lt_irrefl _ this
+    · rw [he] at hab
+      exact Nat.lt_irrefl _ hab
+  have hParam' : ∀ (st st' : CtorWalkState) (q : U32 × RawTerm) (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f)
+      (ρ : VarMap L.ζ L.ps.length f) (φ : U32 → Option (Var f)) (x d : U32) (rr : RawTerm),
+      st.1.length < np.val → f = st.1.length → ps.val[f]? = some x →
+      arenaCell ckF.en.t.scope.nodes x.val = some (.Free q.1) → st'.1 = st.1 ++ [q] → st'.2.2 = st.2.2 →
+      (∃ t, sF.1 = st'.1 ++ t) → (∃ t, sF.2.2.val = st'.2.2.val ++ t) →
+      φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
+      LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
+      (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
+        CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+        (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ.loc idx).isSome) eVal)) →
+      (∀ idx, (ρ.loc idx).isSome → ∃ p ∈ st.1, p.1.val = idx) →
+      RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d rr → ParamCert W T Δ ckF.en d x →
+      ∃ (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length f), (L.E[Γ] ⊢ A : .sort lv) ∧
+        (∀ lid l, T Δ.context lid = some l → l.index = q.1.val →
+          l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+          ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ)) ∧
+        P st' (f + 1) (Γ.snoc A) (extendFree φ q.1) := by
+    intro st st' q f Γ ρ φ x d rr hlt hf hpx hcx hs' hsh hpre1 _ hφq hP _ hβ hPart hFree hCleanT hDom _ _
+    obtain ⟨hlen, hspec, hpre, _, _⟩ := hP
+    obtain ⟨_, hΓeq⟩ := hpre hlt.le
+    have hfnp : f < np.val := by omega
+    obtain ⟨t, ht⟩ := hpre1
+    have hsF : sF.1 = st.1 ++ q :: t := by rw [ht, hs']; simp
+    obtain ⟨hfr, _⟩ := hFreshQ st q t hsF
+    obtain ⟨_, u, _, hu⟩ := teleWF_entry_ok hΔp f hfnp
+    subst hΓeq
+    have hsh0 : st'.2.2.val = [] := by
+      rw [hsh]
+      exact List.eq_nil_of_length_eq_zero (by omega)
+    have hpre' : (splitTele0 (p := f + 1) (q := np.val - (f + 1)) (Δp.castEnd (by omega))).1 =
+        ((splitTele0 (p := f) (q := np.val - f) (Δp.castEnd (by omega))).1).snoc
+          (Metalean.Ctx.entry Δp (Nat.zero_le f) hfnp) := splitTele0_succ Δp f hfnp
+    refine ⟨u, Metalean.Ctx.entry Δp (Nat.zero_le f) hfnp, hu,
+      hParamSlot f hfnp st.1 q t x ρ φ hsF (by omega) hpx hcx hspec hφq hβ hPart hFree hCleanT hDom,
+      ?_, ?_, ?_, ?_, ?_⟩
+    · rw [hsh0, hs']
+      simp only [List.length_nil, List.length_append, List.length_singleton]
+      omega
+    · rw [hs']
+      exact ctorFreeSpec_snoc hspec hfr (by simp only [ctorBinderVar, hlt, ↓reduceIte]; omega)
+    · intro _
+      exact ⟨by rw [hs']; simp only [List.length_append, List.length_singleton]; omega, hpre'.symm⟩
+    · intro hge
+      have hge' : np.val ≤ st.1.length + 1 := by
+        rw [hs'] at hge; simpa only [List.length_append, List.length_singleton] using hge
+      rw [hsh0]
+      exact ⟨Nat.zero_le _, by simp only [List.countP_nil]; omega,
+        hEnd (f + 1) (by omega) _ _ _ hpre'.symm⟩
+    · intro k hk
+      rw [hsh0] at hk
+      exact absurd hk (Nat.not_lt_zero _)
+  have hOrd' : ∀ (st st' : CtorWalkState) (q : U32 × RawTerm) (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f)
+      (φ : U32 → Option (Var f)) (ra rb : RawTerm) (d : U32) (τ : CVal) (u : Lvl) (lv : Level L.ps.length)
+      (A : Expr L.ζ L.ps.length f),
+      np.val ≤ st.1.length → rawPiPeel rc st.1.length = some (.pi ra rb) → st'.1 = st.1 ++ [q] →
+      st'.2.2.val = st.2.2.val ++ [none] → (∃ t, sF.1 = st'.1 ++ t) → (∃ t, sF.2.2.val = st'.2.2.val ++ t) →
+      RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) →
+      Replays W T Δ (.infer .full CEnv.empty d τ) → Replays W T Δ (.whnf τ (.sort u)) →
+      (ul = Lvl.zero ∨ ∀ ν, u ν ≤ ul ν) → LvlDenotes L.ps u lv →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d A →
+      ExprProjTeleOK L.E L.B L.nodes d A → (L.E[Γ] ⊢ A : .sort lv) →
+      (∀ a₂ : Expr L.ζ L.ps.length f,
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d a₂ →
+        L.E[Γ] ⊢ A ≡ a₂ : .sort lv) →
+      P st f Γ φ → P st' (f + 1) (Γ.snoc A) (extendFree φ q.1) := by
+    intro st st' q f Γ φ ra rb d τ u lv A hnp' hPeel hs' hshO hpre1 hpre2 hd hInf hWh hb hlv _ _ _ huniq hP
+    obtain ⟨hlen, hspec, _, hpost, hacc⟩ := hP
+    obtain ⟨hr, hk, hEq⟩ := hpost hnp'
+    obtain ⟨t, ht⟩ := hpre1
+    obtain ⟨t', ht'⟩ := hpre2
+    have hsF1 : sF.1 = st.1 ++ q :: t := by rw [ht, hs']; simp
+    have hsF2 : sF.2.2.val = st.2.2.val ++ none :: t' := by rw [ht', hshO]; simp
+    obtain ⟨hfr, hnd'⟩ := hFreshQ st q t hsF1
+    have hrlt : st.2.2.val.countP (·.isNone) < (ι.ctors s c).nfields := by
+      rw [← hNF, hsF2, List.countP_append, List.countP_cons]
+      simp
+    let k : Fin (ι.ctors s c).nfields := ⟨_, hrlt⟩
+    have hshAt : sF.2.2.val[st.1.length - np.val]? = some none := by
+      rw [hsF2, List.getElem?_append_right (by omega)]
+      simp [hlen]
+    have htake : (sF.2.2.val.take (st.1.length - np.val)).countP (·.isNone) = k.val := by
+      rw [hsF2, ← hlen]
+      simp [k]
+    obtain ⟨hDenI, hLvlI⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 rfl hnd' f hk Γ φ hspec d hd
+    have hEqI := huniq _ hDenI
+    have hLvlK := hLvlI τ u hInf hWh
+    have hlvEq : lv = levelRecast hnl ((I.ctors s c).ordinary k).level :=
+      Level.ext (lvlDenotes_eval_eq L.hnodup hlv hLvlK)
+    have hTI : L.E[Γ] ⊢ exprRecast hnl hk ((I.ctors s c).ordinary k).type :
+        .sort (levelRecast hnl ((I.ctors s c).ordinary k).level) := hlvEq ▸ hEqI.right
+    have hFW : FieldWF L.E (I.params ++ (I.ctors s c).ordinaryTeleAux k.val (by omega))
+        ((I.ctors s c).ordinary k) := ⟨(typing_recast hnl hk _ _ _).mp (ctxEquiv_toRight hEq hTI)⟩
+    have hLOK : I.LevelOK ((I.ctors s c).ordinary k).level :=
+      levelOK_of_recast hnl (levelOK_of_fieldCert L.hnodup hLvlK hul hb)
+    have hrank : st'.2.2.val.countP (·.isNone) = st.2.2.val.countP (·.isNone) + 1 := by
+      rw [hshO]; simp
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    · rw [hshO, hs']
+      simp only [List.length_append, List.length_singleton]
+      omega
+    · rw [hs']
+      refine ctorFreeSpec_snoc hspec hfr ?_
+      have hnlt : ¬ st.1.length < np.val := by omega
+      have hkv : k.val = st.2.2.val.countP (·.isNone) := rfl
+      simp only [ctorBinderVar, hnlt, ↓reduceIte]
+      rw [htake]
+      omega
+    · intro hle
+      exfalso
+      rw [hs'] at hle
+      simp only [List.length_append, List.length_singleton] at hle
+      omega
+    · intro _
+      rw [hrank]
+      refine ⟨hrlt, by omega, ?_⟩
+      refine (?_ : CtxEquiv L.E (Γ.snoc A)
+        (ctxRecast hnl (by omega) ((I.params ++ (I.ctors s c).ordinaryTeleAux _ hr).snoc
+          ((I.ctors s c).ordinary k).type)))
+      rw [ctxRecast_snoc hnl hk]
+      exact .snoc hEq (TypeEq.ofDefEq hEqI)
+    · intro k' hk'
+      rw [hrank] at hk'
+      by_cases hlt : k'.val < st.2.2.val.countP (·.isNone)
+      · exact hacc k' hlt
+      · have hkk : k' = k := Fin.ext (by change k'.val = st.2.2.val.countP (·.isNone); omega)
+        subst hkk
+        exact ⟨hFW, hLOK⟩
+  have hExp' : ∀ (st st' : CtorWalkState) (q : U32 × RawTerm) (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f)
+      (ρ : VarMap L.ζ L.ps.length f) (φ : U32 → Option (Var f)) (ra rb : RawTerm) (d : U32)
+      (nm : alloc.vec.Vec U32),
+      np.val ≤ st.1.length → rawPiPeel rc st.1.length = some (.pi ra rb) → st'.1 = st.1 ++ [q] →
+      st'.2.2.val = st.2.2.val ++ [none] → (∃ t, sF.1 = st'.1 ++ t) → (∃ t, sF.2.2.val = st'.2.2.val ++ t) →
+      nm.val = inds.val.map (·.d.name) →
+      RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) →
+      FieldCert W T Δ d ul →
+      ¬ (PosAvoid ckF.en.env ckF.en.context nm (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0) ∧
+        PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref st.2.1)
+          (ra.substBlock (st.1.map fun q => RawTerm.free q.1) 0)) →
+      φ q.1 = none → P st f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 →
+      LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
+      (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
+        CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+        (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ.loc idx).isSome) eVal)) →
+      ∃ (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length f), (L.E[Γ] ⊢ A : .sort lv) ∧
+        (∀ lid l, T Δ.context lid = some l → l.index = q.1.val →
+          l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+          ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ)) ∧
+        P st' (f + 1) (Γ.snoc A) (extendFree φ q.1) := by
+    intro st st' q f Γ ρ φ ra rb d nm hnp' hPeel hs' hshO hpre1 hpre2 hnm _ _ hAI _ hP _ _ _ _ _
+    obtain ⟨t, ht⟩ := hpre1
+    obtain ⟨t', ht'⟩ := hpre2
+    have hsF2 : sF.2.2.val = st.2.2.val ++ none :: t' := by rw [ht', hshO]; simp
+    have hshAt : sF.2.2.val[st.1.length - np.val]? = some none := by
+      rw [hsF2, List.getElem?_append_right (by omega)]
+      simp [hP.1]
+    exact (hAI (hNoExp st ra rb nm hnp' hPeel hnm ⟨q :: t, by rw [ht, hs']; simp⟩ hshAt)).elim
+  have hRec' : ∀ (st st' : CtorWalkState) (q : U32 × RawTerm) (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f)
+      (φ : U32 → Option (Var f)) (ra rb : RawTerm),
+      np.val ≤ st.1.length → rawPiPeel rc st.1.length = some (.pi ra rb) → st'.1 = st.1 ++ [q] →
+      (∃ v, st'.2.2.val = st.2.2.val ++ [some v]) → (∃ t, sF.1 = st'.1 ++ t) →
+      (∃ t, sF.2.2.val = st'.2.2.val ++ t) → P st f Γ φ → P st' f Γ φ := by
+    intro st st' q f Γ φ ra rb hnp' _ hs' hshR _ hpre2 hP
+    obtain ⟨v, hshR⟩ := hshR
+    obtain ⟨hlen, hspec, _, hpost, hacc⟩ := hP
+    obtain ⟨t', ht'⟩ := hpre2
+    have hsF2 : sF.2.2.val = st.2.2.val ++ some v :: t' := by rw [ht', hshR]; simp
+    have hrank : st'.2.2.val.countP (·.isNone) = st.2.2.val.countP (·.isNone) := by
+      rw [hshR]; simp
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    · rw [hshR, hs']
+      simp only [List.length_append, List.length_singleton]
+      omega
+    · rw [hs']
+      refine ctorFreeSpec_snoc_rec hspec hnp' ?_
+      rw [hsF2, List.getElem?_append_right (by omega)]
+      simp [hlen]
+    · intro hle
+      exfalso
+      rw [hs'] at hle
+      simp only [List.length_append, List.length_singleton] at hle
+      omega
+    · intro _
+      rw [hrank]
+      exact hpost hnp'
+    · rw [hrank]
+      exact hacc
+  obtain ⟨_, _, _, hPF⟩ := ctorFields_walk S hSubW hKn hStr hkm huns L hL hRes hLps hLu hnd hLnd hGad hOpen hBelow
+    rc P hParam' hOrd' hExp' hRec' hct hPw 0 .nil VarMap.empty (fun _ => none) rc
+    ⟨(Nat.zero_sub _).symm, fun j hj => absurd hj (Nat.not_lt_zero _), fun _ => ⟨rfl, (ctx_zero_eq_nil _).symm⟩,
+      fun hle => ⟨Nat.zero_le _, by
+        have h0 : np.val = 0 := by simpa using hle
+        change ι.nparams + 0 = 0
+        omega, by rw [ctx_zero_eq_nil (ctxRecast hnl _ _)]; exact .nil⟩,
+      fun _ hk => absurd hk (Nat.not_lt_zero _)⟩
+    .nil (fun _ h => (h rfl).elim) LocalsPartialOK.of_empty_loc FreeMapAgrees.empty
+    (fun _ _ _ h => by simp [VarMap.empty] at h) hrc (by simp [rawPiPeel]) hrcN hrcF hrcB (fun _ => rfl)
+    (fun _ hp => by simp at hp) (fun _ h => by simp [VarMap.empty] at h) (by simpa using hOR.1)
+  exact fun k => hPF.2.2.2.2 k (by rw [hNF]; exact k.isLt)
+
 #print axioms ordinaryField_step
 #print axioms ctorFields_walk
 #print axioms fieldCert_sound
+#print axioms ctorOrdinary_wf
 
 end Layered.Check
