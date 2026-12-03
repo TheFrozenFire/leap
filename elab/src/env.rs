@@ -883,10 +883,12 @@ impl<K: Eq + std::hash::Hash, V> LaneCache<K, V> {
 /// O(1) array lookup without hashing, and zero writes into inherited zygote slot pages after `fork()`.
 struct LaneSlotCache<V> {
     pages: std::cell::UnsafeCell<Vec<Option<Box<[*mut V; 512]>>>>,
+    /// The slots filled.
+    filled: std::cell::Cell<usize>,
 }
 
 impl<V> LaneSlotCache<V> {
-    fn new() -> Self { Self { pages: std::cell::UnsafeCell::new(Vec::new()) } }
+    fn new() -> Self { Self { pages: std::cell::UnsafeCell::new(Vec::new()), filled: std::cell::Cell::new(0) } }
 
     #[inline]
     fn get(&self, i: usize) -> Option<&V> {
@@ -921,6 +923,7 @@ impl<V> LaneSlotCache<V> {
             let slot = &mut page[slot_idx];
             if slot.is_null() {
                 *slot = Box::into_raw(val);
+                self.filled.set(self.filled.get() + 1);
             }
             *slot
         };
@@ -973,6 +976,16 @@ pub struct Env {
 }
 
 impl Env {
+    /// The structure census's decoded constants: in the imported table (the zygote's, which a lane inherits), among
+    /// the local constants, and in the lane's own cache; and the bytes of one.
+    pub fn census_decoded(&self) -> ([usize; 3], usize) {
+        let imported = self.imported.decoded.iter().filter(|p| !p.load(Ordering::Relaxed).is_null()).count();
+        let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)
+            .filter(|c| c.get().is_some()).count();
+        let lane = self.lane_decoded.as_ref().map_or(0, |l| l.filled.get());
+        ([imported, local, lane], std::mem::size_of::<Const>())
+    }
+
     pub fn new(consts: Vec<Const>) -> Env {
         let len = consts.iter().map(|c| c.name.0 as usize + 1).max().unwrap_or(0);
         let mut index = crate::name::MapVec::default();

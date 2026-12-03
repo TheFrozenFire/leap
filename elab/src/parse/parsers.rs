@@ -364,6 +364,13 @@ enum Descr {
 }
 
 impl Parsers {
+    /// The structure census's parser entries of the modules read: the zygote's (a lane's inherited) and the lane's
+    /// own; and the bytes of an entry.
+    pub fn census_module_entries(&self) -> ([usize; 2], usize) {
+        let count = |m: &FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>| m.values().map(|v| v.len()).sum();
+        ([count(&self.modules), count(&self.lane_modules)], std::mem::size_of::<(Option<Name>, Scoped)>())
+    }
+
     pub(super) fn command_memo(&self) -> Memo { self.memo.fresh() }
 
     fn eval<T>(&mut self, src: &mut Src, f: impl FnOnce(&mut Eval) -> T) -> T {
