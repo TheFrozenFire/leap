@@ -2337,6 +2337,12 @@ pub fn serve() {
 mod tests {
     use super::*;
 
+    /// A kernel for a test's checks, on the calling thread as an endpoint of its own (its cancellation flag).
+    fn test_kernel() -> Kernel {
+        Endpoint::local();
+        Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() }
+    }
+
     const fn h(heartbeats: u64) -> CheckLimit { CheckLimit { heartbeats, max_rec_depth: 0 } }
     use crate::expr::BI;
 
@@ -2365,8 +2371,7 @@ mod tests {
         assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
         let (mut st, decoded) = crate::ingest::read_module(st, &packet);
         assert_eq!(decoded.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
-            to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         kernel.input.name_native_module(0, "Module0").unwrap();
         let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
             imports: &[], partial_axioms: &[] };
@@ -2397,8 +2402,7 @@ mod tests {
         }).collect();
         let refs: Vec<&Const> = cs.iter().collect();
         assert_eq!(units(&st, &refs).iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
-            to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         kernel.input.name_native_module(0, "Module0").unwrap();
         let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
             imports: &[], partial_axioms: &[] };
@@ -2425,7 +2429,7 @@ mod tests {
         let name = st.names.of("bounded");
         let c = Const { name, lparams: vec![], ty: value,
             kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         kernel.input.name_native_module(0, "Module0").unwrap();
         let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[], partial_axioms: &[] };
         kernel.input.begin_module_artifact(&module).unwrap();
@@ -2473,7 +2477,7 @@ mod tests {
             kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![root], ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false };
         let constructor = Const { name: ctor, lparams: vec![], ty: unit, kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false };
         // The section names the toolchain identity, which the format's hashes make: the fixture names none.
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         kernel.input.name_native_module(0, "Module0").unwrap();
         let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[], partial_axioms: &[] };
         let checkpoint = kernel.input.begin_module_artifact(&module).unwrap();
@@ -2496,7 +2500,7 @@ mod tests {
             Request::CommitModule(Provenance::Source)] {
             send(&mut first, &request).unwrap();
         }
-        let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let new_kernel = || test_kernel();
         let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
         let dir = std::env::temp_dir().join(format!("leap-sections-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2561,7 +2565,7 @@ mod tests {
             Request::Declared(name(&st, pending.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2602,7 +2606,7 @@ mod tests {
             Request::Declared(name(&st, aux.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2800,7 +2804,7 @@ mod tests {
             Request::CommitModule(Provenance::Source), declared(&good), declared(&other), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2836,7 +2840,7 @@ mod tests {
             check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2864,7 +2868,7 @@ mod tests {
             Request::BeginModule(native(1)), check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut first, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut first.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2906,7 +2910,7 @@ mod tests {
             Request::CommitModule(Provenance::Source), declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2940,7 +2944,7 @@ mod tests {
             Request::Declared(name(&st, good.name)), Request::Declared(name(&st, bad.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2978,7 +2982,7 @@ mod tests {
             Request::Declared(name(&st, ctor)), Request::Declared(name(&st, suffix.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -2998,7 +3002,7 @@ mod tests {
         let mut source = Store::empty();
         let mut decoded = Store::empty();
         decoded.lv.checkpoint();
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         for i in 1..64 {
             let u = source.names.num(Name::ANON, i);
             let level = source.lv.param(u);
@@ -3044,7 +3048,7 @@ mod tests {
         let partial = kept.unchecked(&st, &cs, &env);
         let (_, decoded) = crate::ingest::read_module(Store::empty(), &Writer::transport(&st, &partial));
         assert_eq!(decoded.len(), 3);
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         kernel.check(&st, &cs[..2]).unwrap();
         kernel.check(&st, &pending).unwrap();
         assert!(kernel.declared(&st, instance));
@@ -3073,7 +3077,7 @@ mod tests {
         send(&mut input, &Request::Declared(name(&st, good.name))).unwrap();
         send(&mut input, &Request::Declared(name(&st, bad.name))).unwrap();
         send(&mut input, &Request::Quit).unwrap();
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         let mut output = output.as_slice();
@@ -3098,7 +3102,7 @@ mod tests {
         let mut input = Vec::new();
         send(&mut input, &check(Writer::transport(&st, &[&ax]))).unwrap();
         // Close the input stream at a request boundary without sending `Request::Quit`.
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         let stop = requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
         assert_eq!(stop, Stop::Closed);
@@ -3116,7 +3120,7 @@ mod tests {
         let mut input = Vec::new();
         send(&mut input, &check(Writer::transport(&st, &[&ax]))).unwrap();
         input.truncate(2);
-        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut kernel = test_kernel();
         let mut output = Vec::new();
         let err = requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap_err();
         assert!(err.contains("kernel worker read"), "{err}");
