@@ -440,13 +440,13 @@ theorem exprDenotes_unique_defeq_gen {L : LogicalWorld} {k n : Nat}
       have hindDefEq' := Defeq.retype L.hE hΓ hindDefEq hindSort₁
       obtain ⟨hlsEq, hpsRawEq, _⟩ := Defeq.ind_inj L.hE hΓ hindDefEq'
       subst hlsEq
-      have hvEq : v₁ = v₂ := hgp₁.level_unique L.hE hgp₂
+      have hvEq : v₁ = v₂ := (hfi₁ ▸ hgp₁.1).level_unique L.hE (hfi₂ ▸ hgp₂.1)
       subst hvEq
       have hpsCongr : ∀ p, L.E[Γ] ⊢ (ps₁ p).subst sub₁ ≡ (ps₂ p).subst sub₂ :
           (L.E.get η₁).block.paramType ls₁ (fun q => (ps₁ q).subst sub₁) p := fun p => by
         obtain ⟨_, hpEq⟩ := hpsRawEq p
         exact Defeq.retype L.hE hΓ hpEq (hps₁_sub p)
-      have hcongr := hgp₁.congr L.hE hpsCongr hsEq
+      have hcongr := (hfi₁ ▸ hgp₁.1).congr L.hE hpsCongr hsEq
       exact Defeq.retype L.hE hΓ hcongr hty
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
 
@@ -680,7 +680,7 @@ theorem exprDenotes_avoids_defeq {W : World} {g : GenContextC} {K : Std.U32 → 
       simpa [InstLevel.inst, Expr.subst_lift_inst] using hbEq
     exact hEq1.symm.conv ((hz1.trans hbInstEq).trans hz2.symm)
   | @proj ι η _ _ _ _ e₀ _ _ s s' _ sSort c hi ls₀ v₀ ps_raw fieldIdx _
-      hnd _ _ _ _ _ _ _ _ _ hgp ihs =>
+      hnd _ _ _ _ _ hfi _ _ _ hgp ihs =>
     have hndW := avoids_node_eq hL hnd hav
     have havs := avoids_proj_inv hndW hav
     rw [Metalean.Checker.Value.canonicalProjTerm_instL,
@@ -701,7 +701,7 @@ theorem exprDenotes_avoids_defeq {W : World} {g : GenContextC} {K : Std.U32 → 
         (L.E.get η).block.paramType (fun q => (ls₀ q){ls}) (fun q => ((ps_raw q){ls}).subst σ₁) p := fun p => by
       obtain ⟨_, hpEq⟩ := hpsRawEq p
       exact Defeq.retype L.hE hΓ hpEq (hps1 p)
-    have hcongr := (hgp.instL ls).congr L.hE hpsCongr hsEq
+    have hcongr := ((hfi ▸ hgp.1).instL ls).congr L.hE hpsCongr hsEq
     exact Defeq.retype L.hE hΓ hcongr h1
 
 /-! ### 2. Cast-Free Helpers for `spinesAbsent`: Nested Π/λ Telescopes & `applyArgs` -/

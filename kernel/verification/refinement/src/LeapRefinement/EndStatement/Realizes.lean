@@ -1002,7 +1002,9 @@ inductive RawExprReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
       RawExprReadsIn E K B arenas psNames Ξ rs es →
       E[Ξ.toCtx] ⊢[K] es.subst Ξ.letSubst :
         .ind η sSort ls (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim →
-      StageOwnerOK K η → GenericProjOK E η (Head.here.map pre.sigs) sSort c hi ls v fieldIdx →
+      StageOwnerOK K η →
+      TelescopeProjOK E η (Head.here.map pre.sigs) sSort c hi ls v
+        (d.ctorPerm (.inl sSort) c) (d.srcFields (.inl sSort) c) ⟨idx, hlt⟩ →
       RawExprReadsIn E K B arenas psNames Ξ (.proj o idx rs)
         (canonicalProjTerm E η (Head.here.map pre.sigs) sSort c hi ls v ps_raw fieldIdx es)
 

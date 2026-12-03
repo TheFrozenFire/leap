@@ -541,8 +541,8 @@ theorem exprDenotes_cross_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
         Defeq.indDF hps1 (fun i => hi₁.elim i)
       have hindDefEq' := Defeq.retype L.hE hΓ hindDefEq hindSort₁
       obtain ⟨hlsEq, hpsRawEq, _⟩ := Defeq.ind_inj L.hE hΓ hindDefEq'
-      have hgp1' := hgp₁.instL ls₁
-      have hgp2' := hgp₂.instL ls₂
+      have hgp1' := (hfi₁ ▸ hgp₁.1).instL ls₁
+      have hgp2' := (hfi₂ ▸ hgp₂.1).instL ls₂
       have hgp2'' : Metalean.Checker.Value.GenericProjOK L.E η₁ (Head.here.map L.pre.sigs)
           sSort₁ c₁ hi₁ (fun q => (ls_p₁ q){ls₁}) (v₂{ls₂}) fieldIdx₁ := hlsEq ▸ hgp2'
       have hvEq : v₁{ls₁} = v₂{ls₂} := hgp1'.level_unique L.hE hgp2''
@@ -1200,7 +1200,7 @@ private theorem sound_inferProj_io_core {W : World} {g : GenContextC} {Δ : Ctx}
       ihEv.2 L hLev dep Γ ρ ps₀ hnd₀ k Ξ φ ls sub s' hΓ hρ hloc hσB hfm hσRepS hsDen hsPT ⟨_, hsIndTy⟩
     have hs_sv_ind := hs_sv _ hsIndTy
     have hs_sv_st := hs_sv _ hs_st
-    have hgp' := hgp.instL ls
+    have hgp' := (hfi ▸ hgp.1).instL ls
     let p' := Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
       sSort c hi (fun p => (ls_p p){ls}) (v_p{ls}) (fun p => ((ps_raw p){ls}).subst sub)
       fieldIdx sv'
@@ -1302,7 +1302,7 @@ theorem sound_inferProj {W : World} {g : GenContextC} {Δ : Ctx}
         Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
           sSort c hi ls₀ v₀ ps_Ξ fieldIdx s'
       have heDen : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e' :=
-        .proj hLnd hres hco hdec hc hlt hfi hsDen hs_let_Ξ hSO hgp
+        .proj hLnd hres hco hdec hc hlt hfi hsDen hs_let_Ξ hSO ⟨hfi ▸ hgp, hpt⟩
       have hePT : ExprProjTeleOK L.E L.B L.nodes e e' :=
         .proj hLnd hres hco hdec hc hlt hfi hsPT hpt
       -- Show `p' ≡ e'.subst sub : T'` via `GenericProjOK.congr`

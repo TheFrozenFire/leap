@@ -7523,10 +7523,11 @@ theorem exprDenotes_map_env {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env 
       · funext p; rw [Expr.map_subst, localTeleMap_letSubst]; rfl
       · funext i; exact hi.elim i
     rw [hsubEq, hpsEq] at hsty'
-    have hgp' := hgp.map stepPre
+    have hgp' := hgp.1.map stepPre
     rw [head_map_trans, ← hext.pre_sigs] at hgp'
     exact .proj (hnd _ _ hc) (hext.resolve_mono _ _ hres) (hext.coord_mono _ _ hco)
-      (hext.indDecor_mono η dec hdec) huniq hlt hfi ihs hsty' (fun _ => trivial) hgp'
+      (hext.indDecor_mono η dec hdec) huniq hlt hfi ihs hsty' (fun _ => trivial)
+      ⟨hgp', propProjTelescopeOK_map_env stepPre hext.pre_sigs hgp.2⟩
 
 theorem exprProjTeleOK_map_env {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁}
     {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as}

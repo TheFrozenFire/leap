@@ -5,6 +5,7 @@ import Layered.Check.CheckBlock
 import Layered.Check.CheckBlockNested
 import Layered.Check.CheckLevels
 import Layered.Check.CommitRewind
+import Layered.Check.ConcreteWitnesses
 import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
 import Layered.Check.Ctors

@@ -569,6 +569,43 @@ def splitFields {a b : Nat} (i : Fin (a + b)) : Fin a ⊕ Fin b :=
   else
     .inr ⟨i.val - a, by omega⟩
 
+/-- Public field `f` syntactically occurs in some later public field `k > f` of the
+public constructor telescope `srcFields` (`nbe.rs:4255-4264` `pi_uses_binder`). -/
+def SrcFieldMentioned {ζ : Sigs} {ι : IndSig} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
+    (srcFields : Ctx ζ ι.nlevels ι.nparams (ι.nparams + ι.allCtorArity (.inl sSort) c))
+    (f : Nat) : Prop :=
+  ∃ (k : Nat) (_hk : k < ι.allCtorArity (.inl sSort) c) (_hfk : f < k),
+    (srcFields.entry (p := ι.nparams + k) (by omega) (by omega)).mentions
+      ⟨ι.nparams + f, by omega⟩ = true
+
+/-- Telescope-wide projection admissibility (`ideas/kernel-soundness/kernel-end-statement.md` §2.3):
+`GenericProjOK` for the target field `idx` and for every earlier public field `f < idx.val`
+syntactically mentioned anywhere in the remaining public constructor telescope `srcFields`. -/
+def TelescopeProjOK {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    (ηU : Head ζ (.inductive PUnit.sig)) (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort))
+    (hi : IsEmpty (Fin (ι.nindices sSort))) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (v : Level ℓ)
+    (perm : Perm (ι.allCtorArity (.inl sSort) c))
+    (srcFields : Ctx ζ ι.nlevels ι.nparams (ι.nparams + ι.allCtorArity (.inl sSort) c))
+    (idx : Fin (ι.allCtorArity (.inl sSort) c)) : Prop :=
+  GenericProjOK E η ηU sSort c hi ls v (splitFields (perm.toMeta idx)) ∧
+  ∀ (f : Nat) (_hfi : f < idx.val) (hft : f < ι.allCtorArity (.inl sSort) c),
+    SrcFieldMentioned srcFields f →
+    ∃ v_f : Level ℓ,
+      GenericProjOK E η ηU sSort c hi ls v_f (splitFields (perm.toMeta ⟨f, hft⟩))
+
+theorem TelescopeProjOK.instL {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
+    {ηU : Head ζ (.inductive PUnit.sig)} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
+    {hi : IsEmpty (Fin (ι.nindices sSort))} {ℓ ℓ' : Nat} {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {perm : Perm (ι.allCtorArity (.inl sSort) c)}
+    {srcFields : Ctx ζ ι.nlevels ι.nparams (ι.nparams + ι.allCtorArity (.inl sSort) c)}
+    {idx : Fin (ι.allCtorArity (.inl sSort) c)}
+    (h : TelescopeProjOK E η ηU sSort c hi ls v perm srcFields idx)
+    (ls' : Param ℓ → Level ℓ') :
+    TelescopeProjOK E η ηU sSort c hi (fun q => (ls q){ls'}) (v{ls'}) perm srcFields idx :=
+  ⟨h.1.instL ls', fun f hfi hft hm =>
+    let ⟨vf, hgp⟩ := h.2 f hfi hft hm
+    ⟨vf{ls'}, hgp.instL ls'⟩⟩
+
 /-- Declarative structural reading of a Rust `Expr` handle `e` under duplicate-free universe
 parameters `ps`, let-bearing local telescope `Ξ : LocalTele ζ ps.length n m`, and optional
 query free-variable map `φ : U32 → Option (Var n)` (empty for all declarations)
@@ -632,7 +669,9 @@ inductive ExprDenotes {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : punit
       ExprDenotes E K B nodes levels ps hnodup Ξ φ s s' →
       E[Ξ.toCtx] ⊢[K] s'.subst Ξ.letSubst :
         .ind η sSort ls (fun p => (ps_raw p).subst Ξ.letSubst) hi.elim →
-      StageOwnerOK K η → GenericProjOK E η (Head.here.map pre.sigs) sSort c hi ls v fieldIdx →
+      StageOwnerOK K η →
+      TelescopeProjOK E η (Head.here.map pre.sigs) sSort c hi ls v
+        (d.ctorPerm (.inl sSort) c) (d.srcFields (.inl sSort) c) ⟨idx.val, hlt⟩ →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e
         (canonicalProjTerm E η (Head.here.map pre.sigs) sSort c hi ls v ps_raw fieldIdx s')
 
