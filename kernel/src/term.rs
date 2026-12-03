@@ -297,7 +297,6 @@ impl Terms {
             if let Some(&r) = cache.get(&(e, depth)) {
                 return r;
             }
-            let inner = depth.checked_add(1).expect("binder depth overflow");
             let n = match t.nodes[e as usize].clone() {
                 Node::Free(i) if i <= hi => {
                     Node::Bound(depth.checked_add(hi - i).expect("abstracted bound variable index overflow"))
@@ -308,16 +307,16 @@ impl Terms {
                 ),
                 Node::Lam(a, b) => Node::Lam(
                     go(t, a, (lo, hi), depth, cache),
-                    go(t, b, (lo, hi), inner, cache),
+                    go(t, b, (lo, hi), depth.checked_add(1).expect("binder depth overflow"), cache),
                 ),
                 Node::Pi(a, b) => Node::Pi(
                     go(t, a, (lo, hi), depth, cache),
-                    go(t, b, (lo, hi), inner, cache),
+                    go(t, b, (lo, hi), depth.checked_add(1).expect("binder depth overflow"), cache),
                 ),
                 Node::Let(a, v, b) => Node::Let(
                     go(t, a, (lo, hi), depth, cache),
                     go(t, v, (lo, hi), depth, cache),
-                    go(t, b, (lo, hi), inner, cache),
+                    go(t, b, (lo, hi), depth.checked_add(1).expect("binder depth overflow"), cache),
                 ),
                 Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, (lo, hi), depth, cache)),
                 _ => return e,
