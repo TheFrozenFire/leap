@@ -68,10 +68,10 @@ and batch-execution lemmas directly from `Kernel.Funs` using only explicit per-c
      `FlushBatchAdmit` / `FlushBatchAdmit.run`, `M1EntryStep` / `M1EntryStep.toDeclStep` (deriving
      `EnvWF`, `InductiveBlockWF`, `WorldAgreesC`, `M1InputCoupled`, `DeclStreamStep`, and
      `ForallEnv (StepOK Entry.SetSupported)` from the Rust entry-point executions and explicit
-     per-step binding/type/framing premises — including `hAxOK`, `hReservedStep`/`hPropProj`/`hHeadTy`,
-     `hStoreAuth`/`hAuthEq`/`hCkBridge`, `InductiveBlockWF` sub-obligations in `declareInductive`,
-     `NativeAuthorized*`/inductive frames, and scoping to non-auto-submit safe non-reserved
-     declarations), `M1EntryTrace` / `M1EntryTrace.toDeclStream`, `m1_entry_stream_sound`,
+     per-step binding/type/framing premises — including `hReservedStep`/`hPropProj`/`hHeadTy`,
+     `hStoreAuth`/`hAuthEq`/`hCkBridge`, the admission premise `hIndAdmit` and the inductive frames of
+     `declareInductive`, and scoping to non-auto-submit safe non-reserved declarations),
+     `M1EntryTrace` / `M1EntryTrace.toDeclStream`, `m1_entry_stream_sound`,
      `m1_entry_stream_classical_model_exists`, and `m1_entry_stream_consistent`.
 6. **§6 Concrete Compile-Time End-to-End Chaining Tests:**
    - `m1_chain_new_level_node_declare_flush`: compiles an explicit `M1EntryTrace` through
@@ -9554,12 +9554,13 @@ or `ForallEnv`. `M1EntryStep.toDeclStep` compiles each constructor into a `DeclS
 `EnvWF` + `M1InputCoupled` + `ForallEnv (StepOK Entry.SetSupported)` by calling §2–§4.
 
 Explicit remaining side-conditions and scope limits:
-- Framing / worker axioms: `NativeAuthorizedFrame`, `NativeAuthorizedEnvFrame`, `hStoreAuth` /
-  `hAuthEq`, and pool/catch/Arc/`map_err` specs on `flushBatch`.
-- Binding / target side-conditions: `hAxOK` (`Entry.SetSupported`) for axioms, `hReservedStep` /
-  `hPropProj` / `hHeadTy` / `hCkBridge` for new declarations, and `InductiveBlockWF` field-typing /
-  `IndRowBind` / `CtorRowBind` / `RecrRowBind` obligations in `declareInductive` (with all
-  intermediate Rust states deterministically pinned to the actual execution).
+- Framing premises: `hStoreAuth` / `hAuthEq`, the pool/catch/Arc/`map_err` specifications of the
+  flushes, and the frames `NestedPassFrame`, `RecursorNamesAuthFrame`, `BuiltinsValidateFrame`,
+  `ComputationRulesFrame`, `AuthorizedNatReserved` of `declareInductive`.
+- Binding / target side-conditions: `hResolvesFoot` / `hSpellings` / `hKnown` / `hReservedStep` /
+  `hNatStep` for new rows, `hPropProj` / `hHeadTy` / `hCkBridge` for quotients, `FlushBatchAdmit` for a
+  batch, and the admission premise `hIndAdmit` of `declareInductive` (with all intermediate Rust states
+  deterministically pinned to the actual execution).
 - Scope: covers `str_name`, `num_name`, `level`, `node`, identical redeclaration, safe constant
   queueing (`defer_submit` or `< BATCH`), `flush` (empty & non-empty non-reserved-axiom batches),
   safe quotients, and safe non-nested inductives; excludes auto-submit inside `declare`, reserved

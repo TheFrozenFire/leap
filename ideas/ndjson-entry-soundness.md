@@ -22,7 +22,7 @@ With `defer_submit`, `install` queues ordinary declarations as jobs and checks t
 
 `EntryTrace` is `M1EntryTrace` with one more step, `read`. Its Rust transition is `read inst inp input size = Result.ok (.Ok (), inp')`, and it carries a `DeclStream S₀ S₁` and the coupling `M1InputCoupled` at both ends. `entry_stream_sound` is the M1 soundness headline for `EntryTrace`, proved by the same compilation to `DeclStream`.
 
-The step builder is `read_sound`: given the shell laws and the line law below, an input satisfying the M1 invariants and the ingest-table invariant, with no queued job, no pending batch and no open clique (`jobs = []`, `pending_batch = none`, `clique = none`), coupled to `S₀` with `WorldAgreesC`, a successful `read` gives `S₁`, a `DeclStream S₀ S₁` whose steps admit every safe installed row in stream order with its typing, `M1InputCoupled inp' S₁`, `WorldAgreesC` at `S₁`, and the invariants at `inp'`.
+The step builder is `read_sound`: given the shell laws and the line law below, an input coupled to `S₀` with `WorldAgreesC` and with the tables between entry points (`EntryPhys`: live ingest index maps, dependency recording off with an empty owner table, a closed dependency table and no open mutual block), a successful `read` gives `S₁`, a `DeclStream S₀ S₁` whose steps admit every safe installed row in stream order with its typing, `M1InputCoupled inp' S₁`, `WorldAgreesC` at `S₁`, and `EntryPhys inp'`. `Input::new` starts with `EntryPhys` and every entry point keeps it, so `EntryTrace` carries no premise on these tables.
 
 Unsafe and partial constants, mutual definition cliques (which Lean only admits unsafe or partial) and unsafe inductive blocks are installed without a logical step: their step is physical only and keeps the logical world. Nested blocks (`nnested > 0`) are admitted by `generate_nested`; the existing admission (`InductiveEndToEnd`) is for `nnested = 0`, and `CheckBlockNested` covers a nonempty nesting only at zero parameters, so nested blocks beyond that are an explicit scope condition of `read_sound` until their admission is proved.
 
@@ -82,7 +82,7 @@ A logical step per line is not available during the fold: a queued declaration i
 ## Reuse
 
 - `ParseSoundness`: batch settlement, `DeclStreamStep`, `CheckedWorld`, the stream lemmas.
-- `EntryPointsSoundness`: builder framing (`input_*_sound`, `worldAgreesC_of_builder_step`), `finish_package_ok`, `flush_ok`, `M1InputCoupled`. This file is used, not edited, and M5 lives in new modules.
+- `EntryPointsSoundness`: builder framing (`input_*_sound`, `worldAgreesC_of_builder_step`), `finish_package_ok`, `flush_ok`, `M1InputCoupled`. The flush chain reads the name tables without the interning table (`FlushNameTablesOK`), which `read_and_check` relies on.
 - `QuotientDeclareSound`, `CheckSoundness.quotient_declare_metalean_sound`: quotient records unchanged.
 - `CheckBlock`, `CheckBlockNested`, `InductiveEndToEnd`: generalized over `BlockRecords`.
 - `Instantiate.instantiate_levels_ok`: the supplied recursors' readings.
