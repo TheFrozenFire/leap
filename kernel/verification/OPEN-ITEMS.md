@@ -1,12 +1,14 @@
 # Pre-merge items for PR #1
 
-- Verify `LeapRefinement` and repair `Layered` against the whole-kernel extraction with `-Coverflow-checks=no` on `kernel-metatheory-repin-wrap`.
-- Route the two-level list `[u32::MAX, u32::MAX]` through `list_ids` in `nbe::Engine::list`. Level interning permits `u32::MAX` as a handle, and this pair packs to the empty marker reserved by `list2`.
-- Establish the range of `plen + extra.len()` before `nbe::Engine::neutral_apply_slice` branches on the total. The Aeneas slice model exposes a `usize` length bound. The proof needs the tighter bounds of the Rust slices or a checked sum.
-- In `nbe::Engine::extend`, compute `p.len.checked_add(1).expect("environment length overflow")` on a cache miss and use it in both node allocation paths. The environment invariants used by the refinement allow a parent whose length reaches `u32::MAX`.
-- In `nbe::Engine::fresh`, require `level < u32::MAX` before interning a binder variable. Callers advance the binder depth after a successful call, and `scope_backend::Storage::free_variable` reserves the same upper endpoint.
-- In `nbe::Engine::nat_from_whnf`, check the successor count before incrementing it. The loop specification adds the exact count to the resulting numeral, so the increment needs a range guard or a bound on the number of successor steps.
-- In projection, iota reduction, and structure eta, check constructor arity sums before using them to test spine saturation or reserve arguments. Check the recursor's major-premise index before indexing its arguments.
-- In `snapshot::encode`, check the node count plus the name count plus the leaf bucket with `u32::checked_add` before emitting `HINT_TABLE`. Use that checked count in both encoding paths so the directory has an offset for every key.
 - Finish M4 Part II and Part I, and complete the two-family audits for M1–M5.
-- Keep the explicit native `Nat` premise `hNatStep` in the PR #1 theorem.
+
+## Extraction pin and range guards
+
+PR #1 pins the whole-crate extraction to `origin/main` commit `9c021e91fe`, with `-Coverflow-checks=no`, zero Rust patches, and `aeneas-pp` at `03c159c3`.
+
+- [x] Two sentinel checks in `1b8b62dbbb`. The level pair `[u32::MAX, u32::MAX]` uses `list_ids` because its packed key is the `list2` empty marker. The check protects both lookup and insertion in `list2`. `neutral_apply_slice` checks the combined spine length before using it.
+- [x] Seven wrap guards in `c214434cbb`. The kernel checks the extended environment length, fresh binder level, numeral successor count, declaration arity sums, snapshot hint key count, spelling-context generation, and name arena index.
+
+## Native Nat equations
+
+Under Option C (Gregor, 2026-12-03), PR #1 merges with the explicit `hNatStep` premise. Hold `land` for `origin/kernel-native-equations` (`6948886c6a`) until PR #1 merges. Then land that branch on `main` and discharge `hNatStep` in PR #2.
