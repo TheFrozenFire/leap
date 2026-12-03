@@ -643,20 +643,10 @@ pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     exit_config(rt, ms_ref, old)?;
     let m2 = state::write_back(rt, m, &roots)?;
-    if m2.borrow().raw() == unsafe { ctor_get(*cell_val(ms_ref), 0) } {
+    if lent_cell::<Any>(ms_ref).get(rt).field(0).same(m2.borrow()) {
         return Ok(());
     }
-    unsafe {
-        let st = *cell_val(ms_ref);
-        let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
-        if st2 != st {
-            dec(st);
-        }
-        dec(ctor_get(st2, 0));
-        ctor_set(st2, 0, m2.into_raw());
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
+    set_state_field(rt, ms_ref, 0, m2.erase())
 }
 
 /// Advance the name generator of the Core state `cs_ref` (borrowed) by `drawn` names (`Leap.advanceNGen`).
@@ -717,18 +707,9 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     if tracked.is_empty() {
         return Ok(());
     }
-    let mut ids: Vec<Obj> = tracked.into_iter().map(|x| handles::fvar_name(&mut rt.host, x).erase()).collect();
+    let mut ids: Vec<_> = tracked.into_iter().map(|x| handles::fvar_name(&mut rt.host, x)).collect();
     ids.sort_by_key(|o| o.borrow().addr());
-    let ids = Obj::array(ids.into_iter()).into_raw();
-    let st = unsafe { *cell_val(ms_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.addZetaDeltaFVarIds").expect("Leap.addZetaDeltaFVarIds");
-    let st2 = rt.call(f, &[st as u64, ids as u64])? as O;
-    unsafe {
-        dec(*cell_val(ms_ref));
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
+    add_zeta_delta_fvar_ids(rt, ms_ref, Obj::array_of(ids.into_iter()))
 }
 
 /// The warnings of Lean's `checkExponent` for the exponents a call refused (`Leap.warnExponent`), in the caller's Core
@@ -1153,17 +1134,13 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> 
 
 /// Lean's `addZetaDeltaFVarId` on the Meta state reference `ms_ref` (borrowed; `id` borrowed).
 fn add_zeta_delta_fvar<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, id: O) -> R<()> {
-    inc(id);
-    let ids = lean_rt::prims::array::mk_array(&[id]);
-    let st = unsafe { *cell_val(ms_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.addZetaDeltaFVarIds").expect("Leap.addZetaDeltaFVarIds");
-    let st2 = rt.call(f, &[st as u64, ids as u64])? as O;
-    unsafe {
-        dec(*cell_val(ms_ref));
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
+    // SAFETY: the free variable's id, a name, borrowed.
+    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
+    add_zeta_delta_fvar_ids(rt, ms_ref, Obj::array_of(std::iter::once(id)))
+}
+/// `Meta.State.zetaDeltaFVarIds` of the state `ms_ref` (borrowed) extended by `ids` (`Leap.addZetaDeltaFVarIds`).
+fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, ids: Obj<Array<lean::Name>>) -> R<()> {
+    lent_cell::<lean::MetaState>(ms_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::add_zeta_delta_fvar_ids(rt, st, ids.borrow())?, ())))
 }
 
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
@@ -1995,10 +1972,8 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
         let n = unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned();
         pairs.push(Obj::ctor(0, [m, n], 0));
     }
-    let state = unsafe { *cell_val(term_ref) };
-    let next = call_fn(rt, "Leap.addMVarErrorInfos", vec![unsafe { Obj::from_raw(state) }, Obj::array(objs.into_iter()), Obj::array(pairs.into_iter())])?;
-    unsafe { *cell_val(term_ref) = next.into_raw() };
-    Ok(())
+    let (objs, pairs) = (Obj::array(objs.into_iter()), Obj::array(pairs.into_iter()));
+    lent_cell::<Any>(term_ref).take_with(rt, |rt, state| Ok((call_fn(rt, "Leap.addMVarErrorInfos", vec![state, objs, pairs])?, ())))
 }
 
 /// Call the Lean function `name` with the owned arguments `args`.
@@ -2404,21 +2379,17 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
         }
     }
     // The scopes the elaborator leaves are the caller's.
-    let scopes = super::scopes::all(rt).map(Obj::into_raw);
-    unsafe {
-        let mut st = *cell_val(s_ref);
-        if !is_exclusive(st) {
-            let c = copy_ctor(st);
-            dec(st);
-            st = c;
-        }
-        ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
-        if let Ok(l) = scopes {
-            dec(ctor_get(st, 2));
-            ctor_set(st, 2, l);
-        }
-        *cell_val(s_ref) = st;
-    }
+    let scopes = super::scopes::all(rt);
+    let (scopes, set) = match scopes {
+        Ok(l) => (Ok(()), Some(l)),
+        Err(e) => (Err(e), None),
+    };
+    lent_cell::<Any>(s_ref).modify(rt, |st| {
+        let mut st = st.unshared();
+        st.set(4, Obj::scalar(crate::elab::hygiene::next_scope() as usize));
+        if let Some(l) = set { st.set(2, l.erase()); }
+        (st, ())
+    })?;
     scopes?;
     messages?;
     match r? {
@@ -2654,18 +2625,8 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
     let result = f(rt);
     if rt.elab().level_names != names {
         let current = rt.elab().level_names.clone();
-        let levels = super::frame::encode_levels(rt, &current).into_raw();
-        unsafe {
-            let mut st = *cell_val(state);
-            if !is_exclusive(st) {
-                let next = copy_ctor(st);
-                dec(st);
-                st = next;
-                *cell_val(state) = st;
-            }
-            dec(ctor_get(st, 0));
-            ctor_set(st, 0, levels);
-        }
+        let levels = super::frame::encode_levels(rt, &current);
+        set_state_field(rt, state, 0, levels.erase()).expect("the term state holds the level names Lean code set");
     }
     rt.elab().level_names = saved;
     result
@@ -2962,20 +2923,15 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
     let anonymous = bound.iter().filter(|x| matches!(x, Bound::MVar(m) if rt.elab().m.mdecl(*m).user_name == crate::name::Name::ANON)).count();
     let mut fresh = Vec::with_capacity(anonymous);
     let (core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O);
+    // SAFETY: the Core context Lean code passed, borrowed for the call.
+    let core_ctx = unsafe { Ref::from_raw(core_ctx).cast::<lean::CoreContext>() };
     for _ in 0..anonymous {
-        let f = rt.find_str("Leap.freshBinderName").expect("Leap.freshBinderName");
-        let st = unsafe { *cell_val(cs_ref) };
-        inc(core_ctx);
-        inc(st);
-        let out = entered_try!(rt, a[ctx + 1] as O, old, rt.call(f, &[core_ctx as u64, st as u64])) as O;
-        let (n, st2) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
-        fresh.push(super::syntax::native_name(&mut rt.host, n));
-        inc(st2);
-        dec(out);
-        unsafe {
-            dec(*cell_val(cs_ref));
-            *cell_val(cs_ref) = st2;
-        }
+        let name = lent_cell::<lean::CoreState>(cs_ref).take_with(rt, |rt, st| {
+            let out = lean_rt::calls::fresh_binder_name(rt, core_ctx.to_owned(), st)?;
+            Ok((out.borrow().snd().to_owned(), out.borrow().fst().to_owned()))
+        });
+        let name = entered_try!(rt, a[ctx + 1] as O, old, name);
+        fresh.push(super::syntax::native_name_ref(&mut rt.host, name.borrow()));
     }
     let before = rt.elab().m.num_mvars();
     let r = rt.elab().m.mk_binding_vars(&bound, e, o, &fresh);

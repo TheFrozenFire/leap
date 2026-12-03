@@ -591,6 +591,18 @@ pub fn advance_ngen<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, n: Ref<'_, Nat>)
     rt.call_stub(96, (s, n, ))
 }
 
+/// `Leap.addZetaDeltaFVarIds : Lean.Meta.State → Array Lean.FVarId → Lean.Meta.State`
+#[inline(always)]
+pub fn add_zeta_delta_fvar_ids<H: Host>(rt: &mut Rt<H>, s: Obj<MetaState>, ids: Ref<'_, Array<Name>>) -> R<Obj<MetaState>> {
+    rt.call_stub(97, (s, ids, ))
+}
+
+/// `Leap.freshBinderName : Lean.Core.Context → Lean.Core.State → Prod Lean.Name Lean.Core.State`
+#[inline(always)]
+pub fn fresh_binder_name<H: Host>(rt: &mut Rt<H>, ctx: Obj<CoreContext>, s: Obj<CoreState>) -> R<Obj<Prod<Name, CoreState>>> {
+    rt.call_stub(98, (ctx, s, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -690,4 +702,6 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.addNativeDiagnostics", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
     ("Leap.appendNativeMetaTraces", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.advanceNGen", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.addZetaDeltaFVarIds", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
+    ("Leap.freshBinderName", Sig { params: &[<Obj<CoreContext> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<Prod<Name, CoreState>> as Param>::PASS }),
 ];
