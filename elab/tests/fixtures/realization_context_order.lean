@@ -1,5 +1,3 @@
-import CompPoly.Bivariate.Bytes
-
 /-! A realization runs in the environment its constant enabled realizations in, which holds the realization contexts
 of the constants enabled before it: `FixtureTree.val`'s unfolding equation, realized below, unfolds its body through
 `FixtureTree.valList`, enabled after it, so simp's `congr_simp` for `valList` fails there (stock's
