@@ -1,3 +1,4 @@
+import Layered.Check.MinorPremise
 import Layered.Check.QuotientDeclare
 
 /-!
@@ -398,5 +399,49 @@ theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment} {Q : 
         exact hrec _ _ _ _ h hact1 henv1 (hch _ (by simp [univChildren]))
 
 #print axioms level_agree_frame
+
+/-- `Match::expr`'s loop over universe arguments, named apart for its replay. -/
+noncomputable def exprLoopReplay := native.Match.expr_loop
+
+/-- The universe-argument loop of `Match::expr` matches again on a store agreeing on the compared levels:
+its state carries no handle of the store. -/
+theorem expr_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {Q : U32 → Prop}
+    (hwL : InMemoryArenaWF ts.u.levels) (hwL' : InMemoryArenaWF tt.u.levels) (hQ : LevelsAgree Q ts tt)
+    (hwK : InMemoryArenaWF evs.name_keys) (hwK' : InMemoryArenaWF evt.name_keys)
+    (hxK : ArenaExtends evs.name_keys evt.name_keys) {actual : Std.U32} {expected : Std.U32} {a : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {b : Std.U32} {vs : expr_ast.universe_args.UniverseArgs} {s : scope_backend.Storage} {s1 : scope_backend.Storage} {s2 : Slice Std.U32} {s3 : Slice Std.U32} {t : term.Terms} {e : env.Environment} {c : synthetic.Context} {t1 : term.Terms} {e1 : env.Environment} {im : parse.IndexMap} {im1 : parse.IndexMap} {im2 : parse.IndexMap} {i : Std.Usize} {nz : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner} {v : alloc.vec.Vec parse.Job} {b1 : Bool} {b2 : Bool} {dg : parse.DepGraph} {v1 : alloc.vec.Vec parse.Dispatched} {o : Option parse.PendingBatch} {b3 : Bool} {v2 : alloc.vec.Vec nbe.Store} {s4 : nbe.Store} {a1 : alloc.sync.Arc synthetic.Context} {t2 : (Std.U64 × (Option Std.U32) × Std.U64)} {b4 : Bool} {i1 : Std.U64} {v3 : alloc.vec.Vec Bool} {v4 : alloc.vec.Vec Std.U32} {hm : std.collections.hash.map.HashMap Std.U32 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v5 : alloc.vec.Vec Std.U64} {v6 : alloc.vec.Vec Std.U64} {hm1 : std.collections.hash.map.HashMap Std.U64 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v7 : alloc.vec.Vec Std.U8} {v8 : alloc.vec.Vec Std.U32} {v9 : alloc.vec.Vec (Std.U32 × Std.U8)} {o1 : Option Std.U64} {v10 : alloc.vec.Vec Std.Usize} {b5 : Bool} {b6 : Bool} {o2 : Option parse.Clique} {mv : parse.views.ModuleViews} {f : declaration.identical.Fingerprints} {b7 : Bool} {o3 : Option Std.U32} {hm2 : std.collections.hash.map.HashMap Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global} {hm3 : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global} {s' : scope_backend.Storage} {t' : term.Terms} {e' : env.Environment} :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter U32))
+      (self m1 : native.Match),
+      native.Match.expr_loop iter self actual expected a us b vs s s1 s2 s3 t e c t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl m1) →
+      self.actual = ts → self.env = evs → (∀ x ∈ sliceRest iter.fst, Q x) →
+      m1.actual = ts ∧ m1.env = evs ∧
+        exprLoopReplay iter (retarget self tt evt) actual expected a us b vs s' s1 s2 s3 t' e' c t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl (retarget m1 tt evt)) := by
+  partial_induct native.Match.expr_loop
+  intro loop ih iter self m1 h hact henv hQi
+  unfold exprLoopReplay
+  rw [native.Match.expr_loop.eq_def]
+  dsimp only at h ⊢
+  obtain ⟨⟨o4, iter1⟩, hn, h⟩ := bind_eq_ok h
+  rw [hn, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+  rcases zip_slice_next hn with ⟨rfl, -⟩ | ⟨u, v11, rfl, hfst, -⟩
+  · cases Result.ok_injective h
+    exact ⟨hact, henv, rfl⟩
+  · dsimp only at h ⊢
+    obtain ⟨⟨b8, self1⟩, hl, h⟩ := bind_eq_ok h
+    obtain ⟨hact1, henv1, hrep⟩ := level_agree_frame hwL hwL' hQ hwK hwK' hxK self u v11 (b8, self1) hl hact henv
+      (hQi u (by rw [hfst]; exact List.mem_cons_self))
+    unfold levelReplay at hrep
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases b8 with
+    | false => simp at h
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨h1, h2, h3⟩ := ih iter1 self1 m1 h hact1 henv1
+        (fun x hx => hQi x (by rw [hfst]; exact List.mem_cons_of_mem _ hx))
+      refine ⟨h1, h2, ?_⟩
+      simp only [hrep, bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
+      exact h3
+
+#print axioms expr_loop_frame
 
 end Layered.Check
