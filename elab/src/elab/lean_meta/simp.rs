@@ -5,7 +5,7 @@
 //! methods, a configuration the native simp lacks) runs from IR, and the run log counts why.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
-use super::syntax::native_name;
+use super::syntax::{native_name, native_name_ref};
 use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
 use crate::elab::Elab;
