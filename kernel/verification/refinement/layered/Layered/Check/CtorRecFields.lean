@@ -413,6 +413,79 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
       rw [← hti i (by omega)]
       simpa [Expr.subst_id] using hT
 
+theorem rawPiPeel_maxBound : ∀ (k : Nat) (r r' : RawTerm), rawPiPeel r k = some r' → r'.maxBound ≤ r.maxBound + k
+  | 0, r, r', h => by simp only [rawPiPeel, Option.some.injEq] at h; subst h; simp
+  | k + 1, r, r', h => by
+    cases r with
+    | pi a b =>
+      simp only [rawPiPeel] at h
+      have := rawPiPeel_maxBound k b r' h
+      simp only [RawTerm.maxBound]
+      omega
+    | _ => simp [rawPiPeel] at h
+
+/-- The opened domain of a constructor binder of a closed type has no loose bound variables. -/
+theorem opened_domain_maxBound {rc ra rb : RawTerm} {p : Nat} {qs : List (U32 × RawTerm)} (hrc : rc.maxBound = 0)
+    (hpeel : rawPiPeel rc p = some (.pi ra rb)) (hqs : qs.length = p) :
+    (ra.substBlock (qs.map fun q => RawTerm.free q.1) 0).maxBound = 0 := by
+  have h := rawPiPeel_maxBound p rc _ hpeel
+  simp only [RawTerm.maxBound, hrc] at h
+  have hra : ra.maxBound ≤ (qs.map (·.1)).length := by simp [hqs]; omega
+  have := rawTerm_substBlock_free_maxBound hra
+  simpa [List.map_map, Function.comp_def] using this
+
+/-- The recursive fields of a logical constructor `(s, c)` of `I` correspond to the physical constructor `ct`
+with field shapes `sh`: `sh` has one recursive entry per recursive field, and at the binder `p` holding the
+`f`-th recursive field, the domain opened at any locals `qs` under any free map `φ` sending the parameter and
+ordinary-field locals to their frame variables is the telescope `Π tele` of the field followed by the target
+family's former (named `names[t]`, applied to the block's universe levels `lvls`) at the parameter variables
+and indices `idx₀`; the telescope's domains read as the field's telescope entries and the indices read as
+`idx₀`, which the field's indices are the image of. This also restricts the covered constructors to recursive
+fields whose domain has this syntactic form. -/
+def CtorRecMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.as} (B₀ : BindingTable E₀ pre)
+    (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ) (ps : List U32)
+    (hnd : ps.Nodup) {ι : IndSig} (I : Inductive ζ₀ ι) (h0 : ι.nnested = 0) (hnl : ι.nlevels = ps.length)
+    (np : Nat) (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (ct : inductive.Ctor)
+    (sh : List (Option (U32 × Usize))) (names lvls : List U32) : Prop :=
+  sh.countP (·.isSome) = (ι.ctors s c).nrecFields ∧
+  ∀ (rc : RawTerm), RawTermDenotes nodes ct.d.ty rc →
+  ∀ (p : Nat) (ra rb : RawTerm) (y : U32 × Usize) (f : Fin (ι.ctors s c).nrecFields),
+    rawPiPeel rc p = some (.pi ra rb) → np ≤ p → sh[p - np]? = some (some y) →
+    (sh.take (p - np)).countP (·.isSome) = f.val →
+    ∀ (qs : List (U32 × RawTerm)), qs.length = p →
+    ∀ {n : Nat} (hn : ι.nparams + (ι.ctors s c).nfields = n) (φ : U32 → Option (Var n)),
+      CtorFreeSpec np sh qs φ →
+    ∃ (rbody : RawTerm) (nI : U32)
+      (idx₀ : Fin (ι.nindices (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f))) →
+        Expr ζ₀ ι.nlevels (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
+      rawPiPeel (ra.substBlock (qs.map fun q => RawTerm.free q.1) 0) ((ι.ctors s c).recursiveArity f) = some rbody ∧
+      names[(ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)).val]? = some nI ∧
+      (RawTerm.spine rbody).1 = .const nI lvls ∧
+      (RawTerm.spine rbody).2.length =
+        ι.nparams + ι.nindices (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)) ∧
+      (∀ i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f)),
+        ((I.ctors s c).recursive f).indices i = (idx₀ (i.cast (ι.allNindices_eq_nindices h0 _))).map (.step .refl)) ∧
+      (∀ (j : Nat) (hj : j < (ι.ctors s c).recursiveArity f) (ra' rb' : RawTerm),
+        rawPiPeel (ra.substBlock (qs.map fun q => RawTerm.free q.1) 0) j = some (.pi ra' rb') →
+        ∀ x, RawTermDenotes nodes x ra' → ∀ {m : Nat} (Ξ : LocalTele ζ₀ ps.length (n + j) m),
+        ∃ e' : Expr ζ₀ ps.length (n + j), ExprDenotes E₀ .all B₀ nodes levels ps hnd Ξ (liftFreeN j φ) x e' ∧
+          e' = exprRecast hnl (by omega)
+            (Metalean.Ctx.entry ((I.ctors s c).recursive f).tele (Nat.le_add_right _ j) (by omega))) ∧
+      (∀ (k : Nat) (hk : k < (RawTerm.spine rbody).2.length) (x : U32),
+        RawTermDenotes nodes x ((RawTerm.spine rbody).2[k]) →
+        ∀ {m : Nat} (Ξ : LocalTele ζ₀ ps.length (n + (ι.ctors s c).recursiveArity f) m),
+        ∃ e' : Expr ζ₀ ps.length (n + (ι.ctors s c).recursiveArity f),
+          ExprDenotes E₀ .all B₀ nodes levels ps hnd Ξ (liftFreeN ((ι.ctors s c).recursiveArity f) φ) x e' ∧
+          (∀ hkn : k < n + (ι.ctors s c).recursiveArity f, k < ι.nparams → e' = .var ⟨k, hkn⟩) ∧
+          (∀ i : Fin (ι.nindices (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f))), k = ι.nparams + i.val →
+            e' = exprRecast hnl (by omega) (idx₀ i)))
+
+theorem ctorFreeSpec_take {n np : Nat} {sh : List (Option (U32 × Usize))} {qs : List (U32 × RawTerm)}
+    {φ : U32 → Option (Var n)} (h : CtorFreeSpec np sh qs φ) (p : Nat) : CtorFreeSpec np sh (qs.take p) φ := by
+  intro j hj hcond
+  have hj' : j < qs.length := by simp at hj; omega
+  simpa [List.getElem_take] using h j hj' hcond
+
 #print axioms recField_read
 
 end Layered.Check
