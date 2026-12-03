@@ -2,6 +2,7 @@ import Layered.Check.ParseSoundness
 import Layered.Check.InstallFrame
 import Layered.Check.InductiveEndToEnd
 import Layered.Check.CtorFieldsWF
+import Layered.Check.CtorWorld
 import Layered.Check.QuotientDeclareSound
 import Layered.Check.InternName
 import Layered.Check.ValidateAll
@@ -1056,14 +1057,6 @@ private theorem cFootprint_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ :
   | ofKey hk => exact .ofKey hk
   | ofSpelling hs => exact .ofSpelling hs
   | step _ hedge ih => exact .step ih (cRowEdge_back_of_envOK hE₀ hDeclEq hxN hedge)
-
-theorem nativeResult_congr {W₀ W₁ : World}
-    (hDeclEq : ∀ k, W₁.decl k = W₀.decl k) (hKnEq : W₁.known = W₀.known)
-    {op : nbe.NatOp} {x y : Nat} {r : CVal} (h : NativeResult W₁ op x y r) :
-    NativeResult W₀ op x y r := by
-  have hCls : ∀ k, W₁.cls k = W₀.cls k := fun k => by unfold World.cls; rw [hDeclEq k]
-  cases op <;> simp only [NativeResult, World.ReservedSafe, World.Named, World.ClassFits,
-    hDeclEq, hKnEq, hCls] at h ⊢ <;> exact h
 
 /-- Preserves `WorldAgreesC` and yields a reflexive `DeclStreamStep` across any pure
 arena / name-table builder step (`str_name`, `num_name`, `level`, `node`) that leaves `decls`
