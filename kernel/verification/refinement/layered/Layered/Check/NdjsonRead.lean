@@ -388,6 +388,18 @@ def NoLocalViews (inp : parse.Input) : Prop :=
   storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
     inp.views.«local» = Result.ok 0#usize
 
+/-- What installing `d` keeps (`parse.rs:1187-1369`): the physical read invariant with the row of `d` added,
+the dead context and its known constants, the empty local views, deferred submission, the dependency table in
+use and its marks, the ingest index maps; the arenas and name keys extend. -/
+def InstallPost (inp inp' : parse.Input) (rows : U32 → Option env.Decl) (d : env.Decl) : Prop :=
+  ∃ d1 : env.Decl, d1.name = d.name ∧ d1.ty = d.ty ∧ d1.kind = d.kind ∧
+    ReadPhys inp' (Function.update rows d.name (some d1)) ∧
+    inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
+    DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
+    inp'.defer_submit = true ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+    ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys ∧
+    MapsKeep inp' inp
+
 /-- A safe declaration installed while submission is deferred (`parse.rs:1276-1369`) keeps the physical read
 invariant with its row added, the dead context and its known constants, the dependency table in use and its
 marks, and leaves the terms alone. -/
@@ -402,15 +414,11 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    ∃ d1 : env.Decl, d1.name = d.name ∧ ReadPhys inp' (Function.update rows d.name (some d1)) ∧
-      inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
-      DepClosed inp' ∧
-      (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
-      inp'.defer_submit = true ∧ inp'.t = inp.t := by
+    InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
   obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
-  obtain ⟨_, _, _, d1, inpMid, lim, hn1, _, _, _, _, _, htM, _, _, _, _, hvwM, _, _, hdefM, _, _, hnkM, _,
+  obtain ⟨_, _, _, d1, inpMid, lim, hn1, _, hty1, hk1, _, _, htM, _, _, _, _, hvwM, _, _, hdefM, _, _, hnkM, _,
     hntM, hliveM, _, hknM, _, hEM, _, hfin⟩ := input_install_safe_ok hok hnt hE hlive hkn hloc hSafe hKind hNamed h
   have heq : inp' = { inpMid with count := inp'.count } := by
     rcases hfin with heq | ⟨hdf, -⟩
@@ -422,12 +430,13 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
   have hctx' : inp'.context = inpMid.context := by rw [heq]
   have hvw' : inp'.views = inp.views := by rw [heq]; exact hvwM
   rw [htM] at hEM
-  refine ⟨d1, hn1, ⟨by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
+  refine ⟨d1, hn1, hty1, hk1, ⟨by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
     by rw [henv']; exact hntM, by rw [ht', henv', hctx']; exact hEM,
     hT.transfer hmaps (by rw [henv', hnkM]; exact ArenaExtends.refl _) (by rw [ht']; exact ArenaExtends.refl _)
       (by rw [ht']; exact ArenaExtends.refl _)⟩,
     by rw [hctx']; exact hliveM, by rw [henv', hctx']; exact hknM, by unfold NoLocalViews; rw [hvw']; exact hloc,
-    hdc', hmk, by rw [heq, hdefM]; exact hdefer, ht'⟩
+    hdc', hmk, by rw [heq, hdefM]; exact hdefer, by rw [ht']; exact ArenaExtends.refl _,
+    by rw [ht']; exact ArenaExtends.refl _, by rw [henv', hnkM]; exact ArenaExtends.refl _, hmaps⟩
 
 #print axioms ReadPhys.install_safe
 
@@ -445,26 +454,21 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
     (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    ∃ d1 : env.Decl, d1.name = d.name ∧ ReadPhys inp' (Function.update rows d.name (some d1)) ∧
-      inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
-      DepClosed inp' ∧
-      (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
-      inp'.defer_submit = true ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
-      ArenaExtends inp.t.u.levels inp'.t.u.levels := by
+    InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
   obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
-  obtain ⟨inp1, d1, hcore, heq, hn1, -, -, -, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
+  obtain ⟨inp1, d1, hcore, heq, hn1, -, hty1, hk1, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
     install_uninterpreted_ok hok hE hu hNamed hKind h
   obtain ⟨hok', hlw', hinst', hxN, hxL⟩ := hbv _ _ _ _ _ _ hv hok hlw hinst
   have hctx' : inp'.context = inp.context := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.1
   have hvw' : inp'.views = inp.views := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.1
   have hdef' : inp'.defer_submit = true := by rw [heq]; exact hcore.2.2.2.1.trans hdefer
-  refine ⟨d1, hn1, ⟨hok', hlw', hinst', hnt.congr hnm hmap hkeys hint,
+  refine ⟨d1, hn1, hty1, hk1, ⟨hok', hlw', hinst', hnt.congr hnm hmap hkeys hint,
     by rw [hctx']; exact hE'.grow hxN hlw.mem hlw'.mem hxL,
     hT.transfer hmaps (by rw [hkeys]; exact ArenaExtends.refl _) hxN hxL⟩,
     by rw [hctx']; exact hlive, fun slot text hs => ?_, by unfold NoLocalViews; rw [hvw']; exact hloc,
-    hdc', hmk, hdef', hxN, hxL⟩
+    hdc', hmk, hdef', hxN, hxL, by rw [hkeys]; exact ArenaExtends.refl _, hmaps⟩
   rw [hctx'] at hs ⊢
   rw [resolve_dead inp.env inp'.env inp.context text hlive]
   exact hkn slot text hs
