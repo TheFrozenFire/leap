@@ -1867,7 +1867,7 @@ theorem sorryAx_footprint_witness :
         subst hsig
         cases e with
         | «inductive» I => exact Or.inl ⟨rfl, fun _ c => Fin.elim0 c, fun _ c => Fin.elim0 c⟩
-      · rcases hInstG with ⟨ηG', hcoG', _⟩ | ⟨ηG', hcoG', _⟩
+      · rcases hInstG with ⟨_, ηG', hcoG', _⟩ | ⟨_, ηG', hcoG', _⟩
         · rw [hcoG'] at hco; cases hco
           have hsig : sig = .const .opaque 0 := roleCoord_sig_eq_of_entryIndex hidx
           subst hsig; cases e; trivial
@@ -2596,7 +2596,7 @@ theorem stringOfList_footprint_witness :
       · simp only [ite_eq_right hS] at hro
         by_cases hO : n = nStrOfList
         · subst hO; simp at hro; subst hro
-          rcases hInstO with ⟨ηO', hcoO'2, _⟩ | ⟨ηO', hcoO'2, _⟩
+          rcases hInstO with ⟨_, ηO', hcoO'2, _⟩ | ⟨_, ηO', hcoO'2, _⟩
           · rw [hcoO'2] at hco; cases hco
             have hsig : sig = .const .opaque 0 := (head_position_inj hidx).1.symm
             subst hsig; cases e; trivial

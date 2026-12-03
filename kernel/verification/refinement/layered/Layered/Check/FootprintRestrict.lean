@@ -1840,9 +1840,9 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
         ExprDenotes E .all B S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) val
           (v'.mapHead ι.toHeadRen) ∧
         (E[.nil] ⊢ v'.mapHead ι.toHeadRen : T'.mapHead ι.toHeadRen) ∧
-        ((∃ η' : Head ζ' (.const .opaque d.params.length),
+        ((d.kind = .Opaque ∧ ∃ η' : Head ζ' (.const .opaque d.params.length),
             B'.coord occ = some (.const .opaque d.params.length η') ∧ E'.get η' = .opaque T') ∨
-         (∃ η' : Head ζ' (.const .def d.params.length),
+         ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head ζ' (.const .def d.params.length),
             B'.coord occ = some (.const .def d.params.length η') ∧ E'.get η' = .def T' v')) ∧
         PreBodyAtPred S₁ ι B B' n d val hnd u T' v'
 
@@ -4297,10 +4297,10 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
           ExprDenotes R.E' .all R.B' S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) d.ty T' ∧
           ExprDenotes R.E' .all R.B' S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) val v' ∧
           (R.E'[.nil] ⊢ T' : .sort u) ∧ (R.E'[.nil] ⊢ v' : T') ∧
-          ((∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
+          ((d.kind = .Opaque ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
               rcNew' = .const .opaque d.params.length η' ∧
               (R.E'.snoc e').get η' = .opaque (T'.map (.step .refl))) ∨
-           (∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
+           ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
               rcNew' = .const .def d.params.length η' ∧
               (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))))) ∨
       (n ≠ nNew ∧ TraceHasPreBody prev n d val)) :
@@ -4511,15 +4511,15 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
              fun T_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenT_full hAlt hTy_full,
              fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenV_full hAlt hV_full⟩
           have hEntry₁ :
-              (∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
+              (d.kind = .Opaque ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
                 B₁'.coord occ = some (.const .opaque d.params.length η') ∧
                 (R.E'.snoc e').get η' = .opaque (T'.map (.step .refl))) ∨
-              (∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
+              ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
                 B₁'.coord occ = some (.const .def d.params.length η') ∧
                 (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))) := by
-            rcases hEntryNew with ⟨η', hrcEq, hget⟩ | ⟨η', hrcEq, hget⟩
-            · exact .inl ⟨η', by change (if occ = occNew then some rcNew' else _) = _; simp only [hoccEq, ↓reduceIte, hrcEq], hget⟩
-            · exact .inr ⟨η', by change (if occ = occNew then some rcNew' else _) = _; simp only [hoccEq, ↓reduceIte, hrcEq], hget⟩
+            rcases hEntryNew with ⟨hknd, η', hrcEq, hget⟩ | ⟨hknd, η', hrcEq, hget⟩
+            · exact .inl ⟨hknd, η', by change (if occ = occNew then some rcNew' else _) = _; simp only [hoccEq, ↓reduceIte, hrcEq], hget⟩
+            · exact .inr ⟨hknd, η', by change (if occ = occNew then some rcNew' else _) = _; simp only [hoccEq, ↓reduceIte, hrcEq], hget⟩
           exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntry₁, hPred⟩
         · have hres₀ : R.B.resolve n = some occ := by
             change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
@@ -4530,16 +4530,16 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
           have hEntryEq₁ :
-              (∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
+              (d.kind = .Opaque ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
                 B₁'.coord occ = some (.const .opaque d.params.length η') ∧
                 (R.E'.snoc e').get η' = .opaque (T'.map (.step .refl))) ∨
-              (∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
+              ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
                 B₁'.coord occ = some (.const .def d.params.length η') ∧
                 (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))) := by
-            rcases hEntryEq with ⟨η', hco', hget⟩ | ⟨η', hco', hget⟩
-            · exact .inl ⟨.there η', hext'.coord_mono occ (.const .opaque d.params.length η') hco',
+            rcases hEntryEq with ⟨hknd, η', hco', hget⟩ | ⟨hknd, η', hco', hget⟩
+            · exact .inl ⟨hknd, .there η', hext'.coord_mono occ (.const .opaque d.params.length η') hco',
                 by simp [Env.get, hget, Entry.map]⟩
-            · exact .inr ⟨.there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
+            · exact .inr ⟨hknd, .there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
                 by simp [Env.get, hget, Entry.map]⟩
           have hPred₁ := preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
             (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
@@ -6188,16 +6188,16 @@ private noncomputable def step_snocInductive
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
           have hEntryEq₁ :
-              (∃ η' : Head (R.ζ'.snoc (.inductive ι)) (.const .opaque d.params.length),
+              (d.kind = .Opaque ∧ ∃ η' : Head (R.ζ'.snoc (.inductive ι)) (.const .opaque d.params.length),
                 B₁'.coord occ = some (.const .opaque d.params.length η') ∧
                 (R.E'.snoc (.inductive I')).get η' = .opaque (T'.map (.step .refl))) ∨
-              (∃ η' : Head (R.ζ'.snoc (.inductive ι)) (.const .def d.params.length),
+              ((∃ hints, d.kind = .Definition v hints) ∧ ∃ η' : Head (R.ζ'.snoc (.inductive ι)) (.const .def d.params.length),
                 B₁'.coord occ = some (.const .def d.params.length η') ∧
                 (R.E'.snoc (.inductive I')).get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))) := by
-            rcases hEntryEq with ⟨η', hco', hget⟩ | ⟨η', hco', hget⟩
-            · exact .inl ⟨.there η', hext'.coord_mono occ (.const .opaque d.params.length η') hco',
+            rcases hEntryEq with ⟨hknd, η', hco', hget⟩ | ⟨hknd, η', hco', hget⟩
+            · exact .inl ⟨hknd, .there η', hext'.coord_mono occ (.const .opaque d.params.length η') hco',
                 by simp [Env.get, hget, Entry.map]⟩
-            · exact .inr ⟨.there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
+            · exact .inr ⟨hknd, .there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
                 by simp [Env.get, hget, Entry.map]⟩
           have hPred₁ := preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
             (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
@@ -6536,7 +6536,7 @@ noncomputable def footprint_structural_restriction
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
           · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
-              .inl ⟨.here, rfl, rfl⟩⟩
+              .inl ⟨hKind, .here, rfl, rfl⟩⟩
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
@@ -6747,7 +6747,7 @@ noncomputable def footprint_structural_restriction
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
           · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
-              .inr ⟨.here, rfl, rfl⟩⟩
+              .inr ⟨⟨hints, hKind⟩, .here, rfl, rfl⟩⟩
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
@@ -7273,13 +7273,13 @@ noncomputable def footprint_structural_restriction
               lift_preBody_step .refl hext' R.hSub hBMap₁
                 hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
             have hEntryEq₁ :
-                (∃ η' : Head R.ζ' (.const .opaque d.params.length),
+                (d.kind = .Opaque ∧ ∃ η' : Head R.ζ' (.const .opaque d.params.length),
                   B₁'.coord occ = some (.const .opaque d.params.length η') ∧ R.E'.get η' = .opaque T') ∨
-                (∃ η' : Head R.ζ' (.const .def d.params.length),
+                ((∃ hints, d.kind = .Definition v hints) ∧ ∃ η' : Head R.ζ' (.const .def d.params.length),
                   B₁'.coord occ = some (.const .def d.params.length η') ∧ R.E'.get η' = .def T' v') := by
-              rcases hEntryEq with ⟨η', hco', hget⟩ | ⟨η', hco', hget⟩
-              · exact .inl ⟨η', hCoExt' hco', hget⟩
-              · exact .inr ⟨η', hCoExt' hco', hget⟩
+              rcases hEntryEq with ⟨hknd, η', hco', hget⟩ | ⟨hknd, η', hco', hget⟩
+              · exact .inl ⟨hknd, η', hCoExt' hco', hget⟩
+              · exact .inr ⟨hknd, η', hCoExt' hco', hget⟩
             have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hext'
               (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
             simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
@@ -7360,9 +7360,9 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
           (∀ v_alt : Expr R.ζ d.params.length 0,
             ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd₂ .nil (fun _ => none) val v_alt →
             R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen ≡ v_alt : T₂'.mapHead R.ι.toHeadRen) ∧
-          ((∃ η' : Head R.ζ' (.const .opaque d.params.length),
+          ((d.kind = .Opaque ∧ ∃ η' : Head R.ζ' (.const .opaque d.params.length),
               rc' = .const .opaque d.params.length η' ∧ R.E'.get η' = .opaque T₂') ∨
-           (∃ η' : Head R.ζ' (.const .def d.params.length),
+           ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head R.ζ' (.const .def d.params.length),
               rc' = .const .def d.params.length η' ∧ R.E'.get η' = .def T₂' v')) ∧
           PreBodyAtPred S₁ R.ι R.B R.B' th d val hnd₂ u₂ T₂' v') := by
   intro R
@@ -7393,13 +7393,13 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
     (exprDenotes_unique_defeq_closed R.hE' hdenT' h1 hTy').symm
   have heTy2' : R.E'[.nil] ⊢ e_th' : T₂' := Defeq.defeqDF (Defeq.symm hT2EqT) heTy'
   have hEntry' :
-      (∃ η' : Head R.ζ' (.const .opaque d.params.length),
+      (d.kind = .Opaque ∧ ∃ η' : Head R.ζ' (.const .opaque d.params.length),
         rc' = .const .opaque d.params.length η' ∧ R.E'.get η' = .opaque T₂') ∨
-      (∃ η' : Head R.ζ' (.const .def d.params.length),
+      ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head R.ζ' (.const .def d.params.length),
         rc' = .const .def d.params.length η' ∧ R.E'.get η' = .def T₂' v') := by
-    rcases hEntryEq with ⟨η', hcoPB', hget⟩ | ⟨η', hcoPB', hget⟩
-    · exact .inl ⟨η', by rw [hco'] at hcoPB'; cases hcoPB'; rfl, hget⟩
-    · exact .inr ⟨η', by rw [hco'] at hcoPB'; cases hcoPB'; rfl, hget⟩
+    rcases hEntryEq with ⟨hknd, η', hcoPB', hget⟩ | ⟨hknd, η', hcoPB', hget⟩
+    · exact .inl ⟨hknd, η', by rw [hco'] at hcoPB'; cases hcoPB'; rfl, hget⟩
+    · exact .inr ⟨hknd, η', by rw [hco'] at hcoPB'; cases hcoPB'; rfl, hget⟩
   exact ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, hT2EqT, heTy2', h6, h7,
     fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE h6 hAlt h7, hEntry', hPred⟩
 

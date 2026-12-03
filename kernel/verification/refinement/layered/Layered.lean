@@ -1,6 +1,7 @@
 import Layered.Builtins.Validate
 import Layered.Check.AddTyped
 import Layered.Check.ArenaShrink
+import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.CheckBlock
 import Layered.Check.CheckBlockNested
 import Layered.Check.CheckLevels
