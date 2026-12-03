@@ -131,8 +131,8 @@ impl Meta {
                         return Ok(t);
                     }
                 } else {
-                    let (k, t, ep, at_all) = self.infer_memo[slot];
-                    if k == e.0 && ep == self.state_id() && at_all == all {
+                    let (k, t, ep, gen, at_all) = self.infer_memo.slots[slot];
+                    if k == e.0 && gen == self.infer_memo.gen && ep == self.state_id() && at_all == all {
                         return Ok(Expr(t));
                     }
                 }
@@ -140,7 +140,7 @@ impl Meta {
                 if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert((e, all), t);
                 } else if !cache {
-                    self.infer_memo[slot] = (e.0, t.0, self.state_id(), all);
+                    self.infer_memo.slots[slot] = (e.0, t.0, self.state_id(), self.infer_memo.gen, all);
                 }
                 Ok(t)
             }

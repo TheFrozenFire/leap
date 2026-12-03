@@ -637,8 +637,8 @@ pub struct ZetaTrackSaved {
     outer: Option<ZetaTracking>,
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    memo: WhnfMemo,
+    infer_memo: InferMemo,
     synth: synth::Answers,
 }
 
@@ -650,8 +650,8 @@ pub type CanUnfold = Rc<dyn Fn(&mut Meta, Name) -> bool>;
 pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
     caches: Box<inst::Caches>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    memo: WhnfMemo,
+    infer_memo: InferMemo,
 }
 
 /// The configuration and caches `exit_zeta_delta` restores.
@@ -660,7 +660,7 @@ pub struct ZetaSaved {
     set: FxHashSet<u32>,
     keep: bool,
     /// The enclosing frame's caches, owned by this restore point until it exits.
-    held: (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>),
+    held: (Box<inst::Caches>, WhnfMemo),
     /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
     transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
@@ -668,7 +668,7 @@ pub struct ZetaSaved {
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
 pub struct EtaSaved {
     caches: Box<inst::Caches>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
+    memo: WhnfMemo,
 }
 
 /// The home of a free variable, and the context of a metavariable, whose declaration the engine has not seen (Lean
@@ -1163,23 +1163,61 @@ static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLoc
     (on("LEAP_TRACE_TC"), on("LEAP_TRACE_DEFEQ"), on("LEAP_TC_STATS"))
 });
 
-fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
-    // Epoch zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
+/// Direct-mapped `whnf` memo with a per-buffer generation counter stored in each 24-byte slot's padding so
+/// clearing or recycling a buffer is O(1) without touching its 384 KiB backing slice.
+pub(super) struct WhnfMemo {
+    pub(super) slots: Box<[(u32, u32, u64, u32, Transparency)]>,
+    pub(super) gen: u32,
+}
+
+/// Direct-mapped `infer` memo with a per-buffer generation counter stored in each 24-byte slot's padding.
+pub(super) struct InferMemo {
+    pub(super) slots: Box<[(u32, u32, u64, u32, bool)]>,
+    pub(super) gen: u32,
+}
+
+const _: () = assert!(
+    std::mem::size_of::<(u32, u32, u64, u32, Transparency)>() == 24
+        && std::mem::size_of::<(u32, u32, u64, u32, bool)>() == 24
+);
+
+impl WhnfMemo {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.slots.fill((0, 0, 0, 0, Transparency::Reducible));
+            self.gen = 1;
+        }
+    }
+}
+
+impl InferMemo {
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.slots.fill((0, 0, 0, 0, false));
+            self.gen = 1;
+        }
+    }
+}
+
+fn empty_whnf_memo() -> WhnfMemo {
+    // Generation zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
     // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
-    unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
+    WhnfMemo {
+        slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
+        gen: 1,
+    }
 }
 
-pub(super) fn clear_whnf_memo(memo: &mut [(u32, u32, u64, Transparency)]) {
-    memo.fill((0, 0, 0, Transparency::Reducible));
-}
-
-fn empty_infer_memo() -> Box<[(u32, u32, u64, bool)]> {
-    // Every field is an integer or a flag, and epoch zero is invalid.
-    unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
-}
-
-fn clear_infer_memo(memo: &mut [(u32, u32, u64, bool)]) {
-    memo.fill((0, 0, 0, false));
+fn empty_infer_memo() -> InferMemo {
+    // Every field is an integer or a flag, and generation zero is invalid.
+    InferMemo {
+        slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
+        gen: 1,
+    }
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -1339,7 +1377,7 @@ pub struct TaskRegisters {
     smart_unfolding: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
-    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
     zeta_tracked: Option<ZetaTracking>,
     whnf_let_mvar: bool,
     reduction_diagnostics: diagnostics::Reduction,
@@ -1363,8 +1401,8 @@ pub struct TaskRegisters {
 pub struct TaskCaches {
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    whnf_memo: WhnfMemo,
+    infer_memo: InferMemo,
 }
 
 impl TaskRegisters {
@@ -1425,17 +1463,17 @@ impl std::fmt::Debug for Postponed {
 pub struct SmartUnfoldingSaved {
     enabled: bool,
     caches: Box<inst::Caches>,
-    memo: Box<[(u32, u32, u64, Transparency)]>,
+    memo: WhnfMemo,
 }
 
 /// The reduction state of one view of the constants (the declaration's, or the module's exported one,
 /// `with_exported_lookup`): the caches, the definitional equality and instance synthesis state.
 pub struct ViewState {
     caches: Box<inst::Caches>,
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    whnf_memo: WhnfMemo,
+    infer_memo: InferMemo,
     dq: defeq::DefEqState,
-    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
     synth: Box<synth::State>,
     xcache: xcache::XCache,
     xcands: xcands::XCands,
@@ -1550,7 +1588,7 @@ pub struct Meta {
     pub zeta_delta: bool,
     pub zeta_delta_set: FxHashSet<u32>,
     /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
-    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 2],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<ZetaTracking>,
     next_zeta_tracking_id: u64,
@@ -1640,13 +1678,13 @@ pub struct Meta {
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    whnf_memo: WhnfMemo,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
-    infer_memo: Box<[(u32, u32, u64, bool)]>,
+    infer_memo: InferMemo,
     /// Recycled memo buffers for scoped cache switches (`enter_zeta_delta`, `enter_can_unfold`, etc.)
     /// so nested/repeated switches reuse memory in place instead of allocating fresh 384 KiB slices.
-    free_whnf_memos: Vec<Box<[(u32, u32, u64, Transparency)]>>,
-    free_infer_memos: Vec<Box<[(u32, u32, u64, bool)]>>,
+    free_whnf_memos: Vec<WhnfMemo>,
+    free_infer_memos: Vec<InferMemo>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -2013,8 +2051,8 @@ impl Meta {
     fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
-        clear_whnf_memo(&mut self.whnf_memo);
-        clear_infer_memo(&mut self.infer_memo);
+        self.whnf_memo.clear();
+        self.infer_memo.clear();
         self.zeta_stash = [None, None];
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
@@ -3143,7 +3181,7 @@ impl Meta {
             self.caches.matcher.clear();
             self.caches.clear_defeq_per_call();
             self.caches.binding.clear();
-            clear_whnf_memo(&mut self.whnf_memo);
+            self.whnf_memo.clear();
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -3356,7 +3394,7 @@ impl Meta {
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.caches.infer.clear();
-            clear_whnf_memo(&mut self.whnf_memo);
+            self.whnf_memo.clear();
             clear_infer_memo(&mut self.infer_memo);
             self.dq.transient.clear();
             self.xcache.clear_answers();
@@ -3437,31 +3475,31 @@ impl Meta {
         self.transparency = old;
         r
     }
-    fn take_whnf_memo(&mut self) -> Box<[(u32, u32, u64, Transparency)]> {
+    fn take_whnf_memo(&mut self) -> WhnfMemo {
         if let Some(mut memo) = self.free_whnf_memos.pop() {
-            clear_whnf_memo(&mut memo);
+            memo.clear();
             memo
         } else {
             empty_whnf_memo()
         }
     }
 
-    fn return_whnf_memo(&mut self, memo: Box<[(u32, u32, u64, Transparency)]>) {
+    fn return_whnf_memo(&mut self, memo: WhnfMemo) {
         if self.free_whnf_memos.len() < 4 {
             self.free_whnf_memos.push(memo);
         }
     }
 
-    fn take_infer_memo(&mut self) -> Box<[(u32, u32, u64, bool)]> {
+    fn take_infer_memo(&mut self) -> InferMemo {
         if let Some(mut memo) = self.free_infer_memos.pop() {
-            clear_infer_memo(&mut memo);
+            memo.clear();
             memo
         } else {
             empty_infer_memo()
         }
     }
 
-    fn return_infer_memo(&mut self, memo: Box<[(u32, u32, u64, bool)]>) {
+    fn return_infer_memo(&mut self, memo: InferMemo) {
         if self.free_infer_memos.len() < 4 {
             self.free_infer_memos.push(memo);
         }
@@ -3626,7 +3664,7 @@ impl Meta {
         (r, self.exit_zeta_tracking(saved))
     }
     /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
-    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64, bool)]>) {
+    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, WhnfMemo, InferMemo) {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
@@ -3745,8 +3783,8 @@ impl Meta {
     /// Clear a stale `ViewState` in place, reusing its `whnf_memo` and `infer_memo` allocations.
     fn reset_view_state(&self, state: &mut ViewState, shared: bool) {
         state.caches = Default::default();
-        clear_whnf_memo(&mut state.whnf_memo);
-        clear_infer_memo(&mut state.infer_memo);
+        state.whnf_memo.clear();
+        state.infer_memo.clear();
         state.dq = Default::default();
         state.zeta_stash = [None, None];
         state.synth = Default::default();
