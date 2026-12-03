@@ -431,4 +431,44 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
 
 #print axioms ReadPhys.install_safe
 
+/-- An unsafe or partial declaration installed (`parse.rs:1187-1250`) keeps the physical read invariant with its
+row added, the dead context and its known constants, the dependency table in use and its marks; the terms
+grow. -/
+theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl}
+    (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
+    (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hu : d.unsafe_ = true ∨ d.«partial» = true)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNamed : d.name.val < arenaLen inp.env.names)
+    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    ∃ d1 : env.Decl, d1.name = d.name ∧ ReadPhys inp' (Function.update rows d.name (some d1)) ∧
+      inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
+      DepClosed inp' ∧
+      (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
+      inp'.defer_submit = true ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
+      ArenaExtends inp.t.u.levels inp'.t.u.levels := by
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
+  obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs
+    hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
+  obtain ⟨inp1, d1, hcore, heq, hn1, -, -, -, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
+    install_uninterpreted_ok hok hE hu hNamed hKind h
+  obtain ⟨hok', hlw', hinst', hxN, hxL⟩ := hbv _ _ _ _ _ _ hv hok hlw hinst
+  have hctx' : inp'.context = inp.context := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.1
+  have hvw' : inp'.views = inp.views := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.1
+  have hdef' : inp'.defer_submit = true := by rw [heq]; exact hcore.2.2.2.1.trans hdefer
+  refine ⟨d1, hn1, ⟨hok', hlw', hinst', hnt.congr hnm hmap hkeys hint,
+    by rw [hctx']; exact hE'.grow hxN hlw.mem hlw'.mem hxL,
+    hT.transfer hmaps (by rw [hkeys]; exact ArenaExtends.refl _) hxN hxL⟩,
+    by rw [hctx']; exact hlive, fun slot text hs => ?_, by unfold NoLocalViews; rw [hvw']; exact hloc,
+    hdc', hmk, hdef', hxN, hxL⟩
+  rw [hctx'] at hs ⊢
+  rw [resolve_dead inp.env inp'.env inp.context text hlive]
+  exact hkn slot text hs
+
+#print axioms ReadPhys.install_unsafe
+
 end Layered.Check
