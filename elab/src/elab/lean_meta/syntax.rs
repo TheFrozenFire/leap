@@ -247,7 +247,7 @@ pub(super) fn info_of_lean(o: O) -> R<Info> {
 }
 
 /// The source information of a Lean `SourceInfo`.
-fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
+pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
     let at = |p: Ref<'_, Nat>| p.to_machine().ok_or_else(|| Trap("syntax position out of range".into()));
     // A `Substring.Raw`'s position: its field `startPos` or `stopPos`.
     let sub = |s: Ref<'_>, i: usize| at(s.field(i).downcast::<Nat>().map_err(Trap)?);

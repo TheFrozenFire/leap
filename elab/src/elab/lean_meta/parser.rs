@@ -528,40 +528,30 @@ pub(super) fn encode_preresolved<C: Core>(h: &mut H<C>, pre: &[crate::syntax::Pr
     }
 }
 pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
-    if is_scalar(o) {
-        return Ok(Stx::Missing);
-    }
-    unsafe {
-        let info = super::syntax::info_of_lean(ctor_get(o, 0))?;
-        Ok(match tag(o) {
-            1 => {
-                let args = ctor_get(o, 2);
-                let xs: Vec<Stx> = (0..array_size(args)).map(|i| decode_stx(h, array_get(args, i))).collect::<R<_>>()?;
-                Stx::Node(info, native_name(h, ctor_get(o, 1)), xs.into())
-            }
-            2 => Stx::Atom(info, Rc::from(str_ref(ctor_get(o, 1)))),
-            3 => {
-                let raw = ctor_get(o, 1);
-                let mut pre = Vec::new();
-                let mut l = ctor_get(o, 3);
-                while !is_scalar(l) {
-                    let x = ctor_get(l, 0);
-                    pre.push(if tag(x) == 0 {
-                        crate::syntax::Pre::Namespace(native_name(h, ctor_get(x, 0)))
-                    } else {
-                        let mut fs = Vec::new();
-                        let mut fl = ctor_get(x, 1);
-                        while !is_scalar(fl) {
-                            fs.push(Rc::from(str_ref(ctor_get(fl, 0))));
-                            fl = ctor_get(fl, 1);
-                        }
-                        crate::syntax::Pre::Decl(native_name(h, ctor_get(x, 0)), fs)
-                    });
-                    l = ctor_get(l, 1);
-                }
-                Stx::Ident(info, (nat(ctor_get(raw, 1))?, nat(ctor_get(raw, 2))?), native_name(h, ctor_get(o, 2)), pre)
-            }
-            t => return trap(format!("syntax with tag {t}")),
-        })
-    }
+    // SAFETY: the caller lends a `Syntax`.
+    stx_of(h, unsafe { Ref::from_raw(o).cast() })
+}
+fn stx_of<C: Core>(h: &mut H<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
+    use super::syntax::info_of;
+    use lean::{PreresolvedView, SyntaxView};
+    Ok(match s.view() {
+        SyntaxView::Missing => Stx::Missing,
+        SyntaxView::Node(n) => {
+            let info = info_of(n.info())?;
+            let xs = n.args().iter().map(|x| stx_of(h, x)).collect::<R<Vec<_>>>()?;
+            Stx::Node(info, native_name_ref(h, n.kind()), xs.into())
+        }
+        SyntaxView::Atom(a) => Stx::Atom(info_of(a.info())?, Rc::from(a.val().as_str())),
+        SyntaxView::Ident(x) => {
+            let info = info_of(x.info())?;
+            let pre = x.preresolved().iter().map(|p| match p.view() {
+                PreresolvedView::Namespace(ns) => crate::syntax::Pre::Namespace(native_name_ref(h, ns.ns())),
+                PreresolvedView::Decl(d) => crate::syntax::Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| Rc::from(f.as_str())).collect()),
+            }).collect();
+            // `Substring { str, startPos, stopPos }`.
+            let raw = x.raw_val();
+            let pos = |i| raw.field(i).downcast::<lean_rt::view::Nat>().map_err(Trap)?.to_machine().ok_or_else(|| Trap("parser position or count out of range".into()));
+            Stx::Ident(info, (pos(1)?, pos(2)?), native_name_ref(h, x.val()), pre)
+        }
+    })
 }
