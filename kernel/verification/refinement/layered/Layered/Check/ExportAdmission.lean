@@ -540,7 +540,7 @@ theorem inductive_add_export_generate_inner
   exact inductive_generate_inner_of_front hF hNP hEH hauth hccr hNR _ hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1
     hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 (generate_nested_export hgn) hnt3 hp3 hrecR
     (fun i hi => hfsI i hi (hsI i hi)) (fun c hc => ⟨⟨(hcfsI c hc).1 (hsC c hc), (hcfsI c hc).2⟩, hsC c hc⟩) hstr
-    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 _ _ hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hfr4 hDNj hindF4
+    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 _ _ hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hfr4 hDNj _ hindF4
       hE4 hnest0 => by
       subst hnest0
       have hDN : ∀ d ∈ decls.val, d.name ∈ recnames.val := fun d hd => by
