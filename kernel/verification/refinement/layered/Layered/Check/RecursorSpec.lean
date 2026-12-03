@@ -34,6 +34,16 @@ theorem subst_liftN_apply_ge {a n k : Nat} (σ : Subst ζ ℓ a n) (v : Fin (a +
   have := Subst.liftN_var σ (⟨i, by omega⟩ : Fin k)
   simpa [Fin.natAdd] using this
 
+theorem subst_liftN_eq {a n k : Nat} (σ : Subst ζ ℓ a n) (v : Fin (a + k)) :
+    σ.liftN k v = if h : v.val < a then (σ ⟨v.val, h⟩).rename (fun w => ⟨w.val, by omega⟩)
+      else .var ⟨n + (v.val - a), by omega⟩ := by
+  split
+  · rename_i h
+    rw [subst_liftN_apply_lt σ v h, Expr.wkN_eq_rename]
+    rfl
+  · rename_i h
+    exact subst_liftN_apply_ge σ v (by omega)
+
 /-! ### Context lookups outside a replaced segment -/
 
 theorem ctx_get_append_left_irrel {a b : Nat} (Γ : Ctx ζ ℓ 0 a) (Δ Δ' : Ctx ζ ℓ a b) (v : Var b)
@@ -363,5 +373,40 @@ theorem caseTele_field_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive 
       Fin.ext (by simp; omega)
     rw [h1, h2, Ctx.get_append, get_append_substN ((E.get η).block.params{ls} ++
       ((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls .var)]
+
+/-- The canonical field slots of a primary minor premise's case context hold the entries of the canonical field
+telescope with the parameters substituted (the canonical side of `teleMatch_entry_at_canonical`). -/
+theorem caseTele_field_get_entry (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n : Nat}
+    (Γ : Ctx ζ ℓ 0 n) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (ms : ι.SortIdx → Expr ζ ℓ n) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (o : Fin ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) :
+    (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + o.val, by
+      change n + o.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields; omega⟩ =
+      ((Ctx.substN ps ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)
+        ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))).entry
+          (p := n + o.val) (by omega) (by omega)).rename fun v => ⟨v.val, by
+            have := v.isLt
+            change v.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+            omega⟩ := by
+  rw [caseTele_field_get, Ctx.get_eq_entry_rename _ _ (ι.nparams + o.val) (by
+      change ι.nparams + o.val < ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega) rfl,
+    Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _),
+    Ctx.entry_substN (hb' := Nat.le_add_right _ _) (hp' := by omega), ctx_entry_castEnd']
+  rw [Expr.rename_subst, Expr.subst_rename]
+  congr 1
+  funext v
+  simp only [Subst.precomp, Subst.rename, subst_liftN_eq, Fin.val_castLE]
+  by_cases hv : v.val < ι.nparams
+  · simp only [hv, show v.val < ι.nparams + (ι.ctors s₀ c).nfields by omega, ↓reduceDIte,
+      Expr.wkN_eq_rename, Expr.rename_rename]
+    congr 1
+  · by_cases hf : v.val < ι.nparams + (ι.ctors s₀ c).nfields
+    · simp only [hv, hf, ↓reduceDIte, Expr.wkN_eq_rename, Expr.rename]
+      rfl
+    · simp only [hv, hf, ↓reduceDIte, Expr.wkN_eq_rename, Expr.rename]
+      congr 1
+      apply Fin.ext
+      simp [Ren.wkN]
+      omega
 
 end Layered.Check
