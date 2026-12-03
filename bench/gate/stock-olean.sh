@@ -87,18 +87,31 @@ uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Pos u
 [ $a = 0 ] && [ $code = 0 ] && ! taken Mix.A && taken Mix.Pos && taken Mix.Thm \
   && [[ $uses == *"useScale: #[scale"* && $uses == *"bumpFns: #[bump._boxed]"* ]]
 row mix-taken $(( $? == 0 )) "exit $a, $code; Mix.A $(taken Mix.A && echo converted || echo leap-built); Mix.Pos $(state Mix.Pos), calling ${uses//$'\n'/; }; Mix.Thm $(state Mix.Thm)"
-grep -q "27, \[2, 3\], 5, \[8, 7\], 4" "$out/mix.log" && ! taken Mix.Run
-row mix-run $(( $? == 0 )) "Mix.Run $(state Mix.Run); $(grep -h 'info: Mix/Run' "$out/mix.log" | head -1)"
-taken Mix.Red
-row mix-redarg $(( $? == 0 )) "Mix.Red $(state Mix.Red)"
+grep -q '27, \[2, 3\], 5, \[8, 7\], 4, "a", "b", 1, \[2\]' "$out/mix.log" && grep -q "info: Mix/Run.lean:.*report 3" "$out/mix.log" && ! taken Mix.Run
+row mix-run $(( $? == 0 )) "Mix.Run $(state Mix.Run); $(grep -h 'info: Mix/Run' "$out/mix.log" | tr '\n' ';')"
+# Mix.Red calls the reduced-arity forms of lenA and pick in full (pick's drops parameters between kept ones and takes a
+# scalar): taken.
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Red useLen usePick 2>&1)
+taken Mix.Red && [[ $uses == *"useLen: #[lenA._redArg,"* && $uses == *"usePick: #[pick._redArg]"* ]]
+row mix-redarg $(( $? == 0 )) "Mix.Red $(state Mix.Red), calling ${uses//$'\n'/; }"
+# Mix.Io calls a function in IO and emptyA's reduced-arity form of a single void parameter, passing ◾ for each: taken.
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Io useReport emptyCount 2>&1)
+taken Mix.Io && [[ $uses == *"useReport: #[Nat.add, report]"* && $uses == *"emptyA._redArg]"* ]]
+row mix-io $(( $? == 0 )) "Mix.Io $(state Mix.Io), calling ${uses//$'\n'/; }"
+# Mix.Lens's closure of lenA is a partial application of its reduced-arity form, whose arity it does not show: refused.
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Lens lenFns 2>&1)
+refused_for Mix.Lens "applies lenA._redArg._boxed to () in part" && [[ $uses == *"lenFns: #[lenA._redArg._boxed]"* ]]
+row mix-closure $(( $? == 0 )) "Mix.Lens $(state Mix.Lens), calling ${uses//$'\n'/; }"
 refused_for Mix.Spec "leap's compiler made in Mix.A"
 row mix-specialised $(( $? == 0 )) "Mix.Spec $(state Mix.Spec)"
 refused_for Mix.Q "auxiliary definition of Mix.A" && refused_for Mix.R "auxiliary definition of Mix.Q"
 row mix-chain $(( $? == 0 )) "Mix.Q $(state Mix.Q); Mix.R $(state Mix.R)"
 
 # Calls the fixture cannot write (LEAP_TEST_IR_USE adds one to each converted module's compiled code): of a function no
-# import defines, and of Mix.A's theorem scale_zero, which has no compiled code. Mix.Pos is refused for each.
-for use in Mix.nowhere scale_zero scale:obj,obj,obj,obj,obj lenA._redArg:u8; do
+# import defines, of Mix.A's theorem scale_zero, which has no compiled code, and full applications at another interface:
+# scale to five arguments, lenA._redArg to a scalar and to a single ◾ (the argument of a form that keeps no parameter).
+# Mix.Pos is refused for each.
+for use in Mix.nowhere scale_zero scale:obj,obj,obj,obj,obj lenA._redArg:u8 lenA._redArg:◾; do
   cp -r "$w/mix-base" "$w/mix-$use"
   HOME_NAME=mix-$use build "mix-$use-a" "$w/mix-$use" --no-olean Mix.A
   LEAP_TEST_IR_USE=$use HOME_NAME=mix-$use build "mix-$use" "$w/mix-$use"
@@ -107,8 +120,9 @@ done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
   && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
   && grep -q "applies scale to (obj, obj, obj, obj, obj), which leap's build of Mix.A takes (" "$out/mix-scale:obj,obj,obj,obj,obj.why" \
-  && grep -q "applies lenA._redArg to (u8), which leap's build of Mix.A takes (" "$out/mix-lenA._redArg:u8.why"
-row mix-undefined $(( $? == 0 )) "$(for u in Mix.nowhere scale_zero scale:obj,obj,obj,obj,obj lenA._redArg:u8; do sed 's/.*not used: //' "$out/mix-$u.why"; done | tr '\n' ';')"
+  && grep -q "applies lenA._redArg to (u8), which leap's build of Mix.A takes (" "$out/mix-lenA._redArg:u8.why" \
+  && grep -q "applies lenA._redArg to (◾), which leap's build of Mix.A takes (" "$out/mix-lenA._redArg:◾.why"
+row mix-undefined $(( $? == 0 )) "$(for u in Mix.nowhere scale_zero scale:obj,obj,obj,obj,obj lenA._redArg:u8 lenA._redArg:◾; do sed 's/.*not used: //' "$out/mix-$u.why"; done | tr '\n' ';')"
 
 # A second build of the mix project, with the same cache: nothing is built or converted again.
 HOME_NAME=mix build mix-again "$w/mix"; again=$?
@@ -125,8 +139,10 @@ HOME_NAME=dep build dep-base "$w/dep/top" --no-olean Base; a=$?
 HOME_NAME=dep build dep "$w/dep/top"; code=$?
 drow() { cat "$w/dep/top"/.lake/leap/*/status.jsonl 2>/dev/null | grep -h "\"module\":\"$1\""; }
 dwhy() { grep -h "$1: its stock .olean is not used" "$w/dep/top"/.lake/leap/*.log 2>/dev/null | head -1; }
-[ $a = 0 ] && [ $code = 0 ] && [[ $(drow Base) != *'"olean":true'* && $(drow Top.Ok) == *'"olean":true'* && $(drow Top.Red) == *'"olean":true'* ]]
-row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red $([[ $(drow Top.Red) == *'"olean":true'* ]] && echo converted || echo "built: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)")"
+uses=$(cd "$w/dep-base/top" && "$TC/lake" env "$TC/lean" --run "$w/mix-base/IrUses.lean" Top.Red useLenB 2>&1)
+[ $a = 0 ] && [ $code = 0 ] && [[ $(drow Base) != *'"olean":true'* && $(drow Top.Ok) == *'"olean":true'* && $(drow Top.Red) == *'"olean":true'* ]] \
+  && [[ $uses == *"useLenB: #[lenB._redArg,"* ]]
+row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red $([[ $(drow Top.Red) == *'"olean":true'* ]] && echo converted || echo "built: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)"), calling $uses"
 
 # `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
 HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?

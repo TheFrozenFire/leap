@@ -1884,11 +1884,12 @@ fn olean_fault(phase: &str) {
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
 /// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
 /// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary, its reduced-arity form (`_redArg`, which both compilers
-/// make of the declaration alike) or a boxed form of either, and leap's IR of it takes what each call passes: arguments
-/// of its parameters' IR types, all of them in a full application. A function their compiler made otherwise
-/// (`_lambda_N`, `_closed_N`, a specialization `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and
-/// named apart. Which parameters are borrowed no call shows: that rests on leap's IR of the import being stock's. Its compiler
+/// code of a declaration of that import that is not auxiliary, its reduced-arity form (`_redArg`, applied in full) or a
+/// boxed form of either, and leap's IR of it takes what each call passes: arguments of its parameters' IR types, all of
+/// them in a full application. A function their compiler made otherwise (`_lambda_N`, `_closed_N`, a specialization
+/// `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and named apart. Two things no call shows rest on
+/// leap's IR of the import being stock's: which parameters are borrowed, and which of a declaration's parameters its
+/// `_redArg` form keeps (the ones its compiled body still uses, which a call checks only by count and IR types). Its compiler
 /// data (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
 /// same: what it names of an import leap built is a declaration of that import that is not auxiliary.
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_ir: &[String], leap_built: &[String]) -> Result<(), String> {
@@ -1903,8 +1904,8 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         if let Some(n) = mentioned_in(&meta.st, exprs.collect()).into_iter().find(|n| cx.set_renamed_stock.contains(n)) {
             return Err(format!("it mentions {}, which leap's build of its imports names apart", names.display(n)));
         }
-        let called = |f: Name| if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
-        if let Some(&f) = stock.ir_uses.iter().find(|&&f| cx.set_renamed_stock.contains(&called(f))) {
+        let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { names.prefix(n) } else { n };
+        if let Some(&f) = stock.ir_uses.iter().find(|&&f| cx.set_renamed_stock.contains(&strip(strip(f, "_boxed"), "_redArg"))) {
             return Err(format!("its compiled code calls {}, which leap's build of its imports names apart", names.display(f)));
         }
         if let Some(&n) = stock.compiler_uses.0.iter().chain(&stock.compiler_uses.1).find(|n| cx.set_renamed_stock.contains(n)) {
@@ -1955,9 +1956,11 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         };
         if !theirs.contains(&definer) { continue; }
         // The declaration whose compiled code it is: itself, or the one its boxed form boxes, or reduced-arity form
-        // (`_redArg`, which leap's compiler and stock's make of the declaration alike) reduces, or that one's boxed form.
+        // (`_redArg`) reduces, or that one's boxed form.
         let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { names.prefix(n) } else { n };
-        let decl = strip(strip(f, "_boxed"), "_redArg");
+        let unboxed = strip(f, "_boxed");
+        let decl = strip(unboxed, "_redArg");
+        let reduced = decl != unboxed;
         let of_declaration = !super::equiv::auxiliary(names, decl)
             && meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer);
         if !of_declaration {
@@ -1968,15 +1971,22 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code",
                 names.display(f), names.display(definer)));
         };
-        // Each call passes what leap's function takes: arguments of its parameters' IR types, all of them in a full
+        // Each call passes what leap's function takes: an argument of each parameter's IR type, all of them in a full
         // application, fewer in a partial one. Which parameters are borrowed the call does not show: that leap's are
         // stock's rests on leap's IR of the import being stock's.
-        // An argument of a scalar or aggregate type is passed as that; an object of any of the object types (`obj`,
-        // `tobj`, `tagged`, or an erased `◾`) is a pointer or boxed scalar the callee takes as `tobj` does.
-        fn class(t: &str) -> &str { if matches!(t, "obj" | "tobj" | "tagged" | "◾") { "object" } else { t } }
-        let same = |args: &[String], params: &[String]| args.iter().zip(params).all(|(a, p)| class(a) == class(p));
-        let fits = |args: &[String], full: bool| if full { args.len() == params.len() && same(args, &params) } else { args.len() < params.len() && same(args, &params) };
-        if let Some((_, args, full)) = calls.iter().find(|(g, args, full)| *g == f && !fits(args, *full)) {
+        // A `_redArg` form's arity is the number of parameters its compiled body keeps, which only a full application
+        // shows; and one that keeps none has a single `void` parameter, which a call passes `◾`: that a call passes a
+        // single `◾` and that leap's takes a single `void` go together.
+        let fits = |args: &[String], full: bool| {
+            let count = if full { args.len() == params.len() } else { !reduced && args.len() < params.len() };
+            let dummy = |ts: &[String], t: &str| ts.len() == 1 && ts[0] == t;
+            count && args.iter().zip(&params).all(|(a, p)| takes(p, a)) && (!reduced || dummy(args, "◾") == dummy(&params, "void"))
+        };
+        let mut calls_of = calls.iter().filter(|(g, ..)| *g == f).peekable();
+        if reduced && calls_of.peek().is_none() {
+            return Err(format!("its compiled code names {}, which it applies nowhere", names.display(f)));
+        }
+        if let Some((_, args, full)) = calls_of.find(|(_, args, full)| !fits(args, *full)) {
             return Err(format!("its compiled code applies {} to ({}){}, which leap's build of {} takes ({})",
                 names.display(f), args.join(", "), if *full { "" } else { " in part" }, names.display(definer), params.join(", ")));
         }
@@ -2011,6 +2021,20 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         }
     }
     Ok(())
+}
+
+/// Whether a function's parameter of IR type `p` takes a call's argument of IR type `a` (as `IRType.toString` writes
+/// them): a scalar or aggregate of its own type; an object of any object type (`obj`, `tobj`, `tagged`: Lean's boxing
+/// equivalence, under which stock passes one without a cast), or an irrelevant `◾`, for an object or irrelevant
+/// parameter; and a `void` parameter (the world token's, a reduced-arity form's dummy) only `◾`, which a call passes it.
+fn takes(p: &str, a: &str) -> bool {
+    let object = |t: &str| matches!(t, "obj" | "tobj" | "tagged");
+    match (p, a) {
+        ("void", a) => a == "◾",
+        (p, "◾") => p == "◾" || object(p),
+        (p, a) if object(a) => p == "◾" || object(p),
+        (p, a) => p == a,
+    }
 }
 
 /// Install the stand-in `s` of module `m` (the `k`-th), entered ([`enter_stand_in`]): its constants checked by the

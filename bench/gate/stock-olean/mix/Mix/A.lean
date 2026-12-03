@@ -16,6 +16,15 @@ def lenA {α : Type} : List α → Nat
 which an importer that specialises it the same way calls (the specialisation cache, `specCacheExt`). -/
 def wrapAll (xs : List Nat) : Option (List Nat) := xs.mapM some
 
+/-- Its `_redArg` form keeps `a`, `k` (unboxed) and `b`, and drops `α`, the instance and `skipped`, between kept ones. -/
+@[noinline] def pick {α : Type} [Inhabited α] (a : α) (skipped : Nat) (k : UInt8) (b : α) : α := if k = 0 then a else b
+
+/-- In `IO`: its world parameter is `void`, which a call passes `◾`. -/
+@[noinline] def report (n : Nat) : IO Unit := IO.println s!"report {n}"
+
+/-- Uses none of its parameters: its `_redArg` form takes a single `void` one. -/
+@[noinline] def emptyA {α : Type} : Array α := #[]
+
 /-- A scalar parameter: its closure form is `bump._boxed`. -/
 def bump (x : UInt8) : UInt8 := x + 1
 
