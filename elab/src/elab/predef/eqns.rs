@@ -290,9 +290,9 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
-            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            self.add_realized_const(owner, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         } else {
-            self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
+            self.realize_unfold_eqn(owner, name, lparams, ty, rfl)?;
         }
         Ok(Some(name))
     }
