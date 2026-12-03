@@ -126,14 +126,20 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
-        let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
-            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n));
+        let realizes = !self.contains_on_branch(n);
         if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
             }
         }
         realizes
+    }
+
+    /// Lean's `Environment.contains n` (`skipRealize := true`): `n` is a constant of this branch, not one an earlier
+    /// declaration's asynchronous proof realized only there (the command's frontend linters see those).
+    pub(in crate::elab) fn contains_on_branch(&self, n: Name) -> bool {
+        self.m.find(n).is_some() && !self.dropped_realized.contains(&n)
+            && !(self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
     }
 
     /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context

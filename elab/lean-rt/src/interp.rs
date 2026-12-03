@@ -3057,8 +3057,8 @@ mod tests {
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut owner = Rt::new(TestHost);
-        let promise = unsafe { Obj::from_raw(crate::tasks::new_promise(&mut owner)) };
-        let task = unsafe { PublishedObj::new(Ref::from_raw(*cell_val(promise.borrow().raw())).to_owned()) };
+        let promise = crate::tasks::new_promise(&mut owner);
+        let task = unsafe { PublishedObj::new(promise.borrow().task().to_owned()) };
         let (ready, waiting) = channel();
         let worker = std::thread::spawn(move || {
             let mut foreign = Rt::new(TestHost);
@@ -3071,17 +3071,17 @@ mod tests {
         });
         waiting.recv_timeout(Duration::from_secs(2)).unwrap();
         std::thread::sleep(Duration::from_millis(20));
-        crate::tasks::resolve(&mut owner, promise.borrow().raw(), bx(41)).unwrap();
+        crate::tasks::resolve(&mut owner, promise.borrow(), Obj::scalar(41)).unwrap();
         worker.join().unwrap();
 
-        let promise = unsafe { Obj::from_raw(crate::tasks::new_promise(&mut owner)) };
-        let task = unsafe { Ref::from_raw(*cell_val(promise.borrow().raw())).to_owned() };
+        let promise = crate::tasks::new_promise(&mut owner);
+        let task = promise.borrow().task().to_owned();
         let promise = unsafe { PublishedObj::new(promise) };
         let worker = std::thread::spawn(move || {
             let mut foreign = Rt::new(TestHost);
             let promise = promise.into_obj();
             std::thread::sleep(Duration::from_millis(20));
-            crate::tasks::resolve(&mut foreign, promise.borrow().raw(), bx(42)).unwrap();
+            crate::tasks::resolve(&mut foreign, promise.borrow(), Obj::scalar(42)).unwrap();
         });
         let result = (crate::tasks::io_wait().imp)(&mut owner, &[0, task.into_raw() as u64, 0]).unwrap() as O;
         assert_eq!(unsafe { ctor_get(result, 0) }, bx(42));
@@ -3092,8 +3092,8 @@ mod tests {
     #[test]
     fn local_unresolved_promise_reports_deadlock() {
         let mut rt = Rt::new(TestHost);
-        let promise = unsafe { Obj::from_raw(crate::tasks::new_promise(&mut rt)) };
-        let task = unsafe { Ref::from_raw(*cell_val(promise.borrow().raw())).to_owned() };
+        let promise = crate::tasks::new_promise(&mut rt);
+        let task = promise.borrow().task().to_owned();
         let error = (crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap_err();
         assert!(error.0.contains("waiting on something no running task"), "{}", error.0);
     }
@@ -3130,9 +3130,9 @@ mod tests {
         use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
 
         extern "C" fn signal(handle: *mut uv_handle_t) {
-            let promise = unsafe { Obj::from_raw(uv_handle_get_data(handle).cast()) };
+            let promise: Obj<crate::tasks::Promise> = unsafe { Obj::from_raw(uv_handle_get_data(handle).cast()).cast() };
             uv::close(handle);
-            uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow().raw(), bx(41)));
+            uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow(), Obj::scalar(41)));
         }
 
         fn delay(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
@@ -3146,7 +3146,7 @@ mod tests {
         rt.prim("delay_timer_result", delay, Own::Decl);
         let f = named(&mut rt, "delay_timer_result");
         rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None).into());
-        let promise = new_promise(&mut rt);
+        let promise = new_promise(&mut rt).into_raw();
         let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
         let closure = unsafe { alloc_closure(f as usize, 2, 0) };
         let task = (io_map_task().imp)(&mut rt, &[0, 0, closure as u64, source, bx(0) as u64, 1, 0]).unwrap();
