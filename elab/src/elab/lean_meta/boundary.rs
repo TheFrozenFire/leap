@@ -2969,44 +2969,44 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(bx(0))
 }
 
-/// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` and the Meta context and state: the elaborator's
-/// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
-/// as the native tactics' are, applied to what it closes over.
-fn mk_aux_theorem_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter_independent(rt, a[5] as O, a[6] as O, a[7] as O)?;
-    let ty = entered_try!(rt, a[6] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[0] as O).cast() }));
-    let value = entered_try!(rt, a[6] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[1] as O).cast() }));
-    let kind = match a[3] as O {
-        k if is_scalar(k) => "_proof".to_string(),
-        k => {
-            let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
+/// `mkAuxTheorem type value zetaDelta kind? cache` in the caller's `MetaM` (`m`): the elaborator's auxiliary lemma of
+/// the closure of `value : type`, named, made private or public and taken from the module's cache as the native
+/// tactics' are, applied to what it closes over.
+fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value: Ref<'_, lean::Expr>, zeta: bool, kind: Ref<'_, Opt<lean::Name>>, cache: bool, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    let old = enter_independent(rt, m.ctx.raw(), m.sref.raw(), m.cctx.raw())?;
+    let ty = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, ty));
+    let value = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, value));
+    let kind = match kind.get() {
+        None => "_proof".to_string(),
+        Some(k) => {
+            let n = super::syntax::native_name_ref(&mut rt.host, k);
             rt.elab().m.st_ref().names.display(n).to_string()
         }
     };
-    entered_try!(rt, a[6] as O, old, decl_ngen_from_core(&mut rt.host, a[8] as O));
-    let env = unsafe { ctor_get(*cell_val(a[8] as O), 0) };
+    entered_try!(rt, m.sref.raw(), old, decl_ngen_from_core(&mut rt.host, m.csref.raw()));
+    let env = m.csref.get_owned().borrow().env().raw();
     // Marked in the caller's environment, after what it went back from left (`for_core_state`).
-    let (r, before) = entered_try!(rt, a[6] as O, old, for_core_state(rt, a[8] as O, |rt| {
+    let (r, before) = entered_try!(rt, m.sref.raw(), old, for_core_state(rt, m.csref.raw(), |rt| {
         let e = rt.elab();
         let before = e.aux_decls.len();
         let exporting = e.replace_exporting(super::env::exporting(env));
         let base = e.aux_name_base;
-        let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
+        let r = e.mk_aux_theorem_kind(ty, value, zeta, &kind, base, cache);
         e.set_exporting(exporting);
         (r, before)
     }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
-    decl_ngen_to_core(rt, a[8] as O)?;
-    super::env::added_constants(rt, &names, a[8] as O);
+    decl_ngen_to_core(rt, m.csref.raw())?;
+    super::env::added_constants(rt, &names, m.csref.raw());
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[6] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
-    leave(rt, a[6] as O, old, &[r])?;
-    ok(expr(&mut rt.host, r).into_raw())
+    leave(rt, m.sref.raw(), old, &[r])?;
+    Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
 /// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher the native elaborator made in a
@@ -3704,8 +3704,10 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` in `MetaM`.
-    fn mk_aux_theorem[C: Core](rt: H<C>, ty: Obj, value: Obj, zeta: u8, kind: Obj, cache: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[ty.borrow().raw() as u64, value.borrow().raw() as u64, zeta as u64, kind.borrow().raw() as u64, cache as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_aux_theorem_in)
+    fn mk_aux_theorem[C: Core](rt: H<C>) for lean_rt::overrides::MetaMkAuxTheorem => (ty, value, zeta, kind, cache, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((ty, value, zeta, kind, cache, ctx, sref, cctx, csref, w)); }
+        mk_aux_theorem_of(rt, ty.borrow(), value.borrow(), zeta, kind.borrow(), cache, m)
     }
 }
 
@@ -3776,7 +3778,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault", synthesize_using_default::<C>()),
         ("Lean.Elab.Term.logUnassignedUsingErrorInfos", log_unassigned_using_error_infos::<C>()),
         ("Lean.Elab.Term.logUnassignedLevelMVarsUsingErrorInfos", log_unassigned_levels::<C>()),
-        ("Lean.Meta.mkAuxTheorem", mk_aux_theorem::<C>()),
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
@@ -3806,6 +3807,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::MetaWhnfEasyCases>(whnf_easy_cases::<C>);
     rt.over_sig::<lean_rt::overrides::MetaMkLambdaFVars>(mk_lambda_fvars::<C>);
     rt.over_sig::<lean_rt::overrides::MetaMkForallFVars>(mk_forall_fvars::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaMkAuxTheorem>(mk_aux_theorem::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }

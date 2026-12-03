@@ -154,3 +154,7 @@ Leap.nativeParser as native_parser
 Lean.Parser.parserAliasesRef as parser_aliases_ref
 Leap.parserAliasEntries as parser_alias_entries
 Leap.applyParserAlias as apply_parser_alias
+Leap.matchEqnsOf as match_eqns_of
+Leap.keyedConfigOf as keyed_config_of
+Leap.frameOptionsOf as frame_options_of
+Lean.Compiler.getInlineAttribute? as get_inline_attribute
