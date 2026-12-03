@@ -4205,8 +4205,9 @@ pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R
 pub(crate) fn ir_head<C: Core>(rt: &mut Rt<H<C>>, definer: Name, f: Name, via: bool) -> R<Option<(String, Option<String>)>> {
     let name = lean_name(&mut rt.host, f);
     if let Some(d) = build_ir_decl(rt, name).map(State::retain) {
-        let sig = lean_rt::calls::ir_sig(rt, d.ref_handle())?.borrow().as_str().to_owned();
-        let via = if via { lean_rt::calls::ir_via(rt, d.ref_handle().to_owned())?.borrow().get().map(|v| v.as_str().to_owned()) } else { None };
+        let d = d.ref_handle().downcast::<lean_rt::views::IrDecl>().map_err(lean_rt::interp::Trap)?;
+        let sig = lean_rt::calls::ir_sig(rt, d)?.borrow().as_str().to_owned();
+        let via = if via { lean_rt::calls::ir_via(rt, d.to_owned())?.borrow().get().map(|v| v.as_str().to_owned()) } else { None };
         return Ok(Some((sig, via)));
     }
     let text = rt.elab().m.st_ref().names.display(definer).to_string();

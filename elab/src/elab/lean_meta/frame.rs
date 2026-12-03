@@ -2,7 +2,7 @@
 //! (`Leap.FrameSpec`, from which Lean makes its Core, Meta, Term and Command contexts and states), and one account of
 //! what the run leaves (`Leap.Out`).
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{handles, state, syntax, MetaHost};
+use super::{state, syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
@@ -164,14 +164,8 @@ pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>, names: &[crate::name::Na
     Obj::list_of(names.into_iter().rev())
 }
 
-pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crate::name::Name> {
-    let mut names = Vec::new();
-    while !is_scalar(list) {
-        unsafe {
-            names.push(syntax::native_name(&mut rt.host, ctor_get(list, 0)));
-            list = ctor_get(list, 1);
-        }
-    }
+pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, list: Ref<'_, List<lean::Name>>) -> Vec<crate::name::Name> {
+    let mut names: Vec<_> = list.iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
     names.reverse();
     names
 }

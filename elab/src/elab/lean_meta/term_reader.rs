@@ -84,7 +84,7 @@ pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::TermSa
     result.decl_name = decl_name(&mut rt.host, ctx.decl_name());
     result.opens = Rc::new(open_decls(&mut rt.host, ctx.open_decls()));
     result.reader = TermReader::from_lean(ctx.macro_stack(), ctx.fixed_term_elabs());
-    result.level_names = frame::decode_levels(rt, ctx.level_names().raw());
+    result.level_names = frame::decode_levels(rt, ctx.level_names());
     result.err_to_sorry = ctx.err_to_sorry();
     Ok(Rc::new(result))
 }
