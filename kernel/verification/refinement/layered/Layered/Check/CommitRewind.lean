@@ -528,7 +528,65 @@ theorem mutual_definition_block_depClosed {inp inp' : parse.Input}
   exact declared_of_rows hE2.table (by rw [hfr]) hn
     (foldl_update_isSome (fun q : env.Decl × U32 => q.1.name) (fun q => q.1) decls.val (declared_rows hE.table hn))
 
+/-- `Input::submit` keeps the dependency table in use closed and keeps its marks below any bound: it leaves
+the tables, the expressions and the views, may only empty the owner table, and keeps every declared
+constant. -/
+theorem submit_depClosed
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      (back : Option (storage.Base α) → storage.Base α),
+      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
+      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
+    {inp inp' : parse.Input} {store_budget : Usize}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : Leap.Refinement.Levels.LevelArenaWF inp.t.u.levels)
+    (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env) (hdc : DepClosed inp)
+    (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
+    DepClosed inp' ∧ ∀ N, MarksBelow inp N → MarksBelow inp' N := by
+  obtain ⟨-, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
+    submit_dep_frame hMapErrOk hArcGetMut hok hlw hinst hnt h
+  have hfn : arenaCell inp'.t.scope.nodes = arenaCell inp.t.scope.nodes := funext hcells
+  have hD : ∀ n, Declared inp n → Declared inp' n := fun n ⟨d, hd⟩ => ⟨d, hdecl n d hd⟩
+  have hmarks : ∀ u, DepMarked inp' u → DepMarked inp u := by
+    intro u hu
+    unfold DepMarked at hu ⊢
+    rw [hrd] at hu
+    cases hr : inp.recording_deps with
+    | true =>
+      simp only [hr, ↓reduceIte] at hu ⊢
+      rcases hown with hown | hown
+      · rw [hown] at hu
+        exact hu
+      · obtain ⟨o, ho, -⟩ := hu
+        rw [hown] at ho
+        cases ho
+    | false =>
+      simp only [hr, Bool.false_eq_true, ↓reduceIte] at hu ⊢
+      rw [hdeps] at hu
+      exact hu
+  refine ⟨?_, fun N hmb u hu => hmb u (hmarks u hu)⟩
+  unfold DepClosed at hdc ⊢
+  rw [hrd, hfn, hdeps]
+  cases hr : inp.recording_deps with
+  | true =>
+    simp only [hr, ↓reduceIte] at hdc ⊢
+    rcases hown with hown | hown
+    · rw [hown]
+      exact ⟨fun u x hm hx => ⟨fun n hn => hD n ((hdc.1 u x hm hx).1 n hn), (hdc.1 u x hm hx).2⟩, hdc.2⟩
+    · refine ⟨fun u x hm _ => ?_, fun u hm => ?_⟩
+      · obtain ⟨o, ho, -⟩ := hm
+        rw [hown] at ho
+        cases ho
+      · obtain ⟨o, ho, -⟩ := hm
+        rw [hown] at ho
+        cases ho
+  | false =>
+    simp only [hr, Bool.false_eq_true, ↓reduceIte] at hdc ⊢
+    exact ⟨fun u x hm hx => (hdc.1 u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => hD n (h1 n hn), h2⟩, hdc.2⟩
+
 #print axioms terms_rewind_nodes_ok
+#print axioms submit_depClosed
 #print axioms mutual_definition_block_depClosed
 #print axioms commit_inner_frame
 #print axioms commit_rewind_ok
