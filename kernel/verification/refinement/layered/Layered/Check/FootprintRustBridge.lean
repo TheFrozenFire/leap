@@ -3307,7 +3307,7 @@ theorem rust_sorryAx_def_footprint_witness
           List.nil List.nodup_nil .nil (fun _ => none) eProp v' ∧
         (R.E'[.nil] ⊢ T' : .sort uDef) ∧
         (R.E'[.nil] ⊢ v' : T') ∧
-        PreBodyAtPred S₁₂.toRawState R.ι R.B R.B' nmDef dDef eProp List.nodup_nil uDef T' v') ∧
+        PreBodyAtPred rawTr R.ι R.B R.B' nmDef dDef eProp List.nodup_nil uDef T' v') ∧
       (∃ (_m' : Env.Model.{0} R.E'),
         R.E'.Con ∧ ¬ ∃ e : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e : Expr.falseTy) := by
   intro occSorry occDef Keep dDef

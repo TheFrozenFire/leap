@@ -39,6 +39,9 @@ import Layered.Check.InductiveSoundness
 import Layered.Check.InstallUninterpreted
 import Layered.Check.InternName
 import Layered.Check.M2EnvJournaled
+import Layered.Check.M4Artifacts
+import Layered.Check.M4Framing
+import Layered.Check.M4Views
 import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
 import Layered.Check.NameScoping
