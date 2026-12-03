@@ -910,7 +910,7 @@ noncomputable def input_new_seed
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew
+    simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -965,7 +965,7 @@ noncomputable def input_new_restrictedSeed
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew
+    simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -1653,7 +1653,7 @@ theorem rust_sorryAx_def_footprint_witness
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-    simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew
+    simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
     obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -1726,7 +1726,7 @@ theorem rust_sorryAx_def_footprint_witness
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
-      simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew
+      simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -1770,7 +1770,7 @@ theorem rust_sorryAx_def_footprint_witness
         unfold storage.Base.new at hb
         cases Result.ok_injective hb
         exact ⟨⟨rfl, rfl, by simp [arenaLen, alloc.vec.Vec.new]⟩, rfl⟩
-      obtain ⟨_, _, hln1, _, _⟩ := arena_push_spec hwn0.1 (by rw [hwn0.2]; omega) ha1
+      obtain ⟨_, _, hln1, _, _⟩ := arena_push_spec hwn0.1 (by rw [hwn0.2]; scalar_tac) ha1
       rw [hwn0.2] at hln1; exact hln1
     have hnlt : n.val < arenaLen inp₀.env.names := arenaCell_some_lt hE0.namesWF h0len
     have hn0 : n.val = 0 := by omega
