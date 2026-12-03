@@ -5647,7 +5647,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         | "Lean.auxRecExt" | "Lean.noConfusionExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
         | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt"
-        | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt" | "Lean.Elab.WF.eqnInfoExt"
+        | "Lean.Meta.completionBlackListExt" | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt" | "Lean.Elab.WF.eqnInfoExt"
         | "Lean.Elab.PartialFixpoint.eqnInfoExt");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
@@ -5736,7 +5736,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
             for k in 0..unsafe { array_size(entries) } {
                 let entry = unsafe { array_get(entries, k) };
                 let tag = matches!(name.as_str(), "Lean.auxRecExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
-                    | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt");
+                    | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt"
+                    | "Lean.Meta.completionBlackListExt");
                 let decl = if tag { entry } else { unsafe { ctor_get(entry, 0) } };
                 let decl = native_name(&mut rt.host, decl);
                 if rt.elab().m.is_hidden(decl) { continue; }

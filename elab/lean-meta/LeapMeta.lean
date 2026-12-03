@@ -2892,7 +2892,8 @@ def decodedExtensions : IO (Array Name) := do
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, reducibilityCoreExt.name,
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name, auxParentProjInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
-      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
+      sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, Meta.completionBlackListExt.name,
+      classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
@@ -3193,6 +3194,7 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 10 => matchPatternAttr.ext.name
     | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
     | 13 => Meta.coeDeclAttr.ext.name
+    | 14 => Meta.completionBlackListExt.name
     | _ => Meta.recExt.name
   return #[recordEntry ext n]
 
@@ -3334,7 +3336,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, PartialFixpoint.eqnInfoExt.name, declRangeExt.name,
+      Meta.completionBlackListExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name, PartialFixpoint.eqnInfoExt.name, declRangeExt.name,
       indirectModUseExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
@@ -3640,7 +3642,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
   for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive"),
-      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike")] do
+      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike"),
+      (Meta.completionBlackListExt.name, "completionBlackList")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
@@ -5292,6 +5295,7 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   if m.tagged auxRecExt.name n || n == ``Eq.ndrec || n == ``Eq.ndrec_symm || n == ``Eq.ndrecOn then
     emit [("auxRecursor", j)]
   if m.tagged Meta.matcherLikeExt.name n then emit [("matcherLike", j)]
+  if m.tagged Meta.completionBlackListExt.name n then emit [("completionBlackList", j)]
   if m.tagged `Lean.metaExt n then emit [("meta", j)]
   if m.tagged noncomputableExt.name n then emit [("noncomputable", j)]
   if m.tagged matchPatternAttr.ext.name n then emit [("matchPattern", j)]
