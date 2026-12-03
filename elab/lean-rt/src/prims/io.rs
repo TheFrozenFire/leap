@@ -465,6 +465,41 @@ macro_rules! c_str {
     };
 }
 
+/// `s` as a file-system path, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
+fn fs_path(s: Ref<'_>) -> Result<&std::path::Path, R<Obj>> {
+    let text = s.str();
+    if text.as_bytes().contains(&0) { Err(fail(embedded_nul_error(s))) } else { Ok(std::path::Path::new(text)) }
+}
+macro_rules! fs_path {
+    ($s:expr) => {
+        match fs_path($s) {
+            Ok(p) => p,
+            Err(e) => return e,
+        }
+    };
+}
+/// The `errno` value of `e`.
+fn os_code(e: &std::io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(libc::EIO)
+}
+/// Success, or the error of `r`'s `errno` (as `decode_io_error` gives it) about `file`.
+fn io_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
+    match r {
+        Ok(()) => unit(),
+        Err(e) => fail(io_error(os_code(&e), file)),
+    }
+}
+/// Success, or the error of `r`'s `errno` (as `decode_uv_error` gives it) about `file`.
+fn uv_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
+    match r {
+        Ok(()) => unit(),
+        Err(e) => {
+            let e = os_code(&e);
+            fail(uv_error(-e, e, file))
+        }
+    }
+}
+
 // Handles.
 
 fn wrap(h: Handle) -> O {
@@ -745,17 +780,16 @@ crate::prim! {
 crate::prim! {
     /// `IO.Prim.setAccessRights (path : @&) (mode : UInt32)`.
     pub(crate) fn chmod(rt, path: Ref, mode: u32, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::chmod(p.as_ptr(), mode) }, Some(path))
+        use std::os::unix::fs::PermissionsExt;
+        io_status(std::fs::set_permissions(fs_path!(path), std::fs::Permissions::from_mode(mode)), Some(path))
     }
 }
 crate::prim! {
     /// `IO.FS.realPath (path)`: the canonical path, or "no such file" with no details.
     pub(crate) fn real_path(rt, path: Obj, _w: Erased) -> Obj {
         observe(rt, |o| { o.real.insert(absolute(path.borrow().str())); });
-        let p = c_str!(path.borrow());
-        let r = unsafe { libc::realpath(p.as_ptr(), std::ptr::null_mut()) };
-        if r.is_null() {
+        let r = std::fs::canonicalize(fs_path!(path.borrow()));
+        let Ok(r) = r else {
             unsafe {
                 let e = alloc_ctor(Kind::NoFileOrDirectory as u8, 2, 4);
                 ctor_set(e, 0, path.into_raw());
@@ -763,76 +797,52 @@ crate::prim! {
                 *(ctor_scalar(e, 2, 0) as *mut u32) = libc::ENOENT as u32;
                 return fail(e);
             }
-        }
-        let s = mk_string_from_bytes(unsafe { CStr::from_ptr(r) }.to_bytes());
-        unsafe { libc::free(r as *mut libc::c_void) };
-        ok(s)
+        };
+        ok(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(r.as_os_str())))
     }
 }
 crate::prim! {
     /// `System.FilePath.readDir (path : @&)`: `IO.FS.DirEntry` { root, fileName } of every entry but `.` and `..`.
     pub(crate) fn read_dir(rt, path: Ref, _w: Erased) -> Obj {
         observe(rt, |o| { o.listed.insert(absolute(path.str())); });
-        let p = c_str!(path);
-        let dp = unsafe { libc::opendir(p.as_ptr()) };
-        if dp.is_null() {
-            return os_fail(Some(path));
-        }
-        let mut entries = Vec::new();
-        loop {
-            let e = unsafe { libc::readdir(dp) };
-            if e.is_null() {
-                break;
-            }
-            let name = unsafe { CStr::from_ptr((*e).d_name.as_ptr()) }.to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            unsafe {
-                let entry = alloc_ctor(0, 2, 0);
-                ctor_set(entry, 0, path.to_owned().into_raw());
-                ctor_set(entry, 1, mk_string_from_bytes(name));
-                entries.push(entry);
-            }
-        }
-        unsafe { libc::closedir(dp) };
-        ok(super::array::mk_array(&entries))
+        let dir = match std::fs::read_dir(fs_path!(path)) {
+            Ok(dir) => dir,
+            Err(e) => return fail(io_error(os_code(&e), Some(path))),
+        };
+        // The entries `readdir` gives until its first failure, `.` and `..` left out.
+        let entries = dir.map_while(Result::ok).map(|e| {
+            let name = super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()));
+            Obj::ctor(0, [path.to_owned(), name.erase()], 0)
+        });
+        ok(Obj::<crate::view::Array<Any>>::array_of(entries).into_raw())
     }
 }
 /// `IO.FS.SystemTime` { sec : Int, nsec : UInt32 }.
-fn system_time(sec: i64, nsec: i64) -> O {
-    unsafe {
-        let t = alloc_ctor(0, 1, 4);
-        ctor_set(t, 0, super::num::mk_int_i64(sec));
-        *(ctor_scalar(t, 1, 0) as *mut u32) = nsec as u32;
-        t
-    }
+fn system_time(sec: i64, nsec: i64) -> Obj {
+    let mut t = Obj::ctor(0, [Obj::<crate::containers::Int>::of_i64(sec).erase()], 4);
+    t.set_scalar_field(1, 0, nsec as u32);
+    t
 }
 /// `IO.FS.Metadata` { accessed, modified : SystemTime; byteSize, numLinks : UInt64; type : FileType } of `path`,
 /// following a final symbolic link or not.
 fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
-    let p = c_str!(path);
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    let r = unsafe { if follow { libc::stat(p.as_ptr(), &mut st) } else { libc::lstat(p.as_ptr(), &mut st) } };
-    if r != 0 {
-        let e = errno();
-        return fail(uv_error(-e, e, Some(path)));
-    }
-    let ty = match st.st_mode & libc::S_IFMT {
-        libc::S_IFDIR => 0,
-        libc::S_IFREG => 1,
-        libc::S_IFLNK => 2,
-        _ => 3,
+    use std::os::unix::fs::MetadataExt;
+    let p = fs_path!(path);
+    let st = match if follow { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) } {
+        Ok(st) => st,
+        Err(e) => {
+            let e = os_code(&e);
+            return fail(uv_error(-e, e, Some(path)));
+        }
     };
-    unsafe {
-        let md = alloc_ctor(0, 2, 17);
-        ctor_set(md, 0, system_time(st.st_atime, st.st_atime_nsec));
-        ctor_set(md, 1, system_time(st.st_mtime, st.st_mtime_nsec));
-        *(ctor_scalar(md, 2, 0) as *mut u64) = st.st_size as u64;
-        *(ctor_scalar(md, 2, 8) as *mut u64) = st.st_nlink as u64;
-        *ctor_scalar(md, 2, 16) = ty;
-        ok(md)
-    }
+    let t = st.file_type();
+    let ty: u8 = if t.is_dir() { 0 } else if t.is_file() { 1 } else if t.is_symlink() { 2 } else { 3 };
+    let times = [system_time(st.atime(), st.atime_nsec()), system_time(st.mtime(), st.mtime_nsec())];
+    let mut md = Obj::ctor(0, times, 17);
+    md.set_scalar_field(2, 0, st.size());
+    md.set_scalar_field(2, 8, st.nlink());
+    md.set_scalar_field(2, 16, ty);
+    ok(md.into_raw())
 }
 crate::prim! {
     /// `System.FilePath.metadata (path : @&)`.
@@ -850,47 +860,31 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn create_dir(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::mkdir(p.as_ptr(), 0o777) }, Some(path))
+        io_status(std::fs::create_dir(fs_path!(path)), Some(path))
     }
 }
 crate::prim! {
     pub(crate) fn remove_dir(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::rmdir(p.as_ptr()) }, Some(path))
+        io_status(std::fs::remove_dir(fs_path!(path)), Some(path))
     }
 }
 crate::prim! {
     /// `IO.FS.rename (old new : @&)`.
     pub(crate) fn rename(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
-        let (f, t) = (c_str!(from), c_str!(to));
-        if unsafe { libc::rename(f.as_ptr(), t.as_ptr()) } == 0 {
-            return unit();
-        }
-        let e = errno();
-        let both = unsafe { Obj::from_raw(mk_string(&format!("{} and/or {}", from.str(), to.str()))) };
-        fail(io_error(e, Some(both.borrow())))
+        let Err(e) = std::fs::rename(fs_path!(from), fs_path!(to)) else { return unit() };
+        let both = Obj::string(&format!("{} and/or {}", from.str(), to.str()));
+        fail(io_error(os_code(&e), Some(both.borrow())))
     }
 }
 crate::prim! {
     /// `IO.FS.hardLink (orig link : @&)`.
     pub(crate) fn hard_link(rt, orig: Ref, link: Ref, _w: Erased) -> Obj {
-        let (o, l) = (c_str!(orig), c_str!(link));
-        if unsafe { libc::link(o.as_ptr(), l.as_ptr()) } == 0 {
-            return unit();
-        }
-        let e = errno();
-        fail(uv_error(-e, e, Some(orig)))
+        uv_status(std::fs::hard_link(fs_path!(orig), fs_path!(link)), Some(orig))
     }
 }
 crate::prim! {
     pub(crate) fn remove_file(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        if unsafe { libc::unlink(p.as_ptr()) } == 0 {
-            return unit();
-        }
-        let e = errno();
-        fail(uv_error(-e, e, Some(path)))
+        uv_status(std::fs::remove_file(fs_path!(path)), Some(path))
     }
 }
 /// `uv_os_tmpdir` joined with libuv's pattern for temporary names: `$TMPDIR/tmp.XXXXXX`, or under `TMP`, `TEMP`,
@@ -964,19 +958,17 @@ crate::prim! {
 crate::prim! {
     /// `IO.Process.setCurrentDir (path : @&)`.
     pub(crate) fn set_current_dir(rt, path: Ref, _w: Erased) -> Obj {
-        let p = c_str!(path);
-        status(unsafe { libc::chdir(p.as_ptr()) }, Some(path))
+        io_status(std::env::set_current_dir(fs_path!(path)), Some(path))
     }
 }
 crate::prim! {
     pub(crate) fn get_env(rt, name: Ref, _w: Erased) -> Obj {
-        let n = unsafe { str_bytes(name.raw()) };
-        if n.contains(&0) {
+        if name.str().as_bytes().contains(&0) {
             return Ok(Obj::scalar(0));
         }
         observe(rt, |o| { o.env.insert(name.str().to_owned()); });
         match std::env::var_os(name.str()) {
-            Some(v) => Ok(unsafe { Obj::from_raw(some(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())))) }),
+            Some(v) => Ok(Obj::<crate::view::Opt<Any>>::some(super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())).erase()).erase()),
             None => Ok(Obj::scalar(0)),
         }
     }
