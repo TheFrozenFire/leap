@@ -2840,9 +2840,10 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
-    for &(r, ref val) in &saved.refs {
-        inc(val.0);
-        let _ = lean_rt::prims::sys::ref_set(rt, r, val.0);
+    // A native restore replaces the references' values: Lean code has taken none of them (`ref_set`'s protocol on a
+    // shared reference), so each is swapped whole, its previous value released.
+    for (r, val) in &saved.refs {
+        let _ = lean_rt::prims::sys::swap_ref(rt, *r, val.clone().into_obj());
     }
 }
 
