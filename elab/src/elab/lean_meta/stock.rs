@@ -59,6 +59,7 @@ pub(crate) fn ir_uses<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ir: Ref<'_, lean
     for pair in ir.entries().iter() {
         if native_name_ref(&mut rt.host, pair.fst()) != decl_map { continue; }
         for d in pair.snd().iter() {
+            let d = d.downcast::<lean_rt::views::IrDecl>().map_err(lean_rt::interp::Trap)?;
             let called = lean_rt::calls::ir_uses(rt, env, d.to_owned())?;
             uses.extend(name_array(&mut rt.host, called.borrow()).into_iter().filter(|&n| seen.insert(n)));
         }

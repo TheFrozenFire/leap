@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, Nat};
+use lean_rt::view::{Array, Nat, Opt};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -456,32 +456,30 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
 fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
+    // SAFETY: the `Meta.Context` Lean code passed, borrowed for the call.
+    let mctx = unsafe { Ref::from_raw(meta_ctx).cast::<lean::MetaContext>() };
     let mut zeta_set = rustc_hash::FxHashSet::default();
-    if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
-        inc(meta_ctx);
-        let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
+    if !mctx.zeta_delta_set().is_scalar() {
+        let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
         let here: rustc_hash::FxHashSet<u32> = {
             let m = &rt.elab().m;
             m.ctx_fvars(m.lctx()).into_iter().collect()
         };
-        for &id in objs(ids).iter() {
+        for id in ids.borrow().iter() {
             // An `FVarId` is its unboxed name.
-            let key = lean_rt::name::NameKey(id);
+            let key = lean_rt::name::NameKey(id.raw());
             // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
             let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
             match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
                 Some(x) => { zeta_set.insert(x); }
-                None => { dec(ids); return trap("a zetaDeltaSet variable the engine does not know"); }
+                None => return trap("a zetaDeltaSet variable the engine does not know"),
             }
         }
-        dec(ids);
     }
-    let (track, univ_approx, in_tc) = unsafe {
-        (*ctor_scalar(meta_ctx, MCTX_OBJS, 0) != 0, *ctor_scalar(meta_ctx, MCTX_OBJS, 1) != 0, *ctor_scalar(meta_ctx, MCTX_OBJS, 2) != 0)
-    };
-    let custom = unsafe { ctor_get(meta_ctx, MCTX_CUSTOM_CAN_UNFOLD) };
-    let can_unfold: Option<crate::meta::CanUnfold> = (!is_scalar(custom)).then(|| {
-        let (p, cfg) = unsafe { (ctor_get(custom, 0) as usize, ctor_get(ctor_get(meta_ctx, MCTX_CONFIG), 0) as usize) };
+    let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
+    let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
+        // The predicate and configuration, which the caller holds for the call, as words the closure carries.
+        let (p, cfg) = (custom.raw() as usize, mctx.keyed_config().config().raw() as usize);
         let (core_ctx, cs_ref) = (core_ctx as usize, cs_ref as usize);
         let el = rt.elab();
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
@@ -594,11 +592,12 @@ macro_rules! entered_try {
 }
 
 fn sync_context<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<()> {
+    // SAFETY: the `Meta.Context` Lean code passed, borrowed for the call.
+    let mctx = unsafe { Ref::from_raw(meta_ctx).cast::<lean::MetaContext>() };
     // The metavariable context first: the local context's types mention its metavariables.
-    let st = unsafe { *cell_val(ms_ref) };
-    state::sync(rt, unsafe { ctor_get(st, 0) })?;
-    let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
-    let c = state::to_ctx(rt, unsafe { Ref::from_raw(lctx) })?;
+    let st = lent_cell::<lean::MetaState>(ms_ref).get_owned();
+    state::sync(rt, st.borrow().mctx().raw())?;
+    let c = state::to_ctx(rt, mctx.lctx().erase())?;
     rt.elab().m.set_lctx(c);
     Ok(())
 }
@@ -1122,14 +1121,13 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// Whether the free variable `id` is in the caller's `zetaDeltaSet` (all borrowed).
 fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> {
-    if is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
+    // SAFETY: the `Meta.Context` and the free variable's id Lean code passed, borrowed.
+    let (mctx, id) = unsafe { (Ref::from_raw(meta_ctx).cast::<lean::MetaContext>(), Ref::from_raw(id)) };
+    if mctx.zeta_delta_set().is_scalar() {
         return Ok(false);
     }
-    inc(meta_ctx);
-    let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(id)) });
-    dec(ids);
-    Ok(found)
+    let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
+    Ok(ids.borrow().iter().any(|x| lean_rt::name::name_eq(x.erase(), id)))
 }
 
 /// Lean's `addZetaDeltaFVarId` on the Meta state reference `ms_ref` (borrowed; `id` borrowed).
@@ -1739,36 +1737,31 @@ pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Exp
     }
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
-pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let f = a[0] as O;
+/// `Expr.replaceImpl f e`: replace subterms where `f` gives a replacement, top-down.
+fn replace_of<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
     // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
-    if let Some(e) = handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })? {
+    if let Some(x) = handles::known_expr(&mut rt.host, e.erase())? {
         let mut memo = rustc_hash::FxHashMap::default();
-        if let Some(r) = replace_go(rt, f, e, &mut memo)? {
+        if let Some(r) = replace_go(rt, f, x, &mut memo)? {
             // Nothing replaced: the term itself, as Lean's `replace` gives it back (`update*` keeps what did not
             // change), which `ptrEq` tells apart from a copy.
-            if r == e {
-                let input = a[1] as O;
-                inc(input);
-                return Ok(input as u64);
+            if r == x {
+                return Ok(e.to_owned());
             }
-            return Ok(expr(&mut rt.host, r).into_raw() as u64);
+            return Ok(lean_expr(&mut rt.host, r));
         }
     }
-    Ok(terms::replace_with(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() })?.into_raw() as u64)
+    terms::replace_with(rt, e, f)
 }
 /// `None` when a replacement mentions variables the engine does not know yet.
-fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
+fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
     if let Some(&r) = memo.get(&e) {
         return Ok(Some(r));
     }
-    let h = expr(&mut rt.host, e).into_raw();
-    inc(f);
-    let r = rt.apply(f, &[h])?;
-    let out = if !is_scalar(r) {
-        let v = handles::known_expr(&mut rt.host, unsafe { Ref::from_raw(r) }.field(0))?;
-        dec(r);
-        match v {
+    let h = expr(&mut rt.host, e);
+    let r: Obj<Opt<lean::Expr>> = rt.apply_obj(f.to_owned(), [h])?;
+    let out = if let Some(v) = r.borrow().get() {
+        match handles::known_expr(&mut rt.host, v.erase())? {
             Some(v) => v,
             None => return Ok(None),
         }
@@ -1806,72 +1799,29 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::
     Ok(Some(out))
 }
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
-pub(super) fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let p = a[0] as O;
+/// `Expr.findImpl? p e`, or `findExtImpl? p e` when `ext` (`p` gives a `FindStep`: `found` 0, `visit` 1, `done` 2):
+/// the first subterm `p` accepts, in Lean's order.
+fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: bool) -> R<Obj<Opt<lean::Expr>>> {
     // Lean-owned expressions are searched in place; only external views use the native store.
-    if unsafe { tag(a[1] as O) } != EXTERNAL {
-        return Ok(terms::find(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() }, false)?.into_raw() as u64);
+    if !e.is_external() {
+        return terms::find(rt, e, p, ext);
     }
-    let e = to_expr(&mut rt.host, unsafe { arg(a, 1) })?;
+    let e = to_expr(&mut rt.host, e.erase())?;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
         if !seen.insert(x) {
             continue;
         }
-        let h = expr(&mut rt.host, x).into_raw();
-        inc(p);
-        inc(h);
-        if rt.apply(p, &[h])? as usize == bx(1) as usize {
-            unsafe {
-                let s = alloc_ctor(1, 1, 0);
-                ctor_set(s, 0, h);
-                return Ok(s as u64);
-            }
-        }
-        dec(h);
-        match rt.elab().m.st_ref().get(x) {
-            E::App(g, y) => todo.extend([y, g]),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
-            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
-            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+        let h = lean_expr(&mut rt.host, x);
+        let step: Obj = rt.apply_obj(p.to_owned(), [h.clone().erase()])?;
+        match (ext, step.borrow().unbox()) {
+            (false, 1) | (true, 0) => return Ok(Obj::some(h)),
+            (true, 2) => continue,
             _ => {}
         }
-    }
-    Ok(bx(0) as u64)
-}
-
-/// `findExtImpl? (p : Expr → FindStep) (e)`: the first subterm `p` finds (`found`), pre-order, not entering
-/// subterms where `p` says `done`.
-pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let p = a[0] as O;
-    // Lean-owned expressions are searched in place; only external views use the native store.
-    if unsafe { tag(a[1] as O) } != EXTERNAL {
-        return Ok(terms::find(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() }, true)?.into_raw() as u64);
-    }
-    let e = to_expr(&mut rt.host, unsafe { arg(a, 1) })?;
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut todo = vec![e];
-    while let Some(x) = todo.pop() {
-        if !seen.insert(x) {
-            continue;
-        }
-        let h = expr(&mut rt.host, x).into_raw();
-        inc(p);
-        inc(h);
-        // `FindStep.found` (0), `visit` (1), `done` (2).
-        match unbx(rt.apply(p, &[h])?) {
-            0 => unsafe {
-                let s = alloc_ctor(1, 1, 0);
-                ctor_set(s, 0, h);
-                return Ok(s as u64);
-            },
-            2 => { dec(h); continue; },
-            _ => {}
-        }
-        dec(h);
         match rt.elab().m.st_ref().get(x) {
-            E::App(mut g, y) => {
+            E::App(mut g, y) if ext => {
                 todo.push(y);
                 while let E::App(f, a) = rt.elab().m.st_ref().get(g) {
                     todo.push(a);
@@ -1879,13 +1829,14 @@ pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 todo.push(g);
             }
+            E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
             E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
             _ => {}
         }
     }
-    Ok(bx(0) as u64)
+    Ok(Obj::none())
 }
 
 /// `evalTactic (stx)` with the tactic, term, meta and core contexts and state references (all borrowed but
@@ -3281,15 +3232,15 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.findExtImpl? (p : @&) (e : @&)`.
-    pub(super) fn find_ext[C: Core](rt: H<C>, p: Ref, e: Ref) -> Obj {
-        owned(find_ext_in(rt, &[p.raw() as u64, e.raw() as u64]))
+    pub(super) fn find_ext[C: Core](rt: H<C>) for lean_rt::overrides::ExprFindExtImpl => (p, e) -> Obj<Opt<lean::Expr>> {
+        find_of(rt, p, e, true)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.findImpl? (p : @&) (e : @&)`.
-    pub(super) fn find[C: Core](rt: H<C>, p: Ref, e: Ref) -> Obj {
-        owned(find_in(rt, &[p.raw() as u64, e.raw() as u64]))
+    pub(super) fn find[C: Core](rt: H<C>) for lean_rt::overrides::ExprFindImpl => (p, e) -> Obj<Opt<lean::Expr>> {
+        find_of(rt, p, e, false)
     }
 }
 
@@ -3379,8 +3330,8 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.replaceImpl (f? : @&) (e : @&)`.
-    pub(super) fn replace[C: Core](rt: H<C>, f: Ref, e: Ref) -> Obj {
-        owned(replace_in(rt, &[f.raw() as u64, e.raw() as u64]))
+    pub(super) fn replace[C: Core](rt: H<C>) for lean_rt::overrides::ExprReplaceImpl => (p, e) -> Obj<lean::Expr> {
+        replace_of(rt, p, e)
     }
 }
 
@@ -3884,6 +3835,13 @@ mod expression_tests {
         let (e, s, d) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast()) };
         if lower { lower_loose_of(rt, e, s, d) } else { lift_loose_of(rt, e, s, d) }.map(|o| o.into_raw() as u64)
     }
+    /// `findImpl?` (`findExtImpl?` when `ext`) on the words `[p, e]`.
+    fn search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], ext: bool) -> R<u64> {
+        let (p, e) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast()) };
+        find_of(rt, p, e, ext).map(|o| o.into_raw() as u64)
+    }
+    fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, false) }
+    fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, true) }
     fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, false) }
     fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, true) }
     use crate::meta::Transparency;
