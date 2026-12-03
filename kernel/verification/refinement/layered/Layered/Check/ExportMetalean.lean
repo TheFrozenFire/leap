@@ -622,10 +622,7 @@ theorem inductive_add_export_metalean_sound
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                           inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true) →
-                      (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
-                        ∃ (j : Nat) (hj : j < ctors.val.length) (hjs : j < shapes.val.length),
-                          CtorOrdMatch L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
-                            (engineWorld ck3.en) G3.locals Δ3 I hnlevels i0.params.val s c (ctors.val[j]'hj) (shapes.val[j]'hjs).val) →
+                      CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val →
                       (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
                         TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
                           ((I.ctors s c).recursive f).tele) →
@@ -638,24 +635,6 @@ theorem inductive_add_export_metalean_sound
                           I.IdxWF L₀.E ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele)
                             (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)) Level.param
                             (fun p => .var ⟨p.val, by omega⟩) idx₀) →
-                      (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
-                        (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))),
-                        let Γ_rec := ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
-                          (Sigs.Prefix.step (sig := .inductive ι) .refl)
-                        let targetTy := (L₀.E.snoc (.inductive I)).allIndexType .here Level.param
-                          ((ι.ctors s c).recursiveTarget f) (fun p => .var ⟨p.val, by omega⟩)
-                          ((I.ctors s c).recursive f).indices i
-                        ∃ (idxFam tyFam : Expr (famAxSigs L₀.ζ ι.nlevels ι.nsorts) ι.nlevels
-                            (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
-                          (substFamAx L₀.E I idxFam = ((I.ctors s c).recursive f).indices i ∨
-                            DefeqNoRec L₀.E I Γ_rec (substFamAx L₀.E I idxFam) (((I.ctors s c).recursive f).indices i)
-                              (substFamAx L₀.E I tyFam)) ∧
-                          (substFamAx L₀.E I tyFam = targetTy ∨
-                            TypeEqNoRec L₀.E I Γ_rec (substFamAx L₀.E I tyFam) targetTy) ∧
-                          Defeq (famAxEnv L₀.E I.params I.indices I.level)
-                            (((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
-                              (famAxPrefix L₀.ζ ι.nlevels ι.nsorts))
-                            idxFam idxFam tyFam) →
                       (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
                         I.IdxWF L₀.E (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
                           (fun p => .var ⟨p.val, by omega⟩) (I.ctors s c).targetIndices) →
@@ -824,7 +803,7 @@ theorem inductive_add_export_metalean_sound
     exact (validate_all_outer_eq hval').trans ((install_inductive_metadata_outer_eq hmeta').trans (h3.trans
       (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans h7)))))
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
-    hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
+    hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch hrecTele hrecIdx htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hBuiltin hResolveSafe hResolvesFoot
     hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
   -- the generated block: the logical step of the block with generated recursors
@@ -868,7 +847,7 @@ theorem inductive_add_export_metalean_sound
       exact ⟨dRaw, h1, h2.symm⟩)
     hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hRowW1
     I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch
-    hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
+    hrecTele hrecIdx htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
     hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown
     hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
   -- the omitted recursors are fresh recursor names
