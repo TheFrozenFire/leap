@@ -620,7 +620,7 @@ theorem inductive_add_export_metalean_sound
                           c ∈ inds.val.map (·.d.name)) →
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) →
-                      (∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+                      ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
                         inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                           inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)

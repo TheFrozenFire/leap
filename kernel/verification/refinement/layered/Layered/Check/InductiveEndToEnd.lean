@@ -2697,9 +2697,10 @@ theorem forall₂_mem_exists_left {α β : Type _} {R : α → β → Prop} :
 /-- The correspondence binding a logical constructor `(s, c)`'s ordinary fields to the physical constructor
 `ct` with field shapes `sh`, read in the logical world `(E₀, B₀)` at the phase-2 arenas `nodes`/`levels`:
 `sh` has one ordinary entry per logical ordinary field, and at the binder `p` holding the `k`-th ordinary
-field, the logical field's type denotes the binder's domain instantiated at any opened locals `qs` under
-any free map sending the parameter and ordinary-field locals to their frame variables, and its level is
-the sort that the field's certificate infers. -/
+field, the logical field's type denotes the binder's domain instantiated at the locals `qs` the walk opened
+before it (a prefix of `qsAll`), in any frame equivalent to the logical constructor context so far, under any
+free map sending the parameter and ordinary-field locals to their frame variables, and its level is the sort
+that the field's certificate infers. -/
 def CtorOrdMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.as} (B₀ : BindingTable E₀ pre)
     (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ) (ps : List U32)
     (hnd : ps.Nodup) (W : World) (T : LocalTable) (Δ : Ctx) {ι : IndSig} (I : Inductive ζ₀ ι)
@@ -2737,6 +2738,7 @@ def CtorsOrdMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.
         CtorTele (arenaCell ck3.en.t.scope.nodes)
           (CtorStep rowsF (engineWorld ck3.en) T Δ ck3 npU paramsS ul .Positive indsS lvlsS)
           ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) (ctors[j]'hj).d.ty xs sF ef →
+        OpenedRun ck3.en.t.scope.nodes ck3.en.locals xs sF.1 →
         CtorOrdMatch B₀ (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnd (engineWorld ck3.en)
           T Δ I hnl np s c (ctors[j]'hj) (shapes[j]'hjs).val sF.1) ∧
       (∀ hnp : ι.nparams = np, CtorRigidMatch B₀ (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) ps hnd
@@ -2928,7 +2930,7 @@ theorem ordinaryFields_of_phase2
     rw [hsv, hi0] at h1
     exact (Option.some.inj h1).symm
   rw [hi0eq] at hct hnpX
-  have hM := hM _ _ _ hct
+  have hM := hM _ _ _ hct hOR
   obtain ⟨rc, hrc, hrcB, hrcF⟩ := hCtorClosed _ hjmem
   have hrcN : ∀ c', ConstIn c' rc → S c' = false ∨ c' ∈ inds.slice.val.map (·.d.name) := fun c' hc' => by
     have hsv : inds.slice.val = inds.val := rfl
@@ -3170,7 +3172,7 @@ theorem targetIndices_of_phase2
     rw [hSubW3.node_eq]; rfl
   have hInf := hInfR.derives_current
   refine ctorTarget_idxWF (Δ := { Δ3 with locals := G3.locals Δ3.context }) (Δc := Δ3) S hSubW3 hKn3 hStr3 hkm3 hΔ3u L3 hL3 hRes3
-    hΔ3p.symm rfl hnd3 rfl hct ?_ hInf hrc I s c hnl hnp (hMr hnp) (hMo _ _ _ hct).1 hRU ?_ hdI (by rw [hdIp]) ?_
+    hΔ3p.symm rfl hnd3 rfl hct ?_ hInf hrc I s c hnl hnp (hMr hnp) (hMo _ _ _ hct hOR).1 hRU ?_ hdI (by rw [hdIp]) ?_
     (fun us lsC hus hargs => args_paramLevels (lvls := (alloc.vec.Vec.deref levels).val)
       (by simpa [alloc.vec.Vec.deref] using hlvls3) us lsC hus hargs) ty' (by rw [hdIty]; exact hty'D)
     (by rw [hdIty]; exact hty'P) hty'Eq hPI (hXI s)
@@ -3190,8 +3192,10 @@ theorem targetIndices_of_phase2
 /-- The certificate-to-Metalean bridge of `inductive_generate_inner_to_metalean` for any output world `W₁`
 that reads the output's arenas and whose declarations are rows of the generated block's rows `rowsFinal`.
 
-The constructors' ordinary fields, recursive fields and target indices are derived from phase 2's
-certificates for the logical inductive `I` that `CtorsOrdMatch` binds to the physical constructors. Through
+When no family name fills a `Known` slot, the constructors' ordinary fields, recursive fields and target
+indices are derived from phase 2's certificates for the logical inductive `I` that `CtorsOrdMatch` binds to the
+physical constructors; the blocks `Nat`, `String`, `Char` and `List` take their direct typing `BlockDirectWF`
+(`KnownSlotPath`). Through
 `CtorsOrdMatch` the bridge covers constructors whose parameter binder domains read as `I`'s parameter types,
 whose later binders and target do not syntactically mention a recursive field, and whose recursive fields'
 domains are syntactically `Π tele, I_t params indices`. -/
@@ -3360,7 +3364,7 @@ theorem inductive_generate_inner_to_metalean_rows
         c ∈ inds.val.map (·.d.name))
     (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
-    (hLitFresh : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+    (hLitFresh : (∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
       inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
         inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
@@ -3637,7 +3641,7 @@ theorem inductive_generate_inner_to_metalean_rows
       have hordAll := ordinaryFields_of_phase2 (L₀ := L₀) (hnd0 := hnd0) hi0 hE_ck1 hck3 hX3 hxN13 hxL13
         hdsNames hΔ3p hΔ3u hrun1 hcerts3 hFreshS
         hRowS hKnS hStrS hkm1 hLS hResS hAuthBack Δ_params₀ hWFp₀ hPTab I hnlevels hnparams
-        hParamsEq hLvDenI hCtorS hCtorClosed hLitFresh
+        hParamsEq hLvDenI hCtorS hCtorClosed (hLitFresh hNK)
         h0 hCtorMatch hlvls hFormerDecl hHeadTy hp hi
       have htgt := targetIndices_of_phase2 (L₀ := L₀) (hnd0 := hnd0) hi0 hE_ck1 hck3 hxN13 hxL13
         hdsNames hΔ3p hΔ3u hcerts3 hFreshS
@@ -4092,7 +4096,7 @@ theorem inductive_generate_inner_to_metalean
         c ∈ inds.val.map (·.d.name))
     (hCtorClosed : ∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
       rc.maxBound = 0 ∧ rc.freeBound = 0)
-    (hLitFresh : ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+    (hLitFresh : (∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
       inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
           (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
         inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
@@ -4538,7 +4542,7 @@ theorem inductive_add_typed_metalean_sound
                           c ∈ inds.val.map (·.d.name)) →
                       (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
                         rc.maxBound = 0 ∧ rc.freeBound = 0) →
-                      (∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+                      ((∀ m ∈ inds.val.map (·.d.name), ¬ KnownSlot (engineWorld ck1.en) m) → ∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
                         inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                           inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
