@@ -667,25 +667,26 @@ impl<'a> Zygote<'a> {
         let dir = self.stripe.learned_dir();
         let Ok(files) = fs::read_dir(&dir) else { return };
         let mut modules = Vec::new();
-        let mut learned = Vec::new();
+        let (mut learned, mut slots) = (Vec::new(), Vec::new());
         for file in files {
             let path = file.expect("a learned file").path();
             let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "bin")) else { continue };
             if self.learned.contains(m) { continue; }
             let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let rows: Vec<lean_rt::learned::Learned> = bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let (rows, resolved): crate::elab::lean_meta::Learned = bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             learned.extend(rows);
+            slots.extend(resolved);
             self.learned.insert(m.to_string());
             modules.push(m.to_string());
         }
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        let (added, prepared) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned);
+        let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
             "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
             "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
         std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
-        eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared", modules.len());
+        eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved", modules.len());
     }
 
     /// Claim for lane `lane` the ready module of highest priority whose imports are settled: false when there is none.

@@ -517,6 +517,17 @@ fn dangling_dot_completion() {
     check_project(&[("CompPoly", include_str!("../fixtures/dangling_dot_completion.lean"))]);
 }
 
+/// `warn.classDefReducibility` is reported at the declaration's whole command, doc comment and modifiers included, or
+/// at the `mutual` block, as `elabMutualDef` logs it.
+#[test]
+fn class_def_warning_at_command() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/class_def_warning_ref.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    let starts: Vec<&str> = messages.lines().filter(|l| l.contains("of class type is semireducible"))
+        .filter_map(|l| l.split('-').next()).collect();
+    assert_eq!(starts, ["4:0", "8:0", "11:0", "11:0"], "{messages}");
+}
+
 /// The parameters a mutual `partial def`'s `let rec` uses only in its `do` block are used: no unused-variable warning,
 /// as stock gives none (StrataDDM.Format's `formatArguments`).
 #[test]

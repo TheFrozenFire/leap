@@ -40,6 +40,11 @@ pub fn t<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: c
     Extern { symbol, lean, model, imp: imp.imp, own: Own::Typed(imp.sig), status: Status::Unverified }
 }
 
+/// An unverified extern replacing the function of generated signature `S`.
+pub fn ts<S: crate::typed::Signature, H: Host>(symbol: &'static str, model: Model, imp: crate::typed::SigPrim<H>) -> Extern<H> {
+    Extern { symbol, lean: S::NAME, model, imp: crate::typed::sig_imp(imp), own: Own::Typed(S::SIG), status: Status::Unverified }
+}
+
 /// An unverified extern.
 pub fn e<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: Prim<H>, own: Own) -> Extern<H> {
     Extern { symbol, lean, model, imp, own, status: Status::Unverified }

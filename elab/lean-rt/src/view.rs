@@ -203,6 +203,15 @@ impl<T> Obj<Array<T>> {
     }
 }
 
+impl<'a, T: 'a> Ref<'a, Array<T>> {
+    /// The elements, borrowed as long as the array is.
+    #[inline(always)]
+    pub fn as_slice(self) -> &'a [Ref<'a, T>] {
+        // SAFETY: the array's elements, each a `T` it holds while borrowed; `Ref` is a transparent object pointer.
+        unsafe { std::slice::from_raw_parts(array_data(self.raw()) as *const Ref<'a, T>, self.len()) }
+    }
+}
+
 impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     pub fn len(self) -> usize {
@@ -217,10 +226,16 @@ impl<'a, T> Ref<'a, Array<T>> {
     /// Element `i`, when the array has it.
     #[inline(always)]
     pub fn get(self, i: usize) -> Option<Ref<'a, T>> {
-        (i < self.len()).then(|| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        (i < self.len()).then(|| self.at(i))
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        (0..self.len()).map(move |i| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        (0..self.len()).map(move |i| self.at(i))
+    }
+    /// Element `i`, which the array has.
+    #[inline(always)]
+    fn at(self, i: usize) -> Ref<'a, T> {
+        // SAFETY: an element of the array, a `T` it holds while borrowed.
+        unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() }
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -416,10 +431,16 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Move the value out of this cell, update it without running Lean code, and put it back through
     /// `ST.Ref.set`. The cell is empty while `f` runs; it can read no runtime state.
     pub fn modify<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(Obj<T>) -> (Obj<T>, U)) -> R<U> {
+        self.take_with(rt, |_, value| Ok(f(value)))
+    }
+
+    /// Move the value out of this cell, owned, give it to `f`, which may run Lean code that does not read this cell
+    /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`. An error of `f` leaves it empty.
+    pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
         let cell = self.raw();
         assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
         let value = unsafe { Obj::from_raw(read_ref(cell, true)).cast() };
-        let (value, result) = f(value);
+        let (value, result) = f(rt, value)?;
         crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
         Ok(result)
     }
