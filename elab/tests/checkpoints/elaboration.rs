@@ -527,3 +527,12 @@ fn class_def_warning_at_command() {
         .filter_map(|l| l.split('-').next()).collect();
     assert_eq!(starts, ["4:0", "8:0", "11:0", "11:0"], "{messages}");
 }
+
+/// The parameters a mutual `partial def`'s `let rec` uses only in its `do` block are used: no unused-variable warning,
+/// as stock gives none (StrataDDM.Format's `formatArguments`).
+#[test]
+fn let_rec_do_block_uses_parameters() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/let_rec_do_uses.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}

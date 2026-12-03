@@ -311,8 +311,10 @@ def main():
                  inputs / 'parse.jsonl', build]
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
-    if not is_core:
-        workspace = LEAPMETA if args.project == 'leapmeta' else PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])
+    if not is_core and args.project != 'leapmeta':
+        # LeapMeta has no custom Lake options (elab/lean-meta/lakefile.toml) and leap-seed.sh builds it before
+        # LeapMeta exists in LEAP_TOOLCHAIN, so resolving LakeOptions would be circular.
+        workspace = PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])
         build_cmd.extend(['--lake-workspace', workspace])
     if args.project == 'toolchain':
         build_cmd.append('--toolchain')
