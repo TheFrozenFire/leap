@@ -1399,11 +1399,12 @@ pub struct Info {
     pub recursive: crate::name::NameSet,
     pub structural_rec: crate::shared::LayeredMap<Name, u32>,
     /// The additional import dependencies each module recorded (Lean's `extraModUses`, whose state a module starts
-    /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`.
-    pub extra_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, bool, bool)>>,
+    /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`. A lane adds
+    /// to a layer of its own over the zygote's set.
+    pub extra_mod_uses: crate::shared::LayeredMap<(u32, Name, bool, bool), ()>,
     /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
     /// module, the declaration and the attribute.
-    pub indirect_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, String)>>,
+    pub indirect_mod_uses: crate::shared::LayeredMap<(u32, Name, String), ()>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): by whether it is for
     /// `induction` and the head constants of the targets' types, the eliminators the modules seen registered, each
     /// with its module, in load order. Lean's entry is the one latest in the current module's import order
@@ -1774,6 +1775,8 @@ impl Info {
         self.congr_kinds.freeze_for_lane();
         self.structural_rec.freeze_for_lane();
         self.no_index_keys.freeze_for_lane();
+        self.extra_mod_uses.freeze_for_lane();
+        self.indirect_mod_uses.freeze_for_lane();
     }
 
     /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).

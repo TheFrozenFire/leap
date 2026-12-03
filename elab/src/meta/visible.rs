@@ -358,7 +358,7 @@ impl Meta {
         // A dependency new to the module's `extraModUses` is Lean's `modifyEnv` in `MetaM`, which drops the
         // `synthInstance` cache.
         if let crate::record::Record::ExtraModUse { module: dep, exported, meta } = *r
-            && !self.info.extra_mod_uses.contains(&(module, dep, exported, meta))
+            && !self.info.extra_mod_uses.contains_key(&(module, dep, exported, meta))
         {
             self.synth.change_view(("extraModUses", dep, exported, meta));
         }

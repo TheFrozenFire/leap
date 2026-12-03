@@ -1063,15 +1063,15 @@ impl Core for Meta {
     }
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("an extra module use outside a module");
-        self.info.extra_mod_uses.contains(&(current, module, exported, meta))
+        self.info.extra_mod_uses.contains_key(&(current, module, exported, meta))
     }
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)> {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
-        self.info.extra_mod_uses.iter().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
+        self.info.extra_mod_uses.keys().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
     }
     fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("an indirect module use outside a module");
-        self.info.indirect_mod_uses.contains(&(current, decl, kind.to_owned()))
+        self.info.indirect_mod_uses.contains_key(&(current, decl, kind.to_owned()))
     }
     fn meta_env_modified(&mut self) {
         self.environment_generation += 1;
