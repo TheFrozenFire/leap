@@ -696,6 +696,7 @@ theorem inductive_add_export_generate_inner
                     TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
                       TermClosed input.t r.rhs) ∧
+                  ArenaExtends input.env.names out4.env.names ∧
                   out4 = { input3 with t := out4.t, env := out4.env, checks := out4.checks } ∧
                   (∃ (input5 input6 : parse.Input)
                       (used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
@@ -757,7 +758,7 @@ theorem inductive_add_export_generate_inner
         hvr hmeta hval (fun i hi => termClosed_mono (hcI i hi) hxs) (fun c hc => termClosed_mono (hcC c hc) hxs) hEI
       refine ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
         fun n hn => hav n ((hused n).mpr hn), hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF,
-        fun n d hg => hclOut n d hg, hfr4, ⟨input5, input6, used, hvr, ?_, hmeta, hval⟩, hlitF⟩
+        fun n d hg => hclOut n d hg, hxNm4, hfr4, ⟨input5, input6, used, hvr, ?_, hmeta, hval⟩, hlitF⟩
       have hgen : GeneratedReads (arenaCell out4.t.scope.nodes) (alloc.vec.Vec.deref decls).val := by
         rw [vec_deref_val]
         intro d hd

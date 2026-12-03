@@ -547,6 +547,7 @@ theorem inductive_add_export_metalean_sound
                     TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
                       TermClosed input.t r.rhs) ∧
+                  ArenaExtends input.env.names out.env.names ∧
                   nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut ∧
                     ∀ {g₁ g_ck1 : GenContextC} {K₁ : U32 → Prop}
                       (hnd0 : i0.d.params.val.Nodup),
@@ -791,10 +792,10 @@ theorem inductive_add_export_metalean_sound
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
-    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hclOut, hfr4, hVMV,
+    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hclOut, hxNm4', hfr4, hVMV,
     hLitR⟩ := hClosed
   refine ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
-    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, ?_, hclOut, hKOut, ?_⟩
+    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, ?_, hclOut, by rw [hnmOut]; exact hxNm4', hKOut, ?_⟩
   · obtain ⟨input5, input6, used', hvr', hinp5, hmeta', hval'⟩ := hVMV
     obtain ⟨input1', s2, s3, r, hlit', hres'⟩ := hLitR
     have h3 : InputOuterEq input5 out4 := by
