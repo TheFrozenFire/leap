@@ -180,7 +180,8 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
         inp' = { self with env := inp'.env, count := inp'.count } ∧
         EnvOK t inp'.env ctx (iter.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
         inp'.env.names = self.env.names ∧ inp'.env.name_map = self.env.name_map ∧
-        inp'.env.name_keys = self.env.name_keys ∧ inp'.env.name_intern = self.env.name_intern := by
+        inp'.env.name_keys = self.env.name_keys ∧ inp'.env.name_intern = self.env.name_intern ∧
+        ∀ (n : U32) (d : env.Decl), rows n = some d → (iter.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter self out h rows hE hrows inp' hout
   obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
@@ -189,7 +190,7 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
   · cases Result.ok_injective h
     cases hout
     rw [he]
-    exact ⟨rfl, hE, rfl, rfl, rfl, rfl⟩
+    exact ⟨rfl, hE, rfl, rfl, rfl, rfl, fun _ _ h => h⟩
   · simp only at h
     obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -203,11 +204,16 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
       have hrow := hrows (d, v) (by rw [he]; exact .head _)
       obtain ⟨hfresh, -, hnm, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
       have hE1 := hE.insert hins hrow
-      obtain ⟨heq, hE2, hnm2, hmap2, hkeys2, hint2⟩ := ih iter1 { self with env := e, count := i } out h _ hE1
+      obtain ⟨heq, hE2, hnm2, hmap2, hkeys2, hint2, hold⟩ := ih iter1 { self with env := e, count := i } out h _ hE1
         (fun p hp => (hrows p (by rw [he]; exact .tail _ hp)).insert hE.table hins) inp' hout
-      refine ⟨heq, ?_, hnm2.trans hnm, hmap2.trans hmap, hkeys2.trans hkeys, hint2.trans hint⟩
-      rw [he]
-      exact hE2
+      refine ⟨heq, ?_, hnm2.trans hnm, hmap2.trans hmap, hkeys2.trans hkeys, hint2.trans hint, fun n d0 hn => ?_⟩
+      · rw [he]
+        exact hE2
+      · rw [he]
+        refine hold n d0 ?_
+        have hne : n ≠ d.name := fun h' => by rw [h', hfresh] at hn; cases hn
+        rw [Function.update_of_ne hne]
+        exact hn
 
 theorem mutual_insert_loop_err (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input) out,
@@ -398,7 +404,8 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
       inp' = { selfE with env := inp'.env, count := inp'.count } ∧
       EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
+      ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
   have fin : ∀ (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
       (iter : core.slice.iter.Iter (env.Decl × U32)) res,
       SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter alloc.alloc.Global decls = ok iter →
@@ -408,7 +415,8 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
         inp' = { selfE with env := inp'.env, count := inp'.count } ∧
         EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
         inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-        inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
+        inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
+        ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
     intro names scope iter res hii hl hres
     have hsr : sliceRest iter = decls.val := by
       unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at hii
@@ -423,12 +431,12 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
       cases Result.ok_injective hi2
       rfl
     have henv : selfE.env = inp.env := hcE.2.1
-    obtain ⟨heq, hE2, hnm, hmap, hkeys, hint⟩ := mutual_insert_loop_ok (t := inp.t) (ctx := ctx) names scope
+    obtain ⟨heq, hE2, hnm, hmap, hkeys, hint, hold⟩ := mutual_insert_loop_ok (t := inp.t) (ctx := ctx) names scope
       iter2 selfE _ hl2 rows (by rw [henv]; exact hE) (fun q hq => by rw [henv]; rw [hv2] at hq; exact hrows q hq)
       inp' rfl
-    rw [hv2] at hE2
+    rw [hv2] at hE2 hold
     rw [henv] at hnm hmap hkeys hint
-    exact ⟨selfE, hcE, hspE, heq, hE2, hnm, hmap, hkeys, hint⟩
+    exact ⟨selfE, hcE, hspE, heq, hE2, hnm, hmap, hkeys, hint, hold⟩
   unfold parse.Input.mutual_definitions at h
   unwind h
   all_goals first
@@ -519,7 +527,8 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
       InputInstallCoreEq selfE inp ∧ SPOnly selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
       EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
+      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
+      ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows) n = some d := by
   have fin : ∀ (u p : Bool) (iter : alloc.vec.into_iter.IntoIter declaration.MutualDefinition) res,
       alloc.vec.IntoIteratorVec.into_iter defs = ok iter →
       declaration.Input.mutual_definition_block_loop iter inp sf u p
@@ -530,7 +539,8 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
         InputInstallCoreEq selfE inp ∧ SPOnly selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
         EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
         inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-        inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
+        inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
+        ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows) n = some d := by
     intro u p iter res hii hl hres
     have hiv : iter.val = defs.val := by
       unfold alloc.vec.IntoIteratorVec.into_iter at hii
@@ -541,11 +551,11 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
     rw [hiv, ← hnew] at hf
     have hgood' : ∀ q ∈ ds'.val, ∃ m ∈ defs.val, FromDef inp.env u p m q := fun q hq =>
       forall₂_exists_left hf q hq
-    obtain ⟨selfE, hcE, hspE, heq, hE2, hnm, hmap, hkeys, hint⟩ := mutual_definitions_ok hok hE (fun q hq => by
+    obtain ⟨selfE, hcE, hspE, heq, hE2, hnm, hmap, hkeys, hint, hold⟩ := mutual_definitions_ok hok hE (fun q hq => by
       obtain ⟨m, -, hn, -, -, hk, -, -, hv, x, hx⟩ := hgood' q hq
       exact ⟨⟨m.hints, by rw [hk, hv]⟩, arenaCell_some_lt hE.namesWF hx⟩) hmd
     have ht : inp'.t = inp.t := by rw [heq]; exact hcE.1
-    exact ⟨ds', selfE, hf, hcE, hspE, heq, by rw [ht]; exact hE2, hnm, hmap, hkeys, hint⟩
+    exact ⟨ds', selfE, hf, hcE, hspE, heq, by rw [ht]; exact hE2, hnm, hmap, hkeys, hint, hold⟩
   unfold declaration.Input.mutual_definition_block at h
   unwind h
   all_goals first

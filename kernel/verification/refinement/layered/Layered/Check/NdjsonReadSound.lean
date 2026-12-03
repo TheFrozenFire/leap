@@ -1,4 +1,4 @@
-import Layered.Check.NdjsonTrace
+import Layered.Check.NdjsonLines
 
 /-!
 # A Successful Read (`parse.rs:488-603`)

@@ -455,6 +455,116 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
 
 #print axioms coupled_install_unsafe
 
+/-- An unsafe or partial mutual definition block installed (`declaration.rs:310-338`, `parse.rs:1373-1399`) adds
+its rows without a job: the M1 coupling moves to the new generation context `g₁` under the premises of the
+typed `declareConst`. -/
+theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E} {g₁ : GenContextC}
+    {defs : alloc.vec.Vec declaration.MutualDefinition} {sf : declaration.Safety}
+    (hC : M1InputCoupled inp T)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K
+      (T.toLogicalWorld inp hE₀))
+    (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp'))
+    (hP : RowPremises inp inp' T g₁) :
+    M1InputCoupled inp' { T with g := g₁ } ∧
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K
+        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) ∧
+      inp'.stores = inp.stores ∧ inp.generations.val ≤ inp'.generations.val ∧
+      (inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val) ∧
+      (∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨ j.context = inp'.context) ∧
+      ArenaExtends inp.env.names inp'.env.names ∧
+      (∀ n d, env.Environment.get inp.env n = Result.ok (.Ok d) → env.Environment.get inp'.env n = Result.ok (.Ok d)) := by
+  obtain ⟨hResolvesFoot, hSpellings, hKnown, hReservedStep, hNatStep, hStoreAuth⟩ := hP
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
+  have hfr := mutual_definition_block_frame hok hE h
+  obtain ⟨u, p, decls, -, hup, hF, -, -, -, hE2, hnm, hmap, hkeys, hint, hSubRows⟩ :=
+    mutual_definition_block_ok hok hE h
+  have hfl : ∀ q ∈ decls.val, q.1.unsafe_ = true ∨ q.1.«partial» = true := by
+    intro q hq
+    obtain ⟨m, -, -, -, -, -, hu1, hp1, -⟩ := forall₂_left_exists hF.flip q hq
+    rcases hup with ⟨-, rfl, -⟩ | ⟨-, -, rfl⟩
+    · exact .inl hu1
+    · exact .inr hp1
+  have ht : inp'.t = inp.t := by rw [hfr]
+  have hctx : inp'.context = inp.context := by rw [hfr]
+  have hgen : inp'.generations = inp.generations := by rw [hfr]
+  have hjb : inp'.jobs = inp.jobs := by rw [hfr]
+  have hvw : inp'.views = inp.views := by rw [hfr]
+  have hst : inp'.stores = inp.stores := by rw [hfr]
+  have hpb : inp'.pending_batch = inp.pending_batch := by rw [hfr]
+  have htf' : inp'.transaction_failed = inp.transaction_failed := by rw [hfr]
+  have hchk : inp'.checks = inp.checks := by rw [hfr]
+  have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
+  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht]; exact ArenaExtends.refl _
+  have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht]; exact ArenaExtends.refl _
+  set rows' := decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows
+    with hrows'
+  have hE' : EnvOK inp'.t inp'.env inp'.context rows' := by rw [hctx]; exact hE2
+  have hDeclOld : ∀ n d' occ,
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' →
+      T.B.resolve n = some occ →
+      (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d' := by
+    intro n d' occ hd' hres
+    obtain ⟨dOld, hdOld, _⟩ := hWA.resolveSafe n occ hres
+    rw [staticWorld_decl_eq_rows hE] at hdOld ⊢
+    rw [staticWorld_decl_eq_rows hE'] at hd'
+    cases hr : rows n with
+    | none => simp [hr] at hdOld
+    | some dr => rw [hSubRows n dr hr] at hd'; exact hd'
+  have hResolveSafe' : ∀ n occ, T.B.resolve n = some occ →
+      ∃ d', (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' ∧ d'.Safe := by
+    intro n occ hres
+    obtain ⟨dOld, hdOld, hsafeOld⟩ := hWA.resolveSafe n occ hres
+    rw [staticWorld_decl_eq_rows hE] at hdOld
+    cases hr : rows n with
+    | none => simp [hr] at hdOld
+    | some dr =>
+      simp only [hr, Option.map_some, Option.some.injEq] at hdOld
+      subst hdOld
+      refine ⟨declInfo dr, ?_, hsafeOld⟩
+      rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
+  have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
+      g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
+    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      T.ps T.hnodup T.unsafe_ T.partial_
+      (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
+      hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
+      (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
+      hReservedStep hNatStep
+  have hStores' := storePool_extend_rows hE' hxN hxL hxNm hSubRows hst (by rw [hgen])
+    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
+  refine ⟨⟨rows', by rw [ht]; exact hok, by rw [ht]; exact hlw, by rw [ht]; exact hinst,
+    hnt.congr hnm hmap hkeys hint, hE',
+    by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
+    fun slot text hs => ?_, by rw [hvw]; exact hvwCur, by rw [hvw]; exact hvwLoc,
+    by rw [htf']; exact htf, by rw [hpb]; exact hNoPb, hStores', by rw [hchk]; exact hChkInv,
+    fun job hj => ?_, by rw [hjb]; exact hJobsGenUniq, fun n d' hr hun hpn => ?_⟩, hWA1, hst,
+    by rw [hgen], Or.inl hctx, fun j hj => Or.inl (by rw [hjb] at hj; exact hj), hxNm,
+    fun n d' hd => (env_get_rows hE'.table n d').mpr (hSubRows n d' ((env_get_rows hE.table n d').mp hd))⟩
+  · rw [hctx] at hs ⊢
+    rw [resolve_dead inp.env inp'.env inp.context text hlive]
+    exact hknOK slot text hs
+  · rw [hjb] at hj
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj
+    have hRN : ∀ text n, text ∈ reservedTexts → synthetic.resolve inp'.env job.context text =
+        Result.ok (some n) → arenaCell inp'.env.names n.val = some text := fun text n hrt hres => by
+      rw [resolve_dead inp.env inp'.env job.context text h4] at hres
+      exact hxNm n.val text (h8.reservedNamed text n hrt hres)
+    refine ⟨h1, h2, hSubRows _ _ h3, h4, by rw [hgen]; exact h5, by rw [hctx]; exact h6,
+      fun slot text hsm => ?_, { hE' with reservedNamed := hRN }⟩
+    rw [resolve_dead inp.env inp'.env job.context text h4]
+    exact h7 slot text hsm
+  · rcases foldl_update_mem_or (fun q : env.Decl × U32 => q.1.name) (fun q => q.1) decls.val rows n d' hr with
+      ⟨q, hq, -, rfl⟩ | ⟨hr0, -⟩
+    · rcases hfl q hq with hu | hu
+      · rw [hu] at hun; cases hun
+      · rw [hu] at hpn; cases hpn
+    · rcases hCov n d' hr0 hun hpn with hRes | ⟨j, hj, hjn⟩
+      · exact Or.inl hRes
+      · exact Or.inr ⟨j, by rw [hjb]; exact hj, hjn⟩
+
+#print axioms coupled_mutual_block
+
 /-- `commit_inner` cuts the node arena back to the checkpoint and closes the write log (`parse.rs:681-694`):
 the coupling of the input after the record holds of the rewound input when the rows decode below the
 checkpoint. The pooled stores keep their invariant from before the record. -/

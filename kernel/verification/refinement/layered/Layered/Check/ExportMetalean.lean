@@ -542,6 +542,12 @@ theorem inductive_add_export_metalean_sound
                   (∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
                     d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
                       ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name)) ∧
+                  InputOuterEq out input ∧
+                  (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
+                    TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
+                    ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+                      TermClosed input.t r.rhs) ∧
+                  ArenaExtends input.env.names out.env.names ∧
                   nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut ∧
                     ∀ {g₁ g_ck1 : GenContextC} {K₁ : U32 → Prop}
                       (hnd0 : i0.d.params.val.Nodup),
@@ -786,9 +792,20 @@ theorem inductive_add_export_metalean_sound
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
-    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩ := hClosed
+    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hclOut, hxNm4', hfr4, hVMV,
+    hLitR⟩ := hClosed
   refine ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
-    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hKOut, ?_⟩
+    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, ?_, hclOut, by rw [hnmOut]; exact hxNm4', hKOut, ?_⟩
+  · obtain ⟨input5, input6, used', hvr', hinp5, hmeta', hval'⟩ := hVMV
+    obtain ⟨input1', s2, s3, r, hlit', hres'⟩ := hLitR
+    have h3 : InputOuterEq input5 out4 := by
+      rw [hinp5]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have h4 : InputOuterEq out4 input3 := by
+      rw [hfr4]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have h7 : InputOuterEq input1 input := by
+      rw [hinp1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact (validate_all_outer_eq hval').trans ((install_inductive_metadata_outer_eq hmeta').trans (h3.trans
+      (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans h7)))))
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hord hordLvl hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hBuiltin hResolveSafe hResolvesFoot

@@ -202,12 +202,12 @@ theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.
       · cases hin
       · exact .inr ⟨y, hx _ _ hy⟩
   · simp only [hrb, ↓reduceIte] at h ⊢
-    refine ⟨fun u x hm hxa => ?_, fun u hm => ?_⟩
-    · obtain ⟨y, hy⟩ := h.2 u hm
+    refine ⟨⟨fun u x hm hxa => ?_, fun u hm => ?_⟩, h.2⟩
+    · obtain ⟨y, hy⟩ := h.1.2 u hm
       have hy' := hx _ _ hy
       rw [hxa] at hy'
       cases hy'
-      obtain ⟨h1, h2⟩ := h.1 u x hm hy
+      obtain ⟨h1, h2⟩ := h.1.1 u x hm hy
       refine ⟨fun n hn => hdecl n (h1 n hn), fun c hc => ?_⟩
       rcases h2 c hc with hc' | hc' | hc'
       · exact .inl hc'
@@ -216,7 +216,7 @@ theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.
         obtain ⟨ru, hru⟩ := hok.terms.decodes u (arenaCell_some_lt hok.terms.nodesWF hy)
         obtain ⟨rc, hrc⟩ := decode_child hru hy hc
         exact hc' n (constReach_back hx hrn hrc)
-    · obtain ⟨y, hy⟩ := h.2 u hm
+    · obtain ⟨y, hy⟩ := h.1.2 u hm
       exact ⟨y, hx _ _ hy⟩
 
 theorem ConstReach.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) {c n : U32}

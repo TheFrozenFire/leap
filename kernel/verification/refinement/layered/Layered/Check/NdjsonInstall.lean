@@ -30,7 +30,7 @@ theorem MarksBelow.of_dep_for {self self' : parse.Input} {root owner_id : U32}
     MarksBelow self' (arenaLen a) := by
   unfold DepClosed at hdc
   simp only [hrec, ↓reduceIte] at hdc
-  obtain ⟨-, -, -, h0, -, -, hb⟩ := dep_for_ok hid hwf hdc h
+  obtain ⟨-, -, -, h0, -, -, hb⟩ := dep_for_ok hid hwf hdc.1 h
   intro u hu
   unfold DepMarked at hu
   rw [h0, hrec] at hu

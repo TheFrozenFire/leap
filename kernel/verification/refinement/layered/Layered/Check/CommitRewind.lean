@@ -155,16 +155,16 @@ theorem DepClosed.rewind {a b : parse.Input} {N : Nat} (hdc : DepClosed a) (hmb 
   cases hr : a.recording_deps with
   | true =>
     simp only [hr, ↓reduceIte] at hdc hmb ⊢
-    refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
+    refine ⟨⟨fun u x hm hx => ?_, fun u hm => ?_⟩, hdc.2⟩
     · rw [hbelow _ (hmb u hm)] at hx
-      obtain ⟨h1, h2⟩ := hdc.1 u x hm hx
+      obtain ⟨h1, h2⟩ := hdc.1.1 u x hm hx
       refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
       rcases h2 c hc with h | h | h
       · exact .inl h
       · exact .inr (.inl h)
       · exact .inr (.inr fun n hcr => h n (hcr.mono hsub))
     · rw [hbelow _ (hmb u hm)]
-      exact hdc.2 u hm
+      exact hdc.1.2 u hm
   | false =>
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hdc hmb ⊢
     refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
@@ -378,7 +378,7 @@ theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.sc
   split at hdc
   · rename_i hr
     simp only [hr, ↓reduceIte] at hu
-    obtain ⟨x, hx⟩ := hdc.2 u hu
+    obtain ⟨x, hx⟩ := hdc.1.2 u hu
     exact arenaCell_some_lt hwf hx
   · rename_i hr
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hu
@@ -492,7 +492,7 @@ theorem mutual_definition_block_depClosed {inp inp' : parse.Input}
     (hdc : DepClosed inp) (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
     DepClosed inp' := by
   have hfr := mutual_definition_block_frame hok hE h
-  obtain ⟨-, -, decls, -, -, -, -, -, -, hE2, -⟩ := mutual_definition_block_ok hok hE h
+  obtain ⟨-, -, decls, -, -, -, -, -, -, hE2, -, -⟩ := mutual_definition_block_ok hok hE h
   refine DepClosed.grow hdc hok (by rw [hfr]; exact ArenaExtends.refl _) (fun n hn => ?_) (by rw [hfr])
     (by rw [hfr]) (by rw [hfr])
   exact declared_of_rows hE2.table (by rw [hfr]) hn
@@ -514,7 +514,7 @@ theorem submit_depClosed
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env) (hdc : DepClosed inp)
     (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
     DepClosed inp' ∧ ∀ N, MarksBelow inp N → MarksBelow inp' N := by
-  obtain ⟨-, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
+  obtain ⟨-, -, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
     submit_dep_frame hMapErrOk hArcGetMut hok hlw hinst hnt h
   have hfn : arenaCell inp'.t.scope.nodes = arenaCell inp.t.scope.nodes := funext hcells
   have hD : ∀ n, Declared inp n → Declared inp' n := fun n ⟨d, hd⟩ => ⟨d, hdecl n d hd⟩
@@ -543,8 +543,9 @@ theorem submit_depClosed
     simp only [hr, ↓reduceIte] at hdc ⊢
     rcases hown with hown | hown
     · rw [hown]
-      exact ⟨fun u x hm hx => ⟨fun n hn => hD n ((hdc.1 u x hm hx).1 n hn), (hdc.1 u x hm hx).2⟩, hdc.2⟩
-    · refine ⟨fun u x hm _ => ?_, fun u hm => ?_⟩
+      exact ⟨⟨fun u x hm hx => ⟨fun n hn => hD n ((hdc.1.1 u x hm hx).1 n hn), (hdc.1.1 u x hm hx).2⟩, hdc.1.2⟩,
+        hdc.2⟩
+    · refine ⟨⟨fun u x hm _ => ?_, fun u hm => ?_⟩, hdc.2⟩
       · obtain ⟨o, ho, -⟩ := hm
         rw [hown] at ho
         cases ho

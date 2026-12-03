@@ -3575,6 +3575,107 @@ theorem get_dependency_ok_of_views_decls_cache {inp inp' : parse.Input}
       rw [hv, hb, bind_ok]; simp only [↓reduceIte, bind_ok]
       exact env_get_ok_of_decls_cache hc hd h
 
+/-- The ingest index maps and the open mutual block of two inputs agree. -/
+def MapFields (a b : parse.Input) : Prop :=
+  a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs ∧ a.clique = b.clique
+
+/-- **Ok-path frame for `parse.Input.finish`:** settling the pending batch keeps the dependency tables, the
+ingest index maps and the open mutual block, every node/level/name/name-key arena cell, `StoreOK`/`LevelArenaWF`/
+`InstOK`/`NameTablesOK`, and `env.decls`/`name_map`/`name_intern`/`checking_cache`. -/
+theorem finish_dep_frame
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    {a b : parse.Input}
+    (hokA : StoreOK a.t.u.levels a.t.scope) (hlwA : LevelArenaWF a.t.u.levels) (hinstA : InstOK a.t)
+    (hntA : NameTablesOK a.env) (hfin : parse.Input.finish a = Result.ok (.Ok (), b)) :
+    DepFields b a ∧ MapFields b a ∧
+      StoreOK b.t.u.levels b.t.scope ∧ LevelArenaWF b.t.u.levels ∧ InstOK b.t ∧
+      (∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k) ∧
+      (∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k) ∧
+      b.env.decls = a.env.decls ∧ b.env.name_map = a.env.name_map ∧
+      b.env.name_intern = a.env.name_intern ∧ b.env.checking_cache = a.env.checking_cache ∧
+      (∀ k, arenaCell b.env.names k = arenaCell a.env.names k) ∧
+      (∀ k, arenaCell b.env.name_keys k = arenaCell a.env.name_keys k) ∧
+      NameTablesOK b.env := by
+  unfold parse.Input.finish at hfin
+  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at hfin
+  obtain ⟨⟨r, self1⟩, hset, hfin⟩ := bind_eq_ok hfin
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
+  unfold parse.Input.settle_batch at hset
+  simp only [core.option.Option.take, Aeneas.Std.uncurry_apply_pair] at hset
+  obtain ⟨o1, _, hset⟩ := bind_eq_ok hset
+  obtain ⟨iLen, _, hset⟩ := bind_eq_ok hset
+  obtain ⟨seen0, _, hset⟩ := bind_eq_ok hset
+  obtain ⟨⟨v, v1⟩, htake, hset⟩ := bind_eq_ok hset
+  obtain ⟨iter, hiter, hset⟩ := bind_eq_ok hset
+  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, hset⟩ := bind_eq_ok hset
+  obtain ⟨⟨self2, batch1, verdict⟩, hmatch, hset⟩ := bind_eq_ok hset
+  have hver : verdict = .Ok () := by
+    cases batch1 with
+    | none =>
+      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
+      exact (hMapErrOk verdict _ _ hme).1
+    | some _ =>
+      obtain ⟨self3, _, hset⟩ := bind_eq_ok hset
+      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
+      exact (hMapErrOk verdict _ _ hme).1
+  subst hver
+  have hnp : panic1 = none ∧ earliest = none := by
+    cases panic1 with
+    | some _ => cases Result.ok_injective hmatch
+    | none =>
+      cases earliest with
+      | some _ =>
+        cases a.pending_batch with
+        | none => obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch; cases Result.ok_injective hmatch
+        | some _ => obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch; cases Result.ok_injective hmatch
+      | none => exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := hnp
+  simp only at hmatch
+  obtain ⟨it1, _, hmatch⟩ := bind_eq_ok hmatch
+  obtain ⟨⟨ball, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
+  cases ball with
+  | false => simp [massert] at hmatch
+  | true =>
+    simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
+    obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective hmatch)
+    obtain ⟨-, -, hok1, hlw1, hinst1, _, _, hcn1, _, hcl1, _⟩ :=
+      settle_batch_loop_terms_stores a.pending_batch iter a.t a.large_checking_release
+        a.stores seen0 none none t1 b1 v2 seen1 hokA hlwA hinstA hloop
+    cases hpb : a.pending_batch with
+    | none =>
+      rw [hpb] at hset
+      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
+      have hc0 : c0 = t1 := (hMapErrOk _ _ _ hme).2
+      subst hc0
+      exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, hok1, hlw1, hinst1, hcn1, hcl1,
+        rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hntA⟩
+    | some pb =>
+      rw [hpb] at hset
+      obtain ⟨self3, hrel, hset⟩ := bind_eq_ok hset
+      obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
+      have hc0 : c0 = self3.t := (hMapErrOk _ _ _ hme).2
+      subst hc0
+      unfold parse.Input.release_batch at hrel
+      simp only [core.mem.drop, bind_ok] at hrel
+      obtain ⟨eRet, hret, hrel⟩ := bind_eq_ok hrel
+      cases Result.ok_injective hrel
+      obtain ⟨hdecls, hnm, hni, hcc, hnb, hkb, hlnE, hlkE, hcnE, hckE⟩ := retire_snapshot_framing hret
+      have hwn' : InMemoryArenaWF eRet.names :=
+        ⟨by rw [hnb]; exact hntA.1.unpacked, by rw [hnb]; exact hntA.1.baseLen, by rw [hlnE]; exact hntA.1.bounded⟩
+      have hwk' : InMemoryArenaWF eRet.name_keys :=
+        ⟨by rw [hkb]; exact hntA.2.1.unpacked, by rw [hkb]; exact hntA.2.1.baseLen, by rw [hlkE]; exact hntA.2.1.bounded⟩
+      have hnt' := nameTablesOK_of_cells_eq hntA hnm hni hwn' hwk' hlnE hlkE hcnE hckE
+      exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, hok1, hlw1, hinst1, hcn1, hcl1,
+        hdecls, hnm, hni, hcc, hcnE, hckE, hnt'⟩
+
+#print axioms finish_dep_frame
+
 /-- **Ok-path dependency-table & arena frame for `parse.Input.submit`:**
 on `.Ok ()`, `parse.Input.submit` preserves `views`, `recording_deps`, `dependencies`, keeps
 `dep_graph.owner` either unchanged (when `jobs` was empty) or reset to `[]` (when `submit_jobs`
@@ -3593,7 +3694,7 @@ theorem submit_dep_frame
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
     (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
-    inp'.views = inp.views ∧ inp'.recording_deps = inp.recording_deps ∧
+    MapFields inp' inp ∧ inp'.views = inp.views ∧ inp'.recording_deps = inp.recording_deps ∧
     inp'.dependencies = inp.dependencies ∧
     (inp'.dep_graph.owner = inp.dep_graph.owner ∨ inp'.dep_graph.owner.val = []) ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
@@ -3606,99 +3707,11 @@ theorem submit_dep_frame
     NameTablesOK inp'.env ∧
     (∀ n d, parse.views.Input.get_dependency inp n = Result.ok (.Ok d) →
       parse.views.Input.get_dependency inp' n = Result.ok (.Ok d)) := by
-  have hFinDep : ∀ {a b : parse.Input},
-      StoreOK a.t.u.levels a.t.scope → LevelArenaWF a.t.u.levels → InstOK a.t → NameTablesOK a.env →
-      parse.Input.finish a = Result.ok (.Ok (), b) →
-      DepFields b a ∧
-      StoreOK b.t.u.levels b.t.scope ∧ LevelArenaWF b.t.u.levels ∧ InstOK b.t ∧
-      (∀ k, arenaCell b.t.scope.nodes k = arenaCell a.t.scope.nodes k) ∧
-      (∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k) ∧
-      b.env.decls = a.env.decls ∧ b.env.name_map = a.env.name_map ∧
-      b.env.name_intern = a.env.name_intern ∧ b.env.checking_cache = a.env.checking_cache ∧
-      (∀ k, arenaCell b.env.names k = arenaCell a.env.names k) ∧
-      (∀ k, arenaCell b.env.name_keys k = arenaCell a.env.name_keys k) ∧
-      NameTablesOK b.env := by
-    intro a b hokA hlwA hinstA hntA hfin
-    unfold parse.Input.finish at hfin
-    simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at hfin
-    obtain ⟨⟨r, self1⟩, hset, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-    unfold parse.Input.settle_batch at hset
-    simp only [core.option.Option.take, Aeneas.Std.uncurry_apply_pair] at hset
-    obtain ⟨o1, _, hset⟩ := bind_eq_ok hset
-    obtain ⟨iLen, _, hset⟩ := bind_eq_ok hset
-    obtain ⟨seen0, _, hset⟩ := bind_eq_ok hset
-    obtain ⟨⟨v, v1⟩, htake, hset⟩ := bind_eq_ok hset
-    obtain ⟨iter, hiter, hset⟩ := bind_eq_ok hset
-    obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, hset⟩ := bind_eq_ok hset
-    obtain ⟨⟨self2, batch1, verdict⟩, hmatch, hset⟩ := bind_eq_ok hset
-    have hver : verdict = .Ok () := by
-      cases batch1 with
-      | none =>
-        obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-        obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
-        exact (hMapErrOk verdict _ _ hme).1
-      | some _ =>
-        obtain ⟨self3, _, hset⟩ := bind_eq_ok hset
-        obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-        obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hset)
-        exact (hMapErrOk verdict _ _ hme).1
-    subst hver
-    have hnp : panic1 = none ∧ earliest = none := by
-      cases panic1 with
-      | some _ => cases Result.ok_injective hmatch
-      | none =>
-        cases earliest with
-        | some _ =>
-          cases a.pending_batch with
-          | none => obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch; cases Result.ok_injective hmatch
-          | some _ => obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch; cases Result.ok_injective hmatch
-        | none => exact ⟨rfl, rfl⟩
-    obtain ⟨rfl, rfl⟩ := hnp
-    simp only at hmatch
-    obtain ⟨it1, _, hmatch⟩ := bind_eq_ok hmatch
-    obtain ⟨⟨ball, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-    cases ball with
-    | false => simp [massert] at hmatch
-    | true =>
-      simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
-      obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj (Result.ok_injective hmatch)
-      obtain ⟨-, -, hok1, hlw1, hinst1, _, _, hcn1, _, hcl1, _⟩ :=
-        settle_batch_loop_terms_stores a.pending_batch iter a.t a.large_checking_release
-          a.stores seen0 none none t1 b1 v2 seen1 hokA hlwA hinstA hloop
-      cases hpb : a.pending_batch with
-      | none =>
-        rw [hpb] at hset
-        obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
-        have hc0 : c0 = t1 := (hMapErrOk _ _ _ hme).2
-        subst hc0
-        exact ⟨DepFields.refl _, hok1, hlw1, hinst1, hcn1, hcl1,
-          rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hntA⟩
-      | some pb =>
-        rw [hpb] at hset
-        obtain ⟨self3, hrel, hset⟩ := bind_eq_ok hset
-        obtain ⟨⟨r0, c0⟩, hme, hset⟩ := bind_eq_ok hset
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hset)
-        have hc0 : c0 = self3.t := (hMapErrOk _ _ _ hme).2
-        subst hc0
-        unfold parse.Input.release_batch at hrel
-        simp only [core.mem.drop, bind_ok] at hrel
-        obtain ⟨eRet, hret, hrel⟩ := bind_eq_ok hrel
-        cases Result.ok_injective hrel
-        obtain ⟨hdecls, hnm, hni, hcc, hnb, hkb, hlnE, hlkE, hcnE, hckE⟩ := retire_snapshot_framing hret
-        have hwn' : InMemoryArenaWF eRet.names :=
-          ⟨by rw [hnb]; exact hntA.1.unpacked, by rw [hnb]; exact hntA.1.baseLen, by rw [hlnE]; exact hntA.1.bounded⟩
-        have hwk' : InMemoryArenaWF eRet.name_keys :=
-          ⟨by rw [hkb]; exact hntA.2.1.unpacked, by rw [hkb]; exact hntA.2.1.baseLen, by rw [hlkE]; exact hntA.2.1.bounded⟩
-        have hnt' := nameTablesOK_of_cells_eq hntA hnm hni hwn' hwk' hlnE hlkE hcnE hckE
-        exact ⟨DepFields.refl _, hok1, hlw1, hinst1, hcn1, hcl1,
-          hdecls, hnm, hni, hcc, hcnE, hckE, hnt'⟩
   obtain ⟨inp1, hfin, _, _, _, hbr⟩ := submit_ok (fun r t t' hm => (hMapErrOk r t t' hm).1) h
-  obtain ⟨hDF1, hok1, hlw1, hinst1, hcn1, hcl1, hd1, hnm1, hni1, hcc1, hcnE1, hckE1, hnt1⟩ :=
-    hFinDep hok hlw hinst hnt hfin
+  obtain ⟨hDF1, hMF1, hok1, hlw1, hinst1, hcn1, hcl1, hd1, hnm1, hni1, hcc1, hcnE1, hckE1, hnt1⟩ :=
+    finish_dep_frame hMapErrOk hok hlw hinst hnt hfin
   rcases hbr with ⟨_, rfl⟩ | ⟨_, hsub, _, _, _, _⟩
-  · exact ⟨hDF1.1, hDF1.2.1, hDF1.2.2.1, .inl hDF1.2.2.2,
+  · exact ⟨hMF1, hDF1.1, hDF1.2.1, hDF1.2.2.1, .inl hDF1.2.2.2,
       hok1, hlw1, hinst1, hcn1, hcl1, hd1, hnm1, hni1, hcc1, hcnE1, hckE1, hnt1,
       fun n d hg => get_dependency_ok_of_views_decls_cache hDF1.1 hcc1 hd1 hg⟩
   · unfold parse.Input.submit_jobs at hsub
@@ -3745,7 +3758,7 @@ theorem submit_dep_frame
           (s s' : parse.Input) (wk : T1) (d d' : alloc.vec.Vec parse.Dispatched),
           StoreOK s.t.u.levels s.t.scope → LevelArenaWF s.t.u.levels → InstOK s.t →
           parse.Input.dispatch_loop iO iM it s wk d = Result.ok (.Ok d', s') →
-          DepFields s' s ∧ s'.env = s.env ∧
+          DepFields s' s ∧ MapFields s' s ∧ s'.env = s.env ∧
           StoreOK s'.t.u.levels s'.t.scope ∧ LevelArenaWF s'.t.u.levels ∧ InstOK s'.t ∧
           (∀ k, arenaCell s'.t.scope.nodes k = arenaCell s.t.scope.nodes k) ∧
           (∀ k, arenaCell s'.t.u.levels k = arenaCell s.t.u.levels k) := by
@@ -3757,7 +3770,7 @@ theorem submit_dep_frame
         cases o with
         | none =>
           cases (Prod.mk.inj (Result.ok_injective hd)).2
-          exact ⟨DepFields.refl _, rfl, hokS, hlwS, hinstS, fun _ => rfl, fun _ => rfl⟩
+          exact ⟨DepFields.refl _, ⟨rfl, rfl, rfl, rfl⟩, rfl, hokS, hlwS, hinstS, fun _ => rfl, fun _ => rfl⟩
         | some _ =>
           obtain ⟨⟨⟨_, _⟩, t'⟩, hfork, hd⟩ := bind_eq_ok hd
           obtain ⟨_, _, _, hokP, hlwP, hinstP, _, _, _, hcnP, _, hclP, _⟩ :=
@@ -3774,11 +3787,11 @@ theorem submit_dep_frame
             cases (Prod.mk.inj (Result.ok_injective hd)).1
           | Ok _ =>
             obtain ⟨d1, _, hd⟩ := bind_eq_ok hd
-            obtain ⟨hDF', hev', hok', hlw', hinst', hcn', hcl'⟩ :=
+            obtain ⟨hDF', hMF', hev', hok', hlw', hinst', hcn', hcl'⟩ :=
               ih it1 { s with t := t', stores := v } s' wk1 d1 d' hokP hlwP hinstP hd
-            exact ⟨hDF', hev', hok', hlw', hinst',
+            exact ⟨hDF', hMF', hev', hok', hlw', hinst',
               fun k => (hcn' k).trans (hcnP k), fun k => (hcl' k).trans (hclP k)⟩
-      have hS1 : self1.views = inp1.views ∧ self1.recording_deps = inp1.recording_deps ∧
+      have hS1 : MapFields self1 inp1 ∧ self1.views = inp1.views ∧ self1.recording_deps = inp1.recording_deps ∧
           self1.dependencies = inp1.dependencies ∧ self1.dep_graph.owner = dg1.owner ∧
           self1.env = eSnap ∧
           StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
@@ -3788,18 +3801,18 @@ theorem submit_dep_frame
         · obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hD2)
           unfold parse.Input.dispatch at hD1
-          obtain ⟨⟨h1, h2, h3, h4⟩, hev, hok', hlw', hinst', hcn', hcl'⟩ :=
+          obtain ⟨⟨h1, h2, h3, h4⟩, hMF, hev, hok', hlw', hinst', hcn', hcl'⟩ :=
             hDisp _ _ _ _ _ _ _ _ hokF hlwF hinstF hD1
-          exact ⟨h1, h2, h3, h4, hev, hok', hlw', hinst', hcn', hcl'⟩
+          exact ⟨hMF, h1, h2, h3, h4, hev, hok', hlw', hinst', hcn', hcl'⟩
         · obtain ⟨_, _, hD⟩ := bind_eq_ok hD
           obtain ⟨_, _, hD⟩ := bind_eq_ok hD
           obtain ⟨⟨_, self2⟩, hD1, hD2⟩ := bind_eq_ok hD
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hD2)
           unfold parse.Input.dispatch at hD1
-          obtain ⟨⟨h1, h2, h3, h4⟩, hev, hok', hlw', hinst', hcn', hcl'⟩ :=
+          obtain ⟨⟨h1, h2, h3, h4⟩, hMF, hev, hok', hlw', hinst', hcn', hcl'⟩ :=
             hDisp _ _ _ _ _ _ _ _ hokF hlwF hinstF hD1
-          exact ⟨h1, h2, h3, h4, hev, hok', hlw', hinst', hcn', hcl'⟩
-      obtain ⟨hv2, hrd2, hdep2, hown2, hev2, hok2, hlw2, hinst2, hcn2, hcl2⟩ := hS1
+          exact ⟨hMF, h1, h2, h3, h4, hev, hok', hlw', hinst', hcn', hcl'⟩
+      obtain ⟨hMF2, hv2, hrd2, hdep2, hown2, hev2, hok2, hlw2, hinst2, hcn2, hcl2⟩ := hS1
       have htEq : inp'.t = self1.t := (congrArg parse.Input.t hEqFin).symm
       have heEq : inp'.env = self1.env := (congrArg parse.Input.env hEqFin).symm
       have hvF : inp'.views = inp.views := ((congrArg parse.Input.views hEqFin).symm.trans hv2).trans hDF1.1
@@ -3815,7 +3828,12 @@ theorem submit_dep_frame
       have hnmF : inp'.env.name_map = inp.env.name_map := by rw [heEq, hev2, hnmS, hnm1]
       have hniF : inp'.env.name_intern = inp.env.name_intern := by rw [heEq, hev2, hniS, hni1]
       have hccF : inp'.env.checking_cache = inp.env.checking_cache := by rw [heEq, hev2, hccS, hcc1]
-      exact ⟨hvF, hrdF, hdepF, .inr hownF, by rw [htEq]; exact hok2, by rw [htEq]; exact hlw2, by rw [htEq]; exact hinst2,
+      have hMFF : MapFields inp' inp :=
+        ⟨((congrArg parse.Input.names hEqFin).symm.trans hMF2.1).trans hMF1.1,
+          ((congrArg parse.Input.levels hEqFin).symm.trans hMF2.2.1).trans hMF1.2.1,
+          ((congrArg parse.Input.exprs hEqFin).symm.trans hMF2.2.2.1).trans hMF1.2.2.1,
+          ((congrArg parse.Input.clique hEqFin).symm.trans hMF2.2.2.2).trans hMF1.2.2.2⟩
+      exact ⟨hMFF, hvF, hrdF, hdepF, .inr hownF, by rw [htEq]; exact hok2, by rw [htEq]; exact hlw2, by rw [htEq]; exact hinst2,
         fun k => by rw [htEq, hcn2, hcnF, hcn1],
         fun k => by rw [htEq, hcl2, hclF, hcl1],
         hdF, hnmF, hniF, hccF,
@@ -6164,7 +6182,7 @@ private theorem check_block_literals_loop1_outer_eq :
       · cases Result.ok_injective hs1
         exact (ih _ _ _ s h3).trans hf
 
-private theorem check_block_literals_outer_eq {inp inp' : parse.Input}
+theorem check_block_literals_outer_eq {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recs : inductive.BlockRecords}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_block_literals inp inds ctors recs = Result.ok (r, inp')) :
@@ -6215,7 +6233,7 @@ private theorem validate_all_rules_outer_eq' {n0 : U32}
     InputOuterEq (litOut s) input :=
   validate_all_rules_outer_eq n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o iter input s h
 
-private theorem validate_all_outer_eq {inp inp' : parse.Input}
+theorem validate_all_outer_eq {inp inp' : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.validate_all inp used = Result.ok (r, inp')) :
@@ -6988,7 +7006,7 @@ private theorem generate_nested_outer_eq {inp inp' : parse.Input}
     check_computation_rules_outer_eq, install_rules_outer_eq]
   all_goals (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, and_self])
 
-private theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slice U32}
+theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slice U32}
     {rn : alloc.vec.Vec U32}
     (hr : inductive.reserved_recursor_names s ns = Result.ok (rn, s')) :
     InputOuterEq s' s := by
@@ -6999,7 +7017,7 @@ private theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slic
   have hEq := (reserved_recursor_names_loop_ok _ s _ (rn, s') h1).2.1
   dsimp only at hEq; rw [hEq]; exact InputOuterEq.refl _
 
-private theorem install_inductive_metadata_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
+theorem install_inductive_metadata_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {rec refl : Bool} {nst : Usize} {res0 : U32} {ils : Slice U32}
     (hm : inductive.install_inductive_metadata s is0 rec refl nst res0 ils = Result.ok s') :
     InputOuterEq s' s := by
