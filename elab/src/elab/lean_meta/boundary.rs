@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, IoResult, List, Nat, Opt};
+use lean_rt::view::{Array, IoResult, List, Nat, Opt, Prod};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -1287,26 +1287,30 @@ fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: O) -> R<()> {
 
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
 /// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
-pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    let Some(&m) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey(a[0] as O)) else {
-        return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(a[0] as O)));
+/// `synthPending mvar` in the caller's `MetaM` (`m`), in the caller's environment.
+fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Name>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    let old = m.enter(rt)?;
+    let Some(&mv) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameKey(mvar.raw())) else {
+        return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(mvar.raw())));
     };
-    let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) }));
-    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    let r = entered_try!(rt, a[2] as O, old, traced_meta(rt, a[3] as O, |rt| {
-        super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(m, depth)))
+    let Some(depth) = m.ctx.synth_pending_depth().small().and_then(|d| u32::try_from(d).ok()) else {
+        leave(rt, m.sref.raw(), old, &[])?;
+        return trap("index out of range");
+    };
+    let env = m.csref.get_owned().borrow().env().raw();
+    let r = entered_try!(rt, m.sref.raw(), old, traced_meta(rt, m.cctx.raw(), |rt| {
+        super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
-    let mv = rt.elab().m.st().mvar(m);
+    let e = rt.elab().m.st().mvar(mv);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[2] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
-    leave(rt, a[2] as O, old, &[mv])?;
-    ok(bx(r as usize))
+    leave(rt, m.sref.raw(), old, &[e])?;
+    Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(r as usize)))
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 /// `synthInstance? ty` in the caller's `MetaM` (`m`).
@@ -1353,84 +1357,63 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     };
     Ok(Obj::<IoResult<Opt<lean::Expr>>>::ok(v))
 }
-/// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`.
-pub(super) fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let m = a[0] as O;
-    if (handles::expr_flags(rt, unsafe { arg(a, 1) })? >> 41) & 3 == 0 {
-        return unchanged_instantiation(m, a[1] as O);
+/// `instantiateExprMVarsImp mctx e`: `(mctx, e')`.
+fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, e: Ref<'_, lean::Expr>) -> R<Obj<Prod<lean::MetavarContext, lean::Expr>>> {
+    // Metavariable-free terms leave both the term and Lean's metavariable context unchanged.
+    if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
+        return Ok(Obj::pair(mctx.to_owned(), e.to_owned()));
     }
-    let mctx = unsafe { Ref::from_raw(m).cast() };
-    let h = if rt.host.frozen_mctxs.is_frozen(m) {
-        terms::instantiate_frozen_mvars(rt, mctx, unsafe { arg(a, 1).cast() })?.into_raw()
+    let h = if rt.host.frozen_mctxs.is_frozen(mctx.raw()) {
+        terms::instantiate_frozen_mvars(rt, mctx, e)?
     } else {
-        state::sync(rt, m)?;
+        state::sync(rt, mctx.raw())?;
         // Once Lean code assigned values of its own, a term Lean code made takes the assignments of Lean's context
         // first: a value Lean code assigned is that very term wherever it is substituted, as Lean's
         // `instantiateMVars` gives it (grind's pointer-keyed tables rely on it). What is left is the engine's to
         // instantiate when it knows the term, else Lean's context's (its delayed assignments over Lean code's own
         // variables).
-        let mut term = unsafe { arg(a, 1) }.to_owned();
+        let mut term = e.to_owned();
         let mut lean_first = None;
         if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
             // Lean's context's assignments alone, as a materialized context is read.
-            let lean = terms::instantiate_frozen_mvars(rt, mctx, unsafe { term.borrow().cast() })?;
-            if lean.borrow().raw() != term.borrow().raw() {
-                lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?.into_raw());
+            let lean = terms::instantiate_frozen_mvars(rt, mctx, term.borrow())?;
+            if !lean.borrow().same(term.borrow()) {
+                lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?);
             } else {
-                term = lean.erase();
+                term = lean;
             }
         }
         match lean_first {
             Some(h) => h,
-            None => match handles::known_expr(&mut rt.host, term.borrow())? {
-                Some(e) => {
-                    let r = rt.elab().m.instantiate_mvars(e);
-                    expr(&mut rt.host, r).into_raw()
+            None => match handles::known_expr(&mut rt.host, term.borrow().erase())? {
+                Some(x) => {
+                    let r = rt.elab().m.instantiate_mvars(x);
+                    lean_expr(&mut rt.host, r)
                 }
-                None => terms::instantiate_mvars_in(rt, mctx, unsafe { term.borrow().cast() })?.into_raw(),
+                None => terms::instantiate_mvars_in(rt, mctx, term.borrow())?,
             },
         }
     };
-    inc(m);
-    unsafe {
-        let p = alloc_ctor(0, 2, 0);
-        ctor_set(p, 0, m);
-        ctor_set(p, 1, h);
-        Ok(p as u64)
-    }
-}
-/// Metavariable-free terms leave both the term and Lean's metavariable context unchanged.
-fn unchanged_instantiation(mctx: O, term: O) -> R<u64> {
-    inc(mctx); inc(term);
-    unsafe {
-        let pair = alloc_ctor(0, 2, 0);
-        ctor_set(pair, 0, mctx); ctor_set(pair, 1, term);
-        Ok(pair as u64)
-    }
+    Ok(Obj::pair(mctx.to_owned(), h))
 }
 
-pub(super) fn instantiate_lmvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let m = a[0] as O;
-    let l = a[1] as O;
-    let data = if is_scalar(l) { 0 } else if unsafe { tag(l) } == EXTERNAL {
-        handles::level_data(rt, unsafe { Ref::from_raw(l) })?
-    } else { unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) } };
-    if data & (1 << 32) == 0 { return unchanged_instantiation(m, l); }
-    let h = if rt.host.frozen_mctxs.is_frozen(m) {
-        terms::instantiate_frozen_level(rt, unsafe { Ref::from_raw(m).cast() }, unsafe { arg(a, 1).cast() })?.into_raw()
-    } else {
-        state::sync(rt, m)?;
-        let l = to_level(&mut rt.host, unsafe { arg(a, 1) })?;
-        let r = rt.elab().m.instantiate_level(l);
-        level(&mut rt.host, r).into_raw()
-    };
-    inc(m);
-    unsafe {
-        let p = alloc_ctor(0, 2, 0);
-        ctor_set(p, 0, m);
-        ctor_set(p, 1, h);
-        Ok(p as u64)
+/// `instantiateLevelMVarsImp mctx l`: `(mctx, l')`.
+fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, l: Ref<'_, lean::Level>) -> R<Obj<Prod<lean::MetavarContext, lean::Level>>> {
+    let u = l.erase();
+    let data = if u.is_scalar() { 0 } else if u.is_external() { handles::level_data(rt, u)? } else { u.scalar_field::<u64>(u.num_objs(), 0) };
+    // Metavariable-free levels leave both the level and Lean's metavariable context unchanged.
+    if data & (1 << 32) == 0 {
+        return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
     }
+    let h = if rt.host.frozen_mctxs.is_frozen(mctx.raw()) {
+        terms::instantiate_frozen_level(rt, mctx, l)?
+    } else {
+        state::sync(rt, mctx.raw())?;
+        let x = to_level(&mut rt.host, u)?;
+        let r = rt.elab().m.instantiate_level(x);
+        level(&mut rt.host, r)
+    };
+    Ok(Obj::pair(mctx.to_owned(), h))
 }
 
 // Term primitives (all arguments borrowed).
@@ -3396,8 +3379,11 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `synthPending (mvarId)` in `MetaM`.
-    pub(super) fn synth_pending[C: Core](rt: H<C>, mvar: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.borrow().raw(), &[mvar.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], synth_pending_in)
+    pub(super) fn synth_pending[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthPending => (mvar, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+            return rt.fallback_fn((mvar, ctx, sref, cctx, csref, w));
+        }
+        synth_pending_of(rt, mvar.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
     }
 }
 
@@ -3413,15 +3399,15 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `instantiateExprMVarsImp (mctx) (e)`.
-    pub(super) fn instantiate_mvars[C: Core](rt: H<C>, mctx: Obj, e: Obj) -> Obj {
-        owned(instantiate_mvars_in(rt, &[mctx.borrow().raw() as u64, e.borrow().raw() as u64]))
+    pub(super) fn instantiate_mvars[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateExprMVarsImp => (mctx, e) -> Obj<Prod<lean::MetavarContext, lean::Expr>> {
+        instantiate_mvars_of(rt, mctx.borrow(), e.borrow())
     }
 }
 
 lean_rt::prim! {
     /// `instantiateLevelMVarsImp (mctx) (l)`.
-    pub(super) fn instantiate_lmvars[C: Core](rt: H<C>, mctx: Obj, l: Obj) -> Obj {
-        owned(instantiate_lmvars_in(rt, &[mctx.borrow().raw() as u64, l.borrow().raw() as u64]))
+    pub(super) fn instantiate_lmvars[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateLevelMVarsImp => (mctx, l) -> Obj<Prod<lean::MetavarContext, lean::Level>> {
+        instantiate_lmvars_of(rt, mctx.borrow(), l.borrow())
     }
 }
 
