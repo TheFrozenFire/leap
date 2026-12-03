@@ -677,12 +677,26 @@ theorem inductive_add_export_generate_inner
                   (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
                   (∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
                     d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
-                      ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name))))))) := by
+                      ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name)) ∧
+                  out4 = { input3 with t := out4.t, env := out4.env, checks := out4.checks } ∧
+                  (∃ (input5 input6 : parse.Input)
+                      (used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
+                    inductive.verify_recs out4 (alloc.vec.Vec.deref recs) (alloc.vec.Vec.deref decls)
+                      (alloc.vec.Vec.deref header.names) = Result.ok (.Ok (), input5) ∧
+                    input5 = { out4 with t := input5.t, env := input5.env } ∧
+                    inductive.install_inductive_metadata input5 (alloc.vec.Vec.deref inds) recursive reflexive 0#usize res
+                      (alloc.vec.Vec.deref ils) = Result.ok input6 ∧
+                    inductive.validate_all input6 used = Result.ok (.Ok (), out)) ∧
+                  ∃ (input1' : parse.Input) (s2 : Slice inductive.Ind) (s3 : Slice inductive.Ctor)
+                    (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
+                    inductive.check_block_literals input1 s2 s3 (.Export recs) = Result.ok (r, input1') ∧
+                    inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) =
+                      Result.ok (recnames, input3)))))) := by
   obtain ⟨inds, ctors, header, recs, input1, hcb, hfsI, hcfsI, hrfsI, hrnd, hnames, hnp, hinp1, hsc1, hxN1, hxL1,
     hok1, hlw1, hinst1, hE1, hK1, hst1, hnt1, -, -⟩ :=
     add_export_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI hT hV h
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, hcR, hNodup,
-    -, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, -, hExp, hd3, -⟩ :=
+    -, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, -, hExp, hd3, hlitF⟩ :=
     check_block_front hRA hok1 hlw1 hE1 hK1 hst1 hnt1 hnp hcb
   obtain ⟨-, input5, input6, hvr, hmeta, hval⟩ := hExp recs rfl
   have hev1 : input1.env = input.env := by rw [hinp1]
@@ -723,8 +737,18 @@ theorem inductive_add_export_generate_inner
         (fun r hr => (hrfsI r hr (hsR r hr)).grow hxs hnt1.1 hntI.1 (by rw [hev1]; exact ArenaExtends.refl _))
         hok4 hlw4 hinst4 hresLt hxN4 hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hindF4 hE4 hdcI hokI hEI.table hd4 hfresh hdi
         hvr hmeta hval (fun i hi => termClosed_mono (hcI i hi) hxs) (fun c hc => termClosed_mono (hcC c hc) hxs) hEI
-      exact ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
-        fun n hn => hav n ((hused n).mpr hn), hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩)
+      refine ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
+        fun n hn => hav n ((hused n).mpr hn), hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF,
+        hfr4, ⟨input5, input6, used, hvr, ?_, hmeta, hval⟩, hlitF⟩
+      have hgen : GeneratedReads (arenaCell out4.t.scope.nodes) (alloc.vec.Vec.deref decls).val := by
+        rw [vec_deref_val]
+        intro d hd
+        obtain ⟨⟨raw, hr, -⟩, -, hrhs, -⟩ := hRow4 d hd
+        exact ⟨⟨raw, hr⟩, fun np ni nm nmin rules k ind hk r hr' =>
+          let ⟨raw', h', _⟩ := hrhs np ni nm nmin rules k ind r hk hr'
+          ⟨raw', h'⟩⟩
+      obtain ⟨-, -, -, hinp5, -⟩ := verify_recs_ok hok4 hlw4 hinst4 hgen hE4.table hvr
+      exact hinp5)
 
 #print axioms inductive_add_export_generate_inner
 

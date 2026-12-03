@@ -6164,7 +6164,7 @@ private theorem check_block_literals_loop1_outer_eq :
       · cases Result.ok_injective hs1
         exact (ih _ _ _ s h3).trans hf
 
-private theorem check_block_literals_outer_eq {inp inp' : parse.Input}
+theorem check_block_literals_outer_eq {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recs : inductive.BlockRecords}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_block_literals inp inds ctors recs = Result.ok (r, inp')) :
@@ -6215,7 +6215,7 @@ private theorem validate_all_rules_outer_eq' {n0 : U32}
     InputOuterEq (litOut s) input :=
   validate_all_rules_outer_eq n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o iter input s h
 
-private theorem validate_all_outer_eq {inp inp' : parse.Input}
+theorem validate_all_outer_eq {inp inp' : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.validate_all inp used = Result.ok (r, inp')) :
@@ -6988,7 +6988,7 @@ private theorem generate_nested_outer_eq {inp inp' : parse.Input}
     check_computation_rules_outer_eq, install_rules_outer_eq]
   all_goals (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, and_self])
 
-private theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slice U32}
+theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slice U32}
     {rn : alloc.vec.Vec U32}
     (hr : inductive.reserved_recursor_names s ns = Result.ok (rn, s')) :
     InputOuterEq s' s := by
@@ -6999,7 +6999,7 @@ private theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slic
   have hEq := (reserved_recursor_names_loop_ok _ s _ (rn, s') h1).2.1
   dsimp only at hEq; rw [hEq]; exact InputOuterEq.refl _
 
-private theorem install_inductive_metadata_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
+theorem install_inductive_metadata_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {rec refl : Bool} {nst : Usize} {res0 : U32} {ils : Slice U32}
     (hm : inductive.install_inductive_metadata s is0 rec refl nst res0 ils = Result.ok s') :
     InputOuterEq s' s := by
