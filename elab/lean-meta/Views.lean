@@ -38,9 +38,9 @@ def handleMethods : List String :=
    "is_shared", "addr", "obj_field", "usize_field", "scalar_at", "hosted_tag", "hosted_field", "hosted_scalar", "view",
    "this", "clone", "new"]
 
-/-- Constructors of untyped `Obj` that a generated builder must not shadow. -/
+/-- Builders of untyped `Obj` and of the containers that a generated builder must not shadow. -/
 def objConstructors : List String :=
-  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw"]
+  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw", "none", "some"]
 
 def isIdent (s : String) : Bool :=
   !s.isEmpty && !(s.front.isDigit) && s.all fun c => c.isAlphanum || c == '_'

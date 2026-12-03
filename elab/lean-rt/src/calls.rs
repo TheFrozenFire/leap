@@ -17,25 +17,25 @@ pub fn native_fixed_term<H: Host>(rt: &mut Rt<H>, id: Obj<Nat>) -> R<Obj<Any>> {
 
 /// `Leap.runTactic : Leap.FrameSpec → Lean.Elab.Tactic.Tactic → Lean.Name → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out Leap.TacticResult)`
 #[inline(always)]
-pub fn run_tactic<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, tac: Obj<Any>, elaborator: Obj<Name>, stx: Obj<Any>, goals: Obj<List<Name>>, recover: bool, field6: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+pub fn run_tactic<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, tac: Obj<Any>, elaborator: Obj<Name>, stx: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field6: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
     rt.call_stub(1, (s, tac, elaborator, stx, goals, recover, field6, ))
 }
 
 /// `Leap.runTerm : Leap.FrameSpec → Lean.Elab.Term.TermElab → Lean.Syntax → Option Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
-pub fn run_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, elab_fn: Obj<Any>, stx: Obj<Any>, expected_type: Obj<Opt<Expr>>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+pub fn run_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, elab_fn: Obj<Any>, stx: Obj<Syntax>, expected_type: Obj<Opt<Expr>>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
     rt.call_stub(2, (s, elab_fn, stx, expected_type, field4, ))
 }
 
 /// `Leap.runCommand : Leap.FrameSpec → Lean.Elab.Command.CommandElab → Lean.Syntax → IO (Option (Prod Lean.Environment (Prod Nat (Prod (Array Lean.Elab.InfoTree) (Option (List Lean.Elab.Command.Scope))))))`
 #[inline(always)]
-pub fn run_command<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cmd: Obj<Any>, stx: Obj<Any>, field3: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>>> {
+pub fn run_command<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cmd: Obj<Any>, stx: Obj<Syntax>, field3: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>>> {
     rt.call_stub(3, (s, cmd, stx, field3, ))
 }
 
 /// `Leap.derivingCommand : Lean.Name → Array Lean.Name → Lean.Elab.Command.CommandElab`
 #[inline(always)]
-pub fn deriving_command<H: Host>(rt: &mut Rt<H>, class_name: Obj<Name>, type_names: Obj<Array<Name>>, field2: Ref<'_, Any>, a: Ref<'_, Any>, a4: Ref<'_, Any>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn deriving_command<H: Host>(rt: &mut Rt<H>, class_name: Obj<Name>, type_names: Obj<Array<Name>>, field2: Ref<'_, Syntax>, a: Ref<'_, Any>, a4: Ref<'_, Any>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(4, (class_name, type_names, field2, a, a4, field5, ))
 }
 
@@ -47,13 +47,13 @@ pub fn deriving_handlers_are_toolchain<H: Host>(rt: &mut Rt<H>, class_name: Ref<
 
 /// `Leap.defDerivingCommand : Lean.Name → Array Lean.Syntax → Lean.Elab.Command.CommandElab`
 #[inline(always)]
-pub fn def_deriving_command<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, classes: Obj<Array<Any>>, field2: Ref<'_, Any>, a: Ref<'_, Any>, a4: Ref<'_, Any>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn def_deriving_command<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, classes: Obj<Array<Syntax>>, field2: Ref<'_, Syntax>, a: Ref<'_, Any>, a4: Ref<'_, Any>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(6, (decl_name, classes, field2, a, a4, field5, ))
 }
 
 /// `Leap.compileCommand : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Option Lean.Name)))) → Lean.Elab.Command.CommandElab`
 #[inline(always)]
-pub fn compile_command<H: Host>(rt: &mut Rt<H>, inlines: Obj<Array<Prod<Name, Prod<Nat, Any>>>>, impls: Obj<Array<Prod<Name, Name>>>, groups: Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Any, Opt<Name>>>>>>, field3: Ref<'_, Any>, a: Ref<'_, Any>, a5: Ref<'_, Any>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn compile_command<H: Host>(rt: &mut Rt<H>, inlines: Obj<Array<Prod<Name, Prod<Nat, Any>>>>, impls: Obj<Array<Prod<Name, Name>>>, groups: Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>>, field3: Ref<'_, Syntax>, a: Ref<'_, Any>, a5: Ref<'_, Any>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(7, (inlines, impls, groups, field3, a, a5, field6, ))
 }
 
@@ -131,13 +131,13 @@ pub fn attribute_ref<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, field
 
 /// `Leap.runAttribute : Leap.FrameSpec → Lean.Name → Lean.Name → Lean.Syntax → Lean.AttributeKind → Lean.Name → Nat → List Nat → IO (Option (Prod Lean.Environment (Prod Nat (Prod (Array Lean.Elab.InfoTree) (Option (List Lean.Elab.Command.Scope))))))`
 #[inline(always)]
-pub fn run_attribute<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, attr_name: Obj<Name>, decl: Obj<Name>, stx: Obj<Any>, kind: u8, aux_prefix: Obj<Name>, aux_idx: Obj<Nat>, aux_parents: Obj<List<Nat>>, field8: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>>> {
+pub fn run_attribute<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, attr_name: Obj<Name>, decl: Obj<Name>, stx: Obj<Syntax>, kind: u8, aux_prefix: Obj<Name>, aux_idx: Obj<Nat>, aux_parents: Obj<List<Nat>>, field8: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>>> {
     rt.call_stub(20, (s, attr_name, decl, stx, kind, aux_prefix, aux_idx, aux_parents, field8, ))
 }
 
 /// `Leap.runEraseAttribute : Leap.FrameSpec → Lean.Name → Lean.Name → Lean.Syntax → IO (Option (Prod Lean.Environment (Prod Nat (Prod (Array Lean.Elab.InfoTree) (Option (List Lean.Elab.Command.Scope))))))`
 #[inline(always)]
-pub fn run_erase_attribute<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, attr_name: Obj<Name>, decl: Obj<Name>, stx: Obj<Any>, field4: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>>> {
+pub fn run_erase_attribute<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, attr_name: Obj<Name>, decl: Obj<Name>, stx: Obj<Syntax>, field4: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>>> {
     rt.call_stub(21, (s, attr_name, decl, stx, field4, ))
 }
 
@@ -179,7 +179,7 @@ pub fn mk_error<H: Host>(rt: &mut Rt<H>, msg: Obj<Str>) -> R<Obj<Any>> {
 
 /// `Leap.mkErrorAt : Lean.Syntax → String → Lean.Exception`
 #[inline(always)]
-pub fn mk_error_at<H: Host>(rt: &mut Rt<H>, ref_: Obj<Any>, msg: Obj<Str>) -> R<Obj<Any>> {
+pub fn mk_error_at<H: Host>(rt: &mut Rt<H>, ref_: Obj<Syntax>, msg: Obj<Str>) -> R<Obj<Any>> {
     rt.call_stub(28, (ref_, msg, ))
 }
 
@@ -263,7 +263,7 @@ pub fn run_module_inits<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Ref<'_, Op
 
 /// `Leap.setFile : String → String → IO (Prod String Lean.FileMap)`
 #[inline(always)]
-pub fn set_file<H: Host>(rt: &mut Rt<H>, file_name: Obj<Str>, input: Obj<Str>, field2: Erased) -> R<Obj<EstOut<Any, Any, Prod<Str, Any>>>> {
+pub fn set_file<H: Host>(rt: &mut Rt<H>, file_name: Obj<Str>, input: Obj<Str>, field2: Erased) -> R<Obj<EstOut<Any, Any, Prod<Str, FileMap>>>> {
     rt.call_stub(42, (file_name, input, field2, ))
 }
 
@@ -287,7 +287,7 @@ pub fn cbv_data<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Str>> {
 
 /// `Leap.mkFrameSpec : Lean.Environment → Lean.Options → List Lean.Name → Lean.Name → Lean.Name → List Lean.OpenDecl → Nat → Nat → Lean.Name → Nat → Lean.Syntax → Lean.LocalContext → Lean.LocalInstances → Lean.MetavarContext → UInt64 → Option Lean.Name → List Lean.Name → Option (Array Lean.Expr) → Array (Prod Lean.Name Lean.Expr) → Array Lean.Syntax → Array Lean.Name → Lean.Elab.MacroStack → Array Lean.Elab.Term.FixedTermElabRef → String → List Lean.Name → List Lean.Name → List Lean.Elab.Command.Scope → Nat → Option Nat → Array Lean.Meta.PostponedEntry → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Leap.FrameSpec`
 #[inline(always)]
-pub fn mk_frame_spec<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Any>, lctx: Obj<Any>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, var_decls: Obj<Array<Any>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, is_exporting: bool, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> R<Obj<FrameSpec>> {
+pub fn mk_frame_spec<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Syntax>, lctx: Obj<LocalContext>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, var_decls: Obj<Array<Syntax>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, is_exporting: bool, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> R<Obj<FrameSpec>> {
     rt.call_stub(46, (env, opts, traces, main_module, curr_namespace, open_decls, curr_macro_scope, next_macro_scope, name_prefix, ngen_idx, ref_, lctx, local_instances, mctx, config_key, decl_name, level_names, auto_bound_vars, section_f_vars, var_decls, var_u_ids, macro_stack, fixed_term_elabs, scope_header, included_vars, omitted_vars, outer_scopes, rec_depth, max_rec_depth, postponed, may_postpone, err_to_sorry, heed_elab_as_elim, save_rec_app_syntax, in_pattern, is_noncomputable_section, is_meta_section, is_public, expose, is_exporting, check_deprecated, ignore_t_c_failures, holes_as_synthetic_opaque, ))
 }
 
@@ -317,13 +317,13 @@ pub fn scoped_exts_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
 
 /// `Leap.parserEntriesCommand : Array (Prod Nat (Prod Lean.Name Lean.Parser.ParserExtension.OLeanEntry)) → Lean.Elab.Command.CommandElab`
 #[inline(always)]
-pub fn parser_entries_command<H: Host>(rt: &mut Rt<H>, entries: Ref<'_, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>>, field1: Ref<'_, Any>, a: Ref<'_, Any>, a3: Ref<'_, Any>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn parser_entries_command<H: Host>(rt: &mut Rt<H>, entries: Ref<'_, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>>, field1: Ref<'_, Syntax>, a: Ref<'_, Any>, a3: Ref<'_, Any>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(51, (entries, field1, a, a3, field4, ))
 }
 
 /// `Leap.forwardedParserEntriesCommand : Array (Prod Nat (Prod Lean.Name Lean.Parser.ParserExtension.OLeanEntry)) → Lean.Elab.Command.CommandElab`
 #[inline(always)]
-pub fn forwarded_parser_entries_command<H: Host>(rt: &mut Rt<H>, entries: Ref<'_, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>>, field1: Ref<'_, Any>, a: Ref<'_, Any>, a3: Ref<'_, Any>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn forwarded_parser_entries_command<H: Host>(rt: &mut Rt<H>, entries: Ref<'_, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>>, field1: Ref<'_, Syntax>, a: Ref<'_, Any>, a3: Ref<'_, Any>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(52, (entries, field1, a, a3, field4, ))
 }
 
@@ -389,7 +389,7 @@ pub fn config_set_transparency<H: Host>(rt: &mut Rt<H>, transparency: u8, c: Obj
 
 /// `Leap.logKernelException : Lean.Syntax → Lean.Environment → Lean.LocalContext → Nat → Array Lean.Name → Array Lean.Expr → String → Lean.Elab.Command.CommandElabM Unit`
 #[inline(always)]
-pub fn log_kernel_exception<H: Host>(rt: &mut Rt<H>, ref_: Ref<'_, Any>, env: Obj<Any>, lctx: Obj<Any>, kind: Ref<'_, Nat>, names: Ref<'_, Array<Name>>, exprs: Ref<'_, Array<Expr>>, msg: Obj<Str>, a: Ref<'_, Any>, a8: Ref<'_, Any>, field9: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn log_kernel_exception<H: Host>(rt: &mut Rt<H>, ref_: Ref<'_, Syntax>, env: Obj<Any>, lctx: Obj<LocalContext>, kind: Ref<'_, Nat>, names: Ref<'_, Array<Name>>, exprs: Ref<'_, Array<Expr>>, msg: Obj<Str>, a: Ref<'_, Any>, a8: Ref<'_, Any>, field9: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(63, (ref_, env, lctx, kind, names, exprs, msg, a, a8, field9, ))
 }
 
@@ -609,40 +609,352 @@ pub fn stock_compiler_uses<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R
     rt.call_stub(99, (d, ))
 }
 
-/// `Leap.irSig : Lean.IR.Decl → String`
+/// `Lean.MetavarContext.addExprMVarDecl : Lean.MetavarContext → Lean.MVarId → Lean.Name → Lean.LocalContext → Lean.LocalInstances → Lean.Expr → optParam Lean.MetavarKind Lean.MetavarKind.natural → optParam Nat 0 → Lean.MetavarContext`
 #[inline(always)]
-pub fn ir_sig<H: Host>(rt: &mut Rt<H>, d: Ref<'_, Any>) -> R<Obj<Str>> {
-    rt.call_stub(92, (d, ))
+pub fn mctx_add_expr_mvar_decl<H: Host>(rt: &mut Rt<H>, mctx: Obj<MetavarContext>, mvar_id: Obj<Name>, user_name: Obj<Name>, lctx: Obj<LocalContext>, local_instances: Obj<Array<LocalInstance>>, type_: Obj<Expr>, kind: u8, num_scope_args: Obj<Nat>) -> R<Obj<MetavarContext>> {
+    rt.call_stub(100, (mctx, mvar_id, user_name, lctx, local_instances, type_, kind, num_scope_args, ))
 }
 
-/// `Leap.irVia : Lean.IR.Decl → Option String`
+/// `Lean.MetavarContext.addLevelMVarDecl : Lean.MetavarContext → Lean.LMVarId → Lean.MetavarContext`
 #[inline(always)]
-pub fn ir_via<H: Host>(rt: &mut Rt<H>, d: Obj<Any>) -> R<Obj<Opt<Str>>> {
-    rt.call_stub(93, (d, ))
+pub fn mctx_add_level_mvar_decl<H: Host>(rt: &mut Rt<H>, mctx: Obj<MetavarContext>, mvar_id: Obj<Name>) -> R<Obj<MetavarContext>> {
+    rt.call_stub(101, (mctx, mvar_id, ))
 }
 
-/// `Leap.irNames : Lean.ModuleData → Array Lean.Name`
+/// `Lean.assignExp : Lean.MetavarContext → Lean.MVarId → Lean.Expr → Lean.MetavarContext`
 #[inline(always)]
-pub fn ir_names<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Array<Name>>> {
-    rt.call_stub(94, (d, ))
+pub fn assign_exp<H: Host>(rt: &mut Rt<H>, m: Obj<MetavarContext>, mvar_id: Obj<Name>, val: Obj<Expr>) -> R<Obj<MetavarContext>> {
+    rt.call_stub(102, (m, mvar_id, val, ))
 }
 
-/// `Leap.irHeadsAt : Lean.ModuleData → Array Lean.Name → Array (Option (Prod String (Option String)))`
+/// `Lean.assignLevelMVarExp : Lean.MetavarContext → Lean.LMVarId → Lean.Level → Lean.MetavarContext`
 #[inline(always)]
-pub fn ir_heads_at<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>, names: Obj<Array<Name>>) -> R<Obj<Array<Opt<Prod<Str, Opt<Str>>>>>> {
-    rt.call_stub(95, (d, names, ))
+pub fn assign_level_mvar_exp<H: Host>(rt: &mut Rt<H>, m: Obj<MetavarContext>, mvar_id: Obj<Name>, val: Obj<Level>) -> R<Obj<MetavarContext>> {
+    rt.call_stub(103, (m, mvar_id, val, ))
+}
+
+/// `Lean.LocalContext.mkLocalDecl : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.Expr → optParam Lean.BinderInfo Lean.BinderInfo.default → optParam Lean.LocalDeclKind Lean.LocalDeclKind.default → Lean.LocalContext`
+#[inline(always)]
+pub fn lctx_mk_local_decl<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>, type_: Obj<Expr>, bi: u8, kind: u8) -> R<Obj<LocalContext>> {
+    rt.call_stub(104, (lctx, fvar_id, user_name, type_, bi, kind, ))
+}
+
+/// `Lean.LocalContext.mkLetDecl : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.Expr → Lean.Expr → optParam Bool Bool.false → optParam Lean.LocalDeclKind Lean.instInhabitedLocalDeclKind.default → Lean.LocalContext`
+#[inline(always)]
+pub fn lctx_mk_let_decl<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>, type_: Obj<Expr>, value: Obj<Expr>, nondep: bool, kind: u8) -> R<Obj<LocalContext>> {
+    rt.call_stub(105, (lctx, fvar_id, user_name, type_, value, nondep, kind, ))
+}
+
+/// `Lean.LocalContext.mkAuxDecl : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.Expr → Lean.Name → Lean.LocalContext`
+#[inline(always)]
+pub fn lctx_mk_aux_decl<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>, type_: Obj<Expr>, full_name: Obj<Name>) -> R<Obj<LocalContext>> {
+    rt.call_stub(106, (lctx, fvar_id, user_name, type_, full_name, ))
+}
+
+/// `Lean.LocalContext.empty : Lean.LocalContext`
+#[inline(always)]
+pub fn lctx_empty<H: Host>(rt: &mut Rt<H>) -> R<Obj<LocalContext>> {
+    rt.call_stub(107, ())
+}
+
+/// `Lean.LocalContext.setUserName : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.LocalContext`
+#[inline(always)]
+pub fn lctx_set_user_name<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>) -> R<Obj<LocalContext>> {
+    rt.call_stub(108, (lctx, fvar_id, user_name, ))
+}
+
+/// `Lean.instInhabitedMetavarContext : Inhabited Lean.MetavarContext`
+#[inline(always)]
+pub fn mctx_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<MetavarContext>> {
+    rt.call_stub(109, ())
+}
+
+/// `Lean.PersistentHashMap.insert : {α : Type u_1} → {β : Type u_2} → {x : BEq α} → {x_1 : Hashable α} → Lean.PersistentHashMap α β → α → β → Lean.PersistentHashMap α β`
+#[inline(always)]
+pub fn phm_insert<H: Host>(rt: &mut Rt<H>, field0: Erased, field1: Erased, field2: Obj<Any>, field3: Obj<Any>, field4: Obj<PhmNode<Any, Any>>, field5: Obj<Any>, field6: Obj<Any>) -> R<Obj<PhmNode<Any, Any>>> {
+    rt.call_stub(110, (field0, field1, field2, field3, field4, field5, field6, ))
+}
+
+/// `Lean.instBEqMVarId : BEq Lean.MVarId`
+#[inline(always)]
+pub fn beq_mvar_id<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(111, ())
+}
+
+/// `Lean.instHashableMVarId : Hashable Lean.MVarId`
+#[inline(always)]
+pub fn hashable_mvar_id<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(112, ())
+}
+
+/// `Leap.auxDecls : Lean.LocalContext → Array (Prod Lean.FVarId Lean.Name)`
+#[inline(always)]
+pub fn aux_decls<H: Host>(rt: &mut Rt<H>, lctx: Ref<'_, LocalContext>) -> R<Obj<Array<Prod<Name, Name>>>> {
+    rt.call_stub(113, (lctx, ))
+}
+
+/// `Lean.MessageLog.empty : Lean.MessageLog`
+#[inline(always)]
+pub fn message_log_empty<H: Host>(rt: &mut Rt<H>) -> R<Obj<MessageLog>> {
+    rt.call_stub(114, ())
+}
+
+/// `Lean.MessageLog.add : Lean.Message → Lean.MessageLog → Lean.MessageLog`
+#[inline(always)]
+pub fn message_log_add<H: Host>(rt: &mut Rt<H>, msg: Obj<BaseMessage<MessageData>>, log: Obj<MessageLog>) -> R<Obj<MessageLog>> {
+    rt.call_stub(115, (msg, log, ))
+}
+
+/// `Lean.MessageLog.hasErrors : Lean.MessageLog → Bool`
+#[inline(always)]
+pub fn message_log_has_errors<H: Host>(rt: &mut Rt<H>, log: Ref<'_, MessageLog>) -> R<bool> {
+    rt.call_stub(116, (log, ))
+}
+
+/// `Lean.MessageLog.toArray : Lean.MessageLog → Array Lean.Message`
+#[inline(always)]
+pub fn message_log_to_array<H: Host>(rt: &mut Rt<H>, log: Ref<'_, MessageLog>) -> R<Obj<Array<BaseMessage<MessageData>>>> {
+    rt.call_stub(117, (log, ))
+}
+
+/// `Lean.MessageLog.markAllReported : Lean.MessageLog → Lean.MessageLog`
+#[inline(always)]
+pub fn message_log_mark_all_reported<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>) -> R<Obj<MessageLog>> {
+    rt.call_stub(118, (log, ))
+}
+
+/// `Lean.MessageLog.append : Lean.MessageLog → Lean.MessageLog → Lean.MessageLog`
+#[inline(always)]
+pub fn message_log_append<H: Host>(rt: &mut Rt<H>, field0: Obj<MessageLog>, field1: Obj<MessageLog>) -> R<Obj<MessageLog>> {
+    rt.call_stub(119, (field0, field1, ))
+}
+
+/// `Lean.MessageLog.getWarningMessages : Lean.MessageLog → Lean.MessageLog`
+#[inline(always)]
+pub fn message_log_warnings<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>) -> R<Obj<MessageLog>> {
+    rt.call_stub(120, (log, ))
+}
+
+/// `Lean.MessageData.ofExpr : Lean.Expr → Lean.MessageData`
+#[inline(always)]
+pub fn message_data_of_expr<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>) -> R<Obj<MessageData>> {
+    rt.call_stub(121, (e, ))
+}
+
+/// `Leap.setMessage : Lean.MessageLog → Nat → Lean.Message → Lean.MessageLog`
+#[inline(always)]
+pub fn set_message<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>, i: Ref<'_, Nat>, m: Obj<BaseMessage<MessageData>>) -> R<Obj<MessageLog>> {
+    rt.call_stub(122, (log, i, m, ))
+}
+
+/// `Leap.messageParts : Lean.Message → Prod Nat (Prod Nat (Prod Nat (Prod (Option (Prod Nat Nat)) (Prod (Option String) Bool))))`
+#[inline(always)]
+pub fn message_parts<H: Host>(rt: &mut Rt<H>, m: Obj<BaseMessage<MessageData>>) -> R<Obj<Prod<Nat, Prod<Nat, Prod<Nat, Prod<Opt<Prod<Nat, Nat>>, Prod<Opt<Str>, Any>>>>>>> {
+    rt.call_stub(123, (m, ))
+}
+
+/// `Leap.messageText : Lean.Message → BaseIO String`
+#[inline(always)]
+pub fn message_text<H: Host>(rt: &mut Rt<H>, m: Obj<BaseMessage<MessageData>>, field1: Erased) -> R<Obj<Str>> {
+    rt.call_stub(124, (m, field1, ))
+}
+
+/// `Leap.messageDataText : Lean.MessageData → BaseIO String`
+#[inline(always)]
+pub fn message_data_text<H: Host>(rt: &mut Rt<H>, d: Obj<MessageData>, field1: Erased) -> R<Obj<Str>> {
+    rt.call_stub(125, (d, field1, ))
+}
+
+/// `Leap.forceDiagnostic : Prod String Lean.FileMap → Lean.Environment → Lean.Options → List Lean.Name → Lean.Name → List Lean.OpenDecl → Lean.Syntax → Lean.LocalContext → Lean.LocalInstances → Lean.MetavarContext → UInt64 → Bool → Lean.Meta.MetaM Unit → IO (Prod Lean.MessageData (Array Lean.Elab.InfoTree))`
+#[inline(always)]
+pub fn force_diagnostic<H: Host>(rt: &mut Rt<H>, file: Obj<Prod<Str, FileMap>>, env: Obj<Any>, opts: Ref<'_, Options>, traces: Ref<'_, List<Name>>, ns: Obj<Name>, opens: Obj<List<OpenDecl>>, ref_: Obj<Syntax>, lctx: Obj<LocalContext>, insts: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, exporting: bool, action: Obj<Any>, field13: Erased) -> R<Obj<EstOut<Any, Any, Prod<MessageData, Array<Any>>>>> {
+    rt.call_stub(126, (file, env, opts, traces, ns, opens, ref_, lctx, insts, mctx, config_key, exporting, action, field13, ))
+}
+
+/// `Leap.raiseDiagnostic : Lean.MessageData → Lean.Meta.MetaM Unit`
+#[inline(always)]
+pub fn raise_diagnostic<H: Host>(rt: &mut Rt<H>, data: Obj<MessageData>, a: Ref<'_, MetaContext>, a2: Ref<'_, Any>, a3: Ref<'_, CoreContext>, a4: Ref<'_, Any>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(127, (data, a, a2, a3, a4, field5, ))
+}
+
+/// `Leap.withInstancesNote : Lean.Meta.MetaM Unit → Lean.Expr → Lean.Meta.MetaM Unit`
+#[inline(always)]
+pub fn with_instances_note<H: Host>(rt: &mut Rt<H>, base: Obj<Any>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a3: Ref<'_, Any>, a4: Ref<'_, CoreContext>, a5: Ref<'_, Any>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(128, (base, e, a, a3, a4, a5, field6, ))
+}
+
+/// `Leap.diagnosticFile : BaseIO (Prod String Lean.FileMap)`
+#[inline(always)]
+pub fn diagnostic_file<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<Prod<Str, FileMap>>> {
+    rt.call_stub(129, (field0, ))
+}
+
+/// `Leap.coreStateMessages : Lean.Core.State → Lean.MessageLog`
+#[inline(always)]
+pub fn core_state_messages<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CoreState>) -> R<Obj<MessageLog>> {
+    rt.call_stub(130, (s, ))
+}
+
+/// `Leap.setCoreMessages : Lean.Core.State → Lean.MessageLog → Lean.Core.State`
+#[inline(always)]
+pub fn set_core_messages<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, messages: Obj<MessageLog>) -> R<Obj<CoreState>> {
+    rt.call_stub(131, (s, messages, ))
+}
+
+/// `Leap.commandStateMessages : Lean.Elab.Command.State → Lean.MessageLog`
+#[inline(always)]
+pub fn command_state_messages<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<MessageLog>> {
+    rt.call_stub(132, (s, ))
+}
+
+/// `Leap.setCommandMessages : Lean.Elab.Command.State → Lean.MessageLog → Lean.Elab.Command.State`
+#[inline(always)]
+pub fn set_command_messages<H: Host>(rt: &mut Rt<H>, s: Obj<Any>, messages: Obj<MessageLog>) -> R<Obj<Any>> {
+    rt.call_stub(133, (s, messages, ))
+}
+
+/// `Leap.coreStateSnapshotTasks : Lean.Core.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn core_state_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CoreState>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(134, (s, ))
+}
+
+/// `Leap.setCoreSnapshotTasks : Lean.Core.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Core.State`
+#[inline(always)]
+pub fn set_core_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, snapshot_tasks: Obj<Array<Any>>) -> R<Obj<CoreState>> {
+    rt.call_stub(135, (s, snapshot_tasks, ))
+}
+
+/// `Leap.commandStateSnapshotTasks : Lean.Elab.Command.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn command_state_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(136, (s, ))
+}
+
+/// `Leap.setCommandSnapshotTasks : Lean.Elab.Command.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Elab.Command.State`
+#[inline(always)]
+pub fn set_command_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Obj<Any>, snapshot_tasks: Obj<Array<Any>>) -> R<Obj<Any>> {
+    rt.call_stub(137, (s, snapshot_tasks, ))
+}
+
+/// `Leap.snapshotMessages : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Array Lean.Message)`
+#[inline(always)]
+pub fn snapshot_messages<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, field1: Erased) -> R<Obj<Array<BaseMessage<MessageData>>>> {
+    rt.call_stub(138, (tasks, field1, ))
+}
+
+/// `Leap.appendNativeSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree))`
+#[inline(always)]
+pub fn append_native_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field3: Erased) -> R<Obj<Array<Any>>> {
+    rt.call_stub(139, (tasks, messages, children, field3, ))
+}
+
+/// `Leap.appendTaskLog : Lean.MessageLog → Lean.MessageLog → Lean.MessageLog`
+#[inline(always)]
+pub fn append_task_log<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>, task: Obj<MessageLog>) -> R<Obj<MessageLog>> {
+    rt.call_stub(140, (log, task, ))
+}
+
+/// `Leap.FrameSpec.coreState : Leap.FrameSpec → BaseIO Lean.Core.State`
+#[inline(always)]
+pub fn frame_spec_core_state<H: Host>(rt: &mut Rt<H>, s: Ref<'_, FrameSpec>, field1: Erased) -> R<Obj<CoreState>> {
+    rt.call_stub(141, (s, field1, ))
+}
+
+/// `Lean.FileMap.ofString : String → Lean.FileMap`
+#[inline(always)]
+pub fn file_map_of_string<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<FileMap>> {
+    rt.call_stub(142, (s, ))
+}
+
+/// `Leap.nativeParserFn : Nat → Lean.Parser.ParserContext → Lean.Parser.ParserState → Lean.Parser.ParserState`
+#[inline(always)]
+pub fn native_parser_fn<H: Host>(rt: &mut Rt<H>, id: Ref<'_, Nat>, c: Ref<'_, Any>, s: Ref<'_, Any>) -> R<Obj<Any>> {
+    rt.call_stub(143, (id, c, s, ))
+}
+
+/// `Leap.runParserFn : Lean.Parser.ParserFn → String → String → Lean.Environment → Lean.Options → Lean.Name → Lean.Parser.TokenTable → Lean.Parser.CacheableParserContext → Lean.Parser.ParserState → Lean.Parser.ParserState`
+#[inline(always)]
+pub fn run_parser_fn<H: Host>(rt: &mut Rt<H>, p: Obj<Any>, input: Obj<Str>, file_name: Obj<Str>, env: Obj<Any>, opts: Obj<Options>, curr_namespace: Obj<Name>, tokens: Obj<Any>, cc: Obj<Any>, s: Obj<Any>) -> R<Obj<Any>> {
+    rt.call_stub(144, (p, input, file_name, env, opts, curr_namespace, tokens, cc, s, ))
+}
+
+/// `Leap.parserTokens : Array String → Lean.Parser.TokenTable`
+#[inline(always)]
+pub fn parser_tokens<H: Host>(rt: &mut Rt<H>, tokens: Ref<'_, Array<Str>>) -> R<Obj<Any>> {
+    rt.call_stub(145, (tokens, ))
+}
+
+/// `Leap.parserState : String → Lean.Parser.SyntaxStack → Nat → Nat → Option Lean.Parser.Error → Array (Prod String.Pos.Raw (Prod Lean.Parser.SyntaxStack Lean.Parser.Error)) → Lean.Parser.ParserState`
+#[inline(always)]
+pub fn parser_state<H: Host>(rt: &mut Rt<H>, input: Ref<'_, Str>, stack: Obj<Any>, lhs_prec: Obj<Nat>, pos: Obj<Nat>, error_msg: Obj<Opt<Any>>, recovered: Obj<Array<Prod<Nat, Prod<Any, Any>>>>) -> R<Obj<Any>> {
+    rt.call_stub(146, (input, stack, lhs_prec, pos, error_msg, recovered, ))
+}
+
+/// `Leap.parserStateParts : Lean.Parser.ParserState → Prod Lean.Parser.SyntaxStack (Prod Nat (Prod Nat (Prod (Option Lean.Parser.Error) (Array (Prod String.Pos.Raw (Prod Lean.Parser.SyntaxStack Lean.Parser.Error))))))`
+#[inline(always)]
+pub fn parser_state_parts<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Prod<Any, Prod<Nat, Prod<Nat, Prod<Opt<Any>, Array<Prod<Nat, Prod<Any, Any>>>>>>>>> {
+    rt.call_stub(147, (s, ))
+}
+
+/// `Leap.parserContextParts : Lean.Parser.ParserContext → Prod String (Prod String (Prod Lean.Parser.CacheableParserContext Lean.Parser.TokenTable))`
+#[inline(always)]
+pub fn parser_context_parts<H: Host>(rt: &mut Rt<H>, c: Ref<'_, Any>) -> R<Obj<Prod<Str, Prod<Str, Prod<Any, Any>>>>> {
+    rt.call_stub(148, (c, ))
+}
+
+/// `Leap.cacheableContext : Nat → Nat → Bool → Option Nat → Array String → Lean.Parser.CacheableParserContext`
+#[inline(always)]
+pub fn cacheable_context<H: Host>(rt: &mut Rt<H>, prec: Obj<Nat>, quot_depth: Obj<Nat>, suppress_inside_quot: bool, saved_pos: Obj<Opt<Nat>>, forbidden_tks: Obj<Array<Str>>) -> R<Obj<Any>> {
+    rt.call_stub(149, (prec, quot_depth, suppress_inside_quot, saved_pos, forbidden_tks, ))
+}
+
+/// `Leap.cacheableContextParts : Lean.Parser.CacheableParserContext → Prod Nat (Prod Nat (Prod Bool (Prod (Option Nat) (Array String))))`
+#[inline(always)]
+pub fn cacheable_context_parts<H: Host>(rt: &mut Rt<H>, c: Obj<Any>) -> R<Obj<Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>>> {
+    rt.call_stub(150, (c, ))
+}
+
+/// `Leap.parserInfoParts : Lean.Parser.Parser → Prod Lean.Parser.FirstTokens (Prod (List Lean.Parser.Token) (Array Lean.SyntaxNodeKind))`
+#[inline(always)]
+pub fn parser_info_parts<H: Host>(rt: &mut Rt<H>, p: Obj<Any>) -> R<Obj<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>>> {
+    rt.call_stub(151, (p, ))
+}
+
+/// `Leap.nativeParser : Nat → Option (Prod Lean.Parser.FirstTokens (Prod (List Lean.Parser.Token) (Array Lean.SyntaxNodeKind))) → Lean.Parser.Parser`
+#[inline(always)]
+pub fn native_parser<H: Host>(rt: &mut Rt<H>, id: Obj<Nat>, parts: Obj<Opt<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>>>) -> R<Obj<Any>> {
+    rt.call_stub(152, (id, parts, ))
+}
+
+/// `Lean.Parser.parserAliasesRef : IO.Ref (Lean.NameMap Lean.Parser.ParserAliasValue)`
+#[inline(always)]
+pub fn parser_aliases_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
+    rt.call_stub(153, ())
+}
+
+/// `Leap.parserAliasEntries : Lean.Parser.AliasTable Lean.Parser.Parser → IO (Array (Prod Lean.Name (Prod Nat (Prod Lean.Name (Prod (Option Lean.Name) (Prod (Option Nat) Bool))))))`
+#[inline(always)]
+pub fn parser_alias_entries<H: Host>(rt: &mut Rt<H>, aliases: Ref<'_, TreeImpl<Name, Any>>, field1: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Name, Prod<Nat, Prod<Name, Prod<Opt<Name>, Prod<Opt<Nat>, Any>>>>>>>>> {
+    rt.call_stub(154, (aliases, field1, ))
+}
+
+/// `Leap.applyParserAlias : Lean.Name → Array Lean.Parser.Parser → IO Lean.Parser.Parser`
+#[inline(always)]
+pub fn apply_parser_alias<H: Host>(rt: &mut Rt<H>, name: Obj<Name>, args: Ref<'_, Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(155, (name, args, field2, ))
 }
 
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.runTactic", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
-    ("Leap.runTerm", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
-    ("Leap.runCommand", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
-    ("Leap.derivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.runTactic", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.runTerm", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.runCommand", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
+    ("Leap.derivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.derivingHandlersAreToolchain", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.defDerivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.compileCommand", Sig { params: &[<Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Obj<Array<Prod<Name, Name>>> as Param>::PASS, <Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Any, Opt<Name>>>>>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.defDerivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.compileCommand", Sig { params: &[<Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Obj<Array<Prod<Name, Name>>> as Param>::PASS, <Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.simprocsArray", Sig { params: &[<bool as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<Prod<Name, Any>>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Except<Str, Array<MetaSimpSimprocs>>>> as Param>::PASS }),
     ("Leap.isSimprocDecl", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Meta.auxLemmasExt", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
@@ -655,15 +967,15 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Array<Any>>>> as Param>::PASS }),
     ("Leap.attributeKind", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Nat>> as Param>::PASS }),
     ("Leap.attributeRef", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Param>::PASS }),
-    ("Leap.runAttribute", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <u8 as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<List<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
-    ("Leap.runEraseAttribute", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
+    ("Leap.runAttribute", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <u8 as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<List<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
+    ("Leap.runEraseAttribute", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<Any>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
     ("Leap.newRecords", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Str, Array<Any>>>>> as Param>::PASS }),
     ("Leap.recordExtensions", Sig { params: &[<Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Name>>> as Param>::PASS }),
     ("Lean.MetavarContext.getExprAssignmentCore?", Sig { params: &[<Ref<'static, MetavarContext> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Expr>> as Param>::PASS }),
     ("Lean.MetavarContext.getDelayedMVarAssignmentCore?", Sig { params: &[<Ref<'static, MetavarContext> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<DelayedMetavarAssignment>> as Param>::PASS }),
     ("Leap.decodedExtensions", Sig { params: &[<Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Name>>> as Param>::PASS }),
     ("Leap.mkError", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.mkErrorAt", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Str> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.mkErrorAt", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Str> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.mkStuckException", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.mkPostponeException", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.mkAbortTacticException", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -677,17 +989,17 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.PersistentHashMap.empty", Sig { params: &[<Erased as Param>::PASS, <Erased as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<PhmNode<Any, Any>> as Param>::PASS }),
     ("Lean.persistentEnvExtensionsRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
     ("Leap.runModuleInits", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.setFile", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Str, Any>>> as Param>::PASS }),
+    ("Leap.setFile", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Str, FileMap>>> as Param>::PASS }),
     ("Leap.setCommandPos", Sig { params: &[<Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.keyedDecls", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Name>>> as Param>::PASS }),
     ("Leap.cbvData", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
-    ("Leap.mkFrameSpec", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<OpenDecl>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Array<LocalInstance>> as Param>::PASS, <Obj<MetavarContext> as Param>::PASS, <u64 as Param>::PASS, <Obj<Opt<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Opt<Array<Expr>>> as Param>::PASS, <Obj<Array<Prod<Name, Expr>>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<List<ElabMacroStackElem>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<CommandScope>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Array<PostponedEntry>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<FrameSpec> as Param>::PASS }),
+    ("Leap.mkFrameSpec", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<OpenDecl>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Array<LocalInstance>> as Param>::PASS, <Obj<MetavarContext> as Param>::PASS, <u64 as Param>::PASS, <Obj<Opt<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Opt<Array<Expr>>> as Param>::PASS, <Obj<Array<Prod<Name, Expr>>> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<List<ElabMacroStackElem>> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<CommandScope>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Array<PostponedEntry>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<FrameSpec> as Param>::PASS }),
     ("Leap.zetaDeltaFVarIds", Sig { params: &[<Obj<MetaContext> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.exceptionInfo", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Nat, Str>>> as Param>::PASS }),
     ("Leap.scopeOps", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<Name, Nat>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Lean.scopedEnvExtensionsRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.parserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.forwardedParserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.parserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.forwardedParserEntriesCommand", Sig { params: &[<Ref<'static, Array<Prod<Nat, Prod<Name, ParserOLeanEntry>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.attributeApplicationTime", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.getOriginalConstKind?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
     ("IO.Error.toString", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
@@ -698,7 +1010,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Level.normalize", Sig { params: &[<Ref<'static, Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
     ("Lean.Meta.canUnfold", Sig { params: &[<Obj<ConstantInfo> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Meta.ConfigWithKey.setTransparency", Sig { params: &[<u8 as Param>::PASS, <Obj<MetaConfigWithKey> as Param>::PASS], result: <Obj<MetaConfigWithKey> as Param>::PASS }),
-    ("Leap.logKernelException", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.logKernelException", Sig { params: &[<Ref<'static, Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.takePending", Sig { params: &[<Ref<'static, TermContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
     ("Leap.compileDeclsInPlace", Sig { params: &[<Obj<Array<Name>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.realizationState", Sig { params: &[<Obj<CoreState> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
@@ -735,8 +1047,60 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.addZetaDeltaFVarIds", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
     ("Leap.freshBinderName", Sig { params: &[<Obj<CoreContext> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<Prod<Name, CoreState>> as Param>::PASS }),
     ("Leap.stockCompilerUses", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Prod<Array<Name>, Array<Name>>> as Param>::PASS }),
-    ("Leap.irSig", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
-    ("Leap.irVia", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Opt<Str>> as Param>::PASS }),
-    ("Leap.irNames", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
-    ("Leap.irHeadsAt", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS], result: <Obj<Array<Opt<Prod<Str, Opt<Str>>>>> as Param>::PASS }),
+    ("Lean.MetavarContext.addExprMVarDecl", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Array<LocalInstance>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
+    ("Lean.MetavarContext.addLevelMVarDecl", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
+    ("Lean.assignExp", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
+    ("Lean.assignLevelMVarExp", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
+    ("Lean.LocalContext.mkLocalDecl", Sig { params: &[<Obj<LocalContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS, <u8 as Param>::PASS], result: <Obj<LocalContext> as Param>::PASS }),
+    ("Lean.LocalContext.mkLetDecl", Sig { params: &[<Obj<LocalContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <u8 as Param>::PASS], result: <Obj<LocalContext> as Param>::PASS }),
+    ("Lean.LocalContext.mkAuxDecl", Sig { params: &[<Obj<LocalContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<LocalContext> as Param>::PASS }),
+    ("Lean.LocalContext.empty", Sig { params: &[], result: <Obj<LocalContext> as Param>::PASS }),
+    ("Lean.LocalContext.setUserName", Sig { params: &[<Obj<LocalContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<LocalContext> as Param>::PASS }),
+    ("Lean.instInhabitedMetavarContext", Sig { params: &[], result: <Obj<MetavarContext> as Param>::PASS }),
+    ("Lean.PersistentHashMap.insert", Sig { params: &[<Erased as Param>::PASS, <Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<PhmNode<Any, Any>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<PhmNode<Any, Any>> as Param>::PASS }),
+    ("Lean.instBEqMVarId", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.instHashableMVarId", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.auxDecls", Sig { params: &[<Ref<'static, LocalContext> as Param>::PASS], result: <Obj<Array<Prod<Name, Name>>> as Param>::PASS }),
+    ("Lean.MessageLog.empty", Sig { params: &[], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Lean.MessageLog.add", Sig { params: &[<Obj<BaseMessage<MessageData>> as Param>::PASS, <Obj<MessageLog> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Lean.MessageLog.hasErrors", Sig { params: &[<Ref<'static, MessageLog> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Lean.MessageLog.toArray", Sig { params: &[<Ref<'static, MessageLog> as Param>::PASS], result: <Obj<Array<BaseMessage<MessageData>>> as Param>::PASS }),
+    ("Lean.MessageLog.markAllReported", Sig { params: &[<Obj<MessageLog> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Lean.MessageLog.append", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<MessageLog> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Lean.MessageLog.getWarningMessages", Sig { params: &[<Obj<MessageLog> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Lean.MessageData.ofExpr", Sig { params: &[<Obj<Expr> as Param>::PASS], result: <Obj<MessageData> as Param>::PASS }),
+    ("Leap.setMessage", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<BaseMessage<MessageData>> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Leap.messageParts", Sig { params: &[<Obj<BaseMessage<MessageData>> as Param>::PASS], result: <Obj<Prod<Nat, Prod<Nat, Prod<Nat, Prod<Opt<Prod<Nat, Nat>>, Prod<Opt<Str>, Any>>>>>> as Param>::PASS }),
+    ("Leap.messageText", Sig { params: &[<Obj<BaseMessage<MessageData>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.messageDataText", Sig { params: &[<Obj<MessageData> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.forceDiagnostic", Sig { params: &[<Obj<Prod<Str, FileMap>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Ref<'static, List<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<OpenDecl>> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Array<LocalInstance>> as Param>::PASS, <Obj<MetavarContext> as Param>::PASS, <u64 as Param>::PASS, <bool as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<MessageData, Array<Any>>>> as Param>::PASS }),
+    ("Leap.raiseDiagnostic", Sig { params: &[<Obj<MessageData> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.withInstancesNote", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.diagnosticFile", Sig { params: &[<Erased as Param>::PASS], result: <Obj<Prod<Str, FileMap>> as Param>::PASS }),
+    ("Leap.coreStateMessages", Sig { params: &[<Ref<'static, CoreState> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Leap.setCoreMessages", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Obj<MessageLog> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.commandStateMessages", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Leap.setCommandMessages", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<MessageLog> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.coreStateSnapshotTasks", Sig { params: &[<Ref<'static, CoreState> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.setCoreSnapshotTasks", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.commandStateSnapshotTasks", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.setCommandSnapshotTasks", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.snapshotMessages", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<BaseMessage<MessageData>>> as Param>::PASS }),
+    ("Leap.appendNativeSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.appendTaskLog", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<MessageLog> as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Leap.FrameSpec.coreState", Sig { params: &[<Ref<'static, FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Lean.FileMap.ofString", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<FileMap> as Param>::PASS }),
+    ("Leap.nativeParserFn", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.runParserFn", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.parserTokens", Sig { params: &[<Ref<'static, Array<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.parserState", Sig { params: &[<Ref<'static, Str> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<Any>> as Param>::PASS, <Obj<Array<Prod<Nat, Prod<Any, Any>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.parserStateParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<Any, Prod<Nat, Prod<Nat, Prod<Opt<Any>, Array<Prod<Nat, Prod<Any, Any>>>>>>>> as Param>::PASS }),
+    ("Leap.parserContextParts", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Prod<Str, Prod<Str, Prod<Any, Any>>>> as Param>::PASS }),
+    ("Leap.cacheableContext", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <bool as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Array<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.cacheableContextParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>> as Param>::PASS }),
+    ("Leap.parserInfoParts", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>> as Param>::PASS }),
+    ("Leap.nativeParser", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Opt<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Lean.Parser.parserAliasesRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.parserAliasEntries", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Prod<Nat, Prod<Name, Prod<Opt<Name>, Prod<Opt<Nat>, Any>>>>>>>> as Param>::PASS }),
+    ("Leap.applyParserAlias", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
 ];
