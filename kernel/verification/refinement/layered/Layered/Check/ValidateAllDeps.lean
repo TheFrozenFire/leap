@@ -192,7 +192,7 @@ theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.
   rw [hr, ho, hd]
   cases hrb : b.recording_deps
   · simp only [hrb, Bool.false_eq_true, ↓reduceIte] at h ⊢
-    refine ⟨fun u x hm hxa => ?_, fun u hm => ?_⟩
+    refine ⟨fun u x hm hxa => ?_, fun u hm => ?_, h.tail⟩
     · rcases h.2 u hm with hin | ⟨y, hy⟩
       · cases hin
       · have hy' := hx _ _ hy
