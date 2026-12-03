@@ -202,11 +202,12 @@ impl Images {
     }
 
     pub fn index_entries(entries: O) -> FxHashMap<String, O> {
+        // SAFETY: the caller lends an image's entries array, its `(Name × Array EnvExtensionEntry)` pairs.
+        let entries = unsafe { Ref::from_raw(entries) };
         let mut index = FxHashMap::default();
-        for i in 0..unsafe { array_size(entries) } {
-            let pair = unsafe { array_get(entries, i) };
-            let name = name_string(unsafe { ctor_get(pair, 0) });
-            index.entry(name).or_insert_with(|| unsafe { ctor_get(pair, 1) });
+        for pair in (0..entries.array_size()).map(|i| entries.array_get(i)) {
+            // SAFETY: an entry's first component is its extension's name.
+            index.entry(crate::name::to_string(unsafe { pair.field(0).cast() })).or_insert_with(|| pair.field(1).raw());
         }
         index
     }
@@ -278,9 +279,10 @@ impl Images {
                     (ir, ir_sig, path, given.map(|p| (p.olean, p.ir.is_some())))
                 }
             };
-            let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
-            let next_import = (next..unsafe { array_size(imports) }).find_map(|i| {
-                let m = unsafe { ctor_get(array_get(imports, i), 0) };
+            // SAFETY: the module's IR image root, its `ModuleData`, which the image keeps.
+            let imports = unsafe { Ref::from_raw(ir.root) }.field(module_data::IMPORTS);
+            let next_import = (next..imports.array_size()).find_map(|i| {
+                let m = imports.array_get(i).field(0).raw();
                 (!seen.contains(&NameKey(m))).then_some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
@@ -298,16 +300,16 @@ impl Images {
 
     /// The entries of extension `ext` in module `m`'s image root (`ModuleData.entries`).
     pub fn entries(root: O, ext: &str) -> Option<O> {
-        unsafe {
-            let es = ctor_get(root, module_data::ENTRIES);
-            for i in 0..array_size(es) {
-                let p = array_get(es, i);
-                if name_string(ctor_get(p, 0)) == ext {
-                    return Some(ctor_get(p, 1));
-                }
-            }
-        }
-        None
+        // SAFETY: a module image's root, its `ModuleData`, which the image keeps.
+        let es = unsafe { Ref::from_raw(root) }.field(module_data::ENTRIES);
+        (0..es.array_size()).map(|i| es.array_get(i)).find(|p| crate::name::to_string(unsafe { p.field(0).cast() }) == ext).map(|p| p.field(1).raw())
+    }
+
+    /// Module `m`'s IR declarations (`Lean.IR.declMapExt`'s entries), which its mapped image holds.
+    pub fn ir_decls(m: &Module) -> Option<Ref<'_, crate::view::Array<crate::views::IrDecl>>> {
+        // SAFETY: an IR image's `declMapExt` entries are its `Lean.IR.Decl`s, which live while the module's image is
+        // mapped, as long as `m` is borrowed.
+        Self::entries(m.ir.root, "Lean.IR.declMapExt").map(|e| unsafe { Ref::from_raw(e).cast() })
     }
 
     /// Map module `i`'s `.olean` parts (a module outside the module system has one, its IR image).

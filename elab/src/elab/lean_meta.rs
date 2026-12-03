@@ -3746,9 +3746,9 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
     let stock_images = Images::imported(vec![stock.into()], &roots, &mut |_| None).unwrap_or_else(|e| panic!("stock's toolchain IR: {e}"));
     let mut heads: FxHashMap<String, (Vec<(lean_rt::ir::Ty, bool)>, lean_rt::ir::Ty)> = FxHashMap::default();
     for m in stock_images.modules() {
-        let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
-        for k in 0..unsafe { array_size(decls) } {
-            let h = unsafe { lean_rt::ir::decode_head(array_get(decls, k)) };
+        let Some(decls) = Images::ir_decls(m) else { continue };
+        for d in decls.iter() {
+            let h = lean_rt::ir::decode_head(d);
             heads.insert(name_string(h.name()), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
         }
     }

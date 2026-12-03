@@ -88,9 +88,9 @@ mod tests {
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
         let mut heads = FxHashMap::default();
         for i in 0..im.modules().len() {
-            if let Some(ds) = Images::entries(im.modules()[i].ir.root, "Lean.IR.declMapExt") {
-                for k in 0..unsafe { array_size(ds) } {
-                    let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
+            if let Some(ds) = Images::ir_decls(&im.modules()[i]) {
+                for d in ds.iter() {
+                    let h = lean_rt::ir::decode_head(d);
                     let name = name_string(h.name());
                     if let Some(syms) = &h.ext {
                         externs.insert(name.clone(), syms.clone());

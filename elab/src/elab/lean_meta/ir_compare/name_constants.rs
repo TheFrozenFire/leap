@@ -170,9 +170,9 @@ impl<'a> Constants<'a> {
                 11 => {
                     let lit = ctor_get(expr, 0);
                     let payload = ctor_get(lit, 0);
-                    let keep = || { inc(payload); Obj::from_raw(payload) };
+                    let keep = || Ref::from_raw(payload).to_owned();
                     if !is_scalar(ty) { return None; }
-                    match (tag(lit), lean_rt::ir::decode_ty(ty)) {
+                    match (tag(lit), lean_rt::ir::decode_ty(Ref::from_raw(ty).cast())) {
                         (0, Ty::Object | Ty::TObject | Ty::Tagged) => Nat(keep()),
                         (1, Ty::Object | Ty::TObject) => Str(keep()),
                         _ => return None,
