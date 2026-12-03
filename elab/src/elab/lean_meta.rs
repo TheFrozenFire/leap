@@ -3012,9 +3012,13 @@ pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Vec<std::path::PathBuf> {
     reads
 }
 
-/// Compacted regions exported for a module: its `.olean` parts (`Section::Entries`) and its IR (`Section::Ir`).
+/// Compacted regions exported for a module: its hot `.olean` parts (`Section::Entries`),
+/// optional cold compiler/LSP `.olean` parts (`Section::ColdEntries`), and its IR (`Section::Ir`).
 pub struct ExportedRegions {
     pub entries: lean_rt::region::Compacted,
+    pub cold_entries: Option<lean_rt::region::Compacted>,
+    /// Extension names present in `cold_entries` (empty when `cold_entries` is `None`).
+    pub cold_entries_exts: Vec<String>,
     pub ir: lean_rt::region::Compacted,
     /// Extension names present in `ir`.
     pub ir_exts: Vec<String>,
@@ -3047,13 +3051,15 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
-    let (entries_raw, ir_raw) = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
+    let (entries_raw, cold_raw, cold_entries_exts, ir_raw) = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
     let entries_root = env::State(entries_raw);
+    let cold_root = cold_raw.map(env::State);
     let ir_root = env::State(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, &module, entries_root.0)?;
+    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.0)).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
-    Ok(Some(ExportedRegions { entries, ir, ir_exts, ir_decls }))
+    Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }))
 }
 
 /// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
@@ -3062,13 +3068,15 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
-    let (entries_raw, ir_raw) = env::stand_in_export(rt, module)?;
+    let (entries_raw, cold_raw, cold_entries_exts, ir_raw) = env::stand_in_export(rt, module)?;
     let entries_root = env::State(entries_raw);
+    let cold_root = cold_raw.map(env::State);
     let ir_root = env::State(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, module, entries_root.0)?;
+    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.0)).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.0)?;
-    Ok(Some(ExportedRegions { entries, ir, ir_exts, ir_decls }))
+    Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }))
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
@@ -3171,13 +3179,14 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.own_ir = stock::ir_names(rt, ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
-    let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
+    let (entries_root, cold_root, cold_entries_exts, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
-    let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));
+    let (entries_root, cold_root, ir_root) = (env::State(entries_root), cold_root.map(env::State), env::State(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, name, entries_root.0)?;
+    let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.0)).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.0)?;
-    Ok((stock, ExportedRegions { entries, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
+    Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
@@ -3301,15 +3310,35 @@ fn pending_ir_of(
     Some(env::PendingModuleIr { path: artifact.path.clone(), offset, len, hash, immutable: ir_immutable, exts: ir_exts, decls: ir_decls })
 }
 
+fn pending_cold_of(
+    artifact: &crate::artifact::Artifact,
+    cold_entries_immutable: Option<bool>,
+    cold_entries_exts: Option<Vec<String>>,
+) -> Option<env::PendingModuleColdEntries> {
+    let (offset, len, hash) = artifact.place(crate::artifact::Section::ColdEntries).ok()?;
+    Some(env::PendingModuleColdEntries {
+        path: artifact.path.clone(),
+        offset,
+        len,
+        hash,
+        immutable: cold_entries_immutable,
+        exts: cold_entries_exts,
+    })
+}
+
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
-/// ([`env::install_pending_module_entries`]): its `Section::Entries` and `Section::Ir` stay unmapped in the zygote
-/// and are mapped lazily in the first lane that reads them (legacy artifacts without `Section::Ir` map eagerly).
+/// ([`env::install_pending_module_entries`]): its `Section::Entries`, `Section::ColdEntries`, and `Section::Ir`
+/// stay unmapped in the zygote and are mapped lazily in the first lane that reads them.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install_module_entries<C: Core>(
     e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact,
-    entries_immutable: Option<bool>, ir_immutable: Option<bool>,
+    entries_immutable: Option<bool>, cold_entries_immutable: Option<bool>,
+    cold_entries_exts: Option<Vec<String>>, ir_immutable: Option<bool>,
     ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
 ) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
+    let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
+    let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
     if pending_ir.is_some() {
         let (offset, len, mut content) = artifact.place(crate::artifact::Section::Entries)
@@ -3321,18 +3350,23 @@ pub(crate) fn install_module_entries<C: Core>(
             hash: content,
             immutable: entries_immutable,
         };
-        if let Some(ir) = &pending_ir {
+        if pending_cold.is_some() || pending_ir.is_some() {
             let mut h = blake3::Hasher::new();
             h.update(&content);
-            h.update(&ir.hash);
+            if let Some(cold) = &pending_cold {
+                h.update(&cold.hash);
+            }
+            if let Some(ir) = &pending_ir {
+                h.update(&ir.hash);
+            }
             content = *h.finalize().as_bytes();
         }
-        env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_ir);
+        env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_cold, has_cold_split, pending_ir);
         return Ok(());
     }
     let (region, content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
     let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
-    env::install_module_entries(&mut meta.rt, module, region, content, immutable, None);
+    env::install_module_entries(&mut meta.rt, module, region, content, immutable, pending_cold, has_cold_split, None);
     Ok(())
 }
 
@@ -3600,14 +3634,18 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
 }
 
 /// Install the entries of a stand-in this process just installed, from its artifact.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn install_stand_in_entries<C: Core>(
-    e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, ir_immutable: Option<bool>,
-    ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
+    e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact,
+    cold_entries_immutable: Option<bool>, cold_entries_exts: Option<Vec<String>>,
+    ir_immutable: Option<bool>, ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
 ) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
     let (region, _) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
+    let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
-    env::add_stand_in_entries(&mut meta.rt, module, region.root, pending_ir);
+    env::add_stand_in_entries(&mut meta.rt, module, region.root, pending_cold, has_cold_split, pending_ir);
     Ok(())
 }
 
@@ -3698,18 +3736,23 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         mark_persistent(data);
         lean_rt::region::Region { root: data, ..reg }
     };
-    let part = |k: usize| wrap_entries(region, unsafe { ctor_get(region.root, k) });
-    let olean = [part(0), part(1), part(2)];
+    let part = |reg: lean_rt::region::Region, k: usize| wrap_entries(reg, unsafe { ctor_get(reg.root, k) });
+    let olean = [part(region, 0), part(region, 1), part(region, 2)];
+    let cold_olean = d.directory.has_section(crate::artifact::Section::ColdEntries).then(|| {
+        let (cold_region, _) = map_region(module, crate::artifact::Section::ColdEntries, &d.path, &file, &d.directory)
+            .unwrap_or_else(|e| panic!("{e}"));
+        [part(cold_region, 0), part(cold_region, 1), part(cold_region, 2)]
+    });
     let ir = (complete || artifact_ir(module)).then(|| {
         if d.directory.has_section(crate::artifact::Section::Ir) {
             let (ir_region, _) = map_region(module, crate::artifact::Section::Ir, &d.path, &file, &d.directory)
                 .unwrap_or_else(|e| panic!("{e}"));
             wrap_entries(ir_region, ir_region.root)
         } else {
-            part(3)
+            part(region, 3)
         }
     });
-    Some(lean_rt::images::Provided { ir, olean, path: d.path })
+    Some(lean_rt::images::Provided { ir, olean, cold_olean, path: d.path })
 }
 
 /// The toolchain our stack built, by module: `LEAP_TOOLCHAIN` names a dependency set of Lean core's modules, whose
