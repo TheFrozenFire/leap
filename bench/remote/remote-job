@@ -132,7 +132,10 @@ case ${1:-} in
       [ -d "$inbox" ] || continue
       thread=$(basename "$inbox")
       [ -n "$(find "$inbox" -maxdepth 1 -name '[!.]*.json' -mmin +15 -print -quit)" ] || continue
-      [ -n "$(find "$inbox/.woken" -mmin -30 2> /dev/null)" ] || job_wake "$thread" || true
+      # At most every 30 minutes per thread, whether the last try woke it or failed (a failing hook costs minutes).
+      if [ -z "$(find "$inbox/.woken" "$inbox/.wake-failed" -mmin -30 2> /dev/null)" ]; then
+        job_wake "$thread" || touch "$inbox/.wake-failed"
+      fi
       find "$inbox" -maxdepth 1 -name '[!.]*.json' -mmin +120 | while read -r f; do
         grep -qF "$f" "$jobs/wake-failures.log" 2> /dev/null || echo "$(date -u +%FT%TZ) unread for 2 h: $f" >> "$jobs/wake-failures.log"
       done
