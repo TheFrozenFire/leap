@@ -2892,7 +2892,7 @@ theorem ctx_pi_cons {ζ : Sigs} {ℓ n m : Nat} (A : Expr ζ ℓ n)
   rw [Metalean.Ctx.pi, Tele.foldr_append]
   rfl
 
-private theorem envTyped_id {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+theorem envTyped_id {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ : Metalean.Ctx ζ ℓ 0 n} (hΓ : E[Γ] ⊢ ok) :
     Metalean.Checker.Value.EnvTyped E Γ Subst.id :=
   fun v => ⟨Γ.get v, hΓ.var v⟩
