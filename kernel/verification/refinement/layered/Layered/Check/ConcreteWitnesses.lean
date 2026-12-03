@@ -384,6 +384,7 @@ theorem concrete_prelude_blocks_consistent :
 #print axioms eq_concrete_admit_setSupported
 #print axioms list_concrete_admit_setSupported
 #print axioms vec_concrete_admit_setSupported
+#print axioms treeBlock_nestedSupported
 #print axioms tree_concrete_admit_setSupported_and_consistent
 #print axioms concrete_prelude_blocks_consistent
 
