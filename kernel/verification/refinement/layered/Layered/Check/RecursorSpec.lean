@@ -223,4 +223,61 @@ theorem publicRecrTele_get_case_subst (E : Env ζ) {ι : IndSig} (η : Head ζ (
   funext t
   cases t <;> simp [Subst.comp, Expr.subst, Ren.wkN, Subst.wk]
 
+/-! ### Reading source-order fields at their canonical positions -/
+
+/-- In a context `G` whose entries at `n + o` are the canonical field telescope `Fc`'s, the `j`-th entry of a
+source-order telescope `Pf` matching `Fc` along `p`, read with the earlier source fields at their canonical
+variables `n + p.toMeta i`, is the type of the canonical variable `n + p.toMeta j`. -/
+theorem teleMatch_entry_at_canonical {a n N : Nat} (p : Perm a) {Fc Pf : Ctx ζ ℓ n (n + a)}
+    (hm : p.TeleMatch Fc Pf) (G : Ctx ζ ℓ 0 N) (hN : n + a ≤ N)
+    (hG : ∀ o : Fin a, G.get ⟨n + o.val, by omega⟩ =
+      (Fc.entry (p := n + o.val) (by omega) (by omega)).rename fun v => ⟨v.val, by omega⟩) (j : Fin a) :
+    (Pf.entry (p := n + j.val) (by omega) (by omega)).subst
+        (Fin.append (fun v : Fin n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ N))
+          fun i : Fin j.val => .var ⟨n + (p.toMeta ⟨i.val, by omega⟩).val, by omega⟩) =
+      G.get ⟨n + (p.toMeta j).val, by omega⟩ := by
+  have hj := hm j
+  let Θ : Subst ζ ℓ (n + a) N :=
+    Fin.append (fun v : Fin n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ N))
+      fun i : Fin a => .var ⟨n + (p.toMeta i).val, by omega⟩
+  have hL : (Fin.append (fun v : Fin n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ N))
+        fun i : Fin j.val => (.var ⟨n + (p.toMeta ⟨i.val, by omega⟩).val, by omega⟩ : Expr ζ ℓ N)) =
+      Θ.precomp (fun v : Fin (n + j.val) => (⟨v.val, by omega⟩ : Fin (n + a))) := by
+    funext v
+    cases v using Fin.addCases with
+    | left v =>
+      simp only [Fin.append_left, Subst.precomp, Θ]
+      have : (⟨(Fin.castAdd j.val v).val, by omega⟩ : Fin (n + a)) = Fin.castAdd a v := Fin.ext rfl
+      rw [this, Fin.append_left]
+    | right i =>
+      simp only [Fin.append_right, Subst.precomp, Θ]
+      have : (⟨(Fin.natAdd n i).val, by omega⟩ : Fin (n + a)) = Fin.natAdd n ⟨i.val, by omega⟩ :=
+        Fin.ext rfl
+      rw [this, Fin.append_right]
+  rw [hL, ← Expr.rename_subst, hj, Expr.rename_subst, Expr.rename_subst,
+    hG (p.toMeta j), ← Expr.subst_vars]
+  congr 1
+  funext v
+  simp only [Subst.precomp, Θ]
+  by_cases hv : v.val < n
+  · have h1 : (p.toRen (a := n) ⟨v.val, by omega⟩ : Fin (n + a)) = Fin.castAdd a ⟨v.val, hv⟩ := by
+      apply Fin.ext; simp [Perm.toRen, hv]
+    rw [h1, Fin.append_left]
+  · have h1 : (p.toRen (a := n) ⟨v.val, by omega⟩ : Fin (n + a)) =
+        Fin.natAdd n (p.toLean ⟨v.val - n, by omega⟩) := by
+      apply Fin.ext; simp [Perm.toRen, hv]
+    rw [h1, Fin.append_right]
+    congr 1
+    apply Fin.ext
+    simp only [p.right_inv]
+    omega
+
+theorem ctx_entry_castEnd' {a b₁ b₂ q : Nat} (h : b₁ = b₂) (Δ : Ctx ζ ℓ a b₁) (ha : a ≤ q) (hq : q < b₂) :
+    Ctx.entry (Δ.castEnd h) ha hq = Ctx.entry Δ ha (h ▸ hq) := by
+  subst h; rfl
+
+theorem ctx_pi_append' {a b c : Nat} (Δ₁ : Ctx ζ ℓ a b) (Δ₂ : Ctx ζ ℓ b c) (e : Expr ζ ℓ c) :
+    (Δ₁ ++ Δ₂).pi e = Δ₁.pi (Δ₂.pi e) := by
+  simp only [Ctx.pi, Tele.foldr_append]
+
 end Layered.Check
