@@ -143,7 +143,8 @@ pub(crate) fn authorized(
 }
 
 /// Record in `verdicts` the verdict of each operation `env` declares under its spelling that has none yet: for the
-/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`).
+/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`), and
+/// after a check stopped at a missing verdict, so that a store stops a check at most once per operation declared.
 pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>) {
     let mut i = 0;
     while i < Op::ALL.len() {
@@ -1017,13 +1018,8 @@ impl Verifier<'_> {
         ([(py, nat), (phy, hy_ty), (pf, nat), (px, nat), (ph, h_ty)], [y, hy, fuel, x, h])
     }
 
-    /// The schemas of a fuel recursion: its entry `entry x y` tests `1 ≤ y` and starts `go` with fuel `succ x`;
-    /// each step tests `y ≤ x` and recurs on `x - y`.
-    fn fuel_recursion(&mut self, c: &Closure, r: Recursion) -> Option<()> {
-        let f = self.fuel(c)?;
-        let l = self.logic(c)?;
-        self.fuel_schemas(f)?;
-        self.decides_le(l, f, c)?;
+    /// The entry tests `1 ≤ y` and starts `go` with fuel `succ x`.
+    fn fuel_entry_schemas(&mut self, f: Fuel, l: Logic, r: Recursion) -> Option<()> {
         let nat = self.nat();
         let one = self.lit(1);
         // (x y) ⊢ entry x y ≡ dite (1 ≤ y) (Nat.decLe 1 y) (onPositive x y) (onZero x y) : Nat
@@ -1050,6 +1046,13 @@ impl Verifier<'_> {
         let np = self.not(l, p);
         let ty = self.arrow(np, nat);
         self.typed(&[(px, nat), (py, nat)], ty, e)?;
+        Some(())
+    }
+
+    /// The entry's branches applied to a proof.
+    fn fuel_entry_branch_schemas(&mut self, f: Fuel, l: Logic, r: Recursion) -> Option<()> {
+        let nat = self.nat();
+        let one = self.lit(1);
         // (x y) (p : 1 ≤ y) ⊢ onPositive x y p ≡ go y p (succ x) x (Nat.lt_succ_self x) : Nat
         let (px, x) = self.hole();
         let (py, y) = self.hole();
@@ -1071,6 +1074,12 @@ impl Verifier<'_> {
         let p_ty = self.le(f, one, y);
         let p_ty = self.not(l, p_ty);
         self.holds(&[(px, nat), (py, nat), (pp, p_ty)], nat, lhs, rhs)?;
+        Some(())
+    }
+
+    /// A step tests `y ≤ x` and recurs on `x - y`.
+    fn fuel_step_schemas(&mut self, f: Fuel, l: Logic, r: Recursion) -> Option<()> {
+        let nat = self.nat();
         // ⊢ go y hy (succ fuel) x h ≡ dite (y ≤ x) (Nat.decLe y x) (onFits …) (onShort y x) : Nat
         let (ctx, [y, hy, fuel, x, h]) = self.fuel_context(f);
         let sf = self.succ(fuel);
@@ -1095,6 +1104,13 @@ impl Verifier<'_> {
         let np = self.not(l, p);
         let ty = self.arrow(np, nat);
         self.typed(&[(py, nat), (px, nat)], ty, e)?;
+        Some(())
+    }
+
+    /// A step's branches applied to a proof, and the congruence of `go` and of the step.
+    fn fuel_step_branch_schemas(&mut self, f: Fuel, l: Logic, r: Recursion) -> Option<()> {
+        let nat = self.nat();
+        let one = self.lit(1);
         // … (p : y ≤ x) ⊢ onFits … p ≡ step (go y hy fuel (x - y) (lemma x y fuel hy p h)) : Nat
         let (ctx, [y, hy, fuel, x, h]) = self.fuel_context(f);
         let (pp, p) = self.hole();
@@ -1130,7 +1146,21 @@ impl Verifier<'_> {
         // (r : Nat) ⊢ step r : Nat
         let (pr, rr) = self.hole();
         let e = self.step(r, rr);
-        self.typed(&[(pr, nat)], nat, e)
+        self.typed(&[(pr, nat)], nat, e)?;
+        Some(())
+    }
+
+    /// The schemas of a fuel recursion: its entry `entry x y` tests `1 ≤ y` and starts `go` with fuel `succ x`;
+    /// each step tests `y ≤ x` and recurs on `x - y`.
+    fn fuel_recursion(&mut self, c: &Closure, r: Recursion) -> Option<()> {
+        let f = self.fuel(c)?;
+        let l = self.logic(c)?;
+        self.fuel_schemas(f)?;
+        self.decides_le(l, f, c)?;
+        self.fuel_entry_schemas(f, l, r)?;
+        self.fuel_entry_branch_schemas(f, l, r)?;
+        self.fuel_step_schemas(f, l, r)?;
+        self.fuel_step_branch_schemas(f, l, r)
     }
 
     /// `fun _ : y ≤ x => modCore x y`.
@@ -1154,15 +1184,9 @@ impl Verifier<'_> {
         self.dite(l, p, d, t, e)
     }
 
-    /// `Nat.mod`: `0 % y ≡ 0`, `succ n % y` tests `y ≤ succ n` for `Nat.modCore`, whose fuel recursion is checked.
-    fn modulo(&mut self, op: Name, c: &Closure) -> Option<()> {
-        let core = c.get("Nat.modCore")?;
-        let recursion = Recursion { go: c.get("Nat.modCore.go")?, entry: core, division: false };
-        self.fuel_recursion(c, recursion)?;
-        let f = self.fuel(c)?;
-        let l = self.logic(c)?;
+    /// `0 % y ≡ 0`, and `succ n % y` tests `y ≤ succ n`.
+    fn mod_unfold_schemas(&mut self, f: Fuel, l: Logic, core: Name, op: Name) -> Option<()> {
         let nat = self.nat();
-        self.congruence(op, nat)?;
         // (y) ⊢ 0 % y ≡ 0 : Nat
         let (py, y) = self.hole();
         let zero = self.zero();
@@ -1180,6 +1204,12 @@ impl Verifier<'_> {
         let (py, y) = self.hole();
         let e = self.mod_branch(f, l, core, x, y);
         self.typed(&[(px, nat), (py, nat)], nat, e)?;
+        Some(())
+    }
+
+    /// `Nat.mod`'s branches, and applied to a proof.
+    fn mod_branch_schemas(&mut self, f: Fuel, l: Logic, core: Name) -> Option<()> {
+        let nat = self.nat();
         // (x y) ⊢ modFits x y : y ≤ x → Nat, modShort x y : ¬(y ≤ x) → Nat
         let (px, x) = self.hole();
         let (py, y) = self.hole();
@@ -1210,7 +1240,21 @@ impl Verifier<'_> {
         let lhs = self.app(e, &[p]);
         let p_ty = self.le(f, y, x);
         let p_ty = self.not(l, p_ty);
-        self.holds(&[(px, nat), (py, nat), (pp, p_ty)], nat, lhs, x)
+        self.holds(&[(px, nat), (py, nat), (pp, p_ty)], nat, lhs, x)?;
+        Some(())
+    }
+
+    /// `Nat.mod`: `0 % y ≡ 0`, `succ n % y` tests `y ≤ succ n` for `Nat.modCore`, whose fuel recursion is checked.
+    fn modulo(&mut self, op: Name, c: &Closure) -> Option<()> {
+        let core = c.get("Nat.modCore")?;
+        let recursion = Recursion { go: c.get("Nat.modCore.go")?, entry: core, division: false };
+        self.fuel_recursion(c, recursion)?;
+        let f = self.fuel(c)?;
+        let l = self.logic(c)?;
+        let nat = self.nat();
+        self.congruence(op, nat)?;
+        self.mod_unfold_schemas(f, l, core, op)?;
+        self.mod_branch_schemas(f, l, core)
     }
 
     // ------------------------------------------------------------ well-founded recursion
@@ -1414,13 +1458,10 @@ impl Verifier<'_> {
         ([(pg, fun_ty), (pk, nat), (ps, sig), (phs, hs_ty)], [g, k, s, hs])
     }
 
-    /// The schemas of `WellFounded.Nat.fix.go` over `(_ : Nat) ×' Nat` measured by the first component.
-    fn fix_schemas(&mut self, l: Logic, f: Fuel, x: Fix) -> Option<()> {
+    /// `fix.go` unfolds one step, its recursive calls and their proofs, and `go`'s congruence.
+    fn fix_recursion_schemas(&mut self, f: Fuel, x: Fix) -> Option<()> {
         let nat = self.nat();
-        let prop = self.prop();
         let sig = self.sig(x);
-        let b = self.bool_type()?;
-        let b = self.c(b);
         let fun_ty = self.fun_ty(x, f);
         // ⊢ go G (succ k) s hs ≡ G s (recursion G k s hs) : Nat
         let (ctx, [g, k, s, hs]) = self.fix_context(x, f);
@@ -1466,6 +1507,14 @@ impl Verifier<'_> {
         let h_ty = self.lt(f, ms, k);
         let e = self.fix_go(x, g, k, s, h);
         self.typed(&[(pg, fun_ty), (pk, nat), (ps, sig), (ph, h_ty)], nat, e)?;
+        Some(())
+    }
+
+    /// Pairs, the measure's `<` and `WellFounded.Nat.eager`.
+    fn fix_measure_schemas(&mut self, l: Logic, f: Fuel, x: Fix) -> Option<()> {
+        let nat = self.nat();
+        let prop = self.prop();
+        let sig = self.sig(x);
         // (m n) ⊢ ⟨m, n⟩ : sig
         let (pm, m) = self.hole();
         let (pn, n) = self.hole();
@@ -1496,6 +1545,15 @@ impl Verifier<'_> {
         let (pv, v) = self.hole();
         let e = self.eager(x, v);
         self.typed(&[(pv, nat)], nat, e)?;
+        Some(())
+    }
+
+    /// `dite` with constant branches, `¬`, `=` and `instDecidableEqBool`.
+    fn fix_logic_schemas(&mut self, l: Logic, x: Fix) -> Option<()> {
+        let nat = self.nat();
+        let prop = self.prop();
+        let b = self.bool_type()?;
+        let b = self.c(b);
         // (P : Prop) (d : Decidable P) (a b : Nat) ⊢ dite P d (fun _ => a) (fun _ => b) : Nat
         let (pp, p) = self.hole();
         let (pd, d) = self.hole();
@@ -1540,6 +1598,13 @@ impl Verifier<'_> {
         // ⊢ true : Bool
         let yes_ = self.bool_lit(true)?;
         self.typed(&[], b, yes_)?;
+        Some(())
+    }
+
+    /// The step and fuel functions `fix` is applied to.
+    fn fix_step_schemas(&mut self, f: Fuel, x: Fix) -> Option<()> {
+        let nat = self.nat();
+        let fun_ty = self.fun_ty(x, f);
         // (G) (m n) (R : recTy ⟨m, n⟩) ⊢ stepLam G m n R ≡ G ⟨m, n⟩ R : Nat
         let (pg, g) = self.hole();
         let (pm, m) = self.hole();
@@ -1582,7 +1647,16 @@ impl Verifier<'_> {
         let (pp, p) = self.hole();
         let st = self.start(x, f, m);
         let e = self.app(h, &[m, n, p]);
-        self.typed(&[(ph, fuel_ty), (pm, nat), (pn, nat), (pp, st)], nat, e)
+        self.typed(&[(ph, fuel_ty), (pm, nat), (pn, nat), (pp, st)], nat, e)?;
+        Some(())
+    }
+
+    /// The schemas of `WellFounded.Nat.fix.go` over `(_ : Nat) ×' Nat` measured by the first component.
+    fn fix_schemas(&mut self, l: Logic, f: Fuel, x: Fix) -> Option<()> {
+        self.fix_recursion_schemas(f, x)?;
+        self.fix_measure_schemas(l, f, x)?;
+        self.fix_logic_schemas(l, x)?;
+        self.fix_step_schemas(f, x)
     }
 
     /// Operation `op` unfolds to `WellFounded.Nat.fix` of the functional `g`, whose step is `body`.
@@ -1672,16 +1746,11 @@ impl Verifier<'_> {
         self.step_abstraction(vars, body)
     }
 
-    /// `Nat.gcd m n`: `if h : m = 0 then n else R ⟨n % m, m⟩ (proof m n h)`.
-    fn gcd(&mut self, op: Name, env: &Environment, c: &Closure) -> Option<()> {
-        let (l, f, x) = self.fix_common(c)?;
-        let unary = c.get("Nat.gcd._unary")?;
-        let e = Euclid { l, f, x, modulo: c.get("Nat.mod")?, proof: c.get("Nat.gcd._unary._proof_1")? };
-        let (_, g) = fix_functional(&self.en.t, env, unary, false)?;
+    /// `Nat.gcd`'s step: its branches and its recursive call's proof.
+    fn euclid_schemas(&mut self, e: Euclid) -> Option<()> {
+        let (l, f, x) = (e.l, e.f, e.x);
         let nat = self.nat();
         let zero = self.lit(0);
-        let body = self.euclid_lam(e);
-        self.unfolds_to_fix(x, f, op, g, body)?;
         // (m n R) ⊢ body m n R ≡ if h : m = 0 then n else … : Nat
         let (ctx, [m, n, r]) = self.step_context(x, f);
         let body = self.euclid_lam(e);
@@ -1718,7 +1787,19 @@ impl Verifier<'_> {
         let a = self.mu(x, next);
         let b = self.mu(x, mn);
         let ty = self.lt(f, a, b);
-        self.typed(&[(pm, nat), (pn, nat), (ph, nm0)], ty, lemma)
+        self.typed(&[(pm, nat), (pn, nat), (ph, nm0)], ty, lemma)?;
+        Some(())
+    }
+
+    /// `Nat.gcd m n`: `if h : m = 0 then n else R ⟨n % m, m⟩ (proof m n h)`.
+    fn gcd(&mut self, op: Name, env: &Environment, c: &Closure) -> Option<()> {
+        let (l, f, x) = self.fix_common(c)?;
+        let unary = c.get("Nat.gcd._unary")?;
+        let e = Euclid { l, f, x, modulo: c.get("Nat.mod")?, proof: c.get("Nat.gcd._unary._proof_1")? };
+        let (_, g) = fix_functional(&self.en.t, env, unary, false)?;
+        let body = self.euclid_lam(e);
+        self.unfolds_to_fix(x, f, op, g, body)?;
+        self.euclid_schemas(e)
     }
 
     /// `decide (e % 2 = 1)`.
@@ -1797,33 +1878,11 @@ impl Verifier<'_> {
         Some(self.arrow(b, bb))
     }
 
-    /// `Nat.bitwise f n m`: zero tests on each side, then `r + r` or `r + r + 1` for `r` the result on `⟨n / 2, m / 2⟩`,
-    /// by whether `f` holds of the low bits; `f` is the operation's boolean function, with truth table `values`.
-    fn bitwise(&mut self, op: Name, env: &Environment, c: &Closure, values: [bool; 4]) -> Option<()> {
-        let (l, f, x) = self.fix_common(c)?;
-        let bitwise = c.get("Nat.bitwise")?;
-        let unary = c.get("Nat.bitwise._unary")?;
-        let b = Bits {
-            l,
-            f,
-            x,
-            modulo: c.get("Nat.mod")?,
-            div: c.get("Nat.div")?,
-            add: c.get("Nat.add")?,
-            decide: c.get("Decidable.decide")?,
-            proof: c.get("Nat.bitwise._unary._proof_1")?,
-        };
-        let (domain, functional) = fix_functional(&self.en.t, env, unary, true)?;
-        let functional = self.en.t.node(Node::Lam(domain?, functional));
-        let function = bitwise_function(&self.en.t, env, op, bitwise)?;
+    /// `Nat.bitwise`'s step: its branches and its recursive call's proof.
+    fn bits_schemas(&mut self, b: Bits) -> Option<()> {
+        let (l, f, x) = (b.l, b.f, b.x);
         let nat = self.nat();
-        let boolean = self.bool_type()?;
-        let boolean = self.c(boolean);
         let (zero, two) = (self.lit(0), self.lit(2));
-        let arrow2 = self.bool_arrow2()?;
-        let g = self.app(functional, &[function]);
-        let body = self.bits_lam(b, function)?;
-        self.unfolds_to_fix(x, f, op, g, body)?;
         // (g n m R) ⊢ body g n m R ≡ if h : n = 0 then … : Nat
         let (ctx, g, [n, m, r]) = self.bits_context(b)?;
         let body = self.bits_lam(b, g)?;
@@ -1862,6 +1921,16 @@ impl Verifier<'_> {
         let hi = self.mu(x, nm);
         let ty = self.lt(f, lo, hi);
         self.typed(&[(pn, nat), (pm, nat), (ph, nn0)], ty, lemma)?;
+        Some(())
+    }
+
+    /// The boolean function `function` of the operation, with truth table `values`, and the decisions and additions the step makes.
+    fn bits_function_schemas(&mut self, b: Bits, function: Expr, values: [bool; 4]) -> Option<()> {
+        let x = b.x;
+        let nat = self.nat();
+        let boolean = self.bool_type()?;
+        let boolean = self.c(boolean);
+        let arrow2 = self.bool_arrow2()?;
         // (g) (β γ : Bool) ⊢ g β γ : Bool
         let (pg, g) = self.hole();
         let (pu, u) = self.hole();
@@ -1894,7 +1963,34 @@ impl Verifier<'_> {
             self.holds(&[], boolean, lhs, w)?;
             i += 1;
         }
+        Some(())?;
         Some(())
+    }
+
+    /// `Nat.bitwise f n m`: zero tests on each side, then `r + r` or `r + r + 1` for `r` the result on `⟨n / 2, m / 2⟩`,
+    /// by whether `f` holds of the low bits; `f` is the operation's boolean function, with truth table `values`.
+    fn bitwise(&mut self, op: Name, env: &Environment, c: &Closure, values: [bool; 4]) -> Option<()> {
+        let (l, f, x) = self.fix_common(c)?;
+        let bitwise = c.get("Nat.bitwise")?;
+        let unary = c.get("Nat.bitwise._unary")?;
+        let b = Bits {
+            l,
+            f,
+            x,
+            modulo: c.get("Nat.mod")?,
+            div: c.get("Nat.div")?,
+            add: c.get("Nat.add")?,
+            decide: c.get("Decidable.decide")?,
+            proof: c.get("Nat.bitwise._unary._proof_1")?,
+        };
+        let (domain, functional) = fix_functional(&self.en.t, env, unary, true)?;
+        let functional = self.en.t.node(Node::Lam(domain?, functional));
+        let function = bitwise_function(&self.en.t, env, op, bitwise)?;
+        let g = self.app(functional, &[function]);
+        let body = self.bits_lam(b, function)?;
+        self.unfolds_to_fix(x, f, op, g, body)?;
+        self.bits_schemas(b)?;
+        self.bits_function_schemas(b, function, values)
     }
 }
 

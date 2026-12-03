@@ -13,8 +13,8 @@ pub type Result<T> = std::result::Result<T, crate::error::Error>;
 /// term storage and the store are handed back with the verdict. Its spellings
 /// resolve in `context`, the one captured when it was declared: a panic for
 /// [`crate::synthetic::Context::LIVE`], which a check of a job never uses. A check that reaches a binary Nat
-/// operation without a native verdict in `store` stops; the operation's verdict is recorded and the declaration
-/// checked again from the start.
+/// operation without a native verdict in `store` stops; the verdicts of that operation and of every operation
+/// declared under its spelling are recorded, and the declaration checked again from the start.
 pub fn check_declaration(
     mut t: Terms,
     env: &Environment,
@@ -49,6 +49,7 @@ pub fn check_declaration(
         match wanted {
             Some(op) => {
                 crate::native::authorized(&mut t, env, context, store.verdicts(), op);
+                crate::native::record(&mut t, env, context, store.verdicts());
             }
             None => break r,
         }

@@ -50,7 +50,8 @@ impl Input {
         }
     }
     /// `query` under the first `n` binders of its terms. A query that reaches a binary Nat operation without a
-    /// native verdict stops; the operation's verdict is recorded and the query asked again.
+    /// native verdict stops; the verdicts of that operation and of every operation declared under its spelling are
+    /// recorded, and the query asked again.
     fn query(&mut self, params: Vec<Name>, query: Query, n: usize) -> Result<Answer> {
         self.flush()?;
         let mut store = Store::default();
@@ -63,6 +64,7 @@ impl Input {
             match wanted {
                 Some(op) => {
                     crate::native::authorized(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, store.verdicts(), op);
+                    crate::native::record(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, store.verdicts());
                 }
                 None => return r,
             }
