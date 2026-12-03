@@ -582,7 +582,11 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         unsafe { mi_collect(true); }
         if *startup_only { return Some(0); }
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
-            recovery::Fork::Parent(code) => return Some(code),
+            recovery::Fork::Parent(code) => {
+                // The lanes handed the zygote what they prepared and resolved: it keeps them for later runs.
+                crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
+                return Some(code);
+            }
             recovery::Fork::Lane(index) => index,
         };
         zygote.forget_in_lane();
