@@ -409,4 +409,42 @@ theorem caseTele_field_get_entry (E : Env ζ) {ι : IndSig} (η : Head ζ (.indu
       simp [Ren.wkN]
       omega
 
+/-- A context extended by any telescope types the variables of the context at their weakened types. -/
+theorem substWF_append_weaken {E : Env ζ} {n m : Nat} (Γ : Ctx ζ ℓ 0 n) (Δ : Ctx ζ ℓ n m)
+    (h : E[Γ ++ Δ] ⊢ ok) :
+    E[Γ ++ Δ] ⊢ (fun v : Var n => (Expr.var ⟨v.val, by have := Tele.le Δ; omega⟩ : Expr ζ ℓ m)) ⊣ Γ := by
+  intro v
+  have hv := h.var ⟨v.val, by have := Tele.le Δ; omega⟩
+  rw [Ctx.get_eq_entry_rename (Γ ++ Δ) ⟨v.val, by have := Tele.le Δ; omega⟩ v.val
+      (by have := Tele.le Δ; omega) rfl,
+    Ctx.entry_append_left Γ Δ (Nat.zero_le _) v.isLt] at hv
+  change E[Γ ++ Δ] ⊢ Expr.var ⟨v.val, _⟩ : _
+  rw [Ctx.get_eq_entry_rename Γ v v.val v.isLt rfl, Expr.rename_subst, ← Expr.subst_vars] at *
+  exact hv
+
+/-- A term of a Π type over a telescope, applied to arguments typed at the telescope's entries, has the
+instantiated body type, which is a type. -/
+theorem pi_apps_typed {E : Env ζ} {n k : Nat} {Γ : Ctx ζ ℓ 0 n} {Δ : Ctx ζ ℓ n (n + k)} {t e : Expr ζ ℓ _}
+    {xs : Fin k → Expr ζ ℓ n} (hΓ : E[Γ] ⊢ ok) (he : E[Γ] ⊢ e : Δ.pi t)
+    (hxs : ∀ p : Fin k, E[Γ] ⊢ xs p :
+      (Δ.entry (p := n + p.val) (by omega) (by omega)).subst
+        (Fin.append Subst.id fun previous : Fin p.val => xs (previous.castLE p.isLt.le))) :
+    E[Γ] ⊢ e.apps xs : t.subst (Fin.append Subst.id xs) := by
+  obtain ⟨_, hT⟩ := he.regular
+  obtain ⟨hΓΔ, hty⟩ := Ctx.pi_isType_inv Δ hΓ hT
+  have hTW : TeleWF E (fun _ => True) Γ Δ := by
+    have h := (CtxWF.teleWF hΓΔ).of_append
+    simpa using h.2
+  exact Ctx.pi_applyFamily (P := fun _ => True) hΓ hTW hty hxs he
+
+/-- The inline field permutation of `publicCaseTele` is `fieldPermSubst`. -/
+theorem publicFieldPerm_eq {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (d : IndBlockDecor E η)
+    (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)) (n' : Nat) :
+    (fun v : Var (n' + ι.allCtorNfields (.inl s₀) c + ι.allCtorNrecFields (.inl s₀) c) =>
+        if hlt : v.val < n' then (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ (n' + ι.allCtorArity (.inl s₀) c))
+        else .var ⟨n' + ((d.ctorPerm (.inl s₀) c).toLean ⟨v.val - n', by dsimp [IndSig.allCtorArity]; omega⟩).val,
+          by have := ((d.ctorPerm (.inl s₀) c).toLean ⟨v.val - n', by dsimp [IndSig.allCtorArity]; omega⟩).isLt
+             omega⟩) =
+      fieldPermSubst (n := n') (d.ctorPerm (.inl s₀) c) := rfl
+
 end Layered.Check
