@@ -1,7 +1,7 @@
 //! The format of a program executable `leap build` makes: the bytes of `leap-launch`, then its payload as JSON, the
 //! payload's length (u64, little-endian), then [`MAGIC`]. The payload names the runtime that runs the program, the
 //! toolchain dependency set the program was built over (its `DependencySet::key`), the program's root module and its
-//! dependency set's `modules.txt`. `leap-launch` and leap-elab both read it from this one definition.
+//! dependency set's `modules.txt` and base layer. `leap-launch` and leap-elab both read it from this one definition.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -18,6 +18,8 @@ pub struct Payload {
     pub root: String,
     /// The program's dependency set's `modules.txt`: the toolchain set's modules, then the program's.
     pub modules: String,
+    /// The number of its first modules that are the set the workspace's own modules were built over (`Layers::base`).
+    pub base: usize,
 }
 
 /// `bytes` followed by `payload`, as a program executable has them.
@@ -49,7 +51,7 @@ mod tests {
     #[test]
     fn a_payload_reads_back_from_after_the_launcher() {
         let p = Payload { runtime: "/opt/leap/leap-elab".into(), toolchain: "ab".repeat(32), root: "Main".into(),
-            modules: "Init 00\nMain 11\n".into() };
+            modules: "Init 00\nMain 11\n".into(), base: 1 };
         let mut bytes = b"\x7fELF launcher bytes".to_vec();
         append(&mut bytes, &p);
         assert_eq!(payload(&bytes), Some(p));
