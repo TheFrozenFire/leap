@@ -1884,8 +1884,8 @@ fn olean_fault(phase: &str) {
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
 /// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
 /// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary, its reduced-arity form (`_redArg`, applied in full) or a
-/// boxed form of either, and leap's IR of it takes what each call passes: arguments of its parameters' IR types, all of
+/// code of a declaration of that import that is not auxiliary, its boxed form, or its reduced-arity form (`_redArg`)
+/// applied in full, and leap's IR of it takes what each call passes: arguments of its parameters' IR types, all of
 /// them in a full application. A function their compiler made otherwise (`_lambda_N`, `_closed_N`, a specialization
 /// `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and named apart. Two things no call shows rest on
 /// leap's IR of the import being stock's: which parameters are borrowed, and which of a declaration's parameters its
