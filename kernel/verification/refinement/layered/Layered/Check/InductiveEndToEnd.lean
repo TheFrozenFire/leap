@@ -2791,6 +2791,628 @@ def NewIndPropProjOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as 
           canonicalProjMotive E₁ .here (Head.here.map (pre₀.step (entry := .inductive I)).sigs)
             sSort c hi ls Subst.id (.inr r) : .sort u_r
 
+/-- The certificate-to-Metalean bridge of `inductive_generate_inner_to_metalean` for any output world `W₁`
+that reads the output's arenas and whose declarations are rows of the generated block's rows `rowsFinal`. -/
+theorem inductive_generate_inner_to_metalean_rows
+    {rows : U32 → Option env.Decl} {input out : parse.Input}
+    {kn : nbe.Known}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {decls : alloc.vec.Vec env.Decl}
+    {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
+    {i0 : inductive.Ind}
+    {ck1 : check.Checker} {G1 : Ghost} {Δ1 : Ctx} {ul : Lvl} {params : alloc.vec.Vec U32}
+    {pqs : List (U32 × RawTerm)} {names levels : alloc.vec.Vec U32} {ds dsMeta : List env.Decl}
+    {ck3 : check.Checker} {G3 : Ghost} {Δ3 : Ctx}
+    {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
+    {ck5 : check.Checker} {G5 : Ghost} {Δ5 : Ctx} {b : Bool}
+    {ck7 ck8 : check.Checker} {recps : alloc.vec.Vec U32} {kLike : Bool} {elim : U32}
+    {selfRec : inductive.Recursors} {Pv Mv Miv : List (U32 × RawTerm)}
+    {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
+    {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))}
+    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
+    (hi0 : inds.val[0]? = some i0)
+    (hIndUnif : ∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = i0.params ∧
+      i.d.params.val = i0.d.params.val ∧ i.all.val = inds.val.map (·.d.name))
+    (hCtorUnif : ∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = i0.d.params.val ∧
+      c.params = i0.params)
+    (hΔ1p : Δ1.params = i0.d.params.val) (hΔ1u : Δ1.unsafe_ = false)
+    (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en)
+    (hlv1 : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
+    (hClean1 : ∀ (s : Fin inds.val.length),
+      ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+          (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
+        (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+          ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
+        ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
+          (decide (s.val = 0)) i0.params.val k (xs[k]'hk))
+    (hNoFree1 : ∀ (s : Fin inds.val.length),
+      ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i)
+    (hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets)
+    (hds1 : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
+    (hilsLen : ils.val.length = inds.val.length)
+    (hcerts3 : List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
+      ck0.en.context = synthetic.Context.LIVE ∧
+      CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
+        (engineWorld ck3.en) G3.locals Δ3 ck0 ck3 x inds.slice
+        (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul .Positive sh) ctors.val shapes.val)
+    (hlw3 : LevelArenaWF ck3.en.t.u.levels)
+    (hlw5 : LevelArenaWF ck5.en.t.u.levels)
+    (hxN13 : ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes)
+    (hxL13 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels)
+    (hxL35 : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels)
+    (hxN1Out : ArenaExtends ck1.en.t.scope.nodes out.t.scope.nodes)
+    (hxL1Out : ArenaExtends ck1.en.t.u.levels out.t.u.levels)
+    (hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes)
+    (hxL3Out : ArenaExtends ck3.en.t.u.levels out.t.u.levels)
+    (hb5 : b = false → term.Terms.positive ck3.en.t res = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
+      (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧
+        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
+        FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs))
+    (hsu : selfRec.universes = recps.slice)
+    (hMinLen : selfRec.minors.val.length = ctors.val.length)
+    (hDeclOut : List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
+      (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
+      (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
+      decls.val (inds.val.zipIdx 0))
+    (hkEq : kLike = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧
+      ∃ c, ctors.val = [c] ∧ c.fields = 0#usize)
+    (hbt : b = true → elim = 0#u32 ∧ recps = i0.d.params)
+    (hbf : b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
+      recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val)
+    (hMetaRows : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta)
+    (hxNOut : ArenaExtends input.t.scope.nodes out.t.scope.nodes)
+    (hxLOut : ArenaExtends input.t.u.levels out.t.u.levels)
+    (W₁ : Layered.Nbe.World)
+    (hW₁node : ∀ e, W₁.node e = arenaCell out.t.scope.nodes e.val)
+    (hW₁src : ∀ l, W₁.srcLevel l = arenaCell out.t.u.levels l.val)
+    (hW₁level : ∀ l u, W₁.level l = some u → RawUnivEval (arenaCell out.t.u.levels) l u)
+    (hW₁decl : ∀ n d, W₁.decl n = some d → ∃ dRaw, (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+          (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
+              Function.update r c.d.name (some (ctorRow i0.params c)))
+            (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))))
+      n = some dRaw ∧ d = declInfo dRaw)
+    {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop} {L₀ : LogicalWorld}
+    (hL₀ : WorldAgreesC (staticWorld input.t input.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
+    (hL₀nd : L₀.nodes = arenaCell input.t.scope.nodes)
+    (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels)
+    {g_ck1 : GenContextC}
+    (hnd0 : i0.d.params.val.Nodup)
+    (hSubW1 : WorldSubClosed (engineWorld ck1.en) (engineWorld ck1.en) (fun _ => false))
+    (hkm1 : GenKnownMatch (engineWorld ck1.en) g_ck1)
+    (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun _ => True)
+      (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
+        (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
+    (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
+    {ι : IndSig} (I : Inductive L₀.ζ ι)
+    (h0 : ι.nnested = 0)
+    (hnsorts : ι.nsorts = inds.val.length)
+    (hnparams : ι.nparams = i0.params.val)
+    (hnlevels : ι.nlevels = i0.d.params.val.length)
+    (hnindices : ∀ s : Fin ι.nsorts, ι.nindices s = (inds.val[s.val]'(hnsorts ▸ s.isLt)).indices.val)
+    (hTotalCtors : Fin.sum ι.nctors = ctors.val.length)
+    (hEmptyCtors : inds.val.length = 1 → ctors.val = [] → ∀ s : Fin ι.nsorts, ι.nctors s = 0)
+    (hKLikeMatch : ∀ (h0' : 0 < ι.nsorts) (c : inductive.Ctor),
+      inds.val.length = 1 → ctors.val = [c] →
+      ι.nctors ⟨0, h0'⟩ = 1 ∧
+        ∀ hc0 : 0 < ι.nctors ⟨0, h0'⟩, ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = c.fields.val)
+    (hSingleSub : ∀ c0 rc, b = false → inds.val.length = 1 → ctors.val = [c0] →
+      RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc →
+      FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs →
+      (∀ s : Fin ι.nsorts, ι.nctors s ≤ 1) ∧
+      (∀ s c (f : Fin (ι.ctors s c).nfields),
+        ((I.ctors s c).ordinary f).level = .zero ∨
+          ∃ i, ((I.ctors s c).targetIndices i).isVar = some (ι.nparams + f.val)) ∧
+      (∀ s c (_ : Fin (ι.ctors s c).nrecFields), I.level = .zero))
+    (hFormerMatch :
+      ∀ (Δ_params₀ : Metalean.Ctx L₀.ζ i0.d.params.val.length 0 i0.params.val)
+        (lv₀ : Level i0.d.params.val.length),
+        TeleWF L₀.E (fun _ => True) .nil Δ_params₀ →
+        LvlDenotes i0.d.params.val ul lv₀ →
+        (∀ (s : Fin inds.val.length),
+          ∃ (Δ_idx : Metalean.Ctx L₀.ζ i0.d.params.val.length i0.params.val
+              (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
+            (ty' : Expr L₀.ζ i0.d.params.val.length 0),
+            TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx ∧
+            ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+              i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+            ExprProjTeleOK L₀.E L₀.B (arenaCell ck1.en.t.scope.nodes) (inds.val[s.val]'s.isLt).d.ty ty' ∧
+            (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ)) →
+        (∀ ν, (hnlevels ▸ I.level).eval ν = lv₀.eval ν) ∧
+        CtxEquiv L₀.E Δ_params₀ (hnlevels ▸ hnparams ▸ I.params) ∧
+        (∀ (s : Fin ι.nsorts),
+          let s' : Fin inds.val.length := ⟨s.val, hnsorts ▸ s.isLt⟩
+          ∀ (Δ_idx : Metalean.Ctx L₀.ζ i0.d.params.val.length i0.params.val
+              (i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val))
+            (ty' : Expr L₀.ζ i0.d.params.val.length 0),
+            TeleWF L₀.E (fun _ => True) Δ_params₀ Δ_idx →
+            ExprDenotes L₀.E .all L₀.B (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels)
+              i0.d.params.val hnd0 .nil (fun _ => none) (inds.val[s'.val]'s'.isLt).d.ty ty' →
+            (L₀.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) →
+            CtxEquiv L₀.E (Δ_params₀ ++ Δ_idx)
+              (hnlevels ▸ (by rw [hnparams, hnindices s] :
+                ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
+                (I.params ++ I.indices s)) ∧
+            TeleWF L₀.E (fun _ => True) I.params (I.indices s)))
+    (hord : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
+      FieldWF L₀.E (I.params ++ (I.ctors s c).ordinaryTeleAux f.val (by omega))
+        ((I.ctors s c).ordinary f))
+    (hordLvl : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
+      I.LevelOK ((I.ctors s c).ordinary f).level)
+    (hrecTele : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
+      TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
+        ((I.ctors s c).recursive f).tele)
+    (hrecIdx : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
+      ∃ idx₀ : Fin (ι.nindices (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f))) →
+          Expr L₀.ζ ι.nlevels (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f),
+        (∀ i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f)),
+          ((I.ctors s c).recursive f).indices i =
+            (idx₀ (i.cast (ι.allNindices_eq_nindices h0 _))).map (.step .refl)) ∧
+        I.IdxWF L₀.E ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele)
+          (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)) Level.param
+          (fun p => .var ⟨p.val, by omega⟩) idx₀)
+    (hrecIdxFam : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields)
+      (i : Fin (ι.allNindices ((ι.ctors s c).recursiveTarget f))),
+      let Γ_rec := ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
+        (Sigs.Prefix.step (sig := .inductive ι) .refl)
+      let targetTy := (L₀.E.snoc (.inductive I)).allIndexType .here Level.param
+        ((ι.ctors s c).recursiveTarget f) (fun p => .var ⟨p.val, by omega⟩)
+        ((I.ctors s c).recursive f).indices i
+      ∃ (idxFam tyFam : Expr (famAxSigs L₀.ζ ι.nlevels ι.nsorts) ι.nlevels
+          (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
+        (substFamAx L₀.E I idxFam = ((I.ctors s c).recursive f).indices i ∨
+          DefeqNoRec L₀.E I Γ_rec (substFamAx L₀.E I idxFam) (((I.ctors s c).recursive f).indices i)
+            (substFamAx L₀.E I tyFam)) ∧
+        (substFamAx L₀.E I tyFam = targetTy ∨
+          TypeEqNoRec L₀.E I Γ_rec (substFamAx L₀.E I tyFam) targetTy) ∧
+        Defeq (famAxEnv L₀.E I.params I.indices I.level)
+          (((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele).map
+            (famAxPrefix L₀.ζ ι.nlevels ι.nsorts))
+          idxFam idxFam tyFam)
+    (htgt : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
+      I.IdxWF L₀.E (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
+        (fun p => .var ⟨p.val, by omega⟩) (I.ctors s c).targetIndices)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
+    (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here)
+    (hdecSome : B₁.indDecor .here = some dec)
+    (hDecOnlyProp : dec.onlyProp = b)
+    (hext : BindingTableExtends L₀.B B₁ (.step .refl))
+    (hdecInj : ∀ {ι' : IndSig} (η : Head L₀.ζ (.inductive ι'))
+      (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
+      B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+    (hIndRowBind : ∀ (s : Fin ι.nsorts) (occ : Occurrence),
+      IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ)
+    (hCtorRowBind : ∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
+      CtorRowBind B₁ dec
+        (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
+        ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
+        (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
+    (hRecrRowBind : ∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
+      RecrRowBind B₁ dec (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels)
+        i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike s
+        (inds.val[s.val]'(hnsorts ▸ s.isLt)) (decls.val[s.val]'hsD) occ)
+    (hOldResolve : ∀ n dRaw occ, rows n = some dRaw →
+      B₁.resolve n = some occ → L₀.B.resolve n = some occ)
+    (hResolveSafe : ∀ n occ, B₁.resolve n = some occ →
+      ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n →
+      W₁.decl n = some d → d.Safe →
+      ∃ occ, B₁.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => B₁.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+          else B₁.support sp = none
+        | none => B₁.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hCtorNew : ∀ n d occ {ι'} (η : Head (L₀.ζ.snoc (.inductive ι)) (.inductive ι'))
+      (sSort : Fin ι'.nsorts) (c : Fin (ι'.nctors sSort)),
+      W₁.decl n = some d →
+      B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
+      ¬ ((staticWorld input.t input.env synthetic.Context.LIVE kn).decl n = some d ∧ L₀.B.resolve n = some occ) →
+      ∃ ind np nf, d.kind = .Constructor ind np nf)
+    (hNatNew : ∀ n d, g₁.resolve `Nat = some n →
+      W₁.decl n = some d → d.Safe →
+      (g₀.resolve `Nat = some n ∧ ∃ d₀, (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+      ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+        litC (L₀.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
+        (∀ k : Nat, ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+          litN (L₀.E.snoc (.inductive I)) B₁ k = some t ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ t : natT)))
+    (hNatZeroNew : ∀ n d, g₁.resolve `Nat.zero = some n →
+      W₁.decl n = some d → d.Safe →
+      (g₀.resolve `Nat.zero = some n ∧ ∃ d₀, (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+      ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+        litC (L₀.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t)
+    (hNatSuccNew : ∀ n d, g₁.resolve `Nat.succ = some n →
+      W₁.decl n = some d → d.Safe →
+      (g₀.resolve `Nat.succ = some n ∧ ∃ d₀, (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+      ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+        litC (L₀.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t)
+    (hBoolNew : ∀ n d, g₁.resolve `Bool = some n →
+      W₁.decl n = some d → d.Safe →
+      (g₀.resolve `Bool = some n ∧ ∃ d₀, (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+      ∃ boolT bt bf : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+        litC (L₀.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
+        litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
+        litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
+        ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT))
+    (hStrNew : ∀ ofL : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+      litC (L₀.E.snoc (.inductive I)) B₁ `String.ofList List.nil = some ofL →
+      (∃ ofL₀ : Expr L₀.ζ 0 0, litC L₀.E L₀.B `String.ofList List.nil = some ofL₀ ∧
+        ofL = ofL₀.map (.step .refl)) ∨
+      ∃ strT A : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
+        litC (L₀.E.snoc (.inductive I)) B₁ `String List.nil = some strT ∧
+        ((L₀.E.snoc (.inductive I))[.nil] ⊢ ofL : .forallE A strT.wk))
+    (hNativeSplit : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition →
+      W₁.natOp cname = some op →
+      W₁.authorized cname →
+      NativeResult W₁ op x y r →
+      B₁.resolve cname = some occ → B₁.coord occ = some rc →
+      (∃ rc₀, (staticWorld input.t input.env synthetic.Context.LIVE kn).ClassIs cname .Definition ∧
+        (staticWorld input.t input.env synthetic.Context.LIVE kn).natOp cname = some op ∧
+        (staticWorld input.t input.env synthetic.Context.LIVE kn).authorized cname ∧
+        NativeResult (staticWorld input.t input.env synthetic.Context.LIVE kn) op x y r ∧
+        L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧ rc = rc₀.map (.step .refl)) ∨
+      ∃ (h' a' b' T r' : Expr (L₀.ζ.snoc (.inductive ι)) 0 0),
+        denoteCoord (L₀.E.snoc (.inductive I)) B₁ rc List.nil = some h' ∧
+        litN (L₀.E.snoc (.inductive I)) B₁ x = some a' ∧
+        litN (L₀.E.snoc (.inductive I)) B₁ y = some b' ∧
+        (∀ z, r = .nat z → litN (L₀.E.snoc (.inductive I)) B₁ z = some r') ∧
+        (∀ bname cls, r = .neutral (.const bname List.nil cls) List.nil →
+          ∃ bocc brc, B₁.resolve bname = some bocc ∧ B₁.coord bocc = some brc ∧
+            denoteCoord (L₀.E.snoc (.inductive I)) B₁ brc List.nil = some r') ∧
+        ((L₀.E.snoc (.inductive I))[.nil] ⊢ .app (.app h' a') b' ≡ r' : T))
+    (hReflect : ∀ {ι' : IndSig} (η₀ : Head L₀.ζ (.inductive ι')) (sSort : Fin ι'.nsorts)
+      (c : Fin (ι'.nctors sSort)) (hi : IsEmpty (Fin (ι'.nindices sSort)))
+      {ℓ : Nat} (ls : Fin ι'.nlevels → Level ℓ) (j : Fin (ι'.ctors sSort c).nfields),
+      GenericProjOK (L₀.E.snoc (.inductive I)) (η₀.map (.step .refl)) (Head.here.map (L₀.pre.step (entry := .inductive I)).sigs)
+        sSort c hi ls
+        (((((L₀.E.snoc (.inductive I)).get (η₀.map (.step .refl))).block.ctors sSort c).ordinary j).level{ls}) (.inl j) →
+      GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
+        ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j))
+    (hPropNew : NewIndPropProjOblig (pre₀ := L₀.pre) I) :
+    let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
+    let L_ck1 : LogicalWorld :=
+      LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
+        (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+    (∀ g, ck1.gadgets = some g → GadgetsSound L_ck1 g.unary.val g.binary.val) ∧
+    InductiveBlockWF L₀.E I ∧
+    Entry.SetSupported L₀.E (.inductive I) ∧
+    ∃ (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
+      let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
+        (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+        (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+      WorldAgreesC W₁ g₁ K₁ L₁ ∧
+      ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
+        Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
+  let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
+  let L_ck1 : LogicalWorld :=
+    LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
+      (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+  obtain ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, hFormers⟩ :=
+    formers_of_generate_inner L_ck1 hi0 hinv1 hSubW1 hkm1 hΔ1u hL_ck1 rfl hΔ1p.symm rfl
+      (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1 hClean1 hNoFree1
+  obtain ⟨hLvlEq, hParamsEq, hIdxMatch⟩ := hFormerMatch Δ_params₀ lv₀ hWFp₀ hLvD₀ hFormers
+  have hLvDenI : LvlDenotes i0.d.params.val ul (hnlevels ▸ I.level) := fun ν φ hm => by
+    rw [hLvlEq ν]; exact hLvD₀ ν φ hm
+  have hpCast : TeleWF L₀.E (fun _ => True) .nil (hnlevels ▸ hnparams ▸ I.params) := by
+    have hgen : ∀ {n : Nat} {Γ₁ Γ₂ : Metalean.Ctx L₀.ζ i0.d.params.val.length 0 n},
+        CtxEquiv L₀.E Γ₁ Γ₂ → TeleWF L₀.E (fun _ => True) .nil Γ₁ → TeleWF L₀.E (fun _ => True) .nil Γ₂ := by
+      intro n Γ₁ Γ₂ hEq hwf1
+      induction hEq with
+      | nil => exact .nil
+      | @snoc m Δ₁ Δ₂ A₁ A₂ hpre hA ih =>
+        cases hwf1 with
+        | snoc hwfP _ =>
+          have hwfR := ih hwfP
+          have hAright : ∃ u : Level i0.d.params.val.length, L₀.E[Δ₁] ⊢ A₂ : .sort u := by
+            cases hA with
+            | single hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
+            | tail _ hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
+          obtain ⟨u, hd⟩ := hAright
+          have h1 : TeleWF L₀.E (fun _ => True) Δ₁ ((.nil : Metalean.Ctx _ _ _ _).snoc A₂) :=
+            .snoc .nil ⟨u, trivial, by rw [Tele.append_nil]; exact hd⟩
+          have h2 := teleWF_ctxEquiv_transport hpre h1
+          cases h2 with
+          | snoc _ hB =>
+            obtain ⟨u', _, hBu'⟩ := hB
+            rw [Tele.append_nil] at hBu'
+            exact .snoc hwfR ⟨u', trivial, by rw [Tele.nil_append]; exact hBu'⟩
+    exact hgen hParamsEq hWFp₀
+  have hp : TeleWF L₀.E (fun _ => True) .nil I.params := by
+    have hcast : ∀ {ℓ₁ ℓ₂ n₁ n₂ : Nat} (hℓ : ℓ₁ = ℓ₂) (hn : n₁ = n₂)
+        (Δ : Metalean.Ctx L₀.ζ ℓ₁ 0 n₁),
+        TeleWF L₀.E (fun _ => True) .nil (hℓ ▸ hn ▸ Δ) → TeleWF L₀.E (fun _ => True) .nil Δ := by
+      intro ℓ₁ ℓ₂ n₁ n₂ hℓ hn Δ h; subst hℓ; subst hn; exact h
+    exact hcast hnlevels hnparams I.params hpCast
+  have hi : ∀ s : Fin ι.nsorts, TeleWF L₀.E (fun _ => True) I.params (I.indices s) := by
+    intro s
+    obtain ⟨Δ_idx, ty', hWFi, hTyD, _, hTyEq⟩ := hFormers ⟨s.val, hnsorts ▸ s.isLt⟩
+    exact (hIdxMatch s Δ_idx ty' hWFi hTyD hTyEq).2
+  obtain ⟨hBlock, hE₁, hSupp⟩ :=
+    ordinary_block_admit_and_setSupported L₀.E L₀.hE I h0 hp hi hord hordLvl hrecTele hrecIdx hrecIdxFam htgt
+  let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
+    (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+    (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
+  have hLvEval3 : LvlEval (arenaCell ck3.en.t.u.levels) res ul := LvlEval.mono hxL13 hlv1
+  have hLvEval5 : LvlEval (arenaCell ck5.en.t.u.levels) res ul := LvlEval.mono hxL35 hLvEval3
+  have hLvEvalOut : LvlEval (arenaCell out.t.u.levels) res ul := LvlEval.mono hxL1Out hlv1
+  have hL₁ : WorldAgreesC W₁ g₁ K₁ L₁ := by
+    refine worldAgrees_extend_step_lifted hL₀ (.step .refl) hext
+      (fun e nd hnd => by rw [hL₀nd] at hnd; exact hxNOut e nd hnd)
+      (fun l v hlv => by rw [hL₀src] at hlv; exact hxLOut l v hlv)
+      hdecInj ?_ hResolveSafe hResolvesFoot hSpellings hKnown
+      (fun e nd h => by rw [hW₁node] at h; exact h) (fun e nd h => by rw [hW₁node]; exact h)
+      (fun l u h => by rw [hW₁src] at h; exact h) hW₁level
+      ?_ hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect ?_
+    · intro n d occ hd hres
+      obtain ⟨dRaw, hrFin, rfl⟩ := hW₁decl n _ hd
+      rcases foldl_update_mem_index (·.name) (fun x => x) dsMeta _ n dRaw hrFin with
+        ⟨j, hj, hnmEq, rfl⟩ | ⟨hr4, hNeMeta⟩
+      · right
+        have hlenM : dsMeta.length = (inds.val.zip ils.val).length := hMetaRows.length_eq.symm
+        have hjZip : j < (inds.val.zip ils.val).length := hlenM ▸ hj
+        have hjInd : j < inds.val.length := by simp [hilsLen] at hjZip; omega
+        have hmr := hMetaRows.get (i := j) hjZip hj
+        simp only [List.get_eq_getElem] at hmr
+        obtain ⟨ident, hdmEq⟩ := hmr
+        have hzipEq : (inds.val.zip ils.val)[j]'hjZip = (inds.val[j]'hjInd, ils.val[j]'(by omega)) :=
+          List.getElem_zip
+        rw [hzipEq] at hdmEq
+        let s : Fin ι.nsorts := ⟨j, hnsorts.symm ▸ hjInd⟩
+        let ind := inds.val[j]'hjInd
+        have hIndU := hIndUnif ind (List.getElem_mem hjInd)
+        have hdmName : (dsMeta[j]'hj).name = ind.d.name := by rw [hdmEq]
+        have hresInd : B₁.resolve ind.d.name = some occ := by rw [← hdmName, hnmEq]; exact hres
+        obtain ⟨hco, htm, hCtors, hNoRec, hNonProp⟩ := hIndRowBind s occ hresInd
+        obtain ⟨Δ_idx, ty', hWFi, hTyD, hTyP, hTyEq⟩ := hFormers ⟨j, hjInd⟩
+        have hAppEq := (hIdxMatch s Δ_idx ty' hWFi hTyD hTyEq).1
+        have hTyD1 : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
+            (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ind.d.ty
+            (ty'.map (.step .refl)) :=
+          exprDenotes_map_env hext hxN1Out hxL1Out hTyD
+        have hTyP1 : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (arenaCell out.t.scope.nodes)
+            ind.d.ty (ty'.map (.step .refl)) :=
+          exprProjTeleOK_map_env hext hxN1Out hTyP
+        have hAppOK : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ ok :=
+          teleWF_ctxOK (teleWF_ctxOK_nil hWFp₀) hWFi
+        have hlvEqS : lv₀ = hnlevels ▸ I.level := Level.ext (fun ν => (hLvlEq ν).symm)
+        have hSortEq : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ .sort lv₀ ≡ .sort (hnlevels ▸ I.level) typ := by
+          rw [hlvEqS]; exact TypeEq.ofDefEq .sortDF
+        have hPiCastEq : L₀.E[.nil] ⊢ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) ≡
+            (hnlevels ▸ ((I.params ++ I.indices s).pi (.sort I.level))) typ := by
+          have h1 := ctxEquiv_pi_typeEq L₀.hE hAppOK hAppEq hSortEq
+          have hpiCast : ∀ {ℓ m : Nat} (hℓ : ι.nlevels = ℓ) (hm : ι.nparams + ι.nindices s = m)
+              (Γ : Metalean.Ctx L₀.ζ ι.nlevels 0 (ι.nparams + ι.nindices s)) (lv : Level ι.nlevels),
+              (hℓ ▸ hm ▸ Γ).pi (.sort (hℓ ▸ lv)) = hℓ ▸ (Γ.pi (.sort lv)) := by
+            intro ℓ m hℓ hm Γ lv; subst hℓ; subst hm; rfl
+          have h2 := hpiCast hnlevels
+            (by rw [hnparams, hnindices s] : ι.nparams + ι.nindices s = i0.params.val + ind.indices.val)
+            (I.params ++ I.indices s) I.level
+          rwa [h2] at h1
+        have hFullEq0 : L₀.E[.nil] ⊢ (hnlevels ▸ ((I.params ++ I.indices s).pi (.sort I.level))) ≡ ty' typ :=
+          (hTyEq.trans hPiCastEq).symm
+        have hFullEq1 : (L₀.E.snoc (.inductive I))[.nil] ⊢
+            (hnlevels ▸ ((I.params ++ I.indices s).pi (.sort I.level))).map (.step .refl) ≡
+            ty'.map (.step .refl) typ :=
+          TypeEqR.map (.step .refl) (fun _ _ h => h) hFullEq0
+        obtain ⟨uTy, hTy1⟩ : ∃ uTy, (L₀.E.snoc (.inductive I))[.nil] ⊢ ty'.map (.step .refl) : .sort uTy := by
+          cases hFullEq1 with
+          | single hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
+          | tail _ hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
+        have hdmParams : (declInfo (dsMeta[j]'hj)).params = i0.d.params.val := by
+          simp only [declInfo, hdmEq]; exact hIndU.2.2.1
+        have hdmTy : (declInfo (dsMeta[j]'hj)).ty = ind.d.ty := by
+          dsimp only [ind]; simp only [declInfo, hdmEq]
+        have hdmKind : (declInfo (dsMeta[j]'hj)).kind =
+            .Inductive ind.params ind.indices ind.ctors recursive reflexive 0#usize ind.all res (ils.val[j]'(by omega)) := by
+          dsimp only [ind]; simp only [declInfo, hdmEq]
+        have hRowInd : ∀ (d' : DeclInfo), d'.params = i0.d.params.val → d'.ty = ind.d.ty →
+            d'.kind = .Inductive ind.params ind.indices ind.ctors recursive reflexive 0#usize ind.all res (ils.val[j]'(by omega)) →
+            RowReadsAsC L₁ d' occ := by
+          intro d' hdp hdt hdk
+          cases d' with
+          | mk psD tyD kindD unsD partD =>
+            simp only at hdp hdt hdk
+            subst hdp; subst hdt
+            refine rowReadsAsC_new_inductive (sSort := s)
+              (hnd := hnd0) (ty₀ := ty'.map (.step .refl)) (u := uTy)
+              hdk hco ⟨dec, hdecSome, htm⟩
+              ⟨by rw [hIndU.2.1]; exact hnparams.symm, (hnindices s).symm,
+                by rw [hIndU.2.2.2, List.length_map, hnsorts]⟩
+              hCtors (fun hr => ⟨h0, hNoRec hr⟩) hNonProp
+              ⟨ul, hnlevels, rawUnivEval_of_lvlEval hLvEvalOut, hLvDenI⟩
+              hTyD1 hTyP1 hTy1
+              (fun {ℓ} ls hlen => by
+                refine ⟨by rw [hlen, hnlevels], ?_⟩
+                have hInst := TypeEqR.instLevel
+                  (fun i : Param i0.d.params.val.length => ls[i.val]'(by have := i.isLt; rw [hlen]; exact this))
+                  hFullEq1
+                have hSpecCast : ∀ {ℓp : Nat} (hℓp : ι.nlevels = ℓp) (ls' : List (Level ℓ)) (hlen' : ls'.length = ℓp),
+                    (indHeadSpec (L₀.E.snoc (.inductive I)) .here s
+                      (fun i => ls'[i.val]'(by have := i.isLt; rw [hlen', ← hℓp]; exact this))).type =
+                    InstLevel.inst
+                      (fun i : Param ℓp => ls'[i.val]'(by have := i.isLt; rw [hlen']; exact this))
+                      ((hℓp ▸ ((I.params ++ I.indices s).pi (.sort I.level))).map (.step .refl)) := by
+                  intro ℓp hℓp ls' hlen'; subst hℓp
+                  rw [indHeadSpec_type_eq_map_instL]
+                rw [hSpecCast hnlevels ls hlen]
+                exact hInst)
+        exact hRowInd (declInfo (dsMeta[j]'hj)) hdmParams hdmTy hdmKind
+      · rcases foldl_update_mem_index (·.name) (fun x => x) decls.val _ n dRaw hr4 with
+          ⟨j, hj, hnmEq, rfl⟩ | ⟨hr2, _⟩
+        · right
+          have hlenD : decls.val.length = inds.val.length := by
+            have := hDeclOut.length_eq; simpa using this
+          have hjInd : j < inds.val.length := hlenD ▸ hj
+          let s : Fin ι.nsorts := ⟨j, hnsorts.symm ▸ hjInd⟩
+          have hdo := hDeclOut.get (i := j) hj (by simp; omega)
+          simp only [List.get_eq_getElem] at hdo
+          have hzipI : (inds.val.zipIdx 0)[j]'(by simp; omega) = (inds.val[j]'hjInd, j) := by simp
+          rw [hzipI] at hdo
+          obtain ⟨_, _, _, hDrPs, _, _, _, rules, hDrKind, _⟩ := hdo
+          have hDrPsEq : (decls.val[j]'hj).params.val = recps.val := by
+            rw [hDrPs, hsu]; rfl
+          have hndR : (decls.val[j]'hj).params.val.Nodup := by
+            rw [hDrPsEq]
+            cases hb : b with
+            | true =>
+              obtain ⟨-, hrecEq⟩ := hbt hb
+              rw [hrecEq]; exact hnd0
+            | false =>
+              obtain ⟨nFresh, _, hrecEq, hnotMem⟩ := hbf hb
+              rw [hrecEq]
+              exact List.nodup_cons.mpr ⟨hnotMem, hnd0⟩
+          have hpsLen : (decls.val[j]'hj).params.val.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1) := by
+            rw [hDrPsEq, hDecOnlyProp]
+            cases hb : b with
+            | true =>
+              obtain ⟨-, hrecEq⟩ := hbt hb
+              simp [hrecEq, hnlevels]
+            | false =>
+              obtain ⟨nFresh, _, hrecEq, _⟩ := hbf hb
+              simp [hrecEq, hnlevels]
+          obtain ⟨occInd, ty₀, u, hco, hIndRes, hIndCo, hRulesIota, htyD, htyP, htyTy, hRecSpecTy⟩ :=
+            hRecrRowBind s hj occ (hnmEq ▸ hres) hndR hpsLen rules hDrKind
+          have hkProp : kLike = true →
+              (∀ ν, ((L₀.E.snoc (.inductive I)).get .here).block.level.eval ν = 0) ∧
+              ι.nsorts = 1 ∧ ι.nnested = 0 ∧
+              ∃ (h0' : 0 < ι.nsorts), ι.nctors ⟨0, h0'⟩ = 1 ∧
+                ∃ (hc0 : 0 < ι.nctors ⟨0, h0'⟩), ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = 0 :=
+            kLike_of_generate_inner hnd0 h0 hnsorts hKLikeMatch hnlevels hlw5 hLvEval5 hLvDenI hkEq
+          have hArity : i0.params.val = ι.nparams ∧
+              (inds.val[j]'hjInd).indices.val = ι.allNindices (.inl s) ∧
+              (Slice.len inds.slice).val = ι.nsorts + ι.nnested ∧
+              (Slice.len selfRec.minors).val = Fin.sum ι.nctors + Fin.sum ι.auxNctors := by
+            refine ⟨hnparams.symm, ?_, ?_, ?_⟩
+            · exact (hnindices s).symm
+            · change inds.val.length = ι.nsorts + ι.nnested
+              rw [h0, Nat.add_zero, hnsorts]
+            · have haux0 : Fin.sum ι.auxNctors = 0 := by
+                have hfin0 : ∀ {n : Nat} (f : Fin n → Nat), n = 0 → Fin.sum f = 0 := by
+                  intro n f hn; subst hn; rfl
+                exact hfin0 ι.auxNctors h0
+              change selfRec.minors.val.length = Fin.sum ι.nctors + Fin.sum ι.auxNctors
+              rw [hMinLen, hTotalCtors, haux0, Nat.add_zero]
+          have hAllow :
+              let ls : Fin ι.nlevels → Level (declInfo (decls.val[j]'hj)).params.length := fun j' =>
+                if hop : dec.onlyProp then .param ⟨j'.val, by have := j'.isLt; simp [declInfo, hop] at hpsLen ⊢; omega⟩
+                else .param ⟨j'.val + 1, by have := j'.isLt; simp [declInfo, hop] at hpsLen ⊢; omega⟩
+              let l : Level (declInfo (decls.val[j]'hj)).params.length :=
+                if hop : dec.onlyProp then .zero else .param ⟨0, by simp [declInfo, hop] at hpsLen ⊢; omega⟩
+              ((L₀.E.snoc (.inductive I)).get .here).block.RecAllowed ls l := by
+            dsimp only
+            simp only [Env.get, Entry.map, Entry.block, Inductive.recAllowed_map]
+            exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hlw3 hLvEval3 hLvDenI
+              hEmptyCtors hSingleSub hb5 _ _ (fun hbt' => by simp [hDecOnlyProp, hbt'])
+          exact rowReadsAsC_new_recursor_primary_iota (s := s) (dec := dec)
+            (d := declInfo (decls.val[j]'hj)) (hnd := hndR) hDrKind hpsLen hco hdecSome
+            hIndRes hIndCo hArity hkProp hAllow hRulesIota htyD htyP htyTy hRecSpecTy
+        · rcases foldl_update_mem_index (·.d.name) (ctorRow i0.params) ctors.val _ n dRaw hr2 with
+            ⟨j, hj, hnmEq, rfl⟩ | ⟨hr1, _⟩
+          · right
+            let ct := ctors.val[j]'hj
+            have hCtU := hCtorUnif ct (List.getElem_mem hj)
+            obtain ⟨ty₀, u, htyD3, htyP3, htyTy, hPostTele⟩ := hCtorRowBind j hj occ (hnmEq ▸ hres)
+            have hshLen := hcerts3.length_eq
+            have hcj := hcerts3.get (i := j) hj (by omega)
+            simp only [List.get_eq_getElem] at hcj
+            obtain ⟨ck0, _, _, hcertJ⟩ := hcj
+            have hDefSoundC : ∀ n d value hints occ',
+                (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d →
+                d.kind = .Definition value hints → d.unsafe_ = false → d.«partial» = false →
+                B₁.resolve n = some occ' →
+                RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+                  (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+                  i0.d.params.val hnd0 false false) (declInfo d) occ' := by
+              intro n0 d0 val0 hints0 occ0 hrC hkd _ _ hres0
+              have hrOld : rows n0 = some d0 := by
+                rcases foldl_update_mem_or (·.name) (fun x => x) ds rows n0 d0 hrC with ⟨di, hdi, -, rfl⟩ | ⟨hr0, -⟩
+                · obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hdi
+                  have hir' := hds1.get (i := j') (by have := hds1.length_eq; omega) hj'
+                  simp only [List.get_eq_getElem] at hir'
+                  obtain ⟨_, _, _, hdiEq⟩ := hir'
+                  rw [hdiEq] at hkd; cases hkd
+                · exact hr0
+              have hresOld := hOldResolve n0 d0 occ0 hrOld hres0
+              have hdecl1 := hRowW1 n0 d0 hrOld
+              have hR1 := hL_ck1.declSound n0 (declInfo d0) occ0 hdecl1 hresOld
+              exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+                (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false)
+                (.step .refl) hext hxN13 hxL13 hdecInj hR1
+            obtain ⟨i0_c, xs, _, _, bodyF, doms, hdoms, states, hst, Δ_ctor, ef', uf,
+              hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
+              ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
+            obtain ⟨sSort, c, occInd, hco, hIndRes, hIndCo, hFields, hDecTy, hPropCtor⟩ :=
+              hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf
+                hi0_c hle hsub hWF hBind hDf hPf hTyf hEq
+            have htyDOut : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
+                (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ct.d.ty ty₀ :=
+              exprDenotes_mono_arenas hxN3Out hxL3Out htyD3
+            have htyPOut : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (arenaCell out.t.scope.nodes)
+                ct.d.ty ty₀ :=
+              exprProjTeleOK_mono_arenas hxN3Out htyP3
+            have hctPs : (declInfo (ctorRow i0.params ct)).params = i0.d.params.val := hCtU.2.1
+            have hctTy : (declInfo (ctorRow i0.params ct)).ty = ct.d.ty := rfl
+            have hRowCtor : ∀ (d' : DeclInfo), d'.params = i0.d.params.val → d'.ty = ct.d.ty →
+                d'.kind = .Constructor ct.induct i0.params ct.fields →
+                RowReadsAsC L₁ d' occ := by
+              intro d' hdp hdt hdk
+              cases d' with
+              | mk psD tyD kindD unsD partD =>
+                simp only at hdp hdt hdk
+                subst hdp; subst hdt
+                exact rowReadsAsC_new_constructor (sSort := sSort) (c := c)
+                  (hnd := hnd0) (ty₀ := ty₀) (u := u)
+                  hdk hco hIndRes hIndCo ⟨hnparams.symm, hFields⟩
+                  ⟨dec, hdecSome, fun {ℓ} ls hlen => by
+                    obtain ⟨hOK, hTM, hTE⟩ := hDecTy ls hlen
+                    exact ⟨by rw [hlen, hnlevels], hOK, hTM, hTE⟩⟩
+                  (fun hlv0 huniq hiE dec' hdec' => by
+                    obtain ⟨hTyEq0, hAvoid⟩ := hPropCtor hlv0 huniq hiE dec' hdec'
+                    exact ⟨hnlevels, hTyEq0, hAvoid⟩)
+                  htyDOut htyPOut htyTy
+            exact hRowCtor (declInfo (ctorRow i0.params ct)) hctPs hctTy rfl
+          · rcases foldl_update_mem_index (·.name) (fun x => x) ds rows n dRaw hr1 with
+              ⟨j, hj, hnmEq, _⟩ | ⟨hrOld, _⟩
+            · exfalso
+              have hlenD : ds.length = (inds.val.zip ils.val).length := hds1.length_eq.symm
+              have hlenM : dsMeta.length = (inds.val.zip ils.val).length := hMetaRows.length_eq.symm
+              have hjZip : j < (inds.val.zip ils.val).length := hlenD ▸ hj
+              have hjM : j < dsMeta.length := hlenM.symm ▸ hjZip
+              have hir := hds1.get (i := j) hjZip hj
+              have hmr := hMetaRows.get (i := j) hjZip hjM
+              simp only [List.get_eq_getElem] at hir hmr
+              obtain ⟨_, _, _, hdEq⟩ := hir
+              obtain ⟨_, hdmEq⟩ := hmr
+              have hnameM : (dsMeta[j]'hjM).name = n := by
+                rw [hdmEq]; simp only; rw [← hnmEq, hdEq]
+              exact hNeMeta (dsMeta[j]'hjM) (List.getElem_mem hjM) hnameM
+            · exact .inl ⟨staticWorld_decl_of_row hEI hrOld, hOldResolve n dRaw occ hrOld hres⟩
+    · intro n d occ ι' η sSort c hd hres hco
+      by_cases hold : W₀.decl n = some d ∧ L₀.B.resolve n = some occ
+      · obtain ⟨rc₀, _, _, _, hco0, _⟩ := hL₀.declSound n d occ hold.1 hold.2
+        exact .inl ⟨hold.1, hold.2, rc₀, hco0⟩
+      · exact .inr (hCtorNew n d occ η sSort c hd hres hco hold)
+    · intro ι' η sSort c hiEmpty ℓ ls fieldIdx hlv0 huniq
+      cases η with
+      | here => exact .inr (hPropNew sSort c hiEmpty ls fieldIdx hlv0 huniq)
+      | there η₀ => exact .inl ⟨η₀, rfl⟩
+  have hStepOK : Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported)
+      (Env.Prefix.step Env.Prefix.refl : L₀.E.as ⟶ (L₀.E.snoc (.inductive I)).as) :=
+    .step .refl hSupp
+  exact ⟨hGadSound, hBlock, hSupp, hE₁, hL₁, ⟨⟨.step .refl, rfl, fun _ => hL₁⟩, hStepOK⟩⟩
+
+#print axioms inductive_generate_inner_to_metalean_rows
+
 /-- **Coupled Certificate-to-Metalean Bridge (`generate_inner_ok` + `recursor_declarations_ok` →
 `InductiveBlockWF` + `EnvWF` + `Entry.SetSupported` + `WorldAgreesC` + `DeclStreamStep`):**
 genuinely couples the concrete Rust witnesses (`input`, `out`, `rows`, `rowsFinal`, `inds`,
@@ -3094,330 +3716,18 @@ theorem inductive_generate_inner_to_metalean
       WorldAgreesC W₁ g₁ K₁ L₁ ∧
       ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
         Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
-  let W₀ := staticWorld input.t input.env synthetic.Context.LIVE kn
-  let W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut
-  let L_ck1 : LogicalWorld :=
-    LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-      (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
-  obtain ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, hFormers⟩ :=
-    formers_of_generate_inner L_ck1 hi0 hinv1 hSubW1 hkm1 hΔ1u hL_ck1 rfl hΔ1p.symm rfl
-      (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1 hClean1 hNoFree1
-  obtain ⟨hLvlEq, hParamsEq, hIdxMatch⟩ := hFormerMatch Δ_params₀ lv₀ hWFp₀ hLvD₀ hFormers
-  have hLvDenI : LvlDenotes i0.d.params.val ul (hnlevels ▸ I.level) := fun ν φ hm => by
-    rw [hLvlEq ν]; exact hLvD₀ ν φ hm
-  have hpCast : TeleWF L₀.E (fun _ => True) .nil (hnlevels ▸ hnparams ▸ I.params) := by
-    have hgen : ∀ {n : Nat} {Γ₁ Γ₂ : Metalean.Ctx L₀.ζ i0.d.params.val.length 0 n},
-        CtxEquiv L₀.E Γ₁ Γ₂ → TeleWF L₀.E (fun _ => True) .nil Γ₁ → TeleWF L₀.E (fun _ => True) .nil Γ₂ := by
-      intro n Γ₁ Γ₂ hEq hwf1
-      induction hEq with
-      | nil => exact .nil
-      | @snoc m Δ₁ Δ₂ A₁ A₂ hpre hA ih =>
-        cases hwf1 with
-        | snoc hwfP _ =>
-          have hwfR := ih hwfP
-          have hAright : ∃ u : Level i0.d.params.val.length, L₀.E[Δ₁] ⊢ A₂ : .sort u := by
-            cases hA with
-            | single hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
-            | tail _ hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
-          obtain ⟨u, hd⟩ := hAright
-          have h1 : TeleWF L₀.E (fun _ => True) Δ₁ ((.nil : Metalean.Ctx _ _ _ _).snoc A₂) :=
-            .snoc .nil ⟨u, trivial, by rw [Tele.append_nil]; exact hd⟩
-          have h2 := teleWF_ctxEquiv_transport hpre h1
-          cases h2 with
-          | snoc _ hB =>
-            obtain ⟨u', _, hBu'⟩ := hB
-            rw [Tele.append_nil] at hBu'
-            exact .snoc hwfR ⟨u', trivial, by rw [Tele.nil_append]; exact hBu'⟩
-    exact hgen hParamsEq hWFp₀
-  have hp : TeleWF L₀.E (fun _ => True) .nil I.params := by
-    have hcast : ∀ {ℓ₁ ℓ₂ n₁ n₂ : Nat} (hℓ : ℓ₁ = ℓ₂) (hn : n₁ = n₂)
-        (Δ : Metalean.Ctx L₀.ζ ℓ₁ 0 n₁),
-        TeleWF L₀.E (fun _ => True) .nil (hℓ ▸ hn ▸ Δ) → TeleWF L₀.E (fun _ => True) .nil Δ := by
-      intro ℓ₁ ℓ₂ n₁ n₂ hℓ hn Δ h; subst hℓ; subst hn; exact h
-    exact hcast hnlevels hnparams I.params hpCast
-  have hi : ∀ s : Fin ι.nsorts, TeleWF L₀.E (fun _ => True) I.params (I.indices s) := by
-    intro s
-    obtain ⟨Δ_idx, ty', hWFi, hTyD, _, hTyEq⟩ := hFormers ⟨s.val, hnsorts ▸ s.isLt⟩
-    exact (hIdxMatch s Δ_idx ty' hWFi hTyD hTyEq).2
-  obtain ⟨hBlock, hE₁, hSupp⟩ :=
-    ordinary_block_admit_and_setSupported L₀.E L₀.hE I h0 hp hi hord hordLvl hrecTele hrecIdx hrecIdxFam htgt
-  let L₁ : LogicalWorld := LogicalWorld.mk (L₀.ζ.snoc (.inductive ι))
-    (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-    (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁
-  have hLvEval3 : LvlEval (arenaCell ck3.en.t.u.levels) res ul := LvlEval.mono hxL13 hlv1
-  have hLvEval5 : LvlEval (arenaCell ck5.en.t.u.levels) res ul := LvlEval.mono hxL35 hLvEval3
-  have hLvEvalOut : LvlEval (arenaCell out.t.u.levels) res ul := LvlEval.mono hxL1Out hlv1
-  have hL₁ : WorldAgreesC W₁ g₁ K₁ L₁ := by
-    refine worldAgrees_extend_step_lifted hL₀ (.step .refl) hext
-      (fun e nd hnd => by rw [hL₀nd] at hnd; exact hxNOut e nd hnd)
-      (fun l v hlv => by rw [hL₀src] at hlv; exact hxLOut l v hlv)
-      hdecInj ?_ hResolveSafe hResolvesFoot hSpellings hKnown
-      (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h)
-      (fun l u hl => by
-        classical
-        simp only [W₁, staticWorld] at hl
-        split at hl
-        · rename_i hex; cases Option.some.inj hl
-          exact rawUnivEval_of_lvlEval hex.choose_spec
-        · cases hl)
-      ?_ hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect ?_
-    · intro n d occ hd hres
-      obtain ⟨dRaw, hrFin, rfl⟩ := staticWorld_decl_of_envOK hEOut hd
-      rcases foldl_update_mem_index (·.name) (fun x => x) dsMeta _ n dRaw hrFin with
-        ⟨j, hj, hnmEq, rfl⟩ | ⟨hr4, hNeMeta⟩
-      · right
-        have hlenM : dsMeta.length = (inds.val.zip ils.val).length := hMetaRows.length_eq.symm
-        have hjZip : j < (inds.val.zip ils.val).length := hlenM ▸ hj
-        have hjInd : j < inds.val.length := by simp [hilsLen] at hjZip; omega
-        have hmr := hMetaRows.get (i := j) hjZip hj
-        simp only [List.get_eq_getElem] at hmr
-        obtain ⟨ident, hdmEq⟩ := hmr
-        have hzipEq : (inds.val.zip ils.val)[j]'hjZip = (inds.val[j]'hjInd, ils.val[j]'(by omega)) :=
-          List.getElem_zip
-        rw [hzipEq] at hdmEq
-        let s : Fin ι.nsorts := ⟨j, hnsorts.symm ▸ hjInd⟩
-        let ind := inds.val[j]'hjInd
-        have hIndU := hIndUnif ind (List.getElem_mem hjInd)
-        have hdmName : (dsMeta[j]'hj).name = ind.d.name := by rw [hdmEq]
-        have hresInd : B₁.resolve ind.d.name = some occ := by rw [← hdmName, hnmEq]; exact hres
-        obtain ⟨hco, htm, hCtors, hNoRec, hNonProp⟩ := hIndRowBind s occ hresInd
-        obtain ⟨Δ_idx, ty', hWFi, hTyD, hTyP, hTyEq⟩ := hFormers ⟨j, hjInd⟩
-        have hAppEq := (hIdxMatch s Δ_idx ty' hWFi hTyD hTyEq).1
-        have hTyD1 : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
-            (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ind.d.ty
-            (ty'.map (.step .refl)) :=
-          exprDenotes_map_env hext hxN1Out hxL1Out hTyD
-        have hTyP1 : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (arenaCell out.t.scope.nodes)
-            ind.d.ty (ty'.map (.step .refl)) :=
-          exprProjTeleOK_map_env hext hxN1Out hTyP
-        have hAppOK : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ ok :=
-          teleWF_ctxOK (teleWF_ctxOK_nil hWFp₀) hWFi
-        have hlvEqS : lv₀ = hnlevels ▸ I.level := Level.ext (fun ν => (hLvlEq ν).symm)
-        have hSortEq : L₀.E[Δ_params₀ ++ Δ_idx] ⊢ .sort lv₀ ≡ .sort (hnlevels ▸ I.level) typ := by
-          rw [hlvEqS]; exact TypeEq.ofDefEq .sortDF
-        have hPiCastEq : L₀.E[.nil] ⊢ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) ≡
-            (hnlevels ▸ ((I.params ++ I.indices s).pi (.sort I.level))) typ := by
-          have h1 := ctxEquiv_pi_typeEq L₀.hE hAppOK hAppEq hSortEq
-          have hpiCast : ∀ {ℓ m : Nat} (hℓ : ι.nlevels = ℓ) (hm : ι.nparams + ι.nindices s = m)
-              (Γ : Metalean.Ctx L₀.ζ ι.nlevels 0 (ι.nparams + ι.nindices s)) (lv : Level ι.nlevels),
-              (hℓ ▸ hm ▸ Γ).pi (.sort (hℓ ▸ lv)) = hℓ ▸ (Γ.pi (.sort lv)) := by
-            intro ℓ m hℓ hm Γ lv; subst hℓ; subst hm; rfl
-          have h2 := hpiCast hnlevels
-            (by rw [hnparams, hnindices s] : ι.nparams + ι.nindices s = i0.params.val + ind.indices.val)
-            (I.params ++ I.indices s) I.level
-          rwa [h2] at h1
-        have hFullEq0 : L₀.E[.nil] ⊢ (hnlevels ▸ ((I.params ++ I.indices s).pi (.sort I.level))) ≡ ty' typ :=
-          (hTyEq.trans hPiCastEq).symm
-        have hFullEq1 : (L₀.E.snoc (.inductive I))[.nil] ⊢
-            (hnlevels ▸ ((I.params ++ I.indices s).pi (.sort I.level))).map (.step .refl) ≡
-            ty'.map (.step .refl) typ :=
-          TypeEqR.map (.step .refl) (fun _ _ h => h) hFullEq0
-        obtain ⟨uTy, hTy1⟩ : ∃ uTy, (L₀.E.snoc (.inductive I))[.nil] ⊢ ty'.map (.step .refl) : .sort uTy := by
-          cases hFullEq1 with
-          | single hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
-          | tail _ hd => obtain ⟨u, hd⟩ := hd; exact ⟨u, hd.right⟩
-        have hdmParams : (declInfo (dsMeta[j]'hj)).params = i0.d.params.val := by
-          simp only [declInfo, hdmEq]; exact hIndU.2.2.1
-        have hdmTy : (declInfo (dsMeta[j]'hj)).ty = ind.d.ty := by
-          dsimp only [ind]; simp only [declInfo, hdmEq]
-        have hdmKind : (declInfo (dsMeta[j]'hj)).kind =
-            .Inductive ind.params ind.indices ind.ctors recursive reflexive 0#usize ind.all res (ils.val[j]'(by omega)) := by
-          dsimp only [ind]; simp only [declInfo, hdmEq]
-        have hRowInd : ∀ (d' : DeclInfo), d'.params = i0.d.params.val → d'.ty = ind.d.ty →
-            d'.kind = .Inductive ind.params ind.indices ind.ctors recursive reflexive 0#usize ind.all res (ils.val[j]'(by omega)) →
-            RowReadsAsC L₁ d' occ := by
-          intro d' hdp hdt hdk
-          cases d' with
-          | mk psD tyD kindD unsD partD =>
-            simp only at hdp hdt hdk
-            subst hdp; subst hdt
-            refine rowReadsAsC_new_inductive (sSort := s)
-              (hnd := hnd0) (ty₀ := ty'.map (.step .refl)) (u := uTy)
-              hdk hco ⟨dec, hdecSome, htm⟩
-              ⟨by rw [hIndU.2.1]; exact hnparams.symm, (hnindices s).symm,
-                by rw [hIndU.2.2.2, List.length_map, hnsorts]⟩
-              hCtors (fun hr => ⟨h0, hNoRec hr⟩) hNonProp
-              ⟨ul, hnlevels, rawUnivEval_of_lvlEval hLvEvalOut, hLvDenI⟩
-              hTyD1 hTyP1 hTy1
-              (fun {ℓ} ls hlen => by
-                refine ⟨by rw [hlen, hnlevels], ?_⟩
-                have hInst := TypeEqR.instLevel
-                  (fun i : Param i0.d.params.val.length => ls[i.val]'(by have := i.isLt; rw [hlen]; exact this))
-                  hFullEq1
-                have hSpecCast : ∀ {ℓp : Nat} (hℓp : ι.nlevels = ℓp) (ls' : List (Level ℓ)) (hlen' : ls'.length = ℓp),
-                    (indHeadSpec (L₀.E.snoc (.inductive I)) .here s
-                      (fun i => ls'[i.val]'(by have := i.isLt; rw [hlen', ← hℓp]; exact this))).type =
-                    InstLevel.inst
-                      (fun i : Param ℓp => ls'[i.val]'(by have := i.isLt; rw [hlen']; exact this))
-                      ((hℓp ▸ ((I.params ++ I.indices s).pi (.sort I.level))).map (.step .refl)) := by
-                  intro ℓp hℓp ls' hlen'; subst hℓp
-                  rw [indHeadSpec_type_eq_map_instL]
-                rw [hSpecCast hnlevels ls hlen]
-                exact hInst)
-        exact hRowInd (declInfo (dsMeta[j]'hj)) hdmParams hdmTy hdmKind
-      · rcases foldl_update_mem_index (·.name) (fun x => x) decls.val _ n dRaw hr4 with
-          ⟨j, hj, hnmEq, rfl⟩ | ⟨hr2, _⟩
-        · right
-          have hlenD : decls.val.length = inds.val.length := by
-            have := hDeclOut.length_eq; simpa using this
-          have hjInd : j < inds.val.length := hlenD ▸ hj
-          let s : Fin ι.nsorts := ⟨j, hnsorts.symm ▸ hjInd⟩
-          have hdo := hDeclOut.get (i := j) hj (by simp; omega)
-          simp only [List.get_eq_getElem] at hdo
-          have hzipI : (inds.val.zipIdx 0)[j]'(by simp; omega) = (inds.val[j]'hjInd, j) := by simp
-          rw [hzipI] at hdo
-          obtain ⟨_, _, _, hDrPs, _, _, _, rules, hDrKind, _⟩ := hdo
-          have hDrPsEq : (decls.val[j]'hj).params.val = recps.val := by
-            rw [hDrPs, hsu]; rfl
-          have hndR : (decls.val[j]'hj).params.val.Nodup := by
-            rw [hDrPsEq]
-            cases hb : b with
-            | true =>
-              obtain ⟨-, hrecEq⟩ := hbt hb
-              rw [hrecEq]; exact hnd0
-            | false =>
-              obtain ⟨nFresh, _, hrecEq, hnotMem⟩ := hbf hb
-              rw [hrecEq]
-              exact List.nodup_cons.mpr ⟨hnotMem, hnd0⟩
-          have hpsLen : (decls.val[j]'hj).params.val.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1) := by
-            rw [hDrPsEq, hDecOnlyProp]
-            cases hb : b with
-            | true =>
-              obtain ⟨-, hrecEq⟩ := hbt hb
-              simp [hrecEq, hnlevels]
-            | false =>
-              obtain ⟨nFresh, _, hrecEq, _⟩ := hbf hb
-              simp [hrecEq, hnlevels]
-          obtain ⟨occInd, ty₀, u, hco, hIndRes, hIndCo, hRulesIota, htyD, htyP, htyTy, hRecSpecTy⟩ :=
-            hRecrRowBind s hj occ (hnmEq ▸ hres) hndR hpsLen rules hDrKind
-          have hkProp : kLike = true →
-              (∀ ν, ((L₀.E.snoc (.inductive I)).get .here).block.level.eval ν = 0) ∧
-              ι.nsorts = 1 ∧ ι.nnested = 0 ∧
-              ∃ (h0' : 0 < ι.nsorts), ι.nctors ⟨0, h0'⟩ = 1 ∧
-                ∃ (hc0 : 0 < ι.nctors ⟨0, h0'⟩), ι.allCtorArity (.inl ⟨0, h0'⟩) ⟨0, hc0⟩ = 0 :=
-            kLike_of_generate_inner hnd0 h0 hnsorts hKLikeMatch hnlevels hlw5 hLvEval5 hLvDenI hkEq
-          have hArity : i0.params.val = ι.nparams ∧
-              (inds.val[j]'hjInd).indices.val = ι.allNindices (.inl s) ∧
-              (Slice.len inds.slice).val = ι.nsorts + ι.nnested ∧
-              (Slice.len selfRec.minors).val = Fin.sum ι.nctors + Fin.sum ι.auxNctors := by
-            refine ⟨hnparams.symm, ?_, ?_, ?_⟩
-            · exact (hnindices s).symm
-            · change inds.val.length = ι.nsorts + ι.nnested
-              rw [h0, Nat.add_zero, hnsorts]
-            · have haux0 : Fin.sum ι.auxNctors = 0 := by
-                have hfin0 : ∀ {n : Nat} (f : Fin n → Nat), n = 0 → Fin.sum f = 0 := by
-                  intro n f hn; subst hn; rfl
-                exact hfin0 ι.auxNctors h0
-              change selfRec.minors.val.length = Fin.sum ι.nctors + Fin.sum ι.auxNctors
-              rw [hMinLen, hTotalCtors, haux0, Nat.add_zero]
-          have hAllow :
-              let ls : Fin ι.nlevels → Level (declInfo (decls.val[j]'hj)).params.length := fun j' =>
-                if hop : dec.onlyProp then .param ⟨j'.val, by have := j'.isLt; simp [declInfo, hop] at hpsLen ⊢; omega⟩
-                else .param ⟨j'.val + 1, by have := j'.isLt; simp [declInfo, hop] at hpsLen ⊢; omega⟩
-              let l : Level (declInfo (decls.val[j]'hj)).params.length :=
-                if hop : dec.onlyProp then .zero else .param ⟨0, by simp [declInfo, hop] at hpsLen ⊢; omega⟩
-              ((L₀.E.snoc (.inductive I)).get .here).block.RecAllowed ls l := by
-            dsimp only
-            simp only [Env.get, Entry.map, Entry.block, Inductive.recAllowed_map]
-            exact recAllowed_of_generate_phase3 I hnd0 h0 hnlevels hlw3 hLvEval3 hLvDenI
-              hEmptyCtors hSingleSub hb5 _ _ (fun hbt' => by simp [hDecOnlyProp, hbt'])
-          exact rowReadsAsC_new_recursor_primary_iota (s := s) (dec := dec)
-            (d := declInfo (decls.val[j]'hj)) (hnd := hndR) hDrKind hpsLen hco hdecSome
-            hIndRes hIndCo hArity hkProp hAllow hRulesIota htyD htyP htyTy hRecSpecTy
-        · rcases foldl_update_mem_index (·.d.name) (ctorRow i0.params) ctors.val _ n dRaw hr2 with
-            ⟨j, hj, hnmEq, rfl⟩ | ⟨hr1, _⟩
-          · right
-            let ct := ctors.val[j]'hj
-            have hCtU := hCtorUnif ct (List.getElem_mem hj)
-            obtain ⟨ty₀, u, htyD3, htyP3, htyTy, hPostTele⟩ := hCtorRowBind j hj occ (hnmEq ▸ hres)
-            have hshLen := hcerts3.length_eq
-            have hcj := hcerts3.get (i := j) hj (by omega)
-            simp only [List.get_eq_getElem] at hcj
-            obtain ⟨ck0, _, _, hcertJ⟩ := hcj
-            have hDefSoundC : ∀ n d value hints occ',
-                (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d →
-                d.kind = .Definition value hints → d.unsafe_ = false → d.«partial» = false →
-                B₁.resolve n = some occ' →
-                RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                  (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
-                  i0.d.params.val hnd0 false false) (declInfo d) occ' := by
-              intro n0 d0 val0 hints0 occ0 hrC hkd _ _ hres0
-              have hrOld : rows n0 = some d0 := by
-                rcases foldl_update_mem_or (·.name) (fun x => x) ds rows n0 d0 hrC with ⟨di, hdi, -, rfl⟩ | ⟨hr0, -⟩
-                · obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hdi
-                  have hir' := hds1.get (i := j') (by have := hds1.length_eq; omega) hj'
-                  simp only [List.get_eq_getElem] at hir'
-                  obtain ⟨_, _, _, hdiEq⟩ := hir'
-                  rw [hdiEq] at hkd; cases hkd
-                · exact hr0
-              have hresOld := hOldResolve n0 d0 occ0 hrOld hres0
-              have hdecl1 := hRowW1 n0 d0 hrOld
-              have hR1 := hL_ck1.declSound n0 (declInfo d0) occ0 hdecl1 hresOld
-              exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false)
-                (.step .refl) hext hxN13 hxL13 hdecInj hR1
-            obtain ⟨i0_c, xs, _, _, bodyF, doms, hdoms, states, hst, Δ_ctor, ef', uf,
-              hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
-              ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
-            obtain ⟨sSort, c, occInd, hco, hIndRes, hIndCo, hFields, hDecTy, hPropCtor⟩ :=
-              hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf
-                hi0_c hle hsub hWF hBind hDf hPf hTyf hEq
-            have htyDOut : ExprDenotes (L₀.E.snoc (.inductive I)) .all B₁ (arenaCell out.t.scope.nodes)
-                (arenaCell out.t.u.levels) i0.d.params.val hnd0 .nil (fun _ => none) ct.d.ty ty₀ :=
-              exprDenotes_mono_arenas hxN3Out hxL3Out htyD3
-            have htyPOut : ExprProjTeleOK (L₀.E.snoc (.inductive I)) B₁ (arenaCell out.t.scope.nodes)
-                ct.d.ty ty₀ :=
-              exprProjTeleOK_mono_arenas hxN3Out htyP3
-            have hctPs : (declInfo (ctorRow i0.params ct)).params = i0.d.params.val := hCtU.2.1
-            have hctTy : (declInfo (ctorRow i0.params ct)).ty = ct.d.ty := rfl
-            have hRowCtor : ∀ (d' : DeclInfo), d'.params = i0.d.params.val → d'.ty = ct.d.ty →
-                d'.kind = .Constructor ct.induct i0.params ct.fields →
-                RowReadsAsC L₁ d' occ := by
-              intro d' hdp hdt hdk
-              cases d' with
-              | mk psD tyD kindD unsD partD =>
-                simp only at hdp hdt hdk
-                subst hdp; subst hdt
-                exact rowReadsAsC_new_constructor (sSort := sSort) (c := c)
-                  (hnd := hnd0) (ty₀ := ty₀) (u := u)
-                  hdk hco hIndRes hIndCo ⟨hnparams.symm, hFields⟩
-                  ⟨dec, hdecSome, fun {ℓ} ls hlen => by
-                    obtain ⟨hOK, hTM, hTE⟩ := hDecTy ls hlen
-                    exact ⟨by rw [hlen, hnlevels], hOK, hTM, hTE⟩⟩
-                  (fun hlv0 huniq hiE dec' hdec' => by
-                    obtain ⟨hTyEq0, hAvoid⟩ := hPropCtor hlv0 huniq hiE dec' hdec'
-                    exact ⟨hnlevels, hTyEq0, hAvoid⟩)
-                  htyDOut htyPOut htyTy
-            exact hRowCtor (declInfo (ctorRow i0.params ct)) hctPs hctTy rfl
-          · rcases foldl_update_mem_index (·.name) (fun x => x) ds rows n dRaw hr1 with
-              ⟨j, hj, hnmEq, _⟩ | ⟨hrOld, _⟩
-            · exfalso
-              have hlenD : ds.length = (inds.val.zip ils.val).length := hds1.length_eq.symm
-              have hlenM : dsMeta.length = (inds.val.zip ils.val).length := hMetaRows.length_eq.symm
-              have hjZip : j < (inds.val.zip ils.val).length := hlenD ▸ hj
-              have hjM : j < dsMeta.length := hlenM.symm ▸ hjZip
-              have hir := hds1.get (i := j) hjZip hj
-              have hmr := hMetaRows.get (i := j) hjZip hjM
-              simp only [List.get_eq_getElem] at hir hmr
-              obtain ⟨_, _, _, hdEq⟩ := hir
-              obtain ⟨_, hdmEq⟩ := hmr
-              have hnameM : (dsMeta[j]'hjM).name = n := by
-                rw [hdmEq]; simp only; rw [← hnmEq, hdEq]
-              exact hNeMeta (dsMeta[j]'hjM) (List.getElem_mem hjM) hnameM
-            · exact .inl ⟨staticWorld_decl_of_row hEI hrOld, hOldResolve n dRaw occ hrOld hres⟩
-    · intro n d occ ι' η sSort c hd hres hco
-      by_cases hold : W₀.decl n = some d ∧ L₀.B.resolve n = some occ
-      · obtain ⟨rc₀, _, _, _, hco0, _⟩ := hL₀.declSound n d occ hold.1 hold.2
-        exact .inl ⟨hold.1, hold.2, rc₀, hco0⟩
-      · exact .inr (hCtorNew n d occ η sSort c hd hres hco hold)
-    · intro ι' η sSort c hiEmpty ℓ ls fieldIdx hlv0 huniq
-      cases η with
-      | here => exact .inr (hPropNew sSort c hiEmpty ls fieldIdx hlv0 huniq)
-      | there η₀ => exact .inl ⟨η₀, rfl⟩
-  have hStepOK : Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported)
-      (Env.Prefix.step Env.Prefix.refl : L₀.E.as ⟶ (L₀.E.snoc (.inductive I)).as) :=
-    .step .refl hSupp
-  exact ⟨hGadSound, hBlock, hSupp, hE₁, hL₁, ⟨⟨.step .refl, rfl, fun _ => hL₁⟩, hStepOK⟩⟩
+  apply inductive_generate_inner_to_metalean_rows (hEI := hEI)
+    (W₁ := staticWorld out.t out.env synthetic.Context.LIVE knOut) (hW₁node := fun _ => rfl)
+    (hW₁src := fun _ => rfl)
+    (hW₁level := fun l u hl => by
+      classical
+      simp only [staticWorld] at hl
+      split at hl
+      · rename_i hex; cases Option.some.inj hl
+        exact rawUnivEval_of_lvlEval hex.choose_spec
+      · cases hl)
+    (hW₁decl := fun _ _ hd => staticWorld_decl_of_envOK hEOut hd)
+  all_goals assumption
 
 /-- **End-to-End Non-Nested `inductive.add_typed` Metalean Soundness Theorem:**
 genuinely composes `inductive_add_typed_generate_inner` (`add_typed_block_ok` →

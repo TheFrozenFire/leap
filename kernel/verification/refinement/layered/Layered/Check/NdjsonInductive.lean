@@ -496,6 +496,7 @@ theorem record_ok {inp inp' : parse.Input} {v : json.Value}
        exact .inr (.inr (record_loop_ok _ _ _ _ _ _ (by assumption) _ rfl)))
 
 #print axioms constant_ok
+#print axioms record_ok
 
 /-! ### Mutual definition records -/
 
