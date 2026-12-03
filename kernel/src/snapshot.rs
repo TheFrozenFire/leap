@@ -650,7 +650,7 @@ fn shared_base_image(input: &Input) -> Option<&Arc<Image>> {
         && n_names == img.records(NAMES)
         && n_name_keys == img.records(NAMES)
         && n_decls == img.records(DECLS)
-        && input.t.hints.packed.as_ref().is_some_and(|h| h.same_image(img))
+        && input.t.hints.packed.as_ref().is_some_and(|h| Arc::ptr_eq(h.image(), img))
     {
         Some(img)
     } else {

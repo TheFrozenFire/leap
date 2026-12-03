@@ -86,9 +86,9 @@ impl HintIndex {
         self.image.u32s(HINTS).chunks_exact(2).map(|r| r[1])
     }
 
-    /// Whether this hint index reads from `image`.
-    pub(crate) fn same_image(&self, image: &Arc<Image>) -> bool {
-        Arc::ptr_eq(&self.image, image)
+    /// The immutable flat image backing this hint index.
+    pub(crate) fn image(&self) -> &Arc<Image> {
+        &self.image
     }
 }
 
