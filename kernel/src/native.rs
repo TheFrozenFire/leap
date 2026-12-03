@@ -120,8 +120,12 @@ fn verify(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut Fx
     let mut i = 0;
     while i < dependencies.len() {
         match closure.get(dependencies[i]) {
-            Some(d) if authorized(t, env, context, verdicts, d) => {}
-            _ => return false,
+            Some(d) => {
+                if !authorized(t, env, context, verdicts, d) {
+                    return false;
+                }
+            }
+            None => return false,
         }
         i += 1;
     }
@@ -259,7 +263,10 @@ impl Closure {
     }
 
     fn get(&self, text: &str) -> Option<Name> {
-        self.constants.get(text).copied().flatten()
+        match self.constants.get(text) {
+            Some(&Some(n)) => Some(n),
+            _ => None,
+        }
     }
 }
 
@@ -410,7 +417,10 @@ impl Verifier<'_> {
         self.en.t.node(Node::Sort(0))
     }
     fn bool_type(&self) -> Option<Name> {
-        self.boolean.map(|b| b.0)
+        match self.boolean {
+            Some((b, _, _)) => Some(b),
+            None => None,
+        }
     }
     fn bool_lit(&mut self, v: bool) -> Option<Expr> {
         let (_, no, yes) = self.boolean?;
