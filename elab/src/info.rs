@@ -515,14 +515,29 @@ struct UnfoldEntry {
     erase: bool,
 }
 
-/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded in order as
+/// Where a simp set's scoped entries are in force: the namespaces whose scoped entries are active (Lean's
+/// `ScopedEnvExtension.activateScoped`, by `open` and `namespace`) and the module being elaborated.
+pub struct SimpScope<'a> {
+    pub active: &'a dyn Fn(Name) -> bool,
+    pub current: Option<u32>,
+}
+
+/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded as
 /// `addSimpTheorem` (whose `eraseFwdIfBwd` erases the converse when it is a lemma) and `eraseCore` do: bit `inv` is
 /// whether that direction is a lemma, bit `2 + inv` whether it is erased. (`eraseCore`'s `toUnfold` and
-/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.)
-fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
+/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.) An add
+/// scoped to a namespace (`scope_of`) is in force only where the namespace is active. Lean's state takes an imported
+/// module's scoped entries when the namespace is opened, after every imported global entry, so the fold takes the
+/// imported global events in order, then the imported scoped ones in force, then the current module's.
+fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry, scope_of: &dyn Fn(&DirEvent) -> Option<Name>, scope: &SimpScope) -> u8 {
     let mut s = 0u8;
-    for e in events {
-        if !sees.sees_entry(e.module, origin) {
+    let current = |e: &DirEvent| Some(e.module) == scope.current;
+    let in_force = |e: &DirEvent| sees.sees_entry(e.module, origin) && scope_of(e).is_none_or(|ns| (scope.active)(ns));
+    let imported_global = events.iter().filter(|e| !current(e) && (e.flags & ERASE != 0 || scope_of(e).is_none()));
+    let imported_scoped = events.iter().filter(|e| !current(e) && e.flags & ERASE == 0 && scope_of(e).is_some());
+    let own = events.iter().filter(|e| current(e));
+    for e in imported_global.chain(imported_scoped).chain(own) {
+        if !in_force(e) {
             continue;
         }
         let d = (e.flags & INV != 0) as u8;
@@ -905,16 +920,30 @@ impl<'a> SimpSetView<'a> {
         });
         flat.chain(added)
     }
-    /// Lean's `isLemma`: whether `lemmaNames` holds declaration `origin` in direction `inv`.
-    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+    /// Lean's `isLemma` where `scope` holds: whether `lemmaNames` holds declaration `origin` in direction `inv`.
+    pub fn has_lemma(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
         match self.events_of(origin) {
-            Some(ev) => fold_events(ev, origin, self.sees) & (1 << inv as u8) != 0,
-            None => self.records_of(origin).any(|i| self.thm(i).inv == inv && self.visible(i)),
+            Some(ev) => self.fold(ev, origin, scope) & (1 << inv as u8) != 0,
+            None => self.records_of(origin).any(|i| {
+                let t = self.thm(i);
+                t.inv == inv && self.visible(i) && t.scope.is_none_or(|ns| (scope.active)(ns))
+            }),
         }
     }
-    /// Whether `erased` holds declaration `origin` in direction `inv`.
-    pub fn erased(&self, origin: Name, inv: bool) -> bool {
-        self.events_of(origin).is_some_and(|ev| fold_events(ev, origin, self.sees) & (4 << inv as u8) != 0)
+    /// Whether `erased` holds declaration `origin` in direction `inv` where `scope` holds.
+    pub fn erased(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
+        self.events_of(origin).is_some_and(|ev| self.fold(ev, origin, scope) & (4 << inv as u8) != 0)
+    }
+    /// [`fold_events`] of declaration `origin`'s events, an add taking the scope of its theorem records (same module
+    /// and direction; global when any of them is).
+    fn fold(&self, events: &[DirEvent], origin: Name, scope: &SimpScope) -> u8 {
+        let scope_of = |e: &DirEvent| {
+            let inv = e.flags & INV != 0;
+            let mut scopes = self.records_of(origin).map(|i| self.thm(i)).filter(|t| t.module == e.module && t.inv == inv).map(|t| t.scope);
+            let first = scopes.next().flatten()?;
+            scopes.all(|s| s.is_some()).then_some(first)
+        };
+        fold_events(events, origin, self.sees, &scope_of, scope)
     }
     /// The declarations and directions erasures of the run erased (`attribute [-simp]`, which only the module that
     /// makes it sees).
@@ -974,10 +1003,10 @@ impl<'a> SimpSetView<'a> {
     /// Lean's `SimpTheorems.erase` of declaration `decl` (`attribute [-simp] decl`): the declarations and directions
     /// `eraseCore` erases, its own or failing those its converse's, with the equation lemmas of a definition; none if
     /// there is nothing to erase.
-    pub fn erase_origins(&self, decl: Name) -> Option<Vec<(Name, bool)>> {
-        let o = if self.has_lemma(decl, false) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
+    pub fn erase_origins(&self, decl: Name, scope: &SimpScope) -> Option<Vec<(Name, bool)>> {
+        let o = if self.has_lemma(decl, false, scope) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
             (decl, false)
-        } else if self.has_lemma(decl, true) {
+        } else if self.has_lemma(decl, true, scope) {
             (decl, true)
         } else {
             return None;

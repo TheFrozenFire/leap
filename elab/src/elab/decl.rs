@@ -1184,7 +1184,9 @@ impl<C: Core> Elab<C> {
                     }
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    if self.m.erase_simp(simp, decl, depth) {
+                    let origins = self.with_simp_scope(|scope| self.m.simp_set(simp).and_then(|s| s.erase_origins(decl, scope)));
+                    if let Some(origins) = origins {
+                        self.m.erase_simp(simp, origins, depth);
                         // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
                         self.lean_meta_erase_local_simp(simp, decl)?;
                     } else {

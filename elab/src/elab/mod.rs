@@ -3196,3 +3196,12 @@ pub struct AuxLemma {
     pub private: bool,
     pub defeq: bool,
 }
+
+impl<C: Core> Elab<C> {
+    /// `f` with the simp sets' scope here: the namespaces whose scoped entries are active and the module being
+    /// elaborated.
+    pub(crate) fn with_simp_scope<T>(&self, f: impl FnOnce(&crate::info::SimpScope) -> T) -> T {
+        let active = |ns: Name| self.scope.active.contains(&ns);
+        f(&crate::info::SimpScope { active: &active, current: self.m.current_module() })
+    }
+}
