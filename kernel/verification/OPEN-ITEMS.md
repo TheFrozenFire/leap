@@ -4,6 +4,7 @@
 - Route the two-level list `[u32::MAX, u32::MAX]` through `list_ids` in `nbe::Engine::list`. Level interning permits `u32::MAX` as a handle, and this pair packs to the empty marker reserved by `list2`.
 - Establish the range of `plen + extra.len()` before `nbe::Engine::neutral_apply_slice` branches on the total. The Aeneas slice model exposes a `usize` length bound. The proof needs the tighter bounds of the Rust slices or a checked sum.
 - In `nbe::Engine::extend`, compute `p.len.checked_add(1).expect("environment length overflow")` on a cache miss and use it in both node allocation paths. The environment invariants used by the refinement allow a parent whose length reaches `u32::MAX`.
+- In `nbe::Engine::nat_from_whnf`, check the successor count before incrementing it. The loop specification adds the exact count to the resulting numeral, so the increment needs a range guard or a bound on the number of successor steps.
 - In `snapshot::encode`, check the combined node and name key count before narrowing it to the `u32` range used to emit `HINT_TABLE`. The two counts can each fit in `u32` while their sum plus the leaf bucket exceeds it, truncating the directory promised by the image format.
 - Finish M4 Part II and Part I, and complete the two-family audits for M1–M5.
 - Keep the explicit native `Nat` premise `hNatStep` in the PR #1 theorem.
