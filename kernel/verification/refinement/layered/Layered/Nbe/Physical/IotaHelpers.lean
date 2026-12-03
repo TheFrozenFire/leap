@@ -49,13 +49,6 @@ private theorem usableBy_trans {o1 o2 o3 : LocalOrigin}
     (h12 : UsableBy o1 o2) (h23 : UsableBy o2 o3) : UsableBy o1 o3 :=
   fun Δ hΔ => h23 Δ (h12 Δ hΔ)
 
-private theorem usize_add_val {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
-  have hadd : UScalar.add a b = ok c := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
-
 private theorem list_take_drop_cons {α : Type} {xs : List α} {i m : Nat}
     (him : i < m) (hm : m ≤ xs.length) :
     (xs.take m).drop i = xs[i]'(Nat.lt_of_lt_of_le him hm) :: (xs.take m).drop (i + 1) := by
@@ -1177,11 +1170,12 @@ theorem proof_only_structure_loop_step {W : World} {fs : Proof.Core.Functions}
         exact hfPost Δ' hcur (htyU Δ' hallow)
   · obtain ⟨i7, hi7, h⟩ := bind_eq_ok h
     obtain ⟨aV, haV, h⟩ := bind_eq_ok h
-    have hi7Val : i7.val = start.val + iter.start.val := usize_add_val hi7
+    have hltBvs : iter.start.val < bvs.length := Nat.lt_of_lt_of_le hlt hEndLe
+    have hi7Val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi7
+      (by rw [hSpArgs iter.start.val hlt, List.getElem?_eq_getElem hltBvs])
     have haVGet : en.s.spine_args.val[start.val + iter.start.val]? = some aV := by
       have := vec_index_usize_eq haV
       rwa [hi7Val] at this
-    have hltBvs : iter.start.val < bvs.length := Nat.lt_of_lt_of_le hlt hEndLe
     have hltTargs : iter.start.val < targs.length := hfor.length_eq ▸ hltBvs
     have haVEq : bvs[iter.start.val]? = some aV := by
       rw [← hSpArgs iter.start.val hlt, haVGet]
@@ -1698,10 +1692,12 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨caV, hcaV, h⟩ := bind_eq_ok h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     obtain ⟨eaV, heaV, h⟩ := bind_eq_ok h
-    have hi1Val : i1.val = cs.val + iter.start.val := usize_add_val hi1
-    have hi2Val : i2.val = es.val + iter.start.val := usize_add_val hi2
     have hltCVs : iter.start.val < cVs.length := Nat.lt_of_lt_of_le hlt hEndC
     have hltEVs : iter.start.val < eVs.length := Nat.lt_of_lt_of_le hlt hEndE
+    have hi1Val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi1
+      (by rw [hCArgs iter.start.val hlt, List.getElem?_eq_getElem hltCVs])
+    have hi2Val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi2
+      (by rw [hEArgs iter.start.val hlt, List.getElem?_eq_getElem hltEVs])
     have hltCArgs : iter.start.val < cArgs.length := hforC.length_eq ▸ hltCVs
     have hltEArgs : iter.start.val < eArgs.length := hforE.length_eq ▸ hltEVs
     have hcaEq : cVs[iter.start.val]? = some caV := by
@@ -1932,10 +1928,12 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨aV, haV, h⟩ := bind_eq_ok h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     obtain ⟨eV, heV, h⟩ := bind_eq_ok h
-    have hi1Val : i1.val = as_.val + iter.start.val := usize_add_val hi1
-    have hi2Val : i2.val = es.val + iter.start.val := usize_add_val hi2
     have hltAVs : iter.start.val < aVs.length := Nat.lt_of_lt_of_le hlt hEndA
     have hltEVs : iter.start.val < eVs.length := Nat.lt_of_lt_of_le hlt hEndE
+    have hi1Val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi1
+      (by rw [hAArgs iter.start.val hlt, List.getElem?_eq_getElem hltAVs])
+    have hi2Val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi2
+      (by rw [hEArgs iter.start.val hlt, List.getElem?_eq_getElem hltEVs])
     have hltAArgs : iter.start.val < aArgs.length := hforA.length_eq ▸ hltAVs
     have hltEArgs : iter.start.val < eArgs.length := hforE.length_eq ▸ hltEVs
     have haEq : aVs[iter.start.val]? = some aV := by

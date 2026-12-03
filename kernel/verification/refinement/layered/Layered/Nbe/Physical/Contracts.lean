@@ -22,6 +22,12 @@ namespace Layered.Nbe.Physical
 
 /-! ### 1. Non-Mutual Helper Specifications -/
 
+theorem add_arity_val {a b c : Usize} (h : nbe.add_arity a b = ok c) :
+    c.val = a.val + b.val := by
+  unfold nbe.add_arity at h
+  simp only [lift, bind_ok] at h
+  exact Leap.Refinement.Models.uscalar_checked_add_expect_val h
+
 theorem guarded_spec {T T2 : Type}
     {inst : core.ops.function.FnOnce T2 nbe.Engine ((core.result.Result T nbe.Failure) × nbe.Engine)}
     {W G Δ} {en en' : nbe.Engine} {f : T2} {r : core.result.Result T nbe.Failure}

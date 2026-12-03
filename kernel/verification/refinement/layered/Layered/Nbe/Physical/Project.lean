@@ -41,12 +41,16 @@ private theorem slice_index_usize_eq {α : Type} {s : Slice α} {i : Usize} {x :
   rw [h, WP.spec_ok] at hsp
   rw [List.getElem?_eq_getElem hlt, ← hsp]
 
-private theorem usize_add_val {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
-  have hadd : UScalar.add a b = ok c := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · exact absurd hadd (by simp)
+private theorem field_index_val {params fields arity index offset : Usize}
+    (h : lift (Usize.wrapping_add params index) = ok offset)
+    (harity : arity.val = params.val + fields.val) (hlt : index.val < fields.val) :
+    offset.val = params.val + index.val := by
+  rw [← Result.ok_injective h]
+  apply Leap.Refinement.Models.usize_wrapping_add_val
+  have bound := arity.hBounds
+  rw [harity] at bound
+  simp only [Usize.max, Usize.numBits]
+  omega
 
 private def ProjectResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (s : nbe.V) (n i : U32) (vs : CVal) (r : core.result.Result nbe.V nbe.Failure) : Prop :=
@@ -97,7 +101,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                   if i1 < fields then
                     let i2 ← nbe.View.spine_len v2 sp
                     let i3 ← lift (UScalar.cast .Usize i2)
-                    let i4 ← params + fields
+                    let i4 ← nbe.add_arity params fields
                     if i3 = i4 then
                       let (r1, self2) ← nbe.Engine.never_zero en n
                       match r1 with
@@ -106,7 +110,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           let v4 ← nbe.Engine.view self2
                           let s3 ← nbe.View.args v4 sp
                           let i5 ← lift (UScalar.cast .Usize i)
-                          let i6 ← params + i5
+                          let i6 ← lift (Usize.wrapping_add params i5)
                           let v5 ← Slice.index_usize s3 i6
                           ok (core.result.Result.Ok v5, self2)
                         else
@@ -119,7 +123,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                               let v4 ← nbe.Engine.view self4
                               let s3 ← nbe.View.args v4 sp
                               let i5 ← lift (UScalar.cast .Usize i)
-                              let i6 ← params + i5
+                              let i6 ← lift (Usize.wrapping_add params i5)
                               let v5 ← Slice.index_usize s3 i6
                               ok (core.result.Result.Ok v5, self4)
                             | core.result.Result.Err _ => ok (r3, self4)
@@ -192,7 +196,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                     have hi3Val : i3.val = bvs.length := by
                       cases Result.ok_injective hi3
                       rw [cast_u32_usize_val]; exact hi2Val
-                    have hi4Val : i4.val = params.val + fields.val := usize_add_val hi4
+                    have hi4Val : i4.val = params.val + fields.val := add_arity_val hi4
                     have hargsLen : args.length = bvs.length := (List.Forall₂.length_eq hforB).symm
                     split at h
                     · rename_i hlenEq
@@ -212,7 +216,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                             let v4 ← nbe.Engine.view en
                             let s3 ← nbe.View.args v4 sp
                             let i5 ← lift (UScalar.cast .Usize i)
-                            let i6 ← params + i5
+                            let i6 ← lift (Usize.wrapping_add params i5)
                             let v5 ← Slice.index_usize s3 i6
                             ok (core.result.Result.Ok v5, en)) = ok (r, en') at h
                           obtain ⟨v4, hv4, h⟩ := bind_eq_ok h
@@ -226,7 +230,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           have hi5Val : i5.val = i.val := by
                             cases Result.ok_injective hi5; exact cast_u32_usize_val i
                           have hi6Val : i6.val = params.val + i.val := by
-                            rw [usize_add_val hi6, hi5Val]
+                            rw [field_index_val hi6 hi4Val (by rw [hi5Val, ← hi1Val]; exact hiLt), hi5Val]
                           have hgetB : bvs[params.val + i.val]? = some v5 := by
                             have hg := slice_index_usize_eq hv5
                             rw [hs3Val, hi6Val] at hg; exact hg
@@ -277,7 +281,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                               have hi5Val : i5.val = i.val := by
                                 cases Result.ok_injective hi5; exact cast_u32_usize_val i
                               have hi6Val : i6.val = params.val + i.val := by
-                                rw [usize_add_val hi6, hi5Val]
+                                rw [field_index_val hi6 hi4Val (by rw [hi5Val, ← hi1Val]; exact hiLt), hi5Val]
                               have hgetB : bvs[params.val + i.val]? = some v5 := by
                                 have hg := slice_index_usize_eq hv5
                                 rw [hs3Val, hi6Val] at hg; exact hg
