@@ -62,9 +62,10 @@ The current whole-crate Aeneas extraction (`kernel/verification/aeneas/translate
 3. **Effective partial-axiom mask coherence:** every entry in `inp.views.partial_definitions` corresponds to a masked partial definition whose current row in `env.decls` is its unsafe-axiom presentation (`unsafe_ = true`) while its saved original row had `partial = true`. Neither presentation has a safe coordinate in `B_safe` (`B_phys.coord = none`), so masking and restoring (`restore_partial_definitions` on checkpoint commit/rollback) preserve `B_safe`, `E`, and `WorldAgreesC` (with `clear_checking_stores` and `clear_dependencies` invalidating stale caches).
 4. **Copy and `subsumes` routing coherence:** every route in `views.local` maps a display name to either a visible existing key or a fresh uninstalled copy key (relocated under the longest proper prefix copied in the current view when it contains no `_leap_copy`, so constructors of a copied inductive stay inside its namespace), and `ModuleViews::select_all` / `subsumes` guarantees that no two distinct unsubsumed visible copies collide on the same display name.
 5. **`Context::LIVE` vs. view-scoped `Input::spelling` coherence:**
-   In Rust, ordinary queued declaration checks run against a view-scoped `job.context` (built via `Input::context` / `Input::spelling`), whereas inductive admission (`inductive.rs`), quotient admission (`quotient.rs`), and queries run against `synthetic::Context::LIVE` (where `str_name` populates global name-map slots regardless of module visibility or copies). Under `M4InputCoupled` we bridge this split cleanly in two complementary ways:
-   - **LIVE/scoped agreement on view-checked derivations:** under the active view's ownership-closure and protected-spelling invariants (non-root views never copy `fixedSpellings` over a safe builtin; root views reject exact protected spellings on fresh `declare` and route quotient prerequisites via `visible_constant`), every safe builtin slot actually consulted by `Derives` during a view-checked inductive, quotient, or query agrees between `Context::LIVE` and the view's captured scope.
-   - **Conditional `KnownClean` in `Strengthen.lean`:** generalize `KnownClean` (`Layered/Check/Strengthen.lean:101-106`) from an unconditional requirement on all five `Nat`/`Bool` slots to a **usage-conditional** predicate (`NatKnownClean` required only when `.Nat` literals or native arithmetic reductions occur in the derivation, matching `StringKnownClean` at `Strengthen.lean:109-116`). This ensures both view-restricted checks and M4 writer slices whose dependency closure omits `Nat` or `Bool` strengthen without artificially forcing unused `Nat`/`Bool` rows into scope.
+   In Rust, ordinary queued declaration checks run against a view-scoped `job.context` (built via `Input::context` / `Input::spelling`), whereas inductive admission (`inductive.rs`), quotient admission (`quotient.rs`), and queries (`infer_under(0)`, qualified by §4.1 safe scoped operands and implicit literal support) run against `synthetic::Context::LIVE` (where `str_name` populates global name-map slots regardless of module visibility or copies). Under `M4InputCoupled` we bridge this split cleanly in three complementary ways:
+   - **LIVE/scoped agreement on view-checked derivations:** under the active view's ownership-closure and protected-spelling invariants (non-root views never copy `fixedSpellings` over a safe builtin; root views reject exact protected spellings on fresh `declare` and route quotient prerequisites via `visible_constant`), every safe builtin slot actually consulted by `Derives` during a view-checked inductive, quotient, or §4.1-qualified query agrees between `Context::LIVE` and the view's captured scope.
+   - **Bridging `Context::LIVE` to the restricted world for `WorldAgreesC.spellingsAgree`:** because `WorldAgreesC.spellingsAgree` (`Layered/Nbe/Motives.lean`) quantifies over all `fixedSpellings` (including unused ones), the restricted world `W'` masks invisible/dropped rows to `W'.decl n = none` and restricts `W'.spellings` to visible kept `fixedSpellings` in `B_safe.support`, bridging the actual `Context::LIVE` run cleanly to `WorldAgreesC W'`.
+   - **Conditional `KnownClean` in `Strengthen.lean`:** generalize `KnownClean` (`Layered/Check/Strengthen.lean:101-106`) from an unconditional requirement on all five `Nat`/`Bool` slots to a **usage-conditional** predicate (`NatKnownClean` required when `.Nat` literals, native arithmetic reductions, or `.Str` literals occur — `.Str` uses `Nat`/`Bool` via `stringFullSchema` at `Strengthen.lean:1347` — alongside `StringKnownClean` at `Strengthen.lean:109-116`). This ensures both view-restricted checks and M4 writer slices whose dependency closure omits unused `Nat`/`Bool`/`String` rows strengthen without forcing them into scope.
 6. **`fingerprints` cache-validity clause (`parse.rs:1340`):** `parse.Input.install` calls `declaration::identical::fingerprint_of(self, value)?` when installing fingerprinted `Opaque` theorems (`parse.rs:1340`), mutating `self.fingerprints` (`exprs`, `levels`, `names`, `constants`). `M4InputCoupled` therefore includes a cache-validity invariant stating that every cached entry in `inp.fingerprints` equals the structural fingerprint computed from the current `(inp.t, inp.env, inp.views)` (invalidated by `forget_fingerprints` on `base_modules` and `rollback`, and preserved by `fingerprint_of` itself).
 7. **Re-proved `declare` / `flush` / root-quotient steps over `M4InputCoupled`:** `declare`, `flush`, and `quotient::declare` are proved directly against `M4InputCoupled` (including `eqHead = ηEq` coherence on root inputs — §3 item 4 — and visibility-checked dependency lookup via `get_dependency`).
 
@@ -99,7 +100,7 @@ An input has `isRoot = true` iff it was created by `Input::new_root`, `snapshot:
 
 - **`begin_module_artifact(module)` (`artifact/mod.rs:163-203`):** requires `!self.root`, checks `opens(ev)` (direct imports installed with matching hash and toolchain, `transaction_ready`, `!in_module`, registered native module name match, `!has_unowned_declarations`), then opens two nested checkpoints (`publication`, then `module`) and calls `enter_module_view`. Any failure after `publication` rolls back the opened checkpoint(s), leaving `H` at the first retained opening settlement (`drained(post)`).
 - **`rollback_module_artifact(checkpoint)` (`artifact/mod.rs:205-208`):** rolls back `checkpoint.module` then `checkpoint.publication`, restoring the exact pre-`begin_module_artifact` cut and clearing post-mark copy reservations, without publishing any section.
-- **`commit_module_artifact(checkpoint, module, provenance)` (`artifact/io.rs:23-31`, `artifact/mod.rs`):** checks **`self.ensure_publishes()?` first** (refusing root inputs without touching the checkpoint stack), then delegates to `commit_hashed_artifact`, which checks `owns_checkpoint(&checkpoint.module)` (refusing without touching the stack on mismatch), then checks `module.toolchain == checkpoint.toolchain` and `artifact_commit_imports(module)` (rolling back both checkpoints on error). Next it takes `views.installed_blocks`, commits `checkpoint.module` (settling the module suffix and restoring any masked partial definitions), encodes and Blake3-hashes the section `(section, rows, addresses) = encode(...)`, registers the section in `views.artifacts`/`bases`, and commits `checkpoint.publication`. On any error after `owns_checkpoint`, cleanup rolls back `checkpoint.publication`. Once returned, `section` is an immutable `PublishedProduct` whose producing cut is the settled module cut and outlives any later ancestor rollback.
+- **`commit_module_artifact(checkpoint, module, provenance)` (`artifact/io.rs:23-31`, `artifact/mod.rs`):** checks **`self.ensure_publishes()?` first** (refusing root inputs without touching the checkpoint stack), then delegates to `commit_hashed_artifact`, which checks `owns_checkpoint(&checkpoint.module)` (refusing without touching the stack on mismatch), then checks `module.toolchain == checkpoint.toolchain` and `artifact_commit_imports(module)` (rolling back both checkpoints on error). Next it takes `views.installed_blocks`, commits `checkpoint.module` (settling the module suffix and restoring any masked partial definitions), encodes and Blake3-hashes the section `(section, rows, addresses) = encode(...)`, registers the section in `views.artifacts`/`bases`, and runs the final `commit_artifact_checkpoint(checkpoint.publication)?` (`artifact/mod.rs:262`). Any error after `owns_checkpoint` and before `views.artifacts` registration rolls back `checkpoint.publication`; the final `commit_artifact_checkpoint(checkpoint.publication)?` runs after `views.artifacts` registration without explicit rollback (and succeeds unconditionally on a healthy `begin_module_artifact` checkpoint pair). Once returned, `section` is an immutable `PublishedProduct` whose producing cut is the settled module cut and outlives any later ancestor rollback.
 
 #### 4.2 Writer reconstruction and receiver replay across differing import orders
 
@@ -206,7 +207,7 @@ Both obstacles vanish when strengthening acts on the kernel's own syntax-directe
 
 - Given `WorldSubClosed W₀ W S_drop`, conditional `KnownClean` (Part I §2.1), `LocalsSubClosed W₀ S_drop F_ok Δ₀ Δ`, and `CleanInputs W₀ S_drop F_ok f`, `derives_strengthen_stage1` yields `CleanOutputs W₀ S_drop F_ok f ∧ Derives W₀ Δ₀ (maskForm W₀ S_drop F_ok f)`.
 - **No false `maskForm = id` rewrite:** we do **not** claim `maskForm W₀ S_drop F_ok f = f`. A closed sort (or closed term ignoring an avoided binder) can hold a captured `CEnv` cell containing a dropped constant (`CleanEnvFor` holds because the cell is avoided, while `maskCells` flips that cell from `some` to `none`). Instead, downstream soundness composes directly on `maskEnv W₀ S_drop F_ok σ` and `maskVal W₀ S_drop F_ok τ`, exactly as `stage1_strengthen_infer_term_sound` already does (`Layered/Check/InductiveSoundness.lean:642-726`).
-- **Real open local frames for inductive certificates:** for inductive-block certificates (`FormerCert`, `CtorCert`, positivity, recursors), `derives_strengthen_stage1` is invoked with the real open local frame `Δ₀ = Δ` (not `emptyCtx`), `F_ok := fun _ => True` (not `fun _ => False`), and `LocalsSubClosed W₀ S_drop (fun _ => True) Δ₀ Δ`.
+- **Masked open local frames for inductive certificates:** for inductive-block certificates (`FormerCert`, `CtorCert`, positivity, recursors), `derives_strengthen_stage1` is invoked with `F_ok := fun _ => True` (not `fun _ => False`), the masked open local frame `Δ₀` obtained by mapping every local of `Δ` through `maskLocal W₀ S_drop (fun _ => True)` (`Layered/Nbe/Scoping.lean:463`) — not literal `Δ₀ = Δ` (which would falsely force `maskVal l.ty = l.ty` on a local whose type captures a dropped constant in an avoided cell) — and `LocalsSubClosed W₀ S_drop (fun _ => True) Δ₀ Δ`.
 
 Comparing with replaying the closed fragment through a fresh `parse.Input` (`ideas/kernel-soundness/kernel-end-statement.md` §7): replay would require simulating arena interning, hash maps, worker scheduling, cache budgets, and `HostObs` across a second Rust `Input` execution **and** still proving every filtered check succeeds (which already amounts to `Derives`-strengthening). Operational `Derives`-strengthening operates directly on the single actual execution's certificates, needs zero Rust-state re-simulation, and applies uniformly to typed-API streams, pre-erasure NDJSON streams, and M4 section writer slices.
 
@@ -279,7 +280,7 @@ Every `ι : SigsEmb ζ' ζ` induces an injective `ι.toHeadRen : HeadRen ζ' ζ`
   1. **Arbitrary safe axioms** (including `sorryAx` and unmodeled user axioms): checked by `check_typed` (`Derives` for type formation only — **NO `ClassicalAxiomOK` requirement on `OpTrace`**).
   2. **Safe definitions and pre-erasure theorems / opaques:** carrying both the submitted type and the **pre-erasure submitted value `v`** together with the kernel's `check_typed` `Derives` certificates.
   3. **Safe quotient steps (one logical entry + three role-only steps):**
-     - `Quot` (the quotient type former) appends a logical entry `.quot` via `E.snoc .quot` (extending `ι` by `SigsEmb.keep` when kept) and records `eqHead = ηEq`;
+     - `Quot` (the quotient type former) appends a logical entry `.quot ηEq` via `E.snoc (.quot ηEq)` (extending `ι` by `SigsEmb.keep` when kept) and records `eqHead = ηEq`;
      - `Quot.mk`, `Quot.lift`, and `Quot.ind` are **role-only steps**: they do **not** append an entry to `E` (`ζ`, `E`, and `ι` stay unchanged), only extending `B.resolve`/`B.coord` with `.quotMk ηQuot`, `.quotLift ηQuot`, and `.quotInd ηQuot` referencing the already-admitted `ηQuot` head.
   4. **Safe ordinary and nested inductive blocks** (including mutual blocks): carrying submitted/generated block data and `inductive::check_block` `Derives` certificates (with **NO `SetSupported` / `NestedSupported₀` requirement outside `Keep`**).
   5. **Flagged rows (`unsafe_` or `partial`) and physical-only steps:** installed via `InstallUninterpreted`, adding no logical entry to `E`.
@@ -293,8 +294,8 @@ Because physical `U32` handles can be reused across rollbacks or distinct epochs
 
 **`PreErasureClosed tr Keep`** requires:
 1. **Pre-erasure syntactic & `CRowEdge` closure:** for every safe step `b` with `Keep(occ(b)) = true`, every constant and projection owner occurring (`CTermNames`) in `b`'s submitted type, pre-erasure submitted value, inductive/constructor types, and recursor rule RHSes resolves to a kept occurrence (and is closed: `CTermFrees = False`); every `CRowEdge W n m` (`Layered/Nbe/CTermNames.lean:35`) from any kept name lands on a kept name (atomic mutual/inductive block closure); every nested-inductive auxiliary container block lies in `Keep`.
-2. **Atomic `Quot` package closure:** whenever any of `Quot`, `Quot.mk`, `Quot.lift`, or `Quot.ind` is in `Keep`, the `Quot` type-former step (and its companion `Eq` block, establishing `eqHead` agreement in `E'`) lies in `Keep` (keeping the 4-row `Quot` package together whenever any companion is used).
-3. **Conditional `KnownClean` / `StringKnownClean` closure:** whenever any kept checking derivation uses `.Nat` literals or native arithmetic reductions, `Nat`, `Nat.zero`, `Nat.succ`, `Bool.true`, `Bool.false` (when populated in `W.known`) lie in `Keep`; whenever any kept term contains `.Str` (`CTermHasStr`), the `StringKnownClean` slots (`String`, `String.ofList`, `Char`, `Char.ofNat`, `List`, `List.nil`, `List.cons`) lie in `Keep`.
+2. **Atomic 4-row `Quot` package closure:** whenever any of `{Quot, Quot.mk, Quot.lift, Quot.ind}` from a `Quot` package is in `Keep`, **every occurrence of all four primitives of that package present in the trace** (all four rows for a completed package; for a mid-package prefix trace before later primitives are declared, every primitive of that package already installed in the trace, always including the `Quot` type-former step) together with its companion `Eq` block (establishing `eqHead = ηEq` agreement in `E'`) lies in `Keep`.
+3. **Conditional `KnownClean` / `StringKnownClean` closure:** whenever any kept checking derivation uses `.Nat` literals, native arithmetic reductions, or `.Str` literals (`CTermHasStr` / `stringFullSchema`, `Layered/Check/Strengthen.lean:1347`), the `NatKnownClean` slots (`Nat`, `Nat.zero`, `Nat.succ`, `Bool.true`, `Bool.false`, when populated in `W.known`) lie in `Keep`; whenever any kept term or derivation contains `.Str`, the `StringKnownClean` slots (`String`, `String.ofList`, `Char`, `Char.ofNat`, `List`, `List.nil`, `List.cons`) also lie in `Keep`.
 4. **Authorized native arithmetic closure:** whenever a kept check invokes native reduction on an authorized `Nat` operation `cname`, `cname` lies in `Keep` (leaving `W'.authorized = W.authorized` intact for `WorldSubClosed.authorized_eq`, since dropped `cname` has `W'.decl cname = none`, making `W'.ClassIs cname .Definition` false and `nativeSound` vacuous on dropped `cname`).
 
 **New lemma (`preErasureClosed_worldSubClosed` in `Layered/Check/FootprintClosure.lean`):**
@@ -306,15 +307,15 @@ Each soundness bridge is factored into (1) physical-to-certificate extraction fr
 
 Three inductive obligations are discharged explicitly:
 
-1. **Step's actual `(g', K')` and `WorldAgreesC`'s `DefeqR` fields:**
-   `WorldAgreesC W' g' K' L'` uses each step's actual restricted `GenContextC` `g'` (satisfying `GenKnownMatch W' g'`) and actual key predicate `K'`. The three `DefeqR`-bearing fields of `WorldAgreesC` (`Layered/Nbe/Motives.lean:890-955`) are maintained directly in `E'`:
+1. **Step's actual `(g', K')`, `spellingsAgree`, and `WorldAgreesC`'s `DefeqR` fields:**
+   `WorldAgreesC W' g' K' L'` uses each step's actual restricted `GenContextC` `g'` (satisfying `GenKnownMatch W' g'`) and actual key predicate `K'`. For `WorldAgreesC.spellingsAgree` (which quantifies over all `fixedSpellings`, including unused ones), `W'` masks dropped rows to `W'.decl n = none` and restricts `W'.spellings` to visible kept `fixedSpellings` in `B_safe.support`, bridging the actual `Context::LIVE` run to `W'`. The three `DefeqR`-bearing fields of `WorldAgreesC` (`Layered/Nbe/Motives.lean:890-955`) are maintained directly in `E'`:
    - `reservedBuiltins`: proved directly in `E'` when `Nat`/`Bool`/`String` are admitted and weakened along `Env.Prefix.step`;
    - `nativeSound`: vacuous for dropped `cname` (`W'.decl cname = none`), proved directly in `E'` for kept authorized `Nat` ops;
    - `propProjMotiveOK`: lifted across each kept step via `propProjMotiveOK_lift_step` (`Layered/Check/InductiveBridge.lean:8096-8112`), discharging **both** the new-head proof (when admitting a `Prop`-level single-constructor unindexed inductive in `E'`) **and** the old-head `GenericProjOK` reflection obligation (`GenericProjOK` for a previously admitted inductive head in `E'.snoc e'` reflects back to `E'`).
-2. **Coordinated syntactic pullback along `ι` (including `ExprDenotes.proj`):**
-   `ExprDenotes` uniqueness is defeq-only, not syntactic. We prove **`ExprDenotes.pullback_clean`** + **`ExprDenotes.mapHead`**:
-   - For a clean raw physical term `r` (every constant and projection owner resolves into `Keep`), structural induction on `ExprDenotes` yields a reading `e'` in `(E', B')` with exact syntactic image `e'.mapHead ι.toHeadRen = e`.
-   - At the **`ExprDenotes.proj`** case (`src/LeapRefinement/EndStatement/Syntax.lean:662-676`), pullback constructs the coordinated projection witnesses **jointly in `E'`** — receiver typing in `E'`, stage permission, restricted block decoration `B'.indDecor`, and `TelescopeProjOK` in `E'` (which maps syntactically along `ι.toHeadRen` to `TelescopeProjOK` in `E` via `EnvSub.toEnvMap`).
+2. **Restricted-first reading & forward transport (including `ExprDenotes.proj`):**
+   `ExprDenotes` uniqueness is defeq-only, not syntactic, and an arbitrary full-world `ExprDenotes.proj` derivation (`src/LeapRefinement/EndStatement/Syntax.lean:662-676`) can pick a dropped transparent alias `Tbad := T` in `ps_raw` (which `derivedProjTerm` stores literally). Therefore we do **not** pull back an arbitrary full-world `ExprDenotes` derivation syntactically. Instead:
+   - At each kept step we construct the restricted reading `e'` directly in `(E', B')` **first** — constructing all coordinated `ExprDenotes.proj` witnesses jointly in `E'` (receiver typing in `E'`, stage permission, restricted block decoration `B'.indDecor`, and `TelescopeProjOK` in `E'`).
+   - Forward transport **`ExprDenotes.mapHead`** along `EnvSub.toEnvMap` carries `e'` syntactically to `e'.mapHead ι.toHeadRen` as a valid `ExprDenotes` reading in `(E, B)` (matching the installed entry in `E` via `EnvSub`), and any arbitrary full-world reading `e` of the same raw term in `(E, B)` is related to `e'.mapHead ι.toHeadRen` by **`Defeq`** (`E[Γ] ⊢ e'.mapHead ι.toHeadRen ≡ e : T`) only.
 3. **Composing on `maskEnv` / `maskVal`:**
    After `derives_strengthen_stage1` produces `Derives W' Δ₀ (maskForm W' S_drop_k F_ok f)`, the abstract soundness bridge consumes `maskEnv` and `maskVal` directly (matching `InductiveSoundness.lean:642-726`), with zero `maskForm = id` assumption.
 
@@ -322,53 +323,63 @@ Three inductive obligations are discharged explicitly:
 
 ```lean
 /-- **Theorem II.A (Structural Footprint Restriction).**
-Given an unfiltered operational trace `tr : OpTrace` from seed `(ζ₀, E₀, B₀)` producing full
-world `(ζ, E, B)` (which may contain `sorryAx`, unmodeled axioms, unsafe/partial rows, mutual
-blocks, and nested inductives) and an occurrence-indexed `Keep : Occurrence → Bool` satisfying
-`PreErasureClosed tr Keep`, there exist a concrete restricted signature `ζ'`, environment
-`E' : Env ζ'`, prefix `pre' : Env.Prefix E₀ E'`, order-preserving embedding `ι : SigsEmb ζ' ζ`,
-and restricted binding table `B' : BindingTable E' pre'` such that:
+Given an unfiltered operational trace `tr : OpTrace` from seed `(ζ₀, E₀, preSeed, B₀)` producing
+full world `(ζ, E, B)` (which may contain `sorryAx`, unmodeled axioms, unsafe/partial rows,
+mutual blocks, and nested inductives), a structurally restricted seed
+`(ζ₀', E₀', preSeed' : Env.Prefix punitEnv E₀', ι₀ : SigsEmb ζ₀' ζ₀, B₀')` with
+`EnvSub E₀' E₀ ι₀` and `EnvWF E₀'` (specializing to `E₀' = E₀ = punitEnv` on fresh runs, or
+dropping unrelated seed modules for M4 writer slices over loaded bases), and an occurrence-indexed
+`Keep : Occurrence → Bool` agreeing with `ι₀` on the seed and satisfying `PreErasureClosed tr Keep`,
+there exist a concrete restricted signature `ζ'`, environment `E' : Env ζ'`,
+prefix `pre' : Env.Prefix E₀' E'`, order-preserving embedding `ι : SigsEmb ζ' ζ` extending `ι₀`,
+and restricted binding table `B' : BindingTable E' (preSeed'.trans pre')` such that:
 1. `EnvSub E' E ι` and `EnvWF E'`;
 2. **Exact forward & reverse image of `Keep`:**
    - every safe occurrence `occ` with `Keep occ = true` resolved in `B` (`B.resolve n = some occ`,
      `B.coord occ = some rc`) has `B'.resolve n = some occ'` and `B'.coord occ' = some rc'` with
      `rc'.mapHead ι.toHeadRen = rc`;
-   - conversely, every entry of `E'` above `E₀` (and every resolved occurrence in `B'` above `B₀`)
+   - conversely, every entry of `E'` above `E₀'` (and every resolved occurrence in `B'` above `B₀'`)
      arises from a kept safe step in `Keep` (zero fabricated or unkept entries);
 3. **Target entry, transported type, and pre-erasure body transport:** for every kept safe
    declaration `th` with occurrence `occ_th` (`Keep occ_th = true`), installed coordinate `rc_th`,
-   and type `T` in `E`:
+   and installed entry type `T` in `E`:
    - `B'.resolve th = some occ_th'`, `B'.coord occ_th' = some rc_th'`,
      `rc_th'.mapHead ι.toHeadRen = rc_th`;
-   - `∃ e_th' T' : Expr ζ' ℓ_th 0`, `T'.mapHead ι.toHeadRen = T` and `E'[.nil] ⊢ e_th' : T'`;
+   - `∃ e_th' T' : Expr ζ' ℓ_th 0`, `T'.mapHead ι.toHeadRen = T` and `E'[.nil] ⊢ e_th' : T'`
+     (with any arbitrary full-world `ExprDenotes` reading of the raw type/body `Defeq` to its
+     forward image in `E`);
    - if `th` had a pre-erasure submitted body `v` at its declaring predecessor `(E_pre, E'_pre, ι_pre)`
      (a `Definition`, `Theorem`, or `Opaque` in `tr`), then
-     `∃ v' : Expr ζ'_pre ℓ_th 0`, `v'.mapHead ι_pre.toHeadRen = v` and `E'_pre[.nil] ⊢ v' : T'_pre`. -/
+     `∃ v' : Expr ζ'_pre ℓ_th 0`, `E'_pre[.nil] ⊢ v' : T'_pre` and
+     `E_pre[.nil] ⊢ v'.mapHead ι_pre.toHeadRen ≡ v : T_pre` (with exact syntactic equality
+     `v'.mapHead ι_pre.toHeadRen = v` on the forward-transported reading). -/
 def footprint_structural_restriction
-    (tr : OpTrace E₀ B₀ E B) (Keep : Occurrence → Bool)
+    (tr : OpTrace E₀ preSeed B₀ E B)
+    (seed' : RestrictedSeed E₀ preSeed B₀ Keep)
+    (Keep : Occurrence → Bool)
     (hClosed : PreErasureClosed tr Keep) :
-    Σ (ζ' : Sigs) (E' : Env ζ') (pre' : Env.Prefix E₀ E')
-      (ι : SigsEmb ζ' ζ) (B' : BindingTable E' pre'),
+    Σ (ζ' : Sigs) (E' : Env ζ') (pre' : Env.Prefix seed'.E₀' E')
+      (ι : SigsEmb ζ' ζ) (B' : BindingTable E' (seed'.preSeed'.trans pre')),
       ...
 ```
 
-*(Returning a `Sigma` data bundle makes the concrete `(ζ', E', pre', ι, B')` directly nameable in Theorem II.B and in M4's `commit_module_artifact_sound`!)*
+*(Returning a `Sigma` data bundle makes the concrete `(ζ', E', pre', ι, B')` directly nameable in Theorem II.B and in M4's `commit_module_artifact_sound`, while `seed'` lets M4 writer slices drop unrelated seed modules from a loaded base `E₀`!)*
 
 ---
 
 ### 5. Theorem II.B: Relative Soundness, Consistency, and Arithmetic Transfer over Concrete `E'`
 
-Let `R := footprint_structural_restriction tr Keep hClosed`, with concrete environment `E' := R.E'`, signature `ζ' := R.ζ'`, prefix `pre' := R.pre' : Env.Prefix E₀ E'`, embedding `ι := R.ι`, and binding table `B' := R.B'`.
+Let `R := footprint_structural_restriction tr seed' Keep hClosed`, with concrete environment `E' := R.E'`, signature `ζ' := R.ζ'`, prefix `pre' := R.pre' : Env.Prefix seed'.E₀' E'`, embedding `ι := R.ι`, and binding table `B' := R.B' : BindingTable E' (seed'.preSeed'.trans pre')`.
 
-#### 5.1 Discharging `ModeledPrefix` along concrete `pre' : Env.Prefix E₀ E'`
+#### 5.1 Discharging `ModeledPrefix` along concrete `pre' : Env.Prefix seed'.E₀' E'`
 
-Given a seed model `m₀ : Env.Model.{0} E₀` (`punitModel` for fresh runs, or the external seed model for a modeled loaded base):
+Given a restricted-seed model `m₀ : Env.Model.{0} seed'.E₀'` (`punitModel` for fresh runs, or the restricted external seed model for a modeled loaded base):
 
-1. **Non-axiom entries of `E'` above `E₀`:**
-   - `.def`, `.opaque`, and `.quot` satisfy `Entry.SetSupported E_p e'` trivially (`True`).
+1. **Non-axiom entries of `E'` above `seed'.E₀'`:**
+   - `.def`, `.opaque`, and `.quot ηEq` satisfy `Entry.SetSupported E_p e'` trivially (`True`).
    - Ordinary inductives (`nnested = 0`) satisfy `I'.SetSmall E_p` (`setSmall_of_ordinary` in `Layered/Check/InductiveEndToEnd.lean`).
    - Nested inductives (`nnested ≠ 0`) satisfy `I'.NestedSupported₀ E_p` (covering both positive-level and vanishing-level nested blocks via `Metalean/SetSemantics/Consistency/NestedModel.lean` and `NestedZero.lean`).
-2. **Retained safe axioms of `E'` above `E₀`:**
+2. **Retained safe axioms of `E'` above `seed'.E₀'`:**
    - Standard Lean prelude axioms (`Quot.sound`, `propext`, `Classical.choice`) and provable axioms satisfy `ClassicalAxiomOK E_p ty'` at their declaring predecessor `E_p` in `E'` (`Metalean/SetSemantics/Consistency/Axioms.lean`).
    - Any additional user-chosen consistent axiom `ty'` at immediate predecessor `E_p` in `E'` is discharged by supplying a validity witness **`∀ (m_p : Env.Model.{0} E_p) (ls : Fin ℓ → Level 0), ∃ v, v ∈ m_p.atoms[![]]⟦ty'{ls}⟧`** (definite quantification over predecessor models, feeding `ModeledPrefix.ax` directly without naming any hidden global model `m'`).
 
@@ -379,11 +390,11 @@ Given a seed model `m₀ : Env.Model.{0} E₀` (`punitModel` for fresh runs, or 
 ```lean
 /-- **Theorem II.B (Footprint Relative Soundness, Consistency, and Arithmetic Transfer).**
 Over the concrete restricted environment `(ζ', E', pre', ι, B')` produced by Theorem II.A
-(`footprint_structural_restriction tr Keep hClosed`), given a seed model `m₀ : Env.Model.{0} E₀`
-and `StepOK`-or-predecessor-valid support on every entry of `pre' : Env.Prefix E₀ E'` (i.e.
-`Entry.SetSupported` including `NestedSupported₀` on non-axioms, and `ClassicalAxiomOK` or
-universal predecessor-model validity on retained axioms), there exists `m' : Env.Model.{0} E'`
-such that:
+(`footprint_structural_restriction tr seed' Keep hClosed`), given a restricted-seed model
+`m₀ : Env.Model.{0} seed'.E₀'` and `StepOK`-or-predecessor-valid support on every entry of
+`pre' : Env.Prefix seed'.E₀' E'` (i.e. `Entry.SetSupported` including `NestedSupported₀` on
+non-axioms, and `ClassicalAxiomOK` or universal predecessor-model validity on retained axioms),
+there exists `m' : Env.Model.{0} E'` such that:
 1. `E'.Con` and `¬ ∃ e : Expr ζ' 0 0, E'[.nil] ⊢ e : Expr.falseTy`;
 2. **Public `False` exclusion (`Metalean.False.not_inhabited`):**
    for every `ηF : Head ζ' (.inductive False.sig)`,
@@ -393,14 +404,16 @@ such that:
    `m'.atoms[![]]⟦e'{ls}⟧ ∈ m'.atoms[![]]⟦T'{ls}⟧`;
 4. **First-order arithmetic transfer (`Metalean.arithmetic_transfer`):**
    for any `H : ArithHeads ζ'` with `H.Valid E'` and any closed `φ : ArithFormula H 0`,
-   if `φ.Sound m'.atoms` (discharged automatically when every binary op in `φ` satisfies
-   `NatBinOpSem` in `E'`), then `(∃ e' : Expr ζ' 0 0, E'[.nil] ⊢ e' : φ.toExpr) → φ.holds ![]`. -/
+   if `∀ m : Env.Model.{0} E', φ.Sound m.atoms` (discharged automatically when every binary op
+   in `φ` satisfies `NatBinOpSem` in `E'`), then
+   `(∃ e' : Expr ζ' 0 0, E'[.nil] ⊢ e' : φ.toExpr) → φ.holds ![]`. -/
 theorem footprint_relative_soundness_and_consistency
-    {tr : OpTrace E₀ B₀ E B} {Keep : Occurrence → Bool}
+    {tr : OpTrace E₀ preSeed B₀ E B} {Keep : Occurrence → Bool}
+    (seed' : RestrictedSeed E₀ preSeed B₀ Keep)
     (hClosed : PreErasureClosed tr Keep)
-    (m₀ : Env.Model.{0} E₀)
-    (hSupp : PreModeledOn (footprint_structural_restriction tr Keep hClosed).pre') :
-    let R := footprint_structural_restriction tr Keep hClosed
+    (m₀ : Env.Model.{0} seed'.E₀')
+    (hSupp : PreModeledOn (footprint_structural_restriction tr seed' Keep hClosed).pre') :
+    let R := footprint_structural_restriction tr seed' Keep hClosed
     ∃ m' : Env.Model.{0} R.E',
       R.E'.Con ∧
       (¬ ∃ e : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e : Expr.falseTy) ∧
@@ -409,19 +422,19 @@ theorem footprint_relative_soundness_and_consistency
       (∀ {ℓ : Nat} {e' T' : Expr R.ζ' ℓ 0}, R.E'[.nil] ⊢ e' : T' →
         ∀ ls : Fin ℓ → Level 0, m'.atoms[![]]⟦e'{ls}⟧ ∈ m'.atoms[![]]⟦T'{ls}⟧) ∧
       (∀ (H : ArithHeads R.ζ'), H.Valid R.E' →
-        ∀ (φ : ArithFormula H 0), φ.Sound m'.atoms →
+        ∀ (φ : ArithFormula H 0), (∀ m : Env.Model.{0} R.E', φ.Sound m.atoms) →
         (∃ e' : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e' : φ.toExpr) → φ.holds ![])
 ```
 
 **Proof structure:**
-1. Fold `hSupp` over `R.pre'` with `ModeledPrefix` / `Metalean.classical_model_exists_setSupported` to obtain `m' : Env.Model.{0} R.E'`.
+1. Fold `hSupp` over `R.pre'` with `ModeledPrefix` / `Metalean.classical_model_exists_setSupported` starting from `m₀ : Env.Model.{0} seed'.E₀'` to obtain `m' : Env.Model.{0} R.E'`.
 2. Apply `Metalean.model_sound R.hE' m'` for `R.E'.Con`, `¬ ∃ e, R.E'[.nil] ⊢ e : Expr.falseTy`, and closed semantic validity (items 1, 3).
 3. For every `ηF : Head R.ζ' (.inductive False.sig)`, any closed `e : Expr.false ηF` yields `m'.atoms[![]]⟦e⟧ ∈ m'.atoms[![]]⟦Expr.false ηF⟧` by `Metalean.soundness`, contradicting `Metalean.False.not_inhabited m' ηF` (`Metalean/SetSemantics/Consistency/Builtin/False.lean:35`).
-4. Apply `Metalean.arithmetic_transfer R.hE' m' hH φ hφ he` (`Metalean/SetSemantics/Consistency/Arithmetic.lean:357`) for item 4.
+4. Instantiate `hφ m'` to get `φ.Sound m'.atoms` and apply `Metalean.arithmetic_transfer R.hE' m' hH φ (hφ m') he` (`Metalean/SetSemantics/Consistency/Arithmetic.lean:357`) for item 4.
 
 #### 5.3 Implementation decomposition for the footprint theorem
 
-1. **General environment homomorphisms & thinning (`Layered/Check/SigsEmb.lean`):** new `Inductive.mapHead`, `Entry.mapHead`, `RoleCoord.mapHead` (building on existing `HeadRen`, `Expr.mapHead`, `Ctx.mapHead`), `EnvMap`, `HeadRuleSet.MapsToHeadRen`, `DefeqR.mapHead` (for arbitrary signature-preserving `HeadRen`), plus order-preserving `SigsEmb`, `toHeadRen`, `toHeadRen_inj`, `EnvSub`, `EnvSub.toEnvMap`, and coordinated syntactic pullback `ExprDenotes.pullback_clean` (including `ExprDenotes.proj` and `TelescopeProjOK`). (Shared with M4 artifact replay in Part I §4.2.)
-2. **Pre-erasure closure & conditional `KnownClean` (`Layered/Check/FootprintClosure.lean`):** unfiltered `OpTrace` (including `Quot` role-only steps), occurrence-indexed `Keep`, `PreErasureClosed tr Keep` (enforcing `CRowEdge`, pre-erasure values, atomic `Quot` and inductive-block closure, conditional `KnownClean` / `StringKnownClean`), proving `preErasureClosed_worldSubClosed` (`WorldSubClosed W' W S_drop_k`).
-3. **Abstract-world bridges & Theorem II.A (`Layered/Check/FootprintRestrict.lean`):** factor ordinary, quotient (former + role-only steps), and ordinary/nested inductive soundness bridges over abstract `(World, g, K, L, WorldAgreesC, Derives)` certificates; run the `OpTrace` induction applying `Layered.Check.derives_strengthen_stage1` directly on `maskEnv`/`maskVal` with real open `Δ₀ = Δ` / `F_ok := fun _ => True` for inductive certificates, maintaining `WorldAgreesC` (including `propProjMotiveOK_lift_step`'s old-head reflection), and proving `footprint_structural_restriction` (exact forward + reverse coverage, target entry/type/pre-erasure body transport).
+1. **General environment homomorphisms & thinning (`Layered/Check/SigsEmb.lean`):** new `Inductive.mapHead`, `Entry.mapHead`, `RoleCoord.mapHead` (building on existing `HeadRen`, `Expr.mapHead`, `Ctx.mapHead`), `EnvMap`, `HeadRuleSet.MapsToHeadRen`, `DefeqR.mapHead` (for arbitrary signature-preserving `HeadRen`), plus order-preserving `SigsEmb`, `toHeadRen`, `toHeadRen_inj`, `EnvSub`, `EnvSub.toEnvMap`, and restricted-first `ExprDenotes` construction + forward `ExprDenotes.mapHead` transport (including `ExprDenotes.proj` and `TelescopeProjOK`, with `Defeq` comparison to arbitrary full-world readings). (Shared with M4 artifact replay in Part I §4.2.)
+2. **Pre-erasure closure & conditional `KnownClean` (`Layered/Check/FootprintClosure.lean`):** unfiltered `OpTrace` (including `Quot` `.quot ηEq` + role-only steps), occurrence-indexed `Keep`, `PreErasureClosed tr Keep` (enforcing `CRowEdge`, pre-erasure values, atomic 4-row `Quot` and inductive-block closure, conditional `NatKnownClean` / `StringKnownClean` matching `stringFullSchema`), proving `preErasureClosed_worldSubClosed` (`WorldSubClosed W' W S_drop_k`).
+3. **Abstract-world bridges & Theorem II.A (`Layered/Check/FootprintRestrict.lean`):** factor ordinary, quotient (`.quot ηEq` former + role-only steps), and ordinary/nested inductive soundness bridges over abstract `(World, g, K, L, WorldAgreesC, Derives)` certificates; run the `OpTrace` induction from a `RestrictedSeed` applying `Layered.Check.derives_strengthen_stage1` directly on `maskEnv`/`maskVal` with masked open frame `Δ₀` via `maskLocal W' S_drop (fun _ => True)` (`Scoping.lean:463`), maintaining `WorldAgreesC` (including `spellingsAgree` bridging and `propProjMotiveOK_lift_step`'s old-head reflection), and proving `footprint_structural_restriction` (exact forward + reverse coverage, target entry/type/pre-erasure body transport).
 4. **Theorem II.B & concrete `sorryAx` witness (`Layered/Check/FootprintConsistent.lean`):** prove `footprint_relative_soundness_and_consistency` over concrete `R.E'`, and exhibit a non-vacuous witness over a trace containing `Bool`, `False`, `sorryAx : (α : Sort u) → Bool → α`, a poisoned theorem `bad : False := sorryAx.{0} False Bool.false`, and a `sorry`-free theorem `good : T := v`, proving `bad ∉ Keep`, `good ∈ Keep`, `R.E'[.nil] ⊢ good' : T'`, `v'.mapHead R.ι.toHeadRen = v`, and `¬ ∃ e, R.E'[.nil] ⊢ e : Expr.false ηF`.
