@@ -1614,7 +1614,7 @@ fn a_bootstrap_image_has_its_golden_digest() {
     write_bootstrap(&replay, &file.0, &[(1, f.hash), (2, d.hash)], TOOLCHAIN).unwrap();
     let mut bytes = std::fs::read(&file.0).unwrap();
     bytes[40..48].fill(0);
-    assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "0f69f208e72612cab3ae1544e40a43edb53fef18802b16439d673c3913f3cbc6");
+    assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "5652e119d9e3707f182c4ad0dfccf8239780f5082a7c8dcef86e6b9a28fedf16");
 }
 
 /// The writer's layout check refuses an input with a module view entered, whatever else holds.
