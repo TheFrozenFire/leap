@@ -503,12 +503,12 @@ IDLE_STOP=$R/idle-stop.txt
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
 # running, a 5-minute load of at most 1). How long: 3 minutes on a gate VM while more than $GATE_WARM gate VMs run (the
-# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM, one CI slot's shards,
-# keep the 10 minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
+# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM keep the 10
+# minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
 # head's results, and on the others, whose workers also work on them over ssh; and after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
 # slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
-GATE_WARM=4
+GATE_WARM=2
 stop_idle() {
   local id g lock last event fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
