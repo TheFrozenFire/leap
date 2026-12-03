@@ -29,7 +29,51 @@ impl Red {
     }
 }
 
-type RedIndex = SharedMap<Name, Vec<(u32, Red)>>;
+/// Compact append-only imported reducibility index: entries live in one shared `AppendVec` of
+/// `(source, red, prev)` links (12 bytes per entry, no per-key `Vec` heap allocations), and `heads`
+/// maps each name to its latest link. Clones share both in O(1) and isolate later updates.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct RedIndex {
+    heads: SharedMap<Name, u32>,
+    links: crate::shared::AppendVec<(u32, Red, u32)>,
+}
+
+impl RedIndex {
+    fn ptr_eq(&self, other: &Self) -> bool {
+        self.heads.ptr_eq(&other.heads) && self.links.len() == other.links.len()
+    }
+
+    fn contains_key(&self, n: &Name) -> bool {
+        self.heads.contains_key(n)
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.links = Default::default();
+    }
+
+    fn insert_source(&mut self, name: Name, source: u32, value: Red) {
+        let prev = self.heads.get(&name).copied().unwrap_or(u32::MAX);
+        let link = u32::try_from(self.links.len()).expect("reducibility links below 2^32");
+        self.links.push((source, value, prev));
+        self.heads.insert(name, link);
+    }
+
+    fn lookup_visible(&self, n: &Name, sources: &[u64]) -> Option<&Red> {
+        let mut cur = *self.heads.get(n)?;
+        let mut best: Option<(u32, &Red)> = None;
+        while cur != u32::MAX {
+            let (source, red, prev) = &self.links[cur as usize];
+            if sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
+                && best.is_none_or(|(best_source, _)| *source > best_source)
+            {
+                best = Some((*source, red));
+            }
+            cur = *prev;
+        }
+        best.map(|(_, value)| value)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum RedScopeChange {
@@ -184,9 +228,7 @@ impl Reducibility {
     }
     pub fn get(&self, n: &Name) -> Option<&Red> {
         if let Some(value) = self.entries.get(n) { return value.as_ref(); }
-        self.imported.get(n)?.iter().rev().find(|(source, _)| {
-            self.sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
-        }).map(|(_, value)| value)
+        self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
         self.memo[Self::slot(n)].set(None);
@@ -1678,11 +1720,7 @@ impl Views {
             self.sources.entry(*module).or_default().0.push(i);
             if self.disk.is_some() && let Added::Red(name, value) = entry {
                 let source = self.source_positions[module];
-                let entries = self.red.entry(*name).or_default();
-                match entries.binary_search_by_key(&source, |&(source, _)| source) {
-                    Ok(i) => entries[i].1 = *value,
-                    Err(i) => entries.insert(i, (source, *value)),
-                }
+                self.red.insert_source(*name, source, *value);
             }
         }
         // The scope appends local candidates after the registrations that carry import keys.
@@ -2253,7 +2291,8 @@ mod tests {
     fn imported_reducibility_views_share_entries_and_isolate_overrides() {
         let n = Name(1);
         let mut index = RedIndex::default();
-        index.insert(n, vec![(0, Red::Reducible), (65, Red::Irreducible)]);
+        index.insert_source(n, 0, Red::Reducible);
+        index.insert_source(n, 65, Red::Irreducible);
         let mut base = Reducibility::default();
         base.import_source(&index, 0);
         assert_eq!(base.lookup(n), Red::Reducible);
@@ -2269,11 +2308,17 @@ mod tests {
         assert_eq!(branch.lookup(n), Red::ImplicitReducible);
         let restored: Reducibility = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
         assert_eq!(restored.lookup(n), Red::ImplicitReducible);
-        index.insert(n, vec![(0, Red::InstanceReducible)]);
+        index.insert_source(n, 0, Red::InstanceReducible);
         let mut updated = base.clone();
         updated.import_source(&index, 0);
         assert_eq!(updated.lookup(n), Red::InstanceReducible);
         assert_eq!(base.lookup(n), Red::Reducible);
+        // Out-of-order source insertion still prefers the highest visible source.
+        index.insert_source(n, 10, Red::Reducible);
+        let mut multi = Reducibility::default();
+        multi.import_source(&index, 10);
+        multi.import_source(&index, 65);
+        assert_eq!(multi.lookup(n), Red::Irreducible);
         branch.clear();
         assert_eq!(branch.get(&n), None);
         assert_eq!(base.lookup(n), Red::Reducible);
