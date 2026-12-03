@@ -58,15 +58,16 @@ pub enum Tag {
     PartialFixpoint,
     CoeDecl,
     ElabWithoutExpectedType,
+    CompletionBlackList,
 }
 
-const TAGS: [(Tag, &str); 16] = [
+const TAGS: [(Tag, &str); 17] = [
     (Tag::Protected, "protected"), (Tag::Defeq, "defeq"), (Tag::BackwardDefeq, "backwardDefeq"),
     (Tag::Namespace, "namespace"), (Tag::AuxRecursor, "auxRecursor"), (Tag::Meta, "meta"),
     (Tag::Noncomputable, "noncomputable"), (Tag::CtorElim, "ctorElim"), (Tag::ElabAsElim, "elabAsElim"),
     (Tag::Recursive, "recursive"), (Tag::WfRec, "wfRec"), (Tag::MatchPattern, "matchPattern"), (Tag::MatcherLike, "matcherLike"),
     (Tag::PartialFixpoint, "partialFixpoint"), (Tag::CoeDecl, "coeDecl"),
-    (Tag::ElabWithoutExpectedType, "elabWithoutExpectedType"),
+    (Tag::ElabWithoutExpectedType, "elabWithoutExpectedType"), (Tag::CompletionBlackList, "completionBlackList"),
 ];
 
 impl Tag {
