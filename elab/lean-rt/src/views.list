@@ -84,6 +84,12 @@ Lean.Meta.SimpEntry
 Lean.Meta.Simp.SimprocOLeanEntry
 Lean.Meta.Simp.SimprocEntry
 Lean.Meta.Simp.Simprocs
+Lean.Meta.Simp.Config as MetaSimpConfig
+Lean.Meta.Simp.Context as MetaSimpContext
+Lean.Meta.Simp.Methods as MetaSimpMethods
+Lean.Meta.Simp.Result as MetaSimpResult
+Lean.Meta.Simp.State as MetaSimpState
+Lean.Meta.Simp.Stats as MetaSimpStats
 Lean.Meta.InstanceEntry
 Lean.Meta.Instances
 Leap.FrameSpec as FrameSpec

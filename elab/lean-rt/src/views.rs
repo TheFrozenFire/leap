@@ -11578,6 +11578,836 @@ impl Obj<MetaSimpSimprocs> {
     pub fn into_mut(self) -> MetaSimpSimprocsMut { MetaSimpSimprocsMut(self.unshared_obj()) }
 }
 
+/// `Lean.Meta.Simp.Config`
+pub enum MetaSimpConfig {}
+
+impl Shape for MetaSimpConfig {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 61 => { todo.push::<Nat>(o, 0); todo.push::<Nat>(o, 1); todo.push::<Opt<Nat>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.Config: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpConfig> {
+    /// `max_steps : Nat`
+    #[inline(always)]
+    pub fn max_steps(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `max_discharge_depth : Nat`
+    #[inline(always)]
+    pub fn max_discharge_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `contextual : Bool`
+    #[inline(always)]
+    pub fn contextual(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 0) } }
+    /// `memoize : Bool`
+    #[inline(always)]
+    pub fn memoize(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 1) } }
+    /// `single_pass : Bool`
+    #[inline(always)]
+    pub fn single_pass(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 2) } }
+    /// `zeta : Bool`
+    #[inline(always)]
+    pub fn zeta(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 3) } }
+    /// `beta : Bool`
+    #[inline(always)]
+    pub fn beta(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 4) } }
+    /// `eta : Bool`
+    #[inline(always)]
+    pub fn eta(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 5) } }
+    /// `eta_struct : Lean.Meta.EtaStructMode`
+    #[inline(always)]
+    pub fn eta_struct(self) -> u8 { unsafe { self.scalar_at(0, 3, 3, 6) } }
+    /// `iota : Bool`
+    #[inline(always)]
+    pub fn iota(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 7) } }
+    /// `proj : Bool`
+    #[inline(always)]
+    pub fn proj(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 8) } }
+    /// `decide : Bool`
+    #[inline(always)]
+    pub fn decide(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 9) } }
+    /// `arith : Bool`
+    #[inline(always)]
+    pub fn arith(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 10) } }
+    /// `auto_unfold : Bool`
+    #[inline(always)]
+    pub fn auto_unfold(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 11) } }
+    /// `dsimp : Bool`
+    #[inline(always)]
+    pub fn dsimp(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 12) } }
+    /// `fail_if_unchanged : Bool`
+    #[inline(always)]
+    pub fn fail_if_unchanged(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 13) } }
+    /// `ground : Bool`
+    #[inline(always)]
+    pub fn ground(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 14) } }
+    /// `unfold_partial_app : Bool`
+    #[inline(always)]
+    pub fn unfold_partial_app(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 15) } }
+    /// `zeta_delta : Bool`
+    #[inline(always)]
+    pub fn zeta_delta(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 16) } }
+    /// `index_ : Bool`
+    #[inline(always)]
+    pub fn index_(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 17) } }
+    /// `implicit_def_eq_proofs : Bool`
+    #[inline(always)]
+    pub fn implicit_def_eq_proofs(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 18) } }
+    /// `zeta_unused : Bool`
+    #[inline(always)]
+    pub fn zeta_unused(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 19) } }
+    /// `catch_runtime : Bool`
+    #[inline(always)]
+    pub fn catch_runtime(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 20) } }
+    /// `zeta_have : Bool`
+    #[inline(always)]
+    pub fn zeta_have(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 21) } }
+    /// `let_to_have : Bool`
+    #[inline(always)]
+    pub fn let_to_have(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 22) } }
+    /// `congr_consts : Bool`
+    #[inline(always)]
+    pub fn congr_consts(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 23) } }
+    /// `bit_vec_of_nat : Bool`
+    #[inline(always)]
+    pub fn bit_vec_of_nat(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 24) } }
+    /// `warn_exponents : Bool`
+    #[inline(always)]
+    pub fn warn_exponents(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 25) } }
+    /// `suggestions : Bool`
+    #[inline(always)]
+    pub fn suggestions(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 26) } }
+    /// `max_suggestions : Option Nat`
+    #[inline(always)]
+    pub fn max_suggestions(self) -> Ref<'a, Opt<Nat>> { unsafe { self.obj_field(0, 3, 2) } }
+    /// `locals : Bool`
+    #[inline(always)]
+    pub fn locals(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 27) } }
+    /// `instances : Bool`
+    #[inline(always)]
+    pub fn instances(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 28) } }
+}
+
+impl Obj<MetaSimpConfig> {
+    /// `Lean.Meta.Simp.Config.mk`
+    pub fn new(max_steps: Obj<Nat>, max_discharge_depth: Obj<Nat>, contextual: bool, memoize: bool, single_pass: bool, zeta: bool, beta: bool, eta: bool, eta_struct: u8, iota: bool, proj: bool, decide: bool, arith: bool, auto_unfold: bool, dsimp: bool, fail_if_unchanged: bool, ground: bool, unfold_partial_app: bool, zeta_delta: bool, index_: bool, implicit_def_eq_proofs: bool, zeta_unused: bool, catch_runtime: bool, zeta_have: bool, let_to_have: bool, congr_consts: bool, bit_vec_of_nat: bool, warn_exponents: bool, suggestions: bool, max_suggestions: Obj<Opt<Nat>>, locals: bool, instances: bool) -> Self {
+        let mut o = Obj::ctor::<3>(0, [max_steps.erase(), max_discharge_depth.erase(), max_suggestions.erase()], 29);
+        o.set_scalar_field(3, 0, contextual);
+        o.set_scalar_field(3, 1, memoize);
+        o.set_scalar_field(3, 2, single_pass);
+        o.set_scalar_field(3, 3, zeta);
+        o.set_scalar_field(3, 4, beta);
+        o.set_scalar_field(3, 5, eta);
+        o.set_scalar_field(3, 6, eta_struct);
+        o.set_scalar_field(3, 7, iota);
+        o.set_scalar_field(3, 8, proj);
+        o.set_scalar_field(3, 9, decide);
+        o.set_scalar_field(3, 10, arith);
+        o.set_scalar_field(3, 11, auto_unfold);
+        o.set_scalar_field(3, 12, dsimp);
+        o.set_scalar_field(3, 13, fail_if_unchanged);
+        o.set_scalar_field(3, 14, ground);
+        o.set_scalar_field(3, 15, unfold_partial_app);
+        o.set_scalar_field(3, 16, zeta_delta);
+        o.set_scalar_field(3, 17, index_);
+        o.set_scalar_field(3, 18, implicit_def_eq_proofs);
+        o.set_scalar_field(3, 19, zeta_unused);
+        o.set_scalar_field(3, 20, catch_runtime);
+        o.set_scalar_field(3, 21, zeta_have);
+        o.set_scalar_field(3, 22, let_to_have);
+        o.set_scalar_field(3, 23, congr_consts);
+        o.set_scalar_field(3, 24, bit_vec_of_nat);
+        o.set_scalar_field(3, 25, warn_exponents);
+        o.set_scalar_field(3, 26, suggestions);
+        o.set_scalar_field(3, 27, locals);
+        o.set_scalar_field(3, 28, instances);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.Config.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpConfigMut(Obj<MetaSimpConfig>);
+
+impl MetaSimpConfigMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpConfig> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpConfig> { self.0 }
+    /// `max_steps : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_max_steps(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `max_steps : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_max_steps(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `max_steps : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_max_steps<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_max_steps(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `max_discharge_depth : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_max_discharge_depth(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `max_discharge_depth : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_max_discharge_depth(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `max_discharge_depth : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_max_discharge_depth<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_max_discharge_depth(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_contextual(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 0, v) } }
+    #[inline(always)]
+    pub fn set_memoize(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 1, v) } }
+    #[inline(always)]
+    pub fn set_single_pass(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 2, v) } }
+    #[inline(always)]
+    pub fn set_zeta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 3, v) } }
+    #[inline(always)]
+    pub fn set_beta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 4, v) } }
+    #[inline(always)]
+    pub fn set_eta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 5, v) } }
+    #[inline(always)]
+    pub fn set_eta_struct(&mut self, v: u8) { unsafe { self.0.set_scalar_at(3, 6, v) } }
+    #[inline(always)]
+    pub fn set_iota(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 7, v) } }
+    #[inline(always)]
+    pub fn set_proj(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 8, v) } }
+    #[inline(always)]
+    pub fn set_decide(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 9, v) } }
+    #[inline(always)]
+    pub fn set_arith(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 10, v) } }
+    #[inline(always)]
+    pub fn set_auto_unfold(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 11, v) } }
+    #[inline(always)]
+    pub fn set_dsimp(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 12, v) } }
+    #[inline(always)]
+    pub fn set_fail_if_unchanged(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 13, v) } }
+    #[inline(always)]
+    pub fn set_ground(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 14, v) } }
+    #[inline(always)]
+    pub fn set_unfold_partial_app(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 15, v) } }
+    #[inline(always)]
+    pub fn set_zeta_delta(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 16, v) } }
+    #[inline(always)]
+    pub fn set_index(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 17, v) } }
+    #[inline(always)]
+    pub fn set_implicit_def_eq_proofs(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 18, v) } }
+    #[inline(always)]
+    pub fn set_zeta_unused(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 19, v) } }
+    #[inline(always)]
+    pub fn set_catch_runtime(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 20, v) } }
+    #[inline(always)]
+    pub fn set_zeta_have(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 21, v) } }
+    #[inline(always)]
+    pub fn set_let_to_have(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 22, v) } }
+    #[inline(always)]
+    pub fn set_congr_consts(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 23, v) } }
+    #[inline(always)]
+    pub fn set_bit_vec_of_nat(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 24, v) } }
+    #[inline(always)]
+    pub fn set_warn_exponents(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 25, v) } }
+    #[inline(always)]
+    pub fn set_suggestions(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 26, v) } }
+    /// `max_suggestions : Option Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_max_suggestions(&mut self, v: Obj<Opt<Nat>>) -> Obj<Opt<Nat>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `max_suggestions : Option Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_max_suggestions(&mut self, f: impl FnOnce(Obj<Opt<Nat>>) -> Obj<Opt<Nat>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `max_suggestions : Option Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_max_suggestions<E>(mut self, f: impl FnOnce(Obj<Opt<Nat>>) -> Result<Obj<Opt<Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_max_suggestions(&mut self, v: Obj<Opt<Nat>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    #[inline(always)]
+    pub fn set_locals(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 27, v) } }
+    #[inline(always)]
+    pub fn set_instances(&mut self, v: bool) { unsafe { self.0.set_scalar_at(3, 28, v) } }
+}
+
+impl Obj<MetaSimpConfig> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpConfigMut { MetaSimpConfigMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.Context`
+pub enum MetaSimpContext {}
+
+impl Shape for MetaSimpContext {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 10, size } if size >= 97 => { todo.push::<MetaSimpConfig>(o, 0); todo.push::<Options>(o, 1); todo.push::<TreeImpl<FVarId, Any>>(o, 2); todo.push::<TreeImpl<FVarId, Any>>(o, 3); todo.push::<MetaConfigWithKey>(o, 4); todo.push::<MetaConfigWithKey>(o, 5); todo.push::<Array<MetaSimpTheorems>>(o, 6); todo.push::<Any>(o, 7); todo.push::<Opt<Expr>>(o, 8); todo.push::<Nat>(o, 9); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.Context: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpContext> {
+    /// `config : Lean.Meta.Simp.Config`
+    #[inline(always)]
+    pub fn config(self) -> Ref<'a, MetaSimpConfig> { unsafe { self.obj_field(0, 10, 0) } }
+    /// `user_config : Lean.Options`
+    #[inline(always)]
+    pub fn user_config(self) -> Ref<'a, Options> { unsafe { self.obj_field(0, 10, 1) } }
+    /// `zeta_delta_set : Lean.FVarIdSet`
+    #[inline(always)]
+    pub fn zeta_delta_set(self) -> Ref<'a, TreeImpl<FVarId, Any>> { unsafe { self.obj_field(0, 10, 2) } }
+    /// `init_used_zeta_delta : Lean.FVarIdSet`
+    #[inline(always)]
+    pub fn init_used_zeta_delta(self) -> Ref<'a, TreeImpl<FVarId, Any>> { unsafe { self.obj_field(0, 10, 3) } }
+    /// `meta_config : Lean.Meta.ConfigWithKey`
+    #[inline(always)]
+    pub fn meta_config(self) -> Ref<'a, MetaConfigWithKey> { unsafe { self.obj_field(0, 10, 4) } }
+    /// `index_config : Lean.Meta.ConfigWithKey`
+    #[inline(always)]
+    pub fn index_config(self) -> Ref<'a, MetaConfigWithKey> { unsafe { self.obj_field(0, 10, 5) } }
+    /// `max_discharge_depth : UInt32`
+    #[inline(always)]
+    pub fn max_discharge_depth(self) -> u32 { unsafe { self.scalar_at(0, 10, 10, 0) } }
+    /// `simp_theorems : Lean.Meta.SimpTheoremsArray`
+    #[inline(always)]
+    pub fn simp_theorems(self) -> Ref<'a, Array<MetaSimpTheorems>> { unsafe { self.obj_field(0, 10, 6) } }
+    /// `congr_theorems : Lean.Meta.SimpCongrTheorems`
+    #[inline(always)]
+    pub fn congr_theorems(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 10, 7) } }
+    /// `parent : Option Lean.Expr`
+    #[inline(always)]
+    pub fn parent(self) -> Ref<'a, Opt<Expr>> { unsafe { self.obj_field(0, 10, 8) } }
+    /// `discharge_depth : UInt32`
+    #[inline(always)]
+    pub fn discharge_depth(self) -> u32 { unsafe { self.scalar_at(0, 10, 10, 4) } }
+    /// `lctx_init_indices : Nat`
+    #[inline(always)]
+    pub fn lctx_init_indices(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 10, 9) } }
+    /// `in_d_simp : Bool`
+    #[inline(always)]
+    pub fn in_d_simp(self) -> bool { unsafe { self.scalar_at(0, 10, 10, 8) } }
+}
+
+impl Obj<MetaSimpContext> {
+    /// `_private.Lean.Meta.Tactic.Simp.Types.0.Lean.Meta.Simp.Context.mk`
+    pub fn new(config: Obj<MetaSimpConfig>, user_config: Obj<Options>, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, init_used_zeta_delta: Obj<TreeImpl<FVarId, Any>>, meta_config: Obj<MetaConfigWithKey>, index_config: Obj<MetaConfigWithKey>, max_discharge_depth: u32, simp_theorems: Obj<Array<MetaSimpTheorems>>, congr_theorems: Obj<Any>, parent: Obj<Opt<Expr>>, discharge_depth: u32, lctx_init_indices: Obj<Nat>, in_d_simp: bool) -> Self {
+        let mut o = Obj::ctor::<10>(0, [config.erase(), user_config.erase(), zeta_delta_set.erase(), init_used_zeta_delta.erase(), meta_config.erase(), index_config.erase(), simp_theorems.erase(), congr_theorems.erase(), parent.erase(), lctx_init_indices.erase()], 9);
+        o.set_scalar_field(10, 0, max_discharge_depth);
+        o.set_scalar_field(10, 4, discharge_depth);
+        o.set_scalar_field(10, 8, in_d_simp);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `_private.Lean.Meta.Tactic.Simp.Types.0.Lean.Meta.Simp.Context.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpContextMut(Obj<MetaSimpContext>);
+
+impl MetaSimpContextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpContext> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpContext> { self.0 }
+    /// `config : Lean.Meta.Simp.Config`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_config(&mut self, v: Obj<MetaSimpConfig>) -> Obj<MetaSimpConfig> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `config : Lean.Meta.Simp.Config`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_config(&mut self, f: impl FnOnce(Obj<MetaSimpConfig>) -> Obj<MetaSimpConfig>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `config : Lean.Meta.Simp.Config`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_config<E>(mut self, f: impl FnOnce(Obj<MetaSimpConfig>) -> Result<Obj<MetaSimpConfig>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_config(&mut self, v: Obj<MetaSimpConfig>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `user_config : Lean.Options`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_user_config(&mut self, v: Obj<Options>) -> Obj<Options> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `user_config : Lean.Options`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_user_config(&mut self, f: impl FnOnce(Obj<Options>) -> Obj<Options>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `user_config : Lean.Options`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_user_config<E>(mut self, f: impl FnOnce(Obj<Options>) -> Result<Obj<Options>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_user_config(&mut self, v: Obj<Options>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `zeta_delta_set : Lean.FVarIdSet`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_zeta_delta_set(&mut self, v: Obj<TreeImpl<FVarId, Any>>) -> Obj<TreeImpl<FVarId, Any>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `zeta_delta_set : Lean.FVarIdSet`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_zeta_delta_set(&mut self, f: impl FnOnce(Obj<TreeImpl<FVarId, Any>>) -> Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `zeta_delta_set : Lean.FVarIdSet`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_zeta_delta_set<E>(mut self, f: impl FnOnce(Obj<TreeImpl<FVarId, Any>>) -> Result<Obj<TreeImpl<FVarId, Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_zeta_delta_set(&mut self, v: Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `init_used_zeta_delta : Lean.FVarIdSet`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_init_used_zeta_delta(&mut self, v: Obj<TreeImpl<FVarId, Any>>) -> Obj<TreeImpl<FVarId, Any>> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `init_used_zeta_delta : Lean.FVarIdSet`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_init_used_zeta_delta(&mut self, f: impl FnOnce(Obj<TreeImpl<FVarId, Any>>) -> Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `init_used_zeta_delta : Lean.FVarIdSet`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_init_used_zeta_delta<E>(mut self, f: impl FnOnce(Obj<TreeImpl<FVarId, Any>>) -> Result<Obj<TreeImpl<FVarId, Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_init_used_zeta_delta(&mut self, v: Obj<TreeImpl<FVarId, Any>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `meta_config : Lean.Meta.ConfigWithKey`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_meta_config(&mut self, v: Obj<MetaConfigWithKey>) -> Obj<MetaConfigWithKey> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `meta_config : Lean.Meta.ConfigWithKey`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_meta_config(&mut self, f: impl FnOnce(Obj<MetaConfigWithKey>) -> Obj<MetaConfigWithKey>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `meta_config : Lean.Meta.ConfigWithKey`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_meta_config<E>(mut self, f: impl FnOnce(Obj<MetaConfigWithKey>) -> Result<Obj<MetaConfigWithKey>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_meta_config(&mut self, v: Obj<MetaConfigWithKey>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `index_config : Lean.Meta.ConfigWithKey`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_index_config(&mut self, v: Obj<MetaConfigWithKey>) -> Obj<MetaConfigWithKey> { unsafe { self.0.replace_field(5, v.erase()).cast() } }
+    /// `index_config : Lean.Meta.ConfigWithKey`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_index_config(&mut self, f: impl FnOnce(Obj<MetaConfigWithKey>) -> Obj<MetaConfigWithKey>) { unsafe { self.0.update_field(5, |old| f(old.cast()).erase()) } }
+    /// `index_config : Lean.Meta.ConfigWithKey`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_index_config<E>(mut self, f: impl FnOnce(Obj<MetaConfigWithKey>) -> Result<Obj<MetaConfigWithKey>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(5, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_index_config(&mut self, v: Obj<MetaConfigWithKey>) { unsafe { self.0.set_field(5, v.erase()) } }
+    #[inline(always)]
+    pub fn set_max_discharge_depth(&mut self, v: u32) { unsafe { self.0.set_scalar_at(10, 0, v) } }
+    /// `simp_theorems : Lean.Meta.SimpTheoremsArray`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_simp_theorems(&mut self, v: Obj<Array<MetaSimpTheorems>>) -> Obj<Array<MetaSimpTheorems>> { unsafe { self.0.replace_field(6, v.erase()).cast() } }
+    /// `simp_theorems : Lean.Meta.SimpTheoremsArray`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_simp_theorems(&mut self, f: impl FnOnce(Obj<Array<MetaSimpTheorems>>) -> Obj<Array<MetaSimpTheorems>>) { unsafe { self.0.update_field(6, |old| f(old.cast()).erase()) } }
+    /// `simp_theorems : Lean.Meta.SimpTheoremsArray`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_simp_theorems<E>(mut self, f: impl FnOnce(Obj<Array<MetaSimpTheorems>>) -> Result<Obj<Array<MetaSimpTheorems>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(6, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_simp_theorems(&mut self, v: Obj<Array<MetaSimpTheorems>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    /// `congr_theorems : Lean.Meta.SimpCongrTheorems`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_congr_theorems(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(7, v.erase()).cast() } }
+    /// `congr_theorems : Lean.Meta.SimpCongrTheorems`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_congr_theorems(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(7, |old| f(old.cast()).erase()) } }
+    /// `congr_theorems : Lean.Meta.SimpCongrTheorems`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_congr_theorems<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(7, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_congr_theorems(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(7, v.erase()) } }
+    /// `parent : Option Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_parent(&mut self, v: Obj<Opt<Expr>>) -> Obj<Opt<Expr>> { unsafe { self.0.replace_field(8, v.erase()).cast() } }
+    /// `parent : Option Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_parent(&mut self, f: impl FnOnce(Obj<Opt<Expr>>) -> Obj<Opt<Expr>>) { unsafe { self.0.update_field(8, |old| f(old.cast()).erase()) } }
+    /// `parent : Option Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_parent<E>(mut self, f: impl FnOnce(Obj<Opt<Expr>>) -> Result<Obj<Opt<Expr>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(8, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_parent(&mut self, v: Obj<Opt<Expr>>) { unsafe { self.0.set_field(8, v.erase()) } }
+    #[inline(always)]
+    pub fn set_discharge_depth(&mut self, v: u32) { unsafe { self.0.set_scalar_at(10, 4, v) } }
+    /// `lctx_init_indices : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_lctx_init_indices(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(9, v.erase()).cast() } }
+    /// `lctx_init_indices : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_lctx_init_indices(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(9, |old| f(old.cast()).erase()) } }
+    /// `lctx_init_indices : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_lctx_init_indices<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(9, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_lctx_init_indices(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(9, v.erase()) } }
+    #[inline(always)]
+    pub fn set_in_d_simp(&mut self, v: bool) { unsafe { self.0.set_scalar_at(10, 8, v) } }
+}
+
+impl Obj<MetaSimpContext> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpContextMut { MetaSimpContextMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.Methods`
+pub enum MetaSimpMethods {}
+
+impl Shape for MetaSimpMethods {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 5, size } if size >= 49 => { todo.push::<Any>(o, 0); todo.push::<Any>(o, 1); todo.push::<Any>(o, 2); todo.push::<Any>(o, 3); todo.push::<Any>(o, 4); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.Methods: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpMethods> {
+    /// `pre : Lean.Meta.Simp.Simproc`
+    #[inline(always)]
+    pub fn pre(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 0) } }
+    /// `post : Lean.Meta.Simp.Simproc`
+    #[inline(always)]
+    pub fn post(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 1) } }
+    /// `dpre : Lean.Meta.Simp.DSimproc`
+    #[inline(always)]
+    pub fn dpre(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 2) } }
+    /// `dpost : Lean.Meta.Simp.DSimproc`
+    #[inline(always)]
+    pub fn dpost(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 3) } }
+    /// `discharge : Lean.Expr → Lean.Meta.Simp.SimpM (Option Lean.Expr)`
+    #[inline(always)]
+    pub fn discharge(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 4) } }
+    /// `well_behaved_discharge : Bool`
+    #[inline(always)]
+    pub fn well_behaved_discharge(self) -> bool { unsafe { self.scalar_at(0, 5, 5, 0) } }
+}
+
+impl Obj<MetaSimpMethods> {
+    /// `Lean.Meta.Simp.Methods.mk`
+    pub fn new(pre: Obj<Any>, post: Obj<Any>, dpre: Obj<Any>, dpost: Obj<Any>, discharge: Obj<Any>, well_behaved_discharge: bool) -> Self {
+        let mut o = Obj::ctor::<5>(0, [pre.erase(), post.erase(), dpre.erase(), dpost.erase(), discharge.erase()], 1);
+        o.set_scalar_field(5, 0, well_behaved_discharge);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.Methods.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpMethodsMut(Obj<MetaSimpMethods>);
+
+impl MetaSimpMethodsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpMethods> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpMethods> { self.0 }
+    /// `pre : Lean.Meta.Simp.Simproc`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_pre(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `pre : Lean.Meta.Simp.Simproc`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_pre(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `pre : Lean.Meta.Simp.Simproc`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_pre<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_pre(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `post : Lean.Meta.Simp.Simproc`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_post(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `post : Lean.Meta.Simp.Simproc`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_post(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `post : Lean.Meta.Simp.Simproc`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_post<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `dpre : Lean.Meta.Simp.DSimproc`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_dpre(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `dpre : Lean.Meta.Simp.DSimproc`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_dpre(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `dpre : Lean.Meta.Simp.DSimproc`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_dpre<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_dpre(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `dpost : Lean.Meta.Simp.DSimproc`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_dpost(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `dpost : Lean.Meta.Simp.DSimproc`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_dpost(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `dpost : Lean.Meta.Simp.DSimproc`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_dpost<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_dpost(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `discharge : Lean.Expr → Lean.Meta.Simp.SimpM (Option Lean.Expr)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_discharge(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `discharge : Lean.Expr → Lean.Meta.Simp.SimpM (Option Lean.Expr)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_discharge(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `discharge : Lean.Expr → Lean.Meta.Simp.SimpM (Option Lean.Expr)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_discharge<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_discharge(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(4, v.erase()) } }
+    #[inline(always)]
+    pub fn set_well_behaved_discharge(&mut self, v: bool) { unsafe { self.0.set_scalar_at(5, 0, v) } }
+}
+
+impl Obj<MetaSimpMethods> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpMethodsMut { MetaSimpMethodsMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.Result`
+pub enum MetaSimpResult {}
+
+impl Shape for MetaSimpResult {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 25 => { todo.push::<Expr>(o, 0); todo.push::<Opt<Expr>>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.Result: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpResult> {
+    /// `expr : Lean.Expr`
+    #[inline(always)]
+    pub fn expr(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `proof : Option Lean.Expr`
+    #[inline(always)]
+    pub fn proof(self) -> Ref<'a, Opt<Expr>> { unsafe { self.obj_field(0, 2, 1) } }
+    /// `cache : Bool`
+    #[inline(always)]
+    pub fn cache(self) -> bool { unsafe { self.scalar_at(0, 2, 2, 0) } }
+}
+
+impl Obj<MetaSimpResult> {
+    /// `Lean.Meta.Simp.Result.mk`
+    pub fn new(expr: Obj<Expr>, proof: Obj<Opt<Expr>>, cache: bool) -> Self {
+        let mut o = Obj::ctor::<2>(0, [expr.erase(), proof.erase()], 1);
+        o.set_scalar_field(2, 0, cache);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.Result.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpResultMut(Obj<MetaSimpResult>);
+
+impl MetaSimpResultMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpResult> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpResult> { self.0 }
+    /// `expr : Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_expr(&mut self, v: Obj<Expr>) -> Obj<Expr> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `expr : Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_expr(&mut self, f: impl FnOnce(Obj<Expr>) -> Obj<Expr>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `expr : Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_expr<E>(mut self, f: impl FnOnce(Obj<Expr>) -> Result<Obj<Expr>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_expr(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `proof : Option Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_proof(&mut self, v: Obj<Opt<Expr>>) -> Obj<Opt<Expr>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `proof : Option Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_proof(&mut self, f: impl FnOnce(Obj<Opt<Expr>>) -> Obj<Opt<Expr>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `proof : Option Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_proof<E>(mut self, f: impl FnOnce(Obj<Opt<Expr>>) -> Result<Obj<Opt<Expr>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_proof(&mut self, v: Obj<Opt<Expr>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    #[inline(always)]
+    pub fn set_cache(&mut self, v: bool) { unsafe { self.0.set_scalar_at(2, 0, v) } }
+}
+
+impl Obj<MetaSimpResult> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpResultMut { MetaSimpResultMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.State`
+pub enum MetaSimpState {}
+
+impl Shape for MetaSimpState {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 6, size } if size >= 56 => { todo.push::<Any>(o, 0); todo.push::<HashMapRaw<Expr, Opt<Any>>>(o, 1); todo.push::<HashMapRaw<Expr, Expr>>(o, 2); todo.push::<Any>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Any>(o, 5); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.State: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpState> {
+    /// `cache : Lean.Meta.Simp.Cache`
+    #[inline(always)]
+    pub fn cache(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `congr_cache : Lean.Meta.Simp.CongrCache`
+    #[inline(always)]
+    pub fn congr_cache(self) -> Ref<'a, HashMapRaw<Expr, Opt<Any>>> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `dsimp_cache : Lean.ExprStructMap Lean.Expr`
+    #[inline(always)]
+    pub fn dsimp_cache(self) -> Ref<'a, HashMapRaw<Expr, Expr>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`
+    #[inline(always)]
+    pub fn used_theorems(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `num_steps : Nat`
+    #[inline(always)]
+    pub fn num_steps(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`
+    #[inline(always)]
+    pub fn diag(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<MetaSimpState> {
+    /// `Lean.Meta.Simp.State.mk`
+    pub fn new(cache: Obj<Any>, congr_cache: Obj<HashMapRaw<Expr, Opt<Any>>>, dsimp_cache: Obj<HashMapRaw<Expr, Expr>>, used_theorems: Obj<Any>, num_steps: Obj<Nat>, diag: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [cache.erase(), congr_cache.erase(), dsimp_cache.erase(), used_theorems.erase(), num_steps.erase(), diag.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.State.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpStateMut(Obj<MetaSimpState>);
+
+impl MetaSimpStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpState> { self.0 }
+    /// `cache : Lean.Meta.Simp.Cache`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_cache(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `cache : Lean.Meta.Simp.Cache`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_cache(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `cache : Lean.Meta.Simp.Cache`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_cache<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_cache(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `congr_cache : Lean.Meta.Simp.CongrCache`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_congr_cache(&mut self, v: Obj<HashMapRaw<Expr, Opt<Any>>>) -> Obj<HashMapRaw<Expr, Opt<Any>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `congr_cache : Lean.Meta.Simp.CongrCache`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_congr_cache(&mut self, f: impl FnOnce(Obj<HashMapRaw<Expr, Opt<Any>>>) -> Obj<HashMapRaw<Expr, Opt<Any>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `congr_cache : Lean.Meta.Simp.CongrCache`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_congr_cache<E>(mut self, f: impl FnOnce(Obj<HashMapRaw<Expr, Opt<Any>>>) -> Result<Obj<HashMapRaw<Expr, Opt<Any>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_congr_cache(&mut self, v: Obj<HashMapRaw<Expr, Opt<Any>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `dsimp_cache : Lean.ExprStructMap Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_dsimp_cache(&mut self, v: Obj<HashMapRaw<Expr, Expr>>) -> Obj<HashMapRaw<Expr, Expr>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `dsimp_cache : Lean.ExprStructMap Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_dsimp_cache(&mut self, f: impl FnOnce(Obj<HashMapRaw<Expr, Expr>>) -> Obj<HashMapRaw<Expr, Expr>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `dsimp_cache : Lean.ExprStructMap Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_dsimp_cache<E>(mut self, f: impl FnOnce(Obj<HashMapRaw<Expr, Expr>>) -> Result<Obj<HashMapRaw<Expr, Expr>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_dsimp_cache(&mut self, v: Obj<HashMapRaw<Expr, Expr>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_used_theorems(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_used_theorems(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_used_theorems<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_used_theorems(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `num_steps : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_num_steps(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `num_steps : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_num_steps(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `num_steps : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_num_steps<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_num_steps(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(4, v.erase()) } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_diag(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(5, v.erase()).cast() } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_diag(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(5, |old| f(old.cast()).erase()) } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_diag<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(5, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_diag(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(5, v.erase()) } }
+}
+
+impl Obj<MetaSimpState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpStateMut { MetaSimpStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.Simp.Stats`
+pub enum MetaSimpStats {}
+
+impl Shape for MetaSimpStats {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Any>(o, 0); todo.push::<Any>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.Meta.Simp.Stats: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpStats> {
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`
+    #[inline(always)]
+    pub fn used_theorems(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`
+    #[inline(always)]
+    pub fn diag(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<MetaSimpStats> {
+    /// `Lean.Meta.Simp.Stats.mk`
+    pub fn new(used_theorems: Obj<Any>, diag: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [used_theorems.erase(), diag.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Simp.Stats.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpStatsMut(Obj<MetaSimpStats>);
+
+impl MetaSimpStatsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpStats> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpStats> { self.0 }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_used_theorems(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_used_theorems(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `used_theorems : Lean.Meta.Simp.UsedSimps`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_used_theorems<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_used_theorems(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_diag(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_diag(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `diag : Lean.Meta.Simp.Diagnostics`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_diag<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_diag(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MetaSimpStats> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpStatsMut { MetaSimpStatsMut(self.unshared_obj()) }
+}
+
 /// `Lean.Meta.InstanceEntry`
 pub enum MetaInstanceEntry {}
 
@@ -20182,6 +21012,12 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Simp.SimprocOLeanEntry.mk", cidx: 0, size: 2, usize: 0, ssize: 1 },
     Layout { name: "Lean.Meta.Simp.SimprocEntry.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Simp.Simprocs.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Simp.Config.mk", cidx: 0, size: 3, usize: 0, ssize: 29 },
+    Layout { name: "_private.Lean.Meta.Tactic.Simp.Types.0.Lean.Meta.Simp.Context.mk", cidx: 0, size: 10, usize: 0, ssize: 9 },
+    Layout { name: "Lean.Meta.Simp.Methods.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.Simp.Result.mk", cidx: 0, size: 2, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.Simp.State.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Simp.Stats.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.InstanceEntry.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
     Layout { name: "Lean.Meta.Instances.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Leap.FrameSpec.mk", cidx: 0, size: 29, usize: 0, ssize: 20 },
