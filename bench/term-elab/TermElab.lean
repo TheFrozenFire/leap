@@ -943,6 +943,7 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   if backwardDefeqAttr.hasTag env n then o.emit [("backwardDefeq", j)]
   if isAuxRecursor env n then o.emit [("auxRecursor", j)]
   if Meta.isMatcherLikeCore env n then o.emit [("matcherLike", j)]
+  if Meta.completionBlackListExt.isTagged env n then o.emit [("completionBlackList", j)]
   if isMarkedMeta env n then o.emit [("meta", j)]
   if isNoncomputable env n then o.emit [("noncomputable", j)]
   if hasMatchPatternAttribute env n then o.emit [("matchPattern", j)]
