@@ -139,7 +139,7 @@ impl Tasks {
     pub fn end_declaration(&mut self) {
         for queue in &mut self.ready {
             for task in queue.drain(..) {
-                self.contexts.remove(&(task.borrow().raw() as usize));
+                self.contexts.remove(&(task.borrow().addr()));
             }
         }
         self.event_completions.clear();
@@ -742,7 +742,7 @@ fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usiz
     // the task that resolves its source.
     if kind & SYNC == 0 {
         let host = H::task_context(rt);
-        rt.tasks.contexts.insert(task.borrow().raw() as usize, host);
+        rt.tasks.contexts.insert(task.borrow().addr(), host);
     }
     if ready {
         schedule(rt, task.clone())?;
@@ -837,7 +837,7 @@ crate::prim! {
             let me = running(rt);
             let mut l = tasks;
             while !l.is_scalar() {
-                rt.tasks.waiters.entry(l.field(0).raw() as usize).or_default().push(me);
+                rt.tasks.waiters.entry(l.field(0).addr()).or_default().push(me);
                 if unsafe { task_owner(l.field(0).raw()) != rt.tasks.id } {
                     unsafe { task_observe(l.field(0).raw()); }
                 }
@@ -895,7 +895,7 @@ crate::prim! {
     pub(crate) fn io_check_canceled(rt, _w: Erased) -> bool {
         let cur = current(rt);
         let t = rt.tasks.sched.fibers[cur].as_ref().unwrap().task.as_ref();
-        Ok(t.is_some_and(|task| rt.tasks.canceled.contains_key(&(task.borrow().raw() as usize))))
+        Ok(t.is_some_and(|task| rt.tasks.canceled.contains_key(&(task.borrow().addr()))))
     }
 }
 
@@ -915,7 +915,7 @@ pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {
 impl<'a> Ref<'a, Promise> {
     /// The promise's result task.
     pub fn task(self) -> Ref<'a> {
-        debug_assert!(!self.is_scalar() && unsafe { tag(self.raw()) } == PROMISE, "a promise");
+        debug_assert_eq!(self.object_kind(), ObjKind::Promise, "a promise");
         // SAFETY: a promise cell holds its result task for as long as it lives.
         unsafe { Ref::from_raw(*cell_val(self.raw())) }
     }
@@ -978,10 +978,8 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.Promise.result? (p : @&)`.
-    pub(crate) fn promise_result_opt(rt, _t: Erased, p: Ref) -> Obj {
-        let task = unsafe { *cell_val(p.raw()) };
-        inc(task);
-        o(task)
+    pub(crate) fn promise_result_opt(rt, _t: Erased, p: Ref<Promise>) -> Obj {
+        Ok(p.task().to_owned())
     }
 }
 crate::prim! {
