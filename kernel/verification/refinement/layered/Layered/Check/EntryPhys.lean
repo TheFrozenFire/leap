@@ -40,6 +40,97 @@ def readRecording (inp : parse.Input) : Result Bool :=
     if b2 then alloc.vec.Vec.is_empty alloc.alloc.Global inp.dependencies else Result.ok false
   else Result.ok false
 
+/-- The capacity a read with a size hint reserves before its lines (`parse.rs:574-581`). -/
+noncomputable def readReserve (inp : parse.Input) (size : Option U64) : Result parse.Input :=
+  match size with
+  | none => Result.ok inp
+  | some size1 => do
+    let i ← size1 / 54#u64
+    let r1 ← Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from i
+    let nodes ← lift (core.result.Result.unwrap_or r1 core.num.Usize.MAX)
+    let t ← term.Terms.reserve inp.t nodes
+    let v ← alloc.vec.Vec.reserve alloc.alloc.Global inp.exprs.dense nodes
+    let i1 ← nodes / 64#usize
+    let i2 ← lift (core.cmp.impls.OrdUsize.max i1 64#usize)
+    let v1 ← alloc.vec.Vec.reserve alloc.alloc.Global inp.names.dense i2
+    let e ← env.Environment.reserve_for_export inp.env nodes
+    Result.ok { inp with t, env := e, names := { inp.names with dense := v1 }, exprs := { inp.exprs with dense := v } }
+
+/-- `Environment::reserve_for_export` (`env.rs:335-347`) only reserves capacity: it keeps the declarations and the
+name tables, and clears the checking cache of a fresh environment. -/
+theorem reserve_for_export_frame (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
+    (h : env.Environment.reserve_for_export ev nodes = Result.ok ev') :
+    ev'.decls = ev.decls ∧ ev'.name_map = ev.name_map ∧ ev'.name_intern = ev.name_intern ∧ ev'.names = ev.names ∧
+      ev'.name_keys = ev.name_keys ∧ (ev'.checking_cache = ev.checking_cache ∨ ev'.checking_cache = none) := by
+  unfold env.Environment.reserve_for_export at h
+  obtain ⟨i, -, h1⟩ := bind_eq_ok h
+  split at h1
+  · cases Result.ok_injective h1
+    exact ⟨rfl, rfl, rfl, rfl, rfl, .inl rfl⟩
+  obtain ⟨m, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨i1, -, h3⟩ := bind_eq_ok h2
+  split at h3
+  · cases Result.ok_injective h3
+    exact ⟨rfl, rfl, rfl, rfl, rfl, .inl rfl⟩
+  obtain ⟨i2, -, h4⟩ := bind_eq_ok h3
+  obtain ⟨ne, -, h5⟩ := bind_eq_ok h4
+  obtain ⟨i3, -, h6⟩ := bind_eq_ok h5
+  obtain ⟨de, -, h7⟩ := bind_eq_ok h6
+  obtain ⟨a, ha, h8⟩ := bind_eq_ok h7
+  obtain ⟨a1, ha1, h9⟩ := bind_eq_ok h8
+  obtain ⟨m1, hm1, h10⟩ := bind_eq_ok h9
+  obtain ⟨⟨m2, nmb⟩, hnm, h11⟩ := bind_eq_ok h10
+  obtain ⟨m3, hm3, h12⟩ := bind_eq_ok h11
+  obtain ⟨⟨m4, dmb⟩, hdm, h13⟩ := bind_eq_ok h12
+  obtain ⟨m5, hm5, h14⟩ := bind_eq_ok h13
+  cases Result.ok_injective h14
+  cases arena_reserve_eq hArc ha
+  cases arena_reserve_eq hArc ha1
+  cases map_reserve_eq hm1
+  cases map_reserve_eq hm3
+  cases map_reserve_eq hm5
+  obtain ⟨hn2, hb2⟩ := name_map_mut_eq hnm
+  obtain ⟨hmap, hnames, hkeys, hint⟩ := hb2 m2
+  have hdec := name_map_mut_decls hnm m2
+  obtain ⟨hm4, hdecls, hcc, hnames', hmap', hkeys', hint'⟩ := decls_mut_back hdm m4
+  refine ⟨by rw [hdecls, hm4, hdec], by rw [hmap', hmap, hn2]; rfl, by rw [hint', hint], by rw [hnames', hnames],
+    by rw [hkeys', hkeys], .inr hcc⟩
+
+#print axioms reserve_for_export_frame
+
+/-- The reserve of a read only reserves capacity: the input keeps everything but the environment's checking cache
+and bookkeeping. -/
+theorem readReserve_frame (hArc : ArcGetMutLaw) {inp inp₁ : parse.Input} {size : Option U64}
+    (h : readReserve inp size = Result.ok inp₁) :
+    ∃ ev' : env.Environment, inp₁ = { inp with env := ev' } ∧ ev'.decls = inp.env.decls ∧
+      ev'.name_map = inp.env.name_map ∧ ev'.name_intern = inp.env.name_intern ∧ ev'.names = inp.env.names ∧
+      ev'.name_keys = inp.env.name_keys ∧
+      (ev'.checking_cache = inp.env.checking_cache ∨ ev'.checking_cache = none) := by
+  cases size with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨inp.env, rfl, rfl, rfl, rfl, rfl, rfl, .inl rfl⟩
+  | some size1 =>
+    unfold readReserve at h
+    iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨t, ht, h⟩ := bind_eq_ok h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+    obtain ⟨e, he, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold term.Terms.reserve at ht
+    obtain ⟨a, ha, ht⟩ := bind_eq_ok ht
+    obtain ⟨a1, ha1, ht⟩ := bind_eq_ok ht
+    cases Result.ok_injective ht
+    cases arena_reserve_eq hArc ha
+    cases arena_reserve_eq hArc ha1
+    cases vec_reserve_eq hv
+    cases vec_reserve_eq hv1
+    exact ⟨e, rfl, reserve_for_export_frame hArc he⟩
+
+#print axioms readReserve_frame
+
 /-- The tables an entry point keeps whatever the open mutual block: live ingest index maps, dependency recording
 off with an empty owner table, and a closed plain dependency table. -/
 def PhysCore (inp : parse.Input) : Prop :=

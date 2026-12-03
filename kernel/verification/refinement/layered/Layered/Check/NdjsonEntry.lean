@@ -22,12 +22,13 @@ lines `ingest::lines` feeds as `streamLines` says, with the premises of `read_so
 inductive EntryStep (streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)) :
     (parse.Input × M1Target) → (parse.Input × M1Target) → Type 1 where
   | typed {p₀ p₁ : parse.Input × M1Target} : M1EntryStep p₀ p₁ → EntryStep streamLines p₀ p₁
-  | read {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input} {input : T0} {T₀ T₂ : M1Target}
-      (hRead : parse.Input.read inst inp input none = Result.ok (.Ok (), out))
-      (hTr : ∀ (b : Bool) (doc : json.Document), json.Document.Insts.CoreDefaultDefault.default = Result.ok doc →
-        readRecording inp = Result.ok b →
+  | read {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input} {input : T0} {size : Option U64}
+      {T₀ T₂ : M1Target}
+      (hRead : parse.Input.read inst inp input size = Result.ok (.Ok (), out))
+      (hTr : ∀ (inp₁ : parse.Input) (b : Bool) (doc : json.Document), readReserve inp size = Result.ok inp₁ →
+        json.Document.Insts.CoreDefaultDefault.default = Result.ok doc → readRecording inp₁ = Result.ok b →
         ∃ (s : ReadState) (T₁ : M1Target),
-          ReadTrace inst 0 (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) T₀
+          ReadTrace inst 0 (0#u64, { inp₁ with defer_submit := true, recording_deps := b }, doc) T₀
             (streamLines inst input) s T₁ ∧ Nonempty (M1EntryStep (flushInput s.2.1, T₁) (out, T₂))) :
       EntryStep streamLines (inp, T₀) (out, T₂)
 
@@ -141,7 +142,9 @@ def metadata_read_step {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 →
         parse.Input.general_line { inp with defer_submit := true, recording_deps := b } doc true line' =
           Result.ok (.Ok (), s'.2.1, doc')) :
     EntryStep streamLines (inp, T) (out, T) := by
-  refine .read hRead (fun b doc hdoc hrec => ?_)
+  refine .read hRead (fun inp₁ b doc hres hdoc hrec => ?_)
+  unfold readReserve at hres
+  cases Result.ok_injective hres
   obtain ⟨n, len, b0, b1, b2, s', line', doc', hn, hcall, hgl⟩ := hMeta b doc hdoc hrec
   have htr : ReadTrace inst 0 (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) T (List.cons line List.nil) s' T :=
     .cons (.metadata hn hcall hgl) .nil
@@ -149,7 +152,9 @@ def metadata_read_step {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 →
     rcases general_line_accepted hgl with ⟨-, heq⟩ | ⟨h, -⟩
     · exact heq
     · cases h
-  obtain ⟨-, -, doc₀, b₀, c, c₁, c₂, hdoc₀, hrec₀, hl, -, hflush⟩ := read_ok hRead
+  obtain ⟨-, -, inp₀, doc₀, b₀, c, c₁, c₂, hres₀, hdoc₀, hrec₀, hl, -, hflush⟩ := read_ok hRead
+  unfold readReserve at hres₀
+  cases Result.ok_injective hres₀
   cases Result.ok_injective (hdoc₀.symm.trans hdoc)
   cases Result.ok_injective (hrec₀.symm.trans hrec)
   obtain ⟨s'', hrun, -, hc₁, -⟩ := hLaw inst input _ c c₁ c₂ hl
