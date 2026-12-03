@@ -4307,17 +4307,18 @@ impl<C: Core> Elab<C> {
     /// starts from `eq_self` and `iff_self`) and the arguments: lemmas (`←` reversed), definitions to
     /// unfold, simp sets, hypotheses (`*`), erasures (`-x`).
     pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, kind: super::simp_args::SimpKind, goals: &[u32]) -> R<SimpCtx> {
-        Ok(self.mk_simp_context(config, only, args, kind, goals)?.ctx)
+        let simp = self.m.n("simp");
+        Ok(self.mk_simp_context(config, only, args, kind, simp, goals)?.ctx)
     }
 
-    /// Lean's `mkSimpContext`: the base simp set (`@[simp]` unless `only`, which starts from `eq_self` and `iff_self`)
+    /// Lean's `mkSimpContext`: the base simp set (`set` unless `only`, which starts from `eq_self` and `iff_self`)
     /// with the scope's erasures, the arguments (`elabSimpArgs`; `simp_all` erases hypotheses and ignores `*`), and the
     /// Lean simprocs of the call.
-    fn mk_simp_context(&mut self, config: &Syntax, only: bool, args: &Syntax, kind: super::simp_args::SimpKind, goals: &[u32])
-        -> R<super::simp_args::MkSimpContextResult> {
+    pub(super) fn mk_simp_context(&mut self, config: &Syntax, only: bool, args: &Syntax, kind: super::simp_args::SimpKind,
+        set: Name, goals: &[u32]) -> R<super::simp_args::MkSimpContextResult> {
         use super::simp_args::SimpKind;
         let (cfg, user_config) = self.elab_simp_config(config, goals, kind)?;
-        let base = (!only).then(|| self.m.n("simp"));
+        let base = (!only).then_some(set);
         let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.base = base;
         ctx.only_base = only;
@@ -4966,7 +4967,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_simp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
+        let simp = self.m.n("simp");
+        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, simp, goals)?;
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp? instead of simp");
         }
@@ -5237,7 +5239,8 @@ impl<C: Core> Elab<C> {
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `simp_all` does not support the `discharger` option");
         }
-        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::SimpAll, goals)?;
+        let simp = self.m.n("simp");
+        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::SimpAll, simp, goals)?;
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp_all? instead of simp_all");
         }
