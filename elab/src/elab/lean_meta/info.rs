@@ -657,12 +657,12 @@ impl Conv {
                 let expected = self.opt_term(rt, *expected)?;
                 call(rt, f.dot_completion, &[stx as u64, name as u64, lctx as u64, expected as u64])
             }
-            Info::IdCompletion { stx, id, lctx, expected } => {
+            Info::IdCompletion { stx, id, dangling, lctx, expected } => {
                 let stx = self.syntax(rt, stx);
                 let id = syntax::lean_name(&mut rt.host, *id);
                 let lctx = self.lctx(rt, *lctx)?;
                 let expected = self.opt_term(rt, *expected)?;
-                call(rt, f.id_completion, &[stx as u64, id as u64, lctx as u64, expected as u64])
+                call(rt, f.id_completion, &[stx as u64, id as u64, u64::from(*dangling), lctx as u64, expected as u64])
             }
             Info::EndSectionCompletion { stx, id, dangling, scopes } => {
                 let stx = self.syntax(rt, stx);

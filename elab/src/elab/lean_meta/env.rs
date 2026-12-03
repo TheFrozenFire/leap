@@ -4113,6 +4113,21 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<O
     }
 }
 
+/// Where module `module`'s imports define function `f`, which compiled code of the module may call: the import whose
+/// compiled code it is, as `getModuleIdxFor?` answers ([`module_idx_of`]: the holder of a declaration, the module
+/// whose IR declares a function a compiler made), and whether the module's environment has IR of `f`
+/// (`IR.findInterpDecl`); none when no import has `f`.
+pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R<Option<(Name, bool)>> {
+    let n = lean_name(&mut rt.host, f);
+    let Some(p) = module_idx_of(rt, module, n, f)? else { return Ok(None) };
+    let Some(definer) = rt.host.exts.headers[&module.0].by_native_module.iter().find_map(|(&m, &k)| (k == p).then_some(m))
+    else { return Ok(None) };
+    let env = environment(rt, module)?.into_obj();
+    let name = super::syntax::lean_name_owned(&mut rt.host, f);
+    let decl = lean_rt::calls::find_ir_decl(rt, env, name)?;
+    Ok(Some((definer, decl.borrow().get().is_some())))
+}
+
 /// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no
 /// image declares.
 pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
@@ -4830,7 +4845,43 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
     Ok(out)
 }
 
+/// The index of Lean's `auxLemmasExt`.
+fn aux_lemmas_ext_index<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
+    let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[])? as O);
+    Ok(ext_idx(ext.0))
+}
+
+/// `auxLemmasExt`'s module state at the start of a forked proof body ([`crate::elab::Elab::aux_lemma_cache_mark`]).
+pub(crate) struct AuxLemmaMark {
+    index: usize,
+    state: Option<State>,
+}
+
 impl<C: Core> crate::elab::Elab<C> {
+    /// The module's `auxLemmasExt` state as a forked proof body starts, which the body's end restores
+    /// ([`Self::restore_aux_lemma_cache`]).
+    pub(in crate::elab) fn aux_lemma_cache_mark(&mut self) -> Option<AuxLemmaMark> {
+        if !super::Meta::<C>::loaded() { return None; }
+        let mut meta = super::Meta::enter(self)?;
+        let rt = &mut meta.rt;
+        let index = aux_lemmas_ext_index(rt).unwrap_or_else(|e| panic!("meta layer: auxLemmasExt: {e:?}"));
+        Some(AuxLemmaMark { index, state: rt.host.exts.base.get(&index).cloned() })
+    }
+    /// Lean's `auxLemmasExt` as it was at `mark`: what Lean code added to it in a forked proof body stays on the
+    /// body's branch (`asyncMode := .local`), as the native elaborator's own auxiliary lemmas do.
+    pub(in crate::elab) fn restore_aux_lemma_cache(&mut self, mark: AuxLemmaMark) {
+        let Some(mut meta) = super::Meta::enter(self) else { return };
+        let rt = &mut meta.rt;
+        let result = match mark.state {
+            Some(state) => install_state(rt, mark.index, state, "proof branch").map(drop),
+            None => {
+                rt.host.exts.base.remove(&mark.index);
+                Ok(())
+            }
+        };
+        drop(meta);
+        result.unwrap_or_else(|e| panic!("meta layer: restoring auxLemmasExt: {e:?}"))
+    }
     /// Enter the auxiliary lemma `name` the native elaborator made into the `auxLemmasExt` of the environment Lean
     /// code sees (the caller's in a Lean callback), so that Lean's `mkAuxLemma` finds it as it finds its own.
     pub(in crate::elab) fn share_aux_lemma(&mut self, name: Name, lparams: &[Name], ty: crate::expr::Expr, private: bool, defeq: bool) {
@@ -4843,8 +4894,7 @@ impl<C: Core> crate::elab::Elab<C> {
                 Some(cell) => State::retain(unsafe { ctor_get(*cell_val(cell), 0) }),
                 None => environment(rt, module)?,
             };
-            let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[])? as O);
-            let idx = ext_idx(ext.0);
+            let idx = aux_lemmas_ext_index(rt)?;
             let f = super::fun(rt, "Leap.addCachedAuxLemma");
             // `lean_name` lends a name the host keeps.
             let n = lean_name(&mut rt.host, name);

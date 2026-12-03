@@ -2840,9 +2840,10 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
-    for &(r, ref val) in &saved.refs {
-        inc(val.0);
-        let _ = lean_rt::prims::sys::ref_set(rt, r, val.0);
+    // A native restore replaces the references' values: Lean code has taken none of them (`ref_set`'s protocol on a
+    // shared reference), so each is swapped whole, its previous value released.
+    for (r, val) in &saved.refs {
+        let _ = lean_rt::prims::sys::swap_ref(rt, *r, val.clone().into_obj());
     }
 }
 
@@ -3074,8 +3075,9 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
     let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
     let ir_view = ir_root.unwrap_or(parts[2]);
-    stock.compiled = ir_view.entries().iter()
-        .any(|pair| lean_rt::name::name_string(pair.fst().raw()) == "Lean.IR.declMapExt" && pair.snd().len() > 0);
+    let current = rt.elab().module;
+    let env = env::environment(rt, current).map_err(|t| t.0)?;
+    stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, ir_root) = (env::State(entries_root), env::State(ir_root));
@@ -3083,6 +3085,14 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let entries = compact_entries(rt, name, entries_root.0)?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.0)?;
     Ok((stock, ExportedRegions { entries, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
+}
+
+/// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
+/// import whose compiled code it is and whether the module's environment has IR of it; none when no import has it.
+pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, bool)>, String> {
+    let module = e.module;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
