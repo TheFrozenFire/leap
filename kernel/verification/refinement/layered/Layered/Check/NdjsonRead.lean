@@ -666,4 +666,97 @@ theorem ConstDecl.facts {inp : parse.Input} {v : json.Value} {d : env.Decl} {val
 
 #print axioms ConstDecl.facts
 
+/-- The members of the open mutual block have closed types and values over the input's terms. -/
+def CliqueOK (inp : parse.Input) : Prop :=
+  ∀ m ∈ cliqueDefs inp.clique, TermClosed inp.t m.signature.ty ∧ TermClosed inp.t m.value
+
+theorem RowsIn.foldl {a : verified_arena.Arena expr_ast.Node} :
+    ∀ (L : List (env.Decl × U32)) (rows : U32 → Option env.Decl), RowsIn a rows →
+      (∀ q ∈ L, (∃ raw, RawTermDenotes (arenaCell a) q.1.ty raw) ∧
+        (∀ val hints, q.1.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell a) val raw) ∧
+        ∀ np ni nm nmin rules k ind, q.1.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+          ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) →
+      RowsIn a (L.foldl (fun r q => Function.update r q.1.name (some q.1)) rows)
+  | [], _, h, _ => h
+  | q :: L, rows, h, hL => by
+    simp only [List.foldl_cons]
+    obtain ⟨h1, h2, h3⟩ := hL q List.mem_cons_self
+    exact RowsIn.foldl L _ (h.update h1 h2 h3) fun q' hq' => hL q' (List.mem_cons_of_mem _ hq')
+
+theorem TermClosed.decodes {t : term.Terms} {e : U32} (h : TermClosed t e) :
+    ∃ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw :=
+  let ⟨raw, hr, _⟩ := h; ⟨raw, hr⟩
+
+/-- A constant record (`parse.rs:1141-1205`) leaves what its commit reads, and the open mutual block stays
+closed over the terms: an installed declaration; a member collected into the block; or the block completed
+and installed as uninterpreted rows. -/
+theorem constantArm_post (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {v : json.Value}
+    {rows : U32 → Option env.Decl} (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
+    (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hcq : CliqueOK inp) (h : ConstantArm inp inp' v) : ArmPost inp inp' ∧ CliqueOK inp' := by
+  have hp0 := hp
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp0
+  have hV := hloc.visible
+  rcases h with ⟨d, value, thm, hcd, hdecl⟩ | ⟨d, all, safety, hb, ⟨wa, x, hints, hk, hx⟩, hcm⟩
+  · obtain ⟨hty, hnamed, hKind, hval⟩ := ConstDecl.facts hT hV hnt hcd
+    have hpost := ReadPhys.declaration hbv hp hlive hkn hloc hdc hdefer hjobs hKind hnamed hty.decodes
+      (fun x hx => (hval x hx).decodes) hdecl
+    refine ⟨hpost.armPost hp hty.decodes (fun val hints hk => ?_) (fun np ni nm nmin rules k ind hk => ?_), ?_⟩
+    · rcases hKind with hA | ⟨x, hints', hD, hvx⟩ | hO
+      · rw [hA] at hk; cases hk
+      · rw [hD] at hk; cases hk; exact (hval _ hvx).decodes
+      · rw [hO] at hk; cases hk
+    · rcases hKind with hA | ⟨x, hints', hD, hvx⟩ | hO <;> rw [‹d.kind = _›] at hk <;> cases hk
+    · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hxN, -, -, hmaps⟩ := hpost
+      intro m hm
+      rw [hmaps.2.2.2] at hm
+      exact ⟨termClosed_mono (hcq m hm).1 hxN, termClosed_mono (hcq m hm).2 hxN⟩
+  · obtain ⟨hty, -⟩ := BaseDeclOf.basics hT hV hnt hb
+    have hxc := expr_ok hT hx
+    obtain ⟨defs, value, hints', hk', hdefs, hcases⟩ := clique_member_ok hcm
+    rw [hk] at hk'
+    obtain ⟨rfl, rfl⟩ := env.Kind.Definition.inj hk'
+    have hdefsOK : ∀ m ∈ defs.val, TermClosed inp.t m.signature.ty ∧ TermClosed inp.t m.value := by
+      intro m hm
+      rw [hdefs, List.mem_append, List.mem_singleton] at hm
+      rcases hm with hm | rfl
+      · exact hcq m hm
+      · exact ⟨hty, hxc⟩
+    rcases hcases with ⟨cl, hcl, rfl⟩ | ⟨sf, -, hmb⟩
+    · refine ⟨⟨rows, hok, hlw, hinst, hnt, hE, ⟨rfl, rfl, rfl⟩, ArenaExtends.refl _, ArenaExtends.refl _,
+        ArenaExtends.refl _, hE.rowsIn, hdc, id, hlive, hkn, hloc, hdefer⟩, ?_⟩
+      intro m hm
+      simp only [cliqueDefs, hcl] at hm
+      exact hdefsOK m hm
+    · have hfr := mutual_definition_block_frame (inp := { inp with clique := none }) (ctx := inp.context) hok hE hmb
+      obtain ⟨u, p, decls, -, -, hF, -, -, -, hE2, hnm, hmap, hkeys, hint⟩ :=
+        mutual_definition_block_ok (inp := { inp with clique := none }) (ctx := inp.context) hok hE hmb
+      have hdc2 := mutual_definition_block_depClosed (inp := { inp with clique := none }) (ctx := inp.context) hok hE hdc hmb
+      have ht : inp'.t = inp.t := by rw [hfr]
+      have hctx : inp'.context = inp.context := by rw [hfr]
+      refine ⟨⟨_, by rw [ht]; exact hok, by rw [ht]; exact hlw, by rw [ht]; exact hinst,
+        hnt.congr hnm hmap hkeys hint, by rw [hctx]; exact hE2, by rw [hfr]; exact ⟨rfl, rfl, rfl⟩,
+        by rw [ht]; exact ArenaExtends.refl _, by rw [ht]; exact ArenaExtends.refl _,
+        by rw [hkeys]; exact ArenaExtends.refl _,
+        RowsIn.foldl _ _ hE.rowsIn (fun q hq => ?_), hdc2,
+        fun hm u hu => hm u (by rw [hfr] at hu; exact hu),
+        by rw [hctx]; exact hlive, fun slot text hs => ?_, by unfold NoLocalViews; rw [hfr]; exact hloc,
+        by rw [hfr]; exact hdefer⟩, fun m hm => ?_⟩
+      · obtain ⟨m, hm, hn, -, hqty, hqk, -⟩ := forall₂_left_exists hF.flip q hq
+        obtain ⟨hmty, hmv⟩ := hdefsOK m hm
+        refine ⟨by rw [hqty]; exact hmty.decodes, fun val hints hk => ?_, fun np ni nm nmin rules k ind hk => ?_⟩
+        · rw [hqk] at hk
+          cases hk
+          exact hmv.decodes
+        · rw [hqk] at hk
+          cases hk
+      · rw [hctx] at hs ⊢
+        rw [resolve_dead inp.env inp'.env inp.context text hlive]
+        exact hkn slot text hs
+      · rw [hfr] at hm
+        simp [cliqueDefs] at hm
+
+#print axioms constantArm_post
+
 end Layered.Check
