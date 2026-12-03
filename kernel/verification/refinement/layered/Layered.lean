@@ -39,6 +39,7 @@ import Layered.Check.NdjsonDeps
 import Layered.Check.NdjsonFastLine
 import Layered.Check.NdjsonFootprint
 import Layered.Check.NdjsonInductive
+import Layered.Check.NdjsonInstall
 import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTables
 import Layered.Check.NestedRestore
