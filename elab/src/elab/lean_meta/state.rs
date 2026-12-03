@@ -585,6 +585,11 @@ impl<C: Core> Sync<C> {
     }
 }
 
+/// A natural number read through a view, as a machine integer, or the trap `message` when it is too large.
+fn nat_of<T: TryFrom<u64>>(n: Ref<'_, lean_rt::view::Nat>, message: &str) -> R<T> {
+    n.to_machine().ok_or_else(|| lean_rt::interp::Trap(message.into()))
+}
+
 /// Whether Lean code holds the context `obj` besides the version's reference.
 pub(super) fn held(obj: O) -> bool {
     !is_scalar(obj) && unsafe { ref_count(obj) != 1 }
@@ -1002,8 +1007,8 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
     m.set_depth(Obj::<lean_rt::view::Nat>::of_u64(ctx.depth as u64));
     let mut m = m.into_obj();
     let (mut counter, mut lcounter) = (
-        super::nat(m.borrow().mvar_counter().raw(), "metavariable index out of range")?,
-        super::nat(m.borrow().lmvar_counter().raw(), "metavariable index out of range")?,
+        nat_of(m.borrow().mvar_counter(), "metavariable index out of range")?,
+        nat_of(m.borrow().lmvar_counter(), "metavariable index out of range")?,
     );
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::lmvar_name(&mut rt.host, i);
@@ -1137,7 +1142,7 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
 fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>) -> R<(Obj<lean::MetavarContext>, usize)> {
     let before = rt.host.sync.depth;
     let depth = rt.elab().m.mctx_depth() as usize;
-    let current: u32 = super::nat(m.borrow().depth().raw(), "metavariable depth out of range")?;
+    let current: u32 = nat_of(m.borrow().depth(), "metavariable depth out of range")?;
     let current = current as usize;
     if current >= depth {
         rt.host.sync.depth = depth;
@@ -1165,8 +1170,8 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let Some(last) = sync.callbacks.newest(&el.m) else { return initial(rt, roots) };
     let last_ctx = last.context();
     let (exprs, levels) = (
-        super::nat(last_ctx.mvar_counter().raw(), "metavariable index out of range")?,
-        super::nat(last_ctx.lmvar_counter().raw(), "metavariable index out of range")?,
+        nat_of(last_ctx.mvar_counter(), "metavariable index out of range")?,
+        nat_of(last_ctx.lmvar_counter(), "metavariable index out of range")?,
     );
     let last = last.retained();
     let depth = last.depth;
@@ -1294,7 +1299,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<Obj<lean:
 pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::MetavarContext>> {
     // Each saved base has an identity of its own, even at depth zero with both counters zero.
     let m = empty_context(rt)?.into_mut().into_obj();
-    let depth: u32 = super::nat(m.borrow().depth().raw(), "metavariable depth out of range")?;
+    let depth: u32 = nat_of(m.borrow().depth(), "metavariable depth out of range")?;
     let depth = depth as usize;
     rt.host.sync.depth = depth;
     let n = rt.elab().m.num_mvars();
@@ -2039,7 +2044,7 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
 fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ref<lean::MetavarContext>) -> R<()> {
     let top = rt.host.sync.versions.last().expect("synchronized context");
     let (open, lmvars, lopen, llog, declared) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.declared.clone());
-    let depth: u32 = super::nat(c.depth().raw(), "metavariable depth out of range")?;
+    let depth: u32 = nat_of(c.depth(), "metavariable depth out of range")?;
     let depth = depth as usize;
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
@@ -2072,8 +2077,8 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
         m
     } else {
         let last = sync.versions.last().expect("synchronized context").context();
-        let counter = super::nat::<usize>(m.borrow().mvar_counter().raw(), "metavariable index out of range")?.max(super::nat(last.mvar_counter().raw(), "metavariable index out of range")?);
-        let lcounter = super::nat::<usize>(m.borrow().lmvar_counter().raw(), "metavariable index out of range")?.max(super::nat(last.lmvar_counter().raw(), "metavariable index out of range")?);
+        let counter = nat_of::<usize>(m.borrow().mvar_counter(), "metavariable index out of range")?.max(nat_of(last.mvar_counter(), "metavariable index out of range")?);
+        let lcounter = nat_of::<usize>(m.borrow().lmvar_counter(), "metavariable index out of range")?.max(nat_of(last.lmvar_counter(), "metavariable index out of range")?);
         let (el, sync) = rt.host.elab_and_sync();
         with_counters(m, sync.expr_indices.reserve(exprs, counter, |i| el.m.undone_mvar(i)),
             sync.level_indices.reserve(levels, lcounter, |i| el.m.undone_lmvar(i)))
@@ -2168,8 +2173,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     }
     let mut m = m;
     let (mut counter, mut lcounter) = (
-        super::nat(m.borrow().mvar_counter().raw(), "metavariable index out of range")?,
-        super::nat(m.borrow().lmvar_counter().raw(), "metavariable index out of range")?,
+        nat_of(m.borrow().mvar_counter(), "metavariable index out of range")?,
+        nat_of(m.borrow().lmvar_counter(), "metavariable index out of range")?,
     );
     for &i in &decls {
         let index = rt.host.sync.expr_indices.declare(i, &mut counter);

@@ -5,6 +5,8 @@ use crate::elab::log::{Message, MessageLog, Severity};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
 use std::rc::{Rc, Weak};
+use lean_rt::view::Nat;
+use lean_rt::views as lean;
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Functions {
@@ -744,101 +746,84 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
 fn render<C: Core>(
     rt: &mut Rt<MetaHost<C>>, message: O, environment: &Rc<LiveEnvironment>, reported: bool,
 ) -> RuntimeResult<Rc<Message>> {
-    let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64])?;
-    let result = env::State(parts as O);
+    // SAFETY: the caller lends a `Message`.
+    let msg: Ref<'_, lean::BaseMessage<lean::MessageData>> = unsafe { Ref::from_raw(message).cast() };
+    let parts = lean_rt::calls::message_parts(rt, msg.to_owned())?;
     // `(severity, line, column, end position?, error name?, isSilent)`.
-    let (severity, line, column, end, name, silent) = unsafe {
-        let nat = |o| super::nat(o, "message position out of range");
-        let rest = ctor_get(result.0, 1);
-        let (line, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (column, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (end, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (name, silent) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let end = if is_scalar(end) { None } else {
-            let p = ctor_get(end, 0);
-            Some((nat(ctor_get(p, 0))?, nat(ctor_get(p, 1))?))
-        };
-        let name = (!is_scalar(name)).then(|| str_ref(ctor_get(name, 0)).to_owned());
-        (super::nat::<u8>(ctor_get(result.0, 0), "invalid MessageSeverity")?, nat(line)?, nat(column)?, end, name, unbx(silent) != 0)
-    };
-    let severity = match severity {
-        0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
+    let nat = |n: Ref<'_, Nat>| n.to_machine().ok_or_else(|| Trap("message position out of range".into()));
+    let parts = parts.borrow();
+    let (severity, rest) = (parts.fst(), parts.snd());
+    let (line, rest) = (nat(rest.fst())?, rest.snd());
+    let (column, rest) = (nat(rest.fst())?, rest.snd());
+    let end = match rest.fst().get() { Some(p) => Some((nat(p.fst())?, nat(p.snd())?)), None => None };
+    let rest = rest.snd();
+    let name = rest.fst().get().map(|n| n.as_str().to_owned());
+    let silent = rest.snd().erase().unbox() != 0;
+    let severity = match severity.small() {
+        Some(0) => Severity::Information, Some(1) => Severity::Warning, Some(2) => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
-    let flags = unsafe { extract_message_flags(message) };
+    let flags = extract_message_flags(msg);
     let lean = Some(LeanMessage { message: env::State::retain(message), environment: Some(environment.clone()).into() });
     Ok(Rc::new(Message { severity, line, column, end, name, silent, flags, text: Default::default(), lean, reported }))
 }
 
-/// Compare a Lean `Name` object against dot-separated string components (outermost first).
-unsafe fn lean_name_matches(mut o: O, parts: &[&str]) -> bool {
+/// Whether a Lean `Name` is the dot-separated string components `parts` (outermost first).
+fn lean_name_matches(mut n: Ref<'_, lean::Name>, parts: &[&str]) -> bool {
     for &part in parts.iter().rev() {
-        if is_scalar(o) || unsafe { tag(o) } != 1 {
+        let lean::NameView::Str(x) = n.view() else { return false };
+        if x.str().as_str() != part {
             return false;
         }
-        let s = unsafe { str_ref(ctor_get(o, 1)) };
-        if s != part {
-            return false;
-        }
-        o = unsafe { ctor_get(o, 0) };
+        n = x.pre();
     }
-    is_scalar(o)
+    n.is_scalar()
 }
 
 /// Extract `keepFullRange` and `MessageData` diagnostic tags (`Tactic.unsolvedGoals`,
 /// `goalsAccomplished`, `Lean.Linter.deprecatedAttr`, `linter.unusedVariables`) from a `Lean.Message`.
-unsafe fn extract_message_flags(message: O) -> crate::elab::log::MessageFlags {
+fn extract_message_flags(message: Ref<'_, lean::BaseMessage<lean::MessageData>>) -> crate::elab::log::MessageFlags {
     use crate::elab::log::MessageFlags;
-    if is_scalar(message) {
-        return MessageFlags::default();
-    }
-    let keep_full_range = unsafe { *(ctor_scalar(message, 5, 0) as *const u8) != 0 };
-    let mut flags = MessageFlags { keep_full_range, ..Default::default() };
-    let mut stack = vec![unsafe { ctor_get(message, 4) }];
+    use lean::MessageDataView as D;
+    let mut flags = MessageFlags { keep_full_range: message.keep_full_range(), ..Default::default() };
+    let mut stack = vec![message.data()];
     let mut steps = 0usize;
     while let Some(node) = stack.pop() {
-        if is_scalar(node) || steps >= 4096 {
+        if steps >= 4096 {
             continue;
         }
         steps += 1;
-        match unsafe { tag(node) } {
-            // ofWidget(wi, d), withContext(ctx, d), withNamingContext(nctx, d), nest(n, d), ofOriginatingSyntax(stx, d)
-            2 | 3 | 4 | 5 | 11 => stack.push(unsafe { ctor_get(node, 1) }),
-            // group(d)
-            6 => stack.push(unsafe { ctor_get(node, 0) }),
-            // compose(d1, d2)
-            7 => {
-                stack.push(unsafe { ctor_get(node, 1) });
-                stack.push(unsafe { ctor_get(node, 0) });
+        match node.view() {
+            D::OfWidget(d) => stack.push(d.field1()),
+            D::WithContext(d) => stack.push(d.field1()),
+            D::WithNamingContext(d) => stack.push(d.field1()),
+            D::Nest(d) => stack.push(d.field1()),
+            D::OfOriginatingSyntax(d) => stack.push(d.field1()),
+            D::Group(d) => stack.push(d.field0()),
+            D::Compose(d) => {
+                stack.push(d.field1());
+                stack.push(d.field0());
             }
-            // tagged(name, d)
-            8 => {
-                let name = unsafe { ctor_get(node, 0) };
-                if unsafe { lean_name_matches(name, &["Tactic", "unsolvedGoals"]) } {
+            D::Tagged(d) => {
+                let name = d.field0();
+                if lean_name_matches(name, &["Tactic", "unsolvedGoals"]) {
                     flags.unsolved_goals = true;
-                } else if unsafe { lean_name_matches(name, &["goalsAccomplished"]) } {
+                } else if lean_name_matches(name, &["goalsAccomplished"]) {
                     flags.goals_accomplished = true;
-                } else if unsafe { lean_name_matches(name, &["Lean", "Linter", "deprecatedAttr"]) } {
+                } else if lean_name_matches(name, &["Lean", "Linter", "deprecatedAttr"]) {
                     flags.deprecated = true;
-                } else if unsafe { lean_name_matches(name, &["linter", "unusedVariables"]) } {
+                } else if lean_name_matches(name, &["linter", "unusedVariables"]) {
                     flags.unused_variable = true;
-                } else if unsafe { lean_name_matches(name, &["hasSorry"]) } {
+                } else if lean_name_matches(name, &["hasSorry"]) {
                     flags.has_sorry = true;
                 }
-                stack.push(unsafe { ctor_get(node, 1) });
+                stack.push(d.field1());
             }
-            // trace(data, header, children)
-            9 => {
-                stack.push(unsafe { ctor_get(node, 1) });
-                let children = unsafe { ctor_get(node, 2) };
-                if !is_scalar(children) {
-                    let n = unsafe { array_size(children) };
-                    for i in 0..n {
-                        stack.push(unsafe { array_get(children, i) });
-                    }
-                }
+            D::Trace(d) => {
+                stack.push(d.msg());
+                stack.extend(d.children().iter());
             }
-            _ => {}
+            D::OfFormatWithInfos(_) | D::OfGoal(_) | D::OfLazy(_) => {}
         }
     }
     flags
