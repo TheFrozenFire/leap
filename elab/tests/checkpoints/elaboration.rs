@@ -511,6 +511,12 @@ fn private_sparse_cases_on_cache_privacy() {
     check_project(&[("CompPoly", include_str!("../fixtures/private_sparse_cases_on_module.lean"))]);
 }
 
+/// `ident.` and `(term).` (`Term.completion`, `Term.pipeCompletion`): the missing field's error, as stock reports it.
+#[test]
+fn dangling_dot_completion() {
+    check_project(&[("CompPoly", include_str!("../fixtures/dangling_dot_completion.lean"))]);
+}
+
 /// `warn.classDefReducibility` is reported at the declaration's whole command, doc comment and modifiers included, or
 /// at the `mutual` block, as `elabMutualDef` logs it.
 #[test]

@@ -27,8 +27,11 @@ pub struct StockModule {
     pub visibility: serde_json::Value,
     pub wf: Vec<(Name, WfEqnInfo)>,
     pub structural: Vec<(Name, StructuralEqnInfo)>,
-    /// Whether it has compiled code (IR declarations).
-    pub compiled: bool,
+    /// The functions its compiled code (its IR declarations) calls, its own among them.
+    pub ir_uses: Vec<Name>,
+    /// The constants and functions its compiler data names ([`compiler_uses`]), its own among them: those of its exported
+    /// LCNF bodies and specialisations, and those of its specialisation cache's keys.
+    pub compiler_uses: (Vec<Name>, Vec<Name>),
 }
 
 /// A count the kernel bounds: a small natural number below 2^32.
@@ -42,6 +45,31 @@ fn names<C: Core>(h: &mut H<C>, l: Ref<List<lean::Name>>) -> Vec<Name> {
 
 fn name_array<C: Core>(h: &mut H<C>, a: Ref<Array<lean::Name>>) -> Vec<Name> {
     a.iter().map(|n| native_name_ref(h, n)).collect()
+}
+
+/// The functions the IR declarations of a stock module call, from its IR data `ir` (its `.ir`'s `ModuleData`, or its
+/// private part's outside the module system), its own among them: LeapMeta's `irUses` of each (`IR.collectUsedDecls`)
+/// in the lane's environment `env`, which serves the lookup of initializers only.
+pub(crate) fn ir_uses<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<Name>> {
+    let decl_map = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, "Lean.IR.declMapExt");
+    let mut seen = FxHashSet::default();
+    let mut uses = Vec::new();
+    for pair in ir.entries().iter() {
+        if native_name_ref(&mut rt.host, pair.fst()) != decl_map { continue; }
+        for d in pair.snd().iter() {
+            let called = lean_rt::calls::ir_uses(rt, env, d.to_owned())?;
+            uses.extend(name_array(&mut rt.host, called.borrow()).into_iter().filter(|&n| seen.insert(n)));
+        }
+    }
+    Ok(uses)
+}
+/// The constants and functions a stock module's compiler data names, from its private part's data `d`: LeapMeta's
+/// `stockCompilerUses`, those of its exported LCNF bodies (which an importer's compilation inlines) and its
+/// specialisations, and those of its specialisation cache's keys (which an importer's specialisation matches).
+pub(crate) fn compiler_uses<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<(Vec<Name>, Vec<Name>)> {
+    let uses = lean_rt::calls::stock_compiler_uses(rt, d)?;
+    let uses = uses.borrow();
+    Ok((name_array(&mut rt.host, uses.fst()), name_array(&mut rt.host, uses.snd())))
 }
 
 fn expr<C: Core>(h: &mut H<C>, e: Ref<lean::Expr>) -> Result<crate::expr::Expr, String> {
@@ -223,7 +251,7 @@ pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, modu
     } else {
         serde_json::json!({"module": false})
     };
-    Ok(StockModule { consts, parser, visibility, wf, structural, compiled: false })
+    Ok(StockModule { consts, parser, visibility, wf, structural, ir_uses: Vec::new(), compiler_uses: (Vec::new(), Vec::new()) })
 }
 
 /// `consts` in an order the kernel admits them in: each unit after the module's own constants its members mention,
