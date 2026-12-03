@@ -541,6 +541,12 @@ fn build_with(
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
+        // A lanes build's zygote reads its dependencies' parser entries once, for every lane it forks to share.
+        if lanes.is_some() {
+            let mut modules: Vec<&String> = cx.export.modules.keys().collect();
+            modules.sort_unstable();
+            for m in modules { cx.ps.compile_module(&mut src, &cx.export, m); }
+        }
     }
     if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, cx.ps);

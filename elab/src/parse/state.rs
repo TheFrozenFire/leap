@@ -172,6 +172,20 @@ impl Export {
             }
         }
     }
+    /// The modules every importer of module `m` sees before it: those `m` imports publicly, and theirs, transitively.
+    pub fn public_closure(&self, m: &str) -> Vec<&str> {
+        let graph = &self.graph;
+        let Some(&root) = graph.index.get(m) else { return Vec::new() };
+        let mut seen = vec![false; graph.nodes.len()];
+        let mut stack: Vec<usize> = graph.nodes[root].imports.iter().filter(|e| e.exported).map(|e| e.module).collect();
+        let mut out = Vec::new();
+        while let Some(i) = stack.pop() {
+            if std::mem::replace(&mut seen[i], true) { continue; }
+            out.push(graph.nodes[i].name.as_str());
+            stack.extend(graph.nodes[i].imports.iter().filter(|e| e.exported).map(|e| e.module));
+        }
+        out
+    }
     /// Visible sources of parser entries, in Lean's postorder. Both traversals include empty modules:
     /// their exports decide visibility and their private imports can decide the order of two visible sources.
     pub fn parser_sources<'s>(&'s self, imports: &'s [Import]) -> Vec<&'s str> {
