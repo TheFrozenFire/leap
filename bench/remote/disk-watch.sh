@@ -58,6 +58,14 @@ for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; worker_vms; cat "$IDL
   read -r free used cores < <(vm_ssh_for 30 "$id" 'echo $(df -BG --output=avail,used /home/agent | tail -1 | tr -d G) $(nproc)' 2>/dev/null) || continue
   [[ $free =~ ^[0-9]+$ && $used =~ ^[0-9]+$ ]] || continue
   [ "$free" -lt "$LOW" ] || { [ "$cores" -le 8 ] && [ "$used" -gt "$LARGE_USED" ]; } || continue
+  # The synced dependency sets gather separate copies of identical files (each sync leaves the files a VM has, and
+  # the host's sets share theirs by hard links): they are linked again first, jobs running or not (read-only shared
+  # data, replaced atomically), and the freed blocks given back (a large VM's disk counts what it ever allocated).
+  if read -r free used < <(vm_ssh_for 1500 "$id" 'hardlink -c -q /home/agent/code/leap-scratch/deps > /dev/null 2>&1
+      sudo -n fstrim / > /dev/null 2>&1; echo $(df -BG --output=avail,used /home/agent | tail -1 | tr -d G)' 2>/dev/null) &&
+      [[ $free =~ ^[0-9]+$ && $used =~ ^[0-9]+$ ]]; then
+    [ "$free" -lt "$LOW" ] || { [ "$cores" -le 8 ] && [ "$used" -gt "$LARGE_USED" ]; } || continue
+  fi
   cleared=
   if cleared=$(between_jobs "$id" clear_caches "$id" 2> /dev/null); then
     free=$(vm_ssh_for 30 "$id" 'df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9' 2>/dev/null || echo "$free")
