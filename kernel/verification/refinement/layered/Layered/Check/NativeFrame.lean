@@ -1,3 +1,4 @@
+import Layered.Check.MinorPremise
 import Layered.Check.QuotientDeclare
 
 /-!
@@ -111,5 +112,336 @@ theorem level_frame (t' : term.Terms) (hwL' : InMemoryArenaWF t'.u.levels) :
         exact ⟨hact2, hrep2⟩
 
 #print axioms level_frame
+
+/-- `Environment::same_name` and `native::same_name_modulo_copy`, named apart for their replays. -/
+noncomputable def sameNameReplay := env.Environment.same_name
+noncomputable def smcReplay := native.same_name_modulo_copy
+
+/-- `Environment::same_name` answers the same when the first environment's name keys grow. -/
+theorem same_name_frame {ev ev' other : env.Environment} (hw : InMemoryArenaWF ev.name_keys)
+    (hw' : InMemoryArenaWF ev'.name_keys) (hx : ArenaExtends ev.name_keys ev'.name_keys) :
+    ∀ (n m : U32) (r : Bool), env.Environment.same_name ev n other m = ok r →
+      sameNameReplay ev' n other m = ok r := by
+  partial_induct env.Environment.same_name
+  intro loop ih n m r h
+  unfold sameNameReplay
+  rw [env.Environment.same_name.eq_def]
+  dsimp only at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨nk, hnk, h⟩ := bind_eq_ok h
+  rw [index_ext hw hw' hx hnk, bind_ok]
+  obtain ⟨nk1, hnk1, h⟩ := bind_eq_ok h
+  rw [hnk1, bind_ok]
+  cases nk <;> cases nk1 <;> simp only at h ⊢ <;> try exact h
+  all_goals
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    rw [hb1, bind_ok]
+    cases b1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact h
+    · simp only [↓reduceIte] at h ⊢
+      exact ih _ _ _ h
+
+set_option hygiene false in
+/-- The tail of `same_name_modulo_copy` that compares the two names' keys. -/
+local macro "smc_tail" : tactic => `(tactic| (
+  simp only [bind_ok] at h ⊢
+  obtain ⟨nk2, hnk2, h⟩ := bind_eq_ok h
+  rw [hnk2, bind_ok]
+  cases nk2 <;> simp only at h ⊢ <;> try exact h
+  all_goals
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    rw [hb1, bind_ok]
+    cases b1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact h
+    · simp only [↓reduceIte] at h ⊢
+      exact hrec _ _ _ h))
+
+/-- `native::same_name_modulo_copy` answers the same when the first environment's name keys grow. -/
+theorem same_name_modulo_copy_frame {ev ev' other : env.Environment} (hw : InMemoryArenaWF ev.name_keys)
+    (hw' : InMemoryArenaWF ev'.name_keys) (hx : ArenaExtends ev.name_keys ev'.name_keys) :
+    ∀ (n m : U32) (r : Bool), native.same_name_modulo_copy ev n other m = ok r →
+      smcReplay ev' n other m = ok r := by
+  partial_induct native.same_name_modulo_copy
+  intro loop ih n m r h
+  have hrec : ∀ q m' b, loop q m' = ok b → native.same_name_modulo_copy ev' q other m' = ok b :=
+    fun q m' b hb => ih _ _ _ hb
+  unfold smcReplay
+  rw [native.same_name_modulo_copy.eq_def]
+  dsimp only at h ⊢
+  simp only [env.Environment.impl.name_keys, lift, bind_ok] at h ⊢
+  obtain ⟨nk, hnk, h0⟩ := bind_eq_ok h
+  have hnk' := index_ext hw hw' hx hnk
+  simp only [hnk, hnk', bind_ok] at h ⊢
+  clear h0
+  cases nk with
+  | Num p a =>
+    simp only at h ⊢
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨nk1, hnk1, hs⟩ := bind_eq_ok hs
+    have hnk1' := index_ext hw hw' hx hnk1
+    simp only [hnk1', bind_ok]
+    obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+    cases nk1 with
+    | Str q s2 =>
+      simp only at hs1 ⊢
+      obtain ⟨b, hb, hs1⟩ := bind_eq_ok hs1
+      simp only [hb, bind_ok]
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hs1 ⊢
+        cases Result.ok_injective hs1
+        simp only at hs ⊢
+        cases Result.ok_injective hs
+        smc_tail
+      · simp only [↓reduceIte] at hs1 ⊢
+        obtain ⟨b1, hb1, hs1⟩ := bind_eq_ok hs1
+        simp only [hrec _ _ _ hb1, bind_ok]
+        cases Result.ok_injective hs1
+        simp only at hs ⊢
+        cases Result.ok_injective hs
+        simp only at h ⊢
+        exact h
+    | _ =>
+      simp only at hs1 ⊢
+      cases Result.ok_injective hs1
+      simp only at hs ⊢
+      cases Result.ok_injective hs
+      smc_tail
+  | _ => smc_tail
+
+#print axioms same_name_modulo_copy_frame
+
+/-- `StdModel.all`, named apart for its replay. -/
+noncomputable def allReplay {I P T : Type} (it : core.iter.traits.iterator.Iterator I T)
+    (pred : core.ops.function.FnMut P T Bool) := StdModel.all it pred
+
+/-- `all` over a stateless predicate answers `true` again for a predicate state that answers `true`
+wherever the first one does. -/
+theorem all_true_frame {I P T : Type} {it : core.iter.traits.iterator.Iterator I T}
+    {pred : core.ops.function.FnMut P T Bool} {c c' : P}
+    (hstate : ∀ x b c1, pred.call_mut c x = ok (b, c1) → c1 = c)
+    (hc : ∀ x, pred.call_mut c x = ok (true, c) → pred.call_mut c' x = ok (true, c')) :
+    ∀ (self : I) (p : P) (r : I), StdModel.all it pred self p = ok (true, r) → p = c →
+      allReplay it pred self c' = ok (true, r) := by
+  partial_induct StdModel.all
+  intro loop ih self p r h hp
+  subst hp
+  unfold allReplay
+  rw [StdModel.all.eq_def]
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  simp only [hn, bind_ok, Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases item with
+  | none => exact h
+  | some x =>
+    dsimp only at h ⊢
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    have hp1 := hstate x keep p1 hk
+    subst hp1
+    cases keep with
+    | false => simp [Aeneas.Std.uncurry_apply_pair] at h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      rw [hc x hk, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
+      exact ih self1 _ r h rfl
+
+/-- `Match` retargeted to the term store `t` and the environment `ev`. -/
+def retarget (m : native.Match) (t : term.Terms) (ev : env.Environment) : native.Match :=
+  { m with actual := t, env := ev }
+
+/-- `Match::name` answers `true` again over an environment whose name keys extend. -/
+theorem match_name_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environment}
+    (hw : InMemoryArenaWF m.env.name_keys) (hw' : InMemoryArenaWF ev'.name_keys)
+    (hx : ArenaExtends m.env.name_keys ev'.name_keys) {a b : U32} {r : Bool}
+    (h : native.Match.name m a b = ok r) : native.Match.name (retarget m t' ev') a b = ok r := by
+  unfold native.Match.name at h ⊢
+  have := same_name_modulo_copy_frame hw hw' hx a b r h
+  unfold smcReplay at this
+  exact this
+
+/-- `Match::names` answers `true` again over an environment whose name keys extend. -/
+theorem match_names_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environment}
+    (hw : InMemoryArenaWF m.env.name_keys) (hw' : InMemoryArenaWF ev'.name_keys)
+    (hx : ArenaExtends m.env.name_keys ev'.name_keys) {a b : Slice U32} {m1 : native.Match}
+    (h : native.Match.names m a b = ok (true, m1)) :
+    m1 = m ∧ native.Match.names (retarget m t' ev') a b = ok (true, retarget m t' ev') := by
+  unfold native.Match.names at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · rename_i hlen
+    simp only [hlen, ↓reduceIte]
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨z, hz, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b1, z1⟩, hall, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨rfl, ?_⟩
+    rw [hi2, bind_ok, hz, bind_ok]
+    unfold core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.all at hall ⊢
+    have hall' := all_true_frame (c := m) (c' := retarget m t' ev')
+      (fun x b c1 hx1 => by
+        simp only [native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut] at hx1
+        obtain ⟨b2, -, hx1⟩ := bind_eq_ok hx1
+        exact (Prod.mk.inj (Result.ok_injective hx1)).2.symm)
+      (fun x hx1 => by
+        obtain ⟨xa, xb⟩ := x
+        simp only [Aeneas.Std.uncurry_apply_pair, native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut] at hx1 ⊢
+        obtain ⟨b2, hb2, hx1⟩ := bind_eq_ok hx1
+        cases (Prod.mk.inj (Result.ok_injective hx1)).1
+        rw [match_name_frame hw hw' hx hb2, bind_ok])
+      z m z1 hall rfl
+    unfold allReplay at hall'
+    rw [hall']
+    simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
+  · cases (Prod.mk.inj (Result.ok_injective h)).1
+
+#print axioms match_names_frame
+
+/-- The level handles a universe node points to. -/
+def univChildren : level_ast.Univ → List U32
+  | .Succ a => [a]
+  | .Max a b => [a, b]
+  | .IMax a b => [a, b]
+  | _ => []
+
+/-- The level arenas of `ts` and `tt` agree on the level handles `Q`, which are closed under children
+in `ts`. -/
+def LevelsAgree (Q : U32 → Prop) (ts tt : term.Terms) : Prop :=
+  ∀ l u, Q l → arenaCell ts.u.levels l.val = some u →
+    arenaCell tt.u.levels l.val = some u ∧ ∀ c ∈ univChildren u, Q c
+
+/-- `Match::level` answers the same on a term store whose level arena agrees on the compared handles,
+over an environment whose name keys extend. -/
+theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment} {Q : U32 → Prop}
+    (hwL : InMemoryArenaWF ts.u.levels) (hwL' : InMemoryArenaWF tt.u.levels) (hQ : LevelsAgree Q ts tt)
+    (hwK : InMemoryArenaWF evs.name_keys) (hwK' : InMemoryArenaWF evt.name_keys)
+    (hxK : ArenaExtends evs.name_keys evt.name_keys) :
+    ∀ (self : native.Match) (a b : U32) (r : Bool × native.Match),
+      native.Match.level self a b = ok r → self.actual = ts → self.env = evs → Q a →
+      r.2.actual = ts ∧ r.2.env = evs ∧
+        levelReplay (retarget self tt evt) a b = ok (r.1, retarget r.2 tt evt) := by
+  partial_induct native.Match.level
+  intro level ih self a b r h hact henv hQa
+  unfold levelReplay
+  rw [native.Match.level.eq_def]
+  dsimp only at h ⊢
+  obtain ⟨⟨bb, hs⟩, hins, h⟩ := bind_eq_ok h
+  simp only [retarget, hins, bind_ok, Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases bb with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+    cases Result.ok_injective h
+    exact ⟨hact, henv, rfl⟩
+  | true =>
+    simp only [↓reduceIte, lift, bind_ok] at h ⊢
+    obtain ⟨u, hu, h⟩ := bind_eq_ok h
+    have hcell := arena_index_cell (hact ▸ hwL) hu
+    rw [hact] at hcell
+    obtain ⟨hcell', hch⟩ := hQ a u hQa (by rw [U32.cast_Usize_val_eq] at hcell; exact hcell)
+    rw [arena_index_of_cell hwL' (by rw [U32.cast_Usize_val_eq]; exact hcell'), bind_ok]
+    obtain ⟨u1, hu1, h⟩ := bind_eq_ok h
+    rw [hu1, bind_ok]
+    have hrec : ∀ (m : native.Match) (x y : U32) (q : Bool × native.Match),
+        level m x y = ok q → m.actual = ts → m.env = evs → Q x → q.2.actual = ts ∧ q.2.env = evs ∧
+          native.Match.level { m with actual := tt, env := evt } x y = ok (q.1, { q.2 with actual := tt, env := evt }) :=
+      fun m x y q hq hm he hx => ih m x y q hq hm he hx
+    obtain ⟨s, hs', h⟩ := bind_eq_ok h
+    cases u <;> cases u1 <;> simp only [bind_ok] at hs' ⊢
+    all_goals try (cases Result.ok_injective hs'
+                   simp only at h ⊢
+                   cases Result.ok_injective h
+                   exact ⟨hact, henv, rfl⟩)
+    · -- Param / Param
+      obtain ⟨i2, hi2, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨⟨o, x⟩, ho, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨i3, hi3, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨⟨o1, x1⟩, ho1, hs'⟩ := bind_eq_ok hs'
+      simp only [hi2, ho, hi3, ho1, bind_ok, Aeneas.Std.uncurry_apply_pair] at hs' ⊢
+      cases o <;> cases o1 <;> simp only [bind_ok] at hs' ⊢
+      · obtain ⟨b2, hb2, hs'⟩ := bind_eq_ok hs'
+        have hb2' := match_name_frame (m := { self with levels := hs }) (t' := tt) (ev' := evt)
+          (by rw [henv]; exact hwK) hwK' (by rw [henv]; exact hxK) hb2
+        simp only [retarget] at hb2'
+        rw [hb2', bind_ok]
+        cases Result.ok_injective hs'
+        simp only [bind_ok] at h ⊢
+        cases Result.ok_injective h
+        exact ⟨hact, henv, rfl⟩
+      all_goals
+        cases Result.ok_injective hs'
+        simp only at h ⊢
+        cases Result.ok_injective h
+        exact ⟨hact, henv, rfl⟩
+    · -- Succ / Succ
+      obtain ⟨⟨b2, self1⟩, hl, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨hact1, henv1, hrep⟩ := hrec _ _ _ _ hl hact henv (hch _ (by simp [univChildren]))
+      simp only [hrep, bind_ok, Aeneas.Std.uncurry_apply_pair] at hs' ⊢
+      cases Result.ok_injective hs'
+      simp only at h ⊢
+      cases Result.ok_injective h
+      exact ⟨hact1, henv1, rfl⟩
+    all_goals
+      -- Max / Max and IMax / IMax
+      cases Result.ok_injective hs'
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      obtain ⟨⟨b2, self1⟩, hl, h⟩ := bind_eq_ok h
+      obtain ⟨hact1, henv1, hrep⟩ := hrec _ _ _ _ hl hact henv (hch _ (by simp [univChildren]))
+      simp only [hrep, bind_ok, Aeneas.Std.uncurry_apply_pair] at h ⊢
+      cases b2 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+        cases Result.ok_injective h
+        exact ⟨hact1, henv1, rfl⟩
+      | true =>
+        simp only [↓reduceIte] at h ⊢
+        exact hrec _ _ _ _ h hact1 henv1 (hch _ (by simp [univChildren]))
+
+#print axioms level_agree_frame
+
+/-- `Match::expr`'s loop over universe arguments, named apart for its replay. -/
+noncomputable def exprLoopReplay := native.Match.expr_loop
+
+/-- The universe-argument loop of `Match::expr` matches again on a store agreeing on the compared levels:
+its state carries no handle of the store. -/
+theorem expr_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {Q : U32 → Prop}
+    (hwL : InMemoryArenaWF ts.u.levels) (hwL' : InMemoryArenaWF tt.u.levels) (hQ : LevelsAgree Q ts tt)
+    (hwK : InMemoryArenaWF evs.name_keys) (hwK' : InMemoryArenaWF evt.name_keys)
+    (hxK : ArenaExtends evs.name_keys evt.name_keys) {actual : Std.U32} {expected : Std.U32} {a : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {b : Std.U32} {vs : expr_ast.universe_args.UniverseArgs} {s : scope_backend.Storage} {s1 : scope_backend.Storage} {s2 : Slice Std.U32} {s3 : Slice Std.U32} {t : term.Terms} {e : env.Environment} {c : synthetic.Context} {t1 : term.Terms} {e1 : env.Environment} {im : parse.IndexMap} {im1 : parse.IndexMap} {im2 : parse.IndexMap} {i : Std.Usize} {nz : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner} {v : alloc.vec.Vec parse.Job} {b1 : Bool} {b2 : Bool} {dg : parse.DepGraph} {v1 : alloc.vec.Vec parse.Dispatched} {o : Option parse.PendingBatch} {b3 : Bool} {v2 : alloc.vec.Vec nbe.Store} {s4 : nbe.Store} {a1 : alloc.sync.Arc synthetic.Context} {t2 : (Std.U64 × (Option Std.U32) × Std.U64)} {b4 : Bool} {i1 : Std.U64} {v3 : alloc.vec.Vec Bool} {v4 : alloc.vec.Vec Std.U32} {hm : std.collections.hash.map.HashMap Std.U32 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v5 : alloc.vec.Vec Std.U64} {v6 : alloc.vec.Vec Std.U64} {hm1 : std.collections.hash.map.HashMap Std.U64 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v7 : alloc.vec.Vec Std.U8} {v8 : alloc.vec.Vec Std.U32} {v9 : alloc.vec.Vec (Std.U32 × Std.U8)} {o1 : Option Std.U64} {v10 : alloc.vec.Vec Std.Usize} {b5 : Bool} {b6 : Bool} {o2 : Option parse.Clique} {mv : parse.views.ModuleViews} {f : declaration.identical.Fingerprints} {b7 : Bool} {o3 : Option Std.U32} {hm2 : std.collections.hash.map.HashMap Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global} {hm3 : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global} {s' : scope_backend.Storage} {t' : term.Terms} {e' : env.Environment} :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter U32))
+      (self m1 : native.Match),
+      native.Match.expr_loop iter self actual expected a us b vs s s1 s2 s3 t e c t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl m1) →
+      self.actual = ts → self.env = evs → (∀ x ∈ sliceRest iter.fst, Q x) →
+      m1.actual = ts ∧ m1.env = evs ∧
+        exprLoopReplay iter (retarget self tt evt) actual expected a us b vs s' s1 s2 s3 t' e' c t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl (retarget m1 tt evt)) := by
+  partial_induct native.Match.expr_loop
+  intro loop ih iter self m1 h hact henv hQi
+  unfold exprLoopReplay
+  rw [native.Match.expr_loop.eq_def]
+  dsimp only at h ⊢
+  obtain ⟨⟨o4, iter1⟩, hn, h⟩ := bind_eq_ok h
+  rw [hn, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+  rcases zip_slice_next hn with ⟨rfl, -⟩ | ⟨u, v11, rfl, hfst, -⟩
+  · cases Result.ok_injective h
+    exact ⟨hact, henv, rfl⟩
+  · dsimp only at h ⊢
+    obtain ⟨⟨b8, self1⟩, hl, h⟩ := bind_eq_ok h
+    obtain ⟨hact1, henv1, hrep⟩ := level_agree_frame hwL hwL' hQ hwK hwK' hxK self u v11 (b8, self1) hl hact henv
+      (hQi u (by rw [hfst]; exact List.mem_cons_self))
+    unfold levelReplay at hrep
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases b8 with
+    | false => simp at h
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨h1, h2, h3⟩ := ih iter1 self1 m1 h hact1 henv1
+        (fun x hx => hQi x (by rw [hfst]; exact List.mem_cons_of_mem _ hx))
+      refine ⟨h1, h2, ?_⟩
+      simp only [hrep, bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
+      exact h3
+
+#print axioms expr_loop_frame
 
 end Layered.Check
