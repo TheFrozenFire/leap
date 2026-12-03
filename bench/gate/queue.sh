@@ -78,10 +78,15 @@ trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".
 runs=$(mktemp)
 # finish T STATUS DIR: rider T's verdict is DIR's (or, without DIR, its own OUT's already) and its status STATUS; the
 # leader's own is its exit status (own).
+# A passing rider's OUT/apart.txt lists the candidates it failed a run together with (APART): land stops before pushing
+# onto a main that has one of them, the combination that failed.
 own=1
+declare -A APART
 finish() {
   local t=$1 status=$2 dir=${3:-} rout=${OUT[$1]}
   [ -z "$dir" ] || { [ "$dir" = "$rout" ] || cp -a "$dir/." "$rout/"; }
+  rm -f "$rout/apart.txt"
+  [ "$status" != 0 ] || [ -z "${APART[$t]:-}" ] || printf '%s\n' ${APART[$t]} > "$rout/apart.txt"
   [ "$t" != "$ticket" ] || own=$status
   # A rider that ended meanwhile reads no status.
   [ -e "$t" ] || return 0
@@ -123,17 +128,31 @@ run() {
   echo "$dir"
   return "$status"
 }
-# decide T...: runs the CI on the candidates T and gives each its verdict, halving a failing run of several.
+# decide T...: runs the CI on the candidates T, halving a failing run of several; returns 0 when T's own run passed.
+# A failed candidate gets its verdict at once, a passing one its run's directory in PASSED (its verdict once the batch is
+# decided). A failed run whose halves both pass failed on their combination: each candidate of one half is apart
+# (APART) from each of the other's.
+declare -A PASSED
 decide() {
-  local dir status=0 half t
+  local dir status=0 half t u s1=0 s2=0
   dir=$(run "$@") || status=$?
-  if [ "$status" = 0 ] || [ $# = 1 ]; then
-    for t in "$@"; do finish "$t" "$status" "$dir"; done
-    return
+  if [ "$status" = 0 ]; then
+    for t in "$@"; do PASSED[$t]=$dir; done
+    return 0
+  fi
+  if [ $# = 1 ]; then
+    finish "$1" "$status" "$dir"
+    return 1
   fi
   half=$((($# + 1) / 2))
-  decide "${@:1:$half}"
-  decide "${@:$((half + 1))}"
+  decide "${@:1:$half}" || s1=1
+  decide "${@:$((half + 1))}" || s2=1
+  if [ "$s1" = 0 ] && [ "$s2" = 0 ]; then
+    for t in "${@:1:$half}"; do
+      for u in "${@:$((half + 1))}"; do APART[$t]+="${SHA[$u]} "; APART[$u]+="${SHA[$t]} "; done
+    done
+  fi
+  return 1
 }
 # The candidates that merge onto the base together, in arrival order; one that conflicts with those before it is
 # left out, its verdict saying so.
@@ -152,7 +171,10 @@ for t in "${riders[@]}"; do
     finish "$t" 1
   fi
 done
-[ ${#merging[@]} = 0 ] || decide "${merging[@]}"
+[ ${#merging[@]} = 0 ] || decide "${merging[@]}" || true
+for t in "${merging[@]}"; do
+  [ -z "${PASSED[$t]:-}" ] || finish "$t" 0 "${PASSED[$t]}"
+done
 jq -nc --arg batch "$batch" --argjson asked "$asked" --argjson started "$started" --argjson ended "$(date +%s)" \
   --slurpfile runs "$runs" --args \
   '{batch: $batch, asked: $asked, started: $started, ended: $ended, candidates: $ARGS.positional, runs: $runs}' \

@@ -50,10 +50,18 @@ free_disk="on $REMOTE_VM only (your own VM), delete leftovers: ~/.cache/leap/{pr
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
 # Documentation: what no build, test or script reads.
 docs='\.md$|^(ideas|discussion|refs)/'
+# own_head: the checkout's HEAD is the one land's own steps made (own): a commit made in the checkout while land runs
+# stops it, since land would push it unchecked.
+own=
+own_head() {
+  [ -z "$own" ] || [ "$(git rev-parse HEAD)" = "$own" ] ||
+    { echo "land: HEAD moved to $(git rev-parse --short HEAD) while land ran (a commit made in this checkout meanwhile); not pushing: run land again" >&2; exit 1; }
+}
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
 merge() {
   local dirty
+  own_head
   git fetch -q origin
   checked=$(git rev-parse origin/main)
   dirty=$(git status --porcelain --untracked-files=no)
@@ -80,13 +88,30 @@ for c, line, fields in stock_cost_trailers(*sys.argv[1:]):
     if fields is None:
         print(f"  {c[:12]}: {line}")' "$PWD" "$checked" HEAD)
   [ -z "$bad" ] || { echo "land: these Stock-Cost trailers are malformed (Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON, METRIC one of performance.py's MODULE_METRICS); reword the commits while unpushed:"; echo "$bad"; exit 1; } >&2
+  own=$(git rev-parse HEAD)
 }
 # lower_budget: the budgets of the files whose counts this landing lowered below main's, lowered in a commit of its own,
 # made just before each push under land.lock: made at an earlier merge, two landings lowering one file would conflict on
 # the table at their next merge.
 lower_budget() {
+  own_head
   python3 -B "$remote/../gate/unsafe-budget.py" lower "$checked"
   git diff --quiet -- bench/gate/unsafe-budget.tsv || git commit -q -m "unsafe budget: lowered to this landing's counts" -- bench/gate/unsafe-budget.tsv
+  own=$(git rev-parse HEAD)
+}
+# apart: the candidates the CI passed this one apart from (the merge queue's OUT/apart.txt: a batch with them failed,
+# and the halves passed); once one of them is on main, the combination main would get is the one that failed, and land
+# stops so that its next run gates them together.
+cidir=
+apart() {
+  local c
+  [ -n "$cidir" ] && [ -s "$cidir/apart.txt" ] || return 0
+  for c in $(cat "$cidir/apart.txt"); do
+    if git merge-base --is-ancestor "$c" origin/main 2> /dev/null; then
+      echo "land: the CI passed this candidate only apart from ${c:0:12}, with which its batch failed ($cidir); that one is on main now: run land again to gate them together" >&2
+      exit 1
+    fi
+  done
 }
 # check: the merged tree compiles, every target (cargo check --all-targets, the tests included) and lean-meta's lake
 # build (remote-run's REMOTE_BUILD=check, on a host slot); a failure stops the landing.
@@ -114,6 +139,7 @@ guard() {
       { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
     return
   fi
+  cidir=$dir
   "$PWD/bench/gate/gate.sh" "$head" "$dir" ||
     { echo "land: the CI failed (above; its verdict in $dir/verdict.txt)" >&2; exit 1; }
 }
@@ -303,6 +329,7 @@ while :; do
     (source "$remote/lib.sh" && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
   fi
   lower_budget
+  apart
   while ! git push -q origin HEAD:main 2> "$err"; do
     git fetch -q origin
     git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
@@ -316,6 +343,7 @@ while :; do
     else
       echo "land: main moved without source changes; pushing again" >&2
     fi
+    apart
     now=$(fingerprint "$(git rev-parse HEAD)")
     if { [ "$now" != "$want" ] && [ "$now" != "$(fingerprint "$checked")" ]; } || leap_missing; then
       again=1
