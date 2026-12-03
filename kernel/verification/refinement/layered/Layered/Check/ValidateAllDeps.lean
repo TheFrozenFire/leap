@@ -92,6 +92,97 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
       · exact hreach c hc
       · exact (declared_congr h1v h1e).mp (hall r hr c (by rw [h1t]; exact hc))
 
+theorem rawTermDenotes_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
+    (h : RawTermDenotes nodes e r) : ∃ x, nodes e.val = some x := by
+  cases h <;> exact ⟨_, by assumption⟩
+
+/-- The children of a decoded node decode. -/
+theorem decode_child {nodes : Nat → Option expr_ast.Node} {c : U32} {rc : RawTerm} (h : RawTermDenotes nodes c rc)
+    {x : expr_ast.Node} (hx : nodes c.val = some x) {d : U32} (hd : d ∈ nodeChildren x) :
+    ∃ rd, RawTermDenotes nodes d rd := by
+  have hr := raw_inv hx h
+  cases x with
+  | App a b | Lam a b | Pi a b =>
+    obtain ⟨ra, rb, -, ha, hb⟩ := hr
+    simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl
+    exacts [⟨_, ha⟩, ⟨_, hb⟩]
+  | Let a b c =>
+    obtain ⟨ra, rb, rc', -, ha, hb, hc⟩ := hr
+    simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl | rfl
+    exacts [⟨_, ha⟩, ⟨_, hb⟩, ⟨_, hc⟩]
+  | Proj n i a =>
+    obtain ⟨ra, -, ha⟩ := hr
+    simp only [nodeChildren, List.mem_singleton] at hd
+    subst hd
+    exact ⟨_, ha⟩
+  | _ => simp [nodeChildren] at hd
+
+/-- A constant named below a node of a smaller arena, in a larger one, is named below it in the smaller
+one when the node decodes there. -/
+theorem constReach_back {nb na : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends nb na) :
+    ∀ {c n : U32}, ConstReach (arenaCell na) c n → ∀ {rc : RawTerm}, RawTermDenotes (arenaCell nb) c rc →
+      ConstReach (arenaCell nb) c n := by
+  intro c n h
+  induction h with
+  | here hxa hn =>
+    intro rc hr
+    obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
+    have hy' := hx _ _ hy
+    rw [hxa] at hy'
+    cases hy'
+    exact .here hy hn
+  | child hxa hc _ ih =>
+    intro rc hr
+    obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
+    have hy' := hx _ _ hy
+    rw [hxa] at hy'
+    cases hy'
+    obtain ⟨rd, hd⟩ := decode_child hr hy hc
+    exact .child hy hc (ih hd)
+
+/-- The dependency table in use stays closed when the node arena grows and every declared constant stays
+declared. -/
+theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.u.levels b.t.scope)
+    (hx : ArenaExtends b.t.scope.nodes a.t.scope.nodes) (hdecl : ∀ n, Declared b n → Declared a n)
+    (hr : a.recording_deps = b.recording_deps) (ho : a.dep_graph.owner = b.dep_graph.owner)
+    (hd : a.dependencies = b.dependencies) : DepClosed a := by
+  unfold DepClosed at h ⊢
+  rw [hr, ho, hd]
+  cases hrb : b.recording_deps
+  · simp only [hrb, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    refine ⟨fun u x hm hxa => ?_, fun u hm => ?_⟩
+    · rcases h.2 u hm with hin | ⟨y, hy⟩
+      · cases hin
+      · have hy' := hx _ _ hy
+        rw [hxa] at hy'
+        cases hy'
+        rcases h.1 u x hm hy with hin | ⟨h1, h2⟩
+        · cases hin
+        · exact .inr ⟨fun n hn => hdecl n (h1 n hn), h2⟩
+    · rcases h.2 u hm with hin | ⟨y, hy⟩
+      · cases hin
+      · exact .inr ⟨y, hx _ _ hy⟩
+  · simp only [hrb, ↓reduceIte] at h ⊢
+    refine ⟨fun u x hm hxa => ?_, fun u hm => ?_⟩
+    · obtain ⟨y, hy⟩ := h.2 u hm
+      have hy' := hx _ _ hy
+      rw [hxa] at hy'
+      cases hy'
+      obtain ⟨h1, h2⟩ := h.1 u x hm hy
+      refine ⟨fun n hn => hdecl n (h1 n hn), fun c hc => ?_⟩
+      rcases h2 c hc with hc' | hc' | hc'
+      · exact .inl hc'
+      · cases hc'
+      · refine .inr (.inr fun n hrn => ?_)
+        obtain ⟨ru, hru⟩ := hok.terms.decodes u (arenaCell_some_lt hok.terms.nodesWF hy)
+        obtain ⟨rc, hrc⟩ := decode_child hru hy hc
+        exact hc' n (constReach_back hx hrn hrc)
+    · obtain ⟨y, hy⟩ := h.2 u hm
+      exact ⟨y, hx _ _ hy⟩
+
+#print axioms DepClosed.grow
 #print axioms constReach_of_constIn
 #print axioms validate_rules_deps
 

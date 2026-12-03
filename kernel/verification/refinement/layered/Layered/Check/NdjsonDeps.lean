@@ -38,23 +38,24 @@ def Declared (inp : parse.Input) (n : U32) : Prop :=
 def Marked (owner : alloc.vec.Vec U32) (u : U32) : Prop :=
   ∃ o, owner.val[u.val]? = some o ∧ o ≠ core.num.U32.MAX
 
-/-- Every checked node names only declared constants, and each of its children is checked, pending in
-the worklist `todo`, or names no constant at or below it. -/
+/-- Every checked node is a node of the arena, names only declared constants, and each of its children is
+checked, pending in the worklist `todo`, or names no constant at or below it. -/
 def LocalClosed (inp : parse.Input) (nodes : Nat → Option expr_ast.Node) (owner : alloc.vec.Vec U32)
     (todo : List U32) : Prop :=
-  ∀ u x, Marked owner u → nodes u.val = some x →
+  (∀ u x, Marked owner u → nodes u.val = some x →
     (∀ n ∈ nodeConsts x, Declared inp n) ∧
-    ∀ c ∈ nodeChildren x, Marked owner c ∨ c ∈ todo ∨ ∀ n, ¬ ConstReach nodes c n
+    ∀ c ∈ nodeChildren x, Marked owner c ∨ c ∈ todo ∨ ∀ n, ¬ ConstReach nodes c n) ∧
+  ∀ u, Marked owner u → ∃ x, nodes u.val = some x
 
 /-- With nothing pending, a checked node names only declared constants at and below it. -/
 theorem LocalClosed.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {owner : alloc.vec.Vec U32}
     (h : LocalClosed inp nodes owner []) {u n : U32} (hr : ConstReach nodes u n) :
     Marked owner u → Declared inp n := by
   induction hr with
-  | here hx hn => exact fun hm => (h _ _ hm hx).1 _ hn
+  | here hx hn => exact fun hm => (h.1 _ _ hm hx).1 _ hn
   | child hx hc _ ih =>
     intro hm
-    rcases (h _ _ hm hx).2 _ hc with hm' | hm' | hm'
+    rcases (h.1 _ _ hm hx).2 _ hc with hm' | hm' | hm'
     · exact ih hm'
     · cases hm'
     · exact absurd ‹ConstReach _ _ _› (hm' _)
@@ -133,8 +134,8 @@ theorem localClosed_step {inp inp' : parse.Input} {nodes : Nat → Option expr_a
     LocalClosed inp' nodes owner' todo' ∧
       ∀ g ∈ G, Marked owner' g ∨ g ∈ todo' ∨ ∀ n, ¬ ConstReach nodes g n := by
   rcases hstep with ⟨rfl, rfl, he⟩ | ⟨v, hv, hlen, hset, x, hx, hcon, rfl⟩
-  · refine ⟨fun u y hm hy => ?_, fun g hg => ?_⟩
-    · obtain ⟨h1, h2⟩ := hlc u y hm hy
+  · refine ⟨⟨fun u y hm hy => ?_, hlc.2⟩, fun g hg => ?_⟩
+    · obtain ⟨h1, h2⟩ := hlc.1 u y hm hy
       refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
       rcases h2 c hc with h | h | h
       · exact .inl h
@@ -155,14 +156,14 @@ theorem localClosed_step {inp inp' : parse.Input} {nodes : Nat → Option expr_a
           · exact .inr (.inr he)
       · exact .inr (.inr h)
   · have hmk := fun u => marked_set (owner := owner) (owner' := owner') hv hlen hset (u := u)
-    refine ⟨fun u y hm hy => ?_, fun g hg => ?_⟩
+    refine ⟨⟨fun u y hm hy => ?_, fun u hm => ?_⟩, fun g hg => ?_⟩
     · rcases (hmk u).mp hm with rfl | hm0
       · rw [hx] at hy; cases hy
         refine ⟨fun n hn => (hdecl n).mpr ?_, fun c hc => .inr (.inl (List.mem_append_right _ hc))⟩
         rcases hcon with hcon | hcon
-        · exact (hlc _ _ hcon hx).1 n hn
+        · exact (hlc.1 _ _ hcon hx).1 n hn
         · exact hcon n hn
-      · obtain ⟨h1, h2⟩ := hlc u y hm0 hy
+      · obtain ⟨h1, h2⟩ := hlc.1 u y hm0 hy
         refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
         rcases h2 c hc with h | h | h
         · exact .inl ((hmk c).mpr (.inr h))
@@ -171,6 +172,9 @@ theorem localClosed_step {inp inp' : parse.Input} {nodes : Nat → Option expr_a
           · simp only [List.mem_singleton] at h; subst h
             exact .inl ((hmk _).mpr (.inl rfl))
         · exact .inr (.inr h)
+    · rcases (hmk u).mp hm with rfl | hm0
+      · exact ⟨x, hx⟩
+      · exact hlc.2 u hm0
     · rcases hG g hg with h | h | h
       · exact .inl ((hmk g).mpr (.inr h))
       · rcases List.mem_append.mp h with h | h
@@ -668,8 +672,8 @@ theorem marked_resize {v v' : alloc.vec.Vec U32} {n : Usize} (hn : v.val.length 
 
 theorem LocalClosed.mono_todo {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {owner : alloc.vec.Vec U32}
     {todo todo' : List U32} (h : LocalClosed inp nodes owner todo) (hs : ∀ c ∈ todo, c ∈ todo') :
-    LocalClosed inp nodes owner todo' := fun u x hm hx =>
-  ⟨(h u x hm hx).1, fun c hc => ((h u x hm hx).2 c hc).imp id (Or.imp (hs c) id)⟩
+    LocalClosed inp nodes owner todo' :=
+  ⟨fun u x hm hx => ⟨(h.1 u x hm hx).1, fun c hc => ((h.1 u x hm hx).2 c hc).imp id (Or.imp (hs c) id)⟩, h.2⟩
 
 #print axioms marked_resize
 
@@ -700,8 +704,9 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
   have hlcv : ∀ (inp : parse.Input), inp.views = self.views → inp.env = self.env →
       ∀ (w : alloc.vec.Vec U32), (∀ u, Marked w u ↔ Marked v u) →
       LocalClosed inp (arenaCell self.t.scope.nodes) w [] := by
-    intro inp hvw hen w hw u x hm hx
-    obtain ⟨h1, h2⟩ := hlc u x ((hmv u).mp ((hw u).mp hm)) hx
+    intro inp hvw hen w hw
+    refine ⟨fun u x hm hx => ?_, fun u hm => hlc.2 u ((hmv u).mp ((hw u).mp hm))⟩
+    obtain ⟨h1, h2⟩ := hlc.1 u x ((hmv u).mp ((hw u).mp hm)) hx
     refine ⟨fun n hn => (declared_congr hvw hen).mpr (h1 n hn), fun c hc => ?_⟩
     rcases h2 c hc with hc | hc | hc
     · exact .inl ((hw c).mpr ((hmv c).mpr hc))
@@ -745,8 +750,8 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
       ((hlcv { self with dep_graph := { self.dep_graph with owner := v }, dep_todo := v1 } rfl rfl v
         (fun _ => Iff.rfl)).mono_todo (fun c hc => by cases hc))
       (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact .inr (.inl (by rw [htp']; simp)))
-    refine ⟨h1, h2, h3, h0, fun u x hm hx => ?_, fun n hr => ?_⟩
-    · obtain ⟨c1, c2⟩ := h4 u x hm hx
+    refine ⟨h1, h2, h3, h0, ⟨fun u x hm hx => ?_, h4.2⟩, fun n hr => ?_⟩
+    · obtain ⟨c1, c2⟩ := h4.1 u x hm hx
       exact ⟨fun n hn => (declared_congr rfl rfl).mpr ((declared_congr h3 h2).mpr ((declared_congr h3 h2).mp (c1 n hn))), c2⟩
     · rcases h5 root (List.mem_singleton_self _) with hm | hm
       · exact (declared_congr h3 h2).mp (LocalClosed.reach h4 hr hm)
@@ -792,12 +797,13 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
 /-- A node the plain dependency walk has reached. -/
 def MarkedB (deps : alloc.vec.Vec Bool) (u : U32) : Prop := deps.val[u.val]? = some true
 
-/-- Every reached node is pending in the worklist, or names only declared constants and has all its
-children reached. -/
+/-- Every reached node is pending in the worklist, or is a node of the arena that names only declared
+constants and has all its children reached. -/
 def ClosedB (inp : parse.Input) (nodes : Nat → Option expr_ast.Node) (deps : alloc.vec.Vec Bool)
     (todo : List U32) : Prop :=
-  ∀ u x, MarkedB deps u → nodes u.val = some x →
-    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, Declared inp n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)
+  (∀ u x, MarkedB deps u → nodes u.val = some x →
+    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, Declared inp n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)) ∧
+  ∀ u, MarkedB deps u → u ∈ todo ∨ ∃ x, nodes u.val = some x
 
 /-- With nothing pending, a reached node names only declared constants at and below it. -/
 theorem ClosedB.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : alloc.vec.Vec Bool}
@@ -806,12 +812,12 @@ theorem ClosedB.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node}
   induction hr with
   | here hx hn =>
     intro hm
-    rcases h _ _ hm hx with hm' | hm'
+    rcases h.1 _ _ hm hx with hm' | hm'
     · cases hm'
     · exact hm'.1 _ hn
   | child hx hc _ ih =>
     intro hm
-    rcases h _ _ hm hx with hm' | hm'
+    rcases h.1 _ _ hm hx with hm' | hm'
     · cases hm'
     · exact ih (hm'.2 _ hc)
 
@@ -910,9 +916,19 @@ theorem closedB_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.N
     (hx : nodes e.val = some x) (hms : MarkStep deps todo1 deps' todo')
     (hcon : ∀ n ∈ nodeConsts x, Declared inp n) (hch : ∀ c ∈ nodeChildren x, MarkedB deps' c) :
     ClosedB inp' nodes deps' todo' := by
-  intro u y hm hy
+  refine ⟨fun u y hm hy => ?_, fun u hm => ?_⟩
+  swap
+  · rcases hms.2.1 u hm with hm0 | ht
+    · rcases hcb.2 u hm0 with hin | hc
+      · rcases List.mem_append.mp hin with hin | hin
+        · exact .inl (hms.2.2 u hin)
+        · simp only [List.mem_singleton] at hin
+          subst hin
+          exact .inr ⟨x, hx⟩
+      · exact .inr hc
+    · exact .inl ht
   rcases hms.2.1 u hm with hm0 | ht
-  · rcases hcb u y hm0 hy with hin | ⟨h1, h2⟩
+  · rcases hcb.1 u y hm0 hy with hin | ⟨h1, h2⟩
     · rcases List.mem_append.mp hin with hin | hin
       · exact .inl (hms.2.2 u hin)
       · simp only [List.mem_singleton] at hin
@@ -1140,8 +1156,8 @@ theorem markedB_resize {v v' : alloc.vec.Vec Bool} {n : Usize} (hn : v.val.lengt
 
 theorem ClosedB.congr {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : alloc.vec.Vec Bool}
     {todo : List U32} (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (h : ClosedB inp nodes deps todo) :
-    ClosedB inp' nodes deps todo := fun u x hm hx =>
-  (h u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩
+    ClosedB inp' nodes deps todo :=
+  ⟨fun u x hm hx => (h.1 u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩, h.2⟩
 
 /-- The dependency table in use is closed: the owner table when recording jobs, the plain table
 otherwise. -/
@@ -1192,9 +1208,9 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       have hmr : MarkedB self.dependencies root := (hmv root).mp hget
       refine ⟨m1, m2, m3, m4, ?_, fun n hr => ClosedB.reach hdc hr hmr⟩
       simp only [m4, m1, Bool.false_eq_true, ↓reduceIte]
-      intro u x hm hx
+      refine ⟨fun u x hm hx => ?_, fun u hm => hdc.2 u (((hmk' u).mp hm).elim (fun he => he ▸ hmr) id)⟩
       have hm0 : MarkedB self.dependencies u := ((hmk' u).mp hm).elim (fun he => he ▸ hmr) id
-      rcases hdc u x hm0 hx with hin | ⟨c1, c2⟩
+      rcases hdc.1 u x hm0 hx with hin | ⟨c1, c2⟩
       · cases hin
       · exact .inr ⟨fun n hn => (declared_congr m3 m2).mpr (c1 n hn),
           fun c hc => (hmk' c).mpr (.inr (c2 c hc))⟩
@@ -1209,10 +1225,16 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hcb0 : ClosedB ({ self1 with dep_todo := v1 } : parse.Input) (arenaCell self.t.scope.nodes)
           self1.dependencies [root] := by
-        intro u x hm hx
+        refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
+        swap
+        · rcases (hmk' u).mp hm with rfl | hm0
+          · exact .inl (List.mem_singleton_self _)
+          · rcases hdc.2 u hm0 with hin | hc
+            · cases hin
+            · exact .inr hc
         rcases (hmk' u).mp hm with rfl | hm0
         · exact .inl (List.mem_singleton_self _)
-        · rcases hdc u x hm0 hx with hin | ⟨c1, c2⟩
+        · rcases hdc.1 u x hm0 hx with hin | ⟨c1, c2⟩
           · cases hin
           · exact .inr ⟨fun n hn => (declared_congr m3 m2).mpr (c1 n hn),
               fun c hc => (hmk' c).mpr (.inr (c2 c hc))⟩
