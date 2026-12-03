@@ -514,7 +514,7 @@ theorem submit_depClosed
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env) (hdc : DepClosed inp)
     (h : parse.Input.submit inp store_budget = Result.ok (.Ok (), inp')) :
     DepClosed inp' ∧ ∀ N, MarksBelow inp N → MarksBelow inp' N := by
-  obtain ⟨-, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
+  obtain ⟨-, -, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
     submit_dep_frame hMapErrOk hArcGetMut hok hlw hinst hnt h
   have hfn : arenaCell inp'.t.scope.nodes = arenaCell inp.t.scope.nodes := funext hcells
   have hD : ∀ n, Declared inp n → Declared inp' n := fun n ⟨d, hd⟩ => ⟨d, hdecl n d hd⟩
