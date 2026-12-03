@@ -8491,7 +8491,7 @@ theorem worldAgreesC_retarget {W₀ W₁ : World} {g₀ g₁ : GenContextC}
           | some d1 => rw [hd1] at h1; rw [hDeclOld cname d1 occ hd1 hres]; exact h1
         exact .inl ⟨rc, hcls0, hnop0, hauth0, hnr0, hres, hco, (roleCoord_map_refl rc).symm⟩)
 
-private theorem rawUnivEval_congr_u32 {src₀ src₁ : Nat → Option level_ast.Univ}
+theorem rawUnivEval_congr_u32 {src₀ src₁ : Nat → Option level_ast.Univ}
     (hS : ∀ l : U32, src₁ l.val = src₀ l.val) {l : U32} {u : Lvl}
     (h : RawUnivEval src₀ l u) : RawUnivEval src₁ l u := by
   induction h with
@@ -8582,7 +8582,7 @@ private theorem nodesAvoids_congr_u32 {nodes₀ nodes₁ : Nat → Option expr_a
   | letE hc _ _ _ ih1 ih2 ih3 => exact .letE ((hN _).trans hc) ih1 ih2 ih3
   | proj hc _ ih => exact .proj ((hN _).trans hc) ih
 
-private theorem worldAgreesC_congr_u32 {W : World} {g : GenContextC} {K : U32 → Prop}
+theorem worldAgreesC_congr_u32 {W : World} {g : GenContextC} {K : U32 → Prop}
     {L : LogicalWorld} {nodes₁ : Nat → Option expr_ast.Node} {src₁ : Nat → Option level_ast.Univ}
     (hW : WorldAgreesC W g K L)
     (hN : ∀ e : U32, nodes₁ e.val = L.nodes e.val)
