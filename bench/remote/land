@@ -171,10 +171,11 @@ candidate=$(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD) starte
 # enter STEP: the run enters STEP; each step's seconds (summed over repeats) go to lands.jsonl's steps.
 step_since=$started timings=()
 enter() { local now; now=$(date +%s); timings+=("$step=$((now - step_since))"); step=$1 step_since=$now; }
-# A landing that regenerated the shared data and did not publish it (it failed after) puts the working copy back to the
-# published generation, which main reads, and lets go of the write lock.
-regenerated= published= late=
-trap 'status=$?; rm -f "$err"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi
+# A landing that regenerated the shared data and did not publish it puts the working copy back to the published
+# generation, which main reads, and lets go of the write lock, unless it pushed: then main reads the working copy's
+# data, which stays for the publication (its generation is prepared before the push; any regeneration publishes it too).
+regenerated= published= late= pushed=
+trap 'status=$?; rm -f "$err"; timings+=("$step=$(( $(date +%s) - step_since ))"); if [ -n "$regenerated" ] && [ -z "$published" ]; then if [ -n "$pushed" ]; then echo "land: main has the push, but its shared data generation is not published (above): publish it with (source bench/remote/lib.sh && shared_commit \"land $(git rev-parse --short HEAD)\")" >&2; else echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi; fi
   jq -nc --argjson start "$started" --argjson end "$(date +%s)" --argjson status "$status" --arg candidate "$candidate" \
     --arg branch "$branch" --arg vm "$REMOTE_VM" --arg landed "$landed" --arg step "$step" --arg ci "$ci" --arg timings "${timings[*]}" \
     "{start: \$start, end: \$end, status: \$status, candidate: \$candidate, branch: \$branch, vm: \$vm, landed: \$landed, step: \$step, ci: \$ci, steps: (\$timings | split(\" \") | map(select(length > 0) | split(\"=\")) | reduce .[] as \$t ({}; .[\$t[0]] += (\$t[1] | tonumber)))}" \
@@ -297,6 +298,10 @@ while :; do
   fi
   again=
   enter push
+  # The generation the push needs is made before it, so that after the push only its rename and pointer remain.
+  if [ -n "$late" ]; then
+    (source "$remote/lib.sh" && shared_prepare) || { echo "land: preparing the shared data's next generation failed (above); not pushing" >&2; exit 1; }
+  fi
   lower_budget
   while ! git push -q origin HEAD:main 2> "$err"; do
     git fetch -q origin
@@ -318,7 +323,7 @@ while :; do
     fi
     lower_budget
   done
-  [ -n "$again" ] || break
+  [ -n "$again" ] || { pushed=1; break; }
   echo "land: the merge changed what the shared data must be; staging it again" >&2
   if [ -n "$regenerated" ]; then
     (source "$remote/lib.sh" && shared_restore) || { echo "land: putting the shared data back failed (above); not pushing" >&2; exit 1; }
@@ -330,7 +335,7 @@ done
 landed=$(git rev-parse HEAD)
 enter done
 if [ -n "$late" ]; then
-  (source "$remote/lib.sh" && shared_publish "land ${landed:0:12}" && say "published shared data generation $(shared_generation)")
+  (source "$remote/lib.sh" && shared_commit "land ${landed:0:12}" && say "published shared data generation $(shared_generation)") || exit 1
 fi
 published=1
 [ -z "$regenerated" ] || exec 6>&-
