@@ -492,7 +492,7 @@ theorem mutual_definition_block_depClosed {inp inp' : parse.Input}
     (hdc : DepClosed inp) (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
     DepClosed inp' := by
   have hfr := mutual_definition_block_frame hok hE h
-  obtain ⟨-, -, decls, -, -, -, -, -, -, hE2, -⟩ := mutual_definition_block_ok hok hE h
+  obtain ⟨-, -, decls, -, -, -, -, -, -, hE2, -, -⟩ := mutual_definition_block_ok hok hE h
   refine DepClosed.grow hdc hok (by rw [hfr]; exact ArenaExtends.refl _) (fun n hn => ?_) (by rw [hfr])
     (by rw [hfr]) (by rw [hfr])
   exact declared_of_rows hE2.table (by rw [hfr]) hn
