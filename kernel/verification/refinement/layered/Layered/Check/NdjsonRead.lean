@@ -459,7 +459,7 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
   obtain ⟨⟨hdc', hmk⟩, hmaps⟩ := install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
-  obtain ⟨inp1, d1, hcore, heq, hn1, -, hty1, hk1, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
+  obtain ⟨-, inp1, d1, hcore, heq, hn1, -, hty1, hk1, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
     install_uninterpreted_ok hok hE hu hNamed hKind h
   obtain ⟨hok', hlw', hinst', hxN, hxL⟩ := hbv _ _ _ _ _ _ hv hok hlw hinst
   have hctx' : inp'.context = inp.context := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.1

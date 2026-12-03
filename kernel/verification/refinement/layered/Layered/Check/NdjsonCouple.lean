@@ -334,4 +334,106 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
 
 #print axioms coupled_install_safe
 
+/-- An unsafe or partial declaration installed (`parse.rs:1187-1250`) adds its row without a job: the M1
+coupling moves to the new generation context `g₁` under the premises of the typed `declareConst`. -/
+theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {T : M1Target}
+    {hE₀ : EnvWF T.E} {g₁ : GenContextC} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    (hC : M1InputCoupled inp T)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K
+      (T.toLogicalWorld inp hE₀))
+    (hu : d.unsafe_ = true ∨ d.«partial» = true)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNamed : d.name.val < arenaLen inp.env.names)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp'))
+    (hP : RowPremises inp inp' T g₁) :
+    M1InputCoupled inp' { T with g := g₁ } ∧
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K
+        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) := by
+  obtain ⟨hResolvesFoot, hSpellings, hKnown, hReservedStep, hNatStep, hStoreAuth⟩ := hP
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
+  obtain ⟨hNone0, inp1, d1, hcore, heq, hn1, -, -, -, hu1, hp1, hv, hE1, hnm, hmap, hkeys, hint⟩ :=
+    install_uninterpreted_ok hok hE hu hNamed hKind h
+  obtain ⟨hok', hlw', hinst', hxN, hxL⟩ := hbv _ _ _ _ _ _ hv hok hlw hinst
+  have hctx : inp'.context = inp.context := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.1
+  have hgen : inp'.generations = inp.generations := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hjb : inp'.jobs = inp.jobs := by rw [heq]; exact hcore.2.2.2.2.1
+  have hvw : inp'.views = inp.views := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.1
+  have hst : inp'.stores = inp.stores := by rw [heq]; exact hcore.2.2.2.2.2.2.2.1
+  have hpb : inp'.pending_batch = inp.pending_batch := by rw [heq]; exact hcore.2.2.2.2.2.2.1
+  have htf' : inp'.transaction_failed = inp.transaction_failed := by
+    rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.1
+  have hchk : inp'.checks = inp.checks := by rw [heq]; exact hcore.2.2.1
+  have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
+  have hE' : EnvOK inp'.t inp'.env inp'.context (Function.update rows d.name (some d1)) := by
+    rw [hctx]; exact hE1.grow hxN hlw.mem hlw'.mem hxL
+  have hSubRows : ∀ n d', rows n = some d' → Function.update rows d.name (some d1) n = some d' := by
+    intro n d' hr
+    have hne : n ≠ d.name := fun he => by rw [he, hNone0] at hr; cases hr
+    simp [Function.update, hne, hr]
+  have hDeclOld : ∀ n d' occ,
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' →
+      T.B.resolve n = some occ →
+      (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d' := by
+    intro n d' occ hd' hres
+    obtain ⟨dOld, hdOld, _⟩ := hWA.resolveSafe n occ hres
+    have hne : n ≠ d.name := by
+      intro he; rw [he, staticWorld_decl_eq_rows hE, hNone0] at hdOld; cases hdOld
+    rw [staticWorld_decl_eq_rows hE'] at hd'
+    rw [staticWorld_decl_eq_rows hE]
+    simpa [Function.update, hne] using hd'
+  have hResolveSafe' : ∀ n occ, T.B.resolve n = some occ →
+      ∃ d', (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' ∧ d'.Safe := by
+    intro n occ hres
+    obtain ⟨dOld, hdOld, hsafeOld⟩ := hWA.resolveSafe n occ hres
+    rw [staticWorld_decl_eq_rows hE] at hdOld
+    cases hr : rows n with
+    | none => simp [hr] at hdOld
+    | some dr =>
+      simp only [hr, Option.map_some, Option.some.injEq] at hdOld
+      subst hdOld
+      refine ⟨declInfo dr, ?_, hsafeOld⟩
+      rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
+  have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
+      g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
+    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      T.ps T.hnodup T.unsafe_ T.partial_
+      (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
+      hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
+      (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
+      hReservedStep hNatStep
+  have hStores' := storePool_extend_rows hE' hxN hxL hxNm hSubRows hst (by rw [hgen])
+    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) hStoreAuth hStores
+  refine ⟨⟨Function.update rows d.name (some d1), hok', hlw', hinst', hnt.congr hnm hmap hkeys hint, hE',
+    by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
+    fun slot text hs => ?_, by rw [hvw]; exact hvwCur, by rw [hvw]; exact hvwLoc,
+    by rw [htf']; exact htf, by rw [hpb]; exact hNoPb, hStores', by rw [hchk]; exact hChkInv,
+    fun job hj => ?_, by rw [hjb]; exact hJobsGenUniq, fun n d' hr hun hpn => ?_⟩, hWA1⟩
+  · rw [hctx] at hs ⊢
+    rw [resolve_dead inp.env inp'.env inp.context text hlive]
+    exact hknOK slot text hs
+  · rw [hjb] at hj
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj
+    have hRN : ∀ text n, text ∈ reservedTexts → synthetic.resolve inp'.env job.context text =
+        Result.ok (some n) → arenaCell inp'.env.names n.val = some text := fun text n hrt hres => by
+      rw [resolve_dead inp.env inp'.env job.context text h4] at hres
+      exact hxNm n.val text (h8.reservedNamed text n hrt hres)
+    refine ⟨h1, h2, hSubRows _ _ h3, h4, by rw [hgen]; exact h5, by rw [hctx]; exact h6,
+      fun slot text hsm => ?_, { hE' with reservedNamed := hRN }⟩
+    rw [resolve_dead inp.env inp'.env job.context text h4]
+    exact h7 slot text hsm
+  · by_cases hne : n = d.name
+    · subst hne
+      simp only [Function.update_self, Option.some.injEq] at hr
+      subst hr
+      rcases hu with hu | hu
+      · rw [hu1, hu] at hun; cases hun
+      · rw [hp1, hu] at hpn; cases hpn
+    · rw [Function.update_of_ne hne] at hr
+      rcases hCov n d' hr hun hpn with hRes | ⟨j, hj, hjn⟩
+      · exact Or.inl hRes
+      · exact Or.inr ⟨j, by rw [hjb]; exact hj, hjn⟩
+
+#print axioms coupled_install_unsafe
+
 end Layered.Check
