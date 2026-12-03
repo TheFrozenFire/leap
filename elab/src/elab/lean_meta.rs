@@ -339,9 +339,9 @@ pub struct MetaHost<C: Core> {
     /// How many initializers waited for an import when the runtime started.
     pending_at_start: usize,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
-    frame_options: Vec<(O, O)>,
+    frame_options: Vec<(Obj<lean_rt::views::Options>, Obj)>,
     /// `Leap.keptKeyedConfig` by configuration key, owned.
-    keyed_configs: FxHashMap<u64, O>,
+    keyed_configs: FxHashMap<u64, Obj<lean_rt::views::MetaConfigWithKey>>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), (Obj<lean_rt::view::Array<lean_rt::views::Syntax>>, Obj<lean_rt::view::Array<lean_rt::views::Name>>))>,

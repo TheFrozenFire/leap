@@ -27,14 +27,14 @@ type H<C> = MetaHost<C>;
 pub(super) struct Reducibility {
     env: Option<O>,
     values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
-    projections: rustc_hash::FxHashMap<lean_rt::name::NameKey, O>,
+    projections: rustc_hash::FxHashMap<lean_rt::name::NameKey, Obj<Opt<Any>>>,
 }
 
 impl Reducibility {
     pub fn clear(&mut self) {
         if let Some(env) = self.env.take() { dec(env); }
         for (name, _) in self.values.drain() { dec(name.0); }
-        for (name, value) in self.projections.drain() { dec(name.0); dec(value); }
+        for (name, _) in self.projections.drain() { dec(name.0); }
     }
     fn at(&mut self, env: O) {
         if self.env != Some(env) { self.clear(); inc(env); self.env = Some(env); }
@@ -1387,41 +1387,31 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
 /// The scopes' option objects kept by `frame_options` at most.
 const FRAME_OPTIONS_KEPT: usize = 64;
 
-/// `Leap.keptFrameOptions (opts) (traces)` (`opts`, `traces` borrowed): `Leap.frameOptionsOf`, kept for
-/// each options object while no trace class is enabled (the scopes' options objects are the host's, memoized).
-fn frame_options_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (opts, traces) = (a[0] as O, a[1] as O);
-    let keep = is_scalar(traces);
-    if keep && let Some(&(_, v)) = rt.host.frame_options.iter().find(|&&(o, _)| o == opts) {
-        inc(v);
-        return Ok(v as u64);
+/// `Leap.keptFrameOptions opts traces`: `Leap.frameOptionsOf`, kept for each options object while no trace class is
+/// enabled (the scopes' options objects are the host's, memoized).
+fn frame_options_of<C: Core>(rt: &mut Rt<H<C>>, opts: Ref<'_, lean::Options>, traces: Ref<'_, List<lean::Name>>) -> R<Obj<Any>> {
+    let keep = traces.is_scalar();
+    if keep && let Some((_, v)) = rt.host.frame_options.iter().find(|(o, _)| o.borrow().same(opts)) {
+        return Ok(v.clone());
     }
-    let f = rt.find_str("Leap.frameOptionsOf").expect("Leap.frameOptionsOf");
-    let args = [super::env::borrowed_argument(rt, f, 0, opts), super::env::borrowed_argument(rt, f, 1, traces)];
-    let v = rt.call(f, &args)? as O;
+    let v = lean_rt::calls::frame_options_of(rt, opts.to_owned(), traces.to_owned())?;
     if keep {
         if rt.host.frame_options.len() == FRAME_OPTIONS_KEPT {
-            for (o, v) in rt.host.frame_options.drain(..) { dec(o); dec(v); }
+            rt.host.frame_options.clear();
         }
-        inc(opts);
-        inc(v);
-        rt.host.frame_options.push((opts, v));
+        rt.host.frame_options.push((opts.to_owned(), v.clone()));
     }
-    Ok(v as u64)
+    Ok(v)
 }
 
-/// `Leap.keptKeyedConfig (key)`: `Leap.keyedConfigOf`, kept for each key.
-fn keyed_config_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let key = a[0];
-    if let Some(&v) = rt.host.keyed_configs.get(&key) {
-        inc(v);
-        return Ok(v as u64);
+/// `Leap.keptKeyedConfig key`: `Leap.keyedConfigOf`, kept for each key.
+fn keyed_config_of<C: Core>(rt: &mut Rt<H<C>>, key: u64) -> R<Obj<lean::MetaConfigWithKey>> {
+    if let Some(v) = rt.host.keyed_configs.get(&key) {
+        return Ok(v.clone());
     }
-    let f = rt.find_str("Leap.keyedConfigOf").expect("Leap.keyedConfigOf");
-    let v = rt.call(f, &[key])? as O;
-    inc(v);
-    rt.host.keyed_configs.insert(key, v);
-    Ok(v as u64)
+    let v = lean_rt::calls::keyed_config_of(rt, key)?;
+    rt.host.keyed_configs.insert(key, v.clone());
+    Ok(v)
 }
 
 lean_rt::prim! {
@@ -1433,32 +1423,17 @@ lean_rt::prim! {
 
 /// The native elaborator's declaration name generator as Lean's `DeclNameGenerator` (`namePrefix`, `idx`,
 /// `parentIdxs` innermost first).
-pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> O {
+pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> Obj<lean::DeclNameGenerator> {
     let (base, idx, parents) = { let e = h.elab_held(); (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone()) };
-    let parents = parents.iter().fold(bx(0), |l, &i| unsafe {
-        let c = alloc_ctor(1, 2, 0);
-        ctor_set(c, 0, bx(i));
-        ctor_set(c, 1, l);
-        c
-    });
-    unsafe {
-        let g = alloc_ctor(0, 3, 0);
-        ctor_set(g, 0, super::syntax::lean_name(h, base));
-        ctor_set(g, 1, bx(idx));
-        ctor_set(g, 2, parents);
-        g
-    }
+    let parents = Obj::list_of(parents.iter().rev().map(|&i| Obj::<Nat>::small(i)));
+    Obj::<lean::DeclNameGenerator>::new(super::syntax::lean_name_owned(h, base), Obj::<Nat>::small(idx), parents)
 }
-/// Make Lean's `DeclNameGenerator` `g` (borrowed) the native elaborator's.
-pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: O) -> R<()> {
-    let base = super::syntax::native_name(h, unsafe { ctor_get(g, 0) });
-    let idx: usize = nat(unsafe { ctor_get(g, 1) })?;
-    let mut parents = Vec::new();
-    let mut l = unsafe { ctor_get(g, 2) };
-    while !is_scalar(l) {
-        parents.push(nat(unsafe { ctor_get(l, 0) })?);
-        l = unsafe { ctor_get(l, 1) };
-    }
+/// Make Lean's `DeclNameGenerator` `g` the native elaborator's.
+pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: Ref<'_, lean::DeclNameGenerator>) -> R<()> {
+    let small = |n: Ref<'_, Nat>| n.small().map_or_else(|| trap("index out of range"), Ok);
+    let base = super::syntax::native_name_ref(h, g.name_prefix());
+    let idx = small(g.idx())?;
+    let mut parents = g.parent_idxs().iter().map(small).collect::<R<Vec<usize>>>()?;
     parents.reverse();
     let e = h.elab_held();
     e.aux_name_base = base;
@@ -1468,12 +1443,16 @@ pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: O) -> R<()> {
 }
 /// The generator of the Core state `state` (an `ST.Ref`, borrowed) becomes the native elaborator's.
 pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: O) -> R<()> {
-    set_decl_ngen(h, unsafe { ctor_get(*cell_val(state), 3) })
+    set_decl_ngen(h, lent_cell::<lean::CoreState>(state).get_owned().borrow().aux_decl_n_gen())
 }
 /// The native elaborator's generator becomes that of the Core state `state` (an `ST.Ref`, borrowed).
 pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
     let g = decl_ngen(&mut rt.host);
-    set_core_decl_ngen(rt, state, g)
+    lent_cell::<lean::CoreState>(state).modify(rt, |st| {
+        let mut st = st.into_mut();
+        st.set_aux_decl_n_gen(g);
+        (st.into_obj(), ())
+    })
 }
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
 pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
@@ -1557,15 +1536,6 @@ pub(super) fn set_state_field<C: Core>(rt: &mut Rt<H<C>>, cell: O, field: usize,
 pub(super) fn set_core_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: O, g: O) -> R<()> {
     // SAFETY: the generator, owned.
     set_state_field(rt, state, 3, unsafe { Obj::from_raw(g) })
-}
-// `auxDeclNGen : BaseIO DeclNameGenerator` (a `BaseIO` result is the value itself).
-fn aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(decl_ngen(&mut rt.host) as u64)
-}
-// `setAuxDeclNGen (g) : BaseIO Unit`.
-fn set_aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    set_decl_ngen(&mut rt.host, a[0] as O)?;
-    Ok(bx(0) as u64)
 }
 /// `mkAppN f args`: a left fold of Lean's application constructor over borrowed arguments.
 fn mk_app_n_of<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, args: Ref<'_, Array<lean::Expr>>) -> R<Obj<lean::Expr>> {
@@ -2436,9 +2406,8 @@ fn elaborate_forwarded<C: Core>(
             };
             let el = rt.elab();
             let saved = (el.aux_name_base, el.aux_name_idx, std::mem::take(&mut el.aux_name_parents));
-            // `Command.State.auxDeclNGen`.
-            let generator_field = 7;
-            let result = set_decl_ngen(&mut rt.host, unsafe { ctor_get(*cell_val(state), generator_field) }).and_then(|()| {
+            let command_state = lent_cell::<lean::CommandState>(state);
+            let result = set_decl_ngen(&mut rt.host, command_state.get_owned().borrow().aux_decl_n_gen()).and_then(|()| {
                 let outer = std::mem::replace(&mut rt.elab().command_scope, scope);
                 let outer_depth = rt.elab().m.replace_recursion_depth(depth);
                 let result = super::traces::with_command_traces(rt, state, |rt| {
@@ -2447,8 +2416,11 @@ fn elaborate_forwarded<C: Core>(
                 rt.elab().m.replace_recursion_depth(outer_depth);
                 rt.elab().command_scope = outer;
                 let generator = decl_ngen(&mut rt.host);
-                // SAFETY: the generator, owned.
-                set_state_field(rt, state, generator_field, unsafe { Obj::from_raw(generator) })?;
+                command_state.modify(rt, |st| {
+                    let mut st = st.into_mut();
+                    st.set_aux_decl_n_gen(generator);
+                    (st.into_obj(), ())
+                })?;
                 result
             });
             let el = rt.elab();
@@ -2832,25 +2804,23 @@ fn binder_info(b: u8) -> crate::expr::BI {
     }
 }
 
-/// `Match.getEquationsForImpl (matchDeclName)` and the Meta and Core contexts and states: the native elaborator's
-/// equations and splitter of the matcher, realized on demand as Lean's, as Lean's `MatchEqns`.
-fn get_match_equations_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter_independent(rt, a[1] as O, a[2] as O, a[3] as O)?;
-    let n = super::syntax::native_name(&mut rt.host, a[0] as O);
+/// `Match.getEquationsForImpl matchDeclName` in the caller's `MetaM` (`m`): the native elaborator's equations and
+/// splitter of the matcher, realized on demand as Lean's, as Lean's `MatchEqns`.
+fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::MetaMatchMatchEqns>>> {
+    let old = enter_independent(rt, m.ctx.raw(), m.sref.raw(), m.cctx.raw())?;
+    let n = super::syntax::native_name_ref(&mut rt.host, name);
     // `match_eqns` is the `realizeConst` keyed on the splitter.
-    let r = entered_try!(rt, a[2] as O, old, super::reserved::realize(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n)));
-    leave(rt, a[2] as O, old, &[])?;
+    let r = entered_try!(rt, m.sref.raw(), old, super::reserved::realize(rt, m.cctx.raw(), m.csref.raw(), |e| e.match_eqns(n)));
+    leave(rt, m.sref.raw(), old, &[])?;
     let eqns = match r {
         Ok(x) => x,
-        Err(e) => return ex_error(rt, e),
+        Err(e) => return io_result(ex_error(rt, e)),
     };
-    let info = super::records::matcher_info(rt, &eqns.splitter_info)?;
-    let names: Vec<O> = eqns.eqn_names.iter().map(|&x| super::syntax::lean_name(&mut rt.host, x)).collect();
-    let names = lean_rt::prims::array::mk_array(&names);
-    let splitter = super::syntax::lean_name(&mut rt.host, eqns.splitter);
-    let f = rt.find_str("Leap.matchEqnsOf").expect("Leap.matchEqnsOf");
-    let value = rt.call(f, &[names as u64, splitter as u64, info as u64])? as O;
-    ok(value)
+    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
+    let info = unsafe { Obj::from_raw(super::records::matcher_info(rt, &eqns.splitter_info)?).cast() };
+    let names = Obj::array_of(eqns.eqn_names.iter().map(|&x| super::syntax::lean_name_owned(&mut rt.host, x)).collect::<Vec<_>>().into_iter());
+    let splitter = super::syntax::lean_name_owned(&mut rt.host, eqns.splitter);
+    Ok(Obj::<IoResult<lean::MetaMatchMatchEqns>>::ok(lean_rt::calls::match_eqns_of(rt, names, splitter, info)?))
 }
 
 /// The head `mkAppM` (a constant's name) or `mkAppM'` (a term) applies.
@@ -2906,51 +2876,47 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
 
 
 
-/// `setComputedFields (computedFields)` with the Meta and Core contexts and states: the native port
-/// (`Elab::lean_computed_fields`) in the environment of Lean code's Core state, whose constants Lean code's
-/// environment has from then on, as Lean's `addDecl`s put them there.
-fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+/// `setComputedFields computedFields` in the caller's `MetaM` (`m`): the native port (`Elab::lean_computed_fields`)
+/// in the environment of Lean code's Core state, whose constants Lean code's environment has from then on, as Lean's
+/// `addDecl`s put them there.
+fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Prod<lean::Name, Array<lean::Name>>>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
     if !(rt.host.command && rt.host.realizing.is_empty()) {
-        return meta_error(rt, "setComputedFields from Lean code outside a command elaborator");
+        return io_result(meta_error(rt, "setComputedFields from Lean code outside a command elaborator"));
     }
-    let old = enter_elaborator(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    if let Err(e) = entered_try!(rt, a[2] as O, old, commit_command_aux(rt, a[3] as O, a[4] as O)) {
-        leave(rt, a[2] as O, old, &[])?;
-        return ex_error(rt, e);
+    let ms_ref = m.sref.raw();
+    let old = enter_elaborator(rt, m.ctx.raw(), ms_ref, m.cctx.raw(), m.csref.raw())?;
+    if let Err(e) = entered_try!(rt, ms_ref, old, commit_command_aux(rt, m.cctx.raw(), m.csref.raw())) {
+        leave(rt, ms_ref, old, &[])?;
+        return io_result(ex_error(rt, e));
     }
-    let arr = a[0] as O;
-    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    let get_inline = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
+    let env = m.csref.get_owned().borrow().env().raw();
     let mut blocks = Vec::new();
     let mut inlines = rustc_hash::FxHashMap::default();
-    for i in 0..unsafe { array_size(arr) } {
-        let pair = unsafe { array_get(arr, i) };
-        let ind = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
-        let fs = unsafe { ctor_get(pair, 1) };
-        let mut fields = Vec::with_capacity(unsafe { array_size(fs) });
-        for k in 0..unsafe { array_size(fs) } {
-            let name = unsafe { array_get(fs, k) };
-            let field = super::syntax::native_name(&mut rt.host, name);
+    for pair in computed.iter() {
+        let ind = super::syntax::native_name_ref(&mut rt.host, pair.fst());
+        let mut fields = Vec::with_capacity(pair.snd().len());
+        for name in pair.snd().iter() {
+            let field = super::syntax::native_name_ref(&mut rt.host, name);
             // The fields' definitions can already have attributes in this Lean command's environment.
-            let inline = entered_try!(rt, a[2] as O, old, rt.call_borrowing(get_inline, &[env as u64, name as u64])) as O;
-            if !is_scalar(inline) {
-                inlines.insert(field, unbx(unsafe { ctor_get(inline, 0) }) as u8);
+            let caller_env = m.csref.get_owned().borrow().env().to_owned();
+            let inline = entered_try!(rt, ms_ref, old, lean_rt::calls::get_inline_attribute(rt, caller_env, name.to_owned()));
+            if let Some(kind) = inline.borrow().get() {
+                inlines.insert(field, kind.obj_tag() as u8);
             }
-            dec(inline);
             fields.push(field);
         }
         blocks.push((ind, fields));
     }
     let before = rt.elab().effects.consts.len();
-    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
+    let r = entered_try!(rt, ms_ref, old, for_core_state(rt, m.csref.raw(), |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
-    super::env::added_constants(rt, &names, a[4] as O);
+    super::env::added_constants(rt, &names, m.csref.raw());
     if let Err(e) = engine_err(rt, r) {
-        leave(rt, a[2] as O, old, &[])?;
-        return e;
+        leave(rt, ms_ref, old, &[])?;
+        return io_result(e);
     }
-    leave(rt, a[2] as O, old, &[])?;
-    ok(bx(0))
+    leave(rt, ms_ref, old, &[])?;
+    Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
 }
 
 /// `mkAuxTheorem type value zetaDelta kind? cache` in the caller's `MetaM` (`m`): the elaborator's auxiliary lemma of
@@ -2993,23 +2959,18 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
-/// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher the native elaborator made in a
+/// `Match.Extension.getMatcherInfo? env declName`: Lean's, and for a matcher the native elaborator made in a
 /// declaration replay, whose extension states do not take the module's records (`log_record`), the native one: Lean
 /// code sees it, as Lean's matcher creation adds it at once.
-fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = rt.fallback(a)? as O;
-    if !is_scalar(r) || super::file_build() {
-        return Ok(r as u64);
+fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Name>) -> R<Obj<Opt<lean::MatcherInfo>>> {
+    let r: Obj<Opt<lean::MatcherInfo>> = rt.fallback_fn((env, name.clone()))?;
+    if !r.borrow().is_scalar() || super::file_build() {
+        return Ok(r);
     }
-    let n = super::syntax::native_name(&mut rt.host, a[1] as O);
-    let e = rt.elab();
-    let Some(mi) = e.m.info().matchers.get(&n).cloned() else { return Ok(r as u64) };
-    let info = super::records::matcher_info(rt, &mi)?;
-    unsafe {
-        let some = alloc_ctor(1, 1, 0);
-        ctor_set(some, 0, info);
-        Ok(some as u64)
-    }
+    let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
+    let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
+    // SAFETY: `records::matcher_info` gives an owned `MatcherInfo`.
+    Ok(Obj::some(unsafe { Obj::from_raw(super::records::matcher_info(rt, &mi)?).cast() }))
 }
 
 lean_rt::prim! {
@@ -3057,16 +3018,15 @@ fn can_unfold_default_of<C: Core>(rt: &mut Rt<H<C>>, cfg: Ref<'_, lean::MetaConf
 }
 
 /// Projection metadata is immutable for a supplied environment, including negative queries.
-fn projection_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, name) = (a[0] as O, a[1] as O);
-    let key = lean_rt::name::NameKey(name);
-    rt.host.reducibility.at(env);
-    if let Some(&value) = rt.host.reducibility.projections.get(&key) { inc(value); return Ok(value as u64); }
-    let value = rt.fallback(a)? as O;
-    rt.host.reducibility.at(env);
-    inc(name); inc(value);
-    rt.host.reducibility.projections.insert(key, value);
-    Ok(value as u64)
+fn projection_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Name>) -> R<Obj<Opt<Any>>> {
+    rt.host.reducibility.at(env.borrow().raw());
+    if let Some(value) = rt.host.reducibility.projections.get(&lean_rt::name::NameKey(name.borrow().raw())) {
+        return Ok(value.clone());
+    }
+    let value: Obj<Opt<Any>> = rt.fallback_fn((env.clone(), name.clone()))?;
+    rt.host.reducibility.at(env.borrow().raw());
+    rt.host.reducibility.projections.insert(lean_rt::name::NameKey(name.into_raw()), value.clone());
+    Ok(value)
 }
 
 lean_rt::prim! {
@@ -3311,15 +3271,15 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Match.Extension.getMatcherInfo? (env) (declName)`.
-    fn matcher_info[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
-        owned(matcher_info_in(rt, &[env.borrow().raw() as u64, name.borrow().raw() as u64]))
+    fn matcher_info[C: Core](rt: H<C>) for lean_rt::overrides::MatchGetMatcherInfo => (env, name) -> Obj<Opt<lean::MatcherInfo>> {
+        matcher_info_of(rt, env, name)
     }
 }
 
 lean_rt::prim! {
     /// `Environment.getProjectionFnInfo? (env) (projName)`.
-    fn projection_info[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
-        owned(projection_info_in(rt, &[env.borrow().raw() as u64, name.borrow().raw() as u64]))
+    fn projection_info[C: Core](rt: H<C>) for lean_rt::overrides::EnvironmentGetProjectionFnInfo => (env, name) -> Obj<Opt<Any>> {
+        projection_info_of(rt, env, name)
     }
 }
 
@@ -3404,8 +3364,11 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Match.getEquationsForImpl (matchDeclName)` in `MetaM`.
-    fn get_match_equations[C: Core](rt: H<C>, name: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.borrow().raw(), &[name.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], get_match_equations_in)
+    fn get_match_equations[C: Core](rt: H<C>) for lean_rt::overrides::MatchGetEquationsForImpl => (name, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::MetaMatchMatchEqns>> {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+            return rt.fallback_fn((name, ctx, sref, cctx, csref, w));
+        }
+        get_match_equations_of(rt, name.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
     }
 }
 
@@ -3425,30 +3388,31 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Leap.keptFrameOptions (opts : @&) (traces : @&)`.
-    fn frame_options[C: Core](rt: H<C>, opts: Ref, traces: Ref) -> Obj {
-        owned(frame_options_in(rt, &[opts.raw() as u64, traces.raw() as u64]))
+    /// `Leap.keptFrameOptions (opts traces : @&)`.
+    fn frame_options[C: Core](rt: H<C>) for lean_rt::overrides::LeapKeptFrameOptions => (opts, traces) -> Obj<Any> {
+        frame_options_of(rt, opts, traces)
     }
 }
 
 lean_rt::prim! {
     /// `Leap.keptKeyedConfig (key)`.
-    fn keyed_config[C: Core](rt: H<C>, key: u64) -> Obj {
-        owned(keyed_config_in(rt, &[key as u64]))
+    fn keyed_config[C: Core](rt: H<C>) for lean_rt::overrides::LeapKeptKeyedConfig => (key) -> Obj<lean::MetaConfigWithKey> {
+        keyed_config_of(rt, key)
     }
 }
 
 lean_rt::prim! {
-    /// `Leap.auxDeclNGen : BaseIO NameGenerator`.
-    fn aux_decl_ngen[C: Core](rt: H<C>, _w: Erased) -> Obj {
-        owned(aux_decl_ngen_in(rt, &[bx(0) as u64]))
+    /// `Leap.auxDeclNGen : BaseIO DeclNameGenerator`: the native elaborator's.
+    fn aux_decl_ngen[C: Core](rt: H<C>) for lean_rt::overrides::LeapAuxDeclNGen => (_w) -> Obj<lean::DeclNameGenerator> {
+        Ok(decl_ngen(&mut rt.host))
     }
 }
 
 lean_rt::prim! {
-    /// `Leap.setAuxDeclNGen (g) : BaseIO Unit`.
-    fn set_aux_decl_ngen[C: Core](rt: H<C>, g: Obj, _w: Erased) -> Obj {
-        owned(set_aux_decl_ngen_in(rt, &[g.borrow().raw() as u64, bx(0) as u64]))
+    /// `Leap.setAuxDeclNGen (g) : BaseIO Unit`: `g` becomes the native elaborator's generator.
+    fn set_aux_decl_ngen[C: Core](rt: H<C>) for lean_rt::overrides::LeapSetAuxDeclNGen => (g, _w) -> Obj<Any> {
+        set_decl_ngen(&mut rt.host, g.borrow())?;
+        Ok(Obj::scalar(0))
     }
 }
 
@@ -3724,16 +3688,18 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `ComputedFields.setComputedFields (computedFields)` in `MetaM`.
-    fn set_computed_fields[C: Core](rt: H<C>, fields: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[fields.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], set_computed_fields_in)
+    fn set_computed_fields[C: Core](rt: H<C>) for lean_rt::overrides::ComputedFieldsSetComputedFields => (fields, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((fields, ctx, sref, cctx, csref, w)); }
+        set_computed_fields_of(rt, fields.borrow(), m)
     }
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
     rt.over_typed("Leap.termStateRoot", term_state_root::<C>());
-    rt.over_typed("Lean.Meta.Match.Extension.getMatcherInfo?", matcher_info::<C>());
-    if super::file_build() { rt.over_typed("Lean.Environment.getProjectionFnInfo?", projection_info::<C>()); }
+    rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
+    if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
     rt.over_typed("Lean.Core.checkSystem", check_system_prim::<C>());
     // Its body serves each arity it is called at.
     rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
@@ -3749,11 +3715,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Elab.Term.SavedState.restore", term_saved_state_restore, Own::Borrow);
     terms::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
-        ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
-        ("Leap.keptFrameOptions", frame_options::<C>()),
-        ("Leap.keptKeyedConfig", keyed_config::<C>()),
-        ("Leap.auxDeclNGen", aux_decl_ngen::<C>()),
-        ("Leap.setAuxDeclNGen", set_aux_decl_ngen::<C>()),
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
         ("Leap.commitMessages", super::messages::commit_prim::<C>()),
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
@@ -3761,7 +3722,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
         ("Lean.Elab.Command.elabCommand", elab_command::<C>()),
         ("Lean.Elab.Command.elabDeclaration", elab_declaration::<C>()),
-        ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
     rt.over_sig::<lean_rt::overrides::MetaCanUnfoldDefault>(can_unfold_default::<C>);
@@ -3801,6 +3761,12 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::TermSynthesizeUsingDefault>(synthesize_using_default::<C>);
     rt.over_sig::<lean_rt::overrides::TermLogUnassignedUsingErrorInfos>(log_unassigned_using_error_infos::<C>);
     rt.over_sig::<lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos>(log_unassigned_levels::<C>);
+    rt.over_sig::<lean_rt::overrides::MatchGetEquationsForImpl>(get_match_equations::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapKeptFrameOptions>(frame_options::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapKeptKeyedConfig>(keyed_config::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapAuxDeclNGen>(aux_decl_ngen::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapSetAuxDeclNGen>(set_aux_decl_ngen::<C>);
+    rt.over_sig::<lean_rt::overrides::ComputedFieldsSetComputedFields>(set_computed_fields::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
@@ -3809,6 +3775,15 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+    use super::handles::tags;
+    use lean_rt::typed::arg;
+
+    /// `getProjectionFnInfo?` on the words `[env, projName]` (borrowed).
+    fn projection_info_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+        // SAFETY: the query's arguments, borrowed for the call.
+        let (env, name) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast::<lean::Name>()) };
+        projection_info_of(rt, env.to_owned(), name.to_owned()).map(|o| o.into_raw() as u64)
+    }
 
     /// `liftLooseBVars` (`lowerLooseBVars` when `lower`) on the words `[e, s, d]`.
     fn shift<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lower: bool) -> R<u64> {
@@ -4295,7 +4270,7 @@ mod expression_tests {
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[f as usize].host = false;
                 let expected = rt.call_borrowing(f, &a).unwrap() as O;
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info_in, Own::Borrow);
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info_words, Own::Borrow);
                 rt.fns[f as usize].host = true;
                 let actual = rt.call_borrowing(f, &a).unwrap() as O;
                 assert_eq!(is_scalar(expected), is_scalar(actual));
