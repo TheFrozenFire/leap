@@ -1009,4 +1009,34 @@ theorem usize_wrapping_succ_val (i : Usize) {len : Nat}
   have hone : (1#usize).val = 1 := by simp
   simpa only [hone] using usize_wrapping_add_val i 1#usize (by rw [hone]; omega)
 
+/-- A forward range end computed by adding a length has no wrap if it is at least the start. -/
+theorem usize_wrapping_add_val_of_le (start len : Usize)
+    (ordered : start.val ≤ (start.wrapping_add len).val) :
+    (start.wrapping_add len).val = start.val + len.val := by
+  have size : UScalar.size .Usize = Usize.max + 1 := by
+    rw [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have := Nat.two_pow_pos Usize.numBits
+    omega
+  have lenBound : len.val ≤ Usize.max := by scalar_tac
+  rw [Usize.wrapping_add_val_eq, size] at ordered
+  exact usize_wrapping_add_val start len (by
+    by_contra tooLarge
+    have decreased : (start.val + len.val) % (Usize.max + 1) ≤ start.val + len.val - (Usize.max + 1) := by
+      rw [Nat.mod_eq_sub_mod (by omega : Usize.max + 1 ≤ start.val + len.val)]
+      exact Nat.mod_le _ _
+    omega)
+
+/-- On success, expecting the result of a checked sum yields its natural value. -/
+theorem u32_checked_add_expect_val {x y z : U32} {msg : Str}
+    (h : core.option.Option.expect (U32.checked_add x y) msg = ok z) :
+    z.val = x.val + y.val := by
+  cases sum : U32.checked_add x y with
+  | none => simp [sum, core.option.Option.expect] at h
+  | some value =>
+    simp only [sum, core.option.Option.expect] at h
+    cases Result.ok_injective h
+    have spec := U32.checked_add_bv_spec x y
+    rw [sum] at spec
+    exact spec.2.1
+
 end Leap.Refinement.Models
