@@ -377,3 +377,30 @@ fn imported_partial_fixpoint_eq_def_non_prefix_and_mutual() {
 fn linter_realized_congr_simp_is_a_theorem() {
     check_project(&[("CompPoly", include_str!("../fixtures/flexible_linter_congr_simp.lean"))]);
 }
+
+/// A match splitter this module realizes for an imported function, with a sparse `casesOn` of its own: the sparse
+/// `casesOn` is recorded reducible in this module, as stock records it.
+#[test]
+fn a_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_user.lean")),
+    ]);
+}
+
+/// The same in module files: a private theorem unfolds a function imported with `import all`, and the sparse `casesOn`
+/// of its realized splitter, private to this module, is recorded reducible here.
+#[test]
+fn a_private_proof_s_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_module_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_module_user.lean")),
+    ]);
+}
+
+/// Lean code's auxiliary lemmas are local to the theorem body that makes them (`auxLemmasExt` is
+/// `asyncMode := .local`): a second theorem doing the same makes its own.
+#[test]
+fn lean_code_s_aux_lemmas_are_local_to_each_theorem_body() {
+    check_project(&[("CompPoly", include_str!("../fixtures/aux_lemma_branch_local.lean"))]);
+}
