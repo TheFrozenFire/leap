@@ -2068,7 +2068,7 @@ theorem rust_sorryAx_def_footprint_witness
         natOp_eq := (natOp_eq_of_names_cells hE8'.namesWF hE10.namesWF
           (fun k => by rw [hcnE10, hinp9Eq]; dsimp only; rw [heN_MS])
           inp₈.t inp₁₀.t inp₈.context inp₁₀.context inp₈.context.known inp₁₀.context.known).symm
-        authorized_eq := funext fun n => propext
+        authorized_clean := fun n _ =>
           ⟨fun h => (hNoAuth inp₈ n (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))) h).elim,
            fun h => (hNoAuth inp₁₀ n (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))))) h).elim⟩
         decl_clean := fun n hn => by
@@ -2293,7 +2293,7 @@ theorem rust_sorryAx_def_footprint_witness
         natOp_eq := (natOp_eq_of_names_cells hE10.namesWF hE12.namesWF
           (fun k => by rw [hcnE12, hinp11Eq]; dsimp only; rw [heN_MD])
           inp₁₀.t inp₁₂.t inp₁₀.context inp₁₂.context inp₁₀.context.known inp₁₂.context.known).symm
-        authorized_eq := funext fun n => propext
+        authorized_clean := fun n _ =>
           ⟨fun h => (hNoAuth inp₁₀ n (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))))) h).elim,
            fun h => (hNoAuth inp₁₂ n (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))))))) h).elim⟩
         decl_clean := fun n hn => by
@@ -2372,7 +2372,8 @@ theorem rust_sorryAx_def_footprint_witness
        (fun _ _ => Iff.rfl), (fun _ _ h => h), hLvlEval hlw12,
        (by dsimp [RustRawState.toRawState, S12]; rw [hctx12]; exact hKnownSame hKm11),
        (fun _ _ h => by cases h), (fun _ _ h => by cases h),
-       (fun n _ _ => ⟨(congrFun hSub10_12.natOp_eq n).symm, (iff_of_eq (congrFun hSub10_12.authorized_eq n)).symm⟩),
+       (fun n hne _ => ⟨(congrFun hSub10_12.natOp_eq n).symm,
+         (hSub10_12.authorized_clean n (by simp [hne])).symm⟩),
        (fun n occ ho => by
         dsimp [RustRawState.toRawState, S10, S12, resOcc10, resOcc12] at ho ⊢
         by_cases hns : n = nmSorry

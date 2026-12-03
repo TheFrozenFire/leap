@@ -743,7 +743,7 @@ structure WorldSubClosed (W₀ W : World) (S_new : Std.U32 → Bool) : Prop wher
   level_eq : W₀.level = W.level
   known_eq : W₀.known = W.known
   natOp_eq : W₀.natOp = W.natOp
-  authorized_eq : W₀.authorized = W.authorized
+  authorized_clean : ∀ n, S_new n = false → (W₀.authorized n ↔ W.authorized n)
   decl_clean : ∀ n, S_new n = false → W₀.decl n = W.decl n
   decl_new : ∀ n, S_new n = true → W₀.decl n = none
   row_closed : ∀ n d m, W₀.decl n = some d → CRowEdge W₀ n m → S_new m = false
@@ -1419,7 +1419,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
           exact ⟨⟨b', hSub.reservedSafe_of_clean hfb ⟨hk.symm ▸ hrs.1, hrs.2⟩, hnm'⟩, cb⟩
       | _ => simp only [NativeResult] at h6 ⊢; subst h6; exact ⟨rfl, trivial⟩
     exact ⟨h6'.2, .stepNative (hSub.classIs_of_clean hfn h1) (hSub.natOp_eq.symm ▸ h2)
-      (hSub.authorized_eq.symm ▸ h3) d1 d2 h6'.1⟩
+      ((hSub.authorized_clean _ hfn).mpr h3) d1 d2 h6'.1⟩
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 =>
     have hfn : S_new _ = false := hin.1
     have hd0 := (hSub.decl_clean _ hfn).trans h1

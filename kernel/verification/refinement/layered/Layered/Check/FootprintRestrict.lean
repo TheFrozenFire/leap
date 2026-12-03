@@ -16,10 +16,9 @@ Implements §§4.1–4.4 of `ideas/m4-entry-points-and-footprint.md`:
    on `punitEnv`, lifts in 3 lines across `.axiom`/`.def`/`.opaque`/`.quot` steps without old-head
    `GenericProjOK` reflection, and pushes forward along `EnvSub.keep` for inductive blocks.
 3. **Constructive `BindingTable` extensions & conditional open-frame strengthening:**
-   `extendBindingSnocConst`, `extendBindingSnocQuotTy`, `extendBindingQuotRole`,
-   `extendBindingSnocInd`, plus usage-conditional open-frame inductive-block strengthening
-   (`stage1_strengthen_infer_full_cond`, `stage1_strengthen_infer_term_cond`) directly on
-   `maskEnv`/`maskVal`/`maskCtx`.
+   `extendBindingSnocSingle`, `extendBindingRoleOnly`, `extendBindingSnocInd`, plus
+   usage-conditional open-frame inductive-block strengthening (`stage1_strengthen_infer_full_cond`,
+   `stage1_strengthen_infer_term_cond`) directly on `maskEnv`/`maskVal`/`maskCtx`.
 4. **Unfiltered `RawOpTrace`, occurrence-indexed `Keep`, `PreErasureClosed`, and
    `footprint_structural_restriction` (Theorem II.A):**
    jointly constructs the full world `(E, pre, B)` and restricted world `(E', pre', ι, B')` from
@@ -1066,6 +1065,7 @@ def natOpReturnsBool : nbe.NatOp → Bool
 indices, ordinary/recursive constructor fields, target indices). -/
 structure IndOpenCert (W : World) where
   Δ : Ctx
+  hnd : Δ.params.Nodup
   huns : Δ.unsafe_ = false
   σ : CEnv
   d : Nat
@@ -1091,30 +1091,32 @@ def IndOpenCertClean {W : World} (W₀ : World) (S_drop : U32 → Bool) (c : Ind
        ∀ ev, l.value = some ev → CleanNoNatTerm W₀ S_drop (fun _ => True) ev))
 
 /-- Strengthened open-frame typing output produced by `stage1_strengthen_infer_full_cond` on
-`c : IndOpenCert W` at `(W₀, L₀)`. -/
+`c : IndOpenCert W` at `(W₀, L₀)`, re-parameterizing `L₀` with `c.Δ.params` (matching
+`closedDerives_metalean_sound` so universe-polymorphic open certificates are non-vacuous). -/
 def IndOpenCertSound {W : World} (W₀ : World) (S_drop : U32 → Bool) (L₀ : LogicalWorld)
     (c : IndOpenCert W) : Prop :=
-  L₀.ps = c.Δ.params → L₀.unsafe_ = false →
-  ∀ {n k : Nat} (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
-    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
-    (sub : Subst L₀.ζ L₀.ps.length k n),
+  let L_ps : LogicalWorld :=
+    LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B L₀.nodes L₀.srcLevels c.Δ.params c.hnd false false
+  ∀ {n k : Nat} (Γ : Metalean.Ctx L₀.ζ c.Δ.params.length 0 n) (ρ : VarMap L₀.ζ c.Δ.params.length n)
+    (Ξ : LocalTele L₀.ζ c.Δ.params.length k n) (φ : U32 → Option (Var k))
+    (sub : Subst L₀.ζ c.Δ.params.length k n),
     L₀.E[Γ] ⊢ ok →
     CtxEquiv L₀.E Ξ.toCtx Γ →
     SubstEquiv L₀.E Γ sub Ξ.letSubst →
     RigidDomBelow ρ.rigid c.d →
-    LocalsOK W₀ L₀ Γ ρ (maskCtx W₀ S_drop (fun _ => True) c.Δ).locals →
+    LocalsOK W₀ L_ps Γ ρ (maskCtx W₀ S_drop (fun _ => True) c.Δ).locals →
     FreeMapAgrees ρ.loc φ sub →
-    CEnvRepOn W₀ L₀ Γ ρ (maskEnv W₀ S_drop (fun _ => True) c.σ) L₀.ps L₀.hnodup k
+    CEnvRepOn W₀ L_ps Γ ρ (maskEnv W₀ S_drop (fun _ => True) c.σ) c.Δ.params c.hnd k
       Level.param sub (fun i => ¬ Avoids W₀ c.e i) →
     CleanVal W₀ S_drop (fun _ => True) c.τ ∧
     (maskVal W₀ S_drop (fun _ => True) c.τ).Below c.d ∧
-    ∃ (e' : Expr L₀.ζ L₀.ps.length k) (T' : Expr L₀.ζ L₀.ps.length n),
-      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ c.e e' ∧
+    ∃ (e' : Expr L₀.ζ c.Δ.params.length k) (T' : Expr L₀.ζ c.Δ.params.length n),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels c.Δ.params c.hnd Ξ φ c.e e' ∧
       ExprProjTeleOK L₀.E L₀.B L₀.nodes c.e e' ∧
-      RepC W₀ L₀ Γ ρ (maskVal W₀ S_drop (fun _ => True) c.τ) T' ∧
+      RepC W₀ L_ps Γ ρ (maskVal W₀ S_drop (fun _ => True) c.τ) T' ∧
       (L₀.E[Γ] ⊢ e'.subst sub : T') ∧
-      (∀ e₂ : Expr L₀.ζ L₀.ps.length k,
-        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels L₀.ps L₀.hnodup Ξ φ c.e e₂ →
+      (∀ e₂ : Expr L₀.ζ c.Δ.params.length k,
+        ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels c.Δ.params c.hnd Ξ φ c.e e₂ →
         L₀.E[Γ] ⊢ e'.subst sub ≡ e₂.subst sub : T')
 
 /-- Strengthened type-former denotation + typing output produced by `closedDeclDerives_strengthen_cond`
@@ -1127,6 +1129,61 @@ def FormerDenoted (L₀ : LogicalWorld) (d : DeclInfo) (hnd : d.params.Nodup) : 
     (∀ ty₂ : Expr L₀.ζ d.params.length 0,
       ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels d.params hnd .nil (fun _ => none) d.ty ty₂ →
       L₀.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv)
+
+/-- Former-row postcondition for `snocInductive.hBuild`: given the lifted type-former denotation
+from `FormerDenoted`, supplies head typing against `(ty₀.map (.step .refl)){lsFun}` and the
+`.Inductive` metadata clause (`RowReadsAsC` itself is assembled inside `step_snocInductive`). -/
+def IndFormerRowPost {S₂ : RawState} {ι : IndSig}
+    (W₂_cur : World) (L₀ : LogicalWorld)
+    (rows : List (U32 × DeclInfo × Occurrence × IndBlockRole ι))
+    (hRowsSafe : ∀ r ∈ rows, r.2.1.Safe ∧ r.2.1.params.Nodup ∧
+      S₂.W.decl r.1 = some r.2.1 ∧ S₂.resOcc r.1 = some r.2.2.1)
+    (I : Inductive L₀.ζ ι) (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here)
+    (hRoleInj : ∀ o₁ o₂ role, lookupNewRole rows o₁ = some role →
+      lookupNewRole rows o₂ = some role → o₁ = o₂)
+    (hBlock : InductiveBlockWF L₀.E I) : Prop :=
+  let B₁ := extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj
+  let L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
+    L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil List.nodup_nil false false
+  ∀ r (hr : r ∈ rows) (s : Fin ι.nsorts), r.2.2.2 = .ind s →
+    ∀ (lv : Level r.2.1.params.length) (ty₀ : Expr L₀.ζ r.2.1.params.length 0),
+      ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels r.2.1.params (hRowsSafe r hr).2.1 .nil (fun _ => none) r.2.1.ty ty₀ →
+      (L₀.E[.nil] ⊢ ty₀ : .sort lv) →
+      (∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = r.2.1.params.length),
+        let lsFun : Param r.2.1.params.length → Level ℓ := fun i => ls[i.val]'(by omega)
+        ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) ℓ 0,
+          denoteCoord L₁.E L₁.B (.ind .here s) ls = some t ∧
+          (L₁.E[.nil] ⊢ t : (ty₀.map (.step .refl)){lsFun})) ∧
+      (∀ np ni ctors rec refl nst all res idx,
+        r.2.1.kind = .Inductive np ni ctors rec refl nst all res idx →
+        np.val = ι.nparams ∧ ni.val = ι.nindices s ∧
+        all.val.length = ι.nsorts ∧
+        (∃ hct : ctors.val.length = ι.nctors s,
+          ∀ (j : Nat) (hj : j < ctors.val.length),
+            ∃ occC, B₁.resolve (ctors.val[j]'hj) = some occC ∧
+              B₁.coord occC = some (.ctor .here s ⟨j, hct ▸ hj⟩)) ∧
+        (rec = false →
+          ι.nnested = 0 ∧
+          ∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')), (ι.ctors s' c).nrecFields = 0) ∧
+        (∀ (c : Fin (ι.nctors s)),
+          (dec.ctorPerm (.inl s) c).TeleMatch
+            ((((L₁.E.get .here).block.ctors s c).fieldTele (L₁.E.get .here).block .here Level.param .var).castEnd
+              (Nat.add_assoc ..))
+            (dec.srcFields (.inl s) c)) ∧
+        ((L₁.E.get .here).block.level ≠ .zero →
+          (∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')) (f : Fin (ι.ctors s' c).nfields),
+            (((L₁.E.get .here).block.ctors s' c).ordinary f).level ≤ (L₁.E.get .here).block.level) ∧
+          (∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')) (r : Fin (ι.ctors s' c).nrecFields),
+            ∃ u_r : Level ι.nlevels,
+              (L₁.E[(L₁.E.get .here).block.params ++ ((L₁.E.get .here).block.ctors s' c).ordinaryTele] ⊢
+                Metalean.Checker.Value.recFieldBaseType L₁.E .here s' c r : .sort u_r) ∧
+              u_r ≤ (L₁.E.get .here).block.level)) ∧
+        (∃ (u_res : Lvl) (hEq : ι.nlevels = r.2.1.params.length),
+          RawUnivEval L₁.srcLevels res u_res ∧
+          LvlDenotes r.2.1.params u_res (hEq ▸ (L₁.E.get .here).block.level))) ∧
+      (∀ ind np nf, r.2.1.kind ≠ .Constructor ind np nf) ∧
+      (∀ np ni nm nmin rules k ind, r.2.1.kind ≠ .Recursor np ni nm nmin rules k ind) ∧
+      (∀ q, r.2.1.kind ≠ .Quot q)
 
 /-- Append-only operational monotonicity across a single settled step adding `newNames`. -/
 def RawStepMono (S₀ S₁ : RawState) (newNames : U32 → Prop) : Prop :=
@@ -1413,7 +1470,7 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (hQuotRes : S₁.resOcc nQuot = some occQuot)
       (hQuotDecl : ∃ dq, S₁.W.decl nQuot = some dq ∧ dq.kind = .Quot "type" ∧ dq.Safe)
       (hQuotInstalled : S₁.quotAt nQuot occQuot nEq occEq)
-      (hMkInstalled : q = "ind" → ∃ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot)
+      (hMkInstalled : (q = "lift" ∨ q = "ind") → ∃ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot)
       (hFreshRole : ∀ m dm, S₁.W.decl m = some dm → dm.kind = .Quot q → False)
       (hMono : RawStepMono S₁ S₂ (· = nNew))
       (hMeta : S₂.eqAt = S₁.eqAt ∧ S₂.quotAt = S₁.quotAt ∧
@@ -1434,7 +1491,7 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
         L₀.B.coord occQuot = some (.quotTy ηq) →
         L₀.B.resolve nEq = some occEq →
         L₀.B.coord occEq = some (.ind (L₀.E.get ηq).eqHead ⟨0, by decide⟩) →
-        (q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+        ((q = "lift" ∨ q = "ind") → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
           L₀.B.resolve nMk = some occMk ∧ L₀.B.coord occMk = some (.quotMk ηq)) →
         ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels dNew.params hndNew .nil (fun _ => none) dNew.ty ty₀ →
         (L₀.E[.nil] ⊢ ty₀ : .sort lu) →
@@ -1465,24 +1522,20 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
       (eqRow : Option (U32 × Occurrence))
       (hMeta : S₂.quotAt = S₁.quotAt ∧ S₂.quotMkAt = S₁.quotMkAt ∧
         ∀ nE oE, S₂.eqAt nE oE ↔ S₁.eqAt nE oE ∨ eqRow = some (nE, oE))
-      -- Real `Derives` certificates for type formers (in `S₁.W`), open-frame telescope checks
-      -- (in `S₁.W`, strengthened via `stage1_strengthen_infer_full_cond`), and constructor/recursor
-      -- rows (in `S₂.W`):
+      -- Real `Derives` certificates for type formers and open-frame telescope checks in `S₁.W`
+      -- (strengthened via `closedDeclDerives_strengthen_cond` and `stage1_strengthen_infer_full_cond`):
       (hFormerDerives : ∀ r ∈ rows, (∃ s, r.2.2.2 = .ind s) →
         ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
           NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
           Derives S₁.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
           Derives S₁.W Δ (.whnf τ (.sort u)))
       (openCerts : List (IndOpenCert S₁.W))
-      (hCtorRecDerives : ∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
-        ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
-          NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
-          Derives S₂.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
-          Derives S₂.W Δ (.whnf τ (.sort u)))
       -- Pure abstract-world inductive block builder (ZERO `S_drop`, ZERO `WorldSubClosed`,
       -- ZERO `maskWorld` — consumes the strengthened `FormerDenoted` and `IndOpenCertSound`
       -- outputs produced by `closedDeclDerives_strengthen_cond` and
-      -- `stage1_strengthen_infer_full_cond` inside `footprint_structural_restriction`!):
+      -- `stage1_strengthen_infer_full_cond` inside `footprint_structural_restriction`;
+      -- former rows' `RowReadsAsC` `ExprDenotes`/`ExprProjTeleOK`/typing are assembled directly
+      -- inside `step_snocInductive` from the lifted `FormerDenoted` outputs):
       (hBuild : ∀ (W₁_cur W₂_cur : World) (L₀ : LogicalWorld),
         WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀ →
         PropProjMotiveOKStable L₀.E L₀.pre →
@@ -1507,7 +1560,8 @@ inductive RawOpTrace : RawState → RawState → Type 1 where
             let B₁ := extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj
             let L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
               L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil List.nodup_nil false false
-            (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
+            IndFormerRowPost (S₂ := S₂) W₂_cur L₀ rows hRowsSafe I dec hRoleInj hBlock ∧
+            (∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) → RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
             ((∀ n d, S₂.g.resolve `Nat = some n → (∃ r ∈ rows, r.1 = n) →
               W₂_cur.decl n = some d → d.Safe →
               ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
@@ -1614,7 +1668,7 @@ def PreErasureClosed {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S
     (Keep occNew = true →
       let S_drop := dropOfKeep S₁.resOcc Keep
       Keep occEq = true ∧
-      (q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot → Keep occMk = true) ∧
+      ((q = "lift" ∨ q = "ind") → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot → Keep occMk = true) ∧
       CleanTerm (maskWorld S₁.W S_drop) S_drop (fun _ => False) dNew.ty ∧
       (KnownClean (maskWorld S₁.W S_drop) S_drop ∨
         (CleanNoNatWorld S₁.W S_drop ∧ NoNatTerm S₁.W dNew.ty)))
@@ -1625,24 +1679,13 @@ def PreErasureClosed {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S
     (∀ r₁ ∈ rows, ∀ r₂ ∈ rows, Keep r₁.2.2.1 = Keep r₂.2.2.1) ∧
     (∀ r₀ ∈ rows, Keep r₀.2.2.1 = true →
       let S_drop₁ := dropOfKeep S₁.resOcc Keep
-      let S_drop₂ := dropOfKeep S₂.resOcc Keep
       -- Type formers checked in predecessor world `S₁.W` under `S_drop₁`:
       (∀ r ∈ rows, (∃ s, r.2.2.2 = .ind s) →
         CleanTerm (maskWorld S₁.W S_drop₁) S_drop₁ (fun _ => False) r.2.1.ty ∧
         (KnownClean (maskWorld S₁.W S_drop₁) S_drop₁ ∨
           (CleanNoNatWorld S₁.W S_drop₁ ∧ NoNatTerm S₁.W r.2.1.ty))) ∧
       -- Open-frame inductive certificates checked in `S₁.W` under `S_drop₁`:
-      (∀ c ∈ openCerts, IndOpenCertClean (maskWorld S₁.W S_drop₁) S_drop₁ c) ∧
-      -- Constructors, recursors, and recursor RHSes checked in `S₂.W` under `S_drop₂`
-      -- (allowing references to the kept block's own names, e.g., `Bool.false : Bool`!):
-      (∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
-        CleanTerm (maskWorld S₂.W S_drop₂) S_drop₂ (fun _ => False) r.2.1.ty ∧
-        (∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
-          ∀ rule ∈ rules.val, CleanTerm (maskWorld S₂.W S_drop₂) S_drop₂ (fun _ => False) rule.rhs) ∧
-        (KnownClean (maskWorld S₂.W S_drop₂) S_drop₂ ∨
-          (CleanNoNatWorld S₂.W S_drop₂ ∧ NoNatTerm S₂.W r.2.1.ty ∧
-            ∀ np ni nm nmin rules k ind, r.2.1.kind = .Recursor np ni nm nmin rules k ind →
-              ∀ rule ∈ rules.val, NoNatTerm S₂.W rule.rhs))))
+      (∀ c ∈ openCerts, IndOpenCertClean (maskWorld S₁.W S_drop₁) S_drop₁ c))
   | _, .snocFlagged prev .., Keep =>
     PreErasureClosed prev Keep
 
@@ -1661,17 +1704,35 @@ def TraceHasPreBody {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S�
   | _, .snocFlagged prev .., n, d, v => TraceHasPreBody prev n d v
 
 /-- Declaring-predecessor body typing & forward transport witness for a kept safe `Definition`
-or `Opaque`/`Theorem` with pre-erasure body `val`, including `Defeq` comparison to arbitrary
-alternative full-world `ExprDenotes` readings at the declaring predecessor. -/
-def PreBodyAtPred (d : DeclInfo) (val : U32) : Prop :=
+or `Opaque`/`Theorem` `n` with pre-erasure body `val`, linked to the final worlds
+`(E, B, E', B', ι)` and final expressions `(T', v')` by freshness at `S_pre`, prefix extensions
+`(pFull, pRest)` commuting with `ι_pre → ι`, literal equalities `T' = T'_pre.map pRest.sigs` and
+`v' = v'_pre.map pRest.sigs`, and `Defeq` comparison to arbitrary alternative full-world
+`ExprDenotes` readings at `S_pre`. -/
+def PreBodyAtPred {ζ ζ' : Sigs} {E : Env ζ} {E' : Env ζ'}
+    {pre : punitEnv.as ⟶ E.as} {pre' : punitEnv.as ⟶ E'.as}
+    (S_fin : RawState) (ι : SigsEmb ζ' ζ) (B : BindingTable E pre) (B' : BindingTable E' pre')
+    (n : U32) (d : DeclInfo) (val : U32) (hnd : d.params.Nodup) (u : Level d.params.length)
+    (T' v' : Expr ζ' d.params.length 0) : Prop :=
   ∃ (S_pre : RawState) (ζ_pre : Sigs) (E_pre : Env ζ_pre) (_hE_pre : EnvWF E_pre)
     (pre_p : punitEnv.as ⟶ E_pre.as) (B_pre : BindingTable E_pre pre_p)
     (ζ'_pre : Sigs) (E'_pre : Env ζ'_pre) (_hE'_pre : EnvWF E'_pre)
     (pre'_p : punitEnv.as ⟶ E'_pre.as) (ι_pre : SigsEmb ζ'_pre ζ_pre)
     (B'_pre : BindingTable E'_pre pre'_p)
-    (hnd : d.params.Nodup) (u : Level d.params.length)
+    (pFull : E_pre.as ⟶ E.as) (pRest : E'_pre.as ⟶ E'.as)
     (T'_pre v'_pre : Expr ζ'_pre d.params.length 0),
+    S_pre.W.decl n = none ∧
+    B_pre.resolve n = none ∧
+    B'_pre.resolve n = none ∧
+    (∀ e nd, S_pre.nodes e = some nd → S_fin.nodes e = some nd) ∧
+    (∀ l lv, S_pre.srcLevels l = some lv → S_fin.srcLevels l = some lv) ∧
     EnvSub E'_pre E_pre ι_pre ∧
+    BindingTableExtends B_pre B pFull ∧
+    BindingTableExtends B'_pre B' pRest ∧
+    (∀ {sig : Sig} (η : Head ζ'_pre sig),
+      ι.toHeadRen.apply (η.map pRest.sigs) = (ι_pre.toHeadRen.apply η).map pFull.sigs) ∧
+    T' = T'_pre.map pRest.sigs ∧
+    v' = v'_pre.map pRest.sigs ∧
     ExprDenotes E'_pre .all B'_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) d.ty T'_pre ∧
     ExprDenotes E'_pre .all B'_pre S_pre.nodes S_pre.srcLevels d.params hnd .nil (fun _ => none) val v'_pre ∧
     (E'_pre[.nil] ⊢ T'_pre : .sort u) ∧
@@ -1764,7 +1825,8 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
     (∃ n occ rc', B'.resolve n = some occ ∧ Keep occ = true ∧
       B'.coord occ = some rc' ∧ rc'.entryIndex = η'.position)
   /-- Pre-erasure body transport for every kept `snocDef` or `snocOpaque` (including theorems)
-  in `tr`, both at the final `(E', E, ι)` and at its declaring predecessor (`PreBodyAtPred`). -/
+  in `tr`, both at the final `(E', E, ι)` (with literal equality to the installed `E'` entry)
+  and linked to its declaring predecessor (`PreBodyAtPred`). -/
   hPreBody : ∀ n d val, TraceHasPreBody tr n d val →
     ∀ occ, B.resolve n = some occ → Keep occ = true →
       ∃ (hnd : d.params.Nodup) (u : Level d.params.length)
@@ -1778,9 +1840,11 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
         ExprDenotes E .all B S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) val
           (v'.mapHead ι.toHeadRen) ∧
         (E[.nil] ⊢ v'.mapHead ι.toHeadRen : T'.mapHead ι.toHeadRen) ∧
-        (∃ (k : ConstKind) (η' : Head ζ' (.const k d.params.length)),
-          (k = .opaque ∨ k = .def) ∧ B'.coord occ = some (.const k d.params.length η')) ∧
-        PreBodyAtPred d val
+        ((∃ η' : Head ζ' (.const .opaque d.params.length),
+            B'.coord occ = some (.const .opaque d.params.length η') ∧ E'.get η' = .opaque T') ∨
+         (∃ η' : Head ζ' (.const .def d.params.length),
+            B'.coord occ = some (.const .def d.params.length η') ∧ E'.get η' = .def T' v')) ∧
+        PreBodyAtPred S₁ ι B B' n d val hnd u T' v'
 
 /-! #### Internal Helper Lemmas for Theorem II.A's Step Induction -/
 
@@ -2526,6 +2590,112 @@ private theorem freshOcc_of_rawStepMono {S₁ S₂ : RawState} {newNames : U32 �
       exact (h2 m hm).elim
   exact ⟨h1, h2, h3⟩
 
+private theorem expr_map_refl {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
+    e.map Sigs.Prefix.refl = e := by
+  rw [Expr.map_eq_mapHead]
+  have hid : Sigs.Prefix.refl.toHeadRen = HeadRen.id (ζ := ζ) := rfl
+  rw [hid]; exact Expr.mapHead_id e
+
+private theorem sigsPrefix_trans_assoc {ζ₀ ζ₁ ζ₂ ζ₃ : Sigs}
+    (p₁ : ζ₀ ⟶ ζ₁) (p₂ : ζ₁ ⟶ ζ₂) (p₃ : ζ₂ ⟶ ζ₃) :
+    Sigs.Prefix.trans (Sigs.Prefix.trans p₁ p₂) p₃ = Sigs.Prefix.trans p₁ (Sigs.Prefix.trans p₂ p₃) := by
+  induction p₃ with
+  | refl => rfl
+  | step p ih => simp only [Sigs.Prefix.trans, ih]
+
+private theorem envPrefix_sigs_trans {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    (p₁ : E₀.as ⟶ E₁.as) (p₂ : E₁.as ⟶ E₂.as) :
+    (p₁.trans p₂).sigs = Sigs.Prefix.trans p₁.sigs p₂.sigs := by
+  induction p₂ with
+  | refl => rfl
+  | step p ih => simp only [Env.Prefix.trans, Env.Prefix.sigs, Sigs.Prefix.trans, ih]
+
+private theorem head_map_trans {ζ₀ ζ₁ ζ₂ : Sigs} {sig : Sig}
+    (p₁ : ζ₀ ⟶ ζ₁) (p₂ : ζ₁ ⟶ ζ₂) (η : Head ζ₀ sig) :
+    (η.map p₁).map p₂ = η.map (Sigs.Prefix.trans p₁ p₂) := by
+  induction p₂ with
+  | refl => rfl
+  | step p ih => simp only [Head.map, Sigs.Prefix.trans, ih]
+
+private theorem prefix_toHeadRen_comp {ζ₀ ζ₁ ζ₂ : Sigs} (p₁ : ζ₀ ⟶ ζ₁) (p₂ : ζ₁ ⟶ ζ₂) :
+    p₂.toHeadRen.comp p₁.toHeadRen = (Sigs.Prefix.trans p₁ p₂).toHeadRen := by
+  cases p₁ <;> cases p₂ <;> simp only [HeadRen.comp, Sigs.Prefix.toHeadRen] <;>
+    exact congrArg HeadRen.mk (funext fun _ => funext fun η => head_map_trans _ _ η)
+
+private theorem bindingTableExtends_trans {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
+    {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as} {pre₂ : punitEnv.as ⟶ E₂.as}
+    {B₀ : BindingTable E₀ pre₀} {B₁ : BindingTable E₁ pre₁} {B₂ : BindingTable E₂ pre₂}
+    {p₁ : E₀.as ⟶ E₁.as} {p₂ : E₁.as ⟶ E₂.as}
+    (h₁ : BindingTableExtends B₀ B₁ p₁) (h₂ : BindingTableExtends B₁ B₂ p₂) :
+    BindingTableExtends B₀ B₂ (p₁.trans p₂) where
+  pre_sigs := by
+    rw [h₂.pre_sigs, h₁.pre_sigs, envPrefix_sigs_trans]
+    exact sigsPrefix_trans_assoc _ _ _
+  resolve_mono n occ h := h₂.resolve_mono n occ (h₁.resolve_mono n occ h)
+  coord_mono occ rc₀ h := by
+    have h1 := h₂.coord_mono occ _ (h₁.coord_mono occ rc₀ h)
+    have hcomp : (rc₀.map p₁.sigs).map p₂.sigs = rc₀.map (p₁.trans p₂).sigs := by
+      rw [envPrefix_sigs_trans]
+      cases rc₀ <;> simp only [RoleCoord.map] <;> congr 1 <;> exact head_map_trans _ _ _
+    rwa [hcomp] at h1
+  support_mono sp occ h := h₂.support_mono sp occ (h₁.support_mono sp occ h)
+  indDecor_mono {ι} η d h := by
+    have h1 := h₂.indDecor_mono _ _ (h₁.indDecor_mono η d h)
+    have hη : (η.map p₁.sigs).map p₂.sigs = η.map (p₁.trans p₂).sigs := by
+      rw [envPrefix_sigs_trans]; exact head_map_trans _ _ _
+    have hEq : ∀ (η₁ η₂ : Head ζ₂ (.inductive ι)) (heq : η₁ = η₂)
+        (d₁ : IndBlockDecor E₂ η₁) (d₂ : IndBlockDecor E₂ η₂),
+        B₂.indDecor η₁ = some d₁ →
+        (∀ s c, d₁.ctorPerm s c = d₂.ctorPerm s c) →
+        (∀ s c, d₁.srcFields s c = d₂.srcFields s c) →
+        d₁.onlyProp = d₂.onlyProp →
+        B₂.indDecor η₂ = some d₂ := by
+      rintro η₁ _ rfl ⟨p1, s1, o1⟩ ⟨p2, s2, o2⟩ hb hp hs ho
+      have h1' : p1 = p2 := funext fun s => funext fun c => hp s c
+      have h2' : s1 = s2 := funext fun s => funext fun c => hs s c
+      subst h1'; subst h2'; subst ho; exact hb
+    exact hEq _ _ hη ((d.map p₁).map p₂) (d.map (p₁.trans p₂)) h1
+      (fun _ _ => rfl)
+      (fun s c => by
+        simp only [IndBlockDecor.map]
+        rw [Ctx.map_eq_mapHead, Ctx.map_eq_mapHead, Ctx.mapHead_comp, Ctx.map_eq_mapHead,
+          envPrefix_sigs_trans, prefix_toHeadRen_comp])
+      rfl
+
+private theorem preBodyAtPred_lift
+    {ζ₀ ζ₁ ζ₀' ζ₁' : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₀' : Env ζ₀'} {E₁' : Env ζ₁'}
+    {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as}
+    {pre₀' : punitEnv.as ⟶ E₀'.as} {pre₁' : punitEnv.as ⟶ E₁'.as}
+    {S₁ S₂ : RawState} {ι₀ : SigsEmb ζ₀' ζ₀} {ι₁ : SigsEmb ζ₁' ζ₁}
+    {B₀ : BindingTable E₀ pre₀} {B₁ : BindingTable E₁ pre₁}
+    {B₀' : BindingTable E₀' pre₀'} {B₁' : BindingTable E₁' pre₁'}
+    {n : U32} {d : DeclInfo} {val : U32} {hnd : d.params.Nodup} {u : Level d.params.length}
+    {T' v' : Expr ζ₀' d.params.length 0}
+    (stepFull : E₀.as ⟶ E₁.as) (stepRest : E₀'.as ⟶ E₁'.as)
+    (hext : BindingTableExtends B₀ B₁ stepFull) (hext' : BindingTableExtends B₀' B₁' stepRest)
+    (hComm : ∀ {sig : Sig} (η : Head ζ₀' sig),
+      ι₁.toHeadRen.apply (η.map stepRest.sigs) = (ι₀.toHeadRen.apply η).map stepFull.sigs)
+    (hndMono : ∀ e nd, S₁.nodes e = some nd → S₂.nodes e = some nd)
+    (hlevMono : ∀ l lv, S₁.srcLevels l = some lv → S₂.srcLevels l = some lv)
+    (hPred : PreBodyAtPred S₁ ι₀ B₀ B₀' n d val hnd u T' v') :
+    PreBodyAtPred S₂ ι₁ B₁ B₁' n d val hnd u (T'.map stepRest.sigs) (v'.map stepRest.sigs) := by
+  obtain ⟨S_pre, ζ_pre, E_pre, hE_pre, pre_p, B_pre, ζ'_pre, E'_pre, hE'_pre, pre'_p, ι_pre, B'_pre,
+    pFull, pRest, T'_pre, v'_pre, hDeclNone, hResNone, hResNone', hNdPre, hLevPre,
+    hSubPre, hExtFull, hExtRest, hCommPre, hTEq, hVEq, hRest⟩ := hPred
+  refine ⟨S_pre, ζ_pre, E_pre, hE_pre, pre_p, B_pre, ζ'_pre, E'_pre, hE'_pre, pre'_p, ι_pre, B'_pre,
+    pFull.trans stepFull, pRest.trans stepRest, T'_pre, v'_pre,
+    hDeclNone, hResNone, hResNone',
+    fun e nd h => hndMono e nd (hNdPre e nd h),
+    fun l lv h => hlevMono l lv (hLevPre l lv h),
+    hSubPre, bindingTableExtends_trans hExtFull hext, bindingTableExtends_trans hExtRest hext',
+    fun η => by
+      rw [envPrefix_sigs_trans, envPrefix_sigs_trans, ← head_map_trans, hComm, hCommPre, head_map_trans],
+    by rw [hTEq, Expr.map_eq_mapHead, Expr.map_eq_mapHead, Expr.mapHead_comp, Expr.map_eq_mapHead,
+      envPrefix_sigs_trans, prefix_toHeadRen_comp],
+    by rw [hVEq, Expr.map_eq_mapHead, Expr.map_eq_mapHead, Expr.mapHead_comp, Expr.map_eq_mapHead,
+      envPrefix_sigs_trans, prefix_toHeadRen_comp],
+    hRest⟩
+
 /-- Lift `hPreBody` across any step where `E'`, `B'`, `E`, `B` extend along `stepPre'`, `stepPre`
 commuting with `ι` (`ι₁.toHeadRen.apply (η.map stepPre'.sigs) = (ι₀.toHeadRen.apply η).map stepPre.sigs`). -/
 private theorem lift_preBody_step
@@ -2548,23 +2718,22 @@ private theorem lift_preBody_step
     (hdenV' : ExprDenotes E₀' .all B₀' nodes₀ srcLevels₀ d.params hnd .nil (fun _ => none) val v')
     (hTy' : E₀'[.nil] ⊢ T' : .sort u)
     (hV' : E₀'[.nil] ⊢ v' : T') :
-    ∃ (T₁' v₁' : Expr ζ₁' d.params.length 0),
-      ExprDenotes E₁' .all B₁' nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) d.ty T₁' ∧
-      ExprDenotes E₁' .all B₁' nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) val v₁' ∧
-      (E₁'[.nil] ⊢ T₁' : .sort u) ∧
-      (E₁'[.nil] ⊢ v₁' : T₁') ∧
-      ExprDenotes E₁ .all B₁ nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) d.ty
-        (T₁'.mapHead ι₁.toHeadRen) ∧
-      ExprDenotes E₁ .all B₁ nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) val
-        (v₁'.mapHead ι₁.toHeadRen) ∧
-      (E₁[.nil] ⊢ v₁'.mapHead ι₁.toHeadRen : T₁'.mapHead ι₁.toHeadRen) := by
+    ExprDenotes E₁' .all B₁' nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) d.ty (T'.map stepPre'.sigs) ∧
+    ExprDenotes E₁' .all B₁' nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) val (v'.map stepPre'.sigs) ∧
+    (E₁'[.nil] ⊢ T'.map stepPre'.sigs : .sort u) ∧
+    (E₁'[.nil] ⊢ v'.map stepPre'.sigs : T'.map stepPre'.sigs) ∧
+    ExprDenotes E₁ .all B₁ nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) d.ty
+      ((T'.map stepPre'.sigs).mapHead ι₁.toHeadRen) ∧
+    ExprDenotes E₁ .all B₁ nodes₁ srcLevels₁ d.params hnd .nil (fun _ => none) val
+      ((v'.map stepPre'.sigs).mapHead ι₁.toHeadRen) ∧
+    (E₁[.nil] ⊢ (v'.map stepPre'.sigs).mapHead ι₁.toHeadRen : (T'.map stepPre'.sigs).mapHead ι₁.toHeadRen) := by
   let T₁' := T'.map stepPre'.sigs
   let v₁' := v'.map stepPre'.sigs
   have hdenT₁' := exprDenotes_map_env hext' hndMono hlevMono hdenT'
   have hdenV₁' := exprDenotes_map_env hext' hndMono hlevMono hdenV'
   have hTy₁' : E₁'[.nil] ⊢ T₁' : .sort u := by simpa [Expr.map] using hTy'.map stepPre'
   have hV₁' : E₁'[.nil] ⊢ v₁' : T₁' := hV'.map stepPre'
-  exact ⟨T₁', v₁', hdenT₁', hdenV₁', hTy₁', hV₁',
+  exact ⟨hdenT₁', hdenV₁', hTy₁', hV₁',
     exprDenotes_mapHead hSub₁.toEnvMap (MapsToHeadRen.all_right .all _) hBM₁ hdenT₁',
     exprDenotes_mapHead hSub₁.toEnvMap (MapsToHeadRen.all_right .all _) hBM₁ hdenV₁',
     defeq_mapHead hSub₁.toEnvMap hV₁'⟩
@@ -3396,7 +3565,7 @@ private theorem worldSubClosed_withoutAuth {W : World} {S_drop : U32 → Bool} {
   level_eq := h.level_eq
   known_eq := h.known_eq
   natOp_eq := h.natOp_eq
-  authorized_eq := rfl
+  authorized_clean := fun _ _ => Iff.rfl
   decl_clean := h.decl_clean
   decl_new := h.decl_new
   row_closed n d m hd hce := h.row_closed n d m hd (cRowEdge_withoutAuth hce)
@@ -3501,32 +3670,39 @@ private theorem maskCtx_false_eq (W : World) (Δ : Ctx) :
       | mk idx ty val =>
         simp [maskLocal, maskVal_false_eq W ty]
 
-/-- Direct full-world `IndOpenCertSound` at `S_drop = fun _ => false` (no strengthening needed). -/
+/-- Direct full-world `IndOpenCertSound` at `S_drop = fun _ => false` (no strengthening needed),
+re-parameterizing `L₀` with `c.Δ.params` via `WorldAgreesC.withPs`. -/
 private theorem indOpenCertSound_full {W : World} {g : GenContextC} {L₀ : LogicalWorld}
     (hAg : WorldAgreesC W g (fun _ => True) L₀) (c : IndOpenCert W) :
     IndOpenCertSound W (fun _ => false) L₀ c := by
-  intro hps hunsL n k Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc hfm hRep
+  intro n k Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc hfm hRep
+  let L_ps : LogicalWorld :=
+    LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B L₀.nodes L₀.srcLevels c.Δ.params c.hnd false false
+  have hAg_ps : WorldAgreesC W g (fun _ => True) L_ps := hAg.withPs c.Δ.params c.hnd false false
   rw [maskCtx_false_eq] at hLoc
   rw [maskEnv_false_eq] at hRep
   rw [maskVal_false_eq]
   have hM : MotiveInferFull W g c.Δ c.σ c.e c.τ := derives_sound hAg.knownMatch c.hInf
   obtain ⟨hτB, e', T', hden, hpt, hTRep, heT, huniq⟩ :=
-    hM.2 c.huns L₀ (hAg.of_sub (fun _ _ => trivial)) hps hunsL c.d Γ ρ Ξ φ sub
+    hM.2 c.huns L_ps (hAg_ps.of_sub (fun _ _ => trivial)) rfl rfl c.d Γ ρ Ξ φ sub
       hΓ hctx hsub hβ hLoc c.hσB c.hσNoSub hfm hRep
   exact ⟨cleanVal_false W c.τ, hτB, e', T', hden, hpt, hTRep, heT, huniq⟩
 
 /-- Strengthens any open-frame `IndOpenCert W` to `IndOpenCertSound W₀ S_drop L₀ c` via
-`stage1_strengthen_infer_full_cond`. -/
+`stage1_strengthen_infer_full_cond`, re-parameterizing `L₀` with `c.Δ.params` via `WorldAgreesC.withPs`. -/
 private theorem indOpenCertSound_of_clean {W W₀ : World} {S_drop : U32 → Bool}
     {g : GenContextC} {L₀ : LogicalWorld}
     (hSub : WorldSubClosed W₀ W S_drop)
     (hAg : WorldAgreesC W₀ g (fun _ => True) L₀)
     {c : IndOpenCert W} (hCl : IndOpenCertClean W₀ S_drop c) :
     IndOpenCertSound W₀ S_drop L₀ c :=
-  fun hps hunsL _ _ Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc hfm hRep =>
+  fun {_ _} Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc hfm hRep =>
+    let L_ps : LogicalWorld :=
+      LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B L₀.nodes L₀.srcLevels c.Δ.params c.hnd false false
+    let hAg_ps : WorldAgreesC W₀ g (fun _ => True) L_ps := hAg.withPs c.Δ.params c.hnd false false
     stage1_strengthen_infer_full_cond hSub hCl.1 hCl.2.1 hCl.2.2.1 hCl.2.2.2.1
-      hAg.knownMatch c.hInf hCl.2.2.2.2 c.huns L₀ (hAg.of_sub (fun _ _ => trivial))
-      hps hunsL c.d Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc c.hσB c.hσNoSub hfm hRep
+      hAg.knownMatch c.hInf hCl.2.2.2.2 c.huns L_ps (hAg_ps.of_sub (fun _ _ => trivial))
+      rfl rfl c.d Γ ρ Ξ φ sub hΓ hctx hsub hβ hLoc c.hσB c.hσNoSub hfm hRep
 
 /-- Non-circular derivation of the `nativeSound` obligation for a newly authorized `Nat` op
 definition `nNew`: when masked, strengthens `Derives (S₂.W.withoutAuth nNew) Δn (.conv ...)` into
@@ -4064,10 +4240,13 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             simpa [ite_eq_right hne] using hres
           obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
             R.hPreBody n d val hPBprev occ hres₀ hk
-          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+          have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
+          have hPred₁ := preBodyAtPred_lift (ι₁ := .skip R.ι) (.step .refl) .refl hext hBExtRefl'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
+          exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
 
 /-- Shared combinator for any kept single-entry non-inductive step (`snocAxiom`, `snocOpaque`,
 `snocDef`, `snocQuotTy` with `Keep occNew = true`): extends `E'` by `snoc e'`, `E` by
@@ -4118,8 +4297,12 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
           ExprDenotes R.E' .all R.B' S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) d.ty T' ∧
           ExprDenotes R.E' .all R.B' S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) val v' ∧
           (R.E'[.nil] ⊢ T' : .sort u) ∧ (R.E'[.nil] ⊢ v' : T') ∧
-          ∃ (k : ConstKind) (η' : Head (R.ζ'.snoc sig) (.const k d.params.length)),
-            (k = .opaque ∨ k = .def) ∧ rcNew' = .const k d.params.length η') ∨
+          ((∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
+              rcNew' = .const .opaque d.params.length η' ∧
+              (R.E'.snoc e').get η' = .opaque (T'.map (.step .refl))) ∨
+           (∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
+              rcNew' = .const .def d.params.length η' ∧
+              (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))))) ∨
       (n ≠ nNew ∧ TraceHasPreBody prev n d val)) :
     FootprintRestriction seed Keep seed' tr := by
   let e := entryMapHead R.ι.toHeadRen e'
@@ -4303,8 +4486,8 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       hQuotMkAt' := lift_quotMkAt_snoc_keep hext' hQuotMkEq R.hQuotMkAt'
       hEntriesCovered := hEntriesCovered₁
       hPreBody := fun n d val hPB occ hres hk => by
-        rcases hPreBodyNew n d val hPB with ⟨rfl, rfl, hnd, u, T', v', hdenT', hdenV', hTy', hV', k, η', hk0, hrcEq⟩ | ⟨hne, hPBprev⟩
-        · obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+        rcases hPreBodyNew n d val hPB with ⟨rfl, rfl, hnd, u, T', v', hdenT', hdenV', hTy', hV', hEntryNew⟩ | ⟨hne, hPBprev⟩
+        · have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
           have hoccEq : occ = occNew := by
@@ -4316,26 +4499,51 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
           have hTy_full : R.E[.nil] ⊢ T'.mapHead R.ι.toHeadRen : .sort u := defeq_mapHead R.hSub.toEnvMap hTy'
           have hV_full : R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen : T'.mapHead R.ι.toHeadRen :=
             defeq_mapHead R.hSub.toEnvMap hV'
-          have hPred : PreBodyAtPred d val :=
+          have hPred : PreBodyAtPred S₂ (.keep R.ι) B₁ B₁' n d val hnd u (T'.map (.step .refl)) (v'.map (.step .refl)) :=
             ⟨S₁, R.ζ, R.E, R.hE, seed.preSeed.trans R.pre, R.B,
              R.ζ', R.E', R.hE', seed'.preSeed'.trans R.pre', R.ι, R.B',
-             hnd, u, T', v', R.hSub, hdenT', hdenV', hTy', hV',
+             .step .refl, .step .refl, T', v',
+             (hMono.2.2.1 n rfl).1, hFreshRes, hFreshRes',
+             hMono.2.2.2.1, hMono.2.2.2.2.1,
+             R.hSub, hext, hext', (fun _ => rfl), rfl, rfl,
+             hdenT', hdenV', hTy', hV',
              hdenT_full, hdenV_full, hV_full,
              fun T_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenT_full hAlt hTy_full,
              fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenV_full hAlt hV_full⟩
-          refine ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, ⟨k, η', hk0, ?_⟩, hPred⟩
-          change (if occ = occNew then some rcNew' else _) = _
-          simp only [hoccEq, ↓reduceIte, hrcEq]
+          have hEntry₁ :
+              (∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
+                B₁'.coord occ = some (.const .opaque d.params.length η') ∧
+                (R.E'.snoc e').get η' = .opaque (T'.map (.step .refl))) ∨
+              (∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
+                B₁'.coord occ = some (.const .def d.params.length η') ∧
+                (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))) := by
+            rcases hEntryNew with ⟨η', hrcEq, hget⟩ | ⟨η', hrcEq, hget⟩
+            · exact .inl ⟨η', by change (if occ = occNew then some rcNew' else _) = _; simp only [hoccEq, ↓reduceIte, hrcEq], hget⟩
+            · exact .inr ⟨η', by change (if occ = occNew then some rcNew' else _) = _; simp only [hoccEq, ↓reduceIte, hrcEq], hget⟩
+          exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntry₁, hPred⟩
         · have hres₀ : R.B.resolve n = some occ := by
             change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
             simpa [ite_eq_right hne] using hres
-          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, ⟨k, η', hk0, hco'⟩, hPred⟩ :=
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hEntryEq, hPred⟩ :=
             R.hPreBody n d val hPBprev occ hres₀ hk
-          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+          have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7,
-            ⟨k, .there η', hk0, hext'.coord_mono occ (.const k d.params.length η') hco'⟩, hPred⟩ }
+          have hEntryEq₁ :
+              (∃ η' : Head (R.ζ'.snoc sig) (.const .opaque d.params.length),
+                B₁'.coord occ = some (.const .opaque d.params.length η') ∧
+                (R.E'.snoc e').get η' = .opaque (T'.map (.step .refl))) ∨
+              (∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
+                B₁'.coord occ = some (.const .def d.params.length η') ∧
+                (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))) := by
+            rcases hEntryEq with ⟨η', hco', hget⟩ | ⟨η', hco', hget⟩
+            · exact .inl ⟨.there η', hext'.coord_mono occ (.const .opaque d.params.length η') hco',
+                by simp [Env.get, hget, Entry.map]⟩
+            · exact .inr ⟨.there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
+                by simp [Env.get, hget, Entry.map]⟩
+          have hPred₁ := preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+          exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, hPred₁⟩ }
 
 /-- Helper: build `WorldAgreesC` for `snocAxiom` on any `(W₀ → W₁)` world. -/
 private theorem agrees_snocAxiom_world {S₁ S₂ : RawState}
@@ -4960,7 +5168,7 @@ private theorem traceHasPreBody_declared {S₀ S₁ : RawState} {tr : RawOpTrace
     exact hMono.1 n d (ih h)
   | snocQuotRole prev _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ _ _ _ _ _ ih =>
     exact hMono.1 n d (ih h)
-  | snocInductive prev _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ _ ih =>
+  | snocInductive prev _ _ _ _ _ _ _ _ _ _ _ hMono _ _ _ _ _ ih =>
     exact hMono.1 n d (ih h)
   | snocFlagged prev _ _ _ hMono _ ih =>
     exact hMono.1 n d (ih h)
@@ -5006,6 +5214,58 @@ private theorem mask_natOpEq {S₁ S₂ : RawState} {S_drop : U32 → Bool} {new
   have hdW : S₁.W.decl n = some d := by simp only [maskWorld] at h; split at h <;> [cases h; exact h]
   exact hMono.2.2.2.2.2.2.2.2.2.2.2.1 n d hdW
 
+private theorem rowReadsAsC_of_indFormerRowPost
+    {S₁ S₂ : RawState} {ι : IndSig} {W₂_cur : World} {L₀ : LogicalWorld}
+    {rows : List (U32 × DeclInfo × Occurrence × IndBlockRole ι)}
+    {hOccsNodup : (rows.map (fun r => r.2.2.1)).Nodup}
+    {hRowsSafe : ∀ r ∈ rows, r.2.1.Safe ∧ r.2.1.params.Nodup ∧
+      S₂.W.decl r.1 = some r.2.1 ∧ S₂.resOcc r.1 = some r.2.2.1}
+    {hNotDef : ∀ r ∈ rows, ∀ val hints, r.2.1.kind ≠ .Definition val hints}
+    {I : Inductive L₀.ζ ι} {dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here}
+    {hRoleInj : ∀ o₁ o₂ role, lookupNewRole rows o₁ = some role →
+      lookupNewRole rows o₂ = some role → o₁ = o₂}
+    {hBlock : InductiveBlockWF L₀.E I}
+    (hext : BindingTableExtends L₀.B (extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj) (.step .refl))
+    (hLnd : L₀.nodes = S₁.nodes) (hLlev : L₀.srcLevels = S₁.srcLevels)
+    (hndMono : ∀ e nd, S₁.nodes e = some nd → S₂.nodes e = some nd)
+    (hlevMono : ∀ l lv, S₁.srcLevels l = some lv → S₂.srcLevels l = some lv)
+    (hFormers : ∀ r (hr : r ∈ rows), (∃ s, r.2.2.2 = .ind s) →
+      FormerDenoted L₀ r.2.1 (hRowsSafe r hr).2.1)
+    (hFormerPost : IndFormerRowPost (S₂ := S₂) W₂_cur L₀ rows hRowsSafe I dec hRoleInj hBlock)
+    (hNonFormer : ∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
+      RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
+        L₀.pre.step (extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj)
+        S₂.nodes S₂.srcLevels List.nil List.nodup_nil false false) r.2.1 r.2.2.1) :
+    ∀ r ∈ rows,
+      RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) (.snoc L₀.hE (.inductive hBlock))
+        L₀.pre.step (extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj)
+        S₂.nodes S₂.srcLevels List.nil List.nodup_nil false false) r.2.1 r.2.2.1 := by
+  intro r hr
+  cases hrl : r.2.2.2 with
+  | ind s =>
+    obtain ⟨lv, ty₀, hden₀, hpt₀, hty₀, _⟩ := hFormers r hr ⟨s, hrl⟩
+    have ⟨hDenC, hIndMeta, hNotCtor, hNotRec, hNotQuot⟩ := hFormerPost r hr s hrl lv ty₀ hden₀ hty₀
+    have hlr : lookupNewRole rows r.2.2.1 = some (.ind s) := by
+      have := (lookupNewRole_some_iff hOccsNodup).mpr ⟨r.1, r.2.1, hr⟩
+      rwa [hrl] at this
+    have hCo : (extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj).coord r.2.2.1 = some (.ind .here s) := by
+      change (match lookupNewRole rows r.2.2.1 with | some role => some role.toRoleCoord | none => _) = _
+      rw [hlr]; rfl
+    have hden₁ := exprDenotes_map_env hext (by rw [hLnd]; exact hndMono) (by rw [hLlev]; exact hlevMono) hden₀
+    have hpt₁ := exprProjTeleOK_map_env hext (by rw [hLnd]; exact hndMono) hpt₀
+    have hty₁ : (L₀.E.snoc (.inductive I))[.nil] ⊢ ty₀.map (.step .refl) : .sort lv := by
+      simpa [Expr.map, Env.Prefix.sigs] using hty₀.map (.step .refl)
+    refine ⟨.ind .here s, (hRowsSafe r hr).2.1, ty₀.map (.step .refl), lv, hCo, hden₁, hpt₁, hty₁,
+      hDenC, (fun val hints hk => (hNotDef r hr val hints hk).elim),
+      (fun np ni ctors rec refl nst all res idx hk =>
+        let ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hIndMeta np ni ctors rec refl nst all res idx hk
+        ⟨ι, .here, s, dec, rfl, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩),
+      (fun ind np nf hk => (hNotCtor ind np nf hk).elim),
+      (fun np ni nm nmin rules k ind hk => (hNotRec np ni nm nmin rules k ind hk).elim),
+      (fun q hk => (hNotQuot q hk).elim)⟩
+  | ctor s c => exact hNonFormer r hr (fun s' h => by rw [hrl] at h; cases h)
+  | recr s => exact hNonFormer r hr (fun s' h => by rw [hrl] at h; cases h)
+
 private noncomputable def step_snocInductive
     {S₀ S₁ S₂ : RawState} {seed : SeedData S₀}
     {Keep : Occurrence → Bool} {seed' : RestrictedSeed seed Keep}
@@ -5036,11 +5296,6 @@ private noncomputable def step_snocInductive
         Derives S₁.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
         Derives S₁.W Δ (.whnf τ (.sort u)))
     (openCerts : List (IndOpenCert S₁.W))
-    (hCtorRecDerives : ∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) →
-      ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
-        NoLocals Δ ∧ Δ.unsafe_ = false ∧ Δ.params = r.2.1.params ∧
-        Derives S₂.W Δ (.infer .full CEnv.empty r.2.1.ty τ) ∧
-        Derives S₂.W Δ (.whnf τ (.sort u)))
     (hBuild : ∀ (W₁_cur W₂_cur : World) (L₀ : LogicalWorld),
       WorldAgreesC W₁_cur S₁.g (fun _ => True) L₀ →
       PropProjMotiveOKStable L₀.E L₀.pre →
@@ -5065,7 +5320,8 @@ private noncomputable def step_snocInductive
           let B₁ := extendBindingSnocInd L₀.B I dec S₂.g W₂_cur rows hRoleInj
           let L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I))
             (.snoc L₀.hE (.inductive hBlock)) L₀.pre.step B₁ S₂.nodes S₂.srcLevels List.nil .nil false false
-          (∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
+          IndFormerRowPost (S₂ := S₂) W₂_cur L₀ rows hRowsSafe I dec hRoleInj hBlock ∧
+          (∀ r ∈ rows, (∀ s, r.2.2.2 ≠ .ind s) → RowReadsAsC L₁ r.2.1 r.2.2.1) ∧
           (∀ n d, S₂.g.resolve `Nat = some n → (∃ r ∈ rows, r.1 = n) → W₂_cur.decl n = some d → d.Safe →
             ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
               litC L₁.E L₁.B `Nat List.nil = some natT ∧
@@ -5084,11 +5340,11 @@ private noncomputable def step_snocInductive
     (hClosed : PreErasureClosed
       (RawOpTrace.snocInductive prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
         hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
-        hFormerDerives openCerts hCtorRecDerives hBuild) Keep) :
+        hFormerDerives openCerts hBuild) Keep) :
     FootprintRestriction seed Keep seed'
       (RawOpTrace.snocInductive prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
         hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
-        hFormerDerives openCerts hCtorRecDerives hBuild) := by
+        hFormerDerives openCerts hBuild) := by
   dsimp only [PreErasureClosed] at hClosed
   let L₀ := LogicalWorld.mk R.ζ R.E R.hE (seed.preSeed.trans R.pre) R.B S₁.nodes S₁.srcLevels List.nil .nil false false
   let L₀' := LogicalWorld.mk R.ζ' R.E' R.hE' (seed'.preSeed'.trans R.pre') R.B' S₁.nodes S₁.srcLevels List.nil .nil false false
@@ -5444,31 +5700,35 @@ private noncomputable def step_snocInductive
       (L₀ := L₀) (L₁ := L₁) R.hAgrees (.step .refl) hext
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost.2.1 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost.2.2.1 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost.2.2.1 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost.2.2.2.1 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.zero
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost.2.2.2.1 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost.2.2.2.2.1 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.succ
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost.2.2.2.2 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost.2.2.2.2.2 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Bool
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun ofL hofL => .inl (hStrOldInd (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
         R.hSupportEq hFreshFull hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
         (fun _ h => h) I dec ofL hofL))
+    have hNewRowsFull : ∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1 :=
+      rowReadsAsC_of_indFormerRowPost (L₀ := L₀) (W₂_cur := S₂.W) (hOccsNodup := hOccsNodup)
+        (hRowsSafe := hRowsSafe) (hNotDef := hNotDef) hext rfl rfl
+        hMono.2.2.2.1 hMono.2.2.2.2.1 hFormersFull hPost.1 hPost.2.1
     have hAg₁ := hBuildIndAgrees (W₁_cur := S₁.W) (W₂_cur := S₂.W) (L_cur := L₀)
       R.hAgrees R.hPropStable R.hSupportEq rfl rfl hFreshFull (fun r hr => (hRowsSafe r hr).2.2.1)
       hMono.1 (fun n d hd hnot => (hMono.2.1 n d hd).resolve_right hnot)
@@ -5476,7 +5736,7 @@ private noncomputable def step_snocInductive
       (fun cname op x y r hcls hop hauth hnr =>
         nativeResult_full_step_back hMono R.hAgrees.knownMatch
           (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hcls hop hauth r hr) hnr)
-      I dec hBlock hPropHere hPost.1 hReservedFull
+      I dec hBlock hPropHere hNewRowsFull hReservedFull
     have hNewDrop : ∀ n, (∃ r ∈ rows, r.1 = n) → dropOfKeep S₂.resOcc Keep n = true := by
       rintro n ⟨r, hr, rfl⟩
       simp [dropOfKeep, KeepName, (hRowsSafe r hr).2.2.2, hAtomic r hr, hk]
@@ -5582,13 +5842,16 @@ private noncomputable def step_snocInductive
             rwa [hlo] at hres
           obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
             R.hPreBody n d v hPB occ hres₀ hko
-          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+          have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
+          have hPred₁ := preBodyAtPred_lift (ι₁ := .skip R.ι) (.step .refl) .refl hext hBExtRefl'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
+          exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
   | true =>
     have hSubW := rawStepMono_worldSubClosed hClosed.2.1
-    have ⟨hFormerClean, hOpenClean, _hCtorClean⟩ := hClosed.2.2.2.2 r₀ hr₀ hk
+    have ⟨hFormerClean, hOpenClean⟩ := hClosed.2.2.2.2 r₀ hr₀ hk
     let W₁' := maskWorld S₁.W (dropOfKeep S₁.resOcc Keep)
     let W₂' := maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)
     have hWMono' : ∀ n d, W₁'.decl n = some d → W₂'.decl n = some d := by
@@ -5695,30 +5958,34 @@ private noncomputable def step_snocInductive
       (L₀ := L₀') (L₁ := L₁') R.hAgrees' (.step .refl) hext'
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost'.2.1 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost'.2.2.1 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Nat
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost'.2.2.1 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost'.2.2.2.1 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Nat.zero
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost'.2.2.2.1 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost'.2.2.2.2.1 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Nat.succ
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun n d hg2 hd2 hs => by
         by_cases hmem : ∃ r ∈ rows, r.1 = n
-        · exact .inr (hPost'.2.2.2.2 n d hg2 hmem hd2 hs)
+        · exact .inr (hPost'.2.2.2.2.2 n d hg2 hmem hd2 hs)
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only_mask hMono hOldRes `Bool
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
           exact .inl ⟨hg1, d, hd1, hs⟩)
       (fun ofL hofL => .inl (hStrOldInd (W₁_cur := W₁') (W₂_cur := W₂') (L_cur := L₀')
         R.hSupportEq' hFreshRest hWMono' hWBack' mask_w1Sub I' dec' ofL hofL))
+    have hNewRowsRest : ∀ r ∈ rows, RowReadsAsC L₁' r.2.1 r.2.2.1 :=
+      rowReadsAsC_of_indFormerRowPost (L₀ := L₀') (W₂_cur := W₂') (hOccsNodup := hOccsNodup)
+        (hRowsSafe := hRowsSafe) (hNotDef := hNotDef) hext' rfl rfl
+        hMono.2.2.2.1 hMono.2.2.2.2.1 hFormers' hPost'.1 hPost'.2.1
     have hAg₁' := hBuildIndAgrees (W₁_cur := W₁') (W₂_cur := W₂') (L_cur := L₀')
       R.hAgrees' R.hPropStable' R.hSupportEq' rfl rfl hFreshRest hRowsW2' hWMono' hWBack' rfl rfl rfl
       (genKnownMatch_maskWorld_iff.mpr hMono.2.2.2.2.2.2.2.2.1) (mask_natOpEq hMono)
@@ -5732,10 +5999,10 @@ private noncomputable def step_snocInductive
         exact nativeResult_mask_step_back hMono
           (genKnownMatch_maskWorld_iff.mp R.hAgrees'.knownMatch)
           (fun n ⟨r, hr, hEq⟩ => hEq ▸ hBoolBeforeNatCmp cname op hclsFull hop hauth r hr) hnr)
-      I' dec' hBlock' hPropHere' hPost'.1 hReservedRest
+      I' dec' hBlock' hPropHere' hNewRowsRest hReservedRest
     have hNewRowsFull : ∀ r ∈ rows, RowReadsAsC L₁ r.2.1 r.2.2.1 := fun r hr =>
       rowReadsAsC_mapHead (L₁ := L₁') (L₂ := L₁) hSub₁.toEnvMap hBMap₁ hResSame₁ hCoordMap₁
-        rfl rfl hDecorInj₁ (hPost'.1 r hr)
+        rfl rfl hDecorInj₁ (hNewRowsRest r hr)
     have hReservedFull := reservedBuiltins_lift_step (W₀ := S₁.W) (W₁ := S₂.W) (g₀ := S₁.g) (g₁ := S₂.g)
       (L₀ := L₀) (L₁ := L₁) R.hAgrees (.step .refl) hext
       (fun n d hg2 hd2 hs => by
@@ -5743,7 +6010,7 @@ private noncomputable def step_snocInductive
         · obtain ⟨r, hr, rfl⟩ := hmem
           have hd2' := hRowsW2' r hr
           have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-          obtain ⟨natT', hnat', hk'⟩ := hPost'.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          obtain ⟨natT', hnat', hk'⟩ := hPost'.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
           refine .inr ⟨natT'.mapHead (SigsEmb.keep R.ι).toHeadRen,
             litC_mapHead hSub₁.toEnvMap hBMap₁ hnat', fun k => ?_⟩
           obtain ⟨t', ht', hty'⟩ := hk' k
@@ -5757,7 +6024,7 @@ private noncomputable def step_snocInductive
         · obtain ⟨r, hr, rfl⟩ := hmem
           have hd2' := hRowsW2' r hr
           have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-          obtain ⟨t', ht'⟩ := hPost'.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          obtain ⟨t', ht'⟩ := hPost'.2.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
           exact .inr ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ ht'⟩
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.zero
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
@@ -5767,7 +6034,7 @@ private noncomputable def step_snocInductive
         · obtain ⟨r, hr, rfl⟩ := hmem
           have hd2' := hRowsW2' r hr
           have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-          obtain ⟨t', ht'⟩ := hPost'.2.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          obtain ⟨t', ht'⟩ := hPost'.2.2.2.2.1 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
           exact .inr ⟨t'.mapHead (SigsEmb.keep R.ι).toHeadRen, litC_mapHead hSub₁.toEnvMap hBMap₁ ht'⟩
         · obtain ⟨hg1, hd1⟩ := reservedBuiltins_old_only hMono `Nat.succ
             (fun m hm hEq => by rw [hg2] at hEq; cases hEq; exact hmem hm) n d hg2 hd2 hs
@@ -5777,7 +6044,7 @@ private noncomputable def step_snocInductive
         · obtain ⟨r, hr, rfl⟩ := hmem
           have hd2' := hRowsW2' r hr
           have hEq := (hRowsSafe r hr).2.2.1.symm.trans hd2; cases hEq
-          obtain ⟨boolT', bt', bf', hb', hbt', hbf', htyT', htyF'⟩ := hPost'.2.2.2.2 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
+          obtain ⟨boolT', bt', bf', hb', hbt', hbf', htyT', htyF'⟩ := hPost'.2.2.2.2.2 r.1 r.2.1 hg2 ⟨r, hr, rfl⟩ hd2' hs
           exact .inr ⟨boolT'.mapHead _, bt'.mapHead _, bf'.mapHead _,
             litC_mapHead hSub₁.toEnvMap hBMap₁ hb', litC_mapHead hSub₁.toEnvMap hBMap₁ hbt',
             litC_mapHead hSub₁.toEnvMap hBMap₁ hbf', defeq_mapHead hSub₁.toEnvMap htyT',
@@ -5915,22 +6182,36 @@ private noncomputable def step_snocInductive
           have hres₀ : R.B.resolve n = some occ := by
             change (match lookupNewOcc rows n with | some o => some o | none => R.B.resolve n) = some occ at hres
             rwa [hlo] at hres
-          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, ⟨k, η', hk0, hco'⟩, hPred⟩ :=
+          obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hEntryEq, hPred⟩ :=
             R.hPreBody n d v hPB occ hres₀ hko
-          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+          have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7,
-            ⟨k, .there η', hk0, hext'.coord_mono occ (.const k d.params.length η') hco'⟩, hPred⟩ }
+          have hEntryEq₁ :
+              (∃ η' : Head (R.ζ'.snoc (.inductive ι)) (.const .opaque d.params.length),
+                B₁'.coord occ = some (.const .opaque d.params.length η') ∧
+                (R.E'.snoc (.inductive I')).get η' = .opaque (T'.map (.step .refl))) ∨
+              (∃ η' : Head (R.ζ'.snoc (.inductive ι)) (.const .def d.params.length),
+                B₁'.coord occ = some (.const .def d.params.length η') ∧
+                (R.E'.snoc (.inductive I')).get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))) := by
+            rcases hEntryEq with ⟨η', hco', hget⟩ | ⟨η', hco', hget⟩
+            · exact .inl ⟨.there η', hext'.coord_mono occ (.const .opaque d.params.length η') hco',
+                by simp [Env.get, hget, Entry.map]⟩
+            · exact .inr ⟨.there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
+                by simp [Env.get, hget, Entry.map]⟩
+          have hPred₁ := preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+          exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, hPred₁⟩ }
 
 /-- **Theorem II.A (Structural Footprint Restriction).**
 Jointly constructs the full logical world `(ζ, E, pre, B)` and restricted logical world
 `(ζ', E', pre', ι, B')` from an unfiltered operational trace `tr : RawOpTrace S₀ S₁`,
 occurrence-indexed `Keep : Occurrence → Bool`, restricted seed `seed'`, and
 `hClosed : PreErasureClosed tr Keep`:
-- Kept steps are read in `E'` FIRST (using `closedDeclDerives_strengthen_cond` / `hAdmit` on
-  `maskWorld S₁.W S_drop`) and pushed forward syntactically via `mapHead` along `EnvSub.toEnvMap`
-  to form `E`, satisfying `EnvSub.keep` literally.
+- Kept steps are read in `E'` FIRST (using `closedDeclDerives_strengthen_cond` and
+  `stage1_strengthen_infer_full_cond` on `maskWorld S₁.W S_drop`, with inductive blocks built
+  via `hFormerDerives`/`openCerts`/`hBuild`) and pushed forward syntactically via `mapHead`
+  along `EnvSub.toEnvMap` to form `E`, satisfying `EnvSub.keep` literally.
 - Dropped steps (`Keep occ = false`) and flagged steps run only on `E`, extending `ι` with
   `SigsEmb.skip` (or keeping `E'`, `E`, `ι` unchanged for role-only `Quot` and flagged steps).
 - Preserves `EnvWF E'`, `EnvWF E`, `EnvSub E' E ι`, exact forward & reverse coverage of `Keep`
@@ -6030,12 +6311,19 @@ noncomputable def footprint_structural_restriction
         hQuotMkAt' := fun nM oM nQ oQ h hk => R.hQuotMkAt' nM oM nQ oQ (hMeta.2.2 ▸ h) hk
         hDecorInj := R.hDecorInj, hEntriesCovered := R.hEntriesCovered
         hPreBody := fun n d val hPB occ hres hk => by
+          have hBExtRefl : BindingTableExtends R.B R.B .refl :=
+            ⟨rfl, fun _ _ h => h,
+             fun _ rc h => by change R.B.coord _ = some (rc.map .refl); rw [roleCoord_map_refl]; exact h,
+             fun _ _ h => h, fun _ d h => by rw [indBlockDecor_map_refl]; exact h⟩
           obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
             R.hPreBody n d val hPB occ hres hk
-          obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+          have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' R.hSub R.hBMap
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
+          have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hBExtRefl hBExtRefl'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
+          exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
   | @snocAxiom S₁ S₂ prev nNew dNew occNew hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf ih =>
     let R := ih hClosed.1
@@ -6248,7 +6536,7 @@ noncomputable def footprint_structural_restriction
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
           · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
-              .opaque, .here, .inl rfl, rfl⟩
+              .inl ⟨.here, rfl, rfl⟩⟩
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
@@ -6459,7 +6747,7 @@ noncomputable def footprint_structural_restriction
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
           · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
-              .def, .here, .inr rfl, rfl⟩
+              .inr ⟨.here, rfl, rfl⟩⟩
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
@@ -6700,7 +6988,7 @@ noncomputable def footprint_structural_restriction
       have hQCo : R.B.coord occQuot = some (.quotTy ηq) := hQSpec.2.1
       have hEqResB : R.B.resolve nEq = some occEq := hQSpec.2.2.1
       have hEqCo : R.B.coord occEq = some (.ind (R.E.get ηq).eqHead ⟨0, by decide⟩) := hQSpec.2.2.2
-      have hMkFull : q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+      have hMkFull : (q = "lift" ∨ q = "ind") → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
           R.B.resolve nMk = some occMk ∧ R.B.coord occMk = some (.quotMk ηq) := by
         intro _ nMk occMk hmk
         obtain ⟨ηq₂, _, hco₂, hresM, hcoM⟩ := R.hQuotMkAt nMk occMk nQuot occQuot hmk
@@ -6797,10 +7085,13 @@ noncomputable def footprint_structural_restriction
               simpa [ite_eq_right hne] using hres
             obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hCoord', hPred⟩ :=
               R.hPreBody n d v hPB occ hres₀ hko
-            obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+            have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
               lift_preBody_step .refl hBExtRefl' R.hSub hBMap₁
                 hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred⟩ }
+            have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hBExtRefl'
+              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+            simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
+            exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have hkQ : Keep occQuot = true := hBi.symm.trans hk
@@ -6831,14 +7122,14 @@ noncomputable def footprint_structural_restriction
           cases h1 : R.E'.get ηq' with
           | quot ηe' => rw [h1] at hget; simp [ηq, hget, entryMapHead, Entry.eqHead]
         simpa only [roleCoordMapHead, ← hEqHead] using h
-      have hMkRest : q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+      have hMkRest : (q = "lift" ∨ q = "ind") → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
           R.B'.resolve nMk = some occMk ∧ R.B'.coord occMk = some (.quotMk ηq') := by
         intro hq nMk occMk hmk
         obtain ⟨ηq₂', _, hco₂', hresM', hcoM'⟩ :=
           R.hQuotMkAt' nMk occMk nQuot occQuot hmk (hMkKeep hq nMk occMk hmk)
         rw [hQCo'] at hco₂'; cases hco₂'
         exact ⟨hresM', hcoM'⟩
-      have hMkFull : q = "ind" → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
+      have hMkFull : (q = "lift" ∨ q = "ind") → ∀ nMk occMk, S₁.quotMkAt nMk occMk nQuot occQuot →
           R.B.resolve nMk = some occMk ∧ R.B.coord occMk = some (.quotMk ηq) := by
         intro hq nMk occMk hmk
         obtain ⟨hresM', hcoM'⟩ := hMkRest hq nMk occMk hmk
@@ -6976,19 +7267,29 @@ noncomputable def footprint_structural_restriction
             have hres₀ : R.B.resolve n = some occ := by
               change (if n = nNew then some occNew else R.B.resolve n) = some occ at hres
               simpa [ite_eq_right hne] using hres
-            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, ⟨k, η', hk0, hco'⟩, hPred⟩ :=
+            obtain ⟨hnd, u, T', v', hdenT', hdenV', hTy', hV', _, _, _, hEntryEq, hPred⟩ :=
               R.hPreBody n d v hPB occ hres₀ hko
-            obtain ⟨T₁', v₁', h1, h2, h3, h4, h5, h6, h7⟩ :=
+            have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
               lift_preBody_step .refl hext' R.hSub hBMap₁
                 hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            exact ⟨hnd, u, T₁', v₁', h1, h2, h3, h4, h5, h6, h7,
-              ⟨k, η', hk0, hCoExt' hco'⟩, hPred⟩ }
+            have hEntryEq₁ :
+                (∃ η' : Head R.ζ' (.const .opaque d.params.length),
+                  B₁'.coord occ = some (.const .opaque d.params.length η') ∧ R.E'.get η' = .opaque T') ∨
+                (∃ η' : Head R.ζ' (.const .def d.params.length),
+                  B₁'.coord occ = some (.const .def d.params.length η') ∧ R.E'.get η' = .def T' v') := by
+              rcases hEntryEq with ⟨η', hco', hget⟩ | ⟨η', hco', hget⟩
+              · exact .inl ⟨η', hCoExt' hco', hget⟩
+              · exact .inr ⟨η', hCoExt' hco', hget⟩
+            have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hext'
+              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+            simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
+            exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, hPred₁⟩ }
   | @snocInductive S₁ S₂ prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
       hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
-      hFormerDerives openCerts hCtorRecDerives hBuild ih =>
+      hFormerDerives openCerts hBuild ih =>
     exact step_snocInductive prev (ih hClosed.1) ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
       hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
-      hFormerDerives openCerts hCtorRecDerives hBuild hClosed
+      hFormerDerives openCerts hBuild hClosed
 
 /-! ### 7. Direct Corollaries of Theorem II.A (Exact Coverage & Target/Body Transport) -/
 
@@ -7051,13 +7352,19 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
           ExprDenotes R.E' .all R.B' S₁.nodes S₁.srcLevels d.params hnd₂ .nil (fun _ => none) val v' ∧
           (R.E'[.nil] ⊢ T₂' : .sort u₂) ∧
           (R.E'[.nil] ⊢ v' : T₂') ∧
+          (R.E'[.nil] ⊢ T₂' ≡ T' : .sort u) ∧
+          (R.E'[.nil] ⊢ e_th' : T₂') ∧
           ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd₂ .nil (fun _ => none) val
             (v'.mapHead R.ι.toHeadRen) ∧
           (R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen : T₂'.mapHead R.ι.toHeadRen) ∧
           (∀ v_alt : Expr R.ζ d.params.length 0,
             ExprDenotes R.E .all R.B S₁.nodes S₁.srcLevels d.params hnd₂ .nil (fun _ => none) val v_alt →
             R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen ≡ v_alt : T₂'.mapHead R.ι.toHeadRen) ∧
-          PreBodyAtPred d val) := by
+          ((∃ η' : Head R.ζ' (.const .opaque d.params.length),
+              rc' = .const .opaque d.params.length η' ∧ R.E'.get η' = .opaque T₂') ∨
+           (∃ η' : Head R.ζ' (.const .def d.params.length),
+              rc' = .const .def d.params.length η' ∧ R.E'.get η' = .def T₂' v')) ∧
+          PreBodyAtPred S₁ R.ι R.B R.B' th d val hnd₂ u₂ T₂' v') := by
   intro R
   have hres' : R.B'.resolve th = some occ := (R.hResKeep th occ).mpr ⟨hRes, hKeep⟩
   have hro : S₁.resOcc th = some occ := ((R.hResOcc th occ).mp hRes).1
@@ -7080,9 +7387,21 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
     hres', hco', hco, rfl, hdenT', hdenT_full, hTy',
     fun T_alt hAlt => exprDenotes_unique_defeq_closed R.hE hdenT_full hAlt hTy_full,
     hdt', heTy', fun val hPB => ?_⟩
-  obtain ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, _, h6, h7, _, hPred⟩ := R.hPreBody th d val hPB occ hRes hKeep
-  exact ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, h6, h7,
-    fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE h6 hAlt h7, hPred⟩
+  obtain ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, _, h6, h7, hEntryEq, hPred⟩ :=
+    R.hPreBody th d val hPB occ hRes hKeep
+  have hT2EqT : R.E'[.nil] ⊢ T₂' ≡ T' : .sort u :=
+    (exprDenotes_unique_defeq_closed R.hE' hdenT' h1 hTy').symm
+  have heTy2' : R.E'[.nil] ⊢ e_th' : T₂' := Defeq.defeqDF (Defeq.symm hT2EqT) heTy'
+  have hEntry' :
+      (∃ η' : Head R.ζ' (.const .opaque d.params.length),
+        rc' = .const .opaque d.params.length η' ∧ R.E'.get η' = .opaque T₂') ∨
+      (∃ η' : Head R.ζ' (.const .def d.params.length),
+        rc' = .const .def d.params.length η' ∧ R.E'.get η' = .def T₂' v') := by
+    rcases hEntryEq with ⟨η', hcoPB', hget⟩ | ⟨η', hcoPB', hget⟩
+    · exact .inl ⟨η', by rw [hco'] at hcoPB'; cases hcoPB'; rfl, hget⟩
+    · exact .inr ⟨η', by rw [hco'] at hcoPB'; cases hcoPB'; rfl, hget⟩
+  exact ⟨hnd₂, u₂, T₂', v', h1, h2, h3, h4, hT2EqT, heTy2', h6, h7,
+    fun v_alt hAlt => exprDenotes_unique_defeq_closed R.hE h6 hAlt h7, hEntry', hPred⟩
 
 end MainRestriction
 

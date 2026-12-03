@@ -1407,7 +1407,7 @@ theorem worldSubClosed_refl (W : World)
   level_eq := rfl
   known_eq := rfl
   natOp_eq := rfl
-  authorized_eq := rfl
+  authorized_clean := fun _ _ => Iff.rfl
   decl_clean := fun _ _ => rfl
   decl_new := fun _ h => by cases h
   row_closed := fun _ _ _ _ _ => rfl

@@ -110,7 +110,7 @@ theorem preErasureClosed_worldSubClosed {W : World} {S_drop : U32 → Bool}
   level_eq := rfl
   known_eq := rfl
   natOp_eq := rfl
-  authorized_eq := rfl
+  authorized_clean := fun _ _ => Iff.rfl
   decl_clean n hfn := by simp [maskWorld, hfn]
   decl_new n htn := by simp [maskWorld, htn]
   row_closed n d m hd hce := by
@@ -158,7 +158,7 @@ theorem worldSubClosed_dropNatKnown {W' W : World} {S_drop : U32 → Bool}
   level_eq := hSub.level_eq
   known_eq := by simp [dropNatKnownWorld, maskKnown, hSub.known_eq]
   natOp_eq := hSub.natOp_eq
-  authorized_eq := hSub.authorized_eq
+  authorized_clean := hSub.authorized_clean
   decl_clean := hSub.decl_clean
   decl_new := hSub.decl_new
   row_closed n d m hd hce := hSub.row_closed n d m hd (cRowEdge_dropNatKnown_imp hce)
@@ -1756,7 +1756,8 @@ theorem derives_swap_nat_known
 
 mutual
 private theorem noNatVal_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok : Nat → Prop}
-    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp) (hAuth : W₁.authorized = W₂.authorized)
+    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp)
+    (hAuth : ∀ n, S_drop n = false → (W₁.authorized n ↔ W₂.authorized n))
     (hSK : StringKnownClean W₁ S_drop → StringKnownClean W₂ S_drop) :
     ∀ v : CVal, NoNatVal W₁ S_drop F_ok v → NoNatVal W₂ S_drop F_ok v
   | .neutral hd args, h =>
@@ -1768,7 +1769,9 @@ private theorem noNatVal_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {
         ⟨⟨by simpa [hNode] using hc1, by simpa [hNode] using hc2,
           fun hs => hSK (hc3 (by simpa [hNode] using hs))⟩,
          by simpa [hNode] using hn1, by simpa [hNode] using hn2,
-         by simpa [CTermHasAuthNatOp, hNode, hNatOp, hAuth] using hn3⟩
+         fun ⟨c, hct, hop, hau⟩ =>
+           have hct1 : CTermNames W₁.node e c := by simpa [hNode] using hct
+           hn3 ⟨c, hct1, by simpa [hNatOp] using hop, (hAuth c (hc1 c hct1)).mpr hau⟩⟩
     ⟨hT d h.1, hT b h.2.1,
      noNatCells_world_imp hNode hNatOp hAuth hSK _ _
        (fun _ hna hav => hna ((avoids_world_eq hNode).mp hav)) 0 cs h.2.2.1,
@@ -1780,7 +1783,9 @@ private theorem noNatVal_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {
         ⟨⟨by simpa [hNode] using hc1, by simpa [hNode] using hc2,
           fun hs => hSK (hc3 (by simpa [hNode] using hs))⟩,
          by simpa [hNode] using hn1, by simpa [hNode] using hn2,
-         by simpa [CTermHasAuthNatOp, hNode, hNatOp, hAuth] using hn3⟩
+         fun ⟨c, hct, hop, hau⟩ =>
+           have hct1 : CTermNames W₁.node e c := by simpa [hNode] using hct
+           hn3 ⟨c, hct1, by simpa [hNatOp] using hop, (hAuth c (hc1 c hct1)).mpr hau⟩⟩
     ⟨hT d h.1, hT b h.2.1,
      noNatCells_world_imp hNode hNatOp hAuth hSK _ _
        (fun _ hna hav => hna ((avoids_world_eq hNode).mp hav)) 0 cs h.2.2.1,
@@ -1792,7 +1797,9 @@ private theorem noNatVal_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {
         ⟨⟨by simpa [hNode] using hc1, by simpa [hNode] using hc2,
           fun hs => hSK (hc3 (by simpa [hNode] using hs))⟩,
          by simpa [hNode] using hn1, by simpa [hNode] using hn2,
-         by simpa [CTermHasAuthNatOp, hNode, hNatOp, hAuth] using hn3⟩
+         fun ⟨c, hct, hop, hau⟩ =>
+           have hct1 : CTermNames W₁.node e c := by simpa [hNode] using hct
+           hn3 ⟨c, hct1, by simpa [hNatOp] using hop, (hAuth c (hc1 c hct1)).mpr hau⟩⟩
     ⟨noNatVal_world_imp hNode hNatOp hAuth hSK d h.1, hT b h.2.1,
      noNatCells_world_imp hNode hNatOp hAuth hSK _ _
        (fun _ hna hav => hna ((avoids_world_eq hNode).mp hav)) 0 cs h.2.2⟩
@@ -1802,7 +1809,8 @@ private theorem noNatVal_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {
   | .unused, h => h
 
 private theorem noNatHead_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok : Nat → Prop}
-    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp) (hAuth : W₁.authorized = W₂.authorized)
+    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp)
+    (hAuth : ∀ n, S_drop n = false → (W₁.authorized n ↔ W₂.authorized n))
     (hSK : StringKnownClean W₁ S_drop → StringKnownClean W₂ S_drop) :
     ∀ hd : CHead, NoNatHead W₁ S_drop F_ok hd → NoNatHead W₂ S_drop F_ok hd
   | .rigid _ ty, h => noNatVal_world_imp hNode hNatOp hAuth hSK ty h
@@ -1812,12 +1820,15 @@ private theorem noNatHead_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} 
       ⟨⟨by simpa [hNode] using hc1, by simpa [hNode] using hc2,
         fun hs => hSK (hc3 (by simpa [hNode] using hs))⟩,
        by simpa [hNode] using hn1, by simpa [hNode] using hn2,
-       by simpa [CTermHasAuthNatOp, hNode, hNatOp, hAuth] using hn3⟩⟩
-  | .const _ _ _, h => by simpa [NoNatHead, hNatOp, hAuth] using h
+       fun ⟨c, hct, hop, hau⟩ =>
+         have hct1 : CTermNames W₁.node e c := by simpa [hNode] using hct
+         hn3 ⟨c, hct1, by simpa [hNatOp] using hop, (hAuth c (hc1 c hct1)).mpr hau⟩⟩⟩
+  | .const n _ _, h => ⟨h.1, by simpa [hNatOp, hAuth n h.1] using h.2⟩
   | .proj _ _ recv, h => ⟨h.1, noNatVal_world_imp hNode hNatOp hAuth hSK recv h.2⟩
 
 private theorem noNatSpine_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok : Nat → Prop}
-    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp) (hAuth : W₁.authorized = W₂.authorized)
+    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp)
+    (hAuth : ∀ n, S_drop n = false → (W₁.authorized n ↔ W₂.authorized n))
     (hSK : StringKnownClean W₁ S_drop → StringKnownClean W₂ S_drop) :
     ∀ sp : List CVal, NoNatSpine W₁ S_drop F_ok sp → NoNatSpine W₂ S_drop F_ok sp
   | [], _ => trivial
@@ -1825,7 +1836,8 @@ private theorem noNatSpine_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool}
       noNatSpine_world_imp hNode hNatOp hAuth hSK rest h.2⟩
 
 private theorem noNatCells_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok : Nat → Prop}
-    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp) (hAuth : W₁.authorized = W₂.authorized)
+    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp)
+    (hAuth : ∀ n, S_drop n = false → (W₁.authorized n ↔ W₂.authorized n))
     (hSK : StringKnownClean W₁ S_drop → StringKnownClean W₂ S_drop)
     (P₁ P₂ : Nat → Prop) (hP : ∀ k, P₂ k → P₁ k) :
     ∀ (k : Nat) (cs : List (Option CVal)),
@@ -1838,7 +1850,8 @@ private theorem noNatCells_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool}
 end
 
 theorem noNatInputs_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok : Nat → Prop}
-    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp) (hAuth : W₁.authorized = W₂.authorized)
+    (hNode : W₁.node = W₂.node) (hNatOp : W₁.natOp = W₂.natOp)
+    (hAuth : ∀ n, S_drop n = false → (W₁.authorized n ↔ W₂.authorized n))
     (hSK : StringKnownClean W₁ S_drop → StringKnownClean W₂ S_drop)
     {f : Form} (h : NoNatInputs W₁ S_drop F_ok f) : NoNatInputs W₂ S_drop F_ok f := by
   have hSame := noNatVal_world_imp (F_ok := F_ok) hNode hNatOp hAuth hSK
@@ -1849,7 +1862,9 @@ theorem noNatInputs_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok 
       ⟨⟨by simpa [hNode] using hc1, by simpa [hNode] using hc2,
         fun hs => hSK (hc3 (by simpa [hNode] using hs))⟩,
        by simpa [hNode] using hn1, by simpa [hNode] using hn2,
-       by simpa [CTermHasAuthNatOp, hNode, hNatOp, hAuth] using hn3⟩
+       fun ⟨c, hct, hop, hau⟩ =>
+         have hct1 : CTermNames W₁.node e c := by simpa [hNode] using hct
+         hn3 ⟨c, hct1, by simpa [hNatOp] using hop, (hAuth c (hc1 c hct1)).mpr hau⟩⟩
   have hE : ∀ e σ, NoNatEnvFor W₁ S_drop F_ok e σ → NoNatEnvFor W₂ S_drop F_ok e σ := fun e σ hσ =>
     noNatEnvFor_iff.mpr fun i a hc hna =>
       hSame a ((noNatEnvFor_iff.mp hσ) i a hc (fun hav => hna ((avoids_world_eq hNode).mp hav)))
@@ -1955,36 +1970,52 @@ theorem derives_strengthen_cond
       · intro n d hd hfn
         have hdW : W.decl n = some d := (hSub.decl_clean n hfn).symm.trans hd
         have h1 := hNoNatW.2.1 n d hdW hfn
-        refine ⟨hSub.decl_ty_clean n d hd, ?_, ?_, ?_⟩
+        have hcTy := hSub.decl_ty_clean n d hd
+        refine ⟨hcTy, ?_, ?_, ?_⟩
         · simpa [dropNatKnownWorld, hSub.node_eq] using h1.2.1
         · simpa [dropNatKnownWorld, hSub.node_eq] using h1.2.2.1
-        · simpa [dropNatKnownWorld, CTermHasAuthNatOp, hSub.node_eq, hSub.natOp_eq, hSub.authorized_eq] using h1.2.2.2
+        · rintro ⟨c, hct, hop, hau⟩
+          have hct' : CTermNames W'.node d.ty c := hct
+          exact h1.2.2.2 ⟨c, by simpa [hSub.node_eq] using hct',
+            by simpa [dropNatKnownWorld, hSub.natOp_eq] using hop,
+            (hSub.authorized_clean c (hcTy.1 c hct')).mp hau⟩
       · intro n d val hints hd hfn hs hk
         have hdW : W.decl n = some d := (hSub.decl_clean n hfn).symm.trans hd
         have h1 := hNoNatW.2.2.1 n d val hints hdW hfn hs hk
-        refine ⟨hSub.decl_def_clean n d val hints hd hs hk, ?_, ?_, ?_⟩
+        have hcVal := hSub.decl_def_clean n d val hints hd hs hk
+        refine ⟨hcVal, ?_, ?_, ?_⟩
         · simpa [dropNatKnownWorld, hSub.node_eq] using h1.2.1
         · simpa [dropNatKnownWorld, hSub.node_eq] using h1.2.2.1
-        · simpa [dropNatKnownWorld, CTermHasAuthNatOp, hSub.node_eq, hSub.natOp_eq, hSub.authorized_eq] using h1.2.2.2
+        · rintro ⟨c, hct, hop, hau⟩
+          have hct' : CTermNames W'.node val c := hct
+          exact h1.2.2.2 ⟨c, by simpa [hSub.node_eq] using hct',
+            by simpa [dropNatKnownWorld, hSub.natOp_eq] using hop,
+            (hSub.authorized_clean c (hcVal.1 c hct')).mp hau⟩
       · intro n d np ni nm nmin rules k ind r hd hfn hk hr
         have hdW : W.decl n = some d := (hSub.decl_clean n hfn).symm.trans hd
         have h1 := hNoNatW.2.2.2.1 n d np ni nm nmin rules k ind r hdW hfn hk hr
-        refine ⟨hSub.decl_rec_clean n d np ni nm nmin rules k ind r hd hk hr, ?_, ?_, ?_⟩
+        have hcRhs := hSub.decl_rec_clean n d np ni nm nmin rules k ind r hd hk hr
+        refine ⟨hcRhs, ?_, ?_, ?_⟩
         · simpa [dropNatKnownWorld, hSub.node_eq] using h1.2.1
         · simpa [dropNatKnownWorld, hSub.node_eq] using h1.2.2.1
-        · simpa [dropNatKnownWorld, CTermHasAuthNatOp, hSub.node_eq, hSub.natOp_eq, hSub.authorized_eq] using h1.2.2.2
+        · rintro ⟨c, hct, hop, hau⟩
+          have hct' : CTermNames W'.node r.rhs c := hct
+          exact h1.2.2.2 ⟨c, by simpa [hSub.node_eq] using hct',
+            by simpa [dropNatKnownWorld, hSub.natOp_eq] using hop,
+            (hSub.authorized_clean c (hcRhs.1 c hct')).mp hau⟩
       · intro n hfn
-        simpa [dropNatKnownWorld, hSub.natOp_eq, hSub.authorized_eq] using hNoNatW.2.2.2.2 n hfn
+        simpa [dropNatKnownWorld, hSub.natOp_eq, hSub.authorized_clean n hfn] using hNoNatW.2.2.2.2 n hfn
     have hNoNatLoc0' : NoNatLocals (dropNatKnownWorld W' S_drop) S_drop F_ok Δ₀ :=
       fun lid l hl hf =>
-        ⟨noNatVal_world_imp (W₁ := W') (W₂ := dropNatKnownWorld W' S_drop) rfl rfl rfl id _
+        ⟨noNatVal_world_imp (W₁ := W') (W₂ := dropNatKnownWorld W' S_drop) rfl rfl (fun _ _ => Iff.rfl) id _
           (hNoNatLoc0 lid l hl hf).1,
          fun e he => (hNoNatLoc0 lid l hl hf).2 e he⟩
     have hNoNatInW' : NoNatInputs W' S_drop F_ok f :=
-      noNatInputs_world_imp hSub.node_eq.symm hSub.natOp_eq.symm hSub.authorized_eq.symm
+      noNatInputs_world_imp hSub.node_eq.symm hSub.natOp_eq.symm
+        (fun n hfn => (hSub.authorized_clean n hfn).symm)
         (fun hsk => by unfold StringKnownClean at hsk ⊢; rwa [hSub.known_eq]) hNoNatIn
     have hNoNatMask : NoNatInputs (dropNatKnownWorld W' S_drop) S_drop F_ok (maskForm W' S_drop F_ok f) :=
-      noNatInputs_world_imp (W₁ := W') (W₂ := dropNatKnownWorld W' S_drop) rfl rfl rfl id
+      noNatInputs_world_imp (W₁ := W') (W₂ := dropNatKnownWorld W' S_drop) rfl rfl (fun _ _ => Iff.rfl) id
         (noNatInputs_maskForm hNoNatInW')
     have hD' : Derives W' Δ₀ (maskForm W' S_drop F_ok f) :=
       (derives_swap_nat_known (W₁ := dropNatKnownWorld W' S_drop) (W₂ := W') rfl rfl rfl rfl

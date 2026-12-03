@@ -251,7 +251,7 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
       obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
       obtain ⟨raw, hraw, -⟩ := hE.tyClosed n d' hr
       exact ⟨raw, hraw⟩
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun n hn => by rw [hdecl]; exact hW.decl_new n hn,
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Iff.rfl, fun _ _ => rfl, fun n hn => by rw [hdecl]; exact hW.decl_new n hn,
       fun n d m hd he => ?_, fun n d hd => ?_, fun n d val hints hd hs hk' => ?_,
       fun n d np ni nm nmin rules k ind r hd hk' hm => ?_⟩, ?_, ?_⟩
   · rw [hdecl] at hd
