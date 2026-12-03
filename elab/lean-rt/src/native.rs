@@ -874,6 +874,44 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// The slots resolved so far in this process, of [`Rt::learned_slots`]'s count.
+    pub(crate) fn resolved_count(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.newly_resolved.len())
+    }
+
+    /// The slots this process resolved to imported functions since [`Rt::begin_learning`], for the process it was
+    /// forked from ([`Rt::absorb_slots`]): an imported function has the same id in both.
+    pub fn learned_slots(&self) -> Vec<(usize, u32)> {
+        let (Some(st), Some(l)) = (self.native.as_ref(), self.learning.as_ref()) else { return Vec::new() };
+        let imported = self.fns.imported_len() as u64;
+        st.newly_resolved[l.slots_at_fork..].iter().copied().filter(|&(_, w)| w != 0 && (w as u64) <= imported).collect()
+    }
+
+    /// Resolve in this process's tables the slots that processes forked from it resolved ([`Rt::learned_slots`]), so
+    /// that the processes forked next inherit them, and keep them for [`Rt::save_resolved_slots`]. A slot outside the
+    /// tables this process loaded, or resolved here already, is left. Returns the slots resolved.
+    pub fn absorb_slots(&mut self, slots: &[(usize, u32)]) -> usize {
+        let Some(st) = self.native.as_mut() else { return 0 };
+        let imported = self.fns.imported_len() as u64;
+        let mut resolved = 0;
+        for &(slot_addr, w) in slots {
+            if w == 0 || (w as u64) > imported { continue; }
+            let Some((&at, &m_idx)) = st.by_table.range(..=slot_addr).next_back() else { continue };
+            let m = &mut st.modules[m_idx];
+            let offset = slot_addr - at;
+            let k = offset / (8 * SLOT_WORDS);
+            if offset % (8 * SLOT_WORDS) != 0 || k >= st.libraries[m.library].nslots[m.position] { continue; }
+            if m.table[SLOT_WORDS * k + 1] != 0 { continue; }
+            m.table[SLOT_WORDS * k + 1] = w as u64;
+            if let Some(n) = self.fns[w as usize - 1].native {
+                m.table[SLOT_WORDS * k] = n.direct as u64;
+            }
+            st.newly_resolved.push((slot_addr, w));
+            resolved += 1;
+        }
+        resolved
+    }
+
     /// Point every resolved slot at its callee's native code, or at the slot's stub.
     pub(crate) fn link_native(&mut self) {
         let Some(st) = self.native.as_mut() else { return };

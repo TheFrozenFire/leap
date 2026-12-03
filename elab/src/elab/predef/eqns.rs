@@ -263,6 +263,8 @@ impl<C: Core> Elab<C> {
     fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
         // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
         let Some(info) = self.m.structural_info(c).cloned() else { return Ok(None) };
+        // `mkUnfoldEq` realizes it for the block's first declaration.
+        let owner = info.decl_names.first().copied().unwrap_or(c);
         let lparams = info.lparams;
         let v = self.m.st().strip_mdata(info.value);
         let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
@@ -271,7 +273,7 @@ impl<C: Core> Elab<C> {
             let prefix = crate::md!["failed to generate equational theorem for `", MsgData::ConstName(c), "`"];
             self.prepend_error(prefix, |me| {
                 let proof = me.with_aux_name_base(name, |me| {
-                    me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
+                    me.eqn_realization_value(|me| me.as_realization_of(owner, |me| me.structural_unfold_proof(c, ty)))
                 })?;
                 match proof {
                     Some(proof) => Ok(Some(proof)),
@@ -589,7 +591,7 @@ impl<C: Core> Elab<C> {
                     me.with_aux_name_base(n, |me| {
                         me.in_equation_view(c, |me| {
                             let view = me.m.enter_view(exporting);
-                            let value = me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty));
+                            let value = me.as_realization_of(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)));
                             me.m.leave_view(view);
                             value
                         })
