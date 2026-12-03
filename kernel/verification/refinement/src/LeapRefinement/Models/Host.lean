@@ -1027,15 +1027,15 @@ theorem usize_wrapping_add_val_of_le (start len : Usize)
     omega)
 
 /-- On success, expecting the result of a checked sum yields its natural value. -/
-theorem u32_checked_add_expect_val {x y z : U32} {msg : Str}
-    (h : core.option.Option.expect (U32.checked_add x y) msg = ok z) :
+theorem uscalar_checked_add_expect_val {ty : UScalarTy} {x y z : UScalar ty} {msg : Str}
+    (h : core.option.Option.expect (core.num.checked_add_UScalar x y) msg = ok z) :
     z.val = x.val + y.val := by
-  cases sum : U32.checked_add x y with
+  cases sum : core.num.checked_add_UScalar x y with
   | none => simp [sum, core.option.Option.expect] at h
   | some value =>
     simp only [sum, core.option.Option.expect] at h
     cases Result.ok_injective h
-    have spec := U32.checked_add_bv_spec x y
+    have spec := core.num.checked_add_UScalar_bv_spec x y
     rw [sum] at spec
     exact spec.2.1
 

@@ -226,7 +226,7 @@ private theorem range_finish {lo hi : U32} {t0 t t' : term.Terms} {cache cache' 
 private theorem succ_val {d d' : U32} {msg : Str}
     (h : core.option.Option.expect (U32.checked_add d 1#u32) msg = ok d') :
     d'.val = d.val + 1 := by
-  simpa using u32_checked_add_expect_val h
+  simpa using uscalar_checked_add_expect_val h
 
 /-- `abstract_range::go` (`term.rs:283-321`): keeps the store invariant and the memo, and the
 result denotes the range abstraction of its input at the current depth. -/
@@ -291,7 +291,7 @@ theorem abstract_range_go_ok (p : U32 × U32) :
           cases Result.ok_injective h
           have hv3 := uscalar_wrapping_sub_val hi i2 hle2'
           change (hi.wrapping_sub i2).val = hi.val - i2.val at hv3
-          have hv4 := u32_checked_add_expect_val hi4
+          have hv4 := uscalar_checked_add_expect_val hi4
           have hnr : RawOfNode (arenaCell t.scope.nodes) (.Bound i4)
               ((RawTerm.free i2).absRange lo.val (hi.val + 1) depth.val) := by
             simp only [RawOfNode, RawTerm.absRange,

@@ -242,6 +242,24 @@ theorem table_key_u32_live (key : U32) : core.convert.num.FromU64U32.from key �
   change key.bv.toNat < 2 ^ 32 at this
   omega
 
+theorem table_key_pair_live {key : U64} {a b : U32}
+    (value : key.val = a.val * 2 ^ 32 + b.val) (room : a.val < U32.max ∨ b.val < U32.max) :
+    key ≠ core.num.U64.MAX := by
+  have ha := U32.le_max a
+  have hb := U32.le_max b
+  simp only [U32.max, U32.numBits, UScalarTy.numBits] at room
+  exact table_key_live (by omega)
+
+theorem subst_index_lt_max {s : U32} (live : s ≠ nbe.NONE) : s.val < U32.max := by
+  have bound : s.val ≤ U32.max := by
+    simpa [U32.max, U32.numBits, U32.rMax] using U32.le_max s
+  apply Nat.lt_of_le_of_ne bound
+  intro atMax
+  apply live
+  have noneVal : nbe.NONE.val = U32.max := by
+    simp [nbe.NONE, core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
+  exact UScalar.eq_of_val_eq (atMax.trans noneVal.symm)
+
 variable {T : Type} {C : core.marker.Copy T} {D : core.default.Default T}
 
 /-- Inserting into a vacant slot adds exactly the inserted pair. -/
