@@ -435,12 +435,25 @@ impl<'a, T> Ref<'a, StRef<T>> {
     }
 
     /// Move the value out of this cell, owned, give it to `f`, which may run Lean code that does not read this cell
-    /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`. An error of `f` leaves it empty.
+    /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`: Lean's `ST.Ref.take` then `set`. An
+    /// error of `f` leaves it empty.
     pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
         let cell = self.raw();
         assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
-        let value = unsafe { Obj::from_raw(read_ref(cell, true)).cast() };
-        let (value, result) = f(rt, value)?;
+        // SAFETY: a cell's value, moved out. As `ST.Ref.take` does, a converted cell remembers it, which the write
+        // that puts the new value back shares its conversion with.
+        let value = unsafe {
+            let value = read_ref(cell, true);
+            if shared_ref(cell) || cell_context(cell) == ESCAPED_CONTEXT { rt.taken.insert(cell as usize, value); }
+            Obj::from_raw(value).cast()
+        };
+        let (value, result) = match f(rt, value) {
+            Ok(r) => r,
+            Err(e) => {
+                rt.taken.remove(&(cell as usize));
+                return Err(e);
+            }
+        };
         crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
         Ok(result)
     }
