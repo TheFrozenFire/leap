@@ -73,9 +73,10 @@ pub(super) fn native_name_ref<C: Core>(h: &mut MetaHost<C>, name: Ref<lean_rt::v
     native_name(h, name.raw())
 }
 
-/// The native name of a Lean name. A persistent object is never freed, so its address names it for the run (in
-/// `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when the entry
-/// there has its components.
+/// The native name of a Lean name. A persistent object is never freed (a stock import's image read for the interfaces
+/// of its compiled code apart, whose objects never reach here: [`super::stock_ir_heads`]), so its address names it for
+/// the run (in `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when
+/// the entry there has its components.
 pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     if is_scalar(o) {
         return Name::ANON;

@@ -3106,8 +3106,10 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, f: crate::name::Name, via: bool) -> Res
 }
 
 /// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its
-/// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read:
-/// what is kept of it is strings made from it, none of its objects.
+/// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
+/// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
+/// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
+/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused.
 pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
     -> Result<Vec<Option<(String, Option<String>)>>, String>
 {
@@ -3116,7 +3118,15 @@ pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[cra
     let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?;
     let root = image.module_data(parts.len() - 1).map_err(|e| format!("its IR: {e}"))?;
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
-    stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0))
+    let heads = stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0))?;
+    #[cfg(debug_assertions)]
+    {
+        let host = &meta.rt.host;
+        let inside = |a: usize| image.spans().any(|r| r.contains(&a));
+        assert!(!host.native_names.keys().any(|&a| inside(a)) && !host.persistent_name_memo.iter().any(|&(a, _)| a != 0 && inside(a)),
+            "a name of a stock image that goes is in the host's name cache");
+    }
+    Ok(heads)
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
