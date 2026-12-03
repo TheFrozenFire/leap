@@ -10,11 +10,12 @@
 #                  over a damaged stock .olean of the import: refused
 #   mix-again   a second build of the mix project: nothing built or converted again
 #   dep-set     the mixing rule over a dependency package leap built (bench/gate/stock-olean/dep): calls of its
-#               declaration and its _redArg form convert
-#   mix-*       the mixing rule (bench/gate/stock-olean/mix): over a Mix.A leap built, modules that use its declarations,
-#               its boxed and reduced-arity (_redArg) forms, in calls and closures, and an auxiliary theorem convert,
-#               and run; ones that call a specialisation its compiler made or mention an auxiliary definition, its own
-#               or a module's leap built over a conversion, are refused
+#               declaration and its _redArg form convert, and run
+#   mix-*       the mixing rule (bench/gate/stock-olean/mix): over a Mix.A and a module Mix.ModA leap built, modules
+#               that use their declarations, their boxed and reduced-arity (_redArg) forms, in calls and closures (from a
+#               module importing a module too), and an auxiliary theorem convert, and run; ones that call a
+#               specialisation its compiler made or mention an auxiliary definition, its own or a module's leap built
+#               over a conversion, are refused
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
 #   foreign     one .olean's header naming another Lean build, the hashes its build recorded updated to its bytes:
@@ -77,7 +78,7 @@ cp -r bench/gate/stock-olean/mix "$w/mix-base"
 (cd "$w/mix-base" && "$TC/lake" build) > "$out/mix-lake.log" 2>&1 || { row mix 0 "lake build of the mix project failed"; exit 1; }
 cp -r "$w/mix-base" "$w/mix"
 echo '-- an edit' >> "$w/mix/Mix/Run.lean"
-HOME_NAME=mix build mix-a "$w/mix" --no-olean Mix.A; a=$?
+HOME_NAME=mix build mix-a "$w/mix" --no-olean Mix.A Mix.ModA; a=$?
 build mix "$w/mix"; code=$?
 mrow() { grep -h "\"module\":\"$1\"" "$w/mix"/.lake/leap/build/status.jsonl; }
 taken() { [[ $(mrow "$1") == *'"olean":true'* ]]; }
@@ -88,7 +89,7 @@ uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Pos u
 [ $a = 0 ] && [ $code = 0 ] && ! taken Mix.A && taken Mix.Pos && taken Mix.Thm \
   && [[ $uses == *"useScale: #[scale"* && $uses == *"bumpFns: #[bump._boxed]"* ]]
 row mix-taken $(( $? == 0 )) "exit $a, $code; Mix.A $(taken Mix.A && echo converted || echo leap-built); Mix.Pos $(state Mix.Pos), calling ${uses//$'\n'/; }; Mix.Thm $(state Mix.Thm)"
-grep -q '27, \[2, 3\], 5, \[8, 7\], 4, "a", "b", 1, \[2\]' "$out/mix.log" && grep -q "info: Mix/Run.lean:.*report 3" "$out/mix.log" && ! taken Mix.Run
+grep -q '27, \[2, 3\], 5, \[8, 7\], 4, "a", "b", 1, \[2\]' "$out/mix.log" && grep -q "info: Mix/Run.lean:.*report 3" "$out/mix.log" && grep -q "info: Mix/Run.lean:.*\[11, 21\]" "$out/mix.log" && ! taken Mix.Run
 row mix-run $(( $? == 0 )) "Mix.Run $(state Mix.Run); $(grep -h 'info: Mix/Run' "$out/mix.log" | tr '\n' ';')"
 # Mix.Red calls the reduced-arity forms of lenA and pick in full (pick's drops parameters between kept ones and takes a
 # scalar): taken.
@@ -99,6 +100,11 @@ row mix-redarg $(( $? == 0 )) "Mix.Red $(state Mix.Red), calling ${uses//$'\n'/;
 uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Io useReport emptyCount 2>&1)
 taken Mix.Io && [[ $uses == *"useReport: #[Nat.add, report]"* && $uses == *"emptyA._redArg]"* ]]
 row mix-io $(( $? == 0 )) "Mix.Io $(state Mix.Io), calling ${uses//$'\n'/; }"
+# Mix.ModB, a module importing the module Mix.ModA at the exported level (whose IR its view holds as bodiless externs),
+# calls boxMap._redArg, whose kept parameters leap's own IR of Mix.ModA shows: taken.
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.ModB useBox 2>&1)
+taken Mix.ModB && [[ $uses == *"useBox: #[boxMap._redArg"* ]]
+row mix-module $(( $? == 0 )) "Mix.ModB $(state Mix.ModB), calling ${uses//$'\n'/; }"
 # Mix.Lens's closure of lenA is a partial application of its reduced-arity form's boxed form: taken, and run by Mix.Run.
 uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Lens lenFns 2>&1)
 taken Mix.Lens && [[ $uses == *"lenFns: #[lenA._redArg._boxed]"* ]]
@@ -136,8 +142,8 @@ for i in 0 1 2; do
 done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
   && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
-  && grep -q "calls scale, which leap's build of Mix.A compiles to (.*, stock's to none" "$out/mix-head-0.why" \
-  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (.* via (.*, stock's to none" "$out/mix-head-1.why" \
+  && grep -q "calls scale, which leap's build of Mix.A compiles to (@& tobj, @& tobj) → tobj, stock's to none" "$out/mix-head-0.why" \
+  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (◾, @& tobj) → tobj via (1), stock's to none" "$out/mix-head-1.why" \
   && grep -q "of Mix.A, whose stock build is not read: .*Mix/A.olean: its hash" "$out/mix-head-2.why"
 row mix-undefined $(( $? == 0 )) "$(cat "$out"/mix-Mix.nowhere.why "$out"/mix-scale_zero.why "$out"/mix-head-*.why | sed 's/.*not used: //' | tr '\n' ';')"
 
@@ -148,16 +154,18 @@ row mix-again $(( $? == 0 )) "exit $again; $(grep -c 'Built Mix\|Converted Mix' 
 
 # The mixing rule over an import of the dependency set that leap built: dep/top's modules over dep/base's Base, a path
 # dependency, which leap builds alone first. Top.Ok, which calls Base's declaration, and Top.Red, which calls
-# lenB._redArg, convert.
+# lenB._redArg, convert; Top.Run is edited, so that leap builds it and runs their converted code.
 cp -r bench/gate/stock-olean/dep "$w/dep-base"
 (cd "$w/dep-base/top" && "$TC/lake" build) > "$out/dep-lake.log" 2>&1 || { row dep-set 0 "lake build of the dep project failed"; exit 1; }
 cp -r "$w/dep-base" "$w/dep"
+echo '-- an edit' >> "$w/dep/top/Top/Run.lean"
 HOME_NAME=dep build dep-base "$w/dep/top" --no-olean Base; a=$?
 HOME_NAME=dep build dep "$w/dep/top"; code=$?
 drow() { cat "$w/dep/top"/.lake/leap/*/status.jsonl 2>/dev/null | grep -h "\"module\":\"$1\""; }
 dwhy() { grep -h "$1: its stock .olean is not used" "$w/dep/top"/.lake/leap/*.log 2>/dev/null | head -1; }
 uses=$(cd "$w/dep-base/top" && "$TC/lake" env "$TC/lean" --run "$w/mix-base/IrUses.lean" Top.Red useLenB 2>&1)
 [ $a = 0 ] && [ $code = 0 ] && [[ $(drow Base) != *'"olean":true'* && $(drow Top.Ok) == *'"olean":true'* && $(drow Top.Red) == *'"olean":true'* ]] \
+  && grep -q "info: Top/Run.lean:.*(8, 4)" "$out/dep.log" \
   && [[ $uses == *"useLenB: #[lenB._redArg,"* ]]
 row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red $([[ $(drow Top.Red) == *'"olean":true'* ]] && echo converted || echo "built: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)"), calling $uses"
 
