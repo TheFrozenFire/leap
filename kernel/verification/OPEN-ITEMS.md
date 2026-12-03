@@ -6,6 +6,7 @@
 - In `nbe::Engine::extend`, compute `p.len.checked_add(1).expect("environment length overflow")` on a cache miss and use it in both node allocation paths. The environment invariants used by the refinement allow a parent whose length reaches `u32::MAX`.
 - In `nbe::Engine::fresh`, require `level < u32::MAX` before interning a binder variable. Callers advance the binder depth after a successful call, and `scope_backend::Storage::free_variable` reserves the same upper endpoint.
 - In `nbe::Engine::nat_from_whnf`, check the successor count before incrementing it. The loop specification adds the exact count to the resulting numeral, so the increment needs a range guard or a bound on the number of successor steps.
+- In projection, iota reduction, and structure eta, check constructor arity sums before using them to test spine saturation or reserve arguments. Check the recursor's major-premise index before indexing its arguments.
 - In `snapshot::encode`, check the combined node and name key count before narrowing it to the `u32` range used to emit `HINT_TABLE`. The two counts can each fit in `u32` while their sum plus the leaf bucket exceeds it, truncating the directory promised by the image format.
 - Finish M4 Part II and Part I, and complete the two-family audits for M1–M5.
 - Keep the explicit native `Nat` premise `hNatStep` in the PR #1 theorem.
