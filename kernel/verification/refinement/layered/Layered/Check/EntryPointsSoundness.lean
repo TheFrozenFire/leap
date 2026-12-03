@@ -5470,7 +5470,8 @@ private theorem display_outer_tables (inp : parse.Input) :
       · rw [ite_eq_right_of_eq_false _ _ (eq_false hpeq)] at h
         obtain ⟨⟨n1, e⟩, hnn, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact ⟨hO1, fun hnt => (num_name_tables (hnt1 hnt) hnn).1⟩
+        unfold env.Environment.num_name at hnn
+        exact ⟨hO1, fun hnt => (intern_name_tables (hnt1 hnt) hnn).1⟩
 
 private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
     (h : parse.views.Input.display_name inp n = Result.ok (d, inp')) :

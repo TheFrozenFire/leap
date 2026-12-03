@@ -159,9 +159,8 @@ def SuppliedRow (generated : List env.Decl) (a : inductive.Rec) (d : env.Decl) :
 theorem replace_eq {inp inp' : parse.Input} {d : env.Decl} (h : inductive.replace inp d = Result.ok inp') :
     inp' = { inp with env := inp'.env } := by
   unfold inductive.replace at h
-  obtain ⟨⟨m1, back⟩, -, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.new, bind_ok] at h
-  obtain ⟨m2, -, h⟩ := bind_eq_ok h
+  obtain ⟨e, -, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   rfl
 

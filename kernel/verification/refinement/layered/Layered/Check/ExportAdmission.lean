@@ -56,8 +56,7 @@ theorem storeInv_of_opaque_rows {t t' : term.Terms} {ev ev' : env.Environment} {
   have hCls4Eq : classOf ((R n).map declInfo) = .Opaque := by
     let vw0 : nbe.View :=
       ⟨t, ck, alloc.vec.Vec.deref (alloc.vec.Vec.new _),
-        alloc.vec.Vec.deref (alloc.vec.Vec.new _), ev, synthetic.Context.LIVE,
-        alloc.vec.Vec.deref (alloc.vec.Vec.new _), emptyKnown⟩
+        alloc.vec.Vec.deref (alloc.vec.Vec.new _), ev, synthetic.Context.LIVE, emptyKnown⟩
     exact (view_class_rows_env hE.table (vw := vw0) rfl (hcls4 vw0 rfl)).symm
   rw [hr4] at hCls4Eq
   have hrFin : R' n = some d4 := hkeep n d4 hr4 hCls4Eq

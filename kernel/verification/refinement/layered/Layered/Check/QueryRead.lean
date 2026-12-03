@@ -67,6 +67,15 @@ theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U
       obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h6)).1
     | Ok val1 =>
+      obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+      cases rLv with
+      | Err _ =>
+        have hc := Result.ok_injective hc4
+        simp only [Prod.mk.injEq] at hc
+        obtain ⟨rfl, -⟩ := hc
+        obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h6)).1
+      | Ok _ =>
       obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
       have hbt : b = true := by
         simp only [alloc.vec.Vec.is_empty, alloc.vec.Vec.new] at hb
@@ -218,6 +227,15 @@ theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec 
       obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h6)).1
     | Ok val1 =>
+      obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+      cases rLv with
+      | Err _ =>
+        have hc := Result.ok_injective hc4
+        simp only [Prod.mk.injEq] at hc
+        obtain ⟨rfl, -⟩ := hc
+        obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h6)).1
+      | Ok _ =>
       obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
       have hbt : b = true := by
         simp only [alloc.vec.Vec.is_empty, alloc.vec.Vec.new] at hb
@@ -386,6 +404,15 @@ theorem whnf_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {
           obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
           cases (Prod.mk.inj (Result.ok_injective h6)).1
         | Ok w0 =>
+          obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+          cases rLv with
+          | Err _ =>
+            have hc := Result.ok_injective hc4
+            simp only [Prod.mk.injEq] at hc
+            obtain ⟨rfl, -⟩ := hc
+            obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
+            cases (Prod.mk.inj (Result.ok_injective h6)).1
+          | Ok _ =>
           obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
           have hbv : b = ls.val.isEmpty := by
             simp only [alloc.vec.Vec.is_empty] at hb
@@ -485,6 +512,15 @@ theorem infer_under_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} 
           obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
           cases (Prod.mk.inj (Result.ok_injective h6)).1
         | Ok w0 =>
+          obtain ⟨rLv, -, hc4⟩ := bind_eq_ok hc4
+          cases rLv with
+          | Err _ =>
+            have hc := Result.ok_injective hc4
+            simp only [Prod.mk.injEq] at hc
+            obtain ⟨rfl, -⟩ := hc
+            obtain ⟨⟨t1, st⟩, hip, h6⟩ := bind_eq_ok h
+            cases (Prod.mk.inj (Result.ok_injective h6)).1
+          | Ok _ =>
           obtain ⟨b, hb, hc5⟩ := bind_eq_ok hc4
           have hbv : b = ls.val.isEmpty := by
             simp only [alloc.vec.Vec.is_empty] at hb

@@ -204,15 +204,18 @@ theorem terms_rewind_restores (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {mark
       arenaVals t'.scope.«meta» = arenaVals t0.scope.«meta» ∧
       arenaVals t'.u.levels = arenaVals t0.u.levels := by
   obtain ⟨n1, n2⟩ := mark
-  unfold term.Terms.rewind term.Terms.rewind_nodes at h
-  obtain ⟨hm', hhm', h⟩ := bind_eq_ok h
-  obtain ⟨vp', hvp', h⟩ := bind_eq_ok h
-  obtain ⟨vl', hvl', h⟩ := bind_eq_ok h
-  obtain ⟨⟨bs, s'⟩, hsr, h⟩ := bind_eq_ok h
-  obtain ⟨_, hmbs, h⟩ := bind_eq_ok h
-  rw [Layered.Terms.massert_ok hmbs] at hsr
+  unfold term.Terms.rewind at h
+  obtain ⟨self1, hrewN, h⟩ := bind_eq_ok h
   obtain ⟨u', hur, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
+  unfold term.Terms.rewind_nodes at hrewN
+  obtain ⟨hm', hhm', hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨vp', hvp', hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨vl', hvl', hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨⟨bs, s'⟩, hsr, hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨_, hmbs, hrewN⟩ := bind_eq_ok hrewN
+  rw [Layered.Terms.massert_ok hmbs] at hsr
+  cases Result.ok_injective hrewN
   have hhmE : hm'.contents.entries = [] := by
     unfold std.collections.hash.map.HashMap.clear at hhm'
     cases Result.ok_injective hhm'
@@ -527,7 +530,7 @@ theorem clear_view_current {v v' : parse.views.ModuleViews}
 theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.ViewsMark}
     (h : parse.views.ModuleViews.begin v = Result.ok (mk, v')) : mk.current = v.current ∧ v'.current = v.current := by
   unfold parse.views.ModuleViews.begin at h
-  iterate 7 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨rfl, rfl⟩
 
@@ -618,7 +621,7 @@ views' journal, and reopens the enclosing transaction. -/
 theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
     (h : parse.transaction.Input.commit_checkpoint inp cp = Result.ok (.Ok (), inp')) :
     ∃ (inp1 inp2 : parse.Input) (closes : Bool), parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
-      (closes = true ↔ core.option.Option.is_none cp.views.current = true ∧ inp1.views.current.isSome = true) ∧
+      (closes = true ↔ core.option.Option.is_none cp.views.current = true ∧ inp.views.current.isSome = true) ∧
       (closes = true → parse.views.Input.restore_partial_definitions inp1 = Result.ok inp2) ∧
       (closes = false → inp2 = inp1) ∧
       env.Environment.commit_transaction inp2.env = Result.ok inp'.env ∧
@@ -633,13 +636,27 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
     cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok u =>
     simp only at h
+    obtain ⟨cm, hcm, h⟩ := bind_eq_ok h
+    obtain ⟨sRoot, hsRoot, h⟩ := bind_eq_ok h
+    cases sRoot with
+    | inr p =>
+      have hp := (Prod.mk.inj (Result.ok_injective h)).1
+      have hErr : ∃ e, p.1 = .Err e := by
+        split at hsRoot
+        · obtain ⟨b1, -, hsRoot⟩ := bind_eq_ok hsRoot
+          split at hsRoot
+          · obtain ⟨e, -, hsRoot⟩ := bind_eq_ok hsRoot
+            cases Sum.inr.inj (Result.ok_injective hsRoot); exact ⟨e, rfl⟩
+          · cases Result.ok_injective hsRoot
+        · cases Result.ok_injective hsRoot
+      obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
+    | inl _ =>
     obtain ⟨⟨r1, self1⟩, hfl, h⟩ := bind_eq_ok h
     cases r1 with
     | Err e =>
       cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok u1 =>
       cases u1
-      obtain ⟨cm, hcm, h⟩ := bind_eq_ok h
       obtain ⟨self2, hs2, h⟩ := bind_eq_ok h
       obtain ⟨e, he, h⟩ := bind_eq_ok h
       obtain ⟨im, -, h⟩ := bind_eq_ok h
@@ -1171,12 +1188,12 @@ theorem nested_transaction_trace (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) 
   have hcurr4 : i4.views.current = none := by rw [heq4]; exact hcurr3
   -- the inner commit
   obtain ⟨f4, g4, closes, hfl4, hiff, -, hncl, hct, -, ht5, hp5, hpb5, -, -, -⟩ := input_commit_frame hcm
-  obtain ⟨hft4, hfe4, -, hfp4, hfpb4, hfv4, -, -⟩ := flush_idle hMapErr hMapErrOk hj4 hp4 hpb4 hfl4
+  obtain ⟨hft4, hfe4, -, hfp4, hfpb4, -, -, -⟩ := flush_idle hMapErr hMapErrOk hj4 hp4 hpb4 hfl4
   have hcl0 : closes = false := by
     cases hc : closes
     · rfl
     · have := (hiff.mp hc).2
-      rw [hfv4, hcurr4] at this
+      rw [hcurr4] at this
       cases this
   have hg4 := hncl hcl0
   subst hg4
