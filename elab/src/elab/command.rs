@@ -984,6 +984,8 @@ impl<C: Core> Elab<C> {
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], examples: &[bool], el: R<super::decl::Elaborated>) -> R<()> {
+        // The command's reference: the declaration with its modifiers, or the `mutual` block (`elabMutualDef`'s).
+        let command_ref = self.get_ref().clone();
         // The declaration enters the environment with its hints: its height is the environment's from here on, as
         // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
         self.target_height = None;
@@ -1070,7 +1072,7 @@ impl<C: Core> Elab<C> {
             for (i, group) in el.groups.into_iter().enumerate() {
                 self.apply_predef_group_attrs(&group, |me, name, attrs| {
                     if let Some((cmd, example)) = source(name) {
-                        me.decl_modifiers(cmd, name, example)?;
+                        me.decl_modifiers(cmd, name, example, &command_ref)?;
                     }
                     me.apply_decl_attrs_at(name, attrs, false)?;
                     if source(name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == me.k.abbrev) {
@@ -1173,7 +1175,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// `example`: the declaration is an `example`'s, which Lean elaborates as a definition of `DefKind.example`.
-    fn decl_modifiers(&mut self, c: &Syntax, name: Name, example: bool) -> R<()> {
+    /// `command_ref`: the reference the command's checks after elaboration report at.
+    fn decl_modifiers(&mut self, c: &Syntax, name: Name, example: bool, command_ref: &Syntax) -> R<()> {
         let mods = c.arg(0);
         // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
         let names = &self.m.st_ref().names;
@@ -1188,7 +1191,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabMutualDef`'s check of `header.kind == .def`: an `example`, elaborated as a definition, is not one.
         if c.arg(1).kind() == self.k.definition && !example && self.m.opts().warn_class_def_reducibility {
-            self.class_def_checks.push((name, c.arg(1)));
+            self.class_def_checks.push((name, command_ref.clone()));
         }
         self.publish_pending_entries();
         Ok(())
