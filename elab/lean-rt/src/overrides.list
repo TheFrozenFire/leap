@@ -14,3 +14,13 @@ Lean.Expr.abstract as ExprAbstract
 Lean.Expr.abstractRange as ExprAbstractRange
 Lean.Expr.liftLooseBVars as ExprLiftLooseBVars
 Lean.Expr.lowerLooseBVars as ExprLowerLooseBVars
+Lean.Meta.whnf as MetaWhnf
+Lean.Meta.inferType as MetaInferType
+Lean.Meta.isExprDefEqAux as MetaIsExprDefEqAux
+Lean.Meta.isLevelDefEqAux as MetaIsLevelDefEqAux
+Lean.Meta.synthPending as MetaSynthPending
+Lean.instantiateExprMVarsImp as InstantiateExprMVarsImp
+Lean.instantiateLevelMVarsImp as InstantiateLevelMVarsImp
+Lean.Expr.findImpl? as ExprFindImpl
+Lean.Expr.findExtImpl? as ExprFindExtImpl
+Lean.Expr.replaceImpl as ExprReplaceImpl
