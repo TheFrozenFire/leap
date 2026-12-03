@@ -221,4 +221,242 @@ theorem finish_package_tables {inp inp' : parse.Input} {r : core.result.Result U
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨InputOuterEq.refl _, DepKeep.refl _⟩
 
+/-- Every typed entry step keeps the tables of an entry point, and no step opens a mutual block. -/
+theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.Input × M1Target}
+    (step : M1EntryStep p₀ p₁) (hE₀ : EnvWF p₀.2.E) (hC₀ : M1InputCoupled p₀.1 p₀.2)
+    (hWA₀ : WorldAgreesC (staticWorld p₀.1.t p₀.1.env p₀.1.context p₀.1.context.known)
+      p₀.2.g p₀.2.K (p₀.2.toLogicalWorld p₀.1 hE₀))
+    (hC₁ : M1InputCoupled p₁.1 p₁.2) (hP : PhysCore p₀.1) :
+    PhysCore p₁.1 ∧ (p₀.1.clique = none → p₁.1.clique = none) := by
+  cases step with
+  | @strName inp inp' _ _ _ _ hRust _ _ =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨rows, hok, -, -, hnt, hE, -, -, -, hvwCur, -⟩ := hC₀
+    obtain ⟨-, -, -, -, hnt', -, -, -, -, hvwCur', -⟩ := hC₁
+    obtain ⟨hinp', -, -, -, -, hxNm, -, hE', -⟩ := input_str_name_sound hnt hE hRust
+    have ht : inp'.t = inp.t := by rw [hinp']
+    refine ⟨hP.frame hok hvwCur hvwCur' hnt hnt' (by rw [ht]; exact ArenaExtends.refl _)
+      (by rw [ht]; exact ArenaExtends.refl _) hxNm
+      (fun n d hd => (env_get_rows hE'.table n d).mpr ((env_get_rows hE.table n d).mp hd))
+      (by rw [hinp']; exact ⟨rfl, rfl, rfl⟩) (by rw [hinp']; exact DepKeep.refl _), fun h => by rw [hinp']; exact h⟩
+  | @numName inp inp' _ _ _ _ hRust _ _ =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨rows, hok, -, -, hnt, hE, -, -, -, hvwCur, -⟩ := hC₀
+    obtain ⟨-, -, -, -, hnt', -, -, -, -, hvwCur', -⟩ := hC₁
+    obtain ⟨hinp', -, -, -, -, hxNm, -, hE', -⟩ := input_num_name_sound hnt hE hRust
+    have ht : inp'.t = inp.t := by rw [hinp']
+    refine ⟨hP.frame hok hvwCur hvwCur' hnt hnt' (by rw [ht]; exact ArenaExtends.refl _)
+      (by rw [ht]; exact ArenaExtends.refl _) hxNm
+      (fun n d hd => (env_get_rows hE'.table n d).mpr ((env_get_rows hE.table n d).mp hd))
+      (by rw [hinp']; exact ⟨rfl, rfl, rfl⟩) (by rw [hinp']; exact DepKeep.refl _), fun h => by rw [hinp']; exact h⟩
+  | @level inp inp' _ _ _ hRust =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨rows, hok, hlw, hinst, hnt, hE, -, -, -, hvwCur, -⟩ := hC₀
+    obtain ⟨-, -, -, -, hnt', -, -, -, -, hvwCur', -⟩ := hC₁
+    obtain ⟨hinp', ht', -, -, -, hxL, -, -⟩ := input_level_sound hok hlw hinst hE hRust
+    have he : inp'.env = inp.env := by rw [hinp']
+    refine ⟨hP.frame hok hvwCur hvwCur' hnt hnt' (by rw [ht']; exact ArenaExtends.refl _) hxL
+      (by rw [he]; exact ArenaExtends.refl _) (fun n d hd => by rw [he]; exact hd)
+      (by rw [hinp']; exact ⟨rfl, rfl, rfl⟩) (by rw [hinp']; exact DepKeep.refl _), fun h => by rw [hinp']; exact h⟩
+  | @node inp inp' _ _ _ _ hraw hRust =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨rows, hok, hlw, hinst, hnt, hE, -, -, -, hvwCur, -⟩ := hC₀
+    obtain ⟨-, -, -, -, hnt', -, -, -, -, hvwCur', -⟩ := hC₁
+    obtain ⟨hinp', ht', -, -, -, hxN, -, -, -⟩ := input_node_sound hok hlw hinst hE hraw hRust
+    have he : inp'.env = inp.env := by rw [hinp']
+    refine ⟨hP.frame hok hvwCur hvwCur' hnt hnt' hxN (by rw [ht']; exact ArenaExtends.refl _)
+      (by rw [he]; exact ArenaExtends.refl _) (fun n d hd => by rw [he]; exact hd)
+      (by rw [hinp']; exact ⟨rfl, rfl, rfl⟩) (by rw [hinp']; exact DepKeep.refl _), fun h => by rw [hinp']; exact h⟩
+  | @declareIdentical inp inp' _ _ hMapErr1 hIdent hRust =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨_, _, _, _, _, _, _, _, _, hvwCur, _⟩ := hC₀
+    obtain ⟨_, _, _, _, hCases⟩ := declare_ok_dispatch hMapErr1 hvwCur hRust
+    rcases hCases with ⟨_, rfl⟩ | ⟨hbad, _⟩
+    · exact ⟨hP, id⟩
+    · rw [hIdent] at hbad; cases Result.ok_injective hbad
+  | @declareConst inp inp' d _ hMapErr1 hSafeDecl hNoSubmit hFresh hRust _ _ _ _ _ _ _ =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, hknOK, hvwCur, hvwLoc, -⟩ := hC₀
+    obtain ⟨-, -, -, -, hnt', -⟩ := hC₁
+    obtain ⟨_, _, _, _, hCases⟩ := declare_ok_dispatch hMapErr1 hvwCur hRust
+    rcases hCases with ⟨hid, _⟩ | ⟨_, hArm⟩
+    · rw [hFresh] at hid; cases Result.ok_injective hid
+    · have hInstCall : ∃ (d0 : env.Decl) (valOpt : Option U32) (thm fp : Bool),
+          d0.unsafe_ = false ∧ d0.«partial» = false ∧
+          (d0.kind = .Axiom ∨ (∃ v hints, d0.kind = .Definition v hints ∧ valOpt = some v) ∨ d0.kind = .Opaque) ∧
+          d0.name.val < arenaLen inp.env.names ∧
+          parse.Input.install inp d0 valOpt thm fp = Result.ok (.Ok (), inp') := by
+        rcases hSafeDecl with ⟨sig, rfl⟩ | ⟨sig, val, hints, rfl⟩ | ⟨sig, val, rfl⟩ | ⟨sig, val, rfl⟩
+        · obtain ⟨d0, hsig, hinstC⟩ := hArm
+          obtain ⟨_, _, _, hk, hu, hp, _, ⟨_, hnm⟩, _, _⟩ := signature_into_decl_ok hsig
+          exact ⟨d0, none, false, false, hu, hp, .inl hk, arenaCell_some_lt hE.namesWF hnm, hinstC⟩
+        · obtain ⟨_, d0, hsig, hinstC⟩ := hArm
+          obtain ⟨_, _, _, hk, hu, hp, _, ⟨_, hnm⟩, _, _⟩ := signature_into_decl_ok hsig
+          exact ⟨d0, some val, false, false, hu, hp, .inr (.inl ⟨val, hints, hk, rfl⟩),
+            arenaCell_some_lt hE.namesWF hnm, hinstC⟩
+        · obtain ⟨_, d0, hsig, hinstC⟩ := hArm
+          obtain ⟨_, _, _, hk, hu, hp, _, ⟨_, hnm⟩, _, _⟩ := signature_into_decl_ok hsig
+          exact ⟨d0, some val, true, true, hu, hp, .inr (.inr hk),
+            arenaCell_some_lt hE.namesWF hnm, hinstC⟩
+        · obtain ⟨_, d0, hsig, hinstC⟩ := hArm
+          obtain ⟨_, _, _, hk, hu, hp, _, ⟨_, hnm⟩, _, _⟩ := signature_into_decl_ok hsig
+          exact ⟨d0, some val, false, false, hu, hp, .inr (.inr hk),
+            arenaCell_some_lt hE.namesWF hnm, hinstC⟩
+      obtain ⟨d0, valOpt, thm, fp, huns0, hpart0, hkind0, hnamed0, hinstC⟩ := hInstCall
+      obtain ⟨-, hty0, hval0, d1, inpMid, lim, -, -, -, -, -, -, htM, -, -, -, -, -, -, -, hdefM, henN, -, -, -, -, -,
+        -, -, -, -, hjbM, hNoAutoOrSub⟩ :=
+        input_install_safe_ok hok hnt hE hlive hknOK hvwLoc ⟨huns0, hpart0⟩ hkind0 hnamed0 hinstC
+      have hinp'Eq : inp' = { inpMid with count := inp'.count } := by
+        rcases hNoAutoOrSub with heq | ⟨hdefFalse, hgeBatch, _⟩
+        · exact heq
+        · exfalso
+          rcases hNoSubmit with hdefT | hlt
+          · rw [hdefM] at hdefFalse; rw [hdefT] at hdefFalse; cases hdefFalse
+          · rw [hjbM] at hgeBatch; simp at hgeBatch; omega
+      obtain ⟨⟨hdc', -⟩, hmk, hrec', hown'⟩ := install_depClosed hbv hok hlw hinst hE.table hP.2.2.2 hNoSubmit
+        (fun h => by rw [hP.2.1] at h; cases h) hok.terms.nodesWF (ArenaExtends.refl _) hty0.decodes
+        (fun v hv => (hval0 v hv).decodes) hinstC
+      have ht' : inp'.t = inp.t := by rw [hinp'Eq]; exact htM
+      have hn' : inp'.env.names = inp.env.names := by rw [hinp'Eq]; exact henN
+      exact ⟨hP.frame' hnt hnt' (by rw [ht']; exact ArenaExtends.refl _) (by rw [ht']; exact ArenaExtends.refl _)
+        (by rw [hn']; exact ArenaExtends.refl _) ⟨hmk.1, hmk.2.1, hmk.2.2.1⟩ hdc' hrec' (hown' hP.2.1),
+        fun h => hmk.2.2.2.1.trans h⟩
+  | @flushEmpty inp inp' _ _ _ hArcGetMut hMapErrOk _ hRust =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
+    obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt hP hRust
+    exact ⟨h1, fun _ => h2⟩
+  | @flushBatch inp inp' _ _ _ _ hArcGetMut hMapErrOk _ _ _ hRust _ =>
+    dsimp only at hC₀ hC₁ hP ⊢
+    obtain ⟨-, hok, hlw, hinst, hnt, -⟩ := hC₀
+    obtain ⟨h1, h2⟩ := flush_physCore hMapErrOk hArcGetMut hok hlw hinst hnt hP hRust
+    exact ⟨h1, fun _ => h2⟩
+  | @declareQuotType inp inp' sig T₀ hroot hFresh hRust hStoreAuth ηeq hEqBlock
+      hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj
+      hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
+      hNatStep hHeadTy hPropProj =>
+    dsimp only at hE₀ hC₀ hWA₀ hC₁ hP ⊢
+    have hC₀' := hC₀
+    obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, -, hvwCur, -⟩ := hC₀'
+    obtain ⟨-, -, -, -, hnt', -, -, -, -, hvwCur', -⟩ := hC₁
+    obtain ⟨kindStr, s, decl, inp1, _, _, _, _, _, _, _, e3, _, hks, hStrEq, hsig, hdk, -, hqd, hfp,
+      -, -, -, -, -, -, -, -, -, -, -, -, -, hnone, -, -, hEctx, hN3, -, -, -, hNK3, -⟩ :=
+      quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
+    obtain ⟨hO, hDK, -⟩ := quotient_declare_outer_tables hqd
+    obtain ⟨hO2, hDK2⟩ := finish_package_tables hfp
+    have hmk := (hO2.trans hO).maps
+    obtain ⟨hdName, hdParams, hdTy, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig
+    rcases decl with ⟨dName, dParams, dTy, dKind, dUns, dPart, dId⟩
+    dsimp only at hdName hdParams hdTy hdk
+    subst hdName hdParams hdTy
+    have hksEq : kindStr = toStr "type" := by
+      unfold declaration.QuotientKind.as_str at hks; exact (Result.ok_injective hks).symm
+    have hsEq : s = "type" :=
+      (strOfString_eq_toStr hStrEq (b := "type") (by
+        have : ("type").toByteArray.size = 4 := by decide
+        rw [this]; scalar_tac)).mp hksEq
+    obtain ⟨_, ⟨hxN, hxL⟩, -⟩ := quot_type_step hE₀ hC₀ hWA₀ hroot hdk hsEq hStrEq hqd hfp hStoreAuth ηeq hEqBlock
+      hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew
+      hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy hPropProj
+    exact ⟨hP.frame hok hvwCur hvwCur' hnt hnt' hxN hxL (by rw [hN3]; exact (hNK3 hnt.1).2)
+      (get_update_mono hE.table hEctx.table hnone) ⟨hmk.1, hmk.2.1, hmk.2.2.1⟩ (hDK2.trans hDK),
+      fun h => hmk.2.2.2.1.trans h⟩
+  | @declareQuotMember inp inp' sig kind T₀ hroot hFresh hRust hStoreAuth η rcNew hqRole hrcKind
+      hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj
+      hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
+      hNatStep hHeadTy =>
+    dsimp only at hE₀ hC₀ hWA₀ hC₁ hP ⊢
+    have hC₀' := hC₀
+    obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, -, hvwCur, -⟩ := hC₀'
+    obtain ⟨-, -, -, -, hnt', -, -, -, -, hvwCur', -⟩ := hC₁
+    obtain ⟨kindStr, s, decl, inp1, _, _, _, _, _, _, _, e3, _, hks, hStrEq, hsig, hdk, -, hqd, hfp,
+      -, -, -, -, -, -, -, -, -, -, -, -, -, hnone, -, -, hEctx, hN3, -, -, -, hNK3, -⟩ :=
+      quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
+    obtain ⟨hO, hDK, -⟩ := quotient_declare_outer_tables hqd
+    obtain ⟨hO2, hDK2⟩ := finish_package_tables hfp
+    have hmk := (hO2.trans hO).maps
+    obtain ⟨hdName, hdParams, hdTy, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig
+    rcases decl with ⟨dName, dParams, dTy, dKind, dUns, dPart, dId⟩
+    dsimp only at hdName hdParams hdTy hdk
+    subst hdName hdParams hdTy
+    have hksToS : kindStr = toStr s := by
+      cases kind with
+      | «Type» =>
+        unfold declaration.QuotientKind.as_str at hks
+        have hk : kindStr = toStr "type" := (Result.ok_injective hks).symm
+        have hs : s = "type" := (strOfString_eq_toStr hStrEq (b := "type") (by
+          have : ("type").toByteArray.size = 4 := by decide
+          rw [this]; scalar_tac)).mp hk
+        rw [hs, hk]
+      | Constructor =>
+        unfold declaration.QuotientKind.as_str at hks
+        have hk : kindStr = toStr "ctor" := (Result.ok_injective hks).symm
+        have hs : s = "ctor" := (strOfString_eq_toStr hStrEq (b := "ctor") (by
+          have : ("ctor").toByteArray.size = 4 := by decide
+          rw [this]; scalar_tac)).mp hk
+        rw [hs, hk]
+      | Lift =>
+        unfold declaration.QuotientKind.as_str at hks
+        have hk : kindStr = toStr "lift" := (Result.ok_injective hks).symm
+        have hs : s = "lift" := (strOfString_eq_toStr hStrEq (b := "lift") (by
+          have : ("lift").toByteArray.size = 4 := by decide
+          rw [this]; scalar_tac)).mp hk
+        rw [hs, hk]
+      | Induction =>
+        unfold declaration.QuotientKind.as_str at hks
+        have hk : kindStr = toStr "ind" := (Result.ok_injective hks).symm
+        have hs : s = "ind" := (strOfString_eq_toStr hStrEq (b := "ind") (by
+          have : ("ind").toByteArray.size = 3 := by decide
+          rw [this]; scalar_tac)).mp hk
+        rw [hs, hk]
+    obtain ⟨⟨hxN, hxL⟩, -⟩ := quot_member_step hE₀ hC₀ hWA₀ hroot hdk hksToS hStrEq hqd hfp hStoreAuth η rcNew
+      (fun s' h => hqRole s' (h ▸ hks)) hrcKind hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁
+      B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
+      hNatStep hHeadTy
+    exact ⟨hP.frame hok hvwCur hvwCur' hnt hnt' hxN hxL (by rw [hN3]; exact (hNK3 hnt.1).2)
+      (get_update_mono hE.table hEctx.table hnone) ⟨hmk.1, hmk.2.1, hmk.2.2.1⟩ (hDK2.trans hDK),
+      fun h => hmk.2.2.2.1.trans h⟩
+  | @declareInductive inp inp' block T₀ knLive0 knLive1
+      hNP hRA hbv' hccr hNR hKI hKOut hSafeBlock hFresh hRust
+      hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
+      hLiveBridge0 hLiveBridge1 hIndAdmit =>
+    dsimp only at hE₀ hC₀ hWA₀ hC₁ hP ⊢
+    obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
+    obtain ⟨-, -, -, -, hnt', -⟩ := hC₁
+    have hWALive0 : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0)
+        gLive0 KLive0 (T₀.toLogicalWorld inp hE₀) :=
+      worldAgreesC_retarget hWA₀ (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+        T₀.ps T₀.hnodup T₀.unsafe_ T₀.partial_ (fun _ _ h => h) (fun _ _ h => h)
+        (fun n _ _ hd _ => hd) (fun n occ hres => hWA₀.resolveSafe n occ hres)
+        hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1
+        (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
+        hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
+    obtain ⟨inp1, hadd, hfp, htEq, hevEq, _, _, _, _, _, _, _, _, _,
+      _, _, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
+      hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, _, _, _, _, _, _,
+      ht3Eq, hchk3Eq, _, _, _, hrrn, hNstProv, hGenInner⟩ :=
+      inductive_declare_entry_sound hNP hRA hbv' hccr hNR
+        hok hlw hinst hnt hE hlive hKI
+        (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
+        hSafeBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl
+    have hAdmit1 := hIndAdmit hE₀ rows hE inp1 inds ctors header input1 input3 recnames nst1 i0
+      hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01 hi0At ht3Eq hchk3Eq hrrn hNstProv
+    obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta2⟩ := hGenInner hAdmit1.1
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta7⟩ := hMeta2
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -,
+      _, hDep, -, -, -, -, -, hxN1, hxL1, hxNm1, -⟩ := hMeta7
+    obtain ⟨hdc1, hrec1, hown1⟩ := hDep hP.2.2.2
+    obtain ⟨hOf, hDKf⟩ := finish_package_tables hfp
+    have hO := inductive_add_typed_outer_eq hadd
+    have hmk := (hOf.trans hO).maps
+    have hdc' : DepClosed inp' := DepClosed.tables
+      ⟨htEq, hevEq, hOf.2.2.2.2.1, hDKf.1, hDKf.2.2, hDKf.2.1⟩ hdc1
+    exact ⟨hP.frame' hnt hnt' (by rw [htEq]; exact hxN1) (by rw [htEq]; exact hxL1)
+      (by rw [hevEq]; exact hxNm1) ⟨hmk.1, hmk.2.1, hmk.2.2.1⟩ hdc' (hDKf.1.trans hrec1)
+      (hDKf.2.2.trans (hown1 hP.2.1)), fun h => hmk.2.2.2.1.trans h⟩
+
+#print axioms M1EntryStep.physCore
+
 end Layered.Check
