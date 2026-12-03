@@ -8695,7 +8695,7 @@ theorem storePool_extend_rows
     (hJobsStep : ∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨ j.context = inp'.context)
     (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
       ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-      ∀ n, NativeMatch inp.t inp.env ctx n →
+      EnvOK inp.t inp.env ctx rows → ∀ n, NativeMatch inp.t inp.env ctx n →
         NativeMatch inp'.t inp'.env ctx n)
     (hPool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) :
     ∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows' s := by
@@ -8717,7 +8717,7 @@ theorem storePool_extend_rows
           exact hres
         exact hxNm n.val text (hcE.reservedNamed text n hrt hres0))
     have hWE := worldExtends_staticWorld_dead hcE hcE' hxN hxL hxNm hSub
-      (hStoreAuth s hs (by rw [hsgen]; simp) ctx hclive hsgen)
+      (hStoreAuth s hs (by rw [hsgen]; simp) ctx hclive hsgen hcE)
     have hcinv' : StoreInv (staticWorld inp'.t inp'.env ctx ctx.known) G s inp'.env :=
       storeInv_of_rows_extend (hcinv.mono_world hWE) hcE hcE' hSub
     have hcctx' : ctx.generation = inp'.context.generation → ctx = inp'.context := by
@@ -10324,7 +10324,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         have hE'ctx : EnvOK inp'.t inp'.env inp'.context rows := by rw [hctxEq]; exact hE'
         have hStores' := storePool_extend_rows hE'ctx hxN hxL hxNm (fun _ _ h => h)
           (by rw [hinp']) (by rw [hinp']) (Or.inl hctxEq) (fun j hj => Or.inl (by rw [hinp'] at hj; exact hj))
-          hStoreAuth hStores
+          (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
         refine ⟨rows, by rw [htEq]; exact hok, by rw [htEq]; exact hlw, by rw [htEq]; exact hinst,
           hnt', hE'ctx, by rw [hctxEq]; exact hlive,
           by rw [hinp']; exact hgenLe, hknOK', by rw [hinp']; exact hvwCur,
@@ -10425,7 +10425,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         have hE'ctx : EnvOK inp'.t inp'.env inp'.context rows := by rw [hctxEq]; exact hE'
         have hStores' := storePool_extend_rows hE'ctx hxN hxL hxNm (fun _ _ h => h)
           (by rw [hinp']) (by rw [hinp']) (Or.inl hctxEq) (fun j hj => Or.inl (by rw [hinp'] at hj; exact hj))
-          hStoreAuth hStores
+          (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
         refine ⟨rows, by rw [htEq]; exact hok, by rw [htEq]; exact hlw, by rw [htEq]; exact hinst,
           hnt', hE'ctx, by rw [hctxEq]; exact hlive,
           by rw [hinp']; exact hgenLe, hknOK', by rw [hinp']; exact hvwCur,
@@ -10674,7 +10674,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             rcases List.mem_append.mp hj with h0 | h1
             · exact Or.inl h0
             · simp only [List.mem_singleton] at h1; exact Or.inr (by rw [h1]))
-          hStoreAuth hStores
+          (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
         have hC₁ : M1InputCoupled inp' { T with g := g₁ } := by
           refine ⟨Function.update rows d0.name (some d1),
             by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
@@ -10975,7 +10975,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         simp [Function.update, decl, hne, hr]
       have hStores' := storePool_extend_rows hE'ctx hxN' hxL' hxNm hSubRows
         hst' (by rw [hgen']) (Or.inl hctx') (fun j hj => Or.inl (by rw [hjb'] at hj; exact hj))
-        hStoreAuth hStores
+        (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
       have hknOK' : KnownOK inp'.env inp'.context inp'.context.known := by
         intro slot text hsm
         rw [hctx'] at hsm ⊢
@@ -11137,7 +11137,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         simp [Function.update, decl, hne, hr]
       have hStores' := storePool_extend_rows hE'ctx hxN' hxL' hxNm hSubRows
         hst' (by rw [hgen']) (Or.inl hctx') (fun j hj => Or.inl (by rw [hjb'] at hj; exact hj))
-        hStoreAuth hStores
+        (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
       have hknOK' : KnownOK inp'.env inp'.context inp'.context.known := by
         intro slot text hsm
         rw [hctx'] at hsm ⊢
@@ -11294,7 +11294,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       have hE'ctx := hDeadCtx _ hxNm' (by rw [htEq, hevEq]; exact hELive1)
       have hStores' := storePool_extend_rows hE'ctx hxN' hxL' hxNm' hSubRows
         hst' (by rw [hgen']) (Or.inl hctx') (fun j hj => Or.inl (by rw [hjb'] at hj; exact hj))
-        hStoreAuth hStores
+        (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
       have hknOK' : KnownOK inp'.env inp'.context inp'.context.known := by
         intro slot text hsm
         rw [hctx'] at hsm ⊢

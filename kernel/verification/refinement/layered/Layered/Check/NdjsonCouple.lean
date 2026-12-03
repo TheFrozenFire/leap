@@ -1,5 +1,6 @@
 import Layered.Check.NdjsonRead
 import Layered.Check.EntryPointsSoundness
+import Layered.Check.RewindWorld
 
 /-!
 # The M1 Coupling Across the Lines of a Read
@@ -120,7 +121,7 @@ theorem coupled_builder {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T
     rw [resolve_dead inp.env inp'.env inp.context text hlive]
     exact hknOK slot text hsm
   have hStores' := storePool_extend_rows hE1c hxN hxL hxNm (fun _ _ h => h) hst (by rw [hgen])
-    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) hStoreAuth hStores
+    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
   refine ⟨⟨rows, hok', hlw', hinst', hnt', hE1c, by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
     hknOK', by rw [hcur]; exact hvwCur, by rw [hloc]; exact hvwLoc, by rw [htf]; exact htf0,
     by rw [hpb]; exact hNoPb, hStores', by rw [hchk]; exact hChkInv, fun job hj => ?_,
@@ -269,7 +270,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
       rcases List.mem_append.mp hj with h0 | h1
       · exact Or.inl h0
       · simp only [List.mem_singleton] at h1; exact Or.inr (by rw [h1]))
-    hStoreAuth hStores
+    (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
   refine ⟨⟨Function.update rows d0.name (some d1),
     by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
     by rw [henv']; exact hntM, hE',
@@ -403,7 +404,7 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
       (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
       hReservedStep hNatStep
   have hStores' := storePool_extend_rows hE' hxN hxL hxNm hSubRows hst (by rw [hgen])
-    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) hStoreAuth hStores
+    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
   refine ⟨⟨Function.update rows d.name (some d1), hok', hlw', hinst', hnt.congr hnm hmap hkeys hint, hE',
     by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
     fun slot text hs => ?_, by rw [hvw]; exact hvwCur, by rw [hvw]; exact hvwLoc,
@@ -435,5 +436,86 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
       · exact Or.inr ⟨j, by rw [hjb]; exact hj, hjn⟩
 
 #print axioms coupled_install_unsafe
+
+/-- `commit_inner` cuts the node arena back to the checkpoint and closes the write log (`parse.rs:681-694`):
+the coupling of the input after the record holds of the rewound input when the rows decode below the
+checkpoint. The pooled stores keep their invariant from before the record. -/
+theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Target} {hE₀ : EnvWF T.E}
+    (hCpre : M1InputCoupled pre T₀) (hCmid : M1InputCoupled mid T)
+    (hWA : WorldAgreesC (staticWorld mid.t mid.env mid.context mid.context.known) T.g T.K
+      (T.toLogicalWorld mid hE₀))
+    (hokT : StoreOK t.u.levels t.scope) (hinstT : InstOK t) (hu : t.u = mid.t.u)
+    (hcells : ∀ k, arenaCell t.scope.nodes k = arenaCell pre.t.scope.nodes k)
+    (hxN : ArenaExtends pre.t.scope.nodes mid.t.scope.nodes) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
+    (hxNm : ArenaExtends pre.env.names mid.env.names)
+    (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope.nodes rows)
+    (hSub : ∀ n d, env.Environment.get pre.env n = Result.ok (.Ok d) →
+      env.Environment.get mid.env n = Result.ok (.Ok d))
+    (hst : mid.stores = pre.stores) (hGenLe : pre.generations.val ≤ mid.generations.val)
+    (hCtxStep : mid.context = pre.context ∨ pre.generations.val < mid.context.generation.val)
+    (hJobsStep : ∀ j ∈ mid.jobs.val, j ∈ pre.jobs.val ∨ j.context = mid.context)
+    (hStoreAuth : ∀ s ∈ pre.stores.val, s.generation ≠ none →
+      ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
+      ∀ m, NativeMatch pre.t pre.env ctx m → NativeMatch mid.t mid.env ctx m) :
+    M1InputCoupled { mid with t := t, env := { mid.env with written := none } } T ∧
+      WorldAgreesC (staticWorld t { mid.env with written := none } mid.context mid.context.known) T.g T.K
+        (T.toLogicalWorld { mid with t := t, env := { mid.env with written := none } } hE₀) := by
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hCmid
+  obtain ⟨rows0, -, -, -, -, hE0, -, -, -, -, -, -, -, hStores0, -⟩ := hCpre
+  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hxT : ArenaExtends t.scope.nodes mid.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
+  have hlwT : LevelArenaWF t.u.levels := by rw [hu]; exact hlw
+  have hxLT : ArenaExtends t.u.levels mid.t.u.levels := by rw [hu]; exact ArenaExtends.refl _
+  have hRt : RowsIn t.scope.nodes rows := (hR rows hE).congr hcellsF
+  have hEe : ∀ {ctx : synthetic.Context}, EnvOK mid.t mid.env ctx rows →
+      EnvOK t { mid.env with written := none } ctx rows := fun h =>
+    (h.env_congr (ev' := { mid.env with written := none }) rfl rfl rfl rfl).shrink hxT hu hRt
+  have hE' := hEe hE
+  have hSubRows : ∀ n d, rows0 n = some d → rows n = some d := fun n d h =>
+    (env_get_rows hE.table n d).mp (hSub n d ((env_get_rows hE0.table n d).mpr h))
+  have hStoreAuth' : ∀ s ∈ pre.stores.val, s.generation ≠ none →
+      ∀ ctx, ctx.live = false → s.generation = some ctx.generation → EnvOK pre.t pre.env ctx rows0 →
+      ∀ m, NativeMatch pre.t pre.env ctx m → NativeMatch t { mid.env with written := none } ctx m := by
+    intro s hs hg ctx hl hsg hcE m hm
+    have h1 := hStoreAuth s hs hg ctx hl hsg m hm
+    have hRN : ∀ text n, text ∈ reservedTexts →
+        synthetic.resolve { mid.env with written := none } ctx text = Result.ok (some n) →
+        arenaCell { mid.env with written := none }.names n.val = some text := fun text n hrt hres => by
+      rw [resolve_dead pre.env _ ctx text hl] at hres
+      exact hxNm n.val text (hcE.reservedNamed text n hrt hres)
+    have hEc : EnvOK t { mid.env with written := none } ctx rows := { hE' with reservedNamed := hRN }
+    have h2 := (authorizedEnvCongr mid.t mid.env { mid.env with written := none } ctx m rfl rfl rfl rfl rfl rfl).mpr h1
+    exact (nativeAuthorizedFrame t mid.t _ ctx rows m hokT hlwT hEc hxT hxLT).mp h2
+  have hStores' := storePool_extend_rows (inp := pre) (inp' := { mid with t := t, env := { mid.env with written := none } })
+    hE' (fun i x h => by rw [hcells]; exact h) (by rw [hu]; exact hxL) hxNm hSubRows hst hGenLe hCtxStep hJobsStep
+    hStoreAuth' hStores0
+  have hdecl : (staticWorld t { mid.env with written := none } mid.context mid.context.known).decl =
+      (staticWorld mid.t mid.env mid.context mid.context.known).decl := funext fun n => by
+    rw [staticWorld_decl_eq_rows hE', staticWorld_decl_eq_rows hE]
+  have hWA' := worldAgreesC_rewind hWA (arenaCell t.scope.nodes) (fun _ => rfl) (fun i x h => hxT i x h)
+    (fun n d hd => by
+      rw [staticWorld_decl_eq_rows hE] at hd
+      cases hr : rows n with
+      | none => rw [hr] at hd; cases hd
+      | some dr =>
+        rw [hr] at hd
+        cases hd
+        exact hRt n dr hr)
+    hdecl (by unfold staticWorld; simp only [hu]) (by unfold staticWorld; dsimp only; rw [hu]) rfl rfl
+    (fun n ⟨hop, hm⟩ => ⟨hop, (nativeAuthorizedFrame t mid.t mid.env mid.context rows n hokT hlwT
+      (hE.shrink hxT hu hRt) hxT hxLT).mpr
+        ((authorizedEnvCongr t mid.env { mid.env with written := none } mid.context n rfl rfl rfl rfl rfl rfl).mp hm)⟩)
+  refine ⟨⟨rows, hokT, hlwT, hinstT, hnt.congr rfl rfl rfl rfl, hE', hlive, hgenLe,
+    fun slot text hs => ?_, hvwCur, hvwLoc, htf, hNoPb, hStores', hChkInv, fun job hj => ?_, hJobsGenUniq, hCov⟩,
+    by simpa only [M1Target.toLogicalWorld, hu] using hWA'⟩
+  · rw [resolve_dead mid.env _ mid.context text hlive]
+    exact hknOK slot text hs
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj
+    refine ⟨h1, h2, h3, h4, h5, h6, fun slot text hsm => ?_, hEe h8⟩
+    rw [resolve_dead mid.env _ job.context text h4]
+    exact h7 slot text hsm
+
+#print axioms coupled_rewind
 
 end Layered.Check
