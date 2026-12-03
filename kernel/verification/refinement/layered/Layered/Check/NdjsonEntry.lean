@@ -107,4 +107,59 @@ theorem entry_stream_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
 
 #print axioms entry_stream_sound
 
+/-- **Inhabitation of the read step.** A successful `read` of a stream of one line, its metadata, from an input with
+no queued job, is an entry step given the run of that line: the closure accepts it as line `1` with the general
+reader, which leaves the input alone, and the flush has no job to check. -/
+def metadata_read_step {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)}
+    (hLaw : IngestLinesLaw streamLines) {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input}
+    {input : T0} {T : M1Target} {line : Slice U8}
+    (hRead : parse.Input.read inst inp input none = Result.ok (.Ok (), out))
+    (hLines : streamLines inst input = (List.cons line List.nil)) (hjobs : inp.jobs.val = [])
+    (hPool : ∀ {T0 F : Type} (inst : core.ops.function.FnOnce F Unit (T0 × Bool))
+      (f : F) (h : parse.checkers.Handle T0) (res : T0),
+      parse.checkers.run inst f = Result.ok (.Ok h) →
+      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
+      ∃ b, inst.call_once f () = Result.ok (res, b))
+    (hCatch : ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
+      (s : S) (o o' : O) (f : F) (r : R),
+      parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
+      inst.call_once f (s, o) = Result.ok (r, o'))
+    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      (back : Option (storage.Base α) → storage.Base α),
+      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
+      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
+    (hMapErrOk : ∀ r t t',
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
+    (hMeta : ∀ (b : Bool) (doc : json.Document), json.Document.Insts.CoreDefaultDefault.default = Result.ok doc →
+      readRecording inp = Result.ok b →
+      ∃ (n : U64) (len : Usize) (b0 b1 b2 : ReadState → ReadState) (s' : ReadState) (line' : Slice U8)
+        (doc' : json.Document), n.val = 1 ∧
+        parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+          inst (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) (n, line) =
+          Result.ok (.Ok len, s', b0, b1, b2) ∧
+        parse.Input.general_line { inp with defer_submit := true, recording_deps := b } doc true line' =
+          Result.ok (.Ok (), s'.2.1, doc')) :
+    EntryStep streamLines (inp, T) (out, T) := by
+  refine .read hRead (fun b doc hdoc hrec => ?_)
+  obtain ⟨n, len, b0, b1, b2, s', line', doc', hn, hcall, hgl⟩ := hMeta b doc hdoc hrec
+  have htr : ReadTrace inst 0 (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) T (List.cons line List.nil) s' T :=
+    .cons (.metadata hn hcall hgl) .nil
+  have hs' : s'.2.1 = { inp with defer_submit := true, recording_deps := b } := by
+    rcases general_line_accepted hgl with ⟨-, heq⟩ | ⟨h, -⟩
+    · exact heq
+    · cases h
+  obtain ⟨-, -, doc₀, b₀, c, c₁, c₂, hdoc₀, hrec₀, hl, -, hflush⟩ := read_ok hRead
+  cases Result.ok_injective (hdoc₀.symm.trans hdoc)
+  cases Result.ok_injective (hrec₀.symm.trans hrec)
+  obtain ⟨s'', hrun, -, hc₁, -⟩ := hLaw inst input _ c c₁ c₂ hl
+  simp only [hLines] at hrun
+  cases htr.run_eq hrun
+  rw [hc₁] at hflush
+  refine ⟨s', T, by simp only [hLines]; exact htr, ⟨.flushEmpty hPool hCatch hArcGetMut hMapErrOk ?_ hflush⟩⟩
+  rw [hs']
+  exact hjobs
+
+#print axioms metadata_read_step
+
 end Layered.Check
