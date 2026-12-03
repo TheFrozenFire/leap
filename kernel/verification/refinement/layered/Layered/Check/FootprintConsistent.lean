@@ -2894,21 +2894,6 @@ def eqRows : List (U32 × DeclInfo × Occurrence × IndBlockRole Eq.sig) :=
   [(nEq, dEq, occEq, .ind ⟨0, by decide⟩),
    (nEqRefl, dEqRefl, occEqRefl, .ctor ⟨0, by decide⟩ ⟨0, by decide⟩)]
 
-private theorem eq_block_wf {ζ : Sigs} (E : Env ζ) :
-    InductiveBlockWF E (Metalean.Eq.block (ζ := ζ)) := by
-  refine ⟨?_, ?_, ?_, fun a => Fin.elim0 a⟩
-  · refine .snoc (.snoc .nil ⟨.succ (.param 0), trivial, .sortDF⟩)
-      ⟨.param 0, trivial, .var (v := (0 : Var 1)) .sortDF⟩
-  · intro ⟨s, hs⟩
-    match s, hs with
-    | 0, _ => exact .snoc .nil ⟨.param 0, trivial, .var (v := (0 : Var 2)) .sortDF⟩
-  · intro ⟨s, hs⟩ ⟨c, hc⟩
-    match s, hs, c, hc with
-    | 0, _, 0, _ =>
-      refine ⟨fun f => Fin.elim0 f, fun f => Fin.elim0 f, fun ⟨i, hi⟩ => ?_⟩
-      match i, hi with
-      | 0, _ => exact .var (v := ⟨1, by dsimp [Eq.sig, Eq.ctorSig]; omega⟩) (.var (v := (0 : Var 2)) .sortDF)
-
 private theorem genKnownMatch_empty (hasNodes : Bool) (decl : U32 → Option DeclInfo) :
     GenKnownMatch (mkWorld hasNodes decl) emptyGen :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩

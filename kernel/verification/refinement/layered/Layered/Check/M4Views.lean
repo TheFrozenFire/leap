@@ -542,180 +542,13 @@ theorem worldAgreesC_of_safe_decls_eq {t : term.Terms} {ev ev' : env.Environment
   · intro m
     unfold staticWorld env.Environment.impl.names; dsimp only; rw [hNm]
 
-/-! #### `storage.Base` push/pop & `declaration_identity` helpers -/
-
-private theorem slice_get_append_some {α : Type} {xs : List α} {x : α} {v : α} {i : Usize}
-    (h1 : xs[i.val]? = some v) : (xs ++ [x])[i.val]? = some v := by
-  have hlt : i.val < xs.length := by
-    cases h : xs[i.val]? with
-    | none => rw [h] at h1; cases h1
-    | some _ => exact (List.getElem?_eq_some_iff.mp h).1
-  rw [List.getElem?_append_left hlt]; exact h1
-
-private theorem vec_push_val_eq {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
-  unfold alloc.vec.Vec.push at h
-  dsimp only at h
-  split at h
-  · cases Result.ok_injective h; simp
-  · simp at h
-
-private theorem slice_index_get_eq {T : Type} (v : alloc.vec.Vec T) (i : Usize) :
-    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) (alloc.vec.Vec.deref v) i =
-      Result.ok v.val[i.val]? := by
-  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-    alloc.vec.Vec.deref
-  simp
-
-private theorem base_push_get_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usize}
-    (hpush : storage.Base.push b x = Result.ok b')
-    (hget : storage.Base.get b i = Result.ok (some v)) :
-    storage.Base.get b' i = Result.ok (some v) := by
-  unfold storage.Base.push at hpush
-  cases hf : b.flat with
-  | none =>
-    rw [hf] at hpush
-    obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
-    cases Result.ok_injective hpush
-    have hv1Eq := vec_push_val_eq hv1
-    unfold storage.Base.get at hget ⊢
-    dsimp only at hget ⊢
-    rw [slice_index_get_eq, bind_ok] at hget ⊢
-    cases hg : b.values.val[i.val]? with
-    | none =>
-      rw [hg, hf] at hget; simp [core.option.Option.is_none] at hget
-    | some y =>
-      rw [hg] at hget; cases Option.some.inj (Result.ok_injective hget)
-      rw [hv1Eq, slice_get_append_some hg]
-  | some fl =>
-    rw [hf] at hpush
-    obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
-    cases Result.ok_injective hpush
-    have hv1Eq := vec_push_val_eq hv1
-    unfold storage.Base.get at hget ⊢
-    dsimp only at hget ⊢
-    rw [slice_index_get_eq, bind_ok] at hget ⊢
-    cases hg : b.values.val[i.val]? with
-    | some y =>
-      rw [hg] at hget; exact hget
-    | none =>
-      rw [hg, hf] at hget
-      simp only [core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte] at hget ⊢
-      unfold storage.Base.get_packed at hget ⊢
-      rw [hf] at hget
-      simp only [core.option.Option.as_ref, bind_ok] at hget ⊢
-      split at hget
-      · rename_i hge
-        simp only [hge, ↓reduceIte]
-        obtain ⟨i1, hi1, hget⟩ := bind_eq_ok hget
-        rw [hi1, bind_ok]
-        rw [slice_index_get_eq] at hget ⊢
-        have hg2 : fl.tail.val[i1.val]? = some v := Result.ok_injective hget
-        rw [hv1Eq, slice_get_append_some hg2]
-      · rename_i hge
-        simp only [hge, ↓reduceIte]
-        exact hget
-
-private theorem base_push_index_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usize}
-    (hpush : storage.Base.push b x = Result.ok b')
-    (hidx : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b i = Result.ok v) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' i = Result.ok v := by
-  unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at hidx ⊢
-  obtain ⟨o, ho, hidx⟩ := bind_eq_ok hidx
-  cases o with
-  | none => simp [core.option.Option.expect] at hidx
-  | some y =>
-    cases Result.ok_injective hidx
-    rw [base_push_get_mono hpush ho, bind_ok]
-    rfl
-
-private theorem vec_push_pop_pair {T : Type} {v v1 v2 : alloc.vec.Vec T} {x : T} {o : Option T}
-    (hpush : alloc.vec.Vec.push v x = Result.ok v1)
-    (hpop : alloc.vec.Vec.pop alloc.alloc.Global v1 = Result.ok (o, v2)) :
-    o = some x ∧ v2 = v := by
-  have hv1 := vec_push_val_eq hpush
-  unfold alloc.vec.Vec.pop at hpop
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-  refine ⟨by rw [hv1, List.getLast?_concat], ?_⟩
-  cases v with | mk vals =>
-  simp [hv1]
-
-private theorem usize_add1_sub1 {a b c : Usize}
-    (h1 : a + 1#usize = Result.ok b) (h2 : b - 1#usize = Result.ok c) : c = a := by
-  have ha : UScalar.add a 1#usize = Result.ok b := h1
-  have hs : UScalar.sub b 1#usize = Result.ok c := h2
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at ha
-  unfold UScalar.sub at hs
-  split at ha
-  · simp only [Result.ofOption] at ha
-    split at hs
-    · simp at hs
-    · apply UScalar.eq_of_val_eq
-      have h1' := congrArg UScalar.val (Result.ok_injective ha)
-      have h2' := congrArg UScalar.val (Result.ok_injective hs)
-      rw [UScalar.ofNatCore_val_eq] at h1'
-      simp only [UScalar.val] at h1' h2' ⊢
-      have hlt : b.bv.toNat - 1#usize.bv.toNat < 2 ^ UScalarTy.Usize.numBits :=
-        Nat.lt_of_le_of_lt (Nat.sub_le _ _) b.bv.isLt
-      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt] at h2'
-      have h1val : (1#usize : Usize).bv.toNat = 1 := rfl
-      simp only [h1val] at h1' h2'
-      rw [← h2', ← h1']
-      exact Nat.add_sub_cancel a.bv.toNat 1
-  · simp at ha
-
-private theorem base_push_pop_eq {T : Type} {b b1 b2 : storage.Base T} {x : T} {o : Option T}
-    (hpush : storage.Base.push b x = Result.ok b1)
-    (hpop : storage.Base.pop b1 = Result.ok (o, b2)) :
-    b2 = b := by
-  unfold storage.Base.push at hpush
-  cases hf : b.flat with
-  | none =>
-    rw [hf] at hpush
-    obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
-    cases Result.ok_injective hpush
-    unfold storage.Base.pop at hpop
-    dsimp only at hpop
-    obtain ⟨⟨v2, val2, o2⟩, hpop1, hpop⟩ := bind_eq_ok hpop
-    obtain ⟨⟨val2', v2'⟩, hvp, hpop1⟩ := bind_eq_ok hpop1
-    obtain ⟨rfl, h12⟩ := Prod.mk.inj (Result.ok_injective hpop1)
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h12
-    obtain ⟨rfl, rfl⟩ := vec_push_pop_pair hv1 hvp
-    simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_some] at hpop
-    obtain ⟨len2, hlen2, hpop⟩ := bind_eq_ok hpop
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-    have hle : len2 = b.len := usize_add1_sub1 hlen1 hlen2
-    subst hle; cases b; simp only at hf; subst hf; rfl
-  | some fl =>
-    rw [hf] at hpush
-    obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
-    cases Result.ok_injective hpush
-    unfold storage.Base.pop at hpop
-    dsimp only at hpop
-    obtain ⟨⟨v2, val2, o2⟩, hpop1, hpop⟩ := bind_eq_ok hpop
-    obtain ⟨fl2, hfl2, hpop1⟩ := bind_eq_ok hpop1
-    have hfl2Eq : fl2 = { fl with tail := v1 } := by
-      obtain ⟨_, _, hfl2⟩ := bind_eq_ok hfl2
-      split at hfl2 <;> exact (Result.ok_injective hfl2).symm
-    subst hfl2Eq
-    obtain ⟨⟨val2', v2'⟩, hvp, hpop1⟩ := bind_eq_ok hpop1
-    obtain ⟨rfl, h12⟩ := Prod.mk.inj (Result.ok_injective hpop1)
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h12
-    obtain ⟨rfl, rfl⟩ := vec_push_pop_pair hv1 hvp
-    simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_some] at hpop
-    obtain ⟨len2, hlen2, hpop⟩ := bind_eq_ok hpop
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-    have hle : len2 = b.len := usize_add1_sub1 hlen1 hlen2
-    subst hle; cases b; simp only at hf; subst hf; rfl
+/-! #### `declaration_identity` monotonicity helper (reuses `storage.Base` push/pop lemmas from `M4Framing`) -/
 
 private theorem declaration_identity_mono {inp inp' : parse.Input}
+    {ctx ctx' : synthetic.Context}
     {rows rows' : U32 → Option env.Decl}
-    (hE : EnvOK inp.t inp.env inp.context rows)
-    (hE' : EnvOK inp'.t inp'.env inp'.context rows')
+    (hE : EnvOK inp.t inp.env ctx rows)
+    (hE' : EnvOK inp'.t inp'.env ctx' rows')
     (hDom : ∀ n, (rows' n).isSome = (rows n).isSome)
     (hdr : inp'.views.declaration_rows = inp.views.declaration_rows)
     (how : inp'.views.owner = inp.views.owner)
@@ -766,101 +599,58 @@ private theorem declaration_identity_mono {inp inp' : parse.Input}
     obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
     rw [hIdMono _ _ ho1, bind_ok]; exact h
 
-private theorem add_module_loop_views_eq {imports : Slice U32} {mv0 : parse.views.ModuleViews} {module : U32} :
-    ∀ cl0 pa0 i0 s0,
-      parse.views.ModuleViews.add_module_loop imports mv0 module cl0 pa0 i0 = Result.ok s0 →
-      (∀ e mv1, s0 = Sum.inl (e, mv1) → mv1 = mv0) ∧
-      (∀ mv1 cl1 pa1, s0 = Sum.inr (mv1, cl1, pa1) → mv1 = mv0) := by
-  partial_induct parse.views.ModuleViews.add_module_loop
-  intro loop ih cl0 pa0 i0 s0 hl
-  dsimp only at hl
-  split at hl
-  · obtain ⟨_, _, hl⟩ := bind_eq_ok hl
-    obtain ⟨o, _, hl⟩ := bind_eq_ok hl
-    cases o with
-    | none =>
-      iterate 6 obtain ⟨_, _, hl⟩ := bind_eq_ok hl
-      cases Result.ok_injective hl
-      exact ⟨fun _ _ he => (Prod.mk.inj (Sum.inl.inj he)).2.symm, fun _ _ _ he => by cases he⟩
-    | some _ =>
-      iterate 6 obtain ⟨_, _, hl⟩ := bind_eq_ok hl
-      exact ih _ _ _ s0 hl
-  · cases Result.ok_injective hl
-    exact ⟨(fun _ _ he => by cases he), fun _ _ _ he => (Prod.mk.inj (Sum.inr.inj he)).1.symm⟩
-
-private theorem add_module_identities_push {mv mv' : parse.views.ModuleViews} {module : U32}
-    {nm : Str} {imports : Slice U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (h : parse.views.ModuleViews.add_module mv module nm imports = Result.ok (r, mv')) :
-    (∀ e, r = .Err e → mv'.identities = mv.identities) ∧
-    (∀ val, r = .Ok val → ∃ o1, storage.Base.push mv.identities o1 = Result.ok mv'.identities) := by
-  unfold parse.views.ModuleViews.add_module at h
-  obtain ⟨b, _, h⟩ := bind_eq_ok h
-  cases b with
-  | true =>
-    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨fun _ _ => rfl, fun _ hc => by cases hc⟩
-  | false =>
-    obtain ⟨b1, _, h⟩ := bind_eq_ok h
-    cases b1 with
-    | true =>
-      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨fun _ _ => rfl, fun _ hc => by cases hc⟩
-    | false =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨r1, _, h⟩ := bind_eq_ok h
-      cases r1 with
-      | Err _ =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨fun _ _ => rfl, fun _ hc => by cases hc⟩
-      | Ok val =>
-        simp only [lift, bind_ok] at h
-        iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨s, hs, h1⟩ := bind_eq_ok h
-        have hl := add_module_loop_views_eq _ _ _ s hs
-        cases s with
-        | inl p =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
-          rw [hl.1 p.1 p.2 rfl]
-          exact ⟨fun _ _ => rfl, fun _ hc => by cases hc⟩
-        | inr t =>
-          rcases t with ⟨mv1, cl2, pa1⟩
-          have hmv1 := hl.2 mv1 cl2 pa1 rfl
-          subst mv1
-          obtain ⟨_, _, h1⟩ := bind_eq_ok h1
-          obtain ⟨_, _, h1⟩ := bind_eq_ok h1
-          obtain ⟨o1, _, h1⟩ := bind_eq_ok h1
-          obtain ⟨b3, hb3, h1⟩ := bind_eq_ok h1
-          iterate 5 obtain ⟨_, _, h1⟩ := bind_eq_ok h1
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
-          exact ⟨(fun _ hc => by cases hc), fun _ _ => ⟨o1, hb3⟩⟩
-
-private theorem remove_last_module_identities_pop {mv mv' : parse.views.ModuleViews} {m : U32}
-    (h : parse.views.ModuleViews.remove_last_module mv m = Result.ok mv') :
-    ∃ o1, storage.Base.pop mv.identities = Result.ok (o1, mv'.identities) := by
-  unfold parse.views.ModuleViews.remove_last_module at h
-  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨o1, b1⟩, hpop, h⟩ := bind_eq_ok h
-  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨o1, hpop⟩
-
 /-! ### 2. Partial-Axiom Masking & Restoration (`select_partial_axioms`, `restore_partial_definitions`) -/
 
 private theorem declRowOK_of_envOK {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {n : U32} {d : env.Decl}
     (hE : EnvOK t ev ctx rows) (hr : rows n = some d) :
     DeclRowOK t ev d :=
-  ⟨hE.tyClosed n d hr, fun v hi hk => hE.valueClosed n d v hi hr hk,
-   fun np ni nm nmin rules k ind r hk hm => hE.rhsClosed n d np ni nm nmin rules k ind r hr hk hm,
-   fun np ni ctors rec refl nst all res idx hk => hE.resLevel n d np ni ctors rec refl nst all res idx hr hk,
-   fun parent cparams fields hk => hE.ctorFields n d parent cparams fields hr hk,
-   fun text hc ht => hE.reservedSafe n d text hr (by rw [hE.table.names n d hr] at hc; exact hc) ht,
-   by rw [hE.table.names n d hr]; exact hE.rowsNamed n d hr,
-   fun q hk => hE.quotKind n d q hr hk⟩
+  DeclRowOK.ofEnvOK hE hr
+
+private theorem vec_clone_u32_eq {v v' : alloc.vec.Vec U32}
+    (h : alloc.vec.CloneVec.clone core.clone.CloneU32 v = Result.ok v') : v' = v := by
+  unfold alloc.vec.CloneVec.clone at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hsp := Slice.clone_spec (s := v.slice) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+  rw [hs, WP.spec_ok] at hsp
+  cases v; dsimp only at hsp ⊢; rw [← hsp]
+
+private theorem option_u32_eq_some_true {o : Option U32} {val : U32}
+    (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq
+      (core.cmp.PartialEqShared core.cmp.PartialEqU32) o (some val) = Result.ok true) :
+    o = some val := by
+  cases o with
+  | none =>
+    simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at h
+  | some x =>
+    simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      core.cmp.impls.PartialEqU32.eq, liftFun2] at h
+    exact congrArg some h
+
+private theorem select_partial_axioms_loop1_owner
+    {mv : parse.views.ModuleViews} {ev : env.Environment} {cur mod0 disp0 mod1 disp1 val : U32}
+    {iter : core.slice.iter.Iter (U32 × U32)} {copies : alloc.vec.Vec U32} {s s1 : Str} :
+    ∀ (ci : Usize) (cand : U32),
+      parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv ev cur mod0 disp0 iter mod1 disp1
+        val copies ci s s1 = Result.ok (some cand) →
+      mapGetU32 mv.owner cand = Result.ok (some val) := by
+  partial_induct parse.views.ModuleViews.select_partial_axioms_loop0_loop0
+  intro loop ih ci cand h
+  dsimp only at h
+  split at h
+  · obtain ⟨c, _, h⟩ := bind_eq_ok h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      cases Option.some.inj (Result.ok_injective h)
+      rw [option_u32_eq_some_true hb] at ho
+      exact ho
+    | false =>
+      obtain ⟨ci1, _, h⟩ := bind_eq_ok h
+      exact ih ci1 cand h
+  · cases Result.ok_injective h
 
 private theorem declRowOK_mask_axiom {t : term.Terms} {ev : env.Environment} {d : env.Decl}
     {v : alloc.vec.Vec U32}
@@ -898,8 +688,10 @@ theorem select_partial_axioms_empty {mv mv' : parse.views.ModuleViews} {ev ev' :
   exact ⟨rfl, rfl, rfl⟩
 
 /-- Loop invariant for `ModuleViews.select_partial_axioms_loop0`: masks only `partial = true`
-declarations as `unsafe_ = true` axioms, preserving `EnvOK`, `NameTablesOK`, safe rows (`↔`),
-`decls` domain, and building a pairwise-disjoint list of newly saved original partial rows. -/
+declarations owned by an imported module (`owner ≠ cur ∧ includes cur owner`) as `Kind.Axiom`
+rows preserving original `params`/`ty` with `unsafe_ = true`, `partial = false`, `identity = none`,
+preserving `EnvOK`, `NameTablesOK`, **`EnvJournaled`**, safe rows (`↔`), `decls` domain, and
+building a pairwise-disjoint list of newly saved original partial rows (Audit Items 3.1 & 5.1). -/
 private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
     {t : term.Terms} {ctx : synthetic.Context} {cur : U32} {s : Str} :
     ∀ (iter : core.slice.iter.Iter (U32 × U32)) (mv : parse.views.ModuleViews) (ev : env.Environment)
@@ -917,6 +709,7 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
         ev'.name_intern = ev.name_intern ∧
         EnvOK t ev' ctx rows' ∧
         (NameTablesOK ev → NameTablesOK ev') ∧
+        (∀ snaps, EnvJournaled ev snaps → EnvJournaled ev' snaps) ∧
         (∀ m, (rows' m).isSome = (rows m).isSome) ∧
         (∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false → rows m = some d) ∧
         (∀ m d, rows m = some d → d.unsafe_ = false → d.«partial» = false → rows' m = some d) ∧
@@ -924,7 +717,17 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
           orig.«partial» = true ∧
           DeclRowOK t ev' orig ∧
           rows orig.name = some orig ∧
-          ∃ masked, rows' orig.name = some masked ∧ masked.name = orig.name ∧ masked.unsafe_ = true) ∧
+          (∃ owner, mapGetU32 mv.owner orig.name = Result.ok (some owner) ∧
+            owner ≠ cur ∧ parse.views.ModuleViews.includes mv cur owner = Result.ok true) ∧
+          ∃ masked,
+            rows' orig.name = some masked ∧
+            masked.name = orig.name ∧
+            masked.params = orig.params ∧
+            masked.ty = orig.ty ∧
+            masked.kind = env.Kind.Axiom ∧
+            masked.unsafe_ = true ∧
+            masked.«partial» = false ∧
+            masked.identity = none) ∧
         added.Pairwise (fun a b => a.name ≠ b.name) ∧
         (∀ m, rows' m ≠ rows m → ∃ orig ∈ added, orig.name = m) ∧
         (∀ m d, rows m = some d → d.«partial» = false → rows' m = some d) := by
@@ -936,7 +739,7 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
   | none =>
     obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-    exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+    exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
       fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
       (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
   | some p =>
@@ -948,7 +751,7 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-      exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+      exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
         fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
         (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
     | Ok val =>
@@ -957,31 +760,52 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
       · obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-        exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+        exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
           fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
           (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
-      · obtain ⟨b, _, h⟩ := bind_eq_ok h
+      · rename_i hValNeCur
+        obtain ⟨b, hbInc, h⟩ := bind_eq_ok h
         cases b with
         | false =>
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-          exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+          exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
             fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
             (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
         | true =>
           obtain ⟨o2, _, h⟩ := bind_eq_ok h
-          obtain ⟨nOpt, _, h⟩ := bind_eq_ok h
-          obtain ⟨r2, _, h⟩ := bind_eq_ok h
+          obtain ⟨nOpt, hnOpt, h⟩ := bind_eq_ok h
+          obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
           cases r2 with
           | Err e =>
             obtain ⟨_, _, h⟩ := bind_eq_ok h
             obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-            exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+            exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
               fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
               (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
           | Ok val1 =>
+            have hOwVal1 : mapGetU32 mv.owner val1 = Result.ok (some val) := by
+              unfold core.option.Option.ok_or at hr2
+              cases nOpt with
+              | none => cases Result.ok_injective hr2
+              | some n1 =>
+                cases core.result.Result.Ok.inj (Result.ok_injective hr2)
+                cases o2 with
+                | none =>
+                  obtain ⟨o3, ho3, hnOpt⟩ := bind_eq_ok hnOpt
+                  obtain ⟨b1, hb1, hnOpt⟩ := bind_eq_ok hnOpt
+                  unfold core.bool.Bool.then_some at hnOpt
+                  cases b1 with
+                  | false => simp at hnOpt
+                  | true =>
+                    simp only [↓reduceIte] at hnOpt
+                    cases Option.some.inj (Result.ok_injective hnOpt)
+                    rw [option_u32_eq_some_true hb1] at ho3
+                    exact ho3
+                | some copies =>
+                  exact select_partial_axioms_loop1_owner 0#usize val1 hnOpt
             obtain ⟨m, hm, h⟩ := bind_eq_ok h
             obtain ⟨o3, ho3, h⟩ := bind_eq_ok h
             obtain ⟨r3, hr3, h⟩ := bind_eq_ok h
@@ -990,7 +814,7 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
               obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-              exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+              exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
                 fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
                 (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
             | Ok val2 =>
@@ -1011,12 +835,13 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
               simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
               split at h
               · rename_i hpart
-                obtain ⟨v, _, h⟩ := bind_eq_ok h
+                obtain ⟨v, hvClone, h⟩ := bind_eq_ok h
+                have hvEq : v = val2.params := vec_clone_u32_eq hvClone
                 simp only [alloc.sync.Arc.clone] at h
                 obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
                 simp only [alloc.sync.Arc.new] at h
                 obtain ⟨ev2, hrep, h⟩ := bind_eq_ok h
-                have hv1Eq := vec_push_val_eq hv1
+                have hv1Eq := vec_push_val_eq_m4 hv1
                 let dMask : env.Decl :=
                   { val2 with
                     «name» := val1, params := v, kind := env.Kind.Axiom,
@@ -1031,13 +856,16 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
                       have : d0 = val2 := Option.some.inj (hd0.symm.trans hRowVal2)
                       subst this; exact .inr hpart)
                     (.inl rfl) hrep
+                have hJ2 : ∀ snaps, EnvJournaled ev snaps → EnvJournaled ev2 snaps :=
+                  fun _ hj => replace_view_declaration_journaled hArc hj hrep
                 let rows2 := Function.update rows val1 (some dMask)
                 have hE2' : EnvOK t ev2 ctx rows2 := hE2
-                obtain ⟨rows', added', hmv', hpd', hNm', hK', hMap', hInt', hE', hnt',
+                obtain ⟨rows', added', hmv', hpd', hNm', hK', hMap', hInt', hE', hnt', hJ',
                   hDom', hSB', hSF', hAdded', hPW', hDiff', hKeepUnsafe'⟩ :=
                   ih iter1 { mv with partial_definitions := v1 } ev2 r mv' ev' rows2 hE2' h
                 refine ⟨rows', val2 :: added', ?_, ?_, hNm'.trans hNm2, hK'.trans hK2,
                   hMap'.trans hMap2, hInt'.trans hInt2, hE', fun hnt => hnt' (hnt2 hnt),
+                  fun snaps hj => hJ' snaps (hJ2 snaps hj),
                   ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
                 · rw [hmv']
                 · rw [hpd', hv1Eq, List.append_assoc, List.singleton_append]
@@ -1053,17 +881,19 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
                 · intro orig horig
                   rcases List.mem_cons.mp horig with rfl | hmem
                   · refine ⟨hpart, ?_, by rw [hNameEq]; exact hRowVal2,
-                      dMask, ?_, by rw [hNameEq], rfl⟩
+                      ⟨val, by rw [hNameEq]; exact hOwVal1, hValNeCur, hbInc⟩,
+                      dMask, ?_, by rw [hNameEq], hvEq, rfl, rfl, rfl, rfl, rfl⟩
                     · obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8⟩ := hRowOrig
                       exact ⟨c1, c2, c3, c4, c5, fun text hc ht => c6 text (by rw [hNm', hNm2] at hc; exact hc) ht,
                         by rw [hNm', hNm2]; exact c7, c8⟩
                     · rw [hNameEq]
                       exact hKeepUnsafe' val1 dMask (by simp [rows2]) rfl
-                  · obtain ⟨hpO, hRO, hr2O, masked, hmR, hmN, hmU⟩ := hAdded' orig hmem
+                  · obtain ⟨hpO, hRO, hr2O, hOwO, masked, hmR, hmN, hmP, hmT, hmK, hmU, hmPa, hmId⟩ := hAdded' orig hmem
                     have hne : orig.name ≠ val1 := by
                       intro hEq; rw [hEq] at hr2O
                       simp [rows2] at hr2O; cases hr2O; simp [dMask] at hpO
-                    exact ⟨hpO, hRO, by simpa [rows2, hne] using hr2O, masked, hmR, hmN, hmU⟩
+                    exact ⟨hpO, hRO, by simpa [rows2, hne] using hr2O, hOwO,
+                      masked, hmR, hmN, hmP, hmT, hmK, hmU, hmPa, hmId⟩
                 · refine List.Pairwise.cons ?_ hPW'
                   intro b hb heq
                   obtain ⟨hpB, _, hr2B, _⟩ := hAdded' b hb
@@ -1084,13 +914,13 @@ private theorem select_partial_axioms_loop_sound (hArc : ArcGetMutLaw)
               · obtain ⟨_, _, h⟩ := bind_eq_ok h
                 obtain ⟨rfl, h2⟩ := Prod.mk.inj (Result.ok_injective h)
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
-                exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt,
+                exact ⟨rows, [], rfl, by simp, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj,
                   fun _ => rfl, fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr,
                   (fun _ hm => by cases hm), List.Pairwise.nil, fun _ hne => (hne rfl).elim, fun _ _ hr _ => hr⟩
 
-/-- `ModuleViews.select_partial_axioms` preserves `EnvOK`, `NameTablesOK`, `decls` domain,
-safe rows (`↔`), and appends a pairwise-disjoint list of masked `partial = true` original rows
-to `mv.partial_definitions`. -/
+/-- `ModuleViews.select_partial_axioms` preserves `EnvOK`, `NameTablesOK`, **`EnvJournaled`**,
+`decls` domain, safe rows (`↔`), and appends a pairwise-disjoint list of masked `partial = true`
+original rows satisfying the full strengthened `PartialMaskCoherent` metadata (Audit Items 3.1 & 5.1). -/
 theorem select_partial_axioms_sound (hArc : ArcGetMutLaw)
     {t : term.Terms} {ctx : synthetic.Context}
     {mv mv' : parse.views.ModuleViews} {ev ev' : env.Environment}
@@ -1098,7 +928,8 @@ theorem select_partial_axioms_sound (hArc : ArcGetMutLaw)
     {rows : U32 → Option env.Decl}
     (hE : EnvOK t ev ctx rows)
     (h : parse.views.ModuleViews.select_partial_axioms mv ev axioms = Result.ok (r, mv', ev')) :
-    ∃ (rows' : U32 → Option env.Decl) (added : List env.Decl),
+    ∃ (cur : U32) (rows' : U32 → Option env.Decl) (added : List env.Decl),
+      mv.current = some cur ∧
       mv' = { mv with partial_definitions := mv'.partial_definitions } ∧
       mv'.partial_definitions.val = mv.partial_definitions.val ++ added ∧
       ev'.names = ev.names ∧
@@ -1107,6 +938,7 @@ theorem select_partial_axioms_sound (hArc : ArcGetMutLaw)
       ev'.name_intern = ev.name_intern ∧
       EnvOK t ev' ctx rows' ∧
       (NameTablesOK ev → NameTablesOK ev') ∧
+      (∀ snaps, EnvJournaled ev snaps → EnvJournaled ev' snaps) ∧
       (∀ m, (rows' m).isSome = (rows m).isSome) ∧
       (∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false → rows m = some d) ∧
       (∀ m d, rows m = some d → d.unsafe_ = false → d.«partial» = false → rows' m = some d) ∧
@@ -1114,14 +946,30 @@ theorem select_partial_axioms_sound (hArc : ArcGetMutLaw)
         orig.«partial» = true ∧
         DeclRowOK t ev' orig ∧
         rows orig.name = some orig ∧
-        ∃ masked, rows' orig.name = some masked ∧ masked.name = orig.name ∧ masked.unsafe_ = true) ∧
+        (∃ owner, mapGetU32 mv.owner orig.name = Result.ok (some owner) ∧
+          owner ≠ cur ∧ parse.views.ModuleViews.includes mv cur owner = Result.ok true) ∧
+        ∃ masked,
+          rows' orig.name = some masked ∧
+          masked.name = orig.name ∧
+          masked.params = orig.params ∧
+          masked.ty = orig.ty ∧
+          masked.kind = env.Kind.Axiom ∧
+          masked.unsafe_ = true ∧
+          masked.«partial» = false ∧
+          masked.identity = none) ∧
       added.Pairwise (fun a b => a.name ≠ b.name) ∧
       (∀ m, rows' m ≠ rows m → ∃ orig ∈ added, orig.name = m) ∧
       (∀ m d, rows m = some d → d.«partial» = false → rows' m = some d) := by
   unfold parse.views.ModuleViews.select_partial_axioms at h
-  obtain ⟨cur, _, h⟩ := bind_eq_ok h
+  obtain ⟨cur, hcurExp, h⟩ := bind_eq_ok h
+  have hCurEq : mv.current = some cur := by
+    unfold core.option.Option.expect at hcurExp
+    cases h0 : mv.current with
+    | none => simp [h0] at hcurExp
+    | some c => rw [h0] at hcurExp; cases Result.ok_injective hcurExp; rfl
   obtain ⟨iter, _, h⟩ := bind_eq_ok h
-  exact select_partial_axioms_loop_sound hArc iter mv ev r mv' ev' rows hE h
+  obtain ⟨rows', added, rest⟩ := select_partial_axioms_loop_sound hArc iter mv ev r mv' ev' rows hE h
+  exact ⟨cur, rows', added, hCurEq, rest⟩
 
 private theorem restore_partial_definitions_loop_sound (hArc : ArcGetMutLaw)
     {t : term.Terms} {ctx : synthetic.Context} :
@@ -1140,6 +988,7 @@ private theorem restore_partial_definitions_loop_sound (hArc : ArcGetMutLaw)
         ev'.name_intern = ev.name_intern ∧
         EnvOK t ev' ctx rows' ∧
         (NameTablesOK ev → NameTablesOK ev') ∧
+        (∀ snaps, EnvJournaled ev snaps → EnvJournaled ev' snaps) ∧
         (∀ m, (rows' m).isSome = (rows m).isSome) ∧
         (∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false → rows m = some d) ∧
         (∀ m d, rows m = some d → d.unsafe_ = false → d.«partial» = false → rows' m = some d) ∧
@@ -1153,7 +1002,7 @@ private theorem restore_partial_definitions_loop_sound (hArc : ArcGetMutLaw)
     simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next,
       StdModel.drainIterator, StdModel.drainNext, bind_ok] at h
     cases Result.ok_injective h
-    exact ⟨rows, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ => rfl,
+    exact ⟨rows, rfl, rfl, rfl, rfl, hE, fun hnt => hnt, fun _ hj => hj, fun _ => rfl,
       fun _ _ hr _ _ => hr, fun _ _ hr _ _ => hr, fun _ _ => rfl, fun _ _ hm => by cases hm⟩
   | cons d rest ih =>
     intro ev ev' rows hE hxs h
@@ -1168,6 +1017,8 @@ private theorem restore_partial_definitions_loop_sound (hArc : ArcGetMutLaw)
           have : d0 = masked := Option.some.inj (hd0.symm.trans hMasked)
           subst this; exact hMaskedNS)
         (.inr hdPart) hrep
+    have hJ1 : ∀ snaps, EnvJournaled ev snaps → EnvJournaled ev1 snaps :=
+      fun _ hj => replace_view_declaration_journaled hArc hj hrep
     let rows1 := Function.update rows d.name (some d)
     have hE1' : EnvOK t ev1 ctx rows1 := hE1
     have hRest : ∀ orig ∈ rest, orig.«partial» = true ∧ DeclRowOK t ev1 orig ∧
@@ -1181,10 +1032,11 @@ private theorem restore_partial_definitions_loop_sound (hArc : ArcGetMutLaw)
       · by_cases hEq : orig.name = d.name
         · exact ⟨d, by simp [rows1, hEq], hEq.symm, .inr hdPart⟩
         · exact ⟨m0, by simpa [rows1, hEq] using hm0, hm0n, hm0ns⟩
-    obtain ⟨rows', hNm', hK', hMap', hInt', hE', hnt', hDom', hSB', hSF', hOther', hSet'⟩ :=
+    obtain ⟨rows', hNm', hK', hMap', hInt', hE', hnt', hJ', hDom', hSB', hSF', hOther', hSet'⟩ :=
       ih ev1 ev' rows1 hE1' hRest h
     refine ⟨rows', hNm'.trans hNm1, hK'.trans hK1, hMap'.trans hMap1, hInt'.trans hInt1,
-      hE', fun hnt => hnt' (hnt1 hnt), ?_, ?_, ?_, ?_, ?_⟩
+      hE', fun hnt => hnt' (hnt1 hnt), fun snaps hj => hJ' snaps (hJ1 snaps hj),
+      ?_, ?_, ?_, ?_, ?_⟩
     · intro m
       rw [hDom']
       by_cases hm : m = d.name
@@ -1206,9 +1058,9 @@ private theorem restore_partial_definitions_loop_sound (hArc : ArcGetMutLaw)
       · exact hSet' hpwRest orig hmem
 
 /-- `ModuleViews.restore_partial_definitions` drains `mv.partial_definitions` to `[]`, restores
-every masked partial declaration in `ev`, preserves `EnvOK`, `NameTablesOK`, `decls` domain,
-and safe rows (`↔`), and restores exact `rows_orig` whenever all differences from `rows_orig`
-are covered by a pairwise-disjoint `mv.partial_definitions`. -/
+every masked partial declaration in `ev`, preserves `EnvOK`, `NameTablesOK`, **`EnvJournaled`**,
+`decls` domain, and safe rows (`↔`), and restores exact `rows_orig` whenever all differences from
+`rows_orig` are covered by a pairwise-disjoint `mv.partial_definitions`. -/
 theorem restore_partial_definitions_sound (hArc : ArcGetMutLaw)
     {t : term.Terms} {ctx : synthetic.Context}
     {mv mv' : parse.views.ModuleViews} {ev ev' : env.Environment}
@@ -1229,6 +1081,7 @@ theorem restore_partial_definitions_sound (hArc : ArcGetMutLaw)
       ev'.name_intern = ev.name_intern ∧
       EnvOK t ev' ctx rows' ∧
       (NameTablesOK ev → NameTablesOK ev') ∧
+      (∀ snaps, EnvJournaled ev snaps → EnvJournaled ev' snaps) ∧
       (∀ m, (rows' m).isSome = (rows m).isSome) ∧
       (∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false → rows m = some d) ∧
       (∀ m d, rows m = some d → d.unsafe_ = false → d.«partial» = false → rows' m = some d) ∧
@@ -1249,9 +1102,9 @@ theorem restore_partial_definitions_sound (hArc : ArcGetMutLaw)
   rcases hdrainEq with ⟨rfl, hvEmpty⟩
   obtain ⟨ev2, hloop, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  obtain ⟨rows', hNm, hK, hMap, hInt, hE', hnt, hDom, hSB, hSF, hOther, hSet⟩ :=
+  obtain ⟨rows', hNm, hK, hMap, hInt, hE', hnt, hJ, hDom, hSB, hSF, hOther, hSet⟩ :=
     restore_partial_definitions_loop_sound hArc mv.partial_definitions.val ev ev2 rows hE hPart hloop
-  exact ⟨rows', rfl, hvEmpty, hNm, hK, hMap, hInt, hE', hnt, hDom, hSB, hSF, hOther, hSet⟩
+  exact ⟨rows', rfl, hvEmpty, hNm, hK, hMap, hInt, hE', hnt, hJ, hDom, hSB, hSF, hOther, hSet⟩
 
 private theorem envOK_ctx_of_rows_eq {t : term.Terms} {ev ev' : env.Environment}
     {ctx ctx' : synthetic.Context} {rows : U32 → Option env.Decl}
@@ -1318,13 +1171,13 @@ private theorem staticWorld_eq_of_rows_eq {t : term.Terms} {ev ev' : env.Environ
     rw [hW', hW] at this; exact this
   subst hd hno ha hnd hsl hlv hkn; rfl
 
-private theorem storePoolEntryOK_of_rows_eq {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
-    {st : nbe.Store}
+private theorem storePoolEntryOK_of_rows_eq {inp inp' : parse.Input} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} {st : nbe.Store}
     (ht : inp'.t = inp.t) (hctx : inp'.context = inp.context)
     (hgen : inp'.generations = inp.generations) (hjb : inp'.jobs = inp.jobs)
     (hNm : inp'.env.names = inp.env.names) (hK : inp'.env.name_keys = inp.env.name_keys)
     (hMap : inp'.env.name_map = inp.env.name_map)
-    (hE' : EnvOK inp.t inp'.env inp.context rows)
+    (hE' : EnvOK inp.t inp'.env ctx rows)
     (h : StorePoolEntryOK inp rows st) :
     StorePoolEntryOK inp' rows st := by
   rcases h with hNone | ⟨ctx', G', g1, g2, g3, g4, g5, g6, g7, g8, g9⟩
@@ -1351,26 +1204,105 @@ private theorem clear_checking_stores_frame {inp inp' : parse.Input}
     unfold alloc.vec.Vec.clear at hv; cases Result.ok_injective hv; rfl
   exact ⟨rfl, hvEmpty, fun W' ev' => (store_default_inv hs).1⟩
 
+private theorem poisoned_cov_of_safe_eq {T : M4Target} {rows rows' : U32 → Option env.Decl}
+    (hSF : ∀ m d, rows m = some d → d.unsafe_ = false → d.«partial» = false → rows' m = some d)
+    (hOld : ∃ rows_clean : U32 → Option env.Decl,
+      (∀ n d, rows_clean n = some d → rows n = some d) ∧
+      (∀ n d, rows_clean n = some d → d.unsafe_ = false → d.«partial» = false →
+        ∃ occ, T.base.B.resolve n = some occ) ∧
+      (∀ n occ, T.base.B.resolve n = some occ →
+        ∃ d, rows_clean n = some d ∧ d.unsafe_ = false ∧ d.«partial» = false)) :
+    ∃ rows_clean : U32 → Option env.Decl,
+      (∀ n d, rows_clean n = some d → rows' n = some d) ∧
+      (∀ n d, rows_clean n = some d → d.unsafe_ = false → d.«partial» = false →
+        ∃ occ, T.base.B.resolve n = some occ) ∧
+      (∀ n occ, T.base.B.resolve n = some occ →
+        ∃ d, rows_clean n = some d ∧ d.unsafe_ = false ∧ d.«partial» = false) := by
+  obtain ⟨rc, hSub, hCov, hRet⟩ := hOld
+  refine ⟨fun n => match rc n with
+      | some d => if d.unsafe_ = false ∧ d.«partial» = false then some d else none
+      | none => none, ?_, ?_, ?_⟩
+  · intro n d h
+    dsimp only at h
+    cases hr : rc n with
+    | none => rw [hr] at h; cases h
+    | some d0 =>
+      rw [hr] at h; dsimp only at h
+      split at h
+      · rename_i hs; cases Option.some.inj h
+        exact hSF n d (hSub n d hr) hs.1 hs.2
+      · cases h
+  · intro n d h hu hp
+    dsimp only at h
+    cases hr : rc n with
+    | none => rw [hr] at h; cases h
+    | some d0 =>
+      rw [hr] at h; dsimp only at h
+      split at h
+      · cases Option.some.inj h; exact hCov n d hr hu hp
+      · cases h
+  · intro n occ hres
+    obtain ⟨d, hrc, hu, hp⟩ := hRet n occ hres
+    exact ⟨d, by dsimp only; rw [hrc]; simp only [hu, hp, and_self, ↓reduceIte], hu, hp⟩
+
+private theorem viewRoutingCoherent_of_dom_eq {inp inp' : parse.Input}
+    {rows rows' : U32 → Option env.Decl}
+    (hVrc : ViewRoutingCoherent inp rows)
+    (hDom : ∀ m, (rows' m).isSome = (rows m).isSome)
+    (hcur : inp'.views.current = inp.views.current)
+    (hloc : inp'.views.«local» = inp.views.«local»)
+    (hmint : inp'.views.minted = inp.views.minted)
+    (hcop : inp'.views.copies = inp.views.copies)
+    (how : inp'.views.owner = inp.views.owner)
+    (hclo : inp'.views.closures = inp.views.closures) :
+    ViewRoutingCoherent inp' rows' := by
+  have hNoneEq : ∀ c, rows c = none → rows' c = none := fun c hr => by
+    have hd := hDom c; rw [hr] at hd
+    cases h' : rows' c with
+    | none => rfl
+    | some _ => rw [h'] at hd; simp at hd
+  refine ⟨fun h0 => by rw [hloc, hmint]; exact hVrc.1 (hcur ▸ h0), fun hne => ?_⟩
+  have hne0 : inp.views.current ≠ none := fun h0 => hne (hcur.trans h0)
+  refine ⟨fun d c hl => ?_, fun c d hm => ?_⟩
+  · rw [hloc] at hl
+    rcases (hVrc.2 hne0).1 d c hl with ⟨hcd, hv, copies, hcp, hmem⟩ | ⟨hm, hr⟩
+    · refine .inl ⟨hcd, ?_, copies, by rw [hcop]; exact hcp, hmem⟩
+      unfold ViewVisible parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hv ⊢
+      rw [hcur, how, hclo]; exact hv
+    · exact .inr ⟨by rw [hmint]; exact hm, hNoneEq c hr⟩
+  · rw [hmint] at hm
+    obtain ⟨hr, hl⟩ := (hVrc.2 hne0).2 c d hm
+    exact ⟨hNoneEq c hr, by rw [hloc]; exact hl⟩
+
 /-- **Headline Theorem (`parse.views.Input.restore_partial_definitions` Soundness):**
-when `inp.jobs.val = []`, restores any masked partial definitions to their original `partial = true`
-rows, drains `inp'.views.partial_definitions.val = []`, clears `stores` and resets `checks` when
-any mask was active, and preserves `M4InputCoupled` and `WorldAgreesC`. -/
+when `inp.jobs.val = []`, restores every masked partial definition to its exact original
+`partial = true` row (using `PartialMaskCoherent`'s built-in `Pairwise`), drains
+`inp'.views.partial_definitions.val = []`, clears `stores` and resets `checks` when any mask was
+active, preserves `M4InputCoupled` and **`EnvJournaled`** unconditionally (both unpoisoned and
+poisoned), and preserves `WorldAgreesC` when unpoisoned and non-reset. -/
 theorem input_restore_partial_definitions_coupled (hArc : ArcGetMutLaw)
-    {inp inp' : parse.Input} {T : M4Target} {hE₀ : EnvWF T.base.E}
+    {inp inp' : parse.Input} {T : M4Target}
     (hJobsEmpty : inp.jobs.val = [])
     (hC : M4InputCoupled inp T)
-    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp hE₀))
     (h : parse.views.Input.restore_partial_definitions inp = Result.ok inp') :
     inp'.views.partial_definitions.val = [] ∧
     inp'.t = inp.t ∧ inp'.context = inp.context ∧ inp'.root = inp.root ∧
     inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local» ∧
+    inp'.views.minted = inp.views.minted ∧ inp'.views.copies = inp.views.copies ∧
     inp'.jobs = inp.jobs ∧ inp'.transaction = inp.transaction ∧
     inp'.transaction_failed = inp.transaction_failed ∧
+    (∀ orig ∈ inp.views.partial_definitions.val,
+      env.Environment.get inp'.env orig.name = Result.ok (.Ok orig)) ∧
     M4InputCoupled inp' T ∧
-    WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp' hE₀) := by
-  obtain ⟨rows, hroot, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hPmc, hVrc, hFp,
+    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) ∧
+    (∀ {hE₀ : EnvWF T.base.E},
+      inp.transaction_failed = false →
+      inp.context_reset = false →
+      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp hE₀) →
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp' hE₀)) := by
+  obtain ⟨rows, ctx, hroot, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp,
     hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC
   unfold parse.views.Input.restore_partial_definitions at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
@@ -1384,50 +1316,75 @@ theorem input_restore_partial_definitions_coupled (hArc : ArcGetMutLaw)
       unfold alloc.vec.Vec.is_empty at hb1
       cases hval : inp.views.partial_definitions.val with
       | nil => rfl
-      | cons a tl =>
-        simp [hval, hb1T] at hb1
-    exact ⟨hpdEmpty, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      ⟨rows, hroot, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hPmc, hVrc, hFp,
-       hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩, hWA⟩
+      | cons a tl => simp [hval, hb1T] at hb1
+    exact ⟨hpdEmpty, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      (fun orig horig => by rw [hpdEmpty] at horig; cases horig),
+      ⟨rows, ctx, hroot, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp,
+       hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩,
+      fun _ hj => hj, fun _ _ hWA => hWA⟩
   | true =>
     obtain ⟨⟨mv1, ev1⟩, hrest, h⟩ := bind_eq_ok h
     obtain ⟨hClrEq, hStEmpty, hChk1⟩ := clear_checking_stores_frame h
-    obtain ⟨rows', hmv1Eq, hpdEmpty, hNm, hK, hMap, hInt, hE', hnt', hDom, hSB, hSF, _, _⟩ :=
+    obtain ⟨rows', hmv1Eq, hpdEmpty, hNm, hK, hMap, hInt, hE', hnt', hJ', hDom, hSB, hSF, _, hSet⟩ :=
       restore_partial_definitions_sound hArc hE
         (fun orig horig => by
-          obtain ⟨hp, hr, m0, hm0, hm0n, hm0u⟩ := hPmc.2 orig horig
+          obtain ⟨hp, hr, _, m0, hm0, hm0n, _, _, _, hm0u, _, _⟩ := hPmc.2.2 orig horig
           exact ⟨hp, hr, m0, hm0, hm0n, .inl hm0u⟩) hrest
     have hInpEq : inp' = { inp with
         env := ev1, views := mv1,
         stores := inp'.stores, checks := inp'.checks, context_reset := true } := hClrEq
-    have hAllSafeRes : ∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false →
-        ∃ occ, T.base.B.resolve m = some occ := fun m d hr hu hp => by
-      rcases hCov m d (hSB m d hr hu hp) hu hp with hres | ⟨job, hjm, _⟩
-      · exact hres
-      · rw [hJobsEmpty] at hjm; cases hjm
-    have hWA' : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-        (T.toLogicalWorld inp' hE₀) := by
-      have hL : T.toLogicalWorld inp' hE₀ = T.toLogicalWorld inp hE₀ := by
-        unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hInpEq]
-      rw [hL, hInpEq]; dsimp only
-      exact worldAgreesC_of_safe_decls_eq hE hE' hNm hK hMap hSB hSF hAllSafeRes hWA
+    have hRestored : ∀ orig ∈ inp.views.partial_definitions.val,
+        env.Environment.get inp'.env orig.name = Result.ok (.Ok orig) := fun orig horig => by
+      rw [hInpEq]; dsimp only
+      exact (env_get_rows hE'.table orig.name orig).mpr (hSet hPmc.2.1 orig horig)
     have hFpa : FingerprintsAgree inp inp' := by
-      refine ⟨by rw [hInpEq]; exact ArenaExtends.refl _, by rw [hInpEq]; exact ArenaExtends.refl _,
-        by rw [hInpEq]; dsimp only; rw [hNm]; exact ArenaExtends.refl _,
-        by rw [hInpEq]; dsimp only; rw [hK]; exact ArenaExtends.refl _, ?_⟩
-      intro q d hd
-      exact declaration_identity_mono hE (by rw [hInpEq]; exact hE') hDom
+      refine ⟨fun _ _ hx => by rw [hInpEq]; exact hx, fun _ _ hx => by rw [hInpEq]; exact hx,
+        fun _ _ hx => by
+          rw [hInpEq]; dsimp only
+          unfold env.Environment.name_key at hx ⊢
+          rw [hK]; exact hx,
+        fun q d hd => declaration_identity_mono hE (by rw [hInpEq]; exact hE') hDom
+          (by rw [hInpEq, hmv1Eq]) (by rw [hInpEq, hmv1Eq]) (by rw [hInpEq, hmv1Eq])
+          (fun i v hi => by rw [hInpEq, hmv1Eq]; exact hi) q d hd⟩
+    have hVrc' : ViewRoutingCoherent inp' rows' :=
+      viewRoutingCoherent_of_dom_eq hVrc hDom
         (by rw [hInpEq, hmv1Eq]) (by rw [hInpEq, hmv1Eq]) (by rw [hInpEq, hmv1Eq])
-        (fun i v hi => by rw [hInpEq, hmv1Eq]; exact hi) q d hd
+        (by rw [hInpEq, hmv1Eq]) (by rw [hInpEq, hmv1Eq]) (by rw [hInpEq, hmv1Eq])
+    have hCov' :
+        if inp'.transaction_failed = false then
+          ∀ n d, rows' n = some d → d.unsafe_ = false → d.«partial» = false →
+            (∃ occ, T.base.B.resolve n = some occ) ∨ (∃ job ∈ inp'.jobs.val, job.decl.name = n)
+        else
+          ∃ rows_clean : U32 → Option env.Decl,
+            (∀ n d, rows_clean n = some d → rows' n = some d) ∧
+            (∀ n d, rows_clean n = some d → d.unsafe_ = false → d.«partial» = false →
+              ∃ occ, T.base.B.resolve n = some occ) ∧
+            (∀ n occ, T.base.B.resolve n = some occ →
+              ∃ d, rows_clean n = some d ∧ d.unsafe_ = false ∧ d.«partial» = false) := by
+      have htfEq : inp'.transaction_failed = inp.transaction_failed := by rw [hInpEq]
+      rw [htfEq]
+      cases htf : inp.transaction_failed with
+      | false =>
+        simp only [htf, ↓reduceIte] at hCov ⊢
+        intro n d hr hu hp
+        rcases hCov n d (hSB n d hr hu hp) hu hp with hres | ⟨job, hjm, _⟩
+        · exact .inl hres
+        · rw [hJobsEmpty] at hjm; cases hjm
+      | true =>
+        simp only [htf, Bool.true_eq_false, ↓reduceIte] at hCov ⊢
+        exact poisoned_cov_of_safe_eq hSF hCov
     have hC' : M4InputCoupled inp' T := by
-      refine ⟨rows', by rw [hInpEq]; exact hroot, by rw [hInpEq]; exact hok,
+      refine ⟨rows', ctx, by rw [hInpEq]; exact hroot, by rw [hInpEq]; exact hok,
         by rw [hInpEq]; exact hlw, by rw [hInpEq]; exact hinst,
-        by rw [hInpEq]; exact hnt' hnt, by rw [hInpEq]; exact hE',
+        by rw [hInpEq]; exact hnt' hnt,
+        ⟨hEff.1, by rw [hInpEq]; exact hEff.2.1, fun h0 => by rw [hInpEq] at h0; cases h0⟩,
         by rw [hInpEq]; exact hlive, by rw [hInpEq]; exact hgenLe,
-        by rw [hInpEq]; dsimp only; exact fun o s hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap]) inp.context s).trans (hknOK o s hm),
+        by rw [hInpEq]; exact hE',
+        by rw [hInpEq]; dsimp only; exact fun o s hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap]) ctx s).trans (hknOK o s hm),
         ⟨(fun _ => by rw [hInpEq]; exact hpdEmpty),
+         (by rw [hInpEq]; dsimp only; rw [hpdEmpty]; exact .nil),
          (fun orig horig => by rw [hInpEq] at horig; rw [hpdEmpty] at horig; cases horig)⟩,
-        (fun hc => by rw [hInpEq, hmv1Eq] at hc ⊢; exact hVrc hc),
+        hVrc',
         (by
           have hFp1 : FingerprintsValidFor inp' inp.fingerprints := hFp.mono hFpa
           have hfpEq : inp'.fingerprints = inp.fingerprints := by rw [hInpEq]
@@ -1437,80 +1394,373 @@ theorem input_restore_partial_definitions_coupled (hArc : ArcGetMutLaw)
         hChk1,
         (fun job hj => by rw [hInpEq] at hj; rw [hJobsEmpty] at hj; cases hj),
         (fun j1 hj1 => by rw [hInpEq] at hj1; rw [hJobsEmpty] at hj1; cases hj1),
-        fun n d hr hu hp => .inl (hAllSafeRes n d hr hu hp)⟩
-    exact ⟨by rw [hInpEq]; exact hpdEmpty, by rw [hInpEq], by rw [hInpEq], by rw [hInpEq],
-      by rw [hInpEq, hmv1Eq], by rw [hInpEq, hmv1Eq], by rw [hInpEq], by rw [hInpEq],
-      by rw [hInpEq], hC', hWA'⟩
+        hCov'⟩
+    refine ⟨by rw [hInpEq]; exact hpdEmpty, by rw [hInpEq], by rw [hInpEq], by rw [hInpEq],
+      by rw [hInpEq, hmv1Eq], by rw [hInpEq, hmv1Eq], by rw [hInpEq, hmv1Eq], by rw [hInpEq, hmv1Eq],
+      by rw [hInpEq], by rw [hInpEq], by rw [hInpEq], hRestored, hC',
+      fun snaps hj => by rw [hInpEq]; exact hJ' snaps hj,
+      fun {hE₀} hNotFail hNoReset hWA => ?_⟩
+    have hctxC : ctx = inp.context := hEff.2.2 hNoReset
+    subst hctxC
+    simp only [hNotFail, ↓reduceIte] at hCov
+    have hAllSafeRes : ∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false →
+        ∃ occ, T.base.B.resolve m = some occ := fun m d hr hu hp => by
+      rcases hCov m d (hSB m d hr hu hp) hu hp with hres | ⟨job, hjm, _⟩
+      · exact hres
+      · rw [hJobsEmpty] at hjm; cases hjm
+    have hL : T.toLogicalWorld inp' hE₀ = T.toLogicalWorld inp hE₀ := by
+      unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hInpEq]
+    rw [hL, hInpEq]; dsimp only
+    exact worldAgreesC_of_safe_decls_eq hE hE' hNm hK hMap hSB hSF hAllSafeRes hWA
 
-/-! ### 3. View Selection & Entry (`select_all`, `enter_module_view`, `enter_module`, `enter_root_view`) -/
+/-! ### 3. Active-View Copy Selection (`select`, `select_all`) & Entry (`enter_module_view`, `enter_module`, `enter_root_view`) -/
 
-private theorem select_all_loop_frame {mv : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment} :
+/-- Reflexive-transitive closure of `parse.views.subsumes t ev`: `a` subsumes `b` (directly or via
+the tournament chain of `select_loop`). -/
+inductive SubsumesStar (t : term.Terms) (ev : env.Environment) : U32 → U32 → Prop where
+  | refl {a} : SubsumesStar t ev a a
+  | step {a b c} : parse.views.subsumes t ev a b = Result.ok true →
+      SubsumesStar t ev b c → SubsumesStar t ev a c
+
+theorem SubsumesStar.trans {t : term.Terms} {ev : env.Environment} {a b c : U32}
+    (h1 : SubsumesStar t ev a b) (h2 : SubsumesStar t ev b c) : SubsumesStar t ev a c := by
+  induction h1 with
+  | refl => exact h2
+  | step hab _ ih => exact .step hab (ih h2)
+
+/-- **Selected-Copy / Subsumes-Winner Specification (`views.rs:294-328`, Audit Item 1):**
+`w` is a visible copy of `display` in `mv.copies[display]` that subsumes (via `SubsumesStar`) every
+visible copy in `mv.copies[display]` (with no incomparable visible clash). -/
+def SelectWinner (mv : parse.views.ModuleViews) (t : term.Terms) (ev : env.Environment)
+    (display w : U32) : Prop :=
+  ∃ copies,
+    mapGetU32Vec mv.copies display = Result.ok (some copies) ∧
+    w ∈ copies.val ∧
+    parse.views.ModuleViews.visible mv w = Result.ok true ∧
+    ∀ c ∈ copies.val, parse.views.ModuleViews.visible mv c = Result.ok true →
+      SubsumesStar t ev w c
+
+private theorem vec_index_u32_mem {v : alloc.vec.Vec U32} {i : Usize} {c : U32}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = Result.ok c) :
+    v.val[i.val]? = some c ∧ c ∈ v.val := by
+  rw [alloc.vec.Vec.index_slice_index] at h
+  unfold alloc.vec.Vec.index_usize at h
+  cases hg : v.val[i.val]? with
+  | none =>
+    rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h
+    exact absurd h (by simp)
+  | some x =>
+    rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h
+    cases Result.ok_injective h
+    exact ⟨rfl, List.mem_of_getElem? hg⟩
+
+private theorem select_loop_sound {mv : parse.views.ModuleViews} {t : term.Terms}
+    {ev : env.Environment} {display : U32} {copies : alloc.vec.Vec U32} :
+    ∀ (ranks : Option (alloc.vec.Vec Usize)) (chosen : Option U32) (i : Usize)
+      (r : core.result.Result (Option U32) (error_ast.Error error.Diagnostic))
+      (ranks' : Option (alloc.vec.Vec Usize)),
+      (chosen = none → ∀ j < i.val, ∀ c, copies.val[j]? = some c →
+        parse.views.ModuleViews.visible mv c = Result.ok false) →
+      (∀ w, chosen = some w →
+        w ∈ copies.val ∧ parse.views.ModuleViews.visible mv w = Result.ok true ∧
+        ∀ j < i.val, ∀ c, copies.val[j]? = some c →
+          parse.views.ModuleViews.visible mv c = Result.ok true → SubsumesStar t ev w c) →
+      parse.views.ModuleViews.select_loop mv t ev display ranks copies chosen i = Result.ok (r, ranks') →
+      (r = .Ok none → ∀ c ∈ copies.val, parse.views.ModuleViews.visible mv c = Result.ok false) ∧
+      (∀ w, r = .Ok (some w) →
+        w ∈ copies.val ∧ parse.views.ModuleViews.visible mv w = Result.ok true ∧
+        ∀ c ∈ copies.val, parse.views.ModuleViews.visible mv c = Result.ok true →
+          SubsumesStar t ev w c) := by
+  partial_induct parse.views.ModuleViews.select_loop
+  intro loop ih ranks chosen i r ranks' hNone hSome h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨c, hcIdx, h⟩ := bind_eq_ok h
+    obtain ⟨hcGet, hcMem⟩ := vec_index_u32_mem hcIdx
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    have hi2v : i2.val = i.val + 1 := by
+      have ha := UScalar.add_equiv i 1#usize
+      rw [hi2] at ha; simp only [Result.match.ok] at ha
+      have h1v : (1#usize).val = 1 := rfl; omega
+    obtain ⟨b, hbVis, h⟩ := bind_eq_ok h
+    cases b with
+    | false =>
+      have hNone' : chosen = none → ∀ j < i2.val, ∀ c0, copies.val[j]? = some c0 →
+          parse.views.ModuleViews.visible mv c0 = Result.ok false := by
+        intro hn j hj c0 hget
+        rw [hi2v] at hj
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hlt' | rfl
+        · exact hNone hn j hlt' c0 hget
+        · rw [hcGet] at hget; cases Option.some.inj hget; exact hbVis
+      have hSome' : ∀ w, chosen = some w → w ∈ copies.val ∧
+          parse.views.ModuleViews.visible mv w = Result.ok true ∧
+          ∀ j < i2.val, ∀ c0, copies.val[j]? = some c0 →
+            parse.views.ModuleViews.visible mv c0 = Result.ok true → SubsumesStar t ev w c0 := by
+        intro w hw
+        obtain ⟨hwm, hwv, hws⟩ := hSome w hw
+        refine ⟨hwm, hwv, fun j hj c0 hget hv => ?_⟩
+        rw [hi2v] at hj
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hlt' | rfl
+        · exact hws j hlt' c0 hget hv
+        · rw [hcGet] at hget; cases Option.some.inj hget
+          have := Result.ok_injective (hv.symm.trans hbVis); cases this
+      exact ih ranks chosen i2 r ranks' hNone' hSome' h
+    | true =>
+      cases chosen with
+      | none =>
+        have hSome' : ∀ w, some c = some w → w ∈ copies.val ∧
+            parse.views.ModuleViews.visible mv w = Result.ok true ∧
+            ∀ j < i2.val, ∀ c0, copies.val[j]? = some c0 →
+              parse.views.ModuleViews.visible mv c0 = Result.ok true → SubsumesStar t ev w c0 := by
+          intro w hw; cases Option.some.inj hw
+          refine ⟨hcMem, hbVis, fun j hj c0 hget hv => ?_⟩
+          rw [hi2v] at hj
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hlt' | rfl
+          · have := Result.ok_injective (hv.symm.trans (hNone rfl j hlt' c0 hget)); cases this
+          · rw [hcGet] at hget; cases Option.some.inj hget; exact .refl
+        exact ih ranks (some c) i2 r ranks' (fun hc => by cases hc) hSome' h
+      | some prev =>
+        obtain ⟨hpm, hpv, hps⟩ := hSome prev rfl
+        obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+        have hChooseC : parse.views.subsumes t ev c prev = Result.ok true →
+            ∀ w, some c = some w → w ∈ copies.val ∧
+              parse.views.ModuleViews.visible mv w = Result.ok true ∧
+              ∀ j < i2.val, ∀ c0, copies.val[j]? = some c0 →
+                parse.views.ModuleViews.visible mv c0 = Result.ok true → SubsumesStar t ev w c0 := by
+          intro hcp w hw; cases Option.some.inj hw
+          refine ⟨hcMem, hbVis, fun j hj c0 hget hv => ?_⟩
+          rw [hi2v] at hj
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hlt' | rfl
+          · exact .step hcp (hps j hlt' c0 hget hv)
+          · rw [hcGet] at hget; cases Option.some.inj hget; exact .refl
+        have hKeepPrev : parse.views.subsumes t ev prev c = Result.ok true →
+            ∀ w, some prev = some w → w ∈ copies.val ∧
+              parse.views.ModuleViews.visible mv w = Result.ok true ∧
+              ∀ j < i2.val, ∀ c0, copies.val[j]? = some c0 →
+                parse.views.ModuleViews.visible mv c0 = Result.ok true → SubsumesStar t ev w c0 := by
+          intro hpc w hw; cases Option.some.inj hw
+          refine ⟨hpm, hpv, fun j hj c0 hget hv => ?_⟩
+          rw [hi2v] at hj
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hlt' | rfl
+          · exact hps j hlt' c0 hget hv
+          · rw [hcGet] at hget; cases Option.some.inj hget; exact .step hpc .refl
+        cases b1 with
+        | true =>
+          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+          cases b2 with
+          | true =>
+            obtain ⟨ranks1, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            split at h
+            · exact ih ranks1 (some c) i2 r ranks' (fun hc => by cases hc) (hChooseC hb1) h
+            · exact ih ranks1 (some prev) i2 r ranks' (fun hc => by cases hc) (hKeepPrev hb2) h
+          | false =>
+            exact ih ranks (some c) i2 r ranks' (fun hc => by cases hc) (hChooseC hb1) h
+        | false =>
+          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+          cases b2 with
+          | true =>
+            exact ih ranks (some prev) i2 r ranks' (fun hc => by cases hc) (hKeepPrev hb2) h
+          | false =>
+            simp only [lift, bind_ok] at h
+            iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨(fun hc => by cases hc), fun _ hc => by cases hc⟩
+  · rename_i hge
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hLenLe : copies.val.length ≤ i.val := by
+      have hlenEq : (alloc.vec.Vec.len copies).val = copies.val.length := by
+        simp [alloc.vec.Vec.len]
+      scalar_tac
+    refine ⟨fun hEq => ?_, fun w hEq => ?_⟩
+    · cases core.result.Result.Ok.inj hEq
+      intro c hc
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+      exact hNone rfl j (Nat.lt_of_lt_of_le hj hLenLe) copies.val[j] (List.getElem?_eq_getElem hj)
+    · cases core.result.Result.Ok.inj hEq
+      obtain ⟨hwm, hwv, hws⟩ := hSome w rfl
+      refine ⟨hwm, hwv, fun c hc hv => ?_⟩
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+      exact hws j (Nat.lt_of_lt_of_le hj hLenLe) copies.val[j] (List.getElem?_eq_getElem hj) hv
+
+/-- `ModuleViews.select` either proves no copy of `display` is visible (`r = .Ok none`) or returns
+a `SelectWinner` copy subsuming every visible copy in `mv.copies[display]` (`r = .Ok (some w)`). -/
+theorem select_sound {mv : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
+    {display : U32} {ranks ranks' : Option (alloc.vec.Vec Usize)}
+    {r : core.result.Result (Option U32) (error_ast.Error error.Diagnostic)}
+    (h : parse.views.ModuleViews.select mv t ev display ranks = Result.ok (r, ranks')) :
+    (r = .Ok none → ∃ copies, mapGetU32Vec mv.copies display = Result.ok (some copies) ∧
+      ∀ c ∈ copies.val, parse.views.ModuleViews.visible mv c = Result.ok false) ∧
+    (∀ w, r = .Ok (some w) → SelectWinner mv t ev display w) := by
+  unfold parse.views.ModuleViews.select at h
+  obtain ⟨copies, hidx, h⟩ := bind_eq_ok h
+  have hget : mapGetU32Vec mv.copies display = Result.ok (some copies) := by
+    unfold storage.Map.Insts.CoreOpsIndexIndexShared0QV.index at hidx
+    obtain ⟨o, ho, hidx⟩ := bind_eq_ok hidx
+    unfold core.option.Option.expect at hidx
+    cases o with
+    | none => simp at hidx
+    | some v => cases Result.ok_injective hidx; exact ho
+  obtain ⟨hNone, hSome⟩ :=
+    select_loop_sound ranks none 0#usize r ranks'
+      (fun _ j hj => by scalar_tac) (fun _ hc => by cases hc) h
+  exact ⟨fun hr => ⟨copies, hget, hNone hr⟩, fun w hr => ⟨copies, hget, hSome w hr⟩⟩
+
+private theorem select_all_loop_sound {mv : parse.views.ModuleViews} {t : term.Terms}
+    {ev : env.Environment} :
     ∀ (loc : storage.Map U32 U32) (i : Usize) (ranks : Option (alloc.vec.Vec Usize))
       (s : Sum (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.views.ModuleViews)
                (parse.views.ModuleViews × storage.Map U32 U32)),
+      (∀ d c, mapGetU32 loc d = Result.ok (some c) → c ≠ d ∧ SelectWinner mv t ev d c) →
       parse.views.ModuleViews.select_all_loop mv t ev loc i ranks = Result.ok s →
       (∀ r mv', s = Sum.inl (r, mv') → mv' = mv) ∧
-      (∀ mv' loc', s = Sum.inr (mv', loc') → mv' = mv) := by
+      (∀ mv' loc', s = Sum.inr (mv', loc') →
+        mv' = mv ∧
+        ∀ d c, mapGetU32 loc' d = Result.ok (some c) → c ≠ d ∧ SelectWinner mv t ev d c) := by
   partial_induct parse.views.ModuleViews.select_all_loop
-  intro loop ih loc i ranks s h
+  intro loop ih loc i ranks s hInv h
   dsimp only at h
   obtain ⟨len, _, h⟩ := bind_eq_ok h
   split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r, ranks1⟩, _, h⟩ := bind_eq_ok h
+  · obtain ⟨display, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, ranks1⟩, hsel, h⟩ := bind_eq_ok h
     cases r with
     | Err e =>
       cases Result.ok_injective h
       exact ⟨fun _ _ he => (Prod.mk.inj (Sum.inl.inj he)).2.symm, fun _ _ he => by cases he⟩
     | Ok val =>
-      obtain ⟨loc1, _, h⟩ := bind_eq_ok h
+      obtain ⟨loc1, hloc1, h⟩ := bind_eq_ok h
+      have hInv1 : ∀ d c, mapGetU32 loc1 d = Result.ok (some c) → c ≠ d ∧ SelectWinner mv t ev d c := by
+        cases val with
+        | none =>
+          cases Result.ok_injective hloc1; exact hInv
+        | some chosen =>
+          dsimp only at hloc1
+          split at hloc1
+          · rename_i hne
+            have hne' : chosen ≠ display := by simpa using hne
+            have hWin := (select_sound hsel).2 chosen rfl
+            intro d c hd
+            have hget := map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash (B := core.borrow.Borrow.Blanket U32) (f := id)
+              core.clone.CloneU32 lawfulEq_U32_views (fun _ => rfl) lawfulEq_U32_views hloc1 d
+            unfold mapGetU32 at hd
+            rw [hget] at hd
+            by_cases hdd : d = display
+            · subst hdd; simp only [id, ↓reduceIte] at hd
+              cases Option.some.inj (Result.ok_injective hd)
+              exact ⟨hne', hWin⟩
+            · simp only [id, hdd, ↓reduceIte] at hd
+              exact hInv d c hd
+          · cases Result.ok_injective hloc1; exact hInv
       obtain ⟨i2, _, h⟩ := bind_eq_ok h
-      exact ih loc1 i2 ranks1 s h
+      exact ih loc1 i2 ranks1 s hInv1 h
   · cases Result.ok_injective h
-    exact ⟨(fun _ _ he => by cases he), fun _ _ he => (Prod.mk.inj (Sum.inr.inj he)).1.symm⟩
+    exact ⟨(fun _ _ he => by cases he), fun _ _ he => by
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj he)
+      exact ⟨rfl, hInv⟩⟩
 
-/-- `ModuleViews.select_all` leaves `mv` untouched on `.Err`, and on `.Ok ()` modifies only
-`mv.{local, generation}`. -/
+/-- **`ModuleViews.select_all` Soundness & Active-View Routing Theorem (Audit Item 1):**
+leaves `mv` untouched on `.Err`, and on `.Ok ()` modifies ONLY `mv.{local, generation}` while
+guaranteeing that every routed entry `(d, c)` in `mv'.local` satisfies `c ≠ d` and is a genuine
+`SelectWinner` (visible copy in `mv.copies[d]` subsuming every visible copy of `d`). -/
 theorem select_all_views_frame {mv mv' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.views.ModuleViews.select_all mv t ev = Result.ok (r, mv')) :
     mv' = { mv with «local» := mv'.«local», generation := mv'.generation } ∧
-    (∀ e, r = .Err e → mv' = mv) := by
+    (∀ e, r = .Err e → mv' = mv) ∧
+    (r = .Ok () → ∀ d c, mapGetU32 mv'.«local» d = Result.ok (some c) →
+      c ≠ d ∧ SelectWinner mv t ev d c) := by
   unfold parse.views.ModuleViews.select_all at h
-  obtain ⟨loc0, _, h⟩ := bind_eq_ok h
+  obtain ⟨loc0, hloc0, h⟩ := bind_eq_ok h
+  have hInv0 : ∀ d c, mapGetU32 loc0 d = Result.ok (some c) → c ≠ d ∧ SelectWinner mv t ev d c := by
+    intro d c hd
+    have hnone := map_default_get_none hloc0 d
+    have := Result.ok_injective (hd.symm.trans hnone); cases this
   obtain ⟨s, hs, h1⟩ := bind_eq_ok h
-  have hloop := select_all_loop_frame loc0 0#usize none s hs
+  have hloop := select_all_loop_sound loc0 0#usize none s hInv0 hs
   cases s with
   | inl p =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
+    have hErr : ∃ e, p.1 = .Err e := by
+      -- Only `Err` reaches `Sum.inl` in `select_all_loop`
+      clear hloop
+      have : ∀ loc i ranks s, parse.views.ModuleViews.select_all_loop mv t ev loc i ranks = Result.ok s →
+          ∀ r0 mv0, s = Sum.inl (r0, mv0) → ∃ e, r0 = .Err e := by
+        partial_induct parse.views.ModuleViews.select_all_loop
+        intro l ih loc i ranks s hl r0 mv0 hs0
+        dsimp only at hl
+        obtain ⟨_, _, hl⟩ := bind_eq_ok hl
+        split at hl
+        · obtain ⟨_, _, hl⟩ := bind_eq_ok hl
+          obtain ⟨⟨rs, _⟩, _, hl⟩ := bind_eq_ok hl
+          cases rs with
+          | Err e =>
+            cases Result.ok_injective hl
+            exact ⟨e, (Prod.mk.inj (Sum.inl.inj hs0)).1.symm⟩
+          | Ok _ =>
+            obtain ⟨_, _, hl⟩ := bind_eq_ok hl
+            obtain ⟨_, _, hl⟩ := bind_eq_ok hl
+            exact ih _ _ _ _ hl r0 mv0 hs0
+        · cases Result.ok_injective hl; cases hs0
+      exact this loc0 0#usize none (.inl p) hs p.1 p.2 rfl
     have hmv := hloop.1 p.1 p.2 rfl
-    subst hmv; exact ⟨rfl, fun _ _ => rfl⟩
+    subst hmv
+    exact ⟨rfl, fun _ _ => rfl, fun hok => by obtain ⟨_, he⟩ := hErr; rw [hok] at he; cases he⟩
   | inr p =>
     rcases p with ⟨mv1, loc1⟩
-    have hmv := hloop.2 mv1 loc1 rfl
+    obtain ⟨hmv, hlocSpec⟩ := hloop.2 mv1 loc1 rfl
     subst mv1
     obtain ⟨len, _, h1⟩ := bind_eq_ok h1
     split at h1
     · obtain ⟨_, _, h1⟩ := bind_eq_ok h1
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
-      exact ⟨rfl, fun _ hc => by cases hc⟩
+      exact ⟨rfl, (fun _ hc => by cases hc), fun _ => hlocSpec⟩
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
-      exact ⟨rfl, fun _ hc => by cases hc⟩
+      exact ⟨rfl, (fun _ hc => by cases hc), fun _ => hlocSpec⟩
+
+/-- Helper: when `mv.current ≠ none` and `mv.minted` is empty (`∀ c, get c = ok none`), the result
+of a successful `select_all` satisfies the full active-view `ViewRoutingCoherent` for ANY `rows`. -/
+theorem select_all_viewRoutingCoherent {inp : parse.Input} {mv' : parse.views.ModuleViews}
+    {rows : U32 → Option env.Decl}
+    (hcurNe : inp.views.current ≠ none)
+    (hmintNone : ∀ c, mapGetU32 inp.views.minted c = Result.ok none)
+    (hsel : parse.views.ModuleViews.select_all inp.views inp.t inp.env = Result.ok (.Ok (), mv')) :
+    ViewRoutingCoherent { inp with views := mv' } rows := by
+  obtain ⟨hmvEq, _, hWin⟩ := select_all_views_frame hsel
+  refine ⟨fun h0 => (hcurNe (by rw [hmvEq] at h0; exact h0)).elim, fun _ => ⟨?_, ?_⟩⟩
+  · intro d c hl
+    obtain ⟨hne, copies, hcp, hcmem, hvis, _⟩ := hWin rfl d c hl
+    refine .inl ⟨hne, ?_, copies, by rw [hmvEq]; exact hcp, hcmem⟩
+    unfold ViewVisible
+    unfold parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hvis ⊢
+    rw [hmvEq]; exact hvis
+  · intro c d hm
+    have hm' : mapGetU32 inp.views.minted c = Result.ok (some d) := by
+      dsimp only at hm; rw [hmvEq] at hm; exact hm
+    have := Result.ok_injective (hm'.symm.trans (hmintNone c)); cases this
 
 /-- **Headline Theorem (`parse.views.Input.enter_module_view` Soundness):**
 works on both unpoisoned and poisoned inputs (`transaction_failed` is never mutated), handles
 both empty and non-empty `partial_axioms`, and on BOTH `.Ok ()` and `.Err e` (including rollback
-of `select_partial_axioms` / `select_all` failures) preserves `M4InputCoupled`, `WorldAgreesC`,
-and (when `partial_axioms.val = []`) leaves `inp.env`, `inp.stores`, `inp.checks`, and `EnvJournaled`
-completely unchanged. -/
+of `select_partial_axioms` / `select_all` failures):
+- preserves `M4InputCoupled` unconditionally (Audit Items 1, 3.1, 4, 5.1),
+- preserves **`EnvJournaled`** unconditionally even when `partial_axioms ≠ []` (Audit Item 3.1),
+- on `.Ok ()`, proves every routed entry `(d, c)` in `inp'.views.local` is a `SelectWinner`
+  subsuming all visible copies of `d` (Audit Item 1), and
+- preserves `WorldAgreesC` when unpoisoned and non-reset (with view-scoped `WorldAgreesC`
+  obtained immediately via `worldAgreesC_view_scoped`). -/
 theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
     {inp inp' : parse.Input} {module : U32} {nm : Str}
     {imports : Slice U32} {partial_axioms : Slice (U32 × U32)}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {T : M4Target} {hE₀ : EnvWF T.base.E}
+    {T : M4Target}
     (hC : M4InputCoupled inp T)
-    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp hE₀))
     (h : parse.views.Input.enter_module_view inp module nm imports partial_axioms = Result.ok (r, inp')) :
     inp'.t = inp.t ∧
     inp'.context = inp.context ∧
@@ -1524,27 +1774,29 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
     inp'.root_view = inp.root_view ∧
     (partial_axioms.val = [] →
       inp'.env = inp.env ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+      inp'.context_reset = inp.context_reset ∧
       inp'.views.partial_definitions.val = inp.views.partial_definitions.val) ∧
     (∀ e, r = .Err e → inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local») ∧
-    (r = .Ok () → inp.transaction.isSome = true ∧ inp.views.current = none ∧ inp'.views.current.isSome = true) ∧
+    (r = .Ok () →
+      inp.transaction.isSome = true ∧ inp.views.current = none ∧ inp'.views.current.isSome = true ∧
+      ∀ d c, mapGetU32 inp'.views.«local» d = Result.ok (some c) →
+        c ≠ d ∧ SelectWinner inp'.views inp'.t inp'.env d c) ∧
     M4InputCoupled inp' T ∧
-    WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp' hE₀) := by
-  have hSame :
-      inp.t = inp.t ∧ inp.context = inp.context ∧ inp.generations = inp.generations ∧
-      inp.root = inp.root ∧ inp.transaction = inp.transaction ∧ inp.transaction_failed = inp.transaction_failed ∧
-      inp.pending_batch = inp.pending_batch ∧ inp.jobs = inp.jobs ∧ inp.fingerprints = inp.fingerprints ∧
-      inp.root_view = inp.root_view ∧
-      (partial_axioms.val = [] → inp.env = inp.env ∧ inp.stores = inp.stores ∧ inp.checks = inp.checks ∧
-        inp.views.partial_definitions.val = inp.views.partial_definitions.val) :=
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩⟩
+    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) ∧
+    (∀ {hE₀ : EnvWF T.base.E},
+      inp.transaction_failed = false →
+      inp.context_reset = false →
+      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp hE₀) →
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp' hE₀)) := by
   unfold parse.views.Input.enter_module_view at h
   by_cases htx : core.option.Option.is_none inp.transaction = true
   · simp only [htx, ↓reduceIte] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩,
-      fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, hWA⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩,
+      fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
   · have htxF : core.option.Option.is_none inp.transaction = false := by
       cases hc : core.option.Option.is_none inp.transaction <;> simp_all
     have htxSome : inp.transaction.isSome = true := by
@@ -1556,8 +1808,8 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
     · simp only [hcur, ↓reduceIte] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩,
-        fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, hWA⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩,
+        fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
     · have hcurF : core.option.Option.is_some inp.views.current = false := by
         cases hc : core.option.Option.is_some inp.views.current <;> simp_all
       have hcurNone : inp.views.current = none := by
@@ -1613,8 +1865,8 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
         obtain ⟨⟨e, hr0⟩, hi0⟩ := hsSpec.2 p.1 p.2 rfl
         rw [hi0, hr0]
-        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩,
-          fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, hWA⟩
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩,
+          fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
       | inl _ =>
         have hEmptyOrDrained := hsSpec.1 rfl
         obtain ⟨_, _, h1⟩ := bind_eq_ok h1
@@ -1623,36 +1875,34 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
         | true =>
           obtain ⟨_, _, h1⟩ := bind_eq_ok h1
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
-          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩,
-            fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, hWA⟩
+          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩,
+            fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
         | false =>
           obtain ⟨⟨rAdd, mv⟩, hadd, h1⟩ := bind_eq_ok h1
-          obtain ⟨hAddCur, hAddLoc, hAddPd, hAddOw, hAddBa, hAddDr⟩ := add_module_views_frame hadd
-          obtain ⟨hAddIdErr, hAddIdOk⟩ := add_module_identities_push hadd
-          obtain ⟨rows, hroot, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hPmc, hVrc, hFp,
+          obtain ⟨hAddCur, hAddLoc, hAddMint, hAddCop, hAddPd, hAddOw, hAddBa, hAddDr,
+            hAddErrEq, hAddOkPush⟩ := add_module_views_frame hadd
+          obtain ⟨rows, ctx, hroot, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp,
             hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩ := hC
           have hPdEmpty0 : inp.views.partial_definitions.val = [] := hPmc.1 hcurNone
+          obtain ⟨hLoc0, hMint0, hMintGet0⟩ := hVrc.1 hcurNone
           cases rAdd with
           | Err e =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
-            have hIdEq := hAddIdErr e rfl
-            have hFpa : FingerprintsAgree inp { inp with views := mv } :=
-              ⟨ArenaExtends.refl _, ArenaExtends.refl _, ArenaExtends.refl _, ArenaExtends.refl _,
-               fun q d hd => declaration_identity_mono (inp' := { inp with views := mv }) hE hE
-                 (fun _ => rfl) hAddDr hAddOw hAddBa
-                 (fun _ _ hi => by dsimp only; rw [hIdEq]; exact hi) q d hd⟩
-            refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-              fun _ => ⟨rfl, rfl, rfl, by rw [hAddPd]⟩, fun _ _ => ⟨hAddCur, hAddLoc⟩, (fun hc => by cases hc), ?_, hWA⟩
-            exact m4_coupled_reframe
-              ⟨rows, hroot, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hPmc, hVrc, hFp,
-                hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩
-              rfl rfl rfl rfl rfl hAddCur hAddLoc hAddPd (fun hf => hf.mono hFpa) rfl rfl rfl rfl
+            have hmvEq : mv = inp.views := hAddErrEq e rfl
+            subst hmvEq
+            exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+              fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => ⟨rfl, rfl⟩, (fun hc => by cases hc),
+              ⟨rows, ctx, hroot, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp,
+               hNoPb, hStores, hChkInv, hJobsInv, hJobsUniq, hCov⟩,
+              fun _ hj => hj, fun _ _ hWA => hWA⟩
           | Ok val =>
-            obtain ⟨oId, hIdPush⟩ := hAddIdOk val rfl
+            obtain ⟨⟨_, _⟩, ⟨oId, hIdPush⟩⟩ := hAddOkPush val rfl
             obtain ⟨⟨r1, mv1, ev1⟩, hselPart, h1⟩ := bind_eq_ok h1
-            obtain ⟨rows1, added, hmv1Eq, hpd1Val, hNm1, hK1, hMap1, hInt1, hE1, hnt1,
-              hDom1, hSB1, hSF1, hAdded1, hPW1, hDiff1, _⟩ :=
+            obtain ⟨cur1, rows1, added, hCur1Eq, hmv1Eq, hpd1Val, hNm1, hK1, hMap1, hInt1, hE1, hnt1,
+              hJ1, hDom1, hSB1, hSF1, hAdded1, hPW1, hDiff1, _⟩ :=
               select_partial_axioms_sound hArc hE hselPart
+            have hCurVal : cur1 = val := Option.some.inj hCur1Eq.symm
+            subst cur1
             have hpd1Added : mv1.partial_definitions.val = added := by
               rw [hpd1Val, hAddPd, hPdEmpty0, List.nil_append]
             have hEmptyPas : partial_axioms.val = [] → r1 = .Ok () ∧ mv1 = { mv with current := some val } ∧ ev1 = inp.env :=
@@ -1662,7 +1912,11 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
             have handSpec :
                 ∃ mv2, c = ((inp.t, ev1, mv2) : parse.views.Input.enter_module_view.closure_1) ∧
                   mv2 = { mv1 with «local» := mv2.«local», generation := mv2.generation } ∧
-                  (∀ e, selected = .Err e → mv2 = mv1) := by
+                  (∀ e, selected = .Err e → mv2 = mv1) ∧
+                  (selected = .Ok () →
+                    parse.views.ModuleViews.select_all mv1 inp.t ev1 = Result.ok (.Ok (), mv2) ∧
+                    ∀ d c0, mapGetU32 mv2.«local» d = Result.ok (some c0) →
+                      c0 ≠ d ∧ SelectWinner mv1 inp.t ev1 d c0) := by
               unfold core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1 at hand
               obtain ⟨⟨r', b', back⟩, hinner, hand⟩ := bind_eq_ok hand
               cases r1 with
@@ -1671,7 +1925,7 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2'
                 simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at hand
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hand)
-                exact ⟨mv1, rfl, rfl, fun _ _ => rfl⟩
+                exact ⟨mv1, rfl, rfl, fun _ _ => rfl, fun hc => by cases hc⟩
               | Ok _ =>
                 obtain ⟨⟨r2, c2⟩, hcall, hinner⟩ := bind_eq_ok hinner
                 unfold parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hcall
@@ -1681,11 +1935,12 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2'
                 simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hand
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hand)
-                obtain ⟨hmv2Eq, hmv2Err⟩ := select_all_views_frame hselAll
-                exact ⟨mv2, rfl, hmv2Eq, hmv2Err⟩
-            obtain ⟨mv2, rfl, hmv2Eq, hmv2Err⟩ := handSpec
+                obtain ⟨hmv2Eq, hmv2Err, hmv2Win⟩ := select_all_views_frame hselAll
+                exact ⟨mv2, rfl, hmv2Eq, hmv2Err, fun hok => ⟨by rw [hok] at hselAll; exact hselAll, hmv2Win hok⟩⟩
+            obtain ⟨mv2, rfl, hmv2Eq, hmv2Err, hmv2Ok⟩ := handSpec
             cases selected with
             | Ok _ =>
+              obtain ⟨hselAllOk, hWin2⟩ := hmv2Ok rfl
               simp only [lift, bind_ok] at h1
               obtain ⟨o1, _, h1⟩ := bind_eq_ok h1
               obtain ⟨vDir, _, h1⟩ := bind_eq_ok h1
@@ -1709,6 +1964,36 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
               have hmv2Ba : mv2.base = inp.views.base := by rw [hmv2Eq, hmv1Eq]; exact hAddBa
               have hmv2Dr : mv2.declaration_rows = inp.views.declaration_rows := by rw [hmv2Eq, hmv1Eq]; exact hAddDr
               have hmv2Id : mv2.identities = mv.identities := by rw [hmv2Eq, hmv1Eq]
+              have hmv1MintGet : ∀ c, mapGetU32 mv1.minted c = Result.ok none := fun c => by
+                rw [hmv1Eq]; dsimp only; rw [hAddMint]; exact hMintGet0 c
+              have hVrcMv2 : ∀ (inpX : parse.Input) (rowsX : U32 → Option env.Decl),
+                  inpX.views.current = some val →
+                  inpX.views.«local» = mv2.«local» →
+                  inpX.views.minted = mv2.minted →
+                  inpX.views.copies = mv2.copies →
+                  inpX.views.owner = mv2.owner →
+                  inpX.views.closures = mv2.closures →
+                  ViewRoutingCoherent inpX rowsX := by
+                intro inpX rowsX xc xl xm xcp xo xcl
+                have hBase := select_all_viewRoutingCoherent (inp := { inp with env := ev1, views := mv1 })
+                  (rows := rowsX) (by rw [hmv1Eq]; simp) hmv1MintGet hselAllOk
+                exact viewRoutingCoherent_of_dom_eq hBase (fun _ => rfl)
+                  (by rw [xc, hmv2Cur]) xl xm xcp xo xcl
+              have hWinTransfer : ∀ (mvX : parse.views.ModuleViews),
+                  mvX.copies = mv1.copies → mvX.current = mv1.current →
+                  mvX.owner = mv1.owner → mvX.closures = mv1.closures →
+                  mvX.«local» = mv2.«local» →
+                  ∀ d c0, mapGetU32 mvX.«local» d = Result.ok (some c0) →
+                    c0 ≠ d ∧ SelectWinner mvX inp.t ev1 d c0 := by
+                intro mvX xcp xcu xo xcl xl d c0 hd
+                rw [xl] at hd
+                obtain ⟨hne, copies, hcp, hcmem, hvis, hsub⟩ := hWin2 d c0 hd
+                refine ⟨hne, copies, by rw [xcp]; exact hcp, hcmem, ?_, fun c1 hc1 hv1 => ?_⟩
+                · unfold parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hvis ⊢
+                  rw [xcu, xo, xcl]; exact hvis
+                · refine hsub c1 hc1 ?_
+                  unfold parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hv1 ⊢
+                  rw [← xcu, ← xo, ← xcl]; exact hv1
               cases b5 with
               | false =>
                 obtain ⟨s1, hcd, h1⟩ := bind_eq_ok h1
@@ -1726,7 +2011,7 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                   by_contra hne
                   obtain ⟨orig, horig, _⟩ := hDiff1 m hne
                   rw [hAddedEmpty] at horig; cases horig
-                have hE1Rows : EnvOK inp.t ev1 inp.context rows := by
+                have hE1Rows : EnvOK inp.t ev1 ctx rows := by
                   have : rows1 = rows := funext hRowsEq; rwa [← this]
                 have hStore1 : ∀ s ∈ s1.stores.val, StorePoolEntryOK s1 rows s := by
                   intro st hst
@@ -1747,42 +2032,56 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                     by rw [hs1Eq]; dsimp only; exact fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap1]) _ s0).trans (j7 o s0 hm),
                     by rw [hs1Eq]; dsimp only; exact envOK_ctx_of_rows_eq hNm1 hMap1 hE1Rows j8⟩
                 have hFpa : FingerprintsAgree inp s1 :=
-                  ⟨by rw [hs1Eq]; exact ArenaExtends.refl _, by rw [hs1Eq]; exact ArenaExtends.refl _,
-                   by rw [hs1Eq]; dsimp only; rw [hNm1]; exact ArenaExtends.refl _,
-                   by rw [hs1Eq]; dsimp only; rw [hK1]; exact ArenaExtends.refl _,
+                  ⟨fun _ _ hx => by rw [hs1Eq]; exact hx, fun _ _ hx => by rw [hs1Eq]; exact hx,
+                   fun _ _ hx => by
+                     rw [hs1Eq]; dsimp only
+                     unfold env.Environment.name_key at hx ⊢
+                     rw [hK1]; exact hx,
                    fun q d hd => declaration_identity_mono hE (by rw [hs1Eq]; exact hE1Rows) (fun _ => rfl)
                      (by rw [hs1Eq]; exact hmv2Dr) (by rw [hs1Eq]; exact hmv2Ow) (by rw [hs1Eq]; exact hmv2Ba)
                      (fun i v hi => by rw [hs1Eq]; dsimp only; rw [hmv2Id]; exact base_push_index_mono hIdPush hi) q d hd⟩
-                have hWA' : WorldAgreesC (staticWorld s1.t s1.env s1.context s1.context.known) T.base.g T.base.K
-                    (T.toLogicalWorld s1 hE₀) := by
-                  have hW_eq : staticWorld s1.t s1.env s1.context s1.context.known =
-                      staticWorld inp.t inp.env inp.context inp.context.known := by
-                    rw [hs1Eq]; dsimp only
-                    exact staticWorld_eq_of_rows_eq hE hE1Rows hNm1 hK1 hMap1
-                  have hL_eq : T.toLogicalWorld s1 hE₀ = T.toLogicalWorld inp hE₀ := by
-                    unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hs1Eq]
-                  rw [hW_eq, hL_eq]; exact hWA
+                have hVrc1 : ViewRoutingCoherent s1 rows :=
+                  hVrcMv2 s1 rows (by rw [hs1Eq]; exact hmv2Cur) (by rw [hs1Eq]) (by rw [hs1Eq])
+                    (by rw [hs1Eq]) (by rw [hs1Eq]) (by rw [hs1Eq])
                 refine ⟨by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq],
                   by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq],
                   (fun he => by
                     obtain ⟨_, hmv1', hev1'⟩ := hEmptyPas he
-                    exact ⟨by rw [hs1Eq]; exact hev1', by rw [hs1Eq], by rw [hs1Eq],
+                    exact ⟨by rw [hs1Eq]; exact hev1', by rw [hs1Eq], by rw [hs1Eq], by rw [hs1Eq],
                       by rw [hs1Eq]; dsimp only; rw [hmv2Pd, hmv1']; dsimp only; rw [hAddPd]⟩),
                   (fun _ hc => by cases hc),
-                  (fun _ => ⟨htxSome, hcurNone, by rw [hs1Eq]; dsimp only; rw [hmv2Cur]; rfl⟩),
-                  ⟨rows, by rw [hs1Eq]; exact hroot, by rw [hs1Eq]; exact hok, by rw [hs1Eq]; exact hlw,
-                   by rw [hs1Eq]; exact hinst, by rw [hs1Eq]; exact hnt1 hnt, by rw [hs1Eq]; exact hE1Rows,
+                  (fun _ => ⟨htxSome, hcurNone, by rw [hs1Eq]; dsimp only; rw [hmv2Cur]; rfl,
+                    by
+                      rw [hs1Eq]; dsimp only
+                      exact hWinTransfer { mv2 with direct_imports := vDir }
+                        (by rw [hmv2Eq]) (by rw [hmv2Eq]) (by rw [hmv2Eq]) (by rw [hmv2Eq]) rfl⟩),
+                  ⟨rows, ctx, by rw [hs1Eq]; exact hroot, by rw [hs1Eq]; exact hok, by rw [hs1Eq]; exact hlw,
+                   by rw [hs1Eq]; exact hinst, by rw [hs1Eq]; exact hnt1 hnt,
+                   ⟨hEff.1, by rw [hs1Eq]; exact hEff.2.1, fun h0 => by rw [hs1Eq]; exact hEff.2.2 (by rw [hs1Eq] at h0; exact h0)⟩,
                    by rw [hs1Eq]; exact hlive, by rw [hs1Eq]; exact hgenLe,
-                   (by rw [hs1Eq]; dsimp only; exact fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap1]) inp.context s0).trans (hknOK o s0 hm)),
+                   by rw [hs1Eq]; exact hE1Rows,
+                   (by rw [hs1Eq]; dsimp only; exact fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap1]) ctx s0).trans (hknOK o s0 hm)),
                    ⟨(fun hc => by rw [hs1Eq] at hc; dsimp only at hc; rw [hmv2Cur] at hc; cases hc),
+                    (by rw [hs1Eq]; dsimp only; rw [hb5Spec.1 rfl]; exact .nil),
                     (fun orig horig => by rw [hs1Eq] at horig; dsimp only at horig; rw [hb5Spec.1 rfl] at horig; cases horig)⟩,
-                   (fun hc => by rw [hs1Eq] at hc; dsimp only at hc; rw [hmv2Cur] at hc; cases hc),
+                   hVrc1,
                    (by
                      have hFp1 : FingerprintsValidFor s1 inp.fingerprints := hFp.mono hFpa
                      have hfpEq : s1.fingerprints = inp.fingerprints := by rw [hs1Eq]
                      rwa [hfpEq]),
                    (by rw [hs1Eq]; exact hNoPb), hStore1, (by rw [hs1Eq]; exact hChkInv),
-                   hJobs1, (by rw [hs1Eq]; exact hJobsUniq), (by rw [hs1Eq]; exact hCov)⟩, hWA'⟩
+                   hJobs1, (by rw [hs1Eq]; exact hJobsUniq), (by rw [hs1Eq]; exact hCov)⟩,
+                  fun snaps hj => by rw [hs1Eq]; exact hJ1 snaps hj,
+                  fun {hE₀} _ hNoReset hWA => by
+                    have hctxC : ctx = inp.context := hEff.2.2 hNoReset
+                    subst hctxC
+                    have hW_eq : staticWorld s1.t s1.env s1.context s1.context.known =
+                        staticWorld inp.t inp.env inp.context inp.context.known := by
+                      rw [hs1Eq]; dsimp only
+                      exact staticWorld_eq_of_rows_eq hE hE1Rows hNm1 hK1 hMap1
+                    have hL_eq : T.toLogicalWorld s1 hE₀ = T.toLogicalWorld inp hE₀ := by
+                      unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hs1Eq]
+                    rw [hW_eq, hL_eq]; exact hWA⟩
               | true =>
                 have hPaNonEmpty : partial_axioms.val ≠ [] := fun he => by
                   obtain ⟨_, hmv1', _⟩ := hEmptyPas he
@@ -1802,44 +2101,76 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                   obtain ⟨_, _, hcd⟩ := bind_eq_ok hcd
                   obtain ⟨_, _, hcd⟩ := bind_eq_ok hcd
                   cases Result.ok_injective hcd; rfl
-                have hAllSafeRes : ∀ m d, rows1 m = some d → d.unsafe_ = false → d.«partial» = false →
-                    ∃ occ, T.base.B.resolve m = some occ := fun m d hr hu hp => by
-                  rcases hCov m d (hSB1 m d hr hu hp) hu hp with hres | ⟨job, hjm, _⟩
-                  · exact hres
-                  · rw [hJobsEmpty] at hjm; cases hjm
-                have hWA' : WorldAgreesC (staticWorld s2.t s2.env s2.context s2.context.known) T.base.g T.base.K
-                    (T.toLogicalWorld s2 hE₀) := by
-                  have hL : T.toLogicalWorld s2 hE₀ = T.toLogicalWorld inp hE₀ := by
-                    unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hs2Eq, hs1Eq]
-                  rw [hL, hs2Eq, hs1Eq]; dsimp only
-                  exact worldAgreesC_of_safe_decls_eq hE hE1 hNm1 hK1 hMap1 hSB1 hSF1 hAllSafeRes hWA
                 have hFpa : FingerprintsAgree inp s2 :=
-                  ⟨by rw [hs2Eq, hs1Eq]; exact ArenaExtends.refl _,
-                   by rw [hs2Eq, hs1Eq]; exact ArenaExtends.refl _,
-                   by rw [hs2Eq, hs1Eq]; dsimp only; rw [hNm1]; exact ArenaExtends.refl _,
-                   by rw [hs2Eq, hs1Eq]; dsimp only; rw [hK1]; exact ArenaExtends.refl _,
+                  ⟨fun _ _ hx => by rw [hs2Eq, hs1Eq]; exact hx,
+                   fun _ _ hx => by rw [hs2Eq, hs1Eq]; exact hx,
+                   fun _ _ hx => by
+                     rw [hs2Eq, hs1Eq]; dsimp only
+                     unfold env.Environment.name_key at hx ⊢
+                     rw [hK1]; exact hx,
                    fun q d hd => declaration_identity_mono hE (by rw [hs2Eq, hs1Eq]; exact hE1) hDom1
                      (by rw [hs2Eq, hs1Eq]; exact hmv2Dr) (by rw [hs2Eq, hs1Eq]; exact hmv2Ow)
                      (by rw [hs2Eq, hs1Eq]; exact hmv2Ba)
                      (fun i v hi => by rw [hs2Eq, hs1Eq]; dsimp only; rw [hmv2Id]; exact base_push_index_mono hIdPush hi) q d hd⟩
+                have hVrc2 : ViewRoutingCoherent s2 rows1 :=
+                  hVrcMv2 s2 rows1 (by rw [hs2Eq, hs1Eq]; exact hmv2Cur)
+                    (by rw [hs2Eq, hs1Eq]) (by rw [hs2Eq, hs1Eq]) (by rw [hs2Eq, hs1Eq])
+                    (by rw [hs2Eq, hs1Eq]) (by rw [hs2Eq, hs1Eq])
+                have hCov2 :
+                    if s2.transaction_failed = false then
+                      ∀ n d, rows1 n = some d → d.unsafe_ = false → d.«partial» = false →
+                        (∃ occ, T.base.B.resolve n = some occ) ∨ (∃ job ∈ s2.jobs.val, job.decl.name = n)
+                    else
+                      ∃ rows_clean : U32 → Option env.Decl,
+                        (∀ n d, rows_clean n = some d → rows1 n = some d) ∧
+                        (∀ n d, rows_clean n = some d → d.unsafe_ = false → d.«partial» = false →
+                          ∃ occ, T.base.B.resolve n = some occ) ∧
+                        (∀ n occ, T.base.B.resolve n = some occ →
+                          ∃ d, rows_clean n = some d ∧ d.unsafe_ = false ∧ d.«partial» = false) := by
+                  have htfEq : s2.transaction_failed = inp.transaction_failed := by rw [hs2Eq, hs1Eq]
+                  rw [htfEq]
+                  cases htf : inp.transaction_failed with
+                  | false =>
+                    simp only [htf, ↓reduceIte] at hCov ⊢
+                    intro n d hr hu hp
+                    rcases hCov n d (hSB1 n d hr hu hp) hu hp with hres | ⟨job, hjm, _⟩
+                    · exact .inl hres
+                    · rw [hJobsEmpty] at hjm; cases hjm
+                  | true =>
+                    simp only [htf, Bool.true_eq_false, ↓reduceIte] at hCov ⊢
+                    exact poisoned_cov_of_safe_eq hSF1 hCov
                 refine ⟨by rw [hs2Eq, hs1Eq], by rw [hs2Eq, hs1Eq], by rw [hs2Eq, hs1Eq],
                   by rw [hs2Eq, hs1Eq], by rw [hs2Eq, hs1Eq], by rw [hs2Eq, hs1Eq],
                   by rw [hs2Eq, hs1Eq], by rw [hs2Eq, hs1Eq], by rw [hs2Eq, hs1Eq],
                   by rw [hs2Eq, hs1Eq],
                   (fun he => (hPaNonEmpty he).elim),
                   (fun _ hc => by cases hc),
-                  (fun _ => ⟨htxSome, hcurNone, by rw [hs2Eq, hs1Eq]; dsimp only; rw [hmv2Cur]; rfl⟩),
-                  ⟨rows1, by rw [hs2Eq, hs1Eq]; exact hroot, by rw [hs2Eq, hs1Eq]; exact hok,
+                  (fun _ => ⟨htxSome, hcurNone, by rw [hs2Eq, hs1Eq]; dsimp only; rw [hmv2Cur]; rfl,
+                    by
+                      rw [hs2Eq, hs1Eq]; dsimp only
+                      exact hWinTransfer { mv2 with direct_imports := vDir }
+                        (by rw [hmv2Eq]) (by rw [hmv2Eq]) (by rw [hmv2Eq]) (by rw [hmv2Eq]) rfl⟩),
+                  ⟨rows1, ctx, by rw [hs2Eq, hs1Eq]; exact hroot, by rw [hs2Eq, hs1Eq]; exact hok,
                    by rw [hs2Eq, hs1Eq]; exact hlw, by rw [hs2Eq, hs1Eq]; exact hinst,
-                   by rw [hs2Eq, hs1Eq]; exact hnt1 hnt, by rw [hs2Eq, hs1Eq]; exact hE1,
+                   by rw [hs2Eq, hs1Eq]; exact hnt1 hnt,
+                   ⟨hEff.1, by rw [hs2Eq, hs1Eq]; exact hEff.2.1, fun h0 => by rw [hs2Eq, hs1Eq] at h0; cases h0⟩,
                    by rw [hs2Eq, hs1Eq]; exact hlive, by rw [hs2Eq, hs1Eq]; exact hgenLe,
-                   (by rw [hs2Eq, hs1Eq]; dsimp only; exact fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap1]) inp.context s0).trans (hknOK o s0 hm)),
+                   by rw [hs2Eq, hs1Eq]; exact hE1,
+                   (by rw [hs2Eq, hs1Eq]; dsimp only; exact fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMap1]) ctx s0).trans (hknOK o s0 hm)),
                    ⟨(fun hc => by rw [hs2Eq, hs1Eq] at hc; dsimp only at hc; rw [hmv2Cur] at hc; cases hc),
+                    (by rw [hs2Eq, hs1Eq]; dsimp only; rw [hmv2Pd, hpd1Added]; exact hPW1),
                     (fun orig horig => by
                       rw [hs2Eq, hs1Eq] at horig; dsimp only at horig; rw [hmv2Pd, hpd1Added] at horig
-                      obtain ⟨hpO, hRO, _, masked, hmR, hmN, hmU⟩ := hAdded1 orig horig
-                      exact ⟨hpO, by rw [hs2Eq, hs1Eq]; exact hRO, masked, hmR, hmN, hmU⟩)⟩,
-                   (fun hc => by rw [hs2Eq, hs1Eq] at hc; dsimp only at hc; rw [hmv2Cur] at hc; cases hc),
+                      obtain ⟨hpO, hRO, _, ⟨ow, howO, howNe, hincO⟩, masked, hmR, hmN, hmP, hmT, hmK, hmU, hmPa, hmId⟩ :=
+                        hAdded1 orig horig
+                      refine ⟨hpO, by rw [hs2Eq, hs1Eq]; exact hRO,
+                        ⟨val, ow, by rw [hs2Eq, hs1Eq]; exact hmv2Cur,
+                         by rw [hs2Eq, hs1Eq]; dsimp only; rw [hmv2Eq, hmv1Eq]; exact howO,
+                         howNe, by
+                           unfold parse.views.ModuleViews.includes at hincO ⊢
+                           rw [hs2Eq, hs1Eq]; dsimp only; rw [hmv2Eq, hmv1Eq]; exact hincO⟩,
+                        masked, hmR, hmN, hmP, hmT, hmK, hmU, hmPa, hmId⟩)⟩,
+                   hVrc2,
                    (by
                      have hFp1 : FingerprintsValidFor s2 inp.fingerprints := hFp.mono hFpa
                      have hfpEq : s2.fingerprints = inp.fingerprints := by rw [hs2Eq, hs1Eq]
@@ -1849,19 +2180,33 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                    (by rw [hs2Eq]; exact hChk1),
                    (fun job hj => by rw [hs2Eq, hs1Eq] at hj; rw [hJobsEmpty] at hj; cases hj),
                    (fun j1 hj1 => by rw [hs2Eq, hs1Eq] at hj1; rw [hJobsEmpty] at hj1; cases hj1),
-                   fun n d hr hu hp => .inl (hAllSafeRes n d hr hu hp)⟩, hWA'⟩
+                   hCov2⟩,
+                  fun snaps hj => by rw [hs2Eq, hs1Eq]; exact hJ1 snaps hj,
+                  fun {hE₀} hNotFail hNoReset hWA => by
+                    have hctxC : ctx = inp.context := hEff.2.2 hNoReset
+                    subst hctxC
+                    simp only [hNotFail, ↓reduceIte] at hCov
+                    have hAllSafeRes : ∀ m d, rows1 m = some d → d.unsafe_ = false → d.«partial» = false →
+                        ∃ occ, T.base.B.resolve m = some occ := fun m d hr hu hp => by
+                      rcases hCov m d (hSB1 m d hr hu hp) hu hp with hres | ⟨job, hjm, _⟩
+                      · exact hres
+                      · rw [hJobsEmpty] at hjm; cases hjm
+                    have hL : T.toLogicalWorld s2 hE₀ = T.toLogicalWorld inp hE₀ := by
+                      unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hs2Eq, hs1Eq]
+                    rw [hL, hs2Eq, hs1Eq]; dsimp only
+                    exact worldAgreesC_of_safe_decls_eq hE hE1 hNm1 hK1 hMap1 hSB1 hSF1 hAllSafeRes hWA⟩
             | Err e =>
               obtain ⟨⟨mv3, ev2⟩, hrest, h1⟩ := bind_eq_ok h1
               obtain ⟨mv4, hrem, h1⟩ := bind_eq_ok h1
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
               have hmv2Eq1 : mv2 = mv1 := hmv2Err e rfl
               subst mv2
-              obtain ⟨rows2, hmv3Eq, hpd3Empty, hNm2, hK2, hMap2, hInt2, hE2, hnt2,
+              obtain ⟨rows2, hmv3Eq, hpd3Empty, hNm2, hK2, hMap2, hInt2, hE2, hnt2, hJ2,
                 _, _, _, hOther2, hSet2⟩ :=
                 restore_partial_definitions_sound hArc hE1
                   (fun orig horig => by
                     rw [hpd1Added] at horig
-                    obtain ⟨hpO, hRO, _, masked, hmR, hmN, hmU⟩ := hAdded1 orig horig
+                    obtain ⟨hpO, hRO, _, _, masked, hmR, hmN, _, _, _, hmU, _, _⟩ := hAdded1 orig horig
                     exact ⟨hpO, hRO, masked, hmR, hmN, .inl hmU⟩) hrest
               -- Crucial: restoring all masked entries recovers `rows2 = rows` EXACTLY!
               have hRows2Eq : rows2 = rows := by
@@ -1875,9 +2220,9 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                 · rw [hOther2 m (fun orig horig heq => hex ⟨orig, by rwa [← hpd1Added], heq⟩)]
                   by_contra hne
                   exact hex (hDiff1 m hne)
-              have hE2Rows : EnvOK inp.t ev2 inp.context rows := by rwa [← hRows2Eq]
-              obtain ⟨hRemCur, hRemLoc, hRemPd, hRemOw, hRemBa, hRemDr⟩ := remove_last_module_views_frame hrem
-              obtain ⟨oPop, hIdPop⟩ := remove_last_module_identities_pop hrem
+              have hE2Rows : EnvOK inp.t ev2 ctx rows := by rwa [← hRows2Eq]
+              obtain ⟨hRemCur, hRemLoc, hRemMint, hRemCop, hRemPd, hRemOw, hRemBa, hRemDr,
+                _, ⟨oPop, hIdPop⟩⟩ := remove_last_module_views_frame hrem
               have hIdEq : mv4.identities = inp.views.identities := by
                 have h3 : mv3.identities = mv.identities := by rw [hmv3Eq, hmv1Eq]
                 have hPop' : storage.Base.pop mv.identities = Result.ok (oPop, mv4.identities) := by
@@ -1886,22 +2231,19 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
               have hNmEq : ev2.names = inp.env.names := hNm2.trans hNm1
               have hKEq : ev2.name_keys = inp.env.name_keys := hK2.trans hK1
               have hMapEq : ev2.name_map = inp.env.name_map := hMap2.trans hMap1
-              have hWA' : WorldAgreesC (staticWorld inp.t ev2 inp.context inp.context.known) T.base.g T.base.K
-                  (T.toLogicalWorld { inp with env := ev2, views := mv4 } hE₀) := by
-                have hW_eq : staticWorld inp.t ev2 inp.context inp.context.known =
-                    staticWorld inp.t inp.env inp.context inp.context.known :=
-                  staticWorld_eq_of_rows_eq hE hE2Rows hNmEq hKEq hMapEq
-                have hL_eq : T.toLogicalWorld { inp with env := ev2, views := mv4 } hE₀ =
-                    T.toLogicalWorld inp hE₀ := rfl
-                rw [hW_eq, hL_eq]; exact hWA
+              have hMv4Cur : mv4.current = none := by rw [hRemCur]
               have hMv4Loc : mv4.«local» = inp.views.«local» := by
                 rw [hRemLoc, hmv3Eq, hmv1Eq]; exact hAddLoc
+              have hMv4Mint : mv4.minted = inp.views.minted := by
+                rw [hRemMint, hmv3Eq, hmv1Eq]; exact hAddMint
               have hMv4PdEmpty : mv4.partial_definitions.val = [] := by
                 rw [hRemPd]; exact hpd3Empty
               have hFpa : FingerprintsAgree inp { inp with env := ev2, views := mv4 } :=
-                ⟨ArenaExtends.refl _, ArenaExtends.refl _,
-                 by dsimp only; rw [hNmEq]; exact ArenaExtends.refl _,
-                 by dsimp only; rw [hKEq]; exact ArenaExtends.refl _,
+                ⟨fun _ _ hx => hx, fun _ _ hx => hx,
+                 fun _ _ hx => by
+                   dsimp only
+                   unfold env.Environment.name_key at hx ⊢
+                   rw [hKEq]; exact hx,
                  fun q d hd => declaration_identity_mono hE hE2Rows (fun _ => rfl)
                    (by rw [hRemDr, hmv3Eq, hmv1Eq]; exact hAddDr)
                    (by rw [hRemOw, hmv3Eq, hmv1Eq]; exact hAddOw)
@@ -1947,77 +2289,140 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                     cases Result.ok_injective hloop
                     cases (Prod.mk.inj (Result.ok_injective hrest)).2
                     exact hev1'
-                  exact ⟨hev2Eq, rfl, rfl, hMv4PdEmpty.trans hPdEmpty0.symm⟩),
-                (fun _ _ => ⟨by rw [hRemCur, hcurNone], hMv4Loc⟩),
+                  exact ⟨hev2Eq, rfl, rfl, rfl, hMv4PdEmpty.trans hPdEmpty0.symm⟩),
+                (fun _ _ => ⟨hMv4Cur.trans hcurNone.symm, hMv4Loc⟩),
                 (fun hc => by cases hc),
-                ⟨rows, hroot, hok, hlw, hinst, hnt2 (hnt1 hnt), hE2Rows, hlive, hgenLe,
-                 (fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMapEq]) inp.context s0).trans (hknOK o s0 hm)),
-                 ⟨(fun _ => hMv4PdEmpty), (fun orig horig => by rw [hMv4PdEmpty] at horig; cases horig)⟩,
-                 (fun _ => by rw [hMv4Loc]; exact hVrc hcurNone),
-                 hFp.mono hFpa, hNoPb, hStore2, hChkInv, hJobs2, hJobsUniq, hCov⟩, hWA'⟩
+                ⟨rows, ctx, hroot, hok, hlw, hinst, hnt2 (hnt1 hnt), hEff, hlive, hgenLe, hE2Rows,
+                 (fun o s0 hm => (resolve_congr (fun _ => by unfold nameGet; rw [hMapEq]) ctx s0).trans (hknOK o s0 hm)),
+                 ⟨(fun _ => hMv4PdEmpty), (by rw [hMv4PdEmpty]; exact .nil),
+                  (fun orig horig => by rw [hMv4PdEmpty] at horig; cases horig)⟩,
+                 ⟨fun _ => ⟨by rw [hMv4Loc]; exact hLoc0, by rw [hMv4Mint]; exact hMint0,
+                    fun c => by rw [hMv4Mint]; exact hMintGet0 c⟩,
+                  fun hne => (hne hMv4Cur).elim⟩,
+                 hFp.mono hFpa, hNoPb, hStore2, hChkInv, hJobs2, hJobsUniq, hCov⟩,
+                fun snaps hj => hJ2 snaps (hJ1 snaps hj),
+                fun {hE₀} _ hNoReset hWA => by
+                  have hctxC : ctx = inp.context := hEff.2.2 hNoReset
+                  subst hctxC
+                  have hW_eq : staticWorld inp.t ev2 inp.context inp.context.known =
+                      staticWorld inp.t inp.env inp.context inp.context.known :=
+                    staticWorld_eq_of_rows_eq hE hE2Rows hNmEq hKEq hMapEq
+                  have hL_eq : T.toLogicalWorld { inp with env := ev2, views := mv4 } hE₀ =
+                      T.toLogicalWorld inp hE₀ := rfl
+                  rw [hW_eq, hL_eq]; exact hWA⟩
+
+/-- **View-Scoped `WorldAgreesC` Corollary for `enter_module_view` (Audit Item 1):**
+entering a module view whose visible slice is closed under `CRowEdge`, literal support, native
+builtins, and unshadowed fixed spellings produces a view-scoped `WorldAgreesC` on
+`viewScopedWorld inp' (staticWorld ...)` and `T.toScopedLogicalWorld inp' hE₀`, masking out every
+row owned by non-imported modules! -/
+theorem enter_module_view_scoped_worldAgreesC (hArc : ArcGetMutLaw)
+    {inp inp' : parse.Input} {module : U32} {nm : Str}
+    {imports : Slice U32} {partial_axioms : Slice (U32 × U32)}
+    {T : M4Target} {hE₀ : EnvWF T.base.E}
+    (hC : M4InputCoupled inp T)
+    (hNotFail : inp.transaction_failed = false)
+    (hNoReset : inp.context_reset = false)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
+      (T.toLogicalWorld inp hE₀))
+    (h : parse.views.Input.enter_module_view inp module nm imports partial_axioms = Result.ok (.Ok (), inp'))
+    (hEdgeVis : ∀ n m, ViewVisible inp' n →
+      CRowEdge (staticWorld inp'.t inp'.env inp'.context inp'.context.known) n m → ViewVisible inp' m)
+    (hProt : ∀ sp ∈ fixedSpellings, ∀ n d,
+      T.base.g.resolve sp = some n →
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d →
+      d.unsafe_ = false → d.partial_ = false →
+      ViewVisible inp' n → parse.views.Input.visible_constant inp' n = Result.ok n)
+    (hLitVis : ∀ sp,
+      sp ∈ [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false,
+            `Char, `Char.ofNat, `List.nil, `List.cons, `String, `String.ofList] →
+      ∀ n, T.base.g.resolve sp = some n → (T.base.B.support sp).isSome → ViewVisible inp' n) :
+    WorldAgreesC (viewScopedWorld inp' (staticWorld inp'.t inp'.env inp'.context inp'.context.known))
+      T.base.g (fun n => T.base.K n ∧ ViewVisible inp' n)
+      (T.toScopedLogicalWorld inp' hE₀) := by
+  have hWA' := (enter_module_view_coupled hArc hC h).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 hNotFail hNoReset hWA
+  exact worldAgreesC_view_scoped hWA' hEdgeVis hProt hLitVis
 
 /-- **Headline Theorem (`parse.views.Input.enter_module` Soundness):**
 refuses root inputs (`inp.root = true`) with `inp' = inp`, models `enter_module` honestly on both
 unpoisoned and poisoned inputs (`transaction_failed` unchanged), leaves `t`, `env`, `context`,
-`stores`, `checks`, and `jobs` completely unchanged, and preserves `M4InputCoupled`, `WorldAgreesC`,
-and `EnvJournaled`. -/
+`stores`, `checks`, and `jobs` completely unchanged, proves `SelectWinner` routing on `.Ok ()`,
+and preserves `M4InputCoupled` and `EnvJournaled` unconditionally (and `WorldAgreesC` when
+unpoisoned and non-reset). -/
 theorem enter_module_coupled (hArc : ArcGetMutLaw)
     {inp inp' : parse.Input} {module : U32} {nm : Str} {imports : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {T : M4Target} {hE₀ : EnvWF T.base.E}
+    {T : M4Target}
     (hC : M4InputCoupled inp T)
-    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp hE₀))
     (h : parse.views.Input.enter_module inp module nm imports = Result.ok (r, inp')) :
     (inp.root = true → (∃ e, r = .Err e) ∧ inp' = inp) ∧
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.context = inp.context ∧
+    inp'.context_reset = inp.context_reset ∧
     inp'.root = inp.root ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
     inp'.jobs = inp.jobs ∧ inp'.transaction = inp.transaction ∧
     inp'.transaction_failed = inp.transaction_failed ∧ inp'.root_view = inp.root_view ∧
-    (r = .Ok () → inp.root = false ∧ inp.transaction.isSome = true ∧ inp.views.current = none ∧ inp'.views.current.isSome = true) ∧
+    (r = .Ok () →
+      inp.root = false ∧ inp.transaction.isSome = true ∧ inp.views.current = none ∧
+      inp'.views.current.isSome = true ∧
+      ∀ d c, mapGetU32 inp'.views.«local» d = Result.ok (some c) →
+        c ≠ d ∧ SelectWinner inp'.views inp'.t inp'.env d c) ∧
     M4InputCoupled inp' T ∧
-    WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp' hE₀) ∧
-    (∀ hist, EnvJournaled inp.env hist → EnvJournaled inp'.env hist) := by
+    (∀ hist, EnvJournaled inp.env hist → EnvJournaled inp'.env hist) ∧
+    (∀ {hE₀ : EnvWF T.base.E},
+      inp.transaction_failed = false →
+      inp.context_reset = false →
+      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp hE₀) →
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp' hE₀)) := by
   unfold parse.views.Input.enter_module at h
   by_cases hrt : inp.root = true
   · simp only [hrt, ↓reduceIte] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨fun _ => ⟨⟨_, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      (fun hc => by cases hc), hC, hWA, fun _ hj => hj⟩
+    exact ⟨fun _ => ⟨⟨_, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
   · have hrtF : inp.root = false := by cases hc : inp.root <;> simp_all
     simp only [hrtF, Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
     have hempty : (Array.to_slice (Std.Array.empty (U32 × U32))).val = [] := rfl
-    obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, hrv, hNoPart, _, hOk, hC', hWA'⟩ :=
-      enter_module_view_coupled hArc hC hWA h
-    obtain ⟨hev, hst, hchk, _⟩ := hNoPart hempty
-    exact ⟨(fun hc => by rw [hrtF] at hc; cases hc), ht, hev, hctx, hroot, hst, hchk, hjb, htx, htf, hrv,
-      fun hr => ⟨hrtF, hOk hr⟩, hC', hWA', fun _ hj => by rw [hev]; exact hj⟩
+    obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, hrv, hNoPart, _, hOk, hC', hJ', hWA'⟩ :=
+      enter_module_view_coupled hArc hC h
+    obtain ⟨hev, hst, hchk, hcr, _⟩ := hNoPart hempty
+    exact ⟨(fun hc => by rw [hrtF] at hc; cases hc), ht, hev, hctx, hcr, hroot, hst, hchk, hjb, htx, htf, hrv,
+      fun hr => ⟨hrtF, hOk hr⟩, hC', hJ', hWA'⟩
 
 /-- **Headline Theorem (`parse.views.Input.enter_root_view` Soundness):**
 refuses non-root (`inp.root = false`) or poisoned (`inp.transaction_failed = true`) inputs with
-`inp' = inp`, activates root view (`inp'.root_view = some module`) and partial-axiom mask on
-`.Ok ()`, and preserves `M4InputCoupled` and `WorldAgreesC` on BOTH `.Ok ()` and `.Err e`. -/
+`inp' = inp`, activates root view (`inp'.root_view = some module`), `SelectWinner` routing, and
+partial-axiom mask on `.Ok ()`, and preserves `M4InputCoupled` and **`EnvJournaled`**
+unconditionally on BOTH `.Ok ()` and `.Err e` (even when `partial_axioms ≠ []`! Audit Item 3.1),
+plus `WorldAgreesC` when unpoisoned and non-reset. -/
 theorem enter_root_view_coupled (hArc : ArcGetMutLaw)
     {inp inp' : parse.Input} {module : U32} {nm : Str}
     {imports : Slice U32} {partial_axioms : Slice (U32 × U32)}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    {T : M4Target} {hE₀ : EnvWF T.base.E}
+    {T : M4Target}
     (hC : M4InputCoupled inp T)
-    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp hE₀))
     (h : parse.views.Input.enter_root_view inp module nm imports partial_axioms = Result.ok (r, inp')) :
     (inp.root = false → (∃ e, r = .Err e) ∧ inp' = inp) ∧
     (inp.transaction_failed = true → (∃ e, r = .Err e) ∧ inp' = inp) ∧
     inp'.t = inp.t ∧ inp'.context = inp.context ∧ inp'.root = inp.root ∧
     inp'.jobs = inp.jobs ∧ inp'.transaction = inp.transaction ∧
     inp'.transaction_failed = inp.transaction_failed ∧
-    (r = .Ok () → inp.root = true ∧ inp.transaction_failed = false ∧ inp.transaction.isSome = true ∧
-      inp.views.current = none ∧ inp'.views.current.isSome = true ∧ inp'.root_view = some module) ∧
+    (r = .Ok () →
+      inp.root = true ∧ inp.transaction_failed = false ∧ inp.transaction.isSome = true ∧
+      inp.views.current = none ∧ inp'.views.current.isSome = true ∧ inp'.root_view = some module ∧
+      ∀ d c, mapGetU32 inp'.views.«local» d = Result.ok (some c) →
+        c ≠ d ∧ SelectWinner inp'.views inp'.t inp'.env d c) ∧
     M4InputCoupled inp' T ∧
-    WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
-      (T.toLogicalWorld inp' hE₀) := by
+    (∀ hist, EnvJournaled inp.env hist → EnvJournaled inp'.env hist) ∧
+    (∀ {hE₀ : EnvWF T.base.E},
+      inp.transaction_failed = false →
+      inp.context_reset = false →
+      WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp hE₀) →
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) T.base.g T.base.K
+        (T.toLogicalWorld inp' hE₀)) := by
   unfold parse.views.Input.enter_root_view at h
   obtain ⟨rdy, hrdy, h⟩ := bind_eq_ok h
   have hrdySpec : (inp.transaction_failed = true → ∃ e, rdy = .Err e) ∧
@@ -2037,7 +2442,7 @@ theorem enter_root_view_coupled (hArc : ArcGetMutLaw)
   | Err e =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨fun _ => ⟨⟨e, rfl⟩, rfl⟩, fun _ => ⟨⟨e, rfl⟩, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl,
-      (fun hc => by cases hc), hC, hWA⟩
+      (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
   | Ok _ =>
     have htfF : inp.transaction_failed = false := hrdySpec.2 rfl
     cases hrt : inp.root with
@@ -2046,7 +2451,7 @@ theorem enter_root_view_coupled (hArc : ArcGetMutLaw)
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨fun _ => ⟨⟨_, rfl⟩, rfl⟩, (fun hc => by rw [htfF] at hc; cases hc),
-        rfl, rfl, hrt, rfl, rfl, rfl, (fun hc => by cases hc), hC, hWA⟩
+        rfl, rfl, hrt, rfl, rfl, rfl, (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
     | true =>
       simp only [hrt, ↓reduceIte] at h
       obtain ⟨o, _, h⟩ := bind_eq_ok h
@@ -2054,38 +2459,39 @@ theorem enter_root_view_coupled (hArc : ArcGetMutLaw)
       · obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨(fun hc => by cases hc), (fun hc => by rw [htfF] at hc; cases hc),
-          rfl, rfl, hrt, rfl, rfl, rfl, (fun hc => by cases hc), hC, hWA⟩
+          rfl, rfl, hrt, rfl, rfl, rfl, (fun hc => by cases hc), hC, fun _ hj => hj, fun _ _ hWA => hWA⟩
       · obtain ⟨⟨r1, s1⟩, hemv, h⟩ := bind_eq_ok h
-        obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, _, _, _, hOk, hC1, hWA1⟩ :=
-          enter_module_view_coupled hArc hC hWA hemv
+        obtain ⟨ht, hctx, _, hroot, htx, htf, _, hjb, _, _, _, _, hOk, hC1, hJ1, hWA1⟩ :=
+          enter_module_view_coupled hArc hC hemv
         cases r1 with
         | Err e =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨(fun hc => by cases hc), (fun hc => by rw [htfF] at hc; cases hc),
-            ht, hctx, hroot.trans hrt, hjb, htx, htf, (fun hc => by cases hc), hC1, hWA1⟩
+            ht, hctx, hroot.trans hrt, hjb, htx, htf, (fun hc => by cases hc), hC1, hJ1, hWA1⟩
         | Ok _ =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hC' : M4InputCoupled { s1 with root_view := some module } T :=
-            m4_coupled_reframe hC1 rfl rfl rfl rfl rfl rfl rfl rfl
-              (fun hf => hf.mono ⟨ArenaExtends.refl _, ArenaExtends.refl _, ArenaExtends.refl _,
-                ArenaExtends.refl _, fun _ _ hd => hd⟩) rfl rfl rfl rfl
-          have hWA' : WorldAgreesC
-              (staticWorld s1.t s1.env s1.context s1.context.known) T.base.g T.base.K
-              (T.toLogicalWorld { s1 with root_view := some module } hE₀) := hWA1
+            m4_coupled_reframe hC1 rfl rfl rfl rfl rfl id rfl rfl rfl rfl rfl rfl
+              (fun _ hv => hv) (fun _ _ _ _ _ ho hi => ⟨ho, hi⟩)
+              (fun hf => hf.mono (FingerprintsAgree.refl s1)) rfl rfl rfl rfl
           exact ⟨(fun hc => by cases hc), (fun hc => by rw [htfF] at hc; cases hc),
             ht, hctx, hroot.trans hrt, hjb, htx, htf,
-            fun _ => ⟨rfl, htfF, (hOk rfl).1, (hOk rfl).2.1, (hOk rfl).2.2, rfl⟩,
-            hC', hWA'⟩
+            fun _ => ⟨rfl, htfF, (hOk rfl).1, (hOk rfl).2.1, (hOk rfl).2.2.1, rfl, (hOk rfl).2.2.2⟩,
+            hC', hJ1, fun hnf hnr hWA => hWA1 hnf hnr hWA⟩
 
 #print axioms replace_view_declaration_envOK
+#print axioms replace_view_declaration_journaled
 #print axioms nativeMatch_of_safe_decls
 #print axioms worldAgreesC_of_safe_decls_eq
 #print axioms select_partial_axioms_empty
 #print axioms select_partial_axioms_sound
 #print axioms restore_partial_definitions_sound
 #print axioms input_restore_partial_definitions_coupled
+#print axioms select_sound
 #print axioms select_all_views_frame
+#print axioms select_all_viewRoutingCoherent
 #print axioms enter_module_view_coupled
+#print axioms enter_module_view_scoped_worldAgreesC
 #print axioms enter_module_coupled
 #print axioms enter_root_view_coupled
 
