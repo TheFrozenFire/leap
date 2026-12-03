@@ -20844,6 +20844,467 @@ impl Obj<IrAlt> {
 /// `Lean.IR.DeclInfo`, represented as its one relevant field.
 pub type IrDeclInfo = Opt<Name>;
 
+/// `Lean.JsonNumber`
+pub enum JsonNumber {}
+
+impl Shape for JsonNumber {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Any>(o, 0); todo.push::<Nat>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.JsonNumber: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, JsonNumber> {
+    /// `mantissa : Int`
+    #[inline(always)]
+    pub fn mantissa(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `exponent : Nat`
+    #[inline(always)]
+    pub fn exponent(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<JsonNumber> {
+    /// `Lean.JsonNumber.mk`
+    pub fn new(mantissa: Obj<Any>, exponent: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [mantissa.erase(), exponent.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.JsonNumber.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct JsonNumberMut(Obj<JsonNumber>);
+
+impl JsonNumberMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, JsonNumber> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<JsonNumber> { self.0 }
+    /// `mantissa : Int`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_mantissa(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `mantissa : Int`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_mantissa(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `mantissa : Int`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_mantissa<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_mantissa(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `exponent : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_exponent(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `exponent : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_exponent(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `exponent : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_exponent<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_exponent(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<JsonNumber> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> JsonNumberMut { JsonNumberMut(self.unshared_obj()) }
+}
+
+/// `Lean.Json`
+pub enum Json {}
+
+impl Shape for Json {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Heap { tag: 1, objs: 0, size } if size >= 9 => { Ok(()) }
+            Ctor::Heap { tag: 2, objs: 1, size } if size >= 16 => { todo.push::<JsonNumber>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 3, objs: 1, size } if size >= 16 => { todo.push::<Str>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 4, objs: 1, size } if size >= 16 => { todo.push::<Array<Json>>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 5, objs: 1, size } if size >= 16 => { todo.push::<TreeImpl<Str, Json>>(o, 0); Ok(()) }
+            c => Err(format!("a Lean.Json: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Json` by its constructor.
+pub enum JsonView<'a> {
+    Null,
+    Bool(JsonBool<'a>),
+    Num(JsonNum<'a>),
+    Str(JsonStr<'a>),
+    Arr(JsonArr<'a>),
+    Obj(JsonObj<'a>),
+}
+
+impl<'a> Clone for JsonView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for JsonView<'a> {}
+
+/// A `Lean.Json.bool`.
+pub struct JsonBool<'a>(Ref<'a, Json>);
+
+impl<'a> Clone for JsonBool<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for JsonBool<'a> {}
+
+impl<'a> JsonBool<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Json> { self.0 }
+    /// `b : Bool`
+    #[inline(always)]
+    pub fn b(self) -> bool { unsafe { self.0.scalar_at(1, 0, 0, 0) } }
+}
+
+/// A `Lean.Json.num`.
+pub struct JsonNum<'a>(Ref<'a, Json>);
+
+impl<'a> Clone for JsonNum<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for JsonNum<'a> {}
+
+impl<'a> JsonNum<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Json> { self.0 }
+    /// `n : Lean.JsonNumber`
+    #[inline(always)]
+    pub fn n(self) -> Ref<'a, JsonNumber> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+/// A `Lean.Json.str`.
+pub struct JsonStr<'a>(Ref<'a, Json>);
+
+impl<'a> Clone for JsonStr<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for JsonStr<'a> {}
+
+impl<'a> JsonStr<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Json> { self.0 }
+    /// `s : String`
+    #[inline(always)]
+    pub fn s(self) -> Ref<'a, Str> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+/// A `Lean.Json.arr`.
+pub struct JsonArr<'a>(Ref<'a, Json>);
+
+impl<'a> Clone for JsonArr<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for JsonArr<'a> {}
+
+impl<'a> JsonArr<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Json> { self.0 }
+    /// `elems : Array Lean.Json`
+    #[inline(always)]
+    pub fn elems(self) -> Ref<'a, Array<Json>> { unsafe { self.0.obj_field(4, 1, 0) } }
+}
+
+/// A `Lean.Json.obj`.
+pub struct JsonObj<'a>(Ref<'a, Json>);
+
+impl<'a> Clone for JsonObj<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for JsonObj<'a> {}
+
+impl<'a> JsonObj<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Json> { self.0 }
+    /// `kv_pairs : Std.TreeMap.Raw String Lean.Json String.instOrd.compare`
+    #[inline(always)]
+    pub fn kv_pairs(self) -> Ref<'a, TreeImpl<Str, Json>> { unsafe { self.0.obj_field(5, 1, 0) } }
+}
+
+impl<'a> Ref<'a, Json> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> JsonView<'a> {
+        match self.obj_tag() {
+            0 => JsonView::Null,
+            1 => JsonView::Bool(JsonBool(self)),
+            2 => JsonView::Num(JsonNum(self)),
+            3 => JsonView::Str(JsonStr(self)),
+            4 => JsonView::Arr(JsonArr(self)),
+            5 => JsonView::Obj(JsonObj(self)),
+            t => unreachable!("a Lean.Json of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<Json> {
+    /// `Lean.Json.null`
+    pub fn null() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.Json.bool`
+    pub fn bool(b: bool) -> Self {
+        let mut o = Obj::ctor::<0>(1, [], 1);
+        o.set_scalar_field(0, 0, b);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Json.num`
+    pub fn num_(n: Obj<JsonNumber>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [n.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Json.str`
+    pub fn str_(s: Obj<Str>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [s.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Json.arr`
+    pub fn arr(elems: Obj<Array<Json>>) -> Self {
+        let mut o = Obj::ctor::<1>(4, [elems.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Json.obj`
+    pub fn obj(kv_pairs: Obj<TreeImpl<Str, Json>>) -> Self {
+        let mut o = Obj::ctor::<1>(5, [kv_pairs.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Json`, owned and exclusive, by its constructor.
+pub enum JsonMut {
+    Null,
+    Bool(JsonBoolMut),
+    Num(JsonNumMut),
+    Str(JsonStrMut),
+    Arr(JsonArrMut),
+    Obj(JsonObjMut),
+}
+
+/// A `Lean.Json.bool`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct JsonBoolMut(Obj<Json>);
+
+impl JsonBoolMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Json> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Json> { self.0 }
+    #[inline(always)]
+    pub fn set_b(&mut self, v: bool) { unsafe { self.0.set_scalar_at(0, 0, v) } }
+}
+
+/// A `Lean.Json.num`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct JsonNumMut(Obj<Json>);
+
+impl JsonNumMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Json> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Json> { self.0 }
+    /// `n : Lean.JsonNumber`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_n(&mut self, v: Obj<JsonNumber>) -> Obj<JsonNumber> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `n : Lean.JsonNumber`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_n(&mut self, f: impl FnOnce(Obj<JsonNumber>) -> Obj<JsonNumber>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `n : Lean.JsonNumber`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_n<E>(mut self, f: impl FnOnce(Obj<JsonNumber>) -> Result<Obj<JsonNumber>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_n(&mut self, v: Obj<JsonNumber>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Json.str`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct JsonStrMut(Obj<Json>);
+
+impl JsonStrMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Json> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Json> { self.0 }
+    /// `s : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_s(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `s : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_s(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `s : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_s<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_s(&mut self, v: Obj<Str>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Json.arr`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct JsonArrMut(Obj<Json>);
+
+impl JsonArrMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Json> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Json> { self.0 }
+    /// `elems : Array Lean.Json`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_elems(&mut self, v: Obj<Array<Json>>) -> Obj<Array<Json>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `elems : Array Lean.Json`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_elems(&mut self, f: impl FnOnce(Obj<Array<Json>>) -> Obj<Array<Json>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `elems : Array Lean.Json`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_elems<E>(mut self, f: impl FnOnce(Obj<Array<Json>>) -> Result<Obj<Array<Json>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_elems(&mut self, v: Obj<Array<Json>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Json.obj`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct JsonObjMut(Obj<Json>);
+
+impl JsonObjMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Json> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Json> { self.0 }
+    /// `kv_pairs : Std.TreeMap.Raw String Lean.Json String.instOrd.compare`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_kv_pairs(&mut self, v: Obj<TreeImpl<Str, Json>>) -> Obj<TreeImpl<Str, Json>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `kv_pairs : Std.TreeMap.Raw String Lean.Json String.instOrd.compare`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_kv_pairs(&mut self, f: impl FnOnce(Obj<TreeImpl<Str, Json>>) -> Obj<TreeImpl<Str, Json>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `kv_pairs : Std.TreeMap.Raw String Lean.Json String.instOrd.compare`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_kv_pairs<E>(mut self, f: impl FnOnce(Obj<TreeImpl<Str, Json>>) -> Result<Obj<TreeImpl<Str, Json>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_kv_pairs(&mut self, v: Obj<TreeImpl<Str, Json>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<Json> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> JsonMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); JsonMut::Null }
+            1 => JsonMut::Bool(JsonBoolMut(self.unshared_obj())),
+            2 => JsonMut::Num(JsonNumMut(self.unshared_obj())),
+            3 => JsonMut::Str(JsonStrMut(self.unshared_obj())),
+            4 => JsonMut::Arr(JsonArrMut(self.unshared_obj())),
+            5 => JsonMut::Obj(JsonObjMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Json of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Meta.SimpCongrTheorem`
+pub enum MetaSimpCongrTheorem {}
+
+impl Shape for MetaSimpCongrTheorem {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 4, size } if size >= 40 => { todo.push::<Name>(o, 0); todo.push::<Name>(o, 1); todo.push::<Array<Nat>>(o, 2); todo.push::<Nat>(o, 3); Ok(()) }
+            c => Err(format!("a Lean.Meta.SimpCongrTheorem: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSimpCongrTheorem> {
+    /// `theorem_name : Lean.Name`
+    #[inline(always)]
+    pub fn theorem_name(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `fun_name : Lean.Name`
+    #[inline(always)]
+    pub fn fun_name(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `hypotheses_pos : Array Nat`
+    #[inline(always)]
+    pub fn hypotheses_pos(self) -> Ref<'a, Array<Nat>> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `priority : Nat`
+    #[inline(always)]
+    pub fn priority(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<MetaSimpCongrTheorem> {
+    /// `Lean.Meta.SimpCongrTheorem.mk`
+    pub fn new(theorem_name: Obj<Name>, fun_name: Obj<Name>, hypotheses_pos: Obj<Array<Nat>>, priority: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [theorem_name.erase(), fun_name.erase(), hypotheses_pos.erase(), priority.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.SimpCongrTheorem.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSimpCongrTheoremMut(Obj<MetaSimpCongrTheorem>);
+
+impl MetaSimpCongrTheoremMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSimpCongrTheorem> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSimpCongrTheorem> { self.0 }
+    /// `theorem_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_theorem_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `theorem_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_theorem_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `theorem_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_theorem_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_theorem_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `fun_name : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_fun_name(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `fun_name : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_fun_name(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `fun_name : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_fun_name<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_fun_name(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `hypotheses_pos : Array Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_hypotheses_pos(&mut self, v: Obj<Array<Nat>>) -> Obj<Array<Nat>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `hypotheses_pos : Array Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_hypotheses_pos(&mut self, f: impl FnOnce(Obj<Array<Nat>>) -> Obj<Array<Nat>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `hypotheses_pos : Array Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_hypotheses_pos<E>(mut self, f: impl FnOnce(Obj<Array<Nat>>) -> Result<Obj<Array<Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_hypotheses_pos(&mut self, v: Obj<Array<Nat>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `priority : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_priority(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `priority : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_priority(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `priority : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_priority<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_priority(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(3, v.erase()) } }
+}
+
+impl Obj<MetaSimpCongrTheorem> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSimpCongrTheoremMut { MetaSimpCongrTheoremMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -21136,4 +21597,12 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.IR.LitVal.str", cidx: 1, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.IR.Alt.ctor", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.IR.Alt.default", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.JsonNumber.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Json.null", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Json.bool", cidx: 1, size: 0, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Json.num", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Json.str", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Json.arr", cidx: 4, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Json.obj", cidx: 5, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.SimpCongrTheorem.mk", cidx: 0, size: 4, usize: 0, ssize: 0 },
 ];
