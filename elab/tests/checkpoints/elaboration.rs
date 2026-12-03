@@ -525,3 +525,11 @@ fn let_rec_do_block_uses_parameters() {
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
     assert!(!messages.contains("is not explicitly referenced"), "{messages}");
 }
+
+#[test]
+fn let_rec_do_variants_probe() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/let_rec_do_variants.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
+    std::fs::write("/tmp/leap-infotrees.txt", &messages).unwrap();
+    eprintln!("messages: {:?}", messages.lines().filter(|l| l.contains("warning") || l.contains("alias ") || l.contains("body at")).collect::<Vec<_>>());
+}
