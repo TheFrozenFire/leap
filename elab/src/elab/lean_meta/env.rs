@@ -4841,6 +4841,21 @@ fn exts_version(exts: O) -> R<usize> {
     }
 }
 
+/// Whether environments `env0` and `env` (both borrowed) may read different states for one of the extensions
+/// `indices`, as the overlay compares states, without building any: when neither has one of its own that the other
+/// does not share, both read the imported state. Lean's own states and a realization's states count as different.
+pub(super) fn extension_states_differ<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O, indices: &[usize]) -> R<bool> {
+    let (exts0, exts) = (env_exts(env0)?, env_exts(env)?);
+    if lean_states(exts0) || lean_states(exts) { return Ok(true); }
+    let (v0, v) = (exts_version(exts0)?, exts_version(exts)?);
+    if v == v0 { return Ok(false); }
+    if (v | v0) & (1 << 63) != 0 { return Ok(true); }
+    // A version holds the states set in it; one it does not hold, it reads from the module's live states (version 0).
+    let at = |rt: &Rt<H<C>>, version: usize, index: usize| realize::version_state(rt, version, index)
+        .or_else(|| rt.host.exts.base.get(&index).map(|state| state.0));
+    Ok(indices.iter().any(|&i| at(rt, v, i) != at(rt, v0, i)))
+}
+
 /// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, State, usize)>> {
