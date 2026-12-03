@@ -209,8 +209,8 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
     (hE' : EnvOK ck.en.t ev' synthetic.Context.LIVE rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
     (hnames : ArenaExtends ck.en.env.names ev'.names)
     (hkn : nbe.Known.new ev' synthetic.Context.LIVE = ok ck.en.known)
-    (hauth : ∀ n, native.authorized ck.en.t ck.en.env ck.en.context n = ok true →
-      native.authorized ck.en.t ev' synthetic.Context.LIVE n = ok true)
+    (hauth : ∀ n, NativeMatch ck.en.t ck.en.env ck.en.context n →
+      NativeMatch ck.en.t ev' synthetic.Context.LIVE n)
     (hNR : AuthorizedNatReserved)
     (h : check.Checker.continuing ck.en.t ev' synthetic.Context.LIVE ck.en.s params unsafe_ ck.en.locals
       ck.en.local_binders = ok ck2) :
@@ -264,8 +264,8 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
     (hE : EnvOK t ev synthetic.Context.LIVE rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
     (hxN : ArenaExtends M.t.scope.nodes t.scope.nodes) (hxL : ArenaExtends M.t.u.levels t.u.levels)
     (hnames : ArenaExtends M.env.names ev.names) (hkn : nbe.Known.new ev synthetic.Context.LIVE = ok M.known)
-    (hauth : ∀ n, native.authorized M.t M.env M.context n = ok true →
-      native.authorized t ev synthetic.Context.LIVE n = ok true)
+    (hauth : ∀ n, NativeMatch M.t M.env M.context n →
+      NativeMatch t ev synthetic.Context.LIVE n)
     (hNR : AuthorizedNatReserved) :
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows' ck.en ∧
       WorldExtends (engineWorld M) (engineWorld ck.en) ∧ StoreInv (engineWorld ck.en) G' ck.en.s ev ∧

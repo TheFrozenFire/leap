@@ -488,8 +488,8 @@ def RecursorNamesFrame : Prop :=
       EnvOK t' inp'.env synthetic.Context.LIVE rs' →
       ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
-      native.authorized t inp.env synthetic.Context.LIVE m = ok true →
-      native.authorized t' inp'.env synthetic.Context.LIVE m = ok true
+      NativeMatch t inp.env synthetic.Context.LIVE m →
+      NativeMatch t' inp'.env synthetic.Context.LIVE m
 
 /-- A recursor name: an interned name whose text is not reserved. -/
 def RecGood (ev : env.Environment) (rn : U32) : Prop :=
@@ -550,8 +550,8 @@ def RecursorNamesAuthFrame : Prop :=
       EnvOK t' inp'.env synthetic.Context.LIVE rs' →
       ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
-      native.authorized t inp.env synthetic.Context.LIVE m = ok true →
-      native.authorized t' inp'.env synthetic.Context.LIVE m = ok true
+      NativeMatch t inp.env synthetic.Context.LIVE m →
+      NativeMatch t' inp'.env synthetic.Context.LIVE m
 
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/
@@ -587,7 +587,7 @@ theorem recursor_names_world (hRN : RecursorNamesFrame) {rows : U32 → Option e
     hE.table (by rw [hev]; exact hE'.table) (fun _ _ h => h) hE.namesWF (by rw [hev]; exact hE'.namesWF)
     (by rw [hev]; exact hnx) rfl
     (fun n ha => by
-      change native.authorized en.t inp.env en.context n = ok true at ha
+      change NativeMatch en.t inp.env en.context n at ha
       rw [ht, hctx] at ha
       rw [ht, hev, hctx]
       exact hauth _ _ _ _ n hok hlw hE hE' (ArenaExtends.refl _) (ArenaExtends.refl _) (fun _ _ h => h) ha)
@@ -680,7 +680,7 @@ theorem terms_grow_world (hF : NativeAuthorizedFrame) {rows : U32 → Option env
     (by rw [hev]; exact hE'.table) (fun _ _ h => h) (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hE'.namesWF)
     (ArenaExtends.refl _) rfl
     (fun n ha => by
-      change native.authorized t en.env en.context n = ok true at ha
+      change NativeMatch t en.env en.context n at ha
       rw [ht, hev, hctx]
       rw [hev, hctx] at ha
       rw [hF t t' ev synthetic.Context.LIVE rows n hok hlw hE hxN hxL]

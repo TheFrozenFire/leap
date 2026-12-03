@@ -83,7 +83,7 @@ theorem engineWorld_decl_env {M F : nbe.Engine} (henv : F.env = M.env) :
 
 /-- Native arithmetic authorization answering yes on `M`'s term store still does on `F`'s. -/
 def NativeAuthorizedPersists (M F : nbe.Engine) : Prop :=
-  ∀ n, native.authorized M.t M.env M.context n = ok true → native.authorized F.t F.env F.context n = ok true
+  ∀ n, NativeMatch M.t M.env M.context n → NativeMatch F.t F.env F.context n
 
 /-- The world of an engine whose term arenas extend `M`'s, over the same environment and known
 constants, extends the world of `M`. -/
@@ -159,7 +159,12 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
   natOpMatch vw n s op hvw hname hop := by
     rw [view_eq hvw] at hname
     exact hwF.natOpMatch (engineView F) n s op rfl (by rw [view_name_env (show (engineView F).env = (engineView M).env from henv)]; exact hname) hop
-  nativeAuthorized n op hop h := hwF.nativeAuthorized n op hop (hauth n h)
+  nativeAuthorized n op hop h := by
+    refine ⟨?_, hauth n (NativeMatch.of_authorized h)⟩
+    simp only [engineWorld] at hop
+    split at hop
+    · rename_i hex; exact hex
+    · cases hop
   authorizedNatReserved := hwF.authorizedNatReserved
   stringSchemaSupported hs W₀ hX := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw hs W₀
     ((engineWorld_extends hxN hxL henv hkn hauth).trans hX)

@@ -29,8 +29,8 @@ def AuthorizedMono : Prop :=
     (∀ m d, rs m = some d → rs' m = some d) →
     NamesGrow ev ev' → NamesKeep ev ev' → NewCells ev ev' → ArenaExtends ev.name_keys ev'.name_keys →
     (∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a)) →
-    native.authorized t ev synthetic.Context.LIVE n = ok true →
-    native.authorized t' ev' synthetic.Context.LIVE n = ok true
+    NativeMatch t ev synthetic.Context.LIVE n →
+    NativeMatch t' ev' synthetic.Context.LIVE n
 
 /-- Equal name tables grow trivially. -/
 theorem names_eq_steps {ev ev' : env.Environment} (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
@@ -406,8 +406,8 @@ theorem fresh_universe_ok (hauth : AuthorizedMono) {ev ev' : env.Environment} {p
       EnvOK t' ev' synthetic.Context.LIVE rs' →
       ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
-      native.authorized t ev synthetic.Context.LIVE m = ok true →
-      native.authorized t' ev' synthetic.Context.LIVE m = ok true := by
+      NativeMatch t ev synthetic.Context.LIVE m →
+      NativeMatch t' ev' synthetic.Context.LIVE m := by
   unfold inductive.fresh_universe at h
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
   have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0

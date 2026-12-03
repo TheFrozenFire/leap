@@ -838,7 +838,7 @@ theorem NameTablesOK.agree {ev ev' : env.Environment} (h : NameTablesOK ev) (hE 
     obtain ⟨d, hd, hc⟩ := hdisp i k hi hk
     exact ⟨d, by rw [keyDisplay_agree hwN hwN' hE.2.2.2.2.2.2.1]; exact hd, by rw [hcN]; exact hc⟩
 
-/-- `native.authorized` gives the same answers over in-memory term stores with the same cells and an
+/-- The same names match a reference package over in-memory term stores with the same cells and an
 agreeing environment without a checking cache. -/
 def AuthorizedAgrees : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
@@ -849,7 +849,28 @@ def AuthorizedAgrees : Prop :=
     ev'.checking_cache = none → ev.checking_cache = none →
     InMemoryArenaWF ev.names → InMemoryArenaWF ev'.names →
     InMemoryArenaWF ev.name_keys → InMemoryArenaWF ev'.name_keys →
-    native.authorized t' ev' ctx n = native.authorized t ev ctx n
+    (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n)
+
+theorem authorizedAgrees : AuthorizedAgrees := by
+  intro t t' ev ev' ctx n _ _ _ _ hcN _ hcL hE _ _ hwN hwN' hwK hwK'
+  have hcM := arenaCell_agree hwN hwN' hE.2.2.2.2.2.2.1
+  have hcK := arenaCell_agree hwK hwK' hE.2.2.2.2.2.2.2
+  have hget : ∀ q, nameGet ev' q = nameGet ev q := nameGet_agree hE
+  constructor
+  · exact NativeMatch.mono (arenaExtends_of_cells fun k => (congrFun hcN k).symm)
+      (arenaExtends_of_cells fun k => (congrFun hcL k).symm)
+      (IndexExtends.of_extends (arenaExtends_of_cells fun k => (congrFun hcK k).symm))
+      (IndexExtends.of_extends (arenaExtends_of_cells fun k => (congrFun hcM k).symm))
+      (fun text m h => (resolve_congr hget ctx text).symm.trans h)
+      (fun m d h => (lookupDeclInMap_agree hE m).symm.trans h)
+  · exact NativeMatch.mono (arenaExtends_of_cells fun k => congrFun hcN k)
+      (arenaExtends_of_cells fun k => congrFun hcL k)
+      (IndexExtends.of_extends (arenaExtends_of_cells fun k => congrFun hcK k))
+      (IndexExtends.of_extends (arenaExtends_of_cells fun k => congrFun hcM k))
+      (fun text m h => (resolve_congr hget ctx text).trans h)
+      (fun m d h => (lookupDeclInMap_agree hE m).trans h)
+
+#print axioms authorizedAgrees
 
 theorem declRead_iff (x : Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))) (d : env.Decl) :
     (do
@@ -887,7 +908,7 @@ theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔
   rfl
 
 /-- Terms with the same node and level cells and an agreeing environment without a checking cache
-read the same world, given that `native.authorized` agrees. -/
+read the same world, given that the names matching a reference package agree. -/
 theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
@@ -900,7 +921,7 @@ theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' :
     (hwK : InMemoryArenaWF ev.name_keys) (hwK' : InMemoryArenaWF ev'.name_keys) :
     staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
   have hidx := arena_index_agree hwN hwN' hE.2.2.2.2.2.2.1
-  have hauth : ∀ n, native.authorized t' ev' ctx n = native.authorized t ev ctx n :=
+  have hauth : ∀ n, (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n) :=
     fun n => hAA t t' ev ev' ctx n hok hok' hlw hlw' hcN hcM hcL hE hc' hc hwN hwN' hwK hwK'
   have hrows' := hrows.agree hE (.inl hc')
   have hdecl : ∀ n d, env.Environment.get ev' n = Result.ok (.Ok d) ↔
@@ -947,7 +968,7 @@ theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' :
   case e_authorized =>
     funext n
     refine propext (and_congr (exists_congr fun op => exists_congr fun s => and_congr_left'
-      ⟨fun h => ?_, fun h => ?_⟩) (by rw [hauth n]))
+      ⟨fun h => ?_, fun h => ?_⟩) (hauth n))
     · obtain ⟨a, ha, h1⟩ := bind_eq_ok h
       obtain ⟨i, hi, h2⟩ := bind_eq_ok h1
       obtain ⟨a1, ha1, h3⟩ := bind_eq_ok h2

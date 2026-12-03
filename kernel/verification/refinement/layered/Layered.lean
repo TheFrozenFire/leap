@@ -34,7 +34,9 @@ import Layered.Check.M2EnvJournaled
 import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
 import Layered.Check.NameScoping
+import Layered.Check.NativeAuthorization
 import Layered.Check.NativeFrame
+import Layered.Check.NativeMatches
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonDeps
 import Layered.Check.NdjsonFastLine

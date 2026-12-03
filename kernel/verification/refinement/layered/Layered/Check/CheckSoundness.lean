@@ -274,7 +274,7 @@ noncomputable def staticWorld (t : term.Terms) (ev : env.Environment) (ctx : syn
         let i ← lift (UScalar.cast .Usize n)
         let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i
         Result.ok (alloc.sync.Arc.deref a1)) = Result.ok s ∧ nbe.nat_op s = Result.ok (some op)) ∧
-      native.authorized t ev ctx n = Result.ok true }
+      NativeMatch t ev ctx n }
 
 theorem engineWorld_eq_staticWorld {en : nbe.Engine} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}

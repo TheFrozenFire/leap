@@ -52,7 +52,7 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   knownDecl := engineWorld_knownDecl hE.table hK
   natOpMatch := engineWorld_natOp
   nativeAuthorized := fun n op hop h => by
-    refine ⟨?_, h⟩
+    refine ⟨?_, NativeMatch.of_authorized h⟩
     simp only [engineWorld] at hop
     split at hop
     · rename_i hex; exact hex

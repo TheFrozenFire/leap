@@ -5,6 +5,7 @@ import Layered.Check.QuotientDeclareSound
 import Layered.Check.InternName
 import Layered.Check.ValidateAll
 import Layered.Check.EnvOKSteps
+import Layered.Check.NativeAuthorization
 import Layered.Check.Scoping
 import Layered.Terms.Abstract
 import LeapRefinement.Models.Host
@@ -3962,7 +3963,23 @@ def NativeAuthorizedEnvFrame : Prop :=
     (∀ k, arenaCell t1.u.levels k = arenaCell t0.u.levels k) →
     (∀ k, arenaCell ev1.names k = arenaCell ev0.names k) →
     (∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) →
-    native.authorized t1 ev1 ctx n = native.authorized t0 ev0 ctx n
+    (NativeMatch t1 ev1 ctx n ↔ NativeMatch t0 ev0 ctx n)
+
+theorem nativeAuthorizedEnvFrame : NativeAuthorizedEnvFrame := by
+  intro t0 t1 ev0 ev1 ctx rows n hlive hE0 hE1 hcn hcl hcnE hckE
+  have hdecl : ∀ m, Leap.EndStatement.lookupDeclInMap ev1.decls m = Leap.EndStatement.lookupDeclInMap ev0.decls m := fun m =>
+    (hE1.table.map m).trans (hE0.table.map m).symm
+  constructor
+  · exact NativeMatch.mono (arenaExtends_of_cells fun k => (hcn k).symm)
+      (arenaExtends_of_cells fun k => (hcl k).symm)
+      (IndexExtends.of_extends (arenaExtends_of_cells fun k => (hckE k).symm))
+      (IndexExtends.of_extends (arenaExtends_of_cells fun k => (hcnE k).symm))
+      (fun text m h => (resolve_dead ev1 ev0 ctx text hlive).trans h) (fun m d h => (hdecl m).symm.trans h)
+  · exact NativeMatch.mono (arenaExtends_of_cells hcn) (arenaExtends_of_cells hcl)
+      (IndexExtends.of_extends (arenaExtends_of_cells hckE)) (IndexExtends.of_extends (arenaExtends_of_cells hcnE))
+      (fun text m h => (resolve_dead ev0 ev1 ctx text hlive).trans h) (fun m d h => (hdecl m).trans h)
+
+#print axioms nativeAuthorizedEnvFrame
 
 private theorem staticWorld_congr_env_cells (hFEnv : NativeAuthorizedEnvFrame)
     {t0 t1 : term.Terms} {ev0 ev1 : env.Environment} {ctx : synthetic.Context}
@@ -8540,8 +8557,8 @@ private theorem worldExtends_staticWorld_dead
     (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
     (hxNm : ArenaExtends ev₀.names ev₁.names)
     (hSub : ∀ n d, rows₀ n = some d → rows₁ n = some d)
-    (hAuthMono : ∀ n, native.authorized t₀ ev₀ ctx n = Result.ok true →
-      native.authorized t₁ ev₁ ctx n = Result.ok true) :
+    (hAuthMono : ∀ n, NativeMatch t₀ ev₀ ctx n →
+      NativeMatch t₁ ev₁ ctx n) :
     WorldExtends (staticWorld t₀ ev₀ ctx ctx.known) (staticWorld t₁ ev₁ ctx ctx.known) := by
   have hLvlEvalMono : ∀ l u, LvlEval (arenaCell t₀.u.levels) l u → LvlEval (arenaCell t₁.u.levels) l u := by
     intro l u hl
@@ -8665,8 +8682,8 @@ private theorem storePool_extend_rows
     (hJobsStep : ∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨ j.context = inp'.context)
     (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
       ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-      ∀ n, native.authorized inp.t inp.env ctx n = Result.ok true →
-        native.authorized inp'.t inp'.env ctx n = Result.ok true)
+      ∀ n, NativeMatch inp.t inp.env ctx n →
+        NativeMatch inp'.t inp'.env ctx n)
     (hPool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) :
     ∀ s ∈ inp'.stores.val, StorePoolEntryOK inp' rows' s := by
   intro s hs
@@ -9345,8 +9362,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (staticWorld inp.t inp.env inp.context inp.context.known).authorized m)
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-        ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
-          native.authorized inp'.t inp'.env ctx m = Result.ok true) :
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m) :
       M1EntryStep (inp, T) (inp', T)
   | numName {inp inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint} {T : M1Target}
       (hFEnv : NativeAuthorizedEnvFrame)
@@ -9355,8 +9372,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (staticWorld inp.t inp.env inp.context inp.context.known).authorized m)
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-        ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
-          native.authorized inp'.t inp'.env ctx m = Result.ok true) :
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m) :
       M1EntryStep (inp, T) (inp', T)
   | level {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32} {T : M1Target}
       (hF : NativeAuthorizedFrame)
@@ -9426,8 +9443,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         NativeResult (staticWorld inp.t inp.env inp.context inp.context.known) op x y r)
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-        ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
-          native.authorized inp'.t inp'.env ctx m = Result.ok true) :
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m) :
       M1EntryStep (inp, T) (inp', { T with g := g₁ })
   | flushEmpty {inp inp' : parse.Input} {T : M1Target}
       (hF : NativeAuthorizedFrame) (hFEnv : NativeAuthorizedEnvFrame)
@@ -9493,8 +9510,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
       (hRust : declaration.Input.declare inp (.Quotient sig .«Type») = Result.ok (.Ok (), inp'))
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-        ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
-          native.authorized inp'.t inp'.env ctx m = Result.ok true)
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m)
       (ηeq : Head T₀.ζ (.inductive Eq.sig))
       (hEqBlock : (T₀.E.get ηeq).block = Eq.block)
       (hndNew : sig.params.val.Nodup)
@@ -9627,8 +9644,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
       (hRust : declaration.Input.declare inp (.Quotient sig kind) = Result.ok (.Ok (), inp'))
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-        ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
-          native.authorized inp'.t inp'.env ctx m = Result.ok true)
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m)
       (η : Head T₀.ζ .quot) (rcNew : RoleCoord (ζ := T₀.ζ))
       (hqRole : ∀ s, (declaration.QuotientKind.as_str kind = Result.ok (toStr s) →
         (s = "type" → rcNew = .quotTy η) ∧ (s = "ctor" → rcNew = .quotMk η) ∧
@@ -9771,8 +9788,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
       (hRust : declaration.Input.declare inp (.Inductive block) = Result.ok (.Ok (), inp'))
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
-        ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
-          native.authorized inp'.t inp'.env ctx m = Result.ok true)
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m)
       (gLive0 gLive1 g₁ : GenContextC) (KLive0 KLive1 K₁ : U32 → Prop)
       (ι : IndSig) (I : Inductive T₀.ζ ι)
       (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)

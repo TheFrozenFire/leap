@@ -25,7 +25,7 @@ def AuthorizedEnvCongr : Prop :=
   ∀ (t : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
     ev'.decls = ev.decls → ev'.checking_cache = ev.checking_cache → ev'.names = ev.names →
     ev'.name_map = ev.name_map → ev'.name_keys = ev.name_keys → ev'.name_intern = ev.name_intern →
-    native.authorized t ev' ctx n = native.authorized t ev ctx n
+    (NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n)
 
 /-- The nested pass of `generate_nested` on a block it finds nested occurrences in
 (`inductive.rs:2120-2170`, `2886-2905`): on a safe block whose formers and constructors are closed and
@@ -108,10 +108,10 @@ theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev
     (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
     staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
   have hget : ∀ n, env.Environment.get ev' n = env.Environment.get ev n := env_get_congr hc hd hn
-  have hauth : ∀ n, native.authorized t ev' ctx n = native.authorized t ev ctx n :=
+  have hauth : ∀ n, (NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n) :=
     fun n => hAC t ev ev' ctx n hd hc hn hm hk hi
   have hg : env.Environment.get ev' = env.Environment.get ev := funext hget
-  have ha : native.authorized t ev' ctx = native.authorized t ev ctx := funext hauth
+  have ha : NativeMatch t ev' ctx = NativeMatch t ev ctx := funext fun n => propext (hauth n)
   have hnm : env.Environment.impl.names ev' = env.Environment.impl.names ev := by
     unfold env.Environment.impl.names; rw [hn]
   unfold staticWorld

@@ -13,8 +13,9 @@ term store and environment invariants, the node and metadata overlays, and the f
 arithmetic. A term store write that only extends the arenas keeps `OuterOK`, and carries `Inv` from
 the engine's world to the world of the written engine.
 
-`native::authorized` reads declarations through the term store. `NativeAuthorizedFrame` states that
-its answer is the same on every term store whose arenas extend one the environment lives in.
+A name is natively authorized when it matches a reference package, which reads declarations through
+the term store. `NativeAuthorizedFrame` states that the names that match are the same on every term
+store whose arenas extend one the environment lives in.
 -/
 
 set_option autoImplicit false
@@ -24,13 +25,13 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-/-- `native::authorized` answers the same on a term store whose arenas extend one the environment's
-declarations live in. -/
+/-- The same names match a reference package on a term store whose arenas extend one the
+environment's declarations live in. -/
 def NativeAuthorizedFrame : Prop :=
   ∀ (t t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (rows : U32 → Option env.Decl)
     (n : U32), StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev ctx rows →
     ArenaExtends t.scope.nodes t'.scope.nodes → ArenaExtends t.u.levels t'.u.levels →
-    native.authorized t' ev ctx n = native.authorized t ev ctx n
+    (NativeMatch t' ev ctx n ↔ NativeMatch t ev ctx n)
 
 /-- What the world of an engine needs to match it. -/
 structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop where
@@ -86,7 +87,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
   have hiff := hF.authorized_iff (en' := { en with t := t', locals := lv, local_binders := lb }) ho hxN hxL
     rfl rfl
   have hauth : NativeAuthorizedPersists en { en with t := t', locals := lv, local_binders := lb } :=
-    fun n h => (hF en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).trans h
+    fun n h => (hF en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).mpr h
   have hX : WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) :=
     engineWorld_extends hxN hxL rfl rfl hauth
   have ho' : OuterOK rows { en with t := t', locals := lv, local_binders := lb } :=

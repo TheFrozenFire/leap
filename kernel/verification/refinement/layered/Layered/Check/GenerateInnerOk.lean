@@ -505,8 +505,8 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
     (hxN7 : ArenaExtends ck5.en.t.scope.nodes t7.scope.nodes) (hxL7 : ArenaExtends ck5.en.t.u.levels t7.u.levels)
     (hnames7 : ArenaExtends ck5.en.env.names e.names)
     (hkn7 : nbe.Known.new e synthetic.Context.LIVE = ok ck5.en.known)
-    (hauth7 : ∀ n, native.authorized ck5.en.t ck5.en.env ck5.en.context n = ok true →
-      native.authorized t7 e synthetic.Context.LIVE n = ok true)
+    (hauth7 : ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n →
+      NativeMatch t7 e synthetic.Context.LIVE n)
     (hws : check.Checker.with_safety t7 e synthetic.Context.LIVE ck5.en.s v1 unsafe_ = ok ck7) :
     ∃ (G7 : Ghost) (Δ7 : Ctx), Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧ OuterOK rows2 ck7.en ∧
       WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧ StoreInv (engineWorld ck7.en) G7 ck7.en.s e ∧
@@ -1135,8 +1135,8 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)) ∧
       ArenaExtends input2.env.names e.names ∧
       nbe.Known.new e synthetic.Context.LIVE = nbe.Known.new input2.env synthetic.Context.LIVE ∧ NameTablesOK e ∧
-      (∀ n, native.authorized ck5.en.t ck5.en.env ck5.en.context n = ok true →
-        native.authorized t7 e synthetic.Context.LIVE n = ok true) ∧
+      (∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n →
+        NativeMatch t7 e synthetic.Context.LIVE n) ∧
       (val2 = true → elim = 0#u32 ∧ recps = i1.d.params) ∧
       (val2 = false → ∃ n, arenaCell t7.u.levels elim.val = some (level_ast.Univ.Param n) ∧
         recps.val = n :: i1.d.params.val ∧ n ∉ i1.d.params.val) ∧

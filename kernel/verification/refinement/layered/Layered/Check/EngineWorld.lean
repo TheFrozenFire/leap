@@ -5,8 +5,9 @@ import Layered.Check.Instantiate
 
 `engineWorld en` reads every component of the physical world off the engine: nodes and source
 levels from its term arena, levels by evaluation, declarations and names from its environment, and
-the native gate from `native::authorized`. The fields of `WorldMatches` that depend only on the
-engine and its term store hold for it outright.
+the native gate from the embedded reference packages: a name is authorized when it matches one of
+them, as every name `native::authorized` accepts does. The fields of `WorldMatches` that depend only
+on the engine and its term store hold for it outright.
 -/
 
 set_option autoImplicit false
@@ -28,6 +29,27 @@ theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = ok v
 /-- The physical record of a declaration. -/
 def declInfo (d : env.Decl) : DeclInfo := ⟨d.params.val, d.ty, d.kind, d.unsafe_, d.«partial»⟩
 
+/-- `n` names a declaration matching one of the reference packages `native::authorized` tries (`native.rs:353-358`). -/
+def NativeMatch (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (n : U32) : Prop :=
+  ∃ (i : Usize) (r : native.Reference), i.val < 3 ∧ native.reference i = ok r ∧
+    native.matches r t ev ctx n = ok true
+
+theorem NativeMatch.of_authorized {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {n : U32}
+    (h : native.authorized t ev ctx n = ok true) : NativeMatch t ev ctx n := by
+  unfold native.authorized at h
+  obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  rcases b1 with _ | _
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
+    obtain ⟨b0, hb0, h⟩ := bind_eq_ok h
+    rcases b0 with _ | _
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+      exact ⟨2#usize, r2, by decide, hr2, h⟩
+    · exact ⟨0#usize, r0, by decide, hr0, hb0⟩
+  · exact ⟨1#usize, r1, by decide, hr1, hb1⟩
+
 /-- The world read off an engine. -/
 noncomputable def engineWorld (en : nbe.Engine) : World := by
   classical exact
@@ -40,7 +62,7 @@ noncomputable def engineWorld (en : nbe.Engine) : World := by
     natOp := fun n => if h : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op)
       then some h.choose else none
     authorized := fun n => (∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op)) ∧
-      native.authorized en.t en.env en.context n = ok true }
+      NativeMatch en.t en.env en.context n }
 
 variable {en : nbe.Engine}
 
