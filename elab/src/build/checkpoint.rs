@@ -700,14 +700,15 @@ impl<'a> Zygote<'a> {
         }
     }
 
-    /// Fork the zygote's kernel worker, which holds the dependencies and the modules it installed, for lane `lane`'s
-    /// next process: the abstract socket the forked worker listens on and its pid; none when the build has no kernel.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, u32)> {
+    /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
+    /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
+    /// kernel.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
         let kernel = self.cx.e.m.kernel.as_mut()?;
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let pid = kernel.fork(&name).unwrap_or_else(|e| panic!("fork a kernel worker for lane {lane}: {e}"));
-        Some((name, pid))
+        let session = kernel.fork(&name).unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        Some((name, session))
     }
 
     /// Whether every module of the build is published.

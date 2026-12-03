@@ -287,27 +287,21 @@ struct Watch {
     stopped: bool,
     /// The kernel's OOM kills when it was forked.
     oom_before: Option<u64>,
-    /// The pid of the kernel worker the zygote's forked for it, whose time counts with the lane's, and a pidfd of it,
-    /// which signals that worker and never a process that reuses its pid once it has ended.
-    kernel: Option<u32>,
-    kernel_fd: Option<std::os::fd::OwnedFd>,
+    /// The kernel session the zygote's kernel opened for it, whose time counts with the lane's.
+    kernel: Option<crate::kernel::worker::EndpointId>,
 }
 
 impl Watch {
-    /// End the lane's kernel worker: one whose lane ended before connecting to it would wait for that connection
-    /// forever, and keep the worker it was forked from from ending.
-    fn kill_kernel(&mut self) {
-        if let Some(fd) = self.kernel_fd.take() {
-            unsafe { libc::syscall(libc::SYS_pidfd_send_signal, std::os::fd::AsRawFd::as_raw_fd(&fd), libc::SIGKILL,
-                std::ptr::null::<libc::siginfo_t>(), 0) };
-        }
+    /// End the lane's kernel session: its running check is cancelled, and one whose lane ended before connecting to
+    /// it would wait for that connection forever and keep its kernel process from retiring.
+    fn kill_kernel(&self) {
+        if let Some(kernel) = &self.kernel { kernel.cancel(); }
     }
-}
 
-/// A pidfd of process `pid`, if it still runs.
-fn pidfd(pid: u32) -> Option<std::os::fd::OwnedFd> {
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-    (fd >= 0).then(|| unsafe { std::os::fd::FromRawFd::from_raw_fd(fd as std::os::fd::RawFd) })
+    /// The CPU time of the lane's kernel session.
+    fn kernel_cpu(&self) -> Duration {
+        self.kernel.map_or(Duration::ZERO, |kernel| Duration::from_nanos(kernel.cpu_times().iter().sum()))
+    }
 }
 
 /// A lane process's exit status after the module it built: the zygote forks the lane again for its next one.
@@ -367,7 +361,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
     // In the lane: its index; in the parent: none, with the lane running.
-    let fork = |i: usize, kernel: Option<(String, u32)>, failures: &Failures,
+    let fork = |i: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, (usize, std::os::fd::OwnedFd)>, watch: &mut Watch| -> Option<usize> {
         // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
         // stack thread, `crate::stack::run`) to end and holds no lock meanwhile, and the event loop of Lean's tasks,
@@ -379,8 +373,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         let work = &works[i];
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
-        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), kernel_fd: kernel.as_ref().and_then(|k| pidfd(k.1)),
-            ..Watch::default() };
+        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
         super::memory::collapse_heap();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
@@ -453,9 +446,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             for (&pid, &(i, _)) in &running {
                 let active = fs::read(works[i].join("active.json")).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
                 let w = &mut watch[i];
-                let cpu = tree_cpu(pid as u32) + w.kernel.map_or(Duration::ZERO, tree_cpu);
+                let cpu = tree_cpu(pid as u32) + w.kernel_cpu();
                 if active != w.position || cpu < w.since {
-                    // A process of the tree that exits takes its time out of the sum.
+                    // A process of the tree or a checking thread of the session that exits takes its time out of the sum.
                     w.position = active;
                     w.since = cpu;
                 } else if !w.stopped && cpu - w.since >= MODULE_CPU_LIMIT {
