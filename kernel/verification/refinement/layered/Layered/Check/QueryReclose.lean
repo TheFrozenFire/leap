@@ -195,11 +195,6 @@ theorem opened_vars_small {nodes : Nat → Option expr_ast.Node} {xs ids : List 
   simp at this
   omega
 
-/-- A decoded handle has a node. -/
-theorem rawTermDenotes_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
-    (h : RawTermDenotes nodes e r) : ∃ nd, nodes e.val = some nd := by
-  cases h <;> exact ⟨_, by assumption⟩
-
 theorem closeStack_app (f a : RawTerm) : ∀ (clos : List U32) (D : Nat),
     closeStack (.app f a) clos D = .app (closeStack f clos D) (closeStack a clos D)
   | [], _ => rfl

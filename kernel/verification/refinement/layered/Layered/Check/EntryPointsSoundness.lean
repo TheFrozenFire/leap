@@ -8024,6 +8024,8 @@ theorem inductive_declare_entry_sound
                            (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
                        let rowsFinal := dsMeta.foldl
                          (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows4
+                       (DepClosed inp → DepClosed inp1 ∧ inp1.recording_deps = inp.recording_deps ∧
+                         (inp.recording_deps = false → inp1.dep_graph.owner = inp.dep_graph.owner)) ∧
                        List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
                        StoreOK inp1.t.u.levels inp1.t.scope ∧ LevelArenaWF inp1.t.u.levels ∧ InstOK inp1.t ∧
                        NameTablesOK inp1.env ∧
@@ -11642,7 +11644,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hNamesMap hGenProv
       obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
         hInv7, hWExt7, hCk7T, hCk7Prov, hRecDecl, hSrNames, hSrUniv, hSrK, hSrMinLen, hDeclOut, hkEq, hbt, hbf,
-        dsMeta, hMetaRow,
+        dsMeta, _, hMetaRow,
         hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, _, _, hELive1, _, _, hFinal⟩ :=
         hMeta7
       have hAdmit4 := hAdmit3 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is dsMeta

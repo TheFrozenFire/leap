@@ -82,20 +82,6 @@ theorem storeInv_of_opaque_rows {t t' : term.Terms} {ev ev' : env.Environment} {
 def omittedNames (generated : List env.Decl) (recs : List inductive.Rec) : List U32 :=
   (generated.map (·.name)).filter (fun n => recs.all (·.d.name != n))
 
-theorem foldl_update_isSome {α : Type} (key : α → U32) (val : α → env.Decl) {R : U32 → Option env.Decl}
-    (ds : List α) {n : U32} (h : ∃ d, R n = some d) :
-    ∃ d, ds.foldl (fun (r : U32 → Option env.Decl) (x : α) => Function.update r (key x) (some (val x))) R n = some d := by
-  induction ds generalizing R with
-  | nil => exact h
-  | cons x xs ih =>
-    refine ih ?_
-    beta_reduce
-    by_cases hx : n = key x
-    · subst hx
-      exact ⟨val x, by simp⟩
-    · rw [Function.update_of_ne hx]
-      exact h
-
 /-- The end of a block with supplied recursors (`inductive.rs:593-602`): once the omitted recursors are
 removed and the metadata rows written, `validate_all` checks the dependencies of every name of the block
 against an environment that lacks the omitted names, so no type and no rule right-hand side of a block row
