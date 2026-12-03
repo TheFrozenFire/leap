@@ -1063,7 +1063,7 @@ def CleanOutputs (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop)
   | .projFields _ _ _ _ _ _ R => CleanVal W₀ S_new F_ok R
   | .checkValue .. => True
 
-private theorem piAvoids_mask_world_eq {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop}
+theorem piAvoids_mask_world_eq {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop}
     (hn : W₀.node = W.node) {v : CVal} (h : PiAvoids W v) :
     PiAvoids W₀ (maskVal W₀ S_new F_ok v) := by
   cases v <;> simp [PiAvoids, maskVal] at h ⊢

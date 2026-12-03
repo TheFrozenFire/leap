@@ -290,4 +290,261 @@ theorem rigidPi_skip {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {Δ 
 
 #print axioms rigidPi_skip
 
+/-- The application spine of a node: the head `h` applied to `args`, outermost argument last. -/
+inductive NodeSpine (node : U32 → Option expr_ast.Node) (h : U32) : U32 → List U32 → Prop
+  | head : (∀ f a, node h ≠ some (.App f a)) → NodeSpine node h h List.nil
+  | app {e f a : U32} {args : List U32} : node e = some (.App f a) → NodeSpine node h f args →
+      NodeSpine node h e (args ++ [a])
+
+theorem NodeSpine.not_lam {node : U32 → Option expr_ast.Node} {e h : U32} {args : List U32}
+    (hs : NodeSpine node h e args) (hh : ∀ d b, node h ≠ some (.Lam d b)) :
+    ∀ d b, node e ≠ some (.Lam d b) := by
+  cases hs with
+  | head _ => exact hh
+  | app hnd _ => intro d b hl; rw [hnd] at hl; cases hl
+
+/-- A type `H` applied step by step through Π types to the arguments `xs`, with result type `R`. -/
+inductive PiApps {ζ : Sigs} {ℓ n : Nat} (E : Env ζ) (Γ : Metalean.Ctx ζ ℓ 0 n) (H : Expr ζ ℓ n) :
+    List (Expr ζ ℓ n) → Expr ζ ℓ n → Prop
+  | nil : PiApps E Γ H List.nil H
+  | snoc {xs : List (Expr ζ ℓ n)} {R D R' a : Expr ζ ℓ n} {B : Expr ζ ℓ (n + 1)} :
+      PiApps E Γ H xs R → (E[Γ] ⊢ R ≡ .forallE D B typ) → (E[Γ] ⊢ a : D) →
+      (E[Γ] ⊢ B.inst a ≡ R' typ) → PiApps E Γ H (xs ++ [a]) R'
+
+private theorem forall₂_snoc {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β} {a : α} {b : β}
+    (h : List.Forall₂ R l₁ l₂) (hab : R a b) : List.Forall₂ R (l₁ ++ [a]) (l₂ ++ [b]) := by
+  induction h with
+  | nil => exact .cons hab .nil
+  | cons hxy _ ih => exact .cons hxy ih
+
+private theorem avoids_app_left' {W : World} {e f a : U32} {i : Nat}
+    (hnd : W.node e = some (.App f a)) (h : Avoids W e i) : Avoids W f i := by
+  cases h with
+  | app h1 hf _ => rw [hnd] at h1; cases h1; exact hf
+  | _ => simp_all
+
+private theorem avoids_app_right' {W : World} {e f a : U32} {i : Nat}
+    (hnd : W.node e = some (.App f a)) (h : Avoids W e i) : Avoids W a i := by
+  cases h with
+  | app h1 _ ha => rw [hnd] at h1; cases h1; exact ha
+  | _ => simp_all
+
+/-- An application spine of an inference in the world `W` whose arguments are clean: every certificate past
+the head strengthens into the world `W₀` with `S` masked, and given the head's type `H`, each argument reads
+in the frame and the spine's type is `H` applied to the arguments through its Π types. -/
+theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g : GenContextC} {Δ Δ₀ : Ctx}
+    (hSub : WorldSubClosed W₀ W S) (hKnown : KnownClean W₀ S) (hLocSub : LocalsSubClosed W₀ S F Δ₀ Δ)
+    (hkm : GenKnownMatch W₀ g) (hu : Δ₀.unsafe_ = false) (L : LogicalWorld)
+    (hL : WorldAgreesC W₀ g (fun c => S c = false) L) (hLps : L.ps = Δ₀.params) (hLu : L.unsafe_ = false)
+    (hCtx : ∀ c, CCtxNames W₀.node Δ₀ c → S c = false)
+    {n len kd : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
+    (sub : Subst L.ζ L.ps.length len n)
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hρ : RigidDomBelow ρ.rigid kd) (hloc : LocalsOK W₀ L Γ ρ Δ₀.locals) (hfm : FreeMapAgrees ρ.loc φ sub)
+    {h : U32} (hhL : ∀ d b, W.node h ≠ some (.Lam d b)) (H : Expr L.ζ L.ps.length n)
+    (hHead : ∀ σ' τ₀, Derives W Δ (.infer .full σ' h τ₀) →
+      CleanVal W₀ S F τ₀ ∧ (maskVal W₀ S F τ₀).Below kd ∧ RepC W₀ L Γ ρ (maskVal W₀ S F τ₀) H ∧
+        ∃ u, L.E[Γ] ⊢ H : .sort u) :
+    ∀ {e : U32} {args : List U32}, NodeSpine W.node h e args →
+    ∀ {σ : CEnv} {τ : CVal}, Derives W Δ (.infer .full σ e τ) → σ.Below kd → σ.noSubst = true →
+      CleanEnvFor W₀ S F e σ → (∀ a ∈ args, CleanTerm W₀ S F a) →
+      CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
+      ∃ (xs' : List (Expr L.ζ L.ps.length len)) (R : Expr L.ζ L.ps.length n),
+        List.Forall₂ (fun a a' => ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a a' ∧
+          ∀ a₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a a₂ →
+            ∃ T, L.E[Γ] ⊢ a'.subst sub ≡ a₂.subst sub : T) args xs' ∧
+        PiApps L.E Γ H (xs'.map (·.subst sub)) R ∧
+        CleanVal W₀ S F τ ∧ (maskVal W₀ S F τ).Below kd ∧ RepC W₀ L Γ ρ (maskVal W₀ S F τ) R ∧
+        ∃ u, L.E[Γ] ⊢ R : .sort u := by
+  intro e args hs
+  induction hs with
+  | head _ =>
+    intro σ τ hInf _ _ _ _ _
+    obtain ⟨cτ, hτB, hτRep, hH⟩ := hHead σ τ hInf
+    exact ⟨[], H, .nil, .nil, cτ, hτB, hτRep, hH⟩
+  | @app e f a fargs hnd hsf ih =>
+    intro σ τ hInf hσB hσid hσC hargs hσRep
+    have hnd₀ : W₀.node e = some (.App f a) := by rw [hSub.node_eq]; exact hnd
+    obtain ⟨σ', T, P, D, ta, hag, hres, hFInf, hWh, hpi, hDom, hAInf, hconv, hinst⟩ :=
+      derives_inferFull_app_inv hInf hnd (hsf.not_lam hhL)
+    have hσ'B : σ'.Below kd := cEnvBelow_of_restricts hres hσB
+    have hσ'id : σ'.noSubst = true := by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid
+    have hσ'id₀ : (maskEnv W₀ S F σ').noSubst = true := by rw [maskEnv_noSubst]; exact hσ'id
+    have hσ'C : CleanEnvFor W₀ S F e σ' := cleanEnvFor_restricts hres hσC
+    have hσ'Rep : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ') L.ps L.hnodup len Level.param sub
+        (fun i => ¬ Avoids W₀ e i) :=
+      cEnvRepOn_of_agree_restricts (maskEnv_agree hSub.node_eq hag) (maskEnv_restricts hres) hσRep
+    have haC : CleanTerm W₀ S F a := hargs a (List.mem_append_right _ (List.mem_singleton_self a))
+    have haσC : CleanEnvFor W₀ S F a σ' := cleanEnvFor_appR hnd₀ hσ'C
+    obtain ⟨xs₀, R₀, hden₀, hPA, cT, hTB, hTRep, uR, hRsort⟩ :=
+      ih hFInf hσ'B hσ'id (cleanEnvFor_appL hnd₀ hσ'C)
+        (fun x hx => hargs x (List.mem_append_left _ hx))
+        (hσ'Rep.mono (fun _ hi hav => hi (avoids_app_left' hnd₀ hav)))
+    -- whnf of the head type to a Π
+    obtain ⟨cP, hWh₀⟩ := derives_strengthen_stage1 hSub hKnown hWh hLocSub cT
+    have ihW : MotiveWhnf W₀ g Δ₀ (maskVal W₀ S F T) (maskVal W₀ S F P) := derives_sound hkm hWh₀
+    have hLW : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.whnf (maskVal W₀ S F T) (maskVal W₀ S F P))) L :=
+      hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => cValNames_maskVal_clean cT h)
+    obtain ⟨hPB, P', hPRep, hRP⟩ := ihW.2 L hLW kd Γ ρ R₀ hΓ hρ hloc.2 hTB hTRep ⟨_, hRsort⟩
+    have hRP' := hRP _ hRsort
+    obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
+      cases P <;> simp [IsPi] at hpi <;> simp only [maskVal] at hPRep <;> cases hPRep <;> exact ⟨_, _, rfl⟩
+    have ⟨⟨uD₀, hD₀Ty⟩, ⟨uB₀, hB₀Ty⟩⟩ := Defeq.forallE_inv hRP'.right
+    -- the domain
+    obtain ⟨cD, hDom₀⟩ := derives_strengthen_stage1 hSub hKnown hDom hLocSub cP
+    have ihD : MotiveDom W₀ g Δ₀ (maskVal W₀ S F P) (maskVal W₀ S F D) := derives_sound hkm hDom₀
+    have hLD : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.dom (maskVal W₀ S F P) (maskVal W₀ S F D))) L :=
+      hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => cValNames_maskVal_clean cP h)
+    obtain ⟨hDB, D', hDRep, hDEq⟩ := ihD.2.1 L hLD kd Γ ρ D₀ B₀ hΓ hρ hloc.2 hPB (.inl hPRep) ⟨uD₀, hD₀Ty⟩
+    have hDEq' := hDEq uD₀ hD₀Ty
+    -- the argument
+    have hσA : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ') L.ps L.hnodup len Level.param sub
+        (fun i => ¬ Avoids W₀ a i) :=
+      hσ'Rep.mono (fun _ hi hav => hi (avoids_app_right' hnd₀ hav))
+    have hNamesA : ∀ c, CEnvNames W₀.node (maskEnv W₀ S F σ') c ∨ CTermNames W₀.node a c → S c = false :=
+      fun c hc => hc.elim cEnvNames_maskEnv_clean (haC.1 c)
+    obtain ⟨cta, hAInf₀⟩ := derives_strengthen_stage1 hSub hKnown hAInf hLocSub ⟨haσC, haC⟩
+    have ihA : MotiveInferFull W₀ g Δ₀ (maskEnv W₀ S F σ') a (maskVal W₀ S F ta) := derives_sound hkm hAInf₀
+    have hLA : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀
+        (.infer .full (maskEnv W₀ S F σ') a (maskVal W₀ S F ta))) L :=
+      hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => hNamesA c h)
+    obtain ⟨htaB, a', ta', haDen, hapt, htaRep, haTy, haAlt⟩ :=
+      ihA.2 hu L hLA hLps hLu kd Γ ρ Ξ φ sub hΓ hctx hsubEq hρ hloc ((mask_below).2.2 hσ'B) hσ'id₀ hfm hσA
+    obtain ⟨uTa, htaSort⟩ := haTy.regular
+    have hDtaEq : L.E[Γ] ⊢ D' ≡ ta' : .sort uD₀ := by
+      rcases hconv with hc | hc
+      · obtain ⟨_, hc₀⟩ := derives_strengthen_stage1 hSub hKnown hc hLocSub ⟨cD, cta⟩
+        have ihC : MotiveConv W₀ g Δ₀ (maskVal W₀ S F D) (maskVal W₀ S F ta) := derives_sound hkm hc₀
+        have hLC : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.conv (maskVal W₀ S F D) (maskVal W₀ S F ta))) L :=
+          hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => h.elim (cValNames_maskVal_clean cD)
+            (cValNames_maskVal_clean cta))
+        exact ihC L hLC kd Γ ρ D' ta' (.sort uD₀) (.sort uTa) hΓ hρ hloc.2 hDB htaB hDRep htaRep hDEq'.right htaSort
+      · obtain ⟨_, hc₀⟩ := derives_strengthen_stage1 hSub hKnown hc hLocSub ⟨cta, cD⟩
+        have ihC : MotiveConv W₀ g Δ₀ (maskVal W₀ S F ta) (maskVal W₀ S F D) := derives_sound hkm hc₀
+        have hLC : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.conv (maskVal W₀ S F ta) (maskVal W₀ S F D))) L :=
+          hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => h.elim (cValNames_maskVal_clean cta)
+            (cValNames_maskVal_clean cD))
+        have hsym := ihC L hLC kd Γ ρ ta' D' (.sort uTa) (.sort uD₀) hΓ hρ hloc.2 htaB hDB htaRep hDRep htaSort
+          hDEq'.right
+        exact Defeq.retype L.hE hΓ hsym.symm hDEq'.right
+    have haD₀ : L.E[Γ] ⊢ a'.subst sub : D₀ := Defeq.defeqDF (hDEq'.trans hDtaEq).symm haTy
+    -- the codomain instantiated at the argument
+    have hstep : ∃ R : Expr L.ζ L.ps.length n, CleanVal W₀ S F τ ∧ (maskVal W₀ S F τ).Below kd ∧
+        RepC W₀ L Γ ρ (maskVal W₀ S F τ) R ∧ L.E[Γ] ⊢ B₀.inst (a'.subst sub) ≡ R : .sort uB₀ := by
+      rcases hinst with ⟨A, hEv, hIn⟩ | ⟨hAv, hIn⟩
+      · obtain ⟨cA, hEv₀⟩ := derives_strengthen_stage1 hSub hKnown hEv hLocSub ⟨haσC, haC⟩
+        have ihE : MotiveEval W₀ g Δ₀ (maskEnv W₀ S F σ') a (maskVal W₀ S F A) := derives_sound hkm hEv₀
+        have hLE : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀
+            (.eval (maskEnv W₀ S F σ') a (maskVal W₀ S F A))) L :=
+          hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => hNamesA c h)
+        have haD₀' : L.E[Γ] ⊢ (a'{Level.param (ℓ := L.ps.length)}).subst sub : D₀ := by simpa using haD₀
+        obtain ⟨hAB, A', hARep, haAEq⟩ :=
+          ihE.2 L hLE kd Γ ρ L.ps L.hnodup len Ξ φ Level.param sub a' hΓ hρ hloc.2 ((mask_below).2.2 hσ'B)
+            hfm.1 hσA haDen hapt ⟨D₀, haD₀'⟩
+        have haAEq' : L.E[Γ] ⊢ a'.subst sub ≡ A' : D₀ := by simpa using haAEq D₀ haD₀'
+        obtain ⟨cτ, hIn₀⟩ := derives_strengthen_stage1 hSub hKnown hIn hLocSub ⟨cP, cA⟩
+        have ihI : MotiveInst W₀ g Δ₀ (maskVal W₀ S F P) (maskVal W₀ S F A) (maskVal W₀ S F τ) :=
+          derives_sound hkm hIn₀
+        have hLI : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀
+            (.inst (maskVal W₀ S F P) (maskVal W₀ S F A) (maskVal W₀ S F τ))) L :=
+          hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => h.elim (cValNames_maskVal_clean cP)
+            (cValNames_maskVal_clean cA))
+        obtain ⟨hτB, R, hRRep, hBR⟩ :=
+          (ihI.2 L hLI kd Γ ρ D₀ B₀ uR hΓ hρ hloc.2 hPB hAB hPRep hRP'.right).1 A' haAEq'.right (.inl hARep)
+        have hinstEq : L.E[Γ] ⊢ B₀.inst (a'.subst sub) ≡ B₀.inst A' : .sort uB₀ := hB₀Ty.inst_congr haAEq'
+        exact ⟨R, cτ, hτB, hRRep, hinstEq.trans (hBR _ hinstEq.right)⟩
+      · obtain ⟨cτ, hIn₀⟩ := derives_strengthen_stage1 hSub hKnown hIn hLocSub ⟨cP, trivial⟩
+        have ihI : MotiveInst W₀ g Δ₀ (maskVal W₀ S F P) .unused (maskVal W₀ S F τ) := derives_sound hkm hIn₀
+        have hLI : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀
+            (.inst (maskVal W₀ S F P) .unused (maskVal W₀ S F τ))) L :=
+          hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => h.elim (cValNames_maskVal_clean cP)
+            (fun h' => by cases h'))
+        obtain ⟨hτB, R, hRRep, hBR⟩ :=
+          (ihI.2 L hLI kd Γ ρ D₀ B₀ uR hΓ hρ hloc.2 hPB .unused hPRep hRP'.right).1 (a'.subst sub) haD₀
+            (.inr ⟨rfl, piAvoids_mask_world_eq hSub.node_eq hAv⟩)
+        exact ⟨R, cτ, hτB, hRRep, hBR _ (hB₀Ty.inst_congr haD₀)⟩
+    obtain ⟨R, cτ, hτB, hRRep, hBR⟩ := hstep
+    refine ⟨xs₀ ++ [a'], R, forall₂_snoc hden₀ ⟨haDen, fun a₂ h₂ => ⟨_, haAlt a₂ h₂⟩⟩, ?_, cτ, hτB, hRRep,
+      ⟨_, hBR.right⟩⟩
+    simp only [List.map_append, List.map_cons, List.map_nil]
+    exact hPA.snoc (TypeEq.ofDefEq hRP') haD₀ (TypeEq.ofDefEq hBR)
+
+#print axioms rigidSpine_read
+
+theorem PiApps.nil_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {H R : Expr ζ ℓ n}
+    (h : PiApps E Γ H List.nil R) : R = H := by
+  generalize hl : ([] : List (Expr ζ ℓ n)) = l at h
+  cases h with
+  | nil => rfl
+  | snoc => simp at hl
+
+theorem PiApps.snoc_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {H R' x : Expr ζ ℓ n}
+    {xs : List (Expr ζ ℓ n)} (h : PiApps E Γ H (xs ++ [x]) R') :
+    ∃ (R D : Expr ζ ℓ n) (B : Expr ζ ℓ (n + 1)), PiApps E Γ H xs R ∧ (E[Γ] ⊢ R ≡ .forallE D B typ) ∧
+      (E[Γ] ⊢ x : D) ∧ (E[Γ] ⊢ B.inst x ≡ R' typ) := by
+  generalize hl : xs ++ [x] = l at h
+  cases h with
+  | nil => simp at hl
+  | snoc hpa hR hx hB =>
+    obtain ⟨rfl, h2⟩ := List.append_inj' hl rfl
+    injection h2 with h3
+    subst h3
+    exact ⟨_, _, _, hpa, hR, hx, hB⟩
+
+private theorem ctx_le {ζ : Sigs} {ℓ : Nat} : ∀ {a b : Nat}, Metalean.Ctx ζ ℓ a b → a ≤ b
+  | _, _, .nil => Nat.le_refl _
+  | _, _, .snoc Δ _ => Nat.le_succ_of_le (ctx_le Δ)
+
+/-- The arguments `xs` instantiate the telescope `Δ` from the substitution `ps`, each argument typed at its
+domain under the earlier ones, with final substitution `σ`. -/
+inductive TeleInst {ζ : Sigs} {ℓ n a : Nat} (E : Env ζ) (Γ : Metalean.Ctx ζ ℓ 0 n) (ps : Subst ζ ℓ a n) :
+    {b : Nat} → Metalean.Ctx ζ ℓ a b → List (Expr ζ ℓ n) → Subst ζ ℓ b n → Prop
+  | nil : TeleInst E Γ ps .nil List.nil ps
+  | snoc {b : Nat} {Δ : Metalean.Ctx ζ ℓ a b} {xs : List (Expr ζ ℓ n)} {σ : Subst ζ ℓ b n} {t : Expr ζ ℓ b}
+      {x : Expr ζ ℓ n} :
+      TeleInst E Γ ps Δ xs σ → (E[Γ] ⊢ x : t.subst σ) → TeleInst E Γ ps (Δ.snoc t) (xs ++ [x]) (σ.extend x)
+
+/-- Applying a type equal to the Π over a telescope `Δ` instantiated at `ps` to xs many arguments xs `Δ` has
+binders: the arguments instantiate `Δ`, and the result type is the body under the arguments. -/
+theorem PiApps.tele {ζ : Sigs} {E : Env ζ} {ℓ n a : Nat} (hE : EnvWF E) {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {H : Expr ζ ℓ n} (ps : Subst ζ ℓ a n) :
+    ∀ {b : Nat} (Δ : Metalean.Ctx ζ ℓ a b) (T : Expr ζ ℓ b) {xs : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n},
+      PiApps E Γ H xs R → xs.length + a = b → (E[Γ] ⊢ H ≡ (Δ.pi T).subst ps typ) →
+      ∃ σ, TeleInst E Γ ps Δ xs σ ∧ (E[Γ] ⊢ R ≡ T.subst σ typ)
+  | _, .nil, T, xs, R, hpa, hlen, hH => by
+    obtain rfl : xs = [] := List.eq_nil_of_length_eq_zero (by omega)
+    rw [hpa.nil_inv]
+    exact ⟨ps, .nil, hH⟩
+  | _, .snoc Δ t, T, xs, R, hpa, hlen, hH => by
+    have hab := ctx_le Δ
+    rcases List.eq_nil_or_concat xs with rfl | ⟨xs₀, x, rfl⟩
+    · simp at hlen; omega
+    rw [List.concat_eq_append] at hpa
+    obtain ⟨R₀, D, B, hpa₀, hR₀, hx, hBR⟩ := hpa.snoc_inv
+    obtain ⟨σ, hti, hR₀σ⟩ := PiApps.tele hE hΓ ps Δ (.forallE t T) hpa₀
+      (by simp [List.concat_eq_append] at hlen; omega) hH
+    have hpi : E[Γ] ⊢ .forallE D B ≡ .forallE (t.subst σ) (T.subst σ.lift) typ := hR₀.symm.trans hR₀σ
+    obtain ⟨hDt, hBT⟩ := TypeEq.forallE_inj hE hΓ hpi
+    have hx' : E[Γ] ⊢ x : t.subst σ := hDt.conv hx
+    refine ⟨σ.extend x, by rw [List.concat_eq_append]; exact .snoc hti hx', ?_⟩
+    have h1 := TypeEq.instCongr hΓ hx hBT
+    rw [Expr.inst_subst_lift] at h1
+    exact hBR.symm.trans h1
+
+/-- An instantiation of an appended telescope splits into the instantiations of its two parts. -/
+theorem TeleInst.append {ζ : Sigs} {E : Env ζ} {ℓ n a b : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {ps : Subst ζ ℓ a n}
+    (Δ₁ : Metalean.Ctx ζ ℓ a b) :
+    ∀ {c : Nat} (Δ₂ : Metalean.Ctx ζ ℓ b c) {xs : List (Expr ζ ℓ n)} {σ : Subst ζ ℓ c n},
+      TeleInst E Γ ps (Δ₁ ++ Δ₂) xs σ →
+      ∃ (xs₁ xs₂ : List (Expr ζ ℓ n)) (σ₁ : Subst ζ ℓ b n), xs = xs₁ ++ xs₂ ∧
+        TeleInst E Γ ps Δ₁ xs₁ σ₁ ∧ TeleInst E Γ σ₁ Δ₂ xs₂ σ
+  | _, .nil, xs, σ, h => ⟨xs, [], σ, by simp, h, .nil⟩
+  | _, .snoc Δ₂ t, xs, σ, h => by
+    change TeleInst E Γ ps ((Δ₁ ++ Δ₂).snoc t) xs σ at h
+    cases h with
+    | snoc hti hx =>
+      obtain ⟨xs₁, xs₂, σ₁, rfl, h₁, h₂⟩ := TeleInst.append Δ₁ Δ₂ hti
+      exact ⟨xs₁, xs₂ ++ [_], σ₁, by simp, h₁, .snoc h₂ hx⟩
+
 end Layered.Check
