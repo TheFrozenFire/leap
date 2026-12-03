@@ -263,9 +263,10 @@ impl<H: Host> Rt<H> {
     }
 
     /// Record `f`'s prepared code `p`, whose own body named `decoded`, inlined the bodies of `inlined` and has the
-    /// literal objects `lits`, to be written by [`Rt::save_prepared`].
+    /// literal objects `lits`, to be written by [`Rt::save_prepared`]. A learning process records none: its zygote
+    /// prepares the functions it learned and records them.
     pub(crate) fn record_prepared(&mut self, f: u32, p: &Prog, decoded: &[u32], inlined: &[u32], lits: &[O]) {
-        if self.trace || self.profile.is_some() {
+        if self.trace || self.profile.is_some() || self.learning.is_some() {
             return;
         }
         let Some(i) = self.prepared_image(f) else { return };

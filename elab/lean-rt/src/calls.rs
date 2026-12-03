@@ -603,340 +603,346 @@ pub fn fresh_binder_name<H: Host>(rt: &mut Rt<H>, ctx: Obj<CoreContext>, s: Obj<
     rt.call_stub(98, (ctx, s, ))
 }
 
+/// `Leap.stockCompilerUses : Lean.ModuleData → Prod (Array Lean.Name) (Array Lean.Name)`
+#[inline(always)]
+pub fn stock_compiler_uses<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Prod<Array<Name>, Array<Name>>>> {
+    rt.call_stub(99, (d, ))
+}
+
 /// `Lean.MetavarContext.addExprMVarDecl : Lean.MetavarContext → Lean.MVarId → Lean.Name → Lean.LocalContext → Lean.LocalInstances → Lean.Expr → optParam Lean.MetavarKind Lean.MetavarKind.natural → optParam Nat 0 → Lean.MetavarContext`
 #[inline(always)]
 pub fn mctx_add_expr_mvar_decl<H: Host>(rt: &mut Rt<H>, mctx: Obj<MetavarContext>, mvar_id: Obj<Name>, user_name: Obj<Name>, lctx: Obj<LocalContext>, local_instances: Obj<Array<LocalInstance>>, type_: Obj<Expr>, kind: u8, num_scope_args: Obj<Nat>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(99, (mctx, mvar_id, user_name, lctx, local_instances, type_, kind, num_scope_args, ))
+    rt.call_stub(100, (mctx, mvar_id, user_name, lctx, local_instances, type_, kind, num_scope_args, ))
 }
 
 /// `Lean.MetavarContext.addLevelMVarDecl : Lean.MetavarContext → Lean.LMVarId → Lean.MetavarContext`
 #[inline(always)]
 pub fn mctx_add_level_mvar_decl<H: Host>(rt: &mut Rt<H>, mctx: Obj<MetavarContext>, mvar_id: Obj<Name>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(100, (mctx, mvar_id, ))
+    rt.call_stub(101, (mctx, mvar_id, ))
 }
 
 /// `Lean.assignExp : Lean.MetavarContext → Lean.MVarId → Lean.Expr → Lean.MetavarContext`
 #[inline(always)]
 pub fn assign_exp<H: Host>(rt: &mut Rt<H>, m: Obj<MetavarContext>, mvar_id: Obj<Name>, val: Obj<Expr>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(101, (m, mvar_id, val, ))
+    rt.call_stub(102, (m, mvar_id, val, ))
 }
 
 /// `Lean.assignLevelMVarExp : Lean.MetavarContext → Lean.LMVarId → Lean.Level → Lean.MetavarContext`
 #[inline(always)]
 pub fn assign_level_mvar_exp<H: Host>(rt: &mut Rt<H>, m: Obj<MetavarContext>, mvar_id: Obj<Name>, val: Obj<Level>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(102, (m, mvar_id, val, ))
+    rt.call_stub(103, (m, mvar_id, val, ))
 }
 
 /// `Lean.LocalContext.mkLocalDecl : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.Expr → optParam Lean.BinderInfo Lean.BinderInfo.default → optParam Lean.LocalDeclKind Lean.LocalDeclKind.default → Lean.LocalContext`
 #[inline(always)]
 pub fn lctx_mk_local_decl<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>, type_: Obj<Expr>, bi: u8, kind: u8) -> R<Obj<LocalContext>> {
-    rt.call_stub(103, (lctx, fvar_id, user_name, type_, bi, kind, ))
+    rt.call_stub(104, (lctx, fvar_id, user_name, type_, bi, kind, ))
 }
 
 /// `Lean.LocalContext.mkLetDecl : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.Expr → Lean.Expr → optParam Bool Bool.false → optParam Lean.LocalDeclKind Lean.instInhabitedLocalDeclKind.default → Lean.LocalContext`
 #[inline(always)]
 pub fn lctx_mk_let_decl<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>, type_: Obj<Expr>, value: Obj<Expr>, nondep: bool, kind: u8) -> R<Obj<LocalContext>> {
-    rt.call_stub(104, (lctx, fvar_id, user_name, type_, value, nondep, kind, ))
+    rt.call_stub(105, (lctx, fvar_id, user_name, type_, value, nondep, kind, ))
 }
 
 /// `Lean.LocalContext.mkAuxDecl : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.Expr → Lean.Name → Lean.LocalContext`
 #[inline(always)]
 pub fn lctx_mk_aux_decl<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>, type_: Obj<Expr>, full_name: Obj<Name>) -> R<Obj<LocalContext>> {
-    rt.call_stub(105, (lctx, fvar_id, user_name, type_, full_name, ))
+    rt.call_stub(106, (lctx, fvar_id, user_name, type_, full_name, ))
 }
 
 /// `Lean.LocalContext.empty : Lean.LocalContext`
 #[inline(always)]
 pub fn lctx_empty<H: Host>(rt: &mut Rt<H>) -> R<Obj<LocalContext>> {
-    rt.call_stub(106, ())
+    rt.call_stub(107, ())
 }
 
 /// `Lean.LocalContext.setUserName : Lean.LocalContext → Lean.FVarId → Lean.Name → Lean.LocalContext`
 #[inline(always)]
 pub fn lctx_set_user_name<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>, user_name: Obj<Name>) -> R<Obj<LocalContext>> {
-    rt.call_stub(107, (lctx, fvar_id, user_name, ))
+    rt.call_stub(108, (lctx, fvar_id, user_name, ))
 }
 
 /// `Lean.instInhabitedMetavarContext : Inhabited Lean.MetavarContext`
 #[inline(always)]
 pub fn mctx_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(108, ())
+    rt.call_stub(109, ())
 }
 
 /// `Lean.PersistentHashMap.insert : {α : Type u_1} → {β : Type u_2} → {x : BEq α} → {x_1 : Hashable α} → Lean.PersistentHashMap α β → α → β → Lean.PersistentHashMap α β`
 #[inline(always)]
 pub fn phm_insert<H: Host>(rt: &mut Rt<H>, field0: Erased, field1: Erased, field2: Obj<Any>, field3: Obj<Any>, field4: Obj<PhmNode<Any, Any>>, field5: Obj<Any>, field6: Obj<Any>) -> R<Obj<PhmNode<Any, Any>>> {
-    rt.call_stub(109, (field0, field1, field2, field3, field4, field5, field6, ))
+    rt.call_stub(110, (field0, field1, field2, field3, field4, field5, field6, ))
 }
 
 /// `Lean.instBEqMVarId : BEq Lean.MVarId`
 #[inline(always)]
 pub fn beq_mvar_id<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
-    rt.call_stub(110, ())
+    rt.call_stub(111, ())
 }
 
 /// `Lean.instHashableMVarId : Hashable Lean.MVarId`
 #[inline(always)]
 pub fn hashable_mvar_id<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
-    rt.call_stub(111, ())
+    rt.call_stub(112, ())
 }
 
 /// `Leap.auxDecls : Lean.LocalContext → Array (Prod Lean.FVarId Lean.Name)`
 #[inline(always)]
 pub fn aux_decls<H: Host>(rt: &mut Rt<H>, lctx: Ref<'_, LocalContext>) -> R<Obj<Array<Prod<Name, Name>>>> {
-    rt.call_stub(112, (lctx, ))
+    rt.call_stub(113, (lctx, ))
 }
 
 /// `Lean.MessageLog.empty : Lean.MessageLog`
 #[inline(always)]
 pub fn message_log_empty<H: Host>(rt: &mut Rt<H>) -> R<Obj<MessageLog>> {
-    rt.call_stub(113, ())
+    rt.call_stub(114, ())
 }
 
 /// `Lean.MessageLog.add : Lean.Message → Lean.MessageLog → Lean.MessageLog`
 #[inline(always)]
 pub fn message_log_add<H: Host>(rt: &mut Rt<H>, msg: Obj<BaseMessage<MessageData>>, log: Obj<MessageLog>) -> R<Obj<MessageLog>> {
-    rt.call_stub(114, (msg, log, ))
+    rt.call_stub(115, (msg, log, ))
 }
 
 /// `Lean.MessageLog.hasErrors : Lean.MessageLog → Bool`
 #[inline(always)]
 pub fn message_log_has_errors<H: Host>(rt: &mut Rt<H>, log: Ref<'_, MessageLog>) -> R<bool> {
-    rt.call_stub(115, (log, ))
+    rt.call_stub(116, (log, ))
 }
 
 /// `Lean.MessageLog.toArray : Lean.MessageLog → Array Lean.Message`
 #[inline(always)]
 pub fn message_log_to_array<H: Host>(rt: &mut Rt<H>, log: Ref<'_, MessageLog>) -> R<Obj<Array<BaseMessage<MessageData>>>> {
-    rt.call_stub(116, (log, ))
+    rt.call_stub(117, (log, ))
 }
 
 /// `Lean.MessageLog.markAllReported : Lean.MessageLog → Lean.MessageLog`
 #[inline(always)]
 pub fn message_log_mark_all_reported<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>) -> R<Obj<MessageLog>> {
-    rt.call_stub(117, (log, ))
+    rt.call_stub(118, (log, ))
 }
 
 /// `Lean.MessageLog.append : Lean.MessageLog → Lean.MessageLog → Lean.MessageLog`
 #[inline(always)]
 pub fn message_log_append<H: Host>(rt: &mut Rt<H>, field0: Obj<MessageLog>, field1: Obj<MessageLog>) -> R<Obj<MessageLog>> {
-    rt.call_stub(118, (field0, field1, ))
+    rt.call_stub(119, (field0, field1, ))
 }
 
 /// `Lean.MessageLog.getWarningMessages : Lean.MessageLog → Lean.MessageLog`
 #[inline(always)]
 pub fn message_log_warnings<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>) -> R<Obj<MessageLog>> {
-    rt.call_stub(119, (log, ))
+    rt.call_stub(120, (log, ))
 }
 
 /// `Lean.MessageData.ofExpr : Lean.Expr → Lean.MessageData`
 #[inline(always)]
 pub fn message_data_of_expr<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>) -> R<Obj<MessageData>> {
-    rt.call_stub(120, (e, ))
+    rt.call_stub(121, (e, ))
 }
 
 /// `Leap.setMessage : Lean.MessageLog → Nat → Lean.Message → Lean.MessageLog`
 #[inline(always)]
 pub fn set_message<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>, i: Ref<'_, Nat>, m: Obj<BaseMessage<MessageData>>) -> R<Obj<MessageLog>> {
-    rt.call_stub(121, (log, i, m, ))
+    rt.call_stub(122, (log, i, m, ))
 }
 
 /// `Leap.messageParts : Lean.Message → Prod Nat (Prod Nat (Prod Nat (Prod (Option (Prod Nat Nat)) (Prod (Option String) Bool))))`
 #[inline(always)]
 pub fn message_parts<H: Host>(rt: &mut Rt<H>, m: Obj<BaseMessage<MessageData>>) -> R<Obj<Prod<Nat, Prod<Nat, Prod<Nat, Prod<Opt<Prod<Nat, Nat>>, Prod<Opt<Str>, Any>>>>>>> {
-    rt.call_stub(122, (m, ))
+    rt.call_stub(123, (m, ))
 }
 
 /// `Leap.messageText : Lean.Message → BaseIO String`
 #[inline(always)]
 pub fn message_text<H: Host>(rt: &mut Rt<H>, m: Obj<BaseMessage<MessageData>>, field1: Erased) -> R<Obj<Str>> {
-    rt.call_stub(123, (m, field1, ))
+    rt.call_stub(124, (m, field1, ))
 }
 
 /// `Leap.messageDataText : Lean.MessageData → BaseIO String`
 #[inline(always)]
 pub fn message_data_text<H: Host>(rt: &mut Rt<H>, d: Obj<MessageData>, field1: Erased) -> R<Obj<Str>> {
-    rt.call_stub(124, (d, field1, ))
+    rt.call_stub(125, (d, field1, ))
 }
 
 /// `Leap.forceDiagnostic : Prod String Lean.FileMap → Lean.Environment → Lean.Options → List Lean.Name → Lean.Name → List Lean.OpenDecl → Lean.Syntax → Lean.LocalContext → Lean.LocalInstances → Lean.MetavarContext → UInt64 → Bool → Lean.Meta.MetaM Unit → IO (Prod Lean.MessageData (Array Lean.Elab.InfoTree))`
 #[inline(always)]
 pub fn force_diagnostic<H: Host>(rt: &mut Rt<H>, file: Obj<Prod<Str, FileMap>>, env: Obj<Any>, opts: Ref<'_, Options>, traces: Ref<'_, List<Name>>, ns: Obj<Name>, opens: Obj<List<OpenDecl>>, ref_: Obj<Syntax>, lctx: Obj<LocalContext>, insts: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, exporting: bool, action: Obj<Any>, field13: Erased) -> R<Obj<EstOut<Any, Any, Prod<MessageData, Array<Any>>>>> {
-    rt.call_stub(125, (file, env, opts, traces, ns, opens, ref_, lctx, insts, mctx, config_key, exporting, action, field13, ))
+    rt.call_stub(126, (file, env, opts, traces, ns, opens, ref_, lctx, insts, mctx, config_key, exporting, action, field13, ))
 }
 
 /// `Leap.raiseDiagnostic : Lean.MessageData → Lean.Meta.MetaM Unit`
 #[inline(always)]
 pub fn raise_diagnostic<H: Host>(rt: &mut Rt<H>, data: Obj<MessageData>, a: Ref<'_, MetaContext>, a2: Ref<'_, Any>, a3: Ref<'_, CoreContext>, a4: Ref<'_, Any>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(126, (data, a, a2, a3, a4, field5, ))
+    rt.call_stub(127, (data, a, a2, a3, a4, field5, ))
 }
 
 /// `Leap.withInstancesNote : Lean.Meta.MetaM Unit → Lean.Expr → Lean.Meta.MetaM Unit`
 #[inline(always)]
 pub fn with_instances_note<H: Host>(rt: &mut Rt<H>, base: Obj<Any>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a3: Ref<'_, Any>, a4: Ref<'_, CoreContext>, a5: Ref<'_, Any>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(127, (base, e, a, a3, a4, a5, field6, ))
+    rt.call_stub(128, (base, e, a, a3, a4, a5, field6, ))
 }
 
 /// `Leap.diagnosticFile : BaseIO (Prod String Lean.FileMap)`
 #[inline(always)]
 pub fn diagnostic_file<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<Prod<Str, FileMap>>> {
-    rt.call_stub(128, (field0, ))
+    rt.call_stub(129, (field0, ))
 }
 
 /// `Leap.coreStateMessages : Lean.Core.State → Lean.MessageLog`
 #[inline(always)]
 pub fn core_state_messages<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CoreState>) -> R<Obj<MessageLog>> {
-    rt.call_stub(129, (s, ))
+    rt.call_stub(130, (s, ))
 }
 
 /// `Leap.setCoreMessages : Lean.Core.State → Lean.MessageLog → Lean.Core.State`
 #[inline(always)]
 pub fn set_core_messages<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, messages: Obj<MessageLog>) -> R<Obj<CoreState>> {
-    rt.call_stub(130, (s, messages, ))
+    rt.call_stub(131, (s, messages, ))
 }
 
 /// `Leap.commandStateMessages : Lean.Elab.Command.State → Lean.MessageLog`
 #[inline(always)]
 pub fn command_state_messages<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<MessageLog>> {
-    rt.call_stub(131, (s, ))
+    rt.call_stub(132, (s, ))
 }
 
 /// `Leap.setCommandMessages : Lean.Elab.Command.State → Lean.MessageLog → Lean.Elab.Command.State`
 #[inline(always)]
 pub fn set_command_messages<H: Host>(rt: &mut Rt<H>, s: Obj<Any>, messages: Obj<MessageLog>) -> R<Obj<Any>> {
-    rt.call_stub(132, (s, messages, ))
+    rt.call_stub(133, (s, messages, ))
 }
 
 /// `Leap.coreStateSnapshotTasks : Lean.Core.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
 #[inline(always)]
 pub fn core_state_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CoreState>) -> R<Obj<Array<Any>>> {
-    rt.call_stub(133, (s, ))
+    rt.call_stub(134, (s, ))
 }
 
 /// `Leap.setCoreSnapshotTasks : Lean.Core.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Core.State`
 #[inline(always)]
 pub fn set_core_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, snapshot_tasks: Obj<Array<Any>>) -> R<Obj<CoreState>> {
-    rt.call_stub(134, (s, snapshot_tasks, ))
+    rt.call_stub(135, (s, snapshot_tasks, ))
 }
 
 /// `Leap.commandStateSnapshotTasks : Lean.Elab.Command.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
 #[inline(always)]
 pub fn command_state_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Array<Any>>> {
-    rt.call_stub(135, (s, ))
+    rt.call_stub(136, (s, ))
 }
 
 /// `Leap.setCommandSnapshotTasks : Lean.Elab.Command.State → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Elab.Command.State`
 #[inline(always)]
 pub fn set_command_snapshot_tasks<H: Host>(rt: &mut Rt<H>, s: Obj<Any>, snapshot_tasks: Obj<Array<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(136, (s, snapshot_tasks, ))
+    rt.call_stub(137, (s, snapshot_tasks, ))
 }
 
 /// `Leap.snapshotMessages : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Array Lean.Message)`
 #[inline(always)]
 pub fn snapshot_messages<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, field1: Erased) -> R<Obj<Array<BaseMessage<MessageData>>>> {
-    rt.call_stub(137, (tasks, field1, ))
+    rt.call_stub(138, (tasks, field1, ))
 }
 
 /// `Leap.appendNativeSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree))`
 #[inline(always)]
 pub fn append_native_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field3: Erased) -> R<Obj<Array<Any>>> {
-    rt.call_stub(138, (tasks, messages, children, field3, ))
+    rt.call_stub(139, (tasks, messages, children, field3, ))
 }
 
 /// `Leap.appendTaskLog : Lean.MessageLog → Lean.MessageLog → Lean.MessageLog`
 #[inline(always)]
 pub fn append_task_log<H: Host>(rt: &mut Rt<H>, log: Obj<MessageLog>, task: Obj<MessageLog>) -> R<Obj<MessageLog>> {
-    rt.call_stub(139, (log, task, ))
+    rt.call_stub(140, (log, task, ))
 }
 
 /// `Leap.FrameSpec.coreState : Leap.FrameSpec → BaseIO Lean.Core.State`
 #[inline(always)]
 pub fn frame_spec_core_state<H: Host>(rt: &mut Rt<H>, s: Ref<'_, FrameSpec>, field1: Erased) -> R<Obj<CoreState>> {
-    rt.call_stub(140, (s, field1, ))
+    rt.call_stub(141, (s, field1, ))
 }
 
 /// `Lean.FileMap.ofString : String → Lean.FileMap`
 #[inline(always)]
 pub fn file_map_of_string<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<FileMap>> {
-    rt.call_stub(141, (s, ))
+    rt.call_stub(142, (s, ))
 }
 
 /// `Leap.nativeParserFn : Nat → Lean.Parser.ParserContext → Lean.Parser.ParserState → Lean.Parser.ParserState`
 #[inline(always)]
 pub fn native_parser_fn<H: Host>(rt: &mut Rt<H>, id: Ref<'_, Nat>, c: Ref<'_, Any>, s: Ref<'_, Any>) -> R<Obj<Any>> {
-    rt.call_stub(142, (id, c, s, ))
+    rt.call_stub(143, (id, c, s, ))
 }
 
 /// `Leap.runParserFn : Lean.Parser.ParserFn → String → String → Lean.Environment → Lean.Options → Lean.Name → Lean.Parser.TokenTable → Lean.Parser.CacheableParserContext → Lean.Parser.ParserState → Lean.Parser.ParserState`
 #[inline(always)]
 pub fn run_parser_fn<H: Host>(rt: &mut Rt<H>, p: Obj<Any>, input: Obj<Str>, file_name: Obj<Str>, env: Obj<Any>, opts: Obj<Options>, curr_namespace: Obj<Name>, tokens: Obj<Any>, cc: Obj<Any>, s: Obj<Any>) -> R<Obj<Any>> {
-    rt.call_stub(143, (p, input, file_name, env, opts, curr_namespace, tokens, cc, s, ))
+    rt.call_stub(144, (p, input, file_name, env, opts, curr_namespace, tokens, cc, s, ))
 }
 
 /// `Leap.parserTokens : Array String → Lean.Parser.TokenTable`
 #[inline(always)]
 pub fn parser_tokens<H: Host>(rt: &mut Rt<H>, tokens: Ref<'_, Array<Str>>) -> R<Obj<Any>> {
-    rt.call_stub(144, (tokens, ))
+    rt.call_stub(145, (tokens, ))
 }
 
 /// `Leap.parserState : String → Lean.Parser.SyntaxStack → Nat → Nat → Option Lean.Parser.Error → Array (Prod String.Pos.Raw (Prod Lean.Parser.SyntaxStack Lean.Parser.Error)) → Lean.Parser.ParserState`
 #[inline(always)]
 pub fn parser_state<H: Host>(rt: &mut Rt<H>, input: Ref<'_, Str>, stack: Obj<Any>, lhs_prec: Obj<Nat>, pos: Obj<Nat>, error_msg: Obj<Opt<Any>>, recovered: Obj<Array<Prod<Nat, Prod<Any, Any>>>>) -> R<Obj<Any>> {
-    rt.call_stub(145, (input, stack, lhs_prec, pos, error_msg, recovered, ))
+    rt.call_stub(146, (input, stack, lhs_prec, pos, error_msg, recovered, ))
 }
 
 /// `Leap.parserStateParts : Lean.Parser.ParserState → Prod Lean.Parser.SyntaxStack (Prod Nat (Prod Nat (Prod (Option Lean.Parser.Error) (Array (Prod String.Pos.Raw (Prod Lean.Parser.SyntaxStack Lean.Parser.Error))))))`
 #[inline(always)]
 pub fn parser_state_parts<H: Host>(rt: &mut Rt<H>, s: Ref<'_, Any>) -> R<Obj<Prod<Any, Prod<Nat, Prod<Nat, Prod<Opt<Any>, Array<Prod<Nat, Prod<Any, Any>>>>>>>>> {
-    rt.call_stub(146, (s, ))
+    rt.call_stub(147, (s, ))
 }
 
 /// `Leap.parserContextParts : Lean.Parser.ParserContext → Prod String (Prod String (Prod Lean.Parser.CacheableParserContext Lean.Parser.TokenTable))`
 #[inline(always)]
 pub fn parser_context_parts<H: Host>(rt: &mut Rt<H>, c: Ref<'_, Any>) -> R<Obj<Prod<Str, Prod<Str, Prod<Any, Any>>>>> {
-    rt.call_stub(147, (c, ))
+    rt.call_stub(148, (c, ))
 }
 
 /// `Leap.cacheableContext : Nat → Nat → Bool → Option Nat → Array String → Lean.Parser.CacheableParserContext`
 #[inline(always)]
 pub fn cacheable_context<H: Host>(rt: &mut Rt<H>, prec: Obj<Nat>, quot_depth: Obj<Nat>, suppress_inside_quot: bool, saved_pos: Obj<Opt<Nat>>, forbidden_tks: Obj<Array<Str>>) -> R<Obj<Any>> {
-    rt.call_stub(148, (prec, quot_depth, suppress_inside_quot, saved_pos, forbidden_tks, ))
+    rt.call_stub(149, (prec, quot_depth, suppress_inside_quot, saved_pos, forbidden_tks, ))
 }
 
 /// `Leap.cacheableContextParts : Lean.Parser.CacheableParserContext → Prod Nat (Prod Nat (Prod Bool (Prod (Option Nat) (Array String))))`
 #[inline(always)]
 pub fn cacheable_context_parts<H: Host>(rt: &mut Rt<H>, c: Obj<Any>) -> R<Obj<Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>>> {
-    rt.call_stub(149, (c, ))
+    rt.call_stub(150, (c, ))
 }
 
 /// `Leap.parserInfoParts : Lean.Parser.Parser → Prod Lean.Parser.FirstTokens (Prod (List Lean.Parser.Token) (Array Lean.SyntaxNodeKind))`
 #[inline(always)]
 pub fn parser_info_parts<H: Host>(rt: &mut Rt<H>, p: Obj<Any>) -> R<Obj<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>>> {
-    rt.call_stub(150, (p, ))
+    rt.call_stub(151, (p, ))
 }
 
 /// `Leap.nativeParser : Nat → Option (Prod Lean.Parser.FirstTokens (Prod (List Lean.Parser.Token) (Array Lean.SyntaxNodeKind))) → Lean.Parser.Parser`
 #[inline(always)]
 pub fn native_parser<H: Host>(rt: &mut Rt<H>, id: Obj<Nat>, parts: Obj<Opt<Prod<FirstTokens, Prod<List<Str>, Array<Name>>>>>) -> R<Obj<Any>> {
-    rt.call_stub(151, (id, parts, ))
+    rt.call_stub(152, (id, parts, ))
 }
 
 /// `Lean.Parser.parserAliasesRef : IO.Ref (Lean.NameMap Lean.Parser.ParserAliasValue)`
 #[inline(always)]
 pub fn parser_aliases_ref<H: Host>(rt: &mut Rt<H>) -> R<Obj<Any>> {
-    rt.call_stub(152, ())
+    rt.call_stub(153, ())
 }
 
 /// `Leap.parserAliasEntries : Lean.Parser.AliasTable Lean.Parser.Parser → IO (Array (Prod Lean.Name (Prod Nat (Prod Lean.Name (Prod (Option Lean.Name) (Prod (Option Nat) Bool))))))`
 #[inline(always)]
 pub fn parser_alias_entries<H: Host>(rt: &mut Rt<H>, aliases: Ref<'_, TreeImpl<Name, Any>>, field1: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Name, Prod<Nat, Prod<Name, Prod<Opt<Name>, Prod<Opt<Nat>, Any>>>>>>>>> {
-    rt.call_stub(153, (aliases, field1, ))
+    rt.call_stub(154, (aliases, field1, ))
 }
 
 /// `Leap.applyParserAlias : Lean.Name → Array Lean.Parser.Parser → IO Lean.Parser.Parser`
 #[inline(always)]
 pub fn apply_parser_alias<H: Host>(rt: &mut Rt<H>, name: Obj<Name>, args: Ref<'_, Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(154, (name, args, field2, ))
+    rt.call_stub(155, (name, args, field2, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -1040,6 +1046,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.advanceNGen", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.addZetaDeltaFVarIds", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
     ("Leap.freshBinderName", Sig { params: &[<Obj<CoreContext> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<Prod<Name, CoreState>> as Param>::PASS }),
+    ("Leap.stockCompilerUses", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Prod<Array<Name>, Array<Name>>> as Param>::PASS }),
     ("Lean.MetavarContext.addExprMVarDecl", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Array<LocalInstance>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
     ("Lean.MetavarContext.addLevelMVarDecl", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
     ("Lean.assignExp", Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<MetavarContext> as Param>::PASS }),
