@@ -4,9 +4,10 @@ import Layered.Check.NdjsonExport
 /-!
 # An Export Inductive Record as a Line of a Read
 
-A safe inductive record whose recursors are all supplied (`inductive.rs:474-482`), committed with its
-checkpoint, write log and rewind, keeps the read invariant and moves the logical world by the block's entry,
-under the premises of the typed `declareInductive` step and the binding obligations `ExportIndAdmit`.
+A safe inductive record (`inductive.rs:474-482`), committed with its checkpoint, write log and rewind, keeps the
+read invariant and moves the logical world by the block's entry, under the premises of the typed
+`declareInductive` step and the binding obligations `ExportIndAdmit`. The binding table after the record does not
+resolve the recursors the record omits.
 -/
 
 set_option autoImplicit false
@@ -40,7 +41,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       (gLive0 gLive1 g₁ : GenContextC) (KLive0 KLive1 K₁ : U32 → Prop)
       {ι : IndSig} (I : Inductive T₀.ζ ι)
       (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
-      (B₁ : BindingTable (T₀.E.snoc (.inductive I)) T₀.pre.step)
+      (B₁ B₂ : BindingTable (T₀.E.snoc (.inductive I)) T₀.pre.step)
       (hext : BindingTableExtends T₀.B B₁ (.step .refl))
       (hLiveBridge0 :
         (∀ n d, CFootprint (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0) gLive0 KLive0 n →
@@ -81,17 +82,17 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       (hLiveBridge1 :
         (∀ n d, CFootprint (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁ n →
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
-          ∃ occ, B₁.resolve n = some occ) ∧
+          ∃ occ, B₂.resolve n = some occ) ∧
         (∀ sp ∈ fixedSpellings,
           match g₁.resolve sp with
-          | none => B₁.support sp = none
+          | none => B₂.support sp = none
           | some n =>
             match (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n with
             | some d =>
               if d.unsafe_ = false ∧ d.partial_ = false then
-                ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
-              else B₁.support sp = none
-            | none => B₁.support sp = none) ∧
+                ∃ occ, B₂.resolve n = some occ ∧ B₂.support sp = some occ
+              else B₂.support sp = none
+            | none => B₂.support sp = none) ∧
         GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ ∧
         ((∀ n d, g₁.resolve `Nat = some n →
             (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
@@ -110,7 +111,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known).natOp cname = some op →
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized cname →
           NativeResult (staticWorld inp'.t inp'.env inp'.context inp'.context.known) op x y r →
-          B₁.resolve cname = some occ → B₁.coord occ = some rc →
+          B₂.resolve cname = some occ → B₂.coord occ = some rc →
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).natOp cname = some op ∧
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).authorized cname ∧
           NativeResult (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1) op x y r))
@@ -118,13 +119,13 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       env.Environment.get inp'.env n = Result.ok (.Ok d))
     (hCovNew : ∀ n d, env.Environment.get inp'.env n = Result.ok (.Ok d) →
       (∀ d', env.Environment.get inp.env n ≠ Result.ok (.Ok d')) → d.unsafe_ = false → d.«partial» = false →
-      ∃ occ, B₁.resolve n = some occ)
+      ∃ occ, B₂.resolve n = some occ)
     (hAdmit : ∀ rows, EnvOK inp.t inp.env inp.context rows →
-      ExportIndAdmit inp m1 rows knLive0 knLive1 gLive0 (T₀.toLogicalWorld inp hE₀) I gLive1 KLive1 B₁) :
+      ExportIndAdmit inp m1 rows knLive0 knLive1 gLive0 (T₀.toLogicalWorld inp hE₀) I gLive1 KLive1 B₁ B₂) :
     ∃ hE₁ : EnvWF (T₀.E.snoc (.inductive I)),
-      ReadInv post ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ hE₁ ∧
+      ReadInv post ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ hE₁ ∧
       Nonempty (Σ' st : DeclStreamStep (T₀.toCheckedWorld pre hE₀)
-          (M1Target.toCheckedWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
+          (M1Target.toCheckedWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩
             post hE₁),
         Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre) := by
   subst hinp
@@ -153,11 +154,11 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1
       (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
       hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
-  obtain ⟨⟨rowsOut, hEOutL⟩, hokO, hlwO, hinstO, hntO, -, hdcO, hmkO, hxNO, hxLO, hOuter, hclO, hxNmO, -, -, hE₁,
+  obtain ⟨⟨rowsOut, hEOutL⟩, hokO, hlwO, hinstO, hntO, -, hdcO, hmkO, hxNO, hxLO, hOuter, hclO, hxNmO, -, -, hOld, hE₁,
     hWALive1, st₀, hst₀⟩ :=
     inductive_add_export_step hNP hRA hbv hccr hNR hok hlw hinst hEL hKI
       (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩) hnt hT
-      (show NoLocalViews _ from hvwLoc).visible hdc hadd hKOut hWALive0 rfl rfl I gLive1 KLive1 ps₁ hnodup₁ u₁ p₁ B₁
+      (show NoLocalViews _ from hvwLoc).visible hdc hadd hKOut hWALive0 rfl rfl I gLive1 KLive1 ps₁ hnodup₁ u₁ p₁ B₁ B₂
       (hAdmit rows hE)
   obtain ⟨_, -, -, -, -, -, -, -, -, -, -, -, hstF⟩ := finish_package_ok hfp
   have hfr : inp' = { m1 with checks := inp'.checks, count := inp'.count } := by
@@ -173,12 +174,12 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
   have hctx' : inp'.context = pre.context := hOm.2.2.2.2.2.2.2.1
   -- the world agreement at the record's output, in the dead context
   have hWALive1' : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1) gLive1 KLive1
-      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) := by
+      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) := by
     dsimp only [M1Target.toLogicalWorld]
     rw [ht', he']
     exact hWALive1
   have hWAm : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁
-      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) :=
+      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) :=
     worldAgreesC_retarget hWALive1' (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
       ps₁ hnodup₁ u₁ p₁ (fun _ _ h => h) (fun _ _ h => h)
       (fun _ _ _ hd _ => hd) (fun n occ hres => hWALive1'.resolveSafe n occ hres)
@@ -203,7 +204,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
     hxN' hxL' hxNm' hSubRows hOm.2.2.2.1 (by rw [hOm.2.2.2.2.2.2.2.2.1]) (Or.inl hctx')
     (fun j hj => Or.inl (by rw [hOm.1] at hj; exact hj))
     (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
-  have hCm : M1InputCoupled inp' ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ := by
+  have hCm : M1InputCoupled inp' ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ := by
     refine ⟨rowsOut, by rw [ht']; exact hokO, by rw [ht']; exact hlwO, by rw [ht']; exact hinstO,
       by rw [he']; exact hntO, hE'ctx, by rw [hctx']; exact hlive, by rw [hctx', hOm.2.2.2.2.2.2.2.2.1]; exact hgenLe,
       fun slot text hsm => ?_, by rw [hOm.2.2.2.2.1]; exact hvwCur, by rw [hOm.2.2.2.2.1]; exact hvwLoc,
@@ -226,7 +227,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
         have hdEq : d' = dOld := Option.some.inj (hr.symm.trans (hSubRows n dOld h0r))
         subst hdEq
         rcases hCov n d' h0r hu hp with ⟨occ, hocc⟩ | ⟨j, hj, hjn⟩
-        · exact Or.inl ⟨occ, hext.resolve_mono n occ hocc⟩
+        · exact Or.inl ⟨occ, hOld n occ d' ((env_get_rows hE.table n d').mpr h0r) (hext.resolve_mono n occ hocc)⟩
         · exact Or.inr ⟨j, by rw [hOm.1]; exact hj, hjn⟩
   -- the rewind
   have hdc2 : DepClosed inp' := by rw [hfr]; exact hdcO
@@ -251,7 +252,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
     hStoreAuth s hs hg ctx hl hsg m
       ((authorizedEnvCongr pre.t pre.env { pre.env with written := wl } ctx m rfl rfl rfl rfl rfl rfl).mpr hm)
   have hrw' := fun (hW : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁
-      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁)) =>
+      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁)) =>
     coupled_rewind (pre := pre) hC hCm hW hokT hinstT hu hcells hxN' hxL' hxNm' hrows2
       (fun n d h => hMono n d (by rw [env_get_congr rfl rfl rfl]; exact h)) hOm.2.2.2.1
       (by rw [hOm.2.2.2.2.2.2.2.2.1]) (Or.inl hctx') (fun j hj => Or.inl (by rw [hOm.1] at hj; exact hj))
@@ -275,7 +276,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
       hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2)
   have h2 : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1) gLive1 KLive1
-      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) := by
+      (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) := by
     dsimp only [M1Target.toLogicalWorld]
     rw [ht', he']
     exact h1

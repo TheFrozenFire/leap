@@ -754,6 +754,25 @@ structure WorldSubClosed (W₀ W : World) (S_new : Std.U32 → Bool) : Prop wher
     d.kind = .Recursor np ni nm nmin rules k ind → r ∈ rules.val →
     CleanTerm W₀ S_new (fun _ => False) r.rhs
 
+/-- Mask every dropped declaration (`S_drop n = true`) out of `W.decl`, keeping LIVE `W.known`,
+`W.node`, `W.srcLevel`, `W.level`, `W.natOp`, and `W.authorized` intact. -/
+def maskWorld (W : World) (S_drop : Std.U32 → Bool) : World :=
+  { W with decl := fun n => if S_drop n then none else W.decl n }
+
+theorem maskWorld_false (W : World) : maskWorld W (fun _ => false) = W := by
+  cases W; rfl
+
+/-- A world closed under its rows without `S_new` is its own `S_new`-masked world. -/
+theorem WorldSubClosed.masked {W : World} {S_new : Std.U32 → Bool} (h : WorldSubClosed W W S_new) :
+    WorldSubClosed (maskWorld W S_new) W S_new := by
+  have hd : (fun n => if S_new n = true then none else W.decl n) = W.decl := by
+    funext n
+    cases hn : S_new n
+    · simp
+    · simpa using (h.decl_new n hn).symm
+  have hm : maskWorld W S_new = W := by unfold maskWorld; rw [hd]
+  rw [hm]; exact h
+
 /-- Frame sub-closure relation between `Δ₀` (masked ordinary-only locals) and `Δ` (mixed locals
 with earlier recursive fields dropped). -/
 structure LocalsSubClosed (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop) (Δ₀ Δ : Ctx) : Prop where
@@ -2301,6 +2320,149 @@ structure LocalTableSubClosed (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : 
   clean_ty : ∀ lid l, T c lid = some l → F_ok l.index → CleanVal W₀ S_new F_ok l.ty
   clean_val : ∀ lid l e, T c lid = some l → F_ok l.index → l.value = some e →
     CleanTerm W₀ S_new F_ok e
+
+mutual
+private theorem cleanVal_maskWorld_iff (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ v : CVal, CleanVal (maskWorld W S_drop) S_drop F_ok v ↔ CleanVal W S_drop F_ok v
+  | .neutral h args => and_congr (cleanHead_maskWorld_iff W S_drop F_ok h)
+      (cleanSpine_maskWorld_iff W S_drop F_ok args)
+  | .lam _ (.mk _ cs) _ =>
+    and_congr_right fun _ => and_congr_right fun _ =>
+      and_congr
+        (cleanCells_maskWorld_iff W S_drop F_ok _ _
+          (fun _ => not_congr (avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl)) 0 cs)
+        (cleanCells_maskWorld_iff W S_drop F_ok _ _
+          (fun _ => not_congr (avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl)) 0 cs)
+  | .pi _ (.mk _ cs) _ =>
+    and_congr_right fun _ => and_congr_right fun _ =>
+      and_congr
+        (cleanCells_maskWorld_iff W S_drop F_ok _ _
+          (fun _ => not_congr (avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl)) 0 cs)
+        (cleanCells_maskWorld_iff W S_drop F_ok _ _
+          (fun _ => not_congr (avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl)) 0 cs)
+  | .lamType d (.mk _ cs) _ =>
+    and_congr (cleanVal_maskWorld_iff W S_drop F_ok d)
+      (and_congr_right fun _ =>
+        cleanCells_maskWorld_iff W S_drop F_ok _ _
+          (fun _ => not_congr (avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl)) 0 cs)
+  | .sort _ => Iff.rfl
+  | .nat _ => Iff.rfl
+  | .str _ => Iff.rfl
+  | .unused => Iff.rfl
+
+private theorem cleanHead_maskWorld_iff (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ h : CHead, CleanHead (maskWorld W S_drop) S_drop F_ok h ↔ CleanHead W S_drop F_ok h
+  | .rigid _ ty => cleanVal_maskWorld_iff W S_drop F_ok ty
+  | .loc _ _ ty _ => and_congr_right fun _ => and_congr_left fun _ => cleanVal_maskWorld_iff W S_drop F_ok ty
+  | .const _ _ _ => Iff.rfl
+  | .proj _ _ recv => and_congr_right fun _ => cleanVal_maskWorld_iff W S_drop F_ok recv
+
+private theorem cleanSpine_maskWorld_iff (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ sp : List CVal, CleanSpine (maskWorld W S_drop) S_drop F_ok sp ↔ CleanSpine W S_drop F_ok sp
+  | [] => Iff.rfl
+  | a :: rest => and_congr (cleanVal_maskWorld_iff W S_drop F_ok a)
+      (cleanSpine_maskWorld_iff W S_drop F_ok rest)
+
+private theorem cleanCells_maskWorld_iff (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop)
+    (P₁ P₂ : Nat → Prop) (hP : ∀ k, P₁ k ↔ P₂ k) : ∀ (k : Nat) (cs : List (Option CVal)),
+    CleanCellsFor (maskWorld W S_drop) S_drop F_ok P₁ k cs ↔ CleanCellsFor W S_drop F_ok P₂ k cs
+  | _, [] => Iff.rfl
+  | k, none :: rest => cleanCells_maskWorld_iff W S_drop F_ok P₁ P₂ hP (k + 1) rest
+  | k, some a :: rest => and_congr (imp_congr (hP k) (cleanVal_maskWorld_iff W S_drop F_ok a))
+      (cleanCells_maskWorld_iff W S_drop F_ok P₁ P₂ hP (k + 1) rest)
+end
+
+/-- Masking declarations leaves `CleanVal`, which reads only `W.node` and `W.known`, unchanged. -/
+theorem cleanVal_maskWorld {W : World} {S_drop : Std.U32 → Bool} {F_ok : Nat → Prop} {v : CVal} :
+    CleanVal (maskWorld W S_drop) S_drop F_ok v ↔ CleanVal W S_drop F_ok v :=
+  cleanVal_maskWorld_iff W S_drop F_ok v
+
+mutual
+private theorem maskVal_maskWorld_eq (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ v : CVal, maskVal (maskWorld W S_drop) S_drop F_ok v = maskVal W S_drop F_ok v
+  | .neutral h args => by
+    simp only [maskVal, maskHead_maskWorld_eq W S_drop F_ok h, maskSpine_maskWorld_eq W S_drop F_ok args]
+  | .lam _ (.mk _ cs) _ => by
+    simp only [maskVal, maskEnv, maskCells_maskWorld_eq W S_drop F_ok cs]
+  | .pi _ (.mk _ cs) _ => by
+    simp only [maskVal, maskEnv, maskCells_maskWorld_eq W S_drop F_ok cs]
+  | .lamType d (.mk _ cs) _ => by
+    simp only [maskVal, maskEnv, maskVal_maskWorld_eq W S_drop F_ok d,
+      maskCells_maskWorld_eq W S_drop F_ok cs]
+  | .sort _ => rfl
+  | .nat _ => rfl
+  | .str _ => rfl
+  | .unused => rfl
+
+private theorem maskHead_maskWorld_eq (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ h : CHead, maskHead (maskWorld W S_drop) S_drop F_ok h = maskHead W S_drop F_ok h
+  | .rigid _ ty => by simp only [maskHead, maskVal_maskWorld_eq W S_drop F_ok ty]
+  | .loc _ _ ty _ => by simp only [maskHead, maskVal_maskWorld_eq W S_drop F_ok ty]
+  | .const _ _ _ => rfl
+  | .proj _ _ recv => by simp only [maskHead, maskVal_maskWorld_eq W S_drop F_ok recv]
+
+private theorem maskSpine_maskWorld_eq (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ sp : List CVal, maskSpine (maskWorld W S_drop) S_drop F_ok sp = maskSpine W S_drop F_ok sp
+  | [] => rfl
+  | a :: rest => by
+    simp only [maskSpine, maskVal_maskWorld_eq W S_drop F_ok a, maskSpine_maskWorld_eq W S_drop F_ok rest]
+
+private theorem maskCells_maskWorld_eq (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) :
+    ∀ cs : List (Option CVal),
+      maskCells (maskWorld W S_drop) S_drop F_ok cs = maskCells W S_drop F_ok cs
+  | [] => rfl
+  | none :: rest => by simp only [maskCells, maskCells_maskWorld_eq W S_drop F_ok rest]
+  | some a :: rest => by
+    simp only [maskCells, maskCells_maskWorld_eq W S_drop F_ok rest]
+    congr 1
+    by_cases ha : CleanVal W S_drop F_ok a
+    · have ha' : CleanVal (maskWorld W S_drop) S_drop F_ok a := (cleanVal_maskWorld_iff W S_drop F_ok a).mpr ha
+      simp [ha, ha', maskVal_maskWorld_eq W S_drop F_ok a]
+    · have ha' : ¬ CleanVal (maskWorld W S_drop) S_drop F_ok a := fun h => ha ((cleanVal_maskWorld_iff W S_drop F_ok a).mp h)
+      simp [ha, ha']
+end
+
+theorem maskVal_maskWorld (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) (v : CVal) :
+    maskVal (maskWorld W S_drop) S_drop F_ok v = maskVal W S_drop F_ok v :=
+  maskVal_maskWorld_eq W S_drop F_ok v
+
+/-- The masked world is a sub-world of the world it masks. -/
+theorem maskWorld_extends (W : World) (S_drop : Std.U32 → Bool) : WorldExtends (maskWorld W S_drop) W where
+  node _ _ h := h
+  srcLevel _ _ h := h
+  level _ _ h := h
+  decl n d h := by
+    simp only [maskWorld] at h
+    split at h
+    · cases h
+    · exact h
+  known := rfl
+  natOp _ _ h := h
+  authorized _ h := h
+
+theorem maskLocal_maskWorld (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) (l : LocalCode) :
+    maskLocal (maskWorld W S_drop) S_drop F_ok l = maskLocal W S_drop F_ok l := by
+  simp only [maskLocal, maskVal_maskWorld_eq W S_drop F_ok]
+
+theorem cleanInputs_maskWorld (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) (f : Form) :
+    CleanInputs (maskWorld W S_drop) S_drop F_ok f ↔ CleanInputs W S_drop F_ok f := by
+  have hv := cleanVal_maskWorld_iff W S_drop F_ok
+  have hh := cleanHead_maskWorld_iff W S_drop F_ok
+  have hsp := cleanSpine_maskWorld_iff W S_drop F_ok
+  have hce : ∀ e σ, CleanEnvFor (maskWorld W S_drop) S_drop F_ok e σ ↔ CleanEnvFor W S_drop F_ok e σ := by
+    intro e σ
+    simp only [cleanEnvFor_iff, avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl, hv]
+  have hcb : ∀ b σ, CleanEnvForBody (maskWorld W S_drop) S_drop F_ok b σ ↔ CleanEnvForBody W S_drop F_ok b σ := by
+    intro b σ
+    simp only [cleanEnvForBody_iff, avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl, hv]
+  have ht : ∀ e, CleanTerm (maskWorld W S_drop) S_drop F_ok e ↔ CleanTerm W S_drop F_ok e := fun _ => Iff.rfl
+  have hs : StringKnownClean (maskWorld W S_drop) S_drop ↔ StringKnownClean W S_drop := Iff.rfl
+  cases f <;> simp only [CleanInputs, hv, hh, hsp, hce, hcb, ht, hs]
+
+theorem cleanOutputs_maskWorld (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) (f : Form) :
+    CleanOutputs (maskWorld W S_drop) S_drop F_ok f ↔ CleanOutputs W S_drop F_ok f := by
+  have hv := cleanVal_maskWorld_iff W S_drop F_ok
+  cases f <;> simp only [CleanOutputs, hv]
 
 theorem replays_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop}
     (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)

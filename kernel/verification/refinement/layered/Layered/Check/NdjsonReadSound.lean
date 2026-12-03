@@ -17,6 +17,84 @@ open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
+/-- The release of the ingest-only tables before a consuming read flushes (`parse.rs:655-657`). -/
+noncomputable def readRelease (inp : parse.Input) (drop : Bool) : Result parse.Input :=
+  if drop then parse.Input.release_ingest_tables inp else Result.ok inp
+
+/-- A successful `read_inner` (`parse.rs:573-658`): the input reads an export; after the reserve of the size hint,
+`ingest::lines` accepted the stream from the input with deferred submission and recording `b` on, at least one
+line, and the flush of the last input, after the release of the ingest tables when they are dropped, succeeded. -/
+theorem read_inner_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input} {input : T0}
+    {size : Option U64} {drop : Bool}
+    (hri : parse.Input.read_inner inst inp input size drop = Result.ok (.Ok (), out)) :
+    inp.root = false ∧
+    ∃ (inp₁ : parse.Input) (doc : json.Document) (b : Bool) (c c₁ c₂ : ReadState) (inpR : parse.Input),
+      readReserve inp size = Result.ok inp₁ ∧
+      json.Document.Insts.CoreDefaultDefault.default = Result.ok doc ∧ readRecording inp₁ = Result.ok b ∧
+      ingest.linesT0read_innerclosure inst inst input (0#u64, { inp₁ with defer_submit := true, recording_deps := b }, doc) =
+        Result.ok (.Ok (), c, c₁, c₂) ∧
+      c.1 ≠ 0#u64 ∧ readRelease (flushInput c₁.2.1) drop = Result.ok inpR ∧
+      parse.Input.flush inpR = Result.ok (.Ok (), out) := by
+  unfold parse.Input.read_inner at hri
+  obtain ⟨r1, hr1, hri⟩ := bind_eq_ok hri
+  unfold parse.Input.ensure_reads at hr1
+  cases hroot : inp.root
+  · refine ⟨rfl, ?_⟩
+    rw [hroot] at hr1
+    simp only [Bool.false_eq_true, ↓reduceIte] at hr1
+    cases Result.ok_injective hr1
+    obtain ⟨inp₁, hres, hri⟩ := bind_eq_ok hri
+    obtain ⟨doc, hdoc, hri⟩ := bind_eq_ok hri
+    obtain ⟨b1, hb1, hri⟩ := bind_eq_ok hri
+    obtain ⟨⟨rr, ⟨lines, i1, d1⟩, ⟨n2, self2, d2⟩, c₂⟩, hl, hri⟩ := bind_eq_ok hri
+    simp only [Aeneas.Std.uncurry_apply_pair] at hri
+    cases rr with
+    | Err e =>
+      simp only at hri
+      obtain ⟨_, -, hri⟩ := bind_eq_ok hri
+      split at hri
+      · obtain ⟨self3, -, hri⟩ := bind_eq_ok hri
+        obtain ⟨_, -, hri⟩ := bind_eq_ok hri
+        obtain ⟨⟨r2, self4⟩, -, hri⟩ := bind_eq_ok hri
+        cases r2 with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective hri)).1
+        | Ok _ =>
+          obtain ⟨⟨r3, self5⟩, -, hri⟩ := bind_eq_ok hri
+          cases r3 with
+          | Err _ => cases (Prod.mk.inj (Result.ok_injective hri)).1
+          | Ok _ => cases (Prod.mk.inj (Result.ok_injective hri)).1
+      · cases (Prod.mk.inj (Result.ok_injective hri)).1
+    | Ok u =>
+      cases u
+      dsimp only [Aeneas.Std.uncurry] at hri
+      split at hri
+      · obtain ⟨_, -, hri⟩ := bind_eq_ok hri
+        cases (Prod.mk.inj (Result.ok_injective hri)).1
+      · rename_i hc0
+        obtain ⟨o, -, hri⟩ := bind_eq_ok hri
+        obtain ⟨⟨t, im, im1, im2⟩, hst, hri⟩ := bind_eq_ok hri
+        have hst' : (t, im, im1, im2) = (self2.t, self2.names, self2.levels, self2.exprs) := by
+          split at hst
+          · iterate 37 obtain ⟨_, -, hst⟩ := bind_eq_ok hst
+            exact (Result.ok_injective hst).symm
+          · exact (Result.ok_injective hst).symm
+        obtain ⟨rfl, rfl, rfl, rfl⟩ : t = self2.t ∧ im = self2.names ∧ im1 = self2.levels ∧ im2 = self2.exprs := by
+          simpa using hst'
+        cases drop
+        · simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hri
+          exact ⟨inp₁, doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, _, hres, hdoc, hb1, hl, hc0, rfl, hri⟩
+        · simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at hri
+          obtain ⟨self3, hrel, hri⟩ := bind_eq_ok hri
+          exact ⟨inp₁, doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, self3, hres, hdoc, hb1, hl, hc0, hrel, hri⟩
+  · rw [hroot] at hr1
+    simp only [↓reduceIte] at hr1
+    obtain ⟨_, -, hr1⟩ := bind_eq_ok hr1
+    cases Result.ok_injective hr1
+    simp only at hri
+    cases (Prod.mk.inj (Result.ok_injective hri)).1
+
+#print axioms read_inner_ok
+
 /-- A successful `read` (`parse.rs:488-603`): the input had not failed and reads an export; after the reserve of
 the size hint, `ingest::lines` accepted the stream from the input with deferred submission and recording `b` on, at
 least one line, and the flush of the last input succeeded. -/
@@ -58,59 +136,9 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
       subst hb0'
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      unfold parse.Input.read_inner at hri
-      obtain ⟨r1, hr1, hri⟩ := bind_eq_ok hri
-      unfold parse.Input.ensure_reads at hr1
-      cases hroot : inp.root
-      · refine ⟨rfl, ?_⟩
-        rw [hroot] at hr1
-        simp only [Bool.false_eq_true, ↓reduceIte] at hr1
-        cases Result.ok_injective hr1
-        obtain ⟨inp₁, hres, hri⟩ := bind_eq_ok hri
-        obtain ⟨doc, hdoc, hri⟩ := bind_eq_ok hri
-        obtain ⟨b1, hb1, hri⟩ := bind_eq_ok hri
-        obtain ⟨⟨rr, ⟨lines, i1, d1⟩, ⟨n2, self2, d2⟩, c₂⟩, hl, hri⟩ := bind_eq_ok hri
-        simp only [Aeneas.Std.uncurry_apply_pair] at hri
-        cases rr with
-        | Err e =>
-          simp only at hri
-          obtain ⟨_, -, hri⟩ := bind_eq_ok hri
-          split at hri
-          · obtain ⟨self3, -, hri⟩ := bind_eq_ok hri
-            obtain ⟨_, -, hri⟩ := bind_eq_ok hri
-            obtain ⟨⟨r2, self4⟩, -, hri⟩ := bind_eq_ok hri
-            cases r2 with
-            | Err _ => cases (Prod.mk.inj (Result.ok_injective hri)).1
-            | Ok _ =>
-              obtain ⟨⟨r3, self5⟩, -, hri⟩ := bind_eq_ok hri
-              cases r3 with
-              | Err _ => cases (Prod.mk.inj (Result.ok_injective hri)).1
-              | Ok _ => cases (Prod.mk.inj (Result.ok_injective hri)).1
-          · cases (Prod.mk.inj (Result.ok_injective hri)).1
-        | Ok u =>
-          cases u
-          dsimp only [Aeneas.Std.uncurry] at hri
-          split at hri
-          · obtain ⟨_, -, hri⟩ := bind_eq_ok hri
-            cases (Prod.mk.inj (Result.ok_injective hri)).1
-          · rename_i hc0
-            obtain ⟨o, -, hri⟩ := bind_eq_ok hri
-            obtain ⟨⟨t, im, im1, im2⟩, hst, hri⟩ := bind_eq_ok hri
-            have hst' : (t, im, im1, im2) = (self2.t, self2.names, self2.levels, self2.exprs) := by
-              split at hst
-              · iterate 37 obtain ⟨_, -, hst⟩ := bind_eq_ok hst
-                exact (Result.ok_injective hst).symm
-              · exact (Result.ok_injective hst).symm
-            obtain ⟨rfl, rfl, rfl, rfl⟩ : t = self2.t ∧ im = self2.names ∧ im1 = self2.levels ∧ im2 = self2.exprs := by
-              simpa using hst'
-            simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hri
-            exact ⟨inp₁, doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, hres, hdoc, hb1, hl, hc0, hri⟩
-      · rw [hroot] at hr1
-        simp only [↓reduceIte] at hr1
-        obtain ⟨_, -, hr1⟩ := bind_eq_ok hr1
-        cases Result.ok_injective hr1
-        simp only at hri
-        cases (Prod.mk.inj (Result.ok_injective hri)).1
+      obtain ⟨hroot, inp₁, doc, b, c, c₁, c₂, inpR, hres, hdoc, hrec, hl, hc0, hrel, hfl⟩ := read_inner_ok hri
+      cases Result.ok_injective hrel
+      exact ⟨hroot, inp₁, doc, b, c, c₁, c₂, hres, hdoc, hrec, hl, hc0, hfl⟩
 
 #print axioms read_ok
 

@@ -108,6 +108,49 @@ theorem entry_stream_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
 
 #print axioms entry_stream_sound
 
+/-- **Entry-stream model (`entry_stream_classical_model_exists`).** Every trace of typed entry points and NDJSON
+reads from `parse.Input.new` constructs a ZFC model of the final environment extending `punitModel`. -/
+theorem entry_stream_classical_model_exists (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
+    {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
+    (hnew : parse.Input.new threads = Result.ok inp₀)
+    (tr : EntryTrace streamLines (inp₀, M1Target.init K₀) (inp₁, T₁)) :
+    ∃ hE₁ : EnvWF T₁.E,
+      M1InputCoupled inp₁ T₁ ∧
+      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
+        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
+      Nonempty (Σ m : Env.Model.{0} T₁.E,
+        Metalean.ModeledPrefix (@Entry.SetSupported) (@Extend.setSupported) punitModel T₁.pre m) := by
+  obtain ⟨hC₀, hWA₀⟩ := input_new_coupled_init (K₀ := K₀) hnew
+  obtain ⟨hE₁, ⟨⟨ds, hC₁, hAll⟩⟩, -⟩ := tr.toDeclStream hbv hArc hLaw Metalean.Checker.Value.punitEnv_wf hC₀ hWA₀
+    (input_new_entryPhys hnew)
+  obtain ⟨hW₁, hMod⟩ := declStream_classical_model_exists ds hWA₀ .refl hAll
+  exact ⟨hE₁, hC₁, hW₁, hMod⟩
+
+#print axioms entry_stream_classical_model_exists
+
+/-- **Entry-stream consistency (`entry_stream_consistent`).** Every trace of typed entry points and NDJSON reads
+from `parse.Input.new` ends in a consistent environment that proves no closed term of `False`. -/
+theorem entry_stream_consistent (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
+    {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
+    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
+    {inp₀ inp₁ : parse.Input} {K₀ : U32 → Prop} {T₁ : M1Target}
+    (hnew : parse.Input.new threads = Result.ok inp₀)
+    (tr : EntryTrace streamLines (inp₀, M1Target.init K₀) (inp₁, T₁)) :
+    ∃ hE₁ : EnvWF T₁.E,
+      M1InputCoupled inp₁ T₁ ∧
+      WorldAgreesC (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known)
+        T₁.g T₁.K (T₁.toLogicalWorld inp₁ hE₁) ∧
+      T₁.E.Con ∧ ¬ ∃ e : Expr T₁.ζ 0 0, T₁.E[.nil] ⊢ e : Expr.falseTy := by
+  obtain ⟨hC₀, hWA₀⟩ := input_new_coupled_init (K₀ := K₀) hnew
+  obtain ⟨hE₁, ⟨⟨ds, hC₁, hAll⟩⟩, -⟩ := tr.toDeclStream hbv hArc hLaw Metalean.Checker.Value.punitEnv_wf hC₀ hWA₀
+    (input_new_entryPhys hnew)
+  obtain ⟨hW₁, hCon, hNoFalse⟩ := declStream_consistent ds hWA₀ .refl hAll
+  exact ⟨hE₁, hC₁, hW₁, hCon, hNoFalse⟩
+
+#print axioms entry_stream_consistent
+
 /-- **Inhabitation of the read step.** A successful `read` of a stream of one line, its metadata, from an input with
 no queued job, is an entry step given the run of that line: the closure accepts it as line `1` with the general
 reader, which leaves the input alone, and the flush has no job to check. -/

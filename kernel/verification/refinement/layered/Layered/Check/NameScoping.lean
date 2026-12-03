@@ -150,7 +150,7 @@ def LocalsNamed (nodes : verified_arena.Arena expr_ast.Node) (locals : List (U32
 
 /-- A world closed under its rows without the names `S`, whose builtins avoid `S`. -/
 def NamesFresh (W : World) (S : U32 → Bool) : Prop :=
-  WorldSubClosed W W S ∧ KnownClean W S ∧ StringKnownClean W S
+  WorldSubClosed (maskWorld W S) W S ∧ KnownClean W S ∧ StringKnownClean W S
 
 theorem RawNamed.mono {nodes nodes' : verified_arena.Arena expr_ast.Node} {e : U32} {S : U32 → Bool}
     (h : RawNamed nodes e S) (hx : ArenaExtends nodes nodes') : RawNamed nodes' e S := by
@@ -226,7 +226,7 @@ theorem LocalsNamed.mono {nodes : verified_arena.Arena expr_ast.Node} {L : List 
 
 theorem NamesFresh.none {en : nbe.Engine} {ctx : synthetic.Context} (hE : EnvOK en.t en.env ctx rows) :
     NamesFresh (engineWorld en) (fun _ => false) :=
-  ⟨worldSubClosed_engine hE, knownClean_none _, stringKnownClean_none _⟩
+  ⟨(worldSubClosed_engine hE).masked, knownClean_none _, stringKnownClean_none _⟩
 
 /-- The world of an engine keeps its closure without `S` while its node arena grows over closed rows. -/
 theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthetic.Context}
@@ -236,9 +236,17 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
   have hv : nbe.View.decl (engineView en') = nbe.View.decl (engineView en) := by
     funext n
     simp only [nbe.View.decl, engineView, henv]
-  have hdecl : (engineWorld en').decl = (engineWorld en).decl := by
+  have hdeclE : (engineWorld en').decl = (engineWorld en).decl := by
     simp only [engineWorld]
     rw [hv]
+  have hdecl : (maskWorld (engineWorld en') S).decl = (maskWorld (engineWorld en) S).decl := by
+    simp only [maskWorld, hdeclE]
+  have hun : ∀ n d, (maskWorld (engineWorld en) S).decl n = some d → (engineWorld en).decl n = some d := by
+    intro n d hd
+    simp only [maskWorld] at hd
+    split at hd
+    · cases hd
+    · exact hd
   have hk : (engineWorld en').known = (engineWorld en).known := by simp only [engineWorld, hkn]
   have hxn : ∀ e n, (engineWorld en).node e = some n → (engineWorld en').node e = some n :=
     fun e n hc => hx _ _ hc
@@ -246,12 +254,13 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
   have hcl : ∀ e raw, RawTermDenotes (arenaCell en.t.scope.nodes) e raw →
       CleanTerm (engineWorld en) S (fun _ => False) e → CleanTerm (engineWorld en') S (fun _ => False) e :=
     fun e raw hr hc => hc.mono_nodes hxn (fun _ => rfl) hr hk
-  have hrty : ∀ n d, (engineWorld en).decl n = some d → ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) d.ty raw :=
+  have hrty : ∀ n d, (maskWorld (engineWorld en) S).decl n = some d →
+      ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) d.ty raw :=
     fun n d hd => by
-      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
+      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun n d hd)
       obtain ⟨raw, hraw, -⟩ := hE.tyClosed n d' hr
       exact ⟨raw, hraw⟩
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Iff.rfl, fun _ _ => rfl, fun n hn => by rw [hdecl]; exact hW.decl_new n hn,
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Iff.rfl, fun n hn => by simp [maskWorld, hn], fun n hn => by simp [maskWorld, hn],
       fun n d m hd he => ?_, fun n d hd => ?_, fun n d val hints hd hs hk' => ?_,
       fun n d np ni nm nmin rules k ind r hd hk' hm => ?_⟩, ?_, ?_⟩
   · rw [hdecl] at hd
@@ -263,16 +272,15 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
       exact .ty hd' (cTermNames_back hxn (fun _ => rfl) hc hr)
     | defVal hd' hs hk'' hc =>
       rw [hdecl] at hd'
-      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd'
+      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd')
       obtain ⟨raw, hraw, -⟩ := hE.valueClosed _ d' _ _ hr hk''
-      exact .defVal (by rw [engineWorld_decl_rows hE.table, hr]; rfl) hs hk'' (cTermNames_back hxn (fun _ => rfl) hc hraw)
+      exact .defVal hd' hs hk'' (cTermNames_back hxn (fun _ => rfl) hc hraw)
     | recRuleCtor hd' hk'' hm => rw [hdecl] at hd'; exact .recRuleCtor hd' hk'' hm
     | recRuleRhs hd' hk'' hm hc =>
       rw [hdecl] at hd'
-      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd'
+      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd')
       obtain ⟨raw, hraw, -⟩ := hE.rhsClosed _ d' _ _ _ _ _ _ _ _ hr hk'' hm
-      exact .recRuleRhs (by rw [engineWorld_decl_rows hE.table, hr]; rfl) hk'' hm
-        (cTermNames_back hxn (fun _ => rfl) hc hraw)
+      exact .recRuleRhs hd' hk'' hm (cTermNames_back hxn (fun _ => rfl) hc hraw)
     | ctorInduct hd' hk'' => rw [hdecl] at hd'; exact .ctorInduct hd' hk''
     | recInduct hd' hk'' => rw [hdecl] at hd'; exact .recInduct hd' hk''
     | indCtor hd' hk'' hc => rw [hdecl] at hd'; exact .indCtor hd' hk'' hc
@@ -282,16 +290,74 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
     exact hcl _ raw hr (hW.decl_ty_clean n d hd)
   · rw [hdecl] at hd
     have hc := hW.decl_def_clean n d val hints hd hs hk'
-    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd)
     obtain ⟨raw, hraw, -⟩ := hE.valueClosed _ d' _ _ hr hk'
     exact hcl _ raw hraw hc
   · rw [hdecl] at hd
     have hc := hW.decl_rec_clean n d np ni nm nmin rules k ind r hd hk' hm
-    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table hd
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd)
     obtain ⟨raw, hraw, -⟩ := hE.rhsClosed _ d' _ _ _ _ _ _ _ _ hr hk' hm
     exact hcl _ raw hraw hc
   · unfold KnownClean; rw [hk]; exact ⟨k1, k2, k3, k4, k5⟩
   · unfold StringKnownClean; rw [hk]; exact ⟨s1, s2, s3, s4, s5, s6, s7⟩
+
+/-- A physical row edge survives a world with more rows and nodes. -/
+theorem _root_.Layered.Nbe.CRowEdge.transfer {W W' : World} {n m : U32} (hdecl : ∀ d, W.decl n = some d → W'.decl n = some d)
+    (hxn : ∀ e x, W.node e = some x → W'.node e = some x) (h : CRowEdge W n m) : CRowEdge W' n m := by
+  cases h with
+  | ty hd hc => exact .ty (hdecl _ hd) (cTermNames_sub hxn hc)
+  | defVal hd hs hk hc => exact .defVal (hdecl _ hd) hs hk (cTermNames_sub hxn hc)
+  | recRuleCtor hd hk hm => exact .recRuleCtor (hdecl _ hd) hk hm
+  | recRuleRhs hd hk hm hc => exact .recRuleRhs (hdecl _ hd) hk hm (cTermNames_sub hxn hc)
+  | ctorInduct hd hk => exact .ctorInduct (hdecl _ hd) hk
+  | recInduct hd hk => exact .recInduct (hdecl _ hd) hk
+  | indCtor hd hk hc => exact .indCtor (hdecl _ hd) hk hc
+  | indAll hd hk hc => exact .indAll (hdecl _ hd) hk hc
+
+theorem maskWorld_decl_some {W : World} {S : U32 → Bool} {n : U32} {d : DeclInfo}
+    (h : (maskWorld W S).decl n = some d) : S n = false ∧ W.decl n = some d := by
+  simp only [maskWorld] at h
+  split at h
+  · cases h
+  · rename_i hs; exact ⟨by simpa using hs, h⟩
+
+/-- A world with closed rows whose rows outside `S` only reach rows outside `S`, and whose builtins avoid
+`S`, is fresh for `S` (its `S`-masked world is closed). -/
+theorem NamesFresh.of_closed {W : World} {S : U32 → Bool}
+    (hW0 : WorldSubClosed W W (fun _ => false))
+    (hRow : ∀ n d m, W.decl n = some d → S n = false → CRowEdge W n m → S m = false)
+    (hKn : KnownClean W S) (hStr : StringKnownClean W S) :
+    NamesFresh W S := by
+  have hun : ∀ n d, (maskWorld W S).decl n = some d → W.decl n = some d :=
+    fun n d h => (maskWorld_decl_some h).2
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Iff.rfl, fun n hn => by simp [maskWorld, hn], fun n hn => by simp [maskWorld, hn],
+      fun n d m hd he => ?_, fun n d hd => ?_, fun n d val hints hd hs hk' => ?_,
+      fun n d np ni nm nmin rules k ind r hd hk' hm => ?_⟩, hKn, hStr⟩
+  · obtain ⟨hsn, hd'⟩ := maskWorld_decl_some hd
+    exact hRow n d m hd' hsn (he.transfer (hun n) (fun _ _ h => h))
+  · obtain ⟨hsn, hd'⟩ := maskWorld_decl_some hd
+    exact ⟨fun c hc => hRow n d c hd' hsn (.ty hd' hc), (hW0.decl_ty_clean n d hd').2.1, fun _ => hStr⟩
+  · obtain ⟨hsn, hd'⟩ := maskWorld_decl_some hd
+    exact ⟨fun c hc => hRow n d c hd' hsn (.defVal hd' hs hk' hc),
+      (hW0.decl_def_clean n d val hints hd' hs hk').2.1, fun _ => hStr⟩
+  · obtain ⟨hsn, hd'⟩ := maskWorld_decl_some hd
+    exact ⟨fun c hc => hRow n d c hd' hsn (.recRuleRhs hd' hk' hm hc),
+      (hW0.decl_rec_clean n d np ni nm nmin rules k ind r hd' hk' hm).2.1, fun _ => hStr⟩
+
+/-- Freshness for `S` passes back from an extension to an engine's world with closed rows. -/
+theorem NamesFresh.back {en : nbe.Engine} {W' : World} {S : U32 → Bool} {ctx : synthetic.Context}
+    (h : NamesFresh W' S) (hE : EnvOK en.t en.env ctx rows) (hX : WorldExtends (engineWorld en) W') :
+    NamesFresh (engineWorld en) S := by
+  have hk : W'.known = (engineWorld en).known := hX.known
+  obtain ⟨hW, hKn, hStr⟩ := h
+  have hKn' : KnownClean (engineWorld en) S := by unfold KnownClean at hKn ⊢; rw [hk] at hKn; exact hKn
+  have hStr' : StringKnownClean (engineWorld en) S := by
+    unfold StringKnownClean at hStr ⊢; rw [hk] at hStr; exact hStr
+  refine NamesFresh.of_closed (worldSubClosed_engine hE) (fun n d m hd hsn he => ?_) hKn' hStr'
+  have hd' : (maskWorld W' S).decl n = some d := by
+    simp only [maskWorld, hsn]; exact hX.decl n d hd
+  exact hW.row_closed n d m hd' (he.transfer (fun d0 h0 => by
+    simp only [maskWorld, hsn]; exact hX.decl n d0 h0) (fun e x h0 => hX.node e x h0))
 
 /-- A scoped term avoiding `S` is clean in an engine's world whose string builtins avoid `S`. -/
 theorem RawNamed.clean {en : nbe.Engine} {e : U32} {S : U32 → Bool} {F : Nat → Prop}
