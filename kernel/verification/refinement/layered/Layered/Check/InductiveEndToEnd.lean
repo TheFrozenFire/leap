@@ -892,7 +892,7 @@ theorem formers_of_generate_inner
       fun i => avoids_of_maxBound (fun _ => rfl) hty0Raw hmbQ (Nat.zero_le i)
     obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
       binderLocal_of_open_eval S hSubW hKn hStr hkm L₁ (fun u => by rw [hLnd]; rfl)
-        hΓk hβk hPartk hFreek hCleanTk hEval hL₁ hRes
+        hΓk hβk hPartk hFreek hCleanTk hEval (WorldAgreesC.mask hL₁ hRes) hRes
         havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
     exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
   have h0lt : 0 < inds.val.length := by
@@ -902,7 +902,7 @@ theorem formers_of_generate_inner
   -- Process family `s = 0` first to obtain `Δ_params₀`, `lv₀`, and the parameter-local denotation table.
   obtain ⟨xs₀, hLen₀, hClean₀, hLoc₀, hPol₀⟩ := hClean ⟨0, h0lt⟩
   obtain ⟨Δ_params₀, Δ_idx₀, _, _, lv₀, ty₀', hWFp₀, hWFi₀, _, _, _, _, _, hBfs₀, hBinders₀, hLvD₀, hTyD₀, hTyP₀, hTyEq₀⟩ :=
-    formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ hL₁ hRes
+    formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ (WorldAgreesC.mask hL₁ hRes) hRes
       (fun _ => rfl) hLnd hLps hLu hLsrc (fun _ _ => True) trivial hLen₀ hClean₀ 0
       (hNoFree ⟨0, h0lt⟩) (hNames ⟨0, h0lt⟩)
       (fun k hk xi hci _ _ Γk ρk φk Ak uk hΓk _ hβk hPartk hFreek hCleanTk _ _ havAk hDenAk hPtAk hTyAk =>
@@ -992,7 +992,7 @@ theorem formers_of_generate_inner
       cases T1; cases T2; exact .nil
     obtain ⟨Δ_params_s, Δ_idx_s, _, _, lv_s, ty_s', hWFp_s, hWFi_s, ⟨φF', hPF_s⟩,
         _, _, _, _, _, _, hLvD_s, hTyD_s, hTyP_s, hTyEq_s⟩ :=
-      formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ hL₁ hRes
+      formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ (WorldAgreesC.mask hL₁ hRes) hRes
         (fun _ => rfl) hLnd hLps hLu hLsrc P_ctx hP0 hLen_s hClean_s 0
         (hNoFree s) (hNames s)
         (fun k hk xi hci m hm Γk ρk φk Ak uk hΓk hPkCtx hβk hPartk hFreek hCleanTk hPrek hFreshk
@@ -1073,7 +1073,7 @@ theorem formers_of_generate_inner
               (hPol_s k hk).2 ⟨by simp [hs0], hk_lt⟩
             have hAkEntry : L₁.E[Γk] ⊢ Ak ≡ Metalean.Ctx.entry Δ_params₀ (Nat.zero_le k) hk_lt typ := by
               simpa [Expr.subst_id] using
-                paramCert_to_typeEq S hSubW hKn hStr hkm hPC L₁ hL₁ hRes (fun u => by rw [hLnd]; rfl) 0 Γk ρk
+                paramCert_to_typeEq S hSubW hKn hStr hkm hPC L₁ (WorldAgreesC.mask hL₁ hRes) hRes (fun u => by rw [hLnd]; rfl) 0 Γk ρk
                   (varTele Γk) φk Subst.id
                   hΓk (fun v => ⟨Γk.get v, hΓk.var v⟩) hβk hPartk hCleanTk (fun fv v hfv => hFreek.1 fv v hfv)
                   (fun i _ => havAk i) Ak uk hDenAk hPtAk (by simpa [Expr.subst_id] using hTyAk)
@@ -1103,7 +1103,7 @@ theorem formers_of_generate_inner
               have hAkLt : L₁.E[Γk] ⊢ Ak ≡ lt₀' typ := hAkEntry.trans hEqPt.symm
               obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
                 binderLocal_of_open_eval S hSubW hKn hStr hkm L₁ (fun u => by rw [hLnd]; rfl)
-                  hΓk hβk hPartk hFreek hCleanTk (Evidence.replays hev rfl) hL₁ hRes
+                  hΓk hβk hPartk hFreek hCleanTk (Evidence.replays hev rfl) (WorldAgreesC.mask hL₁ hRes) hRes
                   havPt hDenPt hPtPt hTyPt hAkLt
               exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
           · -- Index binder `np ≤ k`: opened fresh, and `p ≤ np ≤ k` preserves `P_ctx`.

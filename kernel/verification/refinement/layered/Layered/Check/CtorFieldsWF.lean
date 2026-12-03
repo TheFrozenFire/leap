@@ -23,139 +23,6 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
-/-! ### Readings depend on the world only through its nodes -/
-
-mutual
-theorem cHeadRep_node_congr {W₁ W₂ : World} (hn : W₁.node = W₂.node)
-    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n} :
-    ∀ {h : CHead} {t : Expr L.ζ L.ps.length n}, CHeadRep W₁ L Γ ρ h t → CHeadRep W₂ L Γ ρ h t
-  | _, _, .rigid hrig hty => .rigid hrig (repC_node_congr hn hty)
-  | _, _, .loc hloc hty he => .loc hloc (repC_node_congr hn hty) he
-  | _, _, .const hres hco hls hden => .const hres hco hls hden
-  | _, _, .proj hres hco hdec huniq hlt hfld hrec hty hst hgp hpp =>
-      .proj hres hco hdec huniq hlt hfld (repC_node_congr hn hrec) hty hst hgp hpp
-
-theorem repC_node_congr {W₁ W₂ : World} (hn : W₁.node = W₂.node)
-    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n} :
-    ∀ {v : CVal} {t : Expr L.ζ L.ps.length n}, RepC W₁ L Γ ρ v t → RepC W₂ L Γ ρ v t
-  | _, _, .sort hlv => .sort hlv
-  | _, _, .nat hlit => .nat hlit
-  | _, _, .str hnd hlit => .str (hn ▸ hnd) hlit
-  | _, _, .neutral hrH hlen hrA =>
-      .neutral (cHeadRep_node_congr hn hrH) hlen fun i hi => repC_node_congr hn (hrA i hi)
-  | _, _, .lam vals hsub hET hFree hbd hcell hvals hdD hdP hbD hbP =>
-      .lam vals hsub hET hFree hbd
-        (fun i hi hna => hcell i hi (by simpa only [avoids_world_eq hn] using hna))
-        (fun i hi hna => repC_node_congr hn (hvals i hi (by simpa only [avoids_world_eq hn] using hna)))
-        hdD hdP hbD hbP
-  | _, _, .pi vals hsub hET hFree hbd hcell hvals hdD hdP hbD hbP =>
-      .pi vals hsub hET hFree hbd
-        (fun i hi hna => hcell i hi (by simpa only [avoids_world_eq hn] using hna))
-        (fun i hi hna => repC_node_congr hn (hvals i hi (by simpa only [avoids_world_eq hn] using hna)))
-        hdD hdP hbD hbP
-  | _, _, .lamType vals hrD hsub hET hFree hbd hcell hvals hbD hbP hty =>
-      .lamType vals (repC_node_congr hn hrD) hsub hET hFree hbd
-        (fun i hi hna => hcell i hi (by simpa only [avoids_world_eq hn] using hna))
-        (fun i hi hna => repC_node_congr hn (hvals i hi (by simpa only [avoids_world_eq hn] using hna)))
-        hbD hbP hty
-end
-
-theorem LocalsPartialOK.node_congr {W₁ W₂ : World} (hn : W₁.node = W₂.node) {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n} {M : Nat → Option LocalCode}
-    (h : LocalsPartialOK W₁ L Γ ρ M) : LocalsPartialOK W₂ L Γ ρ M := fun lid l e hl he => by
-  obtain ⟨hb, ⟨T, hR, hT⟩, hv⟩ := h lid l e hl he
-  exact ⟨hb, ⟨T, repC_node_congr hn hR, hT⟩, fun eVal hev => by
-    obtain ⟨hav, rest⟩ := hv eVal hev
-    exact ⟨fun j => (avoids_world_eq hn).mp (hav j), rest⟩⟩
-
-theorem LocalsOK.node_congr {W₁ W₂ : World} (hn : W₁.node = W₂.node) {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n} {M : Nat → Option LocalCode}
-    (h : LocalsOK W₁ L Γ ρ M) : LocalsOK W₂ L Γ ρ M :=
-  ⟨h.1, LocalsPartialOK.node_congr hn h.2⟩
-
-theorem GenKnownMatch.maskWorld {W : World} {g : GenContextC} (S : U32 → Bool) (h : GenKnownMatch W g) :
-    GenKnownMatch (maskWorld W S) g :=
-  ⟨h.nat, h.nat_zero, h.nat_succ, h.string, h.string_of_list, h.char_, h.char_of_nat, h.list, h.list_nil,
-    h.list_cons, h.bool_true, h.bool_false, h.eager_reduce, h.and_⟩
-
-theorem cFootprint_of_maskWorld {W : World} {g : GenContextC} {K : U32 → Prop} {S : U32 → Bool} {n : U32}
-    (h : CFootprint (maskWorld W S) g K n) : CFootprint W g K n := by
-  induction h with
-  | ofKey hk => exact .ofKey hk
-  | ofSpelling hs => exact .ofSpelling hs
-  | step _ he ih => exact .step ih (he.transfer (fun _ h => (maskWorld_decl_some h).2) (fun _ _ h => h))
-
-theorem maskWorld_decl_of_clean {W : World} {S : U32 → Bool} {n : U32} (hn : S n = false) :
-    (maskWorld W S).decl n = W.decl n := by
-  simp [maskWorld, hn]
-
-/-- Agreement with the world carries to its `S`-masked world when every resolved name lies outside `S`. -/
-theorem WorldAgreesC.mask {W : World} {g : GenContextC} {S : U32 → Bool} {L : LogicalWorld}
-    (hL : WorldAgreesC W g (fun c => S c = false) L)
-    (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false) :
-    WorldAgreesC (maskWorld W S) g (fun c => S c = false) L where
-  declSound n d occ hd hres := hL.declSound n d occ (maskWorld_decl_some hd).2 hres
-  resolveSafe n occ hres := by
-    obtain ⟨d, hd, hs⟩ := hL.resolveSafe n occ hres
-    exact ⟨d, by rw [maskWorld_decl_of_clean (hRes n occ hres)]; exact hd, hs⟩
-  resolvesSafeFoot n d hfoot hd hs :=
-    hL.resolvesSafeFoot n d (cFootprint_of_maskWorld hfoot) (maskWorld_decl_some hd).2 hs
-  spellingsAgree sp hsp := by
-    have h := hL.spellingsAgree sp hsp
-    cases hg : g.resolve sp with
-    | none => simpa [hg] using h
-    | some n =>
-      simp only [hg] at h ⊢
-      cases hS : S n with
-      | false => rw [maskWorld_decl_of_clean hS]; exact h
-      | true =>
-        have hnone : (maskWorld W S).decl n = none := by simp [maskWorld, hS]
-        rw [hnone]
-        cases hd : W.decl n with
-        | none => rw [hd] at h; exact h
-        | some d =>
-          rw [hd] at h
-          simp only at h
-          split at h
-          · obtain ⟨occ, hres, _⟩ := h
-            rw [hRes n occ hres] at hS; cases hS
-          · exact h
-  knownMatch := GenKnownMatch.maskWorld S hL.knownMatch
-  nodesAgree := hL.nodesAgree
-  nodesAgreeInv := hL.nodesAgreeInv
-  ctorCoordKind := fun n d occ {_} η sSort c hd hres hco =>
-    hL.ctorCoordKind n d occ η sSort c (maskWorld_decl_some hd).2 hres hco
-  srcLevelsAgree := hL.srcLevelsAgree
-  levelsAgree := hL.levelsAgree
-  reservedBuiltins := by
-    obtain ⟨h1, h2, h3, h4, h5⟩ := hL.reservedBuiltins
-    exact ⟨fun n d hn hd hs => h1 n d hn (maskWorld_decl_some hd).2 hs,
-      fun n d hn hd hs => h2 n d hn (maskWorld_decl_some hd).2 hs,
-      fun n d hn hd hs => h3 n d hn (maskWorld_decl_some hd).2 hs,
-      fun n d hn hd hs => h4 n d hn (maskWorld_decl_some hd).2 hs, h5⟩
-  nativeSound cname op x y r occ rc hcls hop hauth hnr hres hco := by
-    have hS := hRes cname occ hres
-    have hcls' : W.ClassIs cname .Definition := by
-      simpa [World.ClassIs, World.cls, maskWorld_decl_of_clean hS] using hcls
-    have hnr' : NativeResult W op x y r := by
-      have hNamed : ∀ {b : U32} {k : Option U32}, (maskWorld W S).ReservedSafe k b →
-          (maskWorld W S).Named b List.nil r → W.ReservedSafe k b ∧ W.Named b List.nil r := by
-        intro b k hrs hnm
-        obtain ⟨hk, d, hd, hs⟩ := hrs
-        have hSb := (maskWorld_decl_some hd).1
-        refine ⟨⟨hk, d, (maskWorld_decl_some hd).2, hs⟩, ?_⟩
-        obtain ⟨c, hc, hv⟩ := hnm
-        exact ⟨c, by simpa [World.ClassFits, World.cls, maskWorld_decl_of_clean hSb] using hc, hv⟩
-      cases op <;> simp only [NativeResult] at hnr ⊢
-      all_goals first
-        | exact hnr
-        | (split at hnr <;> split <;> first
-            | (obtain ⟨b, hrs, hnm⟩ := hnr; obtain ⟨h1, h2⟩ := hNamed hrs hnm; exact ⟨b, h1, h2⟩)
-            | omega
-            | (rename_i h1 h2; exact absurd h2 h1))
-    exact hL.nativeSound cname op x y r occ rc hcls' hop hauth hnr' hres hco
-  propProjMotiveOK := hL.propProjMotiveOK
-
 /-- A constructor field's `FieldCert`, with its domain clean for `S` over the opened locals of an open
 frame, reads in a logical world agreeing with the world with `S` masked out: the domain denotes a type of the
 sort its certified level denotes, uniquely up to `Defeq`, and keeps the certificate's level bound. -/
@@ -203,82 +70,6 @@ theorem fieldCert_sound {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx
       hFree (fun i _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (hav i))
   exact ⟨u, lv, a', hb, hlv, hD, hP, by simpa [Expr.subst_id] using hTy,
     fun a₂ h₂ => by simpa [Expr.subst_id] using huniq a₂ h₂⟩
-
-/-- A fresh binder local's slot, read in a logical world agreeing with the world with `S` masked out:
-the local's type, evaluated from a clean type expression that denotes `A_slot`, is clean and reads as a
-type equal to the binder domain `A`. -/
-theorem binderLocal_masked {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx}
-    (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
-    (hStr : StringKnownClean W S)
-    (hkm : GenKnownMatch W g)
-    (L : LogicalWorld)
-    (hnd : ∀ u : U32, W.node u = L.nodes u.val)
-    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
-    {φ : U32 → Option (Var n)}
-    (hΓ : L.E[Γ] ⊢ ok)
-    (hβ : RigidDomBelow ρ.rigid 0)
-    (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
-    (hFree : FreeMapAgrees ρ.loc φ Subst.id)
-    (hCleanT : ∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
-      CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
-      (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ.loc idx).isSome) eVal))
-    {A A_slot : Expr L.ζ L.ps.length n} {u_slot : Level L.ps.length}
-    {tyExpr : U32} {l : LocalCode}
-    (hEval : Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
-    (hL : WorldAgreesC (maskWorld W S) g (fun c => S c = false) L)
-    (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false)
-    (havTy : ∀ i, Avoids W tyExpr i)
-    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ tyExpr A_slot)
-    (hpt : ExprProjTeleOK L.E L.B L.nodes tyExpr A_slot)
-    (hty : L.E[Γ] ⊢ A_slot : .sort u_slot)
-    (hEq : L.E[Γ] ⊢ A ≡ A_slot typ) :
-    CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
-    ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ) := by
-  let F : Nat → Prop := fun idx => (ρ.loc idx).isSome
-  let T_F := filterMaskLocalTable W S F T
-  obtain ⟨hTSub, hLocOK⟩ := localsOK_filterMask_of_partialOK hPart hCleanT
-  have hCleanTy : CleanTerm W S F tyExpr :=
-    cleanTerm_of_exprDenotes hnd hden (fun fv v hfv => by
-      have h1 := hFree.1 fv v hfv
-      simp [F, h1]) hRes hStr
-  obtain ⟨hCleanOut0, hEval'⟩ := replays_strengthen_stage1 hSubW hKn hTSub hEval
-    ⟨cleanEnvFor_empty _ _ _ _, hCleanTy⟩
-  have hCleanOut : CleanVal W S F l.ty := cleanVal_maskWorld.mp hCleanOut0
-  have hEval'' : Derives (maskWorld W S) { Δ with locals := T_F Δ.context }
-      (.eval CEnv.empty tyExpr (maskVal W S F l.ty)) := by
-    have h0 := hEval'.derives_current
-    simpa [T_F, F, maskForm, maskEnv, maskCells, CEnv.empty, maskVal_maskWorld] using h0
-  have hMEv := derives_sound (GenKnownMatch.maskWorld S hkm) hEval''
-  have hL_ev : WorldAgreesC (maskWorld W S) g
-      (Form.inputNames (maskWorld W S) { Δ with locals := T_F Δ.context }
-        (.eval CEnv.empty tyExpr (maskVal W S F l.ty))) L :=
-    hL.of_sub fun _ hc => by
-      rcases hc with h1 | h2 | h3
-      · exact cCtxNames_filterMask_clean hCleanT h1
-      · exact (CEnvNames.empty_cells h2).elim
-      · exact hCleanTy.1 _ h3
-  have hFreeSound : FreeMapSound ρ.loc φ Subst.id :=
-    fun fv v hfv => hFree.1 fv v hfv
-  have hEnvTy : Metalean.Checker.Value.EnvTyped L.E Γ Subst.id := fun v => ⟨Γ.get v, hΓ.var v⟩
-  have havTy' : ∀ i, Avoids (maskWorld W S) tyExpr i :=
-    fun i => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havTy i)
-  have hCEnv : CEnvRepOn (maskWorld W S) L Γ ρ CEnv.empty L.ps L.hnodup n Level.param Subst.id
-      (fun i => ¬ Avoids (maskWorld W S) tyExpr i) := by
-    refine ⟨?_, hEnvTy, fun _ _ hc => by simp [CEnv.empty, CEnv.cell, CEnv.cells] at hc,
-      fun i _ hna => (hna (havTy' i)).elim⟩
-    intro _ _ hm i; dsimp only [CEnv.empty, CEnv.subst]; rw [Level.eval_param]; exact hm i
-  have hAty : L.E[Γ] ⊢ (A_slot{(Level.param : Param L.ps.length → Level L.ps.length)}).subst Subst.id :
-      .sort u_slot := by
-    simpa [Expr.subst_id] using hty
-  obtain ⟨_, T_slot, hRepMask, hEqSlot⟩ :=
-    hMEv.2 L hL_ev 0 Γ ρ L.ps L.hnodup n (varTele Γ) φ Level.param Subst.id A_slot hΓ
-      hβ (LocalsPartialOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLocOK.2)
-      (CEnv.Below.mk (fun _ h => by cases h)) hFreeSound hCEnv hden hpt ⟨.sort u_slot, hAty⟩
-  have hEq' : L.E[Γ] ⊢ A_slot ≡ T_slot : .sort u_slot := by
-    simpa [Expr.subst_id] using hEqSlot (.sort u_slot) hAty
-  exact ⟨hCleanOut, T_slot,
-    repC_of_maskVal hnd l.ty hCleanOut (repC_node_congr (W₁ := maskWorld W S) (W₂ := W) rfl hRepMask),
-    hEq.trans (TypeEq.ofDefEq hEq')⟩
 
 /-- A fresh local `xi` whose slot reads as a type equal to `A` extends the frame `(Γ, ρ, φ)` by `A`. -/
 theorem frame_extend {W : World} {T : LocalTable} {Δ : Ctx} (S : U32 → Bool) (L : LogicalWorld)
@@ -400,7 +191,7 @@ theorem ordinaryField_step {W : World} {g : GenContextC} {T : LocalTable} {Δ : 
     have hmbQ : q2.maxBound ≤ 0 := Nat.le_trans (unannotates_maxBound_le hUn) hmbRa
     have havTy : ∀ i, Avoids W tyExpr i := fun i => avoids_of_maxBound hnd htyRaw hmbQ (Nat.zero_le i)
     obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
-      binderLocal_masked S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
+      binderLocal_of_open_eval S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
         hEval hL hRes havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
     exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
   exact ⟨u, lv, A, hb, hlv, hD, hP, hTy, huniq,
@@ -634,7 +425,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
           have hmbQ : q.2.maxBound ≤ 0 := Nat.le_trans (unannotates_maxBound_le hUn) hmb0
           have havTy : ∀ i, Avoids W tyExpr i := fun i => avoids_of_maxBound hnd htyRaw hmbQ (Nat.zero_le i)
           obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
-            binderLocal_masked S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
+            binderLocal_of_open_eval S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
               hEval hL hRes havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
           exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
         exact hNext u lv A hb hlv hD hP' hTy huniq hBind
@@ -656,11 +447,8 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         obtain ⟨p, hp, hpe⟩ := hDom idx hidx
         exact ⟨p, by rw [hs']; exact List.mem_append_left _ hp, hpe⟩
 
-#print axioms repC_node_congr
 #print axioms ordinaryField_step
 #print axioms ctorFields_walk
-#print axioms binderLocal_masked
-#print axioms WorldAgreesC.mask
 #print axioms fieldCert_sound
 
 end Layered.Check
