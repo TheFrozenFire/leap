@@ -3,6 +3,7 @@ import Layered.Check.AddTyped
 import Layered.Check.ArenaShrink
 import Layered.Check.CheckBlock
 import Layered.Check.CheckBlockNested
+import Layered.Check.CheckLevels
 import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
 import Layered.Check.Ctors
@@ -13,6 +14,7 @@ import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
 import Layered.Check.EnvTransaction
 import Layered.Check.ExportAdmission
+import Layered.Check.ExportWorld
 import Layered.Check.FamAxBridge
 import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse

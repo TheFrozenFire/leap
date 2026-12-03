@@ -1890,7 +1890,8 @@ theorem inductive_generate_inner_of_front
       out4 = { input3 with t := out4.t, env := out4.env, checks := out4.checks } →
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) →
       (∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
-        d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name)) →
+        d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
+          ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name)) →
       (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
       EnvOK out4.t out4.env synthetic.Context.LIVE
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -2168,7 +2169,7 @@ theorem inductive_generate_inner_of_front
     hPhase45
   have hshEq : (alloc.vec.Vec.deref shapes).val = shapes.val := Slice.from_val shapes.val shapes.property
   obtain ⟨_, selfRec, i0R, Pv, _, Is, _, _, ms, _, _, Miv, Rs,
-    _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, _, _, hDeclOut, _⟩ :=
+    _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, hRuleIn, _, hDeclOut, _⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hmeta7 htys7
       (by rw [hshEq]; exact hcrs) (by rw [hshEq]; exact hlen7) hrlen2 hcls7
   have hi0REq : i0R = i0 := by
@@ -2202,16 +2203,22 @@ theorem inductive_generate_inner_of_front
     simp at hnm
     exact hnm
   have hDeclInd : ∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
-      d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) := by
+      d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
+        ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name) := by
     intro d hd
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hd
     have hlenD : decls.val.length = inds.val.length := by
       have := hDeclOut'.length_eq; simpa using this
-    obtain ⟨_, _, _, _, _, hpart, _, rules, hdk, _⟩ := hDeclOut'.get (i := j) hj (by simp; omega)
+    obtain ⟨_, _, _, _, _, hpart, _, rules, hdk, hro⟩ := hDeclOut'.get (i := j) hj (by simp; omega)
     refine ⟨hpart, fun np ni nm nmin rules' k ind hk => ?_⟩
     have he := hk.symm.trans hdk
     cases he
-    exact List.mem_map_of_mem (List.fst_mem_of_mem_zipIdx (List.getElem_mem _))
+    refine ⟨List.mem_map_of_mem (List.fst_mem_of_mem_zipIdx (List.getElem_mem _)), fun r hr => ?_⟩
+    obtain ⟨yk, hyk, hrow⟩ := forall₂_left_exists hro r hr
+    have hy1 : yk.1 ∈ Rs := List.mem_of_mem_filter (List.fst_mem_of_mem_zipIdx hyk)
+    obtain ⟨x, hx, hri⟩ := forall₂_left_exists hRuleIn.flip _ hy1
+    rw [hrow.1, hri.1]
+    exact List.mem_map_of_mem (List.of_mem_zip hx).1
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu', hsk, hMinLen, hDeclOut', hkEq, hbt, hbf, ?_⟩
   obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, hxNm4, hnt4, hst4, hRow4, _, hE4, hfr4⟩ := hOut4

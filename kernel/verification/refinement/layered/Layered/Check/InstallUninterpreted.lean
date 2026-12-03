@@ -412,8 +412,8 @@ theorem mutual_block_loop_ok :
       (u p : Bool) (ds : alloc.vec.Vec (env.Decl × U32)) res,
       declaration.Input.mutual_definition_block_loop iter s sf u p ds = ok res →
       ∀ inp', res = .inl (.Ok (), inp') →
-      ∃ ds' : alloc.vec.Vec (env.Decl × U32),
-        (∀ q ∈ ds'.val, q ∈ ds.val ∨ ∃ m ∈ iter.val, FromDef s.env u p m q) ∧
+      ∃ (ds' : alloc.vec.Vec (env.Decl × U32)) (new : List (env.Decl × U32)), ds'.val = ds.val ++ new ∧
+        List.Forall₂ (FromDef s.env u p) iter.val new ∧
         parse.Input.mutual_definitions s ds' = ok (.Ok (), inp') := by
   partial_induct declaration.Input.mutual_definition_block_loop
   intro loop ih iter s sf u p ds res h inp' hres
@@ -425,7 +425,7 @@ theorem mutual_block_loop_ok :
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases Result.ok_injective h
     cases hres
-    exact ⟨ds, fun q hq => .inl hq, hmd⟩
+    exact ⟨ds, [], by simp, by rw [he]; exact .nil, hmd⟩
   · simp only at h
     obtain ⟨r, -, h⟩ := bind_eq_ok h
     obtain ⟨sv, hsv, h⟩ := bind_eq_ok h
@@ -449,17 +449,11 @@ theorem mutual_block_loop_ok :
         obtain ⟨ds1, hpush, hsv⟩ := bind_eq_ok hsv
         cases Result.ok_injective hsv
         simp only at h
-        obtain ⟨ds', hgood, hmd⟩ := ih _ _ _ _ _ _ _ h inp' hres
-        refine ⟨ds', fun q hq => ?_, hmd⟩
+        obtain ⟨ds', new, heq, hf, hmd⟩ := ih _ _ _ _ _ _ _ h inp' hres
         obtain ⟨hn1, hp1, hty1, hk1, hu1, hpa1, -, hcell, -, -⟩ := signature_into_decl_ok hr1
-        rcases hgood q hq with hq | ⟨m', hm', hf⟩
-        · rw [Layered.Nbe.vec_push hpush] at hq
-          rcases List.mem_append.mp hq with hq | hq
-          · exact .inl hq
-          · rw [List.mem_singleton] at hq
-            subst hq
-            exact .inr ⟨m, by rw [he]; exact .head _, hn1, hp1, hty1, hk1, hu1, hpa1, rfl, hcell⟩
-        · exact .inr ⟨m', by rw [he]; exact .tail _ hm', hf⟩
+        refine ⟨ds', (val, m.value) :: new, by rw [heq, Layered.Nbe.vec_push hpush]; simp, ?_, hmd⟩
+        rw [he]
+        exact .cons ⟨hn1, hp1, hty1, hk1, hu1, hpa1, rfl, hcell⟩ hf
 
 /-- `Input::mutual_definition_block` (`declaration.rs:310-338`): an unsafe or partial block writes every
 member, built from its record, as an admissible row after checks that keep the input's core fields; the
@@ -470,9 +464,9 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
     (h : declaration.Input.mutual_definition_block inp defs sf = ok (.Ok (), inp')) :
     ∃ (u p : Bool) (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
       ((sf = .Unsafe ∧ u = true ∧ p = false) ∨ (sf = .Partial ∧ u = false ∧ p = true)) ∧
-      (∀ q ∈ decls.val, ∃ m ∈ defs.val, FromDef inp.env u p m q) ∧
+      List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
       InputInstallCoreEq selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
-      EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
+      EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
   have fin : ∀ (u p : Bool) (iter : alloc.vec.into_iter.IntoIter declaration.MutualDefinition) res,
@@ -481,9 +475,9 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
         (alloc.vec.Vec.with_capacity (env.Decl × U32) (alloc.vec.Vec.len defs)) = ok res →
       res = .inl (.Ok (), inp') →
       ∃ (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
-        (∀ q ∈ decls.val, ∃ m ∈ defs.val, FromDef inp.env u p m q) ∧
+        List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
         InputInstallCoreEq selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
-        EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
+        EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
         inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
         inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
     intro u p iter res hii hl hres
@@ -491,16 +485,16 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
       unfold alloc.vec.IntoIteratorVec.into_iter at hii
       cases Result.ok_injective hii
       rfl
-    obtain ⟨ds', hgood, hmd⟩ := mutual_block_loop_ok _ _ _ _ _ _ _ hl inp' hres
-    have hgood' : ∀ q ∈ ds'.val, ∃ m ∈ defs.val, FromDef inp.env u p m q := fun q hq => by
-      rcases hgood q hq with hq | ⟨m, hm, hf⟩
-      · simp [alloc.vec.Vec.with_capacity] at hq
-      · rw [hiv] at hm
-        exact ⟨m, hm, hf⟩
+    obtain ⟨ds', new, heq, hf, hmd⟩ := mutual_block_loop_ok _ _ _ _ _ _ _ hl inp' hres
+    have hnew : ds'.val = new := by simpa [alloc.vec.Vec.with_capacity] using heq
+    rw [hiv, ← hnew] at hf
+    have hgood' : ∀ q ∈ ds'.val, ∃ m ∈ defs.val, FromDef inp.env u p m q := fun q hq =>
+      forall₂_exists_left hf q hq
     obtain ⟨selfE, hcE, heq, hE2, hnm, hmap, hkeys, hint⟩ := mutual_definitions_ok hok hE (fun q hq => by
       obtain ⟨m, -, hn, -, -, hk, -, -, hv, x, hx⟩ := hgood' q hq
       exact ⟨⟨m.hints, by rw [hk, hv]⟩, arenaCell_some_lt hE.namesWF hx⟩) hmd
-    exact ⟨ds', selfE, hgood', hcE, heq, hE2, hnm, hmap, hkeys, hint⟩
+    have ht : inp'.t = inp.t := by rw [heq]; exact hcE.1
+    exact ⟨ds', selfE, hf, hcE, heq, by rw [ht]; exact hE2, hnm, hmap, hkeys, hint⟩
   unfold declaration.Input.mutual_definition_block at h
   unwind h
   all_goals first
