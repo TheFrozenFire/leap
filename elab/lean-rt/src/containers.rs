@@ -509,17 +509,59 @@ impl<E: Elem> Obj<ScalarArray<E>> {
     }
 }
 
-// Boxed floats.
+// Integers and boxed floats.
 
-/// A `Float` in a boxed position (an `Array Float`'s element): a constructor with no object fields and 8 scalar
-/// bytes.
+/// `Int`: a boxed `i32` when small, else a big number.
+pub enum Int {}
+
+impl<'a> Ref<'a, Int> {
+    /// The number when it is small (a boxed scalar).
+    #[inline(always)]
+    pub fn small(self) -> Option<i64> {
+        self.is_scalar().then(|| self.erase().unbox() as u32 as i32 as i64)
+    }
+    /// The number, small or big.
+    pub fn big(self) -> num_bigint::BigInt {
+        crate::prims::num::int_big(self.raw())
+    }
+}
+
+impl Obj<Int> {
+    pub fn of_i64(x: i64) -> Self {
+        match i32::try_from(x) {
+            // SAFETY: a small `Int` is its `i32` value boxed.
+            Ok(x) => unsafe { Obj::scalar(x as u32 as usize).cast() },
+            Err(_) => Self::of_big(num_bigint::BigInt::from(x)),
+        }
+    }
+    pub fn of_big(v: num_bigint::BigInt) -> Self {
+        use num_traits::ToPrimitive;
+        match v.to_i32() {
+            Some(x) => Self::of_i64(x as i64),
+            // SAFETY: a big `Int` is a big-number object of its value.
+            None => unsafe { Obj::from_raw(alloc_mpz(v)).cast() },
+        }
+    }
+}
+
+/// A `Float` in a boxed position (an `Array Float`'s element, a pair's component): a constructor with no object
+/// fields and 8 scalar bytes.
 pub enum Float {}
+/// A `Float32` in a boxed position: a constructor with no object fields and 4 scalar bytes.
+pub enum Float32 {}
+
+/// Under `rc-check`, that `o` is a boxed scalar of `n` bytes.
+#[inline(always)]
+fn checked_boxed(r: Ref<'_>, n: usize) {
+    #[cfg(feature = "rc-check")]
+    assert_eq!(r.ctor_layout(), Some((0, n)), "a boxed float view of another value");
+    let _ = (r, n);
+}
 
 impl<'a> Ref<'a, Float> {
     #[inline(always)]
     pub fn value(self) -> f64 {
-        #[cfg(feature = "rc-check")]
-        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == 0 && unsafe { ctor_num_objs(self.raw()) } == 0, "a boxed float view of another value");
+        checked_boxed(self.erase(), 8);
         // SAFETY: a boxed float holds its value in its first 8 scalar bytes.
         unsafe { *(ctor_scalar(self.raw(), 0, 0) as *const f64) }
     }
@@ -530,6 +572,15 @@ impl Obj<Float> {
         let mut o = Obj::ctor::<0>(0, [], 8);
         o.set_scalar_field(0, 0, x);
         // SAFETY: a constructor of no object fields holding `x` in its 8 scalar bytes is a boxed float.
+        unsafe { o.cast() }
+    }
+}
+
+impl Obj<Float32> {
+    pub fn boxed(x: f32) -> Self {
+        let mut o = Obj::ctor::<0>(0, [], 4);
+        o.set_scalar_field(0, 0, x);
+        // SAFETY: a constructor of no object fields holding `x` in its 4 scalar bytes is a boxed `Float32`.
         unsafe { o.cast() }
     }
 }
