@@ -1861,14 +1861,19 @@ impl Input {
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
-    /// Release pooled workers' stores and trim decoded snapshot pages at a
-    /// quiescent module boundary. Declarations and handles survive.
+    /// Release the values of pooled workers' stores, keeping what they know of declarations by name (relevance
+    /// signatures and native verdicts), and trim decoded snapshot pages at a quiescent module boundary. Declarations
+    /// and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         self.transaction_ready()?;
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
-        self.stores = Vec::new();
+        let mut i = 0;
+        while i < self.stores.len() {
+            self.stores[i].release_values();
+            i += 1;
+        }
         pages::trim_decoded_pages(self);
         Ok(())
     }
@@ -3706,8 +3711,10 @@ mod tests {
         assert!(input.release_checking_memory().is_err());
         input.flush().unwrap();
         assert!(!input.stores.is_empty());
+        let before: usize = input.stores.iter().map(Store::size).sum();
         input.release_checking_memory().unwrap();
-        assert!(input.stores.is_empty() && input.stores.capacity() == 0);
+        let after: usize = input.stores.iter().map(Store::size).sum();
+        assert!(after < before && input.stores.iter().all(|s| s.size() == Store::default().size()), "{before} {after}");
         let second = input.env.name("second");
         let uses = input.t.constant(first, &[]);
         input.declare(Declaration::Definition {
