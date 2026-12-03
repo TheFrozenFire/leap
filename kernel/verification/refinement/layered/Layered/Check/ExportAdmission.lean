@@ -562,4 +562,51 @@ theorem inductive_add_export_generate_inner
 
 #print axioms inductive_add_export_generate_inner
 
+/-- A term decoded in a node arena whose nodes mention only levels satisfying `P` has only such levels. -/
+theorem rawTermDenotes_levelsOK {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
+    (hlv : ∀ i x, nodes i = some x → NodeLevelsOK P x) {e : U32} {raw : RawTerm}
+    (hr : RawTermDenotes nodes e raw) : raw.LevelsOK P := by
+  induction hr with
+  | sort h => exact hlv _ _ h
+  | const h => exact hlv _ _ h
+  | app _ _ _ ihf iha | lam _ _ _ ihf iha | pi _ _ _ ihf iha => exact ⟨ihf, iha⟩
+  | letE _ _ _ _ iht ihv ihb => exact ⟨iht, ihv, ihb⟩
+  | proj _ _ ihs => exact ihs
+  | _ => trivial
+
+theorem substOf_paramLevels_self (ps : List U32) (φ : Assign) : substOf ps (paramLevels ps) φ = φ := by
+  funext p
+  unfold substOf paramLevels
+  induction ps with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.map_cons, List.zip_cons_cons, List.find?_cons]
+    cases hap : (a == p)
+    · exact ih
+    · have : a = p := by simpa using hap
+      subst this
+      rfl
+
+/-- Substituting parameters by themselves maps a term whose levels evaluate to itself. -/
+theorem rawLvlMap_params_self {levels : Nat → Option level_ast.Univ} {ps : List U32} :
+    ∀ {raw : RawTerm}, raw.LevelsOK (fun l => ∃ lv, LvlEval levels l lv) →
+      RawLvlMap (LevelSubst levels ps (paramLevels ps)) raw raw := by
+  have hR : ∀ l, (∃ lv, LvlEval levels l lv) → LevelSubst levels ps (paramLevels ps) l l := fun l ⟨lv, h⟩ =>
+    ⟨lv, h, by simp only [substOf_paramLevels_self]; exact h⟩
+  intro raw
+  induction raw with
+  | sort l => exact fun h => .sort (hR l h)
+  | const n ls => exact fun h => .const (List.forall₂_same.mpr fun l hl => hR l (h l hl))
+  | app f a ihf iha => exact fun h => .app (ihf h.1) (iha h.2)
+  | lam f a ihf iha => exact fun h => .lam (ihf h.1) (iha h.2)
+  | pi f a ihf iha => exact fun h => .pi (ihf h.1) (iha h.2)
+  | letE t v b iht ihv ihb => exact fun h => .letE (iht h.1) (ihv h.2.1) (ihb h.2.2)
+  | proj n i s ihs => exact fun h => .proj (ihs h)
+  | bound => exact fun _ => .bound
+  | free => exact fun _ => .free
+  | natLit => exact fun _ => .natLit
+  | strLit => exact fun _ => .strLit
+
+#print axioms rawLvlMap_params_self
+
 end Layered.Check
