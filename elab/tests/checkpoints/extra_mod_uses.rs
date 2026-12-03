@@ -247,3 +247,14 @@ fn extra_mod_uses_of_dotted_meta_tactic() {
         ("CompPoly", include_str!("../fixtures/extra_mod_uses_dotted_meta_tactic_use.lean")),
     ]);
 }
+
+/// The extra module uses stock records for the kernel proof's tactic shapes (`Proof.Reader.FastPaths`): imported
+/// macros whose `first` alternatives run an imported tactic elaborator and fall back to `dsimp!`, whose macro is a
+/// hygienically named `meta` declaration of `Init.Meta`, recorded when Lean's handler search expands it.
+#[test]
+fn extra_mod_uses_of_tactic_shapes() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/extra_mod_uses_tactic_macro.lean")),
+        ("CompPoly", include_str!("../fixtures/extra_mod_uses_tactic_shapes.lean")),
+    ]);
+}
