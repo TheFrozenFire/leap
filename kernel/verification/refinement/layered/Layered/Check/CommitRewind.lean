@@ -1,3 +1,5 @@
+import Layered.Check.ExportAdmission
+import Layered.Check.InstallUninterpreted
 import Layered.Check.Transaction
 import Layered.Check.ValidateAllDeps
 
@@ -512,7 +514,22 @@ theorem commit_rewind_ok (hArc : ArcGetMutLaw) {self1 self2 : parse.Input} {node
     rw [← hn]
     exact check_kept_handles_ok hkh n (by simpa [alloc.vec.Vec.deref, Slice.from_val] using hn') d hd
 
+/-- A mutual definition block keeps the dependency table in use closed: it leaves the tables and the
+expressions alone, and every constant declared before is declared after. -/
+theorem mutual_definition_block_depClosed {inp inp' : parse.Input}
+    {defs : alloc.vec.Vec declaration.MutualDefinition} {sf : declaration.Safety} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
+    (hdc : DepClosed inp) (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
+    DepClosed inp' := by
+  have hfr := mutual_definition_block_frame hok hE h
+  obtain ⟨-, -, decls, -, -, -, -, -, -, hE2, -⟩ := mutual_definition_block_ok hok hE h
+  refine DepClosed.grow hdc hok (by rw [hfr]; exact ArenaExtends.refl _) (fun n hn => ?_) (by rw [hfr])
+    (by rw [hfr]) (by rw [hfr])
+  exact declared_of_rows hE2.table (by rw [hfr]) hn
+    (foldl_update_isSome (fun q : env.Decl × U32 => q.1.name) (fun q => q.1) decls.val (declared_rows hE.table hn))
+
 #print axioms terms_rewind_nodes_ok
+#print axioms mutual_definition_block_depClosed
 #print axioms commit_inner_frame
 #print axioms commit_rewind_ok
 #print axioms check_kept_handles_ok
