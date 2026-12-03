@@ -3764,11 +3764,6 @@ def reducibilityScopeChanges (base caller : Environment) : Array (Name × Reduci
       changes := changes.push (name, getReducibilityStatusCore caller name)
   return changes
 
-/-- The environment extensions holding the simp sets (`simpSets`): the meta layer reads which of their states a command
-changed without building them. -/
-unsafe def simpSetExtensions : IO (Array NonScalar) := do
-  return (← simpSets).map fun (_, ext) => unsafeCast ext.ext.toEnvExtension
-
 /-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
 (`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
 that the module entries `env` added (`newEntries`) do not hold. -/

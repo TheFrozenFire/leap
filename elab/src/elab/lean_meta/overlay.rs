@@ -162,9 +162,13 @@ fn io_value<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<S
 /// gave Lean's state too) aside.
 pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<()> {
     // Comparing the simp sets' states would build them, from all the imports, in every module.
-    let sets = rt.find_str("Leap.simpSetExtensions").expect("Leap.simpSetExtensions");
-    let sets = io_value(rt, sets, &[bx(0) as u64], "Leap.simpSetExtensions")?;
-    let indices: Vec<usize> = { let a = sets.ref_handle(); (0..a.array_size()).map(|k| a.array_get(k).field(0).unbox()).collect() };
+    // `Leap.simpSets`' pairs (name, `SimpExtension`): a `ScopedEnvExtension`'s `ext`, its `toEnvExtension`, its `idx`.
+    let sets = rt.find_str("Leap.simpSets").expect("Leap.simpSets");
+    let sets = io_value(rt, sets, &[bx(0) as u64], "Leap.simpSets")?;
+    let indices: Vec<usize> = {
+        let a = sets.ref_handle();
+        (0..a.array_size()).map(|k| a.array_get(k).field(1).field(1).field(0).field(0).unbox()).collect()
+    };
     if !super::env::extension_states_differ(rt, env0, env, &indices)? { return Ok(()); }
     let f = rt.find_str("Leap.localSimpRecords").expect("Leap.localSimpRecords");
     let out = io_value(rt, f, &[env0 as u64, env as u64, bx(0) as u64], "Leap.localSimpRecords")?;
