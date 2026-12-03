@@ -150,30 +150,44 @@ run() {
   return "$status"
 }
 # decide T...: runs the CI on the candidates T, halving a failing run of several; returns 0 when T's own run passed.
-# A failed candidate gets its verdict at once, a passing one its run's directory in PASSED (its verdict once the batch is
-# decided). A failed run whose halves both pass failed on their combination: each candidate of one half is apart
-# (APART) from each of the other's.
+# A failed candidate gets its verdict at once. A passing one gets it as soon as nothing more can make it apart: a failed
+# run whose halves both pass failed on their combination, so each candidate of one half is apart (APART) from each of
+# the other's; a passing first half (SIBLING, set for the second half's call) waits for the second half's first run
+# only, and its passes are final when that run fails, as they are once both halves have run. PASSED holds the passes
+# not yet delivered, with their runs' directories.
 declare -A PASSED
+SIBLING=
 decide() {
-  local dir status=0 half t u s1=0 s2=0
+  local sibling=$SIBLING dir status=0 half t u s1=0
+  SIBLING=
   dir=$(run "$@") || status=$?
   if [ "$status" = 0 ]; then
     for t in "$@"; do PASSED[$t]=$dir; done
+    for t in $sibling; do
+      for u in "$@"; do APART[$t]+="${SHA[$u]} "; APART[$u]+="${SHA[$t]} "; done
+    done
     return 0
   fi
+  deliver $sibling
   if [ $# = 1 ]; then
     finish "$1" "$status" "$dir"
     return 1
   fi
   half=$((($# + 1) / 2))
   decide "${@:1:$half}" || s1=1
-  decide "${@:$((half + 1))}" || s2=1
-  if [ "$s1" = 0 ] && [ "$s2" = 0 ]; then
-    for t in "${@:1:$half}"; do
-      for u in "${@:$((half + 1))}"; do APART[$t]+="${SHA[$u]} "; APART[$u]+="${SHA[$t]} "; done
-    done
-  fi
+  [ "$s1" = 1 ] || SIBLING="${*:1:$half}"
+  decide "${@:$((half + 1))}" || true
+  deliver "$@"
   return 1
+}
+# deliver T...: the verdicts of the candidates T whose passes wait in PASSED.
+deliver() {
+  local t
+  for t in "$@"; do
+    [ -n "${PASSED[$t]:-}" ] || continue
+    finish "$t" 0 "${PASSED[$t]}"
+    unset 'PASSED[$t]'
+  done
 }
 # The candidates that merge onto the base together, in arrival order; one that conflicts with those before it is
 # left out, its verdict saying so.
@@ -193,9 +207,7 @@ for t in "${riders[@]}"; do
   fi
 done
 [ ${#merging[@]} = 0 ] || decide "${merging[@]}" || true
-for t in "${merging[@]}"; do
-  [ -z "${PASSED[$t]:-}" ] || finish "$t" 0 "${PASSED[$t]}"
-done
+deliver "${merging[@]}"
 jq -nc --arg batch "$batch" --argjson asked "$asked" --argjson started "$started" --argjson ended "$(date +%s)" \
   --slurpfile runs "$runs" --args \
   '{batch: $batch, asked: $asked, started: $started, ended: $ended, candidates: $ARGS.positional, runs: $runs}' \

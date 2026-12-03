@@ -167,11 +167,20 @@ impl Meta {
     // Easy cases and whnfCore.
 
     /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`), noted when tracked
-    /// (`trackZetaDelta`).
+    /// (`trackZetaDelta`). A declaration of the same Lean free variable as a member is that member: a context that
+    /// retyped or re-created a local (an alias) still names the let variable a `simp` argument put in the set.
     fn unfolds_let(&mut self, x: u32) -> bool {
-        let r = self.zeta_delta || self.zeta_delta_set.contains(&x) || self.fvars[x as usize].is_implementation_detail();
+        let member = if self.zeta_delta_set.contains(&x) {
+            Some(x)
+        } else if self.st.fvar_alias.is_empty() {
+            None
+        } else {
+            let root = self.st.fvar_root(x);
+            self.zeta_delta_set.iter().copied().find(|&y| self.st.fvar_root(y) == root)
+        };
+        let r = self.zeta_delta || member.is_some() || self.fvars[x as usize].is_implementation_detail();
         if r {
-            self.note_zeta(x);
+            self.note_zeta(member.unwrap_or(x));
         }
         r
     }
