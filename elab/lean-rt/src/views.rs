@@ -16204,7 +16204,7 @@ impl Obj<SourceInfo> {
         unsafe { o.cast() }
     }
     /// `Lean.SourceInfo.none`
-    pub fn none() -> Self {
+    pub fn none_() -> Self {
         unsafe { Obj::scalar(2).cast() }
     }
 }
