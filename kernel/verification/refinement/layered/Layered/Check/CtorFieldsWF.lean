@@ -23,6 +23,132 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
+/-! ### Retargeting agreement along a reflexive step -/
+
+theorem roleCoord_map_self {ζ : Sigs} (rc : RoleCoord (ζ := ζ)) :
+    rc.map Sigs.Prefix.refl = rc := by
+  cases rc <;> rfl
+
+theorem indBlockDecor_map_self {ζ : Sigs} {E : Env ζ} {ι : IndSig}
+    {η : Head ζ (Sig.inductive ι)} (d : IndBlockDecor E η) :
+    d.map Env.Prefix.refl = d := by
+  have hTele : ∀ {ℓ m n : Nat} (Δ : Metalean.Ctx ζ ℓ m n),
+      Tele.map (fun _ e => Expr.map Sigs.Prefix.refl e) Δ = Δ := by
+    intro ℓ m n Δ
+    induction Δ with
+    | nil => rfl
+    | snoc Δ' A ih =>
+      change (Tele.map (fun _ e => Expr.map Sigs.Prefix.refl e) Δ').snoc (Expr.map Sigs.Prefix.refl A) = _
+      have hA : Expr.map Sigs.Prefix.refl A = A := (Expr.functor ℓ _).map_id_apply ζ A
+      rw [ih, hA]
+  cases d with
+  | mk perm sf op =>
+    dsimp only [IndBlockDecor.map]
+    congr 1; funext s c; exact hTele _
+
+theorem bindingTableExtends_self {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} (B : BindingTable E pre) :
+    BindingTableExtends B B Env.Prefix.refl where
+  pre_sigs := rfl
+  resolve_mono := fun _ _ h => h
+  coord_mono := fun _ rc h => by
+    change B.coord _ = some (rc.map Sigs.Prefix.refl)
+    rw [roleCoord_map_self]; exact h
+  support_mono := fun _ _ h => h
+  indDecor_mono := fun _ d h => by rw [indBlockDecor_map_self]; exact h
+
+/-- Retarget `WorldAgreesC` across a `stepPre = .refl` transition (keeping `E`, `B`, and all
+existing resolved declarations, while allowing `W`, `g`, `K`, `nodes`, `srcLevels`, `ps`, `unsafe_`,
+`partial_` to change coherently). -/
+theorem worldAgreesC_retarget {W₀ W₁ : World} {g₀ g₁ : GenContextC}
+    {K₀ K₁ : U32 → Prop} {L₀ : LogicalWorld}
+    (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
+    (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
+    (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+    (hndMono : ∀ e nd, L₀.nodes e = some nd → nodes₁ e = some nd)
+    (hlevMono : ∀ l v, L₀.srcLevels l = some v → srcLevels₁ l = some v)
+    (hDeclOld : ∀ n d occ, W₁.decl n = some d → L₀.B.resolve n = some occ → W₀.decl n = some d)
+    (hResolveSafe : ∀ n occ, L₀.B.resolve n = some occ → ∃ d, W₁.decl n = some d ∧ d.Safe)
+    (hResolvesFoot : ∀ n d, CFootprint W₁ g₁ K₁ n → W₁.decl n = some d → d.Safe →
+      ∃ occ, L₀.B.resolve n = some occ)
+    (hSpellings : ∀ sp ∈ fixedSpellings,
+      match g₁.resolve sp with
+      | none => L₀.B.support sp = none
+      | some n =>
+        match W₁.decl n with
+        | some d =>
+          if d.unsafe_ = false ∧ d.partial_ = false then
+            ∃ occ, L₀.B.resolve n = some occ ∧ L₀.B.support sp = some occ
+          else L₀.B.support sp = none
+        | none => L₀.B.support sp = none)
+    (hKnown : GenKnownMatch W₁ g₁)
+    (hNodesAgree : ∀ e nd, W₁.node e = some nd → nodes₁ e.val = some nd)
+    (hNodesAgreeInv : ∀ e nd, nodes₁ e.val = some nd → W₁.node e = some nd)
+    (hSrcLevels : ∀ l v, W₁.srcLevel l = some v → srcLevels₁ l.val = some v)
+    (hLevels : ∀ l v, W₁.level l = some v → RawUnivEval srcLevels₁ l v)
+    (hReservedStep :
+      (∀ n d, g₁.resolve `Nat = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.zero = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.zero = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Nat.succ = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Nat.succ = some n ∧ W₀.decl n = some d) ∧
+      (∀ n d, g₁.resolve `Bool = some n → W₁.decl n = some d → d.Safe → g₀.resolve `Bool = some n ∧ W₀.decl n = some d))
+    (hNatStep : ∀ cname op x y r occ rc,
+      W₁.ClassIs cname .Definition → W₁.natOp cname = some op → W₁.authorized cname →
+      NativeResult W₁ op x y r → L₀.B.resolve cname = some occ → L₀.B.coord occ = some rc →
+      W₀.natOp cname = some op ∧ W₀.authorized cname ∧ NativeResult W₀ op x y r) :
+    WorldAgreesC W₁ g₁ K₁
+      (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁) := by
+  let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B nodes₁ srcLevels₁ ps₁ hnodup₁ u₁ p₁
+  have hBExt : BindingTableExtends L₀.B L₁.B Env.Prefix.refl := bindingTableExtends_self L₀.B
+  have hCtorKind := ctorCoordKind_lift_step (W₁ := W₁) (L₁ := L₁) hL₀ .refl hBExt
+    (fun n d occ _ _ _ _ hd hres _ => by
+      have hd0 := hDeclOld n d occ hd hres
+      obtain ⟨rc₀, _, _, _, hco0, _⟩ := hL₀.declSound n d occ hd0 hres
+      exact .inl ⟨hd0, hres, rc₀, hco0⟩)
+  refine worldAgrees_extend_step hL₀ .refl hBExt hndMono hlevMono
+    (fun η dec₁ hdec => ⟨dec₁, hdec, (indBlockDecor_map_self dec₁).symm⟩)
+    (fun n d occ hd hres => .inl ⟨hDeclOld n d occ hd hres, hres⟩)
+    hResolveSafe hResolvesFoot hSpellings hKnown hNodesAgree hNodesAgreeInv
+    hCtorKind hSrcLevels hLevels ?_ ?_ hL₀.propProjMotiveOK
+  · exact reservedBuiltins_lift_step (L₁ := L₁) hL₀ .refl hBExt
+      (fun n d hg hd hs => let h := hReservedStep.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.1 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun n d hg hd hs => let h := hReservedStep.2.2.2 n d hg hd hs; .inl ⟨h.1, d, h.2, hs⟩)
+      (fun ofL hofL => .inl ⟨ofL, hofL, ((Expr.functor 0 0).map_id_apply L₀.ζ ofL).symm⟩)
+  · exact nativeSound_lift_step (L₁ := L₁) hL₀ .refl hBExt
+      (fun cname op x y r occ rc hcls hnop hauth hnr hres hco => by
+        obtain ⟨hnop0, hauth0, hnr0⟩ := hNatStep cname op x y r occ rc hcls hnop hauth hnr hres hco
+        have hcls0 : W₀.ClassIs cname .Definition := by
+          refine ⟨?_, hcls.2⟩
+          have h1 := hcls.1
+          unfold World.cls at h1 ⊢
+          cases hd1 : W₁.decl cname with
+          | none => rw [hd1] at h1; cases h1
+          | some d1 => rw [hd1] at h1; rw [hDeclOld cname d1 occ hd1 hres]; exact h1
+        exact .inl ⟨rc, hcls0, hnop0, hauth0, hnr0, hres, hco, (roleCoord_map_self rc).symm⟩)
+
+theorem rawUnivEval_congr_u32 {src₀ src₁ : Nat → Option level_ast.Univ}
+    (hS : ∀ l : U32, src₁ l.val = src₀ l.val) {l : U32} {u : Lvl}
+    (h : RawUnivEval src₀ l u) : RawUnivEval src₁ l u := by
+  induction h with
+  | zero hc => exact .zero ((hS _).trans hc)
+  | param hc => exact .param ((hS _).trans hc)
+  | succ hc _ ih => exact .succ ((hS _).trans hc) ih
+  | max hc _ _ ih1 ih2 => exact .max ((hS _).trans hc) ih1 ih2
+  | imax hc _ _ ih1 ih2 => exact .imax ((hS _).trans hc) ih1 ih2
+
+theorem rawUnivDenotes_congr_u32 {src₀ src₁ : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup}
+    (hS : ∀ l : U32, src₁ l.val = src₀ l.val) {l : U32} {r : RawLevel ps.length}
+    (h : Leap.EndStatement.RawUnivDenotes src₀ ps hnodup l r) :
+    Leap.EndStatement.RawUnivDenotes src₁ ps hnodup l r := by
+  induction h with
+  | zero hc => exact .zero ((hS _).trans hc)
+  | param hc hp => exact .param ((hS _).trans hc) hp
+  | succ hc _ ih => exact .succ ((hS _).trans hc) ih
+  | max hc _ _ ih1 ih2 => exact .max ((hS _).trans hc) ih1 ih2
+  | imax hc _ _ ih1 ih2 => exact .imax ((hS _).trans hc) ih1 ih2
+
 /-- A constructor field's `FieldCert`, with its domain clean for `S` over the opened locals of an open
 frame, reads in a logical world agreeing with the world with `S` masked out: the domain denotes a type of the
 sort its certified level denotes, uniquely up to `Defeq`, and keeps the certificate's level bound. -/
