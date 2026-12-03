@@ -1405,7 +1405,8 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
     inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       nbe.Store.Insts.CoreDefaultDefault.default = ok inp'.checks ∧
-      EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+      EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
+      inp' = { inp with env := inp'.env, checks := inp'.checks } := by
   unfold inductive.install_rules at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
@@ -1414,7 +1415,7 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
-  exact ⟨by rw [hres], hn, hm, hk, hi, hst, by simpa [sliceRest] using hE2⟩
+  exact ⟨by rw [hres], hn, hm, hk, hi, hst, by simpa [sliceRest] using hE2, by rw [hres]⟩
 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)

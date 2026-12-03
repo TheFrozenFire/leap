@@ -342,7 +342,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
     rw [hev11]
     exact hE9.grow hxN811 hlw8.mem hlw11.mem hxL811
   have hnm11 : input11.env.names = input8.env.names := by rw [hev11, hn9]
-  obtain ⟨ht12, hn12, hm12, hk12, hi12, hst12, hE12⟩ := install_rules_ok hir hE11 (fun d hd =>
+  obtain ⟨ht12, hn12, hm12, hk12, hi12, hst12, hE12, -⟩ := install_rules_ok hir hE11 (fun d hd =>
     (hrows8 d (by simpa [vec_deref_val] using hd)).mono hxN811 hlw8.mem hlw11.mem hxL811 hnm11)
   rw [hv, vec_deref_val, foldl_update_clearRules] at hE12
   have hgout : TermsGrow input4.t input12.t := by
