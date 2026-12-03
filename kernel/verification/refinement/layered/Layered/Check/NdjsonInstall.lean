@@ -160,13 +160,15 @@ def TailFrame (a b : parse.Input) : Prop :=
     a.dep_graph = b.dep_graph ∧ a.dependencies = b.dependencies ∧ a.defer_submit = b.defer_submit ∧ a.jobs = b.jobs ∧
     MapsKeep a b
 
-/-- `install` (`parse.rs:1276-1369`) while submission is deferred keeps the dependency table in use closed;
-when the declaration's type and value decode in an arena the input extends, it marks nothing outside it. -/
+/-- `install` (`parse.rs:1276-1369`) without a submission (deferred, or a batch below `BATCH`) keeps the dependency
+table in use closed; when the declaration's type and value decode in an arena the input extends, it marks nothing
+outside it. -/
 theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {d : env.Decl}
     {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl} {a : verified_arena.Arena expr_ast.Node}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
-    (hrows : EnvRows inp.env rows) (hdc : DepClosed inp) (hdefer : inp.defer_submit = true)
-    (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hrows : EnvRows inp.env rows) (hdc : DepClosed inp)
+    (hNoSub : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
+    (hjobs : inp.recording_deps = true → inp.jobs.val.length < 2 ^ 32 - 1)
     (hwa : InMemoryArenaWF a) (hx : ArenaExtends a inp.t.scope.nodes)
     (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell a) v raw)
@@ -263,9 +265,10 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
           have hl : (alloc.vec.Vec.len inp.jobs).val = inp.jobs.val.length := by simp [alloc.vec.Vec.len]
           have h1 : (UScalar.cast .U32 (alloc.vec.Vec.len inp.jobs)).val = inp.jobs.val.length := by
             rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq, hl]
-            exact Nat.mod_eq_of_lt (by omega)
+            exact Nat.mod_eq_of_lt (by have := hjobs hrec; omega)
           rw [he] at h1
           have h2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
+          have := hjobs hrec
           omega
         have K1 : InstallKeeps inp a
             ({ inp with dep_graph := { inp.dep_graph with stamp := sv, in_deg := iv, out_deg := ov } } : parse.Input) :=
@@ -345,7 +348,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
       | (simp at hs2; done)
       | (cases Result.ok_injective hs2; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
       | (cases Result.ok_injective hs2; clear_steps; simp_all only [TailFrame, MapsKeep, and_true])
-  obtain ⟨ht2, he2, hv2, hr2, hg2, hd2, hdf2, -, hm2⟩ := hF2
+  obtain ⟨ht2, he2, hv2, hr2, hg2, hd2, hdf2, hjb2, hm2⟩ := hF2
   have hmI : MapsKeep self2 inp := hm2.trans hK1.1.2.2.2.2.maps
   dsimp only at h
   split at h
@@ -377,19 +380,31 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
         rfl
     obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
     obtain ⟨⟨ctx, self3⟩, hctx, h⟩ := bind_eq_ok h
-    obtain ⟨ht3, he3, hv3, hr3, hg3, hd3, hdf3, -, hm3⟩ := views_context_frame hctx
+    obtain ⟨ht3, he3, hv3, hr3, hg3, hd3, hdf3, hjb3, hm3⟩ := views_context_frame hctx
     obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
     obtain ⟨⟨r2, e⟩, hins, h⟩ := bind_eq_ok h
     cases r2
     case Err => cases (Prod.mk.inj (Result.ok_injective h)).1
     obtain ⟨l, -, h⟩ := bind_eq_ok h
-    obtain ⟨v, -, h⟩ := bind_eq_ok h
-    have hdf : self3.defer_submit = true := by
-      rw [hdf3]
-      exact hdf2.trans (hc1.2.2.2.1.trans hdefer)
-    simp only [hdf, ↓reduceIte] at h
-    obtain ⟨i1, -, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).2
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    have hdf : self3.defer_submit = inp.defer_submit := hdf3.trans (hdf2.trans hc1.2.2.2.1)
+    have hres : ∃ i1, inp' = { self3 with env := e, count := i1, jobs := v } := by
+      cases hdq : self3.defer_submit
+      · simp only [hdq, Bool.false_eq_true, ↓reduceIte] at h
+        split at h
+        · rename_i hge
+          have hlen : v.val.length = inp.jobs.val.length + 1 := by
+            rw [Layered.Nbe.vec_push hv, List.length_append, hjb3, hjb2, hc1.2.2.2.2.1]; rfl
+          rcases hNoSub with hd | hlt
+          · rw [← hdf, hdq] at hd; cases hd
+          · have : parse.BATCH.val ≤ v.val.length := by simpa [alloc.vec.Vec.len] using hge
+            omega
+        · obtain ⟨i1, -, h⟩ := bind_eq_ok h
+          exact ⟨i1, (Prod.mk.inj (Result.ok_injective h)).2.symm⟩
+      · simp only [hdq, ↓reduceIte] at h
+        obtain ⟨i1, -, h⟩ := bind_eq_ok h
+        exact ⟨i1, (Prod.mk.inj (Result.ok_injective h)).2.symm⟩
+    obtain ⟨i1, rfl⟩ := hres
     simp only [lift, alloc.sync.Arc.clone] at hd1 ha1
     cases Result.ok_injective hd1
     cases Result.ok_injective ha1
@@ -426,7 +441,7 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
       · exact ⟨hty0, fun _ h => by cases h⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hwb⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hw'⟩
-    exact (install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs hok.terms.nodesWF
+    exact (install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs) hok.terms.nodesWF
       (ArenaExtends.refl _) hcore.1 hcore.2 hdecl).1
   · obtain ⟨defs, -, -, -, -, hcl⟩ := clique_member_ok hcm
     rcases hcl with ⟨cl, -, rfl⟩ | ⟨sf, -, hmb⟩
