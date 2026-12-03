@@ -1,4 +1,6 @@
-import Mathlib
+import Mathlib.Analysis.Complex.Basic
+import Mathlib.Algebra.Order.BigOperators.Group.Finset
+import Mathlib.Tactic.GRewrite
 
 /-! A `grw` rule whose `mod_cast` postpones (its expected type has metavariables) is resumed in its metavariable's local
 context, which matching under the `∑` binder extended with the bound variable: the cast proof mentions it. -/
