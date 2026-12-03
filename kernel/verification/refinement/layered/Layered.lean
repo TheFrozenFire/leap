@@ -11,6 +11,7 @@ import Layered.Check.Continuing
 import Layered.Check.Ctors
 import Layered.Check.Declarations
 import Layered.Check.DropRecs
+import Layered.Check.EntryPhys
 import Layered.Check.EntryPointsSoundness
 import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
