@@ -407,7 +407,7 @@ private theorem cEnvBelow_cell {k : Nat} {σ : CEnv} (hσ : σ.Below k) {i : Nat
     | none => simp [hget] at hc
     | some opt => simp [hget] at hc; subst hc; exact hcells v (List.mem_of_getElem? hget)
 
-private theorem cEnvRepOn_frame {W : World} {L : LogicalWorld} {n k d : Nat}
+theorem cEnvRepOn_frame {W : World} {L : LogicalWorld} {n k d : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap L.ζ L.ps.length n}
     {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
@@ -419,7 +419,7 @@ private theorem cEnvRepOn_frame {W : World} {L : LogicalWorld} {n k d : Nat}
     let ⟨v, hc, hr⟩ := h.2.2.2 i hi hs
     ⟨v, hc, repC_frame L d Γ ρ₁ ρ₂ v _ (cEnvBelow_cell hσB hc) hloc hβ hr⟩⟩
 
-private theorem cEnvRepOn_wk_extendRigid {W : World} {L : LogicalWorld} {n k lvl : Nat}
+theorem cEnvRepOn_wk_extendRigid {W : World} {L : LogicalWorld} {n k lvl : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
     {ρ : VarMap L.ζ L.ps.length n} {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
@@ -431,7 +431,7 @@ private theorem cEnvRepOn_wk_extendRigid {W : World} {L : LogicalWorld} {n k lvl
     let ⟨v, hc, hr⟩ := h.2.2.2 i hi hs
     ⟨v, hc, RepC.wk_extendRigid (cEnvBelow_cell hσB hc) hr⟩⟩
 
-private theorem subst_wk_extend_last {ζ : Sigs} {ℓ len n : Nat}
+theorem subst_wk_extend_last {ζ : Sigs} {ℓ len n : Nat}
     (sub : Subst ζ ℓ len n) :
     Subst.extend (fun v => (sub v).wk) (Expr.var (Fin.last n)) = sub.lift := by
   funext v; cases v using Fin.lastCases with
