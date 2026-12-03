@@ -1882,30 +1882,25 @@ impl Input {
         pages::trim_decoded_pages(self);
         Ok(())
     }
-    /// Record in the pooled checking stores, one per checking thread, the native verdict of every binary Nat
-    /// operation declared under its spelling, as the current context resolves the result heads: for an input that
-    /// forks the processes checking later declarations, so that each starts with the verdicts instead of stopping a
-    /// check for each. Queued checks are finished first.
-    pub fn record_native_verdicts(&mut self) -> Result<()> {
-        self.flush()?;
-        let context = self.context();
-        while self.stores.len() < self.threads.get() {
-            self.stores.push(Store::default());
-        }
-        let first = std::mem::take(&mut self.stores[0]).for_context(&context);
-        self.stores[0] = first;
-        crate::native::record(&mut self.t, &self.env, &context, self.stores[0].verdicts());
-        let recorded = self.stores[0].verdicts().clone();
-        let mut i = 1;
+    /// The native verdicts its pooled stores hold, for the result heads `heads`.
+    pub(crate) fn pooled_verdicts(&self, heads: [Option<Name>; 5]) -> rustc_hash::FxHashMap<Name, bool> {
+        let mut verdicts = rustc_hash::FxHashMap::default();
+        let mut i = 0;
         while i < self.stores.len() {
-            let mut store = std::mem::take(&mut self.stores[i]).for_context(&context);
-            for (&n, &verdict) in &recorded {
-                store.verdicts().entry(n).or_insert(verdict);
+            if self.stores[i].verdict_heads() == heads {
+                for (&n, &verdict) in self.stores[i].recorded_verdicts() {
+                    verdicts.insert(n, verdict);
+                }
             }
-            self.stores[i] = store;
             i += 1;
         }
-        Ok(())
+        verdicts
+    }
+    /// Pool a store for each checking thread holding `verdicts`, checked with the result heads `heads`.
+    pub(crate) fn seed_verdicts(&mut self, heads: [Option<Name>; 5], verdicts: &rustc_hash::FxHashMap<Name, bool>) {
+        while self.stores.len() < self.threads.get() {
+            self.stores.push(Store::with_verdicts(heads, verdicts.clone()));
+        }
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition

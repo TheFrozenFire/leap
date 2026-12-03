@@ -665,6 +665,19 @@ impl Store {
         *self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
     }
 
+    /// A fresh store holding `verdicts`, checked with the result heads `heads`.
+    pub(crate) fn with_verdicts(heads: [Option<Name>; 5], verdicts: FxHashMap<Name, bool>) -> Self {
+        Self { native: verdicts, verdict_heads: heads, ..Self::default() }
+    }
+    /// The result heads its native verdicts were checked with.
+    pub(crate) fn verdict_heads(&self) -> [Option<Name>; 5] {
+        self.verdict_heads
+    }
+    /// The native verdicts it holds.
+    pub(crate) fn recorded_verdicts(&self) -> &FxHashMap<Name, bool> {
+        &self.native
+    }
+
     /// The native verdicts, by operation (`native::authorized`).
     pub(crate) fn verdicts(&mut self) -> &mut FxHashMap<Name, bool> {
         &mut self.native
@@ -686,8 +699,10 @@ impl Store {
     pub(crate) fn for_context(mut self, context: &crate::synthetic::Context) -> Self {
         let heads = context.heads();
         if self.generation.is_some_and(|g| g != context.generation) {
-            let native = if self.verdict_heads == heads { std::mem::take(&mut self.native) } else { FxHashMap::default() };
-            self = Self { native, ..Self::default() };
+            self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
+        }
+        if self.verdict_heads != heads {
+            self.native.clear();
         }
         self.generation = Some(context.generation);
         self.verdict_heads = heads;
