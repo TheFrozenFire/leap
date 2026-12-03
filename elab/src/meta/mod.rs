@@ -1167,13 +1167,13 @@ static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLoc
 /// clearing or recycling a buffer is O(1) without touching its 384 KiB backing slice.
 pub(super) struct WhnfMemo {
     pub(super) slots: Box<[(u32, u32, u64, u32, Transparency)]>,
-    pub(super) gen: u32,
+    pub(super) generation: u32,
 }
 
 /// Direct-mapped `infer` memo with a per-buffer generation counter stored in each 24-byte slot's padding.
 pub(super) struct InferMemo {
     pub(super) slots: Box<[(u32, u32, u64, u32, bool)]>,
-    pub(super) gen: u32,
+    pub(super) generation: u32,
 }
 
 const _: () = assert!(
@@ -1184,10 +1184,10 @@ const _: () = assert!(
 impl WhnfMemo {
     #[inline]
     pub(super) fn clear(&mut self) {
-        self.gen = self.gen.wrapping_add(1);
-        if self.gen == 0 {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
             self.slots.fill((0, 0, 0, 0, Transparency::Reducible));
-            self.gen = 1;
+            self.generation = 1;
         }
     }
 }
@@ -1195,10 +1195,10 @@ impl WhnfMemo {
 impl InferMemo {
     #[inline]
     pub(super) fn clear(&mut self) {
-        self.gen = self.gen.wrapping_add(1);
-        if self.gen == 0 {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
             self.slots.fill((0, 0, 0, 0, false));
-            self.gen = 1;
+            self.generation = 1;
         }
     }
 }
@@ -1208,7 +1208,7 @@ fn empty_whnf_memo() -> WhnfMemo {
     // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
     WhnfMemo {
         slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
-        gen: 1,
+        generation: 1,
     }
 }
 
@@ -1216,7 +1216,7 @@ fn empty_infer_memo() -> InferMemo {
     // Every field is an integer or a flag, and generation zero is invalid.
     InferMemo {
         slots: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
-        gen: 1,
+        generation: 1,
     }
 }
 
@@ -3395,7 +3395,7 @@ impl Meta {
             self.caches.binding.clear();
             self.caches.infer.clear();
             self.whnf_memo.clear();
-            clear_infer_memo(&mut self.infer_memo);
+            self.infer_memo.clear();
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
