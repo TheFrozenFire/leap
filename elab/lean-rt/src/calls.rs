@@ -561,6 +561,18 @@ pub fn stock_compiler_uses<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R
     rt.call_stub(91, (d, ))
 }
 
+/// `Leap.irCalls : Lean.IR.Decl → Array (Prod Lean.Name (Prod Nat Bool))`
+#[inline(always)]
+pub fn ir_calls<H: Host>(rt: &mut Rt<H>, d: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Nat, Any>>>>> {
+    rt.call_stub(92, (d, ))
+}
+
+/// `Leap.irDeclArity : Lean.IR.Decl → Nat`
+#[inline(always)]
+pub fn ir_decl_arity<H: Host>(rt: &mut Rt<H>, d: Ref<'_, Any>) -> R<Obj<Nat>> {
+    rt.call_stub(93, (d, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -655,4 +667,6 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Expr.headBeta", Sig { params: &[<Obj<Expr> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
     ("Lean.Meta.Grind.Goal.getRoot?", Sig { params: &[<Ref<'static, GrindGoal> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <Obj<Opt<Expr>> as Param>::PASS }),
     ("Leap.stockCompilerUses", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Prod<Array<Name>, Array<Name>>> as Param>::PASS }),
+    ("Leap.irCalls", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS }),
+    ("Leap.irDeclArity", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Nat> as Param>::PASS }),
 ];

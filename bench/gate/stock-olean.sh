@@ -5,7 +5,8 @@
 #   convert     bench/gate/stock-olean/tiny: every module converted, stock's messages replayed; a rebuild does nothing
 #   edit        then an edit of Tiny/B.lean: it builds from source, the rest from the cache, without Lake's check
 #   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
-#   mix-undefined  a call no import defines, and one of a declaration with no compiled code (LEAP_TEST_IR_USE): refused
+#   mix-undefined  a call no import defines, one of a declaration with no compiled code, and one of another arity
+#                  than leap's function (LEAP_TEST_IR_USE): refused
 #   mix-again   a second build of the mix project: nothing built or converted again
 #   dep-set     the mixing rule over a dependency package leap built (bench/gate/stock-olean/dep)
 #   mix-*       the mixing rule (bench/gate/stock-olean/mix): over a Mix.A leap built, modules that use its declarations,
@@ -96,15 +97,16 @@ row mix-chain $(( $? == 0 )) "Mix.Q $(state Mix.Q); Mix.R $(state Mix.R)"
 
 # Calls the fixture cannot write (LEAP_TEST_IR_USE adds one to each converted module's compiled code): of a function no
 # import defines, and of Mix.A's theorem scale_zero, which has no compiled code. Mix.Pos is refused for each.
-for use in Mix.nowhere scale_zero; do
+for use in Mix.nowhere scale_zero scale:5; do
   cp -r "$w/mix-base" "$w/mix-$use"
   HOME_NAME=mix-$use build "mix-$use-a" "$w/mix-$use" --no-olean Mix.A
   LEAP_TEST_IR_USE=$use HOME_NAME=mix-$use build "mix-$use" "$w/mix-$use"
   grep -h "Mix.Pos: its stock .olean is not used" "$w/mix-$use"/.lake/leap/*.log 2>/dev/null | head -1 > "$out/mix-$use.why"
 done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
-  && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why"
-row mix-undefined $(( $? == 0 )) "$(sed 's/.*not used: //' "$out/mix-Mix.nowhere.why"); $(sed 's/.*not used: //' "$out/mix-scale_zero.why")"
+  && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
+  && grep -q "applies scale to 5 arguments, which leap's build of Mix.A takes 2" "$out/mix-scale:5.why"
+row mix-undefined $(( $? == 0 )) "$(sed 's/.*not used: //' "$out/mix-Mix.nowhere.why"); $(sed 's/.*not used: //' "$out/mix-scale_zero.why"); $(sed 's/.*not used: //' "$out/mix-scale:5.why")"
 
 # A second build of the mix project, with the same cache: nothing is built or converted again.
 HOME_NAME=mix build mix-again "$w/mix"; again=$?

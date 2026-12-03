@@ -4327,6 +4327,23 @@ unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := 
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
 
+/-- The calls the IR declaration `d` makes: each function its body applies in full (`fap`, `true`) or in part (`pap`),
+with the number of arguments. -/
+partial def irCalls (d : IR.Decl) : Array (Name × Nat × Bool) :=
+  match d with
+  | .fdecl (body := b) .. => go b #[]
+  | .extern .. => #[]
+where
+  go : IR.FnBody → Array (Name × Nat × Bool) → Array (Name × Nat × Bool)
+    | .vdecl _ _ (.fap c ys) b, acc => go b (acc.push (c, ys.size, true))
+    | .vdecl _ _ (.pap c ys) b, acc => go b (acc.push (c, ys.size, false))
+    | .jdecl _ _ v b, acc => go b (go v acc)
+    | .case _ _ _ alts, acc => alts.foldl (fun acc alt => go alt.body acc) acc
+    | b, acc => if b.isTerminal then acc else go b.body acc
+
+/-- The number of parameters of the IR declaration `d`. -/
+def irDeclArity (d : IR.Decl) : Nat := d.params.size
+
 /-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
 partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody
   | .vdecl x ty (.fap c ys) b => .vdecl x ty (.fap (r c) ys) (renameIRBody r b)

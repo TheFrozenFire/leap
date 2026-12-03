@@ -1935,14 +1935,21 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         }
     }
     let own_ir: FxHashSet<Name> = own_ir.iter().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, f)).collect();
-    // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets): one no import defines, or of no compiled code.
-    let test_use = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
+    // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets), `NAME` or `NAME:N` (a full application to `N`
+    // arguments): one no import defines, of no compiled code, or of another arity.
+    let test_call = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| {
+        let (f, n) = f.split_once(':').map_or((f.as_str(), None), |(f, n)| (f, n.parse::<usize>().ok()));
+        (crate::meta::discr::parse_name(&mut cx.e.m.st.names, f), n)
+    });
+    let test_use = test_call.map(|(f, _)| f);
+    let calls: Vec<(Name, usize, bool)> = stock.ir_calls.iter().copied()
+        .chain(test_call.and_then(|(f, n)| Some((f, n?, true)))).collect();
     for &f in stock.ir_uses.iter().chain(&test_use) {
         if own_ir.contains(&f) { continue; }
         let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, f)?;
         let meta = &cx.e.m;
         let names = &meta.st.names;
-        let Some((definer, has_ir)) = definer else {
+        let Some((definer, arity)) = definer else {
             return Err(format!("its compiled code calls {}, which none of its imports defines", names.display(f)));
         };
         if !theirs.contains(&definer) { continue; }
@@ -1954,9 +1961,14 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
             return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
                 names.display(f), names.display(definer)));
         }
-        if !has_ir {
+        let Some(arity) = arity else {
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code",
                 names.display(f), names.display(definer)));
+        };
+        // Each call passes what leap's function takes: all its arguments in a full application, fewer in a partial one.
+        if let Some(&(_, n, full)) = calls.iter().find(|&&(g, n, full)| g == f && if full { n != arity } else { n >= arity }) {
+            return Err(format!("its compiled code applies {} to {n} arguments{}, which leap's build of {} takes {arity}",
+                names.display(f), if full { "" } else { " in part" }, names.display(definer)));
         }
     }
     // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,
