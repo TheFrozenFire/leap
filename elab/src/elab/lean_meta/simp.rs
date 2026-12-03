@@ -941,7 +941,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 /// A native origin as Lean's `Simp.Origin` (owned): a theorem term's origin as Lean gave it.
-fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, Obj<lean::SimpOrigin>)], o: &crate::elab::simp_stats::Origin) -> O {
+fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, Obj<lean::SimpOrigin>)], o: &crate::elab::simp_stats::Origin) -> Obj<lean::SimpOrigin> {
     use crate::elab::simp_stats::Origin;
     let name = |rt: &mut Rt<H<C>>, n| super::syntax::lean_name_owned(&mut rt.host, n);
     match *o {
@@ -954,7 +954,7 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, Obj<lean::Simp
                 _ => Obj::<lean::SimpOrigin>::other(name(rt, k)),
             },
         },
-    }.into_raw()
+    }
 }
 
 impl<C: Core> crate::elab::Elab<C> {
@@ -970,7 +970,7 @@ impl<C: Core> crate::elab::Elab<C> {
         }
         let Some(mut meta) = super::Meta::enter(self) else { return Ok(decls) };
         let rt = &mut meta.rt;
-        let origins: Vec<O> = origins.iter().map(|o| lean_origin(rt, &[], o)).collect();
+        let origins: Vec<O> = origins.iter().map(|o| lean_origin(rt, &[], o).into_raw()).collect();
         let origins = env::State(lean_rt::prims::array::mk_array(&origins));
         let f = rt.host.fns.simp_use_decls;
         let decls = env::State(rt.call_borrowing(f, &[origins.0 as u64])
@@ -985,37 +985,33 @@ pub(super) fn bad_key_entries<C: Core>(rt: &mut Rt<H<C>>, diag: &crate::elab::si
     origin: impl Fn(&mut Rt<H<C>>, &crate::elab::simp_stats::Origin) -> O) -> O {
     let entries: Vec<O> = diag.bad_keys.iter().map(|(o, keys, proof)| {
         let origin = origin(rt, o);
-        let keys: Vec<O> = keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
+        let keys: Vec<_> = keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
         let proof = expr(&mut rt.host, *proof).into_raw();
-        let keys = lean_rt::prims::array::mk_array(&keys);
+        let keys = Obj::<Array<lean::DiscrKey>>::array_of(keys.into_iter()).into_raw();
         super::syntax::mk(0, &[origin, super::syntax::mk(0, &[keys, proof])])
     }).collect();
     lean_rt::prims::array::mk_array(&entries)
 }
 
-fn lean_discr_key<C: Core>(rt: &mut Rt<H<C>>, key: Key) -> O {
-    use super::syntax::{lean_name, mk};
-    use lean_rt::prims::num::{mk_nat, mk_nat_u64};
-    let name = |rt: &mut Rt<H<C>>, n| {
-        let o = lean_name(&mut rt.host, n);
-        inc(o);
-        o
-    };
+fn lean_discr_key<C: Core>(rt: &mut Rt<H<C>>, key: Key) -> Obj<lean::DiscrKey> {
+    type K = Obj<lean::DiscrKey>;
+    let name = |rt: &mut Rt<H<C>>, n| super::syntax::lean_name_owned(&mut rt.host, n);
+    let nat = |k: u32| Obj::<Nat>::small(k as usize);
     match key {
-        Key::Star => bx(0),
-        Key::Other => bx(1),
-        Key::Arrow => bx(5),
-        Key::Const(n, a) => mk(4, &[name(rt, n), bx(a as usize)]),
-        Key::FVar(x, a) => mk(3, &[super::handles::fvar_name(&mut rt.host, x).into_raw(), bx(a as usize)]),
-        Key::Proj(n, i, a) => mk(6, &[name(rt, n), bx(i as usize), bx(a as usize)]),
+        Key::Star => K::star(),
+        Key::Other => K::other(),
+        Key::Arrow => K::arrow(),
+        Key::Const(n, a) => K::const_(name(rt, n), nat(a)),
+        Key::FVar(x, a) => K::fvar(super::handles::fvar_name(&mut rt.host, x), nat(a)),
+        Key::Proj(n, i, a) => K::proj(name(rt, n), nat(i), nat(a)),
         Key::Str(n) => {
             let text = rt.elab().m.st_ref().names.last_str(n).expect("a string key");
-            mk(2, &[mk(1, &[mk_string(text)])])
+            K::lit(Obj::<lean::Literal>::str_val(Obj::string_of(text)))
         }
-        Key::Lit(n) => mk(2, &[mk(0, &[mk_nat_u64(n)])]),
+        Key::Lit(n) => K::lit(Obj::<lean::Literal>::nat_val(Obj::<Nat>::of_u64(n))),
         Key::BigLit(id) => {
             let (n, _) = rt.elab().m.info().big_lits.iter().find(|&(_, &v)| id == v).expect("a big literal key");
-            mk(2, &[mk(0, &[mk_nat(n.clone().into())])])
+            K::lit(Obj::<lean::Literal>::nat_val(Obj::<Nat>::of_big(n.clone().into())))
         }
     }
 }
@@ -1035,9 +1031,9 @@ fn pair_nat(a: O, n: u32) -> O {
 fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
     use lean_rt::prims::array::mk_array;
     let st = &m.ctx.stats;
-    let used: Vec<O> = st.used.to_array().iter().map(|o| lean_origin(rt, &m.term_origins.0, o)).collect();
+    let used: Vec<O> = st.used.to_array().iter().map(|o| lean_origin(rt, &m.term_origins.0, o).into_raw()).collect();
     let counts = |rt: &mut Rt<H<C>>, c: &im::HashMap<crate::elab::simp_stats::OriginId, (crate::elab::simp_stats::Origin, u32)>| {
-        let v: Vec<O> = c.values().map(|(o, n)| pair_nat(lean_origin(rt, &m.term_origins.0, o), *n)).collect();
+        let v: Vec<O> = c.values().map(|(o, n)| pair_nat(lean_origin(rt, &m.term_origins.0, o).into_raw(), *n)).collect();
         mk_array(&v)
     };
     let used_counts = counts(rt, &st.diag.used);
@@ -1047,7 +1043,7 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
         inc(ln);
         pair_nat(ln, k)
     }).collect();
-    [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, &m.term_origins.0, o)), bx(m.ctx.steps as usize)]
+    [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, &m.term_origins.0, o).into_raw()), bx(m.ctx.steps as usize)]
 }
 
 /// Reindex the theorems of the caller's already constructed simp context.
@@ -1278,25 +1274,20 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
     }
 
     let names = |rt: &mut Rt<H<C>>, ns: &[Name]| {
-        let os: Vec<O> = ns.iter().map(|&n| lean_name(&mut rt.host, n)).collect();
-        mk_array(&os)
+        let ns: Vec<_> = ns.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n)).collect();
+        Obj::<Array<lean::Name>>::array_of(ns.into_iter())
     };
-    let thms: Vec<O> = thms.into_iter().map(|(t, proof, params, backward)| unsafe {
-        let keys: Vec<O> = t.keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
-        let thm = alloc_ctor(0, 5, 4);
-        ctor_set(thm, 0, mk_array(&keys));
-        ctor_set(thm, 1, names(rt, &params));
-        ctor_set(thm, 2, expr(&mut rt.host, proof).into_raw());
-        ctor_set(thm, 3, bx(t.prio as usize));
-        ctor_set(thm, 4, lean_origin(rt, &[], &t.origin));
-        for (i, flag) in [t.post, t.perm, t.rfl, backward].into_iter().enumerate() {
-            *ctor_scalar(thm, 5, i) = flag as u8;
-        }
-        thm
+    let thms: Vec<_> = thms.into_iter().map(|(t, proof, params, backward)| {
+        let keys: Vec<_> = t.keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
+        let keys = Obj::<Array<lean::DiscrKey>>::array_of(keys.into_iter());
+        let params = names(rt, &params);
+        let proof = super::handles::term(&mut rt.host, proof);
+        let origin = lean_origin(rt, &[], &t.origin);
+        Obj::<lean::MetaSimpTheorem>::new(keys, params, proof, Obj::<Nat>::small(t.prio as usize), t.post, t.perm, origin, t.rfl, backward)
     }).collect();
-    let mut unfold: Vec<O> = ctx.unfold.iter().map(|&n| lean_name(&mut rt.host, n)).collect();
-    unfold.extend(ctx.unfold_fvars.iter().map(|&x| super::handles::fvar_name(&mut rt.host, x).into_raw()));
-    let erased: Vec<O> = ctx.erased.iter().map(|&id| {
+    let mut unfold: Vec<Obj> = ctx.unfold.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n).erase()).collect();
+    unfold.extend(ctx.unfold_fvars.iter().map(|&x| super::handles::fvar_name(&mut rt.host, x).erase()));
+    let erased: Vec<_> = ctx.erased.iter().map(|&id| {
         let origin = match id {
             OriginId::Decl(name, inv) => Origin::Decl { name, post: true, inv },
             OriginId::Fvar(x) => Origin::Fvar(x),
@@ -1305,8 +1296,8 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
         lean_origin(rt, &[], &origin)
     }).collect();
     let has_base = ctx.base.is_some_and(|base| ctx.sets.first() == Some(&base));
-    Ok([names(rt, &ctx.sets), bx(has_base as usize), mk_array(&thms), mk_array(&unfold), mk_array(&erased)]
-        .map(|o| unsafe { Obj::from_raw(o) }))
+    Ok([names(rt, &ctx.sets).erase(), Obj::scalar(has_base as usize), Obj::<Array<lean::MetaSimpTheorem>>::array_of(thms.into_iter()).erase(),
+        Obj::<Array<Any>>::array_of(unfold.into_iter()).erase(), Obj::<Array<lean::SimpOrigin>>::array_of(erased.into_iter()).erase()])
 }
 
 /// `Leap.callbackSimpTheorems` applied to the run's theorem overlay.
