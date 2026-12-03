@@ -78,6 +78,84 @@ theorem GenKnownMatch.maskWorld {W : World} {g : GenContextC} (S : U32 → Bool)
   ⟨h.nat, h.nat_zero, h.nat_succ, h.string, h.string_of_list, h.char_, h.char_of_nat, h.list, h.list_nil,
     h.list_cons, h.bool_true, h.bool_false, h.eager_reduce, h.and_⟩
 
+theorem cFootprint_of_maskWorld {W : World} {g : GenContextC} {K : U32 → Prop} {S : U32 → Bool} {n : U32}
+    (h : CFootprint (maskWorld W S) g K n) : CFootprint W g K n := by
+  induction h with
+  | ofKey hk => exact .ofKey hk
+  | ofSpelling hs => exact .ofSpelling hs
+  | step _ he ih => exact .step ih (he.transfer (fun _ h => (maskWorld_decl_some h).2) (fun _ _ h => h))
+
+theorem maskWorld_decl_of_clean {W : World} {S : U32 → Bool} {n : U32} (hn : S n = false) :
+    (maskWorld W S).decl n = W.decl n := by
+  simp [maskWorld, hn]
+
+/-- Agreement with the world carries to its `S`-masked world when every resolved name lies outside `S`. -/
+theorem WorldAgreesC.mask {W : World} {g : GenContextC} {S : U32 → Bool} {L : LogicalWorld}
+    (hL : WorldAgreesC W g (fun c => S c = false) L)
+    (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false) :
+    WorldAgreesC (maskWorld W S) g (fun c => S c = false) L where
+  declSound n d occ hd hres := hL.declSound n d occ (maskWorld_decl_some hd).2 hres
+  resolveSafe n occ hres := by
+    obtain ⟨d, hd, hs⟩ := hL.resolveSafe n occ hres
+    exact ⟨d, by rw [maskWorld_decl_of_clean (hRes n occ hres)]; exact hd, hs⟩
+  resolvesSafeFoot n d hfoot hd hs :=
+    hL.resolvesSafeFoot n d (cFootprint_of_maskWorld hfoot) (maskWorld_decl_some hd).2 hs
+  spellingsAgree sp hsp := by
+    have h := hL.spellingsAgree sp hsp
+    cases hg : g.resolve sp with
+    | none => simpa [hg] using h
+    | some n =>
+      simp only [hg] at h ⊢
+      cases hS : S n with
+      | false => rw [maskWorld_decl_of_clean hS]; exact h
+      | true =>
+        have hnone : (maskWorld W S).decl n = none := by simp [maskWorld, hS]
+        rw [hnone]
+        cases hd : W.decl n with
+        | none => rw [hd] at h; exact h
+        | some d =>
+          rw [hd] at h
+          simp only at h
+          split at h
+          · obtain ⟨occ, hres, _⟩ := h
+            rw [hRes n occ hres] at hS; cases hS
+          · exact h
+  knownMatch := GenKnownMatch.maskWorld S hL.knownMatch
+  nodesAgree := hL.nodesAgree
+  nodesAgreeInv := hL.nodesAgreeInv
+  ctorCoordKind := fun n d occ {_} η sSort c hd hres hco =>
+    hL.ctorCoordKind n d occ η sSort c (maskWorld_decl_some hd).2 hres hco
+  srcLevelsAgree := hL.srcLevelsAgree
+  levelsAgree := hL.levelsAgree
+  reservedBuiltins := by
+    obtain ⟨h1, h2, h3, h4, h5⟩ := hL.reservedBuiltins
+    exact ⟨fun n d hn hd hs => h1 n d hn (maskWorld_decl_some hd).2 hs,
+      fun n d hn hd hs => h2 n d hn (maskWorld_decl_some hd).2 hs,
+      fun n d hn hd hs => h3 n d hn (maskWorld_decl_some hd).2 hs,
+      fun n d hn hd hs => h4 n d hn (maskWorld_decl_some hd).2 hs, h5⟩
+  nativeSound cname op x y r occ rc hcls hop hauth hnr hres hco := by
+    have hS := hRes cname occ hres
+    have hcls' : W.ClassIs cname .Definition := by
+      simpa [World.ClassIs, World.cls, maskWorld_decl_of_clean hS] using hcls
+    have hnr' : NativeResult W op x y r := by
+      have hNamed : ∀ {b : U32} {k : Option U32}, (maskWorld W S).ReservedSafe k b →
+          (maskWorld W S).Named b List.nil r → W.ReservedSafe k b ∧ W.Named b List.nil r := by
+        intro b k hrs hnm
+        obtain ⟨hk, d, hd, hs⟩ := hrs
+        have hSb := (maskWorld_decl_some hd).1
+        refine ⟨⟨hk, d, (maskWorld_decl_some hd).2, hs⟩, ?_⟩
+        obtain ⟨c, hc, hv⟩ := hnm
+        exact ⟨c, by simpa [World.ClassFits, World.cls, maskWorld_decl_of_clean hSb] using hc, hv⟩
+      cases op <;> simp only [NativeResult] at hnr ⊢
+      all_goals first
+        | exact hnr
+        | (split at hnr <;> split <;> first
+            | (obtain ⟨b, hrs, hnm⟩ := hnr; obtain ⟨h1, h2⟩ := hNamed hrs hnm; exact ⟨b, h1, h2⟩)
+            | omega
+            | (rename_i h1 h2; exact absurd h2 h1))
+    exact hL.nativeSound cname op x y r occ rc hcls' hop hauth hnr' hres hco
+  propProjMotiveOK := hL.propProjMotiveOK
+
 /-- A constructor field's `FieldCert`, with its domain clean for `S` over the opened locals of an open
 frame, reads in a logical world agreeing with the world with `S` masked out: the domain denotes a type of the
 sort its certified level denotes, uniquely up to `Defeq`, and keeps the certificate's level bound. -/
@@ -582,6 +660,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
 #print axioms ordinaryField_step
 #print axioms ctorFields_walk
 #print axioms binderLocal_masked
+#print axioms WorldAgreesC.mask
 #print axioms fieldCert_sound
 
 end Layered.Check
