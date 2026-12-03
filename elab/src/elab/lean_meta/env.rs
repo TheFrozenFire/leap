@@ -4159,8 +4159,8 @@ pub(crate) fn ir_head<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name, via: bo
     let name = super::syntax::lean_name_owned(&mut rt.host, f);
     let decl = lean_rt::calls::find_ir_decl(rt, env, name)?;
     let Some(d) = decl.borrow().get() else { return Ok(None) };
-    let sig = lean_rt::calls::ir_sig(rt, d)?.borrow().as_str().to_owned();
-    let via = if via { lean_rt::calls::ir_via(rt, d.to_owned())?.borrow().get().map(|v| v.as_str().to_owned()) } else { None };
+    let sig = lean_rt::calls::ir_sig(rt, d.erase())?.borrow().as_str().to_owned();
+    let via = if via { lean_rt::calls::ir_via(rt, d.to_owned().erase())?.borrow().get().map(|v| v.as_str().to_owned()) } else { None };
     Ok(Some((sig, via)))
 }
 
