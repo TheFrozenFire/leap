@@ -775,8 +775,9 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
     let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
     let name = constant.decl_name(rt)?;
-    let core = m.csref.get_owned();
-    let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else { return Ok(None) };
+    // The state is read, not held: a write to it while a copy is alive would copy it whole.
+    let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name)? };
+    let Some(info) = info else { return Ok(None) };
     if !matches!(info.borrow().view(), lean::ConstantInfoView::InductInfo(_)) { return Ok(None); }
     let name = super::syntax::native_name_ref(&mut rt.host, name);
     let info = rt.elab().m.info();
@@ -1056,9 +1057,10 @@ fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, ids: Obj<Array
 
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
 fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: MetaRefs<'_>, no_exception: bool) -> R<Obj<IoResult<Opt<lean::ConstantInfo>>>> {
-    let core = m.csref.get_owned();
     let none = || Ok(Obj::<IoResult<Opt<lean::ConstantInfo>>>::ok(Obj::none()));
-    let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else {
+    // The state is read, not held: `canUnfold` may write it, which would copy it whole while a copy is alive.
+    let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name)? };
+    let Some(info) = info else {
         if no_exception { return none(); }
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
@@ -1088,8 +1090,8 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
     let declared = match e.view(rt)? {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let core = m.csref.get_owned();
-            if !super::env::has_current_type_binding(rt, core.borrow().env().raw(), name.raw()) {
+            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, core.borrow().env().raw(), name.raw()) };
+            if !bound {
                 let levels = v.us(rt)?;
                 return infer_const_type_of(rt, name, levels, m);
             }
@@ -1131,9 +1133,10 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
 /// `inferConstType name us` in the caller's `MetaM` (`m`): the constant's type at the levels `us`, which must be as
 /// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    let core = m.csref.get_owned();
+    // The state is read, not held: `coreTypeInst` writes its cache, which would copy it whole while a copy is alive.
+    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, core.borrow().env().raw(), name.raw())? };
     // SAFETY: `find_const_val_in` gives an `Option ConstantVal`, owned.
-    let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(super::env::find_const_val_in(rt, core.borrow().env().raw(), name.raw())?).cast() };
+    let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(found).cast() };
     let Some(cv) = found.borrow().get() else {
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
