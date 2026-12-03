@@ -232,10 +232,10 @@ fn build_with(
         }
         _ => preloaded.unwrap_or_else(|| inputs.layout()),
     };
-    // When running a program (`--run-main` over `Inputs::Plan`), split `set` into its already-cached
-    // base dependency prefix (`toolchain` or shared dependency set) and the small suffix of program
-    // modules built over that base. Reusing the base snapshot, kernel image, and parser caches and
-    // restoring the suffix from its artifacts avoids rebuilding a full snapshot per executable or edit.
+    // When running a program (`--run-main` over `Inputs::Plan`), split `set` at its base layer
+    // (`deps::Layers::base`: the dependency set the workspace's own modules were built over) into that already-cached
+    // prefix and the small suffix of program modules built over it. Reusing the base snapshot, kernel image, and
+    // parser caches and restoring the suffix from its artifacts avoids rebuilding a full snapshot per executable or edit.
     let mut program_extra: Vec<(super::deps::Module, bool)> = Vec::new();
     let program_extra_store = set.dir.join("artifacts");
     if run_main.is_some()
@@ -244,19 +244,15 @@ fn build_with(
         && parser_bootstrap.is_none()
         && !toolchain
         && kernel_worker.is_ok()
-        && let Some(split) = super::deps::find_base_split(
-            set.modules.iter().map(|m| (m.header.module.as_str(), m.hash, m.header.base)),
-            None,
-        )
+        && let Some(split) = set.layers.map(|l| l.base)
         && split > 0
         && split < set.modules.len()
     {
-        let base_key = super::deps::DependencySet::key_of(set.modules[..split].iter().map(|m| &m.hash));
-        if set.modules[split..]
-            .iter()
-            .all(|m| m.header.base == base_key && m.header.origin == crate::artifact::Origin::Built)
-        {
+        let prefix: FxHashMap<&str, crate::artifact::Hash> = set.modules[..split].iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+        if set.modules[split..].iter().all(|m| m.built_over(&prefix)) {
             let suffix = set.modules.split_off(split);
+            // The prefix is the base layer over the toolchain's.
+            set.layers = set.layers.map(|l| super::deps::Layers { toolchain: l.toolchain, base: split });
             for (idx, m) in suffix.into_iter().enumerate() {
                 let a = m.open();
                 let data: super::deps::SetModuleData = crate::json::from_slice_deep(
@@ -333,11 +329,12 @@ fn build_with(
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
     startup_phase("dependency snapshot", &mut phase);
-    // The dependencies' environment is their dependency set's.
-    let base = set.key();
+    // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
+    // dependency set holds.
+    let base = set.toolchain_key();
     let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout, partial_axioms);
+    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
@@ -1381,8 +1378,8 @@ pub(super) struct Cx {
     pub(super) artifacts: super::artifacts::Artifacts,
 }
 
-/// Module `k`'s key in the user's cache over the set of key `base`: its source, its Lake settings `settings` and its
-/// imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
+/// Module `k`'s key in the user's cache over the toolchain's set of key `base`: its source, its Lake settings `settings`
+/// and its imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
 pub(super) fn cache_key(layout: &Layout, base: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
     settings: &str, mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
 {
