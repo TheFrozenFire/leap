@@ -901,10 +901,12 @@ impl<'a, 'b> Eval<'a, 'b> {
                         let ct = self.force(&ia[0])?;
                         let toks = self.apply(ct, nil)?;
                         let toks = self.list(&Self::val(toks))?;
-                        let tokens = toks.iter().map(|t| self.str(t)).collect::<R<Vec<_>>>()?;
+                        let tokens = toks.iter().map(|t| Ok(crate::parse::tokens::TokenStr::new(&self.str(t)?))).collect::<R<Vec<_>>>()?;
                         let first = match self.force(&ia[2])? {
                             V::App(Head::Ctor(fc), fa) => {
-                                let tks = |e: &mut Self, i: usize| -> R<Vec<Rc<str>>> { e.list(&fa[i])?.iter().map(|t| e.str(t)).collect() };
+                                let tks = |e: &mut Self, i: usize| -> R<Vec<crate::parse::tokens::TokenStr>> {
+                                    e.list(&fa[i])?.iter().map(|t| Ok(crate::parse::tokens::TokenStr::new(&e.str(t)?))).collect()
+                                };
                                 match self.src.names().last_str(fc) {
                                     Some("epsilon") => First::Epsilon,
                                     Some("unknown") => First::Unknown,

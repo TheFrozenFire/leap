@@ -1275,7 +1275,7 @@ mod tests {
         for order in [&["A", "B", "C", "D"][..], &["A", "B", "E"], &["A"], &["A", "B"], &["A", "B", "C", "D"]] {
             let layer = parsers.extend_scope(&mut src, &export, root, order);
             let tokens: Vec<_> = parsers.checkpoint(layer).scoped[&ns].iter().map(|entry| match entry {
-                Scoped::Token(token) => token.as_ref(),
+                Scoped::Token(token) => token.as_str(),
                 _ => unreachable!(),
             }).collect();
             assert_eq!(tokens, order);

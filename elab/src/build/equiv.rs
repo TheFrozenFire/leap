@@ -1155,7 +1155,7 @@ pub fn parser_entries(names: &crate::name::Names, module: &crate::parse::state::
     let n = |n| crate::run::name_json(names, n);
     let entry = |(scope, e): &(Option<Name>, Entry)| {
         let mut v = match e {
-            Entry::Token(t) => json!({"token": t.as_ref()}),
+            Entry::Token(t) => json!({"token": t.as_str()}),
             Entry::Kind(k) => json!({"kind": n(*k)}),
             Entry::Category { cat, decl, behavior } => json!({"category": n(*cat), "decl": n(*decl), "behavior": match behavior {
                 Behavior::Default => "default", Behavior::Symbol => "symbol", Behavior::Both => "both",

@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// environment.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Entry {
-    Token(Rc<str>),
+    Token(crate::parse::tokens::TokenStr),
     /// A syntax node kind (`isValidSyntaxNodeKind`).
     Kind(Name),
     Category { cat: Name, decl: Name, behavior: Behavior },

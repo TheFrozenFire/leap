@@ -174,7 +174,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
     // SAFETY: `obj` is the persistent `Parser` just made.
     let parts = lean_rt::calls::parser_info_parts(rt, unsafe { Ref::from_raw(obj) }.to_owned()).map_err(msg)?;
     let parts = parts.borrow();
-    let names = |l: Ref<'_, List<Str>>| l.iter().map(|t| Rc::from(t.as_str())).collect::<Vec<Rc<str>>>();
+    let names = |l: Ref<'_, List<Str>>| l.iter().map(|t| crate::parse::tokens::TokenStr::new(t.as_str())).collect::<Vec<_>>();
     let first = match parts.fst().view() {
         FirstTokensView::Epsilon => First::Epsilon,
         FirstTokensView::Unknown => First::Unknown,
@@ -193,7 +193,7 @@ pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32, info: Option<&PInfo>) ->
     let mut m = meta(e)?;
     let rt = &mut m.rt;
     let parts = info.map_or_else(Obj::none, |info| {
-        let strings = |tokens: &[Rc<str>]| Obj::<List<Str>>::list_of(tokens.iter().map(|t| Obj::string_of(t)));
+        let strings = |tokens: &[crate::parse::tokens::TokenStr]| Obj::<List<Str>>::list_of(tokens.iter().map(|t| Obj::string_of(t)));
         let first = match &info.first {
             First::Epsilon => Obj::<lean::FirstTokens>::epsilon(),
             First::Unknown => Obj::<lean::FirstTokens>::unknown(),
