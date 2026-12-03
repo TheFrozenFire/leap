@@ -471,4 +471,77 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
 
 #print axioms ReadPhys.install_unsafe
 
+/-- The handles of the rows decode in the node arena `a`: types, definition values and rule right-hand
+sides. -/
+def RowsIn (a : verified_arena.Arena expr_ast.Node) (rows : U32 → Option env.Decl) : Prop :=
+  ∀ n d, rows n = some d → (∃ raw, RawTermDenotes (arenaCell a) d.ty raw) ∧
+    (∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell a) val raw) ∧
+    ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+      ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw
+
+theorem RowsIn.congr {a b : verified_arena.Arena expr_ast.Node} {rows : U32 → Option env.Decl}
+    (h : RowsIn a rows) (hc : arenaCell b = arenaCell a) : RowsIn b rows := by
+  unfold RowsIn at h ⊢
+  rw [hc]
+  exact h
+
+theorem TermClosed.shrink {t t' : term.Terms} {e : U32} (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hc : TermClosed t' e) (hd : ∃ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw) : TermClosed t e := by
+  obtain ⟨raw, hr⟩ := hd
+  obtain ⟨raw', hr', h0⟩ := hc
+  obtain rfl := RawTermDenotes.functional (hr.mono hx) hr'
+  exact ⟨raw, hr, h0⟩
+
+/-- An environment admissible over a term store stays admissible over a prefix of its node arena with the
+same universes, in which its rows decode. -/
+theorem EnvOK.shrink {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (hE : EnvOK t' ev ctx rows) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hu : t.u = t'.u) (hR : RowsIn t.scope.nodes rows) : EnvOK t ev ctx rows where
+  table := hE.table
+  tyClosed n d h := (hE.tyClosed n d h).shrink hx (hR n d h).1
+  valueClosed n d val hints h hk := (hE.valueClosed n d val hints h hk).shrink hx ((hR n d h).2.1 val hints hk)
+  rhsClosed n d np ni nm nmin rules k ind r h hk hr :=
+    (hE.rhsClosed n d np ni nm nmin rules k ind r h hk hr).shrink hx ((hR n d h).2.2 np ni nm nmin rules k ind hk r hr)
+  resLevel n d np ni ctors rec refl nst all res idx h hk := by
+    rw [hu]; exact hE.resLevel n d np ni ctors rec refl nst all res idx h hk
+  ctorFields := hE.ctorFields
+  reservedSafe := hE.reservedSafe
+  reservedNamed := hE.reservedNamed
+  rowsNamed := hE.rowsNamed
+  namesWF := hE.namesWF
+  quotKind := hE.quotKind
+
+/-- The commit of a record (`parse.rs:681-694`): the input after the record keeps the physical invariant
+with rows whose handles predate the checkpoint, so cutting the expressions back to the checkpoint keeps it,
+the dependency table in use and its marks. -/
+theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input} {nodes : Usize}
+    {written : alloc.vec.Vec U32} {e1 : env.Environment} {t : term.Terms} {rows1 rows2 : U32 → Option env.Decl}
+    (hp1 : ReadPhys self1 rows1) (hok2 : StoreOK self2.t.u.levels self2.t.scope)
+    (hlw2 : LevelArenaWF self2.t.u.levels) (hnt2 : NameTablesOK self2.env)
+    (hE2 : EnvOK self2.t self2.env self2.context rows2) (hm2 : MapsKeep self2 self1)
+    (hxN : ArenaExtends self1.t.scope.nodes self2.t.scope.nodes)
+    (hxL : ArenaExtends self1.t.u.levels self2.t.u.levels)
+    (hxK : ArenaExtends self1.env.name_keys self2.env.name_keys)
+    (hR : RowsIn self1.t.scope.nodes rows2)
+    (hdc : DepClosed self2) (hmb : MarksBelow self2 (arenaLen self1.t.scope.nodes))
+    (hn : nodes.val = arenaLen self1.t.scope.nodes)
+    (htw : env.Environment.take_writes self2.env = Result.ok (written, e1))
+    (hrw : term.Terms.rewind_nodes self2.t nodes = Result.ok t)
+    (hkh : parse.Input.check_kept_handles { self2 with t := t, env := e1 } (alloc.vec.Vec.deref written) nodes =
+      Result.ok ()) :
+    ReadPhys { self2 with t := t, env := e1 } rows2 ∧ DepClosed { self2 with t := t, env := e1 } ∧
+      MarksBelow { self2 with t := t, env := e1 } (arenaLen self1.t.scope.nodes) ∧
+      (∀ k, arenaCell t.scope.nodes k = arenaCell self1.t.scope.nodes k) := by
+  obtain ⟨hok1, -, -, -, -, hT1⟩ := hp1
+  obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', hmb', -⟩ :=
+    commit_rewind_ok hArc hok1 hok2 hxN hn hdc hmb htw hrw hkh
+  subst he1
+  have hcellsF : arenaCell t.scope.nodes = arenaCell self1.t.scope.nodes := funext hcells
+  have hxT : ArenaExtends t.scope.nodes self2.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
+  refine ⟨⟨hokT, by rw [hu]; exact hlw2, hinstT, hnt2.congr rfl rfl rfl rfl, ?_, ?_⟩, hdc', hmb', hcells⟩
+  · exact (hE2.env_congr (ev' := { self2.env with written := none }) rfl rfl rfl rfl).shrink hxT hu (hR.congr hcellsF)
+  · exact hT1.transfer hm2 hxK (fun i x h => by rw [hcells]; exact h) (by rw [hu]; exact hxL)
+
+#print axioms ReadPhys.commit_rewind
+
 end Layered.Check
