@@ -132,3 +132,6 @@ Lean.IR.CtorInfo as IrCtorInfo
 Lean.IR.LitVal as IrLitVal
 Lean.IR.Alt as IrAlt
 Lean.IR.DeclInfo as IrDeclInfo
+Lean.JsonNumber
+Lean.Json
+Lean.Meta.SimpCongrTheorem
