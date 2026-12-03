@@ -19,6 +19,9 @@ import Layered.Check.ExportAdmission
 import Layered.Check.ExportMetalean
 import Layered.Check.ExportWorld
 import Layered.Check.FamAxBridge
+import Layered.Check.FootprintClosure
+import Layered.Check.FootprintConsistent
+import Layered.Check.FootprintRestrict
 import Layered.Check.FreshEngine
 import Layered.Check.FreshUniverse
 import Layered.Check.GenerateInner
