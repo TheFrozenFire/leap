@@ -1271,19 +1271,21 @@ pub enum Added {
     Red(Name, Red),
     ScopedRed { name: Name, status: Red, scope: Name },
     DefaultInstance { class: Name, inst: Name, prio: u32 },
-    CustomEliminator { induction: bool, types: Vec<Name>, elim: Name },
-    Ext(ExtEntry),
-    Congr { fun: Name, thm: CongrThm },
-    Refl(Name, Vec<crate::meta::discr::Key>),
-    Monotone(Name, Vec<crate::meta::discr::Key>),
+    CustomEliminator(Box<(bool, Vec<Name>, Name)>),
+    Ext(Box<ExtEntry>),
+    Congr(Box<(Name, CongrThm)>),
+    Refl(Box<(Name, Vec<crate::meta::discr::Key>)>),
+    Monotone(Box<(Name, Vec<crate::meta::discr::Key>)>),
     MatchPattern(Name),
-    Coe(Name, CoeInfo),
+    Coe { name: Name, kind: CoeKind, num_args: u32, coercee: u32 },
     Alias(Name, Name),
     Namespace(Name),
     /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
-    Eqns(Name, Vec<Name>),
-    UnificationHint(UnificationHintEntry),
+    Eqns(Box<(Name, Vec<Name>)>),
+    UnificationHint(Box<UnificationHintEntry>),
 }
+
+const _: () = assert!(std::mem::size_of::<Added>() <= 16);
 
 /// A unification hint's constant and discrimination-tree path.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

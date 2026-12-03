@@ -102,19 +102,29 @@ impl Info {
             }
             Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio, m)),
-            Added::CustomEliminator { induction, types, elim } => {
+            Added::CustomEliminator(b) => {
+                let (induction, types, elim) = *b;
                 self.custom_eliminators.entry((induction, types)).or_default().push((m, elim));
             }
-            Added::Ext(e) => self.ext_theorems.push_back((e, m)),
-            Added::Congr { fun, thm } => self.congr_thms.entry(fun).or_default().push((thm, m)),
-            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys, m)),
-            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys, m)),
-            Added::UnificationHint(entry) => self.unification_hints.push(entry),
+            Added::Ext(e) => self.ext_theorems.push_back((*e, m)),
+            Added::Congr(b) => {
+                let (fun, thm) = *b;
+                self.congr_thms.entry(fun).or_default().push((thm, m));
+            }
+            Added::Refl(b) => {
+                let (n, keys) = *b;
+                self.refl_lemmas.push_back((n, keys, m));
+            }
+            Added::Monotone(b) => {
+                let (n, keys) = *b;
+                self.monotone_lemmas.push_back((n, keys, m));
+            }
+            Added::UnificationHint(entry) => self.unification_hints.push(*entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
-            Added::Coe(n, c) => {
-                self.coes.insert(n, c);
+            Added::Coe { name: n, kind, num_args, coercee } => {
+                self.coes.insert(n, CoeInfo { kind, num_args, coercee });
             }
             Added::Alias(a, t) => {
                 // As Lean's `addAliasEntry`: a new target goes first.
@@ -126,7 +136,8 @@ impl Info {
             Added::Namespace(n) => {
                 self.namespaces.insert(n);
             }
-            Added::Eqns(n, thms) => {
+            Added::Eqns(b) => {
+                let (n, thms) = *b;
                 self.eqns.insert(n, thms);
             }
         }
@@ -359,36 +370,36 @@ impl Info {
             }
             Record::CustomEliminator { name, induction, type_names, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::CustomEliminator { induction: *induction, types: type_names.clone(), elim: *name }));
+                    self.added.push((module, Added::CustomEliminator(Box::new((*induction, type_names.clone(), *name)))));
                 }
             }
             Record::Ext { name, priority, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
-                self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys, scope: *scope })));
+                self.added.push((module, Added::Ext(Box::new(ExtEntry { name: *name, prio: *priority, keys, scope: *scope }))));
             }
             Record::Congr { name, fun, hyps, priority, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::Congr { fun: *fun, thm: CongrThm { name: *name, hyps: hyps.clone(), prio: *priority } }));
+                    self.added.push((module, Added::Congr(Box::new((*fun, CongrThm { name: *name, hyps: hyps.clone(), prio: *priority })))));
                 }
             }
             Record::Refl { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Refl(*name, keys)));
+                    self.added.push((module, Added::Refl(Box::new((*name, keys)))));
                 }
             }
             Record::PartialFixpointMonotone { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Monotone(*name, keys)));
+                    self.added.push((module, Added::Monotone(Box::new((*name, keys)))));
                 }
             }
             Record::UnificationHint { name, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
                 let entry = UnificationHintEntry { name: *name, scope: *scope, keys, module };
-                self.added.push((module, Added::UnificationHint(entry)));
+                self.added.push((module, Added::UnificationHint(Box::new(entry))));
             }
-            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
+            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(Box::new((*name, thms.clone()))))),
             Record::NoIndex { name, inv, keys: kss } => {
                 let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
                 self.no_index_keys.insert((*name, *inv), keys);
@@ -400,7 +411,7 @@ impl Info {
                     "coeSort" => CoeKind::CoeSort,
                     _ => CoeKind::Coe,
                 };
-                self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
+                self.added.push((module, Added::Coe { name: *name, kind, num_args: *num_args, coercee: *coercee }));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
             Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta)); }
