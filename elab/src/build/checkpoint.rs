@@ -150,7 +150,11 @@ pub(super) fn restore_artifact_from(
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
     if load_entries {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, output.entries_immutable, output.ir_immutable, output.ir_exts, output.ir_decls).expect("read module entries");
+        crate::elab::lean_meta::install_module_entries(
+            &mut cx.e, module, &artifact, output.entries_immutable,
+            output.cold_entries_immutable, output.cold_entries_exts,
+            output.ir_immutable, output.ir_exts, output.ir_decls,
+        ).expect("read module entries");
     }
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
@@ -211,7 +215,7 @@ pub(super) fn restore_artifact_from(
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let modules = meta.modules.as_ref().expect("the build's modules");
     let native = cx.artifacts.native(k, modules);
-    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(native.clone(), at.clone())
+    meta.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone())).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
@@ -360,6 +364,11 @@ pub(super) struct Zygote<'a> {
 }
 
 impl<'a> Zygote<'a> {
+    /// Append the structure census of the zygote's state to `path`, after `installs` installs.
+    pub(super) fn census(&self, path: &std::path::Path, installs: usize) {
+        super::census::append(path, &self.cx.e.m, &self.cx.ps, "zygote", &installs.to_string());
+    }
+
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held, cache: Option<CacheInputs<'a>>) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
@@ -708,14 +717,15 @@ impl<'a> Zygote<'a> {
         }
     }
 
-    /// Fork the zygote's kernel worker, which holds the dependencies and the modules it installed, for lane `lane`'s
-    /// next process: the abstract socket the forked worker listens on and its pid; none when the build has no kernel.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, u32)> {
-        let kernel = self.cx.e.m.kernel.as_mut()?;
+    /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
+    /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
+    /// kernel.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let pid = kernel.fork(&name).unwrap_or_else(|e| panic!("fork a kernel worker for lane {lane}: {e}"));
-        Some((name, pid))
+        let session = self.cx.e.m.with_live_kernel(|kernel| kernel.fork(&name))?
+            .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        Some((name, session))
     }
 
     /// Whether every module of the build is published.

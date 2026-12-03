@@ -504,6 +504,7 @@ impl Environment {
             text.push_str(&part);
             text.into()
         };
+        assert!(n as usize != usize::MAX, "name arena length overflow");
         entry.insert(n);
         self.name_keys.push(key);
         self.names.push(display.clone());

@@ -15,13 +15,13 @@ pub struct EntryJournal {
 }
 
 /// A change to the engine's entries: a record (`add_held_entry`), a local simp record down to the scope at a depth
-/// (`Core::add_local_simp_entry`), a simp set's local erasure of a declaration (`Core::erase_simp`), the end of the
+/// (`Core::add_local_simp_entry`), a simp set's local erasure of declarations in their directions (`Core::erase_simp`), the end of the
 /// local simp entries from a depth on (`Core::leave_local_simp_scope`).
 #[derive(Clone)]
 pub enum Take {
     Entry(Record),
     LocalSimp(Record, usize),
-    EraseSimp { set: crate::name::Name, decl: crate::name::Name, depth: usize },
+    EraseSimp { set: crate::name::Name, origins: std::rc::Rc<[(crate::name::Name, bool)]>, depth: usize },
     LeaveSimpScope(usize),
 }
 
@@ -94,11 +94,11 @@ impl Meta {
                 let modules = self.modules.as_ref().expect("local simp outside a module");
                 let module = modules.current.expect("local simp outside a module");
                 self.environment_generation += 1;
-                self.info.apply_record(&mut self.st.names, r, module, Some(depth));
+                self.info.apply_record(&mut self.st.names, r, module, Some(depth), true);
                 true
             }
-            &Take::EraseSimp { set, decl, depth } => {
-                let Some(origins) = crate::core::Core::simp_set(self, set).and_then(|s| s.erase_origins(decl)) else { return false };
+            Take::EraseSimp { set, origins, depth } => {
+                let (set, depth, origins) = (*set, *depth, origins.to_vec());
                 let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
                 self.environment_generation += 1;
                 self.info.erase_simp(set, depth, module, origins);

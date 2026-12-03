@@ -178,7 +178,7 @@ pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) ->
     for r in records {
         use crate::record::Record;
         let held = match r {
-            Record::SimpThm { set, thm: Some(origin), inv, .. } => e.m.simp_set(set).is_some_and(|v| v.has_lemma(origin, inv)),
+            Record::SimpThm { set, thm: Some(origin), inv, .. } => e.with_simp_scope(|scope| e.m.simp_set(set).is_some_and(|v| v.has_lemma(origin, inv, scope))),
             Record::SimpUnfold { set, unfold, .. } => e.m.simp_set(set).is_some_and(|v| v.unfolds(unfold)),
             Record::SimpUnfoldThms { set, unfold, .. } => e.m.simp_set(set).is_some_and(|v| v.unfold_thms(unfold).is_some()),
             _ => false,

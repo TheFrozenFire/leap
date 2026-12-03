@@ -96,11 +96,13 @@ pub enum Section {
     Ir = 6,
     /// Reserved optional page-aligned section for shared imported extension states (ignored by readers when absent).
     States = 7,
+    /// The compacted region of cold compiler and LSP/documentation extension entries (`.olean` parts, page-aligned so it maps lazily).
+    ColdEntries = 8,
 }
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 8] = [
     Section::Constants, Section::Records, Section::Entries, Section::Module, Section::Kernel,
-    Section::Ir, Section::States,
+    Section::Ir, Section::States, Section::ColdEntries,
 ];
 
 impl Section {
@@ -108,7 +110,7 @@ impl Section {
         SECTIONS.into_iter().find(|&s| s as u32 == code)
     }
     fn align(self) -> usize {
-        if matches!(self, Section::Entries | Section::Ir | Section::States) { PAGE } else { ALIGN }
+        if matches!(self, Section::Entries | Section::Ir | Section::States | Section::ColdEntries) { PAGE } else { ALIGN }
     }
 }
 
@@ -595,9 +597,10 @@ mod tests {
         let region = vec![3u8; 5000];
         let ir = vec![7u8; 100];
         let states = vec![9u8; 64];
-        let sections: [(Section, &[u8]); 5] = [
+        let cold = vec![11u8; 128];
+        let sections: [(Section, &[u8]); 6] = [
             (Section::Constants, b"consts"), (Section::Entries, &region), (Section::Records, b""),
-            (Section::Ir, &ir), (Section::States, &states),
+            (Section::Ir, &ir), (Section::States, &states), (Section::ColdEntries, &cold),
         ];
         let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
         assert_eq!(store(&dir, &header(), &manifest(), &sections).unwrap(), hash);
@@ -611,11 +614,14 @@ mod tests {
         assert_eq!(a.section(Section::Records).unwrap(), b"");
         assert_eq!(a.section(Section::Ir).unwrap(), &ir[..]);
         assert_eq!(a.section(Section::States).unwrap(), &states[..]);
+        assert_eq!(a.section(Section::ColdEntries).unwrap(), &cold[..]);
         assert_eq!(a.place(Section::Entries).unwrap().0 % PAGE, 0);
         assert_eq!(a.place(Section::Ir).unwrap().0 % PAGE, 0);
         assert_eq!(a.place(Section::States).unwrap().0 % PAGE, 0);
+        assert_eq!(a.place(Section::ColdEntries).unwrap().0 % PAGE, 0);
         assert!(a.has_section(Section::Ir));
         assert!(a.has_section(Section::States));
+        assert!(a.has_section(Section::ColdEntries));
         assert!(!a.has_section(Section::Module));
         assert!(a.section(Section::Module).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

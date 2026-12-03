@@ -14,6 +14,8 @@ pub struct Module {
     pub ir_sig: Option<Region>,
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     olean: OnceLock<[Region; 3]>,
+    /// Cold compiler/LSP `.olean` parts (`Section::ColdEntries`), when separated from `olean`.
+    cold_olean: Option<[Region; 3]>,
     pub path: PathBuf,
     /// For a module whose `.olean` parts are provided and whose IR is the search path's, the image built with that IR:
     /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
@@ -28,6 +30,7 @@ unsafe impl Sync for Module {}
 
 impl Module {
     pub fn mapped_olean(&self) -> Option<[Region; 3]> { self.olean.get().copied() }
+    pub fn mapped_cold_olean(&self) -> Option<[Region; 3]> { self.cold_olean }
 }
 
 /// A module's image made from elsewhere than its `.olean` and `.ir` on the search path (an artifact of our own build):
@@ -36,6 +39,7 @@ impl Module {
 pub struct Provided {
     pub ir: Option<Region>,
     pub olean: [Region; 3],
+    pub cold_olean: Option<[Region; 3]>,
     pub path: PathBuf,
 }
 
@@ -99,6 +103,7 @@ impl Images {
         let _mapping = self.mapped.mapping.lock().unwrap();
         ranges.extend(self.modules().iter().flat_map(|module| {
             std::iter::once(module.ir).chain(module.ir_sig).chain(module.mapped_olean().into_iter().flatten())
+                .chain(module.cold_olean.into_iter().flatten())
                 .chain(module.ir_olean.get().copied())
         }).map(|region| (region.begin, region.begin + region.size)));
         self.generation()
@@ -130,19 +135,20 @@ impl Images {
         let mut directory = ImageEntries::default();
         let mut names = FxHashMap::default();
         for i in range {
-            let parts = self.olean(i)?;
-            for (side, part) in [0, 2].into_iter().enumerate() {
-                let entries = unsafe { ctor_get(parts[part].root, module_data::ENTRIES) };
-                for k in 0..unsafe { array_size(entries) } {
-                    let pair = unsafe { array_get(entries, k) };
-                    let name = unsafe { ctor_get(pair, 0) };
-                    let text = names.entry(NameKey(name)).or_insert_with(|| Arc::from(name_string(name)));
-                    let rows = directory.entry(Arc::clone(text)).or_default();
-                    if rows.last().is_none_or(|r| r.0 != i) {
-                        rows.push((i, [std::ptr::null_mut(); 2]));
+            for parts in [Some(self.olean(i)?), self.modules()[i].cold_olean].into_iter().flatten() {
+                for (side, part) in [0, 2].into_iter().enumerate() {
+                    let entries = unsafe { ctor_get(parts[part].root, module_data::ENTRIES) };
+                    for k in 0..unsafe { array_size(entries) } {
+                        let pair = unsafe { array_get(entries, k) };
+                        let name = unsafe { ctor_get(pair, 0) };
+                        let text = names.entry(NameKey(name)).or_insert_with(|| Arc::from(name_string(name)));
+                        let rows = directory.entry(Arc::clone(text)).or_default();
+                        if rows.last().is_none_or(|r| r.0 != i) {
+                            rows.push((i, [std::ptr::null_mut(); 2]));
+                        }
+                        let slot = &mut rows.last_mut().unwrap().1[side];
+                        if slot.is_null() { *slot = unsafe { ctor_get(pair, 1) }; }
                     }
-                    let slot = &mut rows.last_mut().unwrap().1[side];
-                    if slot.is_null() { *slot = unsafe { ctor_get(pair, 1) }; }
                 }
             }
         }
@@ -194,7 +200,14 @@ impl Images {
                 }
                 module.ir_olean.get().expect("loaded above").root
             };
-            if let Some(es) = Self::entries(root, ext) {
+            let found = Self::entries(root, ext).or_else(|| {
+                if module.ir_provided {
+                    module.cold_olean.and_then(|cold| Self::entries(cold[2].root, ext))
+                } else {
+                    None
+                }
+            });
+            if let Some(es) = found {
                 out.push((i, es));
             }
         }
@@ -202,11 +215,12 @@ impl Images {
     }
 
     pub fn index_entries(entries: O) -> FxHashMap<String, O> {
+        // SAFETY: the caller lends an image's entries array, its `(Name × Array EnvExtensionEntry)` pairs.
+        let entries = unsafe { Ref::from_raw(entries) };
         let mut index = FxHashMap::default();
-        for i in 0..unsafe { array_size(entries) } {
-            let pair = unsafe { array_get(entries, i) };
-            let name = name_string(unsafe { ctor_get(pair, 0) });
-            index.entry(name).or_insert_with(|| unsafe { ctor_get(pair, 1) });
+        for pair in (0..entries.array_size()).map(|i| entries.array_get(i)) {
+            // SAFETY: an entry's first component is its extension's name.
+            index.entry(crate::name::to_string(unsafe { pair.field(0).cast() })).or_insert_with(|| pair.field(1).raw());
         }
         index
     }
@@ -249,7 +263,7 @@ impl Images {
         let mut modules = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], bool)>);
+        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<[Region; 3]>, bool)>);
         let mut stack: Vec<(O, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let (ir, ir_sig, path, olean) = match img {
@@ -275,12 +289,13 @@ impl Images {
                             }
                         }
                     };
-                    (ir, ir_sig, path, given.map(|p| (p.olean, p.ir.is_some())))
+                    (ir, ir_sig, path, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
                 }
             };
-            let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
-            let next_import = (next..unsafe { array_size(imports) }).find_map(|i| {
-                let m = unsafe { ctor_get(array_get(imports, i), 0) };
+            // SAFETY: the module's IR image root, its `ModuleData`, which the image keeps.
+            let imports = unsafe { Ref::from_raw(ir.root) }.field(module_data::IMPORTS);
+            let next_import = (next..imports.array_size()).find_map(|i| {
+                let m = imports.array_get(i).field(0).raw();
                 (!seen.contains(&NameKey(m))).then_some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
@@ -288,9 +303,12 @@ impl Images {
                 stack.push((m, None, 0));
             } else {
                 mark_persistent(n);
-                let ir_provided = olean.is_none_or(|(_, provided)| provided);
-                let olean = olean.map(|(parts, _)| parts).map_or_else(OnceLock::new, OnceLock::from);
-                modules.push(Module { name: n, ir, ir_sig, olean, path, ir_olean: OnceLock::new(), ir_provided });
+                let ir_provided = olean.is_none_or(|(_, _, provided)| provided);
+                let (olean, cold_olean) = match olean {
+                    Some((parts, cold, _)) => (OnceLock::from(parts), cold),
+                    None => (OnceLock::new(), None),
+                };
+                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
             }
         }
         Ok(modules)
@@ -298,16 +316,16 @@ impl Images {
 
     /// The entries of extension `ext` in module `m`'s image root (`ModuleData.entries`).
     pub fn entries(root: O, ext: &str) -> Option<O> {
-        unsafe {
-            let es = ctor_get(root, module_data::ENTRIES);
-            for i in 0..array_size(es) {
-                let p = array_get(es, i);
-                if name_string(ctor_get(p, 0)) == ext {
-                    return Some(ctor_get(p, 1));
-                }
-            }
-        }
-        None
+        // SAFETY: a module image's root, its `ModuleData`, which the image keeps.
+        let es = unsafe { Ref::from_raw(root) }.field(module_data::ENTRIES);
+        (0..es.array_size()).map(|i| es.array_get(i)).find(|p| crate::name::to_string(unsafe { p.field(0).cast() }) == ext).map(|p| p.field(1).raw())
+    }
+
+    /// Module `m`'s IR declarations (`Lean.IR.declMapExt`'s entries), which its mapped image holds.
+    pub fn ir_decls(m: &Module) -> Option<Ref<'_, crate::view::Array<crate::views::IrDecl>>> {
+        // SAFETY: an IR image's `declMapExt` entries are its `Lean.IR.Decl`s, which live while the module's image is
+        // mapped, as long as `m` is borrowed.
+        Self::entries(m.ir.root, "Lean.IR.declMapExt").map(|e| unsafe { Ref::from_raw(e).cast() })
     }
 
     /// Map module `i`'s `.olean` parts (a module outside the module system has one, its IR image).

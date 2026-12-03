@@ -29,7 +29,7 @@ impl Info {
             for r in crate::record_bin::decode(names, bytes).unwrap_or_else(|e| panic!("{label}: {e}")) {
                 // An imported module's `extraModUses` entries are dropped on import (`addImportedFn _ := {}`).
                 if !matches!(r, Record::ExtraModUse { .. }) {
-                    self.apply_record(names, &r, module, None);
+                    self.apply_record(names, &r, module, None, false);
                 }
             }
         } else {
@@ -246,19 +246,22 @@ impl Info {
         (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added: added.map(|s| &**s), sees })
     }
     pub(crate) fn instance_record_count(&self) -> usize {
-        self.inst_keys.len()
+        self.instance_records
     }
 
-    /// The discrimination tree keys of the `i`-th instance.
+    /// The discrimination tree keys of the `i`-th instance (stored for scoped and live-module registrations).
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
-        &self.inst_keys[i]
+        self.inst_keys
+            .get(&(i as u32))
+            .map(Box::as_ref)
+            .expect("instance keys stored for scoped or live-module instance")
     }
     /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
     /// does, and into the maps at once (instances are left to the caller's instance index; simp theorems go after
     /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
     pub fn add_record(&mut self, names: &mut Names, r: &Record, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
-        self.apply_record(names, r, module, None);
+        self.apply_record(names, r, module, None, true);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(module, a);
@@ -271,11 +274,18 @@ impl Info {
             return;
         }
         let r = Record::from_json(names, v).unwrap_or_else(|e| panic!("elaboration data: {e}"));
-        self.apply_record(names, &r, module, None);
+        self.apply_record(names, &r, module, None, false);
     }
 
     /// Take up record `r` of module `module`: into the maps, or into `added` for what applies in order.
-    pub(crate) fn apply_record(&mut self, names: &mut Names, r: &Record, module: u32, local_depth: Option<usize>) {
+    pub(crate) fn apply_record(
+        &mut self,
+        names: &mut Names,
+        r: &Record,
+        module: u32,
+        local_depth: Option<usize>,
+        store_unscoped_keys: bool,
+    ) {
         if self.source_order.last() != Some(&module) && !self.source_order.contains(&module) {
             self.source_order.push(module);
         }
@@ -321,10 +331,15 @@ impl Info {
                     name: *name, class: class.unwrap_or(Name::ANON), prio: *priority,
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
+                let idx = self.instances.len() as u32;
                 let keys = keys(names, &mut self.big_lits, ks);
-                if e.scope.is_none() { self.inst_trie.insert(&keys, self.instances.len() as u32); }
+                let store_keys = e.scope.is_some() || store_unscoped_keys;
+                if e.scope.is_none() { self.inst_trie.insert(&keys, idx); }
                 self.instances.push(e);
-                self.inst_keys.push(keys);
+                self.instance_records += 1;
+                if store_keys {
+                    self.inst_keys.insert(idx, keys.into_boxed_slice());
+                }
             }
             Record::DefaultInstance { name, class, priority } => {
                 self.added.push((module, Added::DefaultInstance { class: *class, inst: *name, prio: *priority }));
@@ -539,6 +554,10 @@ impl SimpSet {
 mod tests {
     use super::*;
 
+    fn never(_: Name) -> bool { false }
+    /// No namespace active, no module elaborated.
+    const NO_SCOPE: crate::info::SimpScope<'static> = crate::info::SimpScope { active: &never, current: None };
+
     /// The modules a declaration sees, in registration order.
     struct Sees(Vec<u32>);
 
@@ -643,17 +662,46 @@ mod tests {
         let o = Name(1);
         let both = Sees(vec![1, 2]);
         let view = info.simp_set(set, &both).unwrap();
-        assert!(view.erased(o, false) && !view.has_lemma(o, false) && view.has_lemma(o, true));
+        assert!(view.erased(o, false, &NO_SCOPE) && !view.has_lemma(o, false, &NO_SCOPE) && view.has_lemma(o, true, &NO_SCOPE));
         let fwd_only = Sees(vec![1]);
         let view = info.simp_set(set, &fwd_only).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false) && !view.has_lemma(o, true));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
         // The forward theorem added again after the backward one erases the backward one, and stays erased itself.
         let mut fwd = thm(vec![Key::Star], true, 10);
         fwd.module = 3;
         info.update_simp_set(set, None, fwd, add);
         let all = Sees(vec![1, 2, 3]);
         let view = info.simp_set(set, &all).unwrap();
-        assert!(view.erased(o, false) && view.erased(o, true) && view.has_lemma(o, false) && !view.has_lemma(o, true));
+        assert!(view.erased(o, false, &NO_SCOPE) && view.erased(o, true, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
+    }
+
+    #[test]
+    fn a_scoped_backward_add_erases_the_forward_lemma_only_where_its_namespace_is_active() {
+        let mut info = Info::default();
+        let set = Name(5);
+        let add = |s: &mut SimpSet, t| s.add_thm(None, t);
+        let mut fwd = thm(vec![Key::Star], true, 10);
+        fwd.module = 1;
+        info.update_simp_set(set, None, fwd, add);
+        let (o, ns) = (Name(1), Name(7));
+        let mut bwd = thm(vec![Key::Other], true, 10);
+        (bwd.inv, bwd.proof, bwd.module, bwd.scope) = (true, Name(6), 2, Some(ns));
+        info.update_simp_set(set, None, bwd, add);
+        let sees = Sees(vec![1, 2, 3]);
+        let view = info.simp_set(set, &sees).unwrap();
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
+        let open = |n: Name| n == ns;
+        let opened = crate::info::SimpScope { active: &open, current: Some(3) };
+        assert!(view.erased(o, false, &opened) && !view.has_lemma(o, false, &opened) && view.has_lemma(o, true, &opened));
+        // A later import's global forward add: Lean takes the imported scoped add when the namespace opens, after it.
+        let mut again = thm(vec![Key::Star], true, 10);
+        again.module = 3;
+        info.update_simp_set(set, None, again, add);
+        let sees = Sees(vec![1, 2, 3, 4]);
+        let view = info.simp_set(set, &sees).unwrap();
+        let opened = crate::info::SimpScope { active: &open, current: Some(4) };
+        assert!(view.erased(o, false, &opened) && view.has_lemma(o, true, &opened));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE));
     }
 
     #[test]
@@ -666,24 +714,24 @@ mod tests {
         info.update_simp_set(set, None, t, add);
         let o = Name(1);
         let sees = Sees(vec![1, 2]);
-        let origins = info.simp_set(set, &sees).unwrap().erase_origins(o).expect("a lemma to erase");
+        let origins = info.simp_set(set, &sees).unwrap().erase_origins(o, &NO_SCOPE).expect("a lemma to erase");
         assert_eq!(origins, vec![(o, false)]);
         info.erase_simp(set, 1, 2, origins.clone());
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(view.erased(o, false) && !view.has_lemma(o, false));
+        assert!(view.erased(o, false, &NO_SCOPE) && !view.has_lemma(o, false, &NO_SCOPE));
         assert_eq!(view.erasures().collect::<Vec<_>>(), vec![(o, false)]);
         info.leave_local_simp_scope(1);
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE));
         // At the module's top level, until the module ends; its global registrations stay.
         info.erase_simp(set, 0, 2, origins);
         let mut later = thm(vec![Key::Other], true, 20);
         (later.proof, later.module) = (Name(6), 2);
         info.update_simp_set(set, None, later, add);
-        assert!(info.simp_set(set, &sees).unwrap().erased(o, false));
+        assert!(info.simp_set(set, &sees).unwrap().erased(o, false, &NO_SCOPE));
         info.leave_local_simp_scope(0);
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false) && view.erasures().next().is_none());
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && view.erasures().next().is_none());
         assert_eq!(leaf(&info, set, &[Key::Other], &sees), vec![20]);
     }
 
@@ -771,12 +819,12 @@ mod tests {
         assert_eq!(info.simp_set(set, &one).unwrap().unfold_thms(d), Some(&[Name(9)][..]));
         assert_eq!(info.simp_set(set, &two).unwrap().unfold_thms(d), Some(&[Name(10)][..]));
         assert_eq!(info.simp_set(set, &Sees(vec![])).unwrap().unfold().count(), 0);
-        let origins = info.simp_set(set, &two).unwrap().erase_origins(d).expect("a declaration to unfold");
+        let origins = info.simp_set(set, &two).unwrap().erase_origins(d, &NO_SCOPE).expect("a declaration to unfold");
         assert_eq!(origins, vec![(d, false), (Name(10), false)]);
         info.erase_simp(set, 1, 2, origins);
         let view = info.simp_set(set, &two).unwrap();
         assert_eq!(view.unfold().count(), 0);
-        assert!(view.erased(Name(10), false));
+        assert!(view.erased(Name(10), false, &NO_SCOPE));
         info.leave_local_simp_scope(1);
         assert_eq!(info.simp_set(set, &two).unwrap().unfold().collect::<Vec<_>>(), vec![(d, None)]);
     }
@@ -820,8 +868,8 @@ mod tests {
         let sees1 = Sees(vec![1]);
         let before_chain_123 = leaf(&info, set, &keys_a, &sees123);
         let before_chain_1 = leaf(&info, set, &keys_a, &sees1);
-        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false);
-        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true);
+        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE);
+        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE);
         let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
         let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
 
@@ -831,8 +879,8 @@ mod tests {
 
         assert_eq!(leaf(&info, set, &keys_a, &sees123), before_chain_123);
         assert_eq!(leaf(&info, set, &keys_a, &sees1), before_chain_1);
-        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false), before_fwd);
-        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true), before_bwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE), before_fwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE), before_bwd);
         assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_1.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_123.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold().collect::<Vec<_>>(), vec![(Name(300), None)]);
@@ -1063,6 +1111,7 @@ impl Clone for Info {
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),
+            instance_records: self.instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
             namespace_heads: self.namespace_heads.clone(),

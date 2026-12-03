@@ -447,3 +447,10 @@ fn a_well_founded_match_s_realized_splitter_records_its_sparse_cases_on_reducibl
 fn unfold_does_not_take_an_eq_def_another_proof_realized() {
     check_project(&[("CompPoly", include_str!("../fixtures/unfold_eq_def_other_branch.lean"))]);
 }
+
+/// A mutual clique's `induct` principles and a structural function's `eq_def` are realized for the clique's first
+/// function, whose realization context sees the others' (`projectMutualInduct`, structural `mkUnfoldEq`).
+#[test]
+fn a_clique_s_functional_induction_is_realized_for_its_first_function() {
+    check_project(&[("CompPoly", include_str!("../fixtures/funind_clique_realization_owner.lean"))]);
+}
