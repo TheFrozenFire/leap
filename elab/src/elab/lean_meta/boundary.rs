@@ -1315,56 +1315,49 @@ pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     ok(bx(r as usize))
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
-fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let ty = entered_try!(rt, a[3] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[0] as O).cast() }));
+/// `synthInstance? ty` in the caller's `MetaM` (`m`).
+fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<Opt<lean::Expr>>>> {
+    let old = m.enter(rt)?;
+    let ty = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, ty));
     // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
     // `isRedundantLocalInst?` does) are not candidates.
-    let lean_insts: Vec<u32> = unsafe {
-        let arr = ctor_get(a[2] as O, MCTX_LOCAL_INSTANCES);
-        let mut v = Vec::new();
-        for i in 0..array_size(arr) {
-            let fv = entered_try!(rt, a[3] as O, old, to_expr(&mut rt.host, Ref::from_raw(arr).array_get(i).field(1)));
-            let st = rt.elab().m.st_ref();
-            if let E::FVar(x) = st.get(fv) {
-                v.push(st.fvar_root(x));
-            }
+    let mut lean_insts: Vec<u32> = Vec::new();
+    for inst in m.ctx.local_instances().iter() {
+        let fv = entered_try!(rt, m.sref.raw(), old, to_expr(&mut rt.host, inst.fvar().erase()));
+        let st = rt.elab().m.st_ref();
+        if let E::FVar(x) = st.get(fv) {
+            lean_insts.push(st.fvar_root(x));
         }
-        v
-    };
-    let m = &mut rt.elab().m;
-    let c = m.lctx();
-    let left_out: Vec<u32> = m.ctx_insts(c).into_iter().filter(|&x| !lean_insts.contains(&m.st_ref().fvar_root(x))).collect();
+    }
+    let engine = &mut rt.elab().m;
+    let c = engine.lctx();
+    let left_out: Vec<u32> = engine.ctx_insts(c).into_iter().filter(|&x| !lean_insts.contains(&engine.st_ref().fvar_root(x))).collect();
     if !left_out.is_empty() {
-        let c2 = m.ctx_erase(c, &left_out);
-        m.set_lctx(c2);
+        let c2 = engine.ctx_erase(c, &left_out);
+        engine.set_lctx(c2);
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
-    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let r = traced_meta(rt, a[4] as O, |rt| {
+    let env = m.csref.get_owned().borrow().env().raw();
+    let r = traced_meta(rt, m.cctx.raw(), |rt| {
         super::overlay::with(rt, env, |rt| {
             Ok(rt.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
         })
     });
     rt.elab().m.set_lctx(c);
-    let r = entered_try!(rt, a[3] as O, old, r);
+    let r = entered_try!(rt, m.sref.raw(), old, r);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[3] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
-    leave(rt, a[3] as O, old, r.as_slice())?;
+    leave(rt, m.sref.raw(), old, r.as_slice())?;
     let v = match r {
-        None => bx(0),
-        Some(e) => unsafe {
-            let s = alloc_ctor(1, 1, 0);
-            ctor_set(s, 0, expr(&mut rt.host, e).into_raw());
-            s
-        },
+        None => Obj::none(),
+        Some(e) => Obj::some(lean_expr(&mut rt.host, e)),
     };
-    ok(v)
+    Ok(Obj::<IoResult<Opt<lean::Expr>>>::ok(v))
 }
 /// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`.
 pub(super) fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -3570,8 +3563,19 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `synthInstance? (type) (maxResultSize?)` and `synthInstanceCore?` in `MetaM`.
-    fn synth_instance[C: Core](rt: H<C>, ty: Obj, max: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[ty.borrow().raw() as u64, max.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], synth_instance_in)
+    fn synth_instance[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstance => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
+        synth_instance_of(rt, ty.borrow(), m)
+    }
+}
+
+lean_rt::prim! {
+    /// `synthInstanceCore? (type) (maxResultSize?)` in `MetaM`.
+    fn synth_instance_core[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstanceCore => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
+        synth_instance_of(rt, ty.borrow(), m)
     }
 }
 
@@ -3839,8 +3843,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
         ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
-        ("Lean.Meta.synthInstance?", synth_instance::<C>()),
-        ("Lean.Meta.synthInstanceCore?", synth_instance::<C>()),
         ("Lean.mkAppN", mk_app_n::<C>()),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic::<C>()),
         ("Lean.Elab.Term.elabTerm", elab_term::<C>()),
@@ -3868,6 +3870,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaSynthInstance>(synth_instance::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaSynthInstanceCore>(synth_instance_core::<C>);
     rt.over_sig::<lean_rt::overrides::MetaInferConstType>(infer_const_type::<C>);
     rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConst>(get_unfoldable_const::<C>);
     rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConstNoEx>(get_unfoldable_const_no_ex::<C>);
