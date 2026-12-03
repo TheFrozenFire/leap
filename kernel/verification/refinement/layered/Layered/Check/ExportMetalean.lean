@@ -332,8 +332,8 @@ builtin spelling resolves to an old row or to one of the block's types and const
 leaves agrees with the logical world that adds the block, with the omitted recursors dropped from its binding
 table, and the declaration stream steps to it. -/
 theorem inductive_add_export_metalean_sound
-    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
-    (hbv : BuiltinsValidateFrame) (hauth : AuthorizedMono)
+    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+    (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {v : json.Value} {kn knOut : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
@@ -761,7 +761,7 @@ theorem inductive_add_export_metalean_sound
                           Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre))))) := by
   obtain ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd, hNodup, hcI, hcC,
     hcR, hrnNodup, hrnFresh, hIndU, hCtorU, hSafe⟩ :=
-    inductive_add_export_generate_inner hF hNP hRA hbv hauth hccr hNR hokI hlwI hinstI hEI hKI hstI hntI hT hV hdcI h
+    inductive_add_export_generate_inner nativeAuthorizedFrame hNP hRA hbv authorizedMono hccr hNR hokI hlwI hinstI hEI hKI hstI hntI hT hV hdcI h
   refine ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd, hNodup, hcI, hcC,
     hcR, hrnNodup, hrnFresh, hIndU, hCtorU, fun hsI hsC hsR => ?_⟩
   obtain ⟨nst1, hNstProv, hNN⟩ := hSafe hsI hsC hsR

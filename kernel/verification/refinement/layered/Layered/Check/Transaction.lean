@@ -909,7 +909,7 @@ theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔
 
 /-- Terms with the same node and level cells and an agreeing environment without a checking cache
 read the same world, given that the names matching a reference package agree. -/
-theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' : env.Environment}
+theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
     (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
@@ -922,7 +922,7 @@ theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' :
     staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
   have hidx := arena_index_agree hwN hwN' hE.2.2.2.2.2.2.1
   have hauth : ∀ n, (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n) :=
-    fun n => hAA t t' ev ev' ctx n hok hok' hlw hlw' hcN hcM hcL hE hc' hc hwN hwN' hwK hwK'
+    fun n => authorizedAgrees t t' ev ev' ctx n hok hok' hlw hlw' hcN hcM hcL hE hc' hc hwN hwN' hwK hwK'
   have hrows' := hrows.agree hE (.inl hc')
   have hdecl : ∀ n d, env.Environment.get ev' n = Result.ok (.Ok d) ↔
       env.Environment.get ev n = Result.ok (.Ok d) := fun n d => by
@@ -990,7 +990,7 @@ theorem staticWorld_agree (hAA : AuthorizedAgrees) {t t' : term.Terms} {ev ev' :
 static world, environment invariant, name tables and term-store invariants, with the checkpoint closed
 (`parse/transaction.rs:558-588`). The checkpoint's journal entry `e0` agrees with `inpC`'s environment,
 as `env_begin_journaled` gives. -/
-theorem input_rollback_world (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     {inp inpC inp' : parse.Input} {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
     {snaps : List env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hp : inp.pending.val = []) (hpb : inp.pending_batch = none)
@@ -1037,7 +1037,7 @@ theorem input_rollback_world (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMa
   have hK' : nbe.Known.new inp'.env ctx = Result.ok kn := by
     rw [known_new_of_texts (fun K _ => nameGet_agree hagC (toStr K)) ctx]
     exact hKC
-  refine ⟨staticWorld_agree hAA hokC hok' hlwC hlw' hcN hcM hcL hagC hC' hCC hEC.table hwNC hwN' hwKC hwK',
+  refine ⟨staticWorld_agree hokC hok' hlwC hlw' hcN hcM hcL hagC hC' hCC hEC.table hwNC hwN' hwKC hwK',
     hK', hN, hM, hL, hag', hagC, hp', hb', hjb', hvw', hEC.agree hcN hlL hagC (.inl hC') hwN', ?_, hok', hlw', hinst', hj', hC', htr, hfl⟩
   exact NameTablesOK.agree hNC hagC hwN' hwK'
 
@@ -1139,7 +1139,7 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
 checkpoint, builder calls, the inner commit, builder calls and the rollback of the outer checkpoint, the
 input reads the static world it read right after the outer checkpoint, keeps its invariants and is
 outside any transaction again. -/
-theorem nested_transaction_trace (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+theorem nested_transaction_trace (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
@@ -1255,7 +1255,7 @@ theorem nested_transaction_trace (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) 
   have hC0 : i0.env.checking_cache = none := env_new_cache (input_new_env hnew)
   -- the outer rollback
   obtain ⟨hsw, hK7, -, -, -, -, -, hp7, hpb7, hj7, -, hE7, hnt7, hok7, hlw7, hinst7, hJ7, -, htr7, hfl7⟩ :=
-    input_rollback_world hAA hArc hMapErr (e0 := i0.env) (snaps := []) hp6 hpb6 hok6 hlw6 hinst6 hnt6.1 hnt6.2.1
+    input_rollback_world hArc hMapErr (e0 := i0.env) (snaps := []) hp6 hpb6 hok6 hlw6 hinst6 hnt6.1 hnt6.2.1
       hok1 hlw1 hE1 hnt1 hC1 hpN hpM hpL hcp1 hJ6 hag1 hn1' hkn hrb
   refine ⟨hsw, hK7, hE7, hnt7, hok7, hlw7, hinst7, hJ7, ?_, hfl7, hp7, hpb7, hj7⟩
   rw [htr7, hpar1, hftr0]
