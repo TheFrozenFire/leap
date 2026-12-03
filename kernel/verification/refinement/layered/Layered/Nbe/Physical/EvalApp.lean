@@ -36,28 +36,13 @@ private theorem slice_index_usize_eq_a {α : Type} {s : Slice α} {i : Usize} {x
   rw [h, WP.spec_ok] at hsp
   rw [List.getElem?_eq_getElem hlt, ← hsp]
 
-private theorem usize_sub_one_val {i i' : Usize} (h : i - 1#usize = ok i') :
+private theorem usize_sub_one_val {i i' : Usize}
+    (h : lift (i.wrapping_sub 1#usize) = ok i') (hpos : 0 < i.val) :
     i'.val + 1 = i.val := by
-  have hsub : UScalar.sub i 1#usize = ok i' := h
-  unfold UScalar.sub at hsub
-  split at hsub
-  · simp at hsub
-  · rename_i hge
-    cases Result.ok_injective hsub
-    have hlt : i.val < 2 ^ System.Platform.numBits := i.hBounds
-    have hge1 : 1 ≤ i.val := by
-      have : ¬ (i.val < 1) := hge
-      omega
-    change (i.val - 1) % 2 ^ System.Platform.numBits + 1 = i.val
-    rw [Nat.mod_eq_of_lt (by omega)]; omega
-
-private theorem usize_add_one_val_a {i i' : Usize} (h : i + 1#usize = ok i') :
-    i'.val = i.val + 1 := by
-  have hadd : UScalar.add i 1#usize = ok i' := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
+  have hsub : i'.val = i.val - 1 := by
+    rw [← Result.ok_injective h]
+    exact Leap.Refinement.Models.uscalar_wrapping_sub_val i 1#usize hpos
+  omega
 
 private theorem take_succ_reverse {α : Type} {xs : List α} {k : Nat} {x : α}
     (hget : xs[k]? = some x) :
@@ -274,7 +259,7 @@ theorem eval_lam_args_loop_step {W : World} {fs : Proof.Core.Functions}
     | Lam d b =>
       obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
       obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-      have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1
+      have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
       have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
       have hi2Mem : i2 ∈ args.val.take i.val := by
         rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]
@@ -530,7 +515,7 @@ private theorem eval_app_inner0_generic {W : World} {fs : Proof.Core.Functions}
         if i > 0#usize
         then
           do
-          let i2 ← i - 1#usize
+          let i2 ← lift (i.wrapping_sub 1#usize)
           let i3 ← Slice.index_usize args i2
           let (r0, self1) ← Proof.Core.eval fs en env1 i3
           match r0 with
@@ -554,7 +539,7 @@ private theorem eval_app_inner0_generic {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i2, hi2, hs4⟩ := bind_eq_ok hs4
     obtain ⟨i3, hi3, hs4⟩ := bind_eq_ok hs4
     obtain ⟨⟨r0, self1⟩, hev, hs4⟩ := bind_eq_ok hs4
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
     have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
     cases r0 with
@@ -604,13 +589,13 @@ private theorem eval_app_inner1_generic {W : World} {fs : Proof.Core.Functions}
         if i > 0#usize
         then
           do
-          let i2 ← i - 1#usize
+          let i2 ← lift (i.wrapping_sub 1#usize)
           let i3 ← Slice.index_usize args i2
           let (r0, self1) ← Proof.Core.eval fs en env1 i3
           match r0 with
           | core.result.Result.Ok val =>
             let a ← Array.update vals k val
-            let k1 ← k + 1#usize
+            let k1 ← lift (k.wrapping_add 1#usize)
             ok (Sum.inr (self1, i2, a, k1))
           | core.result.Result.Err _ => ok (Sum.inl (r0, self1))
         else
@@ -629,7 +614,7 @@ private theorem eval_app_inner1_generic {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
     obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
     obtain ⟨⟨r0, self1⟩, hev, hs2⟩ := bind_eq_ok hs2
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
     have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
     cases r0 with
@@ -643,8 +628,10 @@ private theorem eval_app_inner1_generic {W : World} {fs : Proof.Core.Functions}
       cases Result.ok_injective hs2
       obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
       rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
-      have hk1Val : k1.val = k.val + 1 := usize_add_one_val_a hk1
       have hkLt16 : k.val < 16 := by omega
+      have hk1Val : k1.val = k.val + 1 := by
+        rw [← Result.ok_injective hk1]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt16 (by scalar_tac)
       have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
         rw [hk1Val]; exact array_update_take_a hkLt16 ha
       have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
@@ -679,7 +666,7 @@ private theorem eval_app_inner2_generic {W : World} {fs : Proof.Core.Functions}
         if i > 0#usize
         then
           do
-          let i2 ← i - 1#usize
+          let i2 ← lift (i.wrapping_sub 1#usize)
           let i3 ← Slice.index_usize args i2
           let (r0, self1) ← Proof.Core.eval fs en env1 i3
           match r0 with
@@ -702,7 +689,7 @@ private theorem eval_app_inner2_generic {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
     obtain ⟨i3, hi3, hs2⟩ := bind_eq_ok hs2
     obtain ⟨⟨r0, self1⟩, hev, hs2⟩ := bind_eq_ok hs2
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
     have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
     obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
     cases r0 with
@@ -772,7 +759,7 @@ theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
     have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq_a hi3
     have hi3Mem : i3 ∈ args.val.take i.val := by
       rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
@@ -1539,7 +1526,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
                     rw [← hinv.world.known]; exact (hbIff.mp rfl).symm
                   obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
                   obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
-                  have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1
+                  have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
                   have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
                   obtain ⟨⟨r0, self1⟩, hev, hs3⟩ := bind_eq_ok hs3
                   obtain ⟨G1, hp1, hevOut⟩ := ($hcTerm).eval hinv hrep hbel hallow hev
@@ -1618,7 +1605,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
         rw [hsv] at hv; cases hv
         obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
         obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
-        have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1
+        have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
         have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
         obtain ⟨⟨r0, self1⟩, hev0, hs⟩ := bind_eq_ok hs
         obtain ⟨G1, hp1, hev0Out⟩ := ($hcTerm).eval hinv hrep hbel hallow hev0
@@ -1663,7 +1650,7 @@ local macro "prove_eval_app_loop" wId:ident bodyDef:ident hcTerm:ident hself:ter
     | «Sort» _ | Nat _ | Str _ | Pi _ _ _ | LamType _ _ _ | Unused =>
       obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
       obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
-      have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1
+      have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
       have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
       obtain ⟨⟨r0, self1⟩, hev0, hs⟩ := bind_eq_ok hs
       obtain ⟨G1, hp1, hev0Out⟩ := ($hcTerm).eval hinv hrep hbel hallow hev0
@@ -1705,7 +1692,7 @@ private theorem inner0_adapter {W : World} {fs : Proof.Core.Functions}
         if i > 0#usize
         then
           do
-          let i2 ← i - 1#usize
+          let i2 ← lift (i.wrapping_sub 1#usize)
           let i3 ← Slice.index_usize args i2
           let (r, self1) ← Proof.Core.eval fs self env1 i3
           match r with
@@ -1757,13 +1744,13 @@ private theorem inner1_adapter {W : World} {fs : Proof.Core.Functions}
         if i > 0#usize
         then
           do
-          let i2 ← i - 1#usize
+          let i2 ← lift (i.wrapping_sub 1#usize)
           let i3 ← Slice.index_usize args i2
           let (r, self1) ← Proof.Core.eval fs self env1 i3
           match r with
           | core.result.Result.Ok val =>
             let a ← Array.update vals k val
-            let k1 ← k + 1#usize
+            let k1 ← lift (k.wrapping_add 1#usize)
             ok (Sum.inr (self1, env1, e, head, args, f, i2, h, sp, h1, sp1, a, k1,
               i1, v, e1, c, s, s1, e2, c1))
           | core.result.Result.Err _ => ok (Sum.inl (r, self1))
@@ -1811,7 +1798,7 @@ private theorem inner2_adapter {W : World} {fs : Proof.Core.Functions}
         if i > 0#usize
         then
           do
-          let i2 ← i - 1#usize
+          let i2 ← lift (i.wrapping_sub 1#usize)
           let i3 ← Slice.index_usize args i2
           let (r, self1) ← Proof.Core.eval fs self env1 i3
           match r with
@@ -2197,7 +2184,7 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs3
               have hsr2 : (EngineRd self4).SubstReads envNd.subst σ.subst :=
                 hp12.ext.subst (envRep_subst_reads hrep hgetE)
-              have hp3 := hp2.inv.setConstSubstLists ht' (pack_val hkey) hsr2 hndHead hls hl2
+              have hp3 := hp2.inv.setConstSubstLists ht' (pack_val hkey) hnone hsr2 hndHead hls hl2
               exact ⟨hp12.trans hp3, hp3.ext.lvls hl2⟩
             · cases Result.ok_injective hs3
               exact ⟨hp12, hl2⟩
@@ -2307,7 +2294,7 @@ theorem eval_app_step {W : World} {fs : Proof.Core.Functions}
         · simp only [hgt, ↓reduceIte] at hs2
           obtain ⟨i1, hi1, hs2⟩ := bind_eq_ok hs2
           obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
-          have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1
+          have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1 hgt
           have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq_a hi2
           have hi2Mem : i2 ∈ args.val := List.mem_of_getElem? hgetArg
           obtain ⟨⟨r0, self2⟩, hev0, hs2⟩ := bind_eq_ok hs2

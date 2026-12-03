@@ -31,20 +31,6 @@ private theorem origin_join_refines_sg {o o₁ o₂ : LocalOrigin}
     (h1 : UsableBy o o₁) (h2 : UsableBy o o₂) : (o₁.join o₂).Refines o := fun Δ' hΔ =>
   (LocalOrigin.join_allows_refines (h1 Δ' hΔ) (h2 Δ' hΔ)).1
 
-private theorem u32_add_val_sg {a b r : U32} (h : a + b = ok r) : r.val = a.val + b.val := by
-  have h1 : UScalar.add a b = ok r := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at h1
-  split at h1
-  · cases Result.ok_injective h1; rfl
-  · simp at h1
-
-private theorem usize_add_val_sg {a b r : Usize} (h : a + b = ok r) : r.val = a.val + b.val := by
-  have h1 : UScalar.add a b = ok r := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at h1
-  split at h1
-  · cases Result.ok_injective h1; rfl
-  · simp at h1
-
 private theorem usize_cast_u32_val_sg (x : U32) : (UScalar.cast .Usize x).val = x.val := by
   change (BitVec.setWidth System.Platform.numBits x.bv).toNat = x.bv.toNat
   rw [BitVec.toNat_setWidth]
@@ -124,40 +110,30 @@ private theorem neu_spine_info_sg {W G Δ en x hx sp ch xs}
     | neutral _ hargs => exact hargs
 
 private theorem u64_shiftLeft_u32_testBit {k : U32} {sh : U64}
-    (_hk : k.val < 64) (hsh : (1#u64 <<< k : Result U64) = ok sh) :
+    (hk : k.val < 64) (hsh : lift (U64.wrapping_shl 1#u64 k) = ok sh) :
     ∀ j, j < 64 → sh.val.testBit j = decide (j = k.val) := by
-  have h1 : UScalar.shiftLeft 1#u64 k = ok sh := hsh
-  unfold UScalar.shiftLeft at h1
-  split at h1
-  · cases Result.ok_injective h1
-    intro j hj
-    change ((1#u64).bv <<< k.val).toNat.testBit j = decide (j = k.val)
-    rw [← BitVec.getElem_eq_testBit_toNat (h := hj), BitVec.getElem_shiftLeft]
-    by_cases hjk : j = k.val
-    · subst hjk; simp
-    · by_cases hjlt : j < k.val
-      · simp [hjlt, hjk]
-      · have hne0 : j - k.val ≠ 0 := by omega
-        simp [hjlt, hjk, hne0]
-  · simp at h1
+  intro j _
+  rw [← Result.ok_injective hsh, u64_shift_one_val hk, Nat.testBit_two_pow]
+  by_cases he : j = k.val
+  · subst j; rfl
+  · simp [he, Ne.symm he]
 
 private theorem u64_shiftLeft_usize_testBit {i : Usize} {sh : U64}
-    (_hi : i.val < 64) (hsh : (1#u64 <<< i : Result U64) = ok sh) :
+    (hi : i.val < 64) (hsh : lift (UScalar.wrapping_shl_UScalar 1#u64 i) = ok sh) :
     ∀ j, j < 64 → sh.val.testBit j = decide (j = i.val) := by
-  have h1 : UScalar.shiftLeft 1#u64 i = ok sh := hsh
-  unfold UScalar.shiftLeft at h1
-  split at h1
-  · cases Result.ok_injective h1
-    intro j hj
-    change ((1#u64).bv <<< i.val).toNat.testBit j = decide (j = i.val)
-    rw [← BitVec.getElem_eq_testBit_toNat (h := hj), BitVec.getElem_shiftLeft]
-    by_cases hji : j = i.val
-    · subst hji; simp
-    · by_cases hjlt : j < i.val
-      · simp [hjlt, hji]
-      · have hne0 : j - i.val ≠ 0 := by omega
-        simp [hjlt, hji, hne0]
-  · simp at h1
+  intro j _
+  rw [← Result.ok_injective hsh]
+  have hv : (UScalar.wrapping_shl_UScalar 1#u64 i).val = 2 ^ i.val := by
+    change (UScalar.wrapping_shl_UScalar 1#u64 i).bv.toNat = _
+    rw [UScalar.wrapping_shl_UScalar_bv_eq]
+    change (((1#u64).bv) <<< (i.val % 64)).toNat = _
+    rw [Nat.mod_eq_of_lt hi, BitVec.toNat_shiftLeft]
+    change (1 <<< i.val) % 2 ^ 64 = _
+    rw [Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by omega) hi)]
+  rw [hv, Nat.testBit_two_pow]
+  by_cases he : j = i.val
+  · subst j; rfl
+  · simp [he, Ne.symm he]
 
 private theorem u64_or_testBit (a b : U64) (j : Nat) (hj : j < 64) :
     (a ||| b).val.testBit j = (a.val.testBit j || b.val.testBit j) := by
@@ -167,7 +143,7 @@ private theorem u64_or_testBit (a b : U64) (j : Nat) (hj : j < 64) :
   rfl
 
 private theorem u64_and_bit_ne_zero {m sh : U64} {i : Usize}
-    (hi : i.val < 64) (hsh : (1#u64 <<< i : Result U64) = ok sh)
+    (hi : i.val < 64) (hsh : lift (UScalar.wrapping_shl_UScalar 1#u64 i) = ok sh)
     (hne : (m &&& sh) ≠ 0#u64) : m.val.testBit i.val = true := by
   by_contra hf
   have hm0 : m.val.testBit i.val = false := Bool.eq_false_iff.mpr hf
@@ -288,7 +264,11 @@ theorem telescope_signature_closure_step {W : World} {fs : Proof.Core.Functions}
   | Ok valB =>
     obtain ⟨B, hBR, hBSc, hBU, hBEv⟩ := hinstPost
     obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
-    have hk1Val : k1.val = k.val + 1 := u32_add_val_sg hk1
+    have hk1Val : k1.val = k.val + 1 := by
+      rw [← Result.ok_injective hk1]
+      apply Leap.Refinement.Models.u32_wrapping_add_val
+      change k.val + 1 < 2 ^ 32
+      omega
     have hJoin : ((G.handles.val p).join (G.handles.val x)).Refines o :=
       origin_join_refines_sg huP huX
     have huB1 : UsableBy o (G1.handles.val valB) := hBU.trans hJoin
@@ -341,6 +321,7 @@ theorem telescope_signature_step {W : World} {fs : Proof.Core.Functions}
         cases b0 with
         | true =>
           simp only [↓reduceIte] at hsig1
+          obtain ⟨_, _, hsig1⟩ := bind_eq_ok hsig1
           obtain ⟨_, _, hsig1⟩ := bind_eq_ok hsig1
           obtain ⟨_, _, hsig1⟩ := bind_eq_ok hsig1
           obtain ⟨_, _, hsig1⟩ := bind_eq_ok hsig1
@@ -628,6 +609,7 @@ theorem static_proof_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G1, hp1⟩
     | Local _ | Proj _ _ _ =>
@@ -846,8 +828,10 @@ theorem conv_spines_loop_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨bV, hbIdx, h⟩ := bind_eq_ok h
       obtain ⟨bne, hbne, h⟩ := bind_eq_ok h
       obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-      have hi1Val : i1.val = ax.val + iter.start.val := usize_add_val_sg hi1
-      have hi2Val : i2.val = ay.val + iter.start.val := usize_add_val_sg hi2
+      have hi1Val : i1.val = ax.val + iter.start.val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi1
+          (by rw [hXArgs iter.start.val hlt, List.getElem?_eq_getElem hltXVs])
+      have hi2Val : i2.val = ay.val + iter.start.val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi2
+          (by rw [hYArgs iter.start.val hlt, List.getElem?_eq_getElem hltYVs])
       have haGet := vec_index_usize_sg haIdx
       rw [hi1Val, hXArgs iter.start.val hlt, List.getElem?_eq_getElem hltXVs, Option.some.injEq] at haGet
       have hbGet := vec_index_usize_sg hbIdx
@@ -1191,8 +1175,10 @@ theorem probe_spines_loop_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨bV, hbIdx, hs3⟩ := bind_eq_ok hs3
         obtain ⟨beq, hbeq, hs3⟩ := bind_eq_ok hs3
         obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
-        have hi1Val : i1.val = ax.val + iter.start.val := usize_add_val_sg hi1
-        have hi2Val : i2.val = ay.val + iter.start.val := usize_add_val_sg hi2
+        have hi1Val : i1.val = ax.val + iter.start.val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi1
+          (by rw [hXArgs iter.start.val hlt, List.getElem?_eq_getElem hltXVs])
+        have hi2Val : i2.val = ay.val + iter.start.val := usize_wrapping_add_index_val (slots := en.s.spine_args) hi2
+          (by rw [hYArgs iter.start.val hlt, List.getElem?_eq_getElem hltYVs])
         have haGet := vec_index_usize_sg haIdx
         rw [hi1Val, hXArgs iter.start.val hlt, List.getElem?_eq_getElem hltXVs, Option.some.injEq] at haGet
         have hbGet := vec_index_usize_sg hbIdx
