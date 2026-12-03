@@ -78,3 +78,12 @@ Lean.Meta.mkAuxTheorem as MetaMkAuxTheorem
 Lean.Meta.mkAppM as MetaMkAppM
 Lean.Meta.mkAppM' as MetaMkAppMTerm
 Lean.Elab.ComputedFields.setComputedFields as ComputedFieldsSetComputedFields
+Lean.FVarId.getType as FVarIdGetType
+Lean.FVarId.getType._redArg as FVarIdGetTypeRedArg
+_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeImp as TermWithSynthesizeImp
+_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeImp._redArg as TermWithSynthesizeImpRedArg
+_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeLightImp as TermWithSynthesizeLightImp
+_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeLightImp._redArg as TermWithSynthesizeLightImpRedArg
+Lean.Elab.Term.saveState as TermSaveState
+Lean.Elab.Term.saveState._redArg as TermSaveStateRedArg
+Lean.Elab.Term.SavedState.restore as TermSavedStateRestore

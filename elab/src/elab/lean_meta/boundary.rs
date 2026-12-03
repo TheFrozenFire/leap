@@ -195,29 +195,22 @@ impl Drop for TermStates {
     }
 }
 
-/// `Leap.termStateRoot (r)`: `r` is the term state of the `runTerm` or `runTactic` running.
-fn term_state_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = a[0] as O;
+/// `Leap.termStateRoot r`: `r` is the term state of the `runTerm` or `runTactic` running.
+fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) -> R<Obj<Any>> {
     let owner = rt.host.term_states.current;
-    let mut st = unsafe { *cell_val(r) };
-    let needs_fresh = unsafe { !is_scalar(st) && ref_count(st) == 0 }
-        || rt.host.term_states.own.get(&owner).is_some_and(|slot| slot.versions.contains_key(&(st as usize)));
-    if needs_fresh {
-        let fresh = unsafe { copy_ctor(st) };
-        unsafe {
-            dec(st);
-            *cell_val(r) = fresh;
-        }
-        st = fresh;
+    let (persistent, key) = r.with_value(rt, |st| (!st.is_scalar() && st.is_persistent(), st.addr()));
+    // A state that cannot be written in place, or one already recorded as a version of the owner's, is replaced by a
+    // fresh copy, whose identity keys this root.
+    if persistent || rt.host.term_states.own.get(&owner).is_some_and(|slot| slot.versions.contains_key(&key)) {
+        let fresh = r.with_value(rt, |st| st.copy_ctor());
+        drop(r.swap(rt, fresh)?);
     }
+    let st = r.get_owned();
+    let key = st.borrow().addr();
     let captured = NativeTermState::capture(rt.elab());
-    inc(st);
-    let obj = unsafe { Obj::from_raw(st) };
-    let key = st as usize;
-    rt.host.term_states.own.entry(owner).or_default().record_version(key, obj, captured);
-    inc(r);
-    rt.host.term_states.roots.push((r, owner, key));
-    ok(bx(0))
+    rt.host.term_states.own.entry(owner).or_default().record_version(key, st.erase(), captured);
+    rt.host.term_states.roots.push((r.erase().to_owned().into_raw(), owner, key));
+    Ok(Obj::scalar(0))
 }
 
 /// Release the root term states pushed since `mark`, syncing any direct `Term.State` restore they left behind.
@@ -3266,8 +3259,8 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Leap.termStateRoot (r : @&)`.
-    fn term_state_root[C: Core](rt: H<C>, r: Ref, _w: Erased) -> Obj {
-        owned(term_state_root_in(rt, &[r.raw() as u64, bx(0) as u64]))
+    fn term_state_root[C: Core](rt: H<C>) for lean_rt::overrides::LeapTermStateRoot => (r, _w) -> Obj<Any> {
+        term_state_root_of(rt, r)
     }
 }
 
@@ -3686,7 +3679,7 @@ lean_rt::prim! {
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
-    rt.over_typed("Leap.termStateRoot", term_state_root::<C>());
+    rt.over_sig::<lean_rt::overrides::LeapTermStateRoot>(term_state_root::<C>);
     rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
     if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
     rt.over_sig::<lean_rt::overrides::CoreCheckSystem>(check_system_prim::<C>);
