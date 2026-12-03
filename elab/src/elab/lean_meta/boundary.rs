@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, Nat};
+use lean_rt::view::{Array, Nat, Opt};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -1739,36 +1739,31 @@ pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Exp
     }
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
-pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let f = a[0] as O;
+/// `Expr.replaceImpl f e`: replace subterms where `f` gives a replacement, top-down.
+fn replace_of<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
     // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
-    if let Some(e) = handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })? {
+    if let Some(x) = handles::known_expr(&mut rt.host, e.erase())? {
         let mut memo = rustc_hash::FxHashMap::default();
-        if let Some(r) = replace_go(rt, f, e, &mut memo)? {
+        if let Some(r) = replace_go(rt, f, x, &mut memo)? {
             // Nothing replaced: the term itself, as Lean's `replace` gives it back (`update*` keeps what did not
             // change), which `ptrEq` tells apart from a copy.
-            if r == e {
-                let input = a[1] as O;
-                inc(input);
-                return Ok(input as u64);
+            if r == x {
+                return Ok(e.to_owned());
             }
-            return Ok(expr(&mut rt.host, r).into_raw() as u64);
+            return Ok(lean_expr(&mut rt.host, r));
         }
     }
-    Ok(terms::replace_with(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() })?.into_raw() as u64)
+    terms::replace_with(rt, e, f)
 }
 /// `None` when a replacement mentions variables the engine does not know yet.
-fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
+fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: Ref<'_>, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
     if let Some(&r) = memo.get(&e) {
         return Ok(Some(r));
     }
-    let h = expr(&mut rt.host, e).into_raw();
-    inc(f);
-    let r = rt.apply(f, &[h])?;
-    let out = if !is_scalar(r) {
-        let v = handles::known_expr(&mut rt.host, unsafe { Ref::from_raw(r) }.field(0))?;
-        dec(r);
-        match v {
+    let h = expr(&mut rt.host, e);
+    let r: Obj<Opt<lean::Expr>> = rt.apply_obj(f.to_owned(), [h])?;
+    let out = if let Some(v) = r.borrow().get() {
+        match handles::known_expr(&mut rt.host, v.erase())? {
             Some(v) => v,
             None => return Ok(None),
         }
@@ -1806,72 +1801,29 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::
     Ok(Some(out))
 }
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
-pub(super) fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let p = a[0] as O;
+/// `Expr.findImpl? p e`, or `findExtImpl? p e` when `ext` (`p` gives a `FindStep`: `found` 0, `visit` 1, `done` 2):
+/// the first subterm `p` accepts, in Lean's order.
+fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: bool) -> R<Obj<Opt<lean::Expr>>> {
     // Lean-owned expressions are searched in place; only external views use the native store.
-    if unsafe { tag(a[1] as O) } != EXTERNAL {
-        return Ok(terms::find(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() }, false)?.into_raw() as u64);
+    if !e.is_external() {
+        return terms::find(rt, e, p, ext);
     }
-    let e = to_expr(&mut rt.host, unsafe { arg(a, 1) })?;
+    let e = to_expr(&mut rt.host, e.erase())?;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
         if !seen.insert(x) {
             continue;
         }
-        let h = expr(&mut rt.host, x).into_raw();
-        inc(p);
-        inc(h);
-        if rt.apply(p, &[h])? as usize == bx(1) as usize {
-            unsafe {
-                let s = alloc_ctor(1, 1, 0);
-                ctor_set(s, 0, h);
-                return Ok(s as u64);
-            }
-        }
-        dec(h);
-        match rt.elab().m.st_ref().get(x) {
-            E::App(g, y) => todo.extend([y, g]),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
-            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
-            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+        let h = lean_expr(&mut rt.host, x);
+        let step: Obj = rt.apply_obj(p.to_owned(), [h.clone().erase()])?;
+        match (ext, step.borrow().unbox()) {
+            (false, 1) | (true, 0) => return Ok(Obj::some(h)),
+            (true, 2) => continue,
             _ => {}
         }
-    }
-    Ok(bx(0) as u64)
-}
-
-/// `findExtImpl? (p : Expr → FindStep) (e)`: the first subterm `p` finds (`found`), pre-order, not entering
-/// subterms where `p` says `done`.
-pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let p = a[0] as O;
-    // Lean-owned expressions are searched in place; only external views use the native store.
-    if unsafe { tag(a[1] as O) } != EXTERNAL {
-        return Ok(terms::find(rt, unsafe { arg(a, 1).cast() }, unsafe { arg(a, 0).cast() }, true)?.into_raw() as u64);
-    }
-    let e = to_expr(&mut rt.host, unsafe { arg(a, 1) })?;
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut todo = vec![e];
-    while let Some(x) = todo.pop() {
-        if !seen.insert(x) {
-            continue;
-        }
-        let h = expr(&mut rt.host, x).into_raw();
-        inc(p);
-        inc(h);
-        // `FindStep.found` (0), `visit` (1), `done` (2).
-        match unbx(rt.apply(p, &[h])?) {
-            0 => unsafe {
-                let s = alloc_ctor(1, 1, 0);
-                ctor_set(s, 0, h);
-                return Ok(s as u64);
-            },
-            2 => { dec(h); continue; },
-            _ => {}
-        }
-        dec(h);
         match rt.elab().m.st_ref().get(x) {
-            E::App(mut g, y) => {
+            E::App(mut g, y) if ext => {
                 todo.push(y);
                 while let E::App(f, a) = rt.elab().m.st_ref().get(g) {
                     todo.push(a);
@@ -1879,13 +1831,14 @@ pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 todo.push(g);
             }
+            E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
             E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
             _ => {}
         }
     }
-    Ok(bx(0) as u64)
+    Ok(Obj::none())
 }
 
 /// `evalTactic (stx)` with the tactic, term, meta and core contexts and state references (all borrowed but
@@ -3281,15 +3234,15 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.findExtImpl? (p : @&) (e : @&)`.
-    pub(super) fn find_ext[C: Core](rt: H<C>, p: Ref, e: Ref) -> Obj {
-        owned(find_ext_in(rt, &[p.raw() as u64, e.raw() as u64]))
+    pub(super) fn find_ext[C: Core](rt: H<C>) for lean_rt::overrides::ExprFindExtImpl => (p, e) -> Obj<Opt<lean::Expr>> {
+        find_of(rt, p, e, true)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.findImpl? (p : @&) (e : @&)`.
-    pub(super) fn find[C: Core](rt: H<C>, p: Ref, e: Ref) -> Obj {
-        owned(find_in(rt, &[p.raw() as u64, e.raw() as u64]))
+    pub(super) fn find[C: Core](rt: H<C>) for lean_rt::overrides::ExprFindImpl => (p, e) -> Obj<Opt<lean::Expr>> {
+        find_of(rt, p, e, false)
     }
 }
 
@@ -3379,8 +3332,8 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.replaceImpl (f? : @&) (e : @&)`.
-    pub(super) fn replace[C: Core](rt: H<C>, f: Ref, e: Ref) -> Obj {
-        owned(replace_in(rt, &[f.raw() as u64, e.raw() as u64]))
+    pub(super) fn replace[C: Core](rt: H<C>) for lean_rt::overrides::ExprReplaceImpl => (p, e) -> Obj<lean::Expr> {
+        replace_of(rt, p, e)
     }
 }
 
@@ -3884,6 +3837,13 @@ mod expression_tests {
         let (e, s, d) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast()) };
         if lower { lower_loose_of(rt, e, s, d) } else { lift_loose_of(rt, e, s, d) }.map(|o| o.into_raw() as u64)
     }
+    /// `findImpl?` (`findExtImpl?` when `ext`) on the words `[p, e]`.
+    fn search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], ext: bool) -> R<u64> {
+        let (p, e) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast()) };
+        find_of(rt, p, e, ext).map(|o| o.into_raw() as u64)
+    }
+    fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, false) }
+    fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, true) }
     fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, false) }
     fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, true) }
     use crate::meta::Transparency;
