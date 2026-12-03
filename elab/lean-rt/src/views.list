@@ -142,5 +142,5 @@ Lean.Elab.Term.State as TermState
 Lean.Elab.Tactic.Context as TacticContext
 Lean.Elab.Command.Context as CommandContext
 Lean.Elab.Command.State as CommandState
-Lean.Elab.Term.AutoBoundImplicitContext as AutoBoundImplicitContext
+Lean.Elab.AutoBoundImplicitContext
 Leap.NativeLetRec

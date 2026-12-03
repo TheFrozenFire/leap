@@ -2273,7 +2273,7 @@ impl<C: Core> Meta<C> {
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
         let term = ran.result().map_err(Clone::clone)?;
         // The universe names after it, the oldest first.
-        let names = frame::decode_levels(rt, ran.out.borrow().level_names().raw());
+        let names = frame::decode_levels(rt, ran.out.borrow().level_names());
         rt.elab().level_names = names;
         // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
         register_pending(rt, ran.out.borrow().pending().raw()).map_err(tr)?;

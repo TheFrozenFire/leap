@@ -70,7 +70,7 @@ impl<C: Core> Elab<C> {
             let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
                 unsafe { out.map_err(trap)?.cast() };
             let ran = frame::finish(rt, &env0, out, epoch0).map_err(trap)?;
-            let levels = frame::decode_levels(rt, ran.out.borrow().level_names().raw());
+            let levels = frame::decode_levels(rt, ran.out.borrow().level_names());
             rt.elab().level_names = levels;
             register_pending(rt, ran.out.borrow().pending().raw()).map_err(trap)?;
             match ran.result() {
