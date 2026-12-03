@@ -158,3 +158,4 @@ Leap.matchEqnsOf as match_eqns_of
 Leap.keyedConfigOf as keyed_config_of
 Leap.frameOptionsOf as frame_options_of
 Lean.Compiler.getInlineAttribute? as get_inline_attribute
+Leap.registerNativeLetRecs as register_native_let_recs
