@@ -196,7 +196,12 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
     (hP : RowPremises inp inp' T g₁) :
     M1InputCoupled inp' { T with g := g₁ } ∧
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K
-        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) := by
+        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) ∧
+      inp'.stores = inp.stores ∧ inp.generations.val ≤ inp'.generations.val ∧
+      (inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val) ∧
+      (∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨ j.context = inp'.context) ∧
+      ArenaExtends inp.env.names inp'.env.names ∧
+      (∀ n d, env.Environment.get inp.env n = Result.ok (.Ok d) → env.Environment.get inp'.env n = Result.ok (.Ok d)) := by
   obtain ⟨hResolvesFoot, hSpellings, hKnown, hReservedStep, hNatStep, hStoreAuth⟩ := hP
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
@@ -277,7 +282,13 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
     by rw [hctx']; exact hliveM, hGenLe'.2.1, by rw [henv', hctx']; exact hknOKM,
     by rw [hinp'Eq, hvwM]; exact hvwCur, by rw [hinp'Eq, hvwM]; exact hvwLoc,
     by rw [hinp'Eq, htfM]; exact htf, by rw [hinp'Eq, hpbM]; exact hNoPb, hStores',
-    by rw [hinp'Eq, hchkM]; exact hChkInv, ?_, ?_, ?_⟩, hWA1⟩
+    by rw [hinp'Eq, hchkM]; exact hChkInv, ?_, ?_, ?_⟩, hWA1, by rw [hinp'Eq]; exact hstM, hGenLe'.1,
+    hGenLe'.2.2, fun j hj => by
+      rw [hjb'] at hj
+      rcases List.mem_append.mp hj with h0 | h1
+      · exact Or.inl h0
+      · simp only [List.mem_singleton] at h1; exact Or.inr (by rw [h1]),
+    hxNm, fun n d' hd => (env_get_rows hE'.table n d').mpr (hSubRows n d' ((env_get_rows hE.table n d').mp hd))⟩
   · intro job hj
     rw [hjb'] at hj
     rcases List.mem_append.mp hj with hj0 | hj1
@@ -349,7 +360,12 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
     (hP : RowPremises inp inp' T g₁) :
     M1InputCoupled inp' { T with g := g₁ } ∧
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K
-        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) := by
+        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) ∧
+      inp'.stores = inp.stores ∧ inp.generations.val ≤ inp'.generations.val ∧
+      (inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val) ∧
+      (∀ j ∈ inp'.jobs.val, j ∈ inp.jobs.val ∨ j.context = inp'.context) ∧
+      ArenaExtends inp.env.names inp'.env.names ∧
+      (∀ n d, env.Environment.get inp.env n = Result.ok (.Ok d) → env.Environment.get inp'.env n = Result.ok (.Ok d)) := by
   obtain ⟨hResolvesFoot, hSpellings, hKnown, hReservedStep, hNatStep, hStoreAuth⟩ := hP
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
@@ -409,7 +425,9 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
     by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
     fun slot text hs => ?_, by rw [hvw]; exact hvwCur, by rw [hvw]; exact hvwLoc,
     by rw [htf']; exact htf, by rw [hpb]; exact hNoPb, hStores', by rw [hchk]; exact hChkInv,
-    fun job hj => ?_, by rw [hjb]; exact hJobsGenUniq, fun n d' hr hun hpn => ?_⟩, hWA1⟩
+    fun job hj => ?_, by rw [hjb]; exact hJobsGenUniq, fun n d' hr hun hpn => ?_⟩, hWA1, hst,
+    by rw [hgen], Or.inl hctx, fun j hj => Or.inl (by rw [hjb] at hj; exact hj), hxNm,
+    fun n d' hd => (env_get_rows hE'.table n d').mpr (hSubRows n d' ((env_get_rows hE.table n d').mp hd))⟩
   · rw [hctx] at hs ⊢
     rw [resolve_dead inp.env inp'.env inp.context text hlive]
     exact hknOK slot text hs
