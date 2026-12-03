@@ -1,5 +1,5 @@
 import Layered.Check.CheckBlock
-import Layered.Check.Unwind
+import Layered.Check.UniverseScopeFrame
 
 /-!
 # Framing `parse.Input.install`
@@ -182,89 +182,13 @@ theorem check_uninterpreted_expr_install_core {self self' : parse.Input}
     | (cases Result.ok_injective h
        exact check_uninterpreted_expr_loop0_install_core params scope root rejects_unsafe _ _ _ _ _ ‹_›)
 
-theorem level_param_bit_install_core {self self' : parse.Input} {nm : U32} {o : Option U64}
-    (h : parse.Input.level_param_bit self nm = Result.ok (o, self')) :
-    InputInstallCoreEq self' self := by
-  unfold parse.Input.level_param_bit at h
-  unwind h
-  all_goals (cases Result.ok_injective h; exact InputInstallCoreEq.refl _)
-
-theorem level_mask_loop_install_core :
-    ∀ (iter : core.ops.range.Range Usize) (i i' : parse.Input),
-      parse.Input.level_mask_loop iter i = Result.ok i' → InputInstallCoreEq i' i := by
-  partial_induct parse.Input.level_mask_loop
-  intro loop ih iter i i' h
-  unwind h using [level_param_bit_install_core]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-
-theorem level_mask_loop_install_core' {iter : core.ops.range.Range Usize} {i i' : parse.Input}
-    (h : parse.Input.level_mask_loop iter i = Result.ok i') : InputInstallCoreEq i' i :=
-  level_mask_loop_install_core iter i i' h
-
-theorem level_mask_install_core {self self' : parse.Input} {l : U32} {m : U64}
-    (h : parse.Input.level_mask self l = Result.ok (m, self')) :
-    InputInstallCoreEq self' self := by
-  unfold parse.Input.level_mask at h
-  unwind h using [level_mask_loop_install_core']
-  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-
-theorem params_within_fast_loop0_loop0_install_core :
-    ∀ (i : parse.Input) (root : U32) (decl_mask : U64) (mask_id : U8) (nodes_len : Usize)
-      (root_id : U8) (out : parse.Input × Bool × Bool),
-      parse.Input.params_within_fast_loop0_loop0 i root decl_mask mask_id nodes_len root_id = Result.ok out →
-      InputInstallCoreEq out.1 i := by
-  partial_induct parse.Input.params_within_fast_loop0_loop0
-  intro loop ih i root decl_mask mask_id nodes_len root_id out h
-  unwind h using [level_mask_install_core]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ _ _ _ _ h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-
-theorem params_within_fast_loop0_loop0_install_core' {i : parse.Input} {root : U32}
-    {decl_mask : U64} {mask_id : U8} {nodes_len : Usize} {root_id : U8}
-    {out : parse.Input × Bool × Bool}
-    (h : parse.Input.params_within_fast_loop0_loop0 i root decl_mask mask_id nodes_len root_id = Result.ok out) :
-    InputInstallCoreEq out.1 i :=
-  params_within_fast_loop0_loop0_install_core i root decl_mask mask_id nodes_len root_id out h
-
-theorem params_within_fast_loop0_loop1_install_core :
-    ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter (U32 × U8))) (i i' : parse.Input),
-      parse.Input.params_within_fast_loop0_loop1 iter i = Result.ok i' →
-      InputInstallCoreEq i' i := by
-  partial_induct parse.Input.params_within_fast_loop0_loop1
-  intro loop ih iter i i' h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact InputInstallCoreEq.refl _)
-    | (have h1 := ih _ _ _ h; exact h1)
-
-theorem params_within_fast_loop0_loop1_install_core'
-    {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter (U32 × U8))} {i i' : parse.Input}
-    (h : parse.Input.params_within_fast_loop0_loop1 iter i = Result.ok i') :
-    InputInstallCoreEq i' i :=
-  params_within_fast_loop0_loop1_install_core iter i i' h
-
-theorem params_within_fast_loop0_install_core (params : Slice U32) (root : U32) :
-    ∀ (iter : core.slice.iter.Iter U32) (self : parse.Input) (decl_mask : U64) (out : Bool × parse.Input),
-      parse.Input.params_within_fast_loop0 params iter self root decl_mask = Result.ok out →
-      InputInstallCoreEq out.2 self := by
-  partial_induct parse.Input.params_within_fast_loop0
-  intro loop ih iter self decl_mask out h
-  unwind h using [level_param_bit_install_core, level_mask_install_core,
-    params_within_fast_loop0_loop0_install_core', params_within_fast_loop0_loop1_install_core']
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-
 theorem params_within_fast_install_core {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}
-    (h : parse.Input.params_within_fast self root params = Result.ok (b, self')) :
+    (h : parse.Input.params_within_fast self root params = ok (b, self')) :
     InputInstallCoreEq self' self := by
-  unfold parse.Input.params_within_fast at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact params_within_fast_loop0_install_core params root _ self 0#u64 (b, self') h
+  change InputInstallCoreEq (restoreUniverseScopeCaches self self') self
+  rw [params_within_fast_frame h]
+  exact InputInstallCoreEq.refl self
 
 theorem check_universe_scope_install_core {self self' : parse.Input}
     {root : U32} {params : Slice U32} {nm : U32}
@@ -666,15 +590,6 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
 #print axioms check_uninterpreted_expr_loop0_loop0_eq'
 #print axioms check_uninterpreted_expr_loop0_install_core
 #print axioms check_uninterpreted_expr_install_core
-#print axioms level_param_bit_install_core
-#print axioms level_mask_loop_install_core
-#print axioms level_mask_loop_install_core'
-#print axioms level_mask_install_core
-#print axioms params_within_fast_loop0_loop0_install_core
-#print axioms params_within_fast_loop0_loop0_install_core'
-#print axioms params_within_fast_loop0_loop1_install_core
-#print axioms params_within_fast_loop0_loop1_install_core'
-#print axioms params_within_fast_loop0_install_core
 #print axioms params_within_fast_install_core
 #print axioms check_universe_scope_install_core
 #print axioms fingerprint_of_install_core
