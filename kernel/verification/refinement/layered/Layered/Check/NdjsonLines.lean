@@ -403,8 +403,8 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hP : RowPremises { i2 with env := e } mid T g₁) :
       ReadStep inst k s T line s' { T with g := g₁ }
 
-  /-- A safe inductive record whose recursors are all supplied, with the premises of the typed
-  `declareInductive` and the binding obligations `ExportIndAdmit`. -/
+  /-- A safe inductive record, with the premises of the typed `declareInductive` and the binding obligations
+  `ExportIndAdmit`; the binding table after the record, `B₂`, is `B₁` without the recursors the record omits. -/
   | exportInd {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
       {v w : json.Value} {e : env.Environment} {knLive0 knLive1 : nbe.Known}
       (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hccr : ComputationRulesFrame)
@@ -427,7 +427,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (gLive0 gLive1 g₁ : GenContextC) (KLive0 KLive1 K₁ : U32 → Prop)
       {ι : IndSig} (I : Inductive T.ζ ι)
       (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
-      (B₁ : BindingTable (T.E.snoc (.inductive I)) T.pre.step)
+      (B₁ B₂ : BindingTable (T.E.snoc (.inductive I)) T.pre.step)
       (hext : BindingTableExtends T.B B₁ (.step .refl))
       (hLiveBridge0 :
         (∀ n d, CFootprint (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0) gLive0 KLive0 n →
@@ -468,17 +468,17 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hLiveBridge1 :
         (∀ n d, CFootprint (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁ n →
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
-          ∃ occ, B₁.resolve n = some occ) ∧
+          ∃ occ, B₂.resolve n = some occ) ∧
         (∀ sp ∈ fixedSpellings,
           match g₁.resolve sp with
-          | none => B₁.support sp = none
+          | none => B₂.support sp = none
           | some n =>
             match (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n with
             | some d =>
               if d.unsafe_ = false ∧ d.partial_ = false then
-                ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
-              else B₁.support sp = none
-            | none => B₁.support sp = none) ∧
+                ∃ occ, B₂.resolve n = some occ ∧ B₂.support sp = some occ
+              else B₂.support sp = none
+            | none => B₂.support sp = none) ∧
         GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ ∧
         ((∀ n d, g₁.resolve `Nat = some n →
             (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
@@ -497,7 +497,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known).natOp cname = some op →
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized cname →
           NativeResult (staticWorld inp'.t inp'.env inp'.context inp'.context.known) op x y r →
-          B₁.resolve cname = some occ → B₁.coord occ = some rc →
+          B₂.resolve cname = some occ → B₂.coord occ = some rc →
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).natOp cname = some op ∧
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).authorized cname ∧
           NativeResult (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1) op x y r))
@@ -505,10 +505,10 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       env.Environment.get inp'.env n = Result.ok (.Ok d))
     (hCovNew : ∀ n d, env.Environment.get inp'.env n = Result.ok (.Ok d) →
       (∀ d', env.Environment.get inp.env n ≠ Result.ok (.Ok d')) → d.unsafe_ = false → d.«partial» = false →
-      ∃ occ, B₁.resolve n = some occ)
+      ∃ occ, B₂.resolve n = some occ)
     (hAdmit : ∀ (hE : EnvWF T.E) rows, EnvOK inp.t inp.env inp.context rows →
-      ExportIndAdmit inp m1 rows knLive0 knLive1 gLive0 (T.toLogicalWorld inp hE) I gLive1 KLive1 B₁) :
-      ReadStep inst k s T line s' ⟨g₁, K₁, _, T.E.snoc (.inductive I), T.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
+      ExportIndAdmit inp m1 rows knLive0 knLive1 gLive0 (T.toLogicalWorld inp hE) I gLive1 KLive1 B₁ B₂) :
+      ReadStep inst k s T line s' ⟨g₁, K₁, _, T.E.snoc (.inductive I), T.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩
 
 /-- A read of the lines `ls`, numbered from `k + 1` on, with the premises of each line. -/
 inductive ReadTrace {T0 : Type} (inst : alloc.io.read.Read T0) :
@@ -640,12 +640,12 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       exact readStep_inert (readInv_clique_complete hbv hArc hI2 hjobs hci hlog hrec hbd hk hx hcm hmid hP)
 
     | exportInd hNP hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
-        KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ hext hLiveBridge0 hLiveBridge1 hMono hCovNew hAdmit =>
+        KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono hCovNew hAdmit =>
       subst hinp
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
       obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_export hNP hRA hbv hccr hNR hArc hI2 hci hlog rfl hrec hadd hfp hKI
-        hKOut hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ hext hLiveBridge0 hLiveBridge1 hMono
+        hKOut hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono
         hCovNew (hAdmit hE)
       exact ⟨hE₁, hI₁, ⟨⟨⟨st.stepPre, st.preEq, fun _ => st.preserves hI2.2.1⟩, hst⟩⟩⟩
 
