@@ -814,7 +814,7 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     let mut depth = core_recursion_depth(m.cctx.raw());
     if let Err(error) = depth.enter(0) { return io_result(ex_error(rt, error)).map(Some); }
     let label = Obj::<lean_rt::view::Str>::string_of("whnf");
-    let checked: Obj<IoResult<Any>> = io_result(check_system(rt, &[label.borrow().raw() as u64, m.cctx.raw() as u64, m.csref.raw() as u64]))?;
+    let checked = check_system_of(rt, label.borrow(), m.cctx, m.csref)?;
     if checked.borrow().tag() != 0 { return Ok(Some(checked.rethrow())); }
     Ok(Some(Obj::<IoResult<lean::Expr>>::ok(term.to_owned())))
 }
@@ -855,25 +855,23 @@ fn whnf_fixed_of<C: Core, const MODE: u8>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Ex
     whnf_of(rt, e, MetaRefs { ctx: ctx.borrow(), ..m })
 }
 
-/// `Core.checkSystem`'s common case; Lean constructs cancellation and timeout exceptions.
-pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (cancel, max, init) = unsafe {
-        let cold = ctor_get(a[1] as O, 0);
-        (ctor_get(cold, 10), ctor_get(cold, 7), ctor_get(cold, 6))
-    };
+/// `Core.checkSystem moduleName`'s common case in the caller's `CoreM` (`cctx`, `csref`); Lean constructs cancellation
+/// and timeout exceptions.
+pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_rt::view::Str>, cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>) -> R<Obj<IoResult<Any>>> {
+    let cold = cctx.to_cold();
+    let core = [cctx.raw() as u64, csref.raw() as u64];
     // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
-    if !is_scalar(cancel) && unsafe { *cell_val(ctor_get(ctor_get(cancel, 0), 1)) } != bx(0) {
-        return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
+    if let Some(token) = cold.cancel_tk().get() && token.set_ref().with_value(rt, |set| set.obj_tag() != 0) {
+        return io_result(lean_throw(rt, "Leap.throwInterrupt", &[], &core));
     }
     // `checkMaxHeartbeats`.
-    let limit: Ref<Nat> = unsafe { Ref::from_raw(max).cast() };
-    let init: Ref<Nat> = unsafe { Ref::from_raw(init).cast() };
-    if let Some(limit) = limit.to_machine::<u64>() && limit != 0
-        && lean_rt::obj::heartbeats().saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > limit
+    let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
+    if let Some(max) = limit.to_machine::<u64>() && max != 0
+        && lean_rt::obj::heartbeats().saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max
     {
-        return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
+        return io_result(lean_throw(rt, "Leap.throwHeartbeats", &[module.raw() as u64, limit.raw() as u64], &core));
     }
-    ok(bx(0))
+    Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
 }
 
 /// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
@@ -1514,7 +1512,11 @@ impl<'a> TermRefs<'a> {
 
 /// Whether the environment of the Core state `csref` holds is one the engine elaborates in.
 fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> bool {
-    super::env::elaborates_natively(rt, csref.get_owned().borrow().env().raw())
+    csref.with_value(rt, |st| super::env::elaborates_natively(rt, st.env().raw()))
+}
+/// Whether the environment of the Command state `csref` elaborates natively.
+fn elaborates_command_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> bool {
+    csref.with_value(rt, |st| super::env::elaborates_natively(rt, st.env().raw()))
 }
 
 /// A raw result word (`ok`, `ex_error`): an `IO` result.
@@ -2201,13 +2203,12 @@ enum CommandEntry {
 
 // A Lean command calls a native elaborator in its own scope and environment. The macro scopes continue from the
 // caller and back; the native elaborator and the Lean code it runs have metavariable versions of their own.
-fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -> R<u64> {
-    let s_ref = a[2] as O;
-    let stx = super::parser::decode_stx(&mut rt.host, a[0] as O)?;
-    let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
-    let suppress = rt.call_borrowing(f, &[a[1]])? != 0;
-    // `Command.State`: env, messages, scopes, usedQuotCtxts, nextMacroScope, ….
-    super::advance_macro_scope(unsafe { ctor_get(*cell_val(s_ref), 4) })?;
+fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, entry: CommandEntry) -> R<Obj<IoResult<Any>>> {
+    let a = [syntax.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+    let s_ref = csref.raw();
+    let stx = super::parser::decode_stx(&mut rt.host, syntax.raw())?;
+    let suppress = cctx.suppress_elab_errors();
+    super::advance_macro_scope(csref.get_owned().borrow().next_macro_scope().raw())?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
     let outer = rt.host.sync.suspend();
@@ -2229,7 +2230,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(s_ref));
     let outer_view = super::enter_caller(rt, s_ref);
-    let r = forwarded_command(rt, a, &stx, entry);
+    let r = forwarded_command(rt, &a, &stx, entry);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
@@ -2253,24 +2254,25 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
         Ok(l) => (Ok(()), Some(l)),
         Err(e) => (Err(e), None),
     };
-    lent_cell::<Any>(s_ref).modify(rt, |st| {
-        let mut st = st.unshared();
-        st.set(4, Obj::scalar(crate::elab::hygiene::next_scope() as usize));
-        if let Some(l) = set { st.set(2, l.erase()); }
-        (st, ())
+    csref.modify(rt, |st| {
+        let mut st = st.into_mut();
+        st.set_next_macro_scope(Obj::<Nat>::small(crate::elab::hygiene::next_scope() as usize));
+        if let Some(l) = set { st.set_scopes(l); }
+        (st.into_obj(), ())
     })?;
     scopes?;
     messages?;
     match r? {
         Ok(Some(report)) => match entry {
-            CommandEntry::Command => super::kernel_exception::log(rt, a, &report),
+            CommandEntry::Command => io_result(super::kernel_exception::log(rt, &a, &report)),
             CommandEntry::Declaration => {
-                let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[unsafe { *cell_val(s_ref) } as u64])? as O);
-                super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0)
+                let state = csref.get_owned();
+                let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.borrow().raw() as u64])? as O);
+                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0))
             }
         },
-        Ok(None) => ok(bx(0)),
-        Err(ex) => ex_error(rt, ex),
+        Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
+        Err(ex) => io_result(ex_error(rt, ex)),
     }
 }
 
@@ -3285,8 +3287,8 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Core.checkSystem (moduleName)` in `CoreM`.
-    fn check_system_prim[C: Core](rt: H<C>, module: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(check_system(rt, &[module.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    fn check_system_prim[C: Core](rt: H<C>) for lean_rt::overrides::CoreCheckSystem => (module, cctx, csref, _w) -> Obj<IoResult<Any>> {
+        check_system_of(rt, module.borrow(), cctx, csref)
     }
 }
 
@@ -3469,18 +3471,7 @@ pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl Fn
     Ok(r)
 }
 
-fn in_core_environment<C: Core>(rt: &mut Rt<H<C>>, csref: O, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
-    let env = unsafe { ctor_get(*cell_val(csref), 0) };
-    if super::env::elaborates_natively(rt, env) {
-        owned(native(rt, args))
-    } else {
-        owned(rt.fallback(args))
-    }
-}
 
-fn elaborator_in<C: Core>(rt: &mut Rt<H<C>>, csref: Ref, tsref: Ref, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
-    in_core_environment(rt, csref.raw(), args, |rt, args| with_term_state(rt, tsref.raw(), |rt| native(rt, args)))
-}
 
 lean_rt::prim! {
     /// `Tactic.evalTactic (stx)` in `TacticM`.
@@ -3532,19 +3523,17 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Command.elabCommand (stx)` in `CommandElabM`.
-    fn elab_command[C: Core](rt: H<C>, stx: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], |rt, a| {
-            elab_command_in(rt, a, CommandEntry::Command)
-        })
+    fn elab_command[C: Core](rt: H<C>) for lean_rt::overrides::CommandElabCommand => (stx, cctx, csref, w) -> Obj<IoResult<Any>> {
+        if !elaborates_command_in(rt, csref) { return rt.fallback_fn((stx, cctx, csref, w)); }
+        elab_command_of(rt, stx.borrow(), cctx, csref, CommandEntry::Command)
     }
 }
 
 lean_rt::prim! {
     /// `Command.elabDeclaration (stx)` in `CommandElabM`.
-    fn elab_declaration[C: Core](rt: H<C>, stx: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], |rt, a| {
-            elab_command_in(rt, a, CommandEntry::Declaration)
-        })
+    fn elab_declaration[C: Core](rt: H<C>) for lean_rt::overrides::CommandElabDeclaration => (stx, cctx, csref, w) -> Obj<IoResult<Any>> {
+        if !elaborates_command_in(rt, csref) { return rt.fallback_fn((stx, cctx, csref, w)); }
+        elab_command_of(rt, stx.borrow(), cctx, csref, CommandEntry::Declaration)
     }
 }
 
@@ -3700,7 +3689,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Leap.termStateRoot", term_state_root::<C>());
     rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
     if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
-    rt.over_typed("Lean.Core.checkSystem", check_system_prim::<C>());
+    rt.over_sig::<lean_rt::overrides::CoreCheckSystem>(check_system_prim::<C>);
     // Its body serves each arity it is called at.
     rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
     rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
@@ -3720,8 +3709,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
         ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
-        ("Lean.Elab.Command.elabCommand", elab_command::<C>()),
-        ("Lean.Elab.Command.elabDeclaration", elab_declaration::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
     rt.over_sig::<lean_rt::overrides::MetaCanUnfoldDefault>(can_unfold_default::<C>);
@@ -3767,6 +3754,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::LeapAuxDeclNGen>(aux_decl_ngen::<C>);
     rt.over_sig::<lean_rt::overrides::LeapSetAuxDeclNGen>(set_aux_decl_ngen::<C>);
     rt.over_sig::<lean_rt::overrides::ComputedFieldsSetComputedFields>(set_computed_fields::<C>);
+    rt.over_sig::<lean_rt::overrides::CommandElabCommand>(elab_command::<C>);
+    rt.over_sig::<lean_rt::overrides::CommandElabDeclaration>(elab_declaration::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
@@ -4178,7 +4167,8 @@ mod expression_tests {
                         let expected = rt.call_ir(f, &args).unwrap() as O;
                         lean_rt::obj::set_heartbeats(now);
                         let references = ref_count(ctx);
-                        let actual = check_system(rt, &args).unwrap() as O;
+                        // SAFETY: `checkSystem`'s arguments, borrowed for the call.
+                        let actual = unsafe { check_system_of(rt, Ref::from_raw(module).cast(), Ref::from_raw(ctx).cast(), Ref::from_raw(bx(0)).cast()) }.unwrap().into_raw();
                         assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
                         if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
                         else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }

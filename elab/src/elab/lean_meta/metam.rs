@@ -82,7 +82,7 @@ pub(super) mod testing {
     use super::*;
     use lean_rt::interp::{Host, Rt};
     use lean_rt::obj::Any;
-    use lean_rt::view::{Array, Opt, Str};
+    use lean_rt::view::{Array, Str};
 
     /// A Core context whose recursion limit is `limit`, with Lean's empty options, its other fields empty.
     pub(in crate::elab::lean_meta) fn core_context<C: crate::core::Core>(rt: &mut Rt<super::super::MetaHost<C>>, limit: usize) -> Obj<lean::CoreContext> {
