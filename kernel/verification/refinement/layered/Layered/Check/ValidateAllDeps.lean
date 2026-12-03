@@ -319,6 +319,42 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
   intro n hn
   exact validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
+/-- A declared constant has a row. -/
+theorem declared_rows {inp : parse.Input} {rows : U32 → Option env.Decl} (hr : EnvRows inp.env rows) {n : U32}
+    (h : Declared inp n) : ∃ d, rows n = some d := by
+  obtain ⟨d, h⟩ := h
+  unfold parse.views.Input.get_dependency at h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok _ => exact ⟨d, (env_get_rows hr n d).mp h⟩
+  | Err _ => cases Result.ok_injective h
+
+/-- A constant declared in one input is declared in another with the same views and a row at its name. -/
+theorem declared_of_rows {a b : parse.Input} {rows : U32 → Option env.Decl} (hr : EnvRows b.env rows)
+    (hv : b.views = a.views) {n : U32} (h : Declared a n) (hn : ∃ d, rows n = some d) : Declared b n := by
+  obtain ⟨d, h⟩ := h
+  obtain ⟨d', hd'⟩ := hn
+  refine ⟨d', ?_⟩
+  unfold parse.views.Input.get_dependency at h ⊢
+  obtain ⟨r, hvis, h⟩ := bind_eq_ok h
+  have hvis' : parse.views.Input.check_dependency_visibility b n = ok r := by
+    cases r with
+    | Ok u =>
+      unfold parse.views.Input.check_dependency_visibility at hvis ⊢
+      rw [hv]
+      obtain ⟨bv, hbv, hvis⟩ := bind_eq_ok hvis
+      rw [hbv, bind_ok]
+      cases bv
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hvis
+        obtain ⟨_, -, hvis⟩ := bind_eq_ok hvis
+        cases Result.ok_injective hvis
+      · simp
+    | Err _ => cases Result.ok_injective h
+  cases r with
+  | Ok u => rw [hvis', bind_ok]; exact (env_get_rows hr n d').mpr hd'
+  | Err _ => cases Result.ok_injective h
+
+#print axioms declared_of_rows
 #print axioms validate_all_deps
 #print axioms validate_all_loop_deps
 #print axioms DepClosed.grow
