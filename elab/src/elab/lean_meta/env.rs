@@ -4829,6 +4829,12 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
     Ok(out)
 }
 
+/// The index of Lean's `auxLemmasExt`.
+fn aux_lemmas_ext_index<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
+    let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[])? as O);
+    Ok(ext_idx(ext.0))
+}
+
 /// `auxLemmasExt`'s module state at the start of a forked proof body ([`crate::elab::Elab::aux_lemma_cache_mark`]).
 pub(crate) struct AuxLemmaMark {
     index: usize,
@@ -4842,8 +4848,7 @@ impl<C: Core> crate::elab::Elab<C> {
         if !super::Meta::<C>::loaded() { return None; }
         let mut meta = super::Meta::enter(self)?;
         let rt = &mut meta.rt;
-        let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[]).unwrap_or_else(|e| panic!("meta layer: auxLemmasExt: {e:?}")) as O);
-        let index = ext_idx(ext.0);
+        let index = aux_lemmas_ext_index(rt).unwrap_or_else(|e| panic!("meta layer: auxLemmasExt: {e:?}"));
         Some(AuxLemmaMark { index, state: rt.host.exts.base.get(&index).cloned() })
     }
     /// Lean's `auxLemmasExt` as it was at `mark`: what Lean code added to it in a forked proof body stays on the
@@ -4873,8 +4878,7 @@ impl<C: Core> crate::elab::Elab<C> {
                 Some(cell) => State::retain(unsafe { ctor_get(*cell_val(cell), 0) }),
                 None => environment(rt, module)?,
             };
-            let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[])? as O);
-            let idx = ext_idx(ext.0);
+            let idx = aux_lemmas_ext_index(rt)?;
             let f = super::fun(rt, "Leap.addCachedAuxLemma");
             // `lean_name` lends a name the host keeps.
             let n = lean_name(&mut rt.host, name);
