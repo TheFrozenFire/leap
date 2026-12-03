@@ -1458,14 +1458,10 @@ fn keyed_config_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(v as u64)
 }
 
-/// `Leap.initHeartbeats : BaseIO Nat`: the heartbeat count the running command's budget starts from.
-fn init_heartbeats_in<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(lean_rt::prims::num::mk_nat_u64(rt.elab().m.hb_core_init()) as u64)
-}
 /// `Leap.suppressElabErrors : BaseIO Bool`: the running command's `suppressElabErrors`.
 lean_rt::prim! {
     /// `Leap.suppressElabErrors : BaseIO Bool`.
-    fn suppress_elab_errors[C: Core](rt: H<C>, _w: Erased) -> u8 {
+    fn suppress_elab_errors[C: Core](rt: H<C>) for lean_rt::overrides::LeapSuppressElabErrors => (_w) -> u8 {
         Ok(rt.elab().suppress_elab_errors as u8)
     }
 }
@@ -1590,54 +1586,22 @@ fn set_aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     set_decl_ngen(&mut rt.host, a[0] as O)?;
     Ok(bx(0) as u64)
 }
-/// `mkAppN`: a left fold of Lean's application constructor over borrowed arguments.
-fn mk_app_n_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mut f = a[0] as O;
-    unsafe {
-        let args = a[1] as O;
-        if array_size(args) == 0 { inc(f); return Ok(f as u64); }
-        let mut data = handles::expr_data(rt, Ref::from_raw(f))?;
-        inc(f);
-        for i in 0..array_size(args) {
-            let arg = array_get(args, i);
-            let arg_data = match handles::expr_data(rt, Ref::from_raw(arg)) {
-                Ok(data) => data,
-                Err(e) => { dec(f); return Err(e); }
-            };
-            data = lean_rt::prog::expr_app_data(data, arg_data);
-            inc(arg);
-            let next = alloc_ctor(5, 2, 8);
-            ctor_set(next, 0, f);
-            ctor_set(next, 1, arg);
-            *(ctor_scalar(next, 2, 0) as *mut u64) = data;
-            f = next;
-        }
+/// `mkAppN f args`: a left fold of Lean's application constructor over borrowed arguments.
+fn mk_app_n_of<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, args: Ref<'_, Array<lean::Expr>>) -> R<Obj<lean::Expr>> {
+    if args.is_empty() {
+        return Ok(f);
     }
-    Ok(f as u64)
+    let mut data = handles::expr_data(rt, f.borrow().erase())?;
+    let mut f = f;
+    for arg in args.iter() {
+        data = lean_rt::prog::expr_app_data(data, handles::expr_data(rt, arg.erase())?);
+        f = Obj::<lean::Expr>::app_impl(data, f, arg.to_owned());
+    }
+    Ok(f)
 }
 
 pub(super) const MAX_BVAR_RANGE: u32 = (1 << 20) - 1;
 
-/// `lean_expr_mk_data (hash) (looseBVarRange) (approxDepth) (hasFVar hasExprMVar hasLevelMVar hasLevelParam)`.
-pub(super) fn mk_data_in<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let range = a[1] as O;
-    if !is_scalar(range) || unbx(range) > MAX_BVAR_RANGE as usize {
-        return trap("too many bound variables");
-    }
-    let depth = a[2].min(255);
-    Ok((a[0] as u32 as u64) + (depth << 32) + (a[3] << 40) + (a[4] << 41) + (a[5] << 42) + (a[6] << 43) + ((unbx(range) as u64) << 44))
-}
-pub(super) fn mk_app_data_in<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(lean_rt::prog::expr_app_data(a[0], a[1]))
-}
-/// `lean_level_mk_data (hash) (depth) (hasMVar) (hasParam)`.
-pub(super) fn level_mk_data_in<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let depth = a[1] as O;
-    if !is_scalar(depth) || unbx(depth) >= (1 << 24) {
-        return trap("universe level depth is too big");
-    }
-    Ok((a[0] as u32 as u64) + ((a[2] & 1) << 32) + ((a[3] & 1) << 33) + ((unbx(depth) as u64) << 40))
-}
 pub(super) fn objs(arr: O) -> Vec<O> {
     (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
 }
@@ -2956,69 +2920,58 @@ fn get_match_equations_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(value)
 }
 
-/// `mkAppM (constName) (xs)` and `mkAppM' (f) (xs)` with the Meta and Core contexts and states: the engine's
-/// application builder (`Elab::mk_app_m_built`), in the environment of Lean code's Core state. The application is
-/// Lean code's own objects where unification left an argument (or `mkAppM'`'s head) as it was, as Lean's
-/// `mkAppN f args` keeps them.
-fn mk_app_m_with<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], by_name: bool) -> R<u64> {
-    let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let lean_xs = a[1] as O;
-    let xs: Vec<Expr> = {
-        let n = unsafe { array_size(lean_xs) };
-        let mut v = Vec::with_capacity(n);
-        for i in 0..n {
-            v.push(entered_try!(rt, a[3] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(array_get(lean_xs, i)).cast() })));
-        }
-        v
+/// The head `mkAppM` (a constant's name) or `mkAppM'` (a term) applies.
+enum AppHead<'a> {
+    Const(Ref<'a, lean::Name>),
+    Term(Ref<'a, lean::Expr>),
+}
+
+/// `mkAppM` and `mkAppM'` of `head` to `lean_xs` in the caller's `MetaM` (`m`): the engine's application builder
+/// (`Elab::mk_app_m_built`), in the environment of Lean code's Core state. The application is Lean code's own objects
+/// where unification left an argument (or `mkAppM'`'s head) as it was, as Lean's `mkAppN f args` keeps them.
+fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, Array<lean::Expr>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    let old = m.enter(rt)?;
+    let mut xs: Vec<Expr> = Vec::with_capacity(lean_xs.len());
+    for x in lean_xs.iter() {
+        xs.push(entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, x)));
+    }
+    let native_head = match head {
+        AppHead::Const(n) => Err(super::syntax::native_name_ref(&mut rt.host, n)),
+        AppHead::Term(f) => Ok(entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, f))),
     };
-    let head = if by_name {
-        Err(super::syntax::native_name(&mut rt.host, a[0] as O))
-    } else {
-        Ok(entered_try!(rt, a[3] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[0] as O).cast() })))
-    };
-    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let env = m.csref.get_owned().borrow().env().raw();
     let fresh0 = rt.elab().app_builder_fresh;
     let r = super::overlay::with(rt, env, |rt| {
         let e = rt.elab();
-        Ok(match head {
+        Ok(match native_head {
             Err(c) => e.mk_app_m_built(c, &xs),
             Ok(f) => e.mk_app_m_term_built(f, &xs),
         })
     });
-    let r = entered_try!(rt, a[3] as O, old, r);
+    let r = entered_try!(rt, m.sref.raw(), old, r);
     let drawn = rt.elab().app_builder_fresh - fresh0;
-    entered_try!(rt, a[3] as O, old, advance_ngen(rt, a[5] as O, drawn));
+    entered_try!(rt, m.sref.raw(), old, advance_ngen(rt, m.csref.raw(), drawn));
     let built = match engine_err(rt, r) {
         Ok(b) => b,
         Err(e) => {
-            leave(rt, a[3] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
     let app = rt.elab().m.st().apps(built.head, &built.args);
-    leave(rt, a[3] as O, old, &[app])?;
-    let lean_head = match head {
-        Ok(f) if f == built.head => { inc(a[0] as O); a[0] as O }
-        _ => expr(&mut rt.host, built.head).into_raw(),
+    leave(rt, m.sref.raw(), old, &[app])?;
+    let lean_head = match (head, native_head) {
+        (AppHead::Term(f), Ok(x)) if x == built.head => f.to_owned(),
+        _ => lean_expr(&mut rt.host, built.head),
     };
-    let objs: Vec<O> = built.args.iter().zip(&built.from).map(|(&x, from)| match from {
-        Some(k) if xs[*k] == x => unsafe { let o = array_get(lean_xs, *k); inc(o); o },
-        _ => expr(&mut rt.host, x).into_raw(),
-    }).collect();
-    let arr = lean_rt::prims::array::mk_array(&objs);
-    let out = mk_app_n_in(rt, &[lean_head as u64, arr as u64]);
-    dec(arr);
-    dec(lean_head);
-    ok(out? as O)
+    let args = Obj::array_of(built.args.iter().zip(&built.from).map(|(&x, &from)| match from.and_then(|k| Some(k).zip(lean_xs.get(k))) {
+        Some((k, o)) if xs[k] == x => o.to_owned(),
+        _ => lean_expr(&mut rt.host, x),
+    }));
+    Ok(Obj::<IoResult<lean::Expr>>::ok(mk_app_n_of(rt, lean_head, args.borrow())?))
 }
 
-fn mk_app_m_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    mk_app_m_with(rt, a, true)
-}
 
-fn mk_app_m_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    mk_app_m_with(rt, a, false)
-}
 
 /// `setComputedFields (computedFields)` with the Meta and Core contexts and states: the native port
 /// (`Elab::lean_computed_fields`) in the environment of Lean code's Core state, whose constants Lean code's
@@ -3128,27 +3081,25 @@ fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// Lean's match-equation query also sees equations realized by the native matcher compiler.
-    fn is_match_eqn_theorem[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
-        let n = super::syntax::native_name(&mut rt.host, name.borrow().raw());
+    fn is_match_eqn_theorem[C: Core](rt: H<C>) for lean_rt::overrides::MatchIsMatchEqnTheorem => (env, name) -> bool {
+        let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
         if rt.elab().is_match_eqn_theorem(n) {
-            return Ok(1);
+            return Ok(true);
         }
-        let f = rt.current();
-        Ok(rt.call_ir(f, &[env.into_raw() as u64, name.into_raw() as u64])? as u8)
+        rt.fallback_fn((env, name))
     }
 }
 
 lean_rt::prim! {
     /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
-    fn reducibility_status[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
+    fn reducibility_status[C: Core](rt: H<C>) for lean_rt::overrides::GetReducibilityStatusCore => (env, name) -> u8 {
         rt.host.reducibility.at(env.borrow().raw());
         if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameKey(name.borrow().raw())) {
             return Ok(value as u8);
         }
-        let f = rt.current();
-        let value = rt.call_ir(f, &[env.into_raw() as u64, name.clone().into_raw() as u64])?;
-        rt.host.reducibility.values.insert(lean_rt::name::NameKey(name.into_raw()), value);
-        Ok(value as u8)
+        let value: u8 = rt.fallback_fn((env, name.clone()))?;
+        rt.host.reducibility.values.insert(lean_rt::name::NameKey(name.into_raw()), value as u64);
+        Ok(value)
     }
 }
 
@@ -3209,7 +3160,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.dbgToString (e : @&)`.
-    pub(super) fn dbg_to_string[C: Core](rt: H<C>, e: Ref<lean_rt::views::Expr>) -> Obj<lean_rt::view::Str> {
+    pub(super) fn dbg_to_string[C: Core](rt: H<C>) for lean_rt::overrides::ExprDbgToString => (e) -> Obj<lean_rt::view::Str> {
         terms::debug::to_string(rt, e)
     }
 }
@@ -3307,15 +3258,19 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Expr.mkAppData (fData) (aData)`.
-    pub(super) fn mk_app_data[C: Core](rt: H<C>, f: u64, x: u64) -> u64 {
-        mk_app_data_in(rt, &[f as u64, x as u64])
+    pub(super) fn mk_app_data[C: Core](rt: H<C>) for lean_rt::overrides::ExprMkAppData => (f, x) -> u64 {
+        Ok(lean_rt::prog::expr_app_data(f, x))
     }
 }
 
 lean_rt::prim! {
     /// `Expr.mkData (h) (looseBVarRange) (approxDepth) (hasFVar hasExprMVar hasLevelMVar hasLevelParam)`.
-    pub(super) fn mk_data[C: Core](rt: H<C>, h: u64, range: Obj, depth: u32, fvar: u8, mvar: u8, lmvar: u8, param: u8) -> u64 {
-        mk_data_in(rt, &[h as u64, range.borrow().raw() as u64, depth as u64, fvar as u64, mvar as u64, lmvar as u64, param as u64])
+    pub(super) fn mk_data[C: Core](rt: H<C>) for lean_rt::overrides::ExprMkData => (h, range, depth, fvar, mvar, lmvar, param) -> u64 {
+        let Some(range) = range.borrow().small().filter(|&r| r <= MAX_BVAR_RANGE as usize) else {
+            return trap("too many bound variables");
+        };
+        let depth = (depth as u64).min(255);
+        Ok((h as u32 as u64) + (depth << 32) + ((fvar as u64) << 40) + ((mvar as u64) << 41) + ((lmvar as u64) << 42) + ((param as u64) << 43) + ((range as u64) << 44))
     }
 }
 
@@ -3342,8 +3297,11 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Level.mkData (h) (depth) (hasMVar hasParam)`.
-    pub(super) fn level_mk_data[C: Core](rt: H<C>, h: u64, depth: Obj, mvar: u8, param: u8) -> u64 {
-        level_mk_data_in(rt, &[h as u64, depth.borrow().raw() as u64, mvar as u64, param as u64])
+    pub(super) fn level_mk_data[C: Core](rt: H<C>) for lean_rt::overrides::LevelMkData => (h, depth, mvar, param) -> u64 {
+        let Some(depth) = depth.borrow().small().filter(|&d| d < 1 << 24) else {
+            return trap("universe level depth is too big");
+        };
+        Ok((h as u32 as u64) + ((mvar as u64) << 32) + ((param as u64) << 33) + ((depth as u64) << 40))
     }
 }
 
@@ -3505,9 +3463,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Leap.initHeartbeats : BaseIO Nat`.
-    fn init_heartbeats[C: Core](rt: H<C>, _w: Erased) -> Obj {
-        owned(init_heartbeats_in(rt, &[bx(0) as u64]))
+    /// `Leap.initHeartbeats : BaseIO Nat`: the heartbeat count the running command's budget starts from.
+    fn init_heartbeats[C: Core](rt: H<C>) for lean_rt::overrides::LeapInitHeartbeats => (_w) -> Obj<Nat> {
+        Ok(Obj::<Nat>::of_u64(rt.elab().m.hb_core_init()))
     }
 }
 
@@ -3568,8 +3526,8 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `mkAppN (f) (args : @&)`.
-    fn mk_app_n[C: Core](rt: H<C>, f: Obj, args: Ref) -> Obj {
-        owned(mk_app_n_in(rt, &[f.borrow().raw() as u64, args.raw() as u64]))
+    fn mk_app_n[C: Core](rt: H<C>) for lean_rt::overrides::MkAppN => (f, args) -> Obj<lean::Expr> {
+        mk_app_n_of(rt, f, args)
     }
 }
 
@@ -3772,15 +3730,19 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `mkAppM (constName) (xs)` in `MetaM`.
-    fn mk_app_m[C: Core](rt: H<C>, name: Obj, xs: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, xs.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_app_m_in)
+    fn mk_app_m[C: Core](rt: H<C>) for lean_rt::overrides::MetaMkAppM => (name, xs, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((name, xs, ctx, sref, cctx, csref, w)); }
+        mk_app_m_of(rt, AppHead::Const(name.borrow()), xs.borrow(), m)
     }
 }
 
 lean_rt::prim! {
     /// `mkAppM' (f) (xs)` in `MetaM`.
-    fn mk_app_m_term[C: Core](rt: H<C>, f: Obj, xs: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[f.borrow().raw() as u64, xs.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_app_m_term_in)
+    fn mk_app_m_term[C: Core](rt: H<C>) for lean_rt::overrides::MetaMkAppMTerm => (f, xs, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((f, xs, ctx, sref, cctx, csref, w)); }
+        mk_app_m_of(rt, AppHead::Term(f.borrow()), xs.borrow(), m)
     }
 }
 
@@ -3816,10 +3778,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnfI", whnf_fixed::<C, 3>()),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases::<C>()),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
-        ("Lean.Meta.Match.isMatchEqnTheorem", is_match_eqn_theorem::<C>()),
-        ("Lean.getReducibilityStatusCore", reducibility_status::<C>()),
-        ("Leap.initHeartbeats", init_heartbeats::<C>()),
-        ("Leap.suppressElabErrors", suppress_elab_errors::<C>()),
         ("Leap.keptFrameOptions", frame_options::<C>()),
         ("Leap.keptKeyedConfig", keyed_config::<C>()),
         ("Leap.auxDeclNGen", aux_decl_ngen::<C>()),
@@ -3829,7 +3787,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
         ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
-        ("Lean.mkAppN", mk_app_n::<C>()),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic::<C>()),
         ("Lean.Elab.Term.elabTerm", elab_term::<C>()),
         ("Lean.Elab.Term.elabDo", elab_do::<C>()),
@@ -3851,8 +3808,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars::<C>()),
         ("Lean.Meta.mkForallFVars", mk_forall_fvars::<C>()),
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem::<C>()),
-        ("Lean.Meta.mkAppM", mk_app_m::<C>()),
-        ("Lean.Meta.mkAppM'", mk_app_m_term::<C>()),
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
@@ -3863,6 +3818,13 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConst>(get_unfoldable_const::<C>);
     rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConstNoEx>(get_unfoldable_const_no_ex::<C>);
     rt.over_sig::<lean_rt::overrides::MetaWhnfCoreGo>(whnf_core_go::<C>);
+    rt.over_sig::<lean_rt::overrides::MatchIsMatchEqnTheorem>(is_match_eqn_theorem::<C>);
+    rt.over_sig::<lean_rt::overrides::GetReducibilityStatusCore>(reducibility_status::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapInitHeartbeats>(init_heartbeats::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapSuppressElabErrors>(suppress_elab_errors::<C>);
+    rt.over_sig::<lean_rt::overrides::MkAppN>(mk_app_n::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaMkAppM>(mk_app_m::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaMkAppMTerm>(mk_app_m_term::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
@@ -4377,26 +4339,18 @@ mod expression_tests {
             let prop = elab.m.st().prop();
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let f = rt.find(lean_rt::images::mk_name("Lean.mkAppN")).unwrap();
-            let head = expr(&mut rt.host, prop).into_raw();
+            let f: lean_rt::typed::Fun<(Obj<lean::Expr>, Ref<'_, Array<lean::Expr>>), Obj<lean::Expr>> = rt.typed_fn(rt.find(lean_rt::images::mk_name("Lean.mkAppN")).unwrap());
+            let head = lean_expr(&mut rt.host, prop);
             for n in 0..=3 {
-                let args = lean_rt::prims::array::mk_array(&vec![head; n]);
-                let mut expected_head = head;
+                let args = Obj::array_of(std::iter::repeat_n(head.clone(), n));
+                let mut expected_head = head.clone();
                 for _ in 0..3 {
-                    let input = [expected_head as u64, args as u64];
-                    for (p, a) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(input) {
-                        if p.ty.is_obj() && !p.borrow { inc(a as O); }
-                    }
-                    let expected = rt.call_ir(f, &input).unwrap() as O;
-                    let actual = mk_app_n_in(rt, &input).unwrap() as O;
-                    assert!(terms::eq(rt, unsafe { Ref::from_raw(expected).cast() }, unsafe { Ref::from_raw(actual).cast() }, true).unwrap());
-                    assert_eq!(handles::expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap(), handles::expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap());
-                    if expected_head != head { dec(expected_head); }
+                    let expected = rt.call_fn_ir(f, (expected_head.clone(), args.borrow())).unwrap();
+                    let actual = mk_app_n_of(rt, expected_head, args.borrow()).unwrap();
+                    assert!(terms::eq(rt, expected.borrow(), actual.borrow(), true).unwrap());
+                    assert_eq!(handles::expr_data(rt, expected.borrow().erase()).unwrap(), handles::expr_data(rt, actual.borrow().erase()).unwrap());
                     expected_head = expected;
-                    dec(actual);
                 }
-                dec(expected_head);
-                dec(args);
             }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
