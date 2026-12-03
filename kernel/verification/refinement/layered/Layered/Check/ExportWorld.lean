@@ -112,6 +112,83 @@ theorem export_rows_cases {R4 : U32 → Option env.Decl} {dsSup dsMeta decls : L
     obtain ⟨a, ha, han⟩ := List.mem_map.mp hm
     exact hsup a ha (han.trans he)
 
+/-- A supplied recursor's row against the generated recursor of its name: they are equally safe, of the
+same class, and the supplied row reads, in the binding table without the omitted names, as the generated
+row reads. -/
+theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted : List U32}
+    {decls : List env.Decl} {R4 : U32 → Option env.Decl} {T₀ : verified_arena.Arena expr_ast.Node}
+    {t : term.Terms}
+    {a : inductive.Rec} {gd d : env.Decl}
+    (hLn : L.nodes = arenaCell t.scope.nodes) (hLs : L.srcLevels = arenaCell t.u.levels)
+    (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hS : ∀ sp ∈ litSpellings, ¬ S sp) (hR4 : ∀ g ∈ decls, R4 g.name = some g)
+    (hgd : gd ∈ decls) (hd : SuppliedRow decls a d) (hgn : gd.name = a.d.name)
+    (hcert : SuppliedRecCert (arenaCell T₀) t decls a) (hrec : a.d.«partial» = false ∧ a.d.params.val.Nodup)
+    (hgF : gd.«partial» = false ∧ ∀ np ni nm nmin rules k ind, gd.kind = .Recursor np ni nm nmin rules k ind →
+      ind ∉ omitted ∧ ∀ r ∈ rules.val, r.ctor ∉ omitted)
+    (havoid : (∀ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
+      ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
+        RawTermDenotes (arenaCell T₀) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted)
+    (hdec : (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
+      ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
+        RawTermDenotes (arenaCell T₀) r.rhs raw) :
+    ((declInfo d).Safe ↔ (declInfo gd).Safe) ∧ classOf (some (declInfo d)) = classOf (some (declInfo gd)) ∧
+      ∀ occ, RowReadsAsC L (declInfo gd) occ → RowReadsAsC (L.drop (· ∈ omitted) S) (declInfo d) occ := by
+  obtain ⟨val, hv, hname, hus, hlen, ap, ai, am, an, rules, ak, i3, er, i4, hka, hvk, hrl, hpairs, hty, hrules, hbr⟩ :=
+    hcert
+  have hvg : val = gd := by
+    have h1 := hR4 val hv
+    rw [hname, ← hgn, hR4 gd hgd] at h1
+    exact (Option.some.inj h1).symm
+  subst hvg
+  obtain ⟨g', hg', hg'n, rfl⟩ := hd
+  have hg'g : g' = val := by
+    have h1 := hR4 g' hg'
+    rw [hg'n, ← hgn, hR4 val hgd] at h1
+    exact (Option.some.inj h1).symm
+  subst hg'g
+  have hkd : withInduct a.d.kind g'.kind = .Recursor ap ai am an rules ak i4 := by rw [hka, hvk]; rfl
+  refine ⟨?_, ?_, fun occ hgR => ?_⟩
+  · simp only [declInfo, DeclInfo.Safe, hus, hrec.1, hgF.1]
+  · simp only [declInfo, classOf]
+    rw [hkd, hvk]
+  obtain ⟨hind, hctors⟩ := hgF.2 ap ai am an er ak i4 hvk
+  obtain ⟨rcg, hndg, ty₀, u, hco, hden, hpt, htyp, hcoord, hdef, hindC, hctorC, hrecC, hquot⟩ := hgR
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hrecC ap ai am an er ak i4 hvk
+  dsimp only at hrs
+  have hgR : RowReadsAsC L (declInfo g') occ :=
+    ⟨rcg, hndg, ty₀, u, hco, hden, hpt, htyp, hcoord, hdef, hindC, hctorC, hrecC, hquot⟩
+  have hmono : ∀ {e : U32} {raw : RawTerm}, RawTermDenotes (arenaCell T₀) e raw → RawTermDenotes L.nodes e raw :=
+    fun hr => by rw [hLn]; exact hr.mono hN₀
+  refine rowReadsAsC_supplied_drop (D := (· ∈ omitted)) hS hgR (by simpa [declInfo] using hlen.symm) hrec.2 ?_ ?_
+  · obtain ⟨raw, hraw⟩ := hdec.1
+    obtain ⟨rawg, hrg, hmap⟩ := hty raw hraw
+    refine ⟨raw, rawg, hmono hraw, by rw [hLn]; exact hrg, by rw [hLs]; exact hmap, ?_, havoid.1 raw hraw⟩
+    rcases hbr with ⟨heq, htyeq, -⟩ | hpw
+    · have hr' : RawTermDenotes L.nodes g'.ty raw := by rw [hLn]; exact htyeq raw hraw
+      have hlv := exprDenotes_levelsOK hden hr'
+      rw [hLs] at hlv ⊢
+      exact RawTerm.LevelsOK.mono (fun l ⟨u, hu⟩ => univDenotes_params_congr heq.symm hu) raw hlv
+    · rw [hLs]
+      exact (hpw hrec.2).1 raw hraw
+  · refine ⟨ap, ai, am, an, rules, er, ak, i4, hkd, hvk, hind, List.forall₂_iff_zip.mpr ⟨hrl, fun {rs rg} hp => ?_⟩⟩
+    have hrs_mem : rs ∈ rules.val := (List.of_mem_zip hp).1
+    have hrg_mem : rg ∈ er.val := (List.of_mem_zip hp).2
+    obtain ⟨hc, hnf⟩ := hpairs (rs, rg) hp
+    obtain ⟨raw, hraw⟩ := hdec.2 ap ai am an rules ak i3 hka rs hrs_mem
+    obtain ⟨rawg, hrg, hmap⟩ := hrules (rs, rg) hp raw hraw
+    refine ⟨hc, hnf, by rw [hc]; exact hctors rg hrg_mem, raw, rawg, hmono hraw, by rw [hLn]; exact hrg,
+      by rw [hLs]; exact hmap, ?_, havoid.2 ap ai am an rules ak i3 hka rs hrs_mem raw hraw⟩
+    rcases hbr with ⟨heq, -, hreq⟩ | hpw
+    · obtain ⟨_, _, _, _, _, _, hdenR, _⟩ := hrs rg hrg_mem
+      have hr' : RawTermDenotes L.nodes rg.rhs raw := by rw [hLn]; exact hreq (rs, rg) hp raw hraw
+      have hlv := exprDenotes_levelsOK hdenR hr'
+      rw [hLs] at hlv ⊢
+      exact RawTerm.LevelsOK.mono (fun l ⟨u, hu⟩ => univDenotes_params_congr heq.symm hu) raw hlv
+    · rw [hLs]
+      exact (hpw hrec.2).2 rs hrs_mem raw hraw
+
+#print axioms export_supplied_row
 #print axioms export_rows_cases
 #print axioms foldl_update_nodup_get
 
