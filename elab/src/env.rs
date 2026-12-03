@@ -661,7 +661,7 @@ struct LocalConstants {
     prefix: ConstantPrefix,
     /// Fixed-size chunks of packed 12-byte `LocalMeta` records (eliminates doubling slack).
     meta_chunks: Vec<Vec<LocalMeta>>,
-    wide_lparams: FxHashMap<usize, u32>,
+    wide_lparams: rustc_hash::FxHashMap<usize, u32>,
 }
 
 impl LocalConstants {

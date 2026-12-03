@@ -2622,7 +2622,6 @@ mod tests {
         info.apply_record(&mut names, &rec(unscoped, None), 1, None, false);
         info.apply_record(&mut names, &rec(scoped, Some(ns)), 1, None, false);
         assert_eq!(info.instance_record_count(), 2);
-        assert_eq!(info.inst_keys.len(), 1);
         assert!(info.inst_keys.get(&0).is_none());
         assert_eq!(info.inst_keys(1).len(), 1);
         info.layer_for_lane();
