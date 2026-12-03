@@ -592,4 +592,75 @@ theorem ReadPhys.declaration (hbv : BuiltinsValidateFrame) {inp inp' : parse.Inp
 
 #print axioms ReadPhys.declaration
 
+theorem NoLocalViews.visible {inp : parse.Input} (h : NoLocalViews inp) : VisibleOK inp := fun n n' hn hv => by
+  unfold parse.views.Input.visible_constant at hv
+  unfold NoLocalViews at h
+  simp only [h, bind_ok, ↓reduceIte] at hv
+  cases Result.ok_injective hv
+  exact hn
+
+/-- What a record leaves for its commit (`parse.rs:681-694`): the physical facts over rows whose handles
+predate the record, the arenas and name keys grown, the ingest maps, the dependency table in use and its
+marks, and what the next record reads: the dead context, its known constants, the empty local views and
+deferred submission. -/
+def ArmPost (inp inp' : parse.Input) : Prop :=
+  ∃ rows2 : U32 → Option env.Decl,
+    StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+    NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env inp'.context rows2 ∧ MapsKeep inp' inp ∧
+    ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+    ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ RowsIn inp.t.scope.nodes rows2 ∧
+    DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
+    inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
+    inp'.defer_submit = true
+
+theorem InstallPost.armPost {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (hp : ReadPhys inp rows) (hpost : InstallPost inp inp' rows d)
+    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
+    (hval : ∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) val raw)
+    (hrec : ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) r.rhs raw) :
+    ArmPost inp inp' := by
+  obtain ⟨d1, -, hty1, hk1, ⟨hok, hlw, hinst, hnt, hE, -⟩, hlive, hkn, hloc, hdc, hmk, hdef, hxN, hxL, hxK, hmaps⟩ :=
+    hpost
+  refine ⟨_, hok, hlw, hinst, hnt, hE, hmaps, hxN, hxL, hxK,
+    hp.2.2.2.2.1.rowsIn.update (by rw [hty1]; exact hty) (fun val hints hk => hval val hints (hk1 ▸ hk))
+      (fun np ni nm nmin rules k ind hk => hrec np ni nm nmin rules k ind (hk1 ▸ hk)),
+    hdc, hmk, hlive, hkn, hloc, hdef⟩
+
+/-- A base declaration's type is an expression of the index map and its name an interned one. -/
+theorem BaseDeclOf.basics {inp : parse.Input} {d : env.Decl} (hT : IngestTablesOK inp) (hV : VisibleOK inp)
+    (hnt : NameTablesOK inp.env) (h : BaseDeclOf inp d) :
+    TermClosed inp.t d.ty ∧ d.name.val < arenaLen inp.env.names := by
+  obtain ⟨v, kind, h⟩ := h
+  obtain ⟨-, -, -, ⟨w, hw⟩, ⟨w', hw'⟩, -⟩ := base_decl_ok h
+  obtain ⟨k, hk⟩ := constant_name_ok hT hV hw'
+  refine ⟨expr_ok hT hw, ?_⟩
+  rw [hnt.2.2.1]
+  exact arenaCell_some_lt hnt.2.1 hk
+
+/-- What a constant record installs: a declaration of an index-map type and an interned name, an axiom
+without value, a definition with its value or an opaque constant with an expression value. -/
+theorem ConstDecl.facts {inp : parse.Input} {v : json.Value} {d : env.Decl} {value : Option U32}
+    (hT : IngestTablesOK inp) (hV : VisibleOK inp) (hnt : NameTablesOK inp.env) (h : ConstDecl inp v d value) :
+    TermClosed inp.t d.ty ∧ d.name.val < arenaLen inp.env.names ∧
+      (d.kind = .Axiom ∨ (∃ x hints, d.kind = .Definition x hints ∧ value = some x) ∨ d.kind = .Opaque) ∧
+      (∀ x, value = some x → TermClosed inp.t x) := by
+  obtain ⟨kind, d0, hb, hcases⟩ := h
+  obtain ⟨hk0, -, -, -, -, -⟩ := base_decl_ok hb
+  obtain ⟨hty0, hn0⟩ := BaseDeclOf.basics hT hV hnt ⟨v, kind, hb⟩
+  rcases hcases with ⟨rfl, rfl, rfl⟩ | ⟨e, hints, x, wa, wb, rfl, rfl, hwa, hwb, hfa, hfb, u, p, rfl⟩ |
+    ⟨rfl, rfl, x, w, rfl, hw⟩
+  · exact ⟨hty0, hn0, .inl hk0, fun _ h => by cases h⟩
+  · have hwab : wa = wb := by
+      rw [hfa] at hfb
+      exact core.result.Result.Ok.inj (Result.ok_injective hfb)
+    subst hwab
+    rw [hwa] at hwb
+    have hex : e = x := core.result.Result.Ok.inj (Result.ok_injective hwb)
+    subst hex
+    exact ⟨hty0, hn0, .inr (.inl ⟨e, hints, hk0, rfl⟩), fun y hy => by cases hy; exact expr_ok hT hwa⟩
+  · exact ⟨hty0, hn0, .inr (.inr hk0), fun y hy => by cases hy; exact expr_ok hT hw⟩
+
+#print axioms ConstDecl.facts
+
 end Layered.Check
