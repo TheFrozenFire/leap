@@ -5,9 +5,8 @@ import Layered.Check.NdjsonInstall
 # Reading an NDJSON Stream (`parse.rs:488-603`)
 
 `read_inner` runs `ingest::lines` over the stream with a closure whose state is the number of the last
-line, the input and the JSON scratch document. `ingest::lines` is external; on success it fed the closure
-the lines `1, …, k` in order, each accepted, and handed back the last state (`IngestLinesLaw`). So every
-invariant the closure's step keeps holds of the input `read_inner` continues with.
+line, the input and the JSON scratch document. `ingest::lines` is external; on success it fed the closure the
+stream's lines, numbered `1, 2, …` in order, each accepted, and handed back the last state (`IngestLinesLaw`).
 -/
 
 set_option autoImplicit false
@@ -29,28 +28,23 @@ def ReadLineStep {T0 : Type} (inst : alloc.io.read.Read T0) (s s' : ReadState)
     parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
       inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2)
 
-/-- The closure of `read_inner` accepted the lines `1, …, k` from `s₀` to `s`. -/
-inductive LinesRun {T0 : Type} (inst : alloc.io.read.Read T0) (s₀ : ReadState) :
-    Nat → ReadState → Prop
-  | nil : LinesRun inst s₀ 0 s₀
-  | step {k : Nat} {s s' : ReadState} {n : U64} :
-      LinesRun inst s₀ k s → n.val = k + 1 → ReadLineStep inst s s' n → LinesRun inst s₀ (k + 1) s'
+/-- The closure of `read_inner` accepted the lines `ls`, numbered from `k + 1` on, from `s` to `s'`. -/
+inductive LinesFrom {T0 : Type} (inst : alloc.io.read.Read T0) : Nat → ReadState → List (Slice U8) → ReadState → Prop
+  | nil {k : Nat} {s : ReadState} : LinesFrom inst k s List.nil s
+  | cons {k : Nat} {s s₁ s' : ReadState} {n : U64} {line : Slice U8} {ls : List (Slice U8)} {len : Usize}
+      {b0 b1 b2 : ReadState → ReadState} :
+      n.val = k + 1 →
+      parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s₁, b0, b1, b2) →
+      LinesFrom inst (k + 1) s₁ ls s' → LinesFrom inst k s (line :: ls) s'
 
-/-- `ingest::lines` (`ingest.rs:363-397`) on success fed the closure the lines `1, …, k` in order, each
-accepted, and hands back the last state: its line number, input and document. -/
-def IngestLinesLaw : Prop :=
+/-- `ingest::lines` (`ingest.rs:363-397`) on success fed the closure the lines of the stream, numbered
+`1, 2, …` in order, each accepted, and hands back the last state: its line number, input and document. The
+lines of a stream are `streamLines inst input`. -/
+def IngestLinesLaw (streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)) : Prop :=
   ∀ {T0 : Type} (inst : alloc.io.read.Read T0) (input : T0) (s₀ c c₁ c₂ : ReadState),
     ingest.linesT0read_innerclosure inst inst input s₀ = Result.ok (.Ok (), c, c₁, c₂) →
-    ∃ k s, LinesRun inst s₀ k s ∧ c.1 = s.1 ∧ c₁.2.1 = s.2.1 ∧ c₂.2.2 = s.2.2
-
-/-- An invariant of the states that every accepted line keeps holds after the run. -/
-theorem LinesRun.inv {T0 : Type} {inst : alloc.io.read.Read T0} {s₀ s : ReadState}
-    {k : Nat} {P : Nat → ReadState → Prop}
-    (hstep : ∀ k s s' n, n.val = k + 1 → P k s → ReadLineStep inst s s' n → P (k + 1) s')
-    (h : LinesRun inst s₀ k s) (h₀ : P 0 s₀) : P k s := by
-  induction h with
-  | nil => exact h₀
-  | step _ hn hs ih => exact hstep _ _ _ _ hn ih hs
+    ∃ s, LinesFrom inst 0 s₀ (streamLines inst input) s ∧ c.1 = s.1 ∧ c₁.2.1 = s.2.1 ∧ c₂.2.2 = s.2.2
 
 /-- The state after an accepted line carries its number. -/
 theorem ReadLineStep.line_no {T0 : Type} {inst : alloc.io.read.Read T0} {s s' : ReadState}

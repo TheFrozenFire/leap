@@ -243,4 +243,171 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
 
 #print axioms readInv_const_record
 
+/-- One line of a read, with the premises of its typed analogue (`parse.rs:584-604`): the closure accepted
+line `k + 1` from `s` to `s'`, by one of the shapes below, and the target moves from `T` to `T'`. -/
+inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : ReadState) (T : M1Target)
+    (line : Slice U8) (s' : ReadState) : M1Target → Prop
+  /-- A line of a common layout committed directly (`fast_line`). -/
+  | fast {n : U64} {len len' : Usize} {b0 b1 b2 : ReadState → ReadState}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (some len', s'.2.1))
+      (hA : AuthPremises s.2.1 s'.2.1) : ReadStep inst k s T line s' T
+  /-- The metadata line, which leaves the input alone. -/
+  | metadata {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {line' : Slice U8} {doc' : json.Document}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hgl : parse.Input.general_line s.2.1 s.2.2 true line' = Result.ok (.Ok (), s'.2.1, doc')) :
+      ReadStep inst k s T line s' T
+  /-- A theorem or safe definition of the common layout, installed by `declaration`. -/
+  | fastDecl {n : U64} {len len' : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 : parse.Input} {d : env.Decl}
+      {value : U32} {thm : Bool} {g₁ : GenContextC}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hfd : parse.Input.fast_declaration i2 line = Result.ok (some (d, value, thm, len')))
+      (hdecl : parse.Input.declaration i2 d (some value) thm = Result.ok (.Ok (), s'.2.1))
+      (hjobs : i2.jobs.val.length < 2 ^ 32 - 1) (hP : RowPremises i2 s'.2.1 T g₁) :
+      ReadStep inst k s T line s' { T with g := g₁ }
+  /-- A name, universe or expression record. -/
+  | term {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 : parse.Input} {r : ingest.Record}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hr : (∃ id pf part, r = .Name id pf part) ∨ (∃ id lv, r = .Level id lv) ∨ (∃ id ex, r = .Expr id ex))
+      (hc : parse.Input.commit i2 r = Result.ok (.Ok (), s'.2.1)) (hA' : AuthPremises i2 s'.2.1) :
+      ReadStep inst k s T line s' T
+  /-- A constant record that installs its declaration. -/
+  | const {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 mid : parse.Input} {v w : json.Value}
+      {e : env.Environment} {d : env.Decl} {value : Option U32} {thm : Bool} {g₁ : GenContextC}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hc : parse.Input.commit i2 (.Other v) = Result.ok (.Ok (), s'.2.1))
+      (hlog : env.Environment.log_writes i2.env = Result.ok e)
+      (hrec : parse.Input.record { i2 with env := e } v = Result.ok (.Ok (), mid))
+      (hcd : ConstDecl { i2 with env := e } w d value)
+      (hdecl : parse.Input.declaration { i2 with env := e } d value thm = Result.ok (.Ok (), mid))
+      (hjobs : i2.jobs.val.length < 2 ^ 32 - 1) (hP : RowPremises { i2 with env := e } mid T g₁) :
+      ReadStep inst k s T line s' { T with g := g₁ }
+
+/-- A read of the lines `ls`, numbered from `k + 1` on, with the premises of each line. -/
+inductive ReadTrace {T0 : Type} (inst : alloc.io.read.Read T0) :
+    Nat → ReadState → M1Target → List (Slice U8) → ReadState → M1Target → Prop
+  | nil {k : Nat} {s : ReadState} {T : M1Target} : ReadTrace inst k s T List.nil s T
+  | cons {k : Nat} {s s₁ s' : ReadState} {T T₁ T' : M1Target} {line : Slice U8} {ls : List (Slice U8)} :
+      ReadStep inst k s T line s₁ T₁ → ReadTrace inst (k + 1) s₁ T₁ ls s' T' → ReadTrace inst k s T (line :: ls) s' T'
+
+theorem ReadStep.call {T0 : Type} {inst : alloc.io.read.Read T0} {k : Nat} {s s' : ReadState} {T T' : M1Target}
+    {line : Slice U8} (h : ReadStep inst k s T line s' T') :
+    ∃ (n : U64) (len : Usize) (b0 b1 b2 : ReadState → ReadState), n.val = k + 1 ∧
+      parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2) := by
+  cases h <;> exact ⟨_, _, _, _, _, ‹_›, ‹_›⟩
+
+/-- The closure is a function: a trace of the stream's lines ends where the run of `ingest::lines` does. -/
+theorem ReadTrace.run_eq {T0 : Type} {inst : alloc.io.read.Read T0} {k : Nat} {s s' s'' : ReadState}
+    {T T' : M1Target} {ls : List (Slice U8)} (h : ReadTrace inst k s T ls s' T') (hr : LinesFrom inst k s ls s'') :
+    s'' = s' := by
+  induction h generalizing s'' with
+  | nil => cases hr; rfl
+  | cons hs _ ih =>
+    cases hr with
+    | cons hn' hc' hr' =>
+      obtain ⟨n, len, b0, b1, b2, hn, hc⟩ := hs.call
+      have hnn : n = _ := UScalar.eq_of_val_eq (hn.trans hn'.symm)
+      subst hnn
+      rw [hc] at hc'
+      obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hc')
+      obtain ⟨rfl, -⟩ := Prod.mk.inj h2
+      exact ih hr'
+
+/-- A line that adds no logical entry moves the logical world by the identity step. -/
+theorem readStep_inert {pre post : parse.Input} {T : M1Target} {g₁ : GenContextC} {hE : EnvWF T.E}
+    (hI : ReadInv post { T with g := g₁ } hE) :
+    ∃ hE' : EnvWF ({ T with g := g₁ } : M1Target).E, ReadInv post { T with g := g₁ } hE' ∧
+      Nonempty (Σ' st : DeclStreamStep (T.toCheckedWorld pre hE) (({ T with g := g₁ } : M1Target).toCheckedWorld post hE'),
+        Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre) :=
+  ⟨hE, hI, ⟨⟨⟨.refl, Category.comp_id _, fun _ => hI.2.1⟩, .refl⟩⟩⟩
+
+/-- One line keeps the read invariant, and the logical world moves by a declaration-stream step. -/
+theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 : Type}
+    {inst : alloc.io.read.Read T0} {k : Nat} {s s' : ReadState} {T T' : M1Target} {line : Slice U8}
+    {hE : EnvWF T.E} (h : ReadStep inst k s T line s' T') (hI : ReadInv s.2.1 T hE) :
+    ∃ hE' : EnvWF T'.E, ReadInv s'.2.1 T' hE' ∧
+      Nonempty (Σ' st : DeclStreamStep (T.toCheckedWorld s.2.1 hE) (T'.toCheckedWorld s'.2.1 hE'),
+        Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre) := by
+  cases h with
+    | fast _ _ hfl hA => exact readStep_inert (g₁ := T.g) (readInv_fast_line hI hfl hA)
+    | metadata _ _ hgl =>
+      rcases general_line_accepted hgl with ⟨-, heq⟩ | ⟨hf, -⟩
+      · exact readStep_inert (g₁ := T.g) (by rw [heq]; exact hI)
+      · cases hf
+    | @fastDecl n len len' b0 b1 b2 i2 d value thm g₁ _ _ hfl hA hfd hdecl hjobs hP =>
+      have hI2 := readInv_fast_line hI hfl hA
+      have hI20 := hI2
+      obtain ⟨⟨rows, -, -, -, hnt, -, -, -, -, -, hloc, -⟩, -, hT, -, -, hclq⟩ := hI20
+      obtain ⟨hty, hnm, hval, -, -, -, hk⟩ := fast_declaration_ok hT (show NoLocalViews _ from hloc).visible hfd
+      obtain ⟨key, hkey⟩ := hnm
+      have hNamed : d.name.val < arenaLen i2.env.names := by
+        rw [hnt.2.2.1]; exact arenaCell_some_lt hnt.2.1 hkey
+      exact readStep_inert (readInv_declaration hbv hI2 hjobs
+        (by rcases hk with ⟨hk, -⟩ | ⟨hints, hk, -⟩
+            · exact .inr (.inr hk)
+            · exact .inr (.inl ⟨_, hints, hk, rfl⟩))
+        hNamed hty (fun v hv => by cases hv; exact hval) hdecl hP).1
+    | term _ _ hfl hA hr hc hA' =>
+      have hI2 := readInv_fast_line hI hfl hA
+      obtain ⟨-, hci⟩ := commit_accepted hc
+      rcases commit_inner_frame hci with hct | ⟨v, self1, nodes, lv, e, self2, written, e1, t, hct, -⟩
+      · rcases commit_term_accepted hct with ⟨_, _, _, -, -, hnr⟩ | ⟨_, _, -, -, hlr⟩ | ⟨_, _, -, -, hxr⟩ |
+          ⟨_, -, hnone, -⟩
+        · exact readStep_inert (g₁ := T.g) (readInv_name_record hI2 hnr hA')
+        · exact readStep_inert (g₁ := T.g) (readInv_level_record hI2 hlr hA')
+        · exact readStep_inert (g₁ := T.g) (readInv_expr_record hI2 hxr hA')
+        · cases hnone
+      · rcases commit_term_accepted hct with ⟨_, _, _, -, h, -⟩ | ⟨_, _, -, h, -⟩ | ⟨_, _, -, h, -⟩ | ⟨_, hro, -, -⟩
+        · cases h
+        · cases h
+        · cases h
+        · rcases hr with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hro
+    | const _ _ hfl hA hc hlog hrec hcd hdecl hjobs hP =>
+      have hI2 := readInv_fast_line hI hfl hA
+      obtain ⟨-, hci⟩ := commit_accepted hc
+      exact readStep_inert (readInv_const_record hbv hArc hI2 hjobs hci hlog hrec hcd hdecl hP)
+
+#print axioms ReadStep.sound
+
+/-- A declaration stream with a step in front. -/
+def DeclStream.cons {S₀ S₁ S₂ : CheckedWorld} (st : DeclStreamStep S₀ S₁) : DeclStream S₁ S₂ → DeclStream S₀ S₂
+  | .nil _ => .snoc (.nil _) st
+  | .snoc tr st' => .snoc (DeclStream.cons st tr) st'
+
+theorem DeclStream.AllStepOK.cons {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop} {S₀ S₁ S₂ : CheckedWorld}
+    {st : DeclStreamStep S₀ S₁} (hst : Env.Prefix.ForallEnv p st.stepPre) :
+    ∀ {tr : DeclStream S₁ S₂}, DeclStream.AllStepOK p tr → DeclStream.AllStepOK p (DeclStream.cons st tr)
+  | .nil _, _ => .snoc (.nil _) hst
+  | .snoc _ _, .snoc hprev hp => .snoc (DeclStream.AllStepOK.cons hst hprev) hp
+
+/-- A read of lines keeps the read invariant and moves the logical world by a declaration stream. -/
+theorem ReadTrace.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 : Type}
+    {inst : alloc.io.read.Read T0} {k : Nat} {s s' : ReadState} {T T' : M1Target} {ls : List (Slice U8)}
+    (h : ReadTrace inst k s T ls s' T') {hE : EnvWF T.E} (hI : ReadInv s.2.1 T hE) :
+    ∃ hE' : EnvWF T'.E, ReadInv s'.2.1 T' hE' ∧
+      Nonempty (Σ' tr : DeclStream (T.toCheckedWorld s.2.1 hE) (T'.toCheckedWorld s'.2.1 hE'),
+        DeclStream.AllStepOK (Metalean.StepOK Entry.SetSupported) tr) := by
+  induction h with
+  | nil => exact ⟨hE, hI, ⟨⟨.nil _, .nil _⟩⟩⟩
+  | cons hs _ ih =>
+    obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := hs.sound hbv hArc hI
+    obtain ⟨hE', hI', ⟨⟨tr, htr⟩⟩⟩ := ih hI₁
+    exact ⟨hE', hI', ⟨⟨DeclStream.cons st tr, DeclStream.AllStepOK.cons hst htr⟩⟩⟩
+
+#print axioms ReadTrace.sound
+
 end Layered.Check
