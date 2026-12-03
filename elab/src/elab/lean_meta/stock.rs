@@ -29,9 +29,9 @@ pub struct StockModule {
     pub structural: Vec<(Name, StructuralEqnInfo)>,
     /// The functions its compiled code (its IR declarations) calls, its own among them.
     pub ir_uses: Vec<Name>,
-    /// Each call its compiled code makes ([`ir_calls`]): the function, the number of arguments, and whether it is a full
+    /// Each call its compiled code makes ([`ir_calls`]): the function, its arguments' IR types, and whether it is a full
     /// application.
-    pub ir_calls: Vec<(Name, usize, bool)>,
+    pub ir_calls: Vec<(Name, Vec<String>, bool)>,
     /// The constants and functions its compiler data names ([`compiler_uses`]), its own among them: those of its exported
     /// LCNF bodies and specialisations, and those of its specialisation cache's keys.
     pub compiler_uses: (Vec<Name>, Vec<Name>),
@@ -67,8 +67,8 @@ pub(crate) fn ir_uses<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ir: Ref<'_, lean
     Ok(uses)
 }
 /// The calls the IR declarations of a stock module make, from its IR data `ir` ([`ir_uses`]): LeapMeta's `irCalls` of
-/// each, a function it applies in full or in part with the number of arguments.
-pub(crate) fn ir_calls<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<(Name, usize, bool)>> {
+/// each, a function it applies in full or in part with its arguments' IR types.
+pub(crate) fn ir_calls<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<(Name, Vec<String>, bool)>> {
     let decl_map = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, "Lean.IR.declMapExt");
     let mut calls = Vec::new();
     for pair in ir.entries().iter() {
@@ -76,8 +76,8 @@ pub(crate) fn ir_calls<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>
         for d in pair.snd().iter() {
             let made = lean_rt::calls::ir_calls(rt, d.to_owned())?;
             for call in made.borrow().iter() {
-                let Some(n) = call.snd().fst().small() else { return lean_rt::interp::trap("an IR call of more arguments than fit a word") };
-                calls.push((native_name_ref(&mut rt.host, call.fst()), n, call.snd().snd().unbox() != 0));
+                let args = call.snd().fst().iter().map(|t| t.as_str().to_owned()).collect();
+                calls.push((native_name_ref(&mut rt.host, call.fst()), args, call.snd().snd().unbox() != 0));
             }
         }
     }

@@ -4115,9 +4115,9 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<O
 
 /// Where module `module`'s imports define function `f`, which compiled code of the module may call: the import whose
 /// compiled code it is, as `getModuleIdxFor?` answers ([`module_idx_of`]: the holder of a declaration, the module
-/// whose IR declares a function a compiler made), and the number of parameters of the module's environment's IR of `f`
-/// (`IR.findInterpDecl`), when it has one; none when no import has `f`.
-pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R<Option<(Name, Option<usize>)>> {
+/// whose IR declares a function a compiler made), and the IR types of the parameters of the module's environment's IR
+/// of `f` (`IR.findInterpDecl`), when it has one; none when no import has `f`.
+pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R<Option<(Name, Option<Vec<String>>)>> {
     let n = lean_name(&mut rt.host, f);
     let Some(p) = module_idx_of(rt, module, n, f)? else { return Ok(None) };
     let Some(definer) = rt.host.exts.headers[&module.0].by_native_module.iter().find_map(|(&m, &k)| (k == p).then_some(m))
@@ -4125,11 +4125,11 @@ pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R
     let env = environment(rt, module)?.into_obj();
     let name = super::syntax::lean_name_owned(&mut rt.host, f);
     let decl = lean_rt::calls::find_ir_decl(rt, env, name)?;
-    let arity = match decl.borrow().get() {
-        Some(d) => Some(lean_rt::calls::ir_decl_arity(rt, d)?.borrow().small().unwrap_or(usize::MAX)),
+    let params = match decl.borrow().get() {
+        Some(d) => Some(lean_rt::calls::ir_decl_params(rt, d)?.borrow().iter().map(|t| t.as_str().to_owned()).collect()),
         None => None,
     };
-    Ok(Some((definer, arity)))
+    Ok(Some((definer, params)))
 }
 
 /// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no

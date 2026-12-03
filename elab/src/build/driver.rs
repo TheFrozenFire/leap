@@ -1884,10 +1884,11 @@ fn olean_fault(phase: &str) {
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
 /// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
 /// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary, or its boxed form, and leap's IR of it exists. A
-/// function their compiler made (`_lambda_N`, `_redArg`, a specialization `f._at_.g.spec_N` whatever `f` is) stock's
-/// compiler may have made and named apart. That a taken function takes what the call passes (its arity, and the
-/// ownership its parameters were inferred) rests on leap's IR of the import's declarations being stock's. Its compiler
+/// code of a declaration of that import that is not auxiliary, its reduced-arity form (`_redArg`, which both compilers
+/// make of the declaration alike) or a boxed form of either, and leap's IR of it takes what each call passes: arguments
+/// of its parameters' IR types, all of them in a full application. A function their compiler made otherwise
+/// (`_lambda_N`, `_closed_N`, a specialization `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and
+/// named apart. Which parameters are borrowed no call shows: that rests on leap's IR of the import being stock's. Its compiler
 /// data (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
 /// same: what it names of an import leap built is a declaration of that import that is not auxiliary.
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_ir: &[String], leap_built: &[String]) -> Result<(), String> {
@@ -1935,40 +1936,45 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         }
     }
     let own_ir: FxHashSet<Name> = own_ir.iter().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, f)).collect();
-    // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets), `NAME` or `NAME:N` (a full application to `N`
-    // arguments): one no import defines, of no compiled code, or of another arity.
+    // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets), `NAME` or `NAME:TYPE,…` (a full application to
+    // arguments of those IR types): one no import defines, of no compiled code, or of another interface.
     let test_call = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| {
-        let (f, n) = f.split_once(':').map_or((f.as_str(), None), |(f, n)| (f, n.parse::<usize>().ok()));
-        (crate::meta::discr::parse_name(&mut cx.e.m.st.names, f), n)
+        let (f, args) = f.split_once(':').map_or((f.as_str(), None), |(f, args)| (f, Some(args.split(',').map(str::to_owned).collect::<Vec<_>>())));
+        (crate::meta::discr::parse_name(&mut cx.e.m.st.names, f), args)
     });
-    let test_use = test_call.map(|(f, _)| f);
-    let calls: Vec<(Name, usize, bool)> = stock.ir_calls.iter().copied()
-        .chain(test_call.and_then(|(f, n)| Some((f, n?, true)))).collect();
+    let test_use = test_call.as_ref().map(|(f, _)| *f);
+    let calls: Vec<(Name, Vec<String>, bool)> = stock.ir_calls.iter().cloned()
+        .chain(test_call.and_then(|(f, args)| Some((f, args?, true)))).collect();
     for &f in stock.ir_uses.iter().chain(&test_use) {
         if own_ir.contains(&f) { continue; }
         let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, f)?;
         let meta = &cx.e.m;
         let names = &meta.st.names;
-        let Some((definer, arity)) = definer else {
+        let Some((definer, params)) = definer else {
             return Err(format!("its compiled code calls {}, which none of its imports defines", names.display(f)));
         };
         if !theirs.contains(&definer) { continue; }
-        // The declaration whose compiled code it is: itself, or the one its boxed form boxes.
-        let decl = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
+        // The declaration whose compiled code it is: itself, or the one its boxed form boxes, or reduced-arity form
+        // (`_redArg`, which leap's compiler and stock's make of the declaration alike) reduces, or that one's boxed form.
+        let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { names.prefix(n) } else { n };
+        let decl = strip(strip(f, "_boxed"), "_redArg");
         let of_declaration = !super::equiv::auxiliary(names, decl)
             && meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer);
         if !of_declaration {
             return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
                 names.display(f), names.display(definer)));
         }
-        let Some(arity) = arity else {
+        let Some(params) = params else {
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code",
                 names.display(f), names.display(definer)));
         };
-        // Each call passes what leap's function takes: all its arguments in a full application, fewer in a partial one.
-        if let Some(&(_, n, full)) = calls.iter().find(|&&(g, n, full)| g == f && if full { n != arity } else { n >= arity }) {
-            return Err(format!("its compiled code applies {} to {n} arguments{}, which leap's build of {} takes {arity}",
-                names.display(f), if full { "" } else { " in part" }, names.display(definer)));
+        // Each call passes what leap's function takes: arguments of its parameters' IR types, all of them in a full
+        // application, fewer in a partial one. Which parameters are borrowed the call does not show: that leap's are
+        // stock's rests on leap's IR of the import being stock's.
+        let fits = |args: &[String], full: bool| if full { args == params.as_slice() } else { args.len() < params.len() && args == &params[..args.len()] };
+        if let Some((_, args, full)) = calls.iter().find(|(g, args, full)| *g == f && !fits(args, *full)) {
+            return Err(format!("its compiled code applies {} to ({}){}, which leap's build of {} takes ({})",
+                names.display(f), args.join(", "), if *full { "" } else { " in part" }, names.display(definer), params.join(", ")));
         }
     }
     // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,

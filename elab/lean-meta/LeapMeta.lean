@@ -4328,21 +4328,32 @@ def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
 
 /-- The calls the IR declaration `d` makes: each function its body applies in full (`fap`, `true`) or in part (`pap`),
-with the number of arguments. -/
-partial def irCalls (d : IR.Decl) : Array (Name × Nat × Bool) :=
+with the IR type of each argument as `IRType.toString` writes it (`◾` for an irrelevant one), from the types the
+declaration gives its parameters, variables and join points' parameters. -/
+partial def irCalls (d : IR.Decl) : Array (Name × Array String × Bool) :=
   match d with
-  | .fdecl (body := b) .. => go b #[]
+  | .fdecl (xs := xs) (body := b) .. => go (params {} xs) b #[]
   | .extern .. => #[]
 where
-  go : IR.FnBody → Array (Name × Nat × Bool) → Array (Name × Nat × Bool)
-    | .vdecl _ _ (.fap c ys) b, acc => go b (acc.push (c, ys.size, true))
-    | .vdecl _ _ (.pap c ys) b, acc => go b (acc.push (c, ys.size, false))
-    | .jdecl _ _ v b, acc => go b (go v acc)
-    | .case _ _ _ alts, acc => alts.foldl (fun acc alt => go alt.body acc) acc
-    | b, acc => if b.isTerminal then acc else go b.body acc
+  params (types : Std.HashMap IR.VarId IR.IRType) (ps : Array IR.Param) : Std.HashMap IR.VarId IR.IRType :=
+    ps.foldl (fun t p => t.insert p.x p.ty) types
+  arg (types : Std.HashMap IR.VarId IR.IRType) : IR.Arg → String
+    | .var x => (types.get? x).map toString |>.getD "?"
+    | .erased => "◾"
+  go (types : Std.HashMap IR.VarId IR.IRType) : IR.FnBody → Array (Name × Array String × Bool) → Array (Name × Array String × Bool)
+    | .vdecl x ty e b, acc =>
+      let acc := match e with
+        | .fap c ys => acc.push (c, ys.map (arg types), true)
+        | .pap c ys => acc.push (c, ys.map (arg types), false)
+        | _ => acc
+      go (types.insert x ty) b acc
+    | .jdecl _ ys v b, acc => go types b (go (params types ys) v acc)
+    | .case _ _ _ alts, acc => alts.foldl (fun acc alt => go types alt.body acc) acc
+    | b, acc => if b.isTerminal then acc else go types b.body acc
 
-/-- The number of parameters of the IR declaration `d`. -/
-def irDeclArity (d : IR.Decl) : Nat := d.params.size
+/-- The IR types of the parameters of the IR declaration `d`, as `IRType.toString` writes them (as [`irCalls`] writes an
+argument's). -/
+def irDeclParams (d : IR.Decl) : Array String := d.params.map (toString ·.ty)
 
 /-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
 partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody

@@ -5,14 +5,15 @@
 #   convert     bench/gate/stock-olean/tiny: every module converted, stock's messages replayed; a rebuild does nothing
 #   edit        then an edit of Tiny/B.lean: it builds from source, the rest from the cache, without Lake's check
 #   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
-#   mix-undefined  a call no import defines, one of a declaration with no compiled code, and one of another arity
-#                  than leap's function (LEAP_TEST_IR_USE): refused
+#   mix-undefined  a call no import defines, one of a declaration with no compiled code, and ones of another arity
+#                  or argument type than leap's function takes (LEAP_TEST_IR_USE): refused
 #   mix-again   a second build of the mix project: nothing built or converted again
-#   dep-set     the mixing rule over a dependency package leap built (bench/gate/stock-olean/dep)
+#   dep-set     the mixing rule over a dependency package leap built (bench/gate/stock-olean/dep): calls of its
+#               declaration and its _redArg form convert
 #   mix-*       the mixing rule (bench/gate/stock-olean/mix): over a Mix.A leap built, modules that use its declarations,
-#               its boxed forms and an auxiliary theorem convert, and run; ones that call functions its compiler made
-#               (_redArg, a specialisation) or mention an auxiliary definition, its own or a module's leap built over a
-#               conversion, are refused
+#               its boxed and reduced-arity (_redArg) forms and an auxiliary theorem convert, and run; ones that call a
+#               specialisation its compiler made or mention an auxiliary definition, its own or a module's leap built over
+#               a conversion, are refused
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
 #   foreign     one .olean's header naming another Lean build, the hashes its build recorded updated to its bytes:
@@ -86,10 +87,10 @@ uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Pos u
 [ $a = 0 ] && [ $code = 0 ] && ! taken Mix.A && taken Mix.Pos && taken Mix.Thm \
   && [[ $uses == *"useScale: #[scale"* && $uses == *"bumpFns: #[bump._boxed]"* ]]
 row mix-taken $(( $? == 0 )) "exit $a, $code; Mix.A $(taken Mix.A && echo converted || echo leap-built); Mix.Pos $(state Mix.Pos), calling ${uses//$'\n'/; }; Mix.Thm $(state Mix.Thm)"
-grep -q "27, \[2, 3\], 5, \[8, 7\]" "$out/mix.log" && ! taken Mix.Run
+grep -q "27, \[2, 3\], 5, \[8, 7\], 4" "$out/mix.log" && ! taken Mix.Run
 row mix-run $(( $? == 0 )) "Mix.Run $(state Mix.Run); $(grep -h 'info: Mix/Run' "$out/mix.log" | head -1)"
-refused_for Mix.Red "leap's compiler made in Mix.A"
-row mix-made $(( $? == 0 )) "Mix.Red $(state Mix.Red)"
+taken Mix.Red
+row mix-redarg $(( $? == 0 )) "Mix.Red $(state Mix.Red)"
 refused_for Mix.Spec "leap's compiler made in Mix.A"
 row mix-specialised $(( $? == 0 )) "Mix.Spec $(state Mix.Spec)"
 refused_for Mix.Q "auxiliary definition of Mix.A" && refused_for Mix.R "auxiliary definition of Mix.Q"
@@ -97,7 +98,7 @@ row mix-chain $(( $? == 0 )) "Mix.Q $(state Mix.Q); Mix.R $(state Mix.R)"
 
 # Calls the fixture cannot write (LEAP_TEST_IR_USE adds one to each converted module's compiled code): of a function no
 # import defines, and of Mix.A's theorem scale_zero, which has no compiled code. Mix.Pos is refused for each.
-for use in Mix.nowhere scale_zero scale:5; do
+for use in Mix.nowhere scale_zero scale:obj,obj,obj,obj,obj lenA._redArg:u8; do
   cp -r "$w/mix-base" "$w/mix-$use"
   HOME_NAME=mix-$use build "mix-$use-a" "$w/mix-$use" --no-olean Mix.A
   LEAP_TEST_IR_USE=$use HOME_NAME=mix-$use build "mix-$use" "$w/mix-$use"
@@ -105,8 +106,9 @@ for use in Mix.nowhere scale_zero scale:5; do
 done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
   && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
-  && grep -q "applies scale to 5 arguments, which leap's build of Mix.A takes 2" "$out/mix-scale:5.why"
-row mix-undefined $(( $? == 0 )) "$(sed 's/.*not used: //' "$out/mix-Mix.nowhere.why"); $(sed 's/.*not used: //' "$out/mix-scale_zero.why"); $(sed 's/.*not used: //' "$out/mix-scale:5.why")"
+  && grep -q "applies scale to (obj, obj, obj, obj, obj), which leap's build of Mix.A takes (" "$out/mix-scale:obj,obj,obj,obj,obj.why" \
+  && grep -q "applies lenA._redArg to (u8), which leap's build of Mix.A takes (" "$out/mix-lenA._redArg:u8.why"
+row mix-undefined $(( $? == 0 )) "$(for u in Mix.nowhere scale_zero scale:obj,obj,obj,obj,obj lenA._redArg:u8; do sed 's/.*not used: //' "$out/mix-$u.why"; done | tr '\n' ';')"
 
 # A second build of the mix project, with the same cache: nothing is built or converted again.
 HOME_NAME=mix build mix-again "$w/mix"; again=$?
@@ -123,9 +125,8 @@ HOME_NAME=dep build dep-base "$w/dep/top" --no-olean Base; a=$?
 HOME_NAME=dep build dep "$w/dep/top"; code=$?
 drow() { cat "$w/dep/top"/.lake/leap/*/status.jsonl 2>/dev/null | grep -h "\"module\":\"$1\""; }
 dwhy() { grep -h "$1: its stock .olean is not used" "$w/dep/top"/.lake/leap/*.log 2>/dev/null | head -1; }
-[ $a = 0 ] && [ $code = 0 ] && [[ $(drow Base) != *'"olean":true'* && $(drow Top.Ok) == *'"olean":true'* ]] \
-  && [[ $(dwhy Top.Red) == *"leap's compiler made in Base"* ]]
-row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)"
+[ $a = 0 ] && [ $code = 0 ] && [[ $(drow Base) != *'"olean":true'* && $(drow Top.Ok) == *'"olean":true'* && $(drow Top.Red) == *'"olean":true'* ]]
+row dep-set $(( $? == 0 )) "exit $a, $code; Base $([[ $(drow Base) == *'"olean":true'* ]] && echo converted || echo leap-built); Top.Ok $([[ $(drow Top.Ok) == *'"olean":true'* ]] && echo converted || echo built); Top.Red $([[ $(drow Top.Red) == *'"olean":true'* ]] && echo converted || echo "built: $(dwhy Top.Red | sed 's/.*not used: //' | cut -c1-120)")"
 
 # `--no-olean` over the conversions the cache kept: every module built by leap, none taken from the cache.
 HOME_NAME=convert build no-olean "$w/convert" --no-olean; code=$?

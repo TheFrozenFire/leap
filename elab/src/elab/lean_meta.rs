@@ -3090,8 +3090,9 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
-/// import whose compiled code it is and the arity of the module's environment's IR of it; none when no import has it.
-pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, Option<usize>)>, String> {
+/// import whose compiled code it is and its parameters' IR types in the module's environment's IR of it; none when no
+/// import has it.
+pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, Option<Vec<String>>)>, String> {
     let module = e.module;
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
