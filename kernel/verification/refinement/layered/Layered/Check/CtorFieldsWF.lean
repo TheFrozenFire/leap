@@ -1286,6 +1286,34 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
         hΓ hctx' hsubEq' hloc (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid)
         hfm' hpush
 
+
+/-- `idxArgs_of_piApps` for an inductive's parameter and index telescopes read in a context `CtxEquiv` to the
+constructor's context `ΓI`, with level and length counts given by equations: arguments equal to the
+parameter variables and then to `tgt` make `tgt` well-formed target indices. -/
+theorem idxWF_of_piApps {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ι : IndSig} (I : Inductive ζ ι)
+    (s : Fin ι.nsorts) {nf : Nat} (ΓI : Metalean.Ctx ζ ι.nlevels 0 (ι.nparams + nf))
+    (tgt : Fin (ι.nindices s) → Expr ζ ι.nlevels (ι.nparams + nf))
+    {Q₁ Q₂ : Level ι.nlevels → Prop} (hPI : TeleWF E Q₁ .nil I.params) (hXI : TeleWF E Q₂ I.params (I.indices s))
+    {ℓ n : Nat} (hℓ : ι.nlevels = ℓ) (hn : ι.nparams + nf = n)
+    (Γ : Metalean.Ctx ζ ℓ 0 n) (hΓ : E[Γ] ⊢ ok) (hΓI : CtxEquiv E Γ (ctxRecast hℓ hn ΓI))
+    {H : Expr ζ ℓ n} {l : Level ℓ}
+    (hH : E[Γ] ⊢ H ≡ (Metalean.Ctx.pi (.sort l) (ctxRecast hℓ rfl (I.params ++ I.indices s))).subst Fin.elim0 typ)
+    {xs₁ xs₂ : List (Expr ζ ℓ n)} {R : Expr ζ ℓ n} (hpa : PiApps E Γ H (xs₁ ++ xs₂) R)
+    (h₁ : xs₁.length = ι.nparams) (h₂ : xs₂.length = ι.nindices s)
+    (hvars : ∀ (j : Nat) (hj : j < xs₁.length) (hjn : j < n), ∃ T, E[Γ] ⊢ xs₁[j] ≡ .var ⟨j, hjn⟩ : T)
+    (hys : ∀ (i : Fin (ι.nindices s)) (hi : i.val < xs₂.length),
+      ∃ T, E[Γ] ⊢ xs₂[i.val] ≡ exprRecast hℓ hn (tgt i) : T) :
+    I.IdxWF E ΓI s Level.param (fun p => .var ⟨p.val, by omega⟩) tgt := by
+  subst hℓ hn
+  have hargs := idxArgs_of_piApps hE hΓ (H := H) I.params (I.indices s) (.sort l) hPI hXI hH hpa h₁ h₂
+    (by omega) hvars tgt hys
+  intro i
+  have h := ctxEquiv_toRight hΓI (hargs i)
+  simp only [Inductive.indexType, Metalean.Ctx.proj_eq_entry, Expr.instL_param]
+  exact h
+
+#print axioms idxWF_of_piApps
+
 #print axioms ctorRigid_walk
 
 #print axioms ordinaryField_step
