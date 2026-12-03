@@ -280,4 +280,49 @@ theorem general_line_accepted {inp inp' : parse.Input} {doc doc' : json.Document
 #print axioms commit_accepted
 #print axioms general_line_accepted
 
+/-- An accepted `commit_term` (`parse.rs:681-694`): a name, universe or expression record is built in place;
+any other record is handed on unchanged. -/
+theorem commit_term_accepted {self self1 : parse.Input} {record : ingest.Record} {o : Option json.Value}
+    (h : parse.Input.commit_term self record = Result.ok (.Ok o, self1)) :
+    (∃ id pre part, record = .Name id pre part ∧ o = none ∧
+      parse.Input.name_record self id pre part = Result.ok (.Ok (), self1)) ∨
+    (∃ id lv, record = .Level id lv ∧ o = none ∧ parse.Input.level_record self id lv = Result.ok (.Ok (), self1)) ∨
+    (∃ id ex, record = .Expr id ex ∧ o = none ∧ parse.Input.expr_record self id ex = Result.ok (.Ok (), self1)) ∨
+    (∃ v, record = .Other v ∧ o = some v ∧ self1 = self) := by
+  unfold parse.Input.commit_term at h
+  cases record with
+  | Name id pre part =>
+    obtain ⟨⟨r, s1⟩, h1, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u =>
+      obtain ⟨ho, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases ho
+      exact .inl ⟨id, pre, part, rfl, rfl, h1⟩
+  | Level id lv =>
+    obtain ⟨⟨r, s1⟩, h1, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u =>
+      obtain ⟨ho, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases ho
+      exact .inr (.inl ⟨id, lv, rfl, rfl, h1⟩)
+  | Expr id ex =>
+    obtain ⟨⟨r, s1⟩, h1, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u =>
+      obtain ⟨ho, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases ho
+      exact .inr (.inr (.inl ⟨id, ex, rfl, rfl, h1⟩))
+  | Other v =>
+    obtain ⟨ho, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases ho
+    exact .inr (.inr (.inr ⟨v, rfl, rfl, rfl⟩))
+
+#print axioms commit_term_accepted
+
 end Layered.Check
