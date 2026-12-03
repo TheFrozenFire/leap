@@ -91,6 +91,8 @@ impl Image {
         Ok(Image { parts })
     }
 
+    /// The number of its parts.
+    pub fn parts(&self) -> usize { self.parts.len() }
     /// The root object of part `i`, where it now is, borrowed while the image lives.
     pub fn root(&self, i: usize) -> crate::obj::Ref<'_> {
         let root = self.parts[i].root;

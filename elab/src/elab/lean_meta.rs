@@ -3063,8 +3063,8 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
     let olean: &'static Image = read(&files.olean)?.into_immortal();
-    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
-    let ir_root = match ir {
+    let ir_image: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
+    let ir_root = match ir_image {
         Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
     };
@@ -3085,7 +3085,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let (ir_exts, ir_decls) = ir_summary(ir_root.0);
     let entries = compact_entries(rt, name, entries_root.0)?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.0)?;
-    Ok((stock, ExportedRegions { entries, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
+    Ok((stock, ExportedRegions { entries, ir, ir_exts, ir_decls }, StockImages { olean, parts: n, ir: ir_image }))
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
@@ -3114,9 +3114,20 @@ pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles) -> Result<Fx
 pub struct StockImages {
     olean: &'static lean_rt::verified::Image,
     parts: usize,
+    /// Its IR's image, of its `.ir` files; none when its `.olean`'s private part holds its IR.
+    ir: Option<&'static lean_rt::verified::Image>,
 }
 
 impl StockImages {
+    /// The functions of the module's own compiled code (its IR declarations' names).
+    pub fn own_ir<C: Core>(&self, e: &mut Elab<C>) -> Result<rustc_hash::FxHashSet<crate::name::Name>, String> {
+        let ir = match self.ir {
+            Some(ir) => ir.module_data(ir.parts() - 1).map_err(|e| format!("its IR: {e}"))?,
+            None => self.olean.root(self.parts - 1).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"),
+        };
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        Ok(stock::ir_heads(&mut meta.rt, ir).map_err(|t| format!("its IR: {}", t.0))?.into_keys().collect())
+    }
     /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
     /// and whose extension entries are not ([`stock_records`]), begun as its header begins it (`begin_module`).
     pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {

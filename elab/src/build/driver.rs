@@ -1848,7 +1848,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     cx.e.new_file(name, stock.visibility["module"] == true);
     crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings)?;
     // Over its imports, as its header has them.
-    mixing(cx, &stock, &regions.ir_decls, leap_built)?;
+    mixing(cx, &stock, &images, leap_built)?;
     let records = Records::Stock(images);
     let st = &mut cx.e.m.st;
     let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
@@ -1894,7 +1894,7 @@ fn olean_fault(phase: &str) {
 /// (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
 /// same: what it names of an import leap built is a declaration of that import that is not auxiliary, or a
 /// reduced-arity or boxed form of one at stock's interface.
-fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_ir: &[String], leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
+fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, images: &crate::elab::lean_meta::StockImages, leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
     {
@@ -1937,7 +1937,7 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
             }
         }
     }
-    let own_ir: FxHashSet<Name> = own_ir.iter().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, f)).collect();
+    let own_ir = images.own_ir(&mut cx.e)?;
     let sources: FxHashMap<Name, &std::path::Path> = leap_built.iter()
         .map(|(m, file)| (crate::meta::discr::parse_name(&mut cx.e.m.st.names, m), file.as_path())).collect();
     // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets): one no import defines, or of no compiled code.
