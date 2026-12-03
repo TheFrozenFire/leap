@@ -2880,7 +2880,7 @@ axiom std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
     (std.collections.hash.map.HashMap K V S A)
 
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 2648:0-2650:1 -/
+    Source: 'src/parse.rs', lines 2654:0-2656:1 -/
 axiom parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
@@ -4523,7 +4523,7 @@ axiom core.slice.Slice.last_mut
   {T : Type _} : Slice T → Result ((Option T) × (Option T → Slice T))
 
 /-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 2564:0-2603:1 -/
+    Source: 'src/parse.rs', lines 2570:0-2609:1 -/
 axiom parse.claim_range
   :
   Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
