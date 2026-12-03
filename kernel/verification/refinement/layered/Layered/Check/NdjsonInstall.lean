@@ -387,4 +387,42 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
 
 #print axioms install_depClosed
 
+/-- A constant record keeps the dependency table in use closed and marks nothing outside the input's
+expressions: its type and value are expressions of the index map, and a mutual block leaves the tables. -/
+theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {v : json.Value}
+    {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
+    (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp) (hdc : DepClosed inp)
+    (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (h : ConstantArm inp inp' v) :
+    DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) := by
+  have dec : ∀ {w : json.Value} {e : U32}, parse.Input.expr inp w = Result.ok (.Ok e) →
+      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) e raw := fun hw => by
+    obtain ⟨raw, hr, -⟩ := expr_ok hT hw
+    exact ⟨raw, hr⟩
+  rcases h with ⟨d, value, thm, ⟨kind, d0, hb, hcases⟩, hdecl⟩ | ⟨d, all, safety, -, hcm⟩
+  · unfold parse.Input.declaration at hdecl
+    obtain ⟨-, -, -, ⟨w, hw⟩, -, -⟩ := base_decl_ok hb
+    have hty0 := dec hw
+    have hcore : (∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw) ∧
+        ∀ x, value = some x → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) x raw := by
+      rcases hcases with ⟨-, rfl, rfl⟩ | ⟨e, hints, x, wa, wb, -, rfl, -, hwb, -, -, u, p, rfl⟩ |
+        ⟨-, rfl, x, w', rfl, hw'⟩
+      · exact ⟨hty0, fun _ h => by cases h⟩
+      · exact ⟨hty0, fun y hy => by cases hy; exact dec hwb⟩
+      · exact ⟨hty0, fun y hy => by cases hy; exact dec hw'⟩
+    exact install_depClosed hbv hok hlw hinst hE.table hdc hdefer hjobs hok.terms.nodesWF
+      (ArenaExtends.refl _) hcore.1 hcore.2 hdecl
+  · obtain ⟨defs, -, -, -, -, hcl⟩ := clique_member_ok hcm
+    rcases hcl with ⟨cl, -, rfl⟩ | ⟨sf, -, hmb⟩
+    · exact ⟨hdc.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun hm u hu => hm u hu⟩
+    · have hdc0 : DepClosed { inp with clique := none } := hdc.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      have hfr := mutual_definition_block_frame (inp := { inp with clique := none }) hok hE hmb
+      refine ⟨mutual_definition_block_depClosed (inp := { inp with clique := none }) hok hE hdc0 hmb,
+        fun hm u hu => hm u ?_⟩
+      rw [hfr] at hu
+      exact hu
+
+#print axioms constantArm_depClosed
+
 end Layered.Check
