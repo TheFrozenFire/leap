@@ -123,12 +123,20 @@ run() {
       [ -z "$head" ] || git -C "$tree" merge-base --is-ancestor "${SHA[$t]}" "$head" || head=
     done
   fi
+  # A combination whose artifact toolchain set (leapmeta-key.py; land publishes each candidate's own) is not in the
+  # shared data would fail the CI's language-server check for want of it: its halves run instead.
+  local why=
+  [ -n "$head" ] || why="could not merge these candidates onto main at ${base:0:12}"
+  if [ -n "$head" ] && [ "$n" != 1 ] &&
+      [ ! -s "$HOME/code/leap-scratch/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head")/format" ]; then
+    head= why="has no artifact toolchain set for these candidates together"
+  fi
   if [ -n "$head" ]; then
     GATE_SLOT=$slot GATE_ASKED=$asked GATE_STARTED=$(date +%s) bash "$(git -C "$tree" rev-parse --show-toplevel)/bench/gate/gate.sh" "$head" "$dir" \
       > "$dir.log" 2>&1 || status=$?
   else
     status=1
-    printf 'gate FAILS: the merge queue batch %s could not merge these candidates onto main at %s\n' "$batch" "${base:0:12}" > "$dir/verdict.txt"
+    printf 'gate FAILS: the merge queue batch %s %s\n' "$batch" "$why" > "$dir/verdict.txt"
   fi
   printf 'batch %s: %s candidates (%s)\n' "$batch" "$n" "$(for t in "$@"; do echo "${SHA[$t]:0:12}"; done | paste -sd' ')" >> "$dir/verdict.txt"
   jq -nc --arg dir "$dir" --arg head "$head" --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" \

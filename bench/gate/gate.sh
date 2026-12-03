@@ -25,8 +25,12 @@ echo "$sha" > "$out/revision"
 asked=$GATE_ASKED started=$GATE_STARTED
 tree=$(mktemp -d /tmp/gate.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
-trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
+trap '(source "$tree/bench/remote/lib.sh" 2> /dev/null && shared_unpin) || true; git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 cd "$tree"
+# One generation of the shared data for every shard (each remote-run would otherwise pin the newest one when it leases,
+# and a publication while shards wait for VMs would mix two in one verdict), pinned for this process.
+export REMOTE_SHARED_GENERATION
+REMOTE_SHARED_GENERATION=$(source bench/remote/lib.sh && shared_pin > /dev/null && echo "$SHARED_PINNED")
 shard() {
   local name=$1 t=$SECONDS status=0
   shift
