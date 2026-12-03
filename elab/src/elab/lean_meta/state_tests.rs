@@ -225,8 +225,8 @@ fn check_binding_context() {
     let left_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     let right_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let moved = FxHashMap::default();
-    assert_eq!(to_expr_moved(rt, left_ctx, right.borrow().raw(), &moved).unwrap(), to_expr(&mut rt.host, left.borrow()).unwrap());
-    assert_eq!(to_expr_moved(rt, right_ctx, left.borrow().raw(), &moved).unwrap(), to_expr(&mut rt.host, right.borrow()).unwrap());
+    assert_eq!(to_expr_moved(rt, left_ctx, right.borrow(), &moved).unwrap(), to_expr(&mut rt.host, left.borrow()).unwrap());
+    assert_eq!(to_expr_moved(rt, right_ctx, left.borrow(), &moved).unwrap(), to_expr(&mut rt.host, right.borrow()).unwrap());
     // Each context names its own declaration.
     to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
@@ -348,7 +348,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let id = rt.host.hs.lmvar_name[&native_id];
             let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
             unsafe {
-                assert_eq!(meta_depth(ctx, mctx::DEPTH).unwrap(), 1);
+                assert_eq!(meta_depth(Ref::from_raw(ctx).cast::<lean::MetavarContext>().depth()).unwrap(), 1);
                 assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
                 assert_eq!(unbx(ctor_get(level_decl, 0)), index);
                 assert_eq!(unbx(ctor_get(expr_decl, 6)), index);
