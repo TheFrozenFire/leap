@@ -14,6 +14,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical Metalean
+open Leap.Refinement.Models
 
 namespace Layered.Check
 
@@ -393,6 +394,7 @@ theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena le
       nodesWF := h.terms.nodesWF
       metasWF := h.terms.metasWF
       len := h.terms.len
+      nodesBound := h.terms.nodesBound
       decodes := h.terms.decodes
       exact := h.terms.exact
       poly := fun e m raw hm hr hp =>
@@ -938,15 +940,12 @@ theorem identity_loop_ok (params args : Slice U32) :
           · cases Result.ok_injective hs1; cases Result.ok_injective hsm
           · rename_i heq
             have hnm : nm = i6 := UScalar.eq_of_val_eq (by simpa using heq)
-            obtain ⟨i7, hi7, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1
             have hsm' := Result.ok_injective hsm
             simp only [Sum.inr.injEq, Prod.mk.injEq] at hsm'
             obtain ⟨rfl, rfl⟩ := hsm'
-            have hv7 : i7.val = i.val + 1 := by
-              have := UScalar.add_equiv i 1#usize
-              rw [hi7] at this
-              exact this.2.1
+            have hv7 := usize_wrapping_succ_val i hilt
+              args.property
             by_cases hki : k = i.val
             · subst hki
               have hplt : i.val < params.val.length := (List.getElem?_eq_some_iff.mp hget6).1
@@ -954,7 +953,7 @@ theorem identity_loop_ok (params args : Slice U32) :
               rw [List.getElem?_eq_getElem hilt] at hget2
               rw [List.getElem?_eq_getElem hplt] at hget6
               rw [Option.some.inj hget2, hcell, Option.some.inj hget6, hnm]
-            · exact ih source i7 h hw k (by omega) hk
+            · exact ih source _ h hw k (by omega) hk
         | _ => cases Result.ok_injective hs1; cases Result.ok_injective hsm
   · rename_i hge
     have : ¬ i.val < params.val.length := by simpa [Slice.len] using hge
@@ -1001,7 +1000,7 @@ theorem identity_loop_cells (params args : Slice U32) :
     cases Option.some.inj hget2
     simp only [lift, bind_ok] at h
     obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
-    have hlen := arena_len_spec hi4
+    have hlen := arena_len_spec hw hi4
     obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
     have hsm' : ∃ i7 : Usize, sm = .inr (source, i7) ∧ i7.val = i.val + 1 := by
       split at hsm
@@ -1021,13 +1020,10 @@ theorem identity_loop_cells (params args : Slice U32) :
         rw [List.getElem?_eq_getElem hlt'] at hget6
         cases Option.some.inj hget6
         simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hs1
-        obtain ⟨i7, hi7, hs1⟩ := bind_eq_ok hs1
         cases Result.ok_injective hs1
         cases Result.ok_injective hsm
-        refine ⟨i7, rfl, ?_⟩
-        have := UScalar.add_equiv i 1#usize
-        rw [hi7] at this
-        exact this.2.1
+        exact ⟨_, rfl, usize_wrapping_succ_val i hlt'
+          params.property⟩
     obtain ⟨i7, rfl, hv7⟩ := hsm'
     simp only at h
     exact ih source i7 r h hw (fun k hk hlt => hcell k (by omega) hlt)
@@ -1326,7 +1322,6 @@ theorem abstract_range_go_scope (p : U32 × U32) :
         dsimp only at h
         split at h
         · obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨⟨r, t1⟩, hnode, h⟩ := bind_eq_ok h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h

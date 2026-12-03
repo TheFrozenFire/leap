@@ -17,6 +17,7 @@ Provides all `Inv` preservation lemmas and helper specifications needed by Batch
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Levels Leap.Refinement.Terms
+open Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -220,7 +221,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := by cases hinv.clearable; constructor <;> assumption
+      clearable := hinv.clearable.set_val
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setDomain hget hdomSlot ha hD hsc hu hev
       valsRead := fun u sl hgetU => by
@@ -495,6 +496,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
       ReadsVal (EngineRd en') v (.rigidVar lv.val D) ∧
       G'.handles.val v = G.handles.val ty := by
   unfold nbe.Engine.fresh at h
+  obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
   obtain ⟨⟨p, t⟩, hprobe, h⟩ := bind_eq_ok h
   have htCl : TableClearable t := hinv.clearable.vars.probe hprobe
@@ -569,7 +571,11 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
       cases hinv.clearable; constructor <;> assumption
     have hcl1' := hcl1 hclMid
     have hcl' : StoreClearable en'.s := by
-      have hvars : TableClearable t1 := TableClearable.insert_at ht1
+      obtain ⟨old, vacant, empty⟩ := probe_vacant hprobe
+      have hvarsEq : e1.s.vars = t := congrArg (fun x : nbe.Engine => x.s.vars) he1
+      rw [hvarsEq] at ht1
+      have hvars : TableClearable t1 := htCl.insert_at vacant empty
+        (pack_ne_empty_right hkey (val_read_lt_max hinv.clearable hD)) ht1
       cases hcl1'; constructor <;> assumption
     let G' := G.withVal v1 (G.handles.val ty)
     have hg : GhostExtends G G' (EngineRd en) :=
@@ -717,13 +723,10 @@ theorem under_spec {T T2 : Type}
   obtain ⟨d2, hd2, h⟩ := bind_eq_ok h
   obtain ⟨G1, hp1, hxRead, hGx⟩ := Inv.of_fresh hinv hD hfr
   have hd1Val : d1.val = en.d.val + 1 := by
-    have hadd : UScalar.add self1.d 1#u32 = ok d1 := hd1
-    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-    split at hadd
-    · cases Result.ok_injective hadd
-      change self1.d.val + 1 = en.d.val + 1
-      rw [hp1.sameD]
-    · simp at hadd
+    rw [← Result.ok_injective hd1]
+    change (self1.d.wrapping_add 1#u32).val = _
+    rw [hp1.sameD]
+    exact u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr)
   have hinv1d : Inv W G1 Δ { self1 with d := d1 } :=
     { world := hp1.inv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hp1.inv.levels
@@ -744,15 +747,14 @@ theorem under_spec {T T2 : Type}
       extra := hp1.inv.extra.mono (.refl _) (.refl _ _) }
   refine ⟨G1, self1, x, d1, r0, self2, hp1, hxRead, hGx, hd1Val, hinv1d, hcall, fun G2 hp2 => ?_⟩
   have hd2Eq : d2 = en.d := by
-    have hsub : self2.d - 1#u32 = ok d2 := hd2
     have hsd : self2.d = d1 := hp2.sameD
     have hge1 : (1#u32 : U32).val ≤ self2.d.val := by
       change 1 ≤ self2.d.val; rw [hsd, hd1Val]; omega
-    have hsp := UScalar.sub_spec (x := self2.d) (y := 1#u32) hge1
-    rw [hsub, WP.spec_ok] at hsp
+    rw [← Result.ok_injective hd2]
     apply UScalar.eq_of_val_eq
-    have hsubVal : d2.val = self2.d.val - 1 := hsp.1
-    rw [hsd, hd1Val] at hsubVal
+    change (UScalar.wrapping_sub self2.d 1#u32).val = en.d.val
+    rw [uscalar_wrapping_sub_val _ _ hge1, hsd, hd1Val]
+    change en.d.val + 1 - 1 = en.d.val
     omega
   have hp2Full : EnginePost W G Δ en { self2 with d := d2 } G2 := by
     have hinv2d : Inv W G2 Δ { self2 with d := d2 } :=
@@ -1246,8 +1248,20 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
           · obtain ⟨n0, ls0, d0, sb0, hk0, hne0, hd0, hsb0, hpar0, hls0⟩ := hinv.cache.substIds k s0 hold
             exact ⟨n0, ls0, d0, sb0, hk0, hne0, hd0, hx.substs _ _ hsb0, hpar0, hls0⟩
         have hcl1 : StoreClearable en1.s := by
-          have hts : TableClearable tSub := hinv.clearable.subst_ids.insert htSub
-          cases hinv.clearable; constructor <;> assumption
+          have envBound : v1.val.length ≤ U32.max := by
+            rw [hv1Val, List.length_append, List.length_singleton, ← hi2Props.1]
+            exact Nat.succ_le_of_lt (nbe_id_spec hi2).2
+          have substBound : v3.val.length ≤ U32.max := by
+            rw [hv3Val, List.length_append, List.length_singleton, ← hs1Props.1]
+            exact Nat.succ_le_of_lt (nbe_id_spec hs1).2
+          exact { hinv.clearable with
+            subst_ids := hinv.clearable.subst_ids.insert (pack_ne_empty_right hkey
+              (list_read_lt_max hinv.clearable hl)) htSub
+            envsBound := envBound
+            substsBound := substBound
+            initialized := fun hs => ⟨(hinv.clearable.initialized hs).1, by
+              change v1.val ≠ []
+              simp [hv1Val]⟩ }
         have hc' : CacheOK W G' (EngineRd en1) :=
           hinv.cache.of_growth hx hg rfl
             (same_vals_whnf hinv.cache hx hg rfl)
@@ -1405,11 +1419,12 @@ private theorem arena_try_get_of_cell {α : Type} {a : verified_arena.Arena α} 
     · cases hc
   · cases hc
 
-private theorem usize_zero_add_one : (0#usize : Usize) + 1#usize = ok 1#usize := by
-  change UScalar.add 0#usize 1#usize = ok 1#usize
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt
-  rw [dite_eq_left (by scalar_tac)]
-  rfl
+private theorem usize_zero_add_one : Usize.wrapping_add 0#usize 1#usize = 1#usize := by
+  apply UScalar.eq_of_val_eq
+  have fits : 1 ≤ Usize.max := by
+    rcases System.Platform.numBits_eq with hbits | hbits <;>
+      simp [Usize.max, Usize.numBits, hbits]
+  exact usize_wrapping_succ_val 0#usize (len := 1) (by decide) fits
 
 private theorem zeroPoly_len : alloc.vec.Vec.len zeroPoly = 1#usize :=
   UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, zeroPoly_val])
@@ -1462,15 +1477,15 @@ private theorem merge_zeroPoly :
     let (o, lhs1) ← verified_universe.insert zeroPoly m
     match o with
     | some _ => do
-      let index1 ← (0#usize : Usize) + 1#usize
+      let index1 ← lift (Usize.wrapping_add 0#usize 1#usize)
       verified_universe.merge_loop (alloc.vec.Vec.deref zeroPoly) lhs1 index1
     | none => ok (none, lhs1)
   else ok (some (), zeroPoly)) = ok (some (), zeroPoly)
   rw [zeroPoly_deref_len, ite_eq_left hlt0, zeroPoly_deref_idx0, bind_ok, hins, bind_ok]
   change (do
-    let index1 ← (0#usize : Usize) + 1#usize
+    let index1 ← lift (Usize.wrapping_add 0#usize 1#usize)
     verified_universe.merge_loop (alloc.vec.Vec.deref zeroPoly) zeroPoly index1) = ok (some (), zeroPoly)
-  rw [usize_zero_add_one, bind_ok]
+  rw [usize_zero_add_one, lift, bind_ok]
   rw [verified_universe.merge_loop.eq_def]
   simp [zeroPoly_deref_len]
 
@@ -1491,16 +1506,16 @@ private theorem classify_zeroPoly :
       if offset > 0#u32 then ok (Sum.inl ())
       else do
         let variable1 ← if core.option.Option.is_some key = true then ok key else ok none
-        let index1 ← (0#usize : Usize) + 1#usize
+        let index1 ← lift (Usize.wrapping_add 0#usize 1#usize)
         verified_universe.classify_loop (alloc.vec.Vec.deref zeroPoly) variable1 index1
     else ok (Sum.inr none)) = ok (Sum.inr none)
     rw [zeroPoly_deref_len, ite_eq_left hlt0, zeroPoly_deref_idx0, bind_ok]
     change (if (0#u32 : U32) > 0#u32 then ok (Sum.inl ())
       else do
         let variable1 ← if core.option.Option.is_some (none : Option U32) = true then ok none else ok none
-        let index1 ← (0#usize : Usize) + 1#usize
+        let index1 ← lift (Usize.wrapping_add 0#usize 1#usize)
         verified_universe.classify_loop (alloc.vec.Vec.deref zeroPoly) variable1 index1) = ok (Sum.inr none)
-    rw [ite_eq_right (by decide), ite_eq_right (by decide), bind_ok, usize_zero_add_one, bind_ok]
+    rw [ite_eq_right (by decide), ite_eq_right (by decide), bind_ok, usize_zero_add_one, lift, bind_ok]
     exact hloop1
   unfold verified_universe.classify
   rw [hloop0, bind_ok]
@@ -1514,22 +1529,22 @@ private theorem polynomial_le_zeroPoly :
     rw [verified_level.polynomial_le.eq_def]
     simp [zeroPoly_len]
   rw [verified_level.polynomial_le.eq_def]
-  change (if (0#usize : Usize) ≥ alloc.vec.Vec.len zeroPoly then ok true
+  change (if (0#usize : Usize) = alloc.vec.Vec.len zeroPoly then ok true
     else do
       let (key, value) ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option U32 × U32)) zeroPoly 0#usize
       let head ← verified_level.has_dominator key value zeroPoly 0#usize
       if head = true then do
-        let i1 ← (0#usize : Usize) + 1#usize
+        let i1 ← lift (Usize.wrapping_add 0#usize 1#usize)
         verified_level.polynomial_le zeroPoly zeroPoly i1
       else ok false) = ok true
   rw [zeroPoly_len, ite_eq_right (by decide), zeroPoly_idx0, bind_ok]
   change (do
     let head ← verified_level.has_dominator none 0#u32 zeroPoly 0#usize
     if head = true then do
-      let i1 ← (0#usize : Usize) + 1#usize
+      let i1 ← lift (Usize.wrapping_add 0#usize 1#usize)
       verified_level.polynomial_le zeroPoly zeroPoly i1
     else ok false) = ok true
-  rw [hdom, bind_ok, ite_eq_left rfl, usize_zero_add_one, bind_ok]
+  rw [hdom, bind_ok, ite_eq_left rfl, usize_zero_add_one, lift, bind_ok]
   exact hle1
 
 private theorem normalize_of_zero {source : verified_arena.Arena level_ast.Univ}

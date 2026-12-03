@@ -69,12 +69,6 @@ private theorem free_index_lt {L : verified_arena.Arena level_ast.Univ}
   have bound : m.free.val ≤ 2 ^ 32 - 1 := U32.le_max m.free
   omega
 
-private theorem wrapping_add_u32_val (a b : U32) (fit : a.val + b.val < 2 ^ 32) :
-    (a.wrapping_add b).val = a.val + b.val := by
-  have size : UScalar.size .U32 = 2 ^ 32 := by simp [U32.size, U32.numBits]
-  rw [U32.wrapping_add_val_eq, size]
-  exact Nat.mod_eq_of_lt fit
-
 /-- `bind`'s general loop (`check.rs:289-300`): abstracts each variable in turn, last first. -/
 theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : synthetic.Context)
     (s : nbe.Store) (v : alloc.vec.Vec U32) (v1 : alloc.vec.Vec (U32 × Option U32))
@@ -339,7 +333,7 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
       rw [← e11] at hroom
       simp only [lift] at hi12
       rw [← Result.ok_injective hi12]
-      exact wrapping_add_u32_val _ _ (by change i11.val + 1 < 2 ^ 32; omega)
+      exact u32_wrapping_add_val _ _ (by change i11.val + 1 < 2 ^ 32; omega)
     split at h
     · cases Result.ok_injective h
     · rename_i hne
@@ -446,7 +440,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
             let i3 := (xs[0]'hpos).1.wrapping_add (UScalar.cast .U32 (Slice.len vars))
             have hv3 : i3.val = (xs[0]'hpos).1.val + xs.length := by
               dsimp only [i3]
-              rw [wrapping_add_u32_val, hcast]
+              rw [u32_wrapping_add_val, hcast]
               rw [hcast]
               omega
             obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1

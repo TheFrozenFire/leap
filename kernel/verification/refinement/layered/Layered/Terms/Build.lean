@@ -115,7 +115,7 @@ theorem find_hinted_found {s : scope_backend.Storage} {hash : U64} {ib : Bool}
 
 theorem next_index_some {len : Usize} {v : U32}
     (h : scope_backend.next_index len = ok (some v)) :
-    v.val = len.val ∧ len.val < Usize.max := by
+    v.val = len.val ∧ len.val < Usize.max ∧ len.val < U32.max := by
   unfold scope_backend.next_index at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec len
@@ -148,7 +148,7 @@ theorem next_index_some {len : Usize} {v : U32}
           simp [he] at hne
         have hcast : (UScalar.cast .Usize core.num.U32.MAX).val ≤ Usize.max := by scalar_tac
         rw [U32.cast_Usize_val_eq, hmax] at hcast
-        exact ⟨hval, by omega⟩
+        exact ⟨hval, by omega, by omega⟩
       · cases hsp.2 (by omega)
     · cases Result.ok_injective h
 
@@ -231,7 +231,7 @@ theorem free_variable_spec {s s' : scope_backend.Storage} {var i : U32}
         obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
         obtain ⟨c, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨hidx, hroom⟩ := next_index_some ho2
+        obtain ⟨hidx, hroom, _⟩ := next_index_some ho2
         obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen hroom ha ha1
         have hlv := arena_len_spec hwf.nodes hlen
         refine ⟨⟨hw, hw1, hl⟩, hx, ?_, hxm, fun k h1 h2 => ?_⟩
@@ -288,7 +288,7 @@ theorem storage_node_spec {s s' : scope_backend.Storage} {node : expr_ast.Node} 
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            obtain ⟨hidx, hroom⟩ := next_index_some ho
+            obtain ⟨hidx, hroom, _⟩ := next_index_some ho
             obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen hroom ha ha1
             have hlv := arena_len_spec hwf.nodes hlen
             have hnew : ∀ k, arenaLen s.nodes ≤ k → k < arenaLen a → k = val.val := fun k h1 h2 => by

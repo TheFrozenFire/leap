@@ -510,53 +510,6 @@ theorem StoreExtends.of_universes {s s' : nbe.Store} {env : env.Environment}
   substs := by rw [hsubsts]; exact fun _ _ h => h
   locals := by rw [hlocals]; exact fun _ _ h => h
 
-/-! ### 3. `list` Engine-Field Preservation Helper -/
-
-private theorem list_engine_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe.List}
-    (h : nbe.Engine.list e levels = ok (l, e')) :
-    e' = { e with s := { e.s with lists := e'.s.lists, list1 := e'.s.list1,
-                                  list2 := e'.s.list2, list_ids := e'.s.list_ids } } := by
-  unfold nbe.Engine.list at h
-  dsimp only at h
-  split at h
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-  · split at h
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      simp only [lift, bind_ok] at h
-      obtain ⟨o, _, h⟩ := bind_eq_ok h
-      cases o with
-      | some _ => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-      | none =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-    · split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨o, _, h⟩ := bind_eq_ok h
-        cases o with
-        | some _ => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-        | none =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-      · obtain ⟨o, _, h⟩ := bind_eq_ok h
-        cases o with
-        | some _ => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-        | none =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-
-/-! ### 4. `import_level`, `const_levels`, `subst_level`, `subst_list`, `never_zero` -/
-
 /-- Source-arena level agreement with `W.level`. -/
 def SourceLevelsMatch (W : World) (t : term.Terms) : Prop :=
   InMemoryArenaWF t.u.levels ∧
@@ -600,7 +553,9 @@ private theorem import_level_finish {W : World} {e e1 e' : nbe.Engine} {l r : U3
       (env := e1.env) hext2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     have heq : { e1 with s := { e1.s with u := u1, imported := t' } } =
         { e with s := { e.s with u := u1, imported := t' } } := by rw [he1Eq]
-    refine ⟨hw2, hext1.trans hext2', { hcl1 with imported := hcl1.imported.insert hins }, ?_, hread0, hmatch0, heq⟩
+    refine ⟨hw2, hext1.trans hext2',
+      { hcl1 with imported := hcl1.imported.insert (table_key_u32_live l) hins },
+      ?_, hread0, hmatch0, heq⟩
     intro k' r' hk'
     rcases table_insert_has hins hk' with ⟨rfl, rfl⟩ | hold
     · exact ⟨l, u, from_u64_u32_val l, hl, hread0, hmatch0⟩
@@ -1039,7 +994,7 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
                                      list2 := e2.s.list2, list_ids := e2.s.list_ids,
                                      const_lists := t' } } := by rw [he2Eq, he1Eq]
         refine ⟨hw2, (hext1.trans hext2).trans hext3,
-          { hcl2 with const_lists := hcl2.const_lists.insert hins },
+          { hcl2 with const_lists := hcl2.const_lists.insert (table_key_u32_live id) hins },
           himp2.mono hext3 rfl,
           hlists2.mono hext3 (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk),
           ?_, hext3.lvls hlvReads, hlvSrc.mono hext3, heq⟩
@@ -1097,6 +1052,7 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
     · simp only [hnone, ↓reduceIte] at h
       obtain ⟨key, hpack, h⟩ := bind_eq_ok h
       have hkeyVal : key.val = en.subst.val * 2 ^ 32 + l.val := pack_val hpack
+      have keyLive := pack_ne_empty hpack (subst_index_lt_max hnone)
       obtain ⟨o, hget, h⟩ := bind_eq_ok h
       cases o with
       | some rv =>
@@ -1155,7 +1111,8 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
                   change LvlEval (arenaCell u1.levels) r1 (u.under σ)
                   rw [← hfun]
                   exact hread1
-                refine ⟨hw1, hext, { hcl with subst_levels := hcl.subst_levels.insert hins }, ?_, hread1', rfl⟩
+                refine ⟨hw1, hext, { hcl with subst_levels := hcl.subst_levels.insert keyLive hins },
+                  ?_, hread1', rfl⟩
                 intro k' r' hk'
                 rcases table_insert_has hins hk' with ⟨rfl, rfl⟩ | hold
                 · exact ⟨en.subst, l, σ.subst, u, hkeyVal, hext.subst hsubR', hext.lvl hl, hread1'⟩
@@ -1176,7 +1133,8 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
                 have hread' : (EngineRd { e with s := { e.s with subst_levels := t' } }).LvlReads l (u.under σ) := by
                   have : u.under σ = u := by funext φ; simp [Lvl.under, hfId]
                   rw [this]; exact hl
-                refine ⟨hw, hext, { hcl with subst_levels := hcl.subst_levels.insert hins }, ?_, hread', rfl⟩
+                refine ⟨hw, hext, { hcl with subst_levels := hcl.subst_levels.insert keyLive hins },
+                  ?_, hread', rfl⟩
                 intro k' r' hk'
                 rcases table_insert_has hins hk' with ⟨rfl, rfl⟩ | hold
                 · exact ⟨en.subst, r', σ.subst, u, hkeyVal, hext.subst hsubR', hext.lvl hl, hread'⟩
@@ -1363,6 +1321,7 @@ theorem subst_list_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
       · simp only [hl0, ↓reduceIte] at h
         obtain ⟨key, hpack, h⟩ := bind_eq_ok h
         have hkeyVal : key.val = en.subst.val * 2 ^ 32 + l.val := pack_val hpack
+        have keyLive := pack_ne_empty_right hpack (list_read_lt_max hcl hl)
         obtain ⟨o, hget, h⟩ := bind_eq_ok h
         cases o with
         | some rv =>
@@ -1428,7 +1387,7 @@ theorem subst_list_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
                                          subst_levels := e2.s.subst_levels,
                                          subst_lists := t' } } := by rw [he2Eq, he1Eq]
             refine ⟨hw2, (hext1.trans hext2).trans hext3,
-              { hcl2 with subst_lists := hcl2.subst_lists.insert hins },
+              { hcl2 with subst_lists := hcl2.subst_lists.insert keyLive hins },
               hlists2.mono hext3 (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk),
               hsub2.mono hext3 rfl, ?_, hext3.lvls hlvReads, heq⟩
             intro k' r' hk'

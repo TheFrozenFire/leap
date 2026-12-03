@@ -62,6 +62,18 @@ structure StoreClearable (s : nbe.Store) : Prop where
   substsBound : s.substs.val.length ≤ U32.max
   initialized : s.spines.val ≠ [] → s.vals.val ≠ [] ∧ s.envs.val ≠ []
 
+theorem StoreClearable.set_val {s : nbe.Store} {i : Usize} {slot : nbe.Slot}
+    (h : StoreClearable s) : StoreClearable { s with vals := s.vals.set i slot } :=
+  { h with
+    valsBound := by simpa [alloc.vec.Vec.set_val_eq] using h.valsBound
+    initialized := fun hs => by
+      obtain ⟨nonempty, envs⟩ := h.initialized hs
+      refine ⟨?_, envs⟩
+      intro empty
+      have size := congrArg List.length empty
+      simp [alloc.vec.Vec.set_val_eq] at size
+      exact nonempty size }
+
 /-- Every cache table, index, and clearable map in `s` is empty (leaving `signatures`,
 `native`, `generation`, and `list_ids` explicit). -/
 structure StoreCachesEmpty (s : nbe.Store) : Prop where

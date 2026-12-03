@@ -14,7 +14,7 @@ Proves sound specifications for two read-only `nbe.View` helpers used by Batch A
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 namespace Layered.Nbe
 
@@ -109,54 +109,20 @@ private theorem u64_count_ones_val {x : U64} {r : U32}
     exact countOnes_eq_bitsBelow 64 x.val
   · simp at h
 
-private theorem u64_shift_one_val {i : U32} {r : U64} (hi : i.val < 64)
-    (h : (1#u64 <<< i : Result U64) = ok r) :
-    r.val = 2 ^ i.val := by
-  change UScalar.shiftLeft 1#u64 i = ok r at h
-  unfold UScalar.shiftLeft at h
-  simp only [UScalarTy.U64_numBits_eq, hi, ↓reduceIte] at h
-  cases Result.ok_injective h
-  have hlt : 2 ^ i.val < 2 ^ 64 := Nat.pow_lt_pow_right (by omega) hi
+theorem u64_shift_one_val {i : U32} (hi : i.val < 64) :
+    (U64.wrapping_shl 1#u64 i).val = 2 ^ i.val := by
+  change (U64.wrapping_shl 1#u64 i).bv.toNat = _
+  rw [U64.wrapping_shl_bv_eq, Nat.mod_eq_of_lt hi]
+  change (((1#u64).bv) <<< i.val).toNat = 2 ^ i.val
+  rw [BitVec.toNat_shiftLeft]
+  have fit : 2 ^ i.val < 2 ^ 64 := Nat.pow_lt_pow_right (by omega) hi
   change (1 <<< i.val) % 2 ^ 64 = 2 ^ i.val
-  rw [Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt hlt]
-
-private theorem dense_word_ge_mask_of_isDense {fs : U32}
-    (h : isDenseFrameWord fs = true) :
-    DENSE_FRAME_MASK.val ≤ fs.val := by
-  unfold isDenseFrameWord at h
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-  have hne : (fs &&& DENSE_FRAME_MASK).val ≠ 0 := fun hz =>
-    h.2 (UScalar.eq_of_val_eq hz)
-  have htb : (fs &&& DENSE_FRAME_MASK).val.testBit 31 = true := by
-    by_contra hf
-    apply hne
-    apply Nat.eq_of_testBit_eq
-    intro k
-    rw [Nat.zero_testBit]
-    by_cases hk : k = 31
-    · subst hk; exact Bool.eq_false_iff.mpr hf
-    · change (fs.val &&& (2147483648 : Nat)).testBit k = false
-      rw [Nat.testBit_and]
-      have hdm : (2147483648 : Nat).testBit k = false := by
-        have h2 : (2147483648 : Nat) = 2 ^ 31 := by decide
-        rw [h2, Nat.testBit_two_pow, decide_eq_false (Ne.symm hk)]
-      rw [hdm, Bool.and_false]
-  change (fs.val &&& (2147483648 : Nat)).testBit 31 = true at htb
-  rw [Nat.testBit_and, Bool.and_eq_true] at htb
-  have h1 : fs.val.testBit 31 = true := htb.1
-  have hdiv : (fs.val / 2 ^ 31) % 2 = 1 := by
-    rw [Nat.testBit, Nat.shiftRight_eq_div_pow] at h1
-    simpa [Nat.and_one_is_mod] using h1
-  have hge : 2 ^ 31 ≤ fs.val := by
-    by_contra hlt
-    have h0 : fs.val / 2 ^ 31 = 0 := Nat.div_eq_of_lt (Nat.lt_of_not_ge hlt)
-    rw [h0] at hdiv; simp at hdiv
-  simpa [DENSE_FRAME_MASK] using hge
+  rw [Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt fit]
 
 private theorem dense_word_clear_mask_val {fs : U32}
     (h : isDenseFrameWord fs = true) :
     (fs &&& ~~~DENSE_FRAME_MASK).val = fs.val - DENSE_FRAME_MASK.val := by
-  have hge := dense_word_ge_mask_of_isDense h
+  have hge := dense_word_ge_mask h
   have hlt : fs.val < 2 ^ 32 := fs.hBounds
   have hsubLt : fs.val - 2 ^ 31 < 2 ^ 31 := by
     have : DENSE_FRAME_MASK.val = 2 ^ 31 := by decide
@@ -237,7 +203,7 @@ private theorem lookup_loop_spec (self : nbe.View) :
         rw [hdm] at hi2; exact (Result.ok_injective hi2).symm
       subst hi2Eq
       simp only [lift, bind_ok] at hs1
-      obtain ⟨i4, hi4, hs1⟩ := bind_eq_ok hs1
+      let i4 := U32.wrapping_add (node.frame_start &&& ~~~DENSE_FRAME_MASK) i1
       obtain ⟨v0, hv0, hs1⟩ := bind_eq_ok hs1
       cases Result.ok_injective hs1
       rcases hres_s1 with h1 | ⟨_, h1, _⟩
@@ -249,9 +215,14 @@ private theorem lookup_loop_spec (self : nbe.View) :
         · rename_i hget
           cases Result.ok_injective hv0
           rw [alloc.vec.Vec.getElem?_Nat_eq, cast_u32_usize_val] at hget
+          change self.s.frame_values.val[i4.val]? = some v at hget
           have hi4Val : i4.val = (node.frame_start &&& ~~~DENSE_FRAME_MASK).val + i1.val := by
-            have := UScalar.add_equiv (node.frame_start &&& ~~~DENSE_FRAME_MASK) i1
-            rw [hi4] at this; exact this.2.1
+            have bound := hrep.denseBound hcur hd
+            change node.frame_start.val - DENSE_FRAME_MASK.val + node.len.val < DENSE_FRAME_MASK.val at bound
+            apply u32_wrapping_add_val
+            rw [dense_word_clear_mask_val hd]
+            have half : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+            omega
           rw [hi4Val, dense_word_clear_mask_val hd] at hget
           exact .dense hcur hnf hd hlt hget
       · cases h1
@@ -271,28 +242,40 @@ private theorem lookup_loop_spec (self : nbe.View) :
           rw [alloc.vec.Vec.getElem?_Nat_eq, cast_u32_usize_val] at henGet
           have hparAt : (⟨self.s, self.env⟩ : Rd).envAt node.parent = some (Rd.EnvCore.ofNode en) := by
             simp [Rd.envAt, henGet]
-          obtain ⟨width, hwidth, hs1⟩ := bind_eq_ok hs1
+          let width := U32.wrapping_sub node.len en.len
           have hwidthVal : width.val = node.len.val - en.len.val := by
-            change UScalar.sub node.len en.len = ok width at hwidth
-            unfold UScalar.sub at hwidth
-            split at hwidth
-            · simp at hwidth
-            · cases Result.ok_injective hwidth
-              exact Nat.mod_eq_of_lt (by have := node.len.hBounds; omega)
+            apply uscalar_wrapping_sub_val
+            cases hrep with
+            | root at0 frame _ _ => rw [hcur] at at0; cases at0; exact absurd frame hnf
+            | cons at0 frame _ _ _ _ => rw [hcur] at at0; cases at0; exact absurd frame hnf
+            | dense at0 _ dense0 =>
+              rw [hcur] at at0; cases at0
+              change isDenseFrameWord node.frame_start = true at dense0
+              rw [hd] at dense0; cases dense0
+            | frame at0 _ _ _ _ _ _ _ _ _ hle64 =>
+              rw [hcur] at at0; cases at0
+              change node.len.val ≤ 64 at hle64
+              have : 64 ≤ i1.val := hge64
+              omega
+            | @chain _ _ _ _ _ _ tail w at0 _ _ _ _ _ parRep _ _ total _ _ _ =>
+              rw [hcur] at at0; cases at0
+              obtain ⟨p, read, _, len⟩ := EnvRep.node parRep
+              change (⟨self.s, self.env⟩ : Rd).envAt node.parent = some p at read
+              rw [hparAt] at read; cases read
+              change en.len.val = tail.length at len
+              change node.len.val = w + tail.length at total
+              omega
           by_cases hltw : i1 < width
-          · simp only [hltw, ↓reduceIte] at hs1
+          · dsimp only [width] at hltw
+            simp only [hltw, ↓reduceIte] at hs1
             obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1
             rcases hres_s1 with h1 | ⟨_, h1, _⟩ <;> cases h1
-          · simp only [hltw, ↓reduceIte] at hs1
-            obtain ⟨i4, hi4, hs1⟩ := bind_eq_ok hs1
-            have hi4Val : i4.val = i1.val - width.val := by
-              change UScalar.sub i1 width = ok i4 at hi4
-              unfold UScalar.sub at hi4
-              split at hi4
-              · simp at hi4
-              · cases Result.ok_injective hi4
-                exact Nat.mod_eq_of_lt (by have := i1.hBounds; omega)
+          · dsimp only [width] at hltw
+            simp only [hltw, ↓reduceIte] at hs1
+            let i4 := U32.wrapping_sub i1 width
+            have hi4Val : i4.val = i1.val - width.val :=
+              uscalar_wrapping_sub_val i1 width (Nat.not_lt.mp hltw)
             obtain ⟨node1, hnode1, hs1⟩ := bind_eq_ok hs1
             rw [alloc.vec.Vec.index_slice_index] at hnode1
             unfold alloc.vec.Vec.index_usize at hnode1
@@ -342,7 +325,8 @@ private theorem lookup_loop_spec (self : nbe.View) :
       · simp only [hge64, ↓reduceIte] at hs1
         have hi64 : i1.val < 64 := Nat.lt_of_not_ge hge64
         obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
-        have hi2Val : i2.val = 2 ^ i1.val := u64_shift_one_val hi64 hi2
+        have hi2Eq : i2 = U64.wrapping_shl 1#u64 i1 := (Result.ok_injective hi2).symm
+        have hi2Val : i2.val = 2 ^ i1.val := hi2Eq.symm ▸ u64_shift_one_val hi64
         simp only [lift, bind_ok] at hs1
         by_cases hzero : (node.presence &&& i2) = 0#u64
         · simp only [hzero, ↓reduceIte] at hs1
@@ -350,26 +334,29 @@ private theorem lookup_loop_spec (self : nbe.View) :
           cases Result.ok_injective hs1
           rcases hres_s1 with h1 | ⟨_, h1, _⟩ <;> cases h1
         · simp only [hzero, ↓reduceIte] at hs1
-          obtain ⟨i4, hi4, hs1⟩ := bind_eq_ok hs1
+          let i4 := U64.wrapping_sub (U64.wrapping_shl 1#u64 i1) 1#u64
           have hi4Val : i4.val = 2 ^ i1.val - 1 := by
-            change UScalar.sub i2 1#u64 = ok i4 at hi4
-            unfold UScalar.sub at hi4
-            split at hi4
-            · simp at hi4
-            · cases Result.ok_injective hi4
-              have hltPow : 2 ^ i1.val < 2 ^ 64 := Nat.pow_lt_pow_right (by omega) hi64
-              change (i2.val - 1) % 2 ^ 64 = 2 ^ i1.val - 1
-              rw [hi2Val, Nat.mod_eq_of_lt (by omega)]
+            have shifted := u64_shift_one_val hi64
+            have pos : 1 ≤ (U64.wrapping_shl 1#u64 i1).val := by
+              rw [shifted]
+              exact Nat.one_le_pow _ _ (by decide)
+            rw [show i4.val = (U64.wrapping_shl 1#u64 i1).val - (1#u64).val from
+              uscalar_wrapping_sub_val _ _ pos, shifted]
+            rfl
           obtain ⟨i5, hi5, hs1⟩ := bind_eq_ok hs1
           have hi5Val : i5.val = bitsBelow node.presence.val i1.val := by
             rw [u64_count_ones_val hi5]
             change bitsBelow (node.presence.val &&& i4.val) 64 = bitsBelow node.presence.val i1.val
             rw [hi4Val]
             exact bitsBelow_mask_eq node.presence.val i1.val 64 (Nat.le_of_lt hi64)
-          obtain ⟨i6, hi6, hs1⟩ := bind_eq_ok hs1
+          let i6 := U32.wrapping_add node.frame_start i5
           have hi6Val : i6.val = node.frame_start.val + bitsBelow node.presence.val i1.val := by
-            have := UScalar.add_equiv node.frame_start i5
-            rw [hi6] at this; rw [this.2.1, hi5Val]
+            have frameRoom := sparse_word_lt_mask hnf hd
+            have offsetRoom : i5.val ≤ i1.val := by
+              rw [hi5Val]
+              simpa [bitsBelow] using List.length_filter_le (node.presence.val.testBit ·) (List.range i1.val)
+            have half : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+            rw [u32_wrapping_add_val _ _ (by omega), hi5Val]
           obtain ⟨v0, hv0, hs1⟩ := bind_eq_ok hs1
           cases Result.ok_injective hs1
           rcases hres_s1 with h1 | ⟨_, h1, _⟩
@@ -411,12 +398,8 @@ private theorem lookup_loop_spec (self : nbe.View) :
       have hi1Pos : 0 < i1.val := by
         by_contra hle; apply hi0z; exact UScalar.eq_of_val_eq (by change i1.val = 0; omega)
       have hi2Val : i2.val = i1.val - 1 := by
-        change UScalar.sub i1 1#u32 = ok i2 at hi2
-        unfold UScalar.sub at hi2
-        split at hi2
-        · simp at hi2
-        · cases Result.ok_injective hi2
-          exact Nat.mod_eq_of_lt (by have := i1.hBounds; omega)
+        rw [← Result.ok_injective hi2]
+        exact uscalar_wrapping_sub_val _ _ (show 1 ≤ i1.val by omega)
       simp only [lift, bind_ok] at h
       obtain ⟨node1, hnode1, h⟩ := bind_eq_ok h
       rw [alloc.vec.Vec.index_slice_index] at hnode1
@@ -516,26 +499,21 @@ theorem view_lookup_spec {e : nbe.Engine} {vw : nbe.View} {env1 : nbe.EnvId} {i 
               rw [alloc.vec.Vec.getElem?_Nat_eq, cast_u32_usize_val] at hbaseGet
               have hbaseAt : (EngineRd e).envAt node.base = some (Rd.EnvCore.ofNode base) := by
                 simp [Rd.envAt, hbaseGet]
-              obtain ⟨run, hrun, hjmp⟩ := bind_eq_ok hjmp
-              have hrunVal : run.val = node.len.val - base.len.val := by
-                change UScalar.sub node.len base.len = ok run at hrun
-                unfold UScalar.sub at hrun
-                split at hrun
-                · simp at hrun
-                · cases Result.ok_injective hrun
-                  exact Nat.mod_eq_of_lt (by have := node.len.hBounds; omega)
+              have hlne : node.len ≠ 0#u32 := fun h0 => by rw [h0] at hlt; cases hlt
+              obtain ⟨baseNode, read, smaller, _⟩ := hch env1 _ hcurAt hfs hlne
+              change (EngineRd e).envAt node.base = some baseNode at read
+              rw [hbaseAt] at read
+              cases read
+              let run := U32.wrapping_sub node.len base.len
+              have hrunVal : run.val = node.len.val - base.len.val :=
+                uscalar_wrapping_sub_val _ _ (Nat.le_of_lt smaller)
               by_cases hgerun : i ≥ run
-              · simp only [hgerun, ↓reduceIte] at hjmp
-                obtain ⟨i5, hi5, hjmp⟩ := bind_eq_ok hjmp
+              · dsimp only [run] at hgerun
+                simp only [hgerun, ↓reduceIte] at hjmp
+                let i5 := U32.wrapping_sub i run
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hjmp)
-                have hi5Val : i5.val = i.val - run.val := by
-                  change UScalar.sub i run = ok i5 at hi5
-                  unfold UScalar.sub at hi5
-                  split at hi5
-                  · simp at hi5
-                  · cases Result.ok_injective hi5
-                    exact Nat.mod_eq_of_lt (by have := i.hBounds; omega)
-                have hlne : node.len ≠ 0#u32 := fun h0 => by rw [h0] at hlt; cases hlt
+                have hi5Val : i5.val = i.val - run.val :=
+                  uscalar_wrapping_sub_val _ _ hgerun
                 obtain ⟨⟨_, hbaseRep⟩, hlift⟩ :=
                   envChain_base_walk hch (node.len.val - base.len.val)
                     hcurAt hfs hlne hbaseAt rfl henv
@@ -549,7 +527,8 @@ theorem view_lookup_spec {e : nbe.Engine} {vw : nbe.View} {env1 : nbe.EnvId} {i 
                   have : run.val ≤ i.val := hgerun
                   omega
                 rwa [hiEq] at hlifted
-              · simp only [hgerun, ↓reduceIte] at hjmp
+              · dsimp only [run] at hgerun
+                simp only [hgerun, ↓reduceIte] at hjmp
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hjmp)
                 exact lookup_loop_spec _ _ _ _ _ _ _ _ _ _ hs1 rfl rfl
                   env1 σ hcurAt henv hlt v hres
@@ -761,8 +740,10 @@ private theorem peel_apps_loop0_spec {W : World} (self : nbe.View)
       obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
       obtain ⟨n2, hn2, h⟩ := bind_eq_ok h
       have hn2Val : n2.val = n.val + 1 := by
-        have := UScalar.add_equiv n 1#usize
-        rw [hn2] at this; exact this.2.1
+        rw [← Result.ok_injective hn2]
+        apply usize_wrapping_succ_val n hlt16
+        rcases System.Platform.numBits_eq with hbits | hbits <;>
+          simp [Usize.max, Usize.numBits, hbits]
       have htake := array_update_take hlt16 ha1
       obtain ⟨extra, hval, hpeel, hnotApp⟩ :=
         ih f a1 n2 res h (by omega)

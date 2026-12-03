@@ -89,10 +89,10 @@ theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.eq_body]
   intro G Δ en en' env1 e σ r hinv hrep hbel hnf hallow h
   core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.body] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨key, _, h⟩ := bind_eq_ok h
+  let i2 := U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64)
+    (U32.wrapping_sub 64#u32 nbe.reduction.WINDOW_BITS)
   simp only [lift, bind_ok] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨i2, _, h⟩ := bind_eq_ok h
   obtain ⟨entry, hentry, h⟩ := bind_eq_ok h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h

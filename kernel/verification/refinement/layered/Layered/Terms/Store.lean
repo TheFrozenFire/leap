@@ -225,7 +225,7 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
         obtain ⟨c, hc, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have hl := arena_len_spec hok.terms.nodesWF hlen
-        obtain ⟨hidx, hroom⟩ := next_index_some ho2
+        obtain ⟨hidx, hroom, _⟩ := next_index_some ho2
         have hb : arenaLen s.nodes < Usize.max := hl ▸ hroom
         obtain ⟨_, _, _, hcnew, hother⟩ := arena_push_spec hok.terms.nodesWF hb ha
         have hv1 : i.val = arenaLen s.nodes := hidx.trans hl
@@ -290,7 +290,7 @@ theorem storage_node_store_ok {L : verified_arena.Arena level_ast.Univ}
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, _, h⟩ := bind_eq_ok h
             have hl := arena_len_spec hok.terms.nodesWF hlen
-            have hb : arenaLen s.nodes < Usize.max := hl ▸ (next_index_some ho).2
+            have hb : arenaLen s.nodes < Usize.max := hl ▸ (next_index_some ho).2.1
             obtain ⟨_, hxa, _, hcnew, hother⟩ := arena_push_spec hok.terms.nodesWF hb ha
             have hfn : ∀ (s'' : scope_backend.Storage), s''.nodes = a →
                 s''.free_names = s.free_names → s''.abstract_cache = s.abstract_cache →

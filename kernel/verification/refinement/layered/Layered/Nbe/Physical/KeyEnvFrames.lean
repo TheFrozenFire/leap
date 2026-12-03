@@ -17,7 +17,7 @@ Proves:
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -183,53 +183,41 @@ theorem u64_trailing_zeros_val {m : U64} {r : U32}
   · simp at h
 
 theorem u64_sub_one_and_val {m m1 m2 : U64} (hne : m ≠ 0#u64)
-    (hsub : m - 1#u64 = ok m1) (hand : m &&& m1 = m2) :
+    (hsub : lift (U64.wrapping_sub m 1#u64) = ok m1) (hand : m &&& m1 = m2) :
     m2.val = m.val &&& (m.val - 1) := by
-  have hpos : 0 < m.val := by
+  have hpos : 1 ≤ m.val := by
     by_contra h0
     exact hne (UScalar.eq_of_val_eq (by change m.val = 0; omega))
-  have hm1 : m1.val = m.val - 1 := by
-    have hs : UScalar.sub m 1#u64 = ok m1 := hsub
-    unfold UScalar.sub at hs
-    split at hs
-    · rename_i hlt; change m.val < 1 at hlt; omega
-    · cases Result.ok_injective hs
-      change (m.val - 1) % 2 ^ 64 = m.val - 1
-      have hmLt : m.val < 2 ^ 64 := by simpa [UScalarTy.U64_numBits_eq] using m.hBounds
-      exact Nat.mod_eq_of_lt (by omega)
-  rw [← hand, UScalar.val_and, hm1]
+  cases Result.ok_injective hsub
+  rw [← hand, UScalar.val_and]
+  exact congrArg (m.val &&& ·) (uscalar_wrapping_sub_val m 1#u64 hpos)
 
-theorem u64_leading_zeros_bound {m : U64} {len : U32}
-    (h : (64#u32 - core.num.U64.leading_zeros m : Result U32) = ok len) :
+theorem u64_leading_zeros_bound (m : U64) :
+    let len := U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros m)
     len.val ≤ 64 ∧ m.val < 2 ^ len.val := by
-  have hlt64 : m.val < 2 ^ 64 := by simpa [UScalarTy.U64_numBits_eq] using m.hBounds
-  have hsub : UScalar.sub 64#u32 (core.num.U64.leading_zeros m) = ok len := h
-  unfold UScalar.sub at hsub
-  split at hsub
-  · simp at hsub
-  · rename_i hge
-    cases Result.ok_injective hsub
-    have hnot : ¬ (64 < (core.num.U64.leading_zeros m).val) := hge
-    have hlenVal : (64 - (core.num.U64.leading_zeros m).val) % 2 ^ 32 =
-        64 - (core.num.U64.leading_zeros m).val :=
-      Nat.mod_eq_of_lt (by omega)
-    change (64 - (core.num.U64.leading_zeros m).val) % 2 ^ 32 ≤ 64 ∧
-      m.val < 2 ^ ((64 - (core.num.U64.leading_zeros m).val) % 2 ^ 32)
-    rw [hlenVal]
-    refine ⟨by omega, ?_⟩
-    by_cases hm0 : m.val = 0
-    · rw [hm0]; exact Nat.two_pow_pos _
-    · have hlogLt : Nat.log 2 m.val < 64 := Nat.log_lt_of_lt_pow hm0 hlt64
-      have hzeros : (core.num.U64.leading_zeros m).val = 64 - Nat.log 2 m.val - 1 := by
-        unfold core.num.U64.leading_zeros Aeneas.Std.BitVec.leadingZeros
-        have hdiff : ¬ (m.bv = 0) := fun hz => hm0 (congrArg BitVec.toNat hz)
-        simp only [hdiff, ↓reduceIte, UScalar.val]
-        change (64 - Nat.log 2 m.val - 1) % 2 ^ 32 = 64 - Nat.log 2 m.val - 1
-        exact Nat.mod_eq_of_lt (by omega)
-      rw [hzeros]
-      have heq : 64 - (64 - Nat.log 2 m.val - 1) = Nat.log 2 m.val + 1 := by omega
-      rw [heq]
-      exact Nat.lt_pow_succ_log_self (by decide : 1 < 2) m.val
+  have hlt64 : m.val < 2 ^ 64 := m.hBounds
+  have hzeros : (core.num.U64.leading_zeros m).val = if m.val = 0 then 64 else 64 - Nat.log 2 m.val - 1 := by
+    unfold core.num.U64.leading_zeros Aeneas.Std.BitVec.leadingZeros
+    by_cases h0 : m.val = 0
+    · have hzero : m.bv = 0 := BitVec.eq_of_toNat_eq h0
+      rw [hzero, ite_eq_left h0]
+      rfl
+    · have hdiff : ¬ (m.bv = 0) := fun hz => h0 (congrArg BitVec.toNat hz)
+      change m.bv.toNat ≠ 0 at h0
+      simp only [hdiff, h0, ↓reduceIte, UScalar.val]
+      change (64 - Nat.log 2 m.val - 1) % 2 ^ 32 = 64 - Nat.log 2 m.val - 1
+      exact Nat.mod_eq_of_lt (by omega)
+  have heq : (U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros m)).val =
+      64 - (core.num.U64.leading_zeros m).val :=
+    uscalar_wrapping_sub_val _ _ (by change _ ≤ 64; rw [hzeros]; split <;> omega)
+  dsimp only
+  rw [heq, hzeros]
+  by_cases hm0 : m.val = 0
+  · simp [hm0]
+  · have hlogLt : Nat.log 2 m.val < 64 := Nat.log_lt_of_lt_pow hm0 hlt64
+    simp only [hm0, ↓reduceIte]
+    rw [show 64 - (64 - Nat.log 2 m.val - 1) = Nat.log 2 m.val + 1 by omega]
+    exact ⟨by omega, Nat.lt_pow_succ_log_self (by decide : 1 < 2) m.val⟩
 
 private theorem countOnes_eq_bitsBelow_k (w m : Nat) : StdModel.countOnes w m = bitsBelow m w := by
   induction w generalizing m with
@@ -262,29 +250,18 @@ theorem u64_count_ones_eq_maskIndices_len {m : U64} {r : U32}
 
 theorem u64_bit_below_count_ones {mask : U64} {i : U32} {p p1 below : U64} {r : U32}
     (hi : i.val < 64)
-    (hp : (1#u64 <<< i : Result U64) = ok p)
-    (hp1 : p - 1#u64 = ok p1)
+    (hp : lift (U64.wrapping_shl 1#u64 i) = ok p)
+    (hp1 : lift (U64.wrapping_sub p 1#u64) = ok p1)
     (hbelow : mask &&& p1 = below)
     (hcnt : core.num.U64.count_ones below = ok r) :
     r.val = bitsBelow mask.val i.val := by
   have hpVal : p.val = 2 ^ i.val := by
-    change UScalar.shiftLeft 1#u64 i = ok p at hp
-    unfold UScalar.shiftLeft at hp
-    simp only [UScalarTy.U64_numBits_eq, hi, ↓reduceIte] at hp
-    cases Result.ok_injective hp
-    have hlt : 2 ^ i.val < 2 ^ 64 := Nat.pow_lt_pow_right (by omega) hi
-    change (1 <<< i.val) % 2 ^ 64 = 2 ^ i.val
-    rw [Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt hlt]
+    rw [← Result.ok_injective hp]
+    exact u64_shift_one_val hi
   have hp1Val : p1.val = 2 ^ i.val - 1 := by
-    have hs : UScalar.sub p 1#u64 = ok p1 := hp1
-    unfold UScalar.sub at hs
+    rw [← Result.ok_injective hp1]
     have hpos : 1 ≤ p.val := by rw [hpVal]; exact Nat.one_le_two_pow
-    split at hs
-    · rename_i hlt; change p.val < 1 at hlt; omega
-    · cases Result.ok_injective hs
-      change (p.val - 1) % 2 ^ 64 = 2 ^ i.val - 1
-      have hpLt : p.val < 2 ^ 64 := by simpa [UScalarTy.U64_numBits_eq] using p.hBounds
-      rw [Nat.mod_eq_of_lt (by omega), hpVal]
+    exact (uscalar_wrapping_sub_val p 1#u64 hpos).trans (by rw [hpVal]; rfl)
   have hbelowVal : below.val = mask.val &&& (2 ^ i.val - 1) := by
     rw [← hbelow, UScalar.val_and, hp1Val]
   rw [u64_count_ones_eq_maskIndices_len hcnt, maskIndices_length_eq_bitsBelow, hbelowVal]
@@ -323,24 +300,20 @@ theorem u64_and_not_zero_subset {m p : U64} (h : (m &&& ~~~p) = 0#u64) :
   exact h0
 
 theorem u64_shiftRight_u32_val {m r : U64} {k : U32}
-    (h : (m >>> k : Result U64) = ok r) :
-    k.val < 64 ∧ r.val = m.val >>> k.val := by
-  change UScalar.shiftRight m k = ok r at h
-  unfold UScalar.shiftRight at h
-  split at h
-  · rename_i hlt
-    cases Result.ok_injective h
-    exact ⟨hlt, rfl⟩
-  · simp at h
+    (hk : k.val < 64) (h : lift (U64.wrapping_shr m k) = ok r) :
+    r.val = m.val >>> k.val := by
+  rw [← Result.ok_injective h]
+  change (U64.wrapping_shr m k).bv.toNat = _
+  rw [U64.wrapping_shr_bv_eq, Nat.mod_eq_of_lt hk]
+  rfl
 
 theorem u64_shiftRight_i32_one_val {m r : U64}
-    (h : (m >>> 1#i32 : Result U64) = ok r) :
+    (h : lift (UScalar.wrapping_shr_IScalar m 1#i32) = ok r) :
     r.val = m.val >>> 1 := by
-  change UScalar.shiftRight_IScalar m 1#i32 = ok r at h
-  unfold UScalar.shiftRight_IScalar at h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · simp at h
+  rw [← Result.ok_injective h]
+  change (UScalar.wrapping_shr_IScalar m 1#i32).bv.toNat = _
+  rw [UScalar.wrapping_shr_IScalar_bv_eq]
+  rfl
 
 theorem u64_and_one_val (m : U64) :
     ((m &&& 1#u64) != 0#u64) = true ↔ m.val % 2 = 1 := by
@@ -522,7 +495,6 @@ private theorem intern_frame_match {envs : alloc.vec.Vec nbe.EnvNode} {subst : U
   · rename_i hsubEq
     split at h
     · rename_i hmEq
-      obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
       have hs1Eq : s1.val = captured.val := slice_v_eq_true h
       obtain ⟨_, _, _, hsliceAt⟩ := vec_index_range_eq_k hs1
@@ -720,7 +692,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
     obtain ⟨values, hvalues, h⟩ := bind_eq_ok h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
-    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    let i4 := U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros m)
     obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
     obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -728,13 +700,23 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
     have hfvVal : values.val = en.s.frame_values.val ++ captured.val :=
       vec_extend_from_slice_v hvalues
     obtain ⟨hi2Val, hi2NeNone⟩ := nbe_id_spec_k hi2
-    obtain ⟨hi4Le64, hmLtPow⟩ := u64_leading_zeros_bound hi4
+    have bounds : i4.val ≤ 64 ∧ m.val < 2 ^ i4.val := u64_leading_zeros_bound m
+    obtain ⟨hi4Le64, hmLtPow⟩ := bounds
     let newNode : nbe.EnvNode :=
       { parent := nbe.ROOT, value := 0#u32, len := i4, subst := subst,
         frame_start := start, base := i2, presence := m,
         pruned := nbe.ROOT, pruned_before := nbe.ROOT }
     have henvs1Val : envs1.val = en.s.envs.val ++ [newNode] := vec_push_val_k henvs1
-    obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hei1
+    have live : i2 ≠ 0#u32 := by
+      intro eq
+      obtain ⟨node, read, _, _⟩ := hrep.node
+      unfold Rd.envAt at read
+      obtain ⟨_, entry, _⟩ := Option.map_eq_some_iff.mp read
+      have hlt : env1.val < en.s.envs.val.length := (List.getElem?_eq_some_iff.mp entry).1
+      rw [eq] at hi2Val
+      change 0 = en.s.envs.val.length at hi2Val
+      omega
+    obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres live hei1
     let en1 : nbe.Engine := { en with s := { en.s with envs := envs1, frame_values := values, frame_ids := ei1 } }
     have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
       { levels := fun _ _ h => h
@@ -772,7 +754,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         Nat.add_sub_cancel_left, List.getElem?_eq_getElem hk]
     have hrepNew : EnvRep (EngineRd en1) i2 (σ.sparseWindow (maskIndices 64 m.val) 0 i4.val) := by
       refine sparse_window_frame (tail := 0) hrep hx hnewAt hstartNe hstartNotDense rfl
-        (hx.substOpt hsub) (by simp [newNode, Rd.EnvCore.ofNode]) ?_ ?_
+        (hx.substOpt hsub) (by change i4.val = i4.val + 0; rfl) ?_ ?_
         (fun _ => ⟨hi4Le64, hmLtPow⟩) (fun h0 => by omega)
       · intro i hi
         change i < i4.val at hi
@@ -816,7 +798,15 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         rw [h0] at hraw; simp only [List.getElem?_cons_zero, Option.some.injEq] at hraw
         subst hraw; exact .inr ⟨rfl, rfl⟩
     have hcl1 : StoreClearable en1.s := by
-      have h0 := hinv.clearable; cases h0; constructor <;> assumption
+      have bound : envs1.val.length ≤ U32.max := by
+        rw [henvs1Val, List.length_append, List.length_singleton, ← hi2Len]
+        exact Nat.succ_le_of_lt (nbe_id_spec hi2).2
+      exact { hinv.clearable with
+        frame_ids := hready2
+        envsBound := bound
+        initialized := fun hs => ⟨(hinv.clearable.initialized hs).1, by
+          change envs1.val ≠ []
+          simp [henvs1Val]⟩ }
     have hch1 : EnvChainOK (EngineRd en1) := by
       intro e0 nd he0 hfs hlen0
       simp only [Rd.envAt, Option.map_eq_some_iff] at he0
@@ -1034,22 +1024,15 @@ private theorem array_update_spec_k {α : Type} {n : Usize} {a a' : Array α n} 
       omega
     exact ⟨hlt, by simp [Array.from_val]⟩
 
-private theorem usize_add_val_k {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
-  have h1 := UScalar.add_equiv a b
-  rw [h] at h1; exact h1.2.1
+private theorem usize_frame_index_fits {start offset : Nat}
+    (hs : start < DENSE_FRAME_MASK.val) (ho : offset ≤ 64) :
+    start + offset ≤ Usize.max := by
+  change start < 2 ^ 31 at hs
+  rcases System.Platform.numBits_eq with hbits | hbits <;>
+    simp only [Usize.max, UScalarTy.numBits, Usize.numBits, hbits] <;> omega
 
-private theorem u32_sub_val_k {a b c : U32} (h : a - b = ok c) : b.val ≤ a.val ∧ c.val = a.val - b.val := by
-  have hs : UScalar.sub a b = ok c := h
-  unfold UScalar.sub at hs
-  split at hs
-  · simp at hs
-  · rename_i hge
-    cases Result.ok_injective hs
-    have hle : b.val ≤ a.val := by have : ¬ (a.val < b.val) := hge; omega
-    have hlt : a.val < 2 ^ 32 := by simpa [UScalarTy.U32_numBits_eq] using a.hBounds
-    refine ⟨hle, ?_⟩
-    change (a.val - b.val) % 2 ^ 32 = a.val - b.val
-    exact Nat.mod_eq_of_lt (by omega)
+private theorem usize_count_fits {n : Nat} (h : n ≤ 64) : n ≤ Usize.max := by
+  simpa only [Nat.zero_add] using usize_frame_index_fits (start := 0) (by decide) h
 
 private theorem envHasCell_lift_to_base {R : Rd} (hch : EnvChainOK R) :
     ∀ (fuel : Nat) (e : nbe.EnvId) (nd bn : Rd.EnvCore),
@@ -1118,14 +1101,15 @@ private theorem collect_loop0_loop0_spec {en : nbe.Engine} {cur : nbe.EnvId} {no
     · simp only [hge, ↓reduceIte] at h
       have hidxLt : idx.val < node.len.val := by have : ¬ (node.len.val ≤ idx.val) := hge; omega
       simp only [lift, bind_ok] at h
-      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
       obtain ⟨v, hv, h⟩ := bind_eq_ok h
       obtain ⟨a, ha, h⟩ := bind_eq_ok h
-      obtain ⟨count1, hcnt1, h⟩ := bind_eq_ok h
-      obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-      have hbitsVal := u64_sub_one_and_val hm0 hi2 rfl
-      have hcnt1Val : count1.val = count.val + 1 := usize_add_val_k hcnt1
+      let count1 := Usize.wrapping_add count 1#usize
+      let i2 := U64.wrapping_sub m 1#u64
+      have hbitsVal := u64_sub_one_and_val hm0 (rfl : lift (U64.wrapping_sub m 1#u64) = ok i2) rfl
       obtain ⟨hlt64, haVal⟩ := array_update_spec_k ha
+      have hcnt1Val : count1.val = count.val + 1 :=
+          usize_wrapping_succ_val count (show count.val < 64 from hlt64)
+            (usize_count_fits (Nat.le_refl 64))
       have hbound1 : count1.val + (maskIndices 64 (m &&& i2).val).length ≤ 64 := by
         rw [hcnt1Val, hbitsVal]
         have hlenC : (maskIndices 64 m.val).length = 1 + (maskIndices 64 (m.val &&& (m.val - 1))).length := by
@@ -1134,8 +1118,18 @@ private theorem collect_loop0_loop0_spec {en : nbe.Engine} {cur : nbe.EnvId} {no
       obtain ⟨hcnt', hpre', htail'⟩ := ih (m &&& i2) a out' count1 count' hbound1 h
       have hfv : denseFrameValue en.s node.frame_start idx.val = some v := by
         have hvGet := vec_index_usize_eq_k hv
-        have hi1Val : i1.val = start.val + idx.val := by
-          rw [usize_add_val_k hi1, cast_u32_usize_val]
+        have hidx64 : idx.val < 64 := by
+          rw [hidxVal]
+          exact (maskIndices_mem.mp (by rw [hclear]; exact List.mem_cons_self)).1
+        have hstartLt : start.val < DENSE_FRAME_MASK.val := by
+          have hbits : node.frame_start.val < 2 ^ 32 := node.frame_start.hBounds
+          have half : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+          rw [half] at hstartVal ⊢
+          omega
+        have hi1Val : (start.wrapping_add (UScalar.cast .Usize idx)).val = start.val + idx.val := by
+          rw [usize_wrapping_add_val, cast_u32_usize_val]
+          rw [cast_u32_usize_val]
+          exact usize_frame_index_fits hstartLt (by omega)
         rw [hi1Val, hstartVal] at hvGet
         exact hvGet
       have hcurAt : (EngineRd en).envAt cur = some (Rd.EnvCore.ofNode node) := by simp [Rd.envAt, hcur]
@@ -1200,11 +1194,10 @@ private theorem collect_loop0_loop1_spec {en : nbe.Engine} {cur : nbe.EnvId} {no
     obtain ⟨p1, hp1, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     obtain ⟨cnt, hcnt, h⟩ := bind_eq_ok h
-    obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
     obtain ⟨a, ha, h⟩ := bind_eq_ok h
-    obtain ⟨count1, hcnt1, h⟩ := bind_eq_ok h
-    obtain ⟨i6, hi6, h⟩ := bind_eq_ok h
+    let count1 := Usize.wrapping_add count 1#usize
+    let i6 := U64.wrapping_sub m 1#u64
     have hmPos : 0 < m.val := by
       by_contra hle; exact hm0 (UScalar.eq_of_val_eq (by change m.val = 0; omega))
     have hidxVal := u64_trailing_zeros_val hidx
@@ -1216,16 +1209,24 @@ private theorem collect_loop0_loop1_spec {en : nbe.Engine} {cur : nbe.EnvId} {no
     have hcntVal := u64_bit_below_count_ones hidx64 hp hp1 rfl hcnt
     have hfv : frameValue en.s (Rd.EnvCore.ofNode node).region idx.val = some v := by
       have hvGet := vec_index_usize_eq_k hv
-      have hi5Val : i5.val = start.val + cnt.val := by
-        rw [usize_add_val_k hi5, cast_u32_usize_val]
+      have hi5Val : (start.wrapping_add (UScalar.cast .Usize cnt)).val = start.val + cnt.val := by
+        rw [usize_wrapping_add_val, cast_u32_usize_val]
+        rw [cast_u32_usize_val]
+        apply usize_frame_index_fits (hstartVal ▸ sparse_word_lt_mask hfs hnotDense)
+        rw [hcntVal]
+        have hle := List.length_filter_le (node.presence.val.testBit ·) (List.range idx.val)
+        simp only [List.length_range] at hle
+        exact hle.trans (Nat.le_of_lt hidx64)
       rw [hi5Val, hstartVal, hcntVal] at hvGet
       exact hvGet
     have hcurAt : (EngineRd en).envAt cur = some (Rd.EnvCore.ofNode node) := by simp [Rd.envAt, hcur]
     have hcell0 : EnvHasCell (EngineRd en) cur idx.val v :=
       .frame hcurAt hfs hnotDense hidx64 (hboundIdx idx.val hidx64 hidxBitP) hidxBitP hfv
-    have hbitsVal := u64_sub_one_and_val hm0 hi6 rfl
-    have hcnt1Val : count1.val = count.val + 1 := usize_add_val_k hcnt1
+    have hbitsVal := u64_sub_one_and_val hm0 (rfl : lift (U64.wrapping_sub m 1#u64) = ok i6) rfl
     obtain ⟨hlt64, haVal⟩ := array_update_spec_k ha
+    have hcnt1Val : count1.val = count.val + 1 :=
+          usize_wrapping_succ_val count (show count.val < 64 from hlt64)
+            (usize_count_fits (Nat.le_refl 64))
     have hbound1 : count1.val + (maskIndices 64 (m &&& i6).val).length ≤ 64 := by
       rw [hcnt1Val, hbitsVal]
       have hlenC : (maskIndices 64 m.val).length = 1 + (maskIndices 64 (m.val &&& (m.val - 1))).length := by
@@ -1326,31 +1327,6 @@ private theorem array_index_mut_copy_spec {n : Usize} {out out1 : Array nbe.V n}
     · simp at hmut
   · simp at hcopy
 
-theorem dense_word_ge_mask_k {fs : U32} (h : isDenseFrameWord fs = true) :
-    DENSE_FRAME_MASK.val ≤ fs.val := by
-  unfold isDenseFrameWord at h
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-  have hne : (fs &&& DENSE_FRAME_MASK).val ≠ 0 := fun hz => h.2 (UScalar.eq_of_val_eq hz)
-  have htb : (fs &&& DENSE_FRAME_MASK).val.testBit 31 = true := by
-    by_contra hf
-    apply hne; apply Nat.eq_of_testBit_eq; intro k
-    rw [Nat.zero_testBit]
-    by_cases hk : k = 31
-    · subst hk; exact Bool.eq_false_iff.mpr hf
-    · change (fs.val &&& (2147483648 : Nat)).testBit k = false
-      rw [Nat.testBit_and]
-      have hdm : (2147483648 : Nat).testBit k = false := by
-        rw [show (2147483648 : Nat) = 2 ^ 31 by decide, Nat.testBit_two_pow, decide_eq_false (Ne.symm hk)]
-      rw [hdm, Bool.and_false]
-  change (fs.val &&& (2147483648 : Nat)).testBit 31 = true at htb
-  rw [Nat.testBit_and, Bool.and_eq_true] at htb
-  have h1 := htb.1
-  rw [Nat.testBit, Nat.shiftRight_eq_div_pow] at h1
-  have hdiv : (fs.val / 2 ^ 31) % 2 = 1 := by simpa [Nat.and_one_is_mod] using h1
-  by_contra hlt
-  have h0 : fs.val / 2 ^ 31 = 0 := Nat.div_eq_of_lt (Nat.lt_of_not_ge hlt)
-  rw [h0] at hdiv; simp at hdiv
-
 private theorem frame_bit_lt_len {R : Rd} {e : nbe.EnvId} {node : Rd.EnvCore} {σ : CEnv}
     (hrep : EnvRep R e σ) (he : R.envAt e = some node)
     (hfs : node.frame_start ≠ nbe.NONE) (hnotDense : isDenseFrameWord node.frame_start = false) :
@@ -1438,15 +1414,18 @@ theorem collect_values_slice_loop0_spec {en : nbe.Engine}
       · rw [ite_eq_left_of_eq_true _ _ (eq_true hlow)] at h
         have hodd : m.val % 2 = 1 := (u64_and_one_val m).mp hlow
         obtain ⟨a, ha, h⟩ := bind_eq_ok h
-        obtain ⟨count1, hcnt1, h⟩ := bind_eq_ok h
-        obtain ⟨bits, hbits, h⟩ := bind_eq_ok h
+        let count1 := Usize.wrapping_add count 1#usize
+        let bits := UScalar.wrapping_shr_IScalar m 1#i32
         obtain ⟨node1, hnode1, h⟩ := bind_eq_ok h
         have hnode1Get := vec_index_usize_eq_k hnode1
         rw [cast_u32_usize_val] at hnode1Get
         have hbitsVal : bits.val = m.val / 2 := by
-          rw [u64_shiftRight_i32_one_val hbits, Nat.shiftRight_eq_div_pow]
-        have hcnt1Val : count1.val = count.val + 1 := usize_add_val_k hcnt1
+          rw [u64_shiftRight_i32_one_val (rfl : lift (UScalar.wrapping_shr_IScalar m 1#i32) = ok bits),
+            Nat.shiftRight_eq_div_pow]
         obtain ⟨hlt64, haVal⟩ := array_update_spec_k ha
+        have hcnt1Val : count1.val = count.val + 1 :=
+          usize_wrapping_succ_val count (show count.val < 64 from hlt64)
+            (usize_count_fits (Nat.le_refl 64))
         have hmsplit : maskIndices 64 m.val = 0 :: (maskIndices 64 bits.val).map Nat.succ := by
           have h1 := maskIndices_succ 63 m.val
           have htrunc : maskIndices 64 (m.val / 2) = maskIndices 63 (m.val / 2) := by
@@ -1506,22 +1485,34 @@ theorem collect_values_slice_loop0_spec {en : nbe.Engine}
           have hnot := (u64_and_one_val m).not.mp (by simp [hlow])
           omega
         obtain ⟨enB, henB, h⟩ := bind_eq_ok h
-        obtain ⟨run, hrun, h⟩ := bind_eq_ok h
+        let run := U32.wrapping_sub node.len enB.len
         obtain ⟨tz, htz, h⟩ := bind_eq_ok h
         have henBGet := vec_index_usize_eq_k henB
         rw [cast_u32_usize_val] at henBGet
         have henBAt : (EngineRd en).envAt node.base = some (Rd.EnvCore.ofNode enB) := by
           simp [Rd.envAt, henBGet]
-        obtain ⟨hrunLe, hrunVal⟩ := u32_sub_val_k hrun
+        obtain ⟨bn, hbAt, hbLt, _⟩ := hch cur _ hcurAt hfs hlenNe0
+        change (EngineRd en).envAt node.base = some bn at hbAt
+        rw [henBAt] at hbAt
+        cases hbAt
+        change enB.len.val < node.len.val at hbLt
+        have hrunVal : run.val = node.len.val - enB.len.val :=
+          uscalar_wrapping_sub_val _ _ (Nat.le_of_lt hbLt)
         have htzVal := u64_trailing_zeros_val htz
         by_cases hgeRun : tz >= run
-        · simp only [hgeRun, ↓reduceIte] at h
-          obtain ⟨bits, hbits, h⟩ := bind_eq_ok h
+        · dsimp only [run] at hgeRun
+          simp only [hgeRun, ↓reduceIte] at h
+          let bits := U64.wrapping_shr m run
           obtain ⟨node1, hnode1, h⟩ := bind_eq_ok h
           have hnode1Get := vec_index_usize_eq_k hnode1
           rw [cast_u32_usize_val] at hnode1Get
           rw [henBGet] at hnode1Get; cases hnode1Get
-          obtain ⟨hrun64, hbitsVal⟩ := u64_shiftRight_u32_val hbits
+          have htzLt : tz.val < 64 := by
+            rw [htzVal]
+            have hc := maskIndices_clear (width := 64) m.hBounds hmPos
+            exact (maskIndices_mem.mp (by rw [hc]; exact List.mem_cons_self)).1
+          have hrun64 : run.val < 64 := Nat.lt_of_le_of_lt hgeRun htzLt
+          have hbitsVal := u64_shiftRight_u32_val hrun64 (rfl : lift (U64.wrapping_shr m run) = ok bits)
           have hlo : ∀ i ∈ maskIndices 64 m.val, run.val ≤ i := by
             intro i hi
             obtain ⟨hi64, hbit⟩ := maskIndices_mem.mp hi
@@ -1562,13 +1553,15 @@ theorem collect_values_slice_loop0_spec {en : nbe.Engine}
             simp at h1; exact h1.symm
           rw [hEqIdx, ← Nat.add_assoc]
           exact ⟨v', hv', hcell'⟩
-        · simp only [hgeRun, ↓reduceIte] at h
-          obtain ⟨bits, hbits, h⟩ := bind_eq_ok h
+        · dsimp only [run] at hgeRun
+          simp only [hgeRun, ↓reduceIte] at h
+          let bits := UScalar.wrapping_shr_IScalar m 1#i32
           obtain ⟨node1, hnode1, h⟩ := bind_eq_ok h
           have hnode1Get := vec_index_usize_eq_k hnode1
           rw [cast_u32_usize_val] at hnode1Get
           have hbitsVal : bits.val = m.val / 2 := by
-            rw [u64_shiftRight_i32_one_val hbits, Nat.shiftRight_eq_div_pow]
+            rw [u64_shiftRight_i32_one_val (rfl : lift (UScalar.wrapping_shr_IScalar m 1#i32) = ok bits),
+              Nat.shiftRight_eq_div_pow]
           have hmsplit : maskIndices 64 m.val = (maskIndices 64 bits.val).map Nat.succ := by
             have h1 := maskIndices_succ 63 m.val
             have htrunc : maskIndices 64 (m.val / 2) = maskIndices 63 (m.val / 2) := by
@@ -1629,7 +1622,7 @@ theorem collect_values_slice_loop0_spec {en : nbe.Engine}
           cases hOk
           have hstartVal : (UScalar.cast .Usize (node.frame_start &&& ~~~DENSE_FRAME_MASK)).val =
               node.frame_start.val - DENSE_FRAME_MASK.val := by
-            rw [cast_u32_usize_val, dense_word_clear_mask (dense_word_ge_mask_k hdense)]
+            rw [cast_u32_usize_val, dense_word_clear_mask (dense_word_ge_mask hdense)]
           obtain ⟨hcnt', hpre', htail'⟩ :=
             collect_loop0_loop0_spec hcur hfs hdense _ hstartVal m out out1 count count' hbound hs
           refine ⟨hcnt', hpre', fun k hk => ?_⟩
@@ -1651,21 +1644,30 @@ theorem collect_values_slice_loop0_spec {en : nbe.Engine}
           by_cases hmeq : m = node.presence
           · rw [ite_eq_left_of_eq_true _ _ (eq_true hmeq)] at h
             obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-            obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+            let n := UScalar.cast .Usize i2
+            let i4 := Usize.wrapping_add (UScalar.cast .Usize node.frame_start) n
             obtain ⟨⟨sl, back⟩, hmut, h⟩ := bind_eq_ok h
-            obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
             obtain ⟨sl1, hsl1, h⟩ := bind_eq_ok h
             obtain ⟨sl2, hcopy, h⟩ := bind_eq_ok h
             obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             cases hOk
             have hi2Val := u64_count_ones_eq_maskIndices_len hi2
-            have hi3Val : count'.val = count.val + i2.val := by
-              rw [usize_add_val_k hi3, cast_u32_usize_val]
+            have hi3Val : (Usize.wrapping_add count n).val = count.val + i2.val := by
+              dsimp only [n]
+              rw [usize_wrapping_add_val, cast_u32_usize_val]
+              rw [cast_u32_usize_val]
+              exact usize_count_fits (by rw [hi2Val, ← hmeq]; exact hbound)
             have hi4Val : i4.val = node.frame_start.val + i2.val := by
-              rw [usize_add_val_k hi4, cast_u32_usize_val, cast_u32_usize_val]
+              dsimp only [i4, n]
+              rw [usize_wrapping_add_val, cast_u32_usize_val, cast_u32_usize_val]
+              rw [cast_u32_usize_val, cast_u32_usize_val]
+              refine usize_frame_index_fits (sparse_word_lt_mask hfs hnotDense) ?_
+              rw [hi2Val, ← hmeq]
+              omega
             obtain ⟨_, _, hsl1Len, hsl1At⟩ := vec_index_range_eq_k hsl1
             obtain ⟨_, _, _, hpre', hcopyAt⟩ := array_index_mut_copy_spec hmut hcopy rfl
             rw [cast_u32_usize_val] at hsl1At hsl1Len
+            change sl1.val.length = i4.val - node.frame_start.val at hsl1Len
             have hsl1LenEq : sl1.val.length = (maskIndices 64 m.val).length := by
               rw [hsl1Len, hi4Val, hi2Val, hmeq]; omega
             refine ⟨by rw [hi3Val, hi2Val, hmeq], hpre', fun k hk => ?_⟩
@@ -1863,7 +1865,12 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
     obtain ⟨σOld, hσOld⟩ := hinv.envsRead.1 e0 nd0 hnd0
     exact hinv.envOrigin e0 σOld j v hσOld (hcell0.back_of_envRep hx hσOld)
   have hcl' : StoreClearable en'.s := by
-    have h0 := hinv.clearable; cases h0; constructor <;> assumption
+    exact { hinv.clearable with
+      envsBound := by simpa [en', henvs'Val] using hinv.clearable.envsBound
+      initialized := fun hs => ⟨(hinv.clearable.initialized hs).1, by
+        intro empty
+        have nonempty : 0 < envs'.val.length := by simpa [henvs'Val] using (show 0 < en.s.envs.val.length by omega)
+        simp [en', empty] at nonempty⟩ }
   have hinv' : Inv W G Δ en' :=
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1927,14 +1934,16 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
   have hsubR : (EngineRd en).SubstOptReads node.subst σ.substOpt := by
     obtain ⟨nd, hnd, hsr, _⟩ := hrep.nodeOpt
     rw [hnodeAt] at hnd; cases hnd; exact hsr
-  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-  obtain ⟨hi2Le64, hmLtPow⟩ := u64_leading_zeros_bound hi2
+  let i2 := U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros m)
+  obtain ⟨hi2Le64, hmLtPow⟩ := u64_leading_zeros_bound m
   by_cases hgt : i2 > node.len
-  · simp only [hgt, ↓reduceIte] at h
+  · dsimp only [i2] at hgt
+    simp only [hgt, ↓reduceIte] at h
     obtain ⟨f, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.refl hinv, trivial⟩
-  · simp only [hgt, ↓reduceIte] at h
+  · dsimp only [i2] at hgt
+    simp only [hgt, ↓reduceIte] at h
     have hi2LeNode : i2.val ≤ node.len.val := by have : ¬ (node.len.val < i2.val) := hgt; omega
     have hmLtNode : m.val < 2 ^ node.len.val :=
       Nat.lt_of_lt_of_le hmLtPow (Nat.pow_le_pow_right (by omega) hi2LeNode)
@@ -1980,8 +1989,8 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
         (fun k hk => by simp [Array.to_slice, Std.Array.empty] at hk) h
     · rw [ite_eq_right_of_eq_false _ _ (eq_false hm0)] at h
       have hmPos : 0 < m.val := by by_contra hle; exact hm0 (UScalar.eq_of_val_eq (by change m.val = 0; omega))
-      obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-      have hm1Val : (m &&& i3).val = m.val &&& (m.val - 1) := u64_sub_one_and_val hm0 hi3 rfl
+      let i3 := U64.wrapping_sub m 1#u64
+      have hm1Val : (m &&& i3).val = m.val &&& (m.val - 1) := u64_sub_one_and_val hm0 (rfl : lift (U64.wrapping_sub m 1#u64) = ok i3) rfl
       have hclear1 := maskIndices_clear (width := 64) (by simpa [UScalarTy.U64_numBits_eq] using m.hBounds) hmPos
       by_cases hm1z : (m &&& i3) = 0#u64
       · rw [ite_eq_left_of_eq_true _ _ (eq_true hm1z)] at h
@@ -2009,9 +2018,9 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
       · rw [ite_eq_right_of_eq_false _ _ (eq_false hm1z)] at h
         have hm1Pos : 0 < (m &&& i3).val := by
           by_contra hle; exact hm1z (UScalar.eq_of_val_eq (by change (m &&& i3).val = 0; omega))
-        obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+        let i4 := U64.wrapping_sub (m &&& i3) 1#u64
         have hm2Val : ((m &&& i3) &&& i4).val = (m &&& i3).val &&& ((m &&& i3).val - 1) :=
-          u64_sub_one_and_val hm1z hi4 rfl
+          u64_sub_one_and_val hm1z (rfl : lift (U64.wrapping_sub (m &&& i3) 1#u64) = ok i4) rfl
         have hclear2 := maskIndices_clear (width := 64)
           (by simpa [UScalarTy.U64_numBits_eq] using (m &&& i3).hBounds) hm1Pos
         by_cases hm2z : ((m &&& i3) &&& i4) = 0#u64

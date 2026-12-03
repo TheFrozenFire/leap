@@ -993,6 +993,13 @@ theorem interner_freeze_loop_order_indep
         | some q => rfl
         | none => simpa [base1] using hother k (Ne.symm hk)
 
+/-- The value of a wrapping sum whose natural result fits in `u32`. -/
+theorem u32_wrapping_add_val (a b : U32) (fit : a.val + b.val < 2 ^ 32) :
+    (a.wrapping_add b).val = a.val + b.val := by
+  have size : UScalar.size .U32 = 2 ^ 32 := by simp [U32.size, U32.numBits]
+  rw [U32.wrapping_add_val_eq, size]
+  exact Nat.mod_eq_of_lt fit
+
 /-- The value of a wrapping sum whose natural result fits in `usize`. -/
 theorem usize_wrapping_add_val (i j : Usize) (h : i.val + j.val ≤ Usize.max) :
     (Usize.wrapping_add i j).val = i.val + j.val := by

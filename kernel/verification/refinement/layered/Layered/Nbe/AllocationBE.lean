@@ -360,6 +360,15 @@ theorem view_spine_spec {vw : nbe.View} {v : nbe.V} {head : nbe.Head} {sp : Std.
     exact view_val_spec hval
   | _ => exact absurd h (by simp)
 
+theorem usize_wrapping_add_index_val {α : Type} {a b sum : Usize}
+    {slots : alloc.vec.Vec α} {value : α}
+    (h : lift (Usize.wrapping_add a b) = ok sum)
+    (entry : slots.val[a.val + b.val]? = some value) :
+    sum.val = a.val + b.val := by
+  rw [← Result.ok_injective h]
+  exact Leap.Refinement.Models.usize_wrapping_add_val a b
+    ((Nat.le_of_lt (List.getElem?_eq_some_iff.mp entry).1).trans slots.slice.property)
+
 theorem spine_end_val {spine : nbe.Spine} {last : Usize}
     (h : nbe.Spine.«end» spine = ok last) :
     last.val = spine.start.val + spine.len.val := by
@@ -714,6 +723,18 @@ theorem sort_reads {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V} {u : Lvl}
   obtain ⟨hslot, hext, _, _, _⟩ := sort_spec hcl hok h
   exact Reads.sort hslot (hext.lvl hl)
 
+theorem fresh_level_succ_fits {e e' : nbe.Engine} {lv : U32} {ty v : nbe.V}
+    (h : nbe.Engine.fresh e lv ty = ok (v, e')) :
+    lv.val + 1 < 2 ^ 32 := by
+  unfold nbe.Engine.fresh at h
+  obtain ⟨⟨⟩, hguard, _⟩ := bind_eq_ok h
+  unfold massert at hguard
+  split at hguard
+  · rename_i hlt
+    change lv.val < 2 ^ 32 - 1 at hlt
+    omega
+  · simp at hguard
+
 /-- `nbe.Engine.fresh` returns a handle whose slot stores `Val.Neutral (.Var lv ty) 0#u32`,
 preserving `StoreClearable`, `StoreExtends`, and `VarsTableOK`. -/
 theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
@@ -726,6 +747,7 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
     VarsTableOK (EngineRd e') ∧
     e'.env = e.env ∧ e'.t = e.t ∧ e'.nodes = e.nodes ∧ e'.locals = e.locals := by
   unfold nbe.Engine.fresh at h
+  obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
   obtain ⟨⟨p, t⟩, hprobe, h⟩ := bind_eq_ok h
   have htCl : TableClearable t := hcl.vars.probe hprobe
@@ -906,7 +928,6 @@ theorem list_engine_eq {e e' : nbe.Engine} {levels : Slice U32} {l : nbe.List}
 `StoreClearable`, `StoreExtends`, and `ListTablesOK`. -/
 theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
     (hcl : StoreClearable e.s) (hok : ListTablesOK (EngineRd e))
-    (live : levels.val ≠ [core.num.U32.MAX, core.num.U32.MAX])
     (h : nbe.Engine.list e levels = ok (l, e')) :
     (∃ sl, e'.s.lists.val[l.val]? = some sl ∧ sl.val = levels.val) ∧
     StoreExtends (EngineRd e) (EngineRd e') ∧
@@ -978,12 +999,18 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
               ⟨sl, hext.lists _ _ hsl, hval⟩ }
         exact ⟨⟨levels, hidx, rfl⟩, hext, hcl', hok', rfl, rfl, rfl, rfl⟩
     · rw [ite_eq_right h1] at h
-      by_cases h2 : Slice.len levels = 2#usize
-      · rw [ite_eq_left h2] at h
-        obtain ⟨a, ha, h⟩ := bind_eq_ok h
-        obtain ⟨b, hb, h⟩ := bind_eq_ok h
-        obtain ⟨key, hkey, h⟩ := bind_eq_ok h
-        obtain ⟨o, ho, h⟩ := bind_eq_ok h
+      obtain ⟨route, routed, h⟩ := bind_eq_ok h
+      cases route with
+      | inr pair =>
+        cases Result.ok_injective h
+        have h2 : Slice.len levels = 2#usize := by
+          by_contra unequal
+          rw [ite_eq_right unequal] at routed
+          cases Result.ok_injective routed
+        rw [ite_eq_left h2] at routed
+        obtain ⟨a, ha, routed⟩ := bind_eq_ok routed
+        obtain ⟨b, hb, routed⟩ := bind_eq_ok routed
+        obtain ⟨key, hkey, routed⟩ := bind_eq_ok routed
         have hlen2 : levels.val.length = 2 := congrArg UScalar.val h2
         have habEq : levels.val = [a, b] := by
           have h0get : levels.val[0]? = some a := slice_index_usize_eq ha
@@ -1001,60 +1028,54 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
                 simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h1get
                 rw [h0get, h1get]
               | cons z zs => rw [hlv] at hlen2; simp at hlen2
-        cases o with
-        | some l0 =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          obtain ⟨sl, hsl, hslVal⟩ := hok.list2 key l0 a b hkey (table_get_has' ho)
-          exact ⟨⟨sl, hsl, hslVal.trans habEq.symm⟩, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
-        | none =>
-          obtain ⟨id, hid, h⟩ := bind_eq_ok h
-          rw [box_slice_from_u32] at h
-          simp only [bind_ok] at h
-          obtain ⟨vl, hvl, h⟩ := bind_eq_ok h
-          obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hid' : id.val = e.s.lists.val.length := (nbe_id_spec hid).1
-          have hvl' : vl.val = e.s.lists.val ++ [levels] := vec_push_eq hvl
-          have hbound : vl.val.length ≤ U32.max := by
-            have := (nbe_id_spec hid).2
-            rw [hvl']; simp only [List.length_append, List.length_cons, List.length_nil]; omega
-          have hext : StoreExtends (EngineRd e)
-              (EngineRd { e with s := { e.s with lists := vl, list2 := t2 } }) :=
-            StoreExtends.of_lists_append hvl' rfl rfl rfl rfl rfl rfl rfl rfl rfl
-          have hcl' : StoreClearable { e.s with lists := vl, list2 := t2 } := by
-            have maxVal : (core.num.U32.MAX : U32).val = U32.max := by
-              simp [core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
-            have bound (id : U32) : id.val ≤ U32.max := by
-              simpa [U32.max, U32.numBits, U32.rMax] using U32.le_max id
-            have keyLive : key ≠ core.num.U64.MAX := by
-              by_cases first : a = core.num.U32.MAX
-              · have second : b ≠ core.num.U32.MAX := by
-                  intro eq
-                  exact (live (by rw [habEq, first, eq])).elim
-                apply pack_ne_empty_right hkey
-                exact Nat.lt_of_le_of_ne (bound b) (fun eq => second (UScalar.eq_of_val_eq (eq.trans maxVal.symm)))
-              · apply pack_ne_empty hkey
-                exact Nat.lt_of_le_of_ne (bound a) (fun eq => first (UScalar.eq_of_val_eq (eq.trans maxVal.symm)))
-            exact { hcl with list2 := hcl.list2.insert keyLive ht2, listsBound := hbound }
-          have hidx : vl.val[id.val]? = some levels := by simp [hvl', hid']
-          have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, list2 := t2 } }) :=
-            { empty := hext.lists _ _ hok.empty
-              list1 := fun k l' a' ha' hhas =>
-                let ⟨sl, hsl, hval⟩ := hok.list1 k l' a' ha' hhas
-                ⟨sl, hext.lists _ _ hsl, hval⟩
-              list2 := fun k l' a' b' hp hhas => by
-                rcases table_insert_has ht2 hhas with ⟨rfl, rfl⟩ | hold
-                · have hval : a'.val * 2 ^ 32 + b'.val = a.val * 2 ^ 32 + b.val :=
-                    (pack_val hp).symm.trans (pack_val hkey)
-                  obtain ⟨rfl, rfl⟩ := pack_inj hval
-                  exact ⟨levels, hidx, habEq⟩
-                · obtain ⟨sl, hsl, hval⟩ := hok.list2 k l' a' b' hp hold
-                  exact ⟨sl, hext.lists _ _ hsl, hval⟩
-              list_ids := fun k l' hmem =>
-                let ⟨sl, hsl, hval⟩ := hok.list_ids k l' hmem
-                ⟨sl, hext.lists _ _ hsl, hval⟩ }
-          exact ⟨⟨levels, hidx, rfl⟩, hext, hcl', hok', rfl, rfl, rfl, rfl⟩
-      · rw [ite_eq_right h2] at h
+        by_cases live : key ≠ core.num.U64.MAX
+        · have branch : (key != core.num.U64.MAX) = true := bne_iff_ne.mpr live
+          rw [ite_eq_left branch] at routed
+          obtain ⟨o, ho, h⟩ := bind_eq_ok routed
+          cases o with
+          | some l0 =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective h))
+            obtain ⟨sl, hsl, hslVal⟩ := hok.list2 key l0 a b hkey (table_get_has' ho)
+            exact ⟨⟨sl, hsl, hslVal.trans habEq.symm⟩, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
+          | none =>
+            obtain ⟨id, hid, h⟩ := bind_eq_ok h
+            rw [box_slice_from_u32] at h
+            simp only [bind_ok] at h
+            obtain ⟨vl, hvl, h⟩ := bind_eq_ok h
+            obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective h))
+            have hid' : id.val = e.s.lists.val.length := (nbe_id_spec hid).1
+            have hvl' : vl.val = e.s.lists.val ++ [levels] := vec_push_eq hvl
+            have hbound : vl.val.length ≤ U32.max := by
+              have := (nbe_id_spec hid).2
+              rw [hvl']; simp only [List.length_append, List.length_cons, List.length_nil]; omega
+            have hext : StoreExtends (EngineRd e)
+                (EngineRd { e with s := { e.s with lists := vl, list2 := t2 } }) :=
+              StoreExtends.of_lists_append hvl' rfl rfl rfl rfl rfl rfl rfl rfl rfl
+            have hcl' : StoreClearable { e.s with lists := vl, list2 := t2 } :=
+              { hcl with list2 := hcl.list2.insert live ht2, listsBound := hbound }
+            have hidx : vl.val[id.val]? = some levels := by simp [hvl', hid']
+            have hok' : ListTablesOK (EngineRd { e with s := { e.s with lists := vl, list2 := t2 } }) :=
+              { empty := hext.lists _ _ hok.empty
+                list1 := fun k l' a' ha' hhas =>
+                  let ⟨sl, hsl, hval⟩ := hok.list1 k l' a' ha' hhas
+                  ⟨sl, hext.lists _ _ hsl, hval⟩
+                list2 := fun k l' a' b' hp hhas => by
+                  rcases table_insert_has ht2 hhas with ⟨rfl, rfl⟩ | hold
+                  · have hval : a'.val * 2 ^ 32 + b'.val = a.val * 2 ^ 32 + b.val :=
+                      (pack_val hp).symm.trans (pack_val hkey)
+                    obtain ⟨rfl, rfl⟩ := pack_inj hval
+                    exact ⟨levels, hidx, habEq⟩
+                  · obtain ⟨sl, hsl, hval⟩ := hok.list2 k l' a' b' hp hold
+                    exact ⟨sl, hext.lists _ _ hsl, hval⟩
+                list_ids := fun k l' hmem =>
+                  let ⟨sl, hsl, hval⟩ := hok.list_ids k l' hmem
+                  ⟨sl, hext.lists _ _ hsl, hval⟩ }
+            exact ⟨⟨levels, hidx, rfl⟩, hext, hcl', hok', rfl, rfl, rfl, rfl⟩
+        · have branch : ¬ (key != core.num.U64.MAX) = true := fun yes => live (bne_iff_ne.mp yes)
+          rw [ite_eq_right branch] at routed
+          cases Result.ok_injective routed
+      | inl _ =>
         obtain ⟨o, ho, h⟩ := bind_eq_ok h
         cases o with
         | some l0 =>
@@ -1099,11 +1120,10 @@ theorem list_spec {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List}
 
 theorem list_reads {e e' : nbe.Engine} {levels : Slice Std.U32} {l : nbe.List} {us : List Lvl}
     (hcl : StoreClearable e.s) (hok : ListTablesOK (EngineRd e))
-    (live : levels.val ≠ [core.num.U32.MAX, core.num.U32.MAX])
     (hr : List.Forall₂ (EngineRd e).LvlReads levels.val us)
     (h : nbe.Engine.list e levels = ok (l, e')) :
     (EngineRd e').LvlsReads l us := by
-  obtain ⟨⟨sl, hsl, hslVal⟩, hext, _, _, _⟩ := list_spec hcl hok live h
+  obtain ⟨⟨sl, hsl, hslVal⟩, hext, _, _, _⟩ := list_spec hcl hok h
   exact ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h => hext.lvl h⟩
 
 /-- `nbe.View.class` depends only on `vw.env`. -/
@@ -1178,7 +1198,6 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
 theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v : nbe.V}
     (hcl : StoreClearable e.s) (hlist : ListTablesOK (EngineRd e))
     (hheads : HeadsTableOK (EngineRd e))
-    (live : levels.val ≠ [core.num.U32.MAX, core.num.U32.MAX])
     (h : nbe.Engine.named e n levels = ok (v, e')) :
     (∃ l sl c, e'.s.lists.val[l.val]? = some sl ∧ sl.val = levels.val ∧
       (EngineRd e').slotVal v = some (.Neutral (.Const n l c) 0#u32) ∧
@@ -1191,7 +1210,7 @@ theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v
   unfold nbe.Engine.named at h
   obtain ⟨⟨l, e1⟩, hl, h⟩ := bind_eq_ok h
   obtain ⟨⟨sl, hsl, hslVal⟩, hext1, hcl1, hlist1, henv1, ht1, hnodes1, hloc1⟩ :=
-    list_spec hcl hlist live hl
+    list_spec hcl hlist hl
   have hheads1 : HeadsTableOK (EngineRd e1) := by
     have hheadsEq : e1.s.heads = e.s.heads := by
       rw [list_engine_eq hl]

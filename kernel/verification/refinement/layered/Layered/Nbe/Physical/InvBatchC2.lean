@@ -19,7 +19,7 @@ primitives called by Batch C2 (`IotaHelpers`, `IotaQuot`):
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
-  Leap.EndStatement Leap.Refinement.Terms
+  Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -676,11 +676,8 @@ private theorem positive_under_loop_sound {W G Δ} {en : nbe.Engine}
     · rw [ite_eq_right hp] at h
       obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
       have hi3Val : i3.val = i.val + 1 := by
-        have hadd : UScalar.add i 1#usize = ok i3 := hi3
-        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-        split at hadd
-        · cases Result.ok_injective hadd; rfl
-        · simp at hadd
+        rw [← Result.ok_injective hi3]
+        exact usize_wrapping_succ_val i hlt params.property
       have hprev' : ∀ j < i3.val, params.val[j]? ≠ some p := fun j hj => by
         rw [hi3Val] at hj
         by_cases hjeq : j = i.val

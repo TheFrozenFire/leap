@@ -2099,6 +2099,10 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
     have hxyA' : ((G.handles.val x1).join (G.handles.val y1)).Allows Δ' := hUs Δ' hal'
     exact hback Δ' (fun i l hl => by rw [hcur i]; exact hp.ghost.locals Δ'.context i l hl) hal'
       (hev Δ' hcur hxyA')
+  have visitedLive : ∀ k ∈ visited.data.val, k ≠ core.num.U64.MAX := by
+    intro k hk
+    obtain ⟨vx, vy, va, vb, packed, reads, _, _, _⟩ := hVis k hk
+    exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable reads))
   obtain ⟨bEq, hbEq, h1⟩ := bind_eq_ok h
   obtain ⟨s, hs, h2⟩ := bind_eq_ok h1
   obtain ⟨s1, hs1, hTail⟩ := bind_eq_ok h2
@@ -2131,6 +2135,7 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
       (∀ eDone xD yD visited1 verdict,
         s = .inr (.inr (.inl (eDone, xD, yD, visited1, verdict))) →
         ∃ G1, EnginePost W G Δ en eDone G1 ∧
+          (∀ key ∈ visited1.data.val, key ≠ core.num.U64.MAX) ∧
           (verdict = true →
             ConversionEvidence W G1.locals ((G.handles.val x1).join (G.handles.val y1)) ax1 ay1 ∧
             ∀ key ∈ visited1.data.val,
@@ -2192,6 +2197,7 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
             have hsMidSpec :
                 (∀ eD visD verdD, sMid = .inl (eD, visD, verdD) →
                   ∃ G3, EnginePost W G Δ en eD G3 ∧
+                    (∀ key ∈ visD.data.val, key ≠ core.num.U64.MAX) ∧
                     (verdD = true →
                       ConversionEvidence W G3.locals ((G.handles.val x1).join (G.handles.val y1)) ax1 ay1 ∧
                       ∀ k ∈ visD.data.val,
@@ -2231,7 +2237,7 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
                   · exact array_equal_get_spec hp2.inv htblEqIdx hoEqGet hkV hx1R2 hy1R2
                   · exact conv_evidence_comm hy1A hx1A
                       (array_equal_get_spec hp2.inv htblEqIdx hoEqGet hkV hy1R2 hx1R2)
-                refine ⟨(fun _ _ _ hc => by cases hc; exact ⟨G, hp2, fun _ => ⟨hevHit, hVisDone hp2 hevHit⟩⟩),
+                refine ⟨(fun _ _ _ hc => by cases hc; exact ⟨G, hp2, visitedLive, fun _ => ⟨hevHit, hVisDone hp2 hevHit⟩⟩),
                   (fun _ _ _ _ _ _ _ _ _ hc => by cases hc),
                   (fun _ _ hc => by cases hc)⟩
               | none =>
@@ -2242,13 +2248,21 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
                 | some _ =>
                   dsimp only [core.option.Option.is_some, Option.isSome, ↓reduceIte] at hsMid
                   cases Result.ok_injective hsMid
-                  exact ⟨(fun _ _ _ hc => by cases hc; exact ⟨G, hp2, fun hf => by cases hf⟩),
+                  exact ⟨(fun _ _ _ hc => by cases hc; exact ⟨G, hp2, visitedLive, fun hf => by cases hf⟩),
                     (fun _ _ _ _ _ _ _ _ _ hc => by cases hc),
                     (fun _ _ hc => by cases hc)⟩
                 | none =>
                   dsimp only [core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at hsMid
                   obtain ⟨visited1, hpush, hsMid⟩ := bind_eq_ok hsMid
                   have hvis1Data : visited1.data.val = visited.data.val ++ [key] := smallvec_push_val_c2 hpush
+                  have vis1Live : ∀ k ∈ visited1.data.val, k ≠ core.num.U64.MAX := by
+                    intro k hk
+                    rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
+                    rcases hk with old | rfl
+                    · exact visitedLive k old
+                    · rcases hpack with ⟨_, packed⟩ | ⟨_, packed⟩
+                      · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hx1R))
+                      · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hy1R))
                   obtain ⟨⟨r2, e3⟩, hguard, hsMid⟩ := bind_eq_ok hsMid
                   let PStep (G3 : Ghost) (e3' : nbe.Engine) (st : nbe.Step) : Prop :=
                     match st with
@@ -2284,7 +2298,7 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
                       cases Result.ok_injective hsMid
                       refine ⟨(fun _ _ _ hc => ?_), (fun _ _ _ _ _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
                       cases hc
-                      refine ⟨G3, hp3, fun hr3 => ?_⟩
+                      refine ⟨G3, hp3, vis1Live, fun hr3 => ?_⟩
                       have hev3 := hstP hr3
                       refine ⟨hev3, fun k hk => ?_⟩
                       rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
@@ -2359,7 +2373,7 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hev1⟩ := hsSpec.1 e1 rfl
     refine ⟨fun _ _ _ _ _ hc => ?_, (fun _ _ hc => by cases hc)⟩
     cases hc
-    exact ⟨G1, hp1, fun _ => ⟨hev1, hVisDone hp1 hev1⟩⟩
+    exact ⟨G1, hp1, visitedLive, fun _ => ⟨hev1, hVisDone hp1 hev1⟩⟩
   | inr s2 =>
     cases s2 with
     | inl t =>
@@ -2376,8 +2390,8 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
         usable_join_pair_cv haUs hbUs
       have hrec := ih.conv_loop0 hp1.inv haR hb4R hvaB hvbB haA hb4A hVis1 hTail
       refine ⟨fun en' xf yf visited' verdict hout => ?_, fun r' en' hout => ?_⟩
-      · obtain ⟨G2, hp2, hrecP⟩ := hrec.1 en' xf yf visited' verdict hout
-        refine ⟨G2, hp1.trans hp2, fun hverd => ?_⟩
+      · obtain ⟨G2, hp2, live, hrecP⟩ := hrec.1 en' xf yf visited' verdict hout
+        refine ⟨G2, hp1.trans hp2, live, fun hverd => ?_⟩
         obtain ⟨hevAB, hvisOut⟩ := hrecP hverd
         refine ⟨fun Δ' hcur hal' => ?_, hvisOut⟩
         exact hbackAB Δ' (fun i l hl => by rw [hcur i]; exact hp2.ghost.locals Δ'.context i l hl) hal'
@@ -2429,14 +2443,14 @@ theorem conv_fn_step {W : World} {fs : Proof.Core.Functions}
     | Ok b => intro hb; exact absurd (hfalse b rfl) (by rw [hb]; decide)
   | inl t =>
     rcases t with ⟨e1, xf, yf, visited1, verdict⟩
-    obtain ⟨G1, hp1, hloopP⟩ := hloop.1 e1 xf yf visited1 verdict rfl
+    obtain ⟨G1, hp1, live, hloopP⟩ := hloop.1 e1 xf yf visited1 verdict rfl
     obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
     obtain ⟨e2, hloop1, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hiterRem : iter.remaining = visited1.data.val := by
       unfold smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter at hiter
       cases Result.ok_injective hiter; rfl
-    have hp12 : EnginePost W G1 Δ e1 e2 G1 := conv_loop1_spec hp1.inv
+    have hp12 : EnginePost W G1 Δ e1 e2 G1 := conv_loop1_spec hp1.inv (hiterRem ▸ live)
       (fun hv k hk => (hloopP hv).2 k (hiterRem ▸ hk)) hloop1
     exact ⟨G1, hp1.trans hp12, fun hv => (hloopP hv).1⟩
 

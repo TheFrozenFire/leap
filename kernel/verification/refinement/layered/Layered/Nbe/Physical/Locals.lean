@@ -415,7 +415,8 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       hcl2.list2, hcl2.neus, hcl2.heads, hcl2.vars, hcl2.insts, hcl2.sorts, hcl2.extended,
       hcl2.subst_ids, hcl2.subst_levels, hcl2.subst_lists, hcl2.eval, hcl2.consts,
       hcl2.const_infer, hcl2.const_lists, hcl2.const_subst_lists, hcl2.infer, hcl2.checked,
-      hcl2.equal0, hcl2.equal1, hcl2.unequal0, hcl2.unequal1, hcl2.incongruent0, hcl2.incongruent1⟩
+      hcl2.equal0, hcl2.equal1, hcl2.unequal0, hcl2.unequal1, hcl2.incongruent0, hcl2.incongruent1,
+      hcl2.valsBound, hcl2.envsBound, hcl2.listsBound, hcl2.substsBound, hcl2.initialized⟩
   refine ⟨G', ⟨?_, hx, hg,
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
@@ -620,7 +621,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
     | Ok val =>
       obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
       have hcall' : (if self1.local_values.len ≤ UScalar.cast .Usize i then do
-          let i2 ← UScalar.cast .Usize i + 1#usize
+          let i2 := Usize.wrapping_add (UScalar.cast .Usize i) 1#usize
           let v ← alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
             nbe.V.Insts.CoreCloneClone) self1.local_values i2 none
           let (_, index_mut_back) ← alloc.vec.Vec.index_mut
@@ -631,8 +632,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
             (core.slice.index.SliceIndexUsizeSlice (Option nbe.V)) self1.local_values (UScalar.cast .Usize i)
           ok (core.result.Result.Ok val, { self1 with local_values := index_mut_back (some val) })) = ok (r, en') := hcall
       split at hcall'
-      · obtain ⟨i2, _, hcall'⟩ := bind_eq_ok hcall'
-        obtain ⟨vRes, hvRes, hcall'⟩ := bind_eq_ok hcall'
+      · obtain ⟨vRes, hvRes, hcall'⟩ := bind_eq_ok hcall'
         obtain ⟨⟨cur, back⟩, hmut, hcall'⟩ := bind_eq_ok hcall'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
         have hlv' : LocalValuesOK G1 Δ { self1 with local_values := back (some val) } := by

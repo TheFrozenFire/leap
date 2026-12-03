@@ -45,61 +45,43 @@ private theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     simp
   · simp at h
 
-private theorem u64_shiftRight_i32_val {m r : U64} {k : I32}
-    (h : (m >>> k : Result U64) = ok r) :
-    0 ≤ k.val ∧ k.val < 64 ∧ r.val = m.val >>> k.val.toNat := by
-  change UScalar.shiftRight_IScalar m k = ok r at h
-  unfold UScalar.shiftRight_IScalar at h
-  split at h
-  · rename_i hge
-    unfold UScalar.shiftRight at h
-    split at h
-    · rename_i hlt
-      cases Result.ok_injective h
-      have hnb : UScalarTy.U64.numBits = 64 := rfl
-      have htn : IScalar.toNat k = k.val.toNat := rfl
-      refine ⟨hge, by omega, ?_⟩
-      change (m.bv >>> IScalar.toNat k).toNat = m.bv.toNat >>> k.val.toNat
-      rw [htn, BitVec.toNat_ushiftRight]
-    · simp at h
-  · simp at h
+private theorem i32_bv_toNat {k : I32} (hk : 0 ≤ k.val) :
+    k.bv.toNat = k.val.toNat := by
+  have h := BitVec.toNat_toInt_of_sle (x := k.bv)
+    (BitVec.sle_iff_toInt_le.mpr (by simpa only [BitVec.toInt_zero, IScalar.bv_toInt_eq] using hk))
+  simpa only [IScalar.bv_toInt_eq] using h.symm
 
-private theorem u64_shiftLeft_i32_val {m r : U64} {k : I32}
-    (h : (m <<< k : Result U64) = ok r) :
-    0 ≤ k.val ∧ k.val < 64 ∧ r.val = (m.val <<< k.val.toNat) % 2 ^ 64 := by
-  change UScalar.shiftLeft_IScalar m k = ok r at h
-  unfold UScalar.shiftLeft_IScalar at h
-  split at h
-  · rename_i hge
-    unfold UScalar.shiftLeft at h
-    split at h
-    · rename_i hlt
-      cases Result.ok_injective h
-      have hnb : UScalarTy.U64.numBits = 64 := rfl
-      have htn : IScalar.toNat k = k.val.toNat := rfl
-      refine ⟨hge, by omega, ?_⟩
-      change (m.bv <<< IScalar.toNat k).toNat = (m.bv.toNat <<< k.val.toNat) % 2 ^ 64
-      rw [htn, BitVec.toNat_shiftLeft]
-    · simp at h
-  · simp at h
+private theorem u64_shiftRight_i32_val {m r : U64} {k : I32} (hge : 0 ≤ k.val)
+    (hlt : k.val < 64) (h : lift (UScalar.wrapping_shr_IScalar m k) = ok r) :
+    r.val = m.val >>> k.val.toNat := by
+  rw [← Result.ok_injective h]
+  change (UScalar.wrapping_shr_IScalar m k).bv.toNat = _
+  rw [UScalar.wrapping_shr_IScalar_bv_eq, i32_bv_toNat hge]
+  have hmod : k.val.toNat % 64 = k.val.toNat := Nat.mod_eq_of_lt (by omega)
+  change (m.bv >>> (k.val.toNat % 64)).toNat = _
+  rw [hmod, BitVec.toNat_ushiftRight]
+  rfl
 
-private theorem i32_add_val {a b r : I32} (h : (a + b : Result I32) = ok r) :
-    r.val = a.val + b.val := by
-  change IScalar.add a b = ok r at h
-  unfold IScalar.add at h
-  simp only [IScalar.tryMk, IScalar.tryMkOpt] at h
-  split at h
-  · cases Result.ok_injective h; simp
-  · simp at h
+private theorem u64_shiftLeft_i32_val (k : I32) (hge : 0 ≤ k.val) (hlt : k.val < 64) :
+    (UScalar.wrapping_shl_IScalar 1#u64 k).val = (1 <<< k.val.toNat) % 2 ^ 64 := by
+  change (UScalar.wrapping_shl_IScalar 1#u64 k).bv.toNat = _
+  rw [UScalar.wrapping_shl_IScalar_bv_eq, i32_bv_toNat hge]
+  have hmod : k.val.toNat % 64 = k.val.toNat := Nat.mod_eq_of_lt (by omega)
+  change (((1#u64).bv) <<< (k.val.toNat % 64)).toNat = _
+  rw [hmod, BitVec.toNat_shiftLeft]
+  rfl
 
-private theorem i32_sub_val {a b r : I32} (h : (a - b : Result I32) = ok r) :
-    r.val = a.val - b.val := by
-  change IScalar.sub a b = ok r at h
-  unfold IScalar.sub at h
-  simp only [IScalar.tryMk, IScalar.tryMkOpt] at h
-  split at h
-  · cases Result.ok_injective h; simp
-  · simp at h
+private theorem i32_add_val {a b r : I32} (h : lift (I32.wrapping_add a b) = ok r)
+    (hge : 0 ≤ a.val + b.val) (hlt : a.val + b.val ≤ 64) : r.val = a.val + b.val := by
+  rw [← Result.ok_injective h]
+  rw [I32.wrapping_add_val_eq]
+  exact Int.bmod_eq_of_le (by omega) (by omega)
+
+private theorem i32_sub_val {a b r : I32} (h : lift (I32.wrapping_sub a b) = ok r)
+    (hge : 0 ≤ a.val - b.val) (hlt : a.val - b.val ≤ 64) : r.val = a.val - b.val := by
+  rw [← Result.ok_injective h]
+  rw [I32.wrapping_sub_val_eq]
+  exact Int.bmod_eq_of_le (by omega) (by omega)
 
 /-! ### 1. Pure Field-Update Helpers (`probe`, `aborted`, `depth`, `d`) -/
 
@@ -290,7 +272,8 @@ theorem Inv.setEqual {W G Δ} {en : nbe.Engine}
       have hlen : 1 < en.s.equal.val.length := by simp [en.s.equal.property]
       rw [List.getElem?_eq_getElem hlen] at hget
       cases hget; exact hinv.clearable.equal1
-  have hclTbl' : TableClearable tbl' := TableClearable.insert hclTbl ht'
+  have hclTbl' : TableClearable tbl' := hclTbl.insert
+    (table_key_pair_live hkVal (.inl (val_read_lt_max hinv.clearable hxR))) ht'
   have hclEq0 : TableClearable (back tbl').val[0] := by
     have hlen : (back tbl').val.length = 2 := (back tbl').property
     have h0 := hback tbl' 0
@@ -344,6 +327,7 @@ theorem Inv.setUnequal {W G Δ} {en : nbe.Engine}
     {back : table.Table Unit → Array (table.Table Unit) 2#usize}
     {key : U64}
     (hinv : Inv W G Δ en)
+    (live : key ≠ core.num.U64.MAX)
     (hidx : Array.index_mut_usize en.s.unequal eager = ok (tbl, back))
     (ht' : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key () = ok tbl') :
     EnginePost W G Δ en { en with s := { en.s with unequal := back tbl' } } G := by
@@ -360,7 +344,7 @@ theorem Inv.setUnequal {W G Δ} {en : nbe.Engine}
     · rw [h1] at hget
       rw [List.getElem?_eq_getElem (by simp [en.s.unequal.property])] at hget
       cases hget; exact hinv.clearable.unequal1
-  have hclTbl' : TableClearable tbl' := TableClearable.insert hclTbl ht'
+  have hclTbl' : TableClearable tbl' := hclTbl.insert live ht'
   have hclUn0 : TableClearable (back tbl').val[0] := by
     have hlen : (back tbl').val.length = 2 := (back tbl').property
     have h0 := hback tbl' 0
@@ -424,6 +408,7 @@ theorem Inv.setIncongruent {W G Δ} {en : nbe.Engine}
     {back : table.Table Unit → Array (table.Table Unit) 2#usize}
     {key : U64}
     (hinv : Inv W G Δ en)
+    (live : key ≠ core.num.U64.MAX)
     (hidx : Array.index_mut_usize en.s.incongruent eager = ok (tbl, back))
     (ht' : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key () = ok tbl') :
     EnginePost W G Δ en { en with s := { en.s with incongruent := back tbl' } } G := by
@@ -440,7 +425,7 @@ theorem Inv.setIncongruent {W G Δ} {en : nbe.Engine}
     · rw [h1] at hget
       rw [List.getElem?_eq_getElem (by simp [en.s.incongruent.property])] at hget
       cases hget; exact hinv.clearable.incongruent1
-  have hclTbl' : TableClearable tbl' := TableClearable.insert hclTbl ht'
+  have hclTbl' : TableClearable tbl' := hclTbl.insert live ht'
   have hclInc0 : TableClearable (back tbl').val[0] := by
     have hlen : (back tbl').val.length = 2 := (back tbl').property
     have h0 := hback tbl' 0
@@ -642,6 +627,7 @@ theorem pack_ordered_spec {x y : nbe.V} {b : Bool} {key : U64}
 theorem record_congruence_spec {W G Δ} {en : nbe.Engine}
     {eager : Usize} {key : U64} {eq dec : Bool} {s' : nbe.Store}
     (hinv : Inv W G Δ en)
+    (live : key ≠ core.num.U64.MAX)
     (h : nbe.Store.record_congruence en.s eager key eq dec = ok s')
     (heq : eq = true →
       ∃ (x y : nbe.V) (a b : CVal), key.val = x.val * 2 ^ 32 + y.val ∧
@@ -665,7 +651,7 @@ theorem record_congruence_spec {W G Δ} {en : nbe.Engine}
       obtain ⟨⟨t, back⟩, hidx, h⟩ := bind_eq_ok h
       obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact Inv.setIncongruent hinv hidx ht1
+      exact Inv.setIncongruent hinv live hidx ht1
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       cases Result.ok_injective h
@@ -674,6 +660,7 @@ theorem record_congruence_spec {W G Δ} {en : nbe.Engine}
 theorem conv_loop1_spec {W G Δ} {eager : Usize} {verdict : Bool} :
     ∀ {iter : smallvec.IntoIter (Array U64 4#usize) U64} {en en' : nbe.Engine},
       Inv W G Δ en →
+      (∀ key ∈ iter.remaining, key ≠ core.num.U64.MAX) →
       (verdict = true → ∀ key ∈ iter.remaining,
         ∃ (x y : nbe.V) (a b : CVal), key.val = x.val * 2 ^ 32 + y.val ∧
           ReadsVal (EngineRd en) x a ∧ ReadsVal (EngineRd en) y b ∧
@@ -683,13 +670,14 @@ theorem conv_loop1_spec {W G Δ} {eager : Usize} {verdict : Bool} :
   have hP : ∀ (iter : smallvec.IntoIter (Array U64 4#usize) U64) (en en' : nbe.Engine),
       nbe.Engine.conv_loop1 iter en eager verdict = ok en' →
       Inv W G Δ en →
+      (∀ key ∈ iter.remaining, key ≠ core.num.U64.MAX) →
       (verdict = true → ∀ key ∈ iter.remaining,
         ∃ (x y : nbe.V) (a b : CVal), key.val = x.val * 2 ^ 32 + y.val ∧
           ReadsVal (EngineRd en) x a ∧ ReadsVal (EngineRd en) y b ∧
           ConversionEvidence W G.locals ((G.handles.val x).join (G.handles.val y)) a b) →
       EnginePost W G Δ en en' G := by
     partial_induct nbe.Engine.conv_loop1
-    · intro loop ih iter en en' h hinv hkeys
+    · intro loop ih iter en en' h hinv live hkeys
       dsimp only at h
       obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
       unfold smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next at hnext
@@ -702,6 +690,9 @@ theorem conv_loop1_spec {W G Δ} {eager : Usize} {verdict : Bool} :
       | cons key rest =>
         rw [hrem] at hnext
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+        have keyLive : key ≠ core.num.U64.MAX := live key (by rw [hrem]; exact List.mem_cons_self)
+        have tailLive : ∀ k ∈ rest, k ≠ core.num.U64.MAX := fun k hk =>
+          live k (by rw [hrem]; exact List.mem_cons_of_mem _ hk)
         cases verdict with
         | true =>
           simp only [↓reduceIte] at h
@@ -709,7 +700,7 @@ theorem conv_loop1_spec {W G Δ} {eager : Usize} {verdict : Bool} :
           obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
           obtain ⟨x, y, a, b, hkVal, hx, hy, hev⟩ := hkeys rfl key (by rw [hrem]; exact List.mem_cons_self)
           have hp1 := Inv.setEqual hinv hidx ht1 hkVal hx hy hev
-          have hp2 := ih ⟨rest⟩ _ en' h hp1.inv (fun _ k' hk' => by
+          have hp2 := ih ⟨rest⟩ _ en' h hp1.inv tailLive (fun _ k' hk' => by
             obtain ⟨x', y', a', b', hkV', hx', hy', hev'⟩ :=
               hkeys rfl k' (by rw [hrem]; exact List.mem_cons_of_mem _ hk')
             exact ⟨x', y', a', b', hkV', hx'.mono hp1.ext, hy'.mono hp1.ext, hev'⟩)
@@ -718,11 +709,11 @@ theorem conv_loop1_spec {W G Δ} {eager : Usize} {verdict : Bool} :
           simp only [Bool.false_eq_true, ↓reduceIte] at h
           obtain ⟨⟨t, back⟩, hidx, h⟩ := bind_eq_ok h
           obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-          have hp1 := Inv.setUnequal hinv hidx ht1
-          have hp2 := ih ⟨rest⟩ _ en' h hp1.inv (fun hf => nomatch hf)
+          have hp1 := Inv.setUnequal hinv keyLive hidx ht1
+          have hp2 := ih ⟨rest⟩ _ en' h hp1.inv tailLive (fun hf => nomatch hf)
           exact hp1.trans hp2
-  intro iter en en' hinv hkeys h
-  exact hP iter en en' h hinv hkeys
+  intro iter en en' hinv live hkeys h
+  exact hP iter en en' h hinv live hkeys
 
 /-! ### 4. `charge_probe` and `guarded` -/
 
@@ -1080,13 +1071,15 @@ private theorem env_agree_loop0_spec {R : Rd} (hch : EnvChainOK R) :
         | inl _ =>
           have h0Eq := hbit0 rfl
           obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨bits1, hsh, hs3⟩ := bind_eq_ok hs3
+          let bits1 := UScalar.wrapping_shr_IScalar bits 1#i32
           have hb1Val : bits1.val = bits.val / 2 := by
-            rw [u64_shiftRight_i32_one_val hsh, Nat.shiftRight_eq_div_pow]
+            rw [u64_shiftRight_i32_one_val (rfl : lift (UScalar.wrapping_shr_IScalar bits 1#i32) = ok bits1),
+              Nat.shiftRight_eq_div_pow]
           have hb1Test : ∀ j, bits1.val.testBit j = bits.val.testBit (j + 1) := fun j => by
             rw [hb1Val, ← Nat.testBit_succ]
           by_cases hb10 : bits1 = 0#u64
-          · simp only [hb10, ↓reduceIte] at hs3
+          · dsimp only [bits1] at hb10
+            simp only [hb10, ↓reduceIte] at hs3
             cases Result.ok_injective hs3
             cases Result.ok_injective hs1
             cases Result.ok_injective hs2
@@ -1095,8 +1088,14 @@ private theorem env_agree_loop0_spec {R : Rd} (hch : EnvChainOK R) :
             cases j with
             | zero => exact h0Eq htb
             | succ j' =>
-              have := hb1Test j'; rw [hb10] at this; simp at this; rw [this] at htb; cases htb
-          · simp only [hb10, ↓reduceIte] at hs3
+              have hshift := hb1Test j'
+              have hzero : bits1 = 0#u64 := hb10
+              rw [hzero] at hshift
+              simp at hshift
+              rw [hshift] at htb
+              cases htb
+          · dsimp only [bits1] at hb10
+            simp only [hb10, ↓reduceIte] at hs3
             obtain ⟨bpar, hbpar, hs3⟩ := bind_eq_ok hs3
             cases bpar with
             | true =>
@@ -1310,7 +1309,6 @@ theorem view_env_agree_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
     obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
     obtain ⟨n2, hn2, h⟩ := bind_eq_ok h
-    obtain ⟨needed, hneed, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     have hvwFields := view_spec hvw
     have hn1Get : en.s.envs.val[e1.val]? = some n1 := by
@@ -1319,7 +1317,7 @@ theorem view_env_agree_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     have hn2Get : en.s.envs.val[e2.val]? = some n2 := by
       have := vec_index_usize_get hn2
       rw [hvwFields.2.1, cast_u32_usize_val] at this; exact this
-    have hneedBnd := u64_leading_zeros_bound hneed
+    have hneedBnd := u64_leading_zeros_bound bits
     cases s with
     | inr r =>
       have hrTrue : r = .Ok true := Result.ok_injective h
@@ -1531,7 +1529,7 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 exact ⟨rfl, fun ht => nomatch ht⟩
               · simp only [hmbAll, ↓reduceIte] at h
-                obtain ⟨mbSh, hmbSh, h⟩ := bind_eq_ok h
+                let mbSh := UScalar.wrapping_shr_IScalar mb 1#i32
                 obtain ⟨rAgr, hAgr, h⟩ := bind_eq_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 refine ⟨rfl, fun hOk => ?_⟩
@@ -1541,7 +1539,8 @@ theorem Inv.of_same_closure {W G Δ} {en en' : nbe.Engine} {x y : nbe.V}
                 have hnd2Get : en.s.envs.val[e2.val]? = some nd2 := by
                   have := vec_index_usize_get hnd2; rwa [cast_u32_usize_val] at this
                 have hmbShVal : mbSh.val = mb.val / 2 := by
-                  rw [u64_shiftRight_i32_one_val hmbSh, Nat.shiftRight_eq_div_pow]
+                  rw [u64_shiftRight_i32_one_val (rfl : lift (UScalar.wrapping_shr_IScalar mb 1#i32) = ok mbSh),
+                    Nat.shiftRight_eq_div_pow]
                 have hmdAv := view_mask_not_all_avoids hinv hvw3 hmd hmdAll
                 have hmbAv := view_mask_not_all_avoids hinv hvw3 hmb hmbAll
                 rcases hshape with ⟨σ1, σ2, rfl, rfl, hr1, hr2⟩ | ⟨σ1, σ2, rfl, rfl, hr1, hr2⟩
@@ -1615,7 +1614,9 @@ private theorem absent_arguments_loop0_spec {W G Δ} {en : nbe.Engine}
       cases nd with
       | Lam dm bd =>
         obtain ⟨arity1, har1, h⟩ := bind_eq_ok h
-        have har1Val : arity1.val = arity.val + 1 := i32_add_val har1
+        have harLt : arity.val < 64 := hlt
+        have har1Val : arity1.val = arity.val + 1 :=
+          i32_add_val har1 (by change 0 ≤ arity.val + 1; omega) (by change arity.val + 1 ≤ 64; omega)
         have hlams' : LamsTo W val0 arity1.val.toNat bd := by
           have htn : arity1.val.toNat = arity.val.toNat + 1 := by omega
           rw [htn]; exact lamsTo_snoc hlams hWnd
@@ -1750,14 +1751,15 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
             obtain ⟨i12, hi12, hs3⟩ := bind_eq_ok hs3
             by_cases hb1 : (i12 &&& 1#u64) = 0#u64
             · simp only [hb1, ↓reduceIte] at hs3
-              obtain ⟨i14, hi14, hs3⟩ := bind_eq_ok hs3
+              let i14 := UScalar.wrapping_shl_IScalar 1#u64 iter.start
               cases Result.ok_injective hs3
               have habs' : ∀ idx < 64, (absent ||| i14).val.testBit idx = true → AbsentArg W n idx := by
                 intro idx hidx htb
                 rw [UScalar.val_or, Nat.testBit_or, Bool.or_eq_true] at htb
                 rcases htb with h1 | h2
                 · exact habs idx hidx h1
-                · have ⟨_, _, hi14Spec⟩ := u64_shiftLeft_i32_val hi14
+                · have hi14Spec : i14.val = (1 <<< iter.start.val.toNat) % 2 ^ 64 :=
+                    u64_shiftLeft_i32_val iter.start hi7Ge (by omega)
                   have hidxEq : idx = iter.start.val.toNat := by
                     rw [hi14Spec] at h2
                     change ((1 <<< iter.start.val.toNat) % 2 ^ 64).testBit idx = true at h2
@@ -1767,10 +1769,12 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
                     rw [hsh, Nat.shiftLeft_eq, Nat.one_mul, Nat.testBit_two_pow] at h2
                     exact (decide_eq_true_eq.mp h2).symm
                   subst hidxEq
-                  have hi8Val : i8.val = arity.val - 1 := i32_sub_val hi8
+                  have hi8Val : i8.val = arity.val - 1 :=
+                    i32_sub_val hi8 (by change 0 ≤ arity.val - 1; omega)
+                      (by change arity.val - 1 ≤ 64; omega)
                   have hi9Val : i9.val = arity.val - 1 - iter.start.val := by
-                    have := i32_sub_val hi9; omega
-                  have ⟨_, _, hi10Val⟩ := u64_shiftRight_i32_val hi10
+                    rw [i32_sub_val hi9 (by omega) (by omega), hi8Val]
+                  have hi10Val := u64_shiftRight_i32_val (by omega) (by omega) hi10
                   have husedBit : used.val.testBit (arity.val.toNat - 1 - iter.start.val.toNat) = false := by
                     have h0v : (i10 &&& 1#u64).val = 0 := congrArg UScalar.val hb0
                     rw [UScalar.val_and] at h0v
