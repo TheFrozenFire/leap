@@ -37,12 +37,8 @@ fn encode<C: Core>(rt: &mut Rt<MetaHost<C>>, events: Reduction) -> lean_rt::inte
 pub(super) fn publish<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: O, reduction: Reduction) -> lean_rt::interp::R<()> {
     if reduction.is_empty() { return Ok(()); }
     let events = encode(rt, reduction)?;
-    let f = fun(rt, "Leap.addNativeDiagnostics");
-    let st = unsafe { *cell_val(cell) };
-    let updated = rt.call_borrowing(f, &[st as u64, events.borrow().raw() as u64])?;
-    unsafe { *cell_val(cell) = updated as O; }
-    dec(st);
-    Ok(())
+    super::boundary::lent_cell::<lean_rt::views::MetaState>(cell)
+        .take_with(rt, |rt, st| Ok((lean_rt::calls::add_native_diagnostics(rt, st, events.borrow())?, ())))
 }
 
 /// A fresh interpreted frame carries its unreported events back to the enclosing native state.

@@ -16,7 +16,7 @@ use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
-use lean_rt::view::Nat;
+use lean_rt::view::{Array, Nat};
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
 
@@ -643,20 +643,10 @@ pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     exit_config(rt, ms_ref, old)?;
     let m2 = state::write_back(rt, m, &roots)?;
-    if m2.borrow().raw() == unsafe { ctor_get(*cell_val(ms_ref), 0) } {
+    if lent_cell::<Any>(ms_ref).get(rt).field(0).same(m2.borrow()) {
         return Ok(());
     }
-    unsafe {
-        let st = *cell_val(ms_ref);
-        let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
-        if st2 != st {
-            dec(st);
-        }
-        dec(ctor_get(st2, 0));
-        ctor_set(st2, 0, m2.into_raw());
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
+    set_state_field(rt, ms_ref, 0, m2.erase())
 }
 
 /// Advance the name generator of the Core state `cs_ref` (borrowed) by `drawn` names (`Leap.advanceNGen`).
@@ -664,15 +654,8 @@ fn advance_ngen<C: Core>(rt: &mut Rt<H<C>>, cs_ref: O, drawn: u64) -> R<()> {
     if drawn == 0 {
         return Ok(());
     }
-    let st = unsafe { *cell_val(cs_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.advanceNGen").expect("Leap.advanceNGen");
-    let st2 = rt.call(f, &[st as u64, lean_rt::prims::num::mk_nat_u64(drawn) as u64])? as O;
-    unsafe {
-        dec(*cell_val(cs_ref));
-        *cell_val(cs_ref) = st2;
-    }
-    Ok(())
+    let n = Obj::<Nat>::of_u64(drawn);
+    lent_cell::<lean::CoreState>(cs_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::advance_ngen(rt, st, n.borrow())?, ())))
 }
 
 /// Bring back the engine's Meta settings `enter` replaced: the let variables `whnf` unfolded under
@@ -724,18 +707,9 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     if tracked.is_empty() {
         return Ok(());
     }
-    let mut ids: Vec<Obj> = tracked.into_iter().map(|x| handles::fvar_name(&mut rt.host, x).erase()).collect();
+    let mut ids: Vec<_> = tracked.into_iter().map(|x| handles::fvar_name(&mut rt.host, x)).collect();
     ids.sort_by_key(|o| o.borrow().addr());
-    let ids = Obj::array(ids.into_iter()).into_raw();
-    let st = unsafe { *cell_val(ms_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.addZetaDeltaFVarIds").expect("Leap.addZetaDeltaFVarIds");
-    let st2 = rt.call(f, &[st as u64, ids as u64])? as O;
-    unsafe {
-        dec(*cell_val(ms_ref));
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
+    add_zeta_delta_fvar_ids(rt, ms_ref, Obj::array_of(ids.into_iter()))
 }
 
 /// The warnings of Lean's `checkExponent` for the exponents a call refused (`Leap.warnExponent`), in the caller's Core
@@ -1160,17 +1134,13 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> 
 
 /// Lean's `addZetaDeltaFVarId` on the Meta state reference `ms_ref` (borrowed; `id` borrowed).
 fn add_zeta_delta_fvar<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, id: O) -> R<()> {
-    inc(id);
-    let ids = lean_rt::prims::array::mk_array(&[id]);
-    let st = unsafe { *cell_val(ms_ref) };
-    inc(st);
-    let f = rt.find_str("Leap.addZetaDeltaFVarIds").expect("Leap.addZetaDeltaFVarIds");
-    let st2 = rt.call(f, &[st as u64, ids as u64])? as O;
-    unsafe {
-        dec(*cell_val(ms_ref));
-        *cell_val(ms_ref) = st2;
-    }
-    Ok(())
+    // SAFETY: the free variable's id, a name, borrowed.
+    let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
+    add_zeta_delta_fvar_ids(rt, ms_ref, Obj::array_of(std::iter::once(id)))
+}
+/// `Meta.State.zetaDeltaFVarIds` of the state `ms_ref` (borrowed) extended by `ids` (`Leap.addZetaDeltaFVarIds`).
+fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, ids: Obj<Array<lean::Name>>) -> R<()> {
+    lent_cell::<lean::MetaState>(ms_ref).take_with(rt, |rt, st| Ok((lean_rt::calls::add_zeta_delta_fvar_ids(rt, st, ids.borrow())?, ())))
 }
 
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
@@ -1584,27 +1554,28 @@ pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: O) -> R<(
     set_decl_ngen(h, unsafe { ctor_get(*cell_val(state), 3) })
 }
 /// The native elaborator's generator becomes that of the Core state `state` (an `ST.Ref`, borrowed).
-pub(super) fn decl_ngen_to_core<C: Core>(h: &mut MetaHost<C>, state: O) {
-    let g = decl_ngen(h);
-    set_core_decl_ngen(state, g);
+pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+    let g = decl_ngen(&mut rt.host);
+    set_core_decl_ngen(rt, state, g)
+}
+/// The state reference `cell` Lean code lends for a call, borrowed while it does.
+pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
+    // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(cell).cast() }
+}
+/// Set field `field` of the structure the state reference `cell` (borrowed) holds to `v`: taken, updated in place when
+/// exclusive, put back, as `ST.Ref.modify` does, also for a reference shared between threads.
+pub(super) fn set_state_field<C: Core>(rt: &mut Rt<H<C>>, cell: O, field: usize, v: Obj) -> R<()> {
+    lent_cell(cell).modify(rt, |st| {
+        let mut st = st.unshared();
+        st.set(field, v);
+        (st, ())
+    })
 }
 /// Set the generator of the Core state `state` (an `ST.Ref`, borrowed) to `g` (consumed).
-pub(super) fn set_core_decl_ngen(state: O, g: O) {
-    set_decl_ngen_field(state, 3, g);
-}
-
-fn set_decl_ngen_field(state: O, field: usize, g: O) {
-    unsafe {
-        let mut st = *cell_val(state);
-        if !is_exclusive(st) {
-            let c = copy_ctor(st);
-            dec(st);
-            st = c;
-        }
-        dec(ctor_get(st, field));
-        ctor_set(st, field, g);
-        *cell_val(state) = st;
-    }
+pub(super) fn set_core_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: O, g: O) -> R<()> {
+    // SAFETY: the generator, owned.
+    set_state_field(rt, state, 3, unsafe { Obj::from_raw(g) })
 }
 // `auxDeclNGen : BaseIO DeclNameGenerator` (a `BaseIO` result is the value itself).
 fn aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
@@ -1614,9 +1585,6 @@ fn aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 fn set_aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     set_decl_ngen(&mut rt.host, a[0] as O)?;
     Ok(bx(0) as u64)
-}
-pub(super) fn e_data_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    handles::expr_data(rt, unsafe { arg(a, 0) })
 }
 /// `mkAppN`: a left fold of Lean's application constructor over borrowed arguments.
 fn mk_app_n_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1672,11 +1640,16 @@ pub(super) fn objs(arr: O) -> Vec<O> {
 fn nat<T: TryFrom<u64>>(o: O) -> R<T> {
     super::nat(o, "index out of range")
 }
+/// The Lean value of store term `e`.
+pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
+    // SAFETY: `handles::expr` gives an `Expr`.
+    unsafe { expr(h, e).cast() }
+}
 /// The store terms of `os`, when the engine has a variable for each they mention (`known_expr`).
-fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
+fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<Vec<Expr>>> {
     let mut v = Vec::with_capacity(os.len());
     for &o in os {
-        match handles::known_expr(&mut rt.host, unsafe { Ref::from_raw(o) })? {
+        match handles::known_expr(&mut rt.host, o.erase())? {
             Some(e) => v.push(e),
             None => return Ok(None),
         }
@@ -1685,50 +1658,30 @@ fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
 }
 /// `instantiate` and its variants: bound variable `i` (past `s`) becomes `subst[i]`, or `subst[n - 1 - i]`
 /// when `rev`.
-fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
-    if subst.is_empty() || handles::expr_range(rt, unsafe { Ref::from_raw(e) })? == 0 {
-        inc(e);
-        return Ok(e as u64);
+fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, lean::Expr>], rev: bool) -> R<Obj<lean::Expr>> {
+    if subst.is_empty() || handles::expr_range(rt, e.erase())? == 0 {
+        return Ok(e.to_owned());
     }
-    if let Some(native) = handles::known_expr(&mut rt.host, unsafe { Ref::from_raw(e) })?
+    if let Some(native) = handles::known_expr(&mut rt.host, e.erase())?
         && let Some(mut values) = known_terms(rt, subst)?
     {
         if !rev { values.reverse(); }
         let r = rt.elab().m.st().instantiate_rev(native, &values);
-        return Ok(expr(&mut rt.host, r).into_raw() as u64);
+        return Ok(lean_expr(&mut rt.host, r));
     }
-    let subst: Vec<Ref<lean_rt::views::Expr>> = subst.iter().map(|&x| unsafe { Ref::from_raw(x).cast() }).collect();
-    Ok(terms::instantiate(rt, unsafe { Ref::from_raw(e).cast() }, 0, &subst, rev)?.into_raw() as u64)
+    terms::instantiate(rt, e, 0, subst, rev)
 }
-pub(super) fn instantiate_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
-    inst_go(rt, a[0] as O, s, false)
-}
-pub(super) fn instantiate1_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    inst_go(rt, a[0] as O, &[a[1] as O], false)
-}
-pub(super) fn instantiate_rev_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[1] as O), array_size(a[1] as O)) };
-    inst_go(rt, a[0] as O, s, true)
-}
-pub(super) fn instantiate_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (b, en): (usize, usize) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
-    if b > en || en > s.len() {
-        return trap("instantiateRange: invalid range");
+/// `instantiateRange` and `instantiateRevRange`: `subst[begin..end]`, which must be within it.
+fn inst_range<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, begin: Ref<'_, Nat>, end: Ref<'_, Nat>, subst: Ref<'_, Array<lean::Expr>>, rev: bool) -> R<Obj<lean::Expr>> {
+    let s = subst.as_slice();
+    match (begin.to_machine::<usize>(), end.to_machine::<usize>()) {
+        (Some(b), Some(en)) if b <= en && en <= s.len() => inst_go(rt, e, &s[b..en], rev),
+        (Some(_), Some(_)) => trap(if rev { "instantiateRevRange: invalid range" } else { "instantiateRange: invalid range" }),
+        _ => trap("index out of range"),
     }
-    inst_go(rt, a[0] as O, &s[b..en], false)
-}
-pub(super) fn instantiate_rev_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (b, en): (usize, usize) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
-    if b > en || en > s.len() {
-        return trap("instantiateRevRange: invalid range");
-    }
-    inst_go(rt, a[0] as O, &s[b..en], true)
 }
 /// `abstract`: free variables (or metavariables) `xs` to bound variables, `xs[n - 1]` the innermost.
-fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
+fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_, lean::Expr>]) -> R<Obj<lean::Expr>> {
     let mut all = vec![e];
     all.extend_from_slice(xs);
     if let Some(v) = known_terms(rt, &all)? {
@@ -1741,82 +1694,49 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
             .collect();
         if let Some(ids) = ids {
             let r = rt.elab().m.st().abstract_fvars(v[0], &ids);
-            return Ok(expr(&mut rt.host, r).into_raw() as u64);
+            return Ok(lean_expr(&mut rt.host, r));
         }
     }
     // Lean code's own variables, or metavariables abstracted (`abstractM`).
-    let xs: Vec<Ref<lean_rt::views::Expr>> = xs.iter().map(|&x| unsafe { Ref::from_raw(x).cast() }).collect();
-    Ok(terms::abstract_(rt, unsafe { Ref::from_raw(e).cast() }, &xs)?.into_raw() as u64)
+    terms::abstract_(rt, e, xs)
 }
-pub(super) fn abstract_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let xs = objs(a[1] as O);
-    abstract_go(rt, a[0] as O, &xs)
-}
-pub(super) fn abstract_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let xs = objs(a[2] as O);
-    let n = if is_scalar(a[1] as O) { unbx(a[1] as O).min(xs.len()) } else { xs.len() };
-    abstract_go(rt, a[0] as O, &xs[..n])
-}
-pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = unsafe { arg(a, 0) };
-    let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
-    let Some(d) = d.small() else { return Ok(e.to_owned().into_raw() as u64) };
-    let Some(s) = s.to_machine::<u32>().filter(|_| d != 0) else {
-        return Ok(e.to_owned().into_raw() as u64);
-    };
-    let range = handles::expr_range(rt, e)?;
-    if s >= range { return Ok(e.to_owned().into_raw() as u64); }
+/// `Expr.liftLooseBVars e s d`.
+fn lift_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_, Nat>, d: Ref<'_, Nat>) -> R<Obj<lean::Expr>> {
+    let Some(d) = d.small() else { return Ok(e.to_owned()) };
+    let Some(s) = s.to_machine::<u32>().filter(|_| d != 0) else { return Ok(e.to_owned()) };
+    let range = handles::expr_range(rt, e.erase())?;
+    if s >= range { return Ok(e.to_owned()); }
     let d: u32 = u32::try_from(d).ok().filter(|&d| d <= MAX_BVAR_RANGE.saturating_sub(range))
         .ok_or_else(|| Trap("too many bound variables".into()))?;
-    match handles::known_expr(&mut rt.host, e)? {
+    match handles::known_expr(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lift_loose(e, s, d);
-            Ok(expr(&mut rt.host, r).into_raw() as u64)
+            Ok(lean_expr(&mut rt.host, r))
         }
-        None => Ok(terms::lift(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
+        None => terms::lift(rt, e, s, d),
     }
 }
-pub(super) fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = unsafe { arg(a, 0) };
-    let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
-    let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned().into_raw() as u64) };
-    let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned().into_raw() as u64) };
-    if s >= handles::expr_range(rt, e)? { return Ok(e.to_owned().into_raw() as u64); }
-    match handles::known_expr(&mut rt.host, e)? {
+/// `Expr.lowerLooseBVars e s d`.
+fn lower_loose_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, s: Ref<'_, Nat>, d: Ref<'_, Nat>) -> R<Obj<lean::Expr>> {
+    let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned()) };
+    let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned()) };
+    if s >= handles::expr_range(rt, e.erase())? { return Ok(e.to_owned()); }
+    match handles::known_expr(&mut rt.host, e.erase())? {
         Some(e) => {
             let r = rt.elab().m.st().lower_loose(e, s, d);
-            Ok(expr(&mut rt.host, r).into_raw() as u64)
+            Ok(lean_expr(&mut rt.host, r))
         }
-        None => Ok(terms::lower(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
+        None => terms::lower(rt, e, s, d),
     }
 }
-pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let index: Ref<Nat> = unsafe { arg(a, 1).cast() };
-    let Some(i) = index.to_machine::<u32>() else { return Ok(0) };
-    let e = unsafe { arg(a, 0) };
-    if i >= handles::expr_range(rt, e)? { return Ok(0); }
-    match handles::known_expr(&mut rt.host, e)? {
-        Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i) as u64),
-        None => Ok(terms::has_loose_bvar(rt, unsafe { e.cast() }, i)? as u64),
+/// `Expr.hasLooseBVar e index`.
+pub(super) fn has_loose_bvar_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, index: Ref<'_, Nat>) -> R<bool> {
+    let Some(i) = index.to_machine::<u32>() else { return Ok(false) };
+    if i >= handles::expr_range(rt, e.erase())? { return Ok(false); }
+    match handles::known_expr(&mut rt.host, e.erase())? {
+        Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i)),
+        None => terms::has_loose_bvar(rt, e, i),
     }
-}
-pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
-    Ok(terms::expr_eq(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, binders)? as u64)
-}
-pub(super) fn eqv_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    eq_go(rt, a, false)
-}
-pub(super) fn equal_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    eq_go(rt, a, true)
-}
-pub(super) fn expr_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::lt(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, false)? as u64)
-}
-pub(super) fn expr_quick_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::lt(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() }, true)? as u64)
-}
-pub(super) fn level_beq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(terms::level_eq(rt, unsafe { arg(a, 0).cast() }, unsafe { arg(a, 1).cast() })? as u64)
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -2006,11 +1926,9 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     leave(rt, ms_ref, old, &roots)?;
     hand_realizations(rt, realized0, a[8] as O);
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
-    let gl = super::lean_goals(&mut rt.host, &goals);
-    unsafe {
-        dec(*cell_val(ts_ref));
-        *cell_val(ts_ref) = gl;
-    }
+    // SAFETY: the goals, owned.
+    let gl = unsafe { Obj::from_raw(super::lean_goals(&mut rt.host, &goals)) };
+    drop(lent_cell(ts_ref).swap(rt, gl)?);
     match r {
         Ok(()) => ok(bx(0)),
         Err(e) => ex_error(rt, e),
@@ -2039,7 +1957,7 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
             ExportedKind::ImplicitArg(ctx, app) => {
                 let lctx = super::state::lean_lctx(rt, ctx)?;
                 let app = expr(&mut rt.host, app);
-                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, lctx, app])?
+                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, lctx.erase(), app])?
             }
             ExportedKind::Custom(data) => {
                 let msg = native_msg(rt, &data)?;
@@ -2054,10 +1972,8 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
         let n = unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned();
         pairs.push(Obj::ctor(0, [m, n], 0));
     }
-    let state = unsafe { *cell_val(term_ref) };
-    let next = call_fn(rt, "Leap.addMVarErrorInfos", vec![unsafe { Obj::from_raw(state) }, Obj::array(objs.into_iter()), Obj::array(pairs.into_iter())])?;
-    unsafe { *cell_val(term_ref) = next.into_raw() };
-    Ok(())
+    let (objs, pairs) = (Obj::array(objs.into_iter()), Obj::array(pairs.into_iter()));
+    lent_cell::<Any>(term_ref).take_with(rt, |rt, state| Ok((call_fn(rt, "Leap.addMVarErrorInfos", vec![state, objs, pairs])?, ())))
 }
 
 /// Call the Lean function `name` with the owned arguments `args`.
@@ -2463,21 +2379,17 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
         }
     }
     // The scopes the elaborator leaves are the caller's.
-    let scopes = super::scopes::all(rt).map(Obj::into_raw);
-    unsafe {
-        let mut st = *cell_val(s_ref);
-        if !is_exclusive(st) {
-            let c = copy_ctor(st);
-            dec(st);
-            st = c;
-        }
-        ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
-        if let Ok(l) = scopes {
-            dec(ctor_get(st, 2));
-            ctor_set(st, 2, l);
-        }
-        *cell_val(s_ref) = st;
-    }
+    let scopes = super::scopes::all(rt);
+    let (scopes, set) = match scopes {
+        Ok(l) => (Ok(()), Some(l)),
+        Err(e) => (Err(e), None),
+    };
+    lent_cell::<Any>(s_ref).modify(rt, |st| {
+        let mut st = st.unshared();
+        st.set(4, Obj::scalar(crate::elab::hygiene::next_scope() as usize));
+        if let Some(l) = set { st.set(2, l.erase()); }
+        (st, ())
+    })?;
     scopes?;
     messages?;
     match r? {
@@ -2636,7 +2548,8 @@ fn elaborate_forwarded<C: Core>(
                 rt.elab().m.replace_recursion_depth(outer_depth);
                 rt.elab().command_scope = outer;
                 let generator = decl_ngen(&mut rt.host);
-                set_decl_ngen_field(state, generator_field, generator);
+                // SAFETY: the generator, owned.
+                set_state_field(rt, state, generator_field, unsafe { Obj::from_raw(generator) })?;
                 result
             });
             let el = rt.elab();
@@ -2712,18 +2625,8 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
     let result = f(rt);
     if rt.elab().level_names != names {
         let current = rt.elab().level_names.clone();
-        let levels = super::frame::encode_levels(rt, &current).into_raw();
-        unsafe {
-            let mut st = *cell_val(state);
-            if !is_exclusive(st) {
-                let next = copy_ctor(st);
-                dec(st);
-                st = next;
-                *cell_val(state) = st;
-            }
-            dec(ctor_get(st, 0));
-            ctor_set(st, 0, levels);
-        }
+        let levels = super::frame::encode_levels(rt, &current);
+        set_state_field(rt, state, 0, levels.erase()).expect("the term state holds the level names Lean code set");
     }
     rt.elab().level_names = saved;
     result
@@ -2845,7 +2748,7 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
             let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
             let fields = [
                 stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
-                lctx, insts.erase(), expr(&mut rt.host, l.ty),
+                lctx.erase(), insts.erase(), expr(&mut rt.host, l.ty),
                 expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
                 unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
             ];
@@ -3020,20 +2923,15 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::Bindi
     let anonymous = bound.iter().filter(|x| matches!(x, Bound::MVar(m) if rt.elab().m.mdecl(*m).user_name == crate::name::Name::ANON)).count();
     let mut fresh = Vec::with_capacity(anonymous);
     let (core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O);
+    // SAFETY: the Core context Lean code passed, borrowed for the call.
+    let core_ctx = unsafe { Ref::from_raw(core_ctx).cast::<lean::CoreContext>() };
     for _ in 0..anonymous {
-        let f = rt.find_str("Leap.freshBinderName").expect("Leap.freshBinderName");
-        let st = unsafe { *cell_val(cs_ref) };
-        inc(core_ctx);
-        inc(st);
-        let out = entered_try!(rt, a[ctx + 1] as O, old, rt.call(f, &[core_ctx as u64, st as u64])) as O;
-        let (n, st2) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
-        fresh.push(super::syntax::native_name(&mut rt.host, n));
-        inc(st2);
-        dec(out);
-        unsafe {
-            dec(*cell_val(cs_ref));
-            *cell_val(cs_ref) = st2;
-        }
+        let name = lent_cell::<lean::CoreState>(cs_ref).take_with(rt, |rt, st| {
+            let out = lean_rt::calls::fresh_binder_name(rt, core_ctx.to_owned(), st)?;
+            Ok((out.borrow().snd().to_owned(), out.borrow().fst().to_owned()))
+        });
+        let name = entered_try!(rt, a[ctx + 1] as O, old, name);
+        fresh.push(super::syntax::native_name_ref(&mut rt.host, name.borrow()));
     }
     let before = rt.elab().m.num_mvars();
     let r = rt.elab().m.mk_binding_vars(&bound, e, o, &fresh);
@@ -3239,7 +3137,7 @@ fn mk_aux_theorem_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         (r, before)
     }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
-    decl_ngen_to_core(&mut rt.host, a[8] as O);
+    decl_ngen_to_core(rt, a[8] as O)?;
     super::env::added_constants(rt, &names, a[8] as O);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -3340,22 +3238,23 @@ fn projection_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 lean_rt::prim! {
     /// `Expr.abstract (e : @&) (xs : @&)`.
-    pub(super) fn abstract_[C: Core](rt: H<C>, e: Ref, xs: Ref) -> Obj {
-        owned(abstract_in(rt, &[e.raw() as u64, xs.raw() as u64]))
+    pub(super) fn abstract_[C: Core](rt: H<C>) for lean_rt::overrides::ExprAbstract => (e, xs) -> Obj<lean::Expr> {
+        abstract_go(rt, e, xs.as_slice())
     }
 }
 
 lean_rt::prim! {
     /// `Expr.abstractRange (e : @&) (n : @&) (xs : @&)`.
-    pub(super) fn abstract_range[C: Core](rt: H<C>, e: Ref, n: Ref, xs: Ref) -> Obj {
-        owned(abstract_range_in(rt, &[e.raw() as u64, n.raw() as u64, xs.raw() as u64]))
+    pub(super) fn abstract_range[C: Core](rt: H<C>) for lean_rt::overrides::ExprAbstractRange => (e, n, xs) -> Obj<lean::Expr> {
+        let xs = xs.as_slice();
+        abstract_go(rt, e, &xs[..n.small().map_or(xs.len(), |k| k.min(xs.len()))])
     }
 }
 
 lean_rt::prim! {
-    /// `Expr.data (e : @&)`.
-    pub(super) fn e_data[C: Core](rt: H<C>, e: Ref) -> u64 {
-        e_data_in(rt, &[e.raw() as u64])
+    /// `Expr.data`.
+    pub(super) fn e_data[C: Core](rt: H<C>) for lean_rt::overrides::ExprData => (e) -> u64 {
+        handles::expr_data(rt, e.erase())
     }
 }
 
@@ -3367,16 +3266,16 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.equal (a : @&) (b : @&)`.
-    pub(super) fn equal[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        equal_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.equal`.
+    pub(super) fn equal[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqual => (x, y) -> bool {
+        terms::expr_eq(rt, x, y, true)
     }
 }
 
 lean_rt::prim! {
-    /// `Expr.eqv (a : @&) (b : @&)`.
-    pub(super) fn eqv[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        eqv_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.eqv`.
+    pub(super) fn eqv[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqv => (x, y) -> bool {
+        terms::expr_eq(rt, x, y, false)
     }
 }
 
@@ -3395,65 +3294,65 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.hasLooseBVar (e : @&) (bvarIdx : @&)`.
-    pub(super) fn has_loose_bvar[C: Core](rt: H<C>, e: Ref, i: Ref) -> u8 {
-        has_loose_bvar_in(rt, &[e.raw() as u64, i.raw() as u64]).map(|r| r as u8)
+    /// `Expr.hasLooseBVar`.
+    pub(super) fn has_loose_bvar[C: Core](rt: H<C>) for lean_rt::overrides::ExprHasLooseBVar => (e, i) -> bool {
+        has_loose_bvar_of(rt, e, i)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiate (e : @&) (subst : @&)`.
-    pub(super) fn instantiate[C: Core](rt: H<C>, e: Ref, subst: Ref) -> Obj {
-        owned(instantiate_in(rt, &[e.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiate => (e, subst) -> Obj<lean::Expr> {
+        inst_go(rt, e, subst.as_slice(), false)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiate1 (e : @&) (subst : @&)`.
-    pub(super) fn instantiate1[C: Core](rt: H<C>, e: Ref, subst: Ref) -> Obj {
-        owned(instantiate1_in(rt, &[e.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate1[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiate1 => (e, subst) -> Obj<lean::Expr> {
+        inst_go(rt, e, &[subst], false)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiateRange (e : @&) (beginIdx endIdx : @&) (subst : @&)`.
-    pub(super) fn instantiate_range[C: Core](rt: H<C>, e: Ref, begin: Ref, end: Ref, subst: Ref) -> Obj {
-        owned(instantiate_range_in(rt, &[e.raw() as u64, begin.raw() as u64, end.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate_range[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateRange => (e, begin, end, subst) -> Obj<lean::Expr> {
+        inst_range(rt, e, begin, end, subst, false)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiateRev (e : @&) (subst : @&)`.
-    pub(super) fn instantiate_rev[C: Core](rt: H<C>, e: Ref, subst: Ref) -> Obj {
-        owned(instantiate_rev_in(rt, &[e.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate_rev[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateRev => (e, subst) -> Obj<lean::Expr> {
+        inst_go(rt, e, subst.as_slice(), true)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.instantiateRevRange (e : @&) (beginIdx endIdx : @&) (subst : @&)`.
-    pub(super) fn instantiate_rev_range[C: Core](rt: H<C>, e: Ref, begin: Ref, end: Ref, subst: Ref) -> Obj {
-        owned(instantiate_rev_range_in(rt, &[e.raw() as u64, begin.raw() as u64, end.raw() as u64, subst.raw() as u64]))
+    pub(super) fn instantiate_rev_range[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateRevRange => (e, begin, end, subst) -> Obj<lean::Expr> {
+        inst_range(rt, e, begin, end, subst, true)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.liftLooseBVars (e : @&) (s d : @&)`.
-    pub(super) fn lift_loose[C: Core](rt: H<C>, e: Ref, s: Ref, d: Ref) -> Obj {
-        owned(lift_loose_in(rt, &[e.raw() as u64, s.raw() as u64, d.raw() as u64]))
+    pub(super) fn lift_loose[C: Core](rt: H<C>) for lean_rt::overrides::ExprLiftLooseBVars => (e, s, d) -> Obj<lean::Expr> {
+        lift_loose_of(rt, e, s, d)
     }
 }
 
 lean_rt::prim! {
     /// `Expr.lowerLooseBVars (e : @&) (s d : @&)`.
-    pub(super) fn lower_loose[C: Core](rt: H<C>, e: Ref, s: Ref, d: Ref) -> Obj {
-        owned(lower_loose_in(rt, &[e.raw() as u64, s.raw() as u64, d.raw() as u64]))
+    pub(super) fn lower_loose[C: Core](rt: H<C>) for lean_rt::overrides::ExprLowerLooseBVars => (e, s, d) -> Obj<lean::Expr> {
+        lower_loose_of(rt, e, s, d)
     }
 }
 
 lean_rt::prim! {
-    /// `Expr.lt (a : @&) (b : @&)`.
-    pub(super) fn expr_lt[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        expr_lt_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.lt`.
+    pub(super) fn expr_lt[C: Core](rt: H<C>) for lean_rt::overrides::ExprLt => (x, y) -> bool {
+        terms::lt(rt, x, y, false)
     }
 }
 
@@ -3472,9 +3371,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Expr.quickLt (a : @&) (b : @&)`.
-    pub(super) fn expr_quick_lt[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        expr_quick_lt_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Expr.quickLt`.
+    pub(super) fn expr_quick_lt[C: Core](rt: H<C>) for lean_rt::overrides::ExprQuickLt => (x, y) -> bool {
+        terms::lt(rt, x, y, true)
     }
 }
 
@@ -3486,9 +3385,9 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Level.beq (a : @&) (b : @&)`.
-    pub(super) fn level_beq[C: Core](rt: H<C>, x: Ref, y: Ref) -> u8 {
-        level_beq_in(rt, &[x.raw() as u64, y.raw() as u64]).map(|r| r as u8)
+    /// `Level.beq`.
+    pub(super) fn level_beq[C: Core](rt: H<C>) for lean_rt::overrides::LevelBeq => (x, y) -> bool {
+        terms::level_eq(rt, x, y)
     }
 }
 
@@ -3979,6 +3878,14 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod expression_tests {
     use super::*;
+
+    /// `liftLooseBVars` (`lowerLooseBVars` when `lower`) on the words `[e, s, d]`.
+    fn shift<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lower: bool) -> R<u64> {
+        let (e, s, d) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast()) };
+        if lower { lower_loose_of(rt, e, s, d) } else { lift_loose_of(rt, e, s, d) }.map(|o| o.into_raw() as u64)
+    }
+    fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, false) }
+    fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, true) }
     use crate::meta::Transparency;
 
     #[test]
@@ -4151,6 +4058,12 @@ mod expression_tests {
             }).collect();
             for &o in &locals { inc(o); }
             let values = lean_rt::prims::array::mk_array(&locals);
+            // `instantiateRange` (`instantiateRevRange` when `rev`) of term `e` by `values[begin..end]`.
+            let inst_range_of = |rt: &mut Rt<H<Native>>, e: O, begin: usize, end: usize, rev: bool| {
+                let (begin, end) = (Obj::<Nat>::small(begin), Obj::<Nat>::small(end));
+                let (e, subst) = unsafe { (Ref::from_raw(e).cast(), Ref::from_raw(values).cast()) };
+                inst_range(rt, e, begin.borrow(), end.borrow(), subst, rev)
+            };
             let zero = elab.m.st.bvar(0);
             let one = elab.m.st.bvar(1);
             let app = elab.m.st.app(one, zero);
@@ -4171,11 +4084,9 @@ mod expression_tests {
                 }
                 for begin in 0..=locals.len() {
                     for end in begin..=locals.len() {
-                        let args = [term as u64, bx(begin) as u64, bx(end) as u64, values as u64];
-                        for handler in [instantiate_range_in::<Native> as Prim<H<Native>>, instantiate_rev_range_in::<Native>] {
-                            let result = handler(rt, &args).unwrap() as O;
-                            if begin == end || term == expr(&mut rt.host, closed).into_raw() { assert_eq!(result, term); }
-                            dec(result);
+                        for rev in [false, true] {
+                            let result = inst_range_of(rt, term, begin, end, rev).unwrap();
+                            if begin == end || term == expr(&mut rt.host, closed).into_raw() { assert_eq!(result.borrow().raw(), term); }
                         }
                     }
                 }
@@ -4184,7 +4095,7 @@ mod expression_tests {
             let closed_object = rt.call_borrowing(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O;
             dec(name);
             let before = rt.elab().m.st.ex.local_len();
-            assert_eq!(has_loose_bvar_in(rt, &[closed_object as u64, bx(0) as u64]).unwrap(), 0);
+            assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(closed_object).cast() }, Obj::<Nat>::small(0).borrow()).unwrap());
             for handler in [lift_loose_in::<Native> as Prim<H<Native>>, lower_loose_in::<Native>] {
                 let result = handler(rt, &[closed_object as u64, bx(0) as u64, bx(1) as u64]).unwrap() as O;
                 assert_eq!(result, closed_object);
@@ -4192,12 +4103,13 @@ mod expression_tests {
             }
             assert_eq!(rt.elab().m.st.ex.local_len(), before);
             dec(closed_object);
-            let closed_local = inst_go(rt, locals[0], &locals[1..], false).unwrap() as O;
+            let typed: Vec<Ref<lean::Expr>> = locals.iter().map(|&l| unsafe { Ref::from_raw(l).cast() }).collect();
+            let closed_local = inst_go(rt, typed[0], &typed[1..], false).unwrap().into_raw();
             assert_eq!(closed_local, locals[0]);
             dec(closed_local);
             let closed = expr(&mut rt.host, closed).into_raw();
-            assert!(instantiate_range_in(rt, &[closed as u64, bx(2) as u64, bx(1) as u64, values as u64]).is_err());
-            assert!(instantiate_rev_range_in(rt, &[closed as u64, bx(0) as u64, bx(4) as u64, values as u64]).is_err());
+            assert!(inst_range_of(rt, closed, 2, 1, false).is_err());
+            assert!(inst_range_of(rt, closed, 0, 4, true).is_err());
             dec(values);
             for o in locals { dec(o); }
             rt.host.hs.end_declaration();
@@ -4223,7 +4135,7 @@ mod expression_tests {
             for term in [zero.erase(), external_zero] {
                 let value = term.borrow().raw() as u64;
                 for index in [bx(wide) as u64, heap.borrow().raw() as u64] {
-                    assert_eq!(has_loose_bvar_in(rt, &[value, index]).unwrap(), 0);
+                    assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(value as O).cast() }, unsafe { Ref::from_raw(index as O).cast() }).unwrap());
                     let lowered = owned(lower_loose_in(rt, &[value, bx(0) as u64, index])).unwrap();
                     assert!(lowered.borrow().same(term.borrow()));
                 }

@@ -8362,7 +8362,7 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     super::leave_caller(rt, view);
     let r = r?;
     if async_check {
-        advance_decl_ngen(a[3] as O)?;
+        advance_decl_ngen(rt, a[3] as O)?;
     }
     Ok(r)
 }
@@ -8860,7 +8860,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     let outer = State::retain(unsafe { *cell_val(state) });
     let [begin, end, snapshot, _] = rt.host.fns.realization_state;
     replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
-    super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
+    super::boundary::set_core_decl_ngen(rt, a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0))?;
     rt.host.realizing.push(older.then_some(for_const));
     let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
     for &state_or_context in &args[1..4] {
@@ -8889,8 +8889,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     };
     rt.host.realizing.pop();
     let realized = matches!(r, Ok(o) if unsafe { tag(o as O) } == 0);
-    super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
-    let advanced = advance_decl_ngen(a[6] as O);
+    let advanced = super::boundary::set_core_decl_ngen(rt, a[6] as O, caller_gen).and_then(|()| advance_decl_ngen(rt, a[6] as O));
     rt.elab().note_realized(n);
     let result = (|| {
         advanced?;
@@ -8946,7 +8945,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
 }
 
 /// The generator of the Core state `state` (an `ST.Ref`, borrowed) moved past a child (`wrapAsync`'s `mkChild`).
-fn advance_decl_ngen(state: O) -> R<()> {
+fn advance_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
     let g = unsafe { ctor_get(*cell_val(state), 3) };
     let (p, idx, parents) = unsafe { (ctor_get(g, 0), ctor_get(g, 1), ctor_get(g, 2)) };
     if !is_scalar(idx) {
@@ -8954,8 +8953,7 @@ fn advance_decl_ngen(state: O) -> R<()> {
     }
     inc(p);
     inc(parents);
-    super::boundary::set_core_decl_ngen(state, mk(0, &[p, bx(unbx(idx) + 1), parents], 0));
-    Ok(())
+    super::boundary::set_core_decl_ngen(rt, state, mk(0, &[p, bx(unbx(idx) + 1), parents], 0))
 }
 
 /// Attribute registration changes an IO reference. Retaining its value makes identity an exact key even
@@ -9592,7 +9590,7 @@ mod import_tests {
                             }
                             assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));
                             // A consumer may mutate its returned array without changing the cached one.
-                            let actual = lean_rt::prims::array::exclusive(actual, 0);
+                            let actual = lean_rt::containers::exclusive_array(actual, 0);
                             for j in 0..array_size(actual) { dec(array_get(actual, j)); }
                             set_array_size(actual, 0);
                             dec(actual);

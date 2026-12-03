@@ -172,12 +172,9 @@ lane() {
       echo "$part $cpu, $vtype" >> "$out/cpus.txt"
       [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
       [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
-      # A project's file build reaches the host as it completes (its statuses; the rest with the lane's results below),
-      # before complete.txt names it, so that the end-to-end board (closure-board.py) takes it whatever the other parts do.
-      if [ -z "$why" ] && [[ $part = files-* ]]; then
-        mkdir -p "$out/files/${part#files-}"
-        vm_rsync "$id" -a "$id:$out/files/${part#files-}/status.jsonl" "$out/files/${part#files-}/" || why="its statuses did not copy back"
-      fi
+      # A part's results reach the host as it completes, before complete.txt names it: the board (and the end-to-end
+      # board, closure-board.py, whatever the other parts do) reads a completed part's results from the host only.
+      [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
       if [ -n "$why" ]; then
         # Its partial results never reach the board; on its first try it runs again on a VM of its own.
@@ -192,10 +189,6 @@ lane() {
       fi
     )
   done
-  # The parts' results that validate-board.sh reads and keeps, and their logs.
-  vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/files/*/wall.json' --include='/files/*.stock-wall.json' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
-    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/leap-build/log' --include='/leap-build/smoke.report' --include='/fixtures/results.jsonl' --include='/fixtures/tests.txt' --include='/fixtures/*.report' --include='/fixture-stock/***' --include='/selfhost/report' --include='/selfhost/tests/ours-0.jsonl' --include='/selfhost/core/summary.json' --include='/selfhost/core/build/status.jsonl' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   # The wall times' machine, and stock's baselines measured on it, into the store.
   local m f p
@@ -222,6 +215,14 @@ lane() {
     (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &
   done
   wait
+}
+
+# fetch_results ID: the results of the parts done on VM ID that validate-board.sh reads and keeps, and their logs, into OUT.
+fetch_results() {
+  local id=$1
+  vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
+    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/files/*/wall.json' --include='/files/*.stock-wall.json' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/heap-check/*/status.jsonl' --include='/heap-check/*/memory*.json*' --include='/heap-check/*.report' --include='/interp/*.report' --include='/leap-build/log' --include='/leap-build/smoke.report' --include='/fixtures/results.jsonl' --include='/fixtures/tests.txt' --include='/fixtures/*.report' --include='/fixture-stock/***' --include='/selfhost/report' --include='/selfhost/tests/ours-0.jsonl' --include='/selfhost/core/summary.json' --include='/selfhost/core/build/status.jsonl' --exclude='*' "$id:$out/" "$out/"
 }
 
 # next_part QUEUE: take the first line of QUEUE (a file the lanes share), or nothing when it is empty.
