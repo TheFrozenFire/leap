@@ -1155,7 +1155,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
     let env = m.csref.get_owned().borrow().env().raw();
-    let r = match traced_meta(rt, m.cctx.raw(), |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
+    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, old, &[])?;
@@ -1185,11 +1185,11 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
     }
 }
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
-fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let opts = rt.call_borrowing(rt.host.fns.core_options, &[core as u64])? as O;
-    super::options::with_native(rt, opts, |rt| {
+fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let opts = core.to_cold().options().to_owned();
+    super::options::with_native(rt, opts.into_raw(), |rt| {
         let result = action(rt);
-        emit_meta_traces(rt, core)?;
+        emit_meta_traces(rt, core.raw())?;
         result
     })?
 }
@@ -1220,7 +1220,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         return trap("index out of range");
     };
     let env = m.csref.get_owned().borrow().env().raw();
-    let r = entered_try!(rt, old, traced_meta(rt, m.cctx.raw(), |rt| {
+    let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
     let e = rt.elab().m.st().mvar(mv);
@@ -1258,7 +1258,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = m.csref.get_owned().borrow().env().raw();
-    let r = traced_meta(rt, m.cctx.raw(), |rt| {
+    let r = traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| {
             Ok(rt.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
         })
@@ -1472,6 +1472,13 @@ fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lea
 /// Whether the environment of the Command state `csref` elaborates natively.
 fn elaborates_command_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> bool {
     csref.with_value(rt, |st| super::env::elaborates_natively(rt, st.env().raw()))
+}
+/// `Leap.commandOptions`: the options of the innermost scope of the Command state `csref`.
+fn command_options<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> R<Obj<lean::Options>> {
+    csref.with_value(rt, |st| match st.scopes().uncons() {
+        Some((scope, _)) => Ok(scope.opts().to_owned()),
+        None => trap("a command state without scopes"),
+    })
 }
 
 /// A raw result word (`ok`, `ex_error`): an `IO` result.
@@ -2210,9 +2217,8 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
         Ok(Some(report)) => match entry {
             CommandEntry::Command => io_result(super::kernel_exception::log(rt, &a, &report)),
             CommandEntry::Declaration => {
-                let state = csref.get_owned();
-                let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.borrow().raw() as u64])? as O);
-                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0))
+                let opts = command_options(rt, csref)?;
+                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow().raw()))
             }
         },
         Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
@@ -2239,7 +2245,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     if let Err(e) = super::scopes::set_native(rt, state.borrow().scopes())? {
         return Ok(Err(e));
     }
-    let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.borrow().raw() as u64])? as O);
+    let opts = super::env::State(command_options(rt, csref)?.into_raw());
     let consts0 = rt.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.elab().effects.parser.len();
@@ -4145,7 +4151,7 @@ mod expression_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            let f = rt.host.fns.check_system;
+            let f = rt.find_str("Lean.Core.checkSystem").expect("Lean.Core.checkSystem");
             let token_new = super::super::fun(rt, "IO.CancelToken.new");
             let token_set = super::super::fun(rt, "IO.CancelToken.set");
             let module = lean_rt::obj::mk_string("transform");
