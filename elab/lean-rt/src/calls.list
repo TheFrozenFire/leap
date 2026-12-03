@@ -89,4 +89,12 @@ Lean.Elab.Tactic.noFallbackAttr as no_fallback_attr
 Lean.TagAttribute.hasTag as has_tag
 Lean.Expr.headBeta as head_beta
 Lean.Meta.Grind.Goal.getRoot? as grind_root
+Leap.pushCommandInfoTrees as push_command_info_trees
+Leap.pushCoreInfoTrees as push_core_info_trees
+Leap.setCommandInfoTrees as set_command_info_trees
+Leap.addNativeDiagnostics as add_native_diagnostics
+Leap.appendNativeMetaTraces as append_native_meta_traces
+Leap.advanceNGen as advance_ngen
+Leap.addZetaDeltaFVarIds as add_zeta_delta_fvar_ids
+Leap.freshBinderName as fresh_binder_name
 Leap.stockCompilerUses as stock_compiler_uses

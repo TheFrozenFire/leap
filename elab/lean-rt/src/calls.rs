@@ -555,10 +555,58 @@ pub fn grind_root<H: Host>(rt: &mut Rt<H>, goal: Ref<'_, GrindGoal>, e: Ref<'_, 
     rt.call_stub(90, (goal, e, ))
 }
 
+/// `Leap.pushCommandInfoTrees : Lean.Elab.Command.State → Array Lean.Elab.InfoTree → Lean.Elab.Command.State`
+#[inline(always)]
+pub fn push_command_info_trees<H: Host>(rt: &mut Rt<H>, s: Obj<Any>, ts: Ref<'_, Array<Any>>) -> R<Obj<Any>> {
+    rt.call_stub(91, (s, ts, ))
+}
+
+/// `Leap.pushCoreInfoTrees : Lean.Core.State → Array Lean.Elab.InfoTree → Array Lean.MVarId → Array Lean.Elab.InfoTree → Lean.Core.State`
+#[inline(always)]
+pub fn push_core_info_trees<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, ts: Ref<'_, Array<Any>>, ids: Ref<'_, Array<Name>>, vals: Ref<'_, Array<Any>>) -> R<Obj<CoreState>> {
+    rt.call_stub(92, (s, ts, ids, vals, ))
+}
+
+/// `Leap.setCommandInfoTrees : Lean.Elab.Command.State → Array Lean.Elab.InfoTree → Lean.Elab.Command.State`
+#[inline(always)]
+pub fn set_command_info_trees<H: Host>(rt: &mut Rt<H>, s: Obj<Any>, ts: Ref<'_, Array<Any>>) -> R<Obj<Any>> {
+    rt.call_stub(93, (s, ts, ))
+}
+
+/// `Leap.addNativeDiagnostics : Lean.Meta.State → Leap.NativeDiagnostics → Lean.Meta.State`
+#[inline(always)]
+pub fn add_native_diagnostics<H: Host>(rt: &mut Rt<H>, s: Obj<MetaState>, events: Ref<'_, Any>) -> R<Obj<MetaState>> {
+    rt.call_stub(94, (s, events, ))
+}
+
+/// `Leap.appendNativeMetaTraces : Lean.Core.State → Array Lean.TraceElem → Lean.Core.State`
+#[inline(always)]
+pub fn append_native_meta_traces<H: Host>(rt: &mut Rt<H>, state: Obj<CoreState>, entries: Ref<'_, Array<Any>>) -> R<Obj<CoreState>> {
+    rt.call_stub(95, (state, entries, ))
+}
+
+/// `Leap.advanceNGen : Lean.Core.State → Nat → Lean.Core.State`
+#[inline(always)]
+pub fn advance_ngen<H: Host>(rt: &mut Rt<H>, s: Obj<CoreState>, n: Ref<'_, Nat>) -> R<Obj<CoreState>> {
+    rt.call_stub(96, (s, n, ))
+}
+
+/// `Leap.addZetaDeltaFVarIds : Lean.Meta.State → Array Lean.FVarId → Lean.Meta.State`
+#[inline(always)]
+pub fn add_zeta_delta_fvar_ids<H: Host>(rt: &mut Rt<H>, s: Obj<MetaState>, ids: Ref<'_, Array<Name>>) -> R<Obj<MetaState>> {
+    rt.call_stub(97, (s, ids, ))
+}
+
+/// `Leap.freshBinderName : Lean.Core.Context → Lean.Core.State → Prod Lean.Name Lean.Core.State`
+#[inline(always)]
+pub fn fresh_binder_name<H: Host>(rt: &mut Rt<H>, ctx: Obj<CoreContext>, s: Obj<CoreState>) -> R<Obj<Prod<Name, CoreState>>> {
+    rt.call_stub(98, (ctx, s, ))
+}
+
 /// `Leap.stockCompilerUses : Lean.ModuleData → Prod (Array Lean.Name) (Array Lean.Name)`
 #[inline(always)]
 pub fn stock_compiler_uses<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Prod<Array<Name>, Array<Name>>>> {
-    rt.call_stub(91, (d, ))
+    rt.call_stub(99, (d, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -654,5 +702,13 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.TagAttribute.hasTag", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Lean.Expr.headBeta", Sig { params: &[<Obj<Expr> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
     ("Lean.Meta.Grind.Goal.getRoot?", Sig { params: &[<Ref<'static, GrindGoal> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <Obj<Opt<Expr>> as Param>::PASS }),
+    ("Leap.pushCommandInfoTrees", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.pushCoreInfoTrees", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.setCommandInfoTrees", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.addNativeDiagnostics", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Any> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
+    ("Leap.appendNativeMetaTraces", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.advanceNGen", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.addZetaDeltaFVarIds", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
+    ("Leap.freshBinderName", Sig { params: &[<Obj<CoreContext> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<Prod<Name, CoreState>> as Param>::PASS }),
     ("Leap.stockCompilerUses", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Prod<Array<Name>, Array<Name>>> as Param>::PASS }),
 ];

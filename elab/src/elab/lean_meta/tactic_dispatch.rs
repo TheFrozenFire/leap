@@ -51,7 +51,7 @@ impl<C: Core> Meta<C> {
         let el = self.rt.elab();
         el.m.set_transparency(transparency);
         el.m.set_lctx(lctx);
-        if let Some(s) = core_state { frame::give_macro_scope(s); }
+        if let Some(s) = core_state { frame::give_macro_scope(&mut self.rt, s).map_err(crate::meta::Ex::trap)?; }
         Ok(result?.map(|out| {
             *goals = out.goals;
             out.result

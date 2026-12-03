@@ -354,6 +354,36 @@ args!(46, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, 
 args!(47, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43, A44, A45, A46);
 args!(48, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22, A23, A24, A25, A26, A27, A28, A29, A30, A31, A32, A33, A34, A35, A36, A37, A38, A39, A40, A41, A42, A43, A44, A45, A46, A47);
 
+/// The argument words of a call to a primitive of a generated signature ([`Signature`]): only the runtime makes them,
+/// for a call of the signature's function, and only the signature reads them.
+#[repr(transparent)]
+pub struct PrimArgs<'a>(&'a [u64]);
+
+impl<'a> PrimArgs<'a> {
+    /// Argument `i`, at the type the signature gives it.
+    #[inline(always)]
+    pub(crate) fn get<T: Param>(&self, i: usize) -> T {
+        // SAFETY: the words are a call's of the signature's function, whose declaration passes parameter `i` as `T`
+        // takes it (registration checks) at the Lean type `T` views (the signature is generated from it).
+        unsafe { T::take(self.0[i]) }
+    }
+}
+
+/// A Lean function's parameters and result at the types its declaration gives them, generated from it
+/// (`overrides.rs`): what a primitive replacing it takes and gives.
+pub trait Signature {
+    /// The function's name.
+    const NAME: &'static str;
+    /// How the declaration passes its parameters and result.
+    const SIG: &'static Sig;
+    type Params<'a>;
+    type Result: Give;
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_>;
+}
+
+/// A primitive replacing a function of a generated signature: it reads its arguments through the signature.
+pub type SigPrim<H> = fn(&mut crate::interp::Rt<H>, PrimArgs<'_>) -> crate::interp::R<u64>;
+
 /// A Lean function the host calls, taking `A` and giving `T` as its declaration does ([`Rt::typed_fn`] checks), with
 /// [`Rt::call_fn`].
 pub struct Fun<A, T>(u32, std::marker::PhantomData<fn() -> (A, T)>);
@@ -372,6 +402,20 @@ impl<A, T> Fun<A, T> {
     pub fn id(self) -> u32 {
         self.0
     }
+}
+
+/// The result word of a call of a function whose declaration returns a `T`, as `T`.
+#[inline(always)]
+fn result<T: Param>(w: u64) -> T {
+    // SAFETY: the callers' functions were checked to return `T` ([`Rt::typed_fn`], [`Rt::call_stub`]), or are the
+    // running replacement's, or a closure applied at the type its caller gives.
+    unsafe { T::take(w) }
+}
+
+/// Primitive `f` of a generated signature as the interpreter calls it.
+pub(crate) fn sig_imp<H: Host>(f: SigPrim<H>) -> Prim<H> {
+    // SAFETY: `PrimArgs` is a transparent slice of the argument words, so `f` takes them as a `Prim` does.
+    unsafe { std::mem::transmute::<SigPrim<H>, Prim<H>>(f) }
 }
 
 impl<H: Host> crate::interp::Rt<H> {
@@ -399,7 +443,7 @@ impl<H: Host> crate::interp::Rt<H> {
     #[inline(always)]
     pub fn call_fn<A: Args, T: Param>(&mut self, f: Fun<A, T>, args: A) -> crate::interp::R<T> {
         let words = args.words();
-        self.call(f.0, words.as_ref()).map(|w| unsafe { T::take(w) })
+        self.call(f.0, words.as_ref()).map(result)
     }
 
     /// The code the host's replacement of the running function stands in for ([`Rt::fallback`]), on `args`: the
@@ -407,13 +451,13 @@ impl<H: Host> crate::interp::Rt<H> {
     #[inline(always)]
     pub fn fallback_fn<A: Args, T: Param>(&mut self, args: A) -> crate::interp::R<T> {
         let words = args.words();
-        self.fallback_given(words.as_ref()).map(|w| unsafe { T::take(w) })
+        self.fallback_given(words.as_ref()).map(result)
     }
 
     /// The closure `f` applied to `args`, all given.
     pub fn apply_obj<T: Param>(&mut self, f: Obj, args: impl IntoIterator<Item = Obj>) -> crate::interp::R<T> {
         let args: smallvec::SmallVec<[O; 4]> = args.into_iter().map(Obj::into_raw).collect();
-        self.apply(f.into_raw(), &args).map(|o| unsafe { T::take(o as u64) })
+        self.apply(f.into_raw(), &args).map(|o| result(o as u64))
     }
 
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
@@ -421,10 +465,14 @@ impl<H: Host> crate::interp::Rt<H> {
     #[inline(always)]
     pub fn call_fn_ir<A: Args, T: Param>(&mut self, f: Fun<A, T>, args: A) -> crate::interp::R<T> {
         let words = args.words();
-        self.call_ir(f.0, words.as_ref()).map(|w| unsafe { T::take(w) })
+        self.call_ir(f.0, words.as_ref()).map(result)
     }
 }
 
+/// A primitive replacing a function of a generated signature: `prim! { fn name(rt) for overrides::F => (x, y) -> Obj<T>
+/// { … } }` defines `name::<H>`, which [`Rt::over_sig`] registers for `F`'s function, its parameters `x`, `y` at the
+/// signature's types and its result the signature's.
+///
 /// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
 /// `name::<H>()`, the primitive's raw entry with its signature ([`Typed`]). The body runs with `rt: &mut Rt<H>`.
 ///
@@ -433,6 +481,26 @@ impl<H: Host> crate::interp::Rt<H> {
 /// `rt: &mut Rt<MetaHost<C>>`.
 #[macro_export]
 macro_rules! prim {
+    ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
+        $(#[$m])*
+        $vis fn $name<$($gen)*>(__rt: &mut $crate::interp::Rt<$host>, __args: $crate::typed::PrimArgs<'_>) -> $crate::interp::R<u64> {
+            #[allow(unused_variables, unused_mut)]
+            #[inline(always)]
+            fn typed<$($gen)*>($rt: &mut $crate::interp::Rt<$host>, ($($p,)*): <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<$ret> $body
+            let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
+            typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args)).map($crate::typed::Give::give)
+        }
+    };
+    ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident) for $sig:path => ($($p:ident),* $(,)?) -> $ret:ty $body:block) => {
+        $(#[$m])*
+        $vis fn $name<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: $crate::typed::PrimArgs<'_>) -> $crate::interp::R<u64> {
+            #[allow(unused_variables, unused_mut)]
+            #[inline(always)]
+            fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H>, ($($p,)*): <$sig as $crate::typed::Signature>::Params<'_>) -> $crate::interp::R<$ret> $body
+            let _: fn($ret) -> <$sig as $crate::typed::Signature>::Result = |r| r;
+            typed(__rt, <$sig as $crate::typed::Signature>::unpack(__args)).map($crate::typed::Give::give)
+        }
+    };
     ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
         $vis fn $name<$($gen)*>() -> $crate::typed::Typed<$host> {
