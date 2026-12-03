@@ -8,7 +8,7 @@
 use crate::elab::Elab;
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{self, expr, level, to_expr, to_level};
-use super::{MetaHost, owned, state, terms};
+use super::{MetaHost, state, terms};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use lean_rt::interp::{R, Rt, Trap, trap};
@@ -831,28 +831,18 @@ fn whnf_fixed_of<C: Core, const MODE: u8>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Ex
 /// and timeout exceptions.
 pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_rt::view::Str>, cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>) -> R<Obj<IoResult<Any>>> {
     let cold = cctx.to_cold();
-    let core = [cctx.raw() as u64, csref.raw() as u64];
     // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
     if let Some(token) = cold.cancel_tk().get() && token.set_ref().with_value(rt, |set| set.obj_tag() != 0) {
-        return io_result(lean_throw(rt, "Leap.throwInterrupt", &[], &core));
+        return lean_rt::calls::throw_interrupt(rt, cctx, csref, Erased);
     }
     // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
     if let Some(max) = limit.to_machine::<u64>() && max != 0
         && lean_rt::obj::heartbeats().saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > max
     {
-        return io_result(lean_throw(rt, "Leap.throwHeartbeats", &[module.raw() as u64, limit.raw() as u64], &core));
+        return lean_rt::calls::throw_heartbeats(rt, module.to_owned(), limit, cctx, csref, Erased);
     }
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
-}
-
-/// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
-fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u64]) -> R<u64> {
-    let f = rt.find_str(thrower).unwrap_or_else(|| panic!("{thrower}"));
-    let mut all = args.to_vec();
-    all.extend_from_slice(ctx);
-    all.push(bx(0) as u64);
-    rt.call_borrowing(f, &all)
 }
 
 #[cfg(test)]
@@ -974,7 +964,7 @@ fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::Term
 
 /// `FVarId.getType id` in the caller's `MetaM` (`mctx`): the declared type, else `throwUnknownFVarId` in the Core
 /// context and state reference `core`.
-fn fvar_type_of<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, lean::Name>, mctx: Ref<'_, lean::MetaContext>, core: [u64; 2]) -> R<Obj<IoResult<lean::Expr>>> {
+fn fvar_type_of<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, lean::Name>, mctx: Ref<'_, lean::MetaContext>, cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>) -> R<Obj<IoResult<lean::Expr>>> {
     if let Some(decl) = super::phm::id_value(mctx.lctx().fvar_id_to_decl(), id) {
         let ty = match decl.view() {
             lean::LocalDeclView::Cdecl(c) => c.type_(),
@@ -982,7 +972,7 @@ fn fvar_type_of<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, lean::Name>, mctx: Ref<'
         };
         return Ok(Obj::<IoResult<lean::Expr>>::ok(ty.to_owned()));
     }
-    io_result(lean_throw(rt, "Leap.throwUnknownFVarId", &[id.raw() as u64], &core))
+    lean_rt::calls::throw_unknown_fvar_id(rt, id.to_owned(), cctx, csref, Erased).map(Obj::rethrow)
 }
 
 /// `whnfCore (e)` and the Meta and Core contexts and states: the engine's, in the caller's settings.
@@ -1016,7 +1006,7 @@ fn whnf_easy_cases_of<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, k: Obj<Any
             ExprView::Fvar(v) => {
                 let id = v.fvar_id(rt)?;
                 let Some(decl) = super::phm::id_value(m.ctx.lctx().fvar_id_to_decl(), id) else {
-                    return io_result(lean_throw(rt, "Leap.throwUnknownFVarId", &[id.raw() as u64], &m.words()[2..]));
+                    return lean_rt::calls::throw_unknown_fvar_id(rt, id.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
                 };
                 let lean::LocalDeclView::Ldecl(decl) = decl.view() else { return done(e) };
                 if decl.nondep() {
@@ -1072,7 +1062,7 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
     let none = || Ok(Obj::<IoResult<Opt<lean::ConstantInfo>>>::ok(Obj::none()));
     let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else {
         if no_exception { return none(); }
-        return io_result(lean_throw(rt, "Leap.throwUnknownConst", &[name.raw() as u64], &m.words()[2..]));
+        return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
     match info.borrow().view() {
         lean::ConstantInfoView::DefnInfo(_) => {
@@ -1085,7 +1075,7 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
         }
         // The NoEx query records the axiom it would unfold (`recordUnfoldAxiom`).
         lean::ConstantInfoView::AxiomInfo(_) if no_exception => {
-            let r: Obj<IoResult<Any>> = io_result(lean_throw(rt, "Leap.recordUnfoldAxiomOf", &[name.raw() as u64], &m.words()))?;
+            let r = lean_rt::calls::record_unfold_axiom_of(rt, name.to_owned(), m.ctx, m.sref, m.cctx, m.csref, Erased)?;
             if r.borrow().tag() != 0 { return Ok(r.rethrow()); }
             none()
         }
@@ -1147,12 +1137,12 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
     // SAFETY: `find_const_val_in` gives an `Option ConstantVal`, owned.
     let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(super::env::find_const_val_in(rt, core.borrow().env().raw(), name.raw())?).cast() };
     let Some(cv) = found.borrow().get() else {
-        return io_result(lean_throw(rt, "Leap.throwUnknownConst", &[name.raw() as u64], &m.words()[2..]));
+        return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
     if cv.level_params().iter().count() == us.iter().count() {
         return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref.erase(), Erased);
     }
-    io_result(lean_throw(rt, "Leap.throwIncorrectLevels", &[name.raw() as u64, us.raw() as u64], &m.words()))
+    lean_rt::calls::throw_incorrect_levels(rt, name.to_owned(), us.to_owned(), m.ctx, m.sref, m.cctx, m.csref, Erased).map(Obj::rethrow)
 }
 /// `isExprDefEqAux t s` in the caller's `MetaM` (`m`), in the caller's environment: what its Lean code added
 /// (reducibility, instances, …) is in force.
@@ -1448,10 +1438,6 @@ impl<'a> MetaRefs<'a> {
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         elaborates_in(rt, self.csref)
-    }
-    /// The references as words, for the callers that pass them on as Lean code does.
-    pub(super) fn words(self) -> [u64; 4] {
-        [self.ctx.raw(), self.sref.raw(), self.cctx.raw(), self.csref.raw()].map(|o| o as u64)
     }
     /// Set the engine up for the call (`enter`).
     pub(super) fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta> {
@@ -1782,21 +1768,22 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
     if infos.is_empty() && names.is_empty() {
         return Ok(());
     }
-    let mvar = |rt: &mut Rt<H<C>>, id: u32| { let e = rt.elab().m.st().mvar(id); expr(&mut rt.host, e) };
+    let mvar = |rt: &mut Rt<H<C>>, id: u32| { let e = rt.elab().m.st().mvar(id); lean_expr(&mut rt.host, e) };
     let mut objs = Vec::with_capacity(infos.len());
     for (id, reference, kind) in infos {
         let m = mvar(rt, id);
-        let r = unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, &reference)) };
+        // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
+        let r: Obj<lean::Syntax> = unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, &reference)).cast() };
         let info = match kind {
-            ExportedKind::Hole => call_fn(rt, "Leap.mvarErrorHole", vec![m, r])?,
+            ExportedKind::Hole => lean_rt::calls::mvar_error_hole(rt, m.borrow(), r)?,
             ExportedKind::ImplicitArg(ctx, app) => {
                 let lctx = super::state::lean_lctx(rt, ctx)?;
-                let app = expr(&mut rt.host, app);
-                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, lctx.erase(), app])?
+                let app = lean_expr(&mut rt.host, app);
+                lean_rt::calls::mvar_error_implicit_arg(rt, m.borrow(), r, lctx, app)?
             }
             ExportedKind::Custom(data) => {
                 let msg = native_msg(rt, &data)?;
-                call_fn(rt, "Leap.mvarErrorCustom", vec![m, r, msg])?
+                lean_rt::calls::mvar_error_custom(rt, m.borrow(), r, msg)?
             }
         };
         objs.push(info);
@@ -1804,19 +1791,10 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
     let mut pairs = Vec::with_capacity(names.len());
     for (id, n) in names {
         let m = mvar(rt, id);
-        let n = unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned();
-        pairs.push(Obj::ctor(0, [m, n], 0));
+        pairs.push(Obj::pair(m, super::syntax::lean_name_owned(&mut rt.host, n)));
     }
-    let (objs, pairs) = (Obj::array(objs.into_iter()), Obj::array(pairs.into_iter()));
-    // SAFETY: `Leap.addMVarErrorInfos` gives the term state it extends.
-    tsref.take_with(rt, |rt, state| Ok((unsafe { call_fn(rt, "Leap.addMVarErrorInfos", vec![state.erase(), objs, pairs])?.cast() }, ())))
-}
-
-/// Call the Lean function `name` with the owned arguments `args`.
-fn call_fn<C: Core>(rt: &mut Rt<H<C>>, name: &str, args: Vec<Obj>) -> R<Obj> {
-    let f = super::fun(rt, name);
-    let raw: Vec<u64> = args.into_iter().map(|a| a.into_raw() as u64).collect();
-    owned(rt.call(f, &raw))
+    let (objs, pairs) = (Obj::array_of(objs.into_iter()), Obj::array_of(pairs.into_iter()));
+    tsref.take_with(rt, |rt, state| Ok((lean_rt::calls::add_mvar_error_infos(rt, state, objs.borrow(), pairs.borrow())?, ())))
 }
 
 /// Where the native elaborator's realizations stood when a Lean caller's term elaboration began: its constants and
@@ -3646,14 +3624,14 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `FVarId.getType (fvarId)` in `MetaM`.
     fn fvar_get_type[C: Core](rt: H<C>) for lean_rt::overrides::FVarIdGetType => (id, ctx, _sref, cctx, csref, _w) -> Obj<IoResult<lean::Expr>> {
-        fvar_type_of(rt, id.borrow(), ctx, [cctx.raw() as u64, csref.raw() as u64])
+        fvar_type_of(rt, id.borrow(), ctx, cctx, csref)
     }
 }
 
 lean_rt::prim! {
     /// `FVarId.getType._redArg (fvarId)`, with the Meta and Core contexts and the Core state reference.
     fn fvar_get_type_red[C: Core](rt: H<C>) for lean_rt::overrides::FVarIdGetTypeRedArg => (id, ctx, cctx, csref, _w) -> Obj<IoResult<lean::Expr>> {
-        fvar_type_of(rt, id.borrow(), ctx, [cctx.raw() as u64, csref.raw() as u64])
+        fvar_type_of(rt, id.borrow(), ctx, cctx, lent_cell(csref.raw()))
     }
 }
 
@@ -3787,6 +3765,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod expression_tests {
     use super::*;
     use super::handles::tags;
+    use super::super::owned;
     use lean_rt::interp::Own;
     use lean_rt::typed::arg;
 
@@ -3794,7 +3773,7 @@ mod expression_tests {
     fn fvar_type_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // SAFETY: the query's arguments, borrowed for the call.
         let (id, ctx) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast()) };
-        fvar_type_of(rt, id, ctx, [a[3], a[4]]).map(|o| o.into_raw() as u64)
+        fvar_type_of(rt, id, ctx, unsafe { Ref::from_raw(a[3] as O).cast() }, lent_cell(a[4] as O)).map(|o| o.into_raw() as u64)
     }
 
     /// `getProjectionFnInfo?` on the words `[env, projName]` (borrowed).

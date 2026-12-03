@@ -999,6 +999,114 @@ pub fn register_native_let_recs<H: Host>(rt: &mut Rt<H>, blocks: Ref<'_, Array<A
     rt.call_stub(164, (blocks, a, a2, a3, a4, a5, a6, field7, ))
 }
 
+/// `Leap.throwUnknownFVarId : Lean.FVarId → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn throw_unknown_fvar_id<H: Host>(rt: &mut Rt<H>, id: Obj<Name>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(165, (id, a, a2, field3, ))
+}
+
+/// `Leap.throwUnknownConst : Lean.Name → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn throw_unknown_const<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(166, (n, a, a2, field3, ))
+}
+
+/// `Leap.throwInterrupt : Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn throw_interrupt<H: Host>(rt: &mut Rt<H>, a: Ref<'_, CoreContext>, a1: Ref<'_, StRef<CoreState>>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(167, (a, a1, field2, ))
+}
+
+/// `Leap.throwIncorrectLevels : Lean.Name → List Lean.Level → Lean.Meta.MetaM Unit`
+#[inline(always)]
+pub fn throw_incorrect_levels<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, us: Obj<List<Level>>, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(168, (n, us, a, a3, a4, a5, field6, ))
+}
+
+/// `Leap.throwHeartbeats : String → Nat → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn throw_heartbeats<H: Host>(rt: &mut Rt<H>, module_name: Obj<Str>, max: Ref<'_, Nat>, a: Ref<'_, CoreContext>, a3: Ref<'_, StRef<CoreState>>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(169, (module_name, max, a, a3, field4, ))
+}
+
+/// `Leap.recordUnfoldAxiomOf : Lean.Name → Lean.Meta.MetaM Unit`
+#[inline(always)]
+pub fn record_unfold_axiom_of<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(170, (n, a, a2, a3, a4, field5, ))
+}
+
+/// `Leap.warnExponent : Nat → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn warn_exponent<H: Host>(rt: &mut Rt<H>, n: Obj<Nat>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(171, (n, a, a2, field3, ))
+}
+
+/// `Leap.numeralInstanceNote : String → Lean.Expr → Lean.MessageData`
+#[inline(always)]
+pub fn numeral_instance_note<H: Host>(rt: &mut Rt<H>, val: Obj<Str>, type_m_var: Obj<Expr>) -> R<Obj<MessageData>> {
+    rt.call_stub(172, (val, type_m_var, ))
+}
+
+/// `Leap.nativeHintSuggestion : Lean.Meta.Tactic.TryThis.SuggestionText → Option (Prod Nat Nat) → Option Lean.Syntax → Option String → Option Lean.Name → Bool → Option String → Lean.Meta.Hint.Suggestion`
+#[inline(always)]
+pub fn native_hint_suggestion<H: Host>(rt: &mut Rt<H>, replacement: Obj<Any>, span: Obj<Opt<Prod<Nat, Nat>>>, preview_span: Obj<Opt<Syntax>>, title: Obj<Opt<Str>>, label: Obj<Opt<Name>>, no_diff: bool, pre_info: Obj<Opt<Str>>) -> R<Obj<Any>> {
+    rt.call_stub(173, (replacement, span, preview_span, title, label, no_diff, pre_info, ))
+}
+
+/// `Leap.instanceNoteOfString : String → Lean.MessageData`
+#[inline(always)]
+pub fn instance_note_of_string<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<MessageData>> {
+    rt.call_stub(174, (s, ))
+}
+
+/// `Leap.commandDeclarationContext : Lean.Elab.Command.Context → Prod Lean.Syntax (Prod Nat Nat)`
+#[inline(always)]
+pub fn command_declaration_context<H: Host>(rt: &mut Rt<H>, ctx: Ref<'_, CommandContext>) -> R<Obj<Prod<Syntax, Prod<Nat, Nat>>>> {
+    rt.call_stub(175, (ctx, ))
+}
+
+/// `Leap.mkUnsupportedSyntaxException : Unit → Lean.Exception`
+#[inline(always)]
+pub fn mk_unsupported_syntax_exception<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>) -> R<Obj<Any>> {
+    rt.call_stub(176, (field0, ))
+}
+
+/// `Leap.mkAutoBoundException : Lean.Name → Lean.Exception`
+#[inline(always)]
+pub fn mk_auto_bound_exception<H: Host>(rt: &mut Rt<H>, n: Obj<Name>) -> R<Obj<Any>> {
+    rt.call_stub(177, (n, ))
+}
+
+/// `Leap.compileDeclarations : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Option Lean.Name)))) → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn compile_declarations<H: Host>(rt: &mut Rt<H>, inlines: Ref<'_, Array<Prod<Name, Prod<Nat, Any>>>>, impls: Ref<'_, Array<Prod<Name, Name>>>, groups: Ref<'_, Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>>, a: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(178, (inlines, impls, groups, a, a4, field5, ))
+}
+
+/// `Leap.mvarErrorImplicitArg : Lean.Expr → Lean.Syntax → Lean.LocalContext → Lean.Expr → Lean.Elab.Term.MVarErrorInfo`
+#[inline(always)]
+pub fn mvar_error_implicit_arg<H: Host>(rt: &mut Rt<H>, mvar: Ref<'_, Expr>, ref_: Obj<Syntax>, lctx: Obj<LocalContext>, app: Obj<Expr>) -> R<Obj<TermMVarErrorInfo>> {
+    rt.call_stub(179, (mvar, ref_, lctx, app, ))
+}
+
+/// `Leap.mvarErrorHole : Lean.Expr → Lean.Syntax → Lean.Elab.Term.MVarErrorInfo`
+#[inline(always)]
+pub fn mvar_error_hole<H: Host>(rt: &mut Rt<H>, mvar: Ref<'_, Expr>, ref_: Obj<Syntax>) -> R<Obj<TermMVarErrorInfo>> {
+    rt.call_stub(180, (mvar, ref_, ))
+}
+
+/// `Leap.mvarErrorCustom : Lean.Expr → Lean.Syntax → Leap.NativeMsg → Lean.Elab.Term.MVarErrorInfo`
+#[inline(always)]
+pub fn mvar_error_custom<H: Host>(rt: &mut Rt<H>, mvar: Ref<'_, Expr>, ref_: Obj<Syntax>, msg: Obj<Any>) -> R<Obj<TermMVarErrorInfo>> {
+    rt.call_stub(181, (mvar, ref_, msg, ))
+}
+
+/// `Leap.addMVarErrorInfos : Lean.Elab.Term.State → Array Lean.Elab.Term.MVarErrorInfo → Array (Prod Lean.Expr Lean.Name) → Lean.Elab.Term.State`
+#[inline(always)]
+pub fn add_mvar_error_infos<H: Host>(rt: &mut Rt<H>, s: Obj<TermState>, infos: Ref<'_, Array<TermMVarErrorInfo>>, arg_names: Ref<'_, Array<Prod<Expr, Name>>>) -> R<Obj<TermState>> {
+    rt.call_stub(182, (s, infos, arg_names, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -1166,4 +1274,22 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.frameOptionsOf", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Lean.Compiler.getInlineAttribute?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
     ("Leap.registerNativeLetRecs", Sig { params: &[<Ref<'static, Array<Array<LeapNativeLetRec>>> as Param>::PASS, <Ref<'static, TermContext> as Param>::PASS, <Ref<'static, StRef<TermState>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.throwUnknownFVarId", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.throwUnknownConst", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.throwInterrupt", Sig { params: &[<Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.throwIncorrectLevels", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.throwHeartbeats", Sig { params: &[<Obj<Str> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.recordUnfoldAxiomOf", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.warnExponent", Sig { params: &[<Obj<Nat> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.numeralInstanceNote", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<MessageData> as Param>::PASS }),
+    ("Leap.nativeHintSuggestion", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Opt<Prod<Nat, Nat>>> as Param>::PASS, <Obj<Opt<Syntax>> as Param>::PASS, <Obj<Opt<Str>> as Param>::PASS, <Obj<Opt<Name>> as Param>::PASS, <bool as Param>::PASS, <Obj<Opt<Str>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.instanceNoteOfString", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<MessageData> as Param>::PASS }),
+    ("Leap.commandDeclarationContext", Sig { params: &[<Ref<'static, CommandContext> as Param>::PASS], result: <Obj<Prod<Syntax, Prod<Nat, Nat>>> as Param>::PASS }),
+    ("Leap.mkUnsupportedSyntaxException", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.mkAutoBoundException", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.compileDeclarations", Sig { params: &[<Ref<'static, Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Name>>> as Param>::PASS, <Ref<'static, Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.mvarErrorImplicitArg", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
+    ("Leap.mvarErrorHole", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
+    ("Leap.mvarErrorCustom", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
+    ("Leap.addMVarErrorInfos", Sig { params: &[<Obj<TermState> as Param>::PASS, <Ref<'static, Array<TermMVarErrorInfo>> as Param>::PASS, <Ref<'static, Array<Prod<Expr, Name>>> as Param>::PASS], result: <Obj<TermState> as Param>::PASS }),
 ];
