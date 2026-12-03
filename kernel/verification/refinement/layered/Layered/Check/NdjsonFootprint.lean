@@ -37,8 +37,8 @@ theorem DepClosed.tables {a b : parse.Input} (hab : DepTablesEq a b) (h : DepClo
   · simp only [Bool.false_eq_true, ↓reduceIte]
     exact fun h => h.congr (fun n => declared_congr hv he)
   · simp only [↓reduceIte]
-    exact fun h => ⟨fun u x hm hx => ⟨fun n hn => (declared_congr hv he).mpr ((h.1 u x hm hx).1 n hn),
-      (h.1 u x hm hx).2⟩, h.2⟩
+    exact fun h => ⟨⟨fun u x hm hx => ⟨fun n hn => (declared_congr hv he).mpr ((h.1.1 u x hm hx).1 n hn),
+      (h.1.1 u x hm hx).2⟩, h.1.2⟩, h.2⟩
 
 theorem level_param_bit_tables {self self' : parse.Input} {nm : U32} {o : Option U64}
     (h : parse.Input.level_param_bit self nm = ok (o, self')) : DepTablesEq self' self := by
@@ -139,11 +139,11 @@ theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
       ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
   unfold DepClosed at hdc
   simp only [hrec, ↓reduceIte] at hdc
-  obtain ⟨h1, h2, h3, h0, h4, h5, -⟩ := dep_for_ok hid hwf hdc h
+  obtain ⟨h1, h2, h3, h0, h4, h5, -⟩ := dep_for_ok hid hwf hdc.1 h
   refine ⟨h1, h2, h3, h0, ?_, h5⟩
   unfold DepClosed
   simp only [h0, hrec, h1, ↓reduceIte]
-  exact h4
+  exact ⟨h4, by rw [check_dependencies_for_deps h]; exact hdc.2⟩
 
 /-- `install` (`parse.rs:1188-1290`) of a safe declaration: every constant named at or below its type,
 and at or below its value, is declared in the input it started from. -/

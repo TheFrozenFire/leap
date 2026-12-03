@@ -155,16 +155,16 @@ theorem DepClosed.rewind {a b : parse.Input} {N : Nat} (hdc : DepClosed a) (hmb 
   cases hr : a.recording_deps with
   | true =>
     simp only [hr, ↓reduceIte] at hdc hmb ⊢
-    refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
+    refine ⟨⟨fun u x hm hx => ?_, fun u hm => ?_⟩, hdc.2⟩
     · rw [hbelow _ (hmb u hm)] at hx
-      obtain ⟨h1, h2⟩ := hdc.1 u x hm hx
+      obtain ⟨h1, h2⟩ := hdc.1.1 u x hm hx
       refine ⟨fun n hn => (hdecl n).mpr (h1 n hn), fun c hc => ?_⟩
       rcases h2 c hc with h | h | h
       · exact .inl h
       · exact .inr (.inl h)
       · exact .inr (.inr fun n hcr => h n (hcr.mono hsub))
     · rw [hbelow _ (hmb u hm)]
-      exact hdc.2 u hm
+      exact hdc.1.2 u hm
   | false =>
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hdc hmb ⊢
     refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
@@ -378,7 +378,7 @@ theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.sc
   split at hdc
   · rename_i hr
     simp only [hr, ↓reduceIte] at hu
-    obtain ⟨x, hx⟩ := hdc.2 u hu
+    obtain ⟨x, hx⟩ := hdc.1.2 u hu
     exact arenaCell_some_lt hwf hx
   · rename_i hr
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at hu
@@ -543,8 +543,9 @@ theorem submit_depClosed
     simp only [hr, ↓reduceIte] at hdc ⊢
     rcases hown with hown | hown
     · rw [hown]
-      exact ⟨fun u x hm hx => ⟨fun n hn => hD n ((hdc.1 u x hm hx).1 n hn), (hdc.1 u x hm hx).2⟩, hdc.2⟩
-    · refine ⟨fun u x hm _ => ?_, fun u hm => ?_⟩
+      exact ⟨⟨fun u x hm hx => ⟨fun n hn => hD n ((hdc.1.1 u x hm hx).1 n hn), (hdc.1.1 u x hm hx).2⟩, hdc.1.2⟩,
+        hdc.2⟩
+    · refine ⟨⟨fun u x hm _ => ?_, fun u hm => ?_⟩, hdc.2⟩
       · obtain ⟨o, ho, -⟩ := hm
         rw [hown] at ho
         cases ho

@@ -1,5 +1,6 @@
 import Layered.Check.NdjsonBuilders
 import Layered.Check.HasOcc
+import Layered.Check.Unwind
 
 /-!
 # Install-Time Dependency Checks (`parse.rs:1631-1825`)
@@ -1219,10 +1220,44 @@ theorem ClosedB.congr {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.
     ClosedB inp' nodes deps todo :=
   ⟨fun u x hm hx => (h.1 u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩, h.2⟩
 
-/-- The dependency table in use is closed: the owner table when recording jobs, the plain table
-otherwise. -/
+theorem string_literal_support_deps {self self' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = ok (r, self')) : self'.dependencies = self.dependencies := by
+  obtain ⟨b, rfl⟩ := string_literal_support_package h
+  rfl
+
+theorem check_dependencies_for_loop_deps :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
+      parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res →
+      res.2.1.dependencies = self.dependencies := by
+  partial_induct parse.Input.check_dependencies_for_loop_loop
+  intro loop ih todo self owner job res h
+  unwind h using [string_literal_support_deps]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only)
+    | (have h1 := ih _ _ _ _ _ h; clear_steps; simp_all only)
+
+theorem check_dependencies_for_loop_deps' {todo : alloc.vec.Vec U32} {self : parse.Input} {owner : U32} {job : Bool}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
+    (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = ok res) :
+    res.2.1.dependencies = self.dependencies :=
+  check_dependencies_for_loop_deps _ _ _ _ _ h
+
+/-- `check_dependencies_for` (`parse.rs:1741-1765`) writes only the owner table: the plain table stays. -/
+theorem check_dependencies_for_deps {self self' : parse.Input} {e owner : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies_for self e owner = ok (r, self')) : self'.dependencies = self.dependencies := by
+  unfold parse.Input.check_dependencies_for parse.Input.check_dependencies_for_loop at h
+  unwind h using [check_dependencies_for_loop_deps']
+  all_goals first
+    | (simp at h; done)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [not_true_eq_false])
+
+/-- The dependency table in use is closed: the owner table when recording jobs, with the plain table empty, and the
+plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
-  if inp.recording_deps then LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner []
+  if inp.recording_deps then
+    LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner [] ∧ inp.dependencies.val = []
   else ClosedB inp (arenaCell inp.t.scope.nodes) inp.dependencies []
 
 /-- A node the dependency table in use marks. -/
@@ -1245,10 +1280,10 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
     simp only [hrd, ↓reduceIte] at hdc h
     generalize hnj0 : parse.NON_JOB_OWNER = nj0 at h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
-    obtain ⟨h1, h2, h3, h0, h4, h5, h6⟩ := dep_for_ok (non_job_owner_ne (hnj0.trans hi)) hwf hdc h
+    obtain ⟨h1, h2, h3, h0, h4, h5, h6⟩ := dep_for_ok (non_job_owner_ne (hnj0.trans hi)) hwf hdc.1 h
     refine ⟨h1, h2, h3, h0.trans hrd, ?_, h5, fun P hcl hr u hu => ?_⟩
     · simp only [h0, hrd, h1, ↓reduceIte]
-      exact h4
+      exact ⟨h4, by rw [check_dependencies_for_deps h]; exact hdc.2⟩
     · simp only [DepMarked, h0, hrd, ↓reduceIte] at hu ⊢
       exact h6 P hcl hr u hu
   | false =>
