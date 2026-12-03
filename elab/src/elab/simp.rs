@@ -1545,9 +1545,12 @@ impl<C: Core> Elab<C> {
         {
             return Ok(SRes::same(v));
         }
-        let st = self.m.infer(s)?;
+        // The motive is built and checked outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
+        let (on, set) = self.caller_zeta(ctx);
+        let zeta = self.m.enter_zeta_delta(on, set);
+        let st = self.m.infer(s);
         let saved = self.m.lctx();
-        let motive = (|| {
+        let motive = st.and_then(|st| {
             let xn = self.m.n("s");
             let x = self.m.push_local(xn, st, None, BI::Default, false);
             let p = self.m.st().mk(E::Proj(sn, i, x));
@@ -1558,10 +1561,11 @@ impl<C: Core> Elab<C> {
             }
             let eq = self.mk_eq(e, p)?;
             let motive = self.m.mk_lambda(&[x], eq)?;
-            Ok(self.m.is_type_correct(motive).then_some(motive))
-        })();
+            Ok(self.m.is_type_correct(motive).then_some((st, motive)))
+        });
         self.m.set_lctx(saved);
-        let Some(motive) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
+        self.m.exit_zeta_delta(zeta);
+        let Some((st, motive)) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
         let r = self.simp(ctx, s)?;
         let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
         let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
