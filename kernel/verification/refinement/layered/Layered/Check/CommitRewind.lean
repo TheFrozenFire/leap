@@ -141,36 +141,6 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     ⟨[], by simp [hvlE], fun e r hl => ?_⟩, rfl, hcn'⟩
   simp [KernelModel.FiniteMap.lookup, hhmE] at hl
 
-/-- The nodes that decode in an arena are closed under the children of any arena extending it. -/
-theorem decodes_childClosed {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) :
-    ∀ (u : U32) (x : expr_ast.Node), (∃ raw, RawTermDenotes (arenaCell a) u raw) →
-      arenaCell b u.val = some x → ∀ c ∈ nodeChildren x, ∃ raw, RawTermDenotes (arenaCell a) c raw := by
-  rintro u x ⟨raw, hr⟩ hxb c hc
-  obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
-  rw [hx _ _ hy] at hxb
-  cases hxb
-  exact decode_child hr hy hc
-
-/-- Every node the dependency table in use marks is below `N`. -/
-def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
-  ∀ u, DepMarked inp u → u.val < N
-
-/-- `check_dependencies` from a root that decodes in an arena of length `N`, which the current one
-extends, marks only nodes below `N`. -/
-theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : verified_arena.Arena expr_ast.Node}
-    (hwf : InMemoryArenaWF self.t.scope.nodes) (hwa : InMemoryArenaWF a) (hdc : DepClosed self)
-    (hx : ArenaExtends a self.t.scope.nodes) (hroot : ∃ raw, RawTermDenotes (arenaCell a) root raw)
-    (hmb : MarksBelow self (arenaLen a))
-    (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
-    MarksBelow self' (arenaLen a) := by
-  obtain ⟨-, -, -, -, -, -, hb⟩ := dep_ok hwf hdc h
-  intro u hu
-  rcases hb _ (decodes_childClosed hx) (fun v hv => by
-      simp only [List.mem_singleton] at hv; subst hv; exact hroot) u hu with hm | ⟨raw, hr⟩
-  · exact hmb u hm
-  · obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
-    exact arenaCell_some_lt hwa hy
-
 /-- The dependency table stays closed when the expressions are cut back to a prefix below which it marks
 everything, with the declared constants unchanged. -/
 theorem DepClosed.rewind {a b : parse.Input} {N : Nat} (hdc : DepClosed a) (hmb : MarksBelow a N)
