@@ -30,6 +30,7 @@ import Layered.Check.InductiveEndToEnd
 import Layered.Check.InductiveSoundness
 import Layered.Check.InstallUninterpreted
 import Layered.Check.InternName
+import Layered.Check.M2EnvJournaled
 import Layered.Check.MapJournal
 import Layered.Check.MinorPremise
 import Layered.Check.NameScoping
@@ -43,6 +44,7 @@ import Layered.Check.NdjsonInstall
 import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTables
 import Layered.Check.NestedRestore
+import Layered.Check.NestedSetSupported
 import Layered.Check.ParamsWithin
 import Layered.Check.ParseSoundness
 import Layered.Check.Query
