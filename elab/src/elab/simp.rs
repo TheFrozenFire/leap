@@ -4630,10 +4630,11 @@ impl<C: Core> Elab<C> {
         Ok((e, self.m.st().lv.list(&ps)))
     }
 
-    /// The unassigned metavariables of `e` as the binders of `fun xs => e`, each after those its type
-    /// mentions; `e` itself when there are none.
+    /// Lean's `abstractMVars`: the unassigned metavariables of `e` as the binders of `fun xs => e`, each after
+    /// those its type mentions; `e` itself when there are none.
     pub(super) fn abstract_expr_mvars(&mut self, e: Expr) -> R<Expr> {
-        let ms = self.mvars_no_delayed_pub(e);
+        let e = self.m.instantiate_mvars(e);
+        let ms = self.occurring_mvars(e);
         if ms.is_empty() {
             return Ok(e);
         }
@@ -4649,7 +4650,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             if !ready {
                 todo.push((m, true));
-                for d in self.mvars_no_delayed_pub(ty).into_iter().rev() {
+                for d in self.occurring_mvars(ty).into_iter().rev() {
                     if !map.contains_key(&d) {
                         todo.push((d, false));
                     }
@@ -4668,6 +4669,32 @@ impl<C: Core> Elab<C> {
         let r = self.m.mk_lambda(&xs, body);
         self.m.set_lctx(saved);
         r
+    }
+
+    /// The metavariables occurring in the instantiated `e`, left to right. A delayed-assigned one whose pending
+    /// value is not complete occurs as itself: `AbstractMVars` abstracts it rather than what it waits for.
+    fn occurring_mvars(&mut self, e: Expr) -> Vec<u32> {
+        let e = self.m.instantiate_mvars(e);
+        let st = self.m.st_ref();
+        let (mut out, mut seen, mut todo) = (Vec::new(), FxHashSet::default(), vec![e]);
+        while let Some(x) = todo.pop() {
+            if !st.has_mvar(x) || !seen.insert(x) {
+                continue;
+            }
+            match st.get(x) {
+                E::MVar(m) => {
+                    if !out.contains(&m) {
+                        out.push(m);
+                    }
+                }
+                E::App(f, a) => todo.extend([a, f]),
+                E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// `withParent`: `f` with `e` as the term whose parts simp visits.
