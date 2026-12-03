@@ -403,8 +403,8 @@ impl Info {
                 self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
-            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta)); }
-            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone())); }
+            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
+            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone()), ()); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
             Record::Tag(tag, name) => {
                 let name = *name;
