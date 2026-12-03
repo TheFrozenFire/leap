@@ -59,6 +59,8 @@ import Layered.Check.Recursors
 import Layered.Check.Replays
 import Layered.Check.ReserveNames
 import Layered.Check.Scoping
+import Layered.Check.SigsEmb
+import Layered.Check.SigsEmbSyntax
 import Layered.Check.Stage1Bridge
 import Layered.Check.Strengthen
 import Layered.Check.Transaction
