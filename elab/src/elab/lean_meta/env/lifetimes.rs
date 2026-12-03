@@ -158,6 +158,7 @@ impl Exts {
             let depth = if parent == 0 { 1 } else { self.entry_source(parent).2 + 1 };
             self.lane_entry_sources.push((parent, entries, depth));
             self.lane_entry_key_ids.insert(lookup, key);
+            if project || self.is_project_entry_key(parent) { self.lane_project_entry_keys.insert(key); }
             return key;
         }
         let next = self.entry_sources.len() + 1;

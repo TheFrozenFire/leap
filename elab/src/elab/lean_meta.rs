@@ -2363,7 +2363,6 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
-        let lctx = e.m.mdecl(id).lctx;
         let mut reference = None;
         let kind = match unsafe { tag(p) } {
             0 => {
@@ -2400,12 +2399,12 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 };
                 let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
+                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
                 let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
-                crate::elab::SynthKind::Postponed { stx, lctx, context }
+                crate::elab::SynthKind::Postponed { stx, context }
             }
         };
         let elab = rt.elab();
@@ -3155,8 +3154,8 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
     let olean: &'static Image = read(&files.olean)?.into_immortal();
-    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
-    let ir_root = match ir {
+    let ir_image: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
+    let ir_root = match ir_image {
         Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
     };
@@ -3170,6 +3169,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let current = rt.elab().module;
     let env = env::environment(rt, current).map_err(|t| t.0)?;
     stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
+    stock.own_ir = stock::ir_names(rt, ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
     let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
@@ -3181,11 +3181,43 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
-/// import whose compiled code it is and whether the module's environment has IR of it; none when no import has it.
-pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, bool)>, String> {
+/// import whose compiled code it is; none when no import has it.
+pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<crate::name::Name>, String> {
     let module = e.module;
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
+}
+
+/// The interface of the current module's environment's IR of function `f` ([`env::ir_head`]): LeapMeta's `irSig`, and
+/// with `via` its `irVia`; none when it has no IR of `f`.
+pub fn ir_head<C: Core>(e: &mut Elab<C>, f: crate::name::Name, via: bool) -> Result<Option<(String, Option<String>)>, String> {
+    let module = e.module;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    env::ir_head(&mut meta.rt, module, f, via).map_err(|t| t.0)
+}
+
+/// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its
+/// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
+/// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
+/// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
+/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused.
+pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
+    -> Result<Vec<Option<(String, Option<String>)>>, String>
+{
+    let parts = if files.ir.is_empty() { &files.olean } else { &files.ir };
+    let paths: Vec<(&std::path::Path, u64)> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+    let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?;
+    let root = image.module_data(parts.len() - 1).map_err(|e| format!("its IR: {e}"))?;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    let heads = stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0))?;
+    #[cfg(debug_assertions)]
+    {
+        let host = &meta.rt.host;
+        let inside = |a: usize| image.spans().any(|r| r.contains(&a));
+        assert!(!host.native_names.keys().any(|&a| inside(a)) && !host.persistent_name_memo.iter().any(|&(a, _)| a != 0 && inside(a)),
+            "a name of a stock image that goes is in the host's name cache");
+    }
+    Ok(heads)
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its

@@ -37,11 +37,15 @@ taken() {
   rm -f "$ticket.batch"
   return 1
 }
+# The queue's lock ($Q/lock) makes choosing the leader, taking its slot and claiming its riders one step: without it a
+# second ticket could see itself first while the leader claims, lead a batch of its own and claim the same riders.
+exec {qlock}>> "$Q/lock"
 while :; do
   if [ -e "$ticket.status" ]; then
     cat "$out/verdict.txt" 2> /dev/null || true
     exit "$(cat "$ticket.status")"
   fi
+  flock "$qlock"
   if ! taken && [ "$(live | while read -r t; do [ -e "$t.batch" ] || { echo "$t"; break; }; done)" = "$ticket" ]; then
     slot=
     for k in 0 1; do
@@ -49,8 +53,10 @@ while :; do
       if flock -n "$fd"; then slot=$k; break; fi
       exec {fd}>&-
     done
+    # The leader keeps the queue's lock until it has claimed its riders.
     [ -z "$slot" ] || break
   fi
+  flock -u "$qlock"
   sleep 10
 done
 # The leader: every waiting ticket rides this batch, its own first.
@@ -65,28 +71,38 @@ while read -r t; do
   echo "$batch $$" > "$t.batch"
   riders+=("$t")
 done < <(live)
+flock -u "$qlock"
+exec {qlock}>&-
 started=$(date +%s)
 asked=$(for t in "${riders[@]}"; do echo "${ASKED[$t]}"; done | sort -n | head -1)
 bdir=$HOME/code/leap-scratch/gates/batch-$batch
 mkdir -p "$bdir"
 tree=$(mktemp -d /tmp/batch.XXXXXX)
 git -C "$repo" fetch -q origin
-git -C "$repo" worktree add -q --detach "$tree" origin/main
-trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".*' EXIT
+# The batch's base, resolved once: origin/main moves under other fetches of this repository meanwhile.
+base=$(git -C "$repo" rev-parse --verify origin/main^{commit})
+git -C "$repo" worktree add -q --detach "$tree" "$base"
 runs=$(mktemp)
+trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".* "$runs"' EXIT
 # finish T STATUS DIR: rider T's verdict is DIR's (or, without DIR, its own OUT's already) and its status STATUS; the
 # leader's own is its exit status (own).
+# A passing rider's OUT/apart.txt lists the candidates it failed a run together with (APART): land stops before pushing
+# onto a main that has one of them, the combination that failed.
 own=1
+declare -A APART
 finish() {
   local t=$1 status=$2 dir=${3:-} rout=${OUT[$1]}
   [ -z "$dir" ] || { [ "$dir" = "$rout" ] || cp -a "$dir/." "$rout/"; }
+  rm -f "$rout/apart.txt"
+  [ "$status" != 0 ] || [ -z "${APART[$t]:-}" ] || printf '%s\n' ${APART[$t]} > "$rout/apart.txt"
   [ "$t" != "$ticket" ] || own=$status
   # A rider that ended meanwhile reads no status.
   [ -e "$t" ] || return 0
   echo "$status" > "$t.status.tmp" && mv "$t.status.tmp" "$t.status"
 }
-# run T...: the CI on the candidates T, merged onto origin/main in order (one candidate: its own SHA), into its own
-# directory; prints the directory, returns the CI's status.
+# run T...: the CI on the candidates T, merged onto the batch's base in order (one candidate: its own SHA), into its
+# own directory; prints the directory, returns the CI's status. A merge that fails, or a head without every candidate
+# in it, fails the run without a CI (it runs as a condition, where set -e does not apply: each step is checked).
 run() {
   local head dir n=$# status=0 t
   dir=$bdir/run-$(($(wc -l < "$runs") + 1))
@@ -94,34 +110,74 @@ run() {
   if [ "$n" = 1 ]; then
     head=${SHA[$1]}
   else
+    head=
     git -C "$tree" merge --abort > /dev/null 2>&1 || true
-    git -C "$tree" checkout -q -f --detach origin/main
-    for t in "$@"; do git -C "$tree" merge -q --no-edit -m "batch $batch: ${SHA[$t]}" "${SHA[$t]}" > /dev/null; done
-    head=$(git -C "$tree" rev-parse HEAD)
+    if git -C "$tree" checkout -q -f --detach "$base"; then
+      head=$base
+      for t in "$@"; do
+        git -C "$tree" merge -q --no-edit -m "batch $batch: ${SHA[$t]}" "${SHA[$t]}" > /dev/null 2>&1 || { head=; break; }
+      done
+    fi
+    [ -z "$head" ] || head=$(git -C "$tree" rev-parse --verify HEAD) || head=
+    for t in "$@"; do
+      [ -z "$head" ] || git -C "$tree" merge-base --is-ancestor "${SHA[$t]}" "$head" || head=
+    done
   fi
-  GATE_SLOT=$slot GATE_ASKED=$asked GATE_STARTED=$(date +%s) bash "$(git -C "$tree" rev-parse --show-toplevel)/bench/gate/gate.sh" "$head" "$dir" \
-    > "$dir.log" 2>&1 || status=$?
+  # A combination whose artifact toolchain set (leapmeta-key.py; land publishes each candidate's own) is not in the
+  # shared data would fail the CI's language-server check for want of it: its halves run instead.
+  local why=
+  [ -n "$head" ] || why="could not merge these candidates onto main at ${base:0:12}"
+  # The merge's generated call stubs must match their list (calls-check.py): two candidates' added calls merge as
+  # text into stubs that point at other rows.
+  if [ -n "$head" ] && [ "$n" != 1 ] && ! python3 -B "$repo/bench/gate/calls-check.py" "$tree" > "$dir/calls-check.txt"; then
+    head= why="merges calls.rs into stubs that do not match calls.list (calls-check.txt)"
+  fi
+  if [ -n "$head" ] && [ "$n" != 1 ] &&
+      [ ! -s "$HOME/code/leap-scratch/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head")/format" ]; then
+    head= why="has no artifact toolchain set for these candidates together"
+  fi
+  if [ -n "$head" ]; then
+    GATE_SLOT=$slot GATE_ASKED=$asked GATE_STARTED=$(date +%s) bash "$(git -C "$tree" rev-parse --show-toplevel)/bench/gate/gate.sh" "$head" "$dir" \
+      > "$dir.log" 2>&1 || status=$?
+  else
+    status=1
+    printf 'gate FAILS: the merge queue batch %s %s\n' "$batch" "$why" > "$dir/verdict.txt"
+  fi
   printf 'batch %s: %s candidates (%s)\n' "$batch" "$n" "$(for t in "$@"; do echo "${SHA[$t]:0:12}"; done | paste -sd' ')" >> "$dir/verdict.txt"
   jq -nc --arg dir "$dir" --arg head "$head" --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" \
     --args '{dir: $dir, head: $head, pass: $pass, candidates: $ARGS.positional}' $(for t in "$@"; do echo "${SHA[$t]}"; done) >> "$runs"
   echo "$dir"
   return "$status"
 }
-# decide T...: runs the CI on the candidates T and gives each its verdict, halving a failing run of several.
+# decide T...: runs the CI on the candidates T, halving a failing run of several; returns 0 when T's own run passed.
+# A failed candidate gets its verdict at once, a passing one its run's directory in PASSED (its verdict once the batch is
+# decided). A failed run whose halves both pass failed on their combination: each candidate of one half is apart
+# (APART) from each of the other's.
+declare -A PASSED
 decide() {
-  local dir status=0 half t
+  local dir status=0 half t u s1=0 s2=0
   dir=$(run "$@") || status=$?
-  if [ "$status" = 0 ] || [ $# = 1 ]; then
-    for t in "$@"; do finish "$t" "$status" "$dir"; done
-    return
+  if [ "$status" = 0 ]; then
+    for t in "$@"; do PASSED[$t]=$dir; done
+    return 0
+  fi
+  if [ $# = 1 ]; then
+    finish "$1" "$status" "$dir"
+    return 1
   fi
   half=$((($# + 1) / 2))
-  decide "${@:1:$half}"
-  decide "${@:$((half + 1))}"
+  decide "${@:1:$half}" || s1=1
+  decide "${@:$((half + 1))}" || s2=1
+  if [ "$s1" = 0 ] && [ "$s2" = 0 ]; then
+    for t in "${@:1:$half}"; do
+      for u in "${@:$((half + 1))}"; do APART[$t]+="${SHA[$u]} "; APART[$u]+="${SHA[$t]} "; done
+    done
+  fi
+  return 1
 }
-# The candidates that merge onto origin/main together, in arrival order; one that conflicts with those before it is
+# The candidates that merge onto the base together, in arrival order; one that conflicts with those before it is
 # left out, its verdict saying so.
-git -C "$tree" checkout -q --detach origin/main
+git -C "$tree" checkout -q --detach "$base"
 merging=()
 for t in "${riders[@]}"; do
   c=${SHA[$t]}
@@ -136,11 +192,13 @@ for t in "${riders[@]}"; do
     finish "$t" 1
   fi
 done
-[ ${#merging[@]} = 0 ] || decide "${merging[@]}"
+[ ${#merging[@]} = 0 ] || decide "${merging[@]}" || true
+for t in "${merging[@]}"; do
+  [ -z "${PASSED[$t]:-}" ] || finish "$t" 0 "${PASSED[$t]}"
+done
 jq -nc --arg batch "$batch" --argjson asked "$asked" --argjson started "$started" --argjson ended "$(date +%s)" \
   --slurpfile runs "$runs" --args \
   '{batch: $batch, asked: $asked, started: $started, ended: $ended, candidates: $ARGS.positional, runs: $runs}' \
   $(for t in "${riders[@]}"; do echo "${SHA[$t]}"; done) >> "$R/batches.jsonl"
-rm -f "$runs"
 cat "$out/verdict.txt"
 exit "$own"

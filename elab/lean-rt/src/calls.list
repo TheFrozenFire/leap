@@ -154,3 +154,7 @@ Leap.nativeParser as native_parser
 Lean.Parser.parserAliasesRef as parser_aliases_ref
 Leap.parserAliasEntries as parser_alias_entries
 Leap.applyParserAlias as apply_parser_alias
+Leap.irSig as ir_sig
+Leap.irVia as ir_via
+Leap.irNames as ir_names
+Leap.irHeadsAt as ir_heads_at
