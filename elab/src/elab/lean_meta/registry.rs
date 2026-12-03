@@ -60,10 +60,10 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
         LeanRegistration::MVarError(info) => {
             let info = info.borrow();
             let Some(id) = rt.host.hs.known_mvar(info.mvar_id(), false) else { return Ok(None) };
-            let reference = syntax::of_lean(&mut rt.host, info.ref_())?;
+            let reference = syntax::of_lean(&mut rt.host, info.ref_().erase())?;
             let kind = match info.kind().view() {
                 TermMVarErrorKindView::ImplicitArg(value) => {
-                    let ctx = state::to_ctx(rt, value.lctx())?;
+                    let ctx = state::to_ctx(rt, value.lctx().erase())?;
                     Kind::ImplicitArg(ctx, super::boundary::to_expr_here(rt, value.ctx())?)
                 }
                 TermMVarErrorKindView::Hole => Kind::Hole,
@@ -77,9 +77,9 @@ fn take<C: Core>(rt: &mut Rt<MetaHost<C>>, registration: &LeanRegistration) -> R
         }
         LeanRegistration::Level(info) => {
             let info = info.borrow();
-            let ctx = state::to_ctx(rt, info.lctx())?;
+            let ctx = state::to_ctx(rt, info.lctx().erase())?;
             let e = super::boundary::to_expr_here(rt, info.expr())?;
-            let reference = syntax::of_lean(&mut rt.host, info.ref_())?;
+            let reference = syntax::of_lean(&mut rt.host, info.ref_().erase())?;
             let data = info.msg_data().get().map(|value| lean_message(rt, value.erase()).map(std::rc::Rc::new)).transpose()?;
             Taken::Level(ctx, e, reference, data)
         }

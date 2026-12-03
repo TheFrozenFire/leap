@@ -484,10 +484,11 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
-    super::boundary::decl_ngen_to_core(&mut rt.host, state);
-    super::frame::give_macro_scope(state);
+    let ngen = super::boundary::decl_ngen_to_core(rt, state);
+    let scope = ngen.and_then(|()| super::frame::give_macro_scope(rt, state));
     rt.host.core_state.set(outer);
     messages?;
+    scope?;
     result?
 }
 

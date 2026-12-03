@@ -10,15 +10,17 @@ use crate::name::{Name, Part};
 use crate::syntax::{Info, Node, Pre, Syntax as Stx};
 use lean_rt::name::{mk_cached_name_num, mk_cached_name_str};
 use lean_rt::obj::*;
-use lean_rt::interp::{R, Rt};
+use lean_rt::interp::{R, Rt, Trap};
+use lean_rt::view::{Nat, Str};
+use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
 use std::rc::Rc;
 
 const NO_INFO: usize = 2;
 
 lean_rt::prim! {
     /// `FileMap.ofString (s)`.
-    fn file_map[C: Core](rt: MetaHost<C>, s: Obj) -> Obj {
-        super::owned(file_map_in(rt, &[s.borrow().raw() as u64]))
+    fn file_map[C: Core](rt: MetaHost<C>, s: Obj<Str>) -> Obj<lean::FileMap> {
+        Ok(file_map_of(s))
     }
 }
 
@@ -26,15 +28,14 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.FileMap.ofString", file_map::<C>());
 }
 
-/// Lean strings contain UTF-8: every newline byte is a complete character, and its successor is a raw position.
-fn file_map_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
-    let source = a[0] as O;
-    let bytes = unsafe { str_bytes(source) };
-    let mut positions = vec![bx(0)];
-    positions.extend(bytes.iter().enumerate().filter_map(|(i, &b)| (b == b'\n').then(|| bx(i + 1))));
-    positions.push(bx(bytes.len()));
-    inc(source);
-    Ok(mk(0, &[source, lean_rt::prims::array::mk_array(&positions)]) as u64)
+/// The `FileMap` of `source`. Lean strings contain UTF-8: every newline byte is a complete character, and its
+/// successor is a raw position.
+fn file_map_of(source: Obj<Str>) -> Obj<lean::FileMap> {
+    let bytes = source.borrow().bytes();
+    let mut positions = vec![Obj::<Nat>::small(0)];
+    positions.extend(bytes.iter().enumerate().filter(|&(_, &b)| b == b'\n').map(|(i, _)| Obj::small(i + 1)));
+    positions.push(Obj::small(bytes.len()));
+    Obj::<lean::FileMap>::new(source, Obj::array_of(positions.into_iter()))
 }
 
 /// The Lean name of a native name (persistent, cached).
@@ -241,18 +242,20 @@ pub(super) fn synth_pos_to_lean(p: u32) -> O {
 
 /// The source information of a Lean `SourceInfo` (borrowed).
 pub(super) fn info_of_lean(o: O) -> R<Info> {
-    if is_scalar(o) {
-        return Ok(Info::None);
-    }
-    let at = |p| super::nat(p, "syntax position out of range");
-    unsafe {
-        if tag(o) == 0 {
-            let (leading, trailing) = (ctor_get(o, 0), ctor_get(o, 2));
-            Ok(Info::Orig { lead: at(ctor_get(leading, 1))?, pos: at(ctor_get(o, 1))?, trail: at(ctor_get(trailing, 2))?, end: at(ctor_get(o, 3))? })
-        } else {
-            Ok(Info::Synth { pos: synth_pos_of_lean(ctor_get(o, 0))?, end: synth_pos_of_lean(ctor_get(o, 1))?, canonical: *ctor_scalar(o, 2, 0) != 0 })
-        }
-    }
+    // SAFETY: the caller lends a `SourceInfo`.
+    info_of(unsafe { Ref::from_raw(o).cast() })
+}
+
+/// The source information of a Lean `SourceInfo`.
+fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
+    let at = |p: Ref<'_, Nat>| p.to_machine().ok_or_else(|| Trap("syntax position out of range".into()));
+    // A `Substring.Raw`'s position: its field `startPos` or `stopPos`.
+    let sub = |s: Ref<'_>, i: usize| at(s.field(i).downcast::<Nat>().map_err(Trap)?);
+    Ok(match i.view() {
+        SourceInfoView::None => Info::None,
+        SourceInfoView::Original(x) => Info::Orig { lead: sub(x.leading(), 1)?, pos: at(x.pos())?, trail: sub(x.trailing(), 2)?, end: at(x.end_pos())? },
+        SourceInfoView::Synthetic(x) => Info::Synth { pos: synth_pos_of_lean(x.pos().raw())?, end: synth_pos_of_lean(x.end_pos().raw())?, canonical: x.canonical() != 0 },
+    })
 }
 
 /// A native syntax tree as a Lean `Syntax` (owned).
@@ -288,8 +291,9 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
 }
 
 /// A native syntax tree owned by the Lean caller.
-pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj {
-    unsafe { Obj::from_raw(to_lean(h, s)) }
+pub(super) fn to_lean_owned<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> Obj<lean_rt::views::Syntax> {
+    // SAFETY: `to_lean` gives an owned `Syntax`.
+    unsafe { Obj::from_raw(to_lean(h, s)).cast() }
 }
 
 /// The `rawVal` of an identifier of name `n` without source text (the name's text as a substring), memoized by name
@@ -311,44 +315,28 @@ fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
 
 /// A Lean `Syntax` (borrowed) as a native syntax tree.
 pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: Ref<'_>) -> R<Stx> {
-    let o = o.raw();
-    if is_scalar(o) {
-        return Ok(Stx::missing());
-    }
-    unsafe {
-        Ok(match tag(o) {
-            1 => {
-                let k = native_name(h, ctor_get(o, 1));
-                let args = ctor_get(o, 2);
-                let v = (0..array_size(args)).map(|i| of_lean(h, Ref::from_raw(array_get(args, i)))).collect::<R<_>>()?;
-                Stx::with_info(Node::Node(k, v), info_of_lean(ctor_get(o, 0))?)
-            }
-            2 => Stx::with_info(Node::Atom(str_ref(ctor_get(o, 1)).into()), info_of_lean(ctor_get(o, 0))?),
-            3 => {
-                let n = native_name(h, ctor_get(o, 2));
-                let mut pre = Vec::new();
-                let mut l = ctor_get(o, 3);
-                while !is_scalar(l) {
-                    let p = ctor_get(l, 0);
-                    if tag(p) == 0 {
-                        pre.push(Pre::Namespace(native_name(h, ctor_get(p, 0))));
-                    } else {
-                        let d = native_name(h, ctor_get(p, 0));
-                        let mut fs: Vec<Rc<str>> = Vec::new();
-                        let mut fl = ctor_get(p, 1);
-                        while !is_scalar(fl) {
-                            fs.push(str_ref(ctor_get(fl, 0)).into());
-                            fl = ctor_get(fl, 1);
-                        }
-                        pre.push(Pre::Decl(d, fs));
-                    }
-                    l = ctor_get(l, 1);
-                }
-                Stx::with_info(Node::Ident(n, pre), info_of_lean(ctor_get(o, 0))?)
-            }
-            _ => Stx::missing(),
-        })
-    }
+    // SAFETY: the caller lends a `Syntax`.
+    of(h, unsafe { o.cast() })
+}
+
+fn of<C: Core>(h: &mut MetaHost<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
+    Ok(match s.view() {
+        SyntaxView::Missing => Stx::missing(),
+        SyntaxView::Node(x) => {
+            let k = native_name_ref(h, x.kind());
+            let v = x.args().iter().map(|a| of(h, a)).collect::<R<_>>()?;
+            Stx::with_info(Node::Node(k, v), info_of(x.info())?)
+        }
+        SyntaxView::Atom(x) => Stx::with_info(Node::Atom(x.val().as_str().into()), info_of(x.info())?),
+        SyntaxView::Ident(x) => {
+            let n = native_name_ref(h, x.val());
+            let pre = x.preresolved().iter().map(|p| match p.view() {
+                PreresolvedView::Namespace(ns) => Pre::Namespace(native_name_ref(h, ns.ns())),
+                PreresolvedView::Decl(d) => Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| f.as_str().into()).collect()),
+            }).collect();
+            Stx::with_info(Node::Ident(n, pre), info_of(x.info())?)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -364,23 +352,13 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
             let f = super::super::fun(rt, "Lean.FileMap.ofString");
+            let f: lean_rt::typed::Fun<(Obj<Str>,), Obj<lean::FileMap>> = rt.typed_fn(f);
             for text in ["", "abc", "\n", "\r\n", "α🙂\nβ\n", "\0\n", "\n\n\n", "αβγ"] {
-                let input = mk_string(text);
-                let args = [input as u64];
-                for (p, &a) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
-                    if p.ty.is_obj() && !p.borrow { inc(a as O); }
-                }
-                let expected = rt.call_ir(f, &args).unwrap() as O;
-                let actual = file_map_in(rt, &args).unwrap() as O;
-                unsafe {
-                    assert_eq!(str_bytes(ctor_get(actual, 0)), str_bytes(ctor_get(expected, 0)));
-                    let positions = |map| {
-                        let a = ctor_get(map, 1);
-                        (0..array_size(a)).map(|i| unbx(array_get(a, i))).collect::<Vec<_>>()
-                    };
-                    assert_eq!(positions(actual), positions(expected), "{text:?}");
-                }
-                for o in [actual, expected, input] { dec(o); }
+                let expected = rt.call_fn_ir(f, (Obj::string_of(text),)).unwrap();
+                let actual = file_map_of(Obj::string_of(text));
+                assert_eq!(actual.borrow().source().bytes(), expected.borrow().source().bytes());
+                let positions = |map: &Obj<lean::FileMap>| map.borrow().positions().iter().map(|p| p.small()).collect::<Vec<_>>();
+                assert_eq!(positions(&actual), positions(&expected), "{text:?}");
             }
         }).unwrap().join().unwrap();
     }

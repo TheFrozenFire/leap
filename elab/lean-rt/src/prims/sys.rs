@@ -505,8 +505,8 @@ crate::prim! {
 }
 crate::prim! {
     /// `Lean.Shell.decodeLossyUTF8 (b : @&)`.
-    pub(crate) fn decode_lossy_utf8(rt, b: Ref) -> Obj {
-        o(super::string::mk_string_from_bytes(unsafe { super::string::byte_array(b.raw()) }))
+    pub(crate) fn decode_lossy_utf8(rt, b: Ref<crate::containers::ByteArray>) -> Obj<crate::view::Str> {
+        Ok(super::string::string_from_bytes(b.as_slice()))
     }
 }
 crate::prim! {

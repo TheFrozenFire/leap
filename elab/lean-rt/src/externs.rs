@@ -40,6 +40,11 @@ pub fn t<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: c
     Extern { symbol, lean, model, imp: imp.imp, own: Own::Typed(imp.sig), status: Status::Unverified }
 }
 
+/// An unverified extern replacing the function of generated signature `S`.
+pub fn ts<S: crate::typed::Signature, H: Host>(symbol: &'static str, model: Model, imp: crate::typed::SigPrim<H>) -> Extern<H> {
+    Extern { symbol, lean: S::NAME, model, imp: crate::typed::sig_imp(imp), own: Own::Typed(S::SIG), status: Status::Unverified }
+}
+
 /// An unverified extern.
 pub fn e<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: Prim<H>, own: Own) -> Extern<H> {
     Extern { symbol, lean, model, imp, own, status: Status::Unverified }
@@ -92,9 +97,9 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_byte_array_fget", "ByteArray.get", Definition, string::ba_fget()),
         t("lean_byte_array_get", "ByteArray.get!", Definition, string::ba_get()),
         t("lean_byte_array_hash", "ByteArray.hash", Opaque, string::ba_hash()),
-        t("lean_sarray_mark_linear", "ByteArray.markLinear", Definition, string::sarray_mark_linear()),
+        t("lean_sarray_mark_linear", "ByteArray.markLinear", Definition, string::ba_mark_linear()),
         t("lean_byte_array_mk", "ByteArray.mk", Constructor, string::ba_mk()),
-        t("lean_sarray_propagate_mark", "ByteArray.propagateMark", Definition, string::sarray_propagate_mark()),
+        t("lean_sarray_propagate_mark", "ByteArray.propagateMark", Definition, string::ba_propagate_mark()),
         t("lean_byte_array_push", "ByteArray.push", Definition, string::ba_push()),
         t("lean_byte_array_fset", "ByteArray.set", Definition, string::ba_fset()),
         t("lean_byte_array_set", "ByteArray.set!", Definition, string::ba_set()),
@@ -223,9 +228,9 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_mk_empty_float_array", "FloatArray.emptyWithCapacity", Definition, string::fa_empty()),
         t("lean_float_array_fget", "FloatArray.get", Definition, string::fa_fget()),
         t("lean_float_array_get", "FloatArray.get!", Definition, string::fa_get()),
-        t("lean_sarray_mark_linear", "FloatArray.markLinear", Definition, string::sarray_mark_linear()),
+        t("lean_sarray_mark_linear", "FloatArray.markLinear", Definition, string::fa_mark_linear()),
         t("lean_float_array_mk", "FloatArray.mk", Constructor, string::fa_mk()),
-        t("lean_sarray_propagate_mark", "FloatArray.propagateMark", Definition, string::sarray_propagate_mark()),
+        t("lean_sarray_propagate_mark", "FloatArray.propagateMark", Definition, string::fa_propagate_mark()),
         t("lean_float_array_push", "FloatArray.push", Definition, string::fa_push()),
         t("lean_float_array_fset", "FloatArray.set", Definition, string::fa_fset()),
         t("lean_float_array_set", "FloatArray.set!", Definition, string::fa_set()),

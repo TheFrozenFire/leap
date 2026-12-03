@@ -421,7 +421,7 @@ impl Info {
                     Tag::CoeDecl => { self.coe_decls.insert(name); }
                     Tag::Protected => { self.protected.insert(name); }
                     Tag::Namespace => self.added.push((module, Added::Namespace(name))),
-                    Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike => {}
+                    Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike | Tag::CompletionBlackList => {}
                 }
             }
             Record::CongrKinds { name, kinds } => {

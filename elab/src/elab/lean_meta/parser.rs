@@ -9,7 +9,7 @@
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
 use super::lend::Lend;
 use super::env::State;
-use super::syntax::{lean_name, native_name};
+use super::syntax::{lean_name, native_name, native_name_ref};
 use super::{Meta, MetaHost};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -21,6 +21,8 @@ use crate::parse::tokens::TokenTable;
 use lean_rt::interp::{Host, R, Rt, Trap, trap};
 use lean_rt::obj::*;
 use lean_rt::prims::array::mk_array;
+use lean_rt::view::{Array, List, Str};
+use lean_rt::views::{self as lean, FirstTokensView};
 use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
@@ -55,8 +57,6 @@ pub struct Fns {
     context_parts: u32,
     cacheable: u32,
     cacheable_parts: u32,
-    info_parts: u32,
-    native: u32,
     alias_ref: u32,
     alias_entries: u32,
     apply_alias: u32,
@@ -83,8 +83,6 @@ pub fn fns<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
         context_parts: f("Leap.parserContextParts"),
         cacheable: f("Leap.cacheableContext"),
         cacheable_parts: f("Leap.cacheableContextParts"),
-        info_parts: f("Leap.parserInfoParts"),
-        native: f("Leap.nativeParser"),
         alias_ref: f("Lean.Parser.parserAliasesRef"),
         alias_entries: f("Leap.parserAliasEntries"),
         apply_alias: f("Leap.applyParserAlias"),
@@ -173,25 +171,19 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
         }
     };
     mark_persistent(obj);
-    let fs = rt.host.parsing_fns;
-    inc(obj);
-    let parts = call(rt, fs.info_parts, &[obj as u64]).map_err(msg)?;
-    let info = unsafe {
-        let ft = ctor_get(parts, 0);
-        let first = if is_scalar(ft) {
-            if unbx(ft) == 0 { First::Epsilon } else { First::Unknown }
-        } else if tag(ft) == 2 {
-            First::Tokens(strings(ctor_get(ft, 0)))
-        } else {
-            First::Opt(strings(ctor_get(ft, 0)))
-        };
-        let tail = ctor_get(parts, 1);
-        let tokens = strings(ctor_get(tail, 0));
-        let ks = ctor_get(tail, 1);
-        let kinds = (0..array_size(ks)).map(|i| native_name(&mut rt.host, array_get(ks, i))).collect();
-        PInfo { first, tokens, kinds }
+    // SAFETY: `obj` is the persistent `Parser` just made.
+    let parts = lean_rt::calls::parser_info_parts(rt, unsafe { Ref::from_raw(obj) }.to_owned()).map_err(msg)?;
+    let parts = parts.borrow();
+    let names = |l: Ref<'_, List<Str>>| l.iter().map(|t| Rc::from(t.as_str())).collect::<Vec<Rc<str>>>();
+    let first = match parts.fst().view() {
+        FirstTokensView::Epsilon => First::Epsilon,
+        FirstTokensView::Unknown => First::Unknown,
+        FirstTokensView::Tokens(t) => First::Tokens(names(t.field0())),
+        FirstTokensView::OptTokens(t) => First::Opt(names(t.field0())),
     };
-    dec(parts);
+    let tokens = names(parts.snd().fst());
+    let kinds = parts.snd().snd().iter().map(|k| native_name_ref(&mut rt.host, k)).collect();
+    let info = PInfo { first, tokens, kinds };
     rt.host.lean_parsers.push(obj);
     Ok(((rt.host.lean_parsers.len() - 1) as u32, info))
 }
@@ -200,24 +192,18 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
 pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32, info: Option<&PInfo>) -> Result<Obj, String> {
     let mut m = meta(e)?;
     let rt = &mut m.rt;
-    let f = rt.host.parsing_fns.native;
-    let parts = info.map_or_else(|| Obj::scalar(0), |info| {
-        let strings = |tokens: &[Rc<str>]| tokens.iter().rev().fold(Obj::scalar(0), |tail, token| {
-            Obj::ctor(1, [Obj::string(token), tail], 0)
-        });
+    let parts = info.map_or_else(Obj::none, |info| {
+        let strings = |tokens: &[Rc<str>]| Obj::<List<Str>>::list_of(tokens.iter().map(|t| Obj::string_of(t)));
         let first = match &info.first {
-            First::Epsilon => Obj::scalar(0),
-            First::Unknown => Obj::scalar(1),
-            First::Tokens(tokens) => Obj::ctor(2, [strings(tokens)], 0),
-            First::Opt(tokens) => Obj::ctor(3, [strings(tokens)], 0),
+            First::Epsilon => Obj::<lean::FirstTokens>::epsilon(),
+            First::Unknown => Obj::<lean::FirstTokens>::unknown(),
+            First::Tokens(tokens) => Obj::<lean::FirstTokens>::tokens(strings(tokens)),
+            First::Opt(tokens) => Obj::<lean::FirstTokens>::opt_tokens(strings(tokens)),
         };
-        let kinds = Obj::array(info.kinds.iter().map(|&kind| super::syntax::lean_name_owned(&mut rt.host, kind).erase()));
-        let parts = Obj::ctor(0, [first, Obj::ctor(0, [strings(&info.tokens), kinds], 0)], 0);
-        Obj::ctor(1, [parts], 0)
+        let kinds = Obj::<Array<lean::Name>>::array_of(info.kinds.iter().map(|&kind| super::syntax::lean_name_owned(&mut rt.host, kind)).collect::<Vec<_>>().into_iter());
+        Obj::some(Obj::pair(first, Obj::pair(strings(&info.tokens), kinds)))
     });
-    let out = rt.call(f, &[bx(id as usize) as u64, super::env::borrowed_argument(rt, f, 1, parts.borrow().raw())])
-        .map_err(msg)?;
-    Ok(unsafe { Obj::from_raw(out as O) })
+    lean_rt::calls::native_parser(rt, Obj::small(id as usize), parts).map_err(msg)
 }
 
 /// Run the function of the parser with handle `h` on `input` (named `file`) in context `ctx` from state `st`, with

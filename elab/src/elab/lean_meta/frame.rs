@@ -96,7 +96,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let levels = encode_levels(rt, &names);
     let autos = match rt.elab().auto_bound.clone() {
         None => Obj::none(),
-        Some(xs) => Obj::some(Obj::array_of(xs.into_iter().map(|x| lean_expr(&mut rt.host, x)).collect::<Vec<_>>().into_iter())),
+        Some(xs) => Obj::some(Obj::array_of(xs.into_iter().map(|x| super::boundary::lean_expr(&mut rt.host, x)).collect::<Vec<_>>().into_iter())),
     };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
     // elaborated; the engine keeps the last declaration's after it ends). A local `instantiateLCtxMVars` redeclared
@@ -110,14 +110,14 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
             .collect()
     };
     let section = Obj::array_of(section.into_iter()
-        .map(|(n, e)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), lean_expr(&mut rt.host, e))).collect::<Vec<_>>().into_iter());
+        .map(|(n, e)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), super::boundary::lean_expr(&mut rt.host, e))).collect::<Vec<_>>().into_iter());
     let (var_decls, var_uids) = section_variables(rt);
     let e = rt.elab();
     let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated,
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?.into_obj();
     // SAFETY: the trace classes and the frame's reference syntax, owned.
-    let (traces, ref_stx) = unsafe { (Obj::from_raw(super::trace_classes()).cast(), Obj::from_raw(input.ref_stx)) };
+    let (traces, ref_stx) = unsafe { (Obj::from_raw(super::trace_classes()).cast(), Obj::from_raw(input.ref_stx).cast()) };
     let macro_stack = super::term_reader::macro_stack(rt);
     let fixed = rt.elab().term_reader.fixed.clone();
     let fixed = fixed_array(rt, &fixed)?;
@@ -136,12 +136,6 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         Obj::<Nat>::small(first_name), ref_stx, lctx, insts, mctx, config_key, decl_name, levels, autos, section, var_decls, var_uids,
         macro_stack, fixed, header, includes, omits, outer, Obj::<Nat>::small(depth.current as usize), max_depth, postponed,
         p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, tc, ho)
-}
-
-/// The Lean value of native expression `e`.
-fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
-    // SAFETY: `handles::expr` gives an `Expr`.
-    unsafe { handles::expr(h, e).cast() }
 }
 
 /// The names `ns`, as a Lean list in their order.
@@ -184,7 +178,7 @@ pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crat
 
 /// `Scope.varDecls` and `varUIds`, owned: the scope's `variable` binders as written and their unique names, which
 /// Lean's `runTermElabM` elaborates. Frames of one scope share them.
-fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<Any>>, Obj<Array<lean::Name>>) {
+fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Syntax>>, Obj<Array<lean::Name>>) {
     let (decls, uids) = { let s = &rt.elab().scope; (s.var_decls.clone(), s.var_uids.clone()) };
     if let Some(((k, u), (ds, us))) = &rt.host.section_vars
         && *u == uids && k.len() == decls.len() && k.iter().zip(&decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
@@ -192,7 +186,7 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<Any>>, Obj
         return (ds.clone(), us.clone());
     }
     // SAFETY: `to_lean` gives syntax, owned.
-    let ds: Vec<Obj> = decls.iter().map(|d| unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, d)) }).collect();
+    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, d)).cast() }).collect();
     let us: Vec<_> = uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)).collect();
     let arrays = (Obj::array_of(ds.into_iter()), Obj::array_of(us.into_iter()));
     rt.host.section_vars = Some(((decls, uids), arrays.clone()));
@@ -234,21 +228,12 @@ pub(super) fn take_macro_scope(state: O) -> R<()> {
     super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
 }
 
-pub(super) fn give_macro_scope(state: O) {
-    unsafe {
-        let mut st = *cell_val(state);
-        let next = bx(crate::elab::hygiene::next_scope() as usize);
-        if ctor_get(st, 1) == next {
-            return;
-        }
-        if !is_exclusive(st) {
-            let copy = copy_ctor(st);
-            dec(st);
-            st = copy;
-        }
-        ctor_set(st, 1, next);
-        *cell_val(state) = st;
+pub(super) fn give_macro_scope<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+    let next = Obj::scalar(crate::elab::hygiene::next_scope() as usize);
+    if super::boundary::lent_cell(state).get_owned().borrow().field(1).same(next.borrow()) {
+        return Ok(());
     }
+    super::boundary::set_state_field(rt, state, 1, next)
 }
 
 /// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned) of a run that started in environment `env0` and at
