@@ -864,17 +864,17 @@ def MarkedB (deps : node_memo.NodeMemo Bool) (u : U32) : Prop := memoFlag deps u
 
 /-- Every reached node is pending in the worklist, or is a node of the arena that names only declared
 constants and has all its children reached. -/
-structure ClosedB (inp : parse.Input) (nodes : Nat → Option expr_ast.Node) (deps : node_memo.NodeMemo Bool)
+structure ClosedB (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Node) (deps : node_memo.NodeMemo Bool)
     (todo : List U32) : Prop where
   closed : ∀ u x, MarkedB deps u → nodes u.val = some x →
-    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, Declared inp n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)
+    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, declared n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)
   present : ∀ u, MarkedB deps u → u ∈ todo ∨ ∃ x, nodes u.val = some x
   tail : MemoTailClear deps
 
 /-- With nothing pending, a reached node names only declared constants at and below it. -/
-theorem ClosedB.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
-    (h : ClosedB inp nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
-    MarkedB deps u → Declared inp n := by
+theorem ClosedB.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
+    (h : ClosedB declared nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
+    MarkedB deps u → declared n := by
   induction hr with
   | here hx hn =>
     intro hm
@@ -959,10 +959,10 @@ theorem mark_tail {α : Type} {deps after : node_memo.NodeMemo Bool} {c : U32} {
 children are reached. -/
 theorem closedB_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node}
     {deps deps' : node_memo.NodeMemo Bool} {todo1 todo' : List U32} {e : U32} {x : expr_ast.Node}
-    (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (hcb : ClosedB inp nodes deps (todo1 ++ [e]))
+    (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (hcb : ClosedB (Declared inp) nodes deps (todo1 ++ [e]))
     (hx : nodes e.val = some x) (hms : MarkStep deps todo1 deps' todo')
     (hcon : ∀ n ∈ nodeConsts x, Declared inp n) (hch : ∀ c ∈ nodeChildren x, MarkedB deps' c) :
-    ClosedB inp' nodes deps' todo' := by
+    ClosedB (Declared inp') nodes deps' todo' := by
   refine ⟨fun u y hm hy => ?_, fun u hm => ?_, hms.2.2.2 hcb.tail⟩
   swap
   · rcases hms.2.1 u hm with hm0 | ht
@@ -995,10 +995,10 @@ theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
       InMemoryArenaWF self.t.scope.nodes →
-      ∀ G : List U32, ClosedB self (arenaCell self.t.scope.nodes) self.dependencies todo.val →
+      ∀ G : List U32, ClosedB (Declared self) (arenaCell self.t.scope.nodes) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB out.2.1 (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
   partial_induct parse.Input.check_dependencies_loop_loop
@@ -1033,7 +1033,7 @@ theorem depB_loop_ok :
         (∀ u ∈ todo'.val, u ∈ todo1.val ∨ u ∈ nodeChildren nd) →
         (∀ n ∈ nodeConsts nd, Declared self n) → (∀ c ∈ nodeChildren nd, MarkedB self'.dependencies c) →
         out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-          out.2.1.recording_deps = self.recording_deps ∧ ClosedB out.2.1 (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
+          out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
           (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
           MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies)
             (todo1.val ++ [e]) := by
@@ -1199,8 +1199,8 @@ theorem mark_dependency_ok {self self1 : parse.Input} {e : U32} {b : Bool}
       exact ⟨rfl, rfl, rfl, rfl, hget, hmk, memo_replace_tail hm⟩
 
 theorem ClosedB.congr {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
-    {todo : List U32} (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (h : ClosedB inp nodes deps todo) :
-    ClosedB inp' nodes deps todo :=
+    {todo : List U32} (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (h : ClosedB (Declared inp) nodes deps todo) :
+    ClosedB (Declared inp') nodes deps todo :=
   ⟨fun u x hm hx => (h.closed u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩,
     h.present, h.tail⟩
 
@@ -1281,7 +1281,7 @@ plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then
     LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner [] ∧ ∀ j, memoFlag inp.dependencies j = false
-  else ClosedB inp (arenaCell inp.t.scope.nodes) inp.dependencies []
+  else ClosedB (Declared inp) (arenaCell inp.t.scope.nodes) inp.dependencies []
 
 /-- A node the dependency table in use marks. -/
 def DepMarked (inp : parse.Input) (u : U32) : Prop :=
@@ -1349,7 +1349,7 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       have htp' : todo2.val = [root] := by rw [push_val htp, htc']; rfl
       obtain ⟨⟨result, self2, todo3⟩, hl, h⟩ := bind_eq_ok h
       obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hcb0 : ClosedB ({ self1 with dep_todo := v1 } : parse.Input) (arenaCell self.t.scope.nodes)
+      have hcb0 : ClosedB (Declared { self1 with dep_todo := v1 }) (arenaCell self.t.scope.nodes)
           self1.dependencies [root] := by
         refine ⟨fun u x hm hx => ?_, fun u hm => ?_, htail⟩
         swap
@@ -1373,7 +1373,7 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       · have hr2 : self2.recording_deps = false := l0.trans m4
         rw [ite_eq_right (by change ¬ self2.recording_deps = true; simp [hr2])]
         apply ClosedB.congr (inp := self2) (inp' := { self2 with dep_todo := todo3 }) (fun n => declared_congr rfl rfl)
-        change ClosedB self2 (arenaCell self2.t.scope.nodes) self2.dependencies []
+        change ClosedB (Declared self2) (arenaCell self2.t.scope.nodes) self2.dependencies []
         rw [l1]
         exact l4
       · exact (declared_congr (l3.trans m3) (l2.trans m2)).mp
