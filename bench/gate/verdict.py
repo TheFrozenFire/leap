@@ -94,7 +94,7 @@ def verus(out, failures):
             failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
 
 
-STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix-made', 'mix-specialised', 'mix-chain', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
+STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix-redarg', 'mix-io', 'mix-closure', 'mix-specialised', 'mix-chain', 'mix-undefined', 'mix-again', 'dep-set', 'overwritten', 'truncated', 'foreign', 'fault-read', 'fault-decode', 'fault-records',
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always']
 
 
@@ -162,6 +162,15 @@ def main():
     shards = [line.split() for line in (out / 'shards.txt').read_text().splitlines()] if (out / 'shards.txt').is_file() else []
     if not shards:
         failures.append(('gate', '', 'no shard ended (shards.txt)'))
+    # Each shard the run planned (OUT/planned.txt) has exactly one row: a wrapper that died wrote none.
+    planned = (out / 'planned.txt').read_text().split() if (out / 'planned.txt').is_file() else None
+    if planned is None:
+        failures.append(('gate', '', 'no shard plan (planned.txt)'))
+    else:
+        for name in planned:
+            n = sum(row[0] == name for row in shards)
+            if n != 1:
+                failures.append((name, '', f'{n} result rows in shards.txt for a planned shard'))
     for name, status, *_ in shards:
         if status != '0':
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
