@@ -229,12 +229,9 @@ pub(super) fn emit_meta<C: Core>(
     let entries = events.into_iter().map(|event| meta_entry(rt, reference, event))
         .collect::<lean_rt::interp::R<Vec<_>>>()?;
     if let Some(messages::Caller::Core(cell)) = rt.host.message_scope {
-        let entries = env::State(lean_rt::prims::array::mk_array(&entries.into_iter().map(env::State::into_object).collect::<Vec<_>>()));
-        let f = fun(rt, "Leap.appendNativeMetaTraces");
-        let state = unsafe { *cell_val(cell) };
-        let updated = rt.call_borrowing(f, &[state as u64, entries.0 as u64])? as O;
-        unsafe { *cell_val(cell) = updated; }
-        dec(state);
+        let entries = Obj::array_of(entries.into_iter().map(env::State::into_obj).collect::<Vec<_>>().into_iter());
+        super::boundary::lent_cell::<lean_rt::views::CoreState>(cell)
+            .take_with(rt, |rt, state| Ok((lean_rt::calls::append_native_meta_traces(rt, state, entries.borrow())?, ())))?;
     } else {
         let captured = rt.elab().traces.0.get_or_insert_with(Default::default);
         captured.entries.extend(entries);
