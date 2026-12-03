@@ -5818,7 +5818,7 @@ impl<C: Core> Elab<C> {
 
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
-        if self.realization_depth > 0 { return; }
+        if !self.realizing.is_empty() { return; }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -5870,7 +5870,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
     pub(in crate::elab) fn record_indirect_mod_use(&mut self, kind: String, decl: crate::name::Name) {
-        if self.realization_depth > 0 || self.m.has_indirect_mod_use(decl, &kind) {
+        if !self.realizing.is_empty() || self.m.has_indirect_mod_use(decl, &kind) {
             return;
         }
         let rec = crate::record::Record::IndirectModUse { name: decl, kind };

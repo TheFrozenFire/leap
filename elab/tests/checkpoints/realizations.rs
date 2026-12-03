@@ -412,3 +412,10 @@ fn lean_code_s_aux_lemmas_are_local_to_each_theorem_body() {
 fn replay_after_eval_in_import_env() {
     check_project(&[("CompPoly", include_str!("../fixtures/eval_import_env_replay.lean"))]);
 }
+
+/// A realization sees the realization contexts of the constants enabled before its own: the unfolding equation of the
+/// first function of a mutual block cannot realize the second's `congr_simp`, which stock then realizes nowhere here.
+#[test]
+fn a_realization_sees_only_the_contexts_enabled_before_its_constant() {
+    check_project(&[("CompPoly", include_str!("../fixtures/realization_context_order.lean"))]);
+}
