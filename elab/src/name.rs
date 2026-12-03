@@ -285,6 +285,9 @@ fn map(path: &Path) -> &'static [u8] {
 }
 
 impl Names {
+    /// The structure census's bytes of an entry: its node and its depth.
+    pub fn census_entry_bytes() -> usize { std::mem::size_of::<BNode>() + 4 }
+
     pub fn new() -> Self {
         let mut n = Names::default();
         n.nodes.push(BNode { pre: 0, num: 1, val: 0 });
