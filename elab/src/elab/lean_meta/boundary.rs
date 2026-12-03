@@ -456,32 +456,30 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
 fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
+    // SAFETY: the `Meta.Context` Lean code passed, borrowed for the call.
+    let mctx = unsafe { Ref::from_raw(meta_ctx).cast::<lean::MetaContext>() };
     let mut zeta_set = rustc_hash::FxHashSet::default();
-    if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
-        inc(meta_ctx);
-        let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
+    if !mctx.zeta_delta_set().is_scalar() {
+        let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
         let here: rustc_hash::FxHashSet<u32> = {
             let m = &rt.elab().m;
             m.ctx_fvars(m.lctx()).into_iter().collect()
         };
-        for &id in objs(ids).iter() {
+        for id in ids.borrow().iter() {
             // An `FVarId` is its unboxed name.
-            let key = lean_rt::name::NameKey(id);
+            let key = lean_rt::name::NameKey(id.raw());
             // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
             let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
             match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
                 Some(x) => { zeta_set.insert(x); }
-                None => { dec(ids); return trap("a zetaDeltaSet variable the engine does not know"); }
+                None => return trap("a zetaDeltaSet variable the engine does not know"),
             }
         }
-        dec(ids);
     }
-    let (track, univ_approx, in_tc) = unsafe {
-        (*ctor_scalar(meta_ctx, MCTX_OBJS, 0) != 0, *ctor_scalar(meta_ctx, MCTX_OBJS, 1) != 0, *ctor_scalar(meta_ctx, MCTX_OBJS, 2) != 0)
-    };
-    let custom = unsafe { ctor_get(meta_ctx, MCTX_CUSTOM_CAN_UNFOLD) };
-    let can_unfold: Option<crate::meta::CanUnfold> = (!is_scalar(custom)).then(|| {
-        let (p, cfg) = unsafe { (ctor_get(custom, 0) as usize, ctor_get(ctor_get(meta_ctx, MCTX_CONFIG), 0) as usize) };
+    let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
+    let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
+        // The predicate and configuration, which the caller holds for the call, as words the closure carries.
+        let (p, cfg) = (custom.raw() as usize, mctx.keyed_config().config().raw() as usize);
         let (core_ctx, cs_ref) = (core_ctx as usize, cs_ref as usize);
         let el = rt.elab();
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
@@ -1122,14 +1120,13 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// Whether the free variable `id` is in the caller's `zetaDeltaSet` (all borrowed).
 fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> {
-    if is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
+    // SAFETY: the `Meta.Context` and the free variable's id Lean code passed, borrowed.
+    let (mctx, id) = unsafe { (Ref::from_raw(meta_ctx).cast::<lean::MetaContext>(), Ref::from_raw(id)) };
+    if mctx.zeta_delta_set().is_scalar() {
         return Ok(false);
     }
-    inc(meta_ctx);
-    let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(id)) });
-    dec(ids);
-    Ok(found)
+    let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
+    Ok(ids.borrow().iter().any(|x| lean_rt::name::name_eq(x.erase(), id)))
 }
 
 /// Lean's `addZetaDeltaFVarId` on the Meta state reference `ms_ref` (borrowed; `id` borrowed).
