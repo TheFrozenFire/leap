@@ -8871,9 +8871,9 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     }
     let start = rt.elab().realization_start();
     let layer = super::layers::enter(rt);
-    rt.elab().realization_depth += 1;
+    rt.elab().realizing.push(for_const);
     let r = rt.apply(realize.into_raw(), &args);
-    rt.elab().realization_depth -= 1;
+    rt.elab().realizing.pop();
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {

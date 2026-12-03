@@ -2672,19 +2672,24 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
         let m = m.borrow();
         meta.rt.learned().into_iter().map(|(n, a, c)| (n, if in_ranges(&m, a) { a } else { 0 }, c)).collect()
     });
-    let bytes = bincode::serialize(&learned).expect("encode what a process learned");
+    let bytes = bincode::serialize(&(learned, meta.rt.learned_slots())).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let path = dir.join(format!("{module}.bin"));
     let tmp = dir.join(format!("{module}.tmp"));
     std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
-/// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations and prepared
-/// code the processes forked next inherit. Returns the declarations added and the functions prepared.
-pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
-    let Some(mut meta) = Meta::enter(e) else { return (0, 0) };
+/// What a forked process learned ([`save_learned`]): its functions, and the slots of native code it resolved.
+pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
+
+/// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code
+/// and resolved slots the processes forked next inherit. Returns the declarations added, the functions prepared and the
+/// slots resolved.
+pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32)]) -> (usize, usize, usize) {
+    let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
     // A declaration in a file this process mapped is the same object in every process forked from it.
-    INHERITED.with(|files| meta.rt.absorb(learned, &mut |o| in_ranges(&files.borrow(), o as usize)))
+    let (added, prepared) = INHERITED.with(|files| meta.rt.absorb(learned, &mut |o| in_ranges(&files.borrow(), o as usize)));
+    (added, prepared, meta.rt.absorb_slots(slots))
 }
 
 /// List the file mappings of the build's zygote for the processes it forks next ([`absorb_learned`]'s, and theirs):
@@ -2814,13 +2819,16 @@ pub(crate) fn settle_record_layers<C: Core>() -> bool {
     Meta::<C>::enter_alone().is_some_and(|mut meta| env::settle_record_layers(&mut meta.rt))
 }
 
-/// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
-/// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
+/// The end of a run: write the interpreter's code prepared in it and the native slots it resolved to the stores
+/// (`cache_dir`), and with `LEAP_NATIVE_REPORT` say how much of the native library is resident. A build's lane hands
+/// both to its zygote instead ([`save_learned`]), which writes them at the end of the build.
 pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
     // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
-    crate::instr::uncharged(|| meta.rt.save_prepared());
-    crate::instr::uncharged(|| meta.rt.save_resolved_slots());
+    if !meta.rt.is_learning() {
+        crate::instr::uncharged(|| meta.rt.save_prepared());
+        crate::instr::uncharged(|| meta.rt.save_resolved_slots());
+    }
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
     if native_mode() == NativeMode::Profile {
         let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();
@@ -5925,7 +5933,7 @@ impl<C: Core> Elab<C> {
 
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
-        if self.realization_depth > 0 { return; }
+        if !self.realizing.is_empty() { return; }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -5977,7 +5985,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `recordIndirectModUse kind decl`: attribute `kind` the module gave `decl` of another module, recorded once.
     pub(in crate::elab) fn record_indirect_mod_use(&mut self, kind: String, decl: crate::name::Name) {
-        if self.realization_depth > 0 || self.m.has_indirect_mod_use(decl, &kind) {
+        if !self.realizing.is_empty() || self.m.has_indirect_mod_use(decl, &kind) {
             return;
         }
         let rec = crate::record::Record::IndirectModUse { name: decl, kind };

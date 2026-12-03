@@ -290,3 +290,22 @@ def main : List String → IO UInt32
 fn non_reducing_whnf_stays_within_stock_heartbeats() {
     check_project(&[("AeneasMeta", include_str!("../fixtures/deep_proj_whnf_heartbeats.lean"))]);
 }
+
+/// A build's lanes hand the code they prepared to the zygote, which writes the prepared-code store at the build's end:
+/// a lane build with the interpreter alone leaves the store holding code.
+#[test]
+fn a_lane_build_s_prepared_code_reaches_the_store() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/uncomputed_constant_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/uncomputed_constant_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("../fixtures/uncomputed_constant_c.lean")),
+        ("CompPoly", include_str!("../fixtures/uncomputed_constant_root.lean")),
+    ]);
+    let (out, home) = (project.0.join("out"), project.0.join("home"));
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_NATIVE", "off".into()), ("HOME", home.clone())]);
+    assert_eq!(statuses(&out, &stderr).len(), 4, "{stderr}");
+    let store = home.join(".cache/leap/prepared");
+    let bytes: u64 = std::fs::read_dir(&store).unwrap_or_else(|e| panic!("{}: {e}\n{stderr}", store.display()))
+        .map(|f| f.unwrap().metadata().unwrap().len()).sum();
+    assert!(bytes > 0, "an empty prepared-code store\n{stderr}");
+}
