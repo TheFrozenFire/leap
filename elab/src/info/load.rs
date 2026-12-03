@@ -102,19 +102,29 @@ impl Info {
             }
             Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio, m)),
-            Added::CustomEliminator { induction, types, elim } => {
+            Added::CustomEliminator(b) => {
+                let (induction, types, elim) = *b;
                 self.custom_eliminators.entry((induction, types)).or_default().push((m, elim));
             }
-            Added::Ext(e) => self.ext_theorems.push_back((e, m)),
-            Added::Congr { fun, thm } => self.congr_thms.entry(fun).or_default().push((thm, m)),
-            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys, m)),
-            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys, m)),
-            Added::UnificationHint(entry) => self.unification_hints.push(entry),
+            Added::Ext(e) => self.ext_theorems.push_back((*e, m)),
+            Added::Congr(b) => {
+                let (fun, thm) = *b;
+                self.congr_thms.entry(fun).or_default().push((thm, m));
+            }
+            Added::Refl(b) => {
+                let (n, keys) = *b;
+                self.refl_lemmas.push_back((n, keys, m));
+            }
+            Added::Monotone(b) => {
+                let (n, keys) = *b;
+                self.monotone_lemmas.push_back((n, keys, m));
+            }
+            Added::UnificationHint(entry) => self.unification_hints.push(*entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
-            Added::Coe(n, c) => {
-                self.coes.insert(n, c);
+            Added::Coe { name: n, kind, num_args, coercee } => {
+                self.coes.insert(n, CoeInfo { kind, num_args, coercee });
             }
             Added::Alias(a, t) => {
                 // As Lean's `addAliasEntry`: a new target goes first.
@@ -126,7 +136,8 @@ impl Info {
             Added::Namespace(n) => {
                 self.namespaces.insert(n);
             }
-            Added::Eqns(n, thms) => {
+            Added::Eqns(b) => {
+                let (n, thms) = *b;
                 self.eqns.insert(n, thms);
             }
         }
@@ -359,36 +370,36 @@ impl Info {
             }
             Record::CustomEliminator { name, induction, type_names, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::CustomEliminator { induction: *induction, types: type_names.clone(), elim: *name }));
+                    self.added.push((module, Added::CustomEliminator(Box::new((*induction, type_names.clone(), *name)))));
                 }
             }
             Record::Ext { name, priority, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
-                self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys, scope: *scope })));
+                self.added.push((module, Added::Ext(Box::new(ExtEntry { name: *name, prio: *priority, keys, scope: *scope }))));
             }
             Record::Congr { name, fun, hyps, priority, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::Congr { fun: *fun, thm: CongrThm { name: *name, hyps: hyps.clone(), prio: *priority } }));
+                    self.added.push((module, Added::Congr(Box::new((*fun, CongrThm { name: *name, hyps: hyps.clone(), prio: *priority })))));
                 }
             }
             Record::Refl { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Refl(*name, keys)));
+                    self.added.push((module, Added::Refl(Box::new((*name, keys)))));
                 }
             }
             Record::PartialFixpointMonotone { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Monotone(*name, keys)));
+                    self.added.push((module, Added::Monotone(Box::new((*name, keys)))));
                 }
             }
             Record::UnificationHint { name, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
                 let entry = UnificationHintEntry { name: *name, scope: *scope, keys, module };
-                self.added.push((module, Added::UnificationHint(entry)));
+                self.added.push((module, Added::UnificationHint(Box::new(entry))));
             }
-            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
+            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(Box::new((*name, thms.clone()))))),
             Record::NoIndex { name, inv, keys: kss } => {
                 let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
                 self.no_index_keys.insert((*name, *inv), keys);
@@ -400,7 +411,7 @@ impl Info {
                     "coeSort" => CoeKind::CoeSort,
                     _ => CoeKind::Coe,
                 };
-                self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
+                self.added.push((module, Added::Coe { name: *name, kind, num_args: *num_args, coercee: *coercee }));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
             Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
@@ -528,6 +539,10 @@ impl SimpSet {
 mod tests {
     use super::*;
 
+    fn never(_: Name) -> bool { false }
+    /// No namespace active, no module elaborated.
+    const NO_SCOPE: crate::info::SimpScope<'static> = crate::info::SimpScope { active: &never, current: None };
+
     /// The modules a declaration sees, in registration order.
     struct Sees(Vec<u32>);
 
@@ -632,17 +647,46 @@ mod tests {
         let o = Name(1);
         let both = Sees(vec![1, 2]);
         let view = info.simp_set(set, &both).unwrap();
-        assert!(view.erased(o, false) && !view.has_lemma(o, false) && view.has_lemma(o, true));
+        assert!(view.erased(o, false, &NO_SCOPE) && !view.has_lemma(o, false, &NO_SCOPE) && view.has_lemma(o, true, &NO_SCOPE));
         let fwd_only = Sees(vec![1]);
         let view = info.simp_set(set, &fwd_only).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false) && !view.has_lemma(o, true));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
         // The forward theorem added again after the backward one erases the backward one, and stays erased itself.
         let mut fwd = thm(vec![Key::Star], true, 10);
         fwd.module = 3;
         info.update_simp_set(set, None, fwd, add);
         let all = Sees(vec![1, 2, 3]);
         let view = info.simp_set(set, &all).unwrap();
-        assert!(view.erased(o, false) && view.erased(o, true) && view.has_lemma(o, false) && !view.has_lemma(o, true));
+        assert!(view.erased(o, false, &NO_SCOPE) && view.erased(o, true, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
+    }
+
+    #[test]
+    fn a_scoped_backward_add_erases_the_forward_lemma_only_where_its_namespace_is_active() {
+        let mut info = Info::default();
+        let set = Name(5);
+        let add = |s: &mut SimpSet, t| s.add_thm(None, t);
+        let mut fwd = thm(vec![Key::Star], true, 10);
+        fwd.module = 1;
+        info.update_simp_set(set, None, fwd, add);
+        let (o, ns) = (Name(1), Name(7));
+        let mut bwd = thm(vec![Key::Other], true, 10);
+        (bwd.inv, bwd.proof, bwd.module, bwd.scope) = (true, Name(6), 2, Some(ns));
+        info.update_simp_set(set, None, bwd, add);
+        let sees = Sees(vec![1, 2, 3]);
+        let view = info.simp_set(set, &sees).unwrap();
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && !view.has_lemma(o, true, &NO_SCOPE));
+        let open = |n: Name| n == ns;
+        let opened = crate::info::SimpScope { active: &open, current: Some(3) };
+        assert!(view.erased(o, false, &opened) && !view.has_lemma(o, false, &opened) && view.has_lemma(o, true, &opened));
+        // A later import's global forward add: Lean takes the imported scoped add when the namespace opens, after it.
+        let mut again = thm(vec![Key::Star], true, 10);
+        again.module = 3;
+        info.update_simp_set(set, None, again, add);
+        let sees = Sees(vec![1, 2, 3, 4]);
+        let view = info.simp_set(set, &sees).unwrap();
+        let opened = crate::info::SimpScope { active: &open, current: Some(4) };
+        assert!(view.erased(o, false, &opened) && view.has_lemma(o, true, &opened));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE));
     }
 
     #[test]
@@ -655,24 +699,24 @@ mod tests {
         info.update_simp_set(set, None, t, add);
         let o = Name(1);
         let sees = Sees(vec![1, 2]);
-        let origins = info.simp_set(set, &sees).unwrap().erase_origins(o).expect("a lemma to erase");
+        let origins = info.simp_set(set, &sees).unwrap().erase_origins(o, &NO_SCOPE).expect("a lemma to erase");
         assert_eq!(origins, vec![(o, false)]);
         info.erase_simp(set, 1, 2, origins.clone());
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(view.erased(o, false) && !view.has_lemma(o, false));
+        assert!(view.erased(o, false, &NO_SCOPE) && !view.has_lemma(o, false, &NO_SCOPE));
         assert_eq!(view.erasures().collect::<Vec<_>>(), vec![(o, false)]);
         info.leave_local_simp_scope(1);
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false));
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE));
         // At the module's top level, until the module ends; its global registrations stay.
         info.erase_simp(set, 0, 2, origins);
         let mut later = thm(vec![Key::Other], true, 20);
         (later.proof, later.module) = (Name(6), 2);
         info.update_simp_set(set, None, later, add);
-        assert!(info.simp_set(set, &sees).unwrap().erased(o, false));
+        assert!(info.simp_set(set, &sees).unwrap().erased(o, false, &NO_SCOPE));
         info.leave_local_simp_scope(0);
         let view = info.simp_set(set, &sees).unwrap();
-        assert!(!view.erased(o, false) && view.has_lemma(o, false) && view.erasures().next().is_none());
+        assert!(!view.erased(o, false, &NO_SCOPE) && view.has_lemma(o, false, &NO_SCOPE) && view.erasures().next().is_none());
         assert_eq!(leaf(&info, set, &[Key::Other], &sees), vec![20]);
     }
 
@@ -760,12 +804,12 @@ mod tests {
         assert_eq!(info.simp_set(set, &one).unwrap().unfold_thms(d), Some(&[Name(9)][..]));
         assert_eq!(info.simp_set(set, &two).unwrap().unfold_thms(d), Some(&[Name(10)][..]));
         assert_eq!(info.simp_set(set, &Sees(vec![])).unwrap().unfold().count(), 0);
-        let origins = info.simp_set(set, &two).unwrap().erase_origins(d).expect("a declaration to unfold");
+        let origins = info.simp_set(set, &two).unwrap().erase_origins(d, &NO_SCOPE).expect("a declaration to unfold");
         assert_eq!(origins, vec![(d, false), (Name(10), false)]);
         info.erase_simp(set, 1, 2, origins);
         let view = info.simp_set(set, &two).unwrap();
         assert_eq!(view.unfold().count(), 0);
-        assert!(view.erased(Name(10), false));
+        assert!(view.erased(Name(10), false, &NO_SCOPE));
         info.leave_local_simp_scope(1);
         assert_eq!(info.simp_set(set, &two).unwrap().unfold().collect::<Vec<_>>(), vec![(d, None)]);
     }
@@ -809,8 +853,8 @@ mod tests {
         let sees1 = Sees(vec![1]);
         let before_chain_123 = leaf(&info, set, &keys_a, &sees123);
         let before_chain_1 = leaf(&info, set, &keys_a, &sees1);
-        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false);
-        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true);
+        let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE);
+        let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE);
         let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
         let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
 
@@ -820,8 +864,8 @@ mod tests {
 
         assert_eq!(leaf(&info, set, &keys_a, &sees123), before_chain_123);
         assert_eq!(leaf(&info, set, &keys_a, &sees1), before_chain_1);
-        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false), before_fwd);
-        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true), before_bwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE), before_fwd);
+        assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE), before_bwd);
         assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_1.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_123.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold().collect::<Vec<_>>(), vec![(Name(300), None)]);
