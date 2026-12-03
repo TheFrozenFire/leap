@@ -1203,7 +1203,7 @@ ordinary binder's domain strengthens into the world `W₀` with `S` masked and e
 (`hKeep`, with the domain's cleanliness from `hKeepClean`); a recursive binder, which the rest of the type
 never reads (`hSkipAv`), extends it as a placeholder (`hSkip`). The motive `Q` follows the frame. -/
 theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : GenContextC} {T : LocalTable}
-    {Δ Δ₀ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
+    {Δ Δ₀ Δc : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
     {inds : Slice inductive.Ind} {lvls : Slice U32} {S : U32 → Bool} {F : Nat → Prop}
     (hSub : WorldSubClosed W₀ W S) (hKnown : KnownClean W₀ S) (hLocSub : LocalsSubClosed W₀ S F Δ₀ Δ)
     (hkm : GenKnownMatch W₀ g) (hu : Δ₀.unsafe_ = false) (L : LogicalWorld)
@@ -1217,16 +1217,16 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
-      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
-      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
+      CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
+      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) → Q st e' n len Γ Ξ φ sub → CleanTerm W₀ S F a)
     (hKeep : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
       (d' : Expr L.ζ L.ps.length len) (D' : Expr L.ζ L.ps.length n) (lv : Level L.ps.length),
       arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
-      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
-      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
+      CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
+      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) →
       Q st e' n len Γ Ξ φ sub → (L.E[Γ] ⊢ ok) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' →
@@ -1238,20 +1238,20 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
-      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
-      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
+      CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
+      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       np.val ≤ st.1.length → st'.2.2.val ≠ st.2.2.val ++ [none] → Q st e' n len Γ Ξ φ sub → Avoids W b 0)
     (hSkip : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
-      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
-      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
+      CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
+      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       np.val ≤ st.1.length → st'.2.2.val ≠ st.2.2.val ++ [none] →
       Q st e' n len Γ Ξ φ sub →
       Q st' b n (len + 1) Γ (Ξ.snocLet (.sort .zero) (.sort .zero)) (liftFree φ) (sub.extend (.sort .zero)))
     (hct : CtorTele (arenaCell ckF.en.t.scope.nodes)
-      (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs sF ef) :
+      (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) s e xs sF ef) :
     ∀ (σ : CEnv) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       Q s e n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → (∃ k, σ.Below k) → CleanEnvFor W₀ S F e σ →

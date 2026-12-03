@@ -237,7 +237,7 @@ inference reaches its target `I_s params indices` in a frame equivalent to `I`'s
 target's spine read through the former's type, which reads as `I`'s parameter and index telescope, types the
 target indices that the arguments correspond to. -/
 theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenContextC} {T : LocalTable}
-    {Δ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
+    {Δ Δc : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
     {inds : Slice inductive.Ind} {lvls : Slice U32}
     (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
     (hStr : StringKnownClean W S) (hkm : GenKnownMatch W g) (huns : Δ.unsafe_ = false)
@@ -247,7 +247,7 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
     (hnd : ∀ u : U32, W.node u = arenaCell ckF.en.t.scope.nodes u.val)
     (hLnd : L.nodes = arenaCell ckF.en.t.scope.nodes)
     {ct : inductive.Ctor} {xs : List U32} {sF : CtorWalkState} {ef : U32}
-    (hct : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls)
+    (hct : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) ct.d.ty xs sF ef)
     (hnpF : np.val ≤ sF.1.length)
     {τ : CVal} (hInf : Derives W Δ (.infer .full CEnv.empty ct.d.ty τ))
@@ -298,7 +298,7 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
     rw [hnd, ← hLnd]; exact h
   -- the shape of the final state at a field step
   have hShapeAt : ∀ (st st' : CtorWalkState) (b : U32) (xs' : List U32) (o : Option (U32 × Usize)),
-      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
+      CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       st'.2.2.val = st.2.2.val ++ [o] → st.2.2.val.length = st.1.length - np.val → np.val ≤ st.1.length →
       ∃ t, sF.2.2.val = st.2.2.val ++ o :: t ∧ sF.2.2.val[st.1.length - np.val]? = some o := by
     intro st st' b xs' o hrest ho hlen hnpst

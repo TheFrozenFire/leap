@@ -8152,7 +8152,7 @@ theorem inductive_declare_entry_sound
                                (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                              inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
                                (alloc.vec.Vec.deref nm) ≠ Result.ok true) →
-                         CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val →
+                         CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) →
                          (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
                            TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
                              ((I.ctors s c).recursive f).tele) →
@@ -8165,9 +8165,6 @@ theorem inductive_declare_entry_sound
                              I.IdxWF L₀.E ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele)
                                (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)) Level.param
                                (fun p => .var ⟨p.val, by omega⟩) idx₀) →
-                         (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
-                           I.IdxWF L₀.E (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
-                             (fun p => .var ⟨p.val, by omega⟩) (I.ctors s c).targetIndices) →
                          ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
                            (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
                            (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),
@@ -10164,7 +10161,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                         (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                       inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
                         (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
-                  CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val ∧
+                  CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) ∧
                   (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
                     TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
                       ((I.ctors s c).recursive f).tele) ∧
@@ -10177,9 +10174,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                       I.IdxWF L₀.E ((I.params ++ (I.ctors s c).ordinaryTele) ++ ((I.ctors s c).recursive f).tele)
                         (ι.primarySort h0 ((ι.ctors s c).recursiveTarget f)) Level.param
                         (fun p => .var ⟨p.val, by omega⟩) idx₀) ∧
-                  (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
-                    I.IdxWF L₀.E (I.params ++ (I.ctors s c).ordinaryTele) s Level.param
-                      (fun p => .var ⟨p.val, by omega⟩) (I.ctors s c).targetIndices) ∧
                   B₁.indDecor .here = some dec ∧
                   dec.onlyProp = b ∧
                   (∀ {ι' : IndSig} (η : Head L₀.ζ (.inductive ι'))
@@ -11689,7 +11683,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
-        hSum, h00, h01, h02, h03, h04, h04a, h04b, h04c, h04d, h05, h06, h07, h09, h10, h11, h12, h13, h14, h15,
+        hSum, h00, h01, h02, h03, h04, h04a, h04b, h04c, h04d, h05, h06, h07, h10, h11, h12, h13, h14, h15,
         h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := hAdmit4
       have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, T₀.B.resolve c = some occ)
           (LogicalWorld.mk T₀.ζ T₀.E hE₀ T₀.pre T₀.B
@@ -11737,7 +11731,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨_, _, hSetSupp, hE₁, hWALive1⟩ :=
         hFinal (g₁ := gLive1) (g_ck1 := g_ck1) (K₁ := KLive1) hnd0
           hGkmCk1 hWACk1 hBlockFootCk1
-          I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 h04a h04b h04c h04d h05 h06 h07 h09
+          I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 h04a h04b h04c h04d h05 h06 h07
           ps₁ hnodup₁ u₁ p₁ B₁ dec h10 h11 hext h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28 h29
       have hWALive1' : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1)
           gLive1 KLive1 (T₁.toLogicalWorld inp' hE₁) := by
