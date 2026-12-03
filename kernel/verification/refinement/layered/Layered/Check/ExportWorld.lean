@@ -188,6 +188,59 @@ theorem export_supplied_row {L : LogicalWorld} {S : Lean.Name → Prop} {omitted
     · rw [hLs]
       exact (hpw hrec.2).2 rs hrs_mem raw hraw
 
+/-- Every name a supplied recursor's row mentions, the generated recursor of its name mentions in the same
+place. -/
+theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : List env.Decl}
+    {R4 : U32 → Option env.Decl} {T₀ : verified_arena.Arena expr_ast.Node} {t : term.Terms}
+    {a : inductive.Rec} {gd d : env.Decl}
+    (hWn : ∀ e, node e = arenaCell t.scope.nodes e.val) (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hR4 : ∀ g ∈ decls, R4 g.name = some g) (hgd : gd ∈ decls) (hd : SuppliedRow decls a d)
+    (hgn : gd.name = a.d.name) (hcert : SuppliedRecCert (arenaCell T₀) t decls a)
+    (hdec : (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
+      ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
+        RawTermDenotes (arenaCell T₀) r.rhs raw) :
+    (∀ m, CTermNames node d.ty m → CTermNames node gd.ty m) ∧
+    ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+      ∃ er : alloc.vec.Vec env.Rule, gd.kind = .Recursor np ni nm nmin er k ind ∧
+        ∀ r ∈ rules.val, ∃ r' ∈ er.val, r'.ctor = r.ctor ∧ ∀ m, CTermNames node r.rhs m → CTermNames node r'.rhs m := by
+  obtain ⟨val, hv, hname, -, -, ap, ai, am, an, rules, ak, i3, er, i4, hka, hvk, hrl, hpairs, hty, hrules, -⟩ :=
+    hcert
+  have hvg : val = gd := by
+    have h1 := hR4 val hv
+    rw [hname, ← hgn, hR4 gd hgd] at h1
+    exact (Option.some.inj h1).symm
+  subst hvg
+  obtain ⟨g', hg', hg'n, rfl⟩ := hd
+  have hg'g : g' = val := by
+    have h1 := hR4 g' hg'
+    rw [hg'n, ← hgn, hR4 val hgd] at h1
+    exact (Option.some.inj h1).symm
+  subst hg'g
+  have hkd : withInduct a.d.kind g'.kind = .Recursor ap ai am an rules ak i4 := by rw [hka, hvk]; rfl
+  have xfer : ∀ {e e' : U32} {raw rawg : RawTerm} {R : U32 → U32 → Prop}, RawTermDenotes (arenaCell T₀) e raw →
+      RawTermDenotes (arenaCell t.scope.nodes) e' rawg → RawLvlMap R raw rawg →
+      ∀ m, CTermNames node e m → CTermNames node e' m := fun hr hrg hmap m hm =>
+    cTermNames_of_constIn hWn hrg ((rawLvlMap_constIn hmap m).mp (constIn_of_cTermNames hWn hm (hr.mono hN₀)))
+  refine ⟨fun m hm => ?_, fun np ni nm nmin rules' k ind hk => ?_⟩
+  · obtain ⟨raw, hraw⟩ := hdec.1
+    obtain ⟨rawg, hrg, hmap⟩ := hty raw hraw
+    exact xfer hraw hrg hmap m hm
+  · have he : withInduct a.d.kind g'.kind = .Recursor np ni nm nmin rules' k ind := hk
+    rw [hkd] at he
+    cases he
+    refine ⟨er, hvk, fun r hr => ?_⟩
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
+    have hj' : j < er.val.length := by rw [← hrl]; exact hj
+    have hp : (rules.val[j], er.val[j]'hj') ∈ rules.val.zip er.val := by
+      rw [List.mem_iff_getElem]
+      exact ⟨j, by simp; omega, by simp⟩
+    obtain ⟨hc, -⟩ := hpairs _ hp
+    refine ⟨er.val[j]'hj', List.getElem_mem _, hc.symm, fun m hm => ?_⟩
+    obtain ⟨raw, hraw⟩ := hdec.2 ap ai am an rules ak i3 hka _ hr
+    obtain ⟨rawg, hrg, hmap⟩ := hrules _ hp raw hraw
+    exact xfer hraw hrg hmap m hm
+
+#print axioms export_supplied_edges
 #print axioms export_supplied_row
 #print axioms export_rows_cases
 #print axioms foldl_update_nodup_get
