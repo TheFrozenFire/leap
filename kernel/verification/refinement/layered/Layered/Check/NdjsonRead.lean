@@ -1,3 +1,4 @@
+import Layered.Check.NdjsonFastLine
 import Layered.Check.NdjsonInstall
 
 /-!
@@ -324,5 +325,51 @@ theorem commit_term_accepted {self self1 : parse.Input} {record : ingest.Record}
     exact .inr (.inr (.inr ⟨v, rfl, rfl, rfl⟩))
 
 #print axioms commit_term_accepted
+
+/-- The physical invariant of the input while a stream is read: the term store, the universe arena, the
+name tables, the environment over the input's context with rows `rows`, and the ingest index maps. -/
+def ReadPhys (inp : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
+  StoreOK inp.t.u.levels inp.t.scope ∧ LevelArenaWF inp.t.u.levels ∧ InstOK inp.t ∧ NameTablesOK inp.env ∧
+    EnvOK inp.t inp.env inp.context rows ∧ IngestTablesOK inp
+
+theorem ReadPhys.fast_line {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {line : Slice U8}
+    {o : Option Usize} (hp : ReadPhys inp rows) (h : parse.Input.fast_line inp line = Result.ok (o, inp')) :
+    ReadPhys inp' rows := by
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
+  obtain ⟨⟨tt, ev, nm, xm, b, -, heq⟩, hok', hlw', hinst', hnt', hE', hT', -⟩ :=
+    fast_line_sound hok hlw hinst hnt hE hT h
+  have hctx : inp'.context = inp.context := by rw [heq]
+  exact ⟨hok', hlw', hinst', hnt', by rw [hctx]; exact hE', hT'⟩
+
+theorem ReadPhys.name_record {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {id pre : ingest.Index}
+    {part : ingest.NamePart} (hp : ReadPhys inp rows)
+    (h : parse.Input.name_record inp id pre part = Result.ok (.Ok (), inp')) : ReadPhys inp' rows := by
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
+  obtain ⟨⟨b, e, nm, rfl⟩, -, -, -, -, hnt', hE', -, hnames'⟩ := name_record_sound hnt hE hT.1 h
+  exact ⟨hok, hlw, hinst, hnt', hE', hnames', hT.2.1, hT.2.2⟩
+
+theorem ReadPhys.level_record {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {id : ingest.Index}
+    {lv : ingest.LevelRecord} (hp : ReadPhys inp rows)
+    (h : parse.Input.level_record inp id lv = Result.ok (.Ok (), inp')) : ReadPhys inp' rows := by
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
+  obtain ⟨⟨t', im, rfl⟩, -, hok', hlw', hinst', -, hE', hT'⟩ := level_record_sound hok hlw hinst hE hT h
+  exact ⟨hok', hlw', hinst', hnt, hE', hT'⟩
+
+theorem ReadPhys.expr_record {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {id : ingest.Index}
+    {ex : ingest.ExprRecord} (hp : ReadPhys inp rows)
+    (h : parse.Input.expr_record inp id ex = Result.ok (.Ok (), inp')) : ReadPhys inp' rows := by
+  obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
+  obtain ⟨⟨t', im, rfl⟩, ht', hok', -, -, hinst', hE', hT'⟩ := expr_record_sound hok hlw hinst hE hT h
+  refine ⟨hok', ?_, hinst', hnt, hE', hT'⟩
+  have hu : t'.u = inp.t.u := by
+    have := congrArg term.Terms.u ht'
+    simpa using this
+  rw [hu]
+  exact hlw
+
+#print axioms ReadPhys.fast_line
+#print axioms ReadPhys.name_record
+#print axioms ReadPhys.level_record
+#print axioms ReadPhys.expr_record
 
 end Layered.Check
