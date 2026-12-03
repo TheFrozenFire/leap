@@ -404,3 +404,14 @@ fn a_private_proof_s_realized_splitter_records_its_sparse_cases_on_reducible() {
 fn lean_code_s_aux_lemmas_are_local_to_each_theorem_body() {
     check_project(&[("CompPoly", include_str!("../fixtures/aux_lemma_branch_local.lean"))]);
 }
+
+/// The splitter of an overlapping match (a constructor of the second argument, then a catch-all destructuring the
+/// first), realized for an imported function in a private theorem after `cases`: its sparse `casesOn` is recorded
+/// reducible in this module, as stock records it.
+#[test]
+fn an_overlapping_match_s_realized_splitter_records_its_sparse_cases_on_reducible() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/sparse_splitter_overlap_source.lean")),
+        ("CompPoly", include_str!("../fixtures/sparse_splitter_overlap_user.lean")),
+    ]);
+}
