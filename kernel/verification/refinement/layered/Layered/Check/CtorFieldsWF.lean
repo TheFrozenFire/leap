@@ -1359,14 +1359,21 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
         hfm' hpush
 
 
+/-- A sort is its own weak head normal form. -/
+theorem derives_whnf_sort {W : World} {Δ : Ctx} {y : Lvl} {r : CVal} (h : Derives W Δ (.whnf (.sort y) r)) :
+    r = .sort y := by
+  cases h with
+  | whnfRefl => rfl
+  | whnfStep hs _ => cases hs
+
 /-- `idxArgs_of_piApps` for an inductive's parameter and index telescopes read in a context `CtxEquiv` to the
 constructor's context `ΓI`, with level and length counts given by equations: arguments equal to the
 parameter variables and then to `tgt` make `tgt` well-formed target indices. -/
 theorem idxWF_of_piApps {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ι : IndSig} (I : Inductive ζ ι)
-    (s : Fin ι.nsorts) {nf : Nat} (ΓI : Metalean.Ctx ζ ι.nlevels 0 (ι.nparams + nf))
-    (tgt : Fin (ι.nindices s) → Expr ζ ι.nlevels (ι.nparams + nf))
+    (s : Fin ι.nsorts) {m : Nat} (hpm : ι.nparams ≤ m) (ΓI : Metalean.Ctx ζ ι.nlevels 0 m)
+    (tgt : Fin (ι.nindices s) → Expr ζ ι.nlevels m)
     {Q₁ Q₂ : Level ι.nlevels → Prop} (hPI : TeleWF E Q₁ .nil I.params) (hXI : TeleWF E Q₂ I.params (I.indices s))
-    {ℓ n : Nat} (hℓ : ι.nlevels = ℓ) (hn : ι.nparams + nf = n)
+    {ℓ n : Nat} (hℓ : ι.nlevels = ℓ) (hn : m = n)
     (Γ : Metalean.Ctx ζ ℓ 0 n) (hΓ : E[Γ] ⊢ ok) (hΓI : CtxEquiv E Γ (ctxRecast hℓ hn ΓI))
     {H : Expr ζ ℓ n} {l : Level ℓ}
     (hH : E[Γ] ⊢ H ≡ (Metalean.Ctx.pi (.sort l) (ctxRecast hℓ rfl (I.params ++ I.indices s))).subst Fin.elim0 typ)

@@ -522,7 +522,7 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
     obtain ⟨_, halt⟩ := hden.get hja hj
     obtain ⟨e₂, he₂, hv, hi⟩ := hTgtArgs j hjr _ (hargsR.get hja hjr) ΞF subF hfsF hnF
     exact ⟨e₂, halt e₂ he₂, hv, hi⟩
-  refine idxWF_of_piApps L.hE I s (I.params ++ (I.ctors s c).ordinaryTele) (I.ctors s c).targetIndices hPI hXI hnl hnF ΓF hΓF
+  refine idxWF_of_piApps L.hE I s (by omega) (I.params ++ (I.ctors s c).ordinaryTele) (I.ctors s c).targetIndices hPI hXI hnl hnF ΓF hΓF
     hΓI hPh hpa (by simp [hysLen]) (by simp [hysLen]) ?_ ?_
   · intro j hj hjn
     have hj' : j < xs'.length := by simp [ys] at hj; omega
