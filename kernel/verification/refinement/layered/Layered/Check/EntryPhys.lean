@@ -1,4 +1,4 @@
-import Layered.Check.NdjsonReadSound
+import Layered.Check.NdjsonLines
 
 /-!
 # The Physical Tables Between Entry Points
@@ -15,6 +15,30 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Layered.Term
 open Metalean Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
+
+/-- The input `read_inner` flushes: the read's input with deferred submission and dependency recording
+off and the job tables of dependency recording cleared (`parse.rs:597-603`). -/
+def flushInput (self2 : parse.Input) : parse.Input :=
+  { self2 with
+      defer_submit := false
+      recording_deps := false
+      dep_graph :=
+        { self2.dep_graph with
+            owner := (alloc.vec.Vec.new Std.U32)
+            name_to_job := (alloc.vec.Vec.new Std.U32)
+            stamp := (alloc.vec.Vec.new Std.U32) }
+      dep_todo := (alloc.vec.Vec.new Std.U32)
+      expr_param_ok := (alloc.vec.Vec.new Std.U8)
+      param_todo := (alloc.vec.Vec.new Std.U32)
+      param_marked := (alloc.vec.Vec.new (Std.U32 × Std.U8)) }
+
+/-- The dependency-recording mode a read takes (`parse.rs:521-527`): on with no transaction, no queued
+job and no checked dependency. -/
+def readRecording (inp : parse.Input) : Result Bool :=
+  if core.option.Option.is_none inp.transaction then do
+    let b2 ← alloc.vec.Vec.is_empty alloc.alloc.Global inp.jobs
+    if b2 then alloc.vec.Vec.is_empty alloc.alloc.Global inp.dependencies else Result.ok false
+  else Result.ok false
 
 /-- The tables an entry point keeps whatever the open mutual block: live ingest index maps, dependency recording
 off with an empty owner table, and a closed plain dependency table. -/
