@@ -640,6 +640,19 @@ theorem formers_of_generate_inner
     ∃ (Δ_params₀ : Metalean.Ctx L₁.ζ L₁.ps.length 0 i0.params.val) (lv₀ : Level L₁.ps.length),
       TeleWF L₁.E (fun _ => True) .nil Δ_params₀ ∧
       LvlDenotes L₁.ps ul lv₀ ∧
+      (∀ (k : Nat) (hk : k < i0.params.val) (y idx : U32), params.val[k]? = some y →
+        arenaCell ck1.en.t.scope.nodes y.val = some (.Free idx) →
+        ∃ (pt : U32) (φ_k₀ : U32 → Option (Var k)) (lt₀' : Expr L₁.ζ L₁.ps.length k) (lvx₀ : Level L₁.ps.length),
+          ck1.en.locals.val[idx.val]? = some (pt, none) ∧
+          (∀ j (hj : j < k) y' xj, params.val[j]? = some y' →
+            arenaCell ck1.en.t.scope.nodes y'.val = some (.Free xj) → φ_k₀ xj = some ⟨j, hj⟩) ∧
+          (∀ fv, (∀ j, j < k → ∀ y', params.val[j]? = some y' →
+            arenaCell ck1.en.t.scope.nodes y'.val ≠ some (.Free fv)) → φ_k₀ fv = none) ∧
+          (∀ i, Avoids (engineWorld ck1.en) pt i) ∧
+          ExprDenotes L₁.E .all L₁.B L₁.nodes L₁.srcLevels L₁.ps L₁.hnodup (varTele (splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1) φ_k₀ pt lt₀' ∧
+          ExprProjTeleOK L₁.E L₁.B L₁.nodes pt lt₀' ∧
+          (L₁.E[(splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1] ⊢ lt₀' : .sort lvx₀) ∧
+          (L₁.E[(splitTele0 (p := k) (q := i0.params.val - k) (Δ_params₀.castEnd (by omega))).1] ⊢ lt₀' ≡ Metalean.Ctx.entry Δ_params₀ (Nat.zero_le k) hk typ)) ∧
       ∀ (s : Fin inds.val.length),
         ∃ (Δ_idx : Metalean.Ctx L₁.ζ L₁.ps.length i0.params.val (i0.params.val + (inds.val[s.val]'s.isLt).indices.val))
           (ty' : Expr L₁.ζ L₁.ps.length 0),
@@ -763,7 +776,26 @@ theorem formers_of_generate_inner
     have havPt : ∀ i, Avoids (engineWorld ck1.en) ty0 i :=
       fun i => avoids_of_maxBound (fun _ => rfl) hty0Raw hmbQ (Nat.zero_le i)
     exact ⟨lt₀', u₀, havPt, hDenPt, hPtPt, hEqPt'.right, TypeEq.ofDefEq hEqPt'.symm⟩
-  refine ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, fun s => ?_⟩
+  refine ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, fun k hk y idx hy hcy => ?_, fun s => ?_⟩
+  · have hyk : (xs₀[k]'(by omega)).1 = y := by
+      obtain ⟨_, _, h, _⟩ := hBfs₀ k (by omega)
+      rw [h hk] at hy
+      exact Option.some.inj hy
+    obtain ⟨φ_k₀, hMap, hOut, hTab⟩ := hParam0 k hk
+    obtain ⟨q, ⟨_, _, hcq, _, _⟩, _, _, ty, _, _, _, hlocq⟩ := (hPol₀ k (by omega)).1 (.inl (by simp))
+    have hcq' : arenaCell ck1.en.t.scope.nodes y.val = some (.Free q.1) := by rw [← hyk]; exact hcq
+    have hq1 : q.1 = idx := by rw [hcy] at hcq'; cases hcq'; rfl
+    subst hq1
+    obtain ⟨lt, lvx, hav, hden, hpt, hty, heq⟩ := hTab q.1 ty none (by rw [hyk]; exact hcy) hlocq
+    refine ⟨ty, φ_k₀, lt, lvx, hlocq, fun j hj y' xj hy' hc' => hMap j hj xj ?_, fun fv hfv => hOut fv ?_,
+      hav, hden, hpt, hty, heq⟩
+    · obtain ⟨_, _, h, _⟩ := hBfs₀ j (by omega)
+      rw [h (by omega)] at hy'
+      cases hy'
+      exact hc'
+    · intro j hj hc
+      obtain ⟨_, _, h, _⟩ := hBfs₀ j (by omega)
+      exact hfv j hj _ (h (by omega)) hc
   by_cases hs0 : s.val = 0
   · have hEqS : s = ⟨0, h0lt⟩ := Fin.ext hs0
     subst hEqS
@@ -2937,7 +2969,7 @@ theorem inductive_generate_inner_to_metalean_rows
     NamesFresh.of_closed hSubW1 (fun n _ m _ hsn he => (hSF m).mpr (.step ((hSF n).mp hsn) he)) hKnS hStrS
   have hLS : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => S c = false) L_ck1 :=
     hL_ck1.mono fun c hc => (hSF c).mp hc
-  obtain ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, hFormers⟩ :=
+  obtain ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, hPTab, hFormers⟩ :=
     formers_of_generate_inner L_ck1 hi0 hinv1 S hFrS.1 hFrS.2.1 hFrS.2.2 hkm1 hΔ1u hLS
       (fun c occ h => (hSF c).mpr (.ofKey ⟨occ, h⟩)) rfl hΔ1p.symm rfl
       (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1
