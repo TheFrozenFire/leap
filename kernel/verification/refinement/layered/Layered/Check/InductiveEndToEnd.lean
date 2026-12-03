@@ -901,7 +901,8 @@ theorem formers_of_generate_inner
     | cons _ _ => simp
   -- Process family `s = 0` first to obtain `Δ_params₀`, `lv₀`, and the parameter-local denotation table.
   obtain ⟨xs₀, hLen₀, hClean₀, hLoc₀, hPol₀⟩ := hClean ⟨0, h0lt⟩
-  obtain ⟨Δ_params₀, Δ_idx₀, _, _, lv₀, ty₀', hWFp₀, hWFi₀, _, _, _, _, _, hBfs₀, hBinders₀, hLvD₀, hTyD₀, hTyP₀, hTyEq₀⟩ :=
+  obtain ⟨Δ_params₀, Δ_idx₀, _, _, lv₀, ty₀', hWFp₀, hWFi₀, _, _, _, _, _, _, _, hBfs₀, hBinders₀, hLvD₀, hTyD₀,
+    hTyP₀, hTyEq₀⟩ :=
     formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ (WorldAgreesC.mask hL₁ hRes) hRes
       (fun _ => rfl) hLnd hLps hLu hLsrc (fun _ _ => True) trivial hLen₀ hClean₀ 0
       (hNoFree ⟨0, h0lt⟩) (hNames ⟨0, h0lt⟩)
@@ -991,7 +992,7 @@ theorem formers_of_generate_inner
       generalize (splitTele0 (p := 0) (q := i0.params.val - 0) (Δ_params₀.castEnd _)).1 = T2
       cases T1; cases T2; exact .nil
     obtain ⟨Δ_params_s, Δ_idx_s, _, _, lv_s, ty_s', hWFp_s, hWFi_s, ⟨φF', hPF_s⟩,
-        _, _, _, _, _, _, hLvD_s, hTyD_s, hTyP_s, hTyEq_s⟩ :=
+        _, _, _, _, _, _, _, _, hLvD_s, hTyD_s, hTyP_s, hTyEq_s⟩ :=
       formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ (WorldAgreesC.mask hL₁ hRes) hRes
         (fun _ => rfl) hLnd hLps hLu hLsrc P_ctx hP0 hLen_s hClean_s 0
         (hNoFree s) (hNames s)
