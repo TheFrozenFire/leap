@@ -54,6 +54,10 @@ impl<T> Pages<T> {
     pub(crate) fn decode_uncached(&self, i: usize) -> T {
         self.cache.decode_uncached(i)
     }
+    /// The immutable flat image backing this packed sequence.
+    pub(crate) fn image(&self) -> &Arc<Image> {
+        &self.cache.image
+    }
     pub(crate) fn bytes(&self) -> usize {
         self.cache.bytes()
     }
