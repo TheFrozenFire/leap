@@ -383,17 +383,13 @@ impl Graph {
     #[inline]
     pub fn node(&self, id: Pid) -> &P {
         let idx = id as usize;
-        if self.lane_mode {
-            if idx < self.nodes.len() {
-                if let Some(p) = self.lane_overrides.get(&id) {
-                    return p;
-                }
-                &self.nodes[idx]
-            } else {
-                &self.lane_nodes[idx - self.nodes.len()]
+        if idx < self.nodes.len() {
+            if !self.lane_overrides.is_empty() && let Some(p) = self.lane_overrides.get(&id) {
+                return p;
             }
-        } else {
             &self.nodes[idx]
+        } else {
+            &self.lane_nodes[idx - self.nodes.len()]
         }
     }
     #[inline]
@@ -406,7 +402,7 @@ impl Graph {
         }
     }
     pub fn decl_get(&self, d: &Name) -> Option<Pid> {
-        if self.lane_mode
+        if !self.lane_decls.is_empty()
             && let Some(&entry) = self.lane_decls.get(d)
         {
             return entry;
@@ -432,7 +428,7 @@ impl Graph {
         }
     }
     pub fn alias_get(&self, n: &Name) -> Option<Option<Pid>> {
-        if self.lane_mode
+        if !self.lane_aliases.is_empty()
             && let Some(&entry) = self.lane_aliases.get(n)
         {
             return Some(entry);
@@ -447,7 +443,7 @@ impl Graph {
         }
     }
     pub fn lean_app_get(&self, key: &(LeanParser, Vec<Pid>)) -> Option<Pid> {
-        if self.lane_mode
+        if !self.lane_lean_apps.is_empty()
             && let Some(&p) = self.lane_lean_apps.get(key)
         {
             return Some(p);
@@ -462,7 +458,7 @@ impl Graph {
         }
     }
     pub fn symbol_get(&self, id: Pid) -> Option<&Written> {
-        if self.lane_mode
+        if !self.lane_symbols.is_empty()
             && let Some(w) = self.lane_symbols.get(&id)
         {
             return Some(w);
@@ -477,7 +473,7 @@ impl Graph {
         }
     }
     pub fn decl_node_get(&self, id: Pid) -> Option<Name> {
-        if self.lane_mode
+        if !self.lane_decl_nodes.is_empty()
             && let Some(&n) = self.lane_decl_nodes.get(&id)
         {
             return Some(n);
@@ -502,7 +498,7 @@ impl Graph {
             .any(|(&p, &n)| n == d && matches!(self.node(p), P::Unsupported(_)))
     }
     pub fn is_lean_unreadable(&self, d: &Name) -> bool {
-        self.lean_unreadable.contains(d) || (self.lane_mode && self.lane_lean_unreadable.contains(d))
+        self.lean_unreadable.contains(d) || (!self.lane_lean_unreadable.is_empty() && self.lane_lean_unreadable.contains(d))
     }
     pub fn mark_lean_unreadable(&mut self, d: Name) {
         if self.lane_mode {
@@ -560,25 +556,27 @@ impl Graph {
     }
     /// The info of a parser whose info was computed.
     pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
-        if self.lane_mode {
-            if let Some(slot) = self.lane_infos.get(&id) {
-                return slot.clone().expect("parser info computed");
-            }
-            return self.infos.get(id as usize).and_then(|s| s.clone()).expect("parser info computed");
+        if !self.lane_infos.is_empty() && let Some(slot) = self.lane_infos.get(&id) {
+            return slot.clone().expect("parser info computed");
         }
-        self.infos[id as usize].clone().expect("parser info computed")
+        self.infos.get(id as usize).and_then(|s| s.clone()).expect("parser info computed")
     }
     /// The parser's info, as Lean's combinators compute it.
     pub fn info(&mut self, id: Pid) -> Rc<PInfo> {
         if self.lane_mode {
-            match self.lane_infos.get(&id) {
-                Some(Some(i)) => return i.clone(),
-                Some(None) => {}
-                None => {
-                    if let Some(Some(i)) = self.infos.get(id as usize) {
-                        return i.clone();
+            if !self.lane_infos.is_empty() {
+                match self.lane_infos.get(&id) {
+                    Some(Some(i)) => return i.clone(),
+                    Some(None) => {
+                        let i = self.compute_info(id);
+                        self.lane_infos.insert(id, Some(i.clone()));
+                        return i;
                     }
+                    None => {}
                 }
+            }
+            if let Some(Some(i)) = self.infos.get(id as usize) {
+                return i.clone();
             }
             let i = self.compute_info(id);
             self.lane_infos.insert(id, Some(i.clone()));
