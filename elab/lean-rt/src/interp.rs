@@ -1633,7 +1633,8 @@ impl<H: Host> Rt<H> {
         if h.params.len() > INLINE_ARGS {
             return None;
         }
-        let bi = match self.primitive_builtins.borrow().get(&f).copied() {
+        let cached = self.primitive_builtins.borrow().get(&f).copied();
+        let bi = match cached {
             Some(cached) => cached?,
             None => {
                 let computed = builtin(&name_string(fun.name));
