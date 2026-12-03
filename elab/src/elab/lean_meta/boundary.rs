@@ -2788,86 +2788,63 @@ fn log_unassigned_levels_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
-/// `mkLambdaFVars`/`mkForallFVars`/`mkLetFVars`: the engine's binding in the caller's local context when the flags
-/// are Lean's defaults and the variables are free variables; Lean's code otherwise (abstracting metavariables). `defaults` says whether the flags are
-/// the defaults, `used_only` is `usedOnly`, `ctx` the position of `Meta.Context` among the arguments.
-/// `mkLambdaFVars`/`mkForallFVars` with `xs` and `e` in `a[0]`, `a[1]`, the flags `o` and the Meta and Core contexts
-/// and state references from `a[ctx]`: the engine's `mkBinding`.
-fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], o: crate::meta::binding::BindingOpts, ctx: usize) -> R<u64> {
+/// `mkLambdaFVars`/`mkForallFVars` of `xs` over `e` with the flags `o` in the caller's `MetaM` (`m`): the engine's
+/// `mkBinding`.
+fn binding_of<C: Core>(rt: &mut Rt<H<C>>, xs: Ref<'_, Array<lean::Expr>>, e: Obj<lean::Expr>, o: crate::meta::binding::BindingOpts, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     use crate::meta::binding::Bound;
-    let xs = objs(a[0] as O);
     if xs.is_empty() {
-        inc(a[1] as O);
-        return ok(a[1] as O);
+        return Ok(Obj::<IoResult<lean::Expr>>::ok(e));
     }
-    let old = enter_independent(rt, a[ctx] as O, a[ctx + 1] as O, a[ctx + 2] as O)?;
+    let old = enter_independent(rt, m.ctx.raw(), m.sref.raw(), m.cctx.raw())?;
     let mut bound = Vec::with_capacity(xs.len());
-    for &x in xs.iter() {
-        let x = entered_try!(rt, a[ctx + 1] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(x).cast() }));
+    for x in xs.iter() {
+        let x = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, x));
         bound.push(match rt.elab().m.st_ref().get(x) {
             E::FVar(i) => Bound::FVar(i),
             E::MVar(m) => Bound::MVar(m),
-            _ => return abort(rt, a[ctx + 1] as O, old, lean_rt::interp::Trap("mkBinding of a term that is neither a free variable nor a metavariable".into())),
+            _ => return abort(rt, m.sref.raw(), old, lean_rt::interp::Trap("mkBinding of a term that is neither a free variable nor a metavariable".into())),
         });
     }
-    let e = entered_try!(rt, a[ctx + 1] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[1] as O).cast() }));
+    let body = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, e.borrow()));
     // Lean's `mkFreshBinderName` for each bound metavariable without a user name, from the last to the first.
     let anonymous = bound.iter().filter(|x| matches!(x, Bound::MVar(m) if rt.elab().m.mdecl(*m).user_name == crate::name::Name::ANON)).count();
     let mut fresh = Vec::with_capacity(anonymous);
-    let (core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O);
-    // SAFETY: the Core context Lean code passed, borrowed for the call.
-    let core_ctx = unsafe { Ref::from_raw(core_ctx).cast::<lean::CoreContext>() };
     for _ in 0..anonymous {
-        let name = lent_cell::<lean::CoreState>(cs_ref).take_with(rt, |rt, st| {
-            let out = lean_rt::calls::fresh_binder_name(rt, core_ctx.to_owned(), st)?;
+        let name = m.csref.take_with(rt, |rt, st| {
+            let out = lean_rt::calls::fresh_binder_name(rt, m.cctx.to_owned(), st)?;
             Ok((out.borrow().snd().to_owned(), out.borrow().fst().to_owned()))
         });
-        let name = entered_try!(rt, a[ctx + 1] as O, old, name);
+        let name = entered_try!(rt, m.sref.raw(), old, name);
         fresh.push(super::syntax::native_name_ref(&mut rt.host, name.borrow()));
     }
     let before = rt.elab().m.num_mvars();
-    let r = rt.elab().m.mk_binding_vars(&bound, e, o, &fresh);
+    let r = rt.elab().m.mk_binding_vars(&bound, body, o, &fresh);
     let after = rt.elab().m.num_mvars();
     if after > before {
-        let ngen = unsafe { ctor_get(*cell_val(cs_ref), 2) };
-        let prefix = unsafe { ctor_get(ngen, 0) };
-        let first = entered_try!(rt, a[ctx + 1] as O, old, super::nat::<usize>(unsafe { ctor_get(ngen, 1) }, "name generator index out of range"));
+        // The engine's new metavariables take the names the Core state's generator gives next.
+        let core = m.csref.get_owned();
+        let ngen = core.borrow().ngen();
+        let first = entered_try!(rt, m.sref.raw(), old, ngen.idx().small().map_or_else(|| trap("name generator index out of range"), Ok));
         for i in before..after {
-            inc(prefix);
-            let name = lean_rt::name::mk_name_num(prefix, first + i - before);
-            rt.host.hs.binding_mvar_name(i as u32, name);
+            let name = Obj::<lean::Name>::num(ngen.name_prefix().to_owned(), Obj::<Nat>::small(first + i - before));
+            rt.host.hs.binding_mvar_name(i as u32, name.into_raw());
         }
-        entered_try!(rt, a[ctx + 1] as O, old, advance_ngen(rt, cs_ref, (after - before) as u64));
+        drop(core);
+        entered_try!(rt, m.sref.raw(), old, advance_ngen(rt, m.csref.raw(), (after - before) as u64));
     }
-    leave(rt, a[ctx + 1] as O, old, r.as_ref().ok().copied().as_slice())?;
+    leave(rt, m.sref.raw(), old, r.as_ref().ok().copied().as_slice())?;
     match r {
-        Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
-        Err(e) => ex_error(rt, e),
+        Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
-fn binder_info(b: u64) -> crate::expr::BI {
+fn binder_info(b: u8) -> crate::expr::BI {
     match b {
         0 => crate::expr::BI::Default,
         1 => crate::expr::BI::Implicit,
         2 => crate::expr::BI::StrictImplicit,
         _ => crate::expr::BI::Inst,
     }
-}
-// `mkLambdaFVars (xs) (e) (usedOnly) (usedLetOnly) (etaReduce) (generalizeNondepLet) (binderInfoForMVars)`.
-fn mk_lambda_fvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let o = crate::meta::binding::BindingOpts {
-        lambda: true, used_only: a[2] != 0, used_let_only: a[3] != 0, eta_reduce: a[4] != 0, generalize_nondep: a[5] != 0,
-        mvar_bi: binder_info(a[6]),
-    };
-    binding(rt, a, o, 7)
-}
-// `mkForallFVars (xs) (e) (usedOnly) (usedLetOnly) (generalizeNondepLet) (binderInfoForMVars)`.
-fn mk_forall_fvars_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let o = crate::meta::binding::BindingOpts {
-        lambda: false, used_only: a[2] != 0, used_let_only: a[3] != 0, eta_reduce: false, generalize_nondep: a[4] != 0,
-        mvar_bi: binder_info(a[5]),
-    };
-    binding(rt, a, o, 6)
 }
 
 /// `Match.getEquationsForImpl (matchDeclName)` and the Meta and Core contexts and states: the native elaborator's
@@ -3702,15 +3679,25 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `mkLambdaFVars (xs : @&) (e) (usedOnly usedLetOnly etaReduce generalizeNondepLet) (binderInfoForMVars)` in `MetaM`.
-    fn mk_lambda_fvars[C: Core](rt: H<C>, xs: Ref, e: Obj, used: u8, used_let: u8, eta: u8, nondep: u8, bi: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, eta as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_lambda_fvars_in)
+    fn mk_lambda_fvars[C: Core](rt: H<C>) for lean_rt::overrides::MetaMkLambdaFVars => (xs, e, used, used_let, eta, nondep, bi, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((xs, e, used, used_let, eta, nondep, bi, ctx, sref, cctx, csref, w)); }
+        let o = crate::meta::binding::BindingOpts {
+            lambda: true, used_only: used, used_let_only: used_let, eta_reduce: eta, generalize_nondep: nondep, mvar_bi: binder_info(bi),
+        };
+        binding_of(rt, xs, e, o, m)
     }
 }
 
 lean_rt::prim! {
     /// `mkForallFVars (xs : @&) (e) (usedOnly usedLetOnly generalizeNondepLet) (binderInfoForMVars)` in `MetaM`.
-    fn mk_forall_fvars[C: Core](rt: H<C>, xs: Ref, e: Obj, used: u8, used_let: u8, nondep: u8, bi: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_forall_fvars_in)
+    fn mk_forall_fvars[C: Core](rt: H<C>) for lean_rt::overrides::MetaMkForallFVars => (xs, e, used, used_let, nondep, bi, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((xs, e, used, used_let, nondep, bi, ctx, sref, cctx, csref, w)); }
+        let o = crate::meta::binding::BindingOpts {
+            lambda: false, used_only: used, used_let_only: used_let, eta_reduce: false, generalize_nondep: nondep, mvar_bi: binder_info(bi),
+        };
+        binding_of(rt, xs, e, o, m)
     }
 }
 
@@ -3788,8 +3775,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault", synthesize_using_default::<C>()),
         ("Lean.Elab.Term.logUnassignedUsingErrorInfos", log_unassigned_using_error_infos::<C>()),
         ("Lean.Elab.Term.logUnassignedLevelMVarsUsingErrorInfos", log_unassigned_levels::<C>()),
-        ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars::<C>()),
-        ("Lean.Meta.mkForallFVars", mk_forall_fvars::<C>()),
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem::<C>()),
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
@@ -3818,6 +3803,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::MetaWhnfR>(whnf_r::<C>);
     rt.over_sig::<lean_rt::overrides::MetaWhnfI>(whnf_i::<C>);
     rt.over_sig::<lean_rt::overrides::MetaWhnfEasyCases>(whnf_easy_cases::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaMkLambdaFVars>(mk_lambda_fvars::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaMkForallFVars>(mk_forall_fvars::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
