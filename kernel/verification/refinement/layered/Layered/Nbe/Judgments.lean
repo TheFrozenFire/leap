@@ -17,7 +17,8 @@ and the coordinator-mandated Item 1 edits from `route-attack-neon.md`:
 Explicitly unchanged beyond Item 1 (held for the logical experiment):
 - rescoped `.rescope` premises in `structEta`, `bodiesTyped`, `convEta`, `convEtaR`,
   `ctorProjChecked`, `ioOfFull`, `checkFamily`, `quotFamily`;
-- `projType` and `ctorProjNever` carry no safety test on the projection owner `n` (`nbe.rs:4209-4234`);
+- `projType` checks owner `n` safety when `g = .full` (`Δ.unsafe_ = false → d.Safe`) matching
+  `nbe.rs:4209-4234`, and `ctorProjChecked` rescopes both `vtype .full` and `projType .full`;
 - `stringFull` fallback carries no `check_constant(string)` (`nbe.rs:2975-2986`).
 -/
 
@@ -469,7 +470,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       W.decl c = some d → d.kind = .Constructor n p f →
       args.length = p.val + f.val → args[p.val + i]? = some r →
       Derives W (Δ.rescope ps sc u pa) (.vtype .full (.neutral (.const c us .Constructor) args) A) →
-      Derives W Δ (.projType .full (.neutral (.const c us .Constructor) args) A n i τ) →
+      Derives W (Δ.rescope ps sc u pa) (.projType .full (.neutral (.const c us .Constructor) args) A n i τ) →
       Derives W Δ (.project (.neutral (.const c us .Constructor) args) n i r)
   | neutralProj {Δ s n i} : ProjStuck W s n i →
       Derives W Δ (.project s n i (.neutral (.proj n i s) []))
@@ -628,7 +629,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       ctors.val[0]? = some ctor → params.val ≤ targs.length →
       Derives W Δ (.constType ctor us T0) → Derives W Δ (.instMany T0 (targs.take params.val) T) →
       Derives W Δ (.fieldsProofs T) → Derives W Δ (.proofOnly induct us targs)
-  | fieldsEnd {Δ T P} : Derives W Δ (.whnf T P) → ¬ IsPi P → Derives W Δ (.fieldsProofs T)
+  | fieldsEnd {Δ T cn ls cls sp} :
+      Derives W Δ (.whnf T (.neutral (.const cn ls cls) sp)) →
+      (cls = .Inductive ∨ cls = .Opaque) →
+      Derives W Δ (.fieldsProofs T)
   | fieldsStep {Δ T P D k B} : Derives W Δ (.whnf T P) → IsPi P → Derives W Δ (.dom P D) →
       Derives W Δ (.isProp D true) → P.Below k → D.Below k →
       Derives W Δ (.inst P (.rigidVar k D) B) → Derives W Δ (.fieldsProofs B) →
@@ -987,7 +991,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | propNo {Δ T h args S l} : Derives W Δ (.whnf T (.neutral h args)) →
       Derives W Δ (.vtype .io (.neutral h args) S) → Derives W Δ (.whnf S (.sort l)) →
       l ≠ Lvl.zero → Derives W Δ (.isProp T false)
-  /- Projection typing (`nbe.rs:4236-4295`; owner `n` safety intentionally untested at pin) -/
+  /- Projection typing (`nbe.rs:4236-4295`; owner `n` safety gated on `g = .full → Δ.unsafe_ = false → d.Safe`) -/
   | propGuardSkip {Δ D} : Derives W Δ (.propGuard false D)
   | propGuardCheck {Δ D} : Derives W Δ (.isProp D true) → Derives W Δ (.propGuard true D)
   | projPropIO {Δ st} : Derives W Δ (.projProp .io st false)
@@ -999,7 +1003,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | projType {Δ g s st n i τ ls cs sargs d params indices ctors rec refl nst all res idx
       ctor prop T0 T1 T2 P} :
       Derives W Δ (.whnf st (.neutral (.const n ls cs) sargs)) →
-      W.decl n = some d → d.kind = .Inductive params indices ctors rec refl nst all res idx →
+      W.decl n = some d → (g = .full → Δ.unsafe_ = false → d.Safe) →
+      d.kind = .Inductive params indices ctors rec refl nst all res idx →
       ctors.val = [ctor] → indices = 0#usize ∧ sargs.length = params.val →
       Derives W Δ (.projProp g (.neutral (.const n ls cs) sargs) prop) →
       Derives W Δ (.constType ctor ls T0) → Derives W Δ (.instMany T0 (sargs.take params.val) T1) →
@@ -1272,8 +1277,8 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | projPropIO => intro _ _; exact .projPropIO
   | projPropDeclared h1 => intro _ _; exact .projPropDeclared h1
   | projPropCheck h1 _ ih => intro _ hE; exact .projPropCheck h1 (ih hE)
-  | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro _ hE; exact .projType (ih1 hE) h2 h3 h4 h5 (ih2 hE) (ih3 hE) (ih4 hE) (ih5 hE) (ih6 hE) h11 (ih7 hE) (ih8 hE)
+  | projType _ h2 hs h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hE; exact .projType (ih1 hE) h2 hs h3 h4 h5 (ih2 hE) (ih3 hE) (ih4 hE) (ih5 hE) (ih6 hE) h11 (ih7 hE) (ih8 hE)
   | projFieldsDone => intro _ _; exact .projFieldsDone
   | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
     intro _ hE; exact .projFieldsUses h1 (ih1 hE) h3 (fun hp => ih2 hp hE) (fun hp => ih3 hp hE) (ih4 hE) (ih5 hE) (ih6 hE)

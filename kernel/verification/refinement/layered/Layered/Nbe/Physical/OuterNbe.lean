@@ -244,8 +244,8 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | projPropIO => intro c; exact .projPropIO
   | projPropDeclared h1 => intro c; exact .projPropDeclared h1
   | projPropCheck h1 _ ih => intro c; exact .projPropCheck h1 (ih c)
-  | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro c; exact .projType (ih1 c) h2 h3 h4 h5 (ih2 c) (ih3 c) (ih4 c) (ih5 c) (ih6 c) h11 (ih7 c) (ih8 c)
+  | projType _ h2 hs h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro c; exact .projType (ih1 c) h2 hs h3 h4 h5 (ih2 c) (ih3 c) (ih4 c) (ih5 c) (ih6 c) h11 (ih7 c) (ih8 c)
   | projFieldsDone => intro c; exact .projFieldsDone
   | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
     intro c; exact .projFieldsUses h1 (ih1 c) h3 (fun hp => ih2 hp c) (fun hp => ih3 hp c) (ih4 c) (ih5 c) (ih6 c)
@@ -919,17 +919,17 @@ private theorem check_value_loop {W : World}
 /-- `Engine::check_value` (`nbe.rs:5592-5645`): a successful check of `value` against `ty` in the
 root environment is a scoped `checkValue` derivation, replayable in every frame of the engine's
 checking scope and local context. -/
-theorem check_value_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem check_value_sound (W : World)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {value ty : U32}
     {r : core.result.Result Bool nbe.Failure}
     (hinv : Inv W G Δ en) (h : nbe.Engine.check_value en value ty = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       (r = .Ok true →
         ScopedEvidence W G' (.dependent Δ.context) Δ.scope (.checkValue true CEnv.empty value ty)) := by
-  have hc := core_fixpoint_contract W hPinD2
-  have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W hPinD2
-  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
-  have hConv : ConvTypesSpec W nbe.Engine.conv_types := engine_conv_types_sound W hPinD2
+  have hc := core_fixpoint_contract W
+  have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W
+  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
+  have hConv : ConvTypesSpec W nbe.Engine.conv_types := engine_conv_types_sound W
   have hSSL : SourceSortLevelSpec W nbe.Engine.source_sort_level :=
     Proof.Core.source_sort_level.eq_functions ▸ hc.source_sort_level
   have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
@@ -977,7 +977,7 @@ theorem check_value_sound (W : World) (hPinD2 : PinD2StringFallback W)
           evalOrigin_allows_of_env (by rw [(hp1.trans hp2).ghost.envOrigin hroot]; exact hrootA)
         have hvalA2 : (G2.handles.val val).Allows Δ := by
           rw [hp2.ghost.valOrigin hvalR]; exact hvalUs Δ hvA
-        obtain ⟨G3, hp3, hcvOut⟩ := engine_conv_types_sound W hPinD2 hp2.inv (hvalR.mono hp2.ext) htvR
+        obtain ⟨G3, hp3, hcvOut⟩ := engine_conv_types_sound W hp2.inv (hvalR.mono hp2.ext) htvR
           (by rw [hp2.sameD, hp1.sameD]; exact hvalSc _ CEnv.Below.root)
           (by rw [hp2.sameD, hp1.sameD]; exact htvSc _ CEnv.Below.root)
           hvalA2 (htvUs Δ htA) h
@@ -1523,7 +1523,7 @@ private theorem tele_infer_sort {W : World}
 returns a level `l` such that `ty` infers, in the root environment and the engine's checking
 scope, a type whose weak head normal form is the sort of `l`. The telescope fast path caches
 its result in `s.infer`, keeping the cache invariant. -/
-theorem check_telescope_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem check_telescope_sound (W : World)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {ty : U32}
     {r : core.result.Result U32 nbe.Failure}
     (hinv : Inv W G Δ en) (h : nbe.Engine.check_telescope en ty = ok (r, en')) :
@@ -1532,10 +1532,10 @@ theorem check_telescope_sound (W : World) (hPinD2 : PinD2StringFallback W)
         ScopedEvidence W G' (evalOrigin W Δ G.handles nbe.ROOT ty) Δ.scope
           (.infer .full CEnv.empty ty τ) ∧
         Evidence W G'.locals (evalOrigin W Δ G.handles nbe.ROOT ty) (.whnf τ (.sort u)) := by
-  have hc := core_fixpoint_contract W hPinD2
-  have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W hPinD2
-  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
-  have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W hPinD2
+  have hc := core_fixpoint_contract W
+  have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W
+  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
+  have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W
   have hSSL : SourceSortLevelSpec W nbe.Engine.source_sort_level :=
     Proof.Core.source_sort_level.eq_functions ▸ hc.source_sort_level
   have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots

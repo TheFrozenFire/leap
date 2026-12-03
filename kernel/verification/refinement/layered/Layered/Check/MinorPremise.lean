@@ -171,7 +171,7 @@ theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : te
     QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (arenaCell t'.scope.nodes) i (.app rf ra) := by
   unfold term.Terms.app at h
   obtain ⟨hinv', ho', hX, hxN, hxL, -, hr⟩ :=
-    hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ (fun _ hv => by cases hv) h
+    hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
   exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
 
 include hF in

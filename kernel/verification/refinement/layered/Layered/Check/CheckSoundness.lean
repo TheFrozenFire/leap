@@ -450,7 +450,6 @@ every agreeing `LogicalWorld` obtains full closed `Metalean` typing + `EnvWF` ex
 for `d.ty` (at `.sort .zero` for theorems) and `value`. -/
 theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {d : env.Decl} {value : Option U32} {thm : Bool}
-    (hPinD2 : PinD2StringFallback W)
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (huns : Δ.unsafe_ = false)
@@ -479,7 +478,7 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
               (∀ v₂ : Expr L.ζ L.ps.length 0,
                 ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
                 L.E[.nil] ⊢ v' ≡ v₂ : ty')) := by
-  obtain ⟨G', hp, hcert⟩ := check_typed_sound W hPinD2 hinv h
+  obtain ⟨G', hp, hcert⟩ := check_typed_sound W hinv h
   have hloc' : en'.locals.val = [] := by rw [hp.sameLocalsVec]; exact hlocEmpty
   obtain ⟨Δ', hnl, hf⟩ := noLocals_scopeFrame_of_empty_locals hp.inv hloc'
   refine ⟨G', hp, fun L hL hLps hLu => ?_⟩
@@ -534,7 +533,6 @@ theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghos
     {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
     {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
     {lim : limits.Limits}
-    (hPinD2 : PinD2StringFallback W)
     (hkm : GenKnownMatch W g)
     (hstore : StoreInv W G store env1) (hfresh : ∀ lid, G.locals store.context.val lid = none)
     (hw : ∀ frozen b1 b2 v en, term.Terms.frozen t = Result.ok frozen →
@@ -609,7 +607,7 @@ theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghos
   have henLoc : en.locals.val = [] :=
     (engine_new_frozen_fields hfrozen hb1 hb2 hnew).2.2.2.2.2.2
   have hvEq : v.val = d.params.val := vec_clone_u32_val' hv
-  obtain ⟨_, _, hM⟩ := check_typed_metalean_sound hPinD2 hkm hinv1 huns hct henLoc
+  obtain ⟨_, _, hM⟩ := check_typed_metalean_sound hkm hinv1 huns hct henLoc
   exact fun L hL hLps hLu => hM L hL (hLps.trans hvEq.symm) hLu
 
 /-- **End-to-end Metalean soundness for `check.check_declaration` instantiated at `staticWorld`:**
@@ -629,7 +627,6 @@ theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghos
         (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_zero z) ∧
       (∀ s, (staticWorld t env1 context kn).known.nat_succ = some s →
         (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_succ s))
-    (hPinD2 : PinD2StringFallback (staticWorld t env1 context kn))
     (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
     (hstore : StoreInv (staticWorld t env1 context kn) G store env1)
     (hfresh : ∀ lid, G.locals store.context.val lid = none)
@@ -676,7 +673,7 @@ theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghos
     rw [← hWeq]
     exact engineWorld_matches (ht ▸ hok) (ht ▸ hlw) hnb hmb
       (ht ▸ henv ▸ hctx ▸ hE) hK (hWeq ▸ hNat)
-  exact check_declaration_metalean_sound hPinD2 hkm hstore hfresh hw huns h
+  exact check_declaration_metalean_sound hkm hstore hfresh hw huns h
 
 /-- **Fresh-store corollary (`Store::default` + `check.check_declaration`):**
 eliminates `Ghost`, `StoreInv`, `WorldMatches`, and `Derives` completely from the statement. -/
@@ -696,7 +693,6 @@ theorem check_declaration_default_metalean_sound {g : GenContextC}
         (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_zero z) ∧
       (∀ s, (staticWorld t env1 context kn).known.nat_succ = some s →
         (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_succ s))
-    (hPinD2 : PinD2StringFallback (staticWorld t env1 context kn))
     (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
     (huns : d.unsafe_ = false)
     (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
@@ -723,18 +719,18 @@ theorem check_declaration_default_metalean_sound {g : GenContextC}
             (∀ v₂ : Expr L.ζ L.ps.length 0,
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
               L.E[.nil] ⊢ v' ≡ v₂ : ty')) :=
-  check_declaration_engineWorld_metalean_sound hkn hok hlw hE hdead hNat hPinD2 hkm
+  check_declaration_engineWorld_metalean_sound hkn hok hlw hE hdead hNat hkm
     (store_default_inv hdef).1 (fun _ => rfl) huns h
 
 /-! ### 4. End-to-End Metalean Soundness for `quotient.declare` -/
 
 /-- **Unconditional end-to-end Metalean soundness for `quotient.declare`:**
-composes `QuotientDeclareSound.quotient_declare_sound` with `engineWorld_matches` (discharging
-`hpin` vacuously because `ck6.en.locals.val ≠ []`) and `derives_sound`. Every accepted quotient
-primitive (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`) has its canonical `quotSigRaw` signature,
-verified dependencies (`Quot`, `Quot.mk`, `Eq`, `Eq.refl`), preserved `EnvOK`/`StoreOK`/`InstOK`,
-and a closed `Metalean` typing derivation `L.E[.nil] ⊢ ty' : .sort lv` with zero
-`DiagnosticFallback` and zero `store'.locals = []` side condition. -/
+composes `QuotientDeclareSound.quotient_declare_sound` with `engineWorld_matches` and
+`derives_sound`. Every accepted quotient primitive (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`) has
+its canonical `quotSigRaw` signature, verified dependencies (`Quot`, `Quot.mk`, `Eq`, `Eq.refl`),
+preserved `EnvOK`/`StoreOK`/`InstOK`, and a closed `Metalean` typing derivation
+`L.E[.nil] ⊢ ty' : .sort lv` with zero `DiagnosticFallback` and zero `store'.locals = []` side
+condition. -/
 theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
     {k : String} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -782,7 +778,6 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       ∀ (g : GenContextC) (G : Ghost),
         let W := engineWorld ck6.en
         StoreInv W G inp.checks e3 →
-        PinD2StringFallback W →
         GenKnownMatch W g →
         (∀ (n : U32), W.authorized n →
           (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
@@ -811,12 +806,12 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     hQ, hM, hEq, hKindName, hLen, hU, hV, hRaw, hDepQ, hDepM, hDepEq,
     hUns, hPar, hEnvOut, hFresh, hNamesEq, hNameMapEq, hDeclsKept, hNamesGrow, hNamesKeep,
     hE6, hK6, hKn6, hEnv6, hCtx6, hok6, hlw6, hnb6, hmb6, hLocNe, hExtNodes, hExtLevels,
-    fun g G hSInv hPinD2 hkm hNat => ?_⟩
+    fun g G hSInv hkm hNat => ?_⟩
   have hWM : WorldMatches (engineWorld ck6.en) ck6.en :=
     engineWorld_matches hok6 hlw6 hnb6 hmb6
       (hEnv6 ▸ hCtx6 ▸ hE6) (hEnv6 ▸ hCtx6 ▸ hK6) hNat
   obtain ⟨hPost, τ, u', Δ0, hnl, _, hΔps, hΔuns, _, hdInf, hdWhnf⟩ :=
-    hCont (engineWorld ck6.en) G hSInv hPinD2 hWM
+    hCont (engineWorld ck6.en) G hSInv hWM
   refine ⟨hPost, fun L hL hLps hLu => ?_⟩
   have hMInf : MotiveInferFull (engineWorld ck6.en) g Δ0 CEnv.empty d.ty τ :=
     derives_sound hkm hdInf

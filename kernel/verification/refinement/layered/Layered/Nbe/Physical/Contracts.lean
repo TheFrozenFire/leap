@@ -439,8 +439,12 @@ def ProjTypeSpec (W : World)
         ∃ τ, ReadsVal (EngineRd en') t τ ∧
           ScopedBy (fun k => a.Below k ∧ A.Below k) τ ∧
           UsableBy ((G.handles.val s).join (G.handles.val st)) (G'.handles.val t) ∧
-          Evidence W G'.locals ((G.handles.val s).join (G.handles.val st))
-            (.projType (if check then .full else .io) a A n i.val τ)
+          (if check then
+            ScopedEvidence W G' ((G.handles.val s).join (G.handles.val st)) Δ.scope
+              (.projType .full a A n i.val τ)
+           else
+            Evidence W G'.locals ((G.handles.val s).join (G.handles.val st))
+              (.projType .io a A n i.val τ))
 
 def StepResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (v : nbe.V) (a : CVal) (r : core.result.Result (Option nbe.V) nbe.Failure) : Prop :=
@@ -1336,12 +1340,6 @@ def IsPropTypeInnerClosureSpec (W : World)
           Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.isProp B b)
 
 /-! ### 4c. Batch C1 Component Contracts (`Locals`, `StringsNats`, `DeltaArith`, and `conv_types`) -/
-
-/-- Pin-`9f5a5d8b4d` hypothesis for the fallback `string_type` path (`nbe.rs:2975-2986`, D2):
-when `String` is known, its declaration has zero universe parameters and is safe (the Rust
-guard checking `check_constant(string, [])` on the fallback path is slated for the next re-pin). -/
-def PinD2StringFallback (W : World) : Prop :=
-  ∀ n, W.Known W.known.string n → ∃ d, W.decl n = some d ∧ d.params = [] ∧ d.Safe
 
 /-- Reserved-safe condition for `Nat.zero` and `Nat.succ` (discharged by
 `WorldMatches.authorizedNatReserved` at every `as_nat` / `nat_from_whnf` call site). -/

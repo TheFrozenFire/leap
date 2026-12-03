@@ -285,23 +285,37 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                               have hv5Orig : G4.handles.val v5 = G.handles.val v5 :=
                                 hp13.ghost.valOrigin hreadV5
                               have hscEv4 := hscEv.mono hp3.ghost.locals hp3.ghost.scopes
-                              obtain ⟨info', _, hscDer⟩ := hscEv4
+                              obtain ⟨info', hsc', hscDer⟩ := hscEv4
+                              simp only [↓reduceIte] at hptEv
+                              obtain ⟨info2, hsc2, hptScDer⟩ := hptEv
+                              have hinfoEq : info2 = info' := Option.some.inj (hsc2.symm.trans hsc')
+                              subst hinfoEq
                               refine ⟨G4, hp13, vr, hreadV5.mono hp13.ext,
                                 fun _ hbel => CVal.Below.neutral_arg hbel hgetA,
                                 by rw [hv5Orig]; exact hargUs v5 (List.mem_of_getElem? hgetB), ?_⟩
                               intro Δ' hcur hΔ'
-                              have hvtype : Derives W (Δ'.rescope info'.params Δ.scope info'.unsafe_ info'.partial_)
+                              have hvtype : Derives W (Δ'.rescope info2.params Δ.scope info2.unsafe_ info2.partial_)
                                   (.vtype .full _ τA) :=
-                                hscDer (Δ'.rescope info'.params Δ.scope info'.unsafe_ info'.partial_)
+                                hscDer (Δ'.rescope info2.params Δ.scope info2.unsafe_ info2.partial_)
                                   hcur rfl rfl rfl rfl (by
                                     cases h : G.handles.val s with
                                     | independent => trivial
                                     | dependent c => rw [h] at hΔ'; exact hΔ')
-                              have hjoinAllows : ((G3.handles.val s).join (G3.handles.val val2)).Allows Δ' := by
+                              have hjoinAllows : ((G3.handles.val s).join (G3.handles.val val2)).Allows
+                                  (Δ'.rescope info2.params Δ.scope info2.unsafe_ info2.partial_) := by
                                 rw [hsOrig3]
-                                exact (LocalOrigin.join_allows_refines hΔ' (hval2Us Δ' hΔ')).1
-                              have hptDer : Derives W Δ' (.projType .full _ τA n i.val τP) :=
-                                hptEv Δ' hcur hjoinAllows
+                                exact (LocalOrigin.join_allows_refines
+                                  (by cases h : G.handles.val s with
+                                      | independent => trivial
+                                      | dependent c => rw [h] at hΔ'; exact hΔ')
+                                  (hval2Us (Δ'.rescope info2.params Δ.scope info2.unsafe_ info2.partial_)
+                                    (by cases h : G.handles.val s with
+                                        | independent => trivial
+                                        | dependent c => rw [h] at hΔ'; exact hΔ'))).1
+                              have hptDer : Derives W (Δ'.rescope info2.params Δ.scope info2.unsafe_ info2.partial_)
+                                  (.projType .full _ τA n i.val τP) :=
+                                hptScDer (Δ'.rescope info2.params Δ.scope info2.unsafe_ info2.partial_)
+                                  hcur rfl rfl rfl rfl hjoinAllows
                               exact .ctorProjChecked hdi hdiKind hargsEq hgetA hvtype hptDer
                     · rename_i hlenNe
                       obtain ⟨⟨v4, self2⟩, hnp, h⟩ := bind_eq_ok h

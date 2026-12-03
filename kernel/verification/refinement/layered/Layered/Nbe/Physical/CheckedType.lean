@@ -58,8 +58,12 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
             rw [hsOrig1]
             exact (LocalOrigin.join_allows_refines hΔ' (huSt Δ' hΔ')).1
           obtain ⟨info, hinfo, hderSt⟩ := hevSt.mono hp2.ghost.locals hp2.ghost.scopes
-          refine ⟨τ, htR, ?_, huτ.trans hjoinRef, info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
-            .headProj (hderSt Δ' hcur hp' hsc' hu' hpa' hΔ') (hevτ Δ' hcur (hjoinRef Δ' hΔ'))⟩
+          obtain ⟨info2, hinfo2, hderPt⟩ := hevτ
+          have hinfoEq : info2 = info := Option.some.inj (hinfo2.symm.trans hinfo)
+          subst hinfoEq
+          refine ⟨τ, htR, ?_, huτ.trans hjoinRef, info2, hinfo2, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
+            .headProj (hderSt Δ' hcur hp' hsc' hu' hpa' hΔ')
+              (hderPt Δ' hcur hp' hsc' hu' hpa' (hjoinRef Δ' hΔ'))⟩
           intro k hk
           have hsk : vs.Below k := by
             cases hk with | neutral h1 _ => cases h1 with | proj h2 => exact h2

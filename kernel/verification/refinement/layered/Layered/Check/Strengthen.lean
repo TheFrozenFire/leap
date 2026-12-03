@@ -1273,7 +1273,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     have hfc : S_new _ = false := hin.1.1
     have hd0 : W₀.decl _ = some _ := (hSub.decl_clean _ hfc).trans h1
     obtain ⟨cA, dA⟩ := ih1 (hLoc.rescope _ _ _ _) hin.1
-    obtain ⟨_, dT⟩ := ih2 hLoc ⟨hin.1, cA, hin.2⟩
+    obtain ⟨_, dT⟩ := ih2 (hLoc.rescope _ _ _ _) ⟨hin.1, cA, hin.2⟩
     exact ⟨cleanSpine_getElem? hin.1.2 h4, .ctorProjChecked hd0 h2 (by rw [maskSpine_length]; exact h3) (maskSpine_getElem? W₀ S_new F_ok h4) dA dT⟩
   | @neutralProj _ s n i h1 =>
     refine ⟨⟨⟨hin.2, hin.1⟩, trivial⟩, .neutralProj ?_⟩
@@ -1576,7 +1576,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     rw [maskForm, maskSpine_take] at d2
     exact ⟨trivial, .proofOnly hd0 h2 h3 (by rw [maskSpine_length]; exact h4) d1 d2 d3⟩
   | fieldsEnd _ h2 ih =>
-    exact ⟨trivial, .fieldsEnd (ih hLoc hin).2 (mask_not_isPi h2)⟩
+    exact ⟨trivial, .fieldsEnd (ih hLoc hin).2 h2⟩
   | fieldsStep _ h2 _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
     obtain ⟨cP, d1⟩ := ih1 hLoc hin
     obtain ⟨cD, d2⟩ := ih2 hLoc cP
@@ -2213,7 +2213,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     obtain ⟨d, np, ni, ctors, rec, refl, nst, all, res, idx, u, hd, hk_, hlv, hiff⟩ := h1
     exact ⟨trivial, .projPropCheck ⟨d, np, ni, ctors, rec, refl, nst, all, res, idx, u,
       (hSub.decl_clean _ hfn).trans hd, hk_, hl.symm ▸ hlv, hiff⟩ (ih hLoc hin).2⟩
-  | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+  | projType _ h2 hs h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     have hfn : S_new _ = false := hin.2.2
     have hd0 := (hSub.decl_clean _ hfn).trans h2
     have hfc := hSub.row_closed _ _ _ hd0 (.indCtor hd0 h3 (by rw [h4]; exact List.mem_cons_self ..))
@@ -2226,7 +2226,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     obtain ⟨cτ, d7⟩ := ih7 hLoc cP
     obtain ⟨_, d8⟩ := ih8 hLoc cτ
     rw [maskForm, maskSpine_take] at d4
-    exact ⟨cτ, .projType d1 hd0 h3 h4 (by rw [maskSpine_length]; exact h5) d2 d3 d4 d5 d6 (mask_isPi h11) d7 d8⟩
+    exact ⟨cτ, .projType d1 hd0 (fun hg hu => hs hg (hLoc.unsafe_eq ▸ hu)) h3 h4 (by rw [maskSpine_length]; exact h5) d2 d3 d4 d5 d6 (mask_isPi h11) d7 d8⟩
   | projFieldsDone => exact ⟨hin.2.2, .projFieldsDone⟩
   | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
     obtain ⟨cP, d1⟩ := ih1 hLoc hin.2.2

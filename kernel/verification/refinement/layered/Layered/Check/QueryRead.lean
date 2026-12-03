@@ -122,12 +122,10 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
       check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
       check.Checker.reduce ck e = Result.ok (.Ok w, ck') ∧ inp' = { inp1 with t := ck'.en.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
         nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
         (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
-        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         e.val < arenaLen inp1.t.scope.nodes →
         ck'.en.env = inp1.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
         ArenaExtends inp1.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends inp1.t.u.levels ck'.en.t.u.levels ∧
@@ -146,13 +144,13 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
                 L.E[.nil] ⊢ w' ≡ w₂ : T) := by
   obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hred, hout⟩ := whnf_under_zero_frame hn h
   refine ⟨inp1, s, ck, ck', hfl, hs, hck, hred, hout, ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 he
+  intro hok hlw hinst hE hK hNat he
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, -, -, hpar, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hpin hE hK (worldOf_static _ _ _) hNat hPinD2 hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨G'', hq, -, -, -, hmot⟩ := reduce_sound hF hinv ho (by rw [hckt]; exact he) hred
   have ht' : inp'.t = ck'.en.t := by rw [hout]
@@ -273,12 +271,10 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
       check.Checker.new inp1.t inp1.env synthetic.Context.LIVE s params = Result.ok ck ∧
       check.Checker.infer ck e true = Result.ok (.Ok w, ck') ∧ inp' = { inp1 with t := ck'.en.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
         nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
         (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
-        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         e.val < arenaLen inp1.t.scope.nodes →
         ck'.en.env = inp1.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
         ArenaExtends inp1.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends inp1.t.u.levels ck'.en.t.u.levels ∧
@@ -299,13 +295,13 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
               L.E[.nil] ⊢ T ≡ T₂ : .sort u) := by
   obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hinf, hout⟩ := infer_under_zero_frame hn h
   refine ⟨inp1, s, ck, ck', hfl, hs, hck, hinf, hout, ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 he
+  intro hok hlw hinst hE hK hNat he
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, -, hpar, hus, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hpin hE hK (worldOf_static _ _ _) hNat hPinD2 hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨G'', hq, hlocs, -, -, hmot⟩ := infer_sound hF hinv ho hus hinf
   have ht' : inp'.t = ck'.en.t := by rw [hout]
@@ -579,12 +575,10 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
       check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 true = Result.ok (w, ck') ∧
       inp' = { inp1 with t := ck'.en.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
         nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
         (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
-        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         e.val < arenaLen inp1.t.scope.nodes →
         ck'.en.env = inp1.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
         ArenaExtends inp1.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends inp1.t.u.levels ck'.en.t.u.levels ∧
@@ -628,13 +622,13 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
     omega
   have hbind' := hbind hlsne
   refine ⟨inp1, s, ck, _, ck2, ck', ls, bs, r1, w0, hfl, hs, hck, hrun0, hbs, hred, hbind', hout, ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 hlt
+  intro hok hlw hinst hE hK hNat hlt
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, hpar, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hpin hE hK (worldOf_static _ _ _) hNat hPinD2 hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlt)
   have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
@@ -780,12 +774,10 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
       check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 false = Result.ok (w, ck') ∧
       inp' = { inp1 with t := ck'.en.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
         nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
         (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
-        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         e.val < arenaLen inp1.t.scope.nodes →
         ck'.en.env = inp1.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
         ArenaExtends inp1.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends inp1.t.u.levels ck'.en.t.u.levels ∧
@@ -832,13 +824,13 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
     omega
   have hbind' := hbind hlsne
   refine ⟨inp1, s, ck, _, ck2, ck', ls, bs, r1, w0, hfl, hs, hck, hrun0, hbs, hinf, hbind', hout, ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 hlt
+  intro hok hlw hinst hE hK hNat hlt
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   have hck0 : check.Checker.with_safety inp1.t inp1.env synthetic.Context.LIVE s params false = Result.ok ck := by
     unfold check.Checker.new at hck; exact hck
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, hpar, hus, -⟩ :=
-    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hpin hE hK (worldOf_static _ _ _) hNat hPinD2 hst
+    checker_with_safety_ok (rows := rows) hck0 hok hlw hinst hE hK (worldOf_static _ _ _) hNat hst
   have hd0 := with_safety_d hck0
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlt)
   have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val

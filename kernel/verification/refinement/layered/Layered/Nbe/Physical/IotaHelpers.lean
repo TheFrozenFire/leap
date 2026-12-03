@@ -1054,8 +1054,15 @@ theorem fields_are_proofs_step {W : World} {fs : Proof.Core.Functions}
           cases cls with
           | Inductive =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hNotPi : ¬ IsPi P := view_is_pi_false hvw hPR hbPi
-            refine ⟨G1, hp1, fun Δ' hcur hallow => .fieldsEnd (hPEv Δ' hcur hallow) hNotPi⟩
+            obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
+            cases hPR with
+            | neutral hsv' hh hsp =>
+              rw [hsv] at hsv'; cases hsv'
+              cases hh with
+              | const hl =>
+                refine ⟨G1, hp1, fun Δ' hcur hallow => .fieldsEnd (hPEv Δ' hcur hallow) (.inl rfl)⟩
+            | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' | str hsv' | unused hsv' =>
+              rw [hsv] at hsv'; cases hsv'
           | _ =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨G1, hp1, trivial⟩

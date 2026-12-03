@@ -196,11 +196,11 @@ theorem OuterOK.decodes {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
 theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
+    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes ∧
       Found t'.scope.nodes n i := by
-  obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr hfree h
+  obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr h
   obtain ⟨-, -, -, hfd, -, -⟩ := terms_node_spec ho.store.terms.wf h
   refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_, hfd⟩
   obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
@@ -340,13 +340,13 @@ theorem spine_args_mem {G G1 : Ghost} {Δ : Ctx} {en e : nbe.Engine} {sp : U32} 
     cases Reads.functional ((hreads j hjv).mono hp.ext) hra
     exact List.getElem_mem _
 
-theorem engine_lam_domain_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_lam_domain_sound (W : World) :
     LamDomainSpec W nbe.Engine.lam_domain :=
-  Proof.Core.lam_domain.eq_functions ▸ (core_fixpoint_contract W hPinD2).lam_domain
+  Proof.Core.lam_domain.eq_functions ▸ (core_fixpoint_contract W).lam_domain
 
-theorem engine_instantiate_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_instantiate_sound (W : World) :
     InstantiateSpec W nbe.Engine.instantiate :=
-  Proof.Core.instantiate.eq_functions ▸ (core_fixpoint_contract W hPinD2).instantiate
+  Proof.Core.instantiate.eq_functions ▸ (core_fixpoint_contract W).instantiate
 
 theorem LocalOrigin.join_allows {a b : LocalOrigin} {Δ : Ctx} (ha : a.Allows Δ) (hb : b.Allows Δ) :
     (a.join b).Allows Δ := by
@@ -681,7 +681,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
     obtain ⟨⟨r0, en1⟩, hld, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1e, hdom⟩ := engine_lam_domain_sound (engineWorld en) ho.pinD2 hinv hr hshape hb ha hld
+    obtain ⟨G1, hp1e, hdom⟩ := engine_lam_domain_sound (engineWorld en) hinv hr hshape hb ha hld
     have hp1 := QuotePost.of_engine ho hp1e
     cases r0 with
     | Err _ =>
@@ -776,7 +776,7 @@ theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
   have hj := LocalOrigin.join_allows hav hax
   split at h
   · obtain ⟨⟨r0, en1⟩, hap, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (engineWorld en) ho.pinD2 hinv hrv hrx hbv hbx hav hax hap
+    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (engineWorld en) hinv hrv hrx hbv hbx hav hax hap
     have hp1 := QuotePost.of_engine ho hp1e
     cases r0 with
     | Err _ =>
@@ -803,7 +803,7 @@ theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
       · exact hpi
     obtain ⟨⟨r0, en1⟩, hin, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1e, hout⟩ :=
-      engine_instantiate_sound (engineWorld en) ho.pinD2 hinv hrv hpi hrx hbv hbx hav hax hin
+      engine_instantiate_sound (engineWorld en) hinv hrv hpi hrx hbv hbx hav hax hin
     have hp1 := QuotePost.of_engine ho hp1e
     cases r0 with
     | Err _ =>
@@ -831,7 +831,7 @@ theorem quote_inv : QuoteSpec rows nbe.Engine.quote :=
 
 #print axioms quote_inv
 
-theorem eval_term_ok (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {Δ : Ctx}
+theorem eval_term_ok (W : World) {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {e : U32} {v : nbe.V} (hinv : Inv W G Δ en)
     (h : nbe.Engine.eval_term en e = ok (.Ok v, en')) :
     ∃ G' a, EnginePost W G Δ en en' G' ∧ ReadsVal (EngineRd en') v a ∧ (∀ k, a.Below k) ∧
@@ -840,7 +840,7 @@ theorem eval_term_ok (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {�
   obtain ⟨⟨r0, en1⟩, hev, h⟩ := bind_eq_ok h
   have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
-  obtain ⟨G1, hp1, hout⟩ := engine_eval_sound W hPinD2 hinv hroot CEnv.Below.root hrootA hev
+  obtain ⟨G1, hp1, hout⟩ := engine_eval_sound W hinv hroot CEnv.Below.root hrootA hev
   cases r0 with
   | Err _ =>
     obtain ⟨_, he⟩ := verdict_err h
@@ -853,7 +853,7 @@ theorem eval_term_ok (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {�
       evalOrigin_allows_of_env (by rw [hp1.ghost.envOrigin hroot]; exact hrootA)
     exact ⟨G1, a, hp1, har, fun k => hsc k CEnv.Below.root, hus Δ heA, Evidence.replays hevd heA⟩
 
-theorem types_agree_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {Δ : Ctx}
+theorem types_agree_true (W : World) {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal} (hinv : Inv W G Δ en)
     (hx : ReadsVal (EngineRd en) x ax) (hy : ReadsVal (EngineRd en) y ay) (hbx : ax.Below en.d.val)
     (hby : ay.Below en.d.val) (hax : (G.handles.val x).Allows Δ) (hay : (G.handles.val y).Allows Δ)
@@ -861,7 +861,7 @@ theorem types_agree_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost
     ∃ G', EnginePost W G Δ en en' G' ∧ ConvReplays W G'.locals Δ ax ay := by
   unfold nbe.Engine.types_agree at h
   obtain ⟨⟨r0, en1⟩, hcv, h⟩ := bind_eq_ok h
-  obtain ⟨G1, hp1, hout⟩ := engine_conv_types_sound W hPinD2 hinv hx hy hbx hby hax hay hcv
+  obtain ⟨G1, hp1, hout⟩ := engine_conv_types_sound W hinv hx hy hbx hby hax hay hcv
   cases r0 with
   | Err _ =>
     obtain ⟨_, he⟩ := verdict_err h
@@ -872,7 +872,7 @@ theorem types_agree_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost
     exact ⟨G1, hp1, ConversionEvidence.replays (hout rfl) (LocalOrigin.join_allows hax hay)⟩
 
 /-- `Checker::defeq` accepting: both terms evaluate, and their values convert. -/
-theorem checker_defeq_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {Δ : Ctx}
+theorem checker_defeq_true (W : World) {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {a b : U32} (hinv : Inv W G Δ ck.en)
     (h : check.Checker.defeq ck a b = ok (.Ok true, ck')) :
     ∃ G' va vb, EnginePost W G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
@@ -885,17 +885,17 @@ theorem checker_defeq_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Gho
     have := (Prod.mk.inj (Result.ok_injective h)).1
     cases this
   | Ok va =>
-    obtain ⟨G1, a1, hp1, hr1, hb1, ha1, hev1⟩ := eval_term_ok W hPinD2 hinv h0
+    obtain ⟨G1, a1, hp1, hr1, hb1, ha1, hev1⟩ := eval_term_ok W hinv h0
     obtain ⟨⟨r1, en2⟩, h1, h⟩ := bind_eq_ok h
     cases r1 with
     | Err _ =>
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok vb =>
-      obtain ⟨G2, b2, hp2, hr2, hb2, ha2, hev2⟩ := eval_term_ok W hPinD2 hp1.inv h1
+      obtain ⟨G2, b2, hp2, hr2, hb2, ha2, hev2⟩ := eval_term_ok W hp1.inv h1
       obtain ⟨⟨r2, en3⟩, h2, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨G3, hp3, hconv⟩ := types_agree_true W hPinD2 hp2.inv (hr1.mono hp2.ext) hr2 (hb1 _) (hb2 _)
+      obtain ⟨G3, hp3, hconv⟩ := types_agree_true W hp2.inv (hr1.mono hp2.ext) hr2 (hb1 _) (hb2 _)
         (by rw [hp2.ghost.valOrigin hr1]; exact ha1) ha2 h2
       have hp23 := hp2.trans hp3
       exact ⟨G3, a1, b2, (hp1.trans hp2).trans hp3, rfl,
@@ -912,7 +912,7 @@ theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U
       Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty e τ) ∧
       Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort u)) := by
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
-  obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hlv, hce⟩ := infer_sort_sound (engineWorld ck.en) ho.pinD2 hinv h
+  obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hlv, hce⟩ := infer_sort_sound (engineWorld ck.en) hinv h
   have hq1 := QuotePost.of_engine ho hp1
   obtain ⟨hinv1, ho1, hX1, hsc1, hxL1⟩ := hq1.inv.level_step hF hq1.outer hls1
   have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact ArenaExtends.refl _) hxL1 hX1)
@@ -961,7 +961,7 @@ theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
             subst hbv
             obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨G3, va, vb, hp3, hck3, hrva, hrvb, hconv⟩ :=
-              checker_defeq_true (engineWorld ck2.en) hq2.outer.pinD2 hq2.inv hd
+              checker_defeq_true (engineWorld ck2.en) hq2.inv hd
             have hq3 := QuotePost.of_engine hq2.outer hp3
             have hq23 := hq2.trans hq3
             refine ⟨G3, (hq1.trans hq2).trans hq3, ?_, .inr ⟨τe, ue, τw, uw, va, vb,
@@ -996,7 +996,7 @@ theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok val =>
-      obtain ⟨G1, a, hp1, hr1, hb1, ha1, hre⟩ := eval_term_ok (engineWorld ck.en) ho.pinD2 hinv hev
+      obtain ⟨G1, a, hp1, hr1, hb1, ha1, hre⟩ := eval_term_ok (engineWorld ck.en) hinv hev
       have hq1 := QuotePost.of_engine ho hp1
       obtain ⟨⟨r1, en2⟩, hwh, h⟩ := bind_eq_ok h
       cases r1 with
@@ -1013,7 +1013,7 @@ theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
         | Ok val2 =>
           obtain ⟨hr, rfl⟩ := verdict_ok hwh
           cases hr
-          obtain ⟨G2, hp2, hout2⟩ := engine_whnf_sound (engineWorld en1) hq1.outer.pinD2 hq1.inv hr1 (hb1 _) ha1 hw2
+          obtain ⟨G2, hp2, hout2⟩ := engine_whnf_sound (engineWorld en1) hq1.inv hr1 (hb1 _) ha1 hw2
           have hq2 := QuotePost.of_engine hq1.outer hp2
           obtain ⟨⟨r3, en3⟩, hrb, h⟩ := bind_eq_ok h
           obtain ⟨hr3, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

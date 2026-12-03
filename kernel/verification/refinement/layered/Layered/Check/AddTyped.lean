@@ -572,7 +572,6 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn)
     (h : inductive.add_typed input block = ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (input1 : parse.Input),
@@ -586,8 +585,7 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
       StoreOK input1.t.u.levels input1.t.scope ∧ LevelArenaWF input1.t.u.levels ∧ InstOK input1.t ∧
       EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input1.env synthetic.Context.LIVE = ok kn ∧
-      StoreInvAt input1.t input1.env kn input1.checks ∧ NameTablesOK input1.env ∧
-      PinD2At input1.t input1.env kn := by
+      StoreInvAt input1.t input1.env kn input1.checks ∧ NameTablesOK input1.env := by
   obtain ⟨inds, -, ctorsO, header, input1, hindsB, hctorsB, hbh, -, hcb⟩ := add_typed_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
@@ -597,8 +595,7 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
   have hE1 : EnvOK input1.t input.env synthetic.Context.LIVE rows := hEI.grow hxN hlwI.mem hlw1.mem hxL
   refine ⟨inds, ctorsO, header, input1, hcb, hindsB, hctorsB, by simpa [vec_deref_val] using hnames, ?_, hinp1, hxN, hxL, hok1,
     hlw1, hinst1, by rw [hev]; exact hE1, by rw [hev]; exact hKI,
-    by rw [hev, hck]; exact hstI.terms_grow hF hokI hlwI hEI hE1 hxN hxL, by rw [hev]; exact hntI,
-    by rw [hev]; exact hpinA.terms_grow hF hokI hlwI hEI hE1 hxN hxL⟩
+    by rw [hev, hck]; exact hstI.terms_grow hF hokI hlwI hEI hE1 hxN hxL, by rw [hev]; exact hntI⟩
   obtain ⟨tyb, -, -, hp0, -⟩ := hindsB i0 (List.mem_of_getElem? (by simpa [vec_deref_val] using hi0))
   rw [hnp, hp0]
   exact block.params.hBounds
@@ -606,6 +603,5 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
 #print axioms add_typed_block_ok
 #print axioms collect_map_slice
 #print axioms StoreInvAt.terms_grow
-#print axioms PinD2At.terms_grow
 
 end Layered.Check

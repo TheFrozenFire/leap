@@ -133,7 +133,7 @@ theorem sep_B1_preDispatchFinishOk (inp : Kernel.parse.Input) (j : Kernel.parse.
     (hp : inp.pending.val = []) (hb : inp.pending_batch = none)
     (_hj : inp.jobs.val = [j]) (_hf : inp.transaction_failed = false) :
     FinishBatchPost inp inp (.Ok ()) := by
-  simp [FinishBatchPost, hp, hb]
+  simp [FinishBatchPost, EnvCellsEq, TermsExtend, hp, hb]
 
 /-- Positive control (M1·B1/H11): failing `finish` returning `.Err err` on an unpoisoned
 `Input` with `pending_batch = some batch` and `inp'.transaction_failed = false` satisfies
@@ -143,10 +143,11 @@ theorem sep_B1_finishErrNoPoison (inp inp' : Kernel.parse.Input)
     (hb : inp.pending_batch = some batch)
     (hpend' : inp'.pending.val = []) (hbatch' : inp'.pending_batch = none)
     (hjobs' : inp'.jobs = inp.jobs) (hfail : inp.transaction_failed = false)
-    (hfail' : inp'.transaction_failed = false) (henv' : inp'.env = inp.env)
+    (hfail' : inp'.transaction_failed = false) (henv' : EnvCellsEq inp.env inp'.env)
+    (ht' : TermsExtend inp.t inp'.t)
     (hviews' : inp'.views = inp.views) (htx' : inp'.transaction = inp.transaction) :
     FinishBatchPost inp inp' (.Err err) := by
-  refine ⟨hpend', hbatch', hjobs', by rw [hfail', hfail], henv', hviews', htx', ?_⟩
+  refine ⟨hpend', hbatch', hjobs', by rw [hfail', hfail], henv', ht', hviews', htx', ?_⟩
   rw [hb]
   refine ⟨[], ?_, Or.inr (Or.inr trivial)⟩
   intro _ h; cases h

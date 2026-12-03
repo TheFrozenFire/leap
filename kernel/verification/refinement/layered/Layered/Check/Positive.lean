@@ -16,8 +16,7 @@ whose indices avoid it. `PosSteps` records that walk on decoded terms.
 
 The walk keeps the engine invariant in the world of the checker's engine: the checker local of each
 peel is typed by `Engine::infer_term` in that world, and each term store write moves the invariant
-forward (`Inv.term_step`). While the checker has no locals the invariant needs the term store free
-of free-variable metadata; `ExposeHeadPreservesHpin` states that head contraction keeps it so.
+forward (`Inv.term_step`).
 -/
 
 set_option autoImplicit false
@@ -26,13 +25,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint 
 open Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-/-- `inductive::expose_head` keeps a term store free of free-variable metadata. -/
-def ExposeHeadPreservesHpin : Prop :=
-  ∀ (ck ck' : check.Checker) (e : U32) (o : Option U32), inductive.expose_head ck e = ok (o, ck') →
-    StoreOK ck.en.t.u.levels ck.en.t.scope →
-    (∀ (k : Nat) (m : scope_backend.Meta), arenaCell ck.en.t.scope.«meta» k = some m → m.free.val = 0) →
-    ∀ (k : Nat) (m : scope_backend.Meta), arenaCell ck'.en.t.scope.«meta» k = some m → m.free.val = 0
 
 theorem QuotePost.with_budget {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     (h : QuotePost rows G Δ en en' G') (b : limits.Budget) : QuotePost rows G Δ en { en' with budget := b } G' := by
@@ -132,7 +124,7 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
     have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
     have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
     obtain ⟨G1, hp1, hinfOut⟩ :=
-      engine_infer_sound (engineWorld ck.en) ho.pinD2 hinv hroot CEnv.Below.root hrootA hinf
+      engine_infer_sound (engineWorld ck.en) hinv hroot CEnv.Below.root hrootA hinf
     cases ri with
     | Err _ =>
       obtain ⟨_, he⟩ := verdict_err hi
@@ -160,7 +152,6 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
           change en1.«meta».val[k]? = some x at hk
           rw [hmeta1] at hk
           simp at hk)
-        (fun hnil => by rw [hlv] at hnil; simp at hnil)
       have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
         ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
           hX2, rfl⟩
@@ -214,7 +205,7 @@ macro "pos_err" hs:ident h:ident hro:ident : tactic => `(tactic| (
     first | cases hbad.trans $hro:ident | cases hbad)))
 
 /-- `inductive::positive` loop (`inductive.rs:253-288`). -/
-theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreservesHpin) (rows : U32 → Option env.Decl)
+theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env.Decl)
     (ev : env.Environment) (cx : synthetic.Context) (nodes0 : verified_arena.Arena expr_ast.Node)
     (inds : Slice inductive.Ind) (params levels earlier : Slice U32) (argument : U32 × Usize)
     (names : alloc.vec.Vec U32) (hnames : names.val = inds.val.map (·.d.name)) :
@@ -294,7 +285,6 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
           change c.en.«meta».val[k]? = some x at hk
           rw [hmeta] at hk
           simp at hk)
-        (fun hnil => hEH c ck1 e o1 hexp hok (ho.pin hnil))
       rw [show ck1.en = { c.en with t := ck1.en.t } from congrArg check.Checker.en hck1]
       exact ⟨QuotePost.of_terms hi hoo hx1 hl1 hX, hmeta⟩
     have hinv1 : Inv (engineWorld ck1.en) G Δ ck1.en ∧ OuterOK rows ck1.en ∧ ck1.en.«meta».val = [] :=
@@ -399,10 +389,6 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
                     change ck2.en.«meta».val[k]? = some x at hk
                     rw [hmeta2] at hk
                     simp at hk)
-                  (fun hnil => by
-                    have : ck2.en.locals.val = ck1.en.locals.val ++ [(a1, none)] := hloc2
-                    rw [this] at hnil
-                    simp at hnil)
                 exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
               obtain ⟨⟨GR, hqR, hmR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, hsG, added, hadded⟩,
                   raw', ps, hsteps, hfresh, hnone, hsome, hwalk⟩ :=
@@ -492,7 +478,7 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreserves
               hlen, hpar, havoid⟩
 
 /-- `inductive::positive` (`inductive.rs:241-289`). -/
-theorem positive_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreservesHpin) {rows : U32 → Option env.Decl}
+theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {e : U32}
     {inds : Slice inductive.Ind} {params levels earlier : Slice U32} {xs : alloc.vec.Vec U32}
     {argument : U32 × Usize}
@@ -531,7 +517,7 @@ theorem positive_ok (hF : NativeAuthorizedFrame) (hEH : ExposeHeadPreservesHpin)
       rw [alloc.vec.Vec.from_val, hl']
       simp [sliceRest]
     · simp at hnames
-  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF hEH rows ck.en.env ck.en.context ck.en.t.scope.nodes inds
+  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope.nodes inds
     params levels earlier argument names hnv ck e xs r ck' h o hro rfl rfl hok hlw hinst hE (ArenaExtends.refl _)
     G Δ hinv ho hmeta raw hr
   exact ⟨hInv, hst, names, hnv, hout⟩

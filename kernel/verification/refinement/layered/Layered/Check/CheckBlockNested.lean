@@ -28,28 +28,24 @@ def AuthorizedEnvCongr : Prop :=
     native.authorized t ev' ctx n = native.authorized t ev ctx n
 
 /-- The nested pass of `generate_nested` on a block it finds nested occurrences in
-(`inductive.rs:2120-2170`, `2886-2905`): on a safe block whose formers and constructors are closed, whose
-`String`-named declarations have no universe parameters, and whose recursor names cover its types,
-`Nested::new` opens the block's parameters in a checker over the input, `replace_ctors` rebuilds the constructors' types around auxiliary types, `set_nested_count` records
+(`inductive.rs:2120-2170`, `2886-2905`): on a safe block whose formers and constructors are closed and
+whose recursor names cover its types, `Nested::new` opens the block's parameters in a checker over the
+input, `replace_ctors` rebuilds the constructors' types around auxiliary types, `set_nested_count` records
 their count and `Nested::recursor_names` names the auxiliary recursors. Only the terms, which grow and keep
 their invariants, the checking store, which keeps the store invariant, and the name tables, which stay
-consistent and keep the known constants and the rows, change; without parameters the scope metadata stay
-free of open locals. The auxiliary block is one `generate_inner` admits over the result, its recursor
-names and the names it renames them to are unreserved interned names, and its parameters and container
-applications are scoped as `NestedRestoreOK` states. -/
+consistent and keep the known constants and the rows, change. The auxiliary block is one `generate_inner`
+admits over the result, its recursor names and the names it renames them to are unreserved interned names,
+and its parameters and container applications are scoped as `NestedRestoreOK` states. -/
 def NestedPrefixFrame : Prop :=
   ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 inpR : parse.Input) (inds : Slice inductive.Ind)
     (ctors : Slice inductive.Ctor) (recnames : Slice U32) (nst nst1 nst2 : inductive.Nested) (nested : Usize)
     (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (kn : nbe.Known),
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     EnvOK inp.t inp.env synthetic.Context.LIVE rows → nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn →
-    StoreInvAt inp.t inp.env kn inp.checks → PinD2At inp.t inp.env kn → NameTablesOK inp.env →
+    StoreInvAt inp.t inp.env kn inp.checks → NameTablesOK inp.env →
     (∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) →
     (∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
     (∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
-    (∀ n, kn.string = some n →
-      (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-      (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false)) →
     inds.val.length ≤ recnames.val.length → (∀ rn ∈ recnames.val, RecGood inp.env rn) →
     inductive.Nested.new inp inds ctors = Result.ok (.Ok nst, inp1) →
     inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) → nst1.mapping.val ≠ [] →
@@ -57,13 +53,7 @@ def NestedPrefixFrame : Prop :=
     inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inpR) →
     TermsGrow inp.t inpR.t ∧ ArenaExtends inp.env.names inpR.env.names ∧
     EnvOK inpR.t inpR.env synthetic.Context.LIVE rows ∧ nbe.Known.new inpR.env synthetic.Context.LIVE = Result.ok kn ∧
-    StoreInvAt inpR.t inpR.env kn inpR.checks ∧ PinD2At inpR.t inpR.env kn ∧ NameTablesOK inpR.env ∧
-    ((∃ i0, inds.val[0]? = some i0 ∧ i0.params = 0#usize) →
-      (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0) →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inpR.t.scope.«meta» k = some m → m.free.val = 0) ∧
-    (∀ n, kn.string = some n →
-      (∀ i ∈ nst2.inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-      (∀ c ∈ nst2.ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false)) ∧
+    StoreInvAt inpR.t inpR.env kn inpR.checks ∧ NameTablesOK inpR.env ∧
     (∀ i ∈ nst2.inds.val, i.d.ty.val < arenaLen inpR.t.scope.nodes ∧ DeclFacts inpR.t inpR.env i.d) ∧
     (∀ c ∈ nst2.ctors.val, c.d.ty.val < arenaLen inpR.t.scope.nodes ∧
       (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false) ∧
@@ -146,11 +136,10 @@ theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.In
 variable (hF : NativeAuthorizedFrame)
 
 include hF in
-/-- `inductive::generate_nested` on a block with nested occurrences and no parameters, whose scope
-metadata are free of open locals: when `generate_inner`'s run on the auxiliary block keeps its last
-term store's metadata free of open locals, the output's environment satisfies the environment invariant
-over rows extending the input's, over grown terms and consistent name tables. -/
-theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
+/-- `inductive::generate_nested` on a block with nested occurrences: the output's environment
+satisfies the environment invariant over rows extending the input's, over grown terms and consistent
+name tables. -/
+theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved) (hAC : AuthorizedEnvCongr)
     (hNPre : NestedPrefixFrame) (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
     {rows : U32 → Option env.Decl} {input out inp1 inp2 : parse.Input} {inds : Slice inductive.Ind}
@@ -160,17 +149,12 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
     (hok : StoreOK input.t.u.levels input.t.scope) (hlw : LevelArenaWF input.t.u.levels) (hinst : InstOK input.t)
     (hE : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hK : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
-    (hst : StoreInvAt input.t input.env kn input.checks) (hpA : PinD2At input.t input.env kn)
+    (hst : StoreInvAt input.t input.env kn input.checks)
     (hnt : NameTablesOK input.env)
     (hfs : ∀ i ∈ inds.val, DeclFacts input.t input.env i.d)
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hsI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (hsC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
-    (hstrB : (∀ n, kn.string = some n →
-        (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-        (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false)))
     (hlenI : inds.val.length ≤ recnames.val.length) (hrec : ∀ rn ∈ recnames.val, RecGood input.env rn)
-    (hnp0 : ∃ i0, inds.val[0]? = some i0 ∧ i0.params = 0#usize)
-    (hpin : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell input.t.scope.«meta» k = some m → m.free.val = 0)
     (h : inductive.generate_nested input inds ctors recnames .Generated =
       Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out))
     (hnew : inductive.Nested.new input inds ctors = Result.ok (.Ok nst, inp1))
@@ -187,18 +171,17 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
       inductive.generate_inner inp0 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
         (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
       t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
-      ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
       ∃ R : U32 → Option env.Decl, (∀ n d0, rows n = some d0 → R n = some d0) ∧
         EnvOK out.t out.env synthetic.Context.LIVE R ∧ TermsGrow input.t out.t ∧
         res.val < arenaLen out.t.u.levels ∧ ArenaExtends input.env.names out.env.names ∧
-        NameTablesOK out.env ∧ ∀ W, StoreInv W Ghost.init out.checks out.env) := by
+        NameTablesOK out.env ∧ ∀ W, StoreInv W Ghost.init out.checks out.env := by
   obtain ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, inpB, inpC, input4, input5, input6, input7, input8,
     input9, input10, input11, generated, ilsA, s1, v, i0, -, -, hsnc, hrn, hd0, hc0, hn0, hm0, hk0, hi0', ht0,
     hch0, hgi, hccl, -, -, hrr, hd4, hc4, hn4, hm4, hk4, hi4, ht4, -, -, hi0, hdi, hoc, hocc, hdc, -, hwr, hdcl,
     hcar, hcr, hir⟩ := generate_nested_split h hnew hrc hmap
-  obtain ⟨hgR, hxNmR, hER, hKR, hstR, hpR, hntR, hpinR, hstrR, hindR, hctorR, hlenR, hauxR, hnstR, hrecmapR⟩ :=
+  obtain ⟨hgR, hxNmR, hER, hKR, hstR, hntR, hindR, hctorR, hlenR, hauxR, hnstR, hrecmapR⟩ :=
     hNPre rows input inp1 inp2 inputR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap kn hok hlw hinst
-      hE hK hst hpA hnt hfs hcfs hsI hsC hstrB hlenI hrec hnew hrc hmap hsnc hrn
+      hE hK hst hnt hfs hcfs hsI hsC hlenI hrec hnew hrc hmap hsnc hrn
   obtain ⟨hokR, hlwR, hinstR, hxNR, hxLR⟩ := hgR hok hlw hinst
   -- the saved-declaration input of the auxiliary run
   have hE0 : EnvOK inp0.t inp0.env synthetic.Context.LIVE rows := by
@@ -219,18 +202,14 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
   have hst0 : StoreInv (staticWorld inp0.t inp0.env synthetic.Context.LIVE kn) G0 inp0.checks inp0.env := by
     rw [hWeq, hch0, ← hER']
     exact StoreInv.env_congr hstG hc0 hd0
-  have hpin0 : PinD2StringFallback (staticWorld inp0.t inp0.env synthetic.Context.LIVE kn) := by
-    rw [hWeq, ← hER']
-    exact hpR enR rfl rfl rfl rfl
   have hmem : ∀ {α : Type} {x : α} (v : alloc.vec.Vec α), x ∈ (alloc.vec.Vec.deref v).val → x ∈ v.val :=
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   -- the auxiliary run
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ck5, _, _, _, t7,
     _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, _, ht7Lv,
     _, _, hPhase45⟩ :=
-    generate_inner_ok hF hEH hauth hccr hNR (by rw [ht0]; exact hokR) (by rw [ht0]; exact hlwR)
-      (by rw [ht0]; exact hinstR) (by rw [ht0]; exact hpinR hnp0 hpin) hE0 hK0 hW0 hpin0 hst0 hnt0
-      (fun n hn => ⟨fun i hi => (hstrR n hn).1 i (hmem _ hi), fun c hc => (hstrR n hn).2 c (hmem _ hc)⟩)
+    generate_inner_ok hF hauth hccr hNR (by rw [ht0]; exact hokR) (by rw [ht0]; exact hlwR)
+      (by rw [ht0]; exact hinstR) hE0 hK0 hW0 hst0 hnt0
       (fun i hi => by rw [ht0]; exact (hindR i (hmem _ hi)).1)
       (fun c hc => by rw [ht0]; exact (hctorR c (hmem _ hc)).1)
       (fun i hi => by rw [ht0]; exact (hindR i (hmem _ hi)).2.env_congr hn0)
@@ -243,9 +222,7 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
       (fun _ n _ hni _ text hc ht => absurd ht
         ((hauxR n (hmem _ (List.mem_of_getElem? hni))).2 text (by rw [← hn0]; exact hc)))
       hgi
-  refine ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, ck5, t7, hsnc, hrn, hd0, hc0, hn0, hm0,
-    hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, fun hpin7 => ?_⟩
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hOut⟩ := hPhase45 hpin7
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hOut⟩ := hPhase45
   obtain ⟨hokA, hlwA, hinstA, hresA, hxNA, hxLA, -, -, hxNmA, hntA, -, hrowsA, -, -⟩ := hOut
   rw [ht0] at hxNA hxLA
   rw [hn0] at hxNmA
@@ -259,20 +236,17 @@ theorem generate_nested_nested_ok (hEH : ExposeHeadPreservesHpin) (hauth : Autho
       (fun i hi => (hfs i hi).grow hxNR hE.namesWF hntR.1 hxNmR)
       (fun c hc => ⟨(hcfs c hc).1.grow hxNR hE.namesWF hntR.1 hxNmR, (hcfs c hc).2⟩)
       hgC hxC hntC hresC hrowsC hd4 hc4 hn4 hm4 hk4 hi4 ht4 hdi hoc hocc hdc hwr hdcl hcar hcr hir
-  exact ⟨_, hsubO, hEO, hgR.trans hgO, hresO, hxNmR.trans hxNmO, hntO, hstO⟩
+  exact ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, ck5, t7, hsnc, hrn, hd0, hc0, hn0, hm0,
+    hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, _, hsubO, hEO, hgR.trans hgO, hresO, hxNmR.trans hxNmO, hntO, hstO⟩
 
 #print axioms generate_nested_nested_ok
 
 include hF in
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass
-finds nested occurrences, on a safe block whose `String`-named declarations have no universe parameters
-and whose header names are its types' names. The run's nested pass, auxiliary `generate_inner` call and
-its last term store are exported. When the block has no parameters, its scope metadata are free of open locals,
-and `generate_inner`'s run on the auxiliary block keeps its last term store's metadata free of open
-locals, the output's environment satisfies the environment invariant over grown terms and consistent name
-tables. -/
+finds nested occurrences, on a safe block whose header names are its types' names. The run's nested pass,
+auxiliary `generate_inner` call and its output invariants are exported. -/
 theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
-    (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
+    (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     (hNR : AuthorizedNatReserved) (hAC : AuthorizedEnvCongr) (hNPre : NestedPrefixFrame)
     (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
@@ -281,13 +255,10 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn) (hnp : header.np.val < 2 ^ 32)
+    (hnp : header.np.val < 2 ^ 32)
     (hfsI : ∀ i ∈ inds.val, DeclFacts input.t input.env i.d)
     (hcfsI : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hsI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (hsC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
-    (hstrB : (∀ n, kn.string = some n →
-        (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-        (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false)))
     (hnames : header.names.val = inds.val.map (·.d.name))
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input) (decls : alloc.vec.Vec env.Decl)
@@ -299,8 +270,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
         (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
       inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = Result.ok (.Ok nst, inp1) ∧
       inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) ∧
-      (nst1.mapping.val ≠ [] → i0.params = 0#usize →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input.t.scope.«meta» k = some m → m.free.val = 0) →
+      (nst1.mapping.val ≠ [] →
         ∃ (nst2 : inductive.Nested) (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32))
           (inputR inp0 inpA : parse.Input) (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32)
           (ck5 : check.Checker) (t7 : term.Terms),
@@ -313,45 +283,41 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
           inductive.generate_inner inp0 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
             (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
           t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
-          ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
           ∃ R : U32 → Option env.Decl, EnvOK out.t out.env synthetic.Context.LIVE R ∧ NameTablesOK out.env ∧
             StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
             ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
-            ArenaExtends input.env.names out.env.names)) := by
+            ArenaExtends input.env.names out.env.names) := by
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, -, -, -, -, -, -, hlenR, -,
-    ht3, hc3, hnx3, hE3, hK3, hst3, hgn, -, hnt3, hp3, hrecR, htail⟩ :=
-    check_block_front_generated hRA hbv hokI hlwI hEI hKI hstI hntI hpinA hnp h
+    ht3, hc3, hnx3, hE3, hK3, hst3, hgn, -, hnt3, hrecR, htail⟩ :=
+    check_block_front_generated hRA hbv hokI hlwI hEI hKI hstI hntI hnp h
   obtain ⟨nst, nst1, inp1, inp2, hnew, hrc, -⟩ := generate_nested_flat hgn
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, nst, inp1, nst1, inp2, i0, hi0, ht3,
-    hgn, hnew, hrc, fun hmap hnp0 hpin => ?_⟩
+    hgn, hnew, hrc, fun hmap => ?_⟩
   have hmem : ∀ {α : Type} {x : α} (v : alloc.vec.Vec α), x ∈ (alloc.vec.Vec.deref v).val → x ∈ v.val :=
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   have hfs3 : ∀ i ∈ inds.val, DeclFacts input3.t input3.env i.d := fun i hi => by
     rw [ht3]; exact (hfsI i hi).grow (ArenaExtends.refl _) hEI.namesWF hnt3.1 hnx3
   obtain ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, ck5, t7, hsnc, hrn, hd0, hc0, hn0, hm0,
-    hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, hrest⟩ := generate_nested_nested_ok hF hEH hauth hccr hNR hAC hNPre hOC hOcc hRS
+    hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, R, -, hE4, hg4, hres4, hxNm4, hnt4, -⟩ :=
+    generate_nested_nested_ok hF hauth hccr hNR hAC hNPre hOC hOcc hRS
     (by rw [ht3]; exact hokI) (by rw [ht3]; exact hlwI) (by rw [ht3]; exact hinstI) (by rw [ht3]; exact hE3)
-    hK3 (by rw [ht3, hc3]; exact hst3) (by rw [ht3]; exact hp3) hnt3
+    hK3 (by rw [ht3, hc3]; exact hst3) hnt3
     (fun i hi => hfs3 i (hmem _ hi))
     (fun c hc => by
       rw [ht3]
       exact ⟨(hcfsI c (hmem _ hc)).1.grow (ArenaExtends.refl _) hEI.namesWF hnt3.1 hnx3, (hcfsI c (hmem _ hc)).2⟩)
     (fun i hi => hsI i (hmem _ hi)) (fun c hc => hsC c (hmem _ hc))
-    (fun n hn => ⟨fun i hi => (hstrB n hn).1 i (hmem _ hi), fun c hc => (hstrB n hn).2 c (hmem _ hc)⟩)
     (by rw [vec_deref_val, vec_deref_val, hlenR, hnames, List.length_map])
-    (fun rn hrn => hrecR rn (hmem _ hrn)) ⟨i0, by rw [vec_deref_val]; exact hi0, hnp0⟩
-    (by rw [ht3]; exact hpin) hgn hnew hrc hmap
-  refine ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, ck5, t7, hsnc, hrn, hd0, hc0, hn0, hm0,
-    hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, fun hpin7 => ?_⟩
-  obtain ⟨R, -, hE4, hg4, hres4, hxNm4, hnt4, -⟩ := hrest hpin7
+    (fun rn hrn => hrecR rn (hmem _ hrn)) hgn hnew hrc hmap
   obtain ⟨hok4, hlw4, hinst4, hxN4, hxL4⟩ := hg4 (by rw [ht3]; exact hokI) (by rw [ht3]; exact hlwI)
     (by rw [ht3]; exact hinstI)
   rw [ht3] at hxN4 hxL4
   obtain ⟨ds, -, -, hnO, hmO, hkO, hiO, -, hokO, hlwO, hinstO, hxNO, hxLO, hEO, -⟩ :=
     htail R hok4 hlw4 hinst4 hE4 hres4 fun i hi =>
       (hfs3 i hi).grow (by rw [ht3]; exact hxN4) hnt3.1 hnt4.1 hxNm4
-  exact ⟨_, hEO, hnt4.congr hnO hmO hkO hiO, hokO, hlwO, hinstO, hxN4.trans hxNO, hxL4.trans hxLO,
-    by rw [hnO]; exact hnx3.trans hxNm4⟩
+  exact ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, ck5, t7, hsnc, hrn, hd0, hc0, hn0, hm0,
+    hk0, hi0', ht0, hch0, hgi, ht7Sc, ht7Lv, _, hEO, hnt4.congr hnO hmO hkO hiO, hokO, hlwO, hinstO,
+    hxN4.trans hxNO, hxL4.trans hxLO, by rw [hnO]; exact hnx3.trans hxNm4⟩
 
 #print axioms check_block_nested_ok
 

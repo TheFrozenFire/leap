@@ -142,6 +142,7 @@ def RescopeOk (W : World) (Δ : Ctx) : Form → Prop
   | .infer .full _ e _ => Δ.unsafe_ = false ∧ TermMonomorphic W e
   | .vtype .full v _ => Δ.unsafe_ = false ∧ CValMono v
   | .headTy .full h _ => Δ.unsafe_ = false ∧ CHeadMono h
+  | .projType .full _ _ _ _ _ => Δ.unsafe_ = false
   | .spine .full _ _ args _ => Δ.unsafe_ = false ∧ ∀ a ∈ args, CValMono a
   | .stringType .full _ _ => Δ.unsafe_ = false
   | .strList true _ _ => Δ.unsafe_ = false
@@ -173,9 +174,9 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | applySpineCons _ _ ih1 ih2 =>
     intro ps sc u p _; exact .applySpineCons (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
   | ctorProjNever h1 h2 h3 h4 h5 => intro _ _ _ _ _; exact .ctorProjNever h1 h2 h3 h4 h5
-  | ctorProjChecked h1 h2 h3 h4 hv _ _ ihP =>
+  | ctorProjChecked h1 h2 h3 h4 hv hpt _ _ =>
     intro ps sc u p _
-    exact .ctorProjChecked h1 h2 h3 h4 (by simpa [Ctx.rescope] using hv) (ihP ps sc u p trivial)
+    exact .ctorProjChecked h1 h2 h3 h4 (by simpa [Ctx.rescope] using hv) (by simpa [Ctx.rescope] using hpt)
   | neutralProj h1 => intro _ _ _ _ _; exact .neutralProj h1
   | strProj _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _; exact .strProj (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
@@ -460,7 +461,7 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     | full =>
       rcases hok with ⟨hu, hm⟩
       cases hm with
-      | proj hr => exact .headProj (ihV ps sc u p ⟨hu, hr⟩) (ihP ps sc u p trivial)
+      | proj hr => exact .headProj (ihV ps sc u p ⟨hu, hr⟩) (ihP ps sc u p hu)
   | inferBound h1 h2 _ ih => intro ps sc u p _; exact .inferBound h1 h2 (ih ps sc u p trivial)
   | inferFree h1 h2 h3 => intro _ _ _ _ _; exact .inferFree h1 h2 h3
   | @inferSort Δ g σ e j u0 h1 h2 hgate =>
@@ -595,7 +596,7 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
       cases hm with
       | proj h1' hms =>
         rw [h1] at h1'; cases h1'
-        exact .inferProj h1 (ih1 ps sc u p ⟨hu, hms⟩) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
+        exact .inferProj h1 (ih1 ps sc u p ⟨hu, hms⟩) (ih2 ps sc u p trivial) (ih3 ps sc u p hu)
       | _ => simp_all
   | ioOfFull hf _ => intro ps sc u p _; exact .ioOfFull (by simpa [Ctx.rescope] using hf)
   | vSortIO => intro _ _ _ _ _; exact .vSortIO
@@ -665,9 +666,12 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | projPropIO => intro _ _ _ _ _; exact .projPropIO
   | projPropDeclared h1 => intro _ _ _ _ _; exact .projPropDeclared h1
   | projPropCheck h1 _ ih => intro ps sc u p _; exact .projPropCheck h1 (ih ps sc u p trivial)
-  | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro ps sc u p _
-    exact .projType (ih1 ps sc u p trivial) h2 h3 h4 h5 (ih2 ps sc u p trivial)
+  | @projType Δ g s st n i τ ls cs sargs d params indices ctors rec refl nst all res idx
+      ctor prop T0 T1 T2 P _ h2 hs h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro ps sc u p hok
+    exact .projType (ih1 ps sc u p trivial) h2
+      (fun hg _ => by cases g with | io => cases hg | full => exact hs rfl hok)
+      h3 h4 h5 (ih2 ps sc u p trivial)
       (ih3 ps sc u p trivial) (ih4 ps sc u p trivial) (ih5 ps sc u p trivial)
       (ih6 ps sc u p trivial) h11 (ih7 ps sc u p trivial) (ih8 ps sc u p trivial)
   | projFieldsDone => intro _ _ _ _ _; exact .projFieldsDone

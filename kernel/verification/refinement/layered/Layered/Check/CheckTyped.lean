@@ -89,7 +89,7 @@ local macro "mismatch_tail" : tactic => `(tactic| (
 
 /-! ### 3. `check_typed` -/
 
-theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem check_typed_sound (W : World)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {d : env.Decl} {value : Option U32} {thm : Bool}
     (hinv : Inv W G Δ en) (h : check.check_typed en d value thm = ok (.Ok (), en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧ DeclCertificate W G'.locals Δ d value thm := by
@@ -97,7 +97,7 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
   obtain ⟨⟨r0, en1⟩, hdt, h⟩ := bind_eq_ok h
   unfold nbe.Engine.check_decl_type at hdt
   obtain ⟨⟨rt, ent⟩, htel, hdt⟩ := bind_eq_ok hdt
-  obtain ⟨G1, hp1, htelOut⟩ := check_telescope_sound W hPinD2 hinv htel
+  obtain ⟨G1, hp1, htelOut⟩ := check_telescope_sound W hinv htel
   obtain ⟨r1, hme, h⟩ := bind_eq_ok h
   cases rt with
   | Err f =>
@@ -167,7 +167,7 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
         obtain ⟨⟨r2, en3⟩, hcdv, h⟩ := bind_eq_ok h
         unfold nbe.Engine.check_decl_value at hcdv
         obtain ⟨⟨rv, en3'⟩, hcv, hcdv⟩ := bind_eq_ok hcdv
-        obtain ⟨G3, hp3, hcvOut⟩ := check_value_sound W hPinD2 hp2.inv hcv
+        obtain ⟨G3, hp3, hcvOut⟩ := check_value_sound W hp2.inv hcv
         have hg13 : LocalTable.Grows G1.locals G3.locals := grows_trans hg12 (grows_post hp3)
         obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
         cases rv with
@@ -282,7 +282,7 @@ private theorem vec_clone_u32_val {v v' : alloc.vec.Vec U32}
 `W` matching the engine it builds, an accepted declaration has a certificate
 in the root frame of its checking scope (depth `0`, its universe parameters and safety). The
 returned store and terms are an engine's that satisfies `Inv` for the certificate's ghost. -/
-theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem check_declaration_sound (W : World)
     {G : Ghost} {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
     {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
     {lim : limits.Limits}
@@ -339,7 +339,7 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
   let Δ0 : Ctx :=
     { depth := 0, context := en.s.context.val, params := v.val, scope := en.scope.val,
       unsafe_ := d.unsafe_, partial_ := d.partial, locals := G.locals en.s.context.val }
-  obtain ⟨G2, hp, hcert⟩ := check_typed_sound W hPinD2 hinv1 hct
+  obtain ⟨G2, hp, hcert⟩ := check_typed_sound W hinv1 hct
   exact ⟨Δ0, rfl, vec_clone_u32_val hv, rfl, rfl, G2, en2, hp.inv, rfl, rfl, hcert⟩
 
 #print axioms check_typed_sound

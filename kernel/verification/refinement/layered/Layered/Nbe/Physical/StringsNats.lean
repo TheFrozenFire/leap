@@ -8,7 +8,7 @@ Proves the `Proof.Core` step theorems for all 7 string & numeral components:
 - `string_list_loop_step`
 - `string_list_step`
 - `string_constructor_step`
-- `string_type_step` (gated on the explicit pin-`9f5a5d8b4d` hypothesis `PinD2StringFallback W`)
+- `string_type_step` (discharging `String` zero-arity and safety directly from Rust's `string_type(true)` checks)
 - `as_nat_step`
 - `nat_from_whnf_loop_step`
 - `nat_from_whnf_step`
@@ -493,7 +493,7 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
           exact .strCtor hWNode hL5 hWrapOl hNmOl hApp5
 
 theorem string_type_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) (_hPinD2 : PinD2StringFallback W) :
+    (hc : CoreContract W fs) :
     StringTypeSpec W (Proof.Core.string_type (Proof.Core.body fs)) := by
   rw [Proof.Core.string_type.eq_body]
   intro G Δ en en' s check1 e r hinv hReadS hcall

@@ -382,7 +382,7 @@ theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       | neutral hv _ _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
         rw [hsv] at hv; cases hv; simp only at hbb; cases Result.ok_injective hbb; cases hbt
     obtain ⟨⟨r0, en1⟩, hap, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (engineWorld en) ho.pinD2 hinv hrv hrx hbv hbx hav hax hap
+    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (engineWorld en) hinv hrv hrx hbv hbx hav hax hap
     have hp1 := QuotePost.of_engine ho hp1e
     cases r0 with
     | Err _ =>
@@ -436,7 +436,7 @@ theorem quote_sound_body_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
       · exact hpi
     obtain ⟨⟨r0, en1⟩, hin, h⟩ := bind_eq_ok h
     obtain ⟨G1, hp1e, hout⟩ :=
-      engine_instantiate_sound (engineWorld en) ho.pinD2 hinv hrv hpi hrx hbv hbx hav hax hin
+      engine_instantiate_sound (engineWorld en) hinv hrv hpi hrx hbv hbx hav hax hin
     have hp1 := QuotePost.of_engine ho hp1e
     cases r0 with
     | Err _ =>
@@ -821,7 +821,7 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     have hshape := reads_shape_of_slot hr hsv (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ h => by cases h) (fun _ h => by cases h) (fun h => by cases h)
     obtain ⟨⟨r0, en1⟩, hld, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1e, hdom⟩ := engine_lam_domain_sound (engineWorld en) ho.pinD2 hinv hr hshape hb ha hld
+    obtain ⟨G1, hp1e, hdom⟩ := engine_lam_domain_sound (engineWorld en) hinv hr hshape hb ha hld
     have hp1 := QuotePost.of_engine ho hp1e
     cases r0 with
     | Err _ =>
@@ -1061,7 +1061,7 @@ theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok val =>
-      obtain ⟨G1, a, hp1, hr1, hb1, ha1, hre⟩ := eval_term_ok (engineWorld ck.en) ho.pinD2 hinv hev
+      obtain ⟨G1, a, hp1, hr1, hb1, ha1, hre⟩ := eval_term_ok (engineWorld ck.en) hinv hev
       have hq1 := QuotePost.of_engine ho hp1
       obtain ⟨⟨r1, en2⟩, hwh, h⟩ := bind_eq_ok h
       cases r1 with
@@ -1078,7 +1078,7 @@ theorem reduce_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
         | Ok val2 =>
           obtain ⟨hr, rfl⟩ := verdict_ok hwh
           cases hr
-          obtain ⟨G2, hp2, hout2⟩ := engine_whnf_sound (engineWorld en1) hq1.outer.pinD2 hq1.inv hr1 (hb1 _) ha1 hw2
+          obtain ⟨G2, hp2, hout2⟩ := engine_whnf_sound (engineWorld en1) hq1.inv hr1 (hb1 _) ha1 hw2
           have hq2 := QuotePost.of_engine hq1.outer hp2
           obtain ⟨⟨r3, en3⟩, hrb, h⟩ := bind_eq_ok h
           obtain ⟨hr3, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1182,7 +1182,7 @@ theorem infer_sound {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
   obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
   have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
-  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) ho.pinD2 hinv hroot CEnv.Below.root hrootA hinf
+  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) hinv hroot CEnv.Below.root hrootA hinf
   cases ri with
   | Err _ =>
     obtain ⟨_, rfl⟩ := verdict_err hit

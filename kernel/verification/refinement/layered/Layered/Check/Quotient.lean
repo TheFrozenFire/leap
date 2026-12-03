@@ -324,7 +324,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
 given their world (`checker_with_safety_grown_inv`): the declared type is the canonical
 signature, and, in the world of the engine that checked it, the type infers to a sort in a frame
 of the checker's scope with no locals. -/
-theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem check_quotient_type_sound (W : World)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
     {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
@@ -343,7 +343,7 @@ theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
   refine ⟨hT, ck6, hg, hne, fun hw hnf => ?_⟩
   obtain ⟨t6, lv, lb, xs, rfl, _⟩ := hg
   obtain ⟨_, _, _, _, _, _, τ, u', Δ0, hD⟩ :=
-    infer_sort_closed_sound W hPinD2 (hgrown t6 lv lb hw) hnf hinf
+    infer_sort_closed_sound W (hgrown t6 lv lb hw) hnf hinf
   exact ⟨τ, u', Δ0, hD⟩
 
 #print axioms check_quotient_type_sound

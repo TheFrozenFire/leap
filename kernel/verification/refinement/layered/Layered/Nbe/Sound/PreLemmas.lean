@@ -940,7 +940,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
       · exact .ofKey (.inr (.inr hx))
       · exact .ofKey (.inr (.inl (.lamTypeEnv hx)))
     · exact .ofKey (.inr (.inl (.lamTypeBody hx)))
-  | projType _ hdecl hkind hctors _ _ _ _ _ _ _ _ _ ihW _ ihC ihM ihF ihW2 ihD _ =>
+  | projType _ hdecl _ hkind hctors _ _ _ _ _ _ _ _ _ ihW _ ihC ihM ihF ihW2 ihD _ =>
     intro c hc
     refine (ihD c hc).mono ?_
     rintro x (hx | hx)

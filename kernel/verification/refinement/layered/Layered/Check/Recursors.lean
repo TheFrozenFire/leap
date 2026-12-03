@@ -230,14 +230,11 @@ theorem binder_locals_loop_ok :
 /-! ### Term writes as checker steps -/
 
 include hF in
-/-- A write that replaces only the engine's term scope, as a checker step. While the checker has no
-locals, the written store must keep its metadata free of free variables. -/
+/-- A write that replaces only the engine's term scope, as a checker step. -/
 theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hmeta : en.«meta».val = [])
     (hsc : ScopeOnly en.t t') (hok' : StoreOK t'.u.levels t'.scope)
-    (hx : ArenaExtends en.t.scope.nodes t'.scope.nodes)
-    (hpin : en.locals.val = [] →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t'.scope.«meta» k = some m → m.free.val = 0) :
+    (hx : ArenaExtends en.t.scope.nodes t'.scope.nodes) :
     QuotePost rows G Δ en { en with t := t' } G := by
   have hu : t'.u = en.t.u := by rw [show t' = { en.t with scope := t'.scope } from hsc]
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
@@ -247,7 +244,6 @@ theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Ter
       change en.«meta».val[k]? = some y at hk
       rw [hmeta] at hk
       simp at hk)
-    hpin
   exact ⟨hinv', ho', .refl _, .refl _ _, hx, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl,
     ⟨[], by simp⟩, rfl, hX, rfl⟩
 
@@ -270,18 +266,14 @@ locals only when there are arguments. -/
 theorem apps_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f i : U32} {args : Slice U32} {t' : term.Terms}
     {rf : RawTerm} {ras : List RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hmeta : en.«meta».val = [])
-    (hloc : args.val ≠ [] → en.locals.val ≠ [])
+    (_hloc : args.val ≠ [] → en.locals.val ≠ [])
     (hf : RawTermDenotes (arenaCell en.t.scope.nodes) f rf)
     (hargs : List.Forall₂ (RawTermDenotes (arenaCell en.t.scope.nodes)) args.val ras)
     (h : term.Terms.apps en.t f args = ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (arenaCell t'.scope.nodes) i (ras.foldl .app rf) := by
   obtain ⟨hok', hx, -, hr⟩ := apps_store_ok ho.store hf hargs h
-  refine ⟨scope_write_post hF hinv ho hmeta (apps_scope h) hok' hx (fun hnil => ?_), hr⟩
-  by_cases hnil' : args.val = []
-  · rw [(apps_nil hnil' h).1]
-    exact ho.pin hnil
-  · exact absurd hnil (hloc hnil')
+  exact ⟨scope_write_post hF hinv ho hmeta (apps_scope h) hok' hx, hr⟩
 
 include hF in
 /-- `Terms::constant` on the engine's terms as a checker step. -/
@@ -293,8 +285,7 @@ theorem constant_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n i : U32} {us :
   unfold term.Terms.constant at h
   obtain ⟨ua, hua, h⟩ := bind_eq_ok h
   obtain ⟨hinv', ho', hX, hxN, hxL, -, hr⟩ :=
-    hinv.node_step hF ho (n := .Const n ua) (r := .const n (UniverseArgs.toList ua)) rfl
-      (fun _ hv => by cases hv) h
+    hinv.node_step hF ho (n := .Const n ua) (r := .const n (UniverseArgs.toList ua)) rfl h
   rw [universe_args_toList hua] at hr
   exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
 
@@ -644,7 +635,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   obtain ⟨⟨sort, t3⟩, hsort, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain ⟨hiN, hoN, hXN, hxNN, hxLN, -, hrS⟩ :=
-    hq3'.inv.node_step hF hq3'.outer (n := .«Sort» elim) (r := .sort elim) rfl (fun _ hv => by cases hv) hsort
+    hq3'.inv.node_step hF hq3'.outer (n := .«Sort» elim) (r := .sort elim) rfl hsort
   have hqN := QuotePost.of_terms hiN hoN hxNN hxLN hXN
   obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
   have hs1v : s1.val = [val2] := by

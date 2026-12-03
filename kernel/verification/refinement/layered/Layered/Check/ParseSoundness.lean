@@ -630,7 +630,6 @@ theorem check_declaration_engineWorld_metalean_sound_post {g : GenContextC} {G :
         (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_zero z) ∧
       (∀ s, (staticWorld t env1 context kn).known.nat_succ = some s →
         (staticWorld t env1 context kn).ReservedSafe (staticWorld t env1 context kn).known.nat_succ s))
-    (hPinD2 : PinD2StringFallback (staticWorld t env1 context kn))
     (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
     (hstore : StoreInv (staticWorld t env1 context kn) G store env1)
     (hfresh : ∀ lid, G.locals store.context.val lid = none)
@@ -696,7 +695,7 @@ theorem check_declaration_engineWorld_metalean_sound_post {g : GenContextC} {G :
   obtain ⟨G1, hinv, _, _, hctxEq, _⟩ := engine_new_of_store_inv hstore hfresh hnew hwm
   have hinv1 := invWithDepthAndBudget' hinv dl b3
   have hvEq : v.val = d.params.val := vec_clone_u32_val'' hv
-  obtain ⟨G', hp, hM⟩ := check_typed_metalean_sound hPinD2 hkm hinv1 huns hct henLoc
+  obtain ⟨G', hp, hM⟩ := check_typed_metalean_sound hkm hinv1 huns hct henLoc
   have hstore' : StoreInv (staticWorld t env1 context kn) G' en2.s env1 := by
     have hs := hp.inv.toStoreInv
     have henv2 : en2.env = env1 := hp.sameEnv.trans henv
@@ -738,7 +737,6 @@ theorem check_validated_metalean_sound {g : GenContextC} {G : Ghost}
         (∀ s, (staticWorld t1 env1 job.context kn).known.nat_succ = some s →
           (staticWorld t1 env1 job.context kn).ReservedSafe
             (staticWorld t1 env1 job.context kn).known.nat_succ s)) ∧
-      PinD2StringFallback (staticWorld t1 env1 job.context kn) ∧
       GenKnownMatch (staticWorld t1 env1 job.context kn) g ∧
       StoreInv (staticWorld t1 env1 job.context kn) G store env1)
     (hfresh : ∀ lid, G.locals store.context.val lid = none)
@@ -757,10 +755,10 @@ theorem check_validated_metalean_sound {g : GenContextC} {G : Ghost}
         store'.generation = store.generation ∧
         DeclMetaleanSound W g job.decl job.value job.theorem := by
   obtain ⟨t1, hval, hchk⟩ := check_validated_ok h
-  obtain ⟨hok, hlw, hE, hNat, hPinD2, hkm, hstore⟩ := hval_inv t1 hval
+  obtain ⟨hok, hlw, hE, hNat, hkm, hstore⟩ := hval_inv t1 hval
   refine ⟨t1, hval, fun nm hnm hres => Layered.Builtins.validate_reserved_safe hval hnm hres, ?_⟩
   exact check_declaration_engineWorld_metalean_sound_post
-    hkn hok hlw hE hdead hNat hPinD2 hkm hstore hfresh huns hchk
+    hkn hok hlw hE hdead hNat hkm hstore hfresh huns hchk
 
 /-- End-to-end Metalean soundness of `parse::check_job` (`parse.rs:2682-2697`), handling both:
 1. **Same-generation / fresh store reuse** (`store.generation = none ∨ store.generation = some job.context.generation`), where `Store::for_context` retains `store` and reuses its `StoreInv` + `hfresh`; and
@@ -779,7 +777,6 @@ theorem check_job_metalean_sound {g : GenContextC} {G : Ghost}
         (∀ s, (staticWorld t1 env1 job.context kn).known.nat_succ = some s →
           (staticWorld t1 env1 job.context kn).ReservedSafe
             (staticWorld t1 env1 job.context kn).known.nat_succ s)) ∧
-      PinD2StringFallback (staticWorld t1 env1 job.context kn) ∧
       GenKnownMatch (staticWorld t1 env1 job.context kn) g ∧
       ((store.generation = none ∨ store.generation = some job.context.generation) →
         StoreInv (staticWorld t1 env1 job.context kn) G store env1 ∧
@@ -801,7 +798,7 @@ theorem check_job_metalean_sound {g : GenContextC} {G : Ghost}
         store'.generation = some job.context.generation ∧
         DeclMetaleanSound W g job.decl job.value job.theorem := by
   obtain ⟨store1, t1, hfc, hval, hchk⟩ := check_job_ok h
-  obtain ⟨hok, hlw, hE, hNat, hPinD2, hkm, hstoreCond⟩ := hval_inv t1 hval
+  obtain ⟨hok, hlw, hE, hNat, hkm, hstoreCond⟩ := hval_inv t1 hval
   obtain ⟨G1, hinv1, hgen1, hsame, hdiff⟩ :=
     store_for_context_inv (W := staticWorld t1 env1 job.context kn) (G := G)
       (fun hcond => (hstoreCond hcond).1) hfc
@@ -823,7 +820,7 @@ theorem check_job_metalean_sound {g : GenContextC} {G : Ghost}
     fun nm hnm hres => Layered.Builtins.validate_reserved_safe hval hnm hres, ?_⟩
   obtain ⟨G', hinv', hfresh', ht', hctx', hgen', hM⟩ :=
     check_declaration_engineWorld_metalean_sound_post
-      hkn hok hlw hE hdead hNat hPinD2 hkm hinv1 hfresh1 huns hchk
+      hkn hok hlw hE hdead hNat hkm hinv1 hfresh1 huns hchk
   exact ⟨G', hinv', hfresh', ht', hctx', hgen'.trans hgen1, hM⟩
 
 /-- End-to-end Metalean soundness of `parse::check_one` (`parse.rs:2609-2636`): wraps
@@ -846,7 +843,6 @@ theorem check_one_metalean_sound {g : GenContextC} {G : Ghost}
         (∀ s, (staticWorld t1 env1 job.context kn).known.nat_succ = some s →
           (staticWorld t1 env1 job.context kn).ReservedSafe
             (staticWorld t1 env1 job.context kn).known.nat_succ s)) ∧
-      PinD2StringFallback (staticWorld t1 env1 job.context kn) ∧
       GenKnownMatch (staticWorld t1 env1 job.context kn) g ∧
       ((store.generation = none ∨ store.generation = some job.context.generation) →
         StoreInv (staticWorld t1 env1 job.context kn) G store env1 ∧

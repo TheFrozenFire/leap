@@ -68,10 +68,9 @@ formers are declared. -/
 theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {kn : nbe.Known} {W : World} {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
-    (hpinI : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0)
     (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new inp.env synthetic.Context.LIVE = ok kn) (hWI : WorldOf inp.t inp.env kn W)
-    (hPinI : PinD2StringFallback W) (hstI : StoreInv W G inp.checks inp.env) (hNR : AuthorizedNatReserved)
+    (hstI : StoreInv W G inp.checks inp.env) (hNR : AuthorizedNatReserved)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen inp.t.scope.nodes)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen inp.t.scope.nodes)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
@@ -136,17 +135,17 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   have hknc' : ck.en.known = kn := Result.ok_injective (hknc.symm.trans hKI)
   have hWM : engineWorld { ck.en with t := inp.t } = W := hWI _ rfl hevc hctxc hknc'
   obtain ⟨hoM, -⟩ := fresh_engine_outer (rows := rows) (en := { ck.en with t := inp.t }) rfl hevc hctxc hknc'
-    hnc hmc hokI hlwI hinstI (fun _ => hpinI) hEI hKI hWI
-    (hNR.world hEI hKI hWI (en := { ck.en with t := inp.t }) rfl hevc hctxc hknc') hPinI
+    hnc hmc hokI hlwI hinstI hEI hKI hWI
+    (hNR.world hEI hKI hWI (en := { ck.en with t := inp.t }) rfl hevc hctxc hknc')
   obtain ⟨G0, Δ0, hinv0, ho0, hX0, -, -, hev0, hctx0, hkn0, -, hm0, hpar0, huns0, hpart0, -⟩ :=
     checker_with_safety_extends (rows := rows) (rows' := rows) (M := { ck.en with t := inp.t })
-      (by rw [hWM]; change StoreInv W G inp.checks ck.en.env; rw [hevc]; exact hstI) hoM hws hokT hlwT hinstT (by rw [hsc]; exact hpinI) hET (fun _ _ h => h)
+      (by rw [hWM]; change StoreInv W G inp.checks ck.en.env; rw [hevc]; exact hstI) hoM hws hokT hlwT hinstT hET (fun _ _ h => h)
       hxNT hxLT (by change ArenaExtends ck.en.env.names inp.env.names; rw [hevc]; exact ArenaExtends.refl _)
       (by rw [hknc']; exact hKI)
       (fun n ha => by
         rw [hF inp.t t inp.env synthetic.Context.LIVE rows n hokI hlwI hEI hxNT hxLT]
         simpa [hctxc, hevc] using ha)
-      hNR (fun _ _ _ hd hn => by rw [hd] at hn; cases hn)
+      hNR
   rw [hWM] at hX0
   -- the type formers and the parameter domains
   obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP⟩, hgI1, -, hlen, hils, hallC⟩ :=
@@ -212,7 +211,7 @@ theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx 
 include hF in
 /-- The second phase of `generate_inner` (`inductive.rs:1020-1035`): a checker continuing from the first
 phase's locals over the environment with the formers checks the constructors, which are declared. -/
-theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option env.Decl}
+theorem generate_phase2 {rows1 : U32 → Option env.Decl}
     {ck1 : check.Checker} {G1 : Ghost} {Δ1 : Ctx} {inp1 : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {params levels names : Slice U32} {np : Usize} {v : alloc.vec.Vec U32}
     {unsafe_ : Bool}
@@ -222,8 +221,6 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
     (hnk1 : inp1.env.name_keys = ck1.en.env.name_keys)
     (hkn1 : nbe.Known.new inp1.env synthetic.Context.LIVE = ok ck1.en.known)
     (hauth : AuthorizedMono) (hctx1 : ck1.en.context = synthetic.Context.LIVE) (hNR : AuthorizedNatReserved)
-    (hstr : ∀ n d, ck1.en.known.string = some n → rows1 n = some d → rows n = none →
-      d.params.val = [] ∧ d.unsafe_ = false ∧ d.«partial» = false)
     {ck2 : check.Checker}
     (hc2 : check.Checker.continuing ck1.en.t inp1.env synthetic.Context.LIVE ck1.en.s v unsafe_ ck1.en.locals
       ck1.en.local_binders = ok ck2)
@@ -262,8 +259,8 @@ theorem generate_phase2 (hEH : ExposeHeadPreservesHpin) {rows1 : U32 → Option 
         (names_eq_steps hn1 hmp1 hnk1).2.1 (names_eq_steps hn1 hmp1 hnk1).2.2.1 (names_eq_steps hn1 hmp1 hnk1).2.2.2.1
         (names_eq_steps hn1 hmp1 hnk1).2.2.2.2
         (by rw [← hctx1]; exact ha))
-      hNR hstr hc2
-  obtain ⟨G3, hq3, -, hm3, hcerts⟩ := check_ctors_ok hF hEH hcc
+      hNR hc2
+  obtain ⟨G3, hq3, -, hm3, hcerts⟩ := check_ctors_ok hF hcc
     (fun x hx => ⟨hsafe x hx, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2 hm2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps)
     (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
@@ -298,8 +295,6 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
     (hn2 : ev2.names = ck3.en.env.names) (hmp2 : ev2.name_map = ck3.en.env.name_map)
     (hnk2 : ev2.name_keys = ck3.en.env.name_keys) (hkn2 : nbe.Known.new ev2 synthetic.Context.LIVE = ok ck3.en.known)
     (hauth : AuthorizedMono) (hctx3 : ck3.en.context = synthetic.Context.LIVE) (hNR : AuthorizedNatReserved)
-    (hstr : ∀ n d, ck3.en.known.string = some n → rows2 n = some d → rows1 n = none →
-      d.params.val = [] ∧ d.unsafe_ = false ∧ d.«partial» = false)
     {ck4 : check.Checker}
     (hc4 : check.Checker.continuing ck3.en.t ev2 synthetic.Context.LIVE ck3.en.s v unsafe_ ck3.en.locals
       ck3.en.local_binders = ok ck4)
@@ -324,7 +319,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
         (names_eq_steps hn2 hmp2 hnk2).2.1 (names_eq_steps hn2 hmp2 hnk2).2.2.1 (names_eq_steps hn2 hmp2 hnk2).2.2.2.1
         (names_eq_steps hn2 hmp2 hnk2).2.2.2.2
         (by rw [← hctx3]; exact ha))
-      hNR hstr hc4
+      hNR hc4
   obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok hF heo hinv4 ho4 hm4
     (fun c hc => by rw [ht4]; exact hctys c hc) (by rw [ht4, hloc4]; exact hps)
   have hxN : ArenaExtends ck3.en.t.scope.nodes ck5.en.t.scope.nodes := by
@@ -506,7 +501,6 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
     {t7 : term.Terms} {e : env.Environment} {v1 : alloc.vec.Vec U32} {unsafe_ : Bool} {ck7 : check.Checker}
     (hinv5 : Inv (engineWorld ck5.en) G5 Δ5 ck5.en) (ho5 : OuterOK rows2 ck5.en) (hNR : AuthorizedNatReserved)
     (hok7 : StoreOK t7.u.levels t7.scope) (hlw7 : LevelArenaWF t7.u.levels) (hinst7 : InstOK t7)
-    (hpin7 : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0)
     (hE7 : EnvOK t7 e synthetic.Context.LIVE rows2)
     (hxN7 : ArenaExtends ck5.en.t.scope.nodes t7.scope.nodes) (hxL7 : ArenaExtends ck5.en.t.u.levels t7.u.levels)
     (hnames7 : ArenaExtends ck5.en.env.names e.names)
@@ -520,8 +514,8 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
       ck7.en.locals.val = [] ∧ ck7.en.«meta».val = [] ∧ Δ7.params = v1.val ∧ Δ7.unsafe_ = unsafe_ ∧
       Δ7.partial_ = false := by
   obtain ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7, -⟩ :=
-    checker_with_safety_extends hinv5.toStoreInv ho5 hws hok7 hlw7 hinst7 hpin7 hE7 (fun _ _ h => h) hxN7 hxL7
-      hnames7 hkn7 hauth7 hNR (fun _ _ _ hd hn => by rw [hd] at hn; cases hn)
+    checker_with_safety_extends hinv5.toStoreInv ho5 hws hok7 hlw7 hinst7 hE7 (fun _ _ h => h) hxN7 hxL7
+      hnames7 hkn7 hauth7 hNR
   exact ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7⟩
 
 #print axioms generate_phase4
@@ -722,24 +716,19 @@ include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1075`) on a non-nested block. Over an input whose term
 store and environment satisfy the invariants, the formers are checked and declared (phase 1), the
 constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is
-decided (phase 3), with their certificates. When the term store of the recursors' checker `t7` pins
-every node's free count to zero, that checker satisfies the premises of `recursor_declarations_ok` and
-runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed;
-the output's term store and environment satisfy the invariants, its checking store is fresh, and its
-environment holds exactly the input's rows, the formers', the constructors' and the generated
-recursors'. -/
-theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
+decided (phase 3), with their certificates. The recursors' checker `t7` satisfies the premises of
+`recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and
+rule right-hand sides are closed; the output's term store and environment satisfy the invariants, its
+checking store is fresh, and its environment holds exactly the input's rows, the formers', the
+constructors' and the generated recursors'. -/
+theorem generate_inner_ok (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {kn : nbe.Known} {W : World} {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
-    (hpinI : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0)
     (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new inp.env synthetic.Context.LIVE = ok kn) (hWI : WorldOf inp.t inp.env kn W)
-    (hPinI : PinD2StringFallback W) (hstI : StoreInv W G inp.checks inp.env) (hntI : NameTablesOK inp.env)
-    (hstrI : ∀ n, kn.string = some n →
-      (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-      (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false))
+    (hstI : StoreInv W G inp.checks inp.env) (hntI : NameTablesOK inp.env)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen inp.t.scope.nodes)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < arenaLen inp.t.scope.nodes)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
@@ -823,8 +812,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
         check.Checker.continuing input2.t input2.env synthetic.Context.LIVE input2.checks i0.d.params i0.d.unsafe_
           ck3.en.locals ck3.en.local_binders = ok ck4 ∧
         inductive.eliminates_only_into_prop ck4 inds ctors (alloc.vec.Vec.deref params) res = ok (.Ok b, ck5)) ∧
-      ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
-        ∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32) (k : Bool)
+      (∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32) (k : Bool)
           (elim : U32),
           Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧
           OuterOK (ctors.val.foldl
@@ -1094,7 +1082,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   -- phase 1
   obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hm1, hpar1, huns1, hpart1, hxN1, hxL1, hrl, hlv, hall,
     hallC, hgI1, ⟨pqs, hrun, hTP⟩, hplen, hrecF, hinp1, hn1, hmap1, hkeys1, hint1, hres1, hils, hcs, hds, hsub1, hE1⟩ :=
-    generate_phase1 hF hokI hlwI hinstI hpinI hEI hKI hWI hPinI hstI hNR htys hctys hfs hi0 hpl hws
+    generate_phase1 hF hokI hlwI hinstI hEI hKI hWI hstI hNR htys hctys hfs hi0 hpl hws
       hfd hrec hdci
   have hit1 : input1.t = ck1.en.t := by rw [hinp1]
   have hic1 : input1.checks = ck1.en.s := by rw [hinp1]
@@ -1104,15 +1092,8 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   -- phase 2
   obtain ⟨G3, Δ3, hinv3, ho3, hX3, hev3, hctx3, hk3, hm3, hpar3, huns3, hpart3, hxN3, hxL3, hloc3, hcerts, hinp2,
     hn2, hmap2, hkeys2, hint2, hsub2, hE2⟩ :=
-    generate_phase2 hF hEH hinv1 ho1 hE1 hsub1 (by rw [hn1, hev1]) (by rw [hmap1, hev1]) (by rw [hkeys1, hev1])
-      hknI1 hauth hctx1 hNR
-      (fun n d hn hd hnone => by
-        rcases foldl_update_some (fun d => d.name) id ds rows hd with h | ⟨x, hx, hxn, hdx⟩
-        · rw [h] at hnone; cases hnone
-        · subst d
-          obtain ⟨ik, hik, nv, ident, -, hxe⟩ := forall₂_exists_left hds x hx
-          subst x
-          exact (hstrI n (by rw [← hkn1]; exact hn)).1 ik.1 (List.of_mem_zip hik).1 hxn) hc2 hsafe
+    generate_phase2 hF hinv1 ho1 hE1 hsub1 (by rw [hn1, hev1]) (by rw [hmap1, hev1]) (by rw [hkeys1, hev1])
+      hknI1 hauth hctx1 hNR hc2 hsafe
       (fun c hc => Nat.lt_of_lt_of_le (hctys c hc)
         (arenaLen_le_of_extends hokI.terms.nodesWF ho1.store.terms.nodesWF hxN1)) hrl
       (by rw [vec_deref_val]; exact hrun) hcc hdc
@@ -1131,12 +1112,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
   -- phase 3
   obtain ⟨G5, Δ5, hinv5, ho5, hX5, hev5, hctx5, hk5, hm5, hpar5, huns5, hpart5, hxN5, hxL5, hb⟩ :=
     generate_phase3 hF hinv3 ho3 hE2 hsub2 (by rw [hn2, hev3]) (by rw [hmap2, hev3]) (by rw [hkeys2, hev3]) hknI2
-      hauth hctx3 hNR
-      (fun n d hn hd hnone => by
-        rcases foldl_update_some (fun c : inductive.Ctor => c.d.name) (ctorRow i1.params) ctors.val _ hd with
-          h | ⟨x, hx, hxn, rfl⟩
-        · rw [h] at hnone; cases hnone
-        · exact (hstrI n (by rw [← hk3']; exact hn)).2 x hx hxn) hc4 heo
+      hauth hctx3 hNR hc4 heo
       (fun c hc => Nat.lt_of_lt_of_le (hctys c hc)
         (arenaLen_le_of_extends hokI.terms.nodesWF ho3.store.terms.nodesWF hxN13))
       (by rw [vec_deref_val]; exact hrun.1.imp fun _ _ hv => hv.grow hxN3 hloc3)
@@ -1202,10 +1178,10 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7, hnv,
     ⟨_, _, input1, _, input2, _, hpl, hws, hfd, hrec, hdci, by rw [hit1, hic1]; exact hc2, hcc, hdc, by rw [hit2, hic2]; exact hc4, heo⟩,
-    fun hpin => ?_⟩
+    ?_⟩
   -- phase 4
   obtain ⟨G7, Δ7, hinv7, ho7, hX7, -, ht7, hev7, hctx7, -, -, hm7, hp7, -, -⟩ :=
-    generate_phase4 hinv5 ho5 hNR hok7 hlw7 hinst7 hpin hE7
+    generate_phase4 hinv5 ho5 hNR hok7 hlw7 hinst7 hE7
       (by rw [hsc7]; exact ArenaExtends.refl _) hxL7 (by rw [hev5]; exact hnm7)
       (by rw [hknE, hk5]; exact hknI2) hauth7 hws7
   have hN57 : ArenaExtends ck5.en.t.scope.nodes ck7.en.t.scope.nodes := by

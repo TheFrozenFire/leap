@@ -94,8 +94,8 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | etaFieldsNext h1 _ _ _ ih1 ih2 ih3 => exact sound_etaFieldsNext h1 ih1 ih2 ih3
   | proofOnly h1 h2 h3 h4 d1 d2 _ ih1 ih2 ih3 =>
     exact sound_proofOnly h1 h2 h3 h4 d1 ih1 d2 ih2 ih3
-  | fieldsEnd d1 h2 _ =>
-    exact sound_fieldsEnd d1 h2
+  | fieldsEnd d1 _ _ =>
+    exact sound_fieldsEnd d1
   | fieldsStep d1 h2 _ _ h5 h6 d4 _ ih1 ih2 ih3 ih4 ih5 =>
     exact sound_fieldsStep d1 ih1 h2 ih2 ih3 h5 h6 d4 ih4 ih5
   | instManyNil => exact sound_instManyNil
@@ -219,7 +219,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | projPropIO => exact sound_projPropIO
   | projPropDeclared h1 => exact sound_projPropDeclared h1
   | projPropCheck h1 _ ih => exact sound_projPropCheck h1 ih
-  | projType _ h2 h3 h4 h5 _ d3 d4 d5 d6 h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+  | projType _ h2 _ h3 h4 h5 _ d3 d4 d5 d6 h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     exact sound_projType ih1 h2 h3 h4 h5 ih2 d3 ih3 d4 ih4 d5 ih5 d6 ih6 h11 ih7 ih8
   | projFieldsDone => exact sound_projFieldsDone
   | projFieldsUses h1 d1 h3 _ _ _ d5 _ ih1 ih2 ih3 ih4 ih5 ih6 =>

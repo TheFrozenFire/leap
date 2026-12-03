@@ -908,25 +908,48 @@ inductive WorkerRunChain (tBase : Kernel.term.Terms) (env : Kernel.env.Environme
         Result.ok (tPost, stMid, .Err err) →
       WorkerRunChain tBase env jobs st₀ List.nil stMid (some (idx, err))
 
+/-- Logical environment content preserved across `snapshot_for_checking` and `retire_snapshot`
+(`env.rs` leased-arena freeze/fork/retire): exact declaration map, name maps, checking cache,
+and cell-for-cell agreement on `names` and `name_keys` arenas (`O1`). -/
+def EnvCellsEq (e₁ e₂ : Kernel.env.Environment) : Prop :=
+  e₂.decls = e₁.decls ∧
+  e₂.name_map = e₁.name_map ∧
+  e₂.name_intern = e₁.name_intern ∧
+  e₂.checking_cache = e₁.checking_cache ∧
+  (∀ k, arenaCell e₂.names k = arenaCell e₁.names k) ∧
+  (∀ k, arenaCell e₂.name_keys k = arenaCell e₁.name_keys k)
+
+/-- Snapshot-child environment content produced by `snapshot_for_checking` (which populates
+`checking_tables` and forks leased `names`/`name_keys` arenas while preserving `decls`,
+`name_map`, and all `names`/`name_keys` cells, `O1`). -/
+def EnvSnapshotCellsEq (e₁ e₂ : Kernel.env.Environment) : Prop :=
+  e₂.decls = e₁.decls ∧
+  e₂.name_map = e₁.name_map ∧
+  (∀ k, arenaCell e₂.names k = arenaCell e₁.names k) ∧
+  (∀ k, arenaCell e₂.name_keys k = arenaCell e₁.name_keys k)
+
 /-- Operational postcondition of `Kernel.parse.Input.finish inp = Result.ok (res, inp')`
-matching `parse.rs:1859-1945`:
+matching `parse.rs:1983-2035`:
 - Always clears `pending` and `pending_batch` while **preserving** queued `inp.jobs`,
   `inp.transaction_failed` (poison is set by outer `transaction_result`, never `finish`),
-  `inp.env`, `inp.views`, and `inp.transaction`.
+  logical `inp.env` content (`EnvCellsEq`, accounting for `retire_snapshot` leased-arena
+  retirement), monotone `inp.t` (`TermsExtend`, with `err.import` possibly extending arenas on
+  `.Err`), `inp.views`, and `inp.transaction`.
 - On `.Ok ()`: when `inp.pending_batch = none` (e.g. `submit`'s opening `finish` with queued
   jobs untouched), imposes no batch check obligation; when `inp.pending_batch = some batch`,
   every original index `idx : Fin batch.jobs.val.length` is covered by an actual `WorkerRunChain`
   using `batch.env`, `TermsExtend inp.t`, and stores starting from `inp.stores` or `Store.default`.
 - On `.Err err`: attributes the error to a panic, disconnect, failing `WorkerRunChain`, or cold
   sequential re-check of earlier unverified indices when `batch.reordered = true`, while still
-  preserving `inp.jobs`, `inp.transaction_failed`, and `inp.env`. -/
+  preserving `inp.jobs`, `inp.transaction_failed`, and `EnvCellsEq inp.env inp'.env`. -/
 def FinishBatchPost (inp inp' : Kernel.parse.Input)
     (res : core.result.Result Unit KernelError) : Prop :=
   inp'.pending.val = [] ∧
   inp'.pending_batch = none ∧
   inp'.jobs = inp.jobs ∧
   inp'.transaction_failed = inp.transaction_failed ∧
-  inp'.env = inp.env ∧
+  EnvCellsEq inp.env inp'.env ∧
+  TermsExtend inp.t inp'.t ∧
   inp'.views = inp.views ∧
   inp'.transaction = inp.transaction ∧
   match res with
@@ -954,17 +977,23 @@ def FinishBatchPost (inp inp' : Kernel.parse.Input)
           ∃ (st0 st1 : Kernel.nbe.Store) (earlierIdx : Fin batch.jobs.val.length) (passed : List (Fin batch.jobs.val.length)),
             (st0 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok st0) ∧
             WorkerRunChain inp.t batch.env batch.jobs.val st0 passed st1 (some (earlierIdx, err))) ∨
-         -- Worker thread panic or channel disconnect (`parse.rs:1878-1886, 2103`):
+         -- Worker thread panic or channel disconnect (`parse.rs:2003-2016`):
          True)
 
 /-- Operational postcondition of `Kernel.parse.Input.submit inp budget = Result.ok (res, inp')`
-matching `parse.rs:1982-2110`:
-never sets `transaction_failed` (outer `transaction_result` sets poison); distinguishes opening
-`finish` from taking `inp.jobs` into `pending_batch` and partial spawn failure. -/
+matching `parse.rs:2098-2184`:
+never sets `transaction_failed` (outer `transaction_result` sets poison); preserves logical
+`env` (`EnvCellsEq`), monotone `t` (`TermsExtend`), `views`, and `transaction`; distinguishes
+opening `finish`, dispatching `inp.jobs` into `pending_batch` (with `EnvSnapshotCellsEq`), and
+spawn failure (where `release_batch` retires the snapshot and leaves `pending = []`,
+`pending_batch = none`). -/
 def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
     (res : core.result.Result Unit KernelError) : Prop :=
   inp'.transaction_failed = inp.transaction_failed ∧
-  inp'.env = inp.env ∧
+  EnvCellsEq inp.env inp'.env ∧
+  TermsExtend inp.t inp'.t ∧
+  inp'.views = inp.views ∧
+  inp'.transaction = inp.transaction ∧
   match res with
   | .Ok () =>
     ∃ inpMid,
@@ -976,21 +1005,17 @@ def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
         ∃ batch,
           inp'.pending_batch = some batch ∧
           batch.jobs.val = inp.jobs.val ∧
-          batch.env.decls = inp.env.decls ∧
-          batch.env.name_keys = inp.env.name_keys ∧
+          EnvSnapshotCellsEq inp.env batch.env ∧
           batch.store_budget = budget
   | .Err err =>
-    -- Either opening `finish` returned `.Err err` (preserving `inp.jobs`), or partial worker
-    -- spawn failed inside `checkers::run` after moving `inp.jobs` into `pending_batch`.
+    -- Either opening `finish` returned `.Err err` (preserving `inp.jobs`), or worker spawn
+    -- failed inside `dispatch` after taking `inp.jobs` and calling `release_batch(batch)`.
     FinishBatchPost inp inp' (.Err err) ∨
-    (∃ inpMid batch,
+    (∃ inpMid,
       FinishBatchPost inp inpMid (.Ok ()) ∧
       inp'.jobs.val = [] ∧
-      inp'.pending_batch = some batch ∧
-      batch.jobs.val = inp.jobs.val ∧
-      batch.env.decls = inp.env.decls ∧
-      batch.env.name_keys = inp.env.name_keys ∧
-      batch.store_budget = budget)
+      inp'.pending.val = [] ∧
+      inp'.pending_batch = none)
 
 /-- Separate interim operational contract for the in-house concurrent shell and (only when
 `UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5).

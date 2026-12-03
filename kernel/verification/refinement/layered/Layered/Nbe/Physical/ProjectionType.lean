@@ -628,26 +628,29 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                 dsimp only at hcall
                 obtain ⟨s1Guard, hs1Guard, hcall⟩ := bind_eq_ok hcall
                 have hs1GuardSpec :
-                    (s1Guard = .inl val1) ∨
+                    (s1Guard = .inl val1 ∧
+                      (check1 = true → self1.unsafe_ = false → val1.unsafe_ = false ∧ val1.partial = false)) ∨
                     (∃ err, s1Guard = .inr (.Err err, self1)) := by
                   cases check1 with
                   | false =>
                     simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
-                    exact .inl (Result.ok_injective hs1Guard).symm
+                    exact .inl ⟨(Result.ok_injective hs1Guard).symm, fun hc => by cases hc⟩
                   | true =>
                     simp only [↓reduceIte] at hs1Guard
                     obtain ⟨s2Guard, hs2Guard, hs1Guard⟩ := bind_eq_ok hs1Guard
-                    have hs2Spec : s2Guard = .inl () ∨ ∃ err, s2Guard = .inr (.Err err, self1) := by
+                    have hs2Spec :
+                        (s2Guard = .inl () ∧ (self1.unsafe_ = false → val1.unsafe_ = false)) ∨
+                        ∃ err, s2Guard = .inr (.Err err, self1) := by
                       cases hUn : val1.unsafe_ with
                       | false =>
                         rw [hUn] at hs2Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs2Guard
-                        exact .inl (Result.ok_injective hs2Guard).symm
+                        exact .inl ⟨(Result.ok_injective hs2Guard).symm, fun _ => rfl⟩
                       | true =>
                         rw [hUn] at hs2Guard; simp only [↓reduceIte] at hs2Guard
                         cases hSelfUn : self1.unsafe_ with
                         | true =>
                           rw [hSelfUn] at hs2Guard; simp only [↓reduceIte] at hs2Guard
-                          exact .inl (Result.ok_injective hs2Guard).symm
+                          exact .inl ⟨(Result.ok_injective hs2Guard).symm, fun hf => by cases hf⟩
                         | false =>
                           rw [hSelfUn] at hs2Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs2Guard
                           obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
@@ -657,18 +660,18 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                           obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
                           obtain ⟨f, _, hs2Guard⟩ := bind_eq_ok hs2Guard
                           exact .inr ⟨f, (Result.ok_injective hs2Guard).symm⟩
-                    rcases hs2Spec with hs2Inl | ⟨err, hs2Inr⟩
+                    rcases hs2Spec with ⟨hs2Inl, hValUn⟩ | ⟨err, hs2Inr⟩
                     · rw [hs2Inl] at hs1Guard; dsimp only at hs1Guard
                       cases hPa : val1.partial with
                       | false =>
                         rw [hPa] at hs1Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
-                        exact .inl (Result.ok_injective hs1Guard).symm
+                        exact .inl ⟨(Result.ok_injective hs1Guard).symm, fun _ hsu => ⟨hValUn hsu, rfl⟩⟩
                       | true =>
                         rw [hPa] at hs1Guard; simp only [↓reduceIte] at hs1Guard
                         cases hSelfUn : self1.unsafe_ with
                         | true =>
                           rw [hSelfUn] at hs1Guard; simp only [↓reduceIte] at hs1Guard
-                          exact .inl (Result.ok_injective hs1Guard).symm
+                          exact .inl ⟨(Result.ok_injective hs1Guard).symm, fun _ hf => by cases hf⟩
                         | false =>
                           rw [hSelfUn] at hs1Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
                           obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
@@ -680,12 +683,12 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                           exact .inr ⟨f, (Result.ok_injective hs1Guard).symm⟩
                     · rw [hs2Inr] at hs1Guard; dsimp only at hs1Guard
                       exact .inr ⟨err, (Result.ok_injective hs1Guard).symm⟩
-                rcases hs1GuardSpec with rfl | ⟨err, rfl⟩
+                rcases hs1GuardSpec with ⟨rfl, hValSafe⟩ | ⟨err, rfl⟩
                 swap
                 · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
                   exact ⟨G1, hp1, trivial⟩
                 dsimp only at hcall
-                obtain ⟨di, hwd, _, _, hdiKind, _, _⟩ := hp1.inv.world.decl vw sn val1 hvw hdecl
+                obtain ⟨di, hwd, _, _, hdiKind, hdiUn, hdiPa⟩ := hp1.inv.world.decl vw sn val1 hvw hdecl
                 cases hkind : val1.kind with
                 | Inductive params indices ctors rec refl nst all result idx =>
                   rw [hkind] at hcall
@@ -838,12 +841,32 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                               have hct4 := Evidence.mono_locals hp4.ghost.locals hevCT
                               have htakeEq : sargs.take params.val = sargs.drop 0 := by
                                 rw [List.drop_zero, List.take_of_length_le (Nat.le_of_eq hlenEq)]
-                              refine ⟨G4, hp14, τ, hv3R, hscτ, huτ, fun Δ' hcur hΔ' => ?_⟩
-                              exact .projType (hwh4 Δ' hcur (hstUsJoin Δ' hΔ')) hwd (hdiKind.trans hkind)
-                                hctorsList ⟨rfl, hlenEq⟩ (hpp4 Δ' hcur hΔ') (hct4 Δ' hcur trivial)
-                                (by rw [htakeEq]; simpa [UScalar.ofNatCore_val_eq] using himEv Δ' hcur hΔ')
-                                (hpfEv Δ' hcur hΔ') (hwh2 Δ' hcur hΔ') hpi2 (hdom2 Δ' hcur hΔ')
-                                (hpg2 Δ' hcur hΔ')
+                              refine ⟨G4, hp14, τ, hv3R, hscτ, huτ, ?_⟩
+                              cases check1 with
+                              | false =>
+                                simp only [Bool.false_eq_true, ↓reduceIte] at hpp4 ⊢
+                                intro Δ' hcur hΔ'
+                                exact .projType (hwh4 Δ' hcur (hstUsJoin Δ' hΔ')) hwd
+                                  (fun hg => by cases hg) (hdiKind.trans hkind)
+                                  hctorsList ⟨rfl, hlenEq⟩ (hpp4 Δ' hcur hΔ') (hct4 Δ' hcur trivial)
+                                  (by rw [htakeEq]; simpa [UScalar.ofNatCore_val_eq] using himEv Δ' hcur hΔ')
+                                  (hpfEv Δ' hcur hΔ') (hwh2 Δ' hcur hΔ') hpi2 (hdom2 Δ' hcur hΔ')
+                                  (hpg2 Δ' hcur hΔ')
+                              | true =>
+                                simp only [↓reduceIte] at hpp4 ⊢
+                                refine ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp14.inv.frame.scopeEntry,
+                                  fun Δ' hcur _ _ hu' _ hΔ' => ?_⟩
+                                have hdiSafe : Δ'.unsafe_ = false → di.Safe := fun huF => by
+                                  have hsu : self1.unsafe_ = false := by
+                                    rw [hp1.inv.frame.unsafe_]; exact hu'.symm.trans huF
+                                  obtain ⟨hu1, hp1_⟩ := hValSafe rfl hsu
+                                  exact ⟨hdiUn.trans hu1, hdiPa.trans hp1_⟩
+                                exact .projType (hwh4 Δ' hcur (hstUsJoin Δ' hΔ')) hwd
+                                  (fun _ => hdiSafe) (hdiKind.trans hkind)
+                                  hctorsList ⟨rfl, hlenEq⟩ (hpp4 Δ' hcur hΔ') (hct4 Δ' hcur trivial)
+                                  (by rw [htakeEq]; simpa [UScalar.ofNatCore_val_eq] using himEv Δ' hcur hΔ')
+                                  (hpfEv Δ' hcur hΔ') (hwh2 Δ' hcur hΔ') hpi2 (hdom2 Δ' hcur hΔ')
+                                  (hpg2 Δ' hcur hΔ')
                         · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
                           exact ⟨G2, hp1.trans hp2, trivial⟩
                       · have hspNe : (UScalar.cast .Usize i4 != params) = true := by simp [hspEq]

@@ -182,12 +182,10 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
     (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
     ∃ inp1, parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧ inp' = { inp1 with t := inp'.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
         nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
         (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
-        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         GenKnownMatch (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) g →
         ∀ (L : LogicalWorld),
           WorldAgreesC (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) g
@@ -201,14 +199,14 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
             (L.E[.nil] ⊢ a' : Ta) → (L.E[.nil] ⊢ b' : Tb) → L.E[.nil] ⊢ a' ≡ b' : Ta) := by
   obtain ⟨inp1, s, ck, ck', hfl, hs, hck, hdef, hout⟩ := is_def_eq_under_zero_frame hn h
   refine ⟨inp1, hfl, by rw [hout], ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 hkm L hL a' b' Ta Tb hdA hpA hdB hpB htA htB
+  intro hok hlw hinst hE hK hNat hkm L hL a' b' Ta Tb hdA hpA hdB hpB htA htB
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   obtain ⟨G', Δ, hinv, -, hWe, -, -, -, -, -, hloc, -⟩ :=
-    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hpin hE hK
-      (worldOf_static _ _ _) hNat hPinD2 hst
+    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hE hK
+      (worldOf_static _ _ _) hNat hst
   rw [hWe] at hinv
-  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hPinD2 hinv hdef
+  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hinv hdef
   have hnl : ∀ lid, G''.locals Δ.context lid = none := fun lid => by
     cases hgl : G''.locals Δ.context lid with
     | none => rfl
@@ -1559,12 +1557,10 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
       bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧
       inp' = { inp1 with t := ck'.en.t } ∧
       (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
-        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
         EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
         nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
         (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
-        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
         a.val < arenaLen inp1.t.scope.nodes → b.val < arenaLen inp1.t.scope.nodes →
         ck1.en.env = inp1.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
         ArenaExtends inp1.t.scope.nodes ck1.en.t.scope.nodes ∧ ArenaExtends inp1.t.u.levels ck1.en.t.u.levels ∧
@@ -1586,7 +1582,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
             L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
   obtain ⟨inp1, s, ck, ck1, ls, bs, ra, rb, ck', hfl, hs, hck, hrun, hbs, hdef, hout⟩ := is_def_eq_under_frame h
   refine ⟨inp1, s, ck, ck1, ck', ls, bs, ra, rb, hfl, hs, hck, hrun, hbs, hdef, hout, ?_⟩
-  intro hok hlw hinst hpin hE hK hNat hPinD2 hlta hltb
+  intro hok hlw hinst hE hK hNat hlta hltb
   cases hrun with
   | @cons _ _ _ _ _ _ q1 c1 ls1 bodyA r1 t1 bs1 _ _ _ hsA hsubA hpushA hqA hrun2 =>
   cases hrun2 with
@@ -1602,8 +1598,8 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
     (env := inp1.env) hs).1
   obtain ⟨G', Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, hmeta, -⟩ :=
-    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hpin hE hK
-      (worldOf_static _ _ _) hNat hPinD2 hst
+    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hE hK
+      (worldOf_static _ _ _) hNat hst
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlta)
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [hckt]; exact hltb)
   have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
@@ -1625,7 +1621,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
     ho2 hm2 (by rw [hc2]; simpa [alloc.vec.Vec.deref] using hneA) htbB
     (by simpa [alloc.vec.Vec.deref] using hfsA.imp (fun _ _ h => RawTermDenotes.mono hx12 h)) hsubB
   obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ :=
-    checker_defeq_true _ hpSB.outer.pinD2 hpSB.inv hdef
+    checker_defeq_true _ hpSB.inv hdef
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hlocs1, hxs, hob⟩ :=
     openSteps_first hF hsA hinv ho hmeta hta hnil hne0 rfl
   have hpAll : QuotePost rows G' Δ ck.en { c2.en with t := t2 } G' :=

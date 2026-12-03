@@ -51,8 +51,7 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      metadata row replacement to `StoreInv W' Ghost.init out.checks out.env`.
    - `inductive_add_typed_generate_inner`: chains `add_typed_block_ok` → `check_block_generated_ok`
      → `generate_inner_ok` → `recursor_declarations_ok` directly on `inductive.add_typed`,
-     exporting every defining equation outside its guards (`nst1.mapping.val = []`, `hpin2`,
-     `hpin7`) and full `out` physical invariants.
+     exporting every defining equation and full `out` physical invariants on the non-nested branch.
    - `inductive_generate_inner_to_metalean` and `inductive_add_typed_metalean_sound`: couple
      `W₀ = staticWorld input.t input.env synthetic.Context.LIVE kn` and
      `W₁ = staticWorld out.t out.env synthetic.Context.LIVE knOut` directly to `input`, `out`,
@@ -68,19 +67,6 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      to the Phase-1 telescopes, `hord..htgt` block fields, `IndRowBind`, post-telescope
      `CtorRowBind`, `RecrRowBind`/`PrimaryRuleIotaOblig`, `hSingleSub`, and `BindingTable`
      extension/support side conditions.
-
-### Pin `9f5a5d8b4d` Coverage Note
-On pin `9f5a5d8b4d`, `Checker::local` allocates `Node::Free` into shared `Terms`, so the
-arena-wide zero-free metadata pins `hpin2` (for `np ≠ 0`, whereas `np = 0` reduces `hpin2` to the
-arena-wide zero-free metadata pin on `input1`) and `hpin7` (after phases 1–3 open
-parameters/indices/fields) are kept as explicit isolated guards pending the re-pin `View::has_free`
-cleanup, alongside the outer framing hypotheses (`hF`, `hNP`, `hRA`, `hbv`, `hEH`, `hauth`, `hccr`,
-`hNR`). Separately, the pinned `aeneas-pp` model of `Vec.insert` checks `i < len` instead of
-`i ≤ len`, causing `recps.insert(0, n)` to return `fail arrayOutOfBounds` on 0-universe-param
-`b = false` blocks (e.g. `Nat`, `Bool`), so `inductive.add_typed … = ok` is unsatisfiable on those
-blocks until the `aeneas-pp` fix. The exported defining equations and invariants of `inds`, `ctors`,
-`recnames`, `nst1`, `inp2`, `ck1`, `ck3`, `ck5`, `b`, `t7`, `ck7`, `ck8`, `recps`, `kLike`, `elim`,
-`selfRec`, `decls`, `dsMeta`, and `out` appear directly in the conclusion outside subsequent guards.
 -/
 
 set_option autoImplicit false
@@ -1864,7 +1850,7 @@ non-nested generation reaches every certificate `generate_inner_ok` and `recurso
 and the caller's tail `Tail` of the run's output, which the caller derives from the generation output's
 physical invariants. -/
 theorem inductive_generate_inner_of_front
-    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hEH : ExposeHeadPreservesHpin)
+    (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input input1 input3 out4 : parse.Input} {kn : nbe.Known}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
@@ -1887,13 +1873,10 @@ theorem inductive_generate_inner_of_front
     (hst3 : StoreInvAt input1.t input3.env kn input1.checks)
     (hgn : inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4))
-    (hnt3 : NameTablesOK input3.env) (hp3 : PinD2At input1.t input3.env kn)
+    (hnt3 : NameTablesOK input3.env)
     (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
     (hfs : ∀ i ∈ inds.val, DeclFacts input1.t input1.env i.d)
     (hcfs : ∀ c ∈ ctors.val, (DeclFacts input1.t input1.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false)
-    (hstr : ∀ n, kn.string = some n →
-      (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-      (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false))
     (hTail : ∀ (ds : List env.Decl) (ck5 : check.Checker) (names : alloc.vec.Vec U32),
       StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels → InstOK out4.t →
       res.val < arenaLen out4.t.u.levels →
@@ -1921,8 +1904,7 @@ theorem inductive_generate_inner_of_front
         inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
           Result.ok (.Ok nst, inp1') ∧
         inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2_0)) ∧
-      -- Non-nested branch (`nst1.mapping.val = []`): defining equations of `inp2` and `generate_inner`
-      -- are exported strictly BEFORE the `hpin2` guard:
+      -- Non-nested branch (`nst1.mapping.val = []`):
       (nst1.mapping.val = [] →
         ∃ (inp2 out4 : parse.Input) (decls : alloc.vec.Vec env.Decl)
           (recursive reflexive : Bool) (nested : Usize) (res : U32) (ils : alloc.vec.Vec U32),
@@ -1944,15 +1926,11 @@ theorem inductive_generate_inner_of_front
         EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
         nbe.Known.new inp2.env synthetic.Context.LIVE = Result.ok kn ∧
         StoreInvAt inp2.t inp2.env kn inp2.checks ∧
-        NameTablesOK inp2.env ∧ PinD2At inp2.t inp2.env kn ∧
-        (i0.params = 0#usize →
-          (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input1.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
+        NameTablesOK inp2.env ∧
         (∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
           ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) ∧
-        -- Phase 1–3 certificates (guarded by `hpin2`; defining equations of `t7` exported BEFORE `hpin7`):
-        ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∃ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
+        -- Phase 1–3 certificates:
+        (∃ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
             (pqs : List (U32 × RawTerm)) (names levels : alloc.vec.Vec U32) (ds : List env.Decl)
             (ck3 : check.Checker) (G3 : Ghost) (Δ3 : Ctx)
             (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
@@ -2029,9 +2007,8 @@ theorem inductive_generate_inner_of_front
                 i0.d.unsafe_ ck3.en.locals ck3.en.local_binders = Result.ok ck4 ∧
               inductive.eliminates_only_into_prop ck4 inds.slice ctors.slice (alloc.vec.Vec.deref params) res =
                 Result.ok (.Ok b, ck5)) ∧
-            -- Phase 4–5 recursors & metadata (guarded by `hpin7`):
-            ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
-              ∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32)
+            -- Phase 4–5 recursors & metadata:
+            (∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32)
                 (kLike : Bool) (elim : U32) (selfRec : inductive.Recursors)
                 (Pv Mv Miv : List (U32 × RawTerm))
                 (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
@@ -2064,10 +2041,10 @@ theorem inductive_generate_inner_of_front
   obtain ⟨nst, nst1, inp1', inp2, hNstNew, hNstRc, hNstFlat⟩ := generate_nested_flat hgn
   refine ⟨nst1, ⟨nst, inp1', inp2, hNstNew, hNstRc⟩, fun hnstNil => ?_⟩
   obtain ⟨hnest0, hgen⟩ := hNstFlat hnstNil
-  obtain ⟨hpin2Fn, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hst2⟩ :=
+  obtain ⟨hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hst2⟩ :=
     hNP rows input3 inp1' inp2 _ _ nst nst1 kn (by rw [ht3]; exact hok1) (by rw [ht3]; exact hlw1)
       (by rw [ht3]; exact hinst1) (by rw [ht3]; exact hE3) hK3 (by rw [ht3, hck3]; exact hst3)
-      (by rw [ht3]; exact hp3) hNstNew hNstRc hnstNil
+      hNstNew hNstRc hnstNil
   have hEnv2 : inp2.env = input3.env := by rw [hinp2]
   rw [ht3] at hxN2 hxL2
   have hE2 : EnvOK inp2.t inp2.env synthetic.Context.LIVE rows := by
@@ -2075,13 +2052,6 @@ theorem inductive_generate_inner_of_front
   have hK2 : nbe.Known.new inp2.env synthetic.Context.LIVE = Result.ok kn := by rw [hEnv2]; exact hK3
   have hst2' : StoreInvAt inp2.t inp2.env kn inp2.checks := by rw [hEnv2]; exact hst2
   have hnt2 : NameTablesOK inp2.env := by rw [hEnv2]; exact hnt3
-  have hpinA2 : PinD2At inp2.t inp2.env kn := by
-    rw [hEnv2]
-    exact hp3.terms_grow hF hok1 hlw1 hE3 (hE3.grow hxN2 hlw1.mem hlw2.mem hxL2) hxN2 hxL2
-  have hPin0 : i0.params = 0#usize →
-      (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input1.t.scope.«meta» k = some m → m.free.val = 0) →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0 :=
-    fun hnp0 hpinI => hpin2Fn ⟨i0, by simpa [vec_deref_val] using hi0, hnp0⟩ (by rw [ht3]; exact hpinI)
   have hrecBnd : ∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
       ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts := by
     rw [hEnv2]; exact hrecR
@@ -2093,11 +2063,7 @@ theorem inductive_generate_inner_of_front
     rwa [hEqNm] at hxNm3
   refine ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils,
     hnest0, hgn, ⟨nst, inp1', hNstNew, hNstRc⟩, hgen, hEnv2, hxN12, hxL12, hxNm12, hok2, hlw2, hinst2, hE2, hK2, hst2', hnt2,
-    hpinA2, hPin0, hrecBnd, fun hpin2 => ?_⟩
-  have hstr2 : ∀ n, kn.string = some n →
-      (∀ i ∈ inds.slice.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-      (∀ c ∈ ctors.slice.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false) :=
-    hstr
+    hrecBnd, ?_⟩
   have hxNm2 : ArenaExtends input1.env.names inp2.env.names := by rw [hEnv2]; exact hxNm3
   have hcellLt : ∀ {e : U32} {raw : RawTerm}, RawTermDenotes (arenaCell input1.t.scope.nodes) e raw →
       e.val < arenaLen inp2.t.scope.nodes := fun {e} {raw} hraw => by
@@ -2119,9 +2085,6 @@ theorem inductive_generate_inner_of_front
     hW2 en2 rfl rfl rfl rfl
   obtain ⟨G2, hst2''⟩ := hst2' en2 rfl rfl rfl rfl
   rw [hEqW2] at hst2''
-  have hPin2' : PinD2StringFallback (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) := by
-    have hp := hpinA2 en2 rfl rfl rfl rfl
-    rwa [hEqW2] at hp
   have hEqDeref : ∀ {α : Type} (v : alloc.vec.Vec α), alloc.vec.Vec.deref v = v.slice :=
     fun v => Slice.ext _ _ (Slice.from_val v.val v.property)
   have hrlen2 : inds.slice.val.length ≤ recnames.slice.val.length := by
@@ -2131,8 +2094,7 @@ theorem inductive_generate_inner_of_front
     ck5, G5, Δ5, b, t7, hi0', hinv1, hX1, hE_ck1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, hCleanRaw1, hgI1, hrun1,
     hplen1, _, hCtorsFilt, hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
     hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, hPhase45⟩ :=
-    generate_inner_ok hF hEH hauth hccr hNR hok2 hlw2 hinst2 hpin2 hE2 hK2 hW2 hPin2' hst2'' hnt2
-      hstr2
+    generate_inner_ok hF hauth hccr hNR hok2 hlw2 hinst2 hE2 hK2 hW2 hst2'' hnt2
       (fun i hi => (hindF2 i hi).1)
       (fun c hc => (hctorF2 c hc).1)
       (fun i hi => (hindF2 i hi).2)
@@ -2200,10 +2162,10 @@ theorem inductive_generate_inner_of_front
     hinv1, hX1, hE_ck1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, hClean1, hNoFree1, hgI1, hrun1, hplen1, hCtorsFilt, hds1,
     hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
     hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5,
-    ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, fun hpin7 => ?_⟩
+    ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, ?_⟩
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, hinv7, ho7, hmeta7, hX7, hck7t, hCk7Prov, _, htys7, hcls7, ⟨crs, hcrs⟩,
     hlen7, hrd, hkEq, hbt, hbf, hOut4⟩ :=
-    hPhase45 hpin7
+    hPhase45
   have hshEq : (alloc.vec.Vec.deref shapes).val = shapes.val := Slice.from_val shapes.val shapes.property
   obtain ⟨_, selfRec, i0R, Pv, _, Is, _, _, ms, _, _, Miv, Rs,
     _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, _, _, hDeclOut, _⟩ :=
@@ -2261,17 +2223,10 @@ theorem inductive_generate_inner_of_front
 /-- **Outer-Refinement Composition (`add_typed` → `check_block` → `generate_inner` →
 `recursor_declarations_ok`):** chains `add_typed_block_ok`, `check_block_generated_ok`,
 `generate_inner_ok`, `recursor_declarations_ok`, and `storeInv_of_meta_replace` directly on any
-accepted `inductive.add_typed` run for a safe inductive block (subject to the pin `9f5a5d8b4d`
-`aeneas-pp` `Vec.insert` limitation noted above for 0-universe-param `b = false` blocks).
-
-The exported defining equations and invariants (`check_block`, `IndFromBlock`, `CtorFromBlock`,
-`np = 0` pin reduction to `input1`, `nested = 0 ∧ generate_inner = ok`, `t7.scope = ck5.en.t.scope
-∧ ArenaExtends ck5.en.t.u.levels t7.u.levels`, `recursor_declarations_ok` / `DeclOut`, `MetaRow`,
-and full `out` physical invariants including `StoreInv` on `out.checks`/`out.env`) are placed
-outside the subsequent guard implications (`nst1.mapping.val = []`, `hpin2`, `hpin7`). -/
+accepted `inductive.add_typed` run for a safe inductive block. -/
 theorem inductive_add_typed_generate_inner
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
-    (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
+    (hbv : BuiltinsValidateFrame) (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn : nbe.Known}
@@ -2282,13 +2237,8 @@ theorem inductive_add_typed_generate_inner
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks)
     (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn)
     (hSafeBlock : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
       (∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false))
-    (hStrBlock : ∀ n, kn.string = some n →
-      (∀ tyb ∈ block.types.val, tyb.signature.name = n → tyb.signature.params.val = []) ∧
-      (∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.signature.name = n →
-        cb.signature.params.val = []))
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (input1 input3 : parse.Input)
@@ -2324,8 +2274,7 @@ theorem inductive_add_typed_generate_inner
         inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
           Result.ok (.Ok nst, inp1') ∧
         inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2_0)) ∧
-      -- Non-nested branch (`nst1.mapping.val = []`): defining equations of `inp2` and `generate_inner`
-      -- are exported strictly BEFORE the `hpin2` guard:
+      -- Non-nested branch (`nst1.mapping.val = []`):
       (nst1.mapping.val = [] →
         ∃ (inp2 out4 : parse.Input) (decls : alloc.vec.Vec env.Decl)
           (recursive reflexive : Bool) (nested : Usize) (res : U32) (ils : alloc.vec.Vec U32),
@@ -2347,15 +2296,11 @@ theorem inductive_add_typed_generate_inner
         EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
         nbe.Known.new inp2.env synthetic.Context.LIVE = Result.ok kn ∧
         StoreInvAt inp2.t inp2.env kn inp2.checks ∧
-        NameTablesOK inp2.env ∧ PinD2At inp2.t inp2.env kn ∧
-        (i0.params = 0#usize →
-          (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input1.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
+        NameTablesOK inp2.env ∧
         (∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
           ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) ∧
-        -- Phase 1–3 certificates (guarded by `hpin2`; defining equations of `t7` exported BEFORE `hpin7`):
-        ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∃ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
+        -- Phase 1–3 certificates:
+        (∃ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
             (pqs : List (U32 × RawTerm)) (names levels : alloc.vec.Vec U32) (ds : List env.Decl)
             (ck3 : check.Checker) (G3 : Ghost) (Δ3 : Ctx)
             (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
@@ -2432,9 +2377,8 @@ theorem inductive_add_typed_generate_inner
                 i0.d.unsafe_ ck3.en.locals ck3.en.local_binders = Result.ok ck4 ∧
               inductive.eliminates_only_into_prop ck4 inds.slice ctors.slice (alloc.vec.Vec.deref params) res =
                 Result.ok (.Ok b, ck5)) ∧
-            -- Phase 4–5 recursors & metadata (guarded by `hpin7`):
-            ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
-              ∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32)
+            -- Phase 4–5 recursors & metadata:
+            (∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32)
                 (kLike : Bool) (elim : U32) (selfRec : inductive.Recursors)
                 (Pv Mv Miv : List (U32 × RawTerm))
                 (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
@@ -2488,12 +2432,12 @@ theorem inductive_add_typed_generate_inner
                         ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                           d.unsafe_ = false ∧ d.«partial» = false))))) := by
   obtain ⟨inds, ctors, header, input1, hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1,
-    hok1, hlw1, hinst1, hE1, hK1, hst1, hnt1, hpinA1⟩ :=
-    add_typed_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI hpinA h
+    hok1, hlw1, hinst1, hE1, hK1, hst1, hnt1⟩ :=
+    add_typed_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI h
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0,
     hi0, hcI, hcC, hNodup, hTaken, hIndUnif, hCtorUnif, hrecLen, hRecTaken, ht3, hck3, hxNm3,
-    hE3, hK3, hst3, hgn, hrrn, hnt3, hp3, hrecR, hMeta⟩ :=
-    check_block_front_generated hRA hbv hok1 hlw1 hE1 hK1 hst1 hnt1 hpinA1 hnp hcb
+    hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hMeta⟩ :=
+    check_block_front_generated hRA hbv hok1 hlw1 hE1 hK1 hst1 hnt1 hnp hcb
   have hev1 : input1.env = input.env := by rw [hinp1]
   have hfs : ∀ i ∈ inds.val, DeclFacts input1.t input1.env i.d := fun i hi => by
     obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i hi
@@ -2509,21 +2453,7 @@ theorem inductive_add_typed_generate_inner
     refine ⟨⟨⟨hcC c hc, fun _ _ _ => ⟨huns0, hpart'⟩, arenaCell_some_lt hnt1.1 hxn⟩, ?_⟩, huns0⟩
     rw [hfl]
     exact Nat.le_of_lt cb.fields.hBounds
-  have hstr : ∀ n, kn.string = some n →
-      (∀ i ∈ inds.val, i.d.name = n → i.d.params.val = [] ∧ i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
-      (∀ c ∈ ctors.val, c.d.name = n → c.d.params.val = [] ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false) := by
-    intro n hn
-    obtain ⟨hSI, hSC⟩ := hStrBlock n hn
-    refine ⟨fun i hi hnm => ?_, fun c hc hnm => ?_⟩
-    · obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i hi
-      obtain ⟨hnm', hps', _, _, huns', hpart', _, _, _, _⟩ := hif
-      exact ⟨by rw [hps']; exact hSI tyb htyb (hnm'.symm.trans hnm),
-        huns'.trans (hSafeBlock.1 tyb htyb), hpart'⟩
-    · obtain ⟨tyb, htyb, cb, hcb', hcf, _, _, _⟩ := hctorsB c hc
-      obtain ⟨hnm', hps', _, _, huns', hpart', _, _, _, _⟩ := hcf
-      exact ⟨by rw [hps']; exact hSC tyb htyb cb hcb' (hnm'.symm.trans hnm),
-        huns'.trans (hSafeBlock.2 tyb htyb cb hcb'), hpart'⟩
-  obtain ⟨nst1, hN, hrest⟩ := inductive_generate_inner_of_front hF hNP hEH hauth hccr hNR
+  obtain ⟨nst1, hN, hrest⟩ := inductive_generate_inner_of_front hF hNP hauth hccr hNR
     (fun out4 decls recursive reflexive res ils ds ck5 _ =>
       (∃ dsMeta,
                     let rows4 := decls.val.foldl
@@ -2549,8 +2479,8 @@ theorem inductive_add_typed_generate_inner
                       ∃ d, rowsFinal n = some d ∧
                         ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                           d.unsafe_ = false ∧ d.«partial» = false)))
-    hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hp3 hrecR
-    hfs hcfs hstr
+    hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hrecR
+    hfs hcfs
     (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec _ _ _ _ hindF4 hE4
       hnest0 => by
       obtain ⟨dsMeta, hMetaRows, hckOut, hnmOut, _, _, _, hntOut, hokOut, hlwOut, hinstOut,
@@ -3780,7 +3710,7 @@ The exported defining equations and invariants of `inds`, `ctors`, `header`, `in
    `RecrRowBind`, `hSingleSub`, and `BindingTable`/builtin/projection side conditions). -/
 theorem inductive_add_typed_metalean_sound
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
-    (hbv : BuiltinsValidateFrame) (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMono)
+    (hbv : BuiltinsValidateFrame) (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock}
     {kn knOut : nbe.Known}
@@ -3791,13 +3721,8 @@ theorem inductive_add_typed_metalean_sound
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks)
     (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn)
     (hSafeBlock : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
       (∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false))
-    (hStrBlock : ∀ n, kn.string = some n →
-      (∀ tyb ∈ block.types.val, tyb.signature.name = n → tyb.signature.params.val = []) ∧
-      (∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.signature.name = n →
-        cb.signature.params.val = []))
     (h : inductive.add_typed input block = Result.ok (.Ok (), out))
     (hKOut : nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut)
     {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
@@ -3858,14 +3783,10 @@ theorem inductive_add_typed_metalean_sound
         EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
         nbe.Known.new inp2.env synthetic.Context.LIVE = Result.ok kn ∧
         StoreInvAt inp2.t inp2.env kn inp2.checks ∧
-        NameTablesOK inp2.env ∧ PinD2At inp2.t inp2.env kn ∧
-        (i0.params = 0#usize →
-          (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input1.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
+        NameTablesOK inp2.env ∧
         (∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
           ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) ∧
-        ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∃ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
+        (∃ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
             (pqs : List (U32 × RawTerm)) (names levels : alloc.vec.Vec U32) (ds : List env.Decl)
             (ck3 : check.Checker) (G3 : Ghost) (Δ3 : Ctx)
             (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
@@ -3942,8 +3863,7 @@ theorem inductive_add_typed_metalean_sound
                 i0.d.unsafe_ ck3.en.locals ck3.en.local_binders = Result.ok ck4 ∧
               inductive.eliminates_only_into_prop ck4 inds.slice ctors.slice (alloc.vec.Vec.deref params) res =
                 Result.ok (.Ok b, ck5)) ∧
-            ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
-              ∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32)
+            (∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32)
                 (kLike : Bool) (elim : U32) (selfRec : inductive.Recursors)
                 (Pv Mv Miv : List (U32 × RawTerm))
                 (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
@@ -4214,8 +4134,8 @@ theorem inductive_add_typed_metalean_sound
   obtain ⟨inds, ctors, header, input1, input3, recnames, nst1, i0, hcb, hindsB, hctorsB, hnames,
     hnp, hinp1, hxN1, hxL1, hi0, hcI, hcC, hNodup, hTaken, hIndUnif, hCtorUnif, hrecLen, hRecTaken,
     ht3, hck3, hxNm3, hE3, hK3, hrrn, hNstProv, hNN⟩ :=
-    inductive_add_typed_generate_inner hF hNP hRA hbv hEH hauth hccr hNR
-      hokI hlwI hinstI hEI hKI hstI hntI hpinA hSafeBlock hStrBlock h
+    inductive_add_typed_generate_inner hF hNP hRA hbv hauth hccr hNR
+      hokI hlwI hinstI hEI hKI hstI hntI hSafeBlock h
   have hi0Unif := hIndUnif i0 (List.mem_of_getElem? hi0)
   have hi0Safe : i0.d.unsafe_ = false := by
     obtain ⟨tyb, htyb, hif, _, _⟩ := hindsB i0 (List.mem_of_getElem? hi0)
@@ -4232,21 +4152,21 @@ theorem inductive_add_typed_metalean_sound
     hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hi0, hcI, hcC, hNodup, hTaken,
     hIndUnif, hCtorUnif, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hrrn, hNstProv, fun hnstNil => ?_⟩
   obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils,
-    hnest0, hgn, hNstProv2, hgen, hEnv2, hxN12, hxL12, hxNm12, hok2, hlw2, hinst2, hE2, hK2, hst2, hnt2, hpinA2,
-    hPin0, hrecBnd, hPhase13⟩ := hNN hnstNil
+    hnest0, hgn, hNstProv2, hgen, hEnv2, hxN12, hxL12, hxNm12, hok2, hlw2, hinst2, hE2, hK2, hst2, hnt2,
+    hrecBnd, hPhase13⟩ := hNN hnstNil
   refine ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils,
-    hnest0, hgn, hNstProv2, hgen, hEnv2, hxN12, hxL12, hxNm12, hok2, hlw2, hinst2, hE2, hK2, hst2, hnt2, hpinA2,
-    hPin0, hrecBnd, fun hpin2 => ?_⟩
+    hnest0, hgn, hNstProv2, hgen, hEnv2, hxN12, hxL12, hxNm12, hok2, hlw2, hinst2, hE2, hK2, hst2, hnt2,
+    hrecBnd, ?_⟩
   obtain ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7,
     hinv1, hX1, hE_ck1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, hClean1, hNoFree1, hgI1, hrun1, hplen1, hCtorsFilt,
     hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
-    hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, hPhase45⟩ := hPhase13 hpin2
+    hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, hPhase45⟩ := hPhase13
   refine ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7,
     hinv1, hX1, hE_ck1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, hClean1, hNoFree1, hgI1, hrun1, hplen1, hCtorsFilt,
     hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
-    hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, fun hpin7 => ?_⟩
+    hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, ?_⟩
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45 hpin7
+    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsMeta, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,

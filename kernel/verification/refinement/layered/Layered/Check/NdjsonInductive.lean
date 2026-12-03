@@ -308,7 +308,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn) (hT : IngestTablesOK input) (hV : VisibleOK input)
+    (hT : IngestTablesOK input) (hV : VisibleOK input)
     (h : inductive.add input v = ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 : parse.Input),
@@ -324,7 +324,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
       EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input1.env synthetic.Context.LIVE = ok kn ∧
       StoreInvAt input1.t input1.env kn input1.checks ∧ NameTablesOK input1.env ∧
-      PinD2At input1.t input1.env kn ∧ IngestTablesOK input1 ∧ VisibleOK input1 := by
+      IngestTablesOK input1 ∧ VisibleOK input1 := by
   obtain ⟨inds, -, ctors, header, recs, input1, hI, hC, hR, hbh, -, hcb⟩ := add_export_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
@@ -341,7 +341,7 @@ theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option 
     fun r hr => ⟨by obtain ⟨_, _, hb⟩ := hR r hr; exact (base_decl_ok hb).2.1, (hR r hr).params_nodup⟩,
     by simpa [vec_deref_val] using hnames, ?_, hinp1, hsc, hxN, hxL, hok1, hlw1, hinst1, by rw [hev]; exact hE1,
     by rw [hev]; exact hKI, by rw [hev, hck]; exact hstI.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hnt1,
-    by rw [hev]; exact hpinA.terms_grow hF hokI hlwI hEI hE1 hxN hxL, hT1, hV1⟩
+    hT1, hV1⟩
   · rw [hev]
     exact ((hI i hi).1.declFacts hT hV hntI hu).grow hxN hntI.1 hntI.1 (ArenaExtends.refl _)
   · rw [hnp]

@@ -451,33 +451,6 @@ def StoreInvAt (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe
   ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = synthetic.Context.LIVE → en.known = kn →
     ∃ G, StoreInv (engineWorld en) G s ev
 
-/-- Every live engine over the terms `t`, the environment `ev` and the known names `kn` has a world in
-which a known `String` constant is a safe row without universe parameters. -/
-def PinD2At (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) : Prop :=
-  ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = synthetic.Context.LIVE → en.known = kn →
-    PinD2StringFallback (engineWorld en)
-
-/-- The string fallback pin reads the environment only through its declarations. -/
-theorem PinD2At.env_congr {t : term.Terms} {ev ev' : env.Environment} {kn : nbe.Known} (h : PinD2At t ev kn)
-    (hc : ev'.checking_cache = ev.checking_cache) (hd : ev'.decls = ev.decls) (hn : ev'.names = ev.names) :
-    PinD2At t ev' kn := by
-  intro en ht hev hctx hkn
-  have hfun : nbe.View.decl (engineView en) = nbe.View.decl (engineView { en with env := ev }) :=
-    funext fun m => view_decl_congr (vw := engineView { en with env := ev }) (vw' := engineView en)
-      (by simp only [engineView, hev, hc]) (by simp only [engineView, hev, hd]) (by simp only [engineView, hev, hn]) m
-  have hdec : (engineWorld en).decl = (engineWorld { en with env := ev }).decl := by
-    simp only [engineWorld]
-    rw [hfun]
-  have h0 := h { en with env := ev } ht rfl hctx hkn
-  intro n hK
-  have hK' : (engineWorld { en with env := ev }).Known (engineWorld { en with env := ev }).known.string n := by
-    obtain ⟨h1, h2⟩ := hK
-    exact ⟨h1, by rw [← hdec]; exact h2⟩
-  obtain ⟨d, hd', hrest⟩ := h0 n hK'
-  exact ⟨d, by rw [hdec]; exact hd', hrest⟩
-
-#print axioms PinD2At.env_congr
-
 /-- The nested pass of `generate_nested` on a block it finds no nested occurrence in
 (`inductive.rs:2120-2170`): `Nested::new` opens the block's parameters in a checker over the input and
 `replace_ctors` rebuilds the constructors' types, so only the terms, which grow and keep their
@@ -488,12 +461,9 @@ def NestedPassFrame : Prop :=
     (ctors : Slice inductive.Ctor) (nst nst1 : inductive.Nested) (kn : nbe.Known),
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     EnvOK inp.t inp.env synthetic.Context.LIVE rows → nbe.Known.new inp.env synthetic.Context.LIVE = ok kn →
-    StoreInvAt inp.t inp.env kn inp.checks → PinD2At inp.t inp.env kn →
+    StoreInvAt inp.t inp.env kn inp.checks →
     inductive.Nested.new inp inds ctors = ok (.Ok nst, inp1) →
     inductive.Nested.replace_ctors nst inp1 = ok (.Ok (), nst1, inp2) → nst1.mapping.val = [] →
-    ((∃ i0, inds.val[0]? = some i0 ∧ i0.params = 0#usize) →
-      (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0) →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
     inp2 = { inp with t := inp2.t, checks := inp2.checks } ∧
       ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
       StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
@@ -622,20 +592,6 @@ theorem recursor_names_world (hRN : RecursorNamesFrame) {rows : U32 → Option e
       rw [ht, hev, hctx]
       exact hauth _ _ _ _ n hok hlw hE hE' (ArenaExtends.refl _) (ArenaExtends.refl _) (fun _ _ h => h) ha)
 
-/-- The string fallback pin carries across the interning of the recursor names, which declares nothing. -/
-theorem PinD2At.recursor_names (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
-    {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = ok (recnames, inp'))
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hp : PinD2At inp.t inp.env kn) :
-    PinD2At inp.t inp'.env kn := by
-  intro en ht hev hctx hkn
-  obtain ⟨-, -, -, hE'⟩ := reserved_recursor_names_ok h hE
-  exact PinD2StringFallback.mono_world (recursor_names_world hRN hnt h hok hlw hE ht hev hctx)
-    (hp { en with env := inp.env } ht rfl hctx hkn)
-    (string_rows_worlds (en := { en with env := inp.env }) (en' := en) hE.table (by rw [hev]; exact hE'.table)
-      (fun _ _ _ hd hn => by rw [hd] at hn; cases hn))
-
 /-- The store invariant carries across the interning of the recursor names. -/
 theorem StoreInvAt.recursor_names (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known}
@@ -739,17 +695,6 @@ theorem StoreInvAt.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Optio
   obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn
   exact ⟨G, hG.mono_world (terms_grow_world hF hok hlw hE hE' hxN hxL ht hev hctx)⟩
 
-theorem PinD2At.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
-    {ev : env.Environment} {kn : nbe.Known} (hok : StoreOK t.u.levels t.scope)
-    (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev synthetic.Context.LIVE rows)
-    (hE' : EnvOK t' ev synthetic.Context.LIVE rows) (hxN : ArenaExtends t.scope.nodes t'.scope.nodes)
-    (hxL : ArenaExtends t.u.levels t'.u.levels) (h : PinD2At t ev kn) : PinD2At t' ev kn := by
-  intro en ht hev hctx hkn
-  exact PinD2StringFallback.mono_world (terms_grow_world hF hok hlw hE hE' hxN hxL ht hev hctx)
-    (h { en with t := t } rfl hev hctx hkn)
-    (string_rows_worlds (en := { en with t := t }) (en' := en) (by rw [hev]; exact hE.table)
-      (by rw [hev]; exact hE'.table) (fun _ _ _ hd hn => by rw [hd] at hn; cases hn))
-
 /-- The recursor records a block supplies. -/
 def suppliedRecs : inductive.BlockRecords → List inductive.Rec
   | .Generated => []
@@ -817,7 +762,6 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn)
     (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header recursors = ok (.Ok (), out)) :
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input)
@@ -851,7 +795,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
         (alloc.vec.Vec.deref recnames) recursors = ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
       (∃ input1 : parse.Input, input1.t = input.t ∧ input1.env = input.env ∧ input1.checks = input.checks ∧
         inductive.reserved_recursor_names input1 (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
-      NameTablesOK input3.env ∧ PinD2At input.t input3.env kn ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
+      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       (∀ q, SetMem used q ↔ q ∈ blockNames inds.val ctors.val (suppliedRecs recursors)) ∧
       (recursors = .Generated →
         ∃ (used1 : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -1002,17 +946,12 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
       (by rw [ht1, he1, hc1]; exact hstI)
     rw [ht1, hc1] at this
     exact this
-  have hp3 : PinD2At input.t input3.env kn := by
-    have := PinD2At.recursor_names hRN hnt1 hrrn (by rw [ht1]; exact hokI) (by rw [ht1]; exact hlwI) hE1
-      (by rw [ht1, he1]; exact hpinA)
-    rw [ht1] at this
-    exact this
   rw [vec_deref_val] at hlenR
   rw [he1] at hnx3
   rw [ht1] at hE3
   refine ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i, used,
     hi0, hcI, hcC, fun rc hrc => ?_, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn,
-    ⟨input1, ht1, he1, hc1, hrrn⟩, hnt3, hp3, hrecR, hused, fun hG => ?_, fun recs hE => ?_,
+    ⟨input1, ht1, he1, hc1, hrrn⟩, hnt3, hrecR, hused, fun hG => ?_, fun recs hE => ?_,
     by rw [hinp3]; exact hd1⟩
   · cases recursors with
     | Generated => cases hrc
@@ -1106,7 +1045,6 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn)
     (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input)
@@ -1135,7 +1073,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
         (alloc.vec.Vec.deref recnames) .Generated = ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
       (∃ input1 : parse.Input, input1.t = input.t ∧ input1.env = input.env ∧ input1.checks = input.checks ∧
         inductive.reserved_recursor_names input1 (alloc.vec.Vec.deref header.names) = ok (recnames, input3)) ∧
-      NameTablesOK input3.env ∧ PinD2At input.t input3.env kn ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
+      NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
         InstOK out4.t → EnvOK out4.t out4.env synthetic.Context.LIVE R →
         res.val < arenaLen out4.t.u.levels → (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
@@ -1151,11 +1089,11 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
-    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hrrn, hnt3, hp3, hrecR, hused, hG, -, -⟩ :=
-    check_block_front hRA hokI hlwI hEI hKI hstI hntI hpinA hnp h
+    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, hG, -, -⟩ :=
+    check_block_front hRA hokI hlwI hEI hKI hstI hntI hnp h
   obtain ⟨used1, input5, hu1, hinst, hval⟩ := hG rfl
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,
-    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hrrn, hnt3, hp3, hrecR,
+    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR,
     fun R hokR hlwR hinstR hER hres' hfsR => ?_⟩
   obtain ⟨ds, hds, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hsafe⟩ :=
     block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres' hfsR
@@ -1171,7 +1109,7 @@ constants and the store invariant. When the nested pass finds no nested occurren
 `generate_inner`'s run on the input the pass leaves, which satisfies the invariants `generate_inner_ok`
 reads; and once that run's output satisfies the environment invariant over some rows, the metadata rows
 replacing the formers' keep it. -/
-theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (hbv : BuiltinsValidateFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {inds : alloc.vec.Vec inductive.Ind}
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
@@ -1179,7 +1117,6 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = ok kn)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
-    (hpinA : PinD2At input.t input.env kn)
     (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
@@ -1212,10 +1149,7 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
         StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
         EnvOK inp2.t inp2.env synthetic.Context.LIVE rows ∧
         nbe.Known.new inp2.env synthetic.Context.LIVE = ok kn ∧ StoreInvAt inp2.t inp2.env kn inp2.checks ∧
-        NameTablesOK inp2.env ∧ PinD2At inp2.t inp2.env kn ∧
-        (i0.params = 0#usize →
-          (∀ (k : Nat) (m : scope_backend.Meta), arenaCell input.t.scope.«meta» k = some m → m.free.val = 0) →
-          ∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp2.t.scope.«meta» k = some m → m.free.val = 0) ∧
+        NameTablesOK inp2.env ∧
         ∀ rn ∈ recnames.val, rn.val < arenaLen inp2.env.names ∧
           ∀ text, arenaCell inp2.env.names rn.val = some text → text ∉ reservedTexts) ∧
       (∀ R : U32 → Option env.Decl, StoreOK out4.t.u.levels out4.t.scope → LevelArenaWF out4.t.u.levels →
@@ -1233,25 +1167,21 @@ theorem check_block_generated_ok (hF : NativeAuthorizedFrame) (hNP : NestedPassF
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
   obtain ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i,
-    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, -, hnt3, hp3, hrecR,
-    htail⟩ := check_block_front_generated hRA hbv hokI hlwI hEI hKI hstI hntI hpinA hnp h
+    hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, -, hnt3, hrecR,
+    htail⟩ := check_block_front_generated hRA hbv hokI hlwI hEI hKI hstI hntI hnp h
   obtain ⟨nst, nst1, inp1', inp2, hnew, hrc, hflat⟩ := generate_nested_flat hgn
   refine ⟨input3, recnames, nst1, inp2, input4, generated, recursive, reflexive, nested, result, index_levels, i,
     hi0, hcI, hcC, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, fun hmap => ?_, htail⟩
   obtain ⟨hnn, hgi⟩ := hflat hmap
-  obtain ⟨hpin2, hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hst2⟩ :=
+  obtain ⟨hinp2, hxN2, hxL2, hok2, hlw2, hinst2, hst2⟩ :=
     hNP rows input3 inp1' inp2 _ _ nst nst1 kn (by rw [ht3]; exact hokI) (by rw [ht3]; exact hlwI)
       (by rw [ht3]; exact hinstI) (by rw [ht3]; exact hE3) hK3 (by rw [ht3, hc3]; exact hst3)
-      (by rw [ht3]; exact hp3) hnew hrc hmap
+      hnew hrc hmap
   have hev2 : inp2.env = input3.env := by rw [hinp2]
   rw [ht3] at hxN2 hxL2
-  have hp2 := hp3.terms_grow hF hokI hlwI hE3 (hE3.grow hxN2 hlwI.mem hlw2.mem hxL2) hxN2 hxL2
   exact ⟨hnn, hgi, hev2, hxN2, hxL2, hok2, hlw2, hinst2,
     by rw [hev2]; exact hE3.grow hxN2 hlwI.mem hlw2.mem hxL2, by rw [hev2]; exact hK3, by rw [hev2]; exact hst2,
-    by rw [hev2]; exact hnt3,
-    by rw [hev2]; exact hp2,
-    fun hnp hpinI => hpin2 ⟨i, by simpa [vec_deref_val] using hi0, hnp⟩ (by rw [ht3]; exact hpinI),
-    by rw [hev2]; exact hrecR⟩
+    by rw [hev2]; exact hnt3, by rw [hev2]; exact hrecR⟩
 
 #print axioms check_block_generated_ok
 

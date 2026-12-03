@@ -82,7 +82,7 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
           have h' := Result.ok_injective h
           simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
           obtain ⟨rfl, rfl, rfl⟩ := h'
-          obtain ⟨G3, -, -, hp3, hckD, -, -, -⟩ := checker_defeq_true (engineWorld ckB.en) hq0.outer.pinD2 hq0.inv hdq
+          obtain ⟨G3, -, -, hp3, hckD, -, -, -⟩ := checker_defeq_true (engineWorld ckB.en) hq0.inv hdq
           exact ⟨rfl, ((congrArg check.Checker.gadgets hckD).trans rfl).trans hgB, G3, hq0.trans (QuotePost.of_engine hq0.outer hp3), fun heq => absurd heq hne,
             fun _ => ⟨p, Layered.Nbe.slice_index_usize_eq hp, rfl⟩⟩
 
@@ -855,7 +855,7 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
   obtain ⟨⟨r, en⟩, hit, h⟩ := bind_eq_ok h
   unfold nbe.Engine.infer_term at hit
   obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
-  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) ho.pinD2 hinv hroot CEnv.Below.root hrootA hinf
+  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) hinv hroot CEnv.Below.root hrootA hinf
   cases ri with
   | Err _ =>
     obtain ⟨_, rfl⟩ := verdict_err hit
@@ -870,7 +870,7 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
     cases Result.ok_injective h
     unfold nbe.Engine.is_sort_zero at hsz
     obtain ⟨⟨rw, enw⟩, hwh, hsz⟩ := bind_eq_ok hsz
-    obtain ⟨G2, hp2, hwOut⟩ := engine_whnf_sound (engineWorld ck.en) ho.pinD2 hp1.inv hvR (hvSc _ CEnv.Below.root)
+    obtain ⟨G2, hp2, hwOut⟩ := engine_whnf_sound (engineWorld ck.en) hp1.inv hvR (hvSc _ CEnv.Below.root)
       (hvUs Δ heA) hwh
     cases rw with
     | Err _ =>

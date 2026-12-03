@@ -2337,16 +2337,15 @@ theorem sound_spineAppFull {W : World} {g : GenContextC} {Δ : Ctx}
 
 /-! ### 4. Proof-Only End and Signature Telescope Rules (4 rules) -/
 
-theorem sound_fieldsEnd {W : World} {g : GenContextC} {Δ : Ctx} {T P : CVal}
-    (hWhnf : Derives W Δ (.whnf T P))
-    (hNotPi : ¬ IsPi P) :
+theorem sound_fieldsEnd {W : World} {g : GenContextC} {Δ : Ctx} {T : CVal}
+    {cn : Std.U32} {ls : List Lvl} {cls : nbe.Class} {sp : List CVal}
+    (hWhnf : Derives W Δ (.whnf T (.neutral (.const cn ls cls) sp))) :
     SoundnessMotive W g Δ (.fieldsProofs T) := by
   intro _ _ _ _ _ _ _ _ args' _ _ _ _ _ _ hTpis _ _ _
   cases T with
   | pi d σ b =>
     have hPeq := derives_whnf_pi hWhnf
-    subst hPeq
-    exact absurd trivial hNotPi
+    cases hPeq
   | sort _ | nat _ | str _ | neutral _ _ | lam _ _ _ | lamType _ _ _ | unused =>
     cases hTpis
 

@@ -1140,7 +1140,7 @@ theorem sound_ctorProjChecked {W : World} {g : GenContextC} {Δ : Ctx}
     (hget : args[p.val + i]? = some r)
     (_ihVT : SoundnessMotive W g (Δ.rescope ps sc u pa)
       (.vtype .full (.neutral (.const c us .Constructor) args) A))
-    (_ihPT : SoundnessMotive W g Δ
+    (_ihPT : SoundnessMotive W g (Δ.rescope ps sc u pa)
       (.projType .full (.neutral (.const c us .Constructor) args) A n i τ)) :
     SoundnessMotive W g Δ (.project (.neutral (.const c us .Constructor) args) n i r) :=
   sound_ctorProj_core hdecl hkind hlen hget

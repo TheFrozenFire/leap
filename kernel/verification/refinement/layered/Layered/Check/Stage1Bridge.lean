@@ -1074,7 +1074,11 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
     have hfi := hS1.not_new_of_ind_ctor_decl h1 h2 (List.mem_of_getElem? h3) (derives_constType_decl hct)
     exact .proofOnly (by rw [rekindWorld_decl_false hfi]; exact h1) h2 h3
       (by simpa using h4) ih1 (by simpa [RekindMotive, retagForm, retagSpine_take] using ih2) ih3
-  | fieldsEnd _ h2 ih => exact .fieldsEnd ih (fun hp => h2 ((isPi_retag_iff S_new _).mp hp))
+  | fieldsEnd _ h2 ih =>
+    exact .fieldsEnd ih (by
+      rcases h2 with rfl | rfl
+      · dsimp [retagClass]; split <;> simp
+      · exact .inr rfl)
   | fieldsStep _ h2 _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
     exact .fieldsStep ih1 ((isPi_retag_iff S_new _).mpr h2) ih2 ih3
       (retagVal_below S_new _ _ h5) (retagVal_below S_new _ _ h6) ih4 ih5
@@ -1308,7 +1312,7 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
     exact .projPropCheck ⟨d, np, ni, ctors, rec, refl, nst, all, res, idx, u,
       by rw [rekindWorld_decl_false hfn]; exact hd, hk, hlv, hiff⟩ ih
   | @projType Δ g s st n i τ ls cs sargs d params indices ctors rec refl nst all res idx
-      ctor prop T0 T1 T2 P _ h2 h3 h4 h5 _ hct _ _ _ h11 _ _
+      ctor prop T0 T1 T2 P _ h2 hs h3 h4 h5 _ hct _ _ _ h11 _ _
       ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     have hmem : ctor ∈ ctors.val := by rw [h4]; exact List.mem_cons_self ..
     have hfn := hS1.not_new_of_ind_ctor_decl h2 h3 hmem (derives_constType_decl hct)
@@ -1317,7 +1321,7 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
       cases g with
       | full => exact ih2 hfn
       | io => exact ih2
-    exact .projType ih1 (by rw [rekindWorld_decl_false hfn]; exact h2) h3 h4
+    exact .projType ih1 (by rw [rekindWorld_decl_false hfn]; exact h2) hs h3 h4
       ⟨h5.1, by simpa using h5.2⟩ ih2' ih3
       (by simpa [RekindMotive, retagForm, retagSpine_take] using ih4)
       ih5 ih6 ((isPi_retag_iff S_new _).mpr h11) ih7 ih8

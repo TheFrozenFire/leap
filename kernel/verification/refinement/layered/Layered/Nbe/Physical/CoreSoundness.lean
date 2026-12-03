@@ -8,9 +8,8 @@ import Layered.Nbe.Physical.Conv
 # Route L Physical-Half Closure: All 178 `Proof.Core` Components via `Proof.Core.induct`
 
 Closes the simultaneous fixed-point induction over the entire 178-component mutual `Proof.Core`
-block of `kernel/src/nbe.rs` (pin `9f5a5d8b4d`), yielding `CoreContract W Proof.Core.functions`
-under the single explicit Rust-pin fallback hypothesis `PinD2StringFallback W`, plus direct
-specializations to the actual Aeneas-generated `Kernel.nbe.Engine.*` entry points.
+block of `kernel/src/nbe.rs`, yielding `CoreContract W Proof.Core.functions` unconditionally,
+plus direct specializations to the actual Aeneas-generated `Kernel.nbe.Engine.*` entry points.
 
 Note: this module stays strictly inside `Layered.Nbe.Physical` (zero imports of `Metalean` or
 `Layered.Nbe.Sound`).
@@ -23,7 +22,7 @@ open Kernel
 namespace Layered.Nbe.Physical
 
 /-- One-step closure of all 178 components of `Proof.Core.body` under `CoreContract W`. -/
-theorem core_body_step (W : World) (hPinD2 : PinD2StringFallback W)
+theorem core_body_step (W : World)
     (fs : Proof.Core.Functions) (hc : CoreContract W fs) :
     CoreContract W (Proof.Core.body fs) where
   eval := eval_step hc
@@ -114,7 +113,7 @@ theorem core_body_step (W : World) (hPinD2 : PinD2StringFallback W)
   value_type := value_type_step hc
   value_type_c := value_type_closure_step hc
   spine_type := spine_type_step hc
-  string_type := string_type_step hc hPinD2
+  string_type := string_type_step hc
   infer := infer_step hc
   value_sort_level := value_sort_level_step hc
   source_sort_level := source_sort_level_step hc
@@ -207,64 +206,64 @@ theorem core_body_step (W : World) (hPinD2 : PinD2StringFallback W)
 
 /-- **Headline physical-half theorem:** the entire 178-component mutual fixed point
 `Proof.Core.functions` satisfies `CoreContract W`, proved by one simultaneous fixed-point
-induction `Proof.Core.induct` under the single pin fallback hypothesis `PinD2StringFallback W`. -/
-theorem core_fixpoint_contract (W : World) (hPinD2 : PinD2StringFallback W) :
+induction `Proof.Core.induct`. -/
+theorem core_fixpoint_contract (W : World) :
     CoreContract W Proof.Core.functions :=
-  Proof.Core.induct (CoreContract W) (CoreContract_admissible W) (core_body_step W hPinD2)
+  Proof.Core.induct (CoreContract W) (CoreContract_admissible W) (core_body_step W)
 
 /-! ### Direct Specializations to the Generated `Kernel.nbe.Engine` Entry Points -/
 
-theorem engine_eval_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_eval_sound (W : World) :
     EvalFnSpec W nbe.Engine.eval :=
-  Proof.Core.eval.eq_functions ▸ (core_fixpoint_contract W hPinD2).eval
+  Proof.Core.eval.eq_functions ▸ (core_fixpoint_contract W).eval
 
-theorem engine_whnf_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_whnf_sound (W : World) :
     WhnfSpec W nbe.Engine.whnf :=
-  Proof.Core.whnf.eq_functions ▸ (core_fixpoint_contract W hPinD2).whnf
+  Proof.Core.whnf.eq_functions ▸ (core_fixpoint_contract W).whnf
 
-theorem engine_infer_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_infer_sound (W : World) :
     InferSpec W nbe.Engine.infer :=
-  Proof.Core.infer.eq_functions ▸ (core_fixpoint_contract W hPinD2).infer
+  Proof.Core.infer.eq_functions ▸ (core_fixpoint_contract W).infer
 
-theorem engine_conv_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_conv_sound (W : World) :
     ConvTypesSpec W nbe.Engine.conv :=
-  Proof.Core.conv.eq_functions ▸ (core_fixpoint_contract W hPinD2).conv
+  Proof.Core.conv.eq_functions ▸ (core_fixpoint_contract W).conv
 
-theorem engine_conv_types_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_conv_types_sound (W : World) :
     ConvTypesSpec W nbe.Engine.conv_types :=
-  Proof.Core.conv_types.eq_functions ▸ (core_fixpoint_contract W hPinD2).conv_types
+  Proof.Core.conv_types.eq_functions ▸ (core_fixpoint_contract W).conv_types
 
-theorem engine_is_prop_type_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_is_prop_type_sound (W : World) :
     IsPropTypeSpec W nbe.Engine.is_prop_type :=
-  Proof.Core.is_prop_type.eq_functions ▸ (core_fixpoint_contract W hPinD2).is_prop_type
+  Proof.Core.is_prop_type.eq_functions ▸ (core_fixpoint_contract W).is_prop_type
 
-theorem engine_sort_level_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_sort_level_sound (W : World) :
     SortLevelSpec W nbe.Engine.sort_level :=
-  Proof.Core.sort_level.eq_functions ▸ (core_fixpoint_contract W hPinD2).sort_level
+  Proof.Core.sort_level.eq_functions ▸ (core_fixpoint_contract W).sort_level
 
-theorem engine_type_level_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_type_level_sound (W : World) :
     TypeLevelSpec W nbe.Engine.type_level :=
-  Proof.Core.type_level.eq_functions ▸ (core_fixpoint_contract W hPinD2).type_level
+  Proof.Core.type_level.eq_functions ▸ (core_fixpoint_contract W).type_level
 
-theorem engine_value_type_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_value_type_sound (W : World) :
     ValueTypeSpec W nbe.Engine.value_type :=
-  Proof.Core.value_type.eq_functions ▸ (core_fixpoint_contract W hPinD2).value_type
+  Proof.Core.value_type.eq_functions ▸ (core_fixpoint_contract W).value_type
 
-theorem engine_checked_type_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_checked_type_sound (W : World) :
     CheckedTypeSpec W nbe.Engine.checked_type :=
-  Proof.Core.checked_type.eq_functions ▸ (core_fixpoint_contract W hPinD2).checked_type
+  Proof.Core.checked_type.eq_functions ▸ (core_fixpoint_contract W).checked_type
 
-theorem engine_apply_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_apply_sound (W : World) :
     ApplySpec W nbe.Engine.apply :=
-  Proof.Core.apply.eq_functions ▸ (core_fixpoint_contract W hPinD2).apply
+  Proof.Core.apply.eq_functions ▸ (core_fixpoint_contract W).apply
 
-theorem engine_project_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_project_sound (W : World) :
     ProjectSpec W nbe.Engine.project :=
-  Proof.Core.project.eq_functions ▸ (core_fixpoint_contract W hPinD2).project
+  Proof.Core.project.eq_functions ▸ (core_fixpoint_contract W).project
 
-theorem engine_local_sound (W : World) (hPinD2 : PinD2StringFallback W) :
+theorem engine_local_sound (W : World) :
     LocalSpec W nbe.Engine.local :=
-  Proof.Core.local.eq_functions ▸ (core_fixpoint_contract W hPinD2).local_
+  Proof.Core.local.eq_functions ▸ (core_fixpoint_contract W).local_
 
 #print axioms core_fixpoint_contract
 #print axioms engine_eval_sound

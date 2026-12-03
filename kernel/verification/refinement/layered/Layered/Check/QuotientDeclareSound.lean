@@ -100,7 +100,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
         NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
         ∀ (W : World) (G : Ghost),
-        StoreInv W G inp.checks e3 → PinD2StringFallback W → WorldMatches W ck6.en →
+        StoreInv W G inp.checks e3 → WorldMatches W ck6.en →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
           ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
@@ -598,14 +598,14 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       ((name_kept hquot).trans (name_kept hmk)).trans (name_kept heq),
       ((name_grow hquot).trans (name_grow hmk)).trans (name_grow heq), hK3,
       hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hckkn, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
-    intro W G hstore hPinD2 hw
+    intro W G hstore hw
     obtain ⟨G1, Δ1, -, hstore1, -⟩ := checker_with_safety_grown_inv hstore heqck
     have hs5 : eqck1.en.s = eqck.en.s := by obtain ⟨_, _, _, _, rfl, _⟩ := hgE; rfl
     obtain ⟨G2, Δ2, hgrown, -, -, hdep2, hpar2, huns2, hpart2, hloc2, -⟩ :=
       checker_with_safety_grown_inv (hs5 ▸ hstore1) hck
     have hnf := not_hasFree_of_matches hw hok6.terms.nodesWF hnb ⟨T, hT6, hT0⟩
     obtain ⟨_, en1, t', hp, hls, hck1, τ, u', Δ0, hl0, hdep0, hpar0, -, huns0, hpart0, hd1, hd2⟩ :=
-      infer_sort_closed_sound W hPinD2 (hgrown t6' lv lb hw) hnf hinf
+      infer_sort_closed_sound W (hgrown t6' lv lb hw) hnf hinf
     unfold check.Checker.into_parts nbe.Engine.into_parts at hip2
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hip2)
     subst hck1

@@ -39,12 +39,9 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
   inst : InstOK en.t
   nodes : NodeOverlayOK en
   metas : MetaOverlayOK en
-  pin : en.locals.val = [] →
-    ∀ (k : Nat) (m : scope_backend.Meta), arenaCell en.t.scope.«meta» k = some m → m.free.val = 0
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)
-  pinD2 : PinD2StringFallback (engineWorld en)
 
 theorem OuterOK.world {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     WorldMatches (engineWorld en) en :=
@@ -81,9 +78,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
     (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb })
-    (hpin : lv.val = [] →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t'.scope.«meta» k = some m → m.free.val = 0) :
+    (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb }) :
     Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
         { en with t := t', locals := lv, local_binders := lb } ∧
       OuterOK rows { en with t := t', locals := lv, local_binders := lb } ∧
@@ -100,15 +95,8 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
       inst := hinst
       nodes := fun k x h => hxN _ _ (ho.nodes k x h)
       metas := hmb
-      pin := hpin
       env := ho.env.grow hxN ho.levels.mem hlw.mem hxL
       known := ho.known
-      pinD2 := fun n hn => by
-        have hd : (engineWorld { en with t := t', locals := lv, local_binders := lb }).decl =
-            (engineWorld en).decl := engineWorld_decl_env rfl
-        unfold World.Known at hn
-        rw [hd] at hn ⊢
-        exact ho.pinD2 n hn
       nat := fun n hn => by
         obtain ⟨hz, hs⟩ := ho.nat n ((hiff n).mp hn)
         refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
@@ -130,17 +118,15 @@ theorem OuterOK.of_post {rows : U32 → Option env.Decl} {W : World} {G G' : Gho
     OuterOK rows en' ∧ engineWorld en' = engineWorld en := by
   have hW : engineWorld en' = engineWorld en :=
     engineWorld_congr hp.sameT hp.sameEnv hp.sameSynContext hp.sameKnown
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hW⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hW⟩
   · rw [hp.sameT]; exact ho.store
   · rw [hp.sameT]; exact ho.levels
   · rw [hp.sameT]; exact ho.inst
   · intro k x hx; rw [hp.sameNodes] at hx; rw [hp.sameT]; exact ho.nodes k x hx
   · intro k x hx; rw [hp.sameMeta] at hx; rw [hp.sameT]; exact ho.metas k x hx
-  · rw [hp.sameLocalsVec, hp.sameT]; exact ho.pin
   · rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env
   · rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known
   · rw [hW]; exact ho.nat
-  · rw [hW]; exact ho.pinD2
 
 /-- `Terms::node` writes only the term scope. -/
 theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
@@ -151,67 +137,11 @@ theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
   cases Result.ok_injective h
   rfl
 
-/-- A term whose cells record no free variable has none. -/
-theorem raw_freeBound_zero {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
-    (h : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t.scope.«meta» k = some m → m.free.val = 0)
-    {e : U32} {r : RawTerm} (hr : RawTermDenotes (arenaCell t.scope.nodes) e r) : r.freeBound = 0 := by
-  obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t.scope.nodes e.val = some n0 := by cases hr <;> exact ⟨_, ‹_›⟩
-  have hlt := arenaCell_some_lt hok.terms.nodesWF hc
-  obtain ⟨m, hm⟩ := arenaCell_of_lt hok.terms.metasWF (by rw [hok.terms.len]; exact hlt)
-  rw [← ArenasOK.free hok.terms e m r hm hr]
-  exact h _ _ hm
-
-/-- Writing a node that is not a free variable keeps every metadata cell free of free variables. -/
-theorem node_noFree {t t' : term.Terms} {n : expr_ast.Node} {i : U32} {r : RawTerm}
-    (hok : StoreOK t.u.levels t.scope)
-    (h : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t.scope.«meta» k = some m → m.free.val = 0)
-    (hr : RawOfNode (arenaCell t.scope.nodes) n r) (hn : ∀ v, n ≠ .Free v)
-    (hnode : term.Terms.node t n = ok (i, t')) :
-    ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t'.scope.«meta» k = some m → m.free.val = 0 := by
-  obtain ⟨hok', _, _, hraw⟩ := terms_node_store_ok hok hr hnode
-  obtain ⟨-, -, -, -, hxM, hnew⟩ := terms_node_spec hok.terms.wf hnode
-  have hr0 : r.freeBound = 0 := by
-    cases n with
-    | Free v => exact absurd rfl (hn v)
-    | Bound _ => simp only [RawOfNode] at hr; subst hr; rfl
-    | «Sort» _ => simp only [RawOfNode] at hr; subst hr; rfl
-    | Const _ _ => simp only [RawOfNode] at hr; subst hr; rfl
-    | Nat _ => simp only [RawOfNode] at hr; subst hr; rfl
-    | Str _ => simp only [RawOfNode] at hr; subst hr; rfl
-    | App x y =>
-      obtain ⟨rx, ry, rfl, h1, h2⟩ := hr
-      simp [RawTerm.freeBound, raw_freeBound_zero hok h h1, raw_freeBound_zero hok h h2]
-    | Lam x y =>
-      obtain ⟨rx, ry, rfl, h1, h2⟩ := hr
-      simp [RawTerm.freeBound, raw_freeBound_zero hok h h1, raw_freeBound_zero hok h h2]
-    | Pi x y =>
-      obtain ⟨rx, ry, rfl, h1, h2⟩ := hr
-      simp [RawTerm.freeBound, raw_freeBound_zero hok h h1, raw_freeBound_zero hok h h2]
-    | Let x y z =>
-      obtain ⟨rx, ry, rz, rfl, h1, h2, h3⟩ := hr
-      simp [RawTerm.freeBound, raw_freeBound_zero hok h h1, raw_freeBound_zero hok h h2,
-        raw_freeBound_zero hok h h3]
-    | Proj _ _ x =>
-      obtain ⟨rx, rfl, h1⟩ := hr
-      simp [RawTerm.freeBound, raw_freeBound_zero hok h h1]
-  intro k m hm
-  by_cases hk : k < arenaLen t.scope.«meta»
-  · obtain ⟨m0, hm0⟩ := arenaCell_of_lt hok.terms.metasWF hk
-    rw [hxM _ _ hm0] at hm
-    cases hm
-    exact h _ _ hm0
-  · have hlt := arenaCell_some_lt hok'.terms.metasWF hm
-    have hki : k = i.val :=
-      hnew k (by rw [← hok.terms.len]; omega) (by rw [← hok'.terms.len]; exact hlt)
-    subst hki
-    rw [ArenasOK.free hok'.terms i m r hm hraw]
-    exact hr0
-
-/-- `Terms::node` on an engine's terms; it writes a free variable only while the checker has locals. -/
+/-- `Terms::node` on an engine's terms. -/
 theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
+    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r)
     (h : term.Terms.node en.t n = ok (i, t')) :
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
@@ -223,11 +153,8 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {
   have hxL : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact ArenaExtends.refl _
   have hlw : LevelArenaWF t'.u.levels := by rw [hu]; exact ho.levels
   have hinst : InstOK t' := ho.inst.scope_grow (terms_node_scopeOnly h) hxN
-  have hpin : en.locals.val = [] →
-      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t'.scope.«meta» k = some m → m.free.val = 0 :=
-    fun hnil => node_noFree ho.store (ho.pin hnil) hr (fun v hv => hfree v hv hnil) h
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
-    (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h)) hpin
+    (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))
   exact ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩
 
 /-- Interning levels into an engine's terms. -/
@@ -242,7 +169,6 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) 
   have hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta» := by rw [hs]; exact ArenaExtends.refl _
   obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
     (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))
-    (fun hnil => by rw [hs]; exact ho.pin hnil)
   exact ⟨hinv', ho', hX, hs, hxL⟩
 
 /-- Changing the engine's binder depth or recursion depth keeps `Inv`. -/

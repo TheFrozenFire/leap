@@ -9,7 +9,7 @@ import Layered.Nbe.Physical.DeltaArith
 Verifies all 17 Batch C1 `Proof.Core` step theorems:
 - Group 1 (`Locals`, 2): `make_local`, `local`
 - Group 2 (`StringsNats`, 7): `string_list_loop`, `string_list`, `string_constructor`,
-  `string_type` (under explicit `PinD2StringFallback W`), `as_nat`, `nat_from_whnf_loop`,
+  `string_type`, `as_nat`, `nat_from_whnf_loop`,
   `nat_from_whnf`
 - Group 3 (`DeltaArith`, 8): `definition`, `delta_step.closure`, `unfold_body`, `delta_step`,
   `increment_operand_loop`, `increment_operand`, `native_arithmetic`, `unfold`
@@ -29,7 +29,7 @@ theorem batch_c1_locals_steps {W : World} {fs : Proof.Core.Functions}
    local_step hc⟩
 
 theorem batch_c1_strings_nats_steps {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) (hPinD2 : PinD2StringFallback W) :
+    (hc : CoreContract W fs) :
     StringListLoopSpec W (Proof.Core.string_list_loop (Proof.Core.body fs)) ∧
     StringListSpec W (Proof.Core.string_list (Proof.Core.body fs)) ∧
     StringCtorSpec W (Proof.Core.string_constructor (Proof.Core.body fs)) ∧
@@ -40,7 +40,7 @@ theorem batch_c1_strings_nats_steps {W : World} {fs : Proof.Core.Functions}
   ⟨string_list_loop_step hc,
    string_list_step hc,
    string_constructor_step hc,
-   string_type_step hc hPinD2,
+   string_type_step hc,
    as_nat_step hc,
    nat_from_whnf_loop_step hc,
    nat_from_whnf_step hc⟩

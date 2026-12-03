@@ -1140,7 +1140,7 @@ theorem nested_transaction_trace (hAA : AuthorizedAgrees) (hArc : ArcGetMutLaw) 
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y) := fun x o back hg => hArc x o back hg
   -- the fresh input
-  obtain ⟨hjb0, hp0, hpb0, -, -, htr0, hv0, -, -, -, -, hok0, hlw0, hinst0, -, -, hE0, -, hnt0, -⟩ :=
+  obtain ⟨hjb0, hp0, hpb0, -, -, htr0, hv0, -, -, -, -, hok0, hlw0, hinst0, -, hE0, -, hnt0, -⟩ :=
     input_new_entry_sound (K := fun _ => False) hnew hkn0
   have hJ0 : EnvJournaled i0.env List.nil := env_new_journaled (input_new_env hnew)
   -- the outer checkpoint

@@ -2106,11 +2106,14 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           | true =>
             simp only [↓reduceIte] at hevSt hevProj ⊢
             obtain ⟨info1, hsc1, hstDer⟩ := scopedEvidence_mono_origin huSOrig (scopedEv_mono_ghost hg13 hevSt)
-            exact ⟨info1, hsc1, fun Δ' hcur hp hsc hu hpa hΔ' =>
+            obtain ⟨info2, hsc2, hptDer⟩ := hevProj
+            have hinfoEq : info2 = info1 := Option.some.inj (hsc2.symm.trans hsc1)
+            subst hinfoEq
+            exact ⟨info2, hsc2, fun Δ' hcur hp hsc hu hpa hΔ' =>
               .inferProj hndW
                 (hstDer Δ' hcur hp hsc hu hpa hΔ')
                 (Evidence.mono_locals hp3.ghost.locals (evidence_mono_origin huSOrig2 hevSv) Δ' hcur hΔ')
-                (hevProj Δ' hcur (hjoinRef Δ' hΔ'))⟩
+                (hptDer Δ' hcur hp hsc hu hpa (hjoinRef Δ' hΔ'))⟩
         | Err f =>
           cases f with
           | Error _ =>

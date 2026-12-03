@@ -541,7 +541,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   rw [hk] at hdecls
   -- the returned checker
   have hne3 : ck3.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq3.locals; rw [had]; simp [hne2]
-  have hq4 := scope_write_post hF hq3.inv hq3.outer hm3 hsc4 hok4 hx4 (fun hnil => absurd hnil hne3)
+  have hq4 := scope_write_post hF hq3.inv hq3.outer hm3 hsc4 hok4 hx4
   have hen : ck4.en = { ck3.en with t := ck4.en.t } := congrArg check.Checker.en hck4
   have hq4' : QuotePost rows G3 Δ ck3.en ck4.en G3 := by rw [hen]; exact hq4
   have hL : ck4.en.locals = ck3.en.locals := by rw [hen]

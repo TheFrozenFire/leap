@@ -204,7 +204,7 @@ theorem export_level_eval :
 every frame of the checker's scope that the source term's origin allows, to a type whose weak head
 is a sort; the checker's engine afterwards is a post-state of `Inv` except for its terms, which
 intern levels. -/
-theorem infer_sort_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem infer_sort_sound (W : World)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en)
     (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
@@ -212,8 +212,8 @@ theorem infer_sort_sound (W : World) (hPinD2 : PinD2StringFallback W)
       ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, LvlEval (arenaCell t'.u.levels) l u ∧
         ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
         Derives W Δ' (.infer .full CEnv.empty e τ) ∧ Derives W Δ' (.whnf τ (.sort u)) := by
-  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
-  have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W hPinD2
+  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
+  have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W
   have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by
     rw [hinv.cache.substRootsOrigin.1]; trivial
@@ -288,7 +288,7 @@ theorem Inv.exists_fresh_context {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.En
 
 /-- `Checker::infer_sort` on a closed term: the certificate holds in a frame of the checker's
 scope with no locals at all. -/
-theorem infer_sort_closed_sound (W : World) (hPinD2 : PinD2StringFallback W)
+theorem infer_sort_closed_sound (W : World)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en) (hnf : ¬ HasFree W e)
     (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
@@ -297,7 +297,7 @@ theorem infer_sort_closed_sound (W : World) (hPinD2 : PinD2StringFallback W)
         Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
         Δ0.partial_ = Δ.partial_ ∧
         Derives W Δ0 (.infer .full CEnv.empty e τ) ∧ Derives W Δ0 (.whnf τ (.sort u)) := by
-  obtain ⟨G', en1, t', hp, hls, hck, τ, u, -, hd⟩ := infer_sort_sound W hPinD2 hinv h
+  obtain ⟨G', en1, t', hp, hls, hck, τ, u, -, hd⟩ := infer_sort_sound W hinv h
   obtain ⟨c, hc⟩ := Inv.exists_fresh_context hp.inv
   have hor : evalOrigin W Δ G.handles nbe.ROOT e = .independent := by
     rw [evalOrigin_no_free hnf, hinv.cache.substRootsOrigin.1]

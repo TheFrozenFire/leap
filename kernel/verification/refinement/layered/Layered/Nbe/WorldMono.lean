@@ -381,7 +381,7 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | etaFieldsDone => intro _ hX; exact .etaFieldsDone
   | etaFieldsNext h1 _ _ _ ih1 ih2 ih3 => intro _ hX; exact .etaFieldsNext (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX)
   | proofOnly h1 h2 h3 h4 _ _ _ ih1 ih2 ih3 => intro _ hX; exact .proofOnly (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (ih1 hX) (ih2 hX) (ih3 hX)
-  | fieldsEnd _ h2 ih => intro _ hX; exact .fieldsEnd (ih hX) (by wm hX h2)
+  | fieldsEnd _ h2 ih => intro _ hX; exact .fieldsEnd (ih hX) h2
   | fieldsStep _ h2 _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro _ hX; exact .fieldsStep (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX) (by wm hX h5) (by wm hX h6) (ih4 hX) (ih5 hX)
   | instManyNil => intro _ hX; exact .instManyNil
@@ -532,8 +532,8 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | projPropIO => intro _ hX; exact .projPropIO
   | projPropDeclared h1 => intro _ hX; exact .projPropDeclared (by wm hX h1)
   | projPropCheck h1 _ ih => intro _ hX; exact .projPropCheck (by wm hX h1) (ih hX)
-  | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro _ hX; exact .projType (ih1 hX) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih2 hX) (ih3 hX) (ih4 hX) (ih5 hX) (ih6 hX) (by wm hX h11) (ih7 hX) (ih8 hX)
+  | projType _ h2 hs h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .projType (ih1 hX) (by wm hX h2) hs (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih2 hX) (ih3 hX) (ih4 hX) (ih5 hX) (ih6 hX) (by wm hX h11) (ih7 hX) (ih8 hX)
   | projFieldsDone => intro _ hX; exact .projFieldsDone
   | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
     intro _ hX; exact .projFieldsUses (by wm hX h1) (ih1 hX) (by wm hX h3) (fun hp => ih2 hp hX) (fun hp => ih3 hp hX) (ih4 hX) (ih5 hX) (ih6 hX)

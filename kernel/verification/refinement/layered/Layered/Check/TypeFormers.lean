@@ -288,7 +288,6 @@ theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r 
       change ck.en.«meta».val[k]? = some y at hk
       rw [hmeta] at hk
       simp at hk)
-    (fun hnil => by rw [hlv] at hnil; simp at hnil)
   exact ⟨x, hx, hlv, hxt, hsc, hcell, rfl, hinv', ho', hmeta⟩
 
 /-- `Terms::max` (`term.rs`) interns the maximum of two levels. -/
@@ -323,7 +322,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.levels_step {G : Ghost} {Δ : Ctx} {en :
   have hok : StoreOK t'.u.levels t'.scope := by rw [hs]; exact ho.store.mono_levels hx hw.mem
   exact hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok hw hinst
     (by rw [hs]; exact ArenaExtends.refl _) hx
-    (fun k y hk => by rw [hs]; exact ho.metas k y hk) (fun hnil => by rw [hs]; exact ho.pin hnil)
+    (fun k y hk => by rw [hs]; exact ho.metas k y hk)
 
 include hF in
 /-- `Checker::local` as a checker step. -/
@@ -342,7 +341,6 @@ theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r
       change ck.en.«meta».val[k]? = some y at hk
       rw [hmeta] at hk
       simp at hk)
-    (fun hnil => by rw [hlv] at hnil; simp at hnil)
   exact ⟨x, hx, hlv, hcell, rfl, ⟨hinv', ho', .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _,
     rfl, rfl, rfl, ⟨_, hlv⟩, rfl, hX, rfl⟩, hmeta⟩
 
@@ -350,7 +348,7 @@ include hF in
 /-- `Terms::subst` on the engine's terms as a checker step, while the checker has locals. -/
 theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : term.Terms}
     {te tv : RawTerm} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hmeta : en.«meta».val = []) (hloc : en.locals.val ≠ [])
+    (hmeta : en.«meta».val = []) (_hloc : en.locals.val ≠ [])
     (he : RawTermDenotes (arenaCell en.t.scope.nodes) e te) (hv : RawTermDenotes (arenaCell en.t.scope.nodes) v tv)
     (h : term.Terms.subst en.t e v = ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
@@ -364,7 +362,6 @@ theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : 
       change en.«meta».val[k]? = some y at hk
       rw [hmeta] at hk
       simp at hk)
-    (fun hnil => absurd hnil hloc)
   exact ⟨⟨hinv', ho', .refl _, .refl _ _, hx, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl,
     ⟨[], by simp⟩, rfl, hX, rfl⟩, hr⟩
 
@@ -813,7 +810,7 @@ theorem former_tele_loop_ok :
                       simp only [Sum.inr.injEq, Prod.mk.injEq] at this
                       exact this
                     obtain ⟨G3, va, vb, hp3, hckC, hRa, hRb, hconv⟩ :=
-                      checker_defeq_true (engineWorld ckB.en) hq0.outer.pinD2 hq0.inv hdq
+                      checker_defeq_true (engineWorld ckB.en) hq0.inv hdq
                     have hgadA : ckC.gadgets = ck.gadgets := ((congrArg check.Checker.gadgets hckC).trans rfl).trans hgB
                     have hq03 := QuotePost.of_engine hq0.outer hp3
                     have hq3 := hq0.trans hq03
