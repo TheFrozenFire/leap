@@ -26,7 +26,7 @@ pub(super) struct BranchRealizationMemo {
     superseded: Vec<u32>,
     unsafe_cliques: Vec<u32>,
     replayed: Vec<u32>,
-    realizations_asked: Vec<u32>,
+    replayed_keys: Vec<u32>,
     proof_branches: Vec<(u32, Vec<u32>)>,
 }
 
@@ -62,13 +62,13 @@ impl BranchRealizationMemo {
         let superseded = e.superseded.iter().copied().map(&mut name).collect();
         let unsafe_cliques = e.unsafe_cliques.iter().copied().map(&mut name).collect();
         let replayed = e.replayed.iter().copied().map(&mut name).collect();
-        let realizations_asked = e.realizations_asked.iter().copied().map(&mut name).collect();
+        let replayed_keys = e.replayed_keys.iter().copied().map(&mut name).collect();
         let proof_branches = e.proof_branches.iter().map(|(&key, made)|
             (name(key), made.iter().copied().map(&mut name).collect())).collect();
         Ok(Self {
             names: BranchTerms::capture(&e.m.st, &roots), entries, realized,
             async_realized, branch_realized, dropped, branch_only, private,
-            branch_decls, superseded, unsafe_cliques, replayed, realizations_asked, proof_branches,
+            branch_decls, superseded, unsafe_cliques, replayed, replayed_keys, proof_branches,
         })
     }
 
@@ -97,7 +97,7 @@ impl BranchRealizationMemo {
         e.superseded.extend(self.superseded.into_iter().map(at));
         e.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
         e.replayed.extend(self.replayed.into_iter().map(at));
-        e.realizations_asked.extend(self.realizations_asked.into_iter().map(at));
+        e.replayed_keys.extend(self.replayed_keys.into_iter().map(at));
         e.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
             (at(key), made.into_iter().map(at).collect())));
         Ok(())
