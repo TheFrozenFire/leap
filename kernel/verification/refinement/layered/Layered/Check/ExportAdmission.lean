@@ -543,9 +543,11 @@ theorem inductive_add_export_generate_inner
                 List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
                 (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
                   i0.params.val ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-                (∀ (s : Fin inds.val.length),
+                (∀ S, NamesFresh (engineWorld ck1.en) S →
+                  (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+                  ∀ (s : Fin inds.val.length),
                   ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-                    FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+                    FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                       (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
                     (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
                       ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧

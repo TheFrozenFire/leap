@@ -407,9 +407,11 @@ theorem inductive_add_export_metalean_sound
                 List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
                 (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
                   i0.params.val ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-                (∀ (s : Fin inds.val.length),
+                (∀ S, NamesFresh (engineWorld ck1.en) S →
+                  (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+                  ∀ (s : Fin inds.val.length),
                   ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-                    FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+                    FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                       (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
                     (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
                       ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -552,9 +554,13 @@ theorem inductive_add_export_metalean_sound
                     ∀ {g₁ g_ck1 : GenContextC} {K₁ : U32 → Prop}
                       (hnd0 : i0.d.params.val.Nodup),
                       GenKnownMatch (engineWorld ck1.en) g_ck1 →
-                      WorldAgreesC (engineWorld ck1.en) g_ck1 (fun _ => True)
+                      WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
                         (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
                           (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
+                      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
+                      (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) →
                       ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
                         (h0 : ι.nnested = 0)
                         (hnsorts : ι.nsorts = inds.val.length)
@@ -806,7 +812,7 @@ theorem inductive_add_export_metalean_sound
       rw [hinp1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact (validate_all_outer_eq hval').trans ((install_inductive_metadata_outer_eq hmeta').trans (h3.trans
       (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans h7)))))
-  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
+  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot hGadFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hord hordLvl hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hBuiltin hResolveSafe hResolvesFoot
     hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
@@ -849,7 +855,7 @@ theorem inductive_add_export_metalean_sound
       simp only [withRows, blockRows] at hd
       obtain ⟨dRaw, h1, h2⟩ := Option.map_eq_some_iff.mp hd
       exact ⟨dRaw, h1, h2.symm⟩)
-    hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hRowW1
+    hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hGadFoot hRowW1
     I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hord hordLvl
     hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
     hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown

@@ -269,6 +269,23 @@ theorem cTermFrees_back (hx : ∀ e n, node e = some n → node' e = some n) (hn
     intro raw hr; have hc := node_old hx hn hr h0; obtain ⟨rx, ry, rz, -, hrx, hry, hrz⟩ := raw_inv hc hr
     exact .letBody (by rw [hn]; exact hc) (ih hrz)
 
+theorem cTermNames_sub {node node' : U32 → Option expr_ast.Node}
+    (hsub : ∀ e x, node e = some x → node' e = some x) {e c : U32} (h : CTermNames node e c) :
+    CTermNames node' e c := by
+  induction h with
+  | const hc => exact .const (hsub _ _ hc)
+  | projOwner hc => exact .projOwner (hsub _ _ hc)
+  | projRecv hc _ ih => exact .projRecv (hsub _ _ hc) ih
+  | appL hc _ ih => exact .appL (hsub _ _ hc) ih
+  | appR hc _ ih => exact .appR (hsub _ _ hc) ih
+  | lamDom hc _ ih => exact .lamDom (hsub _ _ hc) ih
+  | lamBody hc _ ih => exact .lamBody (hsub _ _ hc) ih
+  | piDom hc _ ih => exact .piDom (hsub _ _ hc) ih
+  | piBody hc _ ih => exact .piBody (hsub _ _ hc) ih
+  | letTy hc _ ih => exact .letTy (hsub _ _ hc) ih
+  | letVal hc _ ih => exact .letVal (hsub _ _ hc) ih
+  | letBody hc _ ih => exact .letBody (hsub _ _ hc) ih
+
 theorem cTermNames_back (hx : ∀ e n, node e = some n → node' e = some n) (hn : ∀ e, node e = nodes e.val) :
     ∀ {e : U32} {c : U32}, CTermNames node' e c → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw →
       CTermNames node e c := by
@@ -454,15 +471,18 @@ def LocalsClean (W : World) (T : LocalTable) (c : Nat) (S_new : U32 → Bool) (F
 /-- A world closed under its rows without the names `S_new`, whose known constants avoid `S_new`, with
 a local table whose locals of context `c` with allowed indices are clean. -/
 def CleanWorld (W : World) (T : LocalTable) (c : Nat) (S_new : U32 → Bool) (F_ok : Nat → Prop) : Prop :=
-  WorldSubClosed W W S_new ∧ KnownClean W S_new ∧ LocalsClean W T c S_new F_ok
+  WorldSubClosed (maskWorld W S_new) W S_new ∧ KnownClean W S_new ∧ LocalsClean W T c S_new F_ok
 
 /-- A replayed judgment on clean inputs has clean outputs. -/
 theorem clean_out {W : World} {T : LocalTable} {Δ : Ctx} {S_new : U32 → Bool} {F_ok : Nat → Prop}
     (hW : CleanWorld W T Δ.context S_new F_ok) {f : Form}
     (h : Replays W T Δ f) (hin : CleanInputs W S_new F_ok f) : CleanOutputs W S_new F_ok f :=
-  (replays_strengthen_stage1 (T₀ := fun c lid => (T c lid).map (maskLocal W S_new F_ok)) hW.1
-    hW.2.1 ⟨fun lid l hl _ => by simp [hl], fun lid l hl hf => (hW.2.2 lid l hl hf).1,
-      fun lid l e hl hf hv => (hW.2.2 lid l hl hf).2 e hv⟩ h hin).1
+  (cleanOutputs_maskWorld W S_new F_ok f).mp
+    (replays_strengthen_stage1 (W₀ := maskWorld W S_new) (T₀ := fun c lid => (T c lid).map (maskLocal W S_new F_ok))
+      hW.1 hW.2.1 ⟨fun lid l hl _ => by simp [hl, maskLocal_maskWorld],
+        fun lid l hl hf => cleanVal_maskWorld.mpr (hW.2.2 lid l hl hf).1,
+        fun lid l e hl hf hv => (hW.2.2 lid l hl hf).2 e hv⟩ h
+      ((cleanInputs_maskWorld W S_new F_ok f).mpr hin)).1
 
 /-- A judgment with evidence in an earlier world and local table has clean outputs in a later clean
 world on clean inputs. -/
@@ -671,7 +691,7 @@ theorem cleanWorld_of_scoped {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
     {F : Nat → Prop} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hs : LocalsScoped en.t.scope.nodes en.locals.val F) :
     CleanWorld (engineWorld en) G.locals Δ.context (fun _ => false) F := by
-  have hsub := worldSubClosed_engine ho.env
+  have hsub := (worldSubClosed_engine ho.env).masked
   have hkn := knownClean_none (engineWorld en)
   have hk : ∀ k, ∀ lid l, G.locals Δ.context lid = some l → l.index = k → F k →
       CleanVal (engineWorld en) (fun _ => false) (fun i => F i ∧ i < k) l.ty ∧

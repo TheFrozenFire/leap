@@ -32,7 +32,7 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      single-constructor `b = false` + `FieldsFixedOrProp` subsingleton).
    - `formers_of_generate_inner`: bridges Phase 1 of `generate_inner_ok` (`FormerCert`s +
      `GadgetsInv`) via `gadgetsSound_of_gadgetsInv`, `former_binders_distinct_of_pairwise`,
-     `formerCert_to_teleWF`, and `mutual_params_ctxEquiv` to derive `GadgetsSound`, unified
+     and `formerCert_to_teleWF` to derive `GadgetsSound`, unified
      `TeleWF` for `I.params` and `I.indices`, `LvlDenotes` for `I.level`, and former
      `ExprDenotes` / `TypeEq` directly from the Rust certificates.
    - `ordinary_block_admit_and_setSupported`: packages `inductiveBlockWF_ordinary` +
@@ -799,10 +799,12 @@ theorem formers_of_generate_inner
     {g₁ : GenContextC} (L₁ : LogicalWorld)
     (hi0 : inds.val[0]? = some i0)
     (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en)
-    (hSubW : WorldSubClosed (engineWorld ck1.en) (engineWorld ck1.en) (fun _ => false))
+    (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld (engineWorld ck1.en) S) (engineWorld ck1.en) S)
+    (hKn : KnownClean (engineWorld ck1.en) S) (hStr : StringKnownClean (engineWorld ck1.en) S)
     (hkm : GenKnownMatch (engineWorld ck1.en) g₁)
     (huns : Δ1.unsafe_ = false)
-    (hL₁ : WorldAgreesC (engineWorld ck1.en) g₁ (fun _ => True) L₁)
+    (hL₁ : WorldAgreesC (engineWorld ck1.en) g₁ (fun c => S c = false) L₁)
+    (hRes : ∀ c occ, L₁.B.resolve c = some occ → S c = false)
     (hLnd : L₁.nodes = arenaCell ck1.en.t.scope.nodes)
     (hLps : L₁.ps = Δ1.params) (hLu : L₁.unsafe_ = false)
     (hLsrc : ∀ u : U32, L₁.srcLevels u.val = arenaCell ck1.en.t.u.levels u.val)
@@ -811,14 +813,17 @@ theorem formers_of_generate_inner
     (hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets)
     (hClean : ∀ (s : Fin inds.val.length),
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
         ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
           (decide (s.val = 0)) i0.params.val k (xs[k]'hk))
     (hNoFree : ∀ (s : Fin inds.val.length),
-      ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i) :
+      ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i)
+    (hNames : ∀ (s : Fin inds.val.length) c,
+      CTermNames (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty c → S c = false)
+    (hGad : ∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) → S n = false) :
     (∀ g, ck1.gadgets = some g → GadgetsSound L₁ g.unary.val g.binary.val) ∧
     ∃ (Δ_params₀ : Metalean.Ctx L₁.ζ L₁.ps.length 0 i0.params.val) (lv₀ : Level L₁.ps.length),
       TeleWF L₁.E (fun _ => True) .nil Δ_params₀ ∧
@@ -832,7 +837,7 @@ theorem formers_of_generate_inner
           ExprProjTeleOK L₁.E L₁.B L₁.nodes (inds.val[s.val]'s.isLt).d.ty ty' ∧
           (L₁.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) := by
   have hGadSound : ∀ g, ck1.gadgets = some g → GadgetsSound L₁ g.unary.val g.binary.val :=
-    fun g hg => gadgetsSound_of_gadgetsInv hL₁ hgI1 hg hRowW (fun _ _ => CFootprint.ofKey trivial) hLnd hLsrcNat
+    fun g hg => gadgetsSound_of_gadgetsInv hL₁ hgI1 hg hRowW (fun n hn => CFootprint.ofKey (hGad g hg n hn)) hLnd hLsrcNat
   -- Shared fresh-binder helper: discharges `l.ty` / `RepC` / `TypeEq` whenever `BinderPolarity`
   -- opened a fresh local (`s = 0` or `np ≤ k`).
   have hFreshBinder : ∀ {xa : U32 × U32} {xi : U32},
@@ -850,16 +855,16 @@ theorem formers_of_generate_inner
         LocalsPartialOK (engineWorld ck1.en) L₁ Γk ρk (G1.locals Δ1.context) →
         FreeMapAgrees ρk.loc φk Subst.id →
         (∀ lid l, G1.locals Δ1.context lid = some l → (ρk.loc l.index).isSome →
-          CleanVal (engineWorld ck1.en) (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
+          CleanVal (engineWorld ck1.en) S (fun idx => (ρk.loc idx).isSome) l.ty ∧
           (∀ eVal, l.value = some eVal →
-            CleanTerm (engineWorld ck1.en) (fun _ => false) (fun idx => (ρk.loc idx).isSome) eVal)) →
+            CleanTerm (engineWorld ck1.en) S (fun idx => (ρk.loc idx).isSome) eVal)) →
         (∀ i, Avoids (engineWorld ck1.en) xa.2 i) →
         ExprDenotes L₁.E .all L₁.B L₁.nodes L₁.srcLevels L₁.ps L₁.hnodup (varTele Γk) φk xa.2 Ak →
         ExprProjTeleOK L₁.E L₁.B L₁.nodes xa.2 Ak →
         (L₁.E[Γk] ⊢ Ak : .sort uk) →
         ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val →
           l.ty.Below 0 ∧ l.value = none ∧
-          CleanVal (engineWorld ck1.en) (fun _ => false) (fun idx => (ρk.loc idx).isSome) l.ty ∧
+          CleanVal (engineWorld ck1.en) S (fun idx => (ρk.loc idx).isSome) l.ty ∧
           ∃ T_slot, RepC (engineWorld ck1.en) L₁ Γk ρk l.ty T_slot ∧ (L₁.E[Γk] ⊢ Ak ≡ T_slot typ) := by
     intro xa xi hci hPol hLocB m Γk ρk φk Ak uk hΓk hβk hPartk hFreek hCleanTk havAk hDenAk hPtAk hTyAk
       lid l hgl hidx
@@ -886,8 +891,8 @@ theorem formers_of_generate_inner
     have havTy : ∀ i, Avoids (engineWorld ck1.en) tyExpr i :=
       fun i => avoids_of_maxBound (fun _ => rfl) hty0Raw hmbQ (Nat.zero_le i)
     obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
-      binderLocal_of_open_eval hSubW hkm L₁ (fun u => by rw [hLnd]; rfl)
-        hΓk hβk hPartk hFreek hCleanTk hEval (hL₁.of_sub (fun _ _ => trivial))
+      binderLocal_of_open_eval S hSubW hKn hStr hkm L₁ (fun u => by rw [hLnd]; rfl)
+        hΓk hβk hPartk hFreek hCleanTk hEval hL₁ hRes
         havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
     exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
   have h0lt : 0 < inds.val.length := by
@@ -897,9 +902,9 @@ theorem formers_of_generate_inner
   -- Process family `s = 0` first to obtain `Δ_params₀`, `lv₀`, and the parameter-local denotation table.
   obtain ⟨xs₀, hLen₀, hClean₀, hLoc₀, hPol₀⟩ := hClean ⟨0, h0lt⟩
   obtain ⟨Δ_params₀, Δ_idx₀, _, _, lv₀, ty₀', hWFp₀, hWFi₀, _, _, _, _, _, hBfs₀, hBinders₀, hLvD₀, hTyD₀, hTyP₀, hTyEq₀⟩ :=
-    formerCert_to_teleWF_inv hSubW hkm huns L₁ (fun _ => True) hL₁ (fun _ _ _ _ _ => trivial)
+    formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ hL₁ hRes
       (fun _ => rfl) hLnd hLps hLu hLsrc (fun _ _ => True) trivial hLen₀ hClean₀ 0
-      (hNoFree ⟨0, h0lt⟩) (fun _ _ => trivial)
+      (hNoFree ⟨0, h0lt⟩) (hNames ⟨0, h0lt⟩)
       (fun k hk xi hci _ _ Γk ρk φk Ak uk hΓk _ hβk hPartk hFreek hCleanTk _ _ havAk hDenAk hPtAk hTyAk =>
         ⟨trivial, hFreshBinder hci ((hPol₀ k hk).1 (.inl (by simp))) (hLoc₀ k hk xi hci)
           Γk ρk φk Ak uk hΓk hβk hPartk hFreek hCleanTk havAk hDenAk hPtAk hTyAk⟩)
@@ -987,9 +992,9 @@ theorem formers_of_generate_inner
       cases T1; cases T2; exact .nil
     obtain ⟨Δ_params_s, Δ_idx_s, _, _, lv_s, ty_s', hWFp_s, hWFi_s, ⟨φF', hPF_s⟩,
         _, _, _, _, _, _, hLvD_s, hTyD_s, hTyP_s, hTyEq_s⟩ :=
-      formerCert_to_teleWF_inv hSubW hkm huns L₁ (fun _ => True) hL₁ (fun _ _ _ _ _ => trivial)
+      formerCert_to_teleWF_inv S hSubW hKn hStr hkm huns L₁ hL₁ hRes
         (fun _ => rfl) hLnd hLps hLu hLsrc P_ctx hP0 hLen_s hClean_s 0
-        (hNoFree s) (fun _ _ => trivial)
+        (hNoFree s) (hNames s)
         (fun k hk xi hci m hm Γk ρk φk Ak uk hΓk hPkCtx hβk hPartk hFreek hCleanTk hPrek hFreshk
             havAk hDenAk hPtAk hTyAk => by
           subst m
@@ -1068,16 +1073,16 @@ theorem formers_of_generate_inner
               (hPol_s k hk).2 ⟨by simp [hs0], hk_lt⟩
             have hAkEntry : L₁.E[Γk] ⊢ Ak ≡ Metalean.Ctx.entry Δ_params₀ (Nat.zero_le k) hk_lt typ := by
               simpa [Expr.subst_id] using
-                paramCert_to_typeEq hkm hPC L₁ 0 Γk ρk (varTele Γk) φk Subst.id
-                  hΓk (fun v => ⟨Γk.get v, hΓk.var v⟩) hβk hPartk (fun fv v hfv => hFreek.1 fv v hfv)
+                paramCert_to_typeEq S hSubW hKn hStr hkm hPC L₁ hL₁ hRes (fun u => by rw [hLnd]; rfl) 0 Γk ρk
+                  (varTele Γk) φk Subst.id
+                  hΓk (fun v => ⟨Γk.get v, hΓk.var v⟩) hβk hPartk hCleanTk (fun fv v hfv => hFreek.1 fv v hfv)
                   (fun i _ => havAk i) Ak uk hDenAk hPtAk (by simpa [Expr.subst_id] using hTyAk)
                   (Metalean.Ctx.entry Δ_params₀ (Nat.zero_le k) hk_lt)
                   (fun idx pt o hci' hloc' => by
                     obtain ⟨lt₀', lvx₀, havPt, hDenPt, hPtPt, hTyPt, hEqPt⟩ := hPtInΓ idx pt o hci' hloc'
                     exact ⟨lt₀', lvx₀, fun i _ => havPt i, hDenPt, hPtPt,
                       by simpa [Expr.subst_id] using hTyPt,
-                      by simpa [Expr.subst_id] using hEqPt,
-                      hL₁.of_sub (fun _ _ => trivial)⟩)
+                      by simpa [Expr.subst_id] using hEqPt⟩)
             refine ⟨⟨fun p hp hpm => ?_, hPmap1, hPout1⟩, fun lid l hgl hidx => ?_⟩
             · by_cases hpk : p ≤ k
               · by_cases hplt : p < k
@@ -1097,8 +1102,8 @@ theorem formers_of_generate_inner
               obtain ⟨lt₀', lvx₀, havPt, hDenPt, hPtPt, hTyPt, hEqPt⟩ := hPtInΓ xi tyExpr none hci hgetE
               have hAkLt : L₁.E[Γk] ⊢ Ak ≡ lt₀' typ := hAkEntry.trans hEqPt.symm
               obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
-                binderLocal_of_open_eval hSubW hkm L₁ (fun u => by rw [hLnd]; rfl)
-                  hΓk hβk hPartk hFreek hCleanTk (Evidence.replays hev rfl) (hL₁.of_sub (fun _ _ => trivial))
+                binderLocal_of_open_eval S hSubW hKn hStr hkm L₁ (fun u => by rw [hLnd]; rfl)
+                  hΓk hβk hPartk hFreek hCleanTk (Evidence.replays hev rfl) hL₁ hRes
                   havPt hDenPt hPtPt hTyPt hAkLt
               exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
           · -- Index binder `np ≤ k`: opened fresh, and `p ≤ np ≤ k` preserves `P_ctx`.
@@ -1133,7 +1138,7 @@ theorem formers_of_generate_inner
     exact ⟨Δ_idx_s, ty_s', hWFi_on0, hTyD_s, hTyP_s, hTyEq_s.trans hPiEq⟩
 
 /-- **Non-nested inductive block admission + `SetSupported` bundle:**
-given the Stage-0/Stage-1 obligations produced by `formerCert_to_teleWF`, `mutual_params_ctxEquiv`,
+given the Stage-0/Stage-1 obligations produced by `formerCert_to_teleWF`,
 `ctorTele_to_fields`, `posWalk_to_recField`, and `famAxTarget_whnfCert_to_typeEqNoRec`,
 admits `I : Inductive ζ₀ ι` (`ι.nnested = 0`) into `E₀` with `InductiveBlockWF`, `EnvWF`, and
 `Entry.SetSupported` (via `inductiveBlockWF_ordinary`, `setSmall_of_ordinary`, and
@@ -1945,9 +1950,11 @@ theorem inductive_generate_inner_of_front
             List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
             (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
               i0.params.val ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-            (∀ (s : Fin inds.val.length),
+            (∀ S, NamesFresh (engineWorld ck1.en) S →
+              (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+              ∀ (s : Fin inds.val.length),
               ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-                FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+                FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                   (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
                 (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
                   ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -2111,25 +2118,29 @@ theorem inductive_generate_inner_of_front
     rw [hi0] at h1
     exact (Option.some.inj h1).symm
   subst i0'
-  have hClean1 : ∀ (s : Fin inds.val.length),
+  have hClean1 : ∀ S, NamesFresh (engineWorld ck1.en) S →
+      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+      ∀ (s : Fin inds.val.length),
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
         ∀ k (hk : k < xs.length), BinderPolarity (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets
           (decide (s.val = 0)) i0.params.val k (xs[k]'hk) := by
-    have hFr2 : NamesFresh (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) (fun _ => false) := by
+    intro S hFrS hNmS s
+    have hFr2 : NamesFresh (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) S := by
       rw [← hEqW2]
-      exact NamesFresh.none (en := en2) hE2
-    have hRN2 : ∀ ind ∈ inds.val, RawNamed inp2.t.scope.nodes ind.d.ty (fun _ => false) := by
+      exact NamesFresh.back (en := en2) hFrS hE2 (by rw [hEqW2]; exact hX1)
+    have hRN2 : ∀ ind ∈ inds.val, RawNamed inp2.t.scope.nodes ind.d.ty S := by
       intro ind hind
       obtain ⟨raw, hraw, _⟩ := (hindF2 ind hind).2.1
-      exact RawNamed.none hraw
-    intro s
+      exact ⟨raw, hraw, fun c hc => hNmS ind hind c (cTermNames_sub hX1.node
+        (cTermNames_of_constIn (node := (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn).node)
+          (fun _ => rfl) hraw hc))⟩
     have hsl : inds.slice.val = inds.val := rfl
     have hltS : s.val < inds.slice.val.length := by rw [hsl]; exact s.isLt
-    obtain ⟨xs, hlen, hfc, hloc, hpol⟩ := hCleanRaw1 (fun _ => false) hFr2 hRN2 s.val hltS
+    obtain ⟨xs, hlen, hfc, hloc, hpol⟩ := hCleanRaw1 S hFr2 hRN2 s.val hltS
     have hEqS : inds.slice.val[s.val]'hltS = inds.val[s.val]'s.isLt := by
       have haux : ∀ (l₁ l₂ : List inductive.Ind) (heq : l₁ = l₂) (h1 : s.val < l₁.length) (h2 : s.val < l₂.length),
           l₁[s.val]'h1 = l₂[s.val]'h2 := by intro l₁ l₂ heq _ _; subst heq; rfl
@@ -2321,9 +2332,11 @@ theorem inductive_add_typed_generate_inner
             List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
             (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
               i0.params.val ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-            (∀ (s : Fin inds.val.length),
+            (∀ S, NamesFresh (engineWorld ck1.en) S →
+              (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+              ∀ (s : Fin inds.val.length),
               ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-                FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+                FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                   (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
                 (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
                   ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -2804,9 +2817,11 @@ theorem inductive_generate_inner_to_metalean_rows
     (hΔ1p : Δ1.params = i0.d.params.val) (hΔ1u : Δ1.unsafe_ = false)
     (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en)
     (hlv1 : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
-    (hClean1 : ∀ (s : Fin inds.val.length),
+    (hClean1 : ∀ S, NamesFresh (engineWorld ck1.en) S →
+      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+      ∀ (s : Fin inds.val.length),
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -2867,9 +2882,13 @@ theorem inductive_generate_inner_to_metalean_rows
     (hnd0 : i0.d.params.val.Nodup)
     (hSubW1 : WorldSubClosed (engineWorld ck1.en) (engineWorld ck1.en) (fun _ => false))
     (hkm1 : GenKnownMatch (engineWorld ck1.en) g_ck1)
-    (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun _ => True)
+    (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
       (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
         (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
+    (hBlockFoot : ∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
+      CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c)
+    (hGadFoot : ∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
+      CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n)
     (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
     {ι : IndSig} (I : Inductive L₀.ζ ι)
     (h0 : ι.nnested = 0)
@@ -3083,9 +3102,37 @@ theorem inductive_generate_inner_to_metalean_rows
   let L_ck1 : LogicalWorld :=
     LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
       (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+  -- The ck1 check stays inside the footprint of the settled names: `S` is its complement.
+  let F : U32 → Prop := CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
+  let S : U32 → Bool := fun c => @decide (¬ F c) (Classical.propDecidable _)
+  have hSF : ∀ c, S c = false ↔ F c := fun c => by simp [S]
+  have hSpell : ∀ {sp n}, sp ∈ fixedSpellings → g_ck1.resolve sp = some n → S n = false :=
+    fun hsp hn => (hSF _).mpr (.ofSpelling ⟨_, hsp, hn⟩)
+  have hKnS : KnownClean (engineWorld ck1.en) S :=
+    ⟨fun _ hn => hSpell (sp := `Nat) (by decide) (by rw [← hkm1.nat]; exact hn),
+     fun _ hn => hSpell (sp := `Nat.zero) (by decide) (by rw [← hkm1.nat_zero]; exact hn),
+     fun _ hn => hSpell (sp := `Nat.succ) (by decide) (by rw [← hkm1.nat_succ]; exact hn),
+     fun _ hn => hSpell (sp := `Bool.true) (by decide) (by rw [← hkm1.bool_true]; exact hn),
+     fun _ hn => hSpell (sp := `Bool.false) (by decide) (by rw [← hkm1.bool_false]; exact hn)⟩
+  have hStrS : StringKnownClean (engineWorld ck1.en) S :=
+    ⟨fun _ hn => hSpell (sp := `String) (by decide) (by rw [← hkm1.string]; exact hn),
+     fun _ hn => hSpell (sp := `String.ofList) (by decide) (by rw [← hkm1.string_of_list]; exact hn),
+     fun _ hn => hSpell (sp := `Char) (by decide) (by rw [← hkm1.char_]; exact hn),
+     fun _ hn => hSpell (sp := `Char.ofNat) (by decide) (by rw [← hkm1.char_of_nat]; exact hn),
+     fun _ hn => hSpell (sp := `List) (by decide) (by rw [← hkm1.list]; exact hn),
+     fun _ hn => hSpell (sp := `List.nil) (by decide) (by rw [← hkm1.list_nil]; exact hn),
+     fun _ hn => hSpell (sp := `List.cons) (by decide) (by rw [← hkm1.list_cons]; exact hn)⟩
+  have hFrS : NamesFresh (engineWorld ck1.en) S :=
+    NamesFresh.of_closed hSubW1 (fun n _ m _ hsn he => (hSF m).mpr (.step ((hSF n).mp hsn) he)) hKnS hStrS
+  have hLS : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => S c = false) L_ck1 :=
+    hL_ck1.mono fun c hc => (hSF c).mp hc
   obtain ⟨hGadSound, Δ_params₀, lv₀, hWFp₀, hLvD₀, hFormers⟩ :=
-    formers_of_generate_inner L_ck1 hi0 hinv1 hSubW1 hkm1 hΔ1u hL_ck1 rfl hΔ1p.symm rfl
-      (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1 hClean1 hNoFree1
+    formers_of_generate_inner L_ck1 hi0 hinv1 S hFrS.1 hFrS.2.1 hFrS.2.2 hkm1 hΔ1u hLS
+      (fun c occ h => (hSF c).mpr (.ofKey ⟨occ, h⟩)) rfl hΔ1p.symm rfl
+      (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1
+      (hClean1 S hFrS fun ind hind c hc => (hSF c).mpr (hBlockFoot ind hind c hc)) hNoFree1
+      (fun s c hc => (hSF c).mpr (hBlockFoot _ (List.getElem_mem s.isLt) c hc))
+      (fun g hg n hn => (hSF n).mpr (hGadFoot g hg n hn))
   obtain ⟨hLvlEq, hParamsEq, hIdxMatch⟩ := hFormerMatch Δ_params₀ lv₀ hWFp₀ hLvD₀ hFormers
   have hLvDenI : LvlDenotes i0.d.params.val ul (hnlevels ▸ I.level) := fun ν φ hm => by
     rw [hLvlEq ν]; exact hLvD₀ ν φ hm
@@ -3430,9 +3477,11 @@ theorem inductive_generate_inner_to_metalean
     (hΔ1p : Δ1.params = i0.d.params.val) (hΔ1u : Δ1.unsafe_ = false)
     (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en)
     (hlv1 : LvlEval (arenaCell ck1.en.t.u.levels) res ul)
-    (hClean1 : ∀ (s : Fin inds.val.length),
+    (hClean1 : ∀ S, NamesFresh (engineWorld ck1.en) S →
+      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+      ∀ (s : Fin inds.val.length),
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -3489,9 +3538,13 @@ theorem inductive_generate_inner_to_metalean
     (hnd0 : i0.d.params.val.Nodup)
     (hSubW1 : WorldSubClosed (engineWorld ck1.en) (engineWorld ck1.en) (fun _ => false))
     (hkm1 : GenKnownMatch (engineWorld ck1.en) g_ck1)
-    (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun _ => True)
+    (hL_ck1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
       (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
         (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
+    (hBlockFoot : ∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
+      CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c)
+    (hGadFoot : ∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
+      CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n)
     (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
     {ι : IndSig} (I : Inductive L₀.ζ ι)
     (h0 : ι.nnested = 0)
@@ -3720,7 +3773,7 @@ genuinely composes `inductive_add_typed_generate_inner` (`add_typed_block_ok` �
 `check_block_generated_ok` → `generate_inner_ok` → `recursor_declarations_ok` →
 `storeInv_of_meta_replace`) directly with `inductive_generate_inner_to_metalean` (invoking
 `formers_of_generate_inner`, `gadgetsSound_of_gadgetsInv`, `former_binders_distinct_of_pairwise`,
-`formerCert_to_teleWF`, `mutual_params_ctxEquiv`, `ctorCert_to_ctorTele_and_pos`,
+`formerCert_to_teleWF`, `ctorCert_to_ctorTele_and_pos`,
 `ctorTele_to_fields`, `posWalk_to_recField`, `ordinary_block_admit_and_setSupported`,
 `kLike_of_generate_inner`, `recAllowed_of_generate_phase3`, `rowReadsAsC_new_inductive`,
 `rowReadsAsC_new_constructor`, `rowReadsAsC_new_recursor_primary_iota`, and
@@ -3833,9 +3886,11 @@ theorem inductive_add_typed_metalean_sound
             List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
             (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
               i0.params.val ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-            (∀ (s : Fin inds.val.length),
+            (∀ S, NamesFresh (engineWorld ck1.en) S →
+              (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+              ∀ (s : Fin inds.val.length),
               ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-                FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+                FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                   (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
                 (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
                   ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -3956,9 +4011,13 @@ theorem inductive_add_typed_metalean_sound
                     ∀ {g₁ g_ck1 : GenContextC} {K₁ : U32 → Prop}
                       (hnd0 : i0.d.params.val.Nodup),
                       GenKnownMatch (engineWorld ck1.en) g_ck1 →
-                      WorldAgreesC (engineWorld ck1.en) g_ck1 (fun _ => True)
+                      WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
                         (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
                           (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
+                      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
+                      (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) →
                       ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
                         (h0 : ι.nnested = 0)
                         (hnsorts : ι.nsorts = inds.val.length)
@@ -4209,7 +4268,7 @@ theorem inductive_add_typed_metalean_sound
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
   refine ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
-  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1
+  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot hGadFoot
     ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub
     hFormerMatch hord hordLvl hrecTele hrecIdx hrecIdxFam htgt
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
@@ -4226,7 +4285,7 @@ theorem inductive_add_typed_metalean_sound
   exact inductive_generate_inner_to_metalean hEI hi0 hIndUnif0 hCtorUnif0
     hΔ1p (hΔ1u.trans hi0Safe) hinv1 hlv1 hClean1 hNoFree1 hgI1 hds1 hilsLen hcerts3 hlw3 hlw5
     hxN13 hxL13 hxL35 hxN1Out hxL1Out hxN3Out hxL3Out hb5 hsu hMinLen hDeclOut hkEq hbt hbf
-    hMetaRows hxNOut hxLOut hEOut hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hRowW1
+    hMetaRows hxNOut hxLOut hEOut hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hGadFoot hRowW1
     I h0 hnsorts hnparams hnlevels hnindices
     hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hord hordLvl hrecTele hrecIdx
     hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj

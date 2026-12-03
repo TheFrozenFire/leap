@@ -31,11 +31,6 @@ namespace Layered.Check
 
 /-! ### 1. World Masking, `preErasureClosed_worldSubClosed`, and Masked Open Locals -/
 
-/-- Mask every dropped declaration (`S_drop n = true`) out of `W.decl`, keeping LIVE `W.known`,
-`W.node`, `W.srcLevel`, `W.level`, `W.natOp`, and `W.authorized` intact. -/
-def maskWorld (W : World) (S_drop : U32 → Bool) : World :=
-  { W with decl := fun n => if S_drop n then none else W.decl n }
-
 /-- Mask the five `Nat`/`Bool` builtin slots of `W.known` on dropped names (`S_drop n = true`),
 leaving the seven string/char/list slots and `eager_reduce`/`and` untouched. -/
 def maskKnown (W : World) (S_drop : U32 → Bool) : nbe.Known :=

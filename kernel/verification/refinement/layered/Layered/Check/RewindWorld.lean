@@ -125,23 +125,6 @@ theorem nodesAvoids_sub (hsub : ∀ i x, nodes₁ i = some x → nodes₀ i = so
   | letE hc _ _ _ iht ihv ihb => exact .letE (hsub _ _ hc) iht ihv ihb
   | proj hc _ ihs => exact .proj (hsub _ _ hc) ihs
 
-theorem cTermNames_sub {node node' : U32 → Option expr_ast.Node}
-    (hsub : ∀ e x, node e = some x → node' e = some x) {e c : U32} (h : CTermNames node e c) :
-    CTermNames node' e c := by
-  induction h with
-  | const hc => exact .const (hsub _ _ hc)
-  | projOwner hc => exact .projOwner (hsub _ _ hc)
-  | projRecv hc _ ih => exact .projRecv (hsub _ _ hc) ih
-  | appL hc _ ih => exact .appL (hsub _ _ hc) ih
-  | appR hc _ ih => exact .appR (hsub _ _ hc) ih
-  | lamDom hc _ ih => exact .lamDom (hsub _ _ hc) ih
-  | lamBody hc _ ih => exact .lamBody (hsub _ _ hc) ih
-  | piDom hc _ ih => exact .piDom (hsub _ _ hc) ih
-  | piBody hc _ ih => exact .piBody (hsub _ _ hc) ih
-  | letTy hc _ ih => exact .letTy (hsub _ _ hc) ih
-  | letVal hc _ ih => exact .letVal (hsub _ _ hc) ih
-  | letBody hc _ ih => exact .letBody (hsub _ _ hc) ih
-
 /-- The handles of a row: its type, a definition's value and a recursor's rule right-hand sides. -/
 def RowHandles (P : U32 → Prop) (d : DeclInfo) : Prop :=
   P d.ty ∧ (∀ val hints, d.kind = .Definition val hints → P val) ∧

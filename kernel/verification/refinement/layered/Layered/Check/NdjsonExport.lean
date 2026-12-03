@@ -84,9 +84,11 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) →
                 (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
                   i0.params.val ind.d.ty (i0.params.val + ind.indices.val) ul) →
-                (∀ (s : Fin inds.val.length),
+                (∀ S, NamesFresh (engineWorld ck1.en) S →
+                  (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
+                  ∀ (s : Fin inds.val.length),
                   ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-                    FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun _ => True)
+                    FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
                       (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
                     (∀ k (hk : k < xs.length) xi, arenaCell ck1.en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
                       ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -231,8 +233,12 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val)) = B₂ ∧
                     ∃ (g_ck1 : GenContextC) (hnd0 : i0.d.params.val.Nodup),
                       GenKnownMatch (engineWorld ck1.en) g_ck1 ∧
-                      (∀ n d, CFootprint (engineWorld ck1.en) g_ck1 (fun _ => True) n →
+                      (∀ n d, CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n →
                         (engineWorld ck1.en).decl n = some d → d.Safe → ∃ occ, L₀.B.resolve n = some occ) ∧
+                      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) ∧
+                      (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) ∧
                       (∀ sp ∈ fixedSpellings,
                         match g_ck1.resolve sp with
                         | none => L₀.B.support sp = none
@@ -509,13 +515,13 @@ theorem inductive_add_export_step
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, H5⟩ := H4
   have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
   obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, HFIN⟩ := H5
-  obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
+  obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hBlockFoot, hGadFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
     o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
   have hDeclEqCk1 : ∀ n, (engineWorld ck1.en).decl n =
       (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n := fun n => by
     have hEW := engineWorld_eq_staticWorld (en := ck1.en) rfl rfl rfl rfl
     rw [hEW, staticWorld_decl_eq_rows d3, staticWorld_decl_eq_rows hEI]
-  have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun _ => True)
+  have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
       (LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
         (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) := by
     let nodes₁' : Nat → Option expr_ast.Node := fun k =>
@@ -556,7 +562,7 @@ theorem inductive_add_export_step
         exact rawUnivEval_congr_u32 (fun x => (hS' x).symm) (staticWorld_levels_eval l v h))
       hRes hNat
     exact worldAgreesC_congr_u32 hW' hN' hS'
-  obtain ⟨-, hWF, hSS, hE₁, hWA₁, st, hst⟩ := HFIN (g₁ := g₁) (g_ck1 := g_ck1) (K₁ := K₁) hnd0 hGkm hWACk1 I h0 hnsorts
+  obtain ⟨-, hWF, hSS, hE₁, hWA₁, st, hst⟩ := HFIN (g₁ := g₁) (g_ck1 := g_ck1) (K₁ := K₁) hnd0 hGkm hWACk1 hBlockFoot hGadFoot I h0 hnsorts
     hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o7 o8 o9 o10 o11 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
   have hdn : (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
       (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁).drop (· ∈ omittedNames decls.val recs.val)

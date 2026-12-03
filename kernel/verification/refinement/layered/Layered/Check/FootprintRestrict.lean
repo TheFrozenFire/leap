@@ -2569,9 +2569,6 @@ private theorem lift_preBody_step
     exprDenotes_mapHead hSub₁.toEnvMap (MapsToHeadRen.all_right .all _) hBM₁ hdenV₁',
     defeq_mapHead hSub₁.toEnvMap hV₁'⟩
 
-private theorem maskWorld_false (W : World) : maskWorld W (fun _ => false) = W := by
-  cases W; rfl
-
 private theorem lookupNewOcc_some_iff {ι : IndSig}
     {rows : List (U32 × DeclInfo × Occurrence × IndBlockRole ι)}
     (hNodup : (rows.map Prod.fst).Nodup) {n : U32} {o : Occurrence} :
