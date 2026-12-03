@@ -712,4 +712,203 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {P Q : 
 
 #print axioms expr_true_frame
 
+/-- `Match::kind`'s loop over recursor rules, named apart for its replay. -/
+noncomputable def kindLoopReplay := native.Match.kind_loop
+
+/-- The rule loop of `Match::kind` accepts again on a store agreeing on the compared handles. -/
+theorem kind_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {P Q : U32 → Prop}
+    (hwN : InMemoryArenaWF ts.scope.nodes) (hwN' : InMemoryArenaWF tt.scope.nodes)
+    (hwL : InMemoryArenaWF ts.u.levels) (hwL' : InMemoryArenaWF tt.u.levels)
+    (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
+    (hwK : InMemoryArenaWF evs.name_keys) (hwK' : InMemoryArenaWF evt.name_keys)
+    (hxK : ArenaExtends evs.name_keys evt.name_keys)
+    (hres : ∀ ctx text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctx text = ok (some n))
+    {a b : env.Kind} {ap ai am an : Usize} {ar : alloc.vec.Vec env.Rule} {ak : Bool} {i : U32}
+    {bp bi bm bn : Usize} {br : alloc.vec.Vec env.Rule} {bk : Bool} {i1 : U32} {s : Slice env.Rule}
+    {t : term.Terms} {e : env.Environment} {c : synthetic.Context} {r : native.Reference}
+    {t' : term.Terms} {e' : env.Environment} :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule))
+      (self m1 : native.Match),
+      native.Match.kind_loop iter self a b ap ai am an ar ak i bp bi bm bn br bk i1 s t e c r = ok (Sum.inl m1) →
+      self.actual = ts → self.env = evs → (∀ x ∈ sliceRest iter.fst, P x.rhs) →
+      m1.actual = ts ∧ m1.env = evs ∧
+        kindLoopReplay iter (retarget self tt evt) a b ap ai am an ar ak i bp bi bm bn br bk i1 s t' e' c r =
+          ok (Sum.inl (retarget m1 tt evt)) := by
+  partial_induct native.Match.kind_loop
+  intro loop ih iter self m1 h hact henv hPi
+  unfold kindLoopReplay
+  rw [native.Match.kind_loop.eq_def]
+  dsimp only at h ⊢
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  rw [hn, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+  rcases zip_slice_next hn with ⟨rfl, -⟩ | ⟨a1, b1, rfl, hfst, -⟩
+  · cases Result.ok_injective h
+    exact ⟨hact, henv, rfl⟩
+  · dsimp only at h ⊢
+    obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+    have hb2' := match_name_frame (m := self) (t' := tt) (ev' := evt) (by rw [henv]; exact hwK) hwK'
+      (by rw [henv]; exact hxK) hb2
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases b2 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+      cases Result.ok_injective hs1
+      simp at h
+    | true =>
+      simp only [↓reduceIte] at hs1
+      split at hs1
+      · cases Result.ok_injective hs1
+        simp at h
+      · rename_i hnf
+        obtain ⟨⟨b3, self1⟩, he, hs1⟩ := bind_eq_ok hs1
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+        cases b3 with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+          cases Result.ok_injective hs1
+          simp at h
+        | true =>
+          simp only [↓reduceIte] at hs1
+          cases Result.ok_injective hs1
+          simp only at h
+          obtain ⟨a2, e2, r2⟩ := expr_true_frame hwN hwN' hwL hwL' hP hQ hwK hwK' hxK hres self a1.rhs b1.rhs
+            (true, self1) he rfl hact henv (hPi a1 (by rw [hfst]; exact List.mem_cons_self))
+          unfold exprReplay at r2
+          obtain ⟨a3, e3, r3⟩ := ih iter1 self1 m1 h a2 e2
+            (fun x hx => hPi x (by rw [hfst]; exact List.mem_cons_of_mem _ hx))
+          refine ⟨a3, e3, ?_⟩
+          simp only [hb2', hnf, r2, bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte, Bool.false_eq_true]
+          exact r3
+
+#print axioms kind_loop_frame
+
+/-- `Match::kind` accepts again on a term store agreeing on the compared handles of the kind. -/
+theorem kind_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {P Q : U32 → Prop}
+    (hwN : InMemoryArenaWF ts.scope.nodes) (hwN' : InMemoryArenaWF tt.scope.nodes)
+    (hwL : InMemoryArenaWF ts.u.levels) (hwL' : InMemoryArenaWF tt.u.levels)
+    (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
+    (hwK : InMemoryArenaWF evs.name_keys) (hwK' : InMemoryArenaWF evt.name_keys)
+    (hxK : ArenaExtends evs.name_keys evt.name_keys)
+    (hres : ∀ ctx text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctx text = ok (some n))
+    {m m1 : native.Match} {k k' : env.Kind}
+    (h : native.Match.kind m k k' = ok (true, m1)) (hact : m.actual = ts) (henv : m.env = evs)
+    (hdef : ∀ v hints, k = .Definition v hints → P v)
+    (hrec : ∀ np ni nm nmin rules kk ind, k = .Recursor np ni nm nmin rules kk ind → ∀ r ∈ rules.val, P r.rhs) :
+    m1.actual = ts ∧ m1.env = evs ∧ native.Match.kind (retarget m tt evt) k k' = ok (true, retarget m1 tt evt) := by
+  have hwK0 : InMemoryArenaWF m.env.name_keys := by rw [henv]; exact hwK
+  have hxK0 : ArenaExtends m.env.name_keys evt.name_keys := by rw [henv]; exact hxK
+  unfold native.Match.kind at h ⊢
+  cases k <;> cases k' <;> simp only at h ⊢
+  all_goals try (cases (Prod.mk.inj (Result.ok_injective h)).1; done)
+  all_goals try (cases (Prod.mk.inj (Result.ok_injective h)).2; exact ⟨hact, henv, rfl⟩)
+  · -- Definition
+    obtain ⟨a2, e2, r2⟩ := expr_true_frame hwN hwN' hwL hwL' hP hQ hwK hwK' hxK hres m _ _ (true, m1) h rfl hact henv
+      (hdef _ _ rfl)
+    unfold exprReplay at r2
+    exact ⟨a2, e2, r2⟩
+  · -- Inductive
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    simp only [hb1, bind_ok]
+    cases b1 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | true =>
+    simp only [↓reduceIte] at h ⊢
+    obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+    simp only [hb2, bind_ok]
+    cases b2 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | true =>
+    simp only [↓reduceIte] at h ⊢
+    obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
+    simp only [hb3, bind_ok]
+    cases b3 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | true =>
+    simp only [↓reduceIte] at h ⊢
+    obtain ⟨⟨b4, self1⟩, hn1, hn2⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at hn2
+    cases b4 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hn2
+      cases (Prod.mk.inj (Result.ok_injective hn2)).1
+    | true =>
+    simp only [↓reduceIte] at hn2
+    clear h
+    obtain ⟨rfl, hn1'⟩ := match_names_frame (t' := tt) hwK0 hwK' hxK0 hn1
+    obtain ⟨rfl, hn2'⟩ := match_names_frame (t' := tt) hwK0 hwK' hxK0 hn2
+    refine ⟨hact, henv, ?_⟩
+    simp only [hn1', hn2', bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
+  · -- Constructor
+    obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+    have hb2' := match_name_frame (t' := tt) hwK0 hwK' hxK0 hb2
+    simp only [hb2', bind_ok]
+    cases b2 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | true =>
+    simp only [↓reduceIte] at h ⊢
+    obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
+    simp only [hb3, bind_ok]
+    cases b3 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | true =>
+    simp only [↓reduceIte] at h ⊢
+    obtain ⟨b4, hb4, h⟩ := bind_eq_ok h
+    simp only [hb4, bind_ok]
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hact, henv, rfl⟩
+  · -- Recursor
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    simp only [hb1, bind_ok]
+    cases b1 with
+    | true =>
+      simp only [↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+    split at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+    rename_i hlen
+    simp only [hlen]
+    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    simp only [hi4, bind_ok]
+    obtain ⟨iter, hz, h⟩ := bind_eq_ok h
+    simp only [hz, bind_ok]
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases s1 with
+    | inr _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | inl m2 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hPi : ∀ x ∈ sliceRest iter.fst, P x.rhs := by
+      simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+        SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter, bind_ok] at hz
+      cases Result.ok_injective hz
+      dsimp only
+      rw [slice_iter_rest hi4]
+      exact hrec _ _ _ _ _ _ _ rfl
+    obtain ⟨a2, e2, r2⟩ := kind_loop_frame hwN hwN' hwL hwL' hP hQ hwK hwK' hxK hres (t' := tt) (e' := evt)
+      iter m _ hs1 hact henv hPi
+    unfold kindLoopReplay at r2
+    refine ⟨a2, e2, ?_⟩
+    simp only [retarget] at r2 ⊢
+    simp only [r2, bind_ok, Bool.false_eq_true, ↓reduceIte]
+  · -- Quot
+    obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+    simp only [hb2, bind_ok]
+    obtain ⟨hb, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    subst hb
+    exact ⟨hact, henv, rfl⟩
+
+#print axioms kind_true_frame
+
 end Layered.Check

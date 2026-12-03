@@ -107,12 +107,6 @@ theorem slice_find_mem {T P : Type} {inst : core.ops.function.FnMut P T Bool} {p
       cases hx
       exact hy
 
-theorem slice_iter_rest {T : Type} {v : alloc.vec.Vec T} {it : core.slice.iter.Iter T}
-    (h : core.slice.Slice.iter (alloc.vec.Vec.deref v) = ok it) : sliceRest it = v.val := by
-  unfold core.slice.Slice.iter at h
-  cases Result.ok_injective h
-  simp [sliceRest, alloc.vec.Vec.deref]
-
 theorem forall₂_choose {α β : Type} {R : α → β → Prop} {Q : β → Prop} :
     ∀ {l : List α}, (∀ x ∈ l, ∃ y, R x y ∧ Q y) → ∃ ys, List.Forall₂ R l ys ∧ ∀ y ∈ ys, Q y
   | [], _ => ⟨[], .nil, by simp⟩

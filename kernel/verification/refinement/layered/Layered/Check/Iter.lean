@@ -22,6 +22,12 @@ def NextPops {I T : Type} (next : I → Result (Option T × I)) (rest : I → Li
 /-- The remaining elements of a slice iterator. -/
 def sliceRest {α : Type} (it : core.slice.iter.Iter α) : List α := it.slice.val.drop it.i
 
+theorem slice_iter_rest {T : Type} {v : alloc.vec.Vec T} {it : core.slice.iter.Iter T}
+    (h : core.slice.Slice.iter (alloc.vec.Vec.deref v) = ok it) : sliceRest it = v.val := by
+  unfold core.slice.Slice.iter at h
+  cases Result.ok_injective h
+  simp [sliceRest, alloc.vec.Vec.deref]
+
 theorem slice_next_rest {α : Type} {it it' : core.slice.iter.Iter α} {o : Option α}
     (h : core.slice.iter.IteratorSliceIter.next it = ok (o, it')) :
     o = (sliceRest it).head? ∧ sliceRest it' = (sliceRest it).tail := by
