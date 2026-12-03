@@ -3999,7 +3999,7 @@ theorem nativeAuthorizedEnvFrame : NativeAuthorizedEnvFrame := by
 
 #print axioms nativeAuthorizedEnvFrame
 
-private theorem staticWorld_congr_env_cells
+theorem staticWorld_congr_env_cells
     {t0 t1 : term.Terms} {ev0 ev1 : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hlive : ctx.live = false)
