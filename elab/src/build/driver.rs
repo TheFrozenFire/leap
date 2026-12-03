@@ -644,7 +644,7 @@ fn build_with(
             let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
             match crate::kernel::worker::BuildKernel::connect(&name) {
                 Ok(kernel) => cx.e.m.kernel = Some(kernel),
-                Err(reason) => { eprintln!("kernel check: {reason}"); cx.unloaded = Some(reason); }
+                Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
         }
@@ -672,6 +672,12 @@ fn build_with(
         let blocker = project_imports().find(|&j| !held.present[j]);
         let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
+        if failure.is_some_and(|f| f.kernel_lost) && cx.e.m.kernel.is_some() {
+            // The module's request was running when the kernel process ended: it builds with a kernel process of its
+            // own, so that if it ends that one too, no other module's kernel ends with it.
+            let own = cx.e.m.kernel_from_sources().unwrap_or_else(|e| panic!("{m}: a kernel process of its own: {e}"));
+            cx.e.m.kernel = Some(own);
+        }
         // A module of another lane's: its checkpoint, waited for. A lane the zygote forked waits for none: the zygote forks
         // it only once the imports of its module are published, so a missing one would never come.
         let theirs = lane.as_ref().is_some_and(|lane| !lane.owned[k]);
@@ -1918,7 +1924,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
         records, parse, regions: Some(regions) }, stages)?;
     olean_fault("install");
-    Ok(files.messages)
+    Ok(files.messages())
 }
 
 /// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test
@@ -2094,7 +2100,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
     // Each call's function, and of a reduced-arity form its wrapper, with leap's head of each.
     let mut wanted: Vec<(Name, Name, Head, Option<(Name, Option<Head>)>)> = Vec::new();
     for &(definer, f) in calls {
-        let Some(head) = crate::elab::lean_meta::ir_head(&mut cx.e, f, false)? else {
+        let Some(head) = crate::elab::lean_meta::ir_head(&mut cx.e, definer, f, false)? else {
             let names = &cx.e.m.st.names;
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code", names.display(f), names.display(definer)));
         };
@@ -2102,7 +2108,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
         let unboxed = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
         let wrapper = (names.last_str(unboxed) == Some("_redArg")).then(|| names.prefix(unboxed));
         let wrapper = match wrapper {
-            Some(w) => Some((w, crate::elab::lean_meta::ir_head(&mut cx.e, w, true)?)),
+            Some(w) => Some((w, crate::elab::lean_meta::ir_head(&mut cx.e, definer, w, true)?)),
             None => None,
         };
         wanted.push((definer, f, head, wrapper));
@@ -2121,8 +2127,8 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
         let module = cx.e.m.st.names.display(definer).to_string();
         let file = sources[&definer];
         let read = match crate::build::plan::lake_olean(&module, file) {
-            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) => crate::elab::lean_meta::StockFiles::of(&olean)
-                .and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
+            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
+                crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
             Some(_) => Err("its build's trace does not record its source as it is".into()),
             None => Err(format!("its source is not at the path of {module}")),
         };

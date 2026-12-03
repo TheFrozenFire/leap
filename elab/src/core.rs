@@ -239,10 +239,12 @@ pub trait Core: 'static {
     fn leave_local_simp_scope(&mut self, depth: usize);
     /// Simp set `n` as the current declaration sees it.
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
-    /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
-    /// `SimpTheorems.erase` then `modifyState`), in force until the scope at `depth` ends. Whether there was anything to
-    /// erase.
-    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool;
+    /// The module being elaborated, if any.
+    fn current_module(&self) -> Option<u32>;
+    /// The simp attribute's `erase` from simp set `set` (`attribute [-simp]`, Lean's `SimpTheorems.erase` then
+    /// `modifyState`) of the declarations and directions `origins` ([`crate::info::SimpSetView::erase_origins`]), in
+    /// force until the scope at `depth` ends.
+    fn erase_simp(&mut self, set: Name, origins: Vec<(Name, bool)>, depth: usize);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope);
@@ -1107,8 +1109,11 @@ impl Core for Meta {
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
         self.info.simp_set(n, self)
     }
-    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
-        self.take(self.record_layer, crate::meta::layers::Take::EraseSimp { set, decl, depth })
+    fn current_module(&self) -> Option<u32> {
+        self.modules.as_ref().and_then(|m| m.current)
+    }
+    fn erase_simp(&mut self, set: Name, origins: Vec<(Name, bool)>, depth: usize) {
+        self.take(self.record_layer, crate::meta::layers::Take::EraseSimp { set, origins: origins.into(), depth });
     }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
