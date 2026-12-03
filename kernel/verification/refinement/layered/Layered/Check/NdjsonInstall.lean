@@ -168,7 +168,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hrows : EnvRows inp.env rows) (hdc : DepClosed inp)
     (hNoSub : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
-    (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hjobs : inp.recording_deps = true → inp.jobs.val.length < 2 ^ 32 - 1)
     (hwa : InMemoryArenaWF a) (hx : ArenaExtends a inp.t.scope.nodes)
     (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell a) v raw)
@@ -265,9 +265,10 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
           have hl : (alloc.vec.Vec.len inp.jobs).val = inp.jobs.val.length := by simp [alloc.vec.Vec.len]
           have h1 : (UScalar.cast .U32 (alloc.vec.Vec.len inp.jobs)).val = inp.jobs.val.length := by
             rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq, hl]
-            exact Nat.mod_eq_of_lt (by omega)
+            exact Nat.mod_eq_of_lt (by have := hjobs hrec; omega)
           rw [he] at h1
           have h2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
+          have := hjobs hrec
           omega
         have K1 : InstallKeeps inp a
             ({ inp with dep_graph := { inp.dep_graph with stamp := sv, in_deg := iv, out_deg := ov } } : parse.Input) :=
@@ -440,7 +441,7 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
       · exact ⟨hty0, fun _ h => by cases h⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hwb⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hw'⟩
-    exact (install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) hjobs hok.terms.nodesWF
+    exact (install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs) hok.terms.nodesWF
       (ArenaExtends.refl _) hcore.1 hcore.2 hdecl).1
   · obtain ⟨defs, -, -, -, -, hcl⟩ := clique_member_ok hcm
     rcases hcl with ⟨cl, -, rfl⟩ | ⟨sf, -, hmb⟩
