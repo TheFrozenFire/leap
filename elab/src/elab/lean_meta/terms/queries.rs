@@ -558,7 +558,7 @@ mod tests {
         let caches = Obj::<lean::CoreCache>::new(cache, empty_map());
         let z = || Obj::scalar(0);
         let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
-        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, messages, z(), Obj::array_of(std::iter::empty())))
+        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, z(), Obj::array_of(std::iter::empty())))
     }
 
     #[test]

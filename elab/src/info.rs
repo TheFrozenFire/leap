@@ -2160,6 +2160,9 @@ impl Info {
         self.inst_trie.restage(path)
     }
 
+    /// The structure census's entries modules added, and the bytes of one.
+    pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
+
     /// Diagnostic summary of in-memory `Info` structure sizes (for `LEAP_ZYGOTE_MEM_STATS`).
     pub fn mem_stats(&self) -> String {
         let simp_thms: usize = self.simp_data.values().map(|s| s.thms.len()).sum();
