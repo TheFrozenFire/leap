@@ -9538,7 +9538,7 @@ mod import_tests {
                             }
                             assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));
                             // A consumer may mutate its returned array without changing the cached one.
-                            let actual = lean_rt::prims::array::exclusive(actual, 0);
+                            let actual = lean_rt::containers::exclusive_array(actual, 0);
                             for j in 0..array_size(actual) { dec(array_get(actual, j)); }
                             set_array_size(actual, 0);
                             dec(actual);

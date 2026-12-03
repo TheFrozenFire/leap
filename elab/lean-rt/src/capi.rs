@@ -127,15 +127,17 @@ pub unsafe extern "C" fn lean_mk_string_from_bytes(s: *const c_char, n: usize) -
 /// `s ++ t`: `s` owned, `t` borrowed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_string_append(s: O, t: O) -> O {
+    // SAFETY: the C ABI passes `s` owned and `t` borrowed, both strings; `t` is copied first, as it may be `s`.
     unsafe {
         let b = str_bytes(t).to_vec();
-        string::append_bytes(s, &b, str_len(t), b.len())
+        crate::containers::append_bytes(s, &b, str_len(t), b.len())
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_array_push(a: O, v: O) -> O {
-    unsafe { array::push(Obj::from_raw(a), Obj::from_raw(v)).into_raw() }
+    // SAFETY: the C ABI passes `a`, an array, and `v` owned.
+    unsafe { Obj::from_raw(a).cast::<Array<Any>>().push(Obj::from_raw(v)).into_raw() }
 }
 
 /// `Array.get!` out of bounds: the default, `d`, owned, as stock's panic returns it with panics not aborting.
