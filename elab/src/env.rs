@@ -924,7 +924,7 @@ impl Env {
     /// the local constants, and in the lane's own cache; and the bytes of one.
     pub fn census_decoded(&self) -> ([usize; 3], usize) {
         let imported = self.imported.decoded.iter().filter(|p| !p.load(Ordering::Relaxed).is_null()).count();
-        let local = self.consts.prefix.chunks.iter().flat_map(|c| c.iter()).take(self.consts.prefix.len)
+        let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)
             .filter(|c| c.get().is_some()).count();
         let lane = self.lane_decoded.as_ref().map_or(0, |l| l.filled.get());
         ([imported, local, lane], std::mem::size_of::<Const>())
