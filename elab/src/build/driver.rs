@@ -1891,7 +1891,9 @@ fn olean_fault(phase: &str) {
 /// code of a declaration of that import that is not auxiliary, or its boxed form, and leap's IR of it exists. A
 /// function their compiler made (`_lambda_N`, `_redArg`, a specialization `f._at_.g.spec_N` whatever `f` is) stock's
 /// compiler may have made and named apart. That a taken function takes what the call passes (its arity, and the
-/// ownership its parameters were inferred) rests on leap's IR of the import's declarations being stock's.
+/// ownership its parameters were inferred) rests on leap's IR of the import's declarations being stock's. Its compiler
+/// data (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
+/// same: what it names of an import leap built is a declaration of that import that is not auxiliary.
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_ir: &[String], leap_built: &[String]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
@@ -1907,6 +1909,9 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         let called = |f: Name| if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
         if let Some(&f) = stock.ir_uses.iter().find(|&&f| cx.set_renamed_stock.contains(&called(f))) {
             return Err(format!("its compiled code calls {}, which leap's build of its imports names apart", names.display(f)));
+        }
+        if let Some(&n) = stock.compiler_uses.0.iter().chain(&stock.compiler_uses.1).find(|n| cx.set_renamed_stock.contains(n)) {
+            return Err(format!("its compiler data names {}, which leap's build of its imports names apart", names.display(n)));
         }
     }
     if leap_built.is_empty() { return Ok(()) }
@@ -1954,6 +1959,29 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         if !has_ir {
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code",
                 names.display(f), names.display(definer)));
+        }
+    }
+    // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,
+    // reusing a specialisation): what it names that an import leap built defines is a declaration of that import that is
+    // not auxiliary, not a function its compiler made.
+    // A body's or specialisation's name no import defines leap's compiler would call by it; a key's, which no key of
+    // leap's names, matches none (`ToExpr`'s markers among them).
+    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+    let (bodies, keys) = &stock.compiler_uses;
+    for (&n, in_key) in bodies.iter().map(|n| (n, false)).chain(keys.iter().map(|n| (n, true))) {
+        if own.contains(&n) || own_ir.contains(&n) { continue; }
+        let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, n)?;
+        let meta = &cx.e.m;
+        let names = &meta.st.names;
+        let Some((definer, _)) = definer else {
+            if in_key { continue; }
+            return Err(format!("its compiler data names {}, which none of its imports defines", names.display(n)));
+        };
+        if !theirs.contains(&definer) { continue; }
+        let of_declaration = !super::equiv::auxiliary(names, n) && meta.env.index_of(n).is_some_and(|i| owner(meta, i) == definer);
+        if !of_declaration {
+            return Err(format!("its compiler data names {}, which leap's compiler made in {}: stock's may be another",
+                names.display(n), names.display(definer)));
         }
     }
     Ok(())
