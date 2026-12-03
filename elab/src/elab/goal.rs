@@ -85,7 +85,8 @@ impl<C: Core> Elab<C> {
         self.fvar_dependency(e, x, false)
     }
 
-    /// Lean's `exprDependsOn` includes a free variable an unassigned metavariable could capture.
+    /// Lean's `exprDependsOn` includes a free variable an unassigned metavariable could capture: one whose context
+    /// declares the same Lean free variable, as itself or as an alias (a hypothesis `replaceLocalDeclDefEq` retyped).
     pub(super) fn expr_depends_on(&mut self, e: Expr, x: u32) -> bool {
         self.fvar_dependency(e, x, true)
     }
@@ -105,7 +106,7 @@ impl<C: Core> Elab<C> {
                 E::MVar(m) => {
                     if let Some(value) = self.m.assignment(m) {
                         todo.push(value);
-                    } else if include_mvar_context && self.m.ctx_contains(self.m.mdecl(m).lctx, x) {
+                    } else if include_mvar_context && self.m.local_fvar(self.m.mdecl(m).lctx, x).is_some() {
                         found = true;
                         break;
                     }
@@ -1003,6 +1004,26 @@ mod intro_tests {
         assert_eq!(el.m.fdecl(el.m.fvar_id(x)).ty, sort);
         assert_eq!(el.m.fdecl(el.m.fvar_id(y)).ty, x);
         assert!(!el.m.is_assigned(g));
+    }
+
+    /// An unassigned metavariable may depend on every variable its context declares (`exprDependsOn`), a hypothesis
+    /// `replaceLocalDeclDefEq` has since retyped, an alias in the new goal's context, included (grh-compact's
+    /// `EichlerFlag`, whose `simp_rw … at *` cleared an induction hypothesis the metavariables `choose` left depend on).
+    #[test]
+    fn mvar_context_dependency_sees_an_aliased_hypothesis() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let key = el.m.st.kv(&[]);
+        let wrapped = el.m.st.mdata(key, prop);
+        let (h_name, tag) = (el.m.n("h"), el.m.n("goal"));
+        let h = el.m.push_local(h_name, prop, None, BI::Default, false);
+        let hole = el.m.new_mvar(prop, MKind::Natural);
+        let goal = el.m.new_mvar_named(prop, MKind::SyntheticOpaque, tag);
+        let g = el.mvar_id(goal);
+        let (s, _) = el.replace_local_defeq(g, el.m.fvar_id(h), wrapped).unwrap();
+        let alias = el.m.fvar_id(s[&el.m.fvar_id(h)]);
+        assert_ne!(alias, el.m.fvar_id(h));
+        assert!(el.expr_depends_on(hole, alias));
     }
 
     #[test]
