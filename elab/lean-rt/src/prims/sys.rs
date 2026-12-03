@@ -26,13 +26,7 @@ pub fn io_ok(v: O) -> O {
 }
 pub fn io_error_msg(msg: &str) -> O {
     // `IO.Error.userError (msg : String)` is constructor 18 of `IO.Error`.
-    unsafe {
-        let e = alloc_ctor(18, 1, 0);
-        ctor_set(e, 0, mk_string(msg));
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, e);
-        r
-    }
+    Obj::ctor(1, [Obj::ctor(18, [Obj::string(msg)], 0)], 0).into_raw()
 }
 
 /// Allocate a cell owned by this native invocation. Images and escaped cells have no owner.
@@ -306,7 +300,7 @@ crate::prim! {
 crate::prim! {
     /// `dbgTraceIfShared (s : @&) (a)`: `a`, after a message when it is shared.
     pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, s: Ref, a: Obj) -> Obj {
-        if !a.borrow().is_scalar() && !unsafe { is_exclusive(a.borrow().raw()) } {
+        if !a.borrow().is_scalar() && a.borrow().is_shared() {
             super::io::eprintln(rt, &format!("shared RC {}", s.str()))?;
         }
         Ok(a)
@@ -414,7 +408,7 @@ crate::prim! {
 crate::prim! {
     /// `isExclusiveUnsafe (a : @& α)`: whether `a` is an object with a single reference.
     pub(crate) fn is_exclusive_obj(rt, _t: Erased, a: Ref) -> bool {
-        Ok(!a.is_scalar() && unsafe { is_exclusive(a.raw()) })
+        Ok(!a.is_scalar() && !a.is_shared())
     }
 }
 crate::prim! {

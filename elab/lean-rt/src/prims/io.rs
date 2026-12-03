@@ -14,6 +14,7 @@ use super::sys::{io_error_msg, io_ok};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::Erased;
+use crate::view::Opt;
 use std::ffi::{CStr, CString};
 use std::io::Write;
 use std::sync::Arc;
@@ -368,35 +369,19 @@ fn crt_to_uv(e: i32) -> i32 {
 /// name where the constructor has one.
 pub fn uv_error(code: i32, posix: i32, file: Option<Ref>) -> O {
     let k = kind(code);
-    let details = mk_string(&uv_strerror(code));
-    let name = file.map(|f| f.to_owned().into_raw());
-    unsafe {
-        let e = match k {
-            Kind::Interrupted | Kind::NoFileOrDirectory => {
-                let e = alloc_ctor(k as u8, 2, 4);
-                ctor_set(e, 0, name.unwrap_or_else(|| mk_string("")));
-                ctor_set(e, 1, details);
-                e
-            }
-            Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing => {
-                let e = alloc_ctor(k as u8, 2, 4);
-                ctor_set(e, 0, name.map_or(bx(0), some));
-                ctor_set(e, 1, details);
-                e
-            }
-            _ => {
-                if let Some(n) = name {
-                    dec(n);
-                }
-                let e = alloc_ctor(k as u8, 1, 4);
-                ctor_set(e, 0, details);
-                e
-            }
-        };
-        let n = if matches!(k, Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing | Kind::Interrupted | Kind::NoFileOrDirectory) { 2 } else { 1 };
-        *(ctor_scalar(e, n, 0) as *mut u32) = posix as u32;
-        e
-    }
+    let details = Obj::string(&uv_strerror(code));
+    let name = file.map(Ref::to_owned);
+    let mut e = match k {
+        Kind::Interrupted | Kind::NoFileOrDirectory => Obj::ctor(k as u8, [name.unwrap_or_else(|| Obj::string("")), details], 4),
+        Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing => {
+            let name = name.map_or_else(|| Obj::<Opt<Any>>::none(), Obj::some);
+            Obj::ctor(k as u8, [name.erase(), details], 4)
+        }
+        _ => Obj::ctor(k as u8, [details], 4),
+    };
+    let n = if matches!(k, Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing | Kind::Interrupted | Kind::NoFileOrDirectory) { 2 } else { 1 };
+    e.set_scalar_field(n, 0, posix as u32);
+    e.into_raw()
 }
 
 /// `decode_io_error`: the `IO.Error` of `errno` value `e`.
@@ -448,13 +433,9 @@ fn c_str(s: Ref) -> Result<CString, R<Obj>> {
 }
 /// `mk_embedded_nul_error`: the error of string `s`, which has a NUL byte, as a C string.
 pub(crate) fn embedded_nul_error(s: Ref) -> O {
-    unsafe {
-        let e = alloc_ctor(Kind::InvalidArgument as u8, 2, 4);
-        ctor_set(e, 0, some(s.to_owned().into_raw()));
-        ctor_set(e, 1, mk_string("string contains NUL bytes"));
-        *(ctor_scalar(e, 2, 0) as *mut u32) = libc::EINVAL as u32;
-        e
-    }
+    let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::<Opt<Any>>::some(s.to_owned()).erase(), Obj::string("string contains NUL bytes")], 4);
+    e.set_scalar_field(2, 0, libc::EINVAL as u32);
+    e.into_raw()
 }
 macro_rules! c_str {
     ($s:expr) => {
@@ -790,13 +771,9 @@ crate::prim! {
         observe(rt, |o| { o.real.insert(absolute(path.borrow().str())); });
         let r = std::fs::canonicalize(fs_path!(path.borrow()));
         let Ok(r) = r else {
-            unsafe {
-                let e = alloc_ctor(Kind::NoFileOrDirectory as u8, 2, 4);
-                ctor_set(e, 0, path.into_raw());
-                ctor_set(e, 1, mk_string(""));
-                *(ctor_scalar(e, 2, 0) as *mut u32) = libc::ENOENT as u32;
-                return fail(e);
-            }
+            let mut e = Obj::ctor(Kind::NoFileOrDirectory as u8, [path, Obj::string("")], 4);
+            e.set_scalar_field(2, 0, libc::ENOENT as u32);
+            return fail(e.into_raw());
         };
         ok(mk_string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(r.as_os_str())))
     }
@@ -813,8 +790,8 @@ crate::prim! {
         let entries = dir.map_while(Result::ok).map(|e| {
             let name = super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()));
             Obj::ctor(0, [path.to_owned(), name.erase()], 0)
-        });
-        ok(Obj::<crate::view::Array<Any>>::array_of(entries).into_raw())
+        }).collect::<Vec<_>>();
+        ok(Obj::<crate::view::Array<Any>>::array_of(entries.into_iter()).into_raw())
     }
 }
 /// `IO.FS.SystemTime` { sec : Int, nsec : UInt32 }.
@@ -985,7 +962,7 @@ crate::prim! {
     /// `IO.Process.exit (code)`: the process ends, its output flushed.
     pub(crate) fn exit(rt, _t: Erased, code: u8, _w: Erased) -> Obj {
         let _ = std::io::stdout().flush();
-        unsafe { libc::exit(code as i32) }
+        std::process::exit(code as i32)
     }
 }
 crate::prim! {
@@ -1169,7 +1146,11 @@ crate::prim! {
     }
 }
 fn child_pid(ch: Ref) -> u32 {
-    unsafe { *(ctor_scalar(ch.raw(), 3, 0) as *const u32) }
+    ch.scalar_field::<u32>(3, 0)
+}
+/// Whether child `ch` leads a session of its own.
+fn child_setsid(ch: Ref) -> u8 {
+    ch.scalar_field::<u8>(3, 4)
 }
 /// Count the instructions of child `pid`, which has ended.
 fn reaped<H: Host>(rt: &mut Rt<H>, pid: u32) {
@@ -1218,7 +1199,7 @@ crate::prim! {
     /// `Child.kill (cfg : @&) (child : @&)`: `SIGKILL` to the child, or to its session when it leads one.
     pub(crate) fn child_kill(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
         let pid = child_pid(child) as i32;
-        let setsid = unsafe { *ctor_scalar(child.raw(), 3, 4) } != 0;
+        let setsid = child_setsid(child) != 0;
         let r = unsafe { if setsid { libc::killpg(pid, libc::SIGKILL) } else { libc::kill(pid, libc::SIGKILL) } };
         if r == -1 { os_fail(None) } else { unit() }
     }
@@ -1233,18 +1214,10 @@ crate::prim! {
     /// `Child.takeStdin (cfg : @&) (child)`: the child's standard input and the child without it.
     pub(crate) fn take_stdin(rt, _cfg: Ref, child: Obj, _w: Erased) -> Obj {
         let c = child.borrow();
-        unsafe {
-            let rest = alloc_ctor(0, 3, 5);
-            ctor_set(rest, 0, bx(0));
-            ctor_set(rest, 1, c.field(1).to_owned().into_raw());
-            ctor_set(rest, 2, c.field(2).to_owned().into_raw());
-            *(ctor_scalar(rest, 3, 0) as *mut u32) = child_pid(c);
-            *ctor_scalar(rest, 3, 4) = *ctor_scalar(c.raw(), 3, 4);
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, c.field(0).to_owned().into_raw());
-            ctor_set(pair, 1, rest);
-            ok(pair)
-        }
+        let mut rest = Obj::ctor(0, [Obj::scalar(0), c.field(1).to_owned(), c.field(2).to_owned()], 5);
+        rest.set_scalar_field(3, 0, child_pid(c));
+        rest.set_scalar_field(3, 4, child_setsid(c));
+        ok(Obj::ctor(0, [c.field(0).to_owned(), rest], 0).into_raw())
     }
 }
 
@@ -1254,12 +1227,8 @@ crate::prim! {
     /// `Std.Time.Timestamp.now`: { second, nano : Int } since the epoch.
     pub(crate) fn current_time(rt, _w: Erased) -> Obj {
         let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        unsafe {
-            let t = alloc_ctor(0, 2, 0);
-            ctor_set(t, 0, super::num::mk_int_i64(d.as_secs() as i64));
-            ctor_set(t, 1, super::num::mk_int_i64(d.subsec_nanos() as i64));
-            ok(t)
-        }
+        let int = |x: i64| Obj::<crate::containers::Int>::of_i64(x).erase();
+        ok(Obj::ctor(0, [int(d.as_secs() as i64), int(d.subsec_nanos() as i64)], 0).into_raw())
     }
 }
 crate::prim! {
@@ -1276,13 +1245,9 @@ crate::prim! {
 }
 /// `IO.Error.invalidArgument none EINVAL details`.
 pub(crate) fn invalid_argument(details: &str) -> R<Obj> {
-    unsafe {
-        let e = alloc_ctor(Kind::InvalidArgument as u8, 2, 4);
-        ctor_set(e, 0, bx(0));
-        ctor_set(e, 1, mk_string(details));
-        *(ctor_scalar(e, 2, 0) as *mut u32) = libc::EINVAL as u32;
-        fail(e)
-    }
+    let mut e = Obj::ctor(Kind::InvalidArgument as u8, [Obj::scalar(0), Obj::string(details)], 4);
+    e.set_scalar_field(2, 0, libc::EINVAL as u32);
+    fail(e.into_raw())
 }
 /// `x` with three significant digits, as C++ streams print it with `setprecision(3)` (`%.3g`).
 fn three_digits(x: f64) -> String {
