@@ -8338,7 +8338,7 @@ private theorem bindingTableExtends_refl {ζ : Sigs} {E : Env ζ}
 /-- Retarget `WorldAgreesC` across a `stepPre = .refl` transition (keeping `E`, `B`, and all
 existing resolved declarations, while allowing `W`, `g`, `K`, `nodes`, `srcLevels`, `ps`, `unsafe_`,
 `partial_` to change coherently). -/
-private theorem worldAgreesC_retarget {W₀ W₁ : World} {g₀ g₁ : GenContextC}
+theorem worldAgreesC_retarget {W₀ W₁ : World} {g₀ g₁ : GenContextC}
     {K₀ K₁ : U32 → Prop} {L₀ : LogicalWorld}
     (hL₀ : WorldAgreesC W₀ g₀ K₀ L₀)
     (nodes₁ : Nat → Option expr_ast.Node) (srcLevels₁ : Nat → Option level_ast.Univ)
@@ -8682,7 +8682,7 @@ private theorem worldExtends_staticWorld_dead
   · intro n ⟨⟨op, s, hs, hno⟩, hauth⟩
     exact ⟨⟨op, s, hIdxMono n s hs, hno⟩, hAuthMono n hauth⟩
 
-private theorem storePool_extend_rows
+theorem storePool_extend_rows
     {inp inp' : parse.Input} {rows rows' : U32 → Option env.Decl}
     (hE' : EnvOK inp'.t inp'.env inp'.context rows')
     (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes)
