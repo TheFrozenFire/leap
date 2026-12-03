@@ -62,10 +62,19 @@ pub struct CtorInfo {
 }
 
 /// A literal, persistent: an instruction borrows it on every execution.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub enum Lit {
     Num(Ref<'static, crate::view::Nat>),
     Str(Ref<'static, crate::view::Str>),
+}
+
+impl std::fmt::Debug for Lit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Lit::Num(n) => write!(f, "Num({})", n.big()),
+            Lit::Str(s) => write!(f, "Str({:?})", s.as_str()),
+        }
+    }
 }
 
 impl Lit {
