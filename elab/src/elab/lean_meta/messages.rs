@@ -913,10 +913,12 @@ mod sequence {
         let limit = tail_offset(a)?.min(tail_offset(b)?);
         let (mut ra, mut sa, mut rb, mut sb) = (a.root(), a.shift(), b.root(), b.shift());
         // The deeper tree's leftmost subtree at the other's height holds the same leading elements.
-        let first = |n: Node<'_>| match n.view() {
-            NodeView::Node(n) => n.cs().get(0).ok_or_else(|| Trap("an empty message log node".into())),
-            NodeView::Leaf(_) => Err(Trap("a message log leaf above its height".into())),
-        };
+        fn first(n: Node<'_>) -> R<Node<'_>> {
+            match n.view() {
+                NodeView::Node(n) => n.cs().get(0).ok_or_else(|| Trap("an empty message log node".into())),
+                NodeView::Leaf(_) => Err(Trap("a message log leaf above its height".into())),
+            }
+        }
         while sa > sb { ra = first(ra)?; sa -= BRANCH_BITS; }
         while sb > sa { rb = first(rb)?; sb -= BRANCH_BITS; }
         let mut shared = if limit == 0 { 0 } else { tree_prefix(ra, rb, sa, limit) };
