@@ -30,9 +30,10 @@ fn nat_hash(i: Ref<'_, Nat>) -> u64 {
 /// `Name.str p s` or `Name.num p n` (by `kind`), consuming its parent and component, with Lean's computed hash.
 pub fn name_node(parent: O, component: O, kind: u8) -> O {
     // SAFETY: the caller hands over a name and, for `kind` 1, a string, else a natural number.
-    let (p, c) = unsafe { (Obj::from_raw(parent).cast::<Name>(), Obj::from_raw(component)) };
-    // SAFETY: as above.
-    if kind == 1 { str_node(p, unsafe { c.cast() }) } else { num_node(p, unsafe { c.cast() }) }.into_raw()
+    unsafe {
+        let (p, c) = (Obj::from_raw(parent).cast::<Name>(), Obj::from_raw(component));
+        if kind == 1 { str_node(p, c.cast()) } else { num_node(p, c.cast()) }.into_raw()
+    }
 }
 
 /// `Name.str p s`, with Lean's computed hash.
@@ -98,13 +99,13 @@ pub fn name_hash(n: Ref<'_>) -> u64 {
 #[inline(always)]
 pub fn name_eq(a: Ref<'_>, b: Ref<'_>) -> bool {
     // SAFETY: the caller lends two names.
-    eq(unsafe { a.cast() }, unsafe { b.cast() })
+    unsafe { eq(a.cast(), b.cast()) }
 }
 
 /// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
 pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
     // SAFETY: the caller lends two names.
-    quick_cmp(unsafe { a.cast() }, unsafe { b.cast() })
+    unsafe { quick_cmp(a.cast(), b.cast()) }
 }
 
 /// [`hash`] of a raw name.
@@ -121,7 +122,7 @@ pub(crate) unsafe fn name_hash_raw(n: O) -> u64 {
 /// `a` and `b` are names.
 #[inline(always)]
 pub(crate) unsafe fn name_eq_raw(a: O, b: O) -> bool {
-    eq(unsafe { named(a) }, unsafe { named(b) })
+    unsafe { eq(named(a), named(b)) }
 }
 
 /// Lean's `Name.beq`.
@@ -158,7 +159,7 @@ fn eq_same_hash(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> bool {
 /// # Safety
 /// `a` and `b` are names.
 pub(crate) unsafe fn name_quick_cmp_raw(a: O, b: O) -> std::cmp::Ordering {
-    quick_cmp(unsafe { named(a) }, unsafe { named(b) })
+    unsafe { quick_cmp(named(a), named(b)) }
 }
 
 /// The order of two numeric components.
@@ -195,7 +196,7 @@ pub fn quick_cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Orderi
 /// # Safety
 /// `a` and `b` are names.
 pub unsafe fn name_cmp(a: O, b: O) -> std::cmp::Ordering {
-    cmp(unsafe { named(a) }, unsafe { named(b) })
+    unsafe { cmp(named(a), named(b)) }
 }
 
 /// Lean's `Name.cmp`: equal constructor kinds compare their prefixes before their components.
@@ -310,7 +311,7 @@ impl Hash for NameKey {
 impl PartialEq for NameKey {
     fn eq(&self, o: &Self) -> bool {
         // SAFETY: a key holds a name its owner keeps alive.
-        eq(unsafe { named(self.0) }, unsafe { named(o.0) })
+        unsafe { eq(named(self.0), named(o.0)) }
     }
 }
 impl Eq for NameKey {}
