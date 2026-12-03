@@ -597,4 +597,13 @@ impl Input {
         self.checks = Store::default();
         self.context_reset = true;
     }
+
+    /// `clear_checking_stores` for a change of partial-axiom mask, which keeps the native verdicts of the store of
+    /// inductive and quotient checks: a mask swaps partial definitions, which no check unfolds, for axioms of their
+    /// types.
+    pub(super) fn clear_checking_stores_for_mask(&mut self) {
+        self.stores.clear();
+        self.checks.reset_keeping_verdicts();
+        self.context_reset = true;
+    }
 }
