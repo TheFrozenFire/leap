@@ -228,21 +228,12 @@ pub(super) fn take_macro_scope(state: O) -> R<()> {
     super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
 }
 
-pub(super) fn give_macro_scope(state: O) {
-    unsafe {
-        let mut st = *cell_val(state);
-        let next = bx(crate::elab::hygiene::next_scope() as usize);
-        if ctor_get(st, 1) == next {
-            return;
-        }
-        if !is_exclusive(st) {
-            let copy = copy_ctor(st);
-            dec(st);
-            st = copy;
-        }
-        ctor_set(st, 1, next);
-        *cell_val(state) = st;
+pub(super) fn give_macro_scope<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+    let next = Obj::scalar(crate::elab::hygiene::next_scope() as usize);
+    if super::boundary::lent_cell(state).get_owned().borrow().field(1).same(next.borrow()) {
+        return Ok(());
     }
+    super::boundary::set_state_field(rt, state, 1, next)
 }
 
 /// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned) of a run that started in environment `env0` and at

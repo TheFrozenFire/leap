@@ -4018,8 +4018,10 @@ impl<C: Core> Meta<C> {
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.rt.elab().m.set_transparency(transparency);
         self.rt.host.sync.resume(outer);
-        if let Some(s) = core_state {
-            frame::give_macro_scope(s);
+        if let Some(s) = core_state
+            && let Err(t) = frame::give_macro_scope(&mut self.rt, s)
+        {
+            out = Some(Err(crate::meta::Ex::trap(t)));
         }
         out
     }

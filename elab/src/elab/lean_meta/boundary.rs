@@ -1584,27 +1584,28 @@ pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: O) -> R<(
     set_decl_ngen(h, unsafe { ctor_get(*cell_val(state), 3) })
 }
 /// The native elaborator's generator becomes that of the Core state `state` (an `ST.Ref`, borrowed).
-pub(super) fn decl_ngen_to_core<C: Core>(h: &mut MetaHost<C>, state: O) {
-    let g = decl_ngen(h);
-    set_core_decl_ngen(state, g);
+pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+    let g = decl_ngen(&mut rt.host);
+    set_core_decl_ngen(rt, state, g)
+}
+/// The state reference `cell` Lean code lends for a call, borrowed while it does.
+pub(super) fn lent_cell<'a>(cell: O) -> Ref<'a, lean_rt::view::StRef<Any>> {
+    // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(cell).cast() }
+}
+/// Set field `field` of the structure the state reference `cell` (borrowed) holds to `v`: taken, updated in place when
+/// exclusive, put back, as `ST.Ref.modify` does, also for a reference shared between threads.
+pub(super) fn set_state_field<C: Core>(rt: &mut Rt<H<C>>, cell: O, field: usize, v: Obj) -> R<()> {
+    lent_cell(cell).modify(rt, |st| {
+        let mut st = st.unshared();
+        st.set(field, v);
+        (st, ())
+    })
 }
 /// Set the generator of the Core state `state` (an `ST.Ref`, borrowed) to `g` (consumed).
-pub(super) fn set_core_decl_ngen(state: O, g: O) {
-    set_decl_ngen_field(state, 3, g);
-}
-
-fn set_decl_ngen_field(state: O, field: usize, g: O) {
-    unsafe {
-        let mut st = *cell_val(state);
-        if !is_exclusive(st) {
-            let c = copy_ctor(st);
-            dec(st);
-            st = c;
-        }
-        dec(ctor_get(st, field));
-        ctor_set(st, field, g);
-        *cell_val(state) = st;
-    }
+pub(super) fn set_core_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, state: O, g: O) -> R<()> {
+    // SAFETY: the generator, owned.
+    set_state_field(rt, state, 3, unsafe { Obj::from_raw(g) })
 }
 // `auxDeclNGen : BaseIO DeclNameGenerator` (a `BaseIO` result is the value itself).
 fn aux_decl_ngen_in<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
@@ -2585,7 +2586,8 @@ fn elaborate_forwarded<C: Core>(
                 rt.elab().m.replace_recursion_depth(outer_depth);
                 rt.elab().command_scope = outer;
                 let generator = decl_ngen(&mut rt.host);
-                set_decl_ngen_field(state, generator_field, generator);
+                // SAFETY: the generator, owned.
+                set_state_field(rt, state, generator_field, unsafe { Obj::from_raw(generator) })?;
                 result
             });
             let el = rt.elab();
@@ -3188,7 +3190,7 @@ fn mk_aux_theorem_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         (r, before)
     }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
-    decl_ngen_to_core(&mut rt.host, a[8] as O);
+    decl_ngen_to_core(rt, a[8] as O)?;
     super::env::added_constants(rt, &names, a[8] as O);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
