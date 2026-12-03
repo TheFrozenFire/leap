@@ -3078,12 +3078,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
-/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the
-/// messages its build logged, which Lake replays for it, as a build's `M.messages` holds them ([`trace_messages`]).
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the log
+/// of its build, as its trace records it ([`StockFiles::messages`]).
 pub struct StockFiles {
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
-    pub messages: String,
+    log: serde_json::Value,
 }
 
 impl StockFiles {
@@ -3093,7 +3093,7 @@ impl StockFiles {
         let base = olean.with_extension("");
         let trace = base.with_extension("trace");
         let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
-        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let mut json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
         let outputs = &json["outputs"];
         let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
             let s = v.as_str().ok_or_else(|| format!("{}: an output that is not a file's hash", trace.display()))?;
@@ -3110,7 +3110,13 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir, messages: trace_messages(&json["log"]) })
+        Ok(StockFiles { olean, ir, log: json["log"].take() })
+    }
+
+    /// The messages the module's build logged, which Lake replays for it, as a build's `M.messages` holds them
+    /// ([`trace_messages`]).
+    pub fn messages(&self) -> String {
+        trace_messages(&self.log)
     }
 }
 

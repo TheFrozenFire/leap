@@ -1921,7 +1921,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
         records, parse, regions: Some(regions) }, stages)?;
     olean_fault("install");
-    Ok(files.messages)
+    Ok(files.messages())
 }
 
 /// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test
@@ -2124,8 +2124,8 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
         let module = cx.e.m.st.names.display(definer).to_string();
         let file = sources[&definer];
         let read = match crate::build::plan::lake_olean(&module, file) {
-            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) => crate::elab::lean_meta::StockFiles::of(&olean)
-                .and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
+            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) == Some(true) =>
+                crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
             Some(_) => Err("its build's trace does not record its source as it is".into()),
             None => Err(format!("its source is not at the path of {module}")),
         };

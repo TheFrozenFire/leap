@@ -3195,7 +3195,7 @@ fn olean_refusals(logs: &[PathBuf]) -> Vec<(String, Vec<String>)> {
 /// Those of `modules` whose stock build Lake can take as it is as far as the sources tell, as Lake's check would find:
 /// each with its `.olean` in its package's build ([`crate::build::plan::lake_olean`]) beside a trace that records its
 /// source as it is now ([`crate::build::plan::source_traced`]), and so each of its imports among `modules`. A module
-/// whose `.olean` is not at Lake's default path is left to Lake's check.
+/// whose `.olean` is not at Lake's default path, or whose trace names no source, is left to Lake's check.
 fn lake_fresh(modules: &[&crate::build::plan::Module]) -> rustc_hash::FxHashSet<String> {
     let by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> = modules.iter().map(|m| (m.name.as_str(), *m)).collect();
     fn fresh<'a>(name: &'a str, by_name: &rustc_hash::FxHashMap<&'a str, &'a crate::build::plan::Module>,
@@ -3204,7 +3204,7 @@ fn lake_fresh(modules: &[&crate::build::plan::Module]) -> rustc_hash::FxHashSet<
         if let Some(&f) = memo.get(name) { return f; }
         let m = by_name[name];
         let own = crate::build::plan::lake_olean(&m.name, &m.file)
-            .is_none_or(|olean| olean.is_file() && crate::build::plan::source_traced(&m.name, &m.file, &olean));
+            .is_none_or(|olean| olean.is_file() && crate::build::plan::source_traced(&m.name, &m.file, &olean).unwrap_or(true));
         let f = own && m.imports.iter().all(|i| !by_name.contains_key(i.module.as_str()) || fresh(i.module.as_str(), by_name, memo));
         memo.insert(name, f);
         f
