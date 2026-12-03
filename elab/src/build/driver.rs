@@ -2139,7 +2139,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let mut parsed_records = Vec::new();
     for l in &records {
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
-        meta.add_held_entry(&r);
+        meta.install_entry(&r);
         parsed_records.push(r);
     }
     let consts: Vec<crate::env::Const> = cx.e.m.env.since(&cx.e.m.st, first).cloned().chain(adopted).collect();

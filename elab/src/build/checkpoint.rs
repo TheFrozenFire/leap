@@ -222,7 +222,7 @@ pub(super) fn restore_artifact_from(
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
     for record in crate::record_bin::decode(&mut meta.st.names, section(Section::Records)).expect("checkpoint records") {
-        meta.add_held_entry(&record);
+        meta.install_entry(&record);
     }
     crate::elab::lean_meta::drop_records(module);
     meta.entries_changed();
