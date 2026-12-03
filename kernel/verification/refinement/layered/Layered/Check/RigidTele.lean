@@ -374,7 +374,7 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
     (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hρ : RigidDomBelow ρ.rigid kd) (hloc : LocalsOK W₀ L Γ ρ Δ₀.locals) (hfm : FreeMapAgrees ρ.loc φ sub)
     {h : U32} (hhL : ∀ d b, W.node h ≠ some (.Lam d b)) (Ph : Expr L.ζ L.ps.length n → Prop)
-    (hHead : ∀ σ' τ₀, Derives W Δ (.infer .full σ' h τ₀) → σ'.Below kd →
+    (hHead : ∀ σ' τ₀, Derives W Δ (.infer .full σ' h τ₀) → σ'.Below kd → σ'.noSubst = true →
       CleanVal W₀ S F τ₀ ∧ (maskVal W₀ S F τ₀).Below kd ∧ ∃ H, RepC W₀ L Γ ρ (maskVal W₀ S F τ₀) H ∧
         (∃ u, L.E[Γ] ⊢ H : .sort u) ∧ Ph H) :
     ∀ {e : U32} {args : List U32}, NodeSpine W.node h e args →
@@ -391,8 +391,8 @@ theorem rigidSpine_read {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {
   intro e args hs
   induction hs with
   | head _ =>
-    intro σ τ hInf hσB _ _ _ _
-    obtain ⟨cτ, hτB, H, hτRep, hH, hPh⟩ := hHead σ τ hInf hσB
+    intro σ τ hInf hσB hσid _ _ _
+    obtain ⟨cτ, hτB, H, hτRep, hH, hPh⟩ := hHead σ τ hInf hσB hσid
     exact ⟨H, [], H, hPh, .nil, .nil, cτ, hτB, hτRep, hH⟩
   | @app e f a fargs hnd hsf ih =>
     intro σ τ hInf hσB hσid hσC hargs hσRep

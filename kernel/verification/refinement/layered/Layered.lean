@@ -10,6 +10,7 @@ import Layered.Check.CommitRewind
 import Layered.Check.ConcreteWitnesses
 import Layered.Check.Continuing
 import Layered.Check.CtorFieldsWF
+import Layered.Check.CtorTargets
 import Layered.Check.CtorWorld
 import Layered.Check.Ctors
 import Layered.Check.Declarations
