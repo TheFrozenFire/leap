@@ -850,8 +850,9 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return main_ir(rt, a, "Lean frontend environment".into());
     }
     // Configuration checks need no native state. Unsupported runs enter their original IR directly.
-    // SAFETY: `mainCore`'s `Simp.Context`, borrowed for the call.
-    let context: Ref<'_, lean::MetaSimpContext> = unsafe { Ref::from_raw(a[1] as O).cast() };
+    // SAFETY: `mainCore`'s `Simp.Context`, `Simp.State` and `Meta.Context`, borrowed for the call.
+    let (context, simp_state, meta_ctx): (Ref<'_, lean::MetaSimpContext>, Ref<'_, lean::MetaSimpState>, Ref<'_, lean::MetaContext>) =
+        unsafe { (Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast(), Ref::from_raw(a[4] as O).cast()) };
     if context.in_d_simp() {
         return main_ir(rt, a, "inDSimp".into());
     }
@@ -862,15 +863,13 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         alloc_cell(REF, a[2] as O, bx(0))
     };
     // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency.
-    let meta_ctx = unsafe {
-        let cfg = ctor_get(a[4] as O, 0);
-        inc(cfg);
+    let meta_ctx = {
         let f = rt.host.fns.config_set_transparency;
-        let cfg2 = rt.call(f, &[2, cfg as u64])? as O;
-        let m = copy_ctor(a[4] as O);
-        dec(ctor_get(m, 0));
-        ctor_set(m, 0, cfg2);
-        m
+        let cfg = rt.call(f, &[2, meta_ctx.keyed_config().to_owned().into_raw() as u64])? as O;
+        let mut m = meta_ctx.to_owned().into_mut();
+        // SAFETY: `ConfigWithKey.setTransparency`'s owned result.
+        m.set_keyed_config(unsafe { Obj::from_raw(cfg).cast() });
+        m.into_obj().into_raw()
     };
     let objs = [a[3] as O, a[1] as O, sref, meta_ctx, a[5] as O, a[6] as O, a[7] as O];
     for &o in &objs[..2] {
@@ -895,8 +894,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let run = senv.id();
     state::run_entered(rt, run);
     let t = crate::instr::count();
-    m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
-        .unwrap_or(u32::MAX);
+    m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(Some(a[7] as O));
     // In the caller's options (`diagnostics` decides what the run counts).
@@ -1484,30 +1482,24 @@ impl<C: Core> Elab<C> {
             };
             let (sets_n, listed_n) = (sets.len(), listed.len());
             let sets = names(rt, sets);
-            let listed: Vec<O> = listed.iter().map(|&(n, post)| unsafe {
-                let p = alloc_ctor(0, 2, 0);
-                ctor_set(p, 0, super::syntax::lean_name(&mut rt.host, n));
-                ctor_set(p, 1, bx(post as usize));
-                p
+            let listed: Vec<O> = listed.iter().map(|&(n, post)| {
+                Obj::ctor(0, [super::syntax::lean_name_owned(&mut rt.host, n).erase(), Obj::scalar(post as usize)], 0).into_raw()
             }).collect();
             let listed = lean_rt::prims::array::mk_array(&listed);
             let f = rt.host.fns.simprocs_array;
             let ex = env::call_io(rt, f, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, f, 3), opts, bx(0) as u64], "the simprocs array")?;
-            if unsafe { tag(ex) } == 0 {
-                let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
-                dec(ex);
-                return Ok(Err(crate::meta::Ex::error(msg)));
+            // SAFETY: the call's owned `Except String SimprocsArray`.
+            let ex: Obj = unsafe { Obj::from_raw(ex) };
+            let ex = ex.borrow();
+            if ex.obj_tag() == 0 {
+                return Ok(Err(crate::meta::Ex::error(ex.field(0).str().to_string())));
             }
-            // SAFETY: the `Except`'s value, a `SimprocsArray`.
-            let simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>> = unsafe { Ref::from_raw(ctor_get(ex, 0)).cast() };
+            let simprocs = ex.field(0).downcast::<Array<lean::MetaSimpSimprocs>>().map_err(lean_rt::interp::Trap)?;
             let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?;
             for sp in simprocs.iter() {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
-                    Err(m) => {
-                        dec(ex);
-                        return Ok(Err(crate::meta::Ex::error(m)));
-                    }
+                    Err(m) => return Ok(Err(crate::meta::Ex::error(m))),
                 };
                 add_simprocs(ctx, &s);
             }
@@ -1516,7 +1508,6 @@ impl<C: Core> Elab<C> {
                 let procs: Vec<String> = ctx.lean_simprocs.iter().map(|s| names.display(s.name).to_string()).collect();
                 eprintln!("[simp] simprocs (only {only}, sets {}, listed {}): {}", sets_n, listed_n, procs.join(" "));
             }
-            dec(ex);
             Ok(Ok(()))
         })();
         drop(meta);
@@ -1552,8 +1543,9 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<Option<Name>> {
             let f = rt.find_str("Leap.simpExtensionName?").expect("Leap.simpExtensionName?");
             let ln = super::syntax::lean_name(&mut rt.host, n);
-            let o = super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?;
-            Ok(if is_scalar(o) { None } else { Some(native_name(&mut rt.host, unsafe { ctor_get(o, 0) })) })
+            // SAFETY: the call's owned `Option Name`.
+            let o: Obj<lean_rt::view::Opt<lean::Name>> = unsafe { Obj::from_raw(super::env::call_io(rt, f, &[ln as u64, bx(0) as u64], "a simp set's extension")?).cast() };
+            Ok(o.borrow().get().map(|n| native_name_ref(&mut rt.host, n)))
         })();
         drop(meta);
         r.map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
