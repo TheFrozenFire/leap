@@ -155,15 +155,22 @@ theorem arena_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
     cases h
     exact ho'.symm
 
-/-- Exact specification of `verified_arena.Arena.len` on an in-memory arena. -/
-theorem arena_len_spec {α : Type} {a : verified_arena.Arena α} {n : Usize}
-    (hwf : InMemoryArenaWF a)
+/-- The stored base length and tail length add exactly when their sum fits in a machine word. -/
+theorem arena_len_of_bounded {α : Type} {a : verified_arena.Arena α} {n : Usize}
+    (hb : arenaLen a ≤ Usize.max)
     (h : verified_arena.Arena.len a = ok n) :
     n.val = arenaLen a := by
   unfold verified_arena.Arena.len at h
   simp only [alloc.sync.Arc.deref, lift, bind_ok, storage.Base.impl.len] at h
   cases Result.ok_injective h
-  exact usize_wrapping_add_val a.base.len (alloc.vec.Vec.len a.tail) hwf.bounded
+  exact usize_wrapping_add_val a.base.len (alloc.vec.Vec.len a.tail) hb
+
+/-- Exact specification of `verified_arena.Arena.len` on an in-memory arena. -/
+theorem arena_len_spec {α : Type} {a : verified_arena.Arena α} {n : Usize}
+    (hwf : InMemoryArenaWF a)
+    (h : verified_arena.Arena.len a = ok n) :
+    n.val = arenaLen a :=
+  arena_len_of_bounded hwf.bounded h
 
 /-- Exact specification of `verified_arena.Arena.push`: preserves `InMemoryArenaWF`,
 extends the arena, increments length by 1, and writes `value` at index `arenaLen a`. -/
