@@ -240,6 +240,200 @@ theorem export_supplied_edges {node : U32 → Option expr_ast.Node} {decls : Lis
     obtain ⟨rawg, hrg, hmap⟩ := hrules _ hp raw hraw
     exact xfer hraw hrg hmap m hm
 
+theorem CRowEdge.decl_some {W : Layered.Nbe.World} {n m : U32} (h : CRowEdge W n m) : ∃ d, W.decl n = some d := by
+  cases h <;> exact ⟨_, by assumption⟩
+
+theorem CRowEdge.of_decl_eq {W W' : Layered.Nbe.World} {n m : U32} (hnode : W'.node = W.node)
+    (hdecl : W'.decl n = W.decl n) (h : CRowEdge W' n m) : CRowEdge W n m := by
+  cases h with
+  | ty hd hc => exact .ty (hdecl ▸ hd) (hnode ▸ hc)
+  | defVal hd hs hk hc => exact .defVal (hdecl ▸ hd) hs hk (hnode ▸ hc)
+  | recRuleCtor hd hk hr => exact .recRuleCtor (hdecl ▸ hd) hk hr
+  | recRuleRhs hd hk hr hc => exact .recRuleRhs (hdecl ▸ hd) hk hr (hnode ▸ hc)
+  | ctorInduct hd hk => exact .ctorInduct (hdecl ▸ hd) hk
+  | recInduct hd hk => exact .recInduct (hdecl ▸ hd) hk
+  | indCtor hd hk hc => exact .indCtor (hdecl ▸ hd) hk hc
+  | indAll hd hk hm => exact .indAll (hdecl ▸ hd) hk hm
+
+theorem withInduct_recursor {k k' : env.Kind} {np ni nm nmin : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool}
+    {ind : U32} (h : k = .Recursor np ni nm nmin rules b ind) :
+    ∃ ind', withInduct k k' = .Recursor np ni nm nmin rules b ind' := by
+  subst h
+  cases k' <;> exact ⟨_, rfl⟩
+
+theorem genKnownMatch_known {W W' : Layered.Nbe.World} {g : GenContextC} (hk : W'.known = W.known)
+    (h : GenKnownMatch W g) : GenKnownMatch W' g := by
+  cases h
+  constructor <;> (rw [hk]; assumption)
+
+/-- **The world after supplied recursors.** The world `W` of the block with generated recursors agrees with
+the logical world `L`; the world `Wo` the block with supplied recursors leaves differs from `W` only in its
+rows, which are `W`'s with every supplied recursor written over the generated one of its name and the
+omitted recursors removed. Then `Wo` agrees with `L` once the omitted names are dropped from its binding
+table, given that the rows kept from `W` and the supplied rows mention no omitted name. -/
+theorem export_world_agrees {W Wo : Layered.Nbe.World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
+    {R4 : U32 → Option env.Decl} {dsSup dsMeta decls : List env.Decl} {recs : List inductive.Rec}
+    {omitted : List U32} {T₀ : verified_arena.Arena expr_ast.Node} {t : term.Terms}
+    (hL : WorldAgreesC W g K L)
+    (hnode : Wo.node = W.node) (hsrc : Wo.srcLevel = W.srcLevel) (hlev : Wo.level = W.level)
+    (hnatOp : Wo.natOp = W.natOp) (hauth : Wo.authorized = W.authorized) (hkn : Wo.known = W.known)
+    (hW : ∀ n, W.decl n = (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n).map declInfo)
+    (hWo : ∀ n, Wo.decl n = (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+      (fun n => if n ∈ omitted then none else dsSup.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n) n).map declInfo)
+    (hWn : ∀ e, W.node e = arenaCell t.scope.nodes e.val)
+    (hLn : L.nodes = arenaCell t.scope.nodes) (hLs : L.srcLevels = arenaCell t.u.levels)
+    (hN₀ : ArenaExtends T₀ t.scope.nodes)
+    (hSup : List.Forall₂ (SuppliedRow decls) recs dsSup) (hsupNodup : (recs.map (·.d.name)).Nodup)
+    (hmeta : ∀ dm ∈ dsMeta, dm.name ∉ omitted ∧ ∀ a ∈ recs, dm.name ≠ a.d.name)
+    (hR4 : ∀ g ∈ decls, R4 g.name = some g)
+    (hcert : ∀ a ∈ recs, SuppliedRecCert (arenaCell T₀) t decls a)
+    (hrecs : ∀ a ∈ recs, a.d.«partial» = false ∧ a.d.params.val.Nodup)
+    (hdeclF : ∀ g ∈ decls, g.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
+      g.kind = .Recursor np ni nm nmin rules k ind → ind ∉ omitted ∧ ∀ r ∈ rules.val, r.ctor ∉ omitted)
+    (hsupAvoid : ∀ a ∈ recs, (∀ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
+      ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
+        RawTermDenotes (arenaCell T₀) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted)
+    (hsupDec : ∀ a ∈ recs, (∃ raw, RawTermDenotes (arenaCell T₀) a.d.ty raw) ∧
+      ∀ np ni nm nmin rules k ind, a.d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∃ raw,
+        RawTermDenotes (arenaCell T₀) r.rhs raw)
+    (hkept : ∀ n d occ, (∀ a ∈ recs, a.d.name ≠ n) → n ∉ omitted → dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n = some d →
+      L.B.resolve n = some occ →
+      (∃ raw, RawTermDenotes L.nodes d.ty raw ∧ ∀ c, ConstIn c raw → c ∉ omitted) ∧
+      (∀ val hints, d.kind = .Definition val hints →
+        ∃ raw, RawTermDenotes L.nodes val raw ∧ ∀ c, ConstIn c raw → c ∉ omitted) ∧
+      (∀ np ni ctors rec refl nst all res idx, d.kind = .Inductive np ni ctors rec refl nst all res idx →
+        ∀ c ∈ ctors.val, c ∉ omitted) ∧
+      (∀ ind np nf, d.kind = .Constructor ind np nf → ind ∉ omitted) ∧
+      (∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+        ind ∉ omitted ∧ ∀ r ∈ rules.val, r.ctor ∉ omitted ∧
+          ∃ raw, RawTermDenotes L.nodes r.rhs raw ∧ ∀ c, ConstIn c raw → c ∉ omitted))
+    (hspell : ∀ sp ∈ builtinSpellings, ¬ DroppedSpelling g (· ∈ omitted) sp)
+    (hnativeName : ∀ op x y bname cls, NativeResult Wo op x y (.neutral (.const bname List.nil cls) List.nil) →
+      bname ∉ omitted) :
+    WorldAgreesC Wo g K (L.drop (· ∈ omitted) (DroppedSpelling g (· ∈ omitted))) := by
+  have hS : ∀ sp ∈ litSpellings, ¬ DroppedSpelling g (· ∈ omitted) sp := fun sp h =>
+    hspell sp (List.mem_append_left _ h)
+  have hcase := fun n => export_rows_cases (omitted := omitted) hSup hsupNodup hmeta hR4 n
+  have hsup := fun {a gd d} (ha : a ∈ recs) (hgd : gd ∈ decls) (hd : SuppliedRow decls a d)
+      (hgn : gd.name = a.d.name) =>
+    export_supplied_row (S := DroppedSpelling g (· ∈ omitted)) hLn hLs hN₀ hS hR4 hgd hd hgn (hcert a ha)
+      (hrecs a ha) (hdeclF gd hgd) (hsupAvoid a ha) (hsupDec a ha)
+  have hrelD : ∀ n d, Wo.decl n = some d → n ∉ omitted ∧ ∃ d₀, W.decl n = some d₀ ∧ (d.Safe ↔ d₀.Safe) ∧
+      classOf (some d) = classOf (some d₀) := by
+    intro n d hd
+    rcases hcase n with ⟨hom, hro⟩ | ⟨hom, ⟨a, ha, gd, hgd, d', hd', hgn, rfl, hrg, hro⟩ | ⟨hns, hre⟩⟩
+    · rw [hWo, hro] at hd; cases hd
+    · rw [hWo, hro] at hd
+      cases hd
+      obtain ⟨hsafe, hcl, -⟩ := hsup ha hgd hd' hgn
+      exact ⟨hom, declInfo gd, by rw [hW, hrg]; rfl, hsafe, hcl⟩
+    · rw [hWo, hre] at hd
+      exact ⟨hom, d, by rw [hW]; exact hd, Iff.rfl, rfl⟩
+  have hcls : ∀ n, n ∉ omitted → Wo.cls n = W.cls n := by
+    intro n hn
+    unfold Layered.Nbe.World.cls
+    cases hdn : Wo.decl n with
+    | some d =>
+      obtain ⟨-, d₀, hd₀, -, hcl⟩ := hrelD n d hdn
+      rw [hd₀, hcl]
+    | none =>
+      rcases hcase n with ⟨hom, -⟩ | ⟨-, ⟨a, ha, gd, hgd, d', hd', hgn, rfl, hrg, hro⟩ | ⟨-, hre⟩⟩
+      · exact absurd hom hn
+      · rw [hWo, hro] at hdn; cases hdn
+      · rw [hWo, hre] at hdn
+        rw [hW]
+        cases hrg : dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n with
+        | none => rfl
+        | some x => rw [hrg] at hdn; cases hdn
+  refine worldAgreesC_drop (D := (· ∈ omitted)) hL hnode hsrc hlev hnatOp hauth (fun n => ?_) hcls
+    (fun n m he => ?_) (genKnownMatch_known hkn hL.knownMatch) (fun op x y r h => ?_) hnativeName hspell
+  · rcases hcase n with ⟨hom, hro⟩ | ⟨hom, ⟨a, ha, gd, hgd, d, hd, hgn, rfl, hrg, hro⟩ | ⟨hns, hre⟩⟩
+    · exact .inl ⟨hom, by rw [hWo, hro]; rfl⟩
+    · obtain ⟨hsafe, -, htr⟩ := hsup ha hgd hd hgn
+      exact .inr ⟨hom, .inr ⟨declInfo gd, declInfo d, by rw [hW, hrg]; rfl, by rw [hWo, hro]; rfl, hsafe,
+        fun occ _ h => htr occ h⟩⟩
+    · cases hrg : dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R4 n with
+      | none => exact .inr ⟨hom, .inl ⟨by rw [hW, hrg]; rfl, by rw [hWo, hre, hrg]; rfl⟩⟩
+      | some d =>
+        refine .inr ⟨hom, .inr ⟨declInfo d, declInfo d, by rw [hW, hrg]; rfl, by rw [hWo, hre, hrg]; rfl, Iff.rfl,
+          fun occ hres h => ?_⟩⟩
+        obtain ⟨a1, a2, a3, a4, a5⟩ := hkept n d occ hns hom hrg hres
+        exact rowReadsAsC_drop (D := (· ∈ omitted)) hS h a1 a2 a3 a4 a5
+  · rcases hcase n with ⟨hom, hro⟩ | ⟨hom, ⟨a, ha, gd, hgd, d, hd, hgn, rfl, hrg, hro⟩ | ⟨hns, hre⟩⟩
+    · obtain ⟨_, hd⟩ := CRowEdge.decl_some he
+      rw [hWo, hro] at hd
+      cases hd
+    · have hWg : W.decl a.d.name = some (declInfo gd) := by rw [hW, hrg]; rfl
+      have hWod : Wo.decl a.d.name = some (declInfo d) := by rw [hWo, hro]; rfl
+      obtain ⟨hty, hrec⟩ := export_supplied_edges (node := W.node) hWn hN₀ hR4 hgd hd hgn (hcert a ha) (hsupDec a ha)
+      have hdk : ∃ ap ai am an rules ak ind', (declInfo d).kind = .Recursor ap ai am an rules ak ind' := by
+        obtain ⟨g', -, -, rfl⟩ := hd
+        obtain ⟨_, _, _, _, _, ap, ai, am, an, rules, ak, i3, -, -, hka, -⟩ := hcert a ha
+        obtain ⟨ind', hi⟩ := withInduct_recursor (k' := g'.kind) hka
+        exact ⟨ap, ai, am, an, rules, ak, ind', hi⟩
+      obtain ⟨ap, ai, am, an, rules, ak, ind', hdk⟩ := hdk
+      cases he with
+      | ty hd' hc =>
+        rw [hWod] at hd'
+        cases hd'
+        exact .ty hWg (hty m (hnode ▸ hc))
+      | defVal hd' _ hk _ =>
+        rw [hWod] at hd'
+        cases hd'
+        rw [hdk] at hk
+        cases hk
+      | recRuleCtor hd' hk hr =>
+        rw [hWod] at hd'
+        cases hd'
+        obtain ⟨er, hgk, hrs⟩ := hrec _ _ _ _ _ _ _ hk
+        obtain ⟨r', hr', hc, -⟩ := hrs _ hr
+        exact hc ▸ .recRuleCtor hWg hgk hr'
+      | recRuleRhs hd' hk hr hc =>
+        rw [hWod] at hd'
+        cases hd'
+        obtain ⟨er, hgk, hrs⟩ := hrec _ _ _ _ _ _ _ hk
+        obtain ⟨r', hr', -, hrhs⟩ := hrs _ hr
+        exact .recRuleRhs hWg hgk hr' (hrhs m (hnode ▸ hc))
+      | recInduct hd' hk =>
+        rw [hWod] at hd'
+        cases hd'
+        obtain ⟨er, hgk, -⟩ := hrec _ _ _ _ _ _ _ hk
+        exact .recInduct hWg hgk
+      | ctorInduct hd' hk =>
+        rw [hWod] at hd'
+        cases hd'
+        rw [hdk] at hk
+        cases hk
+      | indCtor hd' hk _ =>
+        rw [hWod] at hd'
+        cases hd'
+        rw [hdk] at hk
+        cases hk
+      | indAll hd' hk _ =>
+        rw [hWod] at hd'
+        cases hd'
+        rw [hdk] at hk
+        cases hk
+    · exact CRowEdge.of_decl_eq hnode (by rw [hWo, hW, hre]) he
+  · have hRS : ∀ k b, Wo.ReservedSafe k b → W.ReservedSafe k b := fun k b ⟨hk, d, hd, hs⟩ =>
+      let ⟨_, d₀, hd₀, hsafe, _⟩ := hrelD b d hd
+      ⟨hk, d₀, hd₀, hsafe.mp hs⟩
+    have hNm : ∀ b us v, Wo.ReservedSafe (Wo.known.bool_true) b ∨ Wo.ReservedSafe (Wo.known.bool_false) b →
+        Wo.Named b us v → W.Named b us v := by
+      intro b us v hrs ⟨c, hc, hv⟩
+      have hb : ∃ d, Wo.decl b = some d := by
+        rcases hrs with ⟨-, d, hd, -⟩ | ⟨-, d, hd, -⟩ <;> exact ⟨d, hd⟩
+      obtain ⟨d, hd⟩ := hb
+      exact ⟨c, hc.imp (fun h => h.trans (hcls b (hrelD b d hd).1)) id, hv⟩
+    cases op <;> simp only [NativeResult] at h ⊢ <;> try exact h
+    all_goals
+      split at h <;> rename_i hc <;> simp only [hc, ↓reduceIte] <;> obtain ⟨b, hrs, hnm⟩ := h
+    · exact ⟨b, hkn ▸ hRS _ _ hrs, hNm _ _ _ (.inl hrs) hnm⟩
+    · exact ⟨b, hkn ▸ hRS _ _ hrs, hNm _ _ _ (.inr hrs) hnm⟩
+    · exact ⟨b, hkn ▸ hRS _ _ hrs, hNm _ _ _ (.inl hrs) hnm⟩
+    · exact ⟨b, hkn ▸ hRS _ _ hrs, hNm _ _ _ (.inr hrs) hnm⟩
+
+#print axioms export_world_agrees
 #print axioms export_supplied_edges
 #print axioms export_supplied_row
 #print axioms export_rows_cases
