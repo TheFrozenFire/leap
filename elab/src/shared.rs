@@ -194,6 +194,12 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> From<rustc_hash::FxHashMap<K, V>
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
+    /// The structure census's entries: the base's (a lane's inherited) and the changes' (a lane's own); and the bytes
+    /// of an entry of each.
+    pub fn census_layers(&self) -> ([usize; 2], [usize; 2]) {
+        ([self.base.len(), self.changes.len()], [std::mem::size_of::<(K, V)>(), std::mem::size_of::<(K, Option<Rc<V>>)>()])
+    }
+
     /// Leave spare buckets for failed lookups before sharing imported metadata.
     pub fn reserve_imported(&mut self) {
         assert!(self.changes.is_empty());

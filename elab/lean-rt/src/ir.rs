@@ -347,6 +347,25 @@ impl Head {
         self.source.get() & 1 == 0 || self.source.get() == 1
     }
 
+    /// Decode the signature without storing it in `self.decoded`.
+    fn decode_uncached(&self) -> DeclHead {
+        if self.packed != 0 {
+            unsafe { DeclHead::unpack(self.packed as *const u8, self.source()) }
+        } else {
+            // SAFETY: the head holds its source declaration for as long as its decoded signature lives.
+            decode_lasting(unsafe { Ref::from_raw(self.source()).cast() })
+        }
+    }
+
+    /// Pack this signature into `out` without retaining a decoded `DeclHead` on `self`.
+    pub(crate) fn pack_uncached(&self, out: &mut Vec<u8>) {
+        if let Some(h) = self.decoded.get() {
+            h.pack(out);
+        } else {
+            self.decode_uncached().pack(out);
+        }
+    }
+
     pub fn extern_symbols(&self) -> Option<&[String]> {
         if self.is_extern() { self.ext.as_deref() } else { None }
     }
@@ -370,12 +389,7 @@ impl std::ops::Deref for Head {
     fn deref(&self) -> &DeclHead {
         self.decoded.get_or_init(|| {
             crate::learned::note_decoded(self.source());
-            std::sync::Arc::new(if self.packed != 0 {
-                unsafe { DeclHead::unpack(self.packed as *const u8, self.source()) }
-            } else {
-                // SAFETY: the head holds its source declaration for as long as its decoded signature lives.
-                decode_lasting(unsafe { Ref::from_raw(self.source()).cast() })
-            })
+            std::sync::Arc::new(self.decode_uncached())
         })
     }
 }
@@ -683,7 +697,13 @@ mod tests {
             assert!(!head.is_extern());
             assert!(head.extern_symbols().is_none());
             assert!(head.decoded.get().is_none());
+            let mut packed_uncached = Vec::new();
+            head.pack_uncached(&mut packed_uncached);
+            assert!(head.decoded.get().is_none(), "pack_uncached must not populate decoded cache");
             assert!(head.params.is_empty());
+            let mut packed_cached = Vec::new();
+            head.pack(&mut packed_cached);
+            assert_eq!(packed_uncached, packed_cached);
             assert_eq!(name_string(head.name()), "Deferred.signature");
             assert!(head.ret.is_obj());
             let decoded = &**head.decoded.get().unwrap() as *const DeclHead;

@@ -1685,8 +1685,11 @@ pub struct Info {
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
-    /// Discrimination tree keys of `instances`, as exported.
-    inst_keys: crate::shared::AppendVec<Vec<crate::meta::discr::Key>>,
+    /// Total instance records loaded or added (matches `instances.len()` outside local-only appends).
+    instance_records: usize,
+    /// Discrimination tree keys for scoped instances and live-module registrations (unscoped imported
+    /// instances are already in `inst_trie` and never re-activated via `inst_keys`).
+    inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
@@ -2024,11 +2027,11 @@ impl Views {
             }
         }
         // The scope appends local candidates after the registrations that carry import keys.
-        for i in self.instances..info.inst_keys.len() {
+        for i in self.instances..info.instance_records {
             self.sources.entry(info.instances[i].module).or_default().1.push(i);
         }
         self.added = info.added.len();
-        self.instances = info.inst_keys.len();
+        self.instances = info.instance_records;
     }
 }
 
@@ -2110,6 +2113,7 @@ impl Info {
         self.aux_parent_projections.freeze_for_lane();
         self.projections.freeze_for_lane();
         self.matchers.freeze_for_lane();
+        self.inst_keys.freeze_for_lane();
         self.sparse_cases_on.freeze_for_lane();
         self.congr_kinds.freeze_for_lane();
         self.structural_rec.freeze_for_lane();
@@ -2151,6 +2155,9 @@ impl Info {
     pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
         self.inst_trie.restage(path)
     }
+
+    /// The structure census's entries modules added, and the bytes of one.
+    pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
 
     /// Diagnostic summary of in-memory `Info` structure sizes (for `LEAP_ZYGOTE_MEM_STATS`).
     pub fn mem_stats(&self) -> String {
@@ -2203,7 +2210,7 @@ impl Info {
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         self.view = Some(visible.identity());
         self.entry_rank = EntryRank { current: modules.current, rank: modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into() };
-        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.inst_keys.len() {
+        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.instance_records {
             self.module_view_in_lane(names, modules, visible);
             return;
         }
@@ -2627,5 +2634,33 @@ mod tests {
         branch.clear();
         assert_eq!(branch.get(&n), None);
         assert_eq!(base.lookup(n), Red::Reducible);
+    }
+
+    #[test]
+    fn imported_unscoped_instances_omit_inst_keys_while_scoped_and_live_keep_them() {
+        let mut names = Names::new();
+        let cls = names.of("Class");
+        let unscoped = names.of("instUnscoped");
+        let scoped = names.of("instScoped");
+        let live = names.of("instLive");
+        let ns = names.of("MyScope");
+        let mut info = Info::default();
+        let rec = |name, scope| crate::record::Record::Instance {
+            name,
+            class: Some(cls),
+            priority: 1000,
+            synth_order: vec![],
+            scope,
+            keys: vec!["const:Class:0".into()],
+        };
+        info.apply_record(&mut names, &rec(unscoped, None), 1, None, false);
+        info.apply_record(&mut names, &rec(scoped, Some(ns)), 1, None, false);
+        assert_eq!(info.instance_record_count(), 2);
+        assert!(info.inst_keys.get(&0).is_none());
+        assert_eq!(info.inst_keys(1).len(), 1);
+        info.layer_for_lane();
+        assert!(info.add_record(&mut names, &rec(live, None), 2));
+        assert_eq!(info.instance_record_count(), 3);
+        assert_eq!(info.inst_keys(2).len(), 1);
     }
 }

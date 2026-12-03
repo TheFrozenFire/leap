@@ -364,6 +364,13 @@ enum Descr {
 }
 
 impl Parsers {
+    /// The structure census's parser entries of the modules read: the zygote's (a lane's inherited) and the lane's
+    /// own; and the bytes of an entry.
+    pub fn census_module_entries(&self) -> ([usize; 2], usize) {
+        let count = |m: &FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>| m.values().map(|v| v.len()).sum();
+        ([count(&self.modules), count(&self.lane_modules)], std::mem::size_of::<(Option<Name>, Scoped)>())
+    }
+
     pub(super) fn command_memo(&self) -> Memo { self.memo.fresh() }
 
     fn eval<T>(&mut self, src: &mut Src, f: impl FnOnce(&mut Eval) -> T) -> T {
@@ -996,6 +1003,7 @@ impl Parsers {
             }
             if children[layer] != 0 { live.insert(layer, scope); }
         }
+        self.g.shrink_to_fit();
     }
     /// Completed dependency scopes live in `bases`; intermediate import layers and evaluated constants are
     /// rebuildable scratch, just as when the compiled parser environment is loaded from its cache.
@@ -1004,6 +1012,7 @@ impl Parsers {
         self.layers = Vec::new();
         self.base_layers = FxHashMap::default();
         self.memo = self.memo.fresh();
+        self.g.shrink_to_fit();
     }
     fn base(&mut self, src: &mut Src, export: &Export, prefix: &[String]) -> usize {
         if let Some(&layer) = self.base_layers.get(prefix) { return layer; }
