@@ -8703,7 +8703,7 @@ private theorem storePool_extend_rows
     exact Or.inr ⟨ctx, G, hsgen, hclive, Nat.le_trans hcgen hGenLe, hcctx', hcjb',
       hckn', hcE', hcinv', hcloc⟩
 
-private theorem staticWorld_decl_eq_rows {t : term.Terms} {ev : env.Environment}
+theorem staticWorld_decl_eq_rows {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hE : EnvOK t ev ctx rows) (n : U32) :
     (staticWorld t ev ctx kn).decl n = (rows n).map declInfo := by
