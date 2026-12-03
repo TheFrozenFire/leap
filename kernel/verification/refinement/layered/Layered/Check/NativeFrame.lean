@@ -298,4 +298,105 @@ theorem match_names_frame {m : native.Match} {t' : term.Terms} {ev' : env.Enviro
 
 #print axioms match_names_frame
 
+/-- The level handles a universe node points to. -/
+def univChildren : level_ast.Univ → List U32
+  | .Succ a => [a]
+  | .Max a b => [a, b]
+  | .IMax a b => [a, b]
+  | _ => []
+
+/-- The level arenas of `ts` and `tt` agree on the level handles `Q`, which are closed under children
+in `ts`. -/
+def LevelsAgree (Q : U32 → Prop) (ts tt : term.Terms) : Prop :=
+  ∀ l u, Q l → arenaCell ts.u.levels l.val = some u →
+    arenaCell tt.u.levels l.val = some u ∧ ∀ c ∈ univChildren u, Q c
+
+/-- `Match::level` answers the same on a term store whose level arena agrees on the compared handles,
+over an environment whose name keys extend. -/
+theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment} {Q : U32 → Prop}
+    (hwL : InMemoryArenaWF ts.u.levels) (hwL' : InMemoryArenaWF tt.u.levels) (hQ : LevelsAgree Q ts tt)
+    (hwK : InMemoryArenaWF evs.name_keys) (hwK' : InMemoryArenaWF evt.name_keys)
+    (hxK : ArenaExtends evs.name_keys evt.name_keys) :
+    ∀ (self : native.Match) (a b : U32) (r : Bool × native.Match),
+      native.Match.level self a b = ok r → self.actual = ts → self.env = evs → Q a →
+      r.2.actual = ts ∧ r.2.env = evs ∧
+        levelReplay (retarget self tt evt) a b = ok (r.1, retarget r.2 tt evt) := by
+  partial_induct native.Match.level
+  intro level ih self a b r h hact henv hQa
+  unfold levelReplay
+  rw [native.Match.level.eq_def]
+  dsimp only at h ⊢
+  obtain ⟨⟨bb, hs⟩, hins, h⟩ := bind_eq_ok h
+  simp only [retarget, hins, bind_ok, Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases bb with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+    cases Result.ok_injective h
+    exact ⟨hact, henv, rfl⟩
+  | true =>
+    simp only [↓reduceIte, lift, bind_ok] at h ⊢
+    obtain ⟨u, hu, h⟩ := bind_eq_ok h
+    have hcell := arena_index_cell (hact ▸ hwL) hu
+    rw [hact] at hcell
+    obtain ⟨hcell', hch⟩ := hQ a u hQa (by rw [U32.cast_Usize_val_eq] at hcell; exact hcell)
+    rw [arena_index_of_cell hwL' (by rw [U32.cast_Usize_val_eq]; exact hcell'), bind_ok]
+    obtain ⟨u1, hu1, h⟩ := bind_eq_ok h
+    rw [hu1, bind_ok]
+    have hrec : ∀ (m : native.Match) (x y : U32) (q : Bool × native.Match),
+        level m x y = ok q → m.actual = ts → m.env = evs → Q x → q.2.actual = ts ∧ q.2.env = evs ∧
+          native.Match.level { m with actual := tt, env := evt } x y = ok (q.1, { q.2 with actual := tt, env := evt }) :=
+      fun m x y q hq hm he hx => ih m x y q hq hm he hx
+    obtain ⟨s, hs', h⟩ := bind_eq_ok h
+    cases u <;> cases u1 <;> simp only [bind_ok] at hs' ⊢
+    all_goals try (cases Result.ok_injective hs'
+                   simp only at h ⊢
+                   cases Result.ok_injective h
+                   exact ⟨hact, henv, rfl⟩)
+    · -- Param / Param
+      obtain ⟨i2, hi2, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨⟨o, x⟩, ho, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨i3, hi3, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨⟨o1, x1⟩, ho1, hs'⟩ := bind_eq_ok hs'
+      simp only [hi2, ho, hi3, ho1, bind_ok, Aeneas.Std.uncurry_apply_pair] at hs' ⊢
+      cases o <;> cases o1 <;> simp only [bind_ok] at hs' ⊢
+      · obtain ⟨b2, hb2, hs'⟩ := bind_eq_ok hs'
+        have hb2' := match_name_frame (m := { self with levels := hs }) (t' := tt) (ev' := evt)
+          (by rw [henv]; exact hwK) hwK' (by rw [henv]; exact hxK) hb2
+        simp only [retarget] at hb2'
+        rw [hb2', bind_ok]
+        cases Result.ok_injective hs'
+        simp only [bind_ok] at h ⊢
+        cases Result.ok_injective h
+        exact ⟨hact, henv, rfl⟩
+      all_goals
+        cases Result.ok_injective hs'
+        simp only at h ⊢
+        cases Result.ok_injective h
+        exact ⟨hact, henv, rfl⟩
+    · -- Succ / Succ
+      obtain ⟨⟨b2, self1⟩, hl, hs'⟩ := bind_eq_ok hs'
+      obtain ⟨hact1, henv1, hrep⟩ := hrec _ _ _ _ hl hact henv (hch _ (by simp [univChildren]))
+      simp only [hrep, bind_ok, Aeneas.Std.uncurry_apply_pair] at hs' ⊢
+      cases Result.ok_injective hs'
+      simp only at h ⊢
+      cases Result.ok_injective h
+      exact ⟨hact1, henv1, rfl⟩
+    all_goals
+      -- Max / Max and IMax / IMax
+      cases Result.ok_injective hs'
+      simp only [Aeneas.Std.uncurry_apply_pair] at h ⊢
+      obtain ⟨⟨b2, self1⟩, hl, h⟩ := bind_eq_ok h
+      obtain ⟨hact1, henv1, hrep⟩ := hrec _ _ _ _ hl hact henv (hch _ (by simp [univChildren]))
+      simp only [hrep, bind_ok, Aeneas.Std.uncurry_apply_pair] at h ⊢
+      cases b2 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+        cases Result.ok_injective h
+        exact ⟨hact1, henv1, rfl⟩
+      | true =>
+        simp only [↓reduceIte] at h ⊢
+        exact hrec _ _ _ _ h hact1 henv1 (hch _ (by simp [univChildren]))
+
+#print axioms level_agree_frame
+
 end Layered.Check
