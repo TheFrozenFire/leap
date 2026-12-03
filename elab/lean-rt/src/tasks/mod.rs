@@ -901,20 +901,36 @@ crate::prim! {
 
 // Promises.
 
+/// `IO.Promise α`: a cell holding its pending result task.
+pub enum Promise {}
+
 /// A new promise. A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to
 /// `none`.
-pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> O {
+pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {
     let task = pending_task(rt, Obj::scalar(0)).into_raw();
-    cell(rt, PROMISE, task, bx(0))
+    // SAFETY: a promise cell holding its result task.
+    unsafe { Obj::from_raw(cell(rt, PROMISE, task, bx(0))).cast() }
 }
-/// Whether promise `p` is resolved.
-pub fn promise_resolved(p: O) -> bool {
-    unsafe { !task_result(*cell_val(p)).is_null() }
+
+impl<'a> Ref<'a, Promise> {
+    /// The promise's result task.
+    pub fn task(self) -> Ref<'a> {
+        debug_assert!(!self.is_scalar() && unsafe { tag(self.raw()) } == PROMISE, "a promise");
+        // SAFETY: a promise cell holds its result task for as long as it lives.
+        unsafe { Ref::from_raw(*cell_val(self.raw())) }
+    }
+    /// Whether the promise is resolved.
+    pub fn is_resolved(self) -> bool {
+        // SAFETY: a task's result slot, null while it is pending.
+        unsafe { !task_result(self.task().raw()).is_null() }
+    }
 }
-/// Resolve promise `p` with `v` (consumed), unless it is resolved already, and run the tasks waiting on it.
-pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
+
+/// Resolve promise `p` with `v`, unless it is resolved already, and run the tasks waiting on it.
+pub fn resolve<H: Host>(rt: &mut Rt<H>, p: Ref<'_, Promise>, v: Obj) -> R<()> {
+    let v = v.into_raw();
     unsafe {
-        let task = *cell_val(p);
+        let task = p.task().raw();
         if task_owner(task) != rt.tasks.id { task_observe(task); }
         if !task_result(task).is_null() {
             dec(v);
@@ -949,14 +965,14 @@ pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
     }
 }
 crate::prim! {
-    pub(crate) fn promise_new(rt, _t: Erased, _h: Erased, _w: Erased) -> Obj {
-        o(new_promise(rt))
+    pub(crate) fn promise_new(rt, _t: Erased, _h: Erased, _w: Erased) -> Obj<Promise> {
+        Ok(new_promise(rt))
     }
 }
 crate::prim! {
     /// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
-    pub(crate) fn promise_resolve(rt, _t: Erased, v: Obj, p: Ref, _w: Erased) -> Obj {
-        resolve(rt, p.raw(), v.into_raw())?;
+    pub(crate) fn promise_resolve(rt, _t: Erased, v: Obj, p: Ref<Promise>, _w: Erased) -> Obj {
+        resolve(rt, p, v)?;
         Ok(Obj::scalar(0))
     }
 }
@@ -1049,8 +1065,8 @@ mod tests {
             let mut ended = Rt::new(NoHost);
             // The promise stays unresolved: it is never released.
             let promise = new_promise(&mut ended);
-            let task = unsafe { *cell_val(promise) };
-            inc(task);
+            let task = promise.borrow().task().to_owned().into_raw();
+            std::mem::forget(promise);
             task
         };
         let mut rt = Rt::new(NoHost);
