@@ -95,4 +95,112 @@ theorem ReadLineStep.line_no {T0 : Type} {inst : alloc.io.read.Read T0} {s s' : 
 
 #print axioms ReadLineStep.line_no
 
+theorem result_map_ok {T E U F : Type} {inst : core.ops.function.FnOnce F T U} {r : core.result.Result T E} {f : F}
+    {y : U} (h : core.result.Result.map inst r f = Result.ok (.Ok y)) : ∃ x, r = .Ok x := by
+  cases r with
+  | Err e => cases Result.ok_injective h
+  | Ok x => exact ⟨x, rfl⟩
+
+theorem result_map_err_ok {T E F O : Type} {inst : core.ops.function.FnOnce O E F} {r : core.result.Result T E}
+    {f : O} {y : T} (h : core.result.Result.map_err inst r f = Result.ok (.Ok y)) : r = .Ok y := by
+  cases r with
+  | Ok v => cases Result.ok_injective h; rfl
+  | Err e =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+
+set_option hygiene false in
+/-- The tail of a line the closure hands to `general_line` or `declaration`: the result was accepted. -/
+local macro "accepted_tail" : tactic => `(tactic| (
+  obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+  obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+  obtain ⟨hr2e, hs'⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨rfl, -⟩ := Prod.mk.inj hs'
+  subst hr2e
+  have hr1e := result_map_err_ok hr2
+  subst hr1e
+  obtain ⟨x, rfl⟩ := result_map_ok hr1))
+
+/-- An accepted line (`parse.rs:584-604`): past the first line, a fast line, a fast declaration
+installed by `declaration`, or a general line; the first line is a general line. -/
+theorem readLineStep_cases {T0 : Type} {inst : alloc.io.read.Read T0} {s s' : ReadState} {n : U64}
+    (h : ReadLineStep inst s s' n) :
+    ∃ line : Slice U8,
+      (n > 1#u64 ∧ ∃ (len : Usize), parse.Input.fast_line s.2.1 line = Result.ok (some len, s'.2.1) ∧ s'.2.2 = s.2.2) ∨
+      (n > 1#u64 ∧ ∃ (i2 : parse.Input) (d : env.Decl) (value : U32) (thm : Bool) (len : Usize),
+        parse.Input.fast_line s.2.1 line = Result.ok (none, i2) ∧ i2.clique = none ∧
+        parse.Input.fast_declaration i2 line = Result.ok (some (d, value, thm, len)) ∧
+        parse.Input.declaration i2 d (some value) thm = Result.ok (.Ok (), s'.2.1) ∧ s'.2.2 = s.2.2) ∨
+      (n > 1#u64 ∧ ∃ (i2 : parse.Input) (line' : Slice U8),
+        parse.Input.fast_line s.2.1 line = Result.ok (none, i2) ∧
+        parse.Input.general_line i2 s.2.2 false line' = Result.ok (.Ok (), s'.2.1, s'.2.2)) ∨
+      (¬ n > 1#u64 ∧ ∃ line' : Slice U8,
+        parse.Input.general_line s.2.1 s.2.2 (decide (n = 1#u64)) line' = Result.ok (.Ok (), s'.2.1, s'.2.2)) := by
+  obtain ⟨line, len, b0, b1, b2, h⟩ := h
+  refine ⟨line, ?_⟩
+  unfold parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+    at h
+  obtain ⟨i, i1, d⟩ := s
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i hgt
+    obtain ⟨⟨o, i2⟩, hfl, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases o with
+    | some len' =>
+      simp only at h
+      obtain ⟨hl, hs'⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨rfl, -⟩ := Prod.mk.inj hs'
+      cases hl
+      exact .inl ⟨hgt, len, hfl, rfl⟩
+    | none =>
+      simp only at h
+      split at h
+      · rename_i hcl
+        obtain ⟨o1, hfd, h⟩ := bind_eq_ok h
+        cases o1 with
+        | none =>
+          simp only at h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨_, -, h⟩ := bind_eq_ok h
+          obtain ⟨line', -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨r, i4, d1⟩, hgl, h⟩ := bind_eq_ok h
+          accepted_tail
+          have hfirst : decide (n = 1#u64) = false := by
+            simp only [decide_eq_false_iff_not]
+            intro he
+            subst he
+            exact absurd hgt (by decide)
+          rw [hfirst] at hgl
+          exact .inr (.inr (.inl ⟨hgt, i2, line', hfl, hgl⟩))
+        | some t =>
+          obtain ⟨d1, value, thm, len'⟩ := t
+          simp only at h
+          obtain ⟨⟨r, i3⟩, hdecl, h⟩ := bind_eq_ok h
+          accepted_tail
+          have hcl' : i2.clique = none := by
+            simpa [core.option.Option.is_none] using hcl
+          exact .inr (.inl ⟨hgt, i2, d1, value, thm, len', hfl, hcl', hfd, hdecl, rfl⟩)
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨line', -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨r, i4, d1⟩, hgl, h⟩ := bind_eq_ok h
+        accepted_tail
+        have hfirst : decide (n = 1#u64) = false := by
+          simp only [decide_eq_false_iff_not]
+          intro he
+          subst he
+          exact absurd hgt (by decide)
+        rw [hfirst] at hgl
+        exact .inr (.inr (.inl ⟨hgt, i2, line', hfl, hgl⟩))
+  · rename_i hle
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨line', -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, i3, d1⟩, hgl, h⟩ := bind_eq_ok h
+    accepted_tail
+    exact .inr (.inr (.inr ⟨hle, line', hgl⟩))
+
+#print axioms readLineStep_cases
+
 end Layered.Check
