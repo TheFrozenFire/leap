@@ -1013,7 +1013,7 @@ private theorem cFootprint_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ :
   | ofSpelling hs => exact .ofSpelling hs
   | step _ hedge ih => exact .step ih (cRowEdge_back_of_envOK hE₀ hDeclEq hxN hedge)
 
-private theorem nativeResult_congr {W₀ W₁ : World}
+theorem nativeResult_congr {W₀ W₁ : World}
     (hDeclEq : ∀ k, W₁.decl k = W₀.decl k) (hKnEq : W₁.known = W₀.known)
     {op : nbe.NatOp} {x y : Nat} {r : CVal} (h : NativeResult W₁ op x y r) :
     NativeResult W₀ op x y r := by

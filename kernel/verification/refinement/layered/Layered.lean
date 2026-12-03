@@ -62,6 +62,7 @@ import Layered.Check.RecursorRule
 import Layered.Check.Recursors
 import Layered.Check.Replays
 import Layered.Check.ReserveNames
+import Layered.Check.RewindWorld
 import Layered.Check.Scoping
 import Layered.Check.SigsEmb
 import Layered.Check.SigsEmbSyntax
