@@ -28,7 +28,6 @@ pub(super) struct Reducibility {
     env: Option<O>,
     values: rustc_hash::FxHashMap<lean_rt::name::NameKey, u64>,
     projections: rustc_hash::FxHashMap<lean_rt::name::NameKey, O>,
-    get_status: Option<u32>,
 }
 
 impl Reducibility {
@@ -1567,7 +1566,7 @@ impl<'a> MetaRefs<'a> {
     }
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
-        super::env::elaborates_natively(rt, self.csref.get_owned().borrow().env().raw())
+        elaborates_in(rt, self.csref)
     }
     /// The references as words, for the callers that pass them on as Lean code does.
     pub(super) fn words(self) -> [u64; 4] {
@@ -1577,6 +1576,11 @@ impl<'a> MetaRefs<'a> {
     pub(super) fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta> {
         enter(rt, self.ctx.raw(), self.sref.raw(), self.cctx.raw(), self.csref.raw())
     }
+}
+
+/// Whether the environment of the Core state `csref` holds is one the engine elaborates in.
+fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> bool {
+    super::env::elaborates_natively(rt, csref.get_owned().borrow().env().raw())
 }
 
 /// A raw result word (`ok`, `ex_error`): an `IO` result.
@@ -3171,31 +3175,23 @@ lean_rt::prim! {
 }
 
 /// Lean's default transparency hierarchy, without rebuilding its monadic branches for each query.
-fn can_unfold_default_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mode = unsafe { *ctor_scalar(a[0] as O, 0, 9) };
-    if mode == 0 { return ok(bx(1)); }
-    if mode == 4 { return ok(bx(0)); }
-    let name = unsafe { ctor_get(ctor_get(ctor_get(a[1] as O, 0), 0), 0) };
-    let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
-    let f = match rt.host.reducibility.get_status {
-        Some(f) => f,
-        None => {
-            let n = lean_rt::images::mk_name("Lean.getReducibilityStatusCore");
-            let f = rt.find(n).expect("reducibility query");
-            dec(n);
-            rt.host.reducibility.get_status = Some(f);
-            f
-        }
-    };
-    let status = rt.call_borrowing(f, &[env as u64, name as u64])?;
-    let result = match mode {
+/// `canUnfoldDefault cfg info` in the caller's `CoreM`: whether `cfg`'s transparency unfolds the constant.
+fn can_unfold_default_of<C: Core>(rt: &mut Rt<H<C>>, cfg: Ref<'_, lean::MetaConfig>, info: Ref<'_, lean::ConstantInfo>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> R<Obj<IoResult<Any>>> {
+    let unfolds = |b: bool| Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(b as usize)));
+    let mode = cfg.transparency();
+    if mode == 0 { return unfolds(true); }
+    if mode == 4 { return unfolds(false); }
+    // `ConstantInfo`'s value's `ConstantVal`'s name.
+    let name = info.erase().field(0).field(0).field(0).downcast::<lean::Name>().map_err(Trap)?;
+    let env = csref.get_owned().borrow().env().to_owned();
+    let status = lean_rt::calls::get_reducibility_status_core(rt, env, name.to_owned())?;
+    unfolds(match mode {
         1 => status != 2,
         2 => status == 0,
         3 => status == 0 || status == 4,
         5 => status == 0 || status == 4 || status == 3,
         _ => return trap("transparency mode"),
-    };
-    ok(bx(result as usize))
+    })
 }
 
 /// Projection metadata is immutable for a supplied environment, including negative queries.
@@ -3512,8 +3508,9 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `canUnfoldDefault (cfg : @&) (info : @&)` in `CoreM`.
-    fn can_unfold_default[C: Core](rt: H<C>, cfg: Ref, info: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[cfg.raw() as u64, info.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], can_unfold_default_in)
+    fn can_unfold_default[C: Core](rt: H<C>) for lean_rt::overrides::MetaCanUnfoldDefault => (cfg, info, cctx, csref, w) -> Obj<IoResult<Any>> {
+        if !elaborates_in(rt, csref) { return rt.fallback_fn((cfg, info, cctx, csref, w)); }
+        can_unfold_default_of(rt, cfg, info, csref)
     }
 }
 
@@ -3831,7 +3828,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
         ("Lean.Meta.Match.isMatchEqnTheorem", is_match_eqn_theorem::<C>()),
         ("Lean.getReducibilityStatusCore", reducibility_status::<C>()),
-        ("Lean.Meta.canUnfoldDefault", can_unfold_default::<C>()),
         ("Leap.initHeartbeats", init_heartbeats::<C>()),
         ("Leap.suppressElabErrors", suppress_elab_errors::<C>()),
         ("Leap.keptFrameOptions", frame_options::<C>()),
@@ -3870,6 +3866,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaCanUnfoldDefault>(can_unfold_default::<C>);
     rt.over_sig::<lean_rt::overrides::MetaSynthInstance>(synth_instance::<C>);
     rt.over_sig::<lean_rt::overrides::MetaSynthInstanceCore>(synth_instance_core::<C>);
     rt.over_sig::<lean_rt::overrides::MetaInferConstType>(infer_const_type::<C>);
@@ -4329,7 +4326,7 @@ mod expression_tests {
                     unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
                     let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
                     let expected = rt.call_borrowing(f, &args).unwrap() as O;
-                    let actual = can_unfold_default_in(rt, &args).unwrap() as O;
+                    let actual = unsafe { can_unfold_default_of(rt, Ref::from_raw(cfg).cast(), Ref::from_raw(info).cast(), Ref::from_raw(state).cast()) }.unwrap().into_raw();
                     unsafe {
                         assert_eq!(tag(actual), tag(expected));
                         assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0), "{status:?}, mode {mode}");
