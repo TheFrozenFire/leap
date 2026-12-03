@@ -16,6 +16,7 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
   fixedSpellings litC litN denoteCoord ExprDenotes)
+open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
@@ -422,6 +423,300 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hjobs : i2.jobs.val.length < 2 ^ 32 - 1) (hP : RowPremises { i2 with env := e } mid T g₁) :
       ReadStep inst k s T line s' { T with g := g₁ }
 
+  /-- The quotient type `Quot`, with the premises of the typed `declareQuotType`. -/
+  | quotType {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
+      {v w : json.Value} {e : env.Environment} {kindStr : Str} {qs : String} {decl : env.Decl}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hc : parse.Input.commit i2 (.Other v) = Result.ok (.Ok (), s'.2.1))
+      (hlog : env.Environment.log_writes i2.env = Result.ok e) (hinp : inp = { i2 with env := e })
+      (hrec : parse.Input.record inp v = Result.ok (.Ok (), inp')) (hroot : i2.root = false)
+      (hq : quotient.add inp w = Result.ok (.Ok (), m1))
+      (hfp : parse.Input.finish_package m1 (.Ok ()) = Result.ok (.Ok (), inp'))
+      (hinto : core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str kindStr = Result.ok qs)
+      (hbd : parse.Input.base_decl inp w (.Quot qs) = Result.ok (.Ok decl))
+      (hqd : quotient.declare inp decl kindStr = Result.ok (.Ok (), m1)) (hsEq : qs = "type")
+      (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
+        ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m)
+      (ηeq : Head T.ζ (.inductive Eq.sig))
+      (hEqBlock : (T.E.get ηeq).block = Eq.block)
+      (hndNew : decl.params.val.Nodup)
+      (occNew : Occurrence)
+      (ty₀ : Expr T.ζ decl.params.val.length 0)
+      (htyD : ExprDenotes T.E .all T.B (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+        decl.params.val hndNew .nil (fun _ => none) decl.ty ty₀)
+      (htyP : ExprProjTeleOK T.E T.B (arenaCell inp.t.scope.nodes) decl.ty ty₀)
+      (gCk : GenContextC)
+      (hCkBridge : ∀ (ck6 : check.Checker) (e3 : env.Environment),
+        ck6.en.env = e3 → ck6.en.context = synthetic.Context.LIVE →
+        KnownOK e3 synthetic.Context.LIVE ck6.en.known →
+        nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known →
+        StoreOK ck6.en.t.u.levels ck6.en.t.scope →
+        LevelArenaWF ck6.en.t.u.levels →
+        NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
+        ck6.en.locals.val ≠ [] →
+        (∃ quot mk eq eA eB,
+          env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+          env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
+          env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
+        (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
+        DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
+        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
+        let W := engineWorld ck6.en
+        GenKnownMatch W gCk ∧
+        (∀ n, W.authorized n →
+          (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
+          (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)) ∧
+        (∀ n d, CFootprint W gCk (CTermNames W.node decl.ty) n → W.decl n = some d → d.Safe →
+          ∃ occ, T.B.resolve n = some occ) ∧
+        (∀ sp ∈ fixedSpellings,
+          match gCk.resolve sp with
+          | none => T.B.support sp = none
+          | some n =>
+            match W.decl n with
+            | some d =>
+              if d.unsafe_ = false ∧ d.partial_ = false then
+                ∃ occ, T.B.resolve n = some occ ∧ T.B.support sp = some occ
+              else T.B.support sp = none
+            | none => T.B.support sp = none) ∧
+        ((∀ n d, gCk.resolve `Nat = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Nat = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+         (∀ n d, gCk.resolve `Nat.zero = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Nat.zero = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+         (∀ n d, gCk.resolve `Nat.succ = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Nat.succ = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+         (∀ n d, gCk.resolve `Bool = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Bool = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d)) ∧
+        (∀ cname op x y r occ rc,
+          W.ClassIs cname .Definition → W.natOp cname = some op → W.authorized cname →
+          NativeResult W op x y r → T.B.resolve cname = some occ → T.B.coord occ = some rc →
+          (staticWorld inp.t inp.env inp.context inp.context.known).natOp cname = some op ∧
+          (staticWorld inp.t inp.env inp.context inp.context.known).authorized cname ∧
+          NativeResult (staticWorld inp.t inp.env inp.context inp.context.known) op x y r))
+      (g₁ : GenContextC) (K₁ : U32 → Prop)
+      (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+      (B₁ : BindingTable (T.E.snoc (.quot ηeq)) T.pre.step)
+      (hext : BindingTableExtends T.B B₁ (.step .refl))
+      (hdecInj : ∀ {ι : IndSig} (η : Head T.ζ (.inductive ι))
+        (dec₁ : IndBlockDecor (T.E.snoc (.quot ηeq)) (η.map (.step .refl))),
+        B₁.indDecor (η.map (.step .refl)) = some dec₁ →
+        ∃ dec₀ : IndBlockDecor T.E η, T.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
+      (hcoNew : B₁.coord occNew = some (.quotTy .here))
+      (hBResNew : B₁.resolve decl.name = some occNew)
+      (hDeclNew : ∀ n d occ, (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d →
+        B₁.resolve n = some occ →
+        ((staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d ∧ T.B.resolve n = some occ) ∨
+        (n = decl.name ∧ occ = occNew))
+      (hResolveSafe : ∀ n occ, B₁.resolve n = some occ →
+        ∃ d, (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d ∧ d.Safe)
+      (hResolvesFoot : ∀ n d,
+        CFootprint (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁ n →
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+        ∃ occ, B₁.resolve n = some occ)
+      (hSpellings : ∀ sp ∈ fixedSpellings,
+        match g₁.resolve sp with
+        | none => B₁.support sp = none
+        | some n =>
+          match (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n with
+          | some d =>
+            if d.unsafe_ = false ∧ d.partial_ = false then
+              ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+            else B₁.support sp = none
+          | none => B₁.support sp = none)
+      (hKnown : GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁)
+      (hReservedStep :
+        (∀ n d, g₁.resolve `Nat = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Nat = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ n d, g₁.resolve `Nat.zero = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Nat.zero = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ n d, g₁.resolve `Nat.succ = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Nat.succ = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ n d, g₁.resolve `Bool = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Bool = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ ofL : Expr (T.ζ.snoc .quot) 0 0,
+          litC (T.E.snoc (.quot ηeq)) B₁ `String.ofList List.nil = some ofL →
+          ∃ ofL₀ : Expr T.ζ 0 0, litC T.E T.B `String.ofList List.nil = some ofL₀ ∧
+            ofL = ofL₀.map (.step .refl)))
+      (hNatStep : ∀ cname op x y r occ rc,
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).ClassIs cname .Definition →
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).natOp cname = some op →
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized cname →
+        NativeResult (staticWorld inp'.t inp'.env inp'.context inp'.context.known) op x y r →
+        B₁.resolve cname = some occ → B₁.coord occ = some rc →
+        ∃ rc₀, (staticWorld inp.t inp.env inp.context inp.context.known).ClassIs cname .Definition ∧
+          (staticWorld inp.t inp.env inp.context inp.context.known).natOp cname = some op ∧
+          (staticWorld inp.t inp.env inp.context inp.context.known).authorized cname ∧
+          NativeResult (staticWorld inp.t inp.env inp.context inp.context.known) op x y r ∧
+          T.B.resolve cname = some occ ∧ T.B.coord occ = some rc₀ ∧ rc = rc₀.map (.step .refl))
+      (hHeadTy : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = decl.params.val.length),
+        ∃ H : HeadSpec (T.ζ.snoc .quot) ℓ,
+          quotHeadSpec (T.E.snoc (.quot ηeq)) .here .type ls = some H ∧
+          ((T.E.snoc (.quot ηeq))[.nil] ⊢ H.type ≡
+            (ty₀.map (.step .refl)){fun i : Param decl.params.val.length => ls[i.val]'(by have := i.isLt; omega)} typ))
+      (hPropProj : ∀ hE₁ : EnvWF (T.E.snoc (.quot ηeq)),
+        PropProjMotiveOK (LogicalWorld.mk _ (T.E.snoc (.quot ηeq)) hE₁ T.pre.step B₁
+          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
+      ReadStep inst k s T line s' ⟨g₁, K₁, _, T.E.snoc (.quot ηeq), T.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
+  /-- A member of the quotient package, with the premises of the typed `declareQuotMember`. -/
+  | quotMember {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
+      {v w : json.Value} {e : env.Environment} {kindStr : Str} {qs : String} {dName : U32}
+      {dParams : alloc.vec.Vec U32} {dTy : U32} {dKind : env.Kind} {dUns dPart : Bool}
+      {dId : Option (alloc.sync.Arc env.Identity)}
+      (hn : n.val = k + 1)
+      (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
+        inst s (n, line) = Result.ok (.Ok len, s', b0, b1, b2))
+      (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
+      (hc : parse.Input.commit i2 (.Other v) = Result.ok (.Ok (), s'.2.1))
+      (hlog : env.Environment.log_writes i2.env = Result.ok e) (hinp : inp = { i2 with env := e })
+      (hrec : parse.Input.record inp v = Result.ok (.Ok (), inp')) (hroot : i2.root = false)
+      (hq : quotient.add inp w = Result.ok (.Ok (), m1))
+      (hfp : parse.Input.finish_package m1 (.Ok ()) = Result.ok (.Ok (), inp'))
+      (hinto : core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str kindStr = Result.ok qs)
+      (hbd : parse.Input.base_decl inp w (.Quot qs) = Result.ok (.Ok ⟨dName, dParams, dTy, dKind, dUns, dPart, dId⟩))
+      (hqd : quotient.declare inp ⟨dName, dParams, dTy, dKind, dUns, dPart, dId⟩ kindStr = Result.ok (.Ok (), m1))
+      (hks : kindStr = toStr qs)
+      (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
+        ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
+        ∀ m, NativeMatch inp.t inp.env ctx m →
+          NativeMatch inp'.t inp'.env ctx m)
+      (η : Head T.ζ .quot) (rcNew : RoleCoord (ζ := T.ζ))
+      (hqRole : ∀ s, (kindStr = toStr s →
+        (s = "type" → rcNew = .quotTy η) ∧ (s = "ctor" → rcNew = .quotMk η) ∧
+        (s = "lift" → rcNew = .quotLift η) ∧ (s = "ind" → rcNew = .quotInd η)))
+      (hrcKind : ∃ qk : KQuotKind,
+        (rcNew = .quotTy η ∧ qk = .type) ∨ (rcNew = .quotMk η ∧ qk = .mk) ∨
+        (rcNew = .quotLift η ∧ qk = .lift) ∨ (rcNew = .quotInd η ∧ qk = .ind))
+      (hndNew : dParams.val.Nodup)
+      (occNew : Occurrence)
+      (ty₀ : Expr T.ζ dParams.val.length 0)
+      (htyD : ExprDenotes T.E .all T.B (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+        dParams.val hndNew .nil (fun _ => none) dTy ty₀)
+      (htyP : ExprProjTeleOK T.E T.B (arenaCell inp.t.scope.nodes) dTy ty₀)
+      (gCk : GenContextC)
+      (hCkBridge : ∀ (ck6 : check.Checker) (e3 : env.Environment),
+        ck6.en.env = e3 → ck6.en.context = synthetic.Context.LIVE →
+        KnownOK e3 synthetic.Context.LIVE ck6.en.known →
+        nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known →
+        StoreOK ck6.en.t.u.levels ck6.en.t.scope →
+        LevelArenaWF ck6.en.t.u.levels →
+        NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
+        ck6.en.locals.val ≠ [] →
+        (∃ quot mk eq eA eB,
+          env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA) ∧
+          env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
+          env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
+        (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
+        DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
+        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
+        let W := engineWorld ck6.en
+        GenKnownMatch W gCk ∧
+        (∀ n, W.authorized n →
+          (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
+          (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)) ∧
+        (∀ n d, CFootprint W gCk (CTermNames W.node dTy) n → W.decl n = some d → d.Safe →
+          ∃ occ, T.B.resolve n = some occ) ∧
+        (∀ sp ∈ fixedSpellings,
+          match gCk.resolve sp with
+          | none => T.B.support sp = none
+          | some n =>
+            match W.decl n with
+            | some d =>
+              if d.unsafe_ = false ∧ d.partial_ = false then
+                ∃ occ, T.B.resolve n = some occ ∧ T.B.support sp = some occ
+              else T.B.support sp = none
+            | none => T.B.support sp = none) ∧
+        ((∀ n d, gCk.resolve `Nat = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Nat = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+         (∀ n d, gCk.resolve `Nat.zero = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Nat.zero = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+         (∀ n d, gCk.resolve `Nat.succ = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Nat.succ = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+         (∀ n d, gCk.resolve `Bool = some n → W.decl n = some d → d.Safe →
+            T.g.resolve `Bool = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d)) ∧
+        (∀ cname op x y r occ rc,
+          W.ClassIs cname .Definition → W.natOp cname = some op → W.authorized cname →
+          NativeResult W op x y r → T.B.resolve cname = some occ → T.B.coord occ = some rc →
+          (staticWorld inp.t inp.env inp.context inp.context.known).natOp cname = some op ∧
+          (staticWorld inp.t inp.env inp.context inp.context.known).authorized cname ∧
+          NativeResult (staticWorld inp.t inp.env inp.context inp.context.known) op x y r))
+      (g₁ : GenContextC) (K₁ : U32 → Prop)
+      (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
+      (B₁ : BindingTable T.E T.pre)
+      (hext : BindingTableExtends T.B B₁ .refl)
+      (hdecInj : ∀ {ι : IndSig} (ηi : Head T.ζ (.inductive ι))
+        (dec₁ : IndBlockDecor T.E (ηi.map .refl)),
+        B₁.indDecor (ηi.map .refl) = some dec₁ →
+        ∃ dec₀ : IndBlockDecor T.E ηi, T.B.indDecor ηi = some dec₀ ∧ dec₁ = dec₀.map .refl)
+      (hcoNew : B₁.coord occNew = some rcNew)
+      (hBResNew : B₁.resolve dName = some occNew)
+      (hDeclNew : ∀ n d occ, (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d →
+        B₁.resolve n = some occ →
+        ((staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d ∧ T.B.resolve n = some occ) ∨
+        (n = dName ∧ occ = occNew))
+      (hResolveSafe : ∀ n occ, B₁.resolve n = some occ →
+        ∃ d, (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d ∧ d.Safe)
+      (hResolvesFoot : ∀ n d,
+        CFootprint (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁ n →
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+        ∃ occ, B₁.resolve n = some occ)
+      (hSpellings : ∀ sp ∈ fixedSpellings,
+        match g₁.resolve sp with
+        | none => B₁.support sp = none
+        | some n =>
+          match (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n with
+          | some d =>
+            if d.unsafe_ = false ∧ d.partial_ = false then
+              ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
+            else B₁.support sp = none
+          | none => B₁.support sp = none)
+      (hKnown : GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁)
+      (hReservedStep :
+        (∀ n d, g₁.resolve `Nat = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Nat = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ n d, g₁.resolve `Nat.zero = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Nat.zero = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ n d, g₁.resolve `Nat.succ = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Nat.succ = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ n d, g₁.resolve `Bool = some n →
+          (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d → d.Safe →
+          T.g.resolve `Bool = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d) ∧
+        (∀ ofL : Expr T.ζ 0 0,
+          litC T.E B₁ `String.ofList List.nil = some ofL →
+          ∃ ofL₀ : Expr T.ζ 0 0, litC T.E T.B `String.ofList List.nil = some ofL₀ ∧
+            ofL = ofL₀.map .refl))
+      (hNatStep : ∀ cname op x y r occ rc,
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).ClassIs cname .Definition →
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).natOp cname = some op →
+        (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized cname →
+        NativeResult (staticWorld inp'.t inp'.env inp'.context inp'.context.known) op x y r →
+        B₁.resolve cname = some occ → B₁.coord occ = some rc →
+        ∃ rc₀, (staticWorld inp.t inp.env inp.context inp.context.known).ClassIs cname .Definition ∧
+          (staticWorld inp.t inp.env inp.context inp.context.known).natOp cname = some op ∧
+          (staticWorld inp.t inp.env inp.context inp.context.known).authorized cname ∧
+          NativeResult (staticWorld inp.t inp.env inp.context inp.context.known) op x y r ∧
+          T.B.resolve cname = some occ ∧ T.B.coord occ = some rc₀ ∧ rc = rc₀.map .refl)
+      (hHeadTy : ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = dParams.val.length) (qk : KQuotKind),
+        ((rcNew = .quotTy η ∧ qk = .type) ∨ (rcNew = .quotMk η ∧ qk = .mk) ∨
+         (rcNew = .quotLift η ∧ qk = .lift) ∨ (rcNew = .quotInd η ∧ qk = .ind)) →
+        ∃ H : HeadSpec T.ζ ℓ,
+          quotHeadSpec T.E η qk ls = some H ∧
+          (T.E[.nil] ⊢ H.type ≡
+            ty₀{fun i : Param dParams.val.length => ls[i.val]'(by have := i.isLt; omega)} typ)) :
+      ReadStep inst k s T line s' ⟨g₁, K₁, T.ζ, T.E, T.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩
+
 /-- A read of the lines `ls`, numbered from `k + 1` on, with the premises of each line. -/
 inductive ReadTrace {T0 : Type} (inst : alloc.io.read.Read T0) :
     Nat → ReadState → M1Target → List (Slice U8) → ReadState → M1Target → Prop
@@ -506,6 +801,41 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
       exact readStep_inert (readInv_const_record hbv hArc hI2 hjobs hci hlog hrec hcd hdecl hP)
+
+    | quotType _ _ hfl hA hc hlog hinp hrec hroot hq hfp hinto hbd hqd hsEq hStoreAuth ηeq hEqBlock hndNew occNew ty₀
+        htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe
+        hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy hPropProj =>
+      subst hinp
+      have hI2 := readInv_fast_line hI hfl hA
+      obtain ⟨-, hci⟩ := commit_accepted hc
+      obtain ⟨hdk, -⟩ := base_decl_ok hbd
+      unfold core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
+        alloc.string.String.Insts.CoreConvertFromShared0Str.from at hinto
+      have hStrEq := strOfString_stringOfStr hinto
+      obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_quot
+        (T₁ := ⟨g₁, K₁, _, T.E.snoc (.quot ηeq), T.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩)
+        hArc hI2 hroot hci hlog hrec hq hfp hStoreAuth (fun hC hWA =>
+        quot_type_step hE hC hWA hroot hdk hsEq hStrEq hqd hfp hStoreAuth ηeq hEqBlock hndNew occNew ty₀ htyD htyP
+          gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot
+          hSpellings hKnown hReservedStep hNatStep hHeadTy hPropProj)
+      exact ⟨hE₁, hI₁, ⟨⟨⟨st.stepPre, st.preEq, fun _ => st.preserves hI2.2.1⟩, hst⟩⟩⟩
+    | quotMember _ _ hfl hA hc hlog hinp hrec hroot hq hfp hinto hbd hqd hks hStoreAuth η rcNew hqRole hrcKind hndNew
+        occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew
+        hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy =>
+      subst hinp
+      have hI2 := readInv_fast_line hI hfl hA
+      obtain ⟨-, hci⟩ := commit_accepted hc
+      obtain ⟨hdk, -⟩ := base_decl_ok hbd
+      unfold core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
+        alloc.string.String.Insts.CoreConvertFromShared0Str.from at hinto
+      have hStrEq := strOfString_stringOfStr hinto
+      obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_quot
+        (T₁ := ⟨g₁, K₁, T.ζ, T.E, T.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩)
+        hArc hI2 hroot hci hlog hrec hq hfp hStoreAuth (fun hC hWA =>
+        ⟨hE, quot_member_step hE hC hWA hroot hdk hks hStrEq hqd hfp hStoreAuth η rcNew hqRole hrcKind hndNew occNew
+          ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe
+          hResolvesFoot hSpellings hKnown hReservedStep hNatStep hHeadTy⟩)
+      exact ⟨hE₁, hI₁, ⟨⟨⟨st.stepPre, st.preEq, fun _ => st.preserves hI2.2.1⟩, hst⟩⟩⟩
 
 #print axioms ReadStep.sound
 
