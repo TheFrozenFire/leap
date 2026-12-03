@@ -441,18 +441,17 @@ pub(super) enum Caller { Core(O), Command(O) }
 impl Caller {
     pub(super) fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
 
-    /// The caller's state reference, which it owns while the native call runs.
-    fn state(self) -> Ref<'static, StRef<Any>> {
-        // SAFETY: the suspended caller keeps its state reference alive for the native call.
-        unsafe { Ref::from_raw(self.cell()).cast() }
-    }
-
     fn get<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let state = self.state().get_owned();
+        // The suspended caller keeps its state reference alive for the native call.
         let log = match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::core_state_messages(rt, unsafe { state.borrow().cast() })?,
-            Self::Command(_) => lean_rt::calls::command_state_messages(rt, state.borrow())?,
+            Self::Core(cell) => {
+                let state = super::boundary::lent_cell::<lean::CoreState>(cell).get_owned();
+                lean_rt::calls::core_state_messages(rt, state.borrow())?
+            }
+            Self::Command(cell) => {
+                let state = super::boundary::lent_cell::<lean::CommandState>(cell).get_owned();
+                lean_rt::calls::command_state_messages(rt, state.borrow())?
+            }
         };
         Ok(env::State(log.into_raw()))
     }
@@ -460,19 +459,22 @@ impl Caller {
     fn set<C: Core>(self, rt: &mut Rt<MetaHost<C>>, log: LeanMessageLog) -> RuntimeResult<()> {
         // SAFETY: the log holds a `MessageLog`.
         let log: Obj<lean::MessageLog> = unsafe { Ref::from_raw(log.0.0).cast() }.to_owned();
-        self.state().take_with(rt, |rt, state| Ok((match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::set_core_messages(rt, unsafe { state.cast() }, log)?.erase(),
-            Self::Command(_) => lean_rt::calls::set_command_messages(rt, state, log)?,
-        }, ())))
+        match self {
+            Self::Core(cell) => super::boundary::lent_cell::<lean::CoreState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_core_messages(rt, state, log)?, ()))),
+            Self::Command(cell) => super::boundary::lent_cell::<lean::CommandState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_command_messages(rt, state, log)?, ()))),
+        }
     }
 
     fn get_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        let state = self.state().get_owned();
         let tasks = match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::core_state_snapshot_tasks(rt, unsafe { state.borrow().cast() })?,
-            Self::Command(_) => lean_rt::calls::command_state_snapshot_tasks(rt, state.borrow())?,
+            Self::Core(cell) => {
+                let state = super::boundary::lent_cell::<lean::CoreState>(cell).get_owned();
+                lean_rt::calls::core_state_snapshot_tasks(rt, state.borrow())?
+            }
+            Self::Command(cell) => {
+                let state = super::boundary::lent_cell::<lean::CommandState>(cell).get_owned();
+                lean_rt::calls::command_state_snapshot_tasks(rt, state.borrow())?
+            }
         };
         Ok(env::State(tasks.into_raw()))
     }
@@ -480,11 +482,10 @@ impl Caller {
     fn set_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>, tasks: LeanSnapshotTasks) -> RuntimeResult<()> {
         // SAFETY: the snapshot tasks are an `Array`.
         let tasks: Obj<lean_rt::view::Array<Any>> = unsafe { Ref::from_raw(tasks.0.0).cast() }.to_owned();
-        self.state().take_with(rt, |rt, state| Ok((match self {
-            // SAFETY: a Core caller's reference holds a `Core.State`.
-            Self::Core(_) => lean_rt::calls::set_core_snapshot_tasks(rt, unsafe { state.cast() }, tasks)?.erase(),
-            Self::Command(_) => lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?,
-        }, ())))
+        match self {
+            Self::Core(cell) => super::boundary::lent_cell::<lean::CoreState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_core_snapshot_tasks(rt, state, tasks)?, ()))),
+            Self::Command(cell) => super::boundary::lent_cell::<lean::CommandState>(cell).take_with(rt, |rt, state| Ok((lean_rt::calls::set_command_snapshot_tasks(rt, state, tasks)?, ()))),
+        }
     }
 }
 
