@@ -4055,9 +4055,9 @@ private def tr1 : RawOpTrace S0 S1 :=
       · rcases hEx with ⟨_, h⟩; cases h)
     (List.cons eqOpenCert List.nil)
     (fun W₁_cur W₂_cur L₀ _ _ hNodes hSrc _ _ _ _ hOpenEx =>
-      -- Actively exercise the universe-polymorphic `IndOpenCertSound` on `eqOpenCert` (`Δ.params = [pU]`, `d = 1`):
-      let _hOpenUsed : ∃ (e' T' : Expr L₀.ζ 1 1),
-          L₀.E[(#t[.sort (.param 0)] : Metalean.Ctx L₀.ζ 1 0 1)] ⊢ e' : T' := by
+      -- Actively consume the universe-polymorphic `IndOpenCertSound` on `eqOpenCert` (`Δ.params = [pU]`, `d = 1`)
+      -- to construct the `InductiveBlockWF` parameter and index typing directly from the open certificate:
+      have hEqBlockWF : InductiveBlockWF L₀.E (Metalean.Eq.block (ζ := L₀.ζ)) := by
         obtain ⟨S_d, hOpen⟩ := hOpenEx
         let L_ps : LogicalWorld :=
           LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B L₀.nodes L₀.srcLevels (List.cons pU List.nil) (List.nodup_singleton pU) false false
@@ -4093,15 +4093,32 @@ private def tr1 : RawOpTrace S0 S1 :=
                 by simp [eqOpenCert, maskEnv, maskCells, CEnv.push, CEnv.empty, CEnv.cell, CEnv.cells]; exact ⟨⟨trivial, trivial⟩, rfl⟩, ?_⟩
               exact .neutral (args' := List.nil) (.rigid (by simp [ρ₁]) (by simpa [L_ps, Γ₁, Ctx.get, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using
                 (RepC.sort (W := W₁_cur) (L := L_ps) (Γ := Γ₁) (ρ := ρ₁) (fun ν φ hmatch => hmatch ⟨0, Nat.zero_lt_one⟩)))) rfl (fun _ hi => by cases hi))⟩
-        obtain ⟨_, _, e', T', _, _, _, hTyE', _⟩ :=
+        obtain ⟨_, _, e', T', hDenE', _, _, hTyE', _⟩ :=
           hOpen eqOpenCert List.mem_cons_self Γ₁ ρ₁ Ξ₁ (fun _ => none) Subst.id
             hΓ₁ hCtxEq hSubEq hRigidB hLocOK hFreeA hCEnv
+        have he'Eq : e' = .forallE (.var ⟨0, by omega⟩) (.forallE (.var ⟨0, by omega⟩) (.sort .zero)) := by
+          obtain ⟨d2, b2, rfl, hd2, hb2⟩ := inv_denotes_pi (d := eB0) (b := eEqPi2) (by rw [hNodes]; rfl) hDenE'
+          obtain ⟨d3, b3, rfl, hd3, hb3⟩ := inv_denotes_pi (d := eB1) (b := eProp) (by rw [hNodes]; rfl) hb2
+          obtain ⟨_, hB2⟩ := inv_denotes_bound (idx := 0#u32) (by rw [hNodes]; rfl) hd2
+          obtain ⟨_, hB3⟩ := inv_denotes_bound (idx := 1#u32) (by rw [hNodes]; rfl) hd3
+          have hP := inv_denotes_prop (by rw [hNodes]; rfl) (by rw [hSrc]; rfl) hb3
+          rw [hB2, hB3, hP]; rfl
         have hId : Expr.subst Subst.id e' = e' := Expr.subst_id e'
         have hTyE'' : L₀.E[Γ₁] ⊢ e' : T' := by
           dsimp only [L_ps, eqOpenCert, emptyCtx] at hTyE'
           exact hId ▸ hTyE'
-        exact ⟨e', T', hTyE''⟩
-      ⟨Metalean.Eq.block, decEq, eq_block_wf L₀.E,
+        have hTyPi : L₀.E[Γ₁] ⊢ .forallE (.var ⟨0, by omega⟩) (.forallE (.var ⟨0, by omega⟩) (.sort .zero)) : T' :=
+          he'Eq ▸ hTyE''
+        have ⟨⟨u₁, hDom1⟩, ⟨_, hBody1⟩⟩ := hTyPi.forallE_inv
+        have ⟨⟨u₂, hDom2⟩, _⟩ := hBody1.forallE_inv
+        refine ⟨.snoc (.snoc .nil ⟨.succ (.param 0), trivial, .sortDF⟩) ⟨u₁, trivial, hDom1⟩,
+          fun ⟨s, hs⟩ => match s, hs with | 0, _ => .snoc .nil ⟨u₂, trivial, hDom2⟩,
+          fun ⟨s, hs⟩ ⟨c, hc⟩ => match s, hs, c, hc with
+            | 0, _, 0, _ => ⟨fun f => Fin.elim0 f, fun f => Fin.elim0 f,
+                fun ⟨i, hi⟩ => match i, hi with
+                  | 0, _ => .var (v := ⟨1, by dsimp [Eq.sig, Eq.ctorSig]; omega⟩) (.var (v := (0 : Var 2)) .sortDF)⟩,
+          fun a => Fin.elim0 a⟩
+      ⟨Metalean.Eq.block, decEq, hEqBlockWF,
        propProjMotiveOKMapStable_of_not_single_unindexed Metalean.Eq.block
          (fun s _ hEmpty _ => by fin_cases s; exact hEmpty.elim ⟨0, by decide⟩),
        (fun nE oE h => by
@@ -5696,11 +5713,11 @@ theorem quot_footprint_witness :
     R.B'.resolve nQuotMk = some occQuotMk ∧
     R.B'.resolve nQuotLift = some occQuotLift ∧
     R.B'.resolve nQuotInd = some occQuotInd ∧
-    (∃ (ηq' ηL' ηI' : Head R.ζ' .quot),
+    (∃ ηq' : Head R.ζ' .quot,
       R.B'.coord occQuot = some (.quotTy ηq') ∧
       R.B'.coord occQuotMk = some (.quotMk ηq') ∧
-      R.B'.coord occQuotLift = some (.quotLift ηL') ∧
-      R.B'.coord occQuotInd = some (.quotInd ηI') ∧
+      R.B'.coord occQuotLift = some (.quotLift ηq') ∧
+      R.B'.coord occQuotInd = some (.quotInd ηq') ∧
       R.B'.coord occEq = some (.ind (R.E'.get ηq').eqHead ⟨0, by decide⟩)) ∧
     (∃ (_m' : Env.Model.{0} R.E'),
       R.E'.Con ∧ ¬ ∃ e : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e : Expr.falseTy) := by
@@ -5722,27 +5739,22 @@ theorem quot_footprint_witness :
   obtain ⟨ηq', hResQ', hCoQ', hResEq', hCoEq'⟩ := R.hQuotAt' nQuot occQuot nEq occEq ⟨rfl, rfl, rfl, rfl⟩ hKeepQuot
   obtain ⟨ηq2', _, hCoQ2', hResMk', hCoMk'⟩ := R.hQuotMkAt' nQuotMk occQuotMk nQuot occQuot ⟨rfl, rfl, rfl, rfl⟩ hKeepMk
   rw [hCoQ'] at hCoQ2'; cases hCoQ2'
-  have hResLiftFull : R.B.resolve nQuotLift = some occQuotLift :=
-    (R.hResOcc nQuotLift occQuotLift).mpr
-      ⟨by simp [S6, resOcc6, resOcc5, resOcc4, nQuotLift, nQuotInd, nSorry],
-       dQuotLift, by simp [S6, mkWorld, decl6, decl5, decl4, nQuotLift, nQuotInd, nSorry], ⟨rfl, rfl⟩⟩
-  have hResLift' : R.B'.resolve nQuotLift = some occQuotLift := (R.hResKeep nQuotLift occQuotLift).mpr ⟨hResLiftFull, hKeepLift⟩
-  have hDeclLift' : (maskWorld S6.W (dropOfKeep S6.resOcc quotKeep)).decl nQuotLift = some dQuotLift := by
-    simp [maskWorld, dropOfKeep, KeepName, S6, resOcc6, resOcc5, resOcc4, quotKeep,
-      mkWorld, decl6, decl5, decl4, nQuotLift, nQuotInd, nSorry]
-  obtain ⟨rcL', _, _, _, hCoL', _, _, _, _, _, _, _, _, hQuotL'⟩ := R.hAgrees'.declSound nQuotLift dQuotLift occQuotLift hDeclLift' hResLift'
-  obtain ⟨ηL', _, _, hQL, _⟩ := hQuotL' "lift" rfl
-  have hrcL' := hQL rfl; subst hrcL'
-  have hResIndFull : R.B.resolve nQuotInd = some occQuotInd :=
-    (R.hResOcc nQuotInd occQuotInd).mpr
-      ⟨by simp [S6, resOcc6, resOcc5, nQuotInd, nSorry],
-       dQuotInd, by simp [S6, mkWorld, decl6, decl5, nQuotInd, nSorry], ⟨rfl, rfl⟩⟩
-  have hResInd' : R.B'.resolve nQuotInd = some occQuotInd := (R.hResKeep nQuotInd occQuotInd).mpr ⟨hResIndFull, hKeepInd⟩
-  have hDeclInd' : (maskWorld S6.W (dropOfKeep S6.resOcc quotKeep)).decl nQuotInd = some dQuotInd := by
-    simp [maskWorld, dropOfKeep, KeepName, S6, resOcc6, resOcc5, quotKeep, mkWorld, decl6, decl5, nQuotInd, nSorry]
-  obtain ⟨rcI', _, _, _, hCoI', _, _, _, _, _, _, _, _, hQuotI'⟩ := R.hAgrees'.declSound nQuotInd dQuotInd occQuotInd hDeclInd' hResInd'
-  obtain ⟨ηI', _, _, _, hQI⟩ := hQuotI' "ind" rfl
-  have hrcI' := hQI rfl; subst hrcI'
+  obtain ⟨ηL', _, hCoQL', hResLift', hRoleL'⟩ :=
+    R.hQuotRoleAt' nQuotLift occQuotLift nQuot occQuot "lift" (.inr (.inl ⟨rfl, rfl, rfl, rfl, rfl⟩)) hKeepLift
+  rw [hCoQ'] at hCoQL'; cases hCoQL'
+  have hCoL' : R.B'.coord occQuotLift = some (.quotLift ηq') := by
+    rcases hRoleL' with ⟨h, _⟩ | ⟨_, hco⟩ | ⟨h, _⟩
+    · exact absurd h (by decide)
+    · exact hco
+    · exact absurd h (by decide)
+  obtain ⟨ηI', _, hCoQI', hResInd', hRoleI'⟩ :=
+    R.hQuotRoleAt' nQuotInd occQuotInd nQuot occQuot "ind" (.inl ⟨rfl, rfl, rfl, rfl, rfl⟩) hKeepInd
+  rw [hCoQ'] at hCoQI'; cases hCoQI'
+  have hCoI' : R.B'.coord occQuotInd = some (.quotInd ηq') := by
+    rcases hRoleI' with ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, hco⟩
+    · exact absurd h (by decide)
+    · exact absurd h (by decide)
+    · exact hco
   have hResReflFull : R.B.resolve nEqRefl = some occEqRefl :=
     (R.hResOcc nEqRefl occEqRefl).mpr
       ⟨by simp [S6, resOcc6, resOcc5, resOcc4, resOcc3, resOcc2, resOcc1, nEqRefl, nEq, nQuot, nQuotMk, nQuotLift, nQuotInd, nSorry],
@@ -5802,7 +5814,7 @@ theorem quot_footprint_witness :
   obtain ⟨m', hCon', hNoFalse', _, _, _⟩ :=
     footprint_relative_soundness_and_consistency quotTrace quotKeep qSeed' quot_preErasureClosed punitModel hSupp'
   exact ⟨hDropSorry, hResSorryNone, hResEq', hResQ', hResMk', hResLift', hResInd',
-    ⟨ηq', ηL', ηI', hCoQ', hCoMk', hCoL', hCoI', hCoEq'⟩, ⟨m', hCon', hNoFalse'⟩⟩
+    ⟨ηq', hCoQ', hCoMk', hCoL', hCoI', hCoEq'⟩, ⟨m', hCon', hNoFalse'⟩⟩
 
 end QuotWitness
 

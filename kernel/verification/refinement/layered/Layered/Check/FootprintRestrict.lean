@@ -1703,15 +1703,47 @@ def TraceHasPreBody {S₀ : RawState} : {S₁ : RawState} → RawOpTrace S₀ S�
   | _, .snocInductive prev .., n, d, v => TraceHasPreBody prev n d v
   | _, .snocFlagged prev .., n, d, v => TraceHasPreBody prev n d v
 
+/-- Exact declaring-step cut predicate: `TraceHasPreBodyAt tr S_pre n d val` holds iff `tr`
+contains a `snocOpaque` or `snocDef` step declaring `(n, d, val)` whose immediate predecessor
+state in `tr` is literally `S_pre`. -/
+def TraceHasPreBodyAt {S₀ : RawState} :
+    {S₁ : RawState} → RawOpTrace S₀ S₁ → RawState → U32 → DeclInfo → U32 → Prop
+  | _, .nil _, _, _, _, _ => False
+  | _, .snocAxiom prev .., S_pre, n, d, v => TraceHasPreBodyAt prev S_pre n d v
+  | _, @RawOpTrace.snocOpaque _ S₁ _ prev nNew dNew _ val .., S_pre, n, d, v =>
+    (S_pre = S₁ ∧ n = nNew ∧ d = dNew ∧ v = val) ∨ TraceHasPreBodyAt prev S_pre n d v
+  | _, @RawOpTrace.snocDef _ S₁ _ prev nNew dNew _ val .., S_pre, n, d, v =>
+    (S_pre = S₁ ∧ n = nNew ∧ d = dNew ∧ v = val) ∨ TraceHasPreBodyAt prev S_pre n d v
+  | _, .snocQuotTy prev .., S_pre, n, d, v => TraceHasPreBodyAt prev S_pre n d v
+  | _, .snocQuotRole prev .., S_pre, n, d, v => TraceHasPreBodyAt prev S_pre n d v
+  | _, .snocInductive prev .., S_pre, n, d, v => TraceHasPreBodyAt prev S_pre n d v
+  | _, .snocFlagged prev .., S_pre, n, d, v => TraceHasPreBodyAt prev S_pre n d v
+
+/-- Records every `snocQuotRole` step in `tr` tying `(nRole, occRole)` with role `qRole`
+(`"ctor"`, `"lift"`, `"ind"`) to its quotient type `(nQ, occQ)`. -/
+def TraceHasQuotRole {S₀ : RawState} :
+    {S₁ : RawState} → RawOpTrace S₀ S₁ → U32 → Occurrence → U32 → Occurrence → String → Prop
+  | _, .nil _, _, _, _, _, _ => False
+  | _, .snocAxiom prev .., nR, oR, nQ, oQ, qR => TraceHasQuotRole prev nR oR nQ oQ qR
+  | _, .snocOpaque prev .., nR, oR, nQ, oQ, qR => TraceHasQuotRole prev nR oR nQ oQ qR
+  | _, .snocDef prev .., nR, oR, nQ, oQ, qR => TraceHasQuotRole prev nR oR nQ oQ qR
+  | _, .snocQuotTy prev .., nR, oR, nQ, oQ, qR => TraceHasQuotRole prev nR oR nQ oQ qR
+  | _, @RawOpTrace.snocQuotRole _ _ _ prev nNew nQNew _ _ occNew occQNew _ qRole .., nR, oR, nQ, oQ, qR =>
+    (nR = nNew ∧ oR = occNew ∧ nQ = nQNew ∧ oQ = occQNew ∧ qR = qRole) ∨
+      TraceHasQuotRole prev nR oR nQ oQ qR
+  | _, .snocInductive prev .., nR, oR, nQ, oQ, qR => TraceHasQuotRole prev nR oR nQ oQ qR
+  | _, .snocFlagged prev .., nR, oR, nQ, oQ, qR => TraceHasQuotRole prev nR oR nQ oQ qR
+
 /-- Declaring-predecessor body typing & forward transport witness for a kept safe `Definition`
-or `Opaque`/`Theorem` `n` with pre-erasure body `val`, linked to the final worlds
-`(E, B, E', B', ι)` and final expressions `(T', v')` by freshness at `S_pre`, prefix extensions
-`(pFull, pRest)` commuting with `ι_pre → ι`, literal equalities `T' = T'_pre.map pRest.sigs` and
-`v' = v'_pre.map pRest.sigs`, and `Defeq` comparison to arbitrary alternative full-world
-`ExprDenotes` readings at `S_pre`. -/
-def PreBodyAtPred {ζ ζ' : Sigs} {E : Env ζ} {E' : Env ζ'}
+or `Opaque`/`Theorem` `n` with pre-erasure body `val`, tied to the actual declaring
+`snocDef`/`snocOpaque` cut `S_pre` in `tr` (`TraceHasPreBodyAt tr S_pre n d val`), and linked
+to the final worlds `(E, B, E', B', ι)` and final expressions `(T', v')` by freshness at `S_pre`,
+prefix extensions `(pFull, pRest)` commuting with `ι_pre → ι`, literal equalities
+`T' = T'_pre.map pRest.sigs` and `v' = v'_pre.map pRest.sigs`, and `Defeq` comparison to
+arbitrary alternative full-world `ExprDenotes` readings at `S_pre`. -/
+def PreBodyAtPred {S₀ S_fin : RawState} {ζ ζ' : Sigs} {E : Env ζ} {E' : Env ζ'}
     {pre : punitEnv.as ⟶ E.as} {pre' : punitEnv.as ⟶ E'.as}
-    (S_fin : RawState) (ι : SigsEmb ζ' ζ) (B : BindingTable E pre) (B' : BindingTable E' pre')
+    (tr : RawOpTrace S₀ S_fin) (ι : SigsEmb ζ' ζ) (B : BindingTable E pre) (B' : BindingTable E' pre')
     (n : U32) (d : DeclInfo) (val : U32) (hnd : d.params.Nodup) (u : Level d.params.length)
     (T' v' : Expr ζ' d.params.length 0) : Prop :=
   ∃ (S_pre : RawState) (ζ_pre : Sigs) (E_pre : Env ζ_pre) (_hE_pre : EnvWF E_pre)
@@ -1721,6 +1753,7 @@ def PreBodyAtPred {ζ ζ' : Sigs} {E : Env ζ} {E' : Env ζ'}
     (B'_pre : BindingTable E'_pre pre'_p)
     (pFull : E_pre.as ⟶ E.as) (pRest : E'_pre.as ⟶ E'.as)
     (T'_pre v'_pre : Expr ζ'_pre d.params.length 0),
+    TraceHasPreBodyAt tr S_pre n d val ∧
     S_pre.W.decl n = none ∧
     B_pre.resolve n = none ∧
     B'_pre.resolve n = none ∧
@@ -1814,6 +1847,14 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
     ∃ ηq' : Head ζ' .quot,
       B'.resolve nQ = some occQ ∧ B'.coord occQ = some (.quotTy ηq') ∧
       B'.resolve nMk = some occMk ∧ B'.coord occMk = some (.quotMk ηq')
+  hQuotRoleAt' : ∀ nRole occRole nQ occQ qRole,
+    TraceHasQuotRole tr nRole occRole nQ occQ qRole → Keep occRole = true →
+    ∃ ηq' : Head ζ' .quot,
+      B'.resolve nQ = some occQ ∧ B'.coord occQ = some (.quotTy ηq') ∧
+      B'.resolve nRole = some occRole ∧
+      ((qRole = "ctor" ∧ B'.coord occRole = some (.quotMk ηq')) ∨
+       (qRole = "lift" ∧ B'.coord occRole = some (.quotLift ηq')) ∨
+       (qRole = "ind" ∧ B'.coord occRole = some (.quotInd ηq')))
   hDecorInj : ∀ {ι₀ : IndSig} (η' : Head ζ' (.inductive ι₀))
     (dec : IndBlockDecor E (ι.toHeadRen.apply η')),
     B.indDecor (ι.toHeadRen.apply η') = some dec →
@@ -1844,7 +1885,7 @@ structure FootprintRestriction {S₀ S₁ : RawState} (seed : SeedData S₀)
             B'.coord occ = some (.const .opaque d.params.length η') ∧ E'.get η' = .opaque T') ∨
          ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head ζ' (.const .def d.params.length),
             B'.coord occ = some (.const .def d.params.length η') ∧ E'.get η' = .def T' v')) ∧
-        PreBodyAtPred S₁ ι B B' n d val hnd u T' v'
+        PreBodyAtPred tr ι B B' n d val hnd u T' v'
 
 /-! #### Internal Helper Lemmas for Theorem II.A's Step Induction -/
 
@@ -2663,10 +2704,11 @@ private theorem bindingTableExtends_trans {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env
       rfl
 
 private theorem preBodyAtPred_lift
+    {S₀ S₁ S₂ : RawState} {tr₁ : RawOpTrace S₀ S₁} {tr₂ : RawOpTrace S₀ S₂}
     {ζ₀ ζ₁ ζ₀' ζ₁' : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₀' : Env ζ₀'} {E₁' : Env ζ₁'}
     {pre₀ : punitEnv.as ⟶ E₀.as} {pre₁ : punitEnv.as ⟶ E₁.as}
     {pre₀' : punitEnv.as ⟶ E₀'.as} {pre₁' : punitEnv.as ⟶ E₁'.as}
-    {S₁ S₂ : RawState} {ι₀ : SigsEmb ζ₀' ζ₀} {ι₁ : SigsEmb ζ₁' ζ₁}
+    {ι₀ : SigsEmb ζ₀' ζ₀} {ι₁ : SigsEmb ζ₁' ζ₁}
     {B₀ : BindingTable E₀ pre₀} {B₁ : BindingTable E₁ pre₁}
     {B₀' : BindingTable E₀' pre₀'} {B₁' : BindingTable E₁' pre₁'}
     {n : U32} {d : DeclInfo} {val : U32} {hnd : d.params.Nodup} {u : Level d.params.length}
@@ -2677,14 +2719,15 @@ private theorem preBodyAtPred_lift
       ι₁.toHeadRen.apply (η.map stepRest.sigs) = (ι₀.toHeadRen.apply η).map stepFull.sigs)
     (hndMono : ∀ e nd, S₁.nodes e = some nd → S₂.nodes e = some nd)
     (hlevMono : ∀ l lv, S₁.srcLevels l = some lv → S₂.srcLevels l = some lv)
-    (hPred : PreBodyAtPred S₁ ι₀ B₀ B₀' n d val hnd u T' v') :
-    PreBodyAtPred S₂ ι₁ B₁ B₁' n d val hnd u (T'.map stepRest.sigs) (v'.map stepRest.sigs) := by
+    (hCutStep : ∀ S_pre, TraceHasPreBodyAt tr₁ S_pre n d val → TraceHasPreBodyAt tr₂ S_pre n d val)
+    (hPred : PreBodyAtPred tr₁ ι₀ B₀ B₀' n d val hnd u T' v') :
+    PreBodyAtPred tr₂ ι₁ B₁ B₁' n d val hnd u (T'.map stepRest.sigs) (v'.map stepRest.sigs) := by
   obtain ⟨S_pre, ζ_pre, E_pre, hE_pre, pre_p, B_pre, ζ'_pre, E'_pre, hE'_pre, pre'_p, ι_pre, B'_pre,
-    pFull, pRest, T'_pre, v'_pre, hDeclNone, hResNone, hResNone', hNdPre, hLevPre,
+    pFull, pRest, T'_pre, v'_pre, hCutPre, hDeclNone, hResNone, hResNone', hNdPre, hLevPre,
     hSubPre, hExtFull, hExtRest, hCommPre, hTEq, hVEq, hRest⟩ := hPred
   refine ⟨S_pre, ζ_pre, E_pre, hE_pre, pre_p, B_pre, ζ'_pre, E'_pre, hE'_pre, pre'_p, ι_pre, B'_pre,
     pFull.trans stepFull, pRest.trans stepRest, T'_pre, v'_pre,
-    hDeclNone, hResNone, hResNone',
+    hCutStep S_pre hCutPre, hDeclNone, hResNone, hResNone',
     fun e nd h => hndMono e nd (hNdPre e nd h),
     fun l lv h => hlevMono l lv (hLevPre l lv h),
     hSubPre, bindingTableExtends_trans hExtFull hext, bindingTableExtends_trans hExtRest hext',
@@ -4073,7 +4116,11 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
         R.B'.resolve nQ = some occQ ∧ R.B'.coord occQ = some (.quotTy ηq') ∧
         R.B'.resolve nEq = some occEq ∧ R.B'.coord occEq = some (.ind (R.E'.get ηq').eqHead ⟨0, by decide⟩))
     (hPreBodySub : ∀ n d val, TraceHasPreBody tr n d val →
-      (n = nNew ∧ d = dNew) ∨ TraceHasPreBody prev n d val) :
+      (n = nNew ∧ d = dNew) ∨ TraceHasPreBody prev n d val)
+    (hCutSub : ∀ S_pre n d val, TraceHasPreBodyAt prev S_pre n d val →
+      TraceHasPreBodyAt tr S_pre n d val)
+    (hQuotRoleSub : ∀ nR oR nQ oQ qR, TraceHasQuotRole tr nR oR nQ oQ qR →
+      TraceHasQuotRole prev nR oR nQ oQ qR) :
     FootprintRestriction seed Keep seed' tr := by
   have hResSub : ∀ n occ, R.B.resolve n = some occ → S₁.resOcc n = some occ :=
     fun n occ h => ((R.hResOcc n occ).mp h).1
@@ -4220,6 +4267,7 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       hQuotAt' := hQuotAt₁'
       hQuotMkAt := lift_quotMkAt_snoc hext hQuotMkEq R.hQuotMkAt
       hQuotMkAt' := fun nMk occMk nQ occQ h hk => R.hQuotMkAt' nMk occMk nQ occQ (hQuotMkEq ▸ h) hk
+      hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => R.hQuotRoleAt' nR oR nQ oQ qR (hQuotRoleSub _ _ _ _ _ h) hkr
       hEntriesCovered := R.hEntriesCovered
       hPreBody := fun n d val hPB occ hres hk => by
         rcases hPreBodySub n d val hPB with ⟨rfl, rfl⟩ | hPBprev
@@ -4241,7 +4289,7 @@ private def step_snocSingle_drop {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
           have hPred₁ := preBodyAtPred_lift (ι₁ := .skip R.ι) (.step .refl) .refl hext hBExtRefl'
-            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun S_pre => hCutSub S_pre n d val) hPred
           simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
           exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
 
@@ -4288,7 +4336,7 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
         B₁'.resolve nQ = some occQ ∧ B₁'.coord occQ = some (.quotTy ηq') ∧
         B₁'.resolve nEq = some occEq ∧ B₁'.coord occEq = some (.ind ((R.E'.snoc e').get ηq').eqHead ⟨0, by decide⟩))
     (hPreBodyNew : ∀ n d val, TraceHasPreBody tr n d val →
-      (n = nNew ∧ d = dNew ∧
+      (n = nNew ∧ d = dNew ∧ TraceHasPreBodyAt tr S₁ n d val ∧
         ∃ (hnd : d.params.Nodup) (u : Level d.params.length)
           (T' v' : Expr R.ζ' d.params.length 0),
           ExprDenotes R.E' .all R.B' S₁.nodes S₁.srcLevels d.params hnd .nil (fun _ => none) d.ty T' ∧
@@ -4300,7 +4348,11 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
            ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head (R.ζ'.snoc sig) (.const .def d.params.length),
               rcNew' = .const .def d.params.length η' ∧
               (R.E'.snoc e').get η' = .def (T'.map (.step .refl)) (v'.map (.step .refl))))) ∨
-      (n ≠ nNew ∧ TraceHasPreBody prev n d val)) :
+      (n ≠ nNew ∧ TraceHasPreBody prev n d val))
+    (hCutSub : ∀ S_pre n d val, TraceHasPreBodyAt prev S_pre n d val →
+      TraceHasPreBodyAt tr S_pre n d val)
+    (hQuotRoleSub : ∀ nR oR nQ oQ qR, TraceHasQuotRole tr nR oR nQ oQ qR →
+      TraceHasQuotRole prev nR oR nQ oQ qR) :
     FootprintRestriction seed Keep seed' tr := by
   let e := entryMapHead R.ι.toHeadRen e'
   let W₂' := maskWorld S₂.W (dropOfKeep S₂.resOcc Keep)
@@ -4481,9 +4533,16 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
       hQuotAt' := hQuotAt₁'
       hQuotMkAt := lift_quotMkAt_snoc hext hQuotMkEq R.hQuotMkAt
       hQuotMkAt' := lift_quotMkAt_snoc_keep hext' hQuotMkEq R.hQuotMkAt'
+      hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => by
+        obtain ⟨ηq', h1, h2, h3, h4⟩ := R.hQuotRoleAt' nR oR nQ oQ qR (hQuotRoleSub _ _ _ _ _ h) hkr
+        refine ⟨.there ηq', hext'.resolve_mono _ _ h1, hext'.coord_mono _ _ h2, hext'.resolve_mono _ _ h3, ?_⟩
+        rcases h4 with ⟨hq, hco⟩ | ⟨hq, hco⟩ | ⟨hq, hco⟩
+        · exact .inl ⟨hq, hext'.coord_mono _ _ hco⟩
+        · exact .inr (.inl ⟨hq, hext'.coord_mono _ _ hco⟩)
+        · exact .inr (.inr ⟨hq, hext'.coord_mono _ _ hco⟩)
       hEntriesCovered := hEntriesCovered₁
       hPreBody := fun n d val hPB occ hres hk => by
-        rcases hPreBodyNew n d val hPB with ⟨rfl, rfl, hnd, u, T', v', hdenT', hdenV', hTy', hV', hEntryNew⟩ | ⟨hne, hPBprev⟩
+        rcases hPreBodyNew n d val hPB with ⟨rfl, rfl, hCutHere, hnd, u, T', v', hdenT', hdenV', hTy', hV', hEntryNew⟩ | ⟨hne, hPBprev⟩
         · have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step (.step .refl) hext' hSub₁ hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
@@ -4496,11 +4555,11 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
           have hTy_full : R.E[.nil] ⊢ T'.mapHead R.ι.toHeadRen : .sort u := defeq_mapHead R.hSub.toEnvMap hTy'
           have hV_full : R.E[.nil] ⊢ v'.mapHead R.ι.toHeadRen : T'.mapHead R.ι.toHeadRen :=
             defeq_mapHead R.hSub.toEnvMap hV'
-          have hPred : PreBodyAtPred S₂ (.keep R.ι) B₁ B₁' n d val hnd u (T'.map (.step .refl)) (v'.map (.step .refl)) :=
+          have hPred : PreBodyAtPred tr (.keep R.ι) B₁ B₁' n d val hnd u (T'.map (.step .refl)) (v'.map (.step .refl)) :=
             ⟨S₁, R.ζ, R.E, R.hE, seed.preSeed.trans R.pre, R.B,
              R.ζ', R.E', R.hE', seed'.preSeed'.trans R.pre', R.ι, R.B',
              .step .refl, .step .refl, T', v',
-             (hMono.2.2.1 n rfl).1, hFreshRes, hFreshRes',
+             hCutHere, (hMono.2.2.1 n rfl).1, hFreshRes, hFreshRes',
              hMono.2.2.2.1, hMono.2.2.2.2.1,
              R.hSub, hext, hext', (fun _ => rfl), rfl, rfl,
              hdenT', hdenV', hTy', hV',
@@ -4539,7 +4598,7 @@ private def step_snocSingle_keep {S₀ S₁ S₂ : RawState} {seed : SeedData S�
             · exact .inr ⟨hknd, .there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
                 by simp [Env.get, hget, Entry.map]⟩
           have hPred₁ := preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
-            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun S_pre => hCutSub S_pre n d val) hPred
           exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, hPred₁⟩ }
 
 /-- Helper: build `WorldAgreesC` for `snocAxiom` on any `(W₀ → W₁)` world. -/
@@ -5811,6 +5870,7 @@ private noncomputable def step_snocInductive
         hQuotAt' := fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.1 ▸ h) hkq
         hQuotMkAt := lift_quotMkAt_snoc hext hMeta.2.1 R.hQuotMkAt
         hQuotMkAt' := fun nM oM nQ oQ h hkm => R.hQuotMkAt' nM oM nQ oQ (hMeta.2.1 ▸ h) hkm
+        hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => R.hQuotRoleAt' nR oR nQ oQ qR h hkr
         hDecorInj := fun η' dec₁ hdec => by
           change (R.B.indDecor (R.ι.toHeadRen.apply η')).map
             (IndBlockDecor.map (E₁ := R.E) (E₂ := R.E.snoc (.inductive I)) (.step .refl)) = some dec₁ at hdec
@@ -5842,10 +5902,12 @@ private noncomputable def step_snocInductive
           have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' (.skip R.hSub) hBMap₁
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          have hPred₁ := preBodyAtPred_lift (ι₁ := .skip R.ι) (.step .refl) .refl hext hBExtRefl'
-            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
-          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
-          exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
+          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7
+          refine ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', ?_⟩
+          rw [show T' = T'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl],
+            show v' = v'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl]]
+          exact preBodyAtPred_lift (ι₁ := .skip R.ι) (.step .refl) .refl hext hBExtRefl'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun _ h => h) hPred }
   | true =>
     have hSubW := rawStepMono_worldSubClosed hClosed.2.1
     have ⟨hFormerClean, hOpenClean⟩ := hClosed.2.2.2.2 r₀ hr₀ hk
@@ -6146,6 +6208,13 @@ private noncomputable def step_snocInductive
         hQuotAt' := lift_quotAt_snoc_keep hext' hMeta.1 R.hQuotAt'
         hQuotMkAt := lift_quotMkAt_snoc hext hMeta.2.1 R.hQuotMkAt
         hQuotMkAt' := lift_quotMkAt_snoc_keep hext' hMeta.2.1 R.hQuotMkAt'
+        hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => by
+          obtain ⟨ηq', h1, h2, h3, h4⟩ := R.hQuotRoleAt' nR oR nQ oQ qR h hkr
+          refine ⟨.there ηq', hext'.resolve_mono _ _ h1, hext'.coord_mono _ _ h2, hext'.resolve_mono _ _ h3, ?_⟩
+          rcases h4 with ⟨hq, hco⟩ | ⟨hq, hco⟩ | ⟨hq, hco⟩
+          · exact .inl ⟨hq, hext'.coord_mono _ _ hco⟩
+          · exact .inr (.inl ⟨hq, hext'.coord_mono _ _ hco⟩)
+          · exact .inr (.inr ⟨hq, hext'.coord_mono _ _ hco⟩)
         hDecorInj := hDecorInj₁
         hEntriesCovered := fun η' => by
           cases η' with
@@ -6196,9 +6265,9 @@ private noncomputable def step_snocInductive
                 by simp [Env.get, hget, Entry.map]⟩
             · exact .inr ⟨hknd, .there η', hext'.coord_mono occ (.const .def d.params.length η') hco',
                 by simp [Env.get, hget, Entry.map]⟩
-          have hPred₁ := preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
-            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
-          exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, hPred₁⟩ }
+          exact ⟨hnd, u, T'.map (.step .refl), v'.map (.step .refl), h1, h2, h3, h4, h5, h6, h7, hEntryEq₁,
+            preBodyAtPred_lift (ι₁ := .keep R.ι) (.step .refl) (.step .refl) hext hext'
+              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun _ h => h) hPred⟩ }
 
 /-- **Theorem II.A (Structural Footprint Restriction).**
 Jointly constructs the full logical world `(ζ, E, pre, B)` and restricted logical world
@@ -6255,6 +6324,7 @@ noncomputable def footprint_structural_restriction
         hQuotAt' := seed'.hQuotAt'
         hQuotMkAt := seed.hQuotMkAt
         hQuotMkAt' := seed'.hQuotMkAt'
+        hQuotRoleAt' := fun _ _ _ _ _ h _ => h.elim
         hDecorInj := seed'.hDecorInj
         hEntriesCovered := fun η' => .inl ⟨η', rfl⟩
         hPreBody := fun _ _ _ h => h.elim }
@@ -6306,6 +6376,7 @@ noncomputable def footprint_structural_restriction
         hQuotAt' := fun nQ oQ nE oE h hk => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hk
         hQuotMkAt := fun nM oM nQ oQ h => R.hQuotMkAt nM oM nQ oQ (hMeta.2.2 ▸ h)
         hQuotMkAt' := fun nM oM nQ oQ h hk => R.hQuotMkAt' nM oM nQ oQ (hMeta.2.2 ▸ h) hk
+        hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => R.hQuotRoleAt' nR oR nQ oQ qR h hkr
         hDecorInj := R.hDecorInj, hEntriesCovered := R.hEntriesCovered
         hPreBody := fun n d val hPB occ hres hk => by
           have hBExtRefl : BindingTableExtends R.B R.B .refl :=
@@ -6317,10 +6388,12 @@ noncomputable def footprint_structural_restriction
           have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
             lift_preBody_step .refl hBExtRefl' R.hSub R.hBMap
               hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-          have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hBExtRefl hBExtRefl'
-            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
-          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
-          exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
+          simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7
+          refine ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', ?_⟩
+          rw [show T' = T'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl],
+            show v' = v'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl]]
+          exact preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hBExtRefl hBExtRefl'
+            (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun _ h => h) hPred }
   | @snocAxiom S₁ S₂ prev nNew dNew occNew hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf ih =>
     let R := ih hClosed.1
@@ -6364,7 +6437,7 @@ noncomputable def footprint_structural_restriction
         hAg₁ hMeta.1 hMeta.2.2
         (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
         (fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq)
-        (fun _ _ _ h => .inr h)
+        (fun _ _ _ h => .inr h) (fun _ _ _ _ h => h) (fun _ _ _ _ _ h => h)
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have ⟨hTyClean, hCond⟩ := hClosed.2.2 hk
@@ -6425,6 +6498,7 @@ noncomputable def footprint_structural_restriction
           subst hEq
           have hd := traceHasPreBody_declared (tr := prev) h
           rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h⟩)
+        (fun _ _ _ _ h => h) (fun _ _ _ _ _ h => h)
   | @snocOpaque S₁ S₂ prev nNew dNew occNew val thm hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf hthm hCheck ih =>
     let R := ih hClosed.1
@@ -6472,6 +6546,7 @@ noncomputable def footprint_structural_restriction
         (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
         (fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq)
         (fun n d v h => by rcases h with ⟨rfl, rfl, rfl⟩ | h'; exact .inl ⟨rfl, rfl⟩; exact .inr h')
+        (fun _ _ _ _ h => .inr h) (fun _ _ _ _ _ h => h)
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have ⟨hTyClean, hValClean, hCond⟩ := hClosed.2.2 hk
@@ -6532,11 +6607,12 @@ noncomputable def footprint_structural_restriction
         (lift_quotAt_snoc_keep hext' hMeta.2.1 R.hQuotAt')
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
-          · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
+          · exact .inl ⟨rfl, rfl, .inl ⟨rfl, rfl, rfl, rfl⟩, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
               .inl ⟨hKind, .here, rfl, rfl⟩⟩
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
+        (fun _ _ _ _ h => .inr h) (fun _ _ _ _ _ h => h)
   | @snocDef S₁ S₂ prev nNew dNew occNew val hints hndNew hSafe hKind hDeclNew hResNew hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf hCheck hStrOfList hNatAuth ih =>
     let R := ih hClosed.1
@@ -6617,6 +6693,7 @@ noncomputable def footprint_structural_restriction
         (lift_quotAt_snoc hext hMeta.2.1 R.hQuotAt)
         (fun nQ oQ nE oE h hkq => R.hQuotAt' nQ oQ nE oE (hMeta.2.1 ▸ h) hkq)
         (fun n d v h => by rcases h with ⟨rfl, rfl, rfl⟩ | h'; exact .inl ⟨rfl, rfl⟩; exact .inr h')
+        (fun _ _ _ _ h => .inr h) (fun _ _ _ _ _ h => h)
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have hSubW₂ := rawStepMono_worldSubClosed hClosed.2.2.1
@@ -6743,11 +6820,12 @@ noncomputable def footprint_structural_restriction
         (lift_quotAt_snoc_keep hext' hMeta.2.1 R.hQuotAt')
         (fun n d v h => by
           rcases h with ⟨rfl, rfl, rfl⟩ | h'
-          · exact .inl ⟨rfl, rfl, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
+          · exact .inl ⟨rfl, rfl, .inl ⟨rfl, rfl, rfl, rfl⟩, hndNew, lu, ty₀', v₀', hSpec'.1, hVSpec'.1, hSpec'.2.2.1, hVSpec'.2.2.1,
               .inr ⟨⟨hints, hKind⟩, .here, rfl, rfl⟩⟩
           · exact .inr ⟨(fun hEq => by
               subst hEq; have hd := traceHasPreBody_declared (tr := prev) h'
               rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h'⟩)
+        (fun _ _ _ _ h => .inr h) (fun _ _ _ _ _ h => h)
   | @snocQuotTy S₁ S₂ prev nNew nEq dNew occNew occEq hndNew hSafe hKind hDeclNew hResNew hEqRes hEqDecl
       hEqInstalled hMono hMeta hNotRes Δ hnl huns hΔps τ u hInf hWhnf hHeadTy ih =>
     let R := ih hClosed.1
@@ -6803,7 +6881,7 @@ noncomputable def footprint_structural_restriction
           rcases (hMeta.2.2 nQ oQ nE oE).mp h with hOld | ⟨rfl, rfl, rfl, rfl⟩
           · exact R.hQuotAt' nQ oQ nE oE hOld hkq
           · rw [hk] at hkq; cases hkq)
-        (fun _ _ _ h => .inr h)
+        (fun _ _ _ h => .inr h) (fun _ _ _ _ h => h) (fun _ _ _ _ _ h => h)
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have ⟨hkEq, hTyClean, hCond⟩ := hClosed.2.2 hk
@@ -6879,6 +6957,7 @@ noncomputable def footprint_structural_restriction
         (fun n d v h => .inr ⟨(fun hEq => by
           subst hEq; have hd := traceHasPreBody_declared (tr := prev) h
           rw [(hMono.2.2.1 n rfl).1] at hd; cases hd), h⟩)
+        (fun _ _ _ _ h => h) (fun _ _ _ _ _ h => h)
   | @snocQuotRole S₁ S₂ prev nNew nQuot nEq dNew occNew occQuot occEq q qk hqk hndNew hSafe hKind
       hDeclNew hResNew hQuotRes hQuotDecl hQuotInstalled hMkInstalled hFreshRole hMono hMeta hNotRes
       Δ hnl huns hΔps τ u hInf hWhnf hHeadTy ih =>
@@ -7071,6 +7150,10 @@ noncomputable def footprint_structural_restriction
             rcases (hMeta.2.2 nMk oMk nQ oQ).mp h with hOld | ⟨_, rfl, rfl, rfl, rfl⟩
             · exact R.hQuotMkAt' nMk oMk nQ oQ hOld hkm
             · rw [hk] at hkm; cases hkm
+          hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => by
+            rcases h with ⟨rfl, rfl, rfl, rfl, rfl⟩ | hOld
+            · rw [hk] at hkr; cases hkr
+            · exact R.hQuotRoleAt' nR oR nQ oQ qR hOld hkr
           hDecorInj := R.hDecorInj
           hEntriesCovered := R.hEntriesCovered
           hPreBody := fun n d v hPB occ hres hko => by
@@ -7085,10 +7168,12 @@ noncomputable def footprint_structural_restriction
             have ⟨h1, h2, h3, h4, h5, h6, h7⟩ :=
               lift_preBody_step .refl hBExtRefl' R.hSub hBMap₁
                 hMono.2.2.2.1 hMono.2.2.2.2.1 hdenT' hdenV' hTy' hV'
-            have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hBExtRefl'
-              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
-            simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
-            exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', hPred₁⟩ }
+            simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7
+            refine ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hCoord', ?_⟩
+            rw [show T' = T'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl],
+              show v' = v'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl]]
+            exact preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hBExtRefl'
+              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun _ h => h) hPred }
     | true =>
       have hSubW := rawStepMono_worldSubClosed hClosed.2.1
       have hkQ : Keep occQuot = true := hBi.symm.trans hk
@@ -7252,6 +7337,20 @@ noncomputable def footprint_structural_restriction
             · refine ⟨ηq', hext'.resolve_mono _ _ hQResB', hCoExt' hQCo',
                 by change (if nMk = nMk then _ else _) = _; simp,
                 by change (if oMk = oMk then _ else _) = _; simp [(hqRoleAll ηq').2.1 hqCtor]⟩
+          hQuotRoleAt' := fun nR oR nQ oQ qR h hkr => by
+            rcases h with ⟨rfl, rfl, rfl, rfl, rfl⟩ | hOld
+            · refine ⟨ηq', hext'.resolve_mono _ _ hQResB', hCoExt' hQCo',
+                by change (if nR = nR then _ else _) = _; simp, ?_⟩
+              rcases hqk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+              · exact .inl ⟨rfl, by change (if oR = oR then _ else _) = _; simp [mkRc]⟩
+              · exact .inr (.inl ⟨rfl, by change (if oR = oR then _ else _) = _; simp [mkRc]⟩)
+              · exact .inr (.inr ⟨rfl, by change (if oR = oR then _ else _) = _; simp [mkRc]⟩)
+            · obtain ⟨η', h1, h2, h3, h4⟩ := R.hQuotRoleAt' nR oR nQ oQ qR hOld hkr
+              refine ⟨η', hext'.resolve_mono _ _ h1, hCoExt' h2, hext'.resolve_mono _ _ h3, ?_⟩
+              rcases h4 with ⟨hq, hco⟩ | ⟨hq, hco⟩ | ⟨hq, hco⟩
+              · exact .inl ⟨hq, hCoExt' hco⟩
+              · exact .inr (.inl ⟨hq, hCoExt' hco⟩)
+              · exact .inr (.inr ⟨hq, hCoExt' hco⟩)
           hDecorInj := R.hDecorInj
           hEntriesCovered := fun η' => by
             rcases R.hEntriesCovered η' with hseed | ⟨n, occ, rc', hres, hko, hco, hpos⟩
@@ -7277,10 +7376,12 @@ noncomputable def footprint_structural_restriction
               rcases hEntryEq with ⟨hknd, η', hco', hget⟩ | ⟨hknd, η', hco', hget⟩
               · exact .inl ⟨hknd, η', hCoExt' hco', hget⟩
               · exact .inr ⟨hknd, η', hCoExt' hco', hget⟩
-            have hPred₁ := preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hext'
-              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 hPred
-            simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7 hPred₁
-            exact ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, hPred₁⟩ }
+            simp only [Env.Prefix.sigs, expr_map_refl] at h1 h2 h3 h4 h5 h6 h7
+            refine ⟨hnd, u, T', v', h1, h2, h3, h4, h5, h6, h7, hEntryEq₁, ?_⟩
+            rw [show T' = T'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl],
+              show v' = v'.map Env.Prefix.refl.sigs by simp [Env.Prefix.sigs, expr_map_refl]]
+            exact preBodyAtPred_lift (ι₁ := R.ι) .refl .refl hext hext'
+              (fun _ => rfl) hMono.2.2.2.1 hMono.2.2.2.2.1 (fun _ h => h) hPred }
   | @snocInductive S₁ S₂ prev ι rows hNonEmpty hNamesNodup hOccsNodup hRolesNodup hRowsSafe
       hCtorKind hNotDef hNotStrOfList hBoolBeforeNatCmp hMono eqRow hMeta
       hFormerDerives openCerts hBuild ih =>
@@ -7361,7 +7462,7 @@ theorem footprint_target_entry_and_body {S₀ S₁ : RawState} {seed : SeedData 
               rc' = .const .opaque d.params.length η' ∧ R.E'.get η' = .opaque T₂') ∨
            ((∃ hints, d.kind = .Definition val hints) ∧ ∃ η' : Head R.ζ' (.const .def d.params.length),
               rc' = .const .def d.params.length η' ∧ R.E'.get η' = .def T₂' v')) ∧
-          PreBodyAtPred S₁ R.ι R.B R.B' th d val hnd₂ u₂ T₂' v') := by
+          PreBodyAtPred tr R.ι R.B R.B' th d val hnd₂ u₂ T₂' v') := by
   intro R
   have hres' : R.B'.resolve th = some occ := (R.hResKeep th occ).mpr ⟨hRes, hKeep⟩
   have hro : S₁.resOcc th = some occ := ((R.hResOcc th occ).mp hRes).1
