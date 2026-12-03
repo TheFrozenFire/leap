@@ -1,6 +1,7 @@
 import Layered.Check.CommitRewind
 import Layered.Check.NdjsonFootprint
 import Layered.Check.InstallUninterpreted
+import Layered.Check.NdjsonRecords
 
 /-!
 # The Dependency Tables across `install` (`parse.rs:1276-1369`)
@@ -424,5 +425,31 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
       exact hu
 
 #print axioms constantArm_depClosed
+
+/-- Inputs with the same dependency tables mark the same nodes. -/
+theorem DepKeep.marksBelow {a b : parse.Input} {N : Nat} (hk : DepKeep a b) (h : MarksBelow b N) :
+    MarksBelow a N := fun u hu => h u (by
+  unfold DepMarked at hu ⊢
+  rw [hk.1, hk.2.1, hk.2.2] at hu
+  exact hu)
+
+/-- A quotient record (`quotient.rs:9-15`) and `finish_package` leave the dependency tables as they were:
+the table in use stays closed once the arena grows and the declared constants stay declared, and it
+marks the same nodes. -/
+theorem quotArm_depClosed {inp inp1 inp' : parse.Input} {v : json.Value} {N : Nat}
+    (hq : quotient.add inp v = Result.ok (.Ok (), inp1))
+    (hfp : parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp'))
+    (hdc : DepClosed inp) (hok : StoreOK inp.t.u.levels inp.t.scope)
+    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hdecl : ∀ n, Declared inp n → Declared inp' n) :
+    DepClosed inp' ∧ (MarksBelow inp N → MarksBelow inp' N) := by
+  obtain ⟨_, _, _, _, _, hqd⟩ := quotient_add_frame hq
+  have hk1 := quotient_declare_depKeep hqd
+  unfold parse.Input.finish_package at hfp
+  obtain ⟨s, -, hfp⟩ := bind_eq_ok hfp
+  obtain ⟨i, -, hfp⟩ := bind_eq_ok hfp
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hfp)
+  exact ⟨DepClosed.grow hdc hok hxN hdecl hk1.1 hk1.2.2 hk1.2.1, fun hm => hk1.marksBelow hm⟩
+
+#print axioms quotArm_depClosed
 
 end Layered.Check
