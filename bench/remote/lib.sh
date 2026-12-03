@@ -1168,6 +1168,16 @@ shared_gc() {
 # shared_publish CMD: publish the working copy's shared part as the next generation (see above), made by CMD.
 shared_publish() { shared_prepare && shared_commit "$1"; }
 
+# shared_discard: remove the prepared next generation (GENERATIONS/N.tmp, N the current one's successor), if any: its
+# directories made writable first, since some were copied read-only from an older generation (cp -al).
+shared_discard() {
+  local t
+  t=$GENERATIONS/$(( $(shared_generation) + 1 )).tmp
+  [ -e "$t" ] || return 0
+  find "$t" -type d -exec chmod u+w {} + 2> /dev/null
+  rm -rf "$t"
+}
+
 # shared_prepare: the working copy's shared part as the next generation's directory, GENERATIONS/N.tmp (its files that
 # differ from the current generation's in GENERATIONS/N.copied), not yet published: shared_commit publishes it. A
 # landing prepares before its push, so that only the rename and the pointer follow the push.
@@ -1176,7 +1186,7 @@ shared_prepare() {
   mkdir -p "$GENERATIONS"
   cur=$(shared_generation)
   new=$(( cur + 1 ))
-  rm -rf "$GENERATIONS/$new.tmp"
+  shared_discard
   copied=$GENERATIONS/$new.copied
   # The files that differ from the previous generation's (for the log below).
   [ ! -d "$GENERATIONS/$cur" ] || (cd "$HOME/code/leap-scratch" && rsync -anH --out-format='%n' \
@@ -1187,14 +1197,14 @@ shared_prepare() {
   # change every generation holding it, fails instead.
   # Each step is checked: callers run it as a condition, where set -e does not apply.
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
-    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/") || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/") || { shared_discard; return 1; }
   # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
   # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
   local d root
   for d in "$GENERATIONS/$cur"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
-    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/" || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/" || { shared_discard; return 1; }
   done
   # So does a directory two levels down that the working copy has and this filter does not name (another branch's
   # filter's /projects/NAME/***); one the working copy no longer has goes.
@@ -1204,16 +1214,16 @@ shared_prepare() {
     d=${d%/}
     rel=${d#"$GENERATIONS/$cur/"}
     if [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$HOME/code/leap-scratch/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ]; then
-      cp -al "$d" "$GENERATIONS/$new.tmp/$rel" || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+      cp -al "$d" "$GENERATIONS/$new.tmp/$rel" || { shared_discard; return 1; }
     fi
   done
   for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
     [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
     say "the working copy has no $root, which shared.filter names; generation $new is not published"
-    rm -rf "$GENERATIONS/$new.tmp" "$copied"
+    shared_discard; rm -f "$copied"
     return 1
   done
-  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { shared_discard; return 1; }
 }
 
 # shared_commit CMD: publish the generation shared_prepare made (GENERATIONS/N.tmp, N the current one's successor) as
