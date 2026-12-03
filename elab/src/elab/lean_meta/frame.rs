@@ -66,7 +66,8 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     }
     let mctx = mctx_of(rt, &roots)?;
-    let lctx = state::lean_lctx(rt, input.lctx)?;
+    // SAFETY: `lean_lctx` gives a `LocalContext`.
+    let lctx = unsafe { state::lean_lctx(rt, input.lctx)?.cast::<lean::LocalContext>() };
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
     let insts = state::lean_insts(rt, input.lctx)?;
     let opts = super::options::caller(rt)?;
@@ -117,7 +118,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?.into_obj();
     // SAFETY: the trace classes and the frame's reference syntax, owned.
-    let (traces, ref_stx) = unsafe { (Obj::from_raw(super::trace_classes()).cast(), Obj::from_raw(input.ref_stx)) };
+    let (traces, ref_stx) = unsafe { (Obj::from_raw(super::trace_classes()).cast(), Obj::from_raw(input.ref_stx).cast()) };
     let macro_stack = super::term_reader::macro_stack(rt);
     let fixed = rt.elab().term_reader.fixed.clone();
     let fixed = fixed_array(rt, &fixed)?;
@@ -178,7 +179,7 @@ pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crat
 
 /// `Scope.varDecls` and `varUIds`, owned: the scope's `variable` binders as written and their unique names, which
 /// Lean's `runTermElabM` elaborates. Frames of one scope share them.
-fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<Any>>, Obj<Array<lean::Name>>) {
+fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Syntax>>, Obj<Array<lean::Name>>) {
     let (decls, uids) = { let s = &rt.elab().scope; (s.var_decls.clone(), s.var_uids.clone()) };
     if let Some(((k, u), (ds, us))) = &rt.host.section_vars
         && *u == uids && k.len() == decls.len() && k.iter().zip(&decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
@@ -186,7 +187,7 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<Any>>, Obj
         return (ds.clone(), us.clone());
     }
     // SAFETY: `to_lean` gives syntax, owned.
-    let ds: Vec<Obj> = decls.iter().map(|d| unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, d)) }).collect();
+    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, d)).cast() }).collect();
     let us: Vec<_> = uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)).collect();
     let arrays = (Obj::array_of(ds.into_iter()), Obj::array_of(us.into_iter()));
     rt.host.section_vars = Some(((decls, uids), arrays.clone()));
