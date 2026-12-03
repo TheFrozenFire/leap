@@ -21,9 +21,9 @@ namespace Layered.Check
 to `out` (`inductive.rs:474-482`): the block is safe and not nested, and its logical entry `I`, binding table
 `B₁` and target generation context `g₁` satisfy the obligations of `inductive_add_export_metalean_sound`. -/
 def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (kn knOut : nbe.Known)
-    (g₀ : GenContextC) (K₀ : U32 → Prop) (L₀ : LogicalWorld) {ι : IndSig} (I : Inductive L₀.ζ ι)
-    (g₁ : GenContextC) (K₁ : U32 → Prop) (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
-    (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step) : Prop :=
+    (g₀ : GenContextC) (L₀ : LogicalWorld) {ι : IndSig} (I : Inductive L₀.ζ ι)
+    (g₁ : GenContextC) (K₁ : U32 → Prop) (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step) :
+    Prop :=
     ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 input3 : parse.Input)
       (recnames : alloc.vec.Vec U32) (i0 : inductive.Ind),
@@ -465,7 +465,7 @@ theorem inductive_add_export_step
     (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels)
     {ι : IndSig} (I : Inductive L₀.ζ ι) (g₁ : GenContextC) (K₁ : U32 → Prop) (ps₁ : List U32) (hnodup₁ : ps₁.Nodup)
     (u₁ p₁ : Bool) (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
-    (hAdmit : ExportIndAdmit input out rows kn knOut g₀ K₀ L₀ I g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁) :
+    (hAdmit : ExportIndAdmit input out rows kn knOut g₀ L₀ I g₁ K₁ B₁) :
     (∃ rowsOut, EnvOK out.t out.env synthetic.Context.LIVE rowsOut) ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
       (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧ DepClosed out ∧
