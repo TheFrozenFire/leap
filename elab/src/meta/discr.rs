@@ -699,7 +699,8 @@ impl MappedFlatTrie {
         FlatTrie { nodes: self.nodes, vals: self.vals, kids: self.kids, table: self.table }
     }
 
-    fn save(base: Option<FlatTrie<'_>>, added: &Trie, path: &std::path::Path) -> std::io::Result<()> {
+    fn save(base: Option<FlatTrie<'_>>, added: &Trie, path: &std::path::Path, stamp: u64, schema: u64) -> std::io::Result<()> {
+        use std::io::Write;
         let mut arrays = FlatArrays::default();
         let (start, len) = flatten_merged(base, Some(added), 0, &mut arrays);
         debug_assert_eq!(start, 0);
@@ -710,33 +711,42 @@ impl MappedFlatTrie {
             bytemuck::cast_slice(&arrays.kids),
             bytemuck::cast_slice(&arrays.table),
         ];
-        let header_len = 8 + 8 * slices.len();
-        let total_len: usize = header_len + slices.iter().map(|s| s.len()).sum::<usize>();
-        let mut out = Vec::with_capacity(total_len);
-        out.extend_from_slice(INST_TRIE_MAGIC);
+        let header_len = 24 + 8 * slices.len();
+        let mut header = [0u8; 56];
+        header[..8].copy_from_slice(INST_TRIE_MAGIC);
+        header[8..16].copy_from_slice(&stamp.to_le_bytes());
+        header[16..24].copy_from_slice(&schema.to_le_bytes());
         let mut at = u32::try_from(header_len).expect("header fits in u32");
-        for s in slices {
+        for (i, s) in slices.iter().enumerate() {
             let slen = u32::try_from(s.len()).expect("inst trie section fits in u32");
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&slen.to_le_bytes());
+            header[24 + 8 * i..28 + 8 * i].copy_from_slice(&at.to_le_bytes());
+            header[28 + 8 * i..32 + 8 * i].copy_from_slice(&slen.to_le_bytes());
             at = at.checked_add(slen).expect("inst trie file fits in u32");
         }
-        for s in slices {
-            out.extend_from_slice(s);
-        }
-        crate::env::replace(path, &out)
+        crate::env::replace_with(path, |file| {
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            w.write_all(&header)?;
+            for s in slices {
+                w.write_all(s)?;
+            }
+            w.flush()
+        })
     }
 
-    fn map(path: &std::path::Path) -> Self {
+    fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // SAFETY: restaged instance trie files are written via atomic rename and never mutated in place.
+        // SAFETY: instance trie files are written via atomic rename and never mutated in place.
         let mmap = std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display())));
         // SAFETY: `mmap` lives in `self.backing` and `flat()` ties returned references to `&self`.
         let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
-        assert!(data.len() >= 40 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
+        assert!(data.len() >= 56 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
+        let saved_stamp = u64::from_le_bytes(data[8..16].try_into().unwrap());
+        let saved_schema = u64::from_le_bytes(data[16..24].try_into().unwrap());
+        assert_eq!(saved_stamp, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
+        assert_eq!(saved_schema, schema, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
         let array = |i: usize| -> &'static [u8] {
-            let off = u32::from_le_bytes(data[8 + 8 * i..12 + 8 * i].try_into().unwrap()) as usize;
-            let len = u32::from_le_bytes(data[12 + 8 * i..16 + 8 * i].try_into().unwrap()) as usize;
+            let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
+            let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
             &data[off..off + len]
         };
         let nodes = bytemuck::cast_slice(array(0));
@@ -824,6 +834,21 @@ impl InstTrie {
         }
     }
 
+    /// Save `base` merged with `added` as a flat file at `path`, tagged with `stamp` and `schema`.
+    pub fn save(&self, path: &std::path::Path, stamp: u64, schema: u64) -> std::io::Result<()> {
+        assert!(self.overridden.is_empty(), "saving InstTrie with local overrides");
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, stamp, schema)
+    }
+
+    /// Map a flat instance trie previously written by [`InstTrie::save`].
+    pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
+        Self {
+            base: Some(MappedFlatTrie::map(path, stamp, schema)),
+            added: Trie::new(),
+            overridden: Default::default(),
+        }
+    }
+
     /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.
     pub fn restage(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
         assert!(self.overridden.is_empty(), "restage_inst inside a lane with local overrides");
@@ -831,8 +856,8 @@ impl InstTrie {
             return Ok(0);
         }
         let flushed = self.added.node_count();
-        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path)?;
-        self.base = Some(MappedFlatTrie::map(path));
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, 0, 0)?;
+        self.base = Some(MappedFlatTrie::map(path, 0, 0));
         self.added = Trie::new();
         Ok(flushed)
     }
@@ -1713,6 +1738,34 @@ mod tests {
         let parent_n = lane.added.star(lane.added.child(0, Key::Const(Name(100), 1)).unwrap()).unwrap();
         assert!(lane.overridden.contains(&parent_n), "overridden ancestor must not be pruned");
         assert!(lane.added.vals(parent_n).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inst_trie_save_and_map_round_trip() {
+        let dir = std::env::temp_dir().join(format!("leap-inst-save-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p_empty = dir.join("inst-empty.bin");
+        let p_full = dir.join("inst-full.bin");
+
+        let empty = InstTrie::new();
+        empty.save(&p_empty, 11, 22).unwrap();
+        let mapped_empty = InstTrie::map(&p_empty, 11, 22);
+        assert_eq!(mapped_empty.added_node_count(), 1);
+        assert!(mapped_empty.child_vals(Key::Const(Name(1), 0)).is_empty());
+
+        let mut trie = InstTrie::new();
+        trie.insert(&[Key::Const(Name(7), 0)], 10);
+        trie.insert(&[Key::Const(Name(7), 0)], 20);
+        trie.insert(&[Key::Star, Key::Lit(3)], 30);
+        trie.save(&p_full, 99, 1234).unwrap();
+
+        let mut loaded = InstTrie::map(&p_full, 99, 1234);
+        assert_eq!(loaded.added_node_count(), 1);
+        assert_eq!(loaded.child_vals(Key::Const(Name(7), 0)), vec![10, 20]);
+        loaded.insert(&[Key::Const(Name(7), 0)], 30);
+        assert_eq!(loaded.child_vals(Key::Const(Name(7), 0)), vec![10, 20, 30]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
