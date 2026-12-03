@@ -531,10 +531,10 @@ impl Obj<Int> {
         match i32::try_from(x) {
             // SAFETY: a small `Int` is its `i32` value boxed.
             Ok(x) => unsafe { Obj::scalar(x as u32 as usize).cast() },
-            Err(_) => Self::of_big(num_bigint::BigInt::from(x)),
+            Err(_) => Self::of_int(num_bigint::BigInt::from(x)),
         }
     }
-    pub fn of_big(v: num_bigint::BigInt) -> Self {
+    pub fn of_int(v: num_bigint::BigInt) -> Self {
         use num_traits::ToPrimitive;
         match v.to_i32() {
             Some(x) => Self::of_i64(x as i64),

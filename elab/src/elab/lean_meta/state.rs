@@ -1285,11 +1285,10 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::Met
 /// The metavariable context a callback of run `env` runs in: the context the run goes on from (`run_continued`) with
 /// what the engine added since that `roots` reach, at the engine's depth (`at_engine_depth`); and the synchronized
 /// depth to go back to when it ends (`run_callback_left`).
-pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(O, CallbackCheckpoint)> {
+pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
     let m = run_continued(rt, env);
     let r = hand_over(rt, m, roots)?;
     let (r, depth) = at_engine_depth(rt, r)?;
-    let r = r.into_raw();
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
     Ok((r, CallbackCheckpoint { depth, seq }))
 }
@@ -1382,7 +1381,7 @@ pub(super) fn assign_field(m: Obj<lean::MetavarContext>, field: usize, id: O, va
     let mut m = m.into_mut();
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
     match field {
-        mctx::DECLS => { m.update_decls(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value) })); }
+        mctx::DECLS => { m.update_decls(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
         mctx::LASSIGNMENT => { m.update_l_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
         mctx::EASSIGNMENT => { m.update_e_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
         mctx::DASSIGNMENT => { m.update_d_assignment(|map| insert_map(map, IdKeys, id, unsafe { Obj::from_raw(value).cast() })); }
@@ -1452,7 +1451,7 @@ pub(super) fn add_expr_decl(m: Obj<lean::MetavarContext>, id: O, user_name: O, l
     let name = unsafe { Obj::from_raw(user_name).cast::<lean::Name>() };
     let anonymous = name.borrow().is_scalar();
     let for_table = (!anonymous).then(|| name.clone());
-    let decl = unsafe { Obj::<Any>::from_raw(expr_decl(name.into_raw(), lctx, insts, ty, kind, num_scope_args, depth, index)) };
+    let decl = unsafe { Obj::from_raw(expr_decl(name.into_raw(), lctx, insts, ty, kind, num_scope_args, depth, index)).cast::<lean::MetavarDecl>() };
     let id = unsafe { Ref::from_raw(id).cast::<lean::Name>() }.to_owned();
     m.update_decls(|map| insert_map(map, IdKeys, id.clone(), decl));
     if let Some(name) = for_table {
@@ -2297,7 +2296,7 @@ mod prefix_tests {
                 for (&d, &x) in decls.iter().zip(&xs) {
                     assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, x).borrow().erase()) });
                 }
-                assert_eq!(to_ctx(rt, l.borrow()).unwrap(), c);
+                assert_eq!(to_ctx(rt, l.borrow().erase()).unwrap(), c);
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
             }
             let mut c = Ctx(0);

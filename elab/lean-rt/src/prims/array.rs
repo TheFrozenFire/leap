@@ -14,7 +14,7 @@ pub fn mk_array(v: &[O]) -> O {
 crate::prim! {
     /// `Array.mkEmpty`/`Array.emptyWithCapacity {α} (c : @& Nat)`.
     pub(crate) fn a_empty(rt, _t: Erased, c: Ref) -> Obj<Array<Any>> {
-        Ok(Obj::empty_with_capacity(c.index().min(1 << 24)))
+        Ok(Obj::<Array<Any>>::empty_with_capacity(c.index().min(1 << 24)))
     }
 }
 crate::prim! {

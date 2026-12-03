@@ -28,7 +28,7 @@ pub fn mk_nat_u64(x: u64) -> O {
     if x <= MAX_SMALL_NAT { bx(x as usize) } else { alloc_mpz(BigInt::from(x)) }
 }
 pub fn mk_int(v: BigInt) -> O {
-    Obj::<Int>::of_big(v).into_raw()
+    Obj::<Int>::of_int(v).into_raw()
 }
 pub fn mk_int_i64(x: i64) -> O {
     Obj::<Int>::of_i64(x).into_raw()
@@ -51,7 +51,7 @@ fn nat_op(x: Ref<Nat>, y: Ref<Nat>, fast: fn(u64, u64) -> Option<u64>, slow: fn(
     {
         return Ok(Obj::of_u64(r));
     }
-    Ok(Obj::of_big(slow(x.big(), y.big())))
+    Ok(Obj::<Nat>::of_big(slow(x.big(), y.big())))
 }
 /// `(x y : @& Nat)`.
 macro_rules! nat2 {
@@ -89,9 +89,9 @@ crate::prim! {
             let Some(e) = e.small() else {
                 return crate::interp::trap("Nat.pow exponent is too big");
             };
-            return Ok(Obj::of_big(num_traits::pow(b, e)));
+            return Ok(Obj::<Nat>::of_big(num_traits::pow(b, e)));
         }
-        Ok(Obj::of_big(b.modpow(&e.big(), &m)))
+        Ok(Obj::<Nat>::of_big(b.modpow(&e.big(), &m)))
     }
 }
 crate::prim! {
@@ -138,7 +138,7 @@ crate::prim! {
     pub(crate) fn nat_pred(rt, x: Ref<Nat>) -> Obj<Nat> {
         Ok(match x.small() {
             Some(a) => Obj::small(a.saturating_sub(1)),
-            None => Obj::of_big(x.big() - 1),
+            None => Obj::<Nat>::of_big(x.big() - 1),
         })
     }
 }
@@ -157,7 +157,7 @@ fn int_op(x: Ref<Int>, y: Ref<Int>, fast: fn(i64, i64) -> Option<i64>, slow: fn(
     {
         return Ok(Obj::of_i64(r));
     }
-    Ok(Obj::of_big(slow(x.big(), y.big())))
+    Ok(Obj::<Int>::of_int(slow(x.big(), y.big())))
 }
 /// `(x y : @& Int)`.
 macro_rules! int2 {
@@ -205,7 +205,7 @@ crate::prim! {
 
 crate::prim! {
     pub(crate) fn int_neg(rt, x: Ref<Int>) -> Obj<Int> {
-        Ok(Obj::of_big(-x.big()))
+        Ok(Obj::<Int>::of_int(-x.big()))
     }
 }
 crate::prim! {
@@ -235,19 +235,19 @@ crate::prim! {
         let x = x.borrow();
         Ok(match x.small() {
             Some(a) => Obj::of_i64(a as i64),
-            None => Obj::of_big(x.big()),
+            None => Obj::<Int>::of_int(x.big()),
         })
     }
 }
 crate::prim! {
     /// `Int.negSucc` consumes its argument.
     pub(crate) fn int_neg_succ(rt, x: Obj<Nat>) -> Obj<Int> {
-        Ok(Obj::of_big(-(x.borrow().big() + BigInt::one())))
+        Ok(Obj::<Int>::of_int(-(x.borrow().big() + BigInt::one())))
     }
 }
 crate::prim! {
     pub(crate) fn nat_abs(rt, x: Ref<Int>) -> Obj<Nat> {
-        Ok(Obj::of_big(x.big().abs()))
+        Ok(Obj::<Nat>::of_big(x.big().abs()))
     }
 }
 crate::prim! {
@@ -364,7 +364,7 @@ macro_rules! fixed {
             crate::prim! {
                 pub fn to_int(rt, x: $t) -> Obj<Int> {
                     let x = x as u64;
-                    Ok(if $signed { Obj::of_i64(s(x)) } else { Obj::of_big(BigInt::from(x)) })
+                    Ok(if $signed { Obj::of_i64(s(x)) } else { Obj::<Int>::of_int(BigInt::from(x)) })
                 }
             }
             crate::prim! { pub fn to_u8(rt, x: $t) -> u8 { Ok(x as u8) } }

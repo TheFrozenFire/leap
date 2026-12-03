@@ -1231,20 +1231,6 @@ fn io_ok(v: O) -> O {
     lean_rt::prims::sys::io_ok(v)
 }
 
-/// Set the metavariable context of the `Meta.State` in reference `ms_ref` to `m` (consumed).
-fn set_mctx(ms_ref: O, m: O) {
-    unsafe {
-        let st = *cell_val(ms_ref);
-        let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
-        if st2 != st {
-            dec(st);
-        }
-        dec(ctor_get(st2, 0));
-        ctor_set(st2, 0, m);
-        *cell_val(ms_ref) = st2;
-    }
-}
-
 /// Call `h` on `arg` (borrowed) with its `SimpM` context, the engine's local context, metavariable context and
 /// discharge depth: the value of its result.
 /// `callback` for a simproc a native simp tactic uses: in a `SimpM` context made for the call (`Leap.simpCallbackEnv`)
@@ -1451,10 +1437,16 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     let postponed = rt.elab().m.postponed_levels().to_vec();
-    super::postponed::write_state(rt, unsafe { Ref::from_raw(ms_ref).cast() }, &postponed,
+    // SAFETY: the callback environment holds a `Meta.State` reference.
+    let ms: Ref<'_, lean_rt::view::StRef<lean_rt::views::MetaState>> = unsafe { Ref::from_raw(ms_ref).cast() };
+    super::postponed::write_state(rt, ms, &postponed,
         unsafe { Ref::from_raw(core_ctx).cast() }, unsafe { Ref::from_raw(meta_ctx).cast() })?;
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
-    set_mctx(ms_ref, mctx);
+    ms.modify(rt, |st| {
+        let mut st = st.into_mut();
+        st.set_mctx(mctx);
+        (st.into_obj(), ())
+    })?;
     let c = rt.elab().m.lctx();
     let result = (|| -> R<_> {
         let lctx = state::lean_lctx(rt, c)?;

@@ -852,14 +852,13 @@ fn callback_frames_continue_while_the_engine_grew() {
         let scope = elab.m.enter_depth_scope();
         let (first_context, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
         let made = elab.m.new_mvar(ty, MKind::Natural);
-        let changed = hand_over(rt, unsafe { Obj::from_raw(first_context).cast() }, &[made]).unwrap().into_raw();
-        dec(changed);
+        drop(hand_over(rt, first_context, &[made]).unwrap());
         run_callback_left(rt, 1, checkpoint, true);
         assert_eq!(rt.host.sync.depth, 0);
         let (continued, checkpoint) = run_callback_context(rt, 1, &[first]).unwrap();
         assert_eq!(rt.host.sync.depth, elab.m.mctx_depth() as usize,
             "continuing a callback's context at its current depth synchronizes the engine depth");
-        dec(continued);
+        drop(continued);
         run_callback_left(rt, 1, checkpoint, true);
         drop(run_left(rt, 1));
         elab.m.exit_depth_scope(scope);

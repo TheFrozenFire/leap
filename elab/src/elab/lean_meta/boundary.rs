@@ -1957,7 +1957,7 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
             ExportedKind::ImplicitArg(ctx, app) => {
                 let lctx = super::state::lean_lctx(rt, ctx)?;
                 let app = expr(&mut rt.host, app);
-                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, lctx, app])?
+                call_fn(rt, "Leap.mvarErrorImplicitArg", vec![m, r, lctx.erase(), app])?
             }
             ExportedKind::Custom(data) => {
                 let msg = native_msg(rt, &data)?;
@@ -2748,7 +2748,7 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
             let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
             let fields = [
                 stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
-                lctx, insts.erase(), expr(&mut rt.host, l.ty),
+                lctx.erase(), insts.erase(), expr(&mut rt.host, l.ty),
                 expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
                 unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
             ];

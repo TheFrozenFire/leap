@@ -137,7 +137,7 @@ crate::prim! {
 fn next(s: Ref<Str>, p: Ref<Nat>) -> R<Obj<Nat>> {
     let s = s.bytes();
     let Some(i) = p.small() else {
-        return Ok(Obj::of_big(p.big() + 1));
+        return Ok(Obj::<Nat>::of_big(p.big() + 1));
     };
     if i >= s.len() {
         return Ok(Obj::of_u64(i as u64 + 1));
@@ -162,7 +162,7 @@ crate::prim! {
     pub(crate) fn s_prev(rt, s: Ref<Str>, p: Ref<Nat>) -> Obj<Nat> {
         let s = s.bytes();
         let Some(mut i) = p.small() else {
-            return Ok(Obj::of_big(p.big() - 1));
+            return Ok(Obj::<Nat>::of_big(p.big() - 1));
         };
         if i == 0 {
             return Ok(Obj::small(0));
@@ -363,7 +363,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ba_empty(rt, c: Ref) -> Obj<ByteArray> {
-        Ok(Obj::empty_with_capacity(c.index().min(1 << 30)))
+        Ok(Obj::<ByteArray>::empty_with_capacity(c.index().min(1 << 30)))
     }
 }
 crate::prim! {
@@ -388,7 +388,8 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn ba_uset(rt, mut b: Obj<ByteArray>, i: usize, v: u8, _h: Erased) -> Obj<ByteArray> {
+    pub(crate) fn ba_uset(rt, b: Obj<ByteArray>, i: usize, v: u8, _h: Erased) -> Obj<ByteArray> {
+        let mut b = b;
         b.make_mut()[i] = v;
         Ok(b)
     }
@@ -525,7 +526,7 @@ crate::prim! {
 crate::prim! {
     /// `FloatArray.emptyWithCapacity (c : @& Nat)`.
     pub(crate) fn fa_empty(rt, c: Ref) -> Obj<FloatArray> {
-        Ok(Obj::empty_with_capacity(c.index().min(1 << 27)))
+        Ok(Obj::<FloatArray>::empty_with_capacity(c.index().min(1 << 27)))
     }
 }
 crate::prim! {
@@ -538,7 +539,7 @@ crate::prim! {
 crate::prim! {
     /// `FloatArray.data` consumes the float array.
     pub(crate) fn fa_data(rt, a: Obj<FloatArray>) -> Obj<Array<Float>> {
-        Ok(Obj::array_of(a.borrow().as_slice().iter().map(|&x| Obj::boxed(x))))
+        Ok(Obj::array_of(a.borrow().as_slice().iter().map(|&x| Obj::<Float>::boxed(x))))
     }
 }
 crate::prim! {

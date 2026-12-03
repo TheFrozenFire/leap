@@ -3,7 +3,8 @@
 //! the inline functions read and write them as they are. The executable exports these, and mimalloc's `mi_malloc` and
 //! `mi_free`, which `lean.h` calls inline, for the library to resolve when it is loaded.
 use crate::obj::*;
-use crate::prims::{array, num, string};
+use crate::prims::{num, string};
+use crate::view::Array;
 use num_bigint::BigInt;
 use std::ffi::{c_char, c_void, CStr};
 
