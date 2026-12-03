@@ -17,8 +17,8 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_expr_dbg_to_string", "Lean.Expr.dbgToString", Opaque, boundary::dbg_to_string::<C>()),
         ts::<overrides::ExprEqual, _>("lean_expr_equal", Opaque, boundary::equal::<C>),
         ts::<overrides::ExprEqv, _>("lean_expr_eqv", Opaque, boundary::eqv::<C>),
-        t("lean_find_ext_expr", "Lean.Expr.findExtImpl?", Opaque, boundary::find_ext::<C>()),
-        t("lean_find_expr", "Lean.Expr.findImpl?", Opaque, boundary::find::<C>()),
+        ts::<overrides::ExprFindExtImpl, _>("lean_find_ext_expr", Opaque, boundary::find_ext::<C>),
+        ts::<overrides::ExprFindImpl, _>("lean_find_expr", Opaque, boundary::find::<C>),
         ts::<overrides::ExprHasLooseBVar, _>("lean_expr_has_loose_bvar", Opaque, boundary::has_loose_bvar::<C>),
         ts::<overrides::ExprInstantiate, _>("lean_expr_instantiate", Opaque, boundary::instantiate::<C>),
         ts::<overrides::ExprInstantiate1, _>("lean_expr_instantiate1", Opaque, boundary::instantiate1::<C>),
@@ -31,7 +31,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_expr_mk_app_data", "Lean.Expr.mkAppData", Opaque, boundary::mk_app_data::<C>()),
         t("lean_expr_mk_data", "Lean.Expr.mkData", Opaque, boundary::mk_data::<C>()),
         ts::<overrides::ExprQuickLt, _>("lean_expr_quick_lt", Opaque, boundary::expr_quick_lt::<C>),
-        t("lean_replace_expr", "Lean.Expr.replaceImpl", Opaque, boundary::replace::<C>()),
+        ts::<overrides::ExprReplaceImpl, _>("lean_replace_expr", Opaque, boundary::replace::<C>),
         t("lean_kernel_check", "Lean.Kernel.check", Opaque, env::kernel_check::<C>()),
         t("lean_kernel_whnf", "Lean.Kernel.whnf", Opaque, env::kernel_whnf::<C>()),
         t("lean_kernel_is_def_eq", "Lean.Kernel.isDefEq", Opaque, env::kernel_is_def_eq::<C>()),
@@ -108,9 +108,9 @@ mod tests {
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
         let mut heads = FxHashMap::default();
         for i in 0..im.modules().len() {
-            if let Some(ds) = Images::entries(im.modules()[i].ir.root, "Lean.IR.declMapExt") {
-                for k in 0..unsafe { array_size(ds) } {
-                    let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
+            if let Some(ds) = Images::ir_decls(&im.modules()[i]) {
+                for d in ds.iter() {
+                    let h = lean_rt::ir::decode_head(d);
                     let name = name_string(h.name());
                     if let Some(syms) = &h.ext {
                         externs.insert(name.clone(), syms.clone());

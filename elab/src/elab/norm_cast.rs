@@ -384,16 +384,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `push_cast [args] (at loc)?`: simp with the `push_cast` set instead of the default one,
+    /// `push_cast [args] (at loc)?`: simp with the `push_cast` set as the base one (its arguments erase from it),
     /// without failing when nothing changes.
     pub(super) fn tac_push_cast(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal(goals)?;
+        self.main_goal(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
-        if !only {
-            let push = self.m.n("push_cast");
-            ctx.sets = vec![push];
-        }
+        let push = self.m.n("push_cast");
+        let mut ctx = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, push, goals)?.ctx;
         ctx.cfg.fail_if_unchanged = false;
         self.simp_location(&mut ctx, &stx.arg(5), goals)?;
         Ok(())
