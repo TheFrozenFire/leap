@@ -1919,10 +1919,10 @@ mod tests {
         // Rewind-then-encode on an image-backed input preserves exact prefix and remaining suffix.
         let mut inc = image_backed();
         let base_nodes = inc.t.nodes.len();
-        let kept = inc.t.mk_sort(0);
-        let mark = inc.t.begin();
-        let _discarded = inc.t.mk_bvar(7);
-        inc.t.rollback(mark);
+        let kept = inc.t.node(Node::Bound(4242));
+        let cp = inc.t.checkpoint();
+        let _discarded = inc.t.node(Node::Bound(4243));
+        inc.t.rewind(cp);
         inc.t.freeze();
         assert_eq!(inc.t.nodes.len(), base_nodes + 1);
         let roundtripped = from_image(encoded(&inc), NonZeroUsize::MIN).unwrap();
