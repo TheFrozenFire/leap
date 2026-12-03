@@ -221,6 +221,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                       ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name)) →
                   nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut →
                     
+                    omittedNames decls.val recs.val = [] ∧
                     ∃ (g_ck1 : GenContextC) (hnd0 : i0.d.params.val.Nodup),
                       GenKnownMatch (engineWorld ck1.en) g_ck1 ∧
                       (∀ n d, CFootprint (engineWorld ck1.en) g_ck1 (fun _ => True) n →
@@ -443,6 +444,12 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) ∧
                       NewIndPropProjOblig (pre₀ := L₀.pre) I)))))
 
+theorem LogicalWorld.drop_nil (L : LogicalWorld) (g : GenContextC) :
+    L.drop (· ∈ ([] : List U32)) (DroppedSpelling g (· ∈ ([] : List U32))) = L := by
+  obtain ⟨ζ, E, hE, pre, B, nodes, src, ps, hnd, u, p⟩ := L
+  obtain ⟨res, co, dec, ci, sp, su⟩ := B
+  simp [LogicalWorld.drop, BindingTable.drop, DroppedSpelling]
+
 /-- `inductive_add_export_metalean_sound` with its binding obligations given for every run
 (`ExportIndAdmit`): the safe Export block is admitted as `I`, the read leaves the physical facts of its output,
 and the logical world moves by a declaration-stream step to the block's world with the omitted recursors
@@ -472,16 +479,14 @@ theorem inductive_add_export_step
       (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
       ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       InductiveBlockWF L₀.E I ∧ Entry.SetSupported L₀.E (.inductive I) ∧
-      ∃ (decls : alloc.vec.Vec env.Decl) (recs : alloc.vec.Vec inductive.Rec) (hE₁ : EnvWF (L₀.E.snoc (.inductive I))),
+      ∃ hE₁ : EnvWF (L₀.E.snoc (.inductive I)),
         WorldAgreesC (staticWorld out.t out.env synthetic.Context.LIVE knOut) g₁ K₁
-          ((LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-            (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁).drop
-              (· ∈ omittedNames decls.val recs.val) (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val))) ∧
+          (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+            (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁) ∧
         ∃ st : DeclStreamStep ⟨staticWorld input.t input.env synthetic.Context.LIVE kn, g₀, K₀, L₀⟩
             ⟨staticWorld out.t out.env synthetic.Context.LIVE knOut, g₁, K₁,
-              (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁).drop
-                (· ∈ omittedNames decls.val recs.val) (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val))⟩,
+              LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+                (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁⟩,
           Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
   unfold ExportIndAdmit at hAdmit
   obtain ⟨inds, ctors, header, recs, input1, input3, recnames, i0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, Hsafe⟩ :=
@@ -497,7 +502,7 @@ theorem inductive_add_export_step
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, H5⟩ := H4
   have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
   obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, HFIN⟩ := H5
-  obtain ⟨g_ck1, hnd0, hGkm, hFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
+  obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
     o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26
   have hDeclEqCk1 : ∀ n, (engineWorld ck1.en).decl n =
       (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n := fun n => by
@@ -546,8 +551,17 @@ theorem inductive_add_export_step
     exact worldAgreesC_congr_u32 hW' hN' hS'
   obtain ⟨-, hWF, hSS, hE₁, hWA₁, st, hst⟩ := HFIN (g₁ := g₁) (g_ck1 := g_ck1) (K₁ := K₁) hnd0 hGkm hWACk1 I h0 hnsorts
     hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o7 o8 o9 o10 o11 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
-  exact ⟨⟨_, f12⟩, f3, f4, f5, f6, f11, f16, f17, ArenaExtends.trans f18 f7, ArenaExtends.trans f19 f8, hWF, hSS,
-    decls, recs, hE₁, hWA₁, st, hst⟩
+  rw [hnoOm] at hWA₁
+  have hdn := LogicalWorld.drop_nil (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁
+    L₀.pre.step B₁ (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁) g₁
+  rw [hdn] at hWA₁
+  refine ⟨⟨_, f12⟩, f3, f4, f5, f6, f11, f16, f17, ArenaExtends.trans f18 f7, ArenaExtends.trans f19 f8, hWF, hSS,
+    hE₁, hWA₁, ⟨st.stepPre, st.preEq, fun hW => ?_⟩, hst⟩
+  have := st.preserves hW
+  rw [hnoOm] at this
+  dsimp only at this
+  rw [hdn] at this
+  exact this
 
 #print axioms inductive_add_export_step
 
