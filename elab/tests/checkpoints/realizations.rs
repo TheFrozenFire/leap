@@ -404,3 +404,11 @@ fn a_private_proof_s_realized_splitter_records_its_sparse_cases_on_reducible() {
 fn lean_code_s_aux_lemmas_are_local_to_each_theorem_body() {
     check_project(&[("CompPoly", include_str!("../fixtures/aux_lemma_branch_local.lean"))]);
 }
+
+/// A realization the native elaborator replays after Lean code's `evalExpr` added its `_tmp` to the environment after
+/// import (`importEnv?`) and went back extends the declaration's constants epoch, not that dropped branch: the constants
+/// Lean code added before stay in view of the declaration and the kernel.
+#[test]
+fn replay_after_eval_in_import_env() {
+    check_project(&[("CompPoly", include_str!("../fixtures/eval_import_env_replay.lean"))]);
+}
