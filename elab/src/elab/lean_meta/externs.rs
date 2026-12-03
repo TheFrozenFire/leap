@@ -73,6 +73,26 @@ mod tests {
     use lean_rt::region::module_data;
     use rustc_hash::{FxHashMap, FxHashSet};
 
+    /// The generated calls (`lean-rt/src/calls.rs`) are `calls.list`'s, as `leap-views calls` writes them: its table in
+    /// the list's order, and each function's stub the index of its own row. A text merge of two branches' additions to
+    /// both files gives two functions one index, which compiles and calls the other's Lean function.
+    #[test]
+    fn calls_match_their_list() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lean-rt/src");
+        let list = std::fs::read_to_string(root.join("calls.list")).expect("calls.list");
+        let rows: Vec<(&str, &str)> = list.lines().filter(|l| !l.trim().is_empty())
+            .map(|l| l.split_once(" as ").map(|(n, a)| (n.trim(), a.trim())).expect("a `NAME as ALIAS` row")).collect();
+        let table: Vec<&str> = lean_rt::calls::CALLS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(table, rows.iter().map(|(n, _)| *n).collect::<Vec<_>>(), "calls.rs's table is not calls.list's: regenerate it");
+        let source = std::fs::read_to_string(root.join("calls.rs")).expect("calls.rs");
+        for (k, (_, alias)) in rows.iter().enumerate() {
+            let at = source.find(&format!("pub fn {alias}<")).unwrap_or_else(|| panic!("calls.rs has no {alias}: regenerate it"));
+            let stub = &source[at..][source[at..].find("call_stub(").expect("a stub") + "call_stub(".len()..];
+            let n: usize = stub[..stub.find(',').expect("a stub index")].parse().expect("a stub index");
+            assert_eq!(n, k, "{alias} calls stub {n}, not its row {k}: regenerate calls.rs");
+        }
+    }
+
     /// Lean's externs (those of Init, Std and Lean, as their IR declares them) against the runtime's and the meta
     /// layer's tables: each row names a constant Lean declares `@[extern]` with the row's symbol and of the row's
     /// kind, and its primitive takes and gives what the declaration passes (arity, borrowing, scalar and result

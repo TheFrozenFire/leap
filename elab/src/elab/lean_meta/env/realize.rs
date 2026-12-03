@@ -969,7 +969,7 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, result: O) -> R<O> 
     };
     dec(out);
     let n = native_name(&mut rt.host, name);
-    rt.elab().realizations_enabled.insert(n);
+    rt.elab().enable_realization_context(n);
     inc(context);
     rt.host.exts.realizations.declared.insert(n.0, State(context));
     let f = rt.host.fns.realization_helpers[3];

@@ -35,14 +35,96 @@ impl Module {
     }
 }
 
+const SET_INDEX: &str = "set-index.bin";
+const SET_INDEX_VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SetIndexEntry {
+    hash: Hash,
+    header: Header,
+    directory: crate::artifact::Directory,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SetIndex {
+    version: u32,
+    toolchain: Hash,
+    manifest_hash: Hash,
+    modules: Vec<SetIndexEntry>,
+}
+
+fn cache_index_path(manifest_hash: &Hash) -> PathBuf {
+    crate::elab::lean_meta::cache_dir()
+        .join("set-indices")
+        .join(format!("{}.bin", crate::artifact::hex(manifest_hash)))
+}
+
+fn try_read_set_index(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
+    let bytes = std::fs::read(path).ok()?;
+    let idx: SetIndex = bincode::deserialize(&bytes).ok()?;
+    if idx.version == SET_INDEX_VERSION
+        && idx.toolchain == *toolchain
+        && idx.manifest_hash == *manifest_hash
+        && idx.modules.len() == expected_len
+    {
+        Some(idx)
+    } else {
+        None
+    }
+}
+
+fn try_write_set_index(path: &Path, idx: &SetIndex) -> bool {
+    let Some(parent) = path.parent() else { return false };
+    if std::fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let Ok(bytes) = bincode::serialize(idx) else { return false };
+    let staging = path.with_extension(format!("bin.tmp.{}", std::process::id()));
+    if std::fs::write(&staging, &bytes).is_err() {
+        let _ = std::fs::remove_file(&staging);
+        return false;
+    }
+    if std::fs::rename(&staging, path).is_err() {
+        let _ = std::fs::remove_file(&staging);
+        return false;
+    }
+    true
+}
+
 impl DependencySet {
     pub fn load(dir: &Path) -> DependencySet {
+        Self::load_with_cache(dir, true)
+    }
+
+    fn load_uncached(dir: &Path) -> DependencySet {
+        Self::load_with_cache(dir, false)
+    }
+
+    fn load_with_cache(dir: &Path, use_cache: bool) -> DependencySet {
         let format = std::fs::read_to_string(dir.join("format")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
-        let ours = crate::artifact::hex(&crate::artifact::toolchain());
+        let toolchain = crate::artifact::toolchain();
+        let ours = crate::artifact::hex(&toolchain);
         assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
         let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
+        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
         let store = dir.join("artifacts");
         let lines: Vec<&str> = manifest.lines().collect();
+        if use_cache {
+            let local = dir.join(SET_INDEX);
+            let cached = try_read_set_index(&local, &toolchain, &manifest_hash, lines.len())
+                .or_else(|| try_read_set_index(&cache_index_path(&manifest_hash), &toolchain, &manifest_hash, lines.len()));
+            if let Some(idx) = cached {
+                let first_ok = idx.modules.first().is_none_or(|m| crate::artifact::path(&store, &m.hash).is_file());
+                let last_ok = idx.modules.last().is_none_or(|m| crate::artifact::path(&store, &m.hash).is_file());
+                if first_ok && last_ok {
+                    let modules = idx.modules.into_iter().map(|m| {
+                        let path = crate::artifact::path(&store, &m.hash);
+                        Module { directory: m.directory, header: m.header, hash: m.hash, path }
+                    }).collect();
+                    return DependencySet { dir: dir.to_path_buf(), modules };
+                }
+            }
+        }
         let modules = super::par::map(&lines, |line| {
             let (module, hash) = line.split_once(' ').unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
             let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
@@ -51,6 +133,21 @@ impl DependencySet {
             assert_eq!(header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
             Module { directory, header, hash, path }
         });
+        if modules.len() >= 16 {
+            let idx = SetIndex {
+                version: SET_INDEX_VERSION,
+                toolchain,
+                manifest_hash,
+                modules: modules.iter().map(|m| SetIndexEntry {
+                    hash: m.hash,
+                    header: m.header.clone(),
+                    directory: m.directory.clone(),
+                }).collect(),
+            };
+            if !try_write_set_index(&dir.join(SET_INDEX), &idx) {
+                let _ = try_write_set_index(&cache_index_path(&manifest_hash), &idx);
+            }
+        }
         DependencySet { dir: dir.to_path_buf(), modules }
     }
 
@@ -145,10 +242,10 @@ impl DependencySet {
     /// What a build takes of each module's data (its artifact's module section) besides its parser entries, in build
     /// order.
     pub(crate) fn module_data(&self) -> Vec<SetModuleData> {
-        self.modules.iter().map(|module| {
+        super::par::map(&self.modules, |module| {
             let a = module.open();
             crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
-        }).collect()
+        })
     }
 
     /// Read `Section::Module` once in parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning
@@ -190,13 +287,28 @@ impl DependencySet {
 
     /// The parser entries of the set's modules, as the parser export has a module's.
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
-        self.modules.iter().map(|module| {
-            let a = module.open();
-            let data: ModuleData = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
-            let entries = data.parser.as_array().expect("parser entries").iter()
-                .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
-            (a.header.module.clone(), crate::parse::state::Module { imports: data.imports, entries })
-        }).collect()
+        #[derive(serde::Deserialize)]
+        struct ParserOnly {
+            imports: Vec<crate::parse::state::Import>,
+            parser: serde_json::Value,
+        }
+        let mut out = Vec::with_capacity(self.modules.len());
+        for chunk in self.modules.chunks(256) {
+            let parsed = super::par::map(chunk, |module| {
+                let a = module.open();
+                let data: ParserOnly = crate::json::from_slice_deep(
+                    a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", module.header.module)),
+                )
+                .expect("module parser data");
+                (a.header.module.clone(), data.imports, data.parser)
+            });
+            for (name, imports, parser) in parsed {
+                let entries = parser.as_array().expect("parser entries").iter()
+                    .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
+                out.push((name, crate::parse::state::Module { imports, entries }));
+            }
+        }
+        out
     }
 
     /// Write the dependency set `dir`: the set `base` followed by `modules`, each a module and its artifact in `store`,
@@ -226,7 +338,7 @@ impl DependencySet {
         std::fs::copy(base.dir.join(BUILTIN_PARSER), staging.join(BUILTIN_PARSER)).expect("copy the builtin parser state");
         std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
-        DependencySet::load(&staging);
+        DependencySet::load_uncached(&staging);
         // The artifacts enter the set's store here; the base's entered its own.
         super::par::map(modules, |(module, hash)| {
             Artifact::open(&artifacts, hash).and_then(|a| a.verify()).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -272,6 +384,27 @@ impl DependencySet {
             std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
             std::fs::rename(&staging, dir.join(name)).unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()));
         };
+        let total = base.modules.len() + modules.len();
+        if total >= 16 {
+            let extra = super::par::map(modules, |(module, hash)| {
+                let path = crate::artifact::path(&artifacts, hash);
+                let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+                assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(hash));
+                SetIndexEntry { hash: *hash, header, directory }
+            });
+            let mut entries = Vec::with_capacity(total);
+            for m in &base.modules {
+                entries.push(SetIndexEntry { hash: m.hash, header: m.header.clone(), directory: m.directory.clone() });
+            }
+            entries.extend(extra);
+            let idx = SetIndex {
+                version: SET_INDEX_VERSION,
+                toolchain: crate::artifact::toolchain(),
+                manifest_hash: *blake3::hash(manifest.as_bytes()).as_bytes(),
+                modules: entries,
+            };
+            let _ = try_write_set_index(&dir.join(SET_INDEX), &idx);
+        }
         replace("head.jsonl", &std::fs::read(head).unwrap_or_else(|e| panic!("{}: {e}", head.display())));
         replace(BUILTIN_PARSER, &std::fs::read(base.dir.join(BUILTIN_PARSER)).expect("the base's builtin parser state"));
         replace("format", format.as_bytes());
