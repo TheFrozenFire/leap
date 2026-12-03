@@ -35,26 +35,7 @@ impl<C: Core> Elab<C> {
         self.prepend_error(prefix, |me| me.add_size_of_instances_core(ty, functions_export, exported))
     }
 
-    /// Lean builds them `withExporting (isExporting := !isPrivateName typeName && !indInfo.ctors.any isPrivateName)`:
-    /// for a public type with public constructors, `ignoreField` reduces field types in the module's exported view,
-    /// where a definition whose body is not exposed does not unfold.
     fn add_size_of_instances_core(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
-        let ctors = match self.m.find(ty).map(|c| c.kind.clone()) {
-            Some(Kind::Induct { ctors, .. }) => ctors,
-            _ => Vec::new(),
-        };
-        let private = |me: &Self, n: Name| {
-            let names = &me.m.st_ref().names;
-            names.display(names.root(n)) == "_private"
-        };
-        let exporting = !private(self, ty) && !ctors.iter().any(|&c| private(self, c));
-        let view = self.m.enter_view(exporting);
-        let r = self.add_size_of_instances_in_view(ty, functions_export, exported);
-        self.m.leave_view(view);
-        r
-    }
-
-    fn add_size_of_instances_in_view(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
         let size_of = self.m.n("SizeOf");
         if !self.m.opts().gen_size_of || self.m.find(size_of).is_none() {
             return Ok(());
@@ -67,7 +48,18 @@ impl<C: Core> Elab<C> {
         if k.unsafe_ || self.is_inductive_predicate_name(ty)? || !self.is_large_eliminating(ty) {
             return Ok(());
         }
-        // `mkSizeOfFns`.
+        // `mkSizeOfFns`, under `withExporting (isExporting := !isPrivateName typeName && !indInfo.ctors.any
+        // isPrivateName)`: for a public type with public constructors, `ignoreField` reduces field types in the module's
+        // exported view, where a definition whose body is not exposed does not unfold.
+        let private = |me: &Self, n: Name| {
+            let names = &me.m.st_ref().names;
+            names.display(names.root(n)) == "_private"
+        };
+        let ctors = match &k.kind {
+            Kind::Induct { ctors, .. } => ctors.clone(),
+            _ => Vec::new(),
+        };
+        let exporting = !private(self, ty) && !ctors.iter().any(|&c| private(self, c));
         let base = self.m.st().names.str(all[0], "_sizeOf");
         let mut fns = Vec::new();
         let mut rec_map = FxHashMap::default();
@@ -77,7 +69,7 @@ impl<C: Core> Elab<C> {
         }
         for (i, rec) in recs.into_iter().enumerate() {
             let name = self.append_index_after(base, i + 1);
-            self.mk_size_of_fn(rec, name, functions_export)?;
+            self.mk_size_of_fn(rec, name, functions_export, exporting)?;
             fns.push(name);
             rec_map.insert(rec, name);
         }
@@ -227,7 +219,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkSizeOfFn`: `name`, the size of the major premise of recursor `rec`, by the recursor with motives `Nat`.
-    fn mk_size_of_fn(&mut self, rec: Name, name: Name, exported: Exported) -> R<()> {
+    fn mk_size_of_fn(&mut self, rec: Name, name: Name, exported: Exported, exporting: bool) -> R<()> {
         let Some(r) = self.m.find(rec).cloned() else { return err("unknown recursor") };
         let Kind::Rec { nparams, nindices, nmotives, nminors, .. } = r.kind else { return err("not a recursor") };
         let (np, ni, nmo, nmi) = (nparams as usize, nindices as usize, nmotives as usize, nminors as usize);
@@ -289,7 +281,10 @@ impl<C: Core> Elab<C> {
                         continue;
                     }
                     let xt = self.m.infer(x)?;
-                    if self.ignore_field_type(xt)? {
+                    let view = self.m.enter_view(exporting);
+                    let ignored = self.ignore_field_type(xt);
+                    self.m.leave_view(view);
+                    if ignored? {
                         continue;
                     }
                     // `isRecField?`: the induction hypothesis about this field.
