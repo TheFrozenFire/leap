@@ -40,7 +40,7 @@ def handleMethods : List String :=
 
 /-- Builders of untyped `Obj` and of the containers that a generated builder must not shadow. -/
 def objConstructors : List String :=
-  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw", "none", "some"]
+  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw", "none", "some", "num", "str"]
 
 def isIdent (s : String) : Bool :=
   !s.isEmpty && !(s.front.isDigit) && s.all fun c => c.isAlphanum || c == '_'
@@ -440,6 +440,15 @@ def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) ×
   let (ps, ret) := (ir.params, ir.resultType)
   unless mono.params.size == ps.size do
     throwError "{name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
+  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
+  let source := if env.contains name then name else name.getPrefix
+  -- The parameters' Lean types, the monads unfolded, when they are the IR's: where the LCNF type erases a parameter's
+  -- (an `ST.Ref` is an opaque pointer there), its Lean type gives the marker.
+  let leanTys : Array String ← if source == name then
+      forallTelescopeReducing (← getConstInfo name).type fun xs _ => do
+        if xs.size != ps.size then return #[]
+        (List.range xs.size).toArray.mapM fun j => do callType known ps[j]!.ty ps[j]!.borrow (← xs[j]!.fvarId!.getType)
+    else pure #[]
   let mut args := #[]
   let mut names : Std.HashSet String := {}
   for h : j in [0:ps.size] do
@@ -447,10 +456,10 @@ def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) ×
     let n := fieldName p.binderName j
     let n := if names.contains n || n == "rt" then s!"{n}{j}" else n
     names := names.insert n
-    args := args.push (n, ← callType known ps[j].ty ps[j].borrow p.type)
+    let t ← callType known ps[j].ty ps[j].borrow p.type
+    let t := if leanTys.size == ps.size && (t == "Obj<Any>" || t == "Ref<'_, Any>") then leanTys[j]! else t
+    args := args.push (n, t)
   let result ← callType known ret false (dropArrows ps.size mono.type)
-  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
-  let source := if env.contains name then name else name.getPrefix
   let lean := oneLine (toString (← ppExpr (← getConstInfo source).type))
   let doc := if source == name then s!"`{name} : {lean}`" else s!"`{name}`, of `{source} : {lean}`"
   return (args, result, doc)
