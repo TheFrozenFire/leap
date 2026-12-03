@@ -4,9 +4,9 @@ import Layered.Check.ArenaShrink
 import Layered.Check.CheckBlock
 import Layered.Check.CheckBlockNested
 import Layered.Check.CheckLevels
+import Layered.Check.CheckSoundness
 import Layered.Check.CommitRewind
 import Layered.Check.ConcreteWitnesses
-import Layered.Check.CheckSoundness
 import Layered.Check.Continuing
 import Layered.Check.Ctors
 import Layered.Check.Declarations
@@ -50,11 +50,12 @@ import Layered.Check.NdjsonFastLine
 import Layered.Check.NdjsonFootprint
 import Layered.Check.NdjsonInductive
 import Layered.Check.NdjsonInstall
+import Layered.Check.NdjsonLines
 import Layered.Check.NdjsonRead
 import Layered.Check.NdjsonReadSound
 import Layered.Check.NdjsonRecords
-import Layered.Check.NdjsonTrace
 import Layered.Check.NdjsonTables
+import Layered.Check.NdjsonTrace
 import Layered.Check.NestedRestore
 import Layered.Check.NestedSetSupported
 import Layered.Check.ParamsWithin
