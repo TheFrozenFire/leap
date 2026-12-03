@@ -474,13 +474,14 @@ unsafe impl<H: Host> Send for SharedFunctions<H> {}
 /// Adding a declaration leaves the much larger imported table in place.
 pub struct Functions<H: Host> {
     imported: std::sync::Arc<ImportedFunctions<H>>,
+    changed_bits: Box<[u64]>,
     changed: FxHashMap<u32, Box<Fun<H>>>,
     added: Vec<Fun<H>>,
 }
 
 impl<H: Host> Functions<H> {
     fn new() -> Self { Self { imported: std::sync::Arc::new(ImportedFunctions { fns: Box::default(), held_names: Vec::new(), shared_heads: Vec::new() }),
-        changed: FxHashMap::default(), added: Vec::new() } }
+        changed_bits: Box::default(), changed: FxHashMap::default(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
         self.finish(|_, name| !is_scalar(name) && unsafe { !is_persistent(name) });
@@ -515,6 +516,7 @@ impl<H: Host> Functions<H> {
             }
         }
         self.changed.clear();
+        self.changed_bits = vec![0u64; fns.len().div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions { fns, held_names, shared_heads });
     }
 
@@ -522,18 +524,35 @@ impl<H: Host> Functions<H> {
     /// The imported functions are the first this many.
     pub(crate) fn imported_len(&self) -> usize { self.imported.fns.len() }
 
+    #[inline(always)]
+    fn is_changed(&self, id: usize) -> bool {
+        !self.changed.is_empty() && (self.changed_bits[id >> 6] & (1u64 << (id & 63))) != 0
+    }
+
     /// Give function `id` native code `n`. An imported function of a directory no other runtime shares yet takes it in
     /// the directory itself: loading a library's code then changes no function, and its processes' forks share one
     /// dense array instead of a copy of each function. A shared directory's function takes it as a change of this
     /// runtime's.
     fn set_native(&mut self, id: usize, n: crate::native::NativeFn) {
-        if id < self.imported_len() && !self.changed.contains_key(&(id as u32))
+        if id < self.imported_len() && !self.is_changed(id)
             && let Some(imported) = std::sync::Arc::get_mut(&mut self.imported)
         {
             imported.fns[id].native = Some(n);
             return;
         }
         self[id].native = Some(n);
+    }
+
+    /// Give function `id` compiled bytecode `c`, writing directly into the imported directory when unshared so the
+    /// zygote keeps `changed` empty across `absorb_learned` and forked lanes share the compiled entry.
+    fn set_code(&mut self, id: usize, c: &'static Prog) {
+        if id < self.imported_len() && !self.is_changed(id)
+            && let Some(imported) = std::sync::Arc::get_mut(&mut self.imported)
+        {
+            imported.fns[id].code = Some(c);
+            return;
+        }
+        self[id].code = Some(c);
     }
     pub fn is_empty(&self) -> bool { self.imported.fns.is_empty() && self.added.is_empty() }
     pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
@@ -561,6 +580,7 @@ impl<H: Host> Functions<H> {
     fn install_shared_empty(&mut self, shared: SharedFunctions<H>) {
         assert!(self.imported.fns.is_empty() && self.added.is_empty(), "shared imports require a fresh runtime");
         self.changed.clear();
+        self.changed_bits = vec![0u64; shared.0.fns.len().div_ceil(64)].into_boxed_slice();
         self.imported = shared.0;
     }
 }
@@ -571,10 +591,10 @@ impl<H: Host> std::ops::Index<usize> for Functions<H> {
     fn index(&self, id: usize) -> &Fun<H> {
         let n = self.imported_len();
         if id < n {
-            if self.changed.is_empty() {
+            if !self.is_changed(id) {
                 &self.imported.fns[id]
             } else {
-                self.changed.get(&(id as u32)).map_or(&self.imported.fns[id], |f| f.as_ref())
+                self.changed[&(id as u32)].as_ref()
             }
         } else {
             &self.added[id - n]
@@ -587,6 +607,7 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
     fn index_mut(&mut self, id: usize) -> &mut Fun<H> {
         let n = self.imported_len();
         if id < n {
+            self.changed_bits[id >> 6] |= 1u64 << (id & 63);
             self.changed
                 .entry(id as u32)
                 .or_insert_with(|| Box::new(self.imported.fns[id].clone()))
@@ -1350,7 +1371,7 @@ impl<H: Host> Rt<H> {
     /// A locally added or replaced constant whose value this runtime has already computed.
     pub fn has_local_constant_value(&self, f: u32) -> bool {
         let id = f as usize;
-        self.is_constant(f) && (id >= self.fns.imported_len() || self.fns.changed.contains_key(&f))
+        self.is_constant(f) && (id >= self.fns.imported_len() || self.fns.is_changed(id))
     }
 
     /// A closure of `g` with the owned arguments `args` (the IR's `pap`).
@@ -1497,8 +1518,8 @@ impl<H: Host> Rt<H> {
             && let Some(p) = self.prepared_code(f)
         {
             let c: &'static Prog = Box::leak(Box::new(p));
-            let fun = &mut self.fns[f as usize];
-            fun.code = Some(c);
+            self.fns.set_code(f as usize, c);
+            let fun = &self.fns[f as usize];
             if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
                 self.entry[f as usize] = Entry::Ir(c);
             }
@@ -1513,7 +1534,11 @@ impl<H: Host> Rt<H> {
                 g
             }
         }
-        let head = self.fns[f as usize].head.take().unwrap();
+        let head = {
+            let h = self.fns[f as usize].head.as_ref().unwrap();
+            let _: &DeclHead = h;
+            h.clone()
+        };
         let mut res = Res(self, Vec::new());
         let mut tree = unsafe { decode_code(&head, &mut res) };
         let decoded = std::mem::take(&mut res.1);
@@ -1534,9 +1559,8 @@ impl<H: Host> Rt<H> {
         let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));
-        let fun = &mut self.fns[f as usize];
-        fun.head = Some(head);
-        fun.code = Some(c);
+        self.fns.set_code(f as usize, c);
+        let fun = &self.fns[f as usize];
         if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
             self.entry[f as usize] = Entry::Ir(c);
         }
@@ -1580,9 +1604,8 @@ impl<H: Host> Rt<H> {
                 self.0.fun_id(name)
             }
         }
-        let head = self.fns[g as usize].head.take().unwrap();
+        let head = self.fns[g as usize].head.as_ref().unwrap().clone();
         let code = unsafe { decode_code(&head, &mut Res(self)) };
-        self.fns[g as usize].head = Some(head);
         if calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
             return None;
         }
@@ -1610,7 +1633,14 @@ impl<H: Host> Rt<H> {
         if h.params.len() > INLINE_ARGS {
             return None;
         }
-        let bi = (*self.primitive_builtins.borrow_mut().entry(f).or_insert_with(|| builtin(&name_string(fun.name))))?;
+        let bi = match self.primitive_builtins.borrow().get(&f).copied() {
+            Some(cached) => cached?,
+            None => {
+                let computed = builtin(&name_string(fun.name));
+                self.primitive_builtins.borrow_mut().insert(f, computed);
+                computed?
+            }
+        };
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
         if fun.host && !bi.for_host() {
             return None;
@@ -5017,11 +5047,15 @@ mod tests {
         assert!(rt.by_name.is_empty());
         assert_eq!(rt.find_str("CompactA"), Some(a));
         assert_eq!(rt.find_str("CompactB"), Some(b));
-        // Mutating one imported function only populates that single key in `changed`.
+        // Updating compiled bytecode in an unshared directory writes in place without populating `changed`.
+        let code = rt.fns[a as usize].code.unwrap();
+        rt.fns.set_code(a as usize, code);
+        assert!(rt.fns.changed.is_empty());
+        // Mutating one imported function only populates that single key in `changed` and its bit.
         rt.fns[a as usize].code = None;
         assert_eq!(rt.fns.changed.len(), 1);
-        assert!(rt.fns.changed.contains_key(&a));
-        assert!(!rt.fns.changed.contains_key(&b));
+        assert!(rt.fns.is_changed(a as usize));
+        assert!(!rt.fns.is_changed(b as usize));
     }
 
 }
