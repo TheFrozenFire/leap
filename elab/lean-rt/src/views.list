@@ -101,6 +101,21 @@ Lean.ScopedEnvExtension.Entry as ScopedEntry
 Lean.Elab.FixedParamPerms
 Lean.DefinitionSafety
 Lean.RecursorRule
+Lean.LocalContext
+Lean.LocalDecl
+Lean.LocalDeclKind
+Lean.MetavarDecl
+Lean.MetavarKind
+Lean.PersistentArrayNode
+Lean.MessageLog
+Lean.BaseMessage
+Lean.MessageData
+Lean.Position
+Lean.FileMap
+Lean.SourceInfo
+Lean.Syntax
+Lean.Syntax.Preresolved as Preresolved
+Lean.Parser.FirstTokens as FirstTokens
 Lean.IR.Decl as IrDecl
 Lean.IR.Param as IrParam
 Lean.IR.IRType as IrType

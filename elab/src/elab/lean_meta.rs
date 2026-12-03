@@ -346,7 +346,7 @@ pub struct MetaHost<C: Core> {
     keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
-    section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), (Obj<lean_rt::view::Array<Any>>, Obj<lean_rt::view::Array<lean_rt::views::Name>>))>,
+    section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), (Obj<lean_rt::view::Array<lean_rt::views::Syntax>>, Obj<lean_rt::view::Array<lean_rt::views::Name>>))>,
     /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
     outer_scopes: Option<(u64, Obj<lean_rt::view::List<lean_rt::views::CommandScope>>)>,
     scope_frame: Option<scopes::CommandFrame>,

@@ -557,7 +557,8 @@ mod tests {
     fn core_state(rt: &mut Rt<H<Native>>, env: Obj, cache: Obj<lean::PhmNode<lean::Name, Prod<List<lean::Level>, lean::Expr>>>) -> Obj<StRef<lean::CoreState>> {
         let caches = Obj::<lean::CoreCache>::new(cache, empty_map());
         let z = || Obj::scalar(0);
-        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
+        let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
+        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), z(), z(), caches, messages, z(), Obj::array_of(std::iter::empty())))
     }
 
     #[test]

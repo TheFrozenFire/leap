@@ -73,25 +73,18 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
 /// toward the root: they are compared in Lean's order.
-pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
-    unsafe {
-        for component in encoded_components(p).0.iter().rev() {
-            if is_scalar(name) {
-                return false;
-            }
-            let value = ctor_get(name, 1);
-            let matches = match (component, tag(name)) {
-                (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
-                (Comp::Num(number), 2) => value == bx(*number as usize),
-                _ => false,
-            };
-            if !matches {
-                return false;
-            }
-            name = ctor_get(name, 0);
-        }
-        name == bx(0)
+pub(crate) unsafe fn encoded_is(p: *const u8, name: O) -> bool {
+    use crate::views::NameView;
+    // SAFETY: the caller's: `p` holds encoded bytes and `name` is a name it lends.
+    let (components, mut name) = unsafe { (encoded_components(p).0, Ref::from_raw(name).cast::<crate::views::Name>()) };
+    for component in components.iter().rev() {
+        name = match (component, name.view()) {
+            (Comp::Str(text), NameView::Str(x)) if x.str().bytes() == text.as_bytes() => x.pre(),
+            (Comp::Num(number), NameView::Num(x)) if x.i().to_machine::<u64>() == Some(*number) => x.pre(),
+            _ => return false,
+        };
     }
+    name.is_scalar()
 }
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system

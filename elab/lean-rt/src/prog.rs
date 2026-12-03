@@ -323,7 +323,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             }
         }
         Bi::Push => unsafe {
-            let r = crate::prims::array::exclusive(a[1] as O, 1);
+            let r = crate::containers::exclusive_array(a[1] as O, 1);
             let n = array_size(r);
             *array_data(r).add(n) = a[2] as O;
             set_array_size(r, n + 1);
@@ -336,7 +336,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
                 dec(v);
                 return Some(arr as u64);
             }
-            let r = crate::prims::array::exclusive(arr, 0);
+            let r = crate::containers::exclusive_array(arr, 0);
             let p = array_data(r).add(i);
             dec(*p);
             *p = v;
@@ -347,7 +347,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             if !is_scalar(i) || !is_scalar(j) {
                 return None;
             }
-            Some(crate::prims::array::swap_core(a[1] as O, unbx(i), unbx(j)) as u64)
+            Some(crate::containers::swap_core(a[1] as O, unbx(i), unbx(j)) as u64)
         }
         Bi::ArrayInsert => unsafe {
             let (i, arr, j) = (a[0] as O, a[1] as O, a[2] as O);
@@ -355,7 +355,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             let (i, j) = (unbx(i), unbx(j));
             if i >= j { return Some(arr as u64); }
             if j >= array_size(arr) { return None; }
-            let r = crate::prims::array::exclusive(arr, 0);
+            let r = crate::containers::exclusive_array(arr, 0);
             let data = array_data(r);
             let value = *data.add(j);
             std::ptr::copy(data.add(i), data.add(i + 1), j - i);
