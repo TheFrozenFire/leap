@@ -577,3 +577,11 @@ fn grw_postponed_rule_resumes_in_its_mvar_context() {
 fn simp_arg_nested_simp_unfolds_listed_let_argument() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_nested_simp_unfolds_listed_let_argument.lean"))]);
 }
+
+#[test]
+fn a_scoped_backward_simp_lemma_erases_the_forward_one_only_where_its_namespace_is_open() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_simp_backward_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/scoped_simp_backward_consumer.lean")),
+    ]);
+}
