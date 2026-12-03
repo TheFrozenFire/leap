@@ -1863,20 +1863,16 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Text => vec![State(mk_string(text))],
         Msg::Instance { args, note, .. } => {
             let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
-            let extra = match note {
-                None => bx(0),
-                Some(crate::meta::InstanceNote::Text(s)) => {
-                    let f = super::fun(rt, "Leap.instanceNoteOfString");
-                    super::env::some(rt.call(f, &[mk_string(s) as u64])? as O)
-                }
-                Some(crate::meta::InstanceNote::Lean(m)) => super::env::some(m.clone().into_raw()),
+            let extra: Obj<Opt<Any>> = match note {
+                None => Obj::none(),
+                Some(crate::meta::InstanceNote::Text(s)) => Obj::some(lean_rt::calls::instance_note_of_string(rt, Obj::string_of(s))?.erase()),
+                Some(crate::meta::InstanceNote::Lean(m)) => Obj::some(m.clone()),
                 Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
-                    let f = super::fun(rt, "Leap.numeralInstanceNote");
-                    let ty = expr(&mut rt.host, *ty).into_raw();
-                    super::env::some(rt.call(f, &[mk_string(v) as u64, ty as u64])? as O)
+                    let ty = lean_expr(&mut rt.host, *ty);
+                    Obj::some(lean_rt::calls::numeral_instance_note(rt, Obj::string_of(v), ty)?.erase())
                 }
             };
-            args.push(State(extra));
+            args.push(State(extra.into_raw()));
             args
         }
         Msg::PatternCount { expected, patterns } => {
