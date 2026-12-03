@@ -8138,11 +8138,24 @@ theorem inductive_declare_entry_sound
                                      ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
                                      (I.params ++ I.indices s)) ∧
                                  TeleWF L₀.E (fun _ => True) I.params (I.indices s))) →
-                         (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
-                           FieldWF L₀.E (I.params ++ (I.ctors s c).ordinaryTeleAux f.val (by omega))
-                             ((I.ctors s c).ordinary f)) →
-                         (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
-                           I.LevelOK ((I.ctors s c).ordinary f).level) →
+                         (∀ m ∈ inds.val.map (·.d.name),
+                           ¬ CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) m) →
+                         (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
+                           (engineWorld ck1.en).authorized m) →
+                         (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
+                           CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
+                             c ∈ inds.val.map (·.d.name)) →
+                         (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                           rc.maxBound = 0 ∧ rc.freeBound = 0) →
+                         (∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+                           inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+                               (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
+                             inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+                               (alloc.vec.Vec.deref nm) ≠ Result.ok true) →
+                         (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
+                           ∃ (j : Nat) (hj : j < ctors.val.length) (hjs : j < shapes.val.length),
+                             CtorOrdMatch L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
+                               (engineWorld ck3.en) G3.locals Δ3 I hnlevels i0.params.val s c (ctors.val[j]'hj) (shapes.val[j]'hjs).val) →
                          (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
                            TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
                              ((I.ctors s c).recursive f).tele) →
@@ -10158,11 +10171,24 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                               ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
                               (I.params ++ I.indices s)) ∧
                           TeleWF L₀.E (fun _ => True) I.params (I.indices s))) ∧
-                  (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
-                    FieldWF L₀.E (I.params ++ (I.ctors s c).ordinaryTeleAux f.val (by omega))
-                      ((I.ctors s c).ordinary f)) ∧
-                  (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
-                    I.LevelOK ((I.ctors s c).ordinary f).level) ∧
+                  (∀ m ∈ inds.val.map (·.d.name),
+                    ¬ CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) m) ∧
+                  (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
+                    (engineWorld ck1.en).authorized m) ∧
+                  (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
+                    CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
+                      c ∈ inds.val.map (·.d.name)) ∧
+                  (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                    rc.maxBound = 0 ∧ rc.freeBound = 0) ∧
+                  (∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+                    inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+                        (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
+                      inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+                        (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
+                  (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
+                    ∃ (j : Nat) (hj : j < ctors.val.length) (hjs : j < shapes.val.length),
+                      CtorOrdMatch L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
+                        (engineWorld ck3.en) G3.locals Δ3 I hnlevels i0.params.val s c (ctors.val[j]'hj) (shapes.val[j]'hjs).val) ∧
                   (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
                     TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
                       ((I.ctors s c).recursive f).tele) ∧
@@ -11705,7 +11731,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
-        hSum, h00, h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15,
+        hSum, h00, h01, h02, h03, h04, h04a, h04b, h04c, h04d, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15,
         h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := hAdmit4
       have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, T₀.B.resolve c = some occ)
           (LogicalWorld.mk T₀.ζ T₀.E hE₀ T₀.pre T₀.B
@@ -11753,7 +11779,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨_, _, hSetSupp, hE₁, hWALive1⟩ :=
         hFinal (g₁ := gLive1) (g_ck1 := g_ck1) (K₁ := KLive1) hnd0
           hGkmCk1 hWACk1 hBlockFootCk1
-          I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 h05 h06 h07 h08 h09
+          I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 h04a h04b h04c h04d h05 h06 h07 h08 h09
           ps₁ hnodup₁ u₁ p₁ B₁ dec h10 h11 hext h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28 h29
       have hWALive1' : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1)
           gLive1 KLive1 (T₁.toLogicalWorld inp' hE₁) := by

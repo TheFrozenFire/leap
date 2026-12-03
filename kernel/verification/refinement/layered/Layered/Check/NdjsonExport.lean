@@ -310,11 +310,24 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                   ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
                                   (I.params ++ I.indices s)) ∧
                               TeleWF L₀.E (fun _ => True) I.params (I.indices s))) ∧
-                      (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
-                        FieldWF L₀.E (I.params ++ (I.ctors s c).ordinaryTeleAux f.val (by omega))
-                          ((I.ctors s c).ordinary f)) ∧
-                      (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nfields),
-                        I.LevelOK ((I.ctors s c).ordinary f).level) ∧
+                      (∀ m ∈ inds.val.map (·.d.name),
+                        ¬ CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) m) ∧
+                      (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
+                        (engineWorld ck1.en).authorized m) ∧
+                      (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
+                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c ∨
+                          c ∈ inds.val.map (·.d.name)) ∧
+                      (∀ ct ∈ ctors.val, ∃ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) ct.d.ty rc ∧
+                        rc.maxBound = 0 ∧ rc.freeBound = 0) ∧
+                      (∀ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) →
+                        inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
+                            (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
+                          inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
+                            (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
+                      (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)),
+                        ∃ (j : Nat) (hj : j < ctors.val.length) (hjs : j < shapes.val.length),
+                          CtorOrdMatch L₀.B (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0
+                            (engineWorld ck3.en) G3.locals Δ3 I hnlevels i0.params.val s c (ctors.val[j]'hj) (shapes.val[j]'hjs).val) ∧
                       (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (f : Fin (ι.ctors s c).nrecFields),
                         TeleWF L₀.E I.LevelOK (I.params ++ (I.ctors s c).ordinaryTele)
                           ((I.ctors s c).recursive f).tele) ∧
@@ -514,7 +527,7 @@ theorem inductive_add_export_step
   have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
   obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, HFIN⟩ := H5
   obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hBlockFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
-    o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
+    o1, o2, o3, o4, o5, o6, o6a, o6b, o6c, o6d, o7, o8, o9, o10, o11, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
   have hDeclEqCk1 : ∀ n, (engineWorld ck1.en).decl n =
       (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n := fun n => by
     have hEW := engineWorld_eq_staticWorld (en := ck1.en) rfl rfl rfl rfl
@@ -561,7 +574,7 @@ theorem inductive_add_export_step
       hRes hNat
     exact worldAgreesC_congr_u32 hW' hN' hS'
   obtain ⟨-, hWF, hSS, hE₁, hWA₁, st, hst⟩ := HFIN (g₁ := g₁) (g_ck1 := g_ck1) (K₁ := K₁) hnd0 hGkm hWACk1 hBlockFoot I h0 hnsorts
-    hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o7 o8 o9 o10 o11 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
+    hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o6a o6b o6c o6d o7 o8 o9 o10 o11 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
   have hdn : (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
       (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁).drop (· ∈ omittedNames decls.val recs.val)
       (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val)) =
