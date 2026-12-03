@@ -356,11 +356,11 @@ theorem ctorTele_states_append {nodes : Nat → Option expr_ast.Node}
     obtain ⟨tail, ht, hl⟩ := ih
     exact ⟨q :: tail, by rw [ht, hq]; simp, by simp [hl]⟩
 
-/-- The walk over the fields of a constructor's telescope in the phase-2 checker `ckF`, after its parameter
-binders: each ordinary field's certificate gives its type in the current frame (or, for a field whose raw
-domain mentions the block or a recursive field's local, the residual premise `hExp` does), the field's local
-extends the frame, and the caller's motive `P` advances along the ordinary fields; recursive fields leave the
-frame unchanged. -/
+/-- The walk over a constructor's telescope in the phase-2 checker `ckF`: a parameter binder's type and local
+come from the caller (`hParam`, from the former walk); each ordinary field's certificate gives its type in the
+current frame (or, for a field whose raw domain mentions the block or a recursive field's local, the residual
+premise `hExp` does); the binder's local extends the frame, and the caller's motive `P` advances along the
+parameters and ordinary fields; recursive fields leave the frame unchanged. -/
 theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenContextC} {T : LocalTable}
     {Δ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
     {inds : Slice inductive.Ind} {lvls : Slice U32}
@@ -376,28 +376,41 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       ∃ tyExpr, ckF.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
         Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
     (hBelow : ∀ lid l, T Δ.context lid = some l → l.value = none → l.ty.Below 0)
-    {n0 : Nat}
-    (P : (f : Nat) → Metalean.Ctx L.ζ L.ps.length 0 (n0 + f) → (U32 → Option (Var (n0 + f))) → Prop)
-    (hOrd : ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 (n0 + f)) (φ : U32 → Option (Var (n0 + f)))
-      (d xi : U32) (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length (n0 + f)),
+    (P : (f : Nat) → Metalean.Ctx L.ζ L.ps.length 0 f → (U32 → Option (Var f)) → Prop)
+    (hParam : ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f) (ρ : VarMap L.ζ L.ps.length f)
+      (φ : U32 → Option (Var f)) (x xi d : U32) (rr : RawTerm),
+      f < np.val → ps.val[f]? = some x → arenaCell ckF.en.t.scope.nodes x.val = some (.Free xi) → φ xi = none →
+      P f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 → LocalsPartialOK W L Γ ρ (T Δ.context) →
+      FreeMapAgrees ρ.loc φ Subst.id →
+      (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
+        CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+        (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ.loc idx).isSome) eVal)) →
+      RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d rr → ParamCert W T Δ ckF.en d x →
+      ∃ (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length f), (L.E[Γ] ⊢ A : .sort lv) ∧
+        (∀ lid l, T Δ.context lid = some l → l.index = xi.val →
+          l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+          ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ)) ∧
+        P (f + 1) (Γ.snoc A) (extendFree φ xi))
+    (hOrd : ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f) (φ : U32 → Option (Var f))
+      (d xi : U32) (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length f),
       P f Γ φ → (ul = Lvl.zero ∨ ∀ ν, u ν ≤ ul ν) → LvlDenotes L.ps u lv →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d A →
       ExprProjTeleOK L.E L.B L.nodes d A → (L.E[Γ] ⊢ A : .sort lv) →
-      (∀ a₂ : Expr L.ζ L.ps.length (n0 + f),
+      (∀ a₂ : Expr L.ζ L.ps.length f,
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d a₂ →
         L.E[Γ] ⊢ A ≡ a₂ : .sort lv) →
       P (f + 1) (Γ.snoc A) (extendFree φ xi))
-    (hExp : ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 (n0 + f)) (ρ : VarMap L.ζ L.ps.length (n0 + f))
-      (φ : U32 → Option (Var (n0 + f))) (d xi : U32) (rr : RawTerm) (rf nm : alloc.vec.Vec U32),
+    (hExp : ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f) (ρ : VarMap L.ζ L.ps.length f)
+      (φ : U32 → Option (Var f)) (d xi : U32) (rr : RawTerm) (rf nm : alloc.vec.Vec U32),
       nm.val = inds.val.map (·.d.name) → P f Γ φ → (L.E[Γ] ⊢ ok) → LocalsPartialOK W L Γ ρ (T Δ.context) → FreeMapAgrees ρ.loc φ Subst.id →
       RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d rr → FieldCert W T Δ d ul →
       ¬ (PosAvoid ckF.en.env ckF.en.context nm rr ∧
         PosIndep ckF.en.t.scope.nodes (alloc.vec.Vec.deref rf) rr) →
-      ∃ (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length (n0 + f)),
+      ∃ (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length f),
         (ul = Lvl.zero ∨ ∀ ν, u ν ≤ ul ν) ∧ LvlDenotes L.ps u lv ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d A ∧
         ExprProjTeleOK L.E L.B L.nodes d A ∧ (L.E[Γ] ⊢ A : .sort lv) ∧
-        (∀ a₂ : Expr L.ζ L.ps.length (n0 + f),
+        (∀ a₂ : Expr L.ζ L.ps.length f,
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d a₂ →
           L.E[Γ] ⊢ A ≡ a₂ : .sort lv) ∧
         ∀ lid l, T Δ.context lid = some l → l.index = xi.val →
@@ -405,9 +418,10 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
           ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ))
     {s sF : CtorWalkState} {e ef : U32} {xs : List U32}
     (hct : CtorTele (arenaCell ckF.en.t.scope.nodes)
-      (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs sF ef) :
-    ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 (n0 + f)) (ρ : VarMap L.ζ L.ps.length (n0 + f))
-      (φ : U32 → Option (Var (n0 + f))) (re : RawTerm),
+      (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs sF ef)
+    (hPw : sF.1.Pairwise (fun a b => a.1.val < b.1.val)) :
+    ∀ (f : Nat) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f) (ρ : VarMap L.ζ L.ps.length f)
+      (φ : U32 → Option (Var f)) (re : RawTerm),
       P f Γ φ → (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid 0 → LocalsPartialOK W L Γ ρ (T Δ.context) →
       FreeMapAgrees ρ.loc φ Subst.id →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
@@ -416,23 +430,24 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
       RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e re →
       (∀ c, ConstIn c re → S c = false ∨ c ∈ inds.val.map (·.d.name)) →
       (∀ i : U32, ¬ FreeIn i re) → re.maxBound ≤ s.1.length →
-      np.val ≤ s.1.length →
+      (s.1.length ≤ np.val → f = s.1.length) →
       (∀ p ∈ s.1, (ρ.loc p.1.val).isSome ∨
         ∃ y ∈ s.2.1.val, arenaCell ckF.en.t.scope.nodes y.val = some (.Free p.1)) →
       (∀ idx, (ρ.loc idx).isSome → ∃ p ∈ s.1, p.1.val = idx) →
       List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs (sF.1.drop s.1.length) →
-      ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 (n0 + f')) (φ' : U32 → Option (Var (n0 + f'))),
+      ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 f') (φ' : U32 → Option (Var f')),
         P f' Γ' φ' := by
   have hStepApp : ∀ s a x s', CtorStep rows W T Δ ckF np ps ul .Positive inds lvls s a x s' →
       ∃ q, s'.1 = s.1 ++ [q] := fun _ _ _ _ h => by
     obtain ⟨_, q, _, _, hq, _⟩ := h
     exact ⟨q, hq⟩
+  revert hPw
   induction hct with
   | stop _ _ =>
-    intro f Γ _ φ _ hP _ _ _ _ _ _ _ _ _ _ _ _ _
+    intro _ f Γ _ φ _ hP _ _ _ _ _ _ _ _ _ _ _ _ _
     exact ⟨f, Γ, φ, hP⟩
   | @pi s s' s'' e a b x ef xs' hc hstep hrest ih =>
-    intro f Γ ρ φ re hP hΓ hβ hPart hFree hCleanT hre hreN hreF hreMB hnp hSplit hDom hVar
+    intro hPw f Γ ρ φ re hP hΓ hβ hPart hFree hCleanT hre hreN hreF hreMB hfk hSplit hDom hVar
     obtain ⟨ra0, rb0, rfl, hra0, hrb0⟩ := raw_inv hc hre
     obtain ⟨ck0, q, ra, d, hs', hrf0, _, _, hlt0, hra, hd, harg⟩ := hstep
     have hraEq : ra0 = ra := RawTermDenotes.functional hra0 hra
@@ -448,14 +463,51 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     have hdrop' : s''.1.drop s'.1.length = tail := by rw [htail]; simp
     rw [← hdrop'] at hVrest
     obtain ⟨tyq, valq, hcx, hlq, hrq⟩ := hVq
-    obtain ⟨hfc, hlenq, ⟨a1, hloc1⟩, ⟨g', hgOK, hUn⟩, _, hpos⟩ := harg.2 hnp
-    obtain ⟨cA, cB, nm, po, hnm, _, _, _, _, _, _, _, _, _, _, _, _, hcase⟩ := hpos rfl
     have hmbRe : max ra0.maxBound (rb0.maxBound - 1) ≤ s.1.length := hreMB
     have hlen' : s'.1.length = s.1.length + 1 := by rw [hs']; simp
     have hreN' : ∀ c, ConstIn c rb0 → S c = false ∨ c ∈ inds.val.map (·.d.name) :=
       fun c hc => hreN c (.inr hc)
     have hreF' : ∀ i : U32, ¬ FreeIn i rb0 := fun i hi => hreF i (.inr hi)
     have hrbMB : rb0.maxBound ≤ s'.1.length := by rw [hlen']; omega
+    by_cases hnp : np.val ≤ s.1.length
+    swap
+    · -- a parameter binder
+      have hlt : s.1.length < np.val := Nat.lt_of_not_le hnp
+      obtain ⟨hpx, hrf, _, hpc⟩ := harg.1 hlt
+      have hf : f = s.1.length := hfk hlt.le
+      have hqFresh : ∀ p ∈ s.1, p.1.val < q.1.val := by
+        have h := hPw
+        rw [htail, hs'] at h
+        exact fun p hp => (List.pairwise_append.mp (List.pairwise_append.mp h).1).2.2 p hp q (by simp)
+      have hφfresh : φ q.1 = none := by
+        cases hφq : φ q.1 with
+        | none => rfl
+        | some v =>
+          have h1 := hFree.1 q.1 v hφq
+          obtain ⟨p, hp, hpq⟩ := hDom q.1.val (by simp [h1])
+          have := hqFresh p hp
+          omega
+      obtain ⟨lv, A, hTy, hBind, hP1⟩ :=
+        hParam f Γ ρ φ x q.1 d _ (hf ▸ hlt) (hf ▸ hpx) hcx hφfresh hP hΓ hβ hPart hFree hCleanT hd hpc
+      obtain ⟨hΓA, hβ1, hPart1, hFree1, hCleanT1, hF1⟩ :=
+        frame_extend S L Γ ρ φ hΓ hβ hTy hPart hFree hCleanT hφfresh hBind
+      refine ih hPw (f + 1) (Γ.snoc A) _ (extendFree φ q.1) rb0 hP1 hΓA hβ1 hPart1 hFree1 hCleanT1 hrb0
+        hreN' hreF' hrbMB (fun _ => by rw [hlen']; omega) ?_ ?_ hVrest
+      · intro p hp
+        rw [hs'] at hp
+        rcases List.mem_append.mp hp with hp | hp
+        · rcases hSplit p hp with h | h
+          · exact .inl ((hF1 p.1.val).mpr (.inl h))
+          · rw [hrf]; exact .inr h
+        · rw [List.mem_singleton.mp hp]
+          exact .inl ((hF1 q.1.val).mpr (.inr rfl))
+      · intro idx hidx
+        rcases (hF1 idx).mp hidx with h | rfl
+        · obtain ⟨p, hp, hpe⟩ := hDom idx h
+          exact ⟨p, by rw [hs']; exact List.mem_append_left _ hp, hpe⟩
+        · exact ⟨q, by rw [hs']; simp, rfl⟩
+    obtain ⟨hfc, hlenq, ⟨a1, hloc1⟩, ⟨g', hgOK, hUn⟩, _, hpos⟩ := harg.2 hnp
+    obtain ⟨cA, cB, nm, po, hnm, _, _, _, _, _, _, _, _, _, _, _, _, hcase⟩ := hpos rfl
     rcases hcase with ⟨_, _, hrfEq⟩ | ⟨_, _, _, _, _, _, _, hrfEq, _, _, _⟩
     · -- an ordinary field
       let rr := ra0.substBlock (s.1.map fun q => RawTerm.free q.1) 0
@@ -480,24 +532,24 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
         have hE2 : a1 = tyq ∧ none = valq := by simpa using hlq
         obtain ⟨rfl, _⟩ := hE2
         exact ⟨hBelow lid l hl hvn.symm, hvn.symm, a1, hrq, hev⟩
-      have hNext : ∀ (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length (n0 + f)),
+      have hNext : ∀ (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length f),
           (ul = Lvl.zero ∨ ∀ ν, u ν ≤ ul ν) → LvlDenotes L.ps u lv →
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d A →
           ExprProjTeleOK L.E L.B L.nodes d A → (L.E[Γ] ⊢ A : .sort lv) →
-          (∀ a₂ : Expr L.ζ L.ps.length (n0 + f),
+          (∀ a₂ : Expr L.ζ L.ps.length f,
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d a₂ →
             L.E[Γ] ⊢ A ≡ a₂ : .sort lv) →
           (∀ lid l, T Δ.context lid = some l → l.index = q.1.val →
             l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
             ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ)) →
-          ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 (n0 + f')) (φ' : U32 → Option (Var (n0 + f'))),
+          ∃ (f' : Nat) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 f') (φ' : U32 → Option (Var f')),
             P f' Γ' φ' := by
         intro u lv A hb hlv hD hP' hTy huniq hBind
         obtain ⟨hΓA, hβ1, hPart1, hFree1, hCleanT1, hF1⟩ :=
           frame_extend S L Γ ρ φ hΓ hβ hTy hPart hFree hCleanT hφfresh hBind
-        refine ih (f + 1) (Γ.snoc A) _ (extendFree φ q.1) rb0
+        refine ih hPw (f + 1) (Γ.snoc A) _ (extendFree φ q.1) rb0
           (hOrd f Γ φ d q.1 u lv A hP hb hlv hD hP' hTy huniq) hΓA hβ1 hPart1 hFree1 hCleanT1 hrb0
-          hreN' hreF' hrbMB (by rw [hlen']; omega) ?_ ?_ hVrest
+          hreN' hreF' hrbMB (fun h => by rw [hlen'] at h; omega) ?_ ?_ hVrest
         · intro p hp
           rw [hs'] at hp
           rcases List.mem_append.mp hp with hp | hp
@@ -559,8 +611,8 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
           hExp f Γ ρ φ d q.1 rr s.2.1 nm hnm hP hΓ hPart hFree hd hfc hAI
         exact hNext u lv A hb hlv hD hP' hTy huniq hBind
     · -- a recursive field: the frame stays
-      refine ih f Γ ρ φ rb0 hP hΓ hβ hPart hFree hCleanT hrb0 hreN' hreF' hrbMB (by rw [hlen']; omega)
-        ?_ ?_ hVrest
+      refine ih hPw f Γ ρ φ rb0 hP hΓ hβ hPart hFree hCleanT hrb0 hreN' hreF' hrbMB
+        (fun h => by rw [hlen'] at h; omega) ?_ ?_ hVrest
       · intro p hp
         rw [hs'] at hp
         rcases List.mem_append.mp hp with hp | hp
