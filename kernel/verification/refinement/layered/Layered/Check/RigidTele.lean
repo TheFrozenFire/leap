@@ -92,4 +92,28 @@ theorem rigidBinder_step {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {d
 
 #print axioms rigidBinder_step
 
+/-- A binder whose rigid variable the rest of the telescope never reads: the frame takes it as a let-bound
+variable with a placeholder value, leaving the context unchanged. -/
+theorem rigidBinder_skip {W : World} {L : LogicalWorld} {σ : CEnv} {k n len : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
+    (sub : Subst L.ζ L.ps.length len n) (A : Expr L.ζ L.ps.length len) (a : CVal)
+    (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hρ : RigidDomBelow ρ.rigid k) (hfm : FreeMapAgrees ρ.loc φ sub) :
+    CtxEquiv L.E (Ξ.snocLet A (.sort .zero)).toCtx Γ ∧
+      SubstEquiv L.E Γ (sub.extend (.sort .zero)) (Ξ.snocLet A (.sort .zero)).letSubst ∧
+      RigidDomBelow ρ.rigid (k + 1) ∧ FreeMapAgrees ρ.loc (liftFree φ) (sub.extend (.sort .zero)) ∧
+      ∀ (sup : Nat → Prop), ¬ sup 0 →
+        CEnvRepOn W L Γ ρ σ L.ps L.hnodup len Level.param sub (fun i => sup (i + 1)) →
+        CEnvRepOn W L Γ ρ (σ.push a) L.ps L.hnodup (len + 1) Level.param (sub.extend (.sort .zero)) sup := by
+  refine ⟨hctx, fun i => ?_, hρ.mono (Nat.le_succ k), hfm.extend _, fun sup h0 hσ =>
+    hσ.push_unused h0 ⟨.sort (.succ .zero), .sortDF⟩⟩
+  cases i using Fin.lastCases with
+  | last => exact .inl (by simp [LocalTele.letSubst, Subst.extend_last, Expr.subst])
+  | cast w =>
+    simp only [LocalTele.letSubst, Subst.extend_castSucc]
+    exact hsubEq w
+
+#print axioms rigidBinder_skip
+
 end Layered.Check
