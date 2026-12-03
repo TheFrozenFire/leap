@@ -6,23 +6,6 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::native_name;
-/// The persistent hash maps' entries, as the untyped words this module reads them by.
-unsafe fn phm_all(n: O, out: &mut Vec<(O, O)>) {
-    let mut entries = Vec::new();
-    super::phm::phm_all::<Any, Any>(unsafe { Ref::from_raw(n).cast() }, &mut entries);
-    out.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
-}
-unsafe fn phm_empty(n: O) -> bool {
-    super::phm::phm_empty::<Any, Any>(unsafe { Ref::from_raw(n).cast() })
-}
-unsafe fn phm_diff(old: Option<O>, new: O, eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
-    let mut changes = Vec::new();
-    super::phm::phm_diff::<Any, Any>(old.map(|o| unsafe { Ref::from_raw(o).cast() }), unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &mut changes, removed);
-    out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
-}
-unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, removable: &impl Fn(O) -> bool, limit: usize, changes: &mut usize) -> bool {
-    super::phm::phm_extension::<Any, Any>(unsafe { Ref::from_raw(old).cast() }, unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &|k| removable(k.raw()), limit, changes)
-}
 use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -36,6 +19,9 @@ use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::hash::{Hash, Hasher};
+use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+use lean_rt::view::{Array, Nat};
+use lean_rt::views::{self as lean, DiscrKeyView, DiscrTree, DiscrTrie, LiteralView, PhmNode, SimpOriginView, TreeImplView};
 
 type H<C> = MetaHost<C>;
 
@@ -159,74 +145,67 @@ pub struct Counts {
 }
 
 /// Lean's `BEq Origin`: declarations by name and direction, the others by key.
-fn origin_eq(a: O, b: O) -> bool {
-    unsafe {
-        if tag(a) != tag(b) {
-            return false;
-        }
-        if tag(a) == 0 {
-            return name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && *ctor_scalar(a, 1, 1) == *ctor_scalar(b, 1, 1);
-        }
-        name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0)))
+fn origin_eq(a: Ref<'_, lean::SimpOrigin>, b: Ref<'_, lean::SimpOrigin>) -> bool {
+    match (a.view(), b.view()) {
+        (SimpOriginView::Decl(x), SimpOriginView::Decl(y)) => x.decl_name().eq(y.decl_name()) && x.inv() == y.inv(),
+        (SimpOriginView::Fvar(x), SimpOriginView::Fvar(y)) => x.fvar_id().eq(y.fvar_id()),
+        (SimpOriginView::Stx(x), SimpOriginView::Stx(y)) => x.id().eq(y.id()),
+        (SimpOriginView::Other(x), SimpOriginView::Other(y)) => x.name().eq(y.name()),
+        _ => false,
     }
 }
 
 /// `DiscrTree.Key` equality.
-fn key_eq(a: O, b: O) -> bool {
-    unsafe {
-        if is_scalar(a) || is_scalar(b) {
-            return a == b;
-        }
-        if tag(a) != tag(b) {
-            return false;
-        }
-        match tag(a) {
-            2 => {
-                let (la, lb) = (ctor_get(a, 0), ctor_get(b, 0));
-                tag(la) == tag(lb) && lit_eq(ctor_get(la, 0), ctor_get(lb, 0))
-            }
-            3 | 4 => name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && nat_eq(ctor_get(a, 1), ctor_get(b, 1)),
-            _ => name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && nat_eq(ctor_get(a, 1), ctor_get(b, 1)) && nat_eq(ctor_get(a, 2), ctor_get(b, 2)),
-        }
+fn key_eq(a: Ref<'_, lean::DiscrKey>, b: Ref<'_, lean::DiscrKey>) -> bool {
+    use DiscrKeyView as K;
+    match (a.view(), b.view()) {
+        (K::Star, K::Star) | (K::Other, K::Other) | (K::Arrow, K::Arrow) => true,
+        (K::Lit(x), K::Lit(y)) => lit_eq(x.field0(), y.field0()),
+        (K::Fvar(x), K::Fvar(y)) => x.field0().eq(y.field0()) && x.field1().eq(y.field1()),
+        (K::Const(x), K::Const(y)) => x.field0().eq(y.field0()) && x.field1().eq(y.field1()),
+        (K::Proj(x), K::Proj(y)) => x.field0().eq(y.field0()) && x.field1().eq(y.field1()) && x.field2().eq(y.field2()),
+        _ => false,
+    }
+}
+
+fn lit_eq(a: Ref<'_, lean::Literal>, b: Ref<'_, lean::Literal>) -> bool {
+    match (a.view(), b.view()) {
+        (LiteralView::NatVal(x), LiteralView::NatVal(y)) => x.val().eq(y.val()),
+        (LiteralView::StrVal(x), LiteralView::StrVal(y)) => x.val().bytes() == y.val().bytes(),
+        _ => false,
     }
 }
 
 /// Borrowed discrimination-tree keys, with the same equality as the Lean-object comparison.
 #[derive(Clone, Copy)]
-struct TreeKey(O);
+struct TreeKey<'a>(Ref<'a, lean::DiscrKey>);
 
-impl PartialEq for TreeKey {
+impl PartialEq for TreeKey<'_> {
     fn eq(&self, other: &Self) -> bool { key_eq(self.0, other.0) }
 }
-impl Eq for TreeKey {}
-impl Hash for TreeKey {
+impl Eq for TreeKey<'_> {}
+impl Hash for TreeKey<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        unsafe {
-            let k = self.0;
-            is_scalar(k).hash(state);
-            if is_scalar(k) {
-                k.hash(state);
-                return;
+        use DiscrKeyView as K;
+        let nat = |n: Ref<'_, Nat>| n.to_machine::<u64>();
+        match self.0.view() {
+            K::Star => 0u8.hash(state),
+            K::Other => 1u8.hash(state),
+            K::Arrow => 5u8.hash(state),
+            K::Lit(x) => {
+                2u8.hash(state);
+                match x.field0().view() {
+                    LiteralView::NatVal(n) => nat(n.val()).hash(state),
+                    LiteralView::StrVal(t) => t.val().bytes().hash(state),
+                }
             }
-            tag(k).hash(state);
-            match tag(k) {
-                2 => {
-                    let literal = ctor_get(k, 0);
-                    tag(literal).hash(state);
-                    let value = ctor_get(literal, 0);
-                    let string = !is_scalar(value) && tag(value) == STRING;
-                    string.hash(state);
-                    if string { str_bytes(value).hash(state); } else { nat_value::<u64>(value).hash(state); }
-                }
-                3 | 4 => {
-                    NameKey(ctor_get(k, 0)).hash(state);
-                    nat_value::<u64>(ctor_get(k, 1)).hash(state);
-                }
-                _ => {
-                    NameKey(ctor_get(k, 0)).hash(state);
-                    nat_value::<u64>(ctor_get(k, 1)).hash(state);
-                    nat_value::<u64>(ctor_get(k, 2)).hash(state);
-                }
+            K::Fvar(x) => { 3u8.hash(state); lean_rt::name::hash(x.field0()).hash(state); nat(x.field1()).hash(state); }
+            K::Const(x) => { 4u8.hash(state); lean_rt::name::hash(x.field0()).hash(state); nat(x.field1()).hash(state); }
+            K::Proj(x) => {
+                6u8.hash(state);
+                lean_rt::name::hash(x.field0()).hash(state);
+                nat(x.field1()).hash(state);
+                nat(x.field2()).hash(state);
             }
         }
     }
@@ -234,92 +213,62 @@ impl Hash for TreeKey {
 
 /// A `Nat` object's value, when it fits the destination.
 fn nat_value<T: TryFrom<u64>>(o: O) -> Option<T> {
-    unsafe { Ref::from_raw(o).cast::<lean_rt::view::Nat>() }.to_machine()
-}
-
-fn nat_eq(a: O, b: O) -> bool {
-    let (a, b) = unsafe { (Ref::from_raw(a).cast::<lean_rt::view::Nat>(), Ref::from_raw(b).cast()) };
-    a.eq(b)
-}
-
-fn lit_eq(a: O, b: O) -> bool {
-    unsafe {
-        if !is_scalar(a) && tag(a) == STRING {
-            return !is_scalar(b) && tag(b) == STRING && str_bytes(a) == str_bytes(b);
-        }
-    }
-    nat_eq(a, b)
+    unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine()
 }
 
 /// The values a `DiscrTree` trie node `new` has that `old` lacks (by identity), children matched by key.
-unsafe fn trie_added(old: Option<O>, new: O, out: &mut Vec<O>) {
-    unsafe {
-        if old == Some(new) {
-            return;
-        }
-        let vs = ctor_get(new, 0);
-        let ovs = old.map(|o| ctor_get(o, 0));
-        if ovs != Some(vs) {
-            for i in 0..array_size(vs) {
-                let v = array_get(vs, i);
-                if !ovs.is_some_and(|ovs| (0..array_size(ovs)).any(|j| array_get(ovs, j) == v)) {
-                    out.push(v);
-                }
+fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<T>>, out: &mut Vec<Ref<'a, T>>) {
+    if old.is_some_and(|o| o.same(new)) {
+        return;
+    }
+    let vs = new.vs();
+    let ovs = old.map(|o| o.vs());
+    if !ovs.is_some_and(|o| o.same(vs)) {
+        for v in vs.iter() {
+            if !ovs.is_some_and(|ovs| ovs.iter().any(|w| w.same(v))) {
+                out.push(v);
             }
         }
-        let cs = ctor_get(new, 1);
-        if array_size(cs) == 0 { return; }
-        let mut old_children = FxHashMap::default();
-        if let Some(old) = old {
-            let ocs = ctor_get(old, 1);
-            for i in 0..array_size(ocs) {
-                let child = array_get(ocs, i);
-                old_children.entry(TreeKey(ctor_get(child, 0))).or_insert(ctor_get(child, 1));
-            }
+    }
+    let cs = new.children();
+    if cs.is_empty() { return; }
+    let mut old_children = FxHashMap::default();
+    if let Some(old) = old {
+        for child in old.children().iter() {
+            old_children.entry(TreeKey(child.fst())).or_insert(child.snd());
         }
-        for i in 0..array_size(cs) {
-            let c = array_get(cs, i);
-            let (k, t) = (ctor_get(c, 0), ctor_get(c, 1));
-            trie_added(old_children.get(&TreeKey(k)).copied(), t, out);
-        }
+    }
+    for c in cs.iter() {
+        trie_added(old_children.get(&TreeKey(c.fst())).copied(), c.snd(), out);
     }
 }
 
 /// The values a `DiscrTree` (its root map) has that `old` lacks.
-unsafe fn discr_added(old: Option<O>, new: O, out: &mut Vec<O>) {
-    unsafe {
-        let mut ch = Vec::new();
-        let mut removed = false;
-        phm_diff(old, new, &key_eq, &mut ch, &mut removed);
-        for (_, t, ot) in ch {
-            trie_added(ot, t, out);
-        }
+fn discr_added<'a, T>(old: Option<Ref<'a, DiscrTree<T>>>, new: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
+    let mut ch = Vec::new();
+    let mut removed = false;
+    phm_diff(old, new, &key_eq, &mut ch, &mut removed);
+    for (_, t, ot) in ch {
+        trie_added(ot, t, out);
     }
 }
 
-/// The keys of a `Std.TreeSet` (`Impl.inner size k v l r`, or `leaf`, a scalar).
-unsafe fn tree_keys(t: O, out: &mut Vec<O>) {
-    unsafe {
-        if is_scalar(t) {
-            return;
-        }
-        tree_keys(ctor_get(t, 3), out);
-        out.push(ctor_get(t, 1));
-        tree_keys(ctor_get(t, 4), out);
+/// The keys of a `Std.TreeSet`.
+fn tree_keys<'a, K, V>(t: Ref<'a, lean::TreeImpl<K, V>>, out: &mut Vec<Ref<'a, K>>) {
+    if let TreeImplView::Inner(x) = t.view() {
+        tree_keys(x.l(), out);
+        out.push(x.k());
+        tree_keys(x.r(), out);
     }
 }
 
-/// The entries of a `Std.HashMap` (`size`, `buckets` of `AssocList`s).
-unsafe fn hashmap_entries(m: O) -> Vec<(O, O)> {
+/// The entries of a `Std.HashMap`.
+fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> Vec<(Ref<'a, K>, Ref<'a, V>)> {
     let mut v = Vec::new();
-    unsafe {
-        let bs = ctor_get(m, 1);
-        for i in 0..array_size(bs) {
-            let mut l = array_get(bs, i);
-            while !is_scalar(l) {
-                v.push((ctor_get(l, 0), ctor_get(l, 1)));
-                l = ctor_get(l, 2);
-            }
+    for mut l in m.buckets().iter() {
+        while let lean::AssocListView::Cons(x) = l.view() {
+            v.push((x.key(), x.value()));
+            l = x.tail();
         }
     }
     v
@@ -349,32 +298,59 @@ fn ref_const<C: Core>(rt: &mut Rt<H<C>>, n: &str) -> R<env::State> {
 /// The built states of the extensions in the `IO.Ref (Std.HashMap Name ScopedEnvExtension)` constant `map`.
 fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)>> {
     let m = ref_const(rt, map)?;
+    // SAFETY: the constant holds a `Std.HashMap Name ScopedEnvExtension`.
+    let entries: Ref<'_, lean::HashMapRaw<lean::Name, Any>> = unsafe { Ref::from_raw(m.0).cast() };
     let mut v = Vec::new();
-    for (n, ext) in unsafe { hashmap_entries(m.0) } {
-        if let Some(s) = scoped_state(rt, ext, env)? {
-            v.push((n, s));
+    for (n, ext) in hashmap_entries(entries) {
+        if let Some(s) = scoped_state(rt, ext.raw(), env)? {
+            v.push((n.raw(), s));
         }
     }
     Ok(v)
 }
 
-/// The base whose persistent map at field `set` needs the fewest changes to reach `t`. A candidate must retain every
-/// key but those `t` erased (its set at field `erased`: `SimpTheorems.erase` and `Simprocs.erase` take an erased name
-/// out of the names they keep), and ties follow the registry order, unless the state itself matches.
-fn closest(bases: &[(O, env::State)], t: O, set: usize, erased: usize, eq: &impl Fn(O, O) -> bool) -> Option<usize> {
-    if let Some(i) = bases.iter().position(|(_, b)| b.0 == t) {
+/// A set Lean builds from an extension's state: its names and erased names, keyed by `K`.
+trait ErasingSet: Sized {
+    type K;
+    fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
+    fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
+    fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool;
+}
+
+/// `SimpTheorems`: `lemmaNames` and `erased`, by origin.
+impl ErasingSet for lean::MetaSimpTheorems {
+    type K = lean::SimpOrigin;
+    fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.lemma_names() }
+    fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
+    fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { origin_eq(a, b) }
+}
+
+/// `Simprocs`: `simprocNames` and `erased`, by name.
+impl ErasingSet for lean::MetaSimpSimprocs {
+    type K = lean::Name;
+    fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.simproc_names() }
+    fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
+    fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { a.eq(b) }
+}
+
+/// The base whose names need the fewest changes to reach `t`'s. A candidate must retain every name but those `t`
+/// erased (`SimpTheorems.erase` and `Simprocs.erase` take an erased name out of the names they keep), and ties follow
+/// the registry order, unless the state itself matches.
+fn closest<S: ErasingSet>(bases: &[(O, env::State)], t: Ref<'_, S>) -> Option<usize> {
+    if let Some(i) = bases.iter().position(|(_, b)| b.0 == t.raw()) {
         return Some(i);
     }
     let mut gone = Vec::new();
-    unsafe { phm_all(ctor_get(t, erased), &mut gone) };
-    let removable = |k: O| gone.iter().any(|&(g, _)| eq(g, k));
+    phm_all(S::erased(t), &mut gone);
+    let removable = |k: Ref<'_, S::K>| gone.iter().any(|&(g, _)| S::key_eq(g, k));
     let mut best = None;
     let mut limit = usize::MAX;
-    let target = unsafe { ctor_get(t, set) };
+    let target = S::names(t);
     for (i, (_, base)) in bases.iter().enumerate() {
-        let map = unsafe { ctor_get(base.0, set) };
+        // SAFETY: the bases are states of the same extension type as `t`.
+        let base: Ref<'_, S> = unsafe { Ref::from_raw(base.0).cast() };
         let mut changes = 0;
-        if !unsafe { phm_extension(map, target, eq, &removable, limit, &mut changes) } { continue; }
+        if !phm_extension(S::names(base), target, &S::key_eq, &removable, limit, &mut changes) { continue; }
         if changes == 0 { return Some(i); }
         best = Some(i);
         limit = changes;
@@ -407,14 +383,16 @@ enum MappedThm {
     Term { proof: env::State, post: bool, key: Name, prio: u32 },
 }
 
-/// Lean `Simp.Origin`s by key (references held).
-struct HeldOrigins(Vec<(Name, O)>);
+/// Lean `Simp.Origin`s by key.
+struct HeldOrigins(Vec<(Name, Obj<lean::SimpOrigin>)>);
 
-impl Drop for HeldOrigins {
-    fn drop(&mut self) {
-        for &(_, o) in &self.0 {
-            dec(o);
-        }
+/// `Origin.key`'s name: a declaration's, a hypothesis's, a term's or another origin's.
+fn origin_key(o: Ref<'_, lean::SimpOrigin>) -> Ref<'_, lean::Name> {
+    match o.view() {
+        SimpOriginView::Decl(x) => x.decl_name(),
+        SimpOriginView::Fvar(x) => x.fvar_id(),
+        SimpOriginView::Stx(x) => x.id(),
+        SimpOriginView::Other(x) => x.name(),
     }
 }
 
@@ -535,33 +513,24 @@ fn closure_of<C: Core>(rt: &Rt<H<C>>, c: O, fixed: usize) -> Option<String> {
 }
 
 /// Lean's `DiscrTree.Key` as the native one.
-fn native_key<C: Core>(rt: &mut Rt<H<C>>, k: O) -> Result<Key, String> {
-    unsafe {
-        if is_scalar(k) {
-            return Ok(match unbx(k) {
-                0 => Key::Star,
-                1 => Key::Other,
-                _ => Key::Arrow,
-            });
-        }
-        let n = |o: O| nat_value(o).ok_or("key arity".to_string());
-        Ok(match tag(k) {
-            2 => {
-                let l = ctor_get(k, 0);
-                if tag(l) == 1 {
-                    Key::string(&mut rt.elab().m.st().names, str_ref(ctor_get(l, 0)))
-                } else {
-                    match nat_value(ctor_get(l, 0)) {
-                        Some(v) => Key::Lit(v),
-                        None => return unmapped("a key literal beyond u64"),
-                    }
-                }
-            }
-            3 => return unmapped("a key of a free variable"),
-            4 => Key::Const(native_name(&mut rt.host, ctor_get(k, 0)), n(ctor_get(k, 1))?),
-            _ => Key::Proj(native_name(&mut rt.host, ctor_get(k, 0)), n(ctor_get(k, 1))?, n(ctor_get(k, 2))?),
-        })
-    }
+fn native_key<C: Core>(rt: &mut Rt<H<C>>, k: Ref<'_, lean::DiscrKey>) -> Result<Key, String> {
+    use DiscrKeyView as K;
+    let n = |o: Ref<'_, Nat>| o.to_machine().ok_or("key arity".to_string());
+    Ok(match k.view() {
+        K::Star => Key::Star,
+        K::Other => Key::Other,
+        K::Arrow => Key::Arrow,
+        K::Lit(x) => match x.field0().view() {
+            LiteralView::StrVal(t) => Key::string(&mut rt.elab().m.st().names, t.val().as_str()),
+            LiteralView::NatVal(v) => match v.val().to_machine() {
+                Some(v) => Key::Lit(v),
+                None => return unmapped("a key literal beyond u64"),
+            },
+        },
+        K::Fvar(_) => return unmapped("a key of a free variable"),
+        K::Const(x) => Key::Const(native_name_ref(&mut rt.host, x.field0()), n(x.field1())?),
+        K::Proj(x) => Key::Proj(native_name_ref(&mut rt.host, x.field0()), n(x.field1())?, n(x.field2())?),
+    })
 }
 
 /// The simprocs a native simp runs itself instead of calling Lean's back: `reduceIte` and `reduceDIte` (which
@@ -593,17 +562,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     ctx.discharge_depth = unsafe { *(ctor_scalar(lctx_ctx, 10, 4) as *const u32) };
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
-    let thms = unsafe { ctor_get(lctx_ctx, 6) };
+    // SAFETY: `Simp.Context.simpTheorems`, a `SimpTheoremsArray`.
+    let thms: Ref<'_, Array<lean::MetaSimpTheorems>> = unsafe { Ref::from_raw(ctor_get(lctx_ctx, 6)).cast() };
     let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
-    for i in 0..unsafe { array_size(thms) } {
-        let t = unsafe { array_get(thms, i) };
-        // `SimpTheorems`: `lemmaNames` and `erased`.
-        let base = closest(&simp_bases, t, 2, 4, &origin_eq);
-        let b = base.map(|j| simp_bases[j].1.0);
-        if let Some(j) = base {
+    for (i, t) in thms.iter().enumerate() {
+        let base = closest(&simp_bases, t);
+        // SAFETY: a base of the simp extensions is a `SimpTheorems`.
+        let b: Option<Ref<'_, lean::MetaSimpTheorems>> = base.map(|j| unsafe { Ref::from_raw(simp_bases[j].1.0).cast() });
+        if let (Some(j), Some(state)) = (base, b) {
             let n = native_name(&mut rt.host, simp_bases[j].0);
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
             if rt.elab().m.simp_set(n).is_some() {
@@ -614,77 +583,66 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
                 ctx.sets.push(n);
                 // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
                 rt.elab().add_set_state(&mut ctx, n);
-            } else if !unsafe { phm_empty(ctor_get(simp_bases[j].1.0, 2)) && phm_empty(ctor_get(simp_bases[j].1.0, 3)) } {
+            } else if !(phm_empty(state.lemma_names()) && phm_empty(state.to_unfold())) {
                 return Err(format!("simp set {} with no native index", rt.elab().m.st_ref().names.display(n)));
             }
         }
         let mut added = Vec::new();
-        unsafe {
-            discr_added(b.map(|b| ctor_get(b, 0)), ctor_get(t, 0), &mut added);
-            discr_added(b.map(|b| ctor_get(b, 1)), ctor_get(t, 1), &mut added);
-        }
+        discr_added(b.map(|b| b.pre()), t.pre(), &mut added);
+        discr_added(b.map(|b| b.post()), t.post(), &mut added);
         if !added.is_empty() && i > 0 {
             return unmapped("theorems added to a later simp set");
         }
         for th in added {
-            let (prio, post, origin, lps, proof) = unsafe { (ctor_get(th, 3), *ctor_scalar(th, 5, 0) != 0, ctor_get(th, 4), ctor_get(th, 1), ctor_get(th, 2)) };
-            let Some(prio) = nat_value(prio) else {
+            let (post, origin, lps, proof) = (th.post(), th.origin(), th.level_params(), th.proof());
+            let Some(prio) = th.priority().to_machine() else {
                 return unmapped("a theorem priority beyond u32");
             };
-            if unsafe { tag(origin) } == 0 {
-                let n = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
-                let inv = unsafe { *ctor_scalar(origin, 1, 1) != 0 };
-                let exact_const = unsafe { tag(proof) } == EXPR_CONST
-                    && native_name(&mut rt.host, unsafe { ctor_get(proof, 0) }) == n;
-                if exact_const {
-                    if decls.insert((n, inv, post)) {
-                        entries.push(MappedThm::Decl((n, inv, post, prio)));
+            let keys = |rt: &mut Rt<H<C>>| th.keys().iter().map(|k| native_key(rt, k)).collect::<Result<Vec<_>, _>>();
+            // A proof that is a constant (not a host handle): its name.
+            let proof_const = (proof.erase().obj_tag() == EXPR_CONST as usize && !proof.is_external())
+                .then(|| proof.erase().field(0).downcast::<lean::Name>().expect("a constant's name"));
+            match origin.view() {
+                SimpOriginView::Decl(d) => {
+                    let n = native_name_ref(&mut rt.host, d.decl_name());
+                    let inv = d.inv() != 0;
+                    let constant = proof_const.map(|c| native_name_ref(&mut rt.host, c));
+                    if constant == Some(n) {
+                        if decls.insert((n, inv, post)) {
+                            entries.push(MappedThm::Decl((n, inv, post, prio)));
+                        }
+                    } else if let Some(aux) = constant {
+                        let keys = keys(rt)?;
+                        let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
+                        let proof = crate::elab::simp::LocalProof::Const(aux);
+                        entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm: th.perm(), rfl: th.rfl(), backward_rfl: false, origin, keys, prio }));
+                    } else {
+                        let keys = keys(rt)?;
+                        let levels = lps.iter().map(|l| native_name_ref(&mut rt.host, l)).collect();
+                        entries.push(MappedThm::Stored { proof: env::State::retain(proof.raw()), levels, post, perm: th.perm(), rfl: th.rfl(),
+                            backward_rfl: th.backward_rfl(), name: n, inv, keys, prio });
                     }
-                } else if unsafe { tag(proof) } == EXPR_CONST {
-                    let aux = native_name(&mut rt.host, unsafe { ctor_get(proof, 0) });
-                    let ks = unsafe { ctor_get(th, 0) };
-                    let mut keys = Vec::new();
-                    for j in 0..unsafe { array_size(ks) } {
-                        keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
-                    }
-                    let (perm, rfl) = unsafe { (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0) };
-                    let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
-                    let proof = crate::elab::simp::LocalProof::Const(aux);
-                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, backward_rfl: false, origin, keys, prio }));
-                } else {
-                    let ks = unsafe { ctor_get(th, 0) };
-                    let mut keys = Vec::new();
-                    for j in 0..unsafe { array_size(ks) } {
-                        keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
-                    }
-                    let levels = (0..unsafe { array_size(lps) })
-                        .map(|j| native_name(&mut rt.host, unsafe { array_get(lps, j) })).collect();
-                    let (perm, rfl, backward_rfl) = unsafe {
-                        (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0, *ctor_scalar(th, 5, 3) != 0)
-                    };
-                    entries.push(MappedThm::Stored { proof: env::State::retain(proof), levels, post, perm, rfl,
-                        backward_rfl, name: n, inv, keys, prio });
                 }
-            } else {
-                if unsafe { array_size(lps) } > 0 {
-                    return unmapped("a theorem term with universe parameters");
-                }
-                let key = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
-                entries.push(MappedThm::Term { proof: env::State::retain(proof), post, key, prio });
-                if !term_origins.0.iter().any(|&(k, _)| k == key) {
-                    inc(origin);
-                    term_origins.0.push((key, origin));
+                _ => {
+                    if !lps.is_empty() {
+                        return unmapped("a theorem term with universe parameters");
+                    }
+                    let key = native_name_ref(&mut rt.host, origin_key(origin));
+                    entries.push(MappedThm::Term { proof: env::State::retain(proof.raw()), post, key, prio });
+                    if !term_origins.0.iter().any(|(k, _)| *k == key) {
+                        term_origins.0.push((key, origin.to_owned()));
+                    }
                 }
             }
         }
         let mut erased = Vec::new();
         let mut removed = false;
-        unsafe { phm_diff(b.map(|b| ctor_get(b, 4)), ctor_get(t, 4), &origin_eq, &mut erased, &mut removed) };
+        phm_diff(b.map(|b| b.erased()), t.erased(), &origin_eq, &mut erased, &mut removed);
         for (o, _, _) in erased {
             // `Origin.key`: a declaration with its direction, a hypothesis or term by its name.
-            let n = native_name(&mut rt.host, unsafe { ctor_get(o, 0) });
-            if unsafe { tag(o) } == 0 {
-                erased_ids.push(crate::elab::simp_stats::OriginId::Decl(n, unsafe { *ctor_scalar(o, 1, 1) != 0 }));
+            let n = native_name_ref(&mut rt.host, origin_key(o));
+            if let SimpOriginView::Decl(d) = o.view() {
+                erased_ids.push(crate::elab::simp_stats::OriginId::Decl(n, d.inv() != 0));
                 // `SimpTheorems.eraseCore` takes an erased declaration out of `toUnfold` too.
                 ctx.unfold.remove(&n);
             } else {
@@ -693,15 +651,15 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         }
         let mut unfold = Vec::new();
         let mut removed = false;
-        unsafe { phm_diff(b.map(|b| ctor_get(b, 3)), ctor_get(t, 3), &|x, y| name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut unfold, &mut removed) };
+        phm_diff(b.map(|b| b.to_unfold()), t.to_unfold(), &|x: Ref<'_, lean::Name>, y| x.eq(y), &mut unfold, &mut removed);
         // `addLetDeclToUnfold` puts a `let` variable's name among the declarations (`isLetDeclToUnfold`).
         for (n, _, _) in unfold {
-            match rt.host.hs.fvar_of.get(&NameKey(n)) {
+            match rt.host.hs.fvar_of.get(&NameKey(n.raw())) {
                 Some(&id) => {
                     ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 }
                 None => {
-                    let n = native_name(&mut rt.host, n);
+                    let n = native_name_ref(&mut rt.host, n);
                     ctx.unfold.insert(n);
                 }
             }
@@ -709,9 +667,12 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     }
     // The caller's `zetaDeltaSet` and the let variables unfolded when it prepared the context.
     let mut zd = Vec::new();
-    unsafe { tree_keys(ctor_get(lctx_ctx, 2), &mut zd) };
+    // SAFETY: `Simp.Context.zetaDeltaSet` and `initUsedZetaDelta`, `FVarIdSet`s.
+    let (zeta_delta, init_used): (Ref<'_, lean::TreeImpl<lean::Name, Any>>, Ref<'_, lean::TreeImpl<lean::Name, Any>>) =
+        unsafe { (Ref::from_raw(ctor_get(lctx_ctx, 2)).cast(), Ref::from_raw(ctor_get(lctx_ctx, 3)).cast()) };
+    tree_keys(zeta_delta, &mut zd);
     for x in zd {
-        match rt.host.hs.fvar_of.get(&NameKey(x)) {
+        match rt.host.hs.fvar_of.get(&NameKey(x.raw())) {
             Some(&id) => {
                 ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 ctx.index_zeta_set.insert(id);
@@ -721,8 +682,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         }
     }
     let mut used = Vec::new();
-    unsafe { tree_keys(ctor_get(lctx_ctx, 3), &mut used) };
-    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey(x)).copied()));
+    tree_keys(init_used, &mut used);
+    ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey(x.raw())).copied()));
     ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
@@ -743,8 +704,9 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
 fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env: O) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env).map_err(tr)?;
-    for i in 0..unsafe { array_size(simprocs) } {
-        let sp = unsafe { array_get(simprocs, i) };
+    // SAFETY: the methods' simprocs, a `SimprocsArray`.
+    let simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>> = unsafe { Ref::from_raw(simprocs).cast() };
+    for sp in simprocs.iter() {
         let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);
     }
@@ -752,24 +714,23 @@ fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env
 }
 
 /// `simprocs_of` of `sp` (borrowed), cached per its trees and its default-set interpretation under `sp_bases`.
-fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::State)]) -> Result<Rc<SimprocsOf>, String> {
+fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(O, env::State)]) -> Result<Rc<SimprocsOf>, String> {
     // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent one can be
     // reclaimed with its environment, so it is converted on each call.
-    let cached = unsafe { ref_count(sp) != 0 };
+    let cached = !sp.is_persistent();
     // Equal wrappers share their immutable trees. The source reference keeps those trees alive; the default-set
     // interpretation is recomputed under the current environment's registry.
     let default = default_simprocs(sp, sp_bases);
-    let key = (std::array::from_fn(|i| unsafe { ctor_get(sp, i) as usize }), default);
+    let key = ([sp.pre().addr(), sp.post().addr(), sp.simproc_names().addr(), sp.erased().addr()], default);
     if cached && let Some((_, s)) = rt.host.simprocs_cache.get(&key) {
         return Ok(s.clone());
     }
     let s = Rc::new(simprocs_of(rt, sp, default)?);
     if cached {
-        inc(sp);
         if rt.host.simprocs_cache.len() >= 256 {
             clear_simprocs_cache(rt);
         }
-        rt.host.simprocs_cache.insert(key, (sp, s.clone()));
+        rt.host.simprocs_cache.insert(key, (sp.to_owned().into_raw(), s.clone()));
     }
     Ok(s)
 }
@@ -786,43 +747,34 @@ pub struct SimprocsOf {
 }
 
 /// Whether `sp` extends the default set in this environment's extension registry.
-fn default_simprocs(sp: O, sp_bases: &[(O, env::State)]) -> bool {
-    let default_n = lean_rt::images::mk_name("simprocAttr");
-    // `Simprocs`: `simprocNames` and `erased`.
-    let base = closest(sp_bases, sp, 2, 3, &|x, y| unsafe { name_eq(Ref::from_raw(x), Ref::from_raw(y)) });
-    let default = base.is_some_and(|j| unsafe { name_eq(Ref::from_raw(sp_bases[j].0), Ref::from_raw(default_n)) });
-    dec(default_n);
-    default
+fn default_simprocs(sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(O, env::State)]) -> bool {
+    let default_n = Obj::<lean::Name>::of_str("simprocAttr");
+    // SAFETY: the bases' keys are the extensions' names.
+    closest(sp_bases, sp).is_some_and(|j| unsafe { Ref::from_raw(sp_bases[j].0).cast::<lean::Name>() }.eq(default_n.borrow()))
 }
 
 /// The `Simprocs` `sp` (borrowed) for a native run.
-fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool) -> Result<SimprocsOf, String> {
+fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, default: bool) -> Result<SimprocsOf, String> {
     let mut erased = Vec::new();
-    unsafe { phm_all(ctor_get(sp, 3), &mut erased) };
-    let erased: Vec<Name> = erased.into_iter().map(|(n, _)| native_name(&mut rt.host, n)).collect();
+    phm_all(sp.erased(), &mut erased);
+    let erased: Vec<Name> = erased.into_iter().map(|(n, _)| native_name_ref(&mut rt.host, n)).collect();
     let mut entries = Vec::new();
-    unsafe {
-        trie_entries(ctor_get(sp, 0), &mut entries);
-        trie_entries(ctor_get(sp, 1), &mut entries);
-    }
+    trie_entries(sp.pre(), &mut entries);
+    trie_entries(sp.post(), &mut entries);
     let (mut natives, mut procs) = (Vec::new(), Vec::new());
     for e in entries {
-        let (ole, proc_) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
-        let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
+        let (ole, proc_) = (e.to_simproc_o_lean_entry(), e.proc());
+        let name = native_name_ref(&mut rt.host, ole.decl_name());
         let display = rt.elab().m.st_ref().names.display(name);
-        let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
+        let post = ole.post();
         let native = native_simproc(&display);
         if native {
             natives.push((name, post));
         }
-        let ks = unsafe { ctor_get(ole, 1) };
-        let mut keys = Vec::new();
-        for j in 0..unsafe { array_size(ks) } {
-            keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
-        }
-        let (dsimp, f) = unsafe { (tag(proc_) == 1, ctor_get(proc_, 0)) };
-        inc(f);
-        let h = Rc::new(LeanFn { f });
+        let keys = ole.keys().iter().map(|k| native_key(rt, k)).collect::<Result<Vec<_>, _>>()?;
+        // `Simproc` (constructor 0) or `DSimproc` (1), each of one field.
+        let (dsimp, f) = (proc_.obj_tag() == 1, proc_.field(0).to_owned());
+        let h = Rc::new(LeanFn { f: f.into_raw() });
         procs.push(LeanSimproc { name, post, dsimp, native, keys, h });
     }
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
@@ -861,21 +813,13 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
 }
 
 /// The entries of every node of a `DiscrTree` (its root map).
-unsafe fn trie_entries(root: O, out: &mut Vec<O>) {
-    unsafe {
-        let mut ts = Vec::new();
-        phm_all(root, &mut ts);
-        let mut stack: Vec<O> = ts.into_iter().map(|(_, t)| t).collect();
-        while let Some(t) = stack.pop() {
-            let vs = ctor_get(t, 0);
-            for i in 0..array_size(vs) {
-                out.push(array_get(vs, i));
-            }
-            let cs = ctor_get(t, 1);
-            for i in 0..array_size(cs) {
-                stack.push(ctor_get(array_get(cs, i), 1));
-            }
-        }
+fn trie_entries<'a, T>(root: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
+    let mut ts = Vec::new();
+    phm_all(root, &mut ts);
+    let mut stack: Vec<Ref<'a, DiscrTrie<T>>> = ts.into_iter().map(|(_, t)| t).collect();
+    while let Some(t) = stack.pop() {
+        out.extend(t.vs().iter());
+        stack.extend(t.children().iter().map(|c| c.snd()));
     }
 }
 
@@ -1005,42 +949,20 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 /// A native origin as Lean's `Simp.Origin` (owned): a theorem term's origin as Lean gave it.
-fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, O)], o: &crate::elab::simp_stats::Origin) -> O {
+fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, Obj<lean::SimpOrigin>)], o: &crate::elab::simp_stats::Origin) -> O {
     use crate::elab::simp_stats::Origin;
-    unsafe {
-        match *o {
-            Origin::Decl { name, post, inv } => {
-                let n = super::syntax::lean_name(&mut rt.host, name);
-                inc(n);
-                let c = alloc_ctor(0, 1, 2);
-                ctor_set(c, 0, n);
-                *ctor_scalar(c, 1, 0) = post as u8;
-                *ctor_scalar(c, 1, 1) = inv as u8;
-                c
-            }
-            Origin::Fvar(x) => {
-                let n = super::handles::fvar_name(&mut rt.host, x).into_raw();
-                let c = alloc_ctor(1, 1, 0);
-                ctor_set(c, 0, n);
-                c
-            }
-            Origin::Other(k) | Origin::Stx { id: k, .. } => match term_origins.iter().find(|&&(t, _)| t == k) {
-                Some(&(_, lo)) => {
-                    inc(lo);
-                    lo
-                }
-                None => {
-                    let n = super::syntax::lean_name(&mut rt.host, k);
-                    inc(n);
-                    if let Origin::Stx { ref stx, .. } = *o {
-                        super::syntax::mk(2, &[n, super::syntax::to_lean(&mut rt.host, stx)])
-                    } else {
-                        super::syntax::mk(3, &[n])
-                    }
-                }
+    let name = |rt: &mut Rt<H<C>>, n| super::syntax::lean_name_owned(&mut rt.host, n);
+    match *o {
+        Origin::Decl { name: n, post, inv } => Obj::<lean::SimpOrigin>::decl(name(rt, n), post as u8, inv as u8),
+        Origin::Fvar(x) => Obj::<lean::SimpOrigin>::fvar(super::handles::fvar_name(&mut rt.host, x)),
+        Origin::Other(k) | Origin::Stx { id: k, .. } => match term_origins.iter().find(|(t, _)| *t == k) {
+            Some((_, lo)) => lo.clone(),
+            None => match *o {
+                Origin::Stx { ref stx, .. } => Obj::<lean::SimpOrigin>::stx(name(rt, k), super::syntax::to_lean_owned(&mut rt.host, stx)),
+                _ => Obj::<lean::SimpOrigin>::other(name(rt, k)),
             },
-        }
-    }
+        },
+    }.into_raw()
 }
 
 impl<C: Core> crate::elab::Elab<C> {
@@ -1598,10 +1520,10 @@ impl<C: Core> Elab<C> {
                 dec(ex);
                 return Ok(Err(crate::meta::Ex::error(msg)));
             }
-            let simprocs = unsafe { ctor_get(ex, 0) };
+            // SAFETY: the `Except`'s value, a `SimprocsArray`.
+            let simprocs: Ref<'_, Array<lean::MetaSimpSimprocs>> = unsafe { Ref::from_raw(ctor_get(ex, 0)).cast() };
             let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?;
-            for i in 0..unsafe { array_size(simprocs) } {
-                let sp = unsafe { array_get(simprocs, i) };
+            for sp in simprocs.iter() {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
                     Err(m) => {
@@ -1631,8 +1553,10 @@ impl<C: Core> Elab<C> {
         let r = (|| -> R<crate::meta::R<bool>> {
             for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
                 let m = ref_const(rt, map)?;
-                for (k, _) in unsafe { hashmap_entries(m.0) } {
-                    if native_name(&mut rt.host, k) == n {
+                // SAFETY: the constant holds a `Std.HashMap Name ScopedEnvExtension`.
+                let entries: Ref<'_, lean::HashMapRaw<lean::Name, Any>> = unsafe { Ref::from_raw(m.0).cast() };
+                for (k, _) in hashmap_entries(entries) {
+                    if native_name_ref(&mut rt.host, k) == n {
                         return Ok(Ok(true));
                     }
                 }
@@ -1898,71 +1822,59 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
 
-    /// A persistent map node of `keys`, each to its key plus ten.
-    fn node(keys: &[usize]) -> O {
-        unsafe {
-            let ks = lean_rt::prims::array::mk_array(&keys.iter().map(|&k| bx(k)).collect::<Vec<_>>());
-            let vs = lean_rt::prims::array::mk_array(&keys.iter().map(|&k| bx(k + 10)).collect::<Vec<_>>());
-            let root = alloc_ctor(1, 2, 0);
-            ctor_set(root, 0, ks);
-            ctor_set(root, 1, vs);
-            root
-        }
+    type Simprocs = lean::MetaSimpSimprocs;
+
+    /// A persistent map node of the names `k{key}` of `keys`.
+    fn node(keys: &[usize]) -> Obj<PhmNode<lean::Name, Any>> {
+        let names = keys.iter().map(|k| Obj::<lean::Name>::of_str(&format!("k{k}"))).collect::<Vec<_>>();
+        Obj::collision(Obj::array_of(names.into_iter()), Obj::array_of(keys.iter().map(|&k| Obj::scalar(k + 10))))
     }
 
-    /// A state whose names (field 2) are `keys` and whose erased names (field 3) are `erased`.
-    fn erasing(keys: &[usize], erased: &[usize]) -> O {
-        unsafe {
-            let state = alloc_ctor(0, 4, 0);
-            ctor_set(state, 0, bx(0));
-            ctor_set(state, 1, bx(0));
-            ctor_set(state, 2, node(keys));
-            ctor_set(state, 3, node(erased));
-            state
-        }
+    /// A `Simprocs` whose names are `keys` and whose erased names are `erased`.
+    fn erasing(keys: &[usize], erased: &[usize]) -> Obj<Simprocs> {
+        let empty = || Obj::<DiscrTree<lean::MetaSimpSimprocEntry>>::collision(Obj::<Array<_>>::empty(), Obj::<Array<_>>::empty());
+        Obj::<Simprocs>::new(empty(), empty(), node(keys), node(erased))
     }
 
-    fn state(keys: &[usize]) -> O { erasing(keys, &[]) }
+    fn state(keys: &[usize]) -> Obj<Simprocs> { erasing(keys, &[]) }
+
+    fn base(key: O, s: &Obj<Simprocs>) -> (O, env::State) { (key, env::State::retain(s.borrow().raw())) }
 
     #[test]
     fn shared_simp_state_takes_precedence_over_an_earlier_equal_map() {
         let (a, b, t) = (state(&[1]), state(&[1]), state(&[1]));
-        let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(b))];
-        assert_eq!(closest(&bases, b, 2, 3, &|x, y| x == y), Some(1));
-        assert_eq!(closest(&bases, t, 2, 3, &|x, y| x == y), Some(0));
-        for o in [a, b, t] { dec(o); }
+        let bases = [base(bx(0), &a), base(bx(1), &b)];
+        assert_eq!(closest(&bases, b.borrow()), Some(1));
+        assert_eq!(closest(&bases, t.borrow()), Some(0));
     }
 
     #[test]
     fn simp_base_may_lack_the_keys_the_set_erased() {
         // `erase` takes a name out of the set's names: the base it was erased from still qualifies.
-        let (base, small) = (state(&[1, 2, 4, 6]), state(&[1]));
-        let bases = [(bx(0), env::State::retain(small)), (bx(1), env::State::retain(base))];
+        let (full, small) = (state(&[1, 2, 4, 6]), state(&[1]));
+        let bases = [base(bx(0), &small), base(bx(1), &full)];
         let t = erasing(&[1, 4, 5, 6], &[2]);
-        assert_eq!(closest(&bases, t, 2, 3, &|x, y| x == y), Some(1));
+        assert_eq!(closest(&bases, t.borrow()), Some(1));
         let kept = state(&[1, 4, 5, 6]);
-        assert_eq!(closest(&bases, kept, 2, 3, &|x, y| x == y), Some(0));
-        for o in [base, small, t, kept] { dec(o); }
+        assert_eq!(closest(&bases, kept.borrow()), Some(0));
     }
 
     #[test]
     fn simp_base_minimizes_additions_and_rejects_removed_keys() {
         let (a, b, c, t) = (state(&[1]), state(&[1, 2]), state(&[9]), state(&[1, 2, 3]));
-        let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(c)), (bx(2), env::State::retain(b))];
-        assert_eq!(closest(&bases, t, 2, 3, &|x, y| x == y), Some(2));
-        assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, 3, &|x, y| x == y), None);
-        for o in [a, b, c, t] { dec(o); }
+        let bases = [base(bx(0), &a), base(bx(1), &c), base(bx(2), &b)];
+        assert_eq!(closest(&bases, t.borrow()), Some(2));
+        assert_eq!(closest(&[base(bx(0), &c)], t.borrow()), None);
     }
 
     #[test]
     fn equal_simproc_tables_can_have_different_default_interpretations() {
         let default = state(&[1]);
-        let alias = unsafe { copy_ctor(default) };
-        let names = [lean_rt::images::mk_name("simprocAttr"), lean_rt::images::mk_name("custom_proc")];
-        let bases = [(names[0], env::State::retain(default)), (names[1], env::State::retain(alias))];
-        assert!(default_simprocs(default, &bases));
-        assert!(!default_simprocs(alias, &bases));
-        for o in [default, alias, names[0], names[1]] { dec(o); }
+        let alias = default.borrow().copy_ctor();
+        let names = [Obj::<lean::Name>::of_str("simprocAttr"), Obj::<lean::Name>::of_str("custom_proc")];
+        let bases = [base(names[0].borrow().raw(), &default), base(names[1].borrow().raw(), &alias)];
+        assert!(default_simprocs(default.borrow(), &bases));
+        assert!(!default_simprocs(alias.borrow(), &bases));
     }
 
     #[test]
@@ -2000,48 +1912,32 @@ mod tests {
         assert!(s.indexes.get().is_some());
     }
 
-    fn key(name: &str) -> O {
-        unsafe {
-            let key = alloc_ctor(4, 2, 0);
-            ctor_set(key, 0, lean_rt::images::mk_name(name));
-            ctor_set(key, 1, bx(0));
-            key
-        }
+    fn key(name: &str) -> Obj<lean::DiscrKey> {
+        Obj::<lean::DiscrKey>::const_(Obj::of_str(name), Obj::small(0))
     }
-    fn trie(values: &[O], children: &[O]) -> O {
-        unsafe {
-            let trie = alloc_ctor(0, 2, 0);
-            ctor_set(trie, 0, lean_rt::prims::array::mk_array(values));
-            ctor_set(trie, 1, lean_rt::prims::array::mk_array(children));
-            trie
-        }
+    fn trie(values: &[usize], children: Vec<Obj<lean_rt::view::Prod<lean::DiscrKey, DiscrTrie<Nat>>>>) -> Obj<DiscrTrie<Nat>> {
+        Obj::<DiscrTrie<Nat>>::new(Obj::array_of(values.iter().map(|&v| Obj::small(v))), Obj::array_of(children.into_iter()))
     }
-    fn child(key: O, trie: O) -> O {
-        unsafe {
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, key);
-            ctor_set(pair, 1, trie);
-            pair
-        }
+    fn child(key: Obj<lean::DiscrKey>, trie: Obj<DiscrTrie<Nat>>) -> Obj<lean_rt::view::Prod<lean::DiscrKey, DiscrTrie<Nat>>> {
+        Obj::pair(key, trie)
     }
 
     #[test]
     fn trie_diff_matches_structural_keys_and_keeps_the_first_match() {
-        let old = trie(&[], &[
-            child(key("Example.a"), trie(&[bx(10)], &[])),
-            child(key("Example.b"), trie(&[bx(20)], &[])),
-            child(key("Example.a"), trie(&[bx(30)], &[])),
+        let old = trie(&[], vec![
+            child(key("Example.a"), trie(&[10], vec![])),
+            child(key("Example.b"), trie(&[20], vec![])),
+            child(key("Example.a"), trie(&[30], vec![])),
         ]);
-        let new = trie(&[], &[
-            child(key("Example.b"), trie(&[bx(20), bx(21)], &[])),
-            child(key("Example.a"), trie(&[bx(30)], &[])),
-            child(key("Example.c"), trie(&[bx(40)], &[])),
+        let shared = trie(&[30], vec![]);
+        let new = trie(&[], vec![
+            child(key("Example.b"), trie(&[20, 21], vec![])),
+            child(key("Example.a"), shared),
+            child(key("Example.c"), trie(&[40], vec![])),
         ]);
         let mut added = Vec::new();
-        unsafe { trie_added(Some(old), new, &mut added); }
-        assert_eq!(added, [bx(21), bx(30), bx(40)]);
-        dec(old);
-        dec(new);
+        trie_added(Some(old.borrow()), new.borrow(), &mut added);
+        assert_eq!(added.iter().map(|v| v.small()).collect::<Vec<_>>(), [Some(21), Some(30), Some(40)]);
     }
 
 }
