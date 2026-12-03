@@ -592,11 +592,12 @@ macro_rules! entered_try {
 }
 
 fn sync_context<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<()> {
+    // SAFETY: the `Meta.Context` Lean code passed, borrowed for the call.
+    let mctx = unsafe { Ref::from_raw(meta_ctx).cast::<lean::MetaContext>() };
     // The metavariable context first: the local context's types mention its metavariables.
-    let st = unsafe { *cell_val(ms_ref) };
-    state::sync(rt, unsafe { ctor_get(st, 0) })?;
-    let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
-    let c = state::to_ctx(rt, unsafe { Ref::from_raw(lctx) })?;
+    let st = lent_cell::<lean::MetaState>(ms_ref).get_owned();
+    state::sync(rt, st.borrow().mctx().raw())?;
+    let c = state::to_ctx(rt, mctx.lctx())?;
     rt.elab().m.set_lctx(c);
     Ok(())
 }
