@@ -38,6 +38,7 @@ import Layered.Check.NativeAuthorization
 import Layered.Check.NativeFrame
 import Layered.Check.NativeMatches
 import Layered.Check.NdjsonBuilders
+import Layered.Check.NdjsonCouple
 import Layered.Check.NdjsonDeps
 import Layered.Check.NdjsonFastLine
 import Layered.Check.NdjsonFootprint
