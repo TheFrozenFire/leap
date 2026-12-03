@@ -191,7 +191,7 @@ impl<T> Obj<Array<T>> {
         // SAFETY: `exclusive` gives the array, or its copy, exclusive and with its elements, `i` among them; the old
         // element is an `Array T`'s.
         unsafe {
-            let a = crate::prims::array::exclusive(a, 0);
+            let a = crate::containers::exclusive_array(a, 0);
             let old = std::mem::replace(&mut *array_data(a).add(i), v.into_raw());
             *self.untyped() = Obj::from_raw(a);
             Obj::from_raw(old).cast()
@@ -200,6 +200,15 @@ impl<T> Obj<Array<T>> {
     /// Replace element `i` of the array, made exclusive, releasing the old value.
     pub fn put(&mut self, i: usize, v: Obj<T>) {
         drop(self.replace(i, v));
+    }
+}
+
+impl<'a, T: 'a> Ref<'a, Array<T>> {
+    /// The elements, borrowed as long as the array is.
+    #[inline(always)]
+    pub fn as_slice(self) -> &'a [Ref<'a, T>] {
+        // SAFETY: the array's elements, each a `T` it holds while borrowed; `Ref` is a transparent object pointer.
+        unsafe { std::slice::from_raw_parts(array_data(self.raw()) as *const Ref<'a, T>, self.len()) }
     }
 }
 
@@ -217,10 +226,16 @@ impl<'a, T> Ref<'a, Array<T>> {
     /// Element `i`, when the array has it.
     #[inline(always)]
     pub fn get(self, i: usize) -> Option<Ref<'a, T>> {
-        (i < self.len()).then(|| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        (i < self.len()).then(|| self.at(i))
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        (0..self.len()).map(move |i| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
+        (0..self.len()).map(move |i| self.at(i))
+    }
+    /// Element `i`, which the array has.
+    #[inline(always)]
+    fn at(self, i: usize) -> Ref<'a, T> {
+        // SAFETY: an element of the array, a `T` it holds while borrowed.
+        unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() }
     }
     /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
     /// equal, halving the range by `compare`'s order.
@@ -416,10 +431,16 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// Move the value out of this cell, update it without running Lean code, and put it back through
     /// `ST.Ref.set`. The cell is empty while `f` runs; it can read no runtime state.
     pub fn modify<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(Obj<T>) -> (Obj<T>, U)) -> R<U> {
+        self.take_with(rt, |_, value| Ok(f(value)))
+    }
+
+    /// Move the value out of this cell, owned, give it to `f`, which may run Lean code that does not read this cell
+    /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`. An error of `f` leaves it empty.
+    pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
         let cell = self.raw();
         assert!(!is_scalar(cell) && unsafe { tag(cell) } == REF, "a cell view of another value");
         let value = unsafe { Obj::from_raw(read_ref(cell, true)).cast() };
-        let (value, result) = f(value);
+        let (value, result) = f(rt, value)?;
         crate::prims::sys::ref_set(rt, cell, value.into_raw())?;
         Ok(result)
     }
@@ -510,52 +531,6 @@ impl<A, B> ProdMut<A, B> {
     /// The second component, given to `f`, which gives the new value or an error, which drops the whole pair.
     pub fn try_update_snd<E>(mut self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     pub fn set_snd(&mut self, v: Obj<B>) { unsafe { self.0.set_field(1, v.erase()) } }
-}
-
-impl<T> Obj<Array<T>> {
-    pub fn empty_with_capacity(capacity: usize) -> Self {
-        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
-    }
-
-    /// Append borrowed elements, reserving room for the whole source before copying.
-    pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
-        let n = values.len();
-        if n == 0 { return self; }
-        let source = unsafe { array_data(values.raw()) };
-        let array = unsafe { crate::prims::array::exclusive(self.into_raw(), n) };
-        unsafe {
-            let offset = array_size(array);
-            let target = array_data(array).add(offset);
-            for i in 0..n {
-                let value = *source.add(i);
-                inc(value);
-                *target.add(i) = value;
-            }
-            set_array_size(array, offset + n);
-            Obj::from_raw(array).cast()
-        }
-    }
-
-    pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
-        unsafe { Obj::array(items.map(Obj::erase)).cast() }
-    }
-    /// `Array.push`: in place when exclusive.
-    pub fn push(self, v: Obj<T>) -> Self {
-        unsafe { crate::prims::array::push(self.erase(), v.erase()).cast() }
-    }
-    /// `Array.insertIdx`: insert `v` at `i`, moving the suffix right.
-    pub fn insert(self, i: usize, v: Obj<T>) -> Self {
-        unsafe { crate::prims::array::insert_core(self.erase(), i, v.erase()).cast() }
-    }
-    /// `Array.eraseIdx`: remove element `i` and return its owned reference.
-    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
-        let (array, value) = crate::prims::array::remove_core(self.erase(), i);
-        unsafe { (array.cast(), value.cast()) }
-    }
-    /// `Array.set!` without its panic: element `i` replaced by `v` (in place when exclusive) when the array has one.
-    pub fn set(self, i: usize, v: Obj<T>) -> Self {
-        unsafe { crate::prims::array::set_core(self.erase(), i, v.erase()).cast() }
-    }
 }
 
 impl<T> Obj<List<T>> {

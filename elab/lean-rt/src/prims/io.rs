@@ -9,7 +9,7 @@
 //! The instructions of child processes (the SAT solver of `bv_decide`) are counted apart from the interpreter's (a
 //! counter that follows children, from spawn to exit), so that they can be reported beside the in-process count, as
 //! stock's baseline counts in-process only.
-use super::string::{byte_array, mk_byte_array, mk_string_from_bytes};
+use super::string::{mk_byte_array, mk_string_from_bytes};
 use super::sys::{io_error_msg, io_ok};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
@@ -488,14 +488,14 @@ pub fn write_process<H: Host>(rt: &mut Rt<H>, fd: i32, b: &[u8]) -> std::io::Res
 }
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
-    pub(crate) fn put_str(rt, h: Ref, s: Ref, _w: Erased) -> Obj {
-        write_bytes(rt, h, unsafe { str_bytes(s.raw()) })
+    pub(crate) fn put_str(rt, h: Ref, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
+        write_bytes(rt, h, s.bytes())
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.write (h : @&) (b : @&)`.
-    pub(crate) fn write(rt, h: Ref, b: Ref, _w: Erased) -> Obj {
-        write_bytes(rt, h, unsafe { byte_array(b.raw()) })
+    pub(crate) fn write(rt, h: Ref, b: Ref<crate::containers::ByteArray>, _w: Erased) -> Obj {
+        write_bytes(rt, h, b.as_slice())
     }
 }
 crate::prim! {

@@ -31,7 +31,7 @@ fn persistent_registry_retains_its_source_and_tracks_replacements() {
     assert_eq!(unsafe { ref_count(input) }, 2);
     // Copy-on-write replacement at the same length must invalidate even a cached absence.
     let replacement = descriptor(5, "replacement");
-    let next = unsafe { lean_rt::prims::array::exclusive(input, 0) };
+    let next = unsafe { lean_rt::containers::exclusive_array(input, 0) };
     assert_ne!(input, next);
     unsafe {
         dec(*array_data(next));
@@ -421,8 +421,8 @@ fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() 
     let left = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
     let right = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
     assert_eq!(left.array.0, right.array.0);
-    let reader = unsafe { Obj::from_raw(left.array.clone().into_object()) };
-    let changed = lean_rt::prims::array::set_core(reader, 1, Obj::scalar(3));
+    let reader: Obj<lean_rt::view::Array<Any>> = unsafe { Obj::from_raw(left.array.clone().into_object()).cast() };
+    let changed = reader.set(1, Obj::scalar(3));
     assert_eq!(unsafe { array_get(changed.borrow().raw(), 1) }, bx(3));
     assert_eq!(unsafe { array_get(right.array.0, 1) }, literal);
 
@@ -674,7 +674,7 @@ fn check_replaced_descriptor() {
         let fields: Vec<O> = (0..ctor_num_objs(old)).map(|f| { let o = ctor_get(old, f); inc(o); o }).collect();
         let copy = mk(tag(old), &fields, 0);
         inc(registry);
-        let next = lean_rt::prims::array::exclusive(registry, 0);
+        let next = lean_rt::containers::exclusive_array(registry, 0);
         assert_ne!(next, registry);
         dec(*array_data(next).add(k));
         *array_data(next).add(k) = copy;

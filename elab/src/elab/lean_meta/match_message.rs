@@ -81,16 +81,16 @@ fn lean_problem<C: Core>(rt: &mut Rt<MetaHost<C>>, p: &Problem) -> RuntimeResult
 
 fn lean_alt<C: Core>(rt: &mut Rt<MetaHost<C>>, alt: &Alt) -> RuntimeResult<Obj<MatchAlt>> {
     let get_decl_id = fun(rt, "Lean.LocalContext.get!");
-    let get_decl: Fun<(Obj, Obj<lean::FVarId>), Obj> = rt.typed_fn(get_decl_id);
+    let get_decl: Fun<(Obj<lean::LocalContext>, Obj<lean::FVarId>), Obj<lean::LocalDecl>> = rt.typed_fn(get_decl_id);
     let decls: RuntimeResult<Vec<_>> = alt.fvar_decls.iter().map(|&x| {
         let ctx = rt.elab().m.fdecl(x).home;
         let lctx = state::lean_lctx(rt, ctx)?;
         let id = handles::fvar_name(&mut rt.host, x);
         rt.call_fn(get_decl, (lctx, id))
     }).collect();
-    let decls = Obj::<List<lean_rt::obj::Any>>::list_of(decls?.into_iter());
+    let decls = Obj::<List<lean::LocalDecl>>::list_of(decls?.into_iter());
     let host = &mut rt.host;
-    let reference = Obj::scalar(0);
+    let reference = Obj::<lean::Syntax>::missing();
     let idx = Obj::<Nat>::small(alt.idx);
     let rhs = handles::term(host, alt.rhs);
     let patterns = Obj::<List<MatchPattern>>::list_of(alt.patterns.iter().map(|p| lean_pattern(host, p)));
