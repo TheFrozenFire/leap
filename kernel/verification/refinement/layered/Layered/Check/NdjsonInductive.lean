@@ -367,7 +367,9 @@ def ConstDecl (inp : parse.Input) (v : json.Value) (d : env.Decl) (value : Optio
 /-- What `constant` does with a record: install a declaration, or add it to its mutual block. -/
 def ConstantArm (inp inp' : parse.Input) (v : json.Value) : Prop :=
   (∃ d value thm, ConstDecl inp v d value ∧ parse.Input.declaration inp d value thm = ok (.Ok (), inp')) ∨
-  ∃ d all safety, BaseDeclOf inp d ∧ parse.Input.clique_member inp d all safety = ok (.Ok (), inp')
+  ∃ d all safety, BaseDeclOf inp d ∧
+    (∃ wa x hints, d.kind = .Definition x hints ∧ parse.Input.expr inp wa = ok (.Ok x)) ∧
+    parse.Input.clique_member inp d all safety = ok (.Ok (), inp')
 
 deriving instance DecidableEq for parse.Constant
 
@@ -446,7 +448,8 @@ private theorem constant_definition_ok {inp inp' : parse.Input} {v : json.Value}
     | exact .inl ⟨_, _, _, ⟨_, _, (by assumption), .inr (.inl ⟨_, _, _, _, _, rfl, rfl, hew,
         (by assumption), hfw, (by assumption), _, _, rfl⟩)⟩, h⟩
     | (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-       exact .inr ⟨_, _, _, ⟨_, _, (by assumption)⟩, (by assumption)⟩)
+       exact .inr ⟨_, _, _, ⟨_, _, (by assumption)⟩, ⟨wa, e, hints, (base_decl_ok (by assumption)).1, hew⟩,
+         (by assumption)⟩)
 
 /-- `Input::constant` (`parse.rs:1141-1205`). -/
 theorem constant_ok {inp inp' : parse.Input} {v : json.Value} {c : parse.Constant}

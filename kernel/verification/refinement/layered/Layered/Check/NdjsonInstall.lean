@@ -48,7 +48,8 @@ def MapsKeep (a b : parse.Input) : Prop :=
 theorem MapsKeep.trans {a b c : parse.Input} (h1 : MapsKeep a b) (h2 : MapsKeep b c) : MapsKeep a c :=
   ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
 
-theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b := h.2.2.2.2.2.2.2.2.2
+theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b :=
+  ⟨h.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.1⟩
 
 /-- `fingerprint_of` changes only its cache. -/
 theorem fingerprint_of_frame {self self' : parse.Input} {e : U32}
@@ -412,7 +413,7 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
       ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) e raw := fun hw => by
     obtain ⟨raw, hr, -⟩ := expr_ok hT hw
     exact ⟨raw, hr⟩
-  rcases h with ⟨d, value, thm, ⟨kind, d0, hb, hcases⟩, hdecl⟩ | ⟨d, all, safety, -, hcm⟩
+  rcases h with ⟨d, value, thm, ⟨kind, d0, hb, hcases⟩, hdecl⟩ | ⟨d, all, safety, -, -, hcm⟩
   · unfold parse.Input.declaration at hdecl
     obtain ⟨-, -, -, ⟨w, hw⟩, -, -⟩ := base_decl_ok hb
     have hty0 := dec hw
