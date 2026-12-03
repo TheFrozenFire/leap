@@ -35,7 +35,26 @@ impl<C: Core> Elab<C> {
         self.prepend_error(prefix, |me| me.add_size_of_instances_core(ty, functions_export, exported))
     }
 
+    /// Lean builds them `withExporting (isExporting := !isPrivateName typeName && !indInfo.ctors.any isPrivateName)`:
+    /// for a public type with public constructors, `ignoreField` reduces field types in the module's exported view,
+    /// where a definition whose body is not exposed does not unfold.
     fn add_size_of_instances_core(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
+        let ctors = match self.m.find(ty).map(|c| c.kind.clone()) {
+            Some(Kind::Induct { ctors, .. }) => ctors,
+            _ => Vec::new(),
+        };
+        let private = |me: &Self, n: Name| {
+            let names = &me.m.st_ref().names;
+            names.display(names.root(n)) == "_private"
+        };
+        let exporting = !private(self, ty) && !ctors.iter().any(|&c| private(self, c));
+        let view = self.m.enter_view(exporting);
+        let r = self.add_size_of_instances_in_view(ty, functions_export, exported);
+        self.m.leave_view(view);
+        r
+    }
+
+    fn add_size_of_instances_in_view(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
         let size_of = self.m.n("SizeOf");
         if !self.m.opts().gen_size_of || self.m.find(size_of).is_none() {
             return Ok(());
