@@ -170,16 +170,18 @@ theorem coupled_release {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T
 #print axioms coupled_release
 
 /-- A successful `read_and_check` (`parse.rs:546-553`) is a successful `read_inner` that drops the ingest
-tables. -/
+tables, and reports the count of the input it reaches. -/
 theorem read_and_check_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp : parse.Input} {input : T0}
     {size : Option U64} {count : Usize}
     (h : parse.Input.read_and_check inst inp input size = Result.ok (.Ok (), count)) :
-    ∃ out : parse.Input, parse.Input.read_inner inst inp input size true = Result.ok (.Ok (), out) := by
+    ∃ out : parse.Input, parse.Input.read_inner inst inp input size true = Result.ok (.Ok (), out) ∧
+      out.count = count := by
   unfold parse.Input.read_and_check at h
   iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨res, out⟩, hri, h⟩ := bind_eq_ok h
-  cases (Prod.mk.inj (Result.ok_injective h)).1
-  exact ⟨out, hri⟩
+  obtain ⟨hres, hcount⟩ := Prod.mk.inj (Result.ok_injective h)
+  cases hres
+  exact ⟨out, hri, hcount⟩
 
 #print axioms read_and_check_ok
 
@@ -187,7 +189,8 @@ theorem read_and_check_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp : pars
 the logical target `T₀` with the tables of an entry point, moves the logical world by a declaration stream whose
 every step is supported, to a target `T₂` coupled with the flush name tables to the consumed input, given a trace
 of the stream's lines from the input the size hint's reserve leaves, with the premises of each line's typed
-analogue, and the final flush, after the release of the ingest tables, as a typed `flush` step. -/
+analogue, and the final flush, after the release of the ingest tables, as a typed `flush` step. The input `out` it
+reaches is the one `read_inner` returns, whose count `read_and_check` reports. -/
 theorem read_and_check_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     (streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)) (hLaw : IngestLinesLaw streamLines)
     {T0 : Type} {inst : alloc.io.read.Read T0} {inp : parse.Input} {input : T0} {size : Option U64}
@@ -204,11 +207,12 @@ theorem read_and_check_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
         ∀ inpR out : parse.Input, parse.Input.release_ingest_tables (flushInput s.2.1) = Result.ok inpR →
           parse.Input.flush inpR = Result.ok (.Ok (), out) → ∃ T₂ : M1Target, Nonempty (M1FlushStep (inpR, T₁) (out, T₂))) :
     ∃ (out : parse.Input) (T₂ : M1Target) (hE₂ : EnvWF T₂.E),
+      parse.Input.read_inner inst inp input size true = Result.ok (.Ok (), out) ∧ out.count = count ∧
       Nonempty (Σ' tr : DeclStream (T₀.toCheckedWorld inp hE₀) (T₂.toCheckedWorld out hE₂),
         DeclStream.AllStepOK (Metalean.StepOK Entry.SetSupported) tr) ∧
       M1InputCoupledF out T₂ ∧
       WorldAgreesC (staticWorld out.t out.env out.context out.context.known) T₂.g T₂.K (T₂.toLogicalWorld out hE₂) := by
-  obtain ⟨out, hri⟩ := read_and_check_ok hRun
+  obtain ⟨out, hri, hcount⟩ := read_and_check_ok hRun
   obtain ⟨-, inp₁, doc, b, c, c₁, c₂, inpR, hres, hdoc, hrec, hl, -, hrel, hflush⟩ := read_inner_ok hri
   obtain ⟨s, T₁, htr, hfl⟩ := hTr inp₁ b doc hres hdoc hrec
   obtain ⟨ev', rfl, hd, hm, hi, hn, hk, hc⟩ := readReserve_frame hArc hres
@@ -231,7 +235,7 @@ theorem read_and_check_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
   let st₁ : DeclStreamStep (T₁.toCheckedWorld s.2.1 hE₁) (T₁.toCheckedWorld inpR hE₁) :=
     ⟨.refl, CategoryTheory.Category.comp_id _, fun _ => hWAR⟩
   let tr₂ := DeclStream.snoc (DeclStream.snoc (DeclStream.cons st₀ tr) st₁) st
-  exact ⟨out, T₂, hE₂, ⟨⟨tr₂, .snoc (.snoc (DeclStream.AllStepOK.cons .refl htr') .refl) hst⟩⟩, hC₂,
+  exact ⟨out, T₂, hE₂, hri, hcount, ⟨⟨tr₂, .snoc (.snoc (DeclStream.AllStepOK.cons .refl htr') .refl) hst⟩⟩, hC₂,
     (declStream_worldAgreesC tr₂ hWA).2⟩
 
 #print axioms read_and_check_sound

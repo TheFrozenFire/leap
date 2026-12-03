@@ -899,9 +899,11 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     (hMatch : ∀ (p : Nat) (ra rb : RawTerm) (k : Fin (ι.ctors s c).nfields),
       rawPiPeel rc p = some (.pi ra rb) → np.val ≤ p → sF.2.2.val[p - np.val]? = some none →
       (sF.2.2.val.take (p - np.val)).countP (·.isNone) = k.val →
-      ∀ (qs : List (U32 × RawTerm)), qs.length = p → (qs.map (·.1)).Nodup →
+      ∀ (qs t : List (U32 × RawTerm)), sF.1 = qs ++ t → qs.length = p → (qs.map (·.1)).Nodup →
       ∀ (f : Nat) (hkf : ι.nparams + k.val = f) (Γ : Metalean.Ctx L.ζ L.ps.length 0 f)
-        (φ : U32 → Option (Var f)), CtorFreeSpec np.val sF.2.2.val qs φ →
+        (φ : U32 → Option (Var f)),
+        CtxEquiv L.E Γ (ctxRecast hnl hkf (I.params ++ (I.ctors s c).ordinaryTeleAux k.val k.isLt.le)) →
+        CtorFreeSpec np.val sF.2.2.val qs φ →
       ∀ d, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (qs.map fun q => RawTerm.free q.1) 0) →
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ d
           (exprRecast hnl hkf ((I.ctors s c).ordinary k).type) ∧
@@ -1068,7 +1070,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     have htake : (sF.2.2.val.take (st.1.length - np.val)).countP (·.isNone) = k.val := by
       rw [hsF2, ← hlen]
       simp [k]
-    obtain ⟨hDenI, hLvlI⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 rfl hnd' f hk Γ φ hspec d hd
+    obtain ⟨hDenI, hLvlI⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 (q :: t) hsF1 rfl hnd' f hk Γ φ hEq hspec d hd
     have hEqI := huniq _ hDenI
     have hLvlK := hLvlI τ u hInf hWh
     have hlvEq : lv = levelRecast hnl ((I.ctors s c).ordinary k).level :=
@@ -1148,7 +1150,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     intro st st' q f Γ ρ φ ra rb d nm hnp' hPeel hs' hshO hpre1 hpre2 hnm hd _ hAI _ hP _ _ _ _ _
     exfalso
     obtain ⟨hlen, hspec, _, hpost, _, _, hrec, -⟩ := hP
-    obtain ⟨hr, hk, _⟩ := hpost hnp'
+    obtain ⟨hr, hk, hEq⟩ := hpost hnp'
     obtain ⟨t, ht⟩ := hpre1
     obtain ⟨t', ht'⟩ := hpre2
     have hsF1 : sF.1 = st.1 ++ q :: t := by rw [ht, hs']; simp
@@ -1164,7 +1166,7 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     have htake : (sF.2.2.val.take (st.1.length - np.val)).countP (·.isNone) = k.val := by
       rw [hsF2, ← hlen]
       simp [k]
-    obtain ⟨hDenI, -⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 rfl hnd' f hk Γ φ hspec d hd
+    obtain ⟨hDenI, -⟩ := hMatch st.1.length ra rb k hPeel hnp' hshAt htake st.1 (q :: t) hsF1 rfl hnd' f hk Γ φ hEq hspec d hd
     have hnd0 : ∀ e : U32, W.node e = arenaCell ckF.en.t.scope.nodes e.val := hnd
     have hndL : ∀ u : U32, W.node u = L.nodes u.val := fun u => by rw [hnd, hLnd]
     have hdepth := hLitFresh nm hnm
@@ -1279,7 +1281,8 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
       CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
-      (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) → Q st e' n len Γ Ξ φ sub → CleanTerm W₀ S F a)
+      (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) → Q st e' n len Γ Ξ φ sub →
+      CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst → CleanTerm W₀ S F a)
     (hKeep : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
@@ -1288,7 +1291,7 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
       CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) →
-      Q st e' n len Γ Ξ φ sub → (L.E[Γ] ⊢ ok) →
+      Q st e' n len Γ Ξ φ sub → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst → (L.E[Γ] ⊢ ok) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' →
       (L.E[Γ] ⊢ d'.subst sub : .sort lv) → (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv) →
       (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d₂ →
@@ -1336,13 +1339,13 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
     have hndW : W.node e = some (.Pi a b) := by rw [hnd]; exact hc
     have hndW₀ : W₀.node e = some (.Pi a b) := by rw [hSub.node_eq]; exact hndW
     by_cases hkeep : s.1.length < np.val ∨ s'.2.2.val = s.2.2.val ++ [none]
-    · have hac := hKeepClean s s' e a b x xs' Γ Ξ φ sub hc hstep hrest hkeep hQ
+    · have hac := hKeepClean s s' e a b x xs' Γ Ξ φ sub hc hstep hrest hkeep hQ hctx hsubEq
       obtain ⟨σ', k, d, bt, _, _, d', D', lv, ρ', _, hres, cd, hBodyInf, _, _, hdDen, _, _, hdTy, hDEq, hdAlt,
           hΓD', hctx', hsubEq', hloc', hfm', hpush, hBnext⟩ :=
         rigidPi_keep hSub hKnown hLocSub hkm hu L hL hLps hLu hCtx hInf hndW hac (cleanEnvFor_piDom hndW₀ hσC)
           Γ ρ Ξ φ sub hΓ hctx hsubEq hloc hσid hfm hσRep
       exact ih hKeepClean hKeep hSkipAv hSkip (σ'.push (.rigidVar k d)) bt (Γ.snoc D') ρ' (Ξ.snocVar d') (liftFree φ) sub.lift
-        (hKeep s s' e a b x xs' Γ Ξ φ sub d' D' lv hc hstep hrest hkeep hQ hΓ hdDen hdTy hDEq hdAlt) hBodyInf ⟨_, hBnext⟩
+        (hKeep s s' e a b x xs' Γ Ξ φ sub d' D' lv hc hstep hrest hkeep hQ hctx hsubEq hΓ hdDen hdTy hDEq hdAlt) hBodyInf ⟨_, hBnext⟩
         (cleanEnvFor_push (cleanEnvForBody_restricts hres (cleanEnvFor_piBody hndW₀ hσC)) ⟨cd, trivial⟩)
         hΓD' hctx' hsubEq' hloc' (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid)
         hfm' hpush

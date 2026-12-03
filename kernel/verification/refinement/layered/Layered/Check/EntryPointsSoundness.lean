@@ -8138,8 +8138,8 @@ theorem inductive_declare_entry_sound
                                      ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
                                      (I.params ++ I.indices s)) ∧
                                  TeleWF L₀.E (fun _ => True) I.params (I.indices s))) →
-                         (∀ m ∈ inds.val.map (·.d.name),
-                           ¬ CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) m) →
+                         BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val →
+                         KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val →
                          (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                            (engineWorld ck1.en).authorized m) →
                          (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -8152,7 +8152,7 @@ theorem inductive_declare_entry_sound
                                (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                              inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
                                (alloc.vec.Vec.deref nm) ≠ Result.ok true) →
-                         CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val →
+                         CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice →
                          ∀ (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
                            (B₁ : BindingTable (L₀.E.snoc (.inductive I)) L₀.pre.step)
                            (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),
@@ -9927,8 +9927,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).authorized cname ∧
           NativeResult (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1) op x y r))
       -- The block's binding and coverage obligations over every run of `inductive.add_typed`, fed into
-      -- `inductive_declare_entry_sound`; `EnvWF`, `Entry.SetSupported` and `WorldAgreesC` of the new entry
-      -- are derived, the constructor fields' well-formedness is among the obligations.
+      -- `inductive_declare_entry_sound`; `EnvWF`, `Entry.SetSupported` and `WorldAgreesC` of the new entry and,
+      -- unless a family name fills a `Known` slot, its constructors' typing are derived.
       (hIndAdmit : ∀ (hE₀ : EnvWF T₀.E) (rows : U32 → Option env.Decl),
         EnvOK inp.t inp.env inp.context rows →
         let L₀ := T₀.toLogicalWorld inp hE₀
@@ -10135,8 +10135,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                               ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
                               (I.params ++ I.indices s)) ∧
                           TeleWF L₀.E (fun _ => True) I.params (I.indices s))) ∧
-                  (∀ m ∈ inds.val.map (·.d.name),
-                    ¬ CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) m) ∧
+                  BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val ∧
+                  KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val ∧
                   (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                     (engineWorld ck1.en).authorized m) ∧
                   (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -10149,7 +10149,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                         (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                       inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
                         (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
-                  CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val ∧
+                  CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice ∧
                   B₁.indDecor .here = some dec ∧
                   dec.onlyProp = b ∧
                   (∀ {ι' : IndSig} (η : Head L₀.ζ (.inductive ι'))
@@ -11659,7 +11659,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
-        hSum, h00, h01, h02, h03, h04, h04a, h04b, h04c, h04d, h05, h10, h11, h12, h13, h14, h15,
+        hSum, h00, h01, h02, h03, h04, hKnP, h04a, h04b, h04c, h04d, h05, h10, h11, h12, h13, h14, h15,
         h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := hAdmit4
       have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, T₀.B.resolve c = some occ)
           (LogicalWorld.mk T₀.ζ T₀.E hE₀ T₀.pre T₀.B
@@ -11707,7 +11707,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨_, _, hSetSupp, hE₁, hWALive1⟩ :=
         hFinal (g₁ := gLive1) (g_ck1 := g_ck1) (K₁ := KLive1) hnd0
           hGkmCk1 hWACk1 hBlockFootCk1
-          I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 h04a h04b h04c h04d h05
+          I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 hKnP h04a h04b h04c h04d h05
           ps₁ hnodup₁ u₁ p₁ B₁ dec h10 h11 hext h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28 h29
       have hWALive1' : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1)
           gLive1 KLive1 (T₁.toLogicalWorld inp' hE₁) := by

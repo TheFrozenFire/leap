@@ -128,7 +128,11 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
     (idx₀ : Fin (ι.nindices t) → Expr L.ζ ι.nlevels (N + a))
     {rbody : RawTerm} (hpeel : rawPiPeel rd a = some rbody)
     (hTele : ∀ (j : Nat) (hj : j < a) (ra rb : RawTerm), rawPiPeel rd j = some (.pi ra rb) →
-      ∀ x, RawTermDenotes L.nodes x ra → ∀ {m : Nat} (Ξ : LocalTele L.ζ L.ps.length (n + j) m),
+      ∀ x, RawTermDenotes L.nodes x ra → ∀ (Ξ : LocalTele L.ζ L.ps.length (n + j) (n + j))
+        (Γ' : Metalean.Ctx L.ζ L.ps.length 0 (n + j)) (Y : Metalean.Ctx L.ζ ι.nlevels N (N + j))
+        (Z : Metalean.Ctx L.ζ ι.nlevels (N + j) (N + a)),
+        CtxEquiv L.E Ξ.toCtx Γ' → SubstEquiv L.E Γ' Subst.id Ξ.letSubst → Y ++ Z = X →
+        CtxEquiv L.E Γ' (ctxRecast hnl (by omega) (ΓI ++ Y)) →
       ∃ e' : Expr L.ζ L.ps.length (n + j),
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (liftFreeN j φ) x e' ∧
         e' = exprRecast hnl (by omega) (Metalean.Ctx.entry X (Nat.le_add_right N j) (by omega)))
@@ -136,7 +140,10 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
     (hArgLen : (RawTerm.spine rbody).2.length = ι.nparams + ι.nindices t)
     (hArgs : ∀ (k : Nat) (hk : k < (RawTerm.spine rbody).2.length) (x : U32),
       RawTermDenotes L.nodes x ((RawTerm.spine rbody).2[k]) →
-      ∀ {m : Nat} (Ξ : LocalTele L.ζ L.ps.length (n + a) m),
+      ∀ (Ξ : LocalTele L.ζ L.ps.length (n + a) (n + a)) (Γ' : Metalean.Ctx L.ζ L.ps.length 0 (n + a))
+        (Y : Metalean.Ctx L.ζ ι.nlevels N (N + a)) (Z : Metalean.Ctx L.ζ ι.nlevels (N + a) (N + a)),
+        CtxEquiv L.E Ξ.toCtx Γ' → SubstEquiv L.E Γ' Subst.id Ξ.letSubst → Y ++ Z = X →
+        CtxEquiv L.E Γ' (ctxRecast hnl (by omega) (ΓI ++ Y)) →
       ∃ e' : Expr L.ζ L.ps.length (n + a),
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (liftFreeN a φ) x e' ∧
         (∀ hkn : k < n + a, k < ι.nparams → e' = .var ⟨k, hkn⟩) ∧
@@ -186,29 +193,31 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
       · exfalso; subst h; rw [hpeel] at hpj; cases hpj; exact hheadNotPi ra rb hr
   have hwalk := rigidPis_walk (Q := Q) hSubW hKn hLocSub hkm₀ huns L hL hLps hLu hCtx hnd
     (hClean := by
-      intro j e a' b' τ' n' len' Γ' Ξ φ' sub hc hQ
-      obtain ⟨hl, hn', hjle, hφ', _, ⟨r, hr, hpj⟩, -⟩ := hQ
+      intro j e a' b' τ' n' len' Γ' Ξ φ' sub hc hQ hctx hsubEq
+      obtain ⟨hl, hn', hjle, hφ', hsub, ⟨r, hr, hpj⟩, -, -, -, Y, Z, hYZ, hEq, -⟩ := hQ
       subst hl hn'
       change φ' = _ at hφ'
       subst hφ'
+      have hsubid : sub = Subst.id := funext fun v => by rw [hsub]; rfl
+      subst hsubid
       obtain ⟨ra, rb, rfl, hra, _⟩ := rawTermDenotes_pi_inv hr hc
-      obtain ⟨e', he', -⟩ := hTele j (hja j _ ra rb hjle hpj rfl) ra rb hpj a' hra Ξ
+      obtain ⟨e', he', -⟩ := hTele j (hja j _ ra rb hjle hpj rfl) ra rb hpj a' hra Ξ Γ' Y Z hctx hsubEq hYZ hEq
       refine cleanTerm_of_exprDenotes hnd₀ he' (fun fv v hv => ?_) hRes hStr
       rw [liftFreeN_apply] at hv
       cases hφv : φ fv with
       | none => rw [hφv] at hv; cases hv
       | some v₀ => simp [F, hFree.1 fv v₀ hφv])
     (hKeep := by
-      intro j e a' b' τ' bt u₁ u₂ n' len' Γ' Ξ φ' sub d' D' lv hc hQ hτ hWhbt _ hdDen hlv _ hDEq hdAlt
+      intro j e a' b' τ' bt u₁ u₂ n' len' Γ' Ξ φ' sub d' D' lv hc hQ hctx hsubEq hτ hWhbt _ hdDen hlv _ hDEq hdAlt
       obtain ⟨hl, hn', hjle, hφ', hsub, ⟨r, hr, hpj⟩, x, hWhx, hBx, Y, Z, hYZ, hEq, hTW⟩ := hQ
       subst hl hn'
       change φ' = _ at hφ'
       subst hφ'
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := rawTermDenotes_pi_inv hr hc
       have hjlt := hja j _ ra rb hjle hpj rfl
-      obtain ⟨e', he', he'eq⟩ := hTele j hjlt ra rb hpj a' hra Ξ
       have hsubid : sub = Subst.id := funext fun v => by rw [hsub]; rfl
       subst hsubid
+      obtain ⟨e', he', he'eq⟩ := hTele j hjlt ra rb hpj a' hra Ξ Γ' Y Z hctx hsubEq hYZ hEq
       have h1 := hdAlt e' he'
       simp only [Expr.subst_id] at h1 hDEq
       rw [he'eq] at h1
@@ -292,7 +301,7 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
     intro x hx
     obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hx
     have hk' : k < (RawTerm.spine rbody).2.length := by rw [← hargsR.length_eq]; exact hk
-    obtain ⟨e₂, he₂, _⟩ := hArgs k hk' _ (hargsR.get hk hk') ΞF
+    obtain ⟨e₂, he₂, _⟩ := hArgs k hk' _ (hargsR.get hk hk') ΞF ΓF Y .nil hctxF hsubEqF (by rw [Tele.append_nil]) hEqF
     exact cleanTerm_of_exprDenotes hnd₀ he₂ hφa hRes hStr
   have hdIC : CleanTerm W₀ S F dI.ty := cleanTerm_of_exprDenotes hnd₀ hty'D (fun _ _ h => by simp at h) hRes hStr
   let Xs := ctxRecast hnl rfl (I.params ++ I.indices t)
@@ -357,7 +366,7 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
     have hka : k < args.length := by rw [hden.length_eq]; exact hk
     have hkr : k < (RawTerm.spine rbody).2.length := by rw [← hargsR.length_eq]; exact hka
     obtain ⟨_, halt⟩ := hden.get hka hk
-    obtain ⟨e₂, he₂, hv, hi⟩ := hArgs k hkr _ (hargsR.get hka hkr) ΞF
+    obtain ⟨e₂, he₂, hv, hi⟩ := hArgs k hkr _ (hargsR.get hka hkr) ΞF ΓF Y .nil hctxF hsubEqF (by rw [Tele.append_nil]) hEqF
     exact ⟨e₂, halt e₂ he₂, hv, hi⟩
   -- the field's sort along the telescope is the block's universe
   have hRsort0 : L.E[ΓF] ⊢ R ≡ .sort lv₀ typ := by
@@ -439,8 +448,8 @@ with field shapes `sh`: `sh` has one recursive entry per recursive field, and at
 `f`-th recursive field, the domain opened at any locals `qs` under any free map `φ` sending the parameter and
 ordinary-field locals to their frame variables is the telescope `Π tele` of the field followed by the target
 family's former (named `names[t]`, applied to the block's universe levels `lvls`) at the parameter variables
-and indices `idx₀`; the telescope's domains read as the field's telescope entries and the indices read as
-`idx₀`, which the field's indices are the image of. This also restricts the covered constructors to recursive
+and indices `idx₀`; in frames equivalent to the logical context so far, the telescope's domains read as the
+field's telescope entries and the indices read as `idx₀`, which the field's indices are the image of. This also restricts the covered constructors to recursive
 fields whose domain has this syntactic form. -/
 def CtorRecMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.as} (B₀ : BindingTable E₀ pre)
     (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ) (ps : List U32)
@@ -467,13 +476,26 @@ def CtorRecMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀.a
         ((I.ctors s c).recursive f).indices i = (idx₀ (i.cast (ι.allNindices_eq_nindices h0 _))).map (.step .refl)) ∧
       (∀ (j : Nat) (hj : j < (ι.ctors s c).recursiveArity f) (ra' rb' : RawTerm),
         rawPiPeel (ra.substBlock (qs.map fun q => RawTerm.free q.1) 0) j = some (.pi ra' rb') →
-        ∀ x, RawTermDenotes nodes x ra' → ∀ {m : Nat} (Ξ : LocalTele ζ₀ ps.length (n + j) m),
+        ∀ x, RawTermDenotes nodes x ra' → ∀ (Ξ : LocalTele ζ₀ ps.length (n + j) (n + j))
+          (Γ : Metalean.Ctx ζ₀ ps.length 0 (n + j))
+          (Y : Metalean.Ctx ζ₀ ι.nlevels (ι.nparams + (ι.ctors s c).nfields) (ι.nparams + (ι.ctors s c).nfields + j))
+          (Z : Metalean.Ctx ζ₀ ι.nlevels (ι.nparams + (ι.ctors s c).nfields + j)
+            (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
+          CtxEquiv E₀ Ξ.toCtx Γ → SubstEquiv E₀ Γ Subst.id Ξ.letSubst → Y ++ Z = ((I.ctors s c).recursive f).tele →
+          CtxEquiv E₀ Γ (ctxRecast hnl (by omega) ((I.params ++ (I.ctors s c).ordinaryTele) ++ Y)) →
         ∃ e' : Expr ζ₀ ps.length (n + j), ExprDenotes E₀ .all B₀ nodes levels ps hnd Ξ (liftFreeN j φ) x e' ∧
           e' = exprRecast hnl (by omega)
             (Metalean.Ctx.entry ((I.ctors s c).recursive f).tele (Nat.le_add_right _ j) (by omega))) ∧
       (∀ (k : Nat) (hk : k < (RawTerm.spine rbody).2.length) (x : U32),
         RawTermDenotes nodes x ((RawTerm.spine rbody).2[k]) →
-        ∀ {m : Nat} (Ξ : LocalTele ζ₀ ps.length (n + (ι.ctors s c).recursiveArity f) m),
+        ∀ (Ξ : LocalTele ζ₀ ps.length (n + (ι.ctors s c).recursiveArity f) (n + (ι.ctors s c).recursiveArity f))
+          (Γ : Metalean.Ctx ζ₀ ps.length 0 (n + (ι.ctors s c).recursiveArity f))
+          (Y : Metalean.Ctx ζ₀ ι.nlevels (ι.nparams + (ι.ctors s c).nfields)
+            (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f))
+          (Z : Metalean.Ctx ζ₀ ι.nlevels (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)
+            (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity f)),
+          CtxEquiv E₀ Ξ.toCtx Γ → SubstEquiv E₀ Γ Subst.id Ξ.letSubst → Y ++ Z = ((I.ctors s c).recursive f).tele →
+          CtxEquiv E₀ Γ (ctxRecast hnl (by omega) ((I.params ++ (I.ctors s c).ordinaryTele) ++ Y)) →
         ∃ e' : Expr ζ₀ ps.length (n + (ι.ctors s c).recursiveArity f),
           ExprDenotes E₀ .all B₀ nodes levels ps hnd Ξ (liftFreeN ((ι.ctors s c).recursiveArity f) φ) x e' ∧
           (∀ hkn : k < n + (ι.ctors s c).recursiveArity f, k < ι.nparams → e' = .var ⟨k, hkn⟩) ∧

@@ -497,6 +497,9 @@ theorem inductive_add_export_generate_inner
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) ∧
+      input3.t = input1.t ∧ input3.checks = input1.checks ∧
+      (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
       (∀ r ∈ recs.val, r.d.unsafe_ = false) →
         ∃ nst1 : inductive.Nested,
@@ -720,7 +723,7 @@ theorem inductive_add_export_generate_inner
       fun np ni nm nmin rules k ind hk r hr => termClosed_mono ((hcR rc hrc).2 np ni nm nmin rules k ind hk r hr) hxs⟩,
     hrnNodup,
     fun rn hrn => ⟨(hRecTaken rn hrn).2.1, (hRecTaken rn hrn).2.2⟩, hIndU,
-    fun c hc => ⟨(hCtorU c hc).1, (hCtorU c hc).2.1, (hCtorU c hc).2.2.1⟩, fun hsI hsC hsR => ?_⟩
+    fun c hc => ⟨(hCtorU c hc).1, (hCtorU c hc).2.1, (hCtorU c hc).2.2.1⟩, ht3, hck3, hrrn, fun hsI hsC hsR => ?_⟩
   exact inductive_generate_inner_of_front hF hNP hauth hccr hNR _ hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1
     hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 (generate_nested_export hgn) hnt3 hrecR
     (fun i hi => hfsI i hi (hsI i hi)) (fun c hc => ⟨⟨(hcfsI c hc).1 (hsC c hc), (hcfsI c hc).2⟩, hsC c hc⟩)

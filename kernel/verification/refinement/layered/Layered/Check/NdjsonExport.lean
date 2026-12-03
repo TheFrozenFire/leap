@@ -38,6 +38,9 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) →
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) →
+      input3.t = input1.t → input3.checks = input1.checks →
+      (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+        inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) ∧ (∀ c ∈ ctors.val, c.d.unsafe_ = false) ∧
       (∀ r ∈ recs.val, r.d.unsafe_ = false) ∧
         ∀ nst1 : inductive.Nested,
@@ -310,8 +313,8 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                                   ι.nparams + ι.nindices s = i0.params.val + (inds.val[s'.val]'s'.isLt).indices.val) ▸
                                   (I.params ++ I.indices s)) ∧
                               TeleWF L₀.E (fun _ => True) I.params (I.indices s))) ∧
-                      (∀ m ∈ inds.val.map (·.d.name),
-                        ¬ CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) m) ∧
+                      BlockNamesFresh (engineWorld ck1.en) (fun c => ∃ occ, L₀.B.resolve c = some occ) inds.val ∧
+                      KnownSlotPath (engineWorld ck1.en) L₀.E I h0 inds.val ∧
                       (∀ m occ, L₀.B.resolve m = some occ → (engineWorld ck3.en).authorized m →
                         (engineWorld ck1.en).authorized m) ∧
                       (∀ ct ∈ ctors.val, ∀ c, CTermNames (engineWorld ck3.en).node ct.d.ty c →
@@ -324,7 +327,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true ∧
                           inductive.literal_has_occ ck3.en.env ck3.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
                             (alloc.vec.Vec.deref nm) ≠ Result.ok true) ∧
-                      CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val ∧
+                      CtorsOrdMatch L₀.B ck3 G3.locals Δ3 i0.d.params.val hnd0 I hnlevels i0.params.val ctors.val shapes.val (inds.val.map fun i : inductive.Ind => i.d.name) h0 levels.val (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) i0.params (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul inds.slice ∧
                       ∃ (dec : IndBlockDecor (L₀.E.snoc (.inductive I)) .here),
                       B₁.indDecor .here = some dec ∧
                       dec.onlyProp = b ∧
@@ -346,8 +349,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           (inds.val[s.val]'(hnsorts ▸ s.isLt)) (decls.val[s.val]'hsD) occ) ∧
                       (∀ n dRaw occ, rows n = some dRaw →
                         B₁.resolve n = some occ → L₀.B.resolve n = some occ) ∧
-                      (∀ sp ∈ builtinSpellings, ∀ n, g₁.resolve sp = some n →
-                        (rows n).isSome ∨ n ∈ inds.val.map (·.d.name) ∨ n ∈ ctors.val.map (·.d.name)) ∧
+                      (∀ sp ∈ builtinSpellings, ¬ DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val) sp) ∧
                       (∀ n occ, B₁.resolve n = some occ →
                         ∃ d, (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)).decl n = some d ∧ d.Safe) ∧
                       (∀ n d, CFootprint (withRows (staticWorld out.t out.env synthetic.Context.LIVE knOut) (blockRows rows ds i0.params ctors.val decls.val dsMeta)) g₁ K₁ n →
@@ -477,10 +479,12 @@ theorem inductive_add_export_step
                 (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁⟩,
           Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
   unfold ExportIndAdmit at hAdmit
-  obtain ⟨inds, ctors, header, recs, input1, input3, recnames, i0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, Hsafe⟩ :=
+  obtain ⟨inds, ctors, header, recs, input1, input3, recnames, i0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13,
+    a14, a15, a16, Hsafe⟩ :=
     inductive_add_export_metalean_sound hNP hRA hbv hccr hNR hokI hlwI hinstI hEI hKI hstI hntI hT hV hdcI h hKOut
       hL₀ hL₀nd hL₀src
   obtain ⟨s1, s2, s3, A1⟩ := hAdmit inds ctors header recs input1 input3 recnames i0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13
+    a14 a15 a16
   obtain ⟨nst1, b1, H1⟩ := Hsafe s1 s2 s3
   obtain ⟨m0, A2⟩ := A1 nst1 b1
   obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, H3⟩ := H1 m0
@@ -491,7 +495,7 @@ theorem inductive_add_export_step
   have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
   obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, HFIN⟩ := H5
   obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hBlockFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
-    o1, o2, o3, o4, o5, o6, o6a, o6b, o6c, o6d, o7, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
+    o1, o2, o3, o4, o5, o6, o6k, o6a, o6b, o6c, o6d, o7, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
   have hDeclEqCk1 : ∀ n, (engineWorld ck1.en).decl n =
       (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n := fun n => by
     have hEW := engineWorld_eq_staticWorld (en := ck1.en) rfl rfl rfl rfl
@@ -538,7 +542,7 @@ theorem inductive_add_export_step
       hRes hNat
     exact worldAgreesC_congr_u32 hW' hN' hS'
   obtain ⟨-, hWF, hSS, hE₁, hWA₁, st, hst⟩ := HFIN (g₁ := g₁) (g_ck1 := g_ck1) (K₁ := K₁) hnd0 hGkm hWACk1 hBlockFoot I h0 hnsorts
-    hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o6a o6b o6c o6d o7 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
+    hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o6k o6a o6b o6c o6d o7 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
   have hdn : (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
       (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁).drop (· ∈ omittedNames decls.val recs.val)
       (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val)) =

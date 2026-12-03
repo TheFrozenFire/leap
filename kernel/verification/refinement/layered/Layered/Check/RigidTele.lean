@@ -807,12 +807,14 @@ theorem rigidPis_walk {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g 
       LocalTele L.ζ L.ps.length len n → (U32 → Option (Var len)) → Subst L.ζ L.ps.length len n → Prop)
     (hClean : ∀ (j : Nat) (e a b : U32) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
       (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
-      nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → CleanTerm W₀ S F a)
+      nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → CtxEquiv L.E Ξ.toCtx Γ →
+      SubstEquiv L.E Γ sub Ξ.letSubst → CleanTerm W₀ S F a)
     (hKeep : ∀ (j : Nat) (e a b : U32) (τ bt : CVal) (u₁ u₂ : Lvl) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (Ξ : LocalTele L.ζ L.ps.length len n)
       (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
       (d' : Expr L.ζ L.ps.length len) (D' : Expr L.ζ L.ps.length n) (lv : Level L.ps.length),
-      nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → τ = .sort (u₁.imax u₂) →
+      nodes e.val = some (.Pi a b) → Q j e τ n len Γ Ξ φ sub → CtxEquiv L.E Ξ.toCtx Γ →
+      SubstEquiv L.E Γ sub Ξ.letSubst → τ = .sort (u₁.imax u₂) →
       Derives W Δ (.whnf bt (.sort u₂)) → (L.E[Γ] ⊢ ok) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' → LvlDenotes L.ps u₁ lv →
       (L.E[Γ] ⊢ d'.subst sub : .sort lv) → (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv) →
@@ -855,12 +857,12 @@ theorem rigidPis_walk {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g 
       | pi hc ha hb => exact ⟨_, _, hc, ha, hb⟩
     have hndW : W.node e = some (.Pi a b) := by rw [hnd]; exact hc
     have hndW₀ : W₀.node e = some (.Pi a b) := by rw [hSub.node_eq]; exact hndW
-    have hac := hClean j e a b τ Γ Ξ φ sub hc hQ
+    have hac := hClean j e a b τ Γ Ξ φ sub hc hQ hctx hsubEq
     obtain ⟨σ', kk, d, bt, u₁, u₂, d', D', lv, ρ', _, hres, cd, hBodyInf, hBtWh, hτ, hdDen, _, hlv, hdTy, hDEq,
         hdAlt, hΓD', hctx', hsubEq', hloc', hfm', hpush, hBnext⟩ :=
       rigidPi_keep hSub hKnown hLocSub hkm hu L hL hLps hLu hCtx hInf hndW hac (cleanEnvFor_piDom hndW₀ hσC)
         Γ ρ Ξ φ sub hΓ hctx hsubEq hloc hσid hfm hσRep
-    have hQ' := hKeep j e a b τ bt u₁ u₂ Γ Ξ φ sub d' D' lv hc hQ hτ hBtWh hΓ hdDen hlv hdTy hDEq hdAlt
+    have hQ' := hKeep j e a b τ bt u₁ u₂ Γ Ξ φ sub d' D' lv hc hQ hctx hsubEq hτ hBtWh hΓ hdDen hlv hdTy hDEq hdAlt
     obtain ⟨eF, σF, τF, nF, lenF, ΓF, ρF, ΞF, φF, subF, hrF, hQF, hrest⟩ :=
       ih b rb' rb hrb hpeel' (j + 1) (σ'.push (.rigidVar kk d)) bt (Γ.snoc D') ρ' (Ξ.snocVar d') (liftFree φ)
         sub.lift hQ' hBodyInf ⟨_, hBnext⟩

@@ -108,8 +108,9 @@ theorem entry_stream_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
 
 #print axioms entry_stream_sound
 
-/-- **Entry-stream model (`entry_stream_classical_model_exists`).** Every trace of typed entry points and NDJSON
-reads from `parse.Input.new` constructs a ZFC model of the final environment extending `punitModel`. -/
+/-- **Entry-stream model (`entry_stream_classical_model_exists`).** Given the frame of `builtins::validate`, the
+law of `Arc::get_mut` and the ingest lines law, every trace of typed entry points and NDJSON reads from
+`parse.Input.new` constructs a ZFC model of the final environment extending `punitModel`. -/
 theorem entry_stream_classical_model_exists (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
@@ -130,8 +131,9 @@ theorem entry_stream_classical_model_exists (hbv : BuiltinsValidateFrame) (hArc 
 
 #print axioms entry_stream_classical_model_exists
 
-/-- **Entry-stream consistency (`entry_stream_consistent`).** Every trace of typed entry points and NDJSON reads
-from `parse.Input.new` ends in a consistent environment that proves no closed term of `False`. -/
+/-- **Entry-stream consistency (`entry_stream_consistent`).** Given the frame of `builtins::validate`, the law of
+`Arc::get_mut` and the ingest lines law, every trace of typed entry points and NDJSON reads from `parse.Input.new`
+ends in a consistent environment that proves no closed term of `False`. -/
 theorem entry_stream_consistent (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     {streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)} (hLaw : IngestLinesLaw streamLines)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
