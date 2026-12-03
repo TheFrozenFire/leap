@@ -37,7 +37,7 @@ pub const FORMAT: [(&str, &str); 6] = [
     ("container", "5c7f930415bba2c82c8bb532445c462c5ec871eb7bd2b8f773c09ee6a3b84b78"),
     ("entries", "00778030c8f12cc250dce4f23ba9e33ad61487d35c75132ee057ee85d5bcb682"),
     ("constants", "e7308e45322134fd0d0abaa24f05c8ce169a811ac3c9c531e708da1ec3d12542"),
-    ("records", "8d8056c5b0352dd7b53f964329715c3f4c177a931988395eee91a5d8d73bc57d"),
+    ("records", "ffb7390c127c18fdf44a7eff25bc9d7059ac4dda8b9b30297d0c25b2ca6c0fbe"),
     ("module", "ef773ea0d975e4f35e3d6f1e4966c662c4589a7a18b37389994b9e0d5d015f7e"),
     ("kernel", "389a12c32fa3478993641e9f211e2392efef3d4accb12577918bf8c8fa28f113"),
 ];
