@@ -1140,38 +1140,31 @@ fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, ids: Obj<Array
 }
 
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
-fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> R<u64> {
-    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    if let Some(constant) = super::env::lookup_constant(rt, env, a[0] as O)? {
-        let info = constant.0;
-        let kind = unsafe { tag(info) };
-        if kind == 1 {
-            inc(info);
-            let args = [info as u64, a[1], a[2], a[3], a[4], a[5]];
-            let allowed = rt.call_borrowing(rt.host.fns.can_unfold, &args)? as O;
-            if unsafe { tag(allowed) } != 0 { dec(info); return Ok(allowed as u64); }
-            let yes = unsafe { ctor_get(allowed, 0) } != bx(0);
-            dec(allowed);
-            if yes {
-                let some = unsafe { alloc_ctor(1, 1, 0) };
-                unsafe { ctor_set(some, 0, info); }
-                return ok(some);
+fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: MetaRefs<'_>, no_exception: bool) -> R<Obj<IoResult<Opt<lean::ConstantInfo>>>> {
+    let core = m.csref.get_owned();
+    let none = || Ok(Obj::<IoResult<Opt<lean::ConstantInfo>>>::ok(Obj::none()));
+    let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else {
+        if no_exception { return none(); }
+        return io_result(lean_throw(rt, "Leap.throwUnknownConst", &[name.raw() as u64], &m.words()[2..]));
+    };
+    match info.borrow().view() {
+        lean::ConstantInfoView::DefnInfo(_) => {
+            let allowed = lean_rt::calls::can_unfold(rt, info.clone(), m.ctx, m.sref, m.cctx, m.csref, Erased)?;
+            match allowed.into_result() {
+                Err(e) => Ok(Obj::<IoResult<Opt<lean::ConstantInfo>>>::error(e)),
+                Ok(yes) if yes.borrow().unbox() != 0 => Ok(Obj::<IoResult<Opt<lean::ConstantInfo>>>::ok(Obj::some(info))),
+                Ok(_) => none(),
             }
-            dec(info);
-            return ok(bx(0));
         }
-        if !no_exception || kind != 0 { return ok(bx(0)); }
         // The NoEx query records the axiom it would unfold (`recordUnfoldAxiom`).
-        let r = lean_throw(rt, "Leap.recordUnfoldAxiomOf", &[a[0]], &a[1..5])? as O;
-        if unsafe { tag(r) } != 0 { return Ok(r as u64); }
-        dec(r);
-        return ok(bx(0));
-    } else if no_exception { return ok(bx(0)); }
-    lean_throw(rt, "Leap.throwUnknownConst", &[a[0]], &a[3..5])
+        lean::ConstantInfoView::AxiomInfo(_) if no_exception => {
+            let r: Obj<IoResult<Any>> = io_result(lean_throw(rt, "Leap.recordUnfoldAxiomOf", &[name.raw() as u64], &m.words()))?;
+            if r.borrow().tag() != 0 { return Ok(r.rethrow()); }
+            none()
+        }
+        _ => none(),
+    }
 }
-
-fn get_unfoldable_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, false) }
-fn get_unfoldable_const_no_ex_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, true) }
 
 pub(super) fn infer_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
@@ -1585,6 +1578,10 @@ impl<'a> MetaRefs<'a> {
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         super::env::elaborates_natively(rt, self.csref.get_owned().borrow().env().raw())
+    }
+    /// The references as words, for the callers that pass them on as Lean code does.
+    pub(super) fn words(self) -> [u64; 4] {
+        [self.ctx.raw(), self.sref.raw(), self.cctx.raw(), self.csref.raw()].map(|o| o as u64)
     }
     /// Set the engine up for the call (`enter`).
     pub(super) fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta> {
@@ -3475,15 +3472,19 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `getUnfoldableConst? (constName)` in `MetaM`.
-    fn get_unfoldable_const[C: Core](rt: H<C>, name: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], get_unfoldable_const_in)
+    fn get_unfoldable_const[C: Core](rt: H<C>) for lean_rt::overrides::MetaGetUnfoldableConst => (name, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::ConstantInfo>>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((name, ctx, sref, cctx, csref, w)); }
+        get_unfoldable(rt, name.borrow(), m, false)
     }
 }
 
 lean_rt::prim! {
     /// `getUnfoldableConstNoEx? (constName)` in `MetaM`.
-    fn get_unfoldable_const_no_ex[C: Core](rt: H<C>, name: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], get_unfoldable_const_no_ex_in)
+    fn get_unfoldable_const_no_ex[C: Core](rt: H<C>) for lean_rt::overrides::MetaGetUnfoldableConstNoEx => (name, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::ConstantInfo>>> {
+        let m = MetaRefs { ctx, sref, cctx, csref };
+        if !m.native(rt) { return rt.fallback_fn((name, ctx, sref, cctx, csref, w)); }
+        get_unfoldable(rt, name.borrow(), m, true)
     }
 }
 
@@ -3823,8 +3824,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.whnfD", whnf_fixed::<C, 1>()),
         ("Lean.Meta.whnfR", whnf_fixed::<C, 2>()),
         ("Lean.Meta.whnfI", whnf_fixed::<C, 3>()),
-        ("Lean.Meta.getUnfoldableConst?", get_unfoldable_const::<C>()),
-        ("Lean.Meta.getUnfoldableConstNoEx?", get_unfoldable_const_no_ex::<C>()),
         ("Lean.Meta.whnfEasyCases", whnf_easy_cases::<C>()),
         ("Lean.Meta.Match.getEquationsForImpl", get_match_equations::<C>()),
         ("Lean.Meta.Match.isMatchEqnTheorem", is_match_eqn_theorem::<C>()),
@@ -3871,6 +3870,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConst>(get_unfoldable_const::<C>);
+    rt.over_sig::<lean_rt::overrides::MetaGetUnfoldableConstNoEx>(get_unfoldable_const_no_ex::<C>);
     rt.over_sig::<lean_rt::overrides::MetaWhnfCoreGo>(whnf_core_go::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
