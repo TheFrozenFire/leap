@@ -4327,33 +4327,32 @@ unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := 
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
 
-/-- The calls the IR declaration `d` makes: each function its body applies in full (`fap`, `true`) or in part (`pap`),
-with the IR type of each argument as `IRType.toString` writes it (`◾` for an irrelevant one), from the types the
-declaration gives its parameters, variables and join points' parameters. -/
-partial def irCalls (d : IR.Decl) : Array (Name × Array String × Bool) :=
+/-- The interface of the IR declaration `d` a call of it is made against: its parameters' IR types, `@& ` before a
+borrowed one's, and its result's, as `IRType.toString` writes them; and when its body applies its reduced-arity form
+(`d.name ++ _redArg`, of which `reduceArity` leaves `d` the wrapper), the positions of the parameters it passes it (`◾`
+for an irrelevant argument, `?` for another variable). -/
+partial def irHead (d : IR.Decl) : String :=
+  let ps := d.params.toList.map fun p => (if p.borrow then "@& " else "") ++ toString p.ty
+  let head := s!"({", ".intercalate ps}) → {d.resultType}"
   match d with
-  | .fdecl (xs := xs) (body := b) .. => go (params {} xs) b #[]
-  | .extern .. => #[]
+  | .fdecl (xs := xs) (body := b) .. =>
+    match reduced (Name.str d.name "_redArg") b with
+    | some ys =>
+      let at_ : IR.Arg → String
+        | .var x => (xs.findIdx? (·.x == x)).map toString |>.getD "?"
+        | .erased => "◾"
+      s!"{head} via ({", ".intercalate (ys.toList.map at_)})"
+    | none => head
+  | .extern .. => head
 where
-  params (types : Std.HashMap IR.VarId IR.IRType) (ps : Array IR.Param) : Std.HashMap IR.VarId IR.IRType :=
-    ps.foldl (fun t p => t.insert p.x p.ty) types
-  arg (types : Std.HashMap IR.VarId IR.IRType) : IR.Arg → String
-    | .var x => (types.get? x).map toString |>.getD "?"
-    | .erased => "◾"
-  go (types : Std.HashMap IR.VarId IR.IRType) : IR.FnBody → Array (Name × Array String × Bool) → Array (Name × Array String × Bool)
-    | .vdecl x ty e b, acc =>
-      let acc := match e with
-        | .fap c ys => acc.push (c, ys.map (arg types), true)
-        | .pap c ys => acc.push (c, ys.map (arg types), false)
-        | _ => acc
-      go (types.insert x ty) b acc
-    | .jdecl _ ys v b, acc => go types b (go (params types ys) v acc)
-    | .case _ _ _ alts, acc => alts.foldl (fun acc alt => go types alt.body acc) acc
-    | b, acc => if b.isTerminal then acc else go types b.body acc
+  reduced (r : Name) : IR.FnBody → Option (Array IR.Arg)
+    | .vdecl _ _ (.fap c ys) b => if c == r then some ys else reduced r b
+    | .jdecl _ _ v b => reduced r v <|> reduced r b
+    | .case _ _ _ alts => alts.findSome? (reduced r ·.body)
+    | b => if b.isTerminal then none else reduced r b.body
 
-/-- The IR types of the parameters of the IR declaration `d`, as `IRType.toString` writes them (as [`irCalls`] writes an
-argument's). -/
-def irDeclParams (d : IR.Decl) : Array String := d.params.map (toString ·.ty)
+/-- The IR declarations `decls` with their interfaces ([`irHead`]). -/
+def irHeads (decls : Array IR.Decl) : Array (Name × String) := decls.map fun d => (d.name, irHead d)
 
 /-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
 partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody

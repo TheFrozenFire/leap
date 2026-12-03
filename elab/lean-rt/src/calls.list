@@ -90,5 +90,5 @@ Lean.TagAttribute.hasTag as has_tag
 Lean.Expr.headBeta as head_beta
 Lean.Meta.Grind.Goal.getRoot? as grind_root
 Leap.stockCompilerUses as stock_compiler_uses
-Leap.irCalls as ir_calls
-Leap.irDeclParams as ir_decl_params
+Leap.irHead as ir_head
+Leap.irHeads as ir_heads

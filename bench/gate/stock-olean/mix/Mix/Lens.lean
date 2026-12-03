@@ -1,6 +1,5 @@
 import Mix.A
 
-/-! A closure of `lenA`: its compiled code applies `lenA`'s reduced-arity form in part, whose arity no partial
-application shows. Refused. -/
+/-! Taken: a closure of `lenA`, which its compiled code makes of the boxed form of `lenA`'s reduced-arity form. -/
 
 def lenFns : List (List Nat → Nat) := [fun ys => lenA ys]

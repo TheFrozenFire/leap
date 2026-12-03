@@ -330,6 +330,24 @@ impl HeaderState<'_> {
     }
 }
 
+/// Where Lake's build of module `name` of source `file` puts its `.olean`: `.lake/build/lib/lean/M.olean` in its
+/// package, the directory holding its source's package root (the source's directory less the module's path), or none for
+/// a source that is not at its module's path.
+pub fn lake_olean(name: &str, file: &Path) -> Option<PathBuf> {
+    let parts: Vec<String> = name.split('.').map(|p| p.trim_start_matches('«').trim_end_matches('»').to_owned()).collect();
+    let relative: PathBuf = parts.iter().collect();
+    let mut root = file.to_path_buf();
+    root.set_extension("");
+    for part in parts.iter().rev() {
+        if root.file_name()? != part.as_str() { return None; }
+        root.pop();
+    }
+    let olean = relative.with_extension("olean");
+    // The package root: the source root, or the nearest directory above it with a Lake configuration.
+    let package = root.ancestors().find(|d| d.join("lakefile.lean").is_file() || d.join("lakefile.toml").is_file())?;
+    Some(package.join(".lake/build/lib/lean").join(olean))
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_imports;
@@ -359,5 +377,15 @@ mod tests {
         assert_eq!(parse_imports("/- open").unwrap_err().1, "unterminated comment");
         assert_eq!(parse_imports("\timport A").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
         assert_eq!(parse_imports("import 1").unwrap_err().1, "expected identifier");
+    }
+
+    #[test]
+    fn lake_olean() {
+        let root = std::env::temp_dir().join(format!("leap-lake-olean-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("pkg/src/A")).unwrap();
+        std::fs::write(root.join("pkg/lakefile.toml"), "").unwrap();
+        assert_eq!(super::lake_olean("A.«B»", &root.join("pkg/src/A/B.lean")), Some(root.join("pkg/.lake/build/lib/lean/A/B.olean")));
+        assert_eq!(super::lake_olean("A.C", &root.join("pkg/src/A/B.lean")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

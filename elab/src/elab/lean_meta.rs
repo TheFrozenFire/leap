@@ -3078,7 +3078,6 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let current = rt.elab().module;
     let env = env::environment(rt, current).map_err(|t| t.0)?;
     stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
-    stock.ir_calls = stock::ir_calls(rt, ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
     let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
@@ -3090,12 +3089,24 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
-/// import whose compiled code it is and its parameters' IR types in the module's environment's IR of it; none when no
-/// import has it.
-pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, Option<Vec<String>>)>, String> {
+/// import whose compiled code it is and the interface of the module's environment's IR of it (LeapMeta's `irHead`);
+/// none when no import has it.
+pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, Option<String>)>, String> {
     let module = e.module;
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
+}
+
+/// The interfaces (LeapMeta's `irHead`) of the IR declarations of stock's build of a module, from its files `files`,
+/// read as [`stock_module`] reads them.
+pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles) -> Result<FxHashMap<crate::name::Name, String>, String> {
+    let parts = if files.ir.is_empty() { &files.olean } else { &files.ir };
+    let paths: Vec<(&std::path::Path, u64)> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+    // Kept for the rest of the process, as [`stock_module`]'s images are: the names read from it are cached by address.
+    let image: &'static lean_rt::verified::Image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?.into_immortal();
+    let root = image.module_data(parts.len() - 1).map_err(|e| format!("its IR: {e}"))?;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    stock::ir_heads(&mut meta.rt, root).map_err(|t| format!("its IR: {}", t.0))
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its

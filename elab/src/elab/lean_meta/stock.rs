@@ -29,9 +29,6 @@ pub struct StockModule {
     pub structural: Vec<(Name, StructuralEqnInfo)>,
     /// The functions its compiled code (its IR declarations) calls, its own among them.
     pub ir_uses: Vec<Name>,
-    /// Each call its compiled code makes ([`ir_calls`]): the function, its arguments' IR types, and whether it is a full
-    /// application.
-    pub ir_calls: Vec<(Name, Vec<String>, bool)>,
     /// The constants and functions its compiler data names ([`compiler_uses`]), its own among them: those of its exported
     /// LCNF bodies and specialisations, and those of its specialisation cache's keys.
     pub compiler_uses: (Vec<Name>, Vec<Name>),
@@ -66,22 +63,19 @@ pub(crate) fn ir_uses<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ir: Ref<'_, lean
     }
     Ok(uses)
 }
-/// The calls the IR declarations of a stock module make, from its IR data `ir` ([`ir_uses`]): LeapMeta's `irCalls` of
-/// each, a function it applies in full or in part with its arguments' IR types.
-pub(crate) fn ir_calls<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<(Name, Vec<String>, bool)>> {
+/// The interfaces of a stock module's IR declarations, from its IR data `ir` ([`ir_uses`]): LeapMeta's `irHeads`, by
+/// name.
+pub(crate) fn ir_heads<C: Core>(rt: &mut Rt<H<C>>, ir: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<FxHashMap<Name, String>> {
     let decl_map = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, "Lean.IR.declMapExt");
-    let mut calls = Vec::new();
+    let mut heads = FxHashMap::default();
     for pair in ir.entries().iter() {
         if native_name_ref(&mut rt.host, pair.fst()) != decl_map { continue; }
-        for d in pair.snd().iter() {
-            let made = lean_rt::calls::ir_calls(rt, d.to_owned())?;
-            for call in made.borrow().iter() {
-                let args = call.snd().fst().iter().map(|t| t.as_str().to_owned()).collect();
-                calls.push((native_name_ref(&mut rt.host, call.fst()), args, call.snd().snd().unbox() != 0));
-            }
+        let made = lean_rt::calls::ir_heads(rt, pair.snd().to_owned())?;
+        for h in made.borrow().iter() {
+            heads.insert(native_name_ref(&mut rt.host, h.fst()), h.snd().as_str().to_owned());
         }
     }
-    Ok(calls)
+    Ok(heads)
 }
 
 /// The constants and functions a stock module's compiler data names, from its private part's data `d`: LeapMeta's
@@ -272,7 +266,7 @@ pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, modu
     } else {
         serde_json::json!({"module": false})
     };
-    Ok(StockModule { consts, parser, visibility, wf, structural, ir_uses: Vec::new(), ir_calls: Vec::new(), compiler_uses: (Vec::new(), Vec::new()) })
+    Ok(StockModule { consts, parser, visibility, wf, structural, ir_uses: Vec::new(), compiler_uses: (Vec::new(), Vec::new()) })
 }
 
 /// `consts` in an order the kernel admits them in: each unit after the module's own constants its members mention,
