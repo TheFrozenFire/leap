@@ -52,9 +52,15 @@ def session(work: Path, stderr: Path) -> str | None:
         end = time.time() + LIMIT
         while True:
             try:
-                m = q.get(timeout=max(0.1, end - time.time()))
+                m = q.get(timeout=1)
             except queue.Empty:
-                raise RuntimeError(f'no {what} within {LIMIT} s')
+                # A worker that panics leaves the watchdog running: its stderr says so at once.
+                log = stderr.read_text(errors='replace')
+                if 'panicked' in log:
+                    raise RuntimeError('the server panicked: ' + log[log.index('panicked'):][:500])
+                if time.time() > end:
+                    raise RuntimeError(f'no {what} within {LIMIT} s')
+                continue
             if m is None:
                 raise RuntimeError(f'the server exited (status {p.wait()}) before {what}')
             if m.get('method') == 'textDocument/publishDiagnostics':
