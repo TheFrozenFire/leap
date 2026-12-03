@@ -132,7 +132,7 @@ impl Meta {
         self.caches.dt_key.clear();
         self.caches.clear_defeq_per_call();
         self.caches.binding.clear();
-        super::clear_whnf_memo(&mut self.whnf_memo);
+        self.whnf_memo.clear();
         self.zeta_stash = [None, None];
         self.dq.transient.clear();
         self.xcache.clear_answers();
