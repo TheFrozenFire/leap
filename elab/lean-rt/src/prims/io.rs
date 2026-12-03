@@ -13,6 +13,7 @@ use super::string::{mk_byte_array, mk_string_from_bytes};
 use super::sys::{io_error_msg, io_ok};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
+use crate::containers::{External, ExternalKind};
 use crate::typed::Erased;
 use crate::view::Opt;
 use std::ffi::{CStr, CString};
@@ -483,17 +484,20 @@ fn uv_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
 
 // Handles.
 
-fn wrap(h: Handle) -> O {
-    unsafe fn finalize(data: usize) {
-        drop(unsafe { Box::from_raw(data as *mut Handle) });
-    }
-    unsafe { alloc_external_owned(K_HANDLE, Box::into_raw(Box::new(h)) as usize, finalize) }
+impl ExternalKind for Handle {
+    const KIND: usize = K_HANDLE;
 }
-fn handle<'a>(h: Ref<'a>) -> &'a Handle {
-    unsafe { &*(external_data(h.raw()) as *const Handle) }
+/// An `IO.FS.Handle`.
+type HandleObj = External<Handle>;
+
+fn wrap(h: Handle) -> O {
+    Obj::<HandleObj>::new(h).into_raw()
+}
+fn handle<'a>(h: Ref<'a, HandleObj>) -> &'a Handle {
+    h.get()
 }
 /// The C stream of handle `h`, or the error of a handle that has none (the standard output and error).
-fn stream(h: Ref) -> Result<Arc<FileStream>, R<Obj>> {
+fn stream(h: Ref<HandleObj>) -> Result<Arc<FileStream>, R<Obj>> {
     match handle(h) {
         Handle::File(fp) => Ok(Arc::clone(fp)),
         Handle::Std(_) => Err(fail(io_error(libc::EBADF, None))),
@@ -539,7 +543,7 @@ crate::prim! {
     }
 }
 /// Write `b` to handle `h`.
-fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
+fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, b: &[u8]) -> R<Obj> {
     match handle(h) {
         Handle::Std(fd) => {
             let fd = *fd;
@@ -565,18 +569,18 @@ pub fn write_process<H: Host>(rt: &mut Rt<H>, fd: i32, b: &[u8]) -> std::io::Res
 }
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
-    pub(crate) fn put_str(rt, h: Ref, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
+    pub(crate) fn put_str(rt, h: Ref<HandleObj>, s: Ref<crate::view::Str>, _w: Erased) -> Obj {
         write_bytes(rt, h, s.bytes())
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.write (h : @&) (b : @&)`.
-    pub(crate) fn write(rt, h: Ref, b: Ref<crate::containers::ByteArray>, _w: Erased) -> Obj {
+    pub(crate) fn write(rt, h: Ref<HandleObj>, b: Ref<crate::containers::ByteArray>, _w: Erased) -> Obj {
         write_bytes(rt, h, b.as_slice())
     }
 }
 crate::prim! {
-    pub(crate) fn flush(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn flush(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         match handle(h) {
             Handle::Std(fd) => {
                 let fd = *fd;
@@ -598,7 +602,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, none at the end.
-    pub(crate) fn read(rt, h: Ref, n: usize, _w: Erased) -> Obj {
+    pub(crate) fn read(rt, h: Ref<HandleObj>, n: usize, _w: Erased) -> Obj {
         let fp = stream!(h);
         if n == 0 {
             return ok(mk_byte_array(&[]));
@@ -620,7 +624,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.getLine (h : @&)`: the next line with its newline, empty at the end.
-    pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn get_line(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         let fp = stream!(h);
         let (bytes, failed) = on_stream(rt, &Arc::clone(&fp), move || fp.get_line())?;
         if let Some(e) = failed {
@@ -630,7 +634,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn is_tty(rt, h: Ref, _w: Erased) -> bool {
+    pub(crate) fn is_tty(rt, h: Ref<HandleObj>, _w: Erased) -> bool {
         let fd = match handle(h) {
             Handle::Std(fd) => *fd,
             Handle::File(fp) => fp.fileno(),
@@ -640,7 +644,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.rewind (h : @&)`.
-    pub(crate) fn rewind(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn rewind(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         let fp = stream!(h);
         let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.rewind())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
@@ -648,14 +652,14 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.truncate (h : @&)`: cut the file at the current position.
-    pub(crate) fn truncate(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn truncate(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         let fp = stream!(h);
         let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.truncate())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
 /// `flock` of handle `h`'s file with operation `op`: its result and `errno`.
-fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>> {
+fn flock<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, op: i32) -> Result<(i32, i32), R<Obj>> {
     let fp = stream(h)?;
     let apply = move || fp.flock(op);
     if op & libc::LOCK_NB != 0 || op == libc::LOCK_UN {
@@ -665,7 +669,7 @@ fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>>
 }
 crate::prim! {
     /// `IO.FS.Handle.lock (h : @&) (exclusive)`.
-    pub(crate) fn handle_lock(rt, h: Ref, exclusive: u8, _w: Erased) -> Obj {
+    pub(crate) fn handle_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) {
             Ok((0, _)) => unit(),
             Ok((_, e)) => fail(io_error(e, None)),
@@ -675,7 +679,7 @@ crate::prim! {
 }
 crate::prim! {
     /// `IO.FS.Handle.tryLock (h : @&) (exclusive)`: whether the lock was taken.
-    pub(crate) fn handle_try_lock(rt, h: Ref, exclusive: u8, _w: Erased) -> Obj {
+    pub(crate) fn handle_try_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, (if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) | libc::LOCK_NB) {
             Ok((0, _)) => ok(bx(1)),
             Ok((_, e)) if e == libc::EWOULDBLOCK => ok(bx(0)),
@@ -685,7 +689,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn handle_unlock(rt, h: Ref, _w: Erased) -> Obj {
+    pub(crate) fn handle_unlock(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         match flock(rt, h, libc::LOCK_UN) {
             Ok((0, _)) => unit(),
             Ok((_, e)) => fail(io_error(e, None)),
