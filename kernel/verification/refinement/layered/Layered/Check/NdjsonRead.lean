@@ -548,4 +548,48 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
 
 #print axioms ReadPhys.commit_rewind
 
+theorem EnvOK.rowsIn {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) : RowsIn t.scope.nodes rows := fun n d h =>
+  ⟨let ⟨raw, hr, _⟩ := hE.tyClosed n d h; ⟨raw, hr⟩,
+    fun val hints hk => let ⟨raw, hr, _⟩ := hE.valueClosed n d val hints h hk; ⟨raw, hr⟩,
+    fun np ni nm nmin rules k ind hk r hr => let ⟨raw, h', _⟩ := hE.rhsClosed n d np ni nm nmin rules k ind r h hk hr
+      ⟨raw, h'⟩⟩
+
+theorem RowsIn.update {a : verified_arena.Arena expr_ast.Node} {rows : U32 → Option env.Decl} {n : U32}
+    {d : env.Decl} (h : RowsIn a rows) (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
+    (hval : ∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell a) val raw)
+    (hrec : ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+      ∃ raw, RawTermDenotes (arenaCell a) r.rhs raw) :
+    RowsIn a (Function.update rows n (some d)) := by
+  intro m d' hm
+  by_cases hmn : m = n
+  · subst hmn
+    simp only [Function.update_self, Option.some.injEq] at hm
+    subst hm
+    exact ⟨hty, hval, hrec⟩
+  · rw [Function.update_of_ne hmn] at hm
+    exact h m d' hm
+
+/-- `Input::declaration` (`parse.rs:1179-1181`) installs the declaration: safe or not, it keeps what an
+install keeps. -/
+theorem ReadPhys.declaration (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm : Bool} {rows : U32 → Option env.Decl}
+    (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
+    (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNamed : d.name.val < arenaLen inp.env.names)
+    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
+    (h : parse.Input.declaration inp d value thm = Result.ok (.Ok (), inp')) :
+    InstallPost inp inp' rows d := by
+  unfold parse.Input.declaration at h
+  by_cases hs : d.unsafe_ = false ∧ d.«partial» = false
+  · exact ReadPhys.install_safe hbv hp hlive hkn hloc hdc hdefer hjobs hs hKind hNamed hty hval h
+  · have hu : d.unsafe_ = true ∨ d.«partial» = true := by
+      cases hu : d.unsafe_ <;> cases hpa : d.«partial» <;> simp_all
+    exact ReadPhys.install_unsafe hbv hp hlive hkn hloc hdc hdefer hjobs hu hKind hNamed hty hval h
+
+#print axioms ReadPhys.declaration
+
 end Layered.Check
