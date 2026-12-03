@@ -1165,52 +1165,51 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
     }
 }
 
-pub(super) fn infer_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+/// `inferType e` in the caller's `MetaM` (`m`).
+fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
-    let e = a[0] as O;
-    let term = unsafe { Ref::from_raw(e).cast::<lean::Expr>() };
-    let ty = match term.view(rt)? {
+    let declared = match e.view(rt)? {
         ExprView::Const(v) => {
-            let name = v.decl_name(rt)?.raw();
-            let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-            if !super::env::has_current_type_binding(rt, env, name) {
-                let levels = v.us(rt)?.raw();
-                return infer_const_type_in(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
+            let name = v.decl_name(rt)?;
+            let core = m.csref.get_owned();
+            if !super::env::has_current_type_binding(rt, core.borrow().env().raw(), name.raw()) {
+                let levels = v.us(rt)?;
+                return infer_const_type_of(rt, name, levels, m);
             }
             None
         }
         ExprView::Fvar(v) => {
-            let id = v.fvar_id(rt)?.raw();
-            unsafe { local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3)) }
+            let id = v.fvar_id(rt)?;
+            super::phm::id_value(m.ctx.lctx().fvar_id_to_decl(), id).map(|d| match d.view() {
+                lean::LocalDeclView::Cdecl(c) => c.type_().to_owned(),
+                lean::LocalDeclView::Ldecl(l) => l.type_().to_owned(),
+            })
         }
         ExprView::Mvar(v) => {
             let id = v.mvar_id(rt)?;
-            unsafe {
-                let mctx = ctor_get(*cell_val(a[2] as O), 0);
-                super::phm::id_value::<Any>(Ref::from_raw(ctor_get(mctx, state::mctx::DECLS)).cast(), id).map(|d| ctor_get(d.raw(), 2))
-            }
+            let st = m.sref.get_owned();
+            super::phm::id_value(st.borrow().mctx().decls(), id).map(|d| d.type_().to_owned())
         }
         _ => None,
     };
-    if let Some(ty) = ty {
-        inc(ty);
-        return ok(ty);
+    if let Some(ty) = declared {
+        return Ok(Obj::<IoResult<lean::Expr>>::ok(ty));
     }
-    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
+    let old = m.enter(rt)?;
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
     // it is about to add) is looked up only where its type is needed, as Lean's `inferType` does.
-    let e = entered_try!(rt, a[2] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[0] as O).cast() }));
-    let r = rt.elab().m.infer(e);
+    let x = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, e));
+    let r = rt.elab().m.infer(x);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[2] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
-    leave(rt, a[2] as O, old, &[r])?;
-    ok(expr(&mut rt.host, r).into_raw())
+    leave(rt, m.sref.raw(), old, &[r])?;
+    Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
 /// `inferConstType name us` in the caller's `MetaM` (`m`): the constant's type at the levels `us`, which must be as
@@ -1226,12 +1225,6 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
         return lean_rt::calls::core_type_inst(rt, cv.to_owned(), us.to_owned(), m.csref.erase(), Erased);
     }
     io_result(lean_throw(rt, "Leap.throwIncorrectLevels", &[name.raw() as u64, us.raw() as u64], &m.words()))
-}
-/// `inferConstType` on the words `[name, us, ctx, sref, cctx, csref, world]` (borrowed).
-fn infer_const_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    // SAFETY: `inferConstType`'s arguments, borrowed for the call.
-    let (name, us, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), MetaRefs::of_words(&a[2..6])) };
-    infer_const_type_of(rt, name, us, m).map(|o| o.into_raw() as u64)
 }
 pub(super) fn is_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
@@ -3371,8 +3364,11 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `inferType (e)` in `MetaM`.
-    pub(super) fn infer_type[C: Core](rt: H<C>, e: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.borrow().raw(), &[e.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], infer_type_in)
+    pub(super) fn infer_type[C: Core](rt: H<C>) for lean_rt::overrides::MetaInferType => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+            return rt.fallback_fn((e, ctx, sref, cctx, csref, w));
+        }
+        infer_type_of(rt, e.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
     }
 }
 

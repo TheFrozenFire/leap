@@ -42,7 +42,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         ts::<overrides::LevelBeq, _>("lean_level_eq", Opaque, boundary::level_beq::<C>),
         t("lean_mk_cases_on", "Lean.mkCasesOnImp", Opaque, env::mk_cases_on_imp::<C>()),
         t("lean_level_mk_data", "Lean.Level.mkData", Opaque, boundary::level_mk_data::<C>()),
-        t("lean_infer_type", "Lean.Meta.inferType", Opaque, boundary::infer_type::<C>()),
+        ts::<overrides::MetaInferType, _>("lean_infer_type", Opaque, boundary::infer_type::<C>),
         t("lean_is_expr_def_eq", "Lean.Meta.isExprDefEqAux", Opaque, boundary::is_def_eq::<C>()),
         t("lean_is_level_def_eq", "Lean.Meta.isLevelDefEqAux", Opaque, boundary::is_level_def_eq::<C>()),
         t("lean_synth_pending", "Lean.Meta.synthPending", Opaque, boundary::synth_pending::<C>()),
