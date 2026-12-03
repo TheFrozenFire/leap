@@ -38,7 +38,7 @@ theorem names_eq_steps {ev ev' : env.Environment} (hn : ev'.names = ev.names) (h
     NamesGrow ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
       ∀ q a, nameGet ev q = ok (some a) → nameGet ev' q = ok (some a) := by
   have hg : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
-  exact ⟨⟨by rw [hn], fun q => .inl (hg q)⟩, fun hw => ⟨by rw [hn]; exact hw, by rw [hn]; exact ArenaExtends.refl _⟩,
+  exact ⟨⟨by rw [hn], fun _ q => .inl (hg q)⟩, fun hw => ⟨by rw [hn]; exact hw, by rw [hn]; exact ArenaExtends.refl _⟩,
     fun _ q m hq hne => absurd ((hg q).symm.trans hq) hne, by rw [hk]; exact ArenaExtends.refl _,
     fun q a h => (hg q).trans h⟩
 
@@ -187,10 +187,10 @@ theorem str_index_full {s out : Str} {e : Usize} (he : e.val = s.val.length)
 
 /-- `Environment::name`'s walk (`env.rs:429-437`) over a nonempty text without dots interns the whole
 text as one component under the root. -/
-theorem name_loop_plain (s : Str) (bytes : Slice U8) :
+private theorem name_loop_plain_aux (s : Str) (bytes : Slice U8) :
     ∀ (self : env.Environment) (n : U32) (start i : Usize) (r : U32 × env.Environment),
       env.Environment.name_loop s self bytes n start i = ok r → bytes = s → (∀ x ∈ s.val, x.val ≠ 46) →
-      0 < s.val.length →
+      0 < s.val.length → bytes.val.length < Usize.max ∧
       (s.val.length < i.val → r = (n, self)) ∧
       (i.val ≤ s.val.length → n = 0#u32 → start = 0#usize → env.Environment.str_name self 0#u32 s = ok r) := by
   partial_induct env.Environment.name_loop
@@ -203,9 +203,11 @@ theorem name_loop_plain (s : Str) (bytes : Slice U8) :
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     obtain ⟨⟨self1, n1, start1⟩, hst, h⟩ := bind_eq_ok h
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    have hi3v : i3.val = i.val + 1 := by have := usize_add_val hi3; simpa using this
-    have hrec := ih _ _ _ _ _ h rfl hd hpos
-    refine ⟨fun hlt => absurd hle' (by omega), fun _ hn hs => ?_⟩
+    obtain ⟨hlen, hrec⟩ := ih _ _ _ _ _ h rfl hd hpos
+    have hi3v : i3.val = i.val + 1 := by
+      rw [← Result.ok_injective hi3]
+      exact Leap.Refinement.Models.usize_wrapping_succ_val i (hle'.trans_lt hlen) le_rfl
+    refine ⟨hlen, fun hlt => absurd hle' (by omega), fun _ hn hs => ?_⟩
     subst hn hs
     split at hs1
     · rename_i hieq
@@ -236,7 +238,19 @@ theorem name_loop_plain (s : Str) (bytes : Slice U8) :
       exact hrec.2 (by omega) rfl rfl
   · rename_i hgt
     cases Result.ok_injective h
-    exact ⟨fun _ => rfl, fun hle => absurd hle (by scalar_tac)⟩
+    have finished : bytes.val.length < i.val := by
+      change ¬ i.val ≤ bytes.val.length at hgt
+      omega
+    exact ⟨finished.trans_le (by scalar_tac), fun _ => rfl, fun hle => absurd hle (by scalar_tac)⟩
+
+theorem name_loop_plain (s : Str) (bytes : Slice U8) :
+    ∀ (self : env.Environment) (n : U32) (start i : Usize) (r : U32 × env.Environment),
+      env.Environment.name_loop s self bytes n start i = ok r → bytes = s → (∀ x ∈ s.val, x.val ≠ 46) →
+      0 < s.val.length →
+      (s.val.length < i.val → r = (n, self)) ∧
+      (i.val ≤ s.val.length → n = 0#u32 → start = 0#usize → env.Environment.str_name self 0#u32 s = ok r) := by
+  intro ev n start i r h hs hd hp
+  exact (name_loop_plain_aux s bytes ev n start i r h hs hd hp).2
 
 /-! ### Decimal texts -/
 
@@ -257,7 +271,9 @@ theorem push_digit_digit {text out : String} {digit : Usize} (bound : digit.val 
     (run : env.push_digit text digit = ok out) : ∃ D, out = text ++ D ∧ DigitText D := by
   unfold env.push_digit at run
   obtain ⟨i, hi, run⟩ := bind_eq_ok run
-  have hiv : i.val = digit.val + 1 := by have := usize_add_val hi; simpa using this
+  have hiv : i.val = digit.val + 1 := by
+    rw [← Result.ok_injective hi]
+    exact Leap.Refinement.Models.usize_wrapping_succ_val digit bound (by scalar_tac)
   obtain ⟨sd, hsd, run⟩ := bind_eq_ok run
   simp only [Str.Insts.CoreOpsIndexIndex.index, core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index,
     StdModel.strGet] at hsd
