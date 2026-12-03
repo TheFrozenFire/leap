@@ -43,6 +43,7 @@ import Layered.Check.NativeMatches
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonCouple
 import Layered.Check.NdjsonDeps
+import Layered.Check.NdjsonEntry
 import Layered.Check.NdjsonFastLine
 import Layered.Check.NdjsonFootprint
 import Layered.Check.NdjsonInductive

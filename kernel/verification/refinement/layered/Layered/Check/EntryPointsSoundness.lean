@@ -11357,7 +11357,7 @@ theorem M1EntryTrace.toDeclStream : {p₀ p₁ : parse.Input × M1Target} →
     obtain ⟨hE₁, ⟨⟨st, hC₁, hst⟩⟩⟩ := step.toDeclStep hEm hCm hWAm
     exact ⟨hE₁, ⟨⟨.snoc tr' st, hC₁, .snoc htr hst⟩⟩⟩
 
-private theorem input_new_coupled_init
+theorem input_new_coupled_init
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp₀ : parse.Input} {K₀ : U32 → Prop}
     (hnew : parse.Input.new threads = Result.ok inp₀) :

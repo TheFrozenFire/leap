@@ -141,12 +141,12 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
 /-- **NDJSON read soundness (`read_sound`).** A successful `read` without a size hint, from an input coupled
 to the logical target `T₀`, with the read invariant's physical facts (ingest index maps, closed dependency
 tables in either recording mode, no open mutual block), moves the logical world by a declaration stream to a
-target coupled to the read's result, given a trace of the stream's lines with the premises of each line's typed
+target `T₂` coupled to the read's result, given a trace of the stream's lines with the premises of each line's typed
 analogue and the flush as a typed `flush` step. The stream's lines are those `ingest::lines` feeds
 (`IngestLinesLaw`). -/
 theorem read_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     (streamLines : ∀ {T0 : Type}, alloc.io.read.Read T0 → T0 → List (Slice U8)) (hLaw : IngestLinesLaw streamLines)
-    {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input} {input : T0} {T₀ : M1Target}
+    {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Input} {input : T0} {T₀ T₂ : M1Target}
     (hE₀ : EnvWF T₀.E)
     (hRead : parse.Input.read inst inp input none = Result.ok (.Ok (), out))
     (hC : M1InputCoupled inp T₀)
@@ -155,16 +155,16 @@ theorem read_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
     (hcl : inp.clique = none)
     (hTr : ∀ (b : Bool) (doc : json.Document), json.Document.Insts.CoreDefaultDefault.default = Result.ok doc →
       readRecording inp = Result.ok b →
-      ∃ (s : ReadState) (T₁ T₂ : M1Target),
+      ∃ (s : ReadState) (T₁ : M1Target),
         ReadTrace inst 0 (0#u64, { inp with defer_submit := true, recording_deps := b }, doc) T₀ (streamLines inst input)
           s T₁ ∧ Nonempty (M1EntryStep (flushInput s.2.1, T₁) (out, T₂))) :
-    ∃ (T₂ : M1Target) (hE₂ : EnvWF T₂.E),
+    ∃ hE₂ : EnvWF T₂.E,
       Nonempty (Σ' tr : DeclStream (T₀.toCheckedWorld inp hE₀) (T₂.toCheckedWorld out hE₂),
         DeclStream.AllStepOK (Metalean.StepOK Entry.SetSupported) tr) ∧
       M1InputCoupled out T₂ ∧
       WorldAgreesC (staticWorld out.t out.env out.context out.context.known) T₂.g T₂.K (T₂.toLogicalWorld out hE₂) := by
   obtain ⟨-, -, doc, b, c, c₁, c₂, hdoc, hrec, hl, -, hflush⟩ := read_ok hRead
-  obtain ⟨s, T₁, T₂, htr, ⟨hstep⟩⟩ := hTr b doc hdoc hrec
+  obtain ⟨s, T₁, htr, ⟨hstep⟩⟩ := hTr b doc hdoc hrec
   obtain ⟨s', hrun, -, hc₁, -⟩ := hLaw inst input _ c c₁ c₂ hl
   have hss := htr.run_eq hrun
   subst hss
@@ -173,7 +173,7 @@ theorem read_sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
   obtain ⟨hE₁, hI₁, ⟨⟨tr, htr'⟩⟩⟩ := htr.sound hbv hArc hI₀
   obtain ⟨hC₁, hWA₁, -⟩ := hI₁
   obtain ⟨hE₂, ⟨⟨st, hC₂, hst⟩⟩⟩ := hstep.toDeclStep hE₁ hC₁ hWA₁
-  refine ⟨T₂, hE₂, ⟨⟨.snoc tr st, .snoc htr' hst⟩⟩, hC₂, (declStream_worldAgreesC (.snoc tr st) hWA).2⟩
+  refine ⟨hE₂, ⟨⟨.snoc tr st, .snoc htr' hst⟩⟩, hC₂, (declStream_worldAgreesC (.snoc tr st) hWA).2⟩
 
 #print axioms read_sound
 
