@@ -94,19 +94,19 @@ theorem rigidBinder_step {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {d
 
 /-- A binder whose rigid variable the rest of the telescope never reads: the frame takes it as a let-bound
 variable with a placeholder value, leaving the context unchanged. -/
-theorem rigidBinder_skip {W : World} {L : LogicalWorld} {σ : CEnv} {k n len : Nat}
+theorem rigidBinder_skip {W : World} {L : LogicalWorld} {σ : CEnv} {n len : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
     (sub : Subst L.ζ L.ps.length len n) (A : Expr L.ζ L.ps.length len) (a : CVal)
     (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
-    (hρ : RigidDomBelow ρ.rigid k) (hfm : FreeMapAgrees ρ.loc φ sub) :
+    (hfm : FreeMapAgrees ρ.loc φ sub) :
     CtxEquiv L.E (Ξ.snocLet A (.sort .zero)).toCtx Γ ∧
       SubstEquiv L.E Γ (sub.extend (.sort .zero)) (Ξ.snocLet A (.sort .zero)).letSubst ∧
-      RigidDomBelow ρ.rigid (k + 1) ∧ FreeMapAgrees ρ.loc (liftFree φ) (sub.extend (.sort .zero)) ∧
+      FreeMapAgrees ρ.loc (liftFree φ) (sub.extend (.sort .zero)) ∧
       ∀ (sup : Nat → Prop), ¬ sup 0 →
         CEnvRepOn W L Γ ρ σ L.ps L.hnodup len Level.param sub (fun i => sup (i + 1)) →
         CEnvRepOn W L Γ ρ (σ.push a) L.ps L.hnodup (len + 1) Level.param (sub.extend (.sort .zero)) sup := by
-  refine ⟨hctx, fun i => ?_, hρ.mono (Nat.le_succ k), hfm.extend _, fun sup h0 hσ =>
+  refine ⟨hctx, fun i => ?_, hfm.extend _, fun sup h0 hσ =>
     hσ.push_unused h0 ⟨.sort (.succ .zero), .sortDF⟩⟩
   cases i using Fin.lastCases with
   | last => exact .inl (by simp [LocalTele.letSubst, Subst.extend_last, Expr.subst])
@@ -216,5 +216,78 @@ theorem rigidPi_keep {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g :
     (hσ'Rep.mono (fun _ hi hav => hi (avoids_pi_body' hnd₀ hav))))
 
 #print axioms rigidPi_keep
+
+/-- A frame represents an environment extended at the front by a cell that its support never reads. -/
+theorem cEnvRepOn_cons_unused {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    {σ : CEnv} {k : Nat} {sub : Subst L.ζ L.ps.length k n} {sup : Nat → Prop} (o : Option CVal)
+    {a' : Expr L.ζ L.ps.length n} (h0 : ¬ sup 0)
+    (hσ : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => sup (i + 1)))
+    (hty : ∃ T, L.E[Γ] ⊢ a' : T) :
+    CEnvRepOn W L Γ ρ (.mk σ.substOpt (o :: σ.cells)) L.ps L.hnodup (k + 1) Level.param (sub.extend a') sup := by
+  refine ⟨hσ.1, ?_, ?_, ?_⟩
+  · intro v
+    cases v using Fin.lastCases with
+    | last => simpa [Subst.extend] using hty
+    | cast w => simpa [Subst.extend] using hσ.2.1 w
+  · intro j v hc
+    cases j with
+    | zero => exact Nat.zero_lt_succ k
+    | succ j' => exact Nat.succ_lt_succ (hσ.2.2.1 j' v hc)
+  · intro i hi hs
+    cases i with
+    | zero => exact (h0 hs).elim
+    | succ j =>
+      obtain ⟨v, hcell, hrep⟩ := hσ.2.2.2 j (Nat.lt_of_succ_lt_succ hi) hs
+      refine ⟨v, hcell, ?_⟩
+      have hidx : (⟨k + 1 - 1 - (j + 1), by omega⟩ : Fin (k + 1)) =
+          Fin.castSucc ⟨k - 1 - j, by omega⟩ := by ext; simp; omega
+      rw [hidx, Subst.extend_castSucc]
+      exact hrep
+
+theorem maskEnv_push (W₀ : World) (S : U32 → Bool) (F : Nat → Prop) (σ : CEnv) (a : CVal) :
+    ∃ o, maskEnv W₀ S F (σ.push a) = .mk (maskEnv W₀ S F σ).substOpt (o :: (maskEnv W₀ S F σ).cells) := by
+  cases σ with
+  | mk s cs => exact ⟨_, by simp only [CEnv.push, maskEnv, maskCells]; rfl⟩
+
+/-- One skipped Π binder of an inference: the body never reads the binder, so the frame takes it as a
+placeholder let without reading its domain. -/
+theorem rigidPi_skip {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {Δ : Ctx}
+    (hSub : WorldSubClosed W₀ W S) (L : LogicalWorld)
+    {σ : CEnv} {e dom body : U32} {τ : CVal}
+    (hInf : Derives W Δ (.infer .full σ e τ)) (hnd : W.node e = some (.Pi dom body))
+    (hav0 : Avoids W body 0)
+    {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
+    (sub : Subst L.ζ L.ps.length len n)
+    (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hfm : FreeMapAgrees ρ.loc φ sub)
+    (hσRep : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub
+      (fun i => ¬ Avoids W₀ e i)) :
+    ∃ (σ' : CEnv) (k : Nat) (d bt : CVal) (u₁ u₂ : Lvl),
+      Agree W e σ' σ ∧ σ'.Restricts σ ∧
+      Derives W Δ (.infer .full (σ'.push (.rigidVar k d)) body bt) ∧ Derives W Δ (.whnf bt (.sort u₂)) ∧
+      τ = .sort (u₁.imax u₂) ∧
+      CtxEquiv L.E (Ξ.snocLet (.sort .zero) (.sort .zero)).toCtx Γ ∧
+      SubstEquiv L.E Γ (sub.extend (.sort .zero)) (Ξ.snocLet (.sort .zero) (.sort .zero)).letSubst ∧
+      FreeMapAgrees ρ.loc (liftFree φ) (sub.extend (.sort .zero)) ∧
+      CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F (σ'.push (.rigidVar k d))) L.ps L.hnodup (len + 1)
+        Level.param (sub.extend (.sort .zero)) (fun i => ¬ Avoids W₀ body i) := by
+  obtain ⟨σ', _, u₁, d, k, bt, u₂, hag, hres, _, _, _, _, _, hBodyInf, hBtWh, hτ⟩ :=
+    derives_inferFull_pi_inv hInf hnd
+  have hnd₀ : W₀.node e = some (.Pi dom body) := by rw [hSub.node_eq]; exact hnd
+  have hav0₀ : Avoids W₀ body 0 := (avoids_world_eq hSub.node_eq).mpr hav0
+  have hσ'Rep : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ') L.ps L.hnodup len Level.param sub
+      (fun i => ¬ Avoids W₀ e i) :=
+    cEnvRepOn_of_agree_restricts (maskEnv_agree hSub.node_eq hag) (maskEnv_restricts hres) hσRep
+  obtain ⟨hctx', hsubEq', hfm', _⟩ :=
+    rigidBinder_skip (W := W₀) (σ := maskEnv W₀ S F σ') Γ ρ Ξ φ sub (.sort .zero) .unused hctx hsubEq hfm
+  refine ⟨σ', k, d, bt, u₁, u₂, hag, hres, hBodyInf, hBtWh, hτ, hctx', hsubEq', hfm', ?_⟩
+  obtain ⟨o, ho⟩ := maskEnv_push W₀ S F σ' (.rigidVar k d)
+  rw [ho]
+  exact cEnvRepOn_cons_unused o (fun h => h hav0₀)
+    (hσ'Rep.mono (fun _ hi hav => hi (avoids_pi_body' hnd₀ hav))) ⟨.sort (.succ .zero), .sortDF⟩
+
+#print axioms rigidPi_skip
 
 end Layered.Check
