@@ -952,6 +952,7 @@ pub struct Exts {
     lane_ignore_zygote_deps: bool,
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
+    lane_scoped_states: FxHashMap<(usize, usize), (State, State)>,
     lane_scoped_finalized: FxHashMap<(usize, usize), State>,
     lane_published_layer: FxHashMap<usize, usize>,
     lane_entry_keys: FxHashMap<(usize, usize), usize>,
@@ -1158,6 +1159,9 @@ impl Exts {
             });
             let project_keys = &self.project_entry_keys;
             let lane_project_keys = &self.lane_project_entry_keys;
+            self.lane_scoped_states.retain(|&(_, key), _| {
+                !project_keys.contains(&key) && !lane_project_keys.contains(&key)
+            });
             self.lane_scoped_finalized.retain(|&(_, key), _| {
                 !project_keys.contains(&key) && !lane_project_keys.contains(&key)
             });
@@ -5572,12 +5576,20 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
     let mut pending = Vec::new();
     let mut prefix = key;
-    while !rt.host.exts.scoped_imports[&i].states.contains_key(&prefix) {
+    while !rt.host.exts.scoped_imports[&i].states.contains_key(&prefix)
+        && (!in_lane || !rt.host.exts.lane_scoped_states.contains_key(&(i, prefix)))
+    {
         pending.push(prefix);
         prefix = rt.host.exts.entry_source(prefix).0;
     }
     let imports = &rt.host.exts.scoped_imports[&i];
-    let (mut state, mut scoped) = imports.states[&prefix];
+    let (mut state, mut scoped) = if in_lane
+        && let Some((s, sc)) = rt.host.exts.lane_scoped_states.get(&(i, prefix))
+    {
+        (s.0, sc.0)
+    } else {
+        imports.states[&prefix]
+    };
     let (descr, template, insert) = (imports.descr, imports.template, imports.insert);
     inc(state);
     inc(scoped);
@@ -5601,7 +5613,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
                 scoped = helper(rt, insert, &[scoped, ns, beta])?;
             }
         }
-        if !in_lane && (next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
+        if in_lane {
+            if next == key {
+                rt.host.exts.lane_scoped_states.insert((i, next), (State::retain(state), State::retain(scoped)));
+            }
+        } else if next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth) {
             inc(state);
             inc(scoped);
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, (state, scoped));
