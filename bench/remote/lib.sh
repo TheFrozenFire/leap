@@ -519,6 +519,8 @@ stop_idle() {
       '' | validate) quiet=1800 ;;
       *) quiet=600 ;;
     esac
+    # Until $R/idle-short-until (Unix seconds, for a day's spend), the pool's VMs stop after 2 minutes too.
+    if [ "$(date +%s)" -lt "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] && grep -q "^$id " "$R/pool.tsv"; then quiet=120; fi
     [ "$event" != resume ] || quiet=1800
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
