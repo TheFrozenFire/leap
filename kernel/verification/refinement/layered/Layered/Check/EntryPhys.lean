@@ -139,18 +139,19 @@ theorem PhysCore.readDep {inp : parse.Input} {b : Bool} (h : PhysCore inp) (hb :
   cases b with
   | false => exact DepClosed.tables (b := inp) ⟨rfl, rfl, rfl, hrec.symm, rfl, rfl⟩ hdc
   | true =>
-    have hdeps : inp.dependencies.val = [] := by
+    have hdeps : inp.dependencies.len = 0#usize := by
       unfold readRecording at hb
       split at hb
       · obtain ⟨b2, hb2, hb⟩ := bind_eq_ok hb
         cases b2
         · cases Result.ok_injective hb
-        · simp only [↓reduceIte, alloc.vec.Vec.is_empty] at hb
-          simpa using Result.ok_injective hb
+        · simp only [↓reduceIte, node_memo.NodeMemo.is_empty] at hb
+          exact of_decide_eq_true (Result.ok_injective hb)
       · cases Result.ok_injective hb
+    simp only [DepClosed, hrec, Bool.false_eq_true, ↓reduceIte] at hdc
     unfold DepClosed
     simp only [↓reduceIte]
-    refine ⟨⟨fun u x hm => ?_, fun u hm => ?_⟩, hdeps⟩ <;>
+    refine ⟨⟨fun u x hm => ?_, fun u hm => ?_⟩, fun j => hdc.tail j (by simp [hdeps])⟩ <;>
     · obtain ⟨o, ho, -⟩ := hm
       simp [hown] at ho
 
@@ -164,7 +165,8 @@ theorem physCore_flushInput {s : parse.Input} (hT : IngestTablesOK s) (hdc : Dep
   unfold DepClosed at hdc ⊢
   simp only [flushInput, Bool.false_eq_true, ↓reduceIte]
   split at hdc
-  · exact ⟨fun u x hm => by simp [MarkedB, hdc.2] at hm, fun u hm => by simp [MarkedB, hdc.2] at hm⟩
+  · exact ⟨fun u _ hm => by simp [MarkedB, hdc.2 u.val] at hm,
+      fun u hm => by simp [MarkedB, hdc.2 u.val] at hm, fun j _ => hdc.2 j⟩
   · exact hdc.congr fun n => declared_congr rfl rfl
 
 #print axioms physCore_flushInput

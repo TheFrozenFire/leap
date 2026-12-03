@@ -28,7 +28,7 @@ def flushInput (self2 : parse.Input) : parse.Input :=
             name_to_job := (alloc.vec.Vec.new Std.U32)
             stamp := (alloc.vec.Vec.new Std.U32) }
       dep_todo := (alloc.vec.Vec.new Std.U32)
-      expr_param_ok := (alloc.vec.Vec.new Std.U8)
+      expr_param_ok := { len := 0#usize, pages := alloc.vec.Vec.new _ }
       param_todo := (alloc.vec.Vec.new Std.U32)
       param_marked := (alloc.vec.Vec.new (Std.U32 × Std.U8)) }
 
@@ -37,7 +37,8 @@ job and no checked dependency. -/
 def readRecording (inp : parse.Input) : Result Bool :=
   if core.option.Option.is_none inp.transaction then do
     let b2 ← alloc.vec.Vec.is_empty alloc.alloc.Global inp.jobs
-    if b2 then alloc.vec.Vec.is_empty alloc.alloc.Global inp.dependencies else Result.ok false
+    if b2 then node_memo.NodeMemo.is_empty core.marker.CopyBool Bool.Insts.CoreDefaultDefault inp.dependencies
+    else Result.ok false
   else Result.ok false
 
 /-- A successful `read` without a size hint (`parse.rs:488-603`): the input had not failed and reads an export;
@@ -120,12 +121,13 @@ theorem read_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : parse.Inpu
             obtain ⟨⟨t, im, im1, im2⟩, hst, hri⟩ := bind_eq_ok hri
             have hst' : (t, im, im1, im2) = (self2.t, self2.names, self2.levels, self2.exprs) := by
               split at hst
-              · iterate 37 obtain ⟨_, -, hst⟩ := bind_eq_ok hst
-                exact (Result.ok_injective hst).symm
+              · unwind hst
+                all_goals exact (Result.ok_injective hst).symm
               · exact (Result.ok_injective hst).symm
             obtain ⟨rfl, rfl, rfl, rfl⟩ : t = self2.t ∧ im = self2.names ∧ im1 = self2.levels ∧ im2 = self2.exprs := by
               simpa using hst'
-            simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hri
+            simp only [Aeneas.Std.uncurry_apply_pair, node_memo.NodeMemo.Insts.CoreDefaultDefault.default,
+              bind_ok, Bool.false_eq_true, ↓reduceIte] at hri
             refine ⟨doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, hdoc, hb1, ?_, hc0, hri⟩
             rw [hroot] at hl
             exact hl

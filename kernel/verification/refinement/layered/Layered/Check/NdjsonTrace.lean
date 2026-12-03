@@ -149,7 +149,7 @@ theorem readInv_expr_record {pre post : parse.Input} {T : M1Target} {hE₀ : Env
 under the premises of the typed `declareConst`, and leaves what the commit's rewind reads. -/
 theorem readInv_declaration (hbv : BuiltinsValidateFrame) {pre mid : parse.Input} {T : M1Target}
     {hE₀ : EnvWF T.E} {g₁ : GenContextC} {d : env.Decl} {value : Option U32} {thm : Bool}
-    (hI : ReadInv pre T hE₀) (hjobs : pre.jobs.val.length < 2 ^ 32 - 1)
+    (hI : ReadInv pre T hE₀)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen pre.env.names)
     (hty : TermClosed pre.t d.ty) (hval : ∀ v, value = some v → TermClosed pre.t v)
@@ -166,7 +166,7 @@ theorem readInv_declaration (hbv : BuiltinsValidateFrame) {pre mid : parse.Input
   have hC0 := hC
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, hknOK, -, hloc, -⟩ := hC0
   have hp : ReadPhys pre rows := ⟨hok, hlw, hinst, hnt, hE, hT⟩
-  have hpost := ReadPhys.declaration hbv hp hlive hknOK hloc hdc hdefer hjobs hKind hNamed hty.decodes
+  have hpost := ReadPhys.declaration hbv hp hlive hknOK hloc hdc hdefer hKind hNamed hty.decodes
     (fun v hv => (hval v hv).decodes) h
   have harm := hpost.armPost hp hty.decodes (fun val hints hk => by
       rcases hKind with hA | ⟨x, hints', hD, hvx⟩ | hO
@@ -201,7 +201,7 @@ write log and rewind (`parse.rs:681-694`), keeps the read invariant. -/
 theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {pre post mid : parse.Input}
     {T : M1Target} {hE₀ : EnvWF T.E} {g₁ : GenContextC} {v w : json.Value} {e : env.Environment}
     {d : env.Decl} {value : Option U32} {thm : Bool}
-    (hI : ReadInv pre T hE₀) (hjobs : pre.jobs.val.length < 2 ^ 32 - 1)
+    (hI : ReadInv pre T hE₀)
     (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
     (hlog : env.Environment.log_writes pre.env = Result.ok e)
     (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
@@ -232,8 +232,8 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
       (show NoLocalViews _ from hloc).visible hnt hcd
   obtain ⟨⟨hCm, hWAm, -, -, -, hclm⟩, ⟨rows2, hok2, hlw2, -, hnt2, hE2, hm2, hxN, hxL, hxK, hR, hdc2, hmk, -, -, -,
     hdef2⟩, hst, hgen, hctx, hjb, hxNm, hsub, hclE⟩ :=
-    readInv_declaration hbv hIw hjobs hKind hnamed hty hval hdecl hP
-  have hn := checkpoint_nodes hck
+    readInv_declaration hbv hIw hKind hnamed hty hval hdecl hP
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
   have hmb2 := hmk (DepClosed.marksBelow hok.terms.nodesWF hdc)
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
   have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
@@ -338,7 +338,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
   have hdecl : ∀ n, Declared { pre with env := { pre.env with written := wl } } n → Declared mid n :=
     declared_mono hcur hcur2 hE hE2 hsub
   obtain ⟨hdc2, hmk⟩ := quotArm_depClosed hq hfp hdc hok hxN hdecl
-  have hn := checkpoint_nodes hck
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
   have hmb2 := hmk (DepClosed.marksBelow hok.terms.nodesWF hdc)
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
   subst he1
@@ -429,7 +429,7 @@ theorem readInv_clique_collect (hArc : ArcGetMutLaw) {pre post mid : parse.Input
         (ctx := pre.context) hok hE0 hmb
       have := congrArg parse.Input.clique hfr
       simp at this
-  have hn := checkpoint_nodes hck
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
   have hmb := DepClosed.marksBelow hok.terms.nodesWF hdc
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ :=
     commit_rewind_ok (self1 := { pre with env := { pre.env with written := wl } })
@@ -473,7 +473,7 @@ premises of the typed `declareConst`. -/
 theorem readInv_clique_complete (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {pre post mid : parse.Input}
     {T : M1Target} {hE₀ : EnvWF T.E} {g₁ : GenContextC} {v : json.Value} {e : env.Environment} {d : env.Decl}
     {all : alloc.vec.Vec U32} {safety : declaration.Safety} {wa : json.Value} {x : U32} {hints : env.Hints}
-    (hI : ReadInv pre T hE₀) (hjobs : pre.jobs.val.length < 2 ^ 32 - 1)
+    (hI : ReadInv pre T hE₀)
     (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
     (hlog : env.Environment.log_writes pre.env = Result.ok e)
     (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
@@ -505,10 +505,10 @@ theorem readInv_clique_complete (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutL
     · exact h
   have hp : ReadPhys { pre with env := { pre.env with written := wl } } rows := ⟨hok, hlw, hinst, hnt, hE, hT⟩
   obtain ⟨⟨rows2, hok2, hlw2, -, hnt2, hE2, hm2, hxN, hxL, hxK, hR, hdc2, hmk, -, -, -, hdef2⟩, -⟩ :=
-    constantArm_post (v := v) hbv hp hlive hknOK hloc hdc hdefer hjobs hclq (.inr ⟨d, all, safety, hbd, ⟨wa, x, hints, hk, hx⟩, hcm⟩)
+    constantArm_post (v := v) hbv hp hlive hknOK hloc hdc hdefer hclq (.inr ⟨d, all, safety, hbd, ⟨wa, x, hints, hk, hx⟩, hcm⟩)
   obtain ⟨hCm, hWAm, hst, hgen, hctx, hjb, hxNm, hsub⟩ :=
     coupled_mutual_block (inp := { pre with env := { pre.env with written := wl }, clique := none }) hCw hWAw hmb hP
-  have hn := checkpoint_nodes hck
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
   have hmb2 := hmk (DepClosed.marksBelow hok.terms.nodesWF hdc)
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
   have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
