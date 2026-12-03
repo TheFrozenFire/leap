@@ -5,7 +5,7 @@ use crate::elab::log::{Message, MessageLog, Severity};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
 use std::rc::{Rc, Weak};
-use lean_rt::view::{Nat, StRef};
+use lean_rt::view::Nat;
 use lean_rt::views as lean;
 
 #[derive(Default, Clone, Copy)]

@@ -2,7 +2,7 @@
 //! (`Leap.FrameSpec`, from which Lean makes its Core, Meta, Term and Command contexts and states), and one account of
 //! what the run leaves (`Leap.Out`).
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{handles, state, syntax, MetaHost};
+use super::{state, syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;

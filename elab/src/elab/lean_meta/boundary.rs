@@ -7,18 +7,18 @@
 //! ([`state::sync`]); after it, what the engine added is written back into `Meta.State`.
 use crate::elab::Elab;
 use crate::elab::lean_meta::lend::Lend as _;
-use super::handles::{self, expr, level, tags, to_expr, to_level};
+use super::handles::{self, expr, level, to_expr, to_level};
 use super::{MetaHost, owned, state, terms};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use lean_rt::interp::{Own, R, Rt, Trap, trap};
 #[cfg(test)]
 use lean_rt::interp::Prim;
-use lean_rt::typed::{Erased, Typed, arg};
+use lean_rt::typed::{Erased, Typed};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, IoResult, List, Nat, Opt, Prod};
+use lean_rt::view::{Array, IoResult, List, Nat, Opt, Prod, StRef};
 use lean_rt::prims::sys::io_ok;
-use lean_rt::views::{self as lean, ExprView, TermLevelMVarErrorInfo, TermMVarErrorInfo};
+use lean_rt::views::{self as lean, ExprView};
 
 type H<C> = MetaHost<C>;
 
@@ -731,35 +731,29 @@ pub(super) fn in_context<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Expr {
     m.fvars_in_context(m.lctx(), e)
 }
 
-/// Add the caller's auxiliary declarations (`LocalContext.auxDeclToFullName` of `meta_ctx`'s local context, borrowed)
-/// to the native elaborator's for a term elaboration, as name resolution reads them; returns how many it had.
-fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
+/// Add the caller's auxiliary declarations (`LocalContext.auxDeclToFullName` of `mctx`'s local context) to the native
+/// elaborator's for a term elaboration, as name resolution reads them; returns how many it had.
+fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetaContext>) -> R<usize> {
     let before = rt.elab().aux_rec_decls.len();
-    let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
-    inc(lctx);
-    let f = rt.find_str("Leap.auxDecls").expect("Leap.auxDecls");
-    let ds = rt.call(f, &[lctx as u64])? as O;
+    let ds = lean_rt::calls::aux_decls(rt, mctx.lctx())?;
     let here: rustc_hash::FxHashSet<u32> = {
         let m = &rt.elab().m;
         m.ctx_fvars(m.lctx()).into_iter().collect()
     };
-    for &d in objs(ds).iter() {
-        let (id, n) = unsafe { (ctor_get(d, 0), ctor_get(d, 1)) };
+    for d in ds.borrow().iter() {
         // `FVarId`, a structure of one field, is its `Name`.
-        let key = lean_rt::name::NameKey(id);
+        let key = lean_rt::name::NameKey(d.fst().raw());
         let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
         let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
-            dec(ds);
             std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(before);
             return trap("an auxiliary declaration the engine does not know");
         };
-        let n = super::syntax::native_name(&mut rt.host, n);
+        let n = super::syntax::native_name_ref(&mut rt.host, d.snd());
         let e = rt.elab();
         if e.aux_rec_name(x).is_none() {
             std::rc::Rc::make_mut(&mut e.aux_rec_decls).push((x, n));
         }
     }
-    dec(ds);
     Ok(before)
 }
 
@@ -1430,9 +1424,8 @@ fn keyed_config_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(v as u64)
 }
 
-/// `Leap.suppressElabErrors : BaseIO Bool`: the running command's `suppressElabErrors`.
 lean_rt::prim! {
-    /// `Leap.suppressElabErrors : BaseIO Bool`.
+    /// `Leap.suppressElabErrors : BaseIO Bool`: the running command's `suppressElabErrors`.
     fn suppress_elab_errors[C: Core](rt: H<C>) for lean_rt::overrides::LeapSuppressElabErrors => (_w) -> u8 {
         Ok(rt.elab().suppress_elab_errors as u8)
     }
@@ -1521,6 +1514,22 @@ impl<'a> MetaRefs<'a> {
     /// Set the engine up for the call (`enter`).
     pub(super) fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta> {
         enter(rt, self.ctx.raw(), self.sref.raw(), self.cctx.raw(), self.csref.raw())
+    }
+}
+
+/// A `TermElabM` caller's Term context and state reference with its `MetaM` contexts and state references, borrowed
+/// for the call.
+#[derive(Clone, Copy)]
+pub(super) struct TermRefs<'a> {
+    tctx: Ref<'a, lean::TermContext>,
+    tsref: Ref<'a, StRef<lean::TermState>>,
+    m: MetaRefs<'a>,
+}
+
+impl<'a> TermRefs<'a> {
+    /// Set the native elaborator up for the call (`enter_elaborator`).
+    fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta> {
+        enter_elaborator(rt, self.m.ctx.raw(), self.m.sref.raw(), self.m.cctx.raw(), self.m.csref.raw())
     }
 }
 
@@ -1781,33 +1790,29 @@ fn find_of<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, e: Ref<'_, lean::Expr>, ext: 
     Ok(Obj::none())
 }
 
-/// `evalTactic (stx)` with the tactic, term, meta and core contexts and state references (all borrowed but
-/// `stx`): the elaborator's tactic, on the goals of `Tactic.State`.
-fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (ts_ref, meta_ctx, ms_ref) = (a[2] as O, a[5] as O, a[6] as O);
-    let old = enter_elaborator(rt, meta_ctx, ms_ref, a[7] as O, a[8] as O)?;
-    let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }));
+/// `evalTactic stx` in the caller's `TacticM` (`tctx`, `goals_ref`, `t`): the elaborator's tactic, on the goals of
+/// `Tactic.State`.
+fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: Ref<'_, lean::TacticContext>, goals_ref: Ref<'_, StRef<List<lean::MVarId>>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    let ms_ref = t.m.sref.raw();
+    let old = t.enter(rt)?;
+    let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, stx.erase()));
     // `Tactic.State` has one field, so its reference holds the goal list itself.
-    let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
+    let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, goals_ref.get_owned().borrow().raw()));
     let trees0 = info_mark(rt);
     let realized0 = realization_marks(rt);
     // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
     let outer_ref = if stx.head_pos().is_none() {
-        let core_ref = super::fun(rt, "Leap.coreReference");
-        let reference = entered_try!(rt, ms_ref, old, rt.call_borrowing(core_ref, &[a[7]]));
-        let reference = super::env::State(reference as O);
-        let reference = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, reference.ref_handle()));
+        let reference = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, t.m.cctx.ref_().erase()));
         Some(std::mem::replace(&mut rt.elab().reference, reference))
     } else { None };
-    let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
-    let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, recover);
-    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[3] as O).cast() }, unsafe { Ref::from_raw(a[7] as O).cast() }, |rt| with_error_recovery(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[7] as O, a[8] as O, |e| {
+    let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, tctx.recover());
+    let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
+        super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), |e| {
             let lctx = e.m.lctx();
             e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
         }))).and_then(|r| r);
     if let Some(reference) = outer_ref { rt.elab().reference = reference; }
-    let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
+    let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx.raw(), t.m.csref.raw()).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
     let r = entered_try!(rt, ms_ref, old, r);
     if rt.trace_frames
@@ -1817,20 +1822,20 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
     leave(rt, ms_ref, old, &roots)?;
-    hand_realizations(rt, realized0, a[8] as O);
-    hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
+    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_info_trees(rt, trees0, t.m.csref.raw(), ms_ref)?;
     // SAFETY: the goals, owned.
-    let gl = unsafe { Obj::from_raw(super::lean_goals(&mut rt.host, &goals)) };
-    drop(lent_cell(ts_ref).swap(rt, gl)?);
+    let gl = unsafe { Obj::from_raw(super::lean_goals(&mut rt.host, &goals)).cast() };
+    drop(goals_ref.swap(rt, gl)?);
     match r {
-        Ok(()) => ok(bx(0)),
-        Err(e) => ex_error(rt, e),
+        Ok(()) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
 
 /// The native elaborator's metavariable error registrations made since `mark`, into the Lean caller's term state (the
 /// reference `term_ref`), where Lean's `logUnassignedUsingErrorInfos` reads them.
-fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors::MVarErrorsMark, term_ref: O) -> R<()> {
+fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors::MVarErrorsMark, tsref: Ref<'_, StRef<lean::TermState>>) -> R<()> {
     use crate::elab::mvar_errors::ExportedKind;
     let (infos, names) = rt.elab().mvar_errors.since(mark);
     // Only metavariables the caller's context still declares: a backtracking point can drop one after its registration.
@@ -1866,7 +1871,8 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
         pairs.push(Obj::ctor(0, [m, n], 0));
     }
     let (objs, pairs) = (Obj::array(objs.into_iter()), Obj::array(pairs.into_iter()));
-    lent_cell::<Any>(term_ref).take_with(rt, |rt, state| Ok((call_fn(rt, "Leap.addMVarErrorInfos", vec![state, objs, pairs])?, ())))
+    // SAFETY: `Leap.addMVarErrorInfos` gives the term state it extends.
+    tsref.take_with(rt, |rt, state| Ok((unsafe { call_fn(rt, "Leap.addMVarErrorInfos", vec![state.erase(), objs, pairs])?.cast() }, ())))
 }
 
 /// Call the Lean function `name` with the owned arguments `args`.
@@ -2457,106 +2463,89 @@ fn elaborate_forwarded<C: Core>(
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 
-/// The second Bool in Lean's Term.Context.
-fn term_err_to_sorry(ctx: O) -> bool {
-    unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 }
-}
-/// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
-const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
-/// Use the Lean caller's recovery policy for the entire native term operation, including postponed work.
-fn with_error_recovery<C: Core, T>(rt: &mut Rt<H<C>>, ctx: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let recover = term_err_to_sorry(ctx);
-    let outer = std::mem::replace(&mut rt.elab().err_to_sorry, recover);
+/// Use the Lean caller's recovery policy (`Term.Context.errToSorry`) for the entire native term operation, including
+/// postponed work.
+fn with_error_recovery<C: Core, T>(rt: &mut Rt<H<C>>, tctx: Ref<'_, lean::TermContext>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let outer = std::mem::replace(&mut rt.elab().err_to_sorry, tctx.err_to_sorry());
     let result = f(rt);
     rt.elab().err_to_sorry = outer;
     result
 }
 
-/// The caller's `Term.Context.ignoreTCFailures` (`term_ctx` borrowed) in force natively; the native one, to restore.
-fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
-    let on = unsafe { *ctor_scalar(term_ctx, ctor_num_objs(term_ctx), TERM_CTX_IGNORE_TC_FAILURES) != 0 };
-    std::mem::replace(&mut rt.elab().ignore_tc_failures, on)
+/// The caller's `Term.Context.ignoreTCFailures` for the native operation; returns the native caller's.
+fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, tctx: Ref<'_, lean::TermContext>) -> bool {
+    std::mem::replace(&mut rt.elab().ignore_tc_failures, tctx.ignore_t_c_failures())
 }
 /// `Term.Context.autoBoundImplicitContext`, its third object field.
 const TERM_CTX_AUTO_BOUND: usize = 2;
 
-/// The caller's `Term.Context.autoBoundImplicitContext` (`term_ctx` borrowed) in force natively: inside
 /// `withAutoBoundImplicit`, the variables it bound so far. An empty scope with `autoImplicit` off still
 /// affects unknown-identifier diagnostics. Return the native caller's context for restoration.
-fn enter_auto_bound<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> R<Option<Vec<Expr>>> {
-    let opt = unsafe { ctor_get(term_ctx, TERM_CTX_AUTO_BOUND) };
-    let bound = if is_scalar(opt) {
-        None
-    } else {
-        let ctx = unsafe { ctor_get(opt, 0) };
-        if unsafe { *ctor_scalar(ctx, 1, 0) } == 0 {
-            Some(Vec::new())
-        } else {
-            let f = rt.find_str("Lean.PersistentArray.toArray").expect("Lean.PersistentArray.toArray");
-            let pa = unsafe { ctor_get(ctx, 0) };
-            // Its IR signature: the array last, after an erased type argument when it keeps one.
-            let params: Vec<bool> = rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().map(|p| p.borrow).collect();
-            let mut args = vec![bx(0) as u64; params.len() - 1];
-            if !params[params.len() - 1] { inc(pa); }
-            args.push(pa as u64);
-            let arr = rt.call(f, &args)? as O;
-            let xs = (0..unsafe { array_size(arr) }).map(|i| to_expr(&mut rt.host, unsafe { Ref::from_raw(arr) }.array_get(i))).collect::<R<Vec<_>>>();
-            dec(arr);
-            Some(xs?)
+fn enter_auto_bound<C: Core>(rt: &mut Rt<H<C>>, tctx: Ref<'_, lean::TermContext>) -> R<Option<Vec<Expr>>> {
+    let bound = match tctx.auto_bound_implicit_context().get() {
+        None => None,
+        Some(ctx) if !ctx.auto_implicit_enabled() => Some(Vec::new()),
+        Some(ctx) => {
+            let mut xs = Vec::new();
+            state::pa_elems(ctx.bound_variables(), &mut xs);
+            Some(xs.into_iter().map(|x| to_expr(&mut rt.host, x.erase())).collect::<R<Vec<_>>>()?)
         }
     };
     Ok(std::mem::replace(&mut rt.elab().auto_bound, bound))
 }
 
 
-/// `Term.withLevelNames` can narrow the caller's names. Auto-bound levels discovered during
-/// elaboration belong to its term state and are visible before the caller leaves that scope.
-fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let names = super::frame::decode_levels(rt, unsafe { Ref::from_raw(ctor_get(*cell_val(state), 0)).cast() });
+/// The native elaborator's universe names are the caller's `Term.State.levelNames` (`tsref`) while `f` runs, and what
+/// it changed of them goes back there.
+fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let names = super::frame::decode_levels(rt, tsref.get_owned().borrow().level_names());
     let saved = std::mem::replace(&mut rt.elab().level_names, names.clone());
     let result = f(rt);
     if rt.elab().level_names != names {
         let current = rt.elab().level_names.clone();
         let levels = super::frame::encode_levels(rt, &current);
-        set_state_field(rt, state, 0, levels.erase()).expect("the term state holds the level names Lean code set");
+        tsref.modify(rt, |st| {
+            let mut st = st.into_mut();
+            st.set_level_names(levels);
+            (st.into_obj(), ())
+        }).expect("the term state holds the level names Lean code set");
     }
     rt.elab().level_names = saved;
     result
 }
 
-// `Term.elabTerm (stx) (expectedType?) (catchExPostpone) (implicitLambda)`, then the term, meta and core
-// contexts and references: the native term elaborator.
-fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (meta_ctx, ms_ref) = (a[6] as O, a[7] as O);
-    let old = enter_elaborator(rt, meta_ctx, ms_ref, a[8] as O, a[9] as O)?;
-    let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }));
-    let expected = if is_scalar(a[1] as O) { None } else { Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, unsafe { arg(a, 1) }.field(0)))) };
-    // `Term.Context.mayPostpone` (its first `Bool`) and `holesAsSyntheticOpaque` (its tenth): the caller's, as Lean's
-    // `elabTerm` runs under them.
-    let (may_postpone, holes_opaque) = unsafe {
-        let n = ctor_num_objs(a[4] as O);
-        (*ctor_scalar(a[4] as O, n, 0) != 0, *ctor_scalar(a[4] as O, n, TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE) != 0)
+/// `Term.elabTerm stx expectedType? catchExPostpone implicitLambda` in the caller's `TermElabM` (`t`): the native term
+/// elaborator.
+fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected: Ref<'_, Opt<lean::Expr>>, catch: bool, implicit: bool, t: TermRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+    let ms_ref = t.m.sref.raw();
+    let old = t.enter(rt)?;
+    let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, stx.erase()));
+    let expected = match expected.get() {
+        None => None,
+        Some(x) => Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, x.erase()))),
     };
-    let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, meta_ctx));
-    let auto = enter_auto_bound(rt, a[4] as O);
+    // `Term.Context.mayPostpone` and `holesAsSyntheticOpaque`: the caller's, as Lean's `elabTerm` runs under them.
+    let (may_postpone, holes_opaque) = (t.tctx.may_postpone(), t.tctx.holes_as_synthetic_opaque());
+    let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, t.m.ctx));
+    let auto = enter_auto_bound(rt, t.tctx);
     if auto.is_err() {
         std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     }
     let outer_auto = entered_try!(rt, ms_ref, old, auto);
     let outer = std::mem::replace(&mut rt.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.elab().holes_as_synthetic_opaque, holes_opaque);
-    let outer_sorry = std::mem::replace(&mut rt.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
-    let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
+    let outer_sorry = std::mem::replace(&mut rt.elab().err_to_sorry, t.tctx.err_to_sorry());
+    let outer_ignore = enter_ignore_tc_failures(rt, t.tctx);
     let trees0 = info_mark(rt);
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let let_recs0 = rt.elab().let_recs_to_lift.len();
-    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[4] as O).cast() }, unsafe { Ref::from_raw(a[8] as O).cast() }, |rt|
-        with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
-            super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
+    let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
+        with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
+            super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
-    let r = r.and_then(|r| commit_command_aux(rt, a[8] as O, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
+    let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx.raw(), t.m.csref.raw()).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
     rt.elab().holes_as_synthetic_opaque = outer_holes;
     rt.elab().err_to_sorry = outer_sorry;
@@ -2573,7 +2562,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     // The `let rec`s registered for a term state of Lean code's own are that term state's, as Lean's `elabLetRec`
     // registers them in the caller's; a root's is the native caller's, whose declaration lifts them.
-    let let_recs = if rt.host.term_states.is_root(a[5] as O) {
+    let let_recs = if rt.host.term_states.is_root(t.tsref.raw()) {
         Vec::new()
     } else {
         let e = rt.elab();
@@ -2608,27 +2597,27 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     }
     leave(rt, ms_ref, old, &roots)?;
-    hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
-    hand_realizations(rt, realized0, a[9] as O);
-    hand_mvar_errors(rt, &errors0, a[5] as O)?;
+    hand_info_trees(rt, trees0, t.m.csref.raw(), ms_ref)?;
+    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_mvar_errors(rt, &errors0, t.tsref)?;
     if !let_recs.is_empty() {
-        let registered = hand_let_recs(rt, let_recs, a)? as O;
-        if unsafe { tag(registered) } != 0 {
-            return Ok(registered as u64);
+        let registered = hand_let_recs(rt, let_recs, t)?;
+        if let lean::EstOutView::Error(e) = registered.borrow().view() {
+            return Ok(Obj::<IoResult<lean::Expr>>::error(e.field0().to_owned()));
         }
-        dec(registered);
     }
     match r {
-        Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
-        Err(e) => ex_error(rt, e),
+        Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
 
-/// `Leap.registerNativeLetRecs` on the `let rec` blocks `blocks` in the term state of `elab_term_in`'s arguments `a`:
-/// its `EStateM` result.
-fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_rec::LetRecToLift>>, a: &[u64]) -> R<u64> {
-    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, s)) };
-    let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned();
+/// `Leap.registerNativeLetRecs` on the `let rec` blocks `blocks` in the caller's term state (`t`): its `TermElabM`
+/// result.
+fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_rec::LetRecToLift>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
+    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| -> Obj<lean::Syntax> { unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, s)).cast() } };
+    let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| super::syntax::lean_name_owned(&mut rt.host, n);
     let mut objs = Vec::with_capacity(blocks.len());
     for block in blocks {
         let mut recs = Vec::with_capacity(block.len());
@@ -2636,53 +2625,43 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
             let (fvar, mvar) = { let st = rt.elab().m.st(); (st.fvar(l.fvar), st.mvar(l.mvar)) };
             let lctx = state::lean_lctx(rt, l.lctx)?;
             let insts = state::lean_insts(rt, l.lctx)?;
-            let attrs = Obj::array(l.attrs.iter().map(|s| stx(rt, s)).collect::<Vec<_>>().into_iter());
-            let parent = if l.parent_name.is_anon() { unsafe { Obj::from_raw(bx(0)) } } else { Obj::ctor(1, [name(rt, l.parent_name)], 0) };
-            let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
-            let fields = [
-                stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
-                lctx.erase(), insts.erase(), expr(&mut rt.host, l.ty),
-                expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
-                unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
-            ];
-            recs.push(Obj::ctor(0, fields, 0));
+            let attrs = Obj::array_of(l.attrs.iter().map(|s| stx(rt, s)).collect::<Vec<_>>().into_iter());
+            let parent = if l.parent_name.is_anon() { Obj::none() } else { Obj::some(name(rt, l.parent_name)) };
+            let doc = match &l.doc { None => Obj::none(), Some(d) => Obj::some(stx(rt, d)) };
+            recs.push(Obj::<lean::LeapNativeLetRec>::new(
+                stx(rt, &l.ref_), lean_expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
+                lctx, insts, lean_expr(&mut rt.host, l.ty), lean_expr(&mut rt.host, l.val), lean_expr(&mut rt.host, mvar),
+                stx(rt, &l.termination.ref_), Obj::<Nat>::small(l.termination.extra_params), stx(rt, &l.binders), doc,
+            ));
         }
-        objs.push(Obj::array(recs.into_iter()));
+        objs.push(Obj::array_of(recs.into_iter()));
     }
-    let blocks = Obj::array(objs.into_iter());
-    let f = rt.find_str("Leap.registerNativeLetRecs").expect("native let rec registration entry point");
-    let blocks = blocks.into_raw();
-    let r = rt.call_borrowing(f, &[blocks as u64, a[4], a[5], a[6], a[7], a[8], a[9], bx(0) as u64]);
-    dec(blocks);
-    r
-}
-/// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or
-/// delegates): the native one, which stands in for it, under the caller's `Term.Context.mayPostpone`.
-fn elab_do_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let stx = super::syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) })?;
-    run_term_callback(rt, a, |rt, expected| Ok(rt.elab().elab_do(&stx, expected)))
+    let blocks = Obj::array_of(objs.into_iter());
+    lean_rt::calls::register_native_let_recs(rt, blocks.borrow(), t.tctx, t.tsref, t.m.ctx, t.m.sref, t.m.cctx, t.m.csref, Erased)
 }
 
-fn run_fixed_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let id = nat(a[0] as O)?;
-    run_term_callback(rt, a, |rt, expected| Ok(rt.elab().run_native_fixed(id, expected)))
-}
 
-fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
+
+/// A native term elaborator `call` on `expected` in the caller's `TermElabM` (`t`), in its term state, under its
+/// `Term.Context.mayPostpone`.
+fn term_callback_of<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
-) -> R<u64> {
-    with_term_state(rt, a[3] as O, |rt| term_callback_body(rt, a, call))
+) -> R<Obj<IoResult<lean::Expr>>> {
+    with_term_state(rt, t.tsref.raw(), |rt| term_callback_body(rt, expected, t, call))
 }
 
-fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
+fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
-) -> R<u64> {
-    let (meta_ctx, ms_ref) = (a[4] as O, a[5] as O);
-    let old = enter_elaborator(rt, meta_ctx, ms_ref, a[6] as O, a[7] as O)?;
-    let expected = if is_scalar(a[1] as O) { None } else { Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, unsafe { arg(a, 1) }.field(0)))) };
-    let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
-    let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, meta_ctx));
-    let auto = enter_auto_bound(rt, a[2] as O);
+) -> R<Obj<IoResult<lean::Expr>>> {
+    let ms_ref = t.m.sref.raw();
+    let old = t.enter(rt)?;
+    let expected = match expected.get() {
+        None => None,
+        Some(x) => Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, x.erase()))),
+    };
+    let may_postpone = t.tctx.may_postpone();
+    let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, t.m.ctx));
+    let auto = enter_auto_bound(rt, t.tctx);
     if auto.is_err() {
         std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     }
@@ -2691,66 +2670,68 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let trees0 = info_mark(rt);
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
-    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[2] as O).cast() }, unsafe { Ref::from_raw(a[6] as O).cast() }, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
-        super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
+    let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
+        super::options::with_core_rt(rt, t.m.cctx.raw(), t.m.csref.raw(), |rt| call(rt, expected))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
-    let r = r.and_then(|r| commit_command_aux(rt, a[6] as O, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
+    let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx.raw(), t.m.csref.raw()).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
     rt.elab().auto_bound = outer_auto;
     let r = entered_try!(rt, ms_ref, old, r);
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
-    hand_info_trees(rt, trees0, a[7] as O, ms_ref)?;
-    hand_realizations(rt, realized0, a[7] as O);
-    hand_mvar_errors(rt, &errors0, a[3] as O)?;
+    hand_info_trees(rt, trees0, t.m.csref.raw(), ms_ref)?;
+    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_mvar_errors(rt, &errors0, t.tsref)?;
     match r {
-        Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
-        Err(e) => ex_error(rt, e),
+        Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
-fn postpone(b: u64) -> crate::elab::Postpone {
+fn postpone(b: u8) -> crate::elab::Postpone {
     match b {
         0 => crate::elab::Postpone::Yes,
         1 => crate::elab::Postpone::No,
         _ => crate::elab::Postpone::Partial,
     }
 }
-/// Run synthesis on the current term state's pending metavariables, including those registered in Lean.
-fn synthesize_in<C: Core>(
-    rt: &mut Rt<H<C>>, c: &[u64], run: impl FnOnce(&mut Elab<C>) -> crate::meta::R<usize>,
-) -> R<u64> {
-    let out = rt.call_borrowing(rt.host.fns.take_pending, c)? as O;
-    if unsafe { tag(out) } != 0 {
-        return Ok(out as u64);
-    }
-    let old = enter_elaborator(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
-    let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
-    let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
-    dec(out);
+/// Run synthesis on the current term state's pending metavariables, including those registered in Lean, in the
+/// caller's `TermElabM` (`t`).
+fn synthesize_of<C: Core>(
+    rt: &mut Rt<H<C>>, t: TermRefs<'_>, run: impl FnOnce(&mut Elab<C>) -> crate::meta::R<usize>,
+) -> R<Obj<IoResult<Any>>> {
+    let out = lean_rt::calls::take_pending(rt, t.tctx, t.tsref, t.m.ctx, t.m.sref, t.m.cctx, t.m.csref, Erased)?;
+    let pending = match out.borrow().view() {
+        lean::EstOutView::Error(e) => return Ok(Obj::<IoResult<Any>>::error(e.field0().to_owned())),
+        lean::EstOutView::Ok(v) => v.field0().raw(),
+    };
+    let ms_ref = t.m.sref.raw();
+    let old = t.enter(rt)?;
+    let outer_ignore = enter_ignore_tc_failures(rt, t.tctx);
+    let r = super::register_pending(rt, pending);
+    drop(out);
     let trees0 = info_mark(rt);
-    let r = r.and_then(|()| super::term_reader::with_caller(rt, unsafe { Ref::from_raw(c[0] as O).cast() }, unsafe { Ref::from_raw(c[4] as O).cast() }, |rt| with_error_recovery(rt, c[0] as O, |rt|
-        super::options::with_core(rt, c[4] as O, c[5] as O, run)))).and_then(|r| r);
-    let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
+    let r = r.and_then(|()| super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
+        super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), run)))).and_then(|r| r);
+    let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx.raw(), t.m.csref.raw()).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
-    let r = entered_try!(rt, c[3] as O, old, r);
-    leave(rt, c[3] as O, old, &[])?;
-    hand_info_trees(rt, trees0, c[5] as O, c[3] as O)?;
+    let r = entered_try!(rt, ms_ref, old, r);
+    leave(rt, ms_ref, old, &[])?;
+    hand_info_trees(rt, trees0, t.m.csref.raw(), ms_ref)?;
     match r {
-        Ok(value) => ok(bx(value)),
-        Err(e) => ex_error(rt, e),
+        Ok(value) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(value))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
 
-/// A `TermElabM` read of the term state's error registries: `f` on the arguments `a` before the Term context (whose
-/// Meta and Core contexts and state references start at `a[ctx]`), under the caller's term reader and Core context.
-fn term_registry_in<C: Core, T>(
-    rt: &mut Rt<H<C>>, a: &[u64], ctx: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<crate::meta::R<T>>,
+/// A `TermElabM` read of the term state's error registries: `f` in the caller's `TermElabM` (`t`), under its term
+/// reader and Core context.
+fn term_registry_of<C: Core, T>(
+    rt: &mut Rt<H<C>>, t: TermRefs<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<crate::meta::R<T>>,
 ) -> R<crate::meta::R<T>> {
-    let (meta_ctx, ms_ref, core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O, a[ctx + 4] as O, a[ctx + 5] as O);
-    let old = enter_elaborator(rt, meta_ctx, ms_ref, core_ctx, cs_ref)?;
-    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[ctx] as O).cast() }, unsafe { Ref::from_raw(core_ctx).cast() }, |rt|
-        super::options::with_core_rt(rt, core_ctx, cs_ref, f)).and_then(|r| r);
-    let r = entered_try!(rt, ms_ref, old, r);
-    leave(rt, ms_ref, old, &[])?;
+    let old = t.enter(rt)?;
+    let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
+        super::options::with_core_rt(rt, t.m.cctx.raw(), t.m.csref.raw(), f)).and_then(|r| r);
+    let r = entered_try!(rt, t.m.sref.raw(), old, r);
+    leave(rt, t.m.sref.raw(), old, &[])?;
     Ok(r)
 }
 
@@ -2764,28 +2745,31 @@ fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: Ref<'_>, make: impl FnOnce(&m
     })
 }
 
-/// `Term.logUnassignedUsingErrorInfos (pendingMVarIds) (extraMsg?)`.
-fn log_unassigned_using_error_infos_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = term_registry_in(rt, a, 2, |rt| {
-        let pending = objs(a[0] as O).iter().map(|&n| super::registry::mvar_of(rt, unsafe { Ref::from_raw(n).cast() }, false)).collect::<R<Vec<_>>>()?;
-        let extra = if is_scalar(a[1] as O) { None } else { Some(super::registry::lean_message(rt, unsafe { Ref::from_raw(ctor_get(a[1] as O, 0)) })?) };
+/// `Term.logUnassignedUsingErrorInfos pendingMVarIds extraMsg?` in the caller's `TermElabM` (`t`).
+fn log_unassigned_using_error_infos_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<'_, Array<lean::Name>>, extra: Ref<'_, Opt<lean::MessageData>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    let r = term_registry_of(rt, t, |rt| {
+        let pending = pending.iter().map(|n| super::registry::mvar_of(rt, n, false)).collect::<R<Vec<_>>>()?;
+        let extra = match extra.get() {
+            None => None,
+            Some(m) => Some(super::registry::lean_message(rt, m.erase())?),
+        };
         Ok(rt.elab().log_unassigned_using_error_infos(&pending, extra))
     })?;
     match r {
-        Ok(logged) => ok(bx(usize::from(logged))),
-        Err(e) => ex_error(rt, e),
+        Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
 
-/// `Term.logUnassignedLevelMVarsUsingErrorInfos (pendingLevelMVarIds)`.
-fn log_unassigned_levels_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = term_registry_in(rt, a, 1, |rt| {
-        let pending = objs(a[0] as O).iter().map(|&n| super::registry::mvar_of(rt, unsafe { Ref::from_raw(n).cast() }, true)).collect::<R<Vec<_>>>()?;
+/// `Term.logUnassignedLevelMVarsUsingErrorInfos pendingLevelMVarIds` in the caller's `TermElabM` (`t`).
+fn log_unassigned_levels_of<C: Core>(rt: &mut Rt<H<C>>, pending: Ref<'_, Array<lean::Name>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    let r = term_registry_of(rt, t, |rt| {
+        let pending = pending.iter().map(|n| super::registry::mvar_of(rt, n, true)).collect::<R<Vec<_>>>()?;
         Ok(rt.elab().log_unassigned_levels(&pending))
     })?;
     match r {
-        Ok(logged) => ok(bx(usize::from(logged))),
-        Err(e) => ex_error(rt, e),
+        Ok(logged) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(usize::from(logged)))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
 
@@ -3536,41 +3520,49 @@ fn elaborator_in<C: Core>(rt: &mut Rt<H<C>>, csref: Ref, tsref: Ref, args: &[u64
 
 lean_rt::prim! {
     /// `Tactic.evalTactic (stx)` in `TacticM`.
-    fn eval_tactic[C: Core](rt: H<C>, stx: Obj, tctx: Ref, tsref: Ref, ttctx: Ref, ttsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, ttsref, &[stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], eval_tactic_in)
+    fn eval_tactic[C: Core](rt: H<C>) for lean_rt::overrides::TacticEvalTactic => (stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
     }
 }
 
 lean_rt::prim! {
     /// `Term.elabTerm (stx) (expectedType?) (catchExPostpone implicitLambda)` in `TermElabM`.
-    fn elab_term[C: Core](rt: H<C>, stx: Obj, expected: Obj, catch: u8, implicit: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, tsref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, catch as u64, implicit as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_term_in)
+    fn elab_term[C: Core](rt: H<C>) for lean_rt::overrides::TermElabTerm => (stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
     }
 }
 
 lean_rt::prim! {
-    /// `Term.elabDo (stx) (expectedType?)` in `TermElabM`.
-    fn elab_do[C: Core](rt: H<C>, stx: Obj, expected: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, tsref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_do_in)
+    /// Lean's builtin `do` elaborator (`Term.elabDo (stx) (expectedType?)` in `TermElabM`, as Lean code calls it when its own
+    /// `do` elaborator declines or delegates): the native one, which stands in for it, under the caller's
+    /// `Term.Context.mayPostpone`.
+    fn elab_do[C: Core](rt: H<C>) for lean_rt::overrides::TermElabDo => (stx, expected, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((stx, expected, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        let syntax = super::syntax::of_lean(&mut rt.host, stx.borrow().erase())?;
+        term_callback_of(rt, expected.borrow(), t, |rt, expected| Ok(rt.elab().elab_do(&syntax, expected)))
     }
 }
 lean_rt::prim! {
     /// `Leap.runFixedTerm (id) : Term.FixedTermElab`: the native fixed term elaborator `id` on `(expectedType?)` in
     /// `TermElabM`.
-    fn run_fixed_term[C: Core](rt: H<C>, id: Obj, expected: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(run_fixed_term_in(rt, &[id.borrow().raw() as u64, expected.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    fn run_fixed_term[C: Core](rt: H<C>) for lean_rt::overrides::LeapRunFixedTerm => (id, expected, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        let Some(id) = id.borrow().small() else { return trap("index out of range") };
+        term_callback_of(rt, expected.borrow(), t, |rt, expected| Ok(rt.elab().run_native_fixed(id, expected)))
     }
 }
 
 lean_rt::prim! {
-    fn run_native_do_action[C: Core](rt: H<C>, id: Obj, reader: Ref, arg: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let args = [id.borrow().raw() as u64, arg.borrow().raw() as u64, tctx.raw() as u64,
-            tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64,
-            csref.raw() as u64, bx(0) as u64];
-        let id = nat(id.borrow().raw())?;
-        owned(run_term_callback(rt, &args, |rt, arg| {
-            super::do_handlers::run_native_action(rt, id, reader, arg)
-        }))
+    /// `Leap.runNativeDoAction (id) (reader) (arg?)` in `TermElabM`: the native `do` action `id`.
+    fn run_native_do_action[C: Core](rt: H<C>) for lean_rt::overrides::LeapRunNativeDoAction => (id, reader, arg, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        let Some(id) = id.borrow().small() else { return trap("index out of range") };
+        term_callback_of(rt, arg.borrow(), t, |rt, arg| super::do_handlers::run_native_action(rt, id, reader, arg))
     }
 }
 
@@ -3594,31 +3586,28 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` in `TermElabM`.
-    fn synthesize[C: Core](rt: H<C>, mode: u8, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let args = [mode as u64, ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[2..], |e| {
-            e.synthesize_stuck_tc(postpone(mode as u64), ignore & 1 != 0).map(|()| 0)
-        }))
+    fn synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVars => (mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
     }
 }
 
 lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVarsNoPostponing (ignoreStuckTC)` in `TermElabM`.
-    fn synthesize_no_postponing[C: Core](rt: H<C>, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let args = [ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[1..], |e| {
-            e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore & 1 != 0).map(|()| 0)
-        }))
+    fn synthesize_no_postponing[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing => (ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
     }
 }
 
 lean_rt::prim! {
     /// `Term.synthesizeUsingDefault` uses the same pending list as `synthesizeSyntheticMVars`.
-    fn synthesize_using_default[C: Core](rt: H<C>, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let args = [tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, args, |e| {
-            e.synthesize_using_default_pub().map(usize::from)
-        }))
+    fn synthesize_using_default[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeUsingDefault => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
     }
 }
 
@@ -3666,15 +3655,19 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `Term.logUnassignedUsingErrorInfos (pendingMVarIds : @&) (extraMsg?)` in `TermElabM`.
-    fn log_unassigned_using_error_infos[C: Core](rt: H<C>, pending: Ref, extra: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, tsref, &[pending.raw() as u64, extra.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], log_unassigned_using_error_infos_in)
+    fn log_unassigned_using_error_infos[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedUsingErrorInfos => (pending, extra, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((pending, extra, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
     }
 }
 
 lean_rt::prim! {
     /// `Term.logUnassignedLevelMVarsUsingErrorInfos (pendingLevelMVarIds : @&)` in `TermElabM`.
-    fn log_unassigned_levels[C: Core](rt: H<C>, pending: Ref, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, tsref, &[pending.raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], log_unassigned_levels_in)
+    fn log_unassigned_levels[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos => (pending, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
+        if !t.m.native(rt) { return rt.fallback_fn((pending, tctx, tsref, ctx, sref, cctx, csref, w)); }
+        with_term_state(rt, tsref.raw(), |rt| log_unassigned_levels_of(rt, pending, t))
     }
 }
 
@@ -3766,18 +3759,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
         ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
-        ("Lean.Elab.Tactic.evalTactic", eval_tactic::<C>()),
-        ("Lean.Elab.Term.elabTerm", elab_term::<C>()),
-        ("Lean.Elab.Term.elabDo", elab_do::<C>()),
-        ("Leap.runFixedTerm", run_fixed_term::<C>()),
-        ("Leap.runNativeDoAction", run_native_do_action::<C>()),
         ("Lean.Elab.Command.elabCommand", elab_command::<C>()),
         ("Lean.Elab.Command.elabDeclaration", elab_declaration::<C>()),
-        ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
-        ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),
-        ("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.synthesizeUsingDefault", synthesize_using_default::<C>()),
-        ("Lean.Elab.Term.logUnassignedUsingErrorInfos", log_unassigned_using_error_infos::<C>()),
-        ("Lean.Elab.Term.logUnassignedLevelMVarsUsingErrorInfos", log_unassigned_levels::<C>()),
         ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields::<C>()),
     ];
     rt.over_sig::<lean_rt::overrides::MetaWhnfCore>(whnf_core::<C>);
@@ -3808,6 +3791,16 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig::<lean_rt::overrides::MetaMkLambdaFVars>(mk_lambda_fvars::<C>);
     rt.over_sig::<lean_rt::overrides::MetaMkForallFVars>(mk_forall_fvars::<C>);
     rt.over_sig::<lean_rt::overrides::MetaMkAuxTheorem>(mk_aux_theorem::<C>);
+    rt.over_sig::<lean_rt::overrides::TacticEvalTactic>(eval_tactic::<C>);
+    rt.over_sig::<lean_rt::overrides::TermElabTerm>(elab_term::<C>);
+    rt.over_sig::<lean_rt::overrides::TermElabDo>(elab_do::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapRunFixedTerm>(run_fixed_term::<C>);
+    rt.over_sig::<lean_rt::overrides::LeapRunNativeDoAction>(run_native_do_action::<C>);
+    rt.over_sig::<lean_rt::overrides::TermSynthesizeSyntheticMVars>(synthesize::<C>);
+    rt.over_sig::<lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing>(synthesize_no_postponing::<C>);
+    rt.over_sig::<lean_rt::overrides::TermSynthesizeUsingDefault>(synthesize_using_default::<C>);
+    rt.over_sig::<lean_rt::overrides::TermLogUnassignedUsingErrorInfos>(log_unassigned_using_error_infos::<C>);
+    rt.over_sig::<lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos>(log_unassigned_levels::<C>);
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
