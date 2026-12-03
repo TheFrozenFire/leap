@@ -149,8 +149,9 @@ fn keys<C: Core>(rt: &mut Rt<H<C>>, ks: &[String]) -> R<A> {
 }
 
 /// The records of a declaration in an extension whose entry is its name, in `Leap.tagEntries`'s order of kinds.
-const TAGS: [Tag; 14] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
-    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType, Tag::Recursive, Tag::CoeDecl];
+const TAGS: [Tag; 15] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
+    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType, Tag::Recursive, Tag::CoeDecl,
+    Tag::CompletionBlackList];
 
 /// The `RecordEntry`s (an owned array) of native record `r`, made in `env` (borrowed), and whether they are final:
 /// those of a declaration `env` does not have yet are made again once it does. A build module's entries reach Lean's
