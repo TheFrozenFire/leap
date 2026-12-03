@@ -346,6 +346,14 @@ impl Meta {
     pub fn add_held_entry(&mut self, r: &crate::record::Record) {
         self.take_entry(self.record_layer, r);
     }
+    /// `add_held_entry` of a record of a finished module being installed. Its `extraModUses` entry is left out:
+    /// only the module itself reads it while it is elaborated, as an import's state starts empty
+    /// (`addImportedFn _ := {}`).
+    pub fn install_entry(&mut self, r: &crate::record::Record) {
+        if !matches!(r, crate::record::Record::ExtraModUse { .. }) {
+            self.add_held_entry(r);
+        }
+    }
     /// Record `r` in force (`add_held_entry`), whatever layer takes it.
     pub(crate) fn apply_entry(&mut self, r: &crate::record::Record) {
         self.environment_generation += 1;
@@ -358,7 +366,7 @@ impl Meta {
         // A dependency new to the module's `extraModUses` is Lean's `modifyEnv` in `MetaM`, which drops the
         // `synthInstance` cache.
         if let crate::record::Record::ExtraModUse { module: dep, exported, meta } = *r
-            && !self.info.extra_mod_uses.contains(&(module, dep, exported, meta))
+            && !self.info.extra_mod_uses.contains_key(&(module, dep, exported, meta))
         {
             self.synth.change_view(("extraModUses", dep, exported, meta));
         }

@@ -534,7 +534,7 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(),
+    let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     if !toolchain {
@@ -784,7 +784,7 @@ fn build_with(
                     let imports = layout.imports[k].iter().map(|(j, flags)| crate::parse::state::Import {
                         module: layout.names[*j].clone(), exported: flags.contains('p'), all: flags.contains('a') }).collect();
                     // The modules of its import closure leap built itself, but the toolchain's ([`mixing`]).
-                    let leap_built: Vec<String> = {
+                    let leap_built: Vec<(String, std::path::PathBuf)> = {
                         let mut seen = vec![false; layout.names.len()];
                         let mut todo: Vec<usize> = layout.imports[k].iter().map(|&(j, _)| j).collect();
                         let mut out = Vec::new();
@@ -793,7 +793,7 @@ fn build_with(
                             todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
                             let n = &layout.names[j];
                             let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.stand_in[j] };
-                            if own && !crate::elab::lean_meta::toolchain_module(n) { out.push(n.clone()); }
+                            if own && !crate::elab::lean_meta::toolchain_module(n) { out.push((n.clone(), layout.files[j].clone())); }
                         }
                         out
                     };
@@ -1372,6 +1372,10 @@ pub(super) struct Cx {
     pub(super) set_renamed_stock: FxHashSet<Name>,
     /// Checked pairs of stock and own auxiliary declarations, by defining project module.
     pub(super) renamed: FxHashMap<u32, Vec<(Name, Name)>>,
+    /// The interfaces of functions of stock's builds of imports leap built ([`same_interfaces`]), by import and
+    /// function (none for one it has no compiled code of), read once per import for the functions asked; or why that
+    /// build is not read.
+    pub(super) stock_ir_heads: FxHashMap<Name, Result<FxHashMap<Name, Option<Head>>, String>>,
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
@@ -1889,7 +1893,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`, its source `file` and Lake's
 /// `settings` of it. Returns the messages stock's build of it logged ([`crate::elab::lean_meta::StockFiles`]).
 fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
-    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[String], start: usize, stages: &mut Stages)
+    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[(String, std::path::PathBuf)], start: usize, stages: &mut Stages)
     -> Result<String, String>
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
@@ -1905,7 +1909,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     cx.e.new_file(name, stock.visibility["module"] == true);
     crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings)?;
     // Over its imports, as its header has them.
-    mixing(cx, &stock, &regions.ir_decls, leap_built)?;
+    mixing(cx, &stock, leap_built)?;
     let records = Records::Stock(images);
     let st = &mut cx.e.m.st;
     let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
@@ -1923,7 +1927,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
         records, parse, regions: Some(regions) }, stages)?;
     olean_fault("install");
-    Ok(files.messages)
+    Ok(files.messages())
 }
 
 /// The gate's fault at phase `phase` of a conversion of stock's `.olean` (`LEAP_TEST_OLEAN_FAULT`, which only its test
@@ -1944,13 +1948,14 @@ fn olean_fault(phase: &str) {
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
 /// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
 /// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary, or its boxed form, and leap's IR of it exists. A
-/// function their compiler made (`_lambda_N`, `_redArg`, a specialization `f._at_.g.spec_N` whatever `f` is) stock's
-/// compiler may have made and named apart. That a taken function takes what the call passes (its arity, and the
-/// ownership its parameters were inferred) rests on leap's IR of the import's declarations being stock's. Its compiler
-/// data (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
-/// same: what it names of an import leap built is a declaration of that import that is not auxiliary.
-fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_ir: &[String], leap_built: &[String]) -> Result<(), String> {
+/// code of a declaration of that import that is not auxiliary, its reduced-arity form (`_redArg`) or a boxed form of
+/// either, which leap's build of the import compiled to the interface stock's build of it did, which stock compiled the
+/// call against ([`same_interfaces`]). A function their compiler made otherwise (`_lambda_N`, `_closed_N`, a
+/// specialization `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and named apart. Its compiler data
+/// (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
+/// same: what it names of an import leap built is a declaration of that import that is not auxiliary, or a
+/// reduced-arity or boxed form of one at stock's interface.
+fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
     {
@@ -1962,8 +1967,7 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         if let Some(n) = mentioned_in(&meta.st, exprs.collect()).into_iter().find(|n| cx.set_renamed_stock.contains(n)) {
             return Err(format!("it mentions {}, which leap's build of its imports names apart", names.display(n)));
         }
-        let called = |f: Name| if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
-        if let Some(&f) = stock.ir_uses.iter().find(|&&f| cx.set_renamed_stock.contains(&called(f))) {
+        if let Some(&f) = stock.ir_uses.iter().find(|&&f| cx.set_renamed_stock.contains(&compiled_declaration(names, f))) {
             return Err(format!("its compiled code calls {}, which leap's build of its imports names apart", names.display(f)));
         }
         if let Some(&n) = stock.compiler_uses.0.iter().chain(&stock.compiler_uses.1).find(|n| cx.set_renamed_stock.contains(n)) {
@@ -1971,7 +1975,7 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         }
     }
     if leap_built.is_empty() { return Ok(()) }
-    let theirs: FxHashSet<Name> = leap_built.iter().map(|m| crate::meta::discr::parse_name(&mut cx.e.m.st.names, m)).collect();
+    let theirs: FxHashSet<Name> = leap_built.iter().map(|(m, _)| crate::meta::discr::parse_name(&mut cx.e.m.st.names, m)).collect();
     // The module of declaration `i` of the environment.
     let owner = |meta: &crate::meta::Meta, i: usize| {
         let modules = meta.modules.as_ref().expect("the build's modules");
@@ -1994,50 +1998,160 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
             }
         }
     }
-    let own_ir: FxHashSet<Name> = own_ir.iter().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, f)).collect();
-    for &f in &stock.ir_uses {
+    let own_ir: FxHashSet<Name> = stock.own_ir.iter().copied().collect();
+    let sources: FxHashMap<Name, &std::path::Path> = leap_built.iter()
+        .map(|(m, file)| (crate::meta::discr::parse_name(&mut cx.e.m.st.names, m), file.as_path())).collect();
+    // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets): one no import defines, of no compiled code, or of
+    // one stock's build has none of (`LEAP_TEST_STOCK_IR_DROP`, [`same_interfaces`]).
+    let test_use = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
+    // The functions of imports leap built whose interface its calls need, with the import.
+    let mut calls: Vec<(Name, Name)> = Vec::new();
+    for &f in stock.ir_uses.iter().chain(&test_use) {
         if own_ir.contains(&f) { continue; }
-        let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, f)?;
-        let meta = &cx.e.m;
-        let names = &meta.st.names;
-        let Some((definer, has_ir)) = definer else {
-            return Err(format!("its compiled code calls {}, which none of its imports defines", names.display(f)));
+        let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, f)? else {
+            return Err(format!("its compiled code calls {}, which none of its imports defines", cx.e.m.st.names.display(f)));
         };
         if !theirs.contains(&definer) { continue; }
-        // The declaration whose compiled code it is: itself, or the one its boxed form boxes.
-        let decl = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
-        let of_declaration = !super::equiv::auxiliary(names, decl)
-            && meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer);
-        if !of_declaration {
+        let meta = &cx.e.m;
+        let names = &meta.st.names;
+        let decl = compiled_declaration(names, f);
+        if super::equiv::auxiliary(names, decl) || !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
             return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
                 names.display(f), names.display(definer)));
         }
-        if !has_ir {
-            return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code",
-                names.display(f), names.display(definer)));
-        }
+        calls.push((definer, f));
     }
     // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,
     // reusing a specialisation): what it names that an import leap built defines is a declaration of that import that is
-    // not auxiliary, not a function its compiler made.
+    // not auxiliary, not a function its compiler made, or a reduced-arity or boxed form of one at stock's interface.
     // A body's or specialisation's name no import defines leap's compiler would call by it; a key's, which no key of
     // leap's names, matches none (`ToExpr`'s markers among them).
     let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
     let (bodies, keys) = &stock.compiler_uses;
     for (&n, in_key) in bodies.iter().map(|n| (n, false)).chain(keys.iter().map(|n| (n, true))) {
         if own.contains(&n) || own_ir.contains(&n) { continue; }
-        let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, n)?;
-        let meta = &cx.e.m;
-        let names = &meta.st.names;
-        let Some((definer, _)) = definer else {
+        let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, n)? else {
             if in_key { continue; }
-            return Err(format!("its compiler data names {}, which none of its imports defines", names.display(n)));
+            return Err(format!("its compiler data names {}, which none of its imports defines", cx.e.m.st.names.display(n)));
         };
         if !theirs.contains(&definer) { continue; }
-        let of_declaration = !super::equiv::auxiliary(names, n) && meta.env.index_of(n).is_some_and(|i| owner(meta, i) == definer);
-        if !of_declaration {
+        let meta = &cx.e.m;
+        let names = &meta.st.names;
+        let decl = compiled_declaration(names, n);
+        if super::equiv::auxiliary(names, decl) || !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
             return Err(format!("its compiler data names {}, which leap's compiler made in {}: stock's may be another",
                 names.display(n), names.display(definer)));
+        }
+        if decl != n { calls.push((definer, n)); }
+    }
+    same_interfaces(cx, &sources, &calls)
+}
+
+/// The declaration whose compiled code function `f` is: itself, or the one its boxed form (`_boxed`) boxes, or its
+/// reduced-arity form (`_redArg`) reduces, or that one's boxed form.
+fn compiled_declaration(names: &crate::name::Names, f: Name) -> Name {
+    let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { names.prefix(n) } else { n };
+    strip(strip(f, "_boxed"), "_redArg")
+}
+
+/// A function's interface in compiled code (LeapMeta's `irSig`: its parameters' IR types and which are borrowed, and its
+/// result's), and when its body applies its reduced-arity form, the positions of the parameters it passes it (`irVia`).
+type Head = (String, Option<String>);
+
+/// Whether a call stock compiled against a function of interface `stock` fits leap's build of it, of interface `leap`.
+fn same_sig(leap: &Head, stock: Option<&Head>) -> bool {
+    stock.is_some_and(|s| s.0 == leap.0)
+}
+
+/// Whether a reduced-arity form (`_redArg`), whose parameters are those of its declaration the compiled body still uses,
+/// keeps the same ones in leap's build as in stock's: both builds' wrappers of it (heads `leap` and `stock`) are of one
+/// interface and apply it, passing it their parameters at the same positions. A wrapper that applies none shows nothing,
+/// and the form is refused; except a form that reads no argument ([`reads_no_argument`]): every parameter `void` or `◾`,
+/// whose equal interfaces pin its arity, borrows and result, so which parameters it keeps cannot change what it reads.
+fn same_mask(leap: Option<&Head>, stock: Option<&Head>) -> bool {
+    match (leap, stock) {
+        (Some((sig, Some(via))), Some((stock_sig, Some(stock_via)))) => sig == stock_sig && via == stock_via && !via.contains('?'),
+        _ => false,
+    }
+}
+
+/// Whether a function of interface `sig` takes nothing it reads: each of its parameters `void` or irrelevant (`◾`),
+/// passed `◾` by every call, as a reduced-arity form that keeps no parameter or only the world token takes them.
+fn reads_no_argument(sig: &str) -> bool {
+    let params = sig.strip_prefix('(').and_then(|s| s.split_once(") →")).map_or("", |(p, _)| p);
+    params.split(", ").filter(|p| !p.is_empty()).all(|p| matches!(p.trim_start_matches("@& "), "void" | "◾"))
+}
+
+/// A head as messages write it.
+fn show(h: Option<&Head>) -> String {
+    match h {
+        Some((sig, Some(via))) => format!("{sig} via {via}"),
+        Some((sig, None)) => sig.clone(),
+        None => "none".into(),
+    }
+}
+
+/// That leap's build of each import `definer` compiled each function `f` of `calls` to the interface stock's build of it
+/// did ([`same_sig`]), which stock compiled the module's calls against, and of a reduced-arity form that reads an
+/// argument ([`reads_no_argument`]), kept the same parameters ([`same_mask`]). Stock's build of an import is its `.olean` beside its source `sources[definer]`, whose
+/// trace records the source as it is (Lake's build of the module took it as up to date with it), read once per import
+/// and lane for the functions asked of it ([`crate::elab::lean_meta::stock_ir_heads`]).
+fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, calls: &[(Name, Name)]) -> Result<(), String> {
+    // The gate's import without stock's compiled code of `LEAP_TEST_STOCK_IR_DROP` (which only its test sets): a call of
+    // it is refused.
+    let dropped = std::env::var("LEAP_TEST_STOCK_IR_DROP").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
+    // Each call's function, and of a reduced-arity form its wrapper, with leap's head of each.
+    let mut wanted: Vec<(Name, Name, Head, Option<(Name, Option<Head>)>)> = Vec::new();
+    for &(definer, f) in calls {
+        let Some(head) = crate::elab::lean_meta::ir_head(&mut cx.e, definer, f, false)? else {
+            let names = &cx.e.m.st.names;
+            return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code", names.display(f), names.display(definer)));
+        };
+        let names = &cx.e.m.st.names;
+        let unboxed = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
+        let wrapper = (names.last_str(unboxed) == Some("_redArg")).then(|| names.prefix(unboxed));
+        let wrapper = match wrapper {
+            Some(w) => Some((w, crate::elab::lean_meta::ir_head(&mut cx.e, definer, w, true)?)),
+            None => None,
+        };
+        wanted.push((definer, f, head, wrapper));
+    }
+    // Stock's heads of those, read per import for the ones not read yet.
+    let mut asked: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
+    for (definer, f, _, wrapper) in &wanted {
+        for n in std::iter::once(*f).chain(wrapper.as_ref().map(|(w, _)| *w)) {
+            let known = cx.stock_ir_heads.get(definer).is_some_and(|h| h.as_ref().map_or(true, |h| h.contains_key(&n)));
+            if !known { asked.entry(*definer).or_default().push(n); }
+        }
+    }
+    for (definer, mut names) in asked {
+        names.sort_unstable();
+        names.dedup();
+        let module = cx.e.m.st.names.display(definer).to_string();
+        let file = sources[&definer];
+        let read = match crate::build::plan::lake_olean(&module, file) {
+            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
+                crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
+            Some(_) => Err("its build's trace does not record its source as it is".into()),
+            None => Err(format!("its source is not at the path of {module}")),
+        };
+        match read {
+            Ok(heads) => { cx.stock_ir_heads.entry(definer).or_insert_with(|| Ok(FxHashMap::default())).as_mut().expect("read").extend(names.into_iter().zip(heads)); }
+            Err(e) => { cx.stock_ir_heads.insert(definer, Err(e)); }
+        }
+    }
+    let names = &cx.e.m.st.names;
+    for (definer, f, head, wrapper) in &wanted {
+        let stock = cx.stock_ir_heads[definer].as_ref()
+            .map_err(|e| format!("its compiled code calls {} of {}, whose stock build is not read: {e}", names.display(*f), names.display(*definer)))?;
+        let stock_of = |n: Name| if dropped == Some(n) { None } else { stock[&n].as_ref() };
+        if !same_sig(head, stock_of(*f)) {
+            return Err(format!("its compiled code calls {}, which leap's build of {} compiles to {}, stock's to {}",
+                names.display(*f), names.display(*definer), head.0, stock_of(*f).map_or("none", |h| h.0.as_str())));
+        }
+        if let Some((w, leap)) = wrapper && !reads_no_argument(&head.0) && !same_mask(leap.as_ref(), stock_of(*w)) {
+            return Err(format!("its compiled code calls {}, whose declaration leap's build of {} compiles to {}, stock's to {}",
+                names.display(*f), names.display(*definer), show(leap.as_ref()), show(stock_of(*w))));
         }
     }
     Ok(())
@@ -2145,7 +2259,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let mut parsed_records = Vec::new();
     for l in &records {
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
-        meta.add_held_entry(&r);
+        meta.install_entry(&r);
         parsed_records.push(r);
     }
     let consts: Vec<crate::env::Const> = cx.e.m.env.since(&cx.e.m.st, first).cloned().chain(adopted).collect();
@@ -2619,5 +2733,48 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
                 std::fs::write(&exit_file, format!("{code}\n")).expect("the run's exit status");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Head, reads_no_argument, same_mask, same_sig};
+
+    fn head(sig: &str, via: Option<&str>) -> Head { (sig.into(), via.map(Into::into)) }
+
+    /// A call fits only leap's function of stock's interface: a borrow flag, an arity or a result apart refuses it.
+    #[test]
+    fn interfaces_compare_borrow_arity_and_result() {
+        let leap = head("(@& tobj, @& tobj) → tobj", None);
+        assert!(same_sig(&leap, Some(&head("(@& tobj, @& tobj) → tobj", Some("(1)")))));
+        assert!(!same_sig(&leap, Some(&head("(tobj, @& tobj) → tobj", None))));
+        assert!(!same_sig(&leap, Some(&head("(@& tobj) → tobj", None))));
+        assert!(!same_sig(&leap, Some(&head("(@& tobj, @& tobj) → u8", None))));
+        assert!(!same_sig(&leap, None));
+    }
+
+    /// A reduced-arity form is taken only when both wrappers show it keeps the same parameters: positions apart, a
+    /// wrapper that does not apply it, or an argument that is no parameter refuse it.
+    #[test]
+    fn masks_need_both_wrappers_to_show_them() {
+        let leap = head("(◾, @& tobj) → tobj", Some("(1)"));
+        assert!(same_mask(Some(&leap), Some(&head("(◾, @& tobj) → tobj", Some("(1)")))));
+        assert!(!same_mask(Some(&leap), Some(&head("(◾, @& tobj) → tobj", Some("(0)")))));
+        assert!(!same_mask(Some(&leap), Some(&head("(◾, tobj) → tobj", Some("(1)")))));
+        assert!(!same_mask(Some(&head("(◾, @& tobj) → tobj", None)), Some(&head("(◾, @& tobj) → tobj", None))));
+        let unknown = head("(◾, @& tobj) → tobj", Some("(?)"));
+        assert!(!same_mask(Some(&unknown), Some(&unknown)));
+        assert!(!same_mask(None, Some(&leap)));
+    }
+
+    /// A reduced-arity form that keeps no parameter (its `void` dummy) or only the world token reads no argument, so
+    /// which parameters it keeps cannot matter; one with an object or scalar parameter does.
+    #[test]
+    fn forms_of_irrelevant_parameters_read_no_argument() {
+        assert!(reads_no_argument("(void) → obj"));
+        assert!(reads_no_argument("(◾, void) → tobj"));
+        assert!(reads_no_argument("() → tobj"));
+        assert!(!reads_no_argument("(@& tobj) → tobj"));
+        assert!(!reads_no_argument("(void, u8) → obj"));
     }
 }

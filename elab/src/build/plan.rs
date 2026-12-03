@@ -330,6 +330,47 @@ impl HeaderState<'_> {
     }
 }
 
+/// Where Lake's build of module `name` of source `file` puts its `.olean`: `.lake/build/lib/lean/M.olean` in its
+/// package, the directory holding its source's package root (the source's directory less the module's path), or none for
+/// a source that is not at its module's path.
+pub fn lake_olean(name: &str, file: &Path) -> Option<PathBuf> {
+    let parts: Vec<String> = name.split('.').map(|p| p.trim_start_matches('«').trim_end_matches('»').to_owned()).collect();
+    let relative: PathBuf = parts.iter().collect();
+    let mut root = file.to_path_buf();
+    root.set_extension("");
+    for part in parts.iter().rev() {
+        if root.file_name()? != part.as_str() { return None; }
+        root.pop();
+    }
+    let olean = relative.with_extension("olean");
+    // The package root: the source root, or the nearest directory above it with a Lake configuration.
+    let package = root.ancestors().find(|d| d.join("lakefile.lean").is_file() || d.join("lakefile.toml").is_file())?;
+    Some(package.join(".lake/build/lib/lean").join(olean))
+}
+
+/// Whether the trace beside module `name`'s `.olean` (`olean`), of source `file`, records its source as it is now: the
+/// input naming the source has its Lake hash (`verified::lake_hash` of its text, its line endings Lake's). A trace
+/// naming no source (one `lake exe cache get` fetched records its outputs and dependency hash alone) is left to Lake's
+/// check.
+pub fn source_traced(name: &str, file: &Path, olean: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(olean.with_extension("trace")) else { return false };
+    let Ok(trace) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+    let relative: PathBuf = name.split('.').map(|p| p.trim_start_matches('«').trim_end_matches('»')).collect::<PathBuf>().with_extension("lean");
+    fn recorded<'a>(v: &'a serde_json::Value, relative: &Path) -> Option<&'a str> {
+        let serde_json::Value::Array(items) = v else { return None };
+        if let [serde_json::Value::String(input), serde_json::Value::String(hash)] = items.as_slice()
+            && Path::new(input).ends_with(relative)
+        {
+            return Some(hash);
+        }
+        items.iter().find_map(|item| recorded(item, relative))
+    }
+    let Some(hash) = recorded(&trace["inputs"], &relative) else { return true };
+    let Ok(source) = std::fs::read(file) else { return false };
+    let source = String::from_utf8_lossy(&source).replace("\r\n", "\n");
+    hash == format!("{:016x}", lean_rt::verified::lake_hash(source.as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_imports;
@@ -359,5 +400,15 @@ mod tests {
         assert_eq!(parse_imports("/- open").unwrap_err().1, "unterminated comment");
         assert_eq!(parse_imports("\timport A").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
         assert_eq!(parse_imports("import 1").unwrap_err().1, "expected identifier");
+    }
+
+    #[test]
+    fn lake_olean() {
+        let root = std::env::temp_dir().join(format!("leap-lake-olean-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("pkg/src/A")).unwrap();
+        std::fs::write(root.join("pkg/lakefile.toml"), "").unwrap();
+        assert_eq!(super::lake_olean("A.«B»", &root.join("pkg/src/A/B.lean")), Some(root.join("pkg/.lake/build/lib/lean/A/B.olean")));
+        assert_eq!(super::lake_olean("A.C", &root.join("pkg/src/A/B.lean")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

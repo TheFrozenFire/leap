@@ -24,8 +24,16 @@ echo "$sha" > "$out/revision"
 started=$(date +%s)
 tree=$(mktemp -d /tmp/nightly.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
-trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
+# The pin is this script's checkout's (main's), whatever revision the tree is: an older one lacks its functions.
+lib=$(cd "$(dirname "$(readlink -f "$0")")/../remote" && pwd)/lib.sh
+trap '(source "$lib" 2> /dev/null && shared_unpin) || true; git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 cd "$tree"
+# One generation of the shared data for every shard, pinned for this process: the newest one the revision reads
+# (shared_newest_for: a landing that changed the formats after the candidate merged main publishes a generation it
+# cannot read), and the same for every shard (each remote-run would otherwise pin the newest when it leases).
+export REMOTE_SHARED_GENERATION
+REMOTE_SHARED_GENERATION=$(source "$lib" && REMOTE_SHARED_GENERATION=$(shared_newest_for "$sha") && shared_pin > /dev/null &&
+  echo "$SHARED_PINNED")
 # The nightly's lists, every module and test, in place of select.py's: each project's own
 # modules (those its stock export lists with a source in its checkout), Init, Std, Lean and Lake, and
 # every test stock passes.
@@ -51,24 +59,25 @@ shard() {
   env -u REMOTE_VM REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
   echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
+# start NAME CMD...: as gate.sh's (OUT/planned.txt).
+start() {
+  echo "$1" >> "$out/planned.txt"
+  shard "$@" &
+  pids+=($!)
+}
 : > "$out/shards.txt"
+: > "$out/planned.txt"
 pids=()
-shard mathlib-compstark bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark &
-pids+=($!)
-shard mathlib-aeneas bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean &
-pids+=($!)
-shard mathlib-clean bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean &
-pids+=($!)
-shard core-tests bench/gate/shard-core-tests.sh "$out" &
-pids+=($!)
-shard verus bench/gate/shard-verus.sh "$out" &
-pids+=($!)
+start mathlib-compstark bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark
+start mathlib-aeneas bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean
+start mathlib-clean bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean
+start core-tests bench/gate/shard-core-tests.sh "$out"
+start verus bench/gate/shard-verus.sh "$out"
 while read -r name workspace targets; do
   printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
-  shard "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace" &
-  pids+=($!)
+  start "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
 done < bench/gate/nightly-lake.txt
-wait "${pids[@]}"
+for pid in "${pids[@]}"; do wait "$pid" || true; done
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?

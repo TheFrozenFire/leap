@@ -167,11 +167,20 @@ impl Meta {
     // Easy cases and whnfCore.
 
     /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`), noted when tracked
-    /// (`trackZetaDelta`).
+    /// (`trackZetaDelta`). A declaration of the same Lean free variable as a member is that member: a context that
+    /// retyped or re-created a local (an alias) still names the let variable a `simp` argument put in the set.
     fn unfolds_let(&mut self, x: u32) -> bool {
-        let r = self.zeta_delta || self.zeta_delta_set.contains(&x) || self.fvars[x as usize].is_implementation_detail();
+        let member = if self.zeta_delta_set.contains(&x) {
+            Some(x)
+        } else if self.st.fvar_alias.is_empty() {
+            None
+        } else {
+            let root = self.st.fvar_root(x);
+            self.zeta_delta_set.iter().copied().find(|&y| self.st.fvar_root(y) == root)
+        };
+        let r = self.zeta_delta || member.is_some() || self.fvars[x as usize].is_implementation_detail();
         if r {
-            self.note_zeta(x);
+            self.note_zeta(member.unwrap_or(x));
         }
         r
     }
@@ -1340,8 +1349,8 @@ impl Meta {
                 return Ok(r);
             }
         }
-        let (k, r, ep, t) = self.whnf_memo[slot];
-        if !variant && k == e.0 && t == self.transparency && ep == self.state_id() {
+        let (k, r, ep, generation, t) = self.whnf_memo.slots[slot];
+        if !variant && k == e.0 && generation == self.whnf_memo.generation && t == self.transparency && ep == self.state_id() {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
@@ -1372,7 +1381,7 @@ impl Meta {
                 self.caches.whnf.insert((e, self.transparency, bits), r);
             }
         } else if !variant {
-            self.whnf_memo[slot] = (e.0, r.0, self.state_id(), self.transparency);
+            self.whnf_memo.slots[slot] = (e.0, r.0, self.state_id(), self.whnf_memo.generation, self.transparency);
         }
         Ok(r)
     }

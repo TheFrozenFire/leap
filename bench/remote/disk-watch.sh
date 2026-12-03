@@ -7,9 +7,11 @@
 # use; its native objects stay, whose compilation takes minutes), between jobs: while it holds every slot's lease lock
 # of the VM (a pool VM's slots, a worker's own VM's) and no leap or leap-elab runs there. A VM it cleared is reported
 # too, so that its owner hears what went. A VM is reported at most once every REPEAT seconds ($R/disk-watch/ID).
+# A large VM (8 cores) with more than LARGE_USED GB on its disk is reported too, whatever its free space: Boat resumes a
+# stopped large VM only while its disk fits a large machine (111.8 GiB), and such a VM is not stopped (vm-busy.sh).
 set -uo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
-LOW=25 REPEAT=7200
+LOW=25 REPEAT=7200 LARGE_USED=100
 CACHES="/home/agent/.cache/leap/startup /home/agent/.cache/leap/term-elab /home/agent/.cache/leap/resolver
   /home/agent/.cache/leap/sets /home/agent/.cache/leap/term-index /home/agent/.cache/leap/snapshots
   /home/agent/.cache/leap/projects /home/agent/.cache/leap/prepared /home/agent/.cache/leap/artifacts
@@ -53,8 +55,9 @@ for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; worker_vms; cat "$IDL
   [ ! -e "$R/stopped/$id" ] || continue
   case $(vm_state "$id" 2>/dev/null) in running|ready|idle) ;; *) continue ;; esac
   vm_ssh_config "$id" > /dev/null 2>&1 || continue
-  free=$(vm_ssh_for 30 "$id" 'df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9' 2>/dev/null) || continue
-  [[ $free =~ ^[0-9]+$ ]] && [ "$free" -lt "$LOW" ] || continue
+  read -r free used cores < <(vm_ssh_for 30 "$id" 'echo $(df -BG --output=avail,used /home/agent | tail -1 | tr -d G) $(nproc)' 2>/dev/null) || continue
+  [[ $free =~ ^[0-9]+$ && $used =~ ^[0-9]+$ ]] || continue
+  [ "$free" -lt "$LOW" ] || { [ "$cores" -le 8 ] && [ "$used" -gt "$LARGE_USED" ]; } || continue
   cleared=
   if cleared=$(between_jobs "$id" clear_caches "$id" 2> /dev/null); then
     free=$(vm_ssh_for 30 "$id" 'df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9' 2>/dev/null || echo "$free")
@@ -63,7 +66,8 @@ for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; worker_vms; cat "$IDL
   top=$(vm_ssh_for 180 "$id" 'du -xh --max-depth=3 /home/agent /tmp 2> /dev/null | sort -h | tail -12' 2>/dev/null)
   touch "$R/disk-watch/$id"
   alerts+=("$(jq -nc --arg vm "$id" --arg owner "$(owner "$id")" --argjson free "$free" --arg cleared "$cleared" --arg top "$top" \
-    '{vm: $vm, owner: $owner, freeGB: $free, clearedCaches: $cleared, biggest: $top}')")
+    --argjson used "$used" --arg note "$([ "$cores" -le 8 ] && [ "$used" -gt "$LARGE_USED" ] && echo "a large VM above $LARGE_USED GB used cannot resume after an idle stop, so it stays up (paid) until pruned below")" \
+    '{vm: $vm, owner: $owner, freeGB: $free, usedGB: $used, note: $note, clearedCaches: $cleared, biggest: $top}')")
 done
 [ ${#alerts[@]} = 0 ] || printf '%s\n' "${alerts[@]}" | jq -sc '{lowDisk: .}' |
   curl -sS -o /dev/null -X POST -H 'content-type: application/json' --data-binary @- "$hook"

@@ -2363,7 +2363,6 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
-        let lctx = e.m.mdecl(id).lctx;
         let mut reference = None;
         let kind = match unsafe { tag(p) } {
             0 => {
@@ -2400,12 +2399,12 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 };
                 let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
+                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
                 let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
-                crate::elab::SynthKind::Postponed { stx, lctx, context }
+                crate::elab::SynthKind::Postponed { stx, context }
             }
         };
         let elab = rt.elab();
@@ -2644,6 +2643,21 @@ pub fn assert_initializers_pending<C: Core>(e: &mut Elab<C>) {
 pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
     let Some(mut meta) = Meta::enter(e) else { return };
     env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
+}
+
+/// Release clean `Section::Ir` pages of imported images from this process's page tables (`MADV_DONTNEED`)
+/// after preparing functions (e.g. startup or `absorb_learned`).
+pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    image_index::release_ir_pages(&meta.rt.host.im);
+}
+
+/// Release clean `Section::Ir` and `Section::Entries` pages of imported dependency images from the
+/// zygote's page tables (`MADV_DONTNEED`) so unused pages are not kept resident or inherited by lanes.
+pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    image_index::release_ir_pages(&meta.rt.host.im);
+    image_index::release_entries_pages(&meta.rt.host.im);
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
@@ -3064,12 +3078,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
-/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the
-/// messages its build logged, which Lake replays for it, as a build's `M.messages` holds them ([`trace_messages`]).
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the log
+/// of its build, as its trace records it ([`StockFiles::messages`]).
 pub struct StockFiles {
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
-    pub messages: String,
+    log: serde_json::Value,
 }
 
 impl StockFiles {
@@ -3079,7 +3093,7 @@ impl StockFiles {
         let base = olean.with_extension("");
         let trace = base.with_extension("trace");
         let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
-        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let mut json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
         let outputs = &json["outputs"];
         let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
             let s = v.as_str().ok_or_else(|| format!("{}: an output that is not a file's hash", trace.display()))?;
@@ -3096,7 +3110,13 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir, messages: trace_messages(&json["log"]) })
+        Ok(StockFiles { olean, ir, log: json["log"].take() })
+    }
+
+    /// The messages the module's build logged, which Lake replays for it, as a build's `M.messages` holds them
+    /// ([`trace_messages`]).
+    pub fn messages(&self) -> String {
+        trace_messages(&self.log)
     }
 }
 
@@ -3140,8 +3160,8 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
     // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
     let olean: &'static Image = read(&files.olean)?.into_immortal();
-    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
-    let ir_root = match ir {
+    let ir_image: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(read(&files.ir)?.into_immortal()) };
+    let ir_root = match ir_image {
         Some(ir) => Some(ir.module_data(files.ir.len() - 1).map_err(|e| format!("its IR: {e}"))?),
         None => None,
     };
@@ -3155,6 +3175,7 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let current = rt.elab().module;
     let env = env::environment(rt, current).map_err(|t| t.0)?;
     stock.ir_uses = stock::ir_uses(rt, env.ref_handle(), ir_view).map_err(|t| format!("its IR: {}", t.0))?;
+    stock.own_ir = stock::ir_names(rt, ir_view).map_err(|t| format!("its IR: {}", t.0))?;
     stock.compiler_uses = stock::compiler_uses(rt, parts[2]).map_err(|t| format!("its compiler data: {}", t.0))?;
     let (entries_root, ir_root) = env::stock_export(parts.map(|p| p.raw()), ir_root.map(|r| r.raw()));
     // Their entries are the images' objects, persistent: only the arrays made here go.
@@ -3166,11 +3187,42 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
 }
 
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
-/// import whose compiled code it is and whether the module's environment has IR of it; none when no import has it.
-pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<(crate::name::Name, bool)>, String> {
+/// import whose compiled code it is; none when no import has it.
+pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<crate::name::Name>, String> {
     let module = e.module;
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
+}
+
+/// The interface of leap's compiled code of function `f` of module `definer`, from that module's own IR
+/// ([`env::ir_head`]): LeapMeta's `irSig`, and with `via` its `irVia`; none when it has no IR of `f`.
+pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::name::Name, via: bool) -> Result<Option<(String, Option<String>)>, String> {
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    env::ir_head(&mut meta.rt, definer, f, via).map_err(|t| t.0)
+}
+
+/// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its
+/// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
+/// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
+/// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
+/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused.
+pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
+    -> Result<Vec<Option<(String, Option<String>)>>, String>
+{
+    let parts = if files.ir.is_empty() { &files.olean } else { &files.ir };
+    let paths: Vec<(&std::path::Path, u64)> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+    let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?;
+    let root = image.module_data(parts.len() - 1).map_err(|e| format!("its IR: {e}"))?;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    let heads = stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0))?;
+    #[cfg(debug_assertions)]
+    {
+        let host = &meta.rt.host;
+        let inside = |a: usize| image.spans().any(|r| r.contains(&a));
+        assert!(!host.native_names.keys().any(|&a| inside(a)) && !host.persistent_name_memo.iter().any(|&(a, _)| a != 0 && inside(a)),
+            "a name of a stock image that goes is in the host's name cache");
+    }
+    Ok(heads)
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
@@ -3256,24 +3308,37 @@ fn pending_ir_of(
 }
 
 /// Install the entries of a module built on our stack, from its artifact, for the modules after it
-/// ([`env::install_module_entries`]): the module this process just built or another process's, immutable when its
-/// region holds no mutable cells. Its `Section::Ir` stays unmapped until first IR access.
+/// ([`env::install_pending_module_entries`]): its `Section::Entries` and `Section::Ir` stay unmapped in the zygote
+/// and are mapped lazily in the first lane that reads them (legacy artifacts without `Section::Ir` map eagerly).
 pub(crate) fn install_module_entries<C: Core>(
     e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact,
     entries_immutable: Option<bool>, ir_immutable: Option<bool>,
     ir_exts: Option<Vec<String>>, ir_decls: Option<Vec<String>>,
 ) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
-    let (region, mut content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
-    let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
-    if let Some(ir) = &pending_ir {
-        let mut h = blake3::Hasher::new();
-        h.update(&content);
-        h.update(&ir.hash);
-        content = *h.finalize().as_bytes();
+    if pending_ir.is_some() {
+        let (offset, len, mut content) = artifact.place(crate::artifact::Section::Entries)
+            .map_err(|e| format!("{module}: {e}"))?;
+        let pending_entries = env::PendingModuleEntries {
+            path: artifact.path.clone(),
+            offset,
+            len,
+            hash: content,
+            immutable: entries_immutable,
+        };
+        if let Some(ir) = &pending_ir {
+            let mut h = blake3::Hasher::new();
+            h.update(&content);
+            h.update(&ir.hash);
+            content = *h.finalize().as_bytes();
+        }
+        env::install_pending_module_entries(&mut meta.rt, module, pending_entries, content, pending_ir);
+        return Ok(());
     }
-    env::install_module_entries(&mut meta.rt, module, region, content, immutable, pending_ir);
+    let (region, content) = map_region(module, crate::artifact::Section::Entries, &artifact.path, &artifact.file, artifact.directory())?;
+    let immutable = entries_immutable.unwrap_or_else(|| !lean_rt::region::holds_mutable_cells(&region));
+    env::install_module_entries(&mut meta.rt, module, region, content, immutable, None);
     Ok(())
 }
 

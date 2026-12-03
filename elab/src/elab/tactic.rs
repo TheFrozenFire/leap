@@ -80,7 +80,7 @@ impl<C: Core> Elab<C> {
         }
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), context: std::rc::Rc::new(self.save_term_context()), kind, delay_on_mvars });
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), context: std::rc::Rc::new(self.save_term_context()), kind, delay_on_mvars });
         Ok(mv)
     }
 

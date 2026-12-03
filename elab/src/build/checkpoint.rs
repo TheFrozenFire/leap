@@ -222,7 +222,7 @@ pub(super) fn restore_artifact_from(
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
     for record in crate::record_bin::decode(&mut meta.st.names, section(Section::Records)).expect("checkpoint records") {
-        meta.add_held_entry(&record);
+        meta.install_entry(&record);
     }
     crate::elab::lean_meta::drop_records(module);
     meta.entries_changed();
@@ -403,10 +403,12 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
-    /// Build shared image entry tables before forking multiple lanes.
+    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
+    /// `Section::Ir` and `Section::Entries` pages so only pages lanes actually touch stay mapped.
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
+        crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -541,9 +543,12 @@ impl<'a> Zygote<'a> {
             self.absorb_parser_reports();
         }
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
-        if installed && !restaged_heap && self.installed_count / 200 > installed_before / 200 {
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+        if installed && self.installed_count / 200 > installed_before / 200 {
+            crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
+            if !restaged_heap {
+                unsafe extern "C" { fn mi_collect(force: bool); }
+                unsafe { mi_collect(true); }
+            }
         }
         if installed && std::env::var_os("LEAP_ZYGOTE_MEM_STATS").is_some()
             && self.installed_count / 100 > installed_before / 100
@@ -682,6 +687,9 @@ impl<'a> Zygote<'a> {
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
+        if prepared > 0 {
+            crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
+        }
         let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
             "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
             "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});

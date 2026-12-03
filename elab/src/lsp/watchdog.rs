@@ -34,6 +34,10 @@ struct WorkerHandle {
     stdin: BufWriter<ChildStdin>,
     latest_version: i64,
     dependency_build_mode: DependencyBuildMode,
+    /// The document as the client last sent it, from which a crashed worker restarts.
+    doc: FileMap,
+    /// The process exited without being asked (`WorkerState.crashed`): only the next `didChange` restarts it.
+    crashed: bool,
 }
 
 impl WorkerHandle {
@@ -160,7 +164,8 @@ impl Watchdog {
         // Immediately advertise processing progress for the entire file (matching stock
         // `Watchdog.lean:startFileWorker`), so the editor shows activity at once while the worker
         // resolves workspace setup, rebuilds stale dependencies, or prepares a startup snapshot.
-        let end_pos = FileMap::new(&text).end_position();
+        let doc = FileMap::new(&text);
+        let end_pos = doc.end_position();
         let init_progress = LeanFileProgressParams {
             text_document: VersionedTextDocumentIdentifier {
                 uri: uri.clone(),
@@ -231,6 +236,8 @@ impl Watchdog {
             stdin: BufWriter::new(child_stdin),
             latest_version: version,
             dependency_build_mode: updated_build_mode,
+            doc,
+            crashed: false,
         };
         let init_params = WorkerInitParams {
             uri: uri.clone(),
@@ -360,11 +367,21 @@ impl Watchdog {
             "textDocument/didChange" => {
                 if let Ok(change) = serde_json::from_value::<DidChangeTextDocumentParams>(params.clone()) {
                     let uri = change.text_document.uri.clone();
+                    let mut restart = None;
                     if let Some(worker) = self.workers.get_mut(&uri) {
-                        if let Some(v) = change.text_document.version {
-                            worker.latest_version = v;
+                        worker.doc.apply_changes(&change.content_changes);
+                        worker.latest_version = change.text_document.version.unwrap_or(worker.latest_version + 1);
+                        if worker.crashed {
+                            // Stock restarts a crashed worker on `didChange` only, on the document as it is now.
+                            restart = Some((worker.latest_version, worker.doc.text().to_owned(), worker.dependency_build_mode));
+                        } else {
+                            let _ = worker.send(&Message::notification(method, params));
                         }
-                        let _ = worker.send(&Message::notification(method, params));
+                    }
+                    if let Some((version, text, build_mode)) = restart
+                        && let Err(e) = self.spawn_worker(uri.clone(), version, text, build_mode, false)
+                    {
+                        eprintln!("leap-lsp: failed to restart crashed worker for {uri}: {e}");
                     }
                 }
             }
@@ -632,10 +649,15 @@ impl Watchdog {
             ))?;
             return Ok(false);
         };
+        let crashed = worker.crashed;
         self.pending_requests.insert(
             id.clone(),
             PendingRequest { uri, method: method.clone(), params: params.clone() },
         );
+        // A crashed worker's requests wait for the restart its next `didChange` makes, as stock queues them.
+        if crashed {
+            return Ok(false);
+        }
         if let Err(e) = worker.send(&Message::request(id.clone(), method, params)) {
             self.pending_requests.remove(&id);
             self.write_client(&Message::error(
@@ -901,12 +923,32 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                 }
             }
             Event::WorkerEof { uri, generation } => {
-                if wd.workers.get(&uri).is_some_and(|w| w.generation == generation) {
+                if let Some(w) = wd.workers.get_mut(&uri).filter(|w| w.generation == generation && !w.crashed) {
+                    // Stock's `WorkerEvent.crashed`: the pending requests fail, the file reports a fatal error from its
+                    // start, and the worker restarts on the next edit.
+                    let exit = w.child.wait().ok().and_then(|s| s.code());
+                    w.crashed = true;
+                    let progress = LeanFileProgressParams {
+                        text_document: VersionedTextDocumentIdentifier { uri: uri.clone(), version: Some(w.latest_version) },
+                        processing: vec![LeanFileProgressProcessingInfo {
+                            range: Range { start: Position { line: 0, character: 0 }, end: w.doc.end_position() },
+                            kind: LeanFileProgressKind::FatalError as u8,
+                        }],
+                    };
                     wd.refs.remove_worker(&uri);
-                    if let Some(mut w) = wd.workers.remove(&uri) {
-                        let _ = w.child.wait();
+                    let (code, cause) = if exit == Some(1) {
+                        (ErrorCode::WorkerExited, "see stderr for exception")
+                    } else {
+                        (ErrorCode::WorkerCrashed, "likely due to a stack overflow or a bug")
+                    };
+                    wd.fail_pending_for_uri(&uri, code, &format!("Server process for {uri} crashed, {cause}."));
+                    if wd.write_client(&Message::notification(
+                        "$/lean/fileProgress",
+                        serde_json::to_value(progress).expect("serialize LeanFileProgressParams"),
+                    )).is_err() {
+                        wd.close_all_workers();
+                        return 1;
                     }
-                    wd.fail_pending_for_uri(&uri, ErrorCode::WorkerCrashed, "File worker crashed.");
                 }
             }
         }
