@@ -2,6 +2,7 @@ elab/lean-native/src/emit.rs	7	6
 elab/lean-native/src/lib.rs	2	0
 elab/lean-rt/src/bin/lean-rt.rs	16	6
 elab/lean-rt/src/capi.rs	92	4
+elab/lean-rt/src/containers.rs	45	47
 elab/lean-rt/src/images.rs	23	15
 elab/lean-rt/src/inline.rs	2	8
 elab/lean-rt/src/interp.rs	270	320
@@ -55,7 +56,7 @@ elab/src/build/recovery.rs	19	2
 elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
-elab/src/elab/lean_meta.rs	154	344
+elab/src/elab/lean_meta.rs	154	342
 elab/src/elab/lean_meta/boundary.rs	337	1129
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	8	23
