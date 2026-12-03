@@ -1624,33 +1624,22 @@ theorem view_root_of_spec {e : nbe.Engine} {vw : nbe.View} {env1 root : nbe.EnvI
           exact .root hrn hf hl (hsEq ▸ hsubR)
 
 theorem view_has_free_spec {e : nbe.Engine} {vw : nbe.View} {id : U32} {b : Bool}
-    (hvw : nbe.Engine.view e = ok vw)
+    (_hvw : nbe.Engine.view e = ok vw)
     (h : nbe.View.has_free vw id = ok b) :
-    (b = false → e.locals.val = [] ∨ ∃ m, nbe.View.impl.meta vw id = ok m ∧ m.free = 0#u32) := by
+    (b = false → ∃ m, nbe.View.impl.meta vw id = ok m ∧ m.free = 0#u32) := by
   intro hb
   unfold nbe.View.has_free at h
-  obtain ⟨emp, hemp, h⟩ := bind_eq_ok h
-  cases Result.ok_injective hvw
-  have hempEq : emp = decide (e.locals.val = []) := by
-    unfold core.slice.Slice.is_empty at hemp
-    have := Result.ok_injective hemp
-    simpa [alloc.vec.Vec.deref] using this.symm
-  cases emp with
-  | true =>
-    left
-    exact of_decide_eq_true hempEq.symm
-  | false =>
-    obtain ⟨fr, hfr, h⟩ := bind_eq_ok h
-    have hdec := Result.ok_injective h
-    rw [hb] at hdec
-    have hnot : ¬ (0 < fr.val) := by
-      intro hlt; have : decide (fr > 0#u32) = true := decide_eq_true hlt
-      rw [this] at hdec; cases hdec
-    have hfr0 : fr = 0#u32 := UScalar.eq_of_val_eq (by change fr.val = 0; omega)
-    unfold nbe.View.free at hfr
-    obtain ⟨m, hm, hfr⟩ := bind_eq_ok hfr
-    cases Result.ok_injective hfr
-    exact .inr ⟨m, hm, hfr0⟩
+  obtain ⟨fr, hfr, h⟩ := bind_eq_ok h
+  have hdec := Result.ok_injective h
+  rw [hb] at hdec
+  have hnot : ¬ (0 < fr.val) := by
+    intro hlt; have : decide (fr > 0#u32) = true := decide_eq_true hlt
+    rw [this] at hdec; cases hdec
+  have hfr0 : fr = 0#u32 := UScalar.eq_of_val_eq (by change fr.val = 0; omega)
+  unfold nbe.View.free at hfr
+  obtain ⟨m, hm, hfr⟩ := bind_eq_ok hfr
+  cases Result.ok_injective hfr
+  exact ⟨m, hm, hfr0⟩
 
 /-! ### 4. Control primitives: `heartbeat`, `charge_probe`, `guarded`, `can_reclaim`, `projection_error` -/
 

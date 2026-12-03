@@ -423,16 +423,37 @@ theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte] at hi
     obtain ⟨sp, _, hi⟩ := bind_eq_ok hi
+    have hput : ∀ {ev0 : env.Environment},
+        env.Environment.put ev0 d = Result.ok ev' →
+        ev0.decls = ev.decls → ev0.names = ev.names → ev0.name_map = ev.name_map →
+        ev0.name_keys = ev.name_keys → ev0.name_intern = ev.name_intern →
+        EnvJournaled ev' snaps := by
+      intro ev0 hpu hd hn hm hk hint
+      unfold env.Environment.put at hpu
+      cases hw : ev0.written with
+      | none =>
+        rw [hw] at hpu; dsimp only at hpu
+        obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+        simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+        obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+        cases Result.ok_injective hpu
+        exact hmut _ m1 m2 back hdm hd hn hm hk hint hins
+      | some w =>
+        rw [hw] at hpu; dsimp only at hpu
+        simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+        obtain ⟨w1, _, hpu⟩ := bind_eq_ok hpu
+        obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+        obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+        cases Result.ok_injective hpu
+        exact hmut _ m1 m2 back hdm hd hn hm hk hint hins
     split at hi
     · obtain ⟨i, _, hi⟩ := bind_eq_ok hi
-      obtain ⟨⟨m1, back⟩, hdm, hi⟩ := bind_eq_ok hi
-      obtain ⟨m2, hins, hi⟩ := bind_eq_ok hi
+      obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact hmut _ m1 m2 back hdm rfl rfl rfl rfl rfl hins
-    · obtain ⟨⟨m1, back⟩, hdm, hi⟩ := bind_eq_ok hi
-      obtain ⟨m2, hins, hi⟩ := bind_eq_ok hi
+      exact hput hpu rfl rfl rfl rfl rfl
+    · obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact hmut _ m1 m2 back hdm rfl rfl rfl rfl rfl hins
+      exact hput hpu rfl rfl rfl rfl rfl
   · simp only [↓reduceIte] at hi
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
@@ -474,7 +495,8 @@ theorem env_default_undo {ev : env.Environment} (h : env.Environment.Insts.CoreD
   obtain ⟨m, hm, h5⟩ := bind_eq_ok h4
   obtain ⟨o, -, h6⟩ := bind_eq_ok h5
   obtain ⟨ml, -, h7⟩ := bind_eq_ok h6
-  cases Result.ok_injective h7
+  obtain ⟨ow, -, h8⟩ := bind_eq_ok h7
+  cases Result.ok_injective h8
   unfold alloc.sync.Arc.default at ha ha2
   dsimp only [storage.Map.Insts.CoreDefaultDefault] at ha ha2
   exact ⟨map_default_undo ha, map_default_undo ha2, map_default_undo hm⟩
@@ -682,14 +704,44 @@ theorem EnvJournaled.decls_write {ev : env.Environment} {snaps : List env.Enviro
 /-- `inductive::replace` (`inductive.rs:1928-1930`) keeps the environment's journal. -/
 theorem inductive_replace_journaled {inp out : parse.Input} {d : env.Decl} {snaps : List env.Environment}
     (hj : EnvJournaled inp.env snaps) (h : inductive.replace inp d = Result.ok out) : EnvJournaled out.env snaps := by
+  have hmut : ∀ (ev0 : env.Environment) (m1 m2 : storage.Map U32 (alloc.sync.Arc env.Decl))
+      (back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment),
+      env.Environment.decls_mut ev0 = Result.ok (m1, back) → ev0.decls = inp.env.decls →
+      ev0.names = inp.env.names → ev0.name_map = inp.env.name_map →
+      ev0.name_keys = inp.env.name_keys → ev0.name_intern = inp.env.name_intern →
+      storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        core.clone.CloneU32 m1 d.name d = Result.ok m2 → EnvJournaled (back m2) snaps := by
+    intro ev0 m1 m2 back hdm hd hn hm hk hint hins
+    obtain ⟨hm1, hdecls, -, hnames, hmap, hkeys, hint'⟩ := decls_mut_back hdm m2
+    rw [hd] at hm1
+    subst hm1
+    obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+    obtain ⟨hjd', hfd'⟩ := journaled_insert _ _ _ _ lawfulKey_u32 hjd hins
+    unfold EnvJournaled
+    rw [hdecls, hmap.trans hm, hint'.trans hint]
+    exact ⟨hjd', fun e he => (hfd e he).trans hfd'.symm, hjn, hfn, hji, hfi,
+      pairwise_snoc_replace hpw (by rw [hnames, hn]) (by rw [hkeys, hk])⟩
   unfold inductive.replace at h
-  obtain ⟨⟨m, back⟩, hdm, h1⟩ := bind_eq_ok h
-  obtain ⟨a, ha, h2⟩ := bind_eq_ok h1
-  obtain ⟨m1, hins, h3⟩ := bind_eq_ok h2
-  cases Result.ok_injective h3
-  simp only [lift] at ha
-  cases Result.ok_injective ha
-  exact hj.decls_write hdm fun hjm => journaled_insert _ _ _ _ lawfulKey_u32 hjm hins
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.put at hpu
+  cases hw : inp.env.written with
+  | none =>
+    rw [hw] at hpu; dsimp only at hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact hmut _ m1 m2 back hdm rfl rfl rfl rfl rfl hins
+  | some w =>
+    rw [hw] at hpu; dsimp only at hpu
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+    obtain ⟨w1, _, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact hmut _ m1 m2 back hdm rfl rfl rfl rfl rfl hins
 
 /-- `Environment::replace_view_declaration` (`env.rs:651-656`) keeps the environment's journal. -/
 theorem replace_view_declaration_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment}

@@ -144,8 +144,8 @@ theorem projection_type_loop0_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ProjTypeLoop0Loop0Spec W (Proof.Core.projection_type_loop0_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.projection_type_loop0_loop0.eq_body]
-  intro G Δ iter en s st n i check1 st1 sn ls sp params indices ctors result i1 v i2
-    params1 indices1 b b1 i3 v1 result1 i4 b2 b3 opt prop ty start
+  intro G Δ iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
+    i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
     s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 s9 s10 e4 c4
     a A tc o out hinv hsR hle hend htyR haBel hABel htcBel hoA hsUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.projection_type_loop0_loop0.body] at hcall
@@ -454,8 +454,8 @@ theorem projection_type_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ProjTypeLoop0Spec W (Proof.Core.projection_type_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.projection_type_loop0.eq_body]
-  intro G Δ iter en s st n i check1 st1 sn ls sp params indices ctors result i1 v i2
-    params1 indices1 b b1 i3 v1 result1 i4 b2 b3 opt prop ty start
+  intro G Δ iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
+    i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
     s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3
     a A sargs vs tc o out hinv hsR hsp hbvs hspNd hle hend htyR haBel hABel hsargsBel htcBel
     hoA hsUs hargUs htyUs htyA hcall
@@ -625,6 +625,65 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
                 exact ⟨G1, hp1, trivial⟩
               | Ok val1 =>
+                dsimp only at hcall
+                obtain ⟨s1Guard, hs1Guard, hcall⟩ := bind_eq_ok hcall
+                have hs1GuardSpec :
+                    (s1Guard = .inl val1) ∨
+                    (∃ err, s1Guard = .inr (.Err err, self1)) := by
+                  cases check1 with
+                  | false =>
+                    simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
+                    exact .inl (Result.ok_injective hs1Guard).symm
+                  | true =>
+                    simp only [↓reduceIte] at hs1Guard
+                    obtain ⟨s2Guard, hs2Guard, hs1Guard⟩ := bind_eq_ok hs1Guard
+                    have hs2Spec : s2Guard = .inl () ∨ ∃ err, s2Guard = .inr (.Err err, self1) := by
+                      cases hUn : val1.unsafe_ with
+                      | false =>
+                        rw [hUn] at hs2Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs2Guard
+                        exact .inl (Result.ok_injective hs2Guard).symm
+                      | true =>
+                        rw [hUn] at hs2Guard; simp only [↓reduceIte] at hs2Guard
+                        cases hSelfUn : self1.unsafe_ with
+                        | true =>
+                          rw [hSelfUn] at hs2Guard; simp only [↓reduceIte] at hs2Guard
+                          exact .inl (Result.ok_injective hs2Guard).symm
+                        | false =>
+                          rw [hSelfUn] at hs2Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs2Guard
+                          obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
+                          obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
+                          obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
+                          obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
+                          obtain ⟨_, _, hs2Guard⟩ := bind_eq_ok hs2Guard
+                          obtain ⟨f, _, hs2Guard⟩ := bind_eq_ok hs2Guard
+                          exact .inr ⟨f, (Result.ok_injective hs2Guard).symm⟩
+                    rcases hs2Spec with hs2Inl | ⟨err, hs2Inr⟩
+                    · rw [hs2Inl] at hs1Guard; dsimp only at hs1Guard
+                      cases hPa : val1.partial with
+                      | false =>
+                        rw [hPa] at hs1Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
+                        exact .inl (Result.ok_injective hs1Guard).symm
+                      | true =>
+                        rw [hPa] at hs1Guard; simp only [↓reduceIte] at hs1Guard
+                        cases hSelfUn : self1.unsafe_ with
+                        | true =>
+                          rw [hSelfUn] at hs1Guard; simp only [↓reduceIte] at hs1Guard
+                          exact .inl (Result.ok_injective hs1Guard).symm
+                        | false =>
+                          rw [hSelfUn] at hs1Guard; simp only [Bool.false_eq_true, ↓reduceIte] at hs1Guard
+                          obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
+                          obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
+                          obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
+                          obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
+                          obtain ⟨_, _, hs1Guard⟩ := bind_eq_ok hs1Guard
+                          obtain ⟨f, _, hs1Guard⟩ := bind_eq_ok hs1Guard
+                          exact .inr ⟨f, (Result.ok_injective hs1Guard).symm⟩
+                    · rw [hs2Inr] at hs1Guard; dsimp only at hs1Guard
+                      exact .inr ⟨err, (Result.ok_injective hs1Guard).symm⟩
+                rcases hs1GuardSpec with rfl | ⟨err, rfl⟩
+                swap
+                · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                  exact ⟨G1, hp1, trivial⟩
                 dsimp only at hcall
                 obtain ⟨di, hwd, _, _, hdiKind, _, _⟩ := hp1.inv.world.decl vw sn val1 hvw hdecl
                 cases hkind : val1.kind with

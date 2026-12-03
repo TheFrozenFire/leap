@@ -69,11 +69,11 @@ axiom core.cell.Cell (T : Type _) : Type
 axiom core.io.error.Error : Type
 
 /-- [leap_kernel::storage::packed::HashSlots]
-    Source: 'src/storage/packed.rs', lines 119:0-119:34 -/
+    Source: 'src/storage/packed.rs', lines 182:0-182:34 -/
 axiom storage.packed.HashSlots : Type
 
 /-- [leap_kernel::storage::packed::Pages]
-    Source: 'src/storage/packed.rs', lines 24:0-31:1 -/
+    Source: 'src/storage/packed.rs', lines 28:0-30:1 -/
 axiom storage.packed.Pages (T : Type _) : Type
 
 /-- [std::collections::hash::set::HashSet]
@@ -122,7 +122,7 @@ axiom limits.CancelToken : Type
 axiom parse.checkers.Handle (T : Type _) : Type
 
 /-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 132:0-141:1 -/
+    Source: 'src/storage/packed.rs', lines 195:0-204:1 -/
 axiom storage.packed.MappedArtifactRows : Type
 
 /-- [core::num::nonzero::NonZero]

@@ -1063,3 +1063,37 @@ axiom storage.producer.Map.iter
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
   storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
+
+
+axiom core.option.Option.get_or_insert_with
+  {T : Type _} {F : Type _} (opsfunctionFnOnceFTupleTInst :
+  core.ops.function.FnOnce F Unit T) :
+  Option T → F → Result (T × (T → Option T))
+
+axiom core.slice.Slice.partition_point
+  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleShared0TBoolInst :
+  core.ops.function.FnMut P T Bool) :
+  Slice T → P → Result Std.Usize
+
+axiom storage.packed.Pages.is_shared
+  {T : Type _} : storage.packed.Pages T → Result Bool
+
+axiom storage.packed.Pages.share
+  {T : Type _} : storage.packed.Pages T → Result (storage.packed.Pages T)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<T>,), leap_kernel::storage::packed::Pages<T>> for for<'_0_1> leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::share<'_0_1, T>}::call_once]:
+    Source: 'src/storage/packed.rs', lines 61:4-63:5 -/
+axiom
+  storage.packed.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once
+  {T : Type _} :
+  Unit → storage.packed.Pages T → Result (storage.packed.Pages T)
+
+axiom storage.packed.Pages.renewed
+  {T : Type _} : storage.packed.Pages T → Result (storage.packed.Pages T)
+
+axiom storage.packed.HashSlots.Insts.CoreCloneClone.clone
+  : storage.packed.HashSlots → Result storage.packed.HashSlots
+
+
+axiom alloc.sync.Arc.strong_count
+  {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize

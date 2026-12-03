@@ -38,7 +38,7 @@ private theorem vec_index_usize_eq_d {α : Type} {v : alloc.vec.Vec α} {i : Usi
 private theorem view_val_spec_d {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {val : nbe.Val}
     (hvw : nbe.Engine.view en = ok vw) (hval : nbe.View.val vw v = ok val) :
     ∃ slot, en.s.vals.val[v.val]? = some slot ∧ slot.val = val ∧ (EngineRd en).slotVal v = some val := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.val at hval
   simp only [lift, bind_ok] at hval
   obtain ⟨slot, hslot, hval⟩ := bind_eq_ok hval
@@ -514,7 +514,7 @@ theorem Inv.of_check_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {lvls : n
     obtain ⟨d, hd, hdParams, _, _, hdUnsafe, hdPartial⟩ := hinv.world.decl vw n val hvw hr
     obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
     have hslVal : (EngineRd en).s.lists.val[lvls.val]? = some sl := by
-      obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+      obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
       unfold nbe.View.levels at hsl
       simp only [lift, bind_ok] at hsl
       have hget := vec_index_usize_eq_d hsl
@@ -900,7 +900,7 @@ theorem view_root_of_spec_restrict {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     EnvRep (EngineRd en) root (CEnv.mk σ.substOpt []) ∧
       G.handles.env root = .independent ∧
       (CEnv.mk σ.substOpt []).Restricts σ := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.root_of at h
   simp only [lift, bind_ok] at h
   obtain ⟨nd, hnd, h⟩ := bind_eq_ok h

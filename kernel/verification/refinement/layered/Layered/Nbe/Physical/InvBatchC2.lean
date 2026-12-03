@@ -38,7 +38,7 @@ private theorem vec_index_usize_eq_c2 {α : Type} {v : alloc.vec.Vec α} {i : Us
 private theorem view_val_spec_c2 {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {val : nbe.Val}
     (hvw : nbe.Engine.view en = ok vw) (hval : nbe.View.val vw v = ok val) :
     ∃ slot, en.s.vals.val[v.val]? = some slot ∧ slot.val = val ∧ (EngineRd en).slotVal v = some val := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.val at hval
   simp only [lift, bind_ok] at hval
   obtain ⟨slot, hslot, hval⟩ := bind_eq_ok hval
@@ -52,7 +52,7 @@ private theorem view_nat_value_spec_c2 {en : nbe.Engine} {vw : nbe.View} {v : nb
     (hvw : nbe.Engine.view en = ok vw) (hread : ReadsVal (EngineRd en) v a)
     (hnat : nbe.View.nat_value vw v = ok (some bu)) :
     a = .nat bu.val := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.nat_value at hnat
   obtain ⟨v1, hv1, hnat⟩ := bind_eq_ok hnat
   obtain ⟨_, _, _, hsv⟩ := view_val_spec_c2 hvw hv1
@@ -445,7 +445,7 @@ theorem view_levels_spec {en : nbe.Engine} {vw : nbe.View} {l : nbe.List} {us : 
     (hsl : nbe.View.levels vw l = ok sl) :
     List.Forall₂ (EngineRd en).LvlReads sl.val us := by
   obtain ⟨sl0, hsl0, hfor0⟩ := hl
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.levels at hsl
   simp only [lift, bind_ok] at hsl
   have hg := vec_index_usize_eq_c2 hsl
@@ -482,12 +482,12 @@ private theorem levels_eq_loop_spec {W Δ a b slA slB usA usB}
     obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
     obtain ⟨⟨b1, self1⟩, hleq, h⟩ := bind_eq_ok h
     have hsAEq : sA = slA := by
-      obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+      obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
       unfold nbe.View.levels at hsA; simp only [lift, bind_ok] at hsA
       have hg := vec_index_usize_eq_c2 hsA; rw [hs, cast_u32_usize_val, hslA] at hg
       exact (Option.some.inj hg).symm
     have hsBEq : sB = slB := by
-      obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+      obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
       unfold nbe.View.levels at hsB; simp only [lift, bind_ok] at hsB
       have hg := vec_index_usize_eq_c2 hsB; rw [hs, cast_u32_usize_val, hslB] at hg
       exact (Option.some.inj hg).symm
@@ -568,12 +568,12 @@ theorem Inv.of_levels_eq {W G Δ} {en en' : nbe.Engine} {a b : nbe.List} {res : 
       obtain ⟨slA, hslA, hforA⟩ := ha
       obtain ⟨slB, hslB, hforB⟩ := hb
       have hsAEq : sA = slA := by
-        obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+        obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
         unfold nbe.View.levels at hsA; simp only [lift, bind_ok] at hsA
         have hg := vec_index_usize_eq_c2 hsA; rw [hs, cast_u32_usize_val, hslA] at hg
         exact (Option.some.inj hg).symm
       have hsBEq : sB = slB := by
-        obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+        obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
         unfold nbe.View.levels at hsB; simp only [lift, bind_ok] at hsB
         have hg := vec_index_usize_eq_c2 hsB; rw [hs, cast_u32_usize_val, hslB] at hg
         exact (Option.some.inj hg).symm

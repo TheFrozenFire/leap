@@ -1046,9 +1046,25 @@ theorem fields_are_proofs_step {W : World} {fs : Proof.Core.Functions}
     cases bPi with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hNotPi : ¬ IsPi P := view_is_pi_false hvw hPR hbPi
-      refine ⟨G1, hp1, fun Δ' hcur hallow => .fieldsEnd (hPEv Δ' hcur hallow) hNotPi⟩
+      obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+      cases v1 with
+      | Neutral hd sp =>
+        cases hd with
+        | Const cn ls cls =>
+          cases cls with
+          | Inductive =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hNotPi : ¬ IsPi P := view_is_pi_false hvw hPR hbPi
+            refine ⟨G1, hp1, fun Δ' hcur hallow => .fieldsEnd (hPEv Δ' hcur hallow) hNotPi⟩
+          | _ =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G1, hp1, trivial⟩
+        | _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G1, hp1, trivial⟩
+      | _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1, trivial⟩
     | true =>
       simp only [↓reduceIte] at h
       have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi

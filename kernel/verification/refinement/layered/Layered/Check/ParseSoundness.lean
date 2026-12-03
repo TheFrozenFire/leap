@@ -387,6 +387,7 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
     obtain ⟨_, _, he0⟩ := bind_eq_ok he0
     obtain ⟨occ, hocc, he0⟩ := bind_eq_ok he0
     obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+    obtain ⟨_, _, he0⟩ := bind_eq_ok he0
     cases Result.ok_injective he0
     unfold core.option.Option.Insts.CoreDefaultDefault.default at hocc
     cases Result.ok_injective hocc
@@ -622,8 +623,6 @@ theorem check_declaration_engineWorld_metalean_sound_post {g : GenContextC} {G :
     (hkn : nbe.Known.new env1 context = Result.ok kn)
     (hok : StoreOK t.u.levels t.scope)
     (hlw : LevelArenaWF t.u.levels)
-    (hpin : ∀ (k : Nat) (m : scope_backend.Meta),
-      Leap.EndStatement.arenaCell t.scope.«meta» k = some m → m.free.val = 0)
     (hE : EnvOK t env1 context rows)
     (hdead : context.live = false → KnownOK env1 context context.known)
     (hNat : ∀ (n : U32), (staticWorld t env1 context kn).authorized n →
@@ -638,12 +637,11 @@ theorem check_declaration_engineWorld_metalean_sound_post {g : GenContextC} {G :
     (huns : d.unsafe_ = false)
     (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
     let W := staticWorld t env1 context kn
-    (∃ G', StoreInv W G' store' env1 ∧
+    ∃ G', StoreInv W G' store' env1 ∧
       (∀ lid, G'.locals store'.context.val lid = none) ∧
       t' = t ∧ store'.context = store.context ∧
       store'.generation = store.generation ∧
-      DeclMetaleanSound W g d value thm) ∨
-    (∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) := by
+      DeclMetaleanSound W g d value thm := by
   unfold check.check_declaration at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -693,34 +691,32 @@ theorem check_declaration_engineWorld_metalean_sound_post {g : GenContextC} {G :
       rw [henv, hctx]
       exact knownOK_of_context hdead hkn'
     rw [← hWeq]
-    exact engineWorld_matches (ht ▸ hok) (ht ▸ hlw) hnb hmb (fun _ k m hm => hpin k m (ht ▸ hm))
+    exact engineWorld_matches (ht ▸ hok) (ht ▸ hlw) hnb hmb
       (ht ▸ henv ▸ hctx ▸ hE) hK (hWeq ▸ hNat)
   obtain ⟨G1, hinv, _, _, hctxEq, _⟩ := engine_new_of_store_inv hstore hfresh hnew hwm
   have hinv1 := invWithDepthAndBudget' hinv dl b3
   have hvEq : v.val = d.params.val := vec_clone_u32_val'' hv
-  rcases check_typed_metalean_sound hPinD2 hkm hinv1 huns hct henLoc with ⟨G', hp, hM⟩ | hfb
-  · have hstore' : StoreInv (staticWorld t env1 context kn) G' en2.s env1 := by
-      have hs := hp.inv.toStoreInv
-      have henv2 : en2.env = env1 := hp.sameEnv.trans henv
-      rwa [henv2] at hs
-    have hctx' : en2.s.context = store.context := hp.sameContext.trans hctxEq
-    have hgen0 : en.s.generation = store.generation := engine_new_same_generation hnew
-    have hgen' : en2.s.generation = store.generation := hp.sameGeneration.trans hgen0
-    have hfresh' : ∀ lid, G'.locals en2.s.context.val lid = none := by
-      intro lid
-      cases hgl : G'.locals en2.s.context.val lid with
-      | none => rfl
-      | some l =>
-        have hgl' : G'.locals en.s.context.val lid = some l := by
-          rw [← hp.sameContext]; exact hgl
-        obtain ⟨_, hget, _⟩ := hp.inv.extra.openLocals lid l hgl'
-        rw [hp.sameLocalsVec, henLoc] at hget
-        cases hget
-    have ht' : en2.t = t := hp.sameT.trans ht
-    exact .inl ⟨G', hstore', hfresh', ht', hctx', hgen',
-      fun L hL hLps hLu => hM L hL (hLps.trans hvEq.symm) hLu⟩
-  · exact .inr ⟨_, ⟨frozen, b1, b2, v, en, i, dl, b3, hfrozen, hb1, hb2, hv, hnew, hi, hdl, hb3, rfl⟩,
-      hfb⟩
+  obtain ⟨G', hp, hM⟩ := check_typed_metalean_sound hPinD2 hkm hinv1 huns hct henLoc
+  have hstore' : StoreInv (staticWorld t env1 context kn) G' en2.s env1 := by
+    have hs := hp.inv.toStoreInv
+    have henv2 : en2.env = env1 := hp.sameEnv.trans henv
+    rwa [henv2] at hs
+  have hctx' : en2.s.context = store.context := hp.sameContext.trans hctxEq
+  have hgen0 : en.s.generation = store.generation := engine_new_same_generation hnew
+  have hgen' : en2.s.generation = store.generation := hp.sameGeneration.trans hgen0
+  have hfresh' : ∀ lid, G'.locals en2.s.context.val lid = none := by
+    intro lid
+    cases hgl : G'.locals en2.s.context.val lid with
+    | none => rfl
+    | some l =>
+      have hgl' : G'.locals en.s.context.val lid = some l := by
+        rw [← hp.sameContext]; exact hgl
+      obtain ⟨_, hget, _⟩ := hp.inv.extra.openLocals lid l hgl'
+      rw [hp.sameLocalsVec, henLoc] at hget
+      cases hget
+  have ht' : en2.t = t := hp.sameT.trans ht
+  exact ⟨G', hstore', hfresh', ht', hctx', hgen',
+    fun L hL hLps hLu => hM L hL (hLps.trans hvEq.symm) hLu⟩
 
 /-- End-to-end store-invariant-threaded Metalean soundness of `parse::check_validated`
 (`parse.rs:2700-2705`): accepts any store satisfying `StoreInv` and empty active-context locals
@@ -734,8 +730,6 @@ theorem check_validated_metalean_sound {g : GenContextC} {G : Ghost}
     (hkn : nbe.Known.new env1 job.context = Result.ok kn)
     (hval_inv : ∀ t1, builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) →
       StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-      (∀ (k : Nat) (m : scope_backend.Meta),
-        Leap.EndStatement.arenaCell t1.scope.«meta» k = some m → m.free.val = 0) ∧
       EnvOK t1 env1 job.context rows ∧
       (∀ (n : U32), (staticWorld t1 env1 job.context kn).authorized n →
         (∀ z, (staticWorld t1 env1 job.context kn).known.nat_zero = some z →
@@ -757,18 +751,16 @@ theorem check_validated_metalean_sound {g : GenContextC} {G : Ghost}
         (nm ∈ Layered.Builtins.reservedNames ∨ nm ∈ Layered.Builtins.quotientNames) →
         job.decl.unsafe_ = false ∧ job.decl.partial = false) ∧
       let W := staticWorld t1 env1 job.context kn
-      ((∃ G', StoreInv W G' store' env1 ∧
-         (∀ lid, G'.locals store'.context.val lid = none) ∧
-         t' = t1 ∧ store'.context = store.context ∧
-         store'.generation = store.generation ∧
-         DeclMetaleanSound W g job.decl job.value job.theorem) ∨
-       (∃ en0, DeclEngine t1 env1 job.context store job.decl job.limits en0 ∧
-         DiagnosticFallback en0 job.decl job.value job.theorem)) := by
+      ∃ G', StoreInv W G' store' env1 ∧
+        (∀ lid, G'.locals store'.context.val lid = none) ∧
+        t' = t1 ∧ store'.context = store.context ∧
+        store'.generation = store.generation ∧
+        DeclMetaleanSound W g job.decl job.value job.theorem := by
   obtain ⟨t1, hval, hchk⟩ := check_validated_ok h
-  obtain ⟨hok, hlw, hpin, hE, hNat, hPinD2, hkm, hstore⟩ := hval_inv t1 hval
+  obtain ⟨hok, hlw, hE, hNat, hPinD2, hkm, hstore⟩ := hval_inv t1 hval
   refine ⟨t1, hval, fun nm hnm hres => Layered.Builtins.validate_reserved_safe hval hnm hres, ?_⟩
   exact check_declaration_engineWorld_metalean_sound_post
-    hkn hok hlw hpin hE hdead hNat hPinD2 hkm hstore hfresh huns hchk
+    hkn hok hlw hE hdead hNat hPinD2 hkm hstore hfresh huns hchk
 
 /-- End-to-end Metalean soundness of `parse::check_job` (`parse.rs:2682-2697`), handling both:
 1. **Same-generation / fresh store reuse** (`store.generation = none ∨ store.generation = some job.context.generation`), where `Store::for_context` retains `store` and reuses its `StoreInv` + `hfresh`; and
@@ -779,8 +771,6 @@ theorem check_job_metalean_sound {g : GenContextC} {G : Ghost}
     (hkn : nbe.Known.new env1 job.context = Result.ok kn)
     (hval_inv : ∀ t1, builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) →
       StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-      (∀ (k : Nat) (m : scope_backend.Meta),
-        Leap.EndStatement.arenaCell t1.scope.«meta» k = some m → m.free.val = 0) ∧
       EnvOK t1 env1 job.context rows ∧
       (∀ (n : U32), (staticWorld t1 env1 job.context kn).authorized n →
         (∀ z, (staticWorld t1 env1 job.context kn).known.nat_zero = some z →
@@ -805,15 +795,13 @@ theorem check_job_metalean_sound {g : GenContextC} {G : Ghost}
         (nm ∈ Layered.Builtins.reservedNames ∨ nm ∈ Layered.Builtins.quotientNames) →
         job.decl.unsafe_ = false ∧ job.decl.partial = false) ∧
       let W := staticWorld t1 env1 job.context kn
-      ((∃ G', StoreInv W G' store' env1 ∧
-         (∀ lid, G'.locals store'.context.val lid = none) ∧
-         t' = t1 ∧ store'.context = store1.context ∧
-         store'.generation = some job.context.generation ∧
-         DeclMetaleanSound W g job.decl job.value job.theorem) ∨
-       (∃ en0, DeclEngine t1 env1 job.context store1 job.decl job.limits en0 ∧
-         DiagnosticFallback en0 job.decl job.value job.theorem)) := by
+      ∃ G', StoreInv W G' store' env1 ∧
+        (∀ lid, G'.locals store'.context.val lid = none) ∧
+        t' = t1 ∧ store'.context = store1.context ∧
+        store'.generation = some job.context.generation ∧
+        DeclMetaleanSound W g job.decl job.value job.theorem := by
   obtain ⟨store1, t1, hfc, hval, hchk⟩ := check_job_ok h
-  obtain ⟨hok, hlw, hpin, hE, hNat, hPinD2, hkm, hstoreCond⟩ := hval_inv t1 hval
+  obtain ⟨hok, hlw, hE, hNat, hPinD2, hkm, hstoreCond⟩ := hval_inv t1 hval
   obtain ⟨G1, hinv1, hgen1, hsame, hdiff⟩ :=
     store_for_context_inv (W := staticWorld t1 env1 job.context kn) (G := G)
       (fun hcond => (hstoreCond hcond).1) hfc
@@ -833,11 +821,10 @@ theorem check_job_metalean_sound {g : GenContextC} {G : Ghost}
         rfl
   refine ⟨store1, t1, hfc, hgen1, hval,
     fun nm hnm hres => Layered.Builtins.validate_reserved_safe hval hnm hres, ?_⟩
-  rcases check_declaration_engineWorld_metalean_sound_post
-      hkn hok hlw hpin hE hdead hNat hPinD2 hkm hinv1 hfresh1 huns hchk with
-    ⟨G', hinv', hfresh', ht', hctx', hgen', hM⟩ | hfb
-  · exact .inl ⟨G', hinv', hfresh', ht', hctx', hgen'.trans hgen1, hM⟩
-  · exact .inr hfb
+  obtain ⟨G', hinv', hfresh', ht', hctx', hgen', hM⟩ :=
+    check_declaration_engineWorld_metalean_sound_post
+      hkn hok hlw hE hdead hNat hPinD2 hkm hinv1 hfresh1 huns hchk
+  exact ⟨G', hinv', hfresh', ht', hctx', hgen'.trans hgen1, hM⟩
 
 /-- End-to-end Metalean soundness of `parse::check_one` (`parse.rs:2609-2636`): wraps
 `check_job_metalean_sound`, preserves `StoreInv` + empty active-context locals across all three
@@ -851,8 +838,6 @@ theorem check_one_metalean_sound {g : GenContextC} {G : Ghost}
     (hkn : nbe.Known.new env1 job.context = Result.ok kn)
     (hval_inv : ∀ t1, builtins.validate t env1 job.context job.decl = Result.ok (.Ok (), t1) →
       StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-      (∀ (k : Nat) (m : scope_backend.Meta),
-        Leap.EndStatement.arenaCell t1.scope.«meta» k = some m → m.free.val = 0) ∧
       EnvOK t1 env1 job.context rows ∧
       (∀ (n : U32), (staticWorld t1 env1 job.context kn).authorized n →
         (∀ z, (staticWorld t1 env1 job.context kn).known.nat_zero = some z →
@@ -877,23 +862,21 @@ theorem check_one_metalean_sound {g : GenContextC} {G : Ghost}
         (nm ∈ Layered.Builtins.reservedNames ∨ nm ∈ Layered.Builtins.quotientNames) →
         job.decl.unsafe_ = false ∧ job.decl.partial = false) ∧
       let W := staticWorld tVal env1 job.context kn
-      ((∃ G', StoreInv W G' store' env1 ∧
-         (∀ lid, G'.locals store'.context.val lid = none) ∧
-         store'.generation = some job.context.generation ∧
-         ((t' = tVal ∧ store'.context = store1.context) ∨
-          (term.Terms.rewind tVal base = Result.ok t' ∧
-           G' = Ghost.init ∧
-           store'.context = 0#u32 ∧
-           ∃ G1 stChk,
-             (nbe.Store.release_values stChk = Result.ok store' ∨
-              nbe.Store.clear stChk = Result.ok store') ∧
-             StoreInv W G1 stChk env1 ∧
-             store'.signatures = stChk.signatures ∧
-             store'.native = stChk.native ∧
-             store'.generation = stChk.generation)) ∧
-         DeclMetaleanSound W g job.decl job.value job.theorem) ∨
-       (∃ en0, DeclEngine tVal env1 job.context store1 job.decl job.limits en0 ∧
-         DiagnosticFallback en0 job.decl job.value job.theorem)) := by
+      ∃ G', StoreInv W G' store' env1 ∧
+        (∀ lid, G'.locals store'.context.val lid = none) ∧
+        store'.generation = some job.context.generation ∧
+        ((t' = tVal ∧ store'.context = store1.context) ∨
+         (term.Terms.rewind tVal base = Result.ok t' ∧
+          G' = Ghost.init ∧
+          store'.context = 0#u32 ∧
+          ∃ G1 stChk,
+            (nbe.Store.release_values stChk = Result.ok store' ∨
+             nbe.Store.clear stChk = Result.ok store') ∧
+            StoreInv W G1 stChk env1 ∧
+            store'.signatures = stChk.signatures ∧
+            store'.native = stChk.native ∧
+            store'.generation = stChk.generation)) ∧
+        DeclMetaleanSound W g job.decl job.value job.theorem := by
   unfold parse.check_one at h
   obtain ⟨⟨t1, st1, r⟩, hjob, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -906,35 +889,32 @@ theorem check_one_metalean_sound {g : GenContextC} {G : Ghost}
   | Ok u =>
     cases u
     dsimp only at h
-    obtain ⟨store1, tVal, hfc, hgen1, hval, hres, hpost⟩ :=
+    obtain ⟨store1, tVal, hfc, hgen1, hval, hres, G1, hinv1, hfresh1, ht1Eq, hctx1Eq, hgen1Eq, hM⟩ :=
       check_job_metalean_sound hkn hval_inv hdead huns hjob
     refine ⟨store1, tVal, hfc, hgen1, hval, hres, ?_⟩
-    rcases hpost with ⟨G1, hinv1, hfresh1, ht1Eq, hctx1Eq, hgen1Eq, hM⟩ | hfb
-    · left
-      subst ht1Eq
-      split at h
-      · split at h
-        · obtain ⟨st2, hrel, h⟩ := bind_eq_ok h
-          obtain ⟨t2, hrew, h⟩ := bind_eq_ok h
-          have hinj := Result.ok_injective h
-          simp only [Prod.mk.injEq] at hinj
-          obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hinj
-          obtain ⟨hinv2, hctx2, hsig2, hnat2, hgen2⟩ := store_release_values_inv hinv1 hrel
-          exact ⟨Ghost.init, hinv2, fun lid => by rw [hctx2]; rfl, hgen2.trans hgen1Eq,
-            .inr ⟨hrew, rfl, hctx2, G1, st1, .inl hrel, hinv1, hsig2, hnat2, hgen2⟩, hM⟩
-        · obtain ⟨st2, hclr, h⟩ := bind_eq_ok h
-          obtain ⟨t2, hrew, h⟩ := bind_eq_ok h
-          have hinj := Result.ok_injective h
-          simp only [Prod.mk.injEq] at hinj
-          obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hinj
-          obtain ⟨hinv2, hctx2, hsig2, hnat2, hgen2⟩ := store_clear_inv hinv1 hclr
-          exact ⟨Ghost.init, hinv2, fun lid => by rw [hctx2]; rfl, hgen2.trans hgen1Eq,
-            .inr ⟨hrew, rfl, hctx2, G1, st1, .inr hclr, hinv1, hsig2, hnat2, hgen2⟩, hM⟩
-      · have hinj := Result.ok_injective h
+    subst ht1Eq
+    split at h
+    · split at h
+      · obtain ⟨st2, hrel, h⟩ := bind_eq_ok h
+        obtain ⟨t2, hrew, h⟩ := bind_eq_ok h
+        have hinj := Result.ok_injective h
         simp only [Prod.mk.injEq] at hinj
         obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hinj
-        exact ⟨G1, hinv1, hfresh1, hgen1Eq, .inl ⟨rfl, hctx1Eq⟩, hM⟩
-    · exact .inr hfb
+        obtain ⟨hinv2, hctx2, hsig2, hnat2, hgen2⟩ := store_release_values_inv hinv1 hrel
+        exact ⟨Ghost.init, hinv2, fun lid => by rw [hctx2]; rfl, hgen2.trans hgen1Eq,
+          .inr ⟨hrew, rfl, hctx2, G1, st1, .inl hrel, hinv1, hsig2, hnat2, hgen2⟩, hM⟩
+      · obtain ⟨st2, hclr, h⟩ := bind_eq_ok h
+        obtain ⟨t2, hrew, h⟩ := bind_eq_ok h
+        have hinj := Result.ok_injective h
+        simp only [Prod.mk.injEq] at hinj
+        obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hinj
+        obtain ⟨hinv2, hctx2, hsig2, hnat2, hgen2⟩ := store_clear_inv hinv1 hclr
+        exact ⟨Ghost.init, hinv2, fun lid => by rw [hctx2]; rfl, hgen2.trans hgen1Eq,
+          .inr ⟨hrew, rfl, hctx2, G1, st1, .inr hclr, hinv1, hsig2, hnat2, hgen2⟩, hM⟩
+    · have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hinj
+      exact ⟨G1, hinv1, hfresh1, hgen1Eq, .inl ⟨rfl, hctx1Eq⟩, hM⟩
 
 private theorem vec_push_val' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by

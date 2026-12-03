@@ -2698,7 +2698,7 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
     | Ok u0 =>
       cases u0
       obtain ⟨vw1, hvw1, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨hasF, hhasF, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨metaVal, hmeta, hcall⟩ := bind_eq_ok hcall
       obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
       have hsSpec :
           s = .inl () ∨
@@ -2711,12 +2711,18 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
                 UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.val t) ∧
                 (if check1 then ScopedEvidence W G2 (evalOrigin W Δ G.handles env1 e) Δ.scope (.infer .full σ e τ)
                  else Evidence W G2.locals (evalOrigin W Δ G.handles env1 e) (.infer .io σ e τ))) := by
-        cases hasF with
-        | false =>
-          simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at hs
+        by_cases hf0 : metaVal.free = 0#u32
+        · simp only [hf0, ↓reduceIte] at hs
           exact .inl (Result.ok_injective hs).symm
-        | true =>
-          simp only [not_true_eq_false, ↓reduceIte] at hs
+        · simp only [hf0, ↓reduceIte] at hs
+          have hhasF : nbe.View.has_free vw1 e = ok true := by
+            unfold nbe.View.has_free nbe.View.free
+            rw [hmeta, bind_ok, bind_ok]
+            have hgt : metaVal.free > 0#u32 := by
+              change metaVal.free.val > 0
+              have hne : metaVal.free.val ≠ 0 := fun h0 => hf0 (UScalar.eq_of_val_eq h0)
+              omega
+            exact congrArg ok (decide_eq_true hgt)
           have hhf : HasFree W e := hp1.inv.world.metaHasFreeTrue vw1 e hvw1 hhasF
           obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
           cases check1 with
@@ -2726,11 +2732,10 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
             exact .inl (Result.ok_injective hs).symm
           | true =>
             simp only [↓reduceIte] at hs1 ⊢
-            obtain ⟨m, hm, hs1⟩ := bind_eq_ok hs1
             obtain ⟨sb, hsb, hs1⟩ := bind_eq_ok hs1
             by_cases hsb0 : sb = 0#u16
             · simp only [hsb0, ↓reduceIte] at hs1
-              have havoid : ∀ i, Avoids W e i := hp1.inv.world.metaShortBound vw1 e m sb hvw1 hm hsb hsb0
+              have havoid : ∀ i, Avoids W e i := hp1.inv.world.metaShortBound vw1 e metaVal sb hvw1 hmeta hsb hsb0
               obtain ⟨root, hroot, hs1⟩ := bind_eq_ok hs1
               obtain ⟨key, hkey, hs1⟩ := bind_eq_ok hs1
               obtain ⟨o, ho, hs1⟩ := bind_eq_ok hs1
@@ -2800,8 +2805,7 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs1
               exact .inl (Result.ok_injective hs).symm
       rcases hsSpec with rfl | ⟨G2, rOut, enOut, rfl, hp2, hOut⟩
-      · obtain ⟨metaVal, hmeta, hcall⟩ := bind_eq_ok hcall
-        obtain ⟨sb, hsb, hcall⟩ := bind_eq_ok hcall
+      · obtain ⟨sb, hsb, hcall⟩ := bind_eq_ok hcall
         obtain ⟨scopeV, hscope, hcall⟩ := bind_eq_ok hcall
         have hscopeSpec :
             (check1 = false → scopeV = 0#u32) ∧
@@ -2839,9 +2843,9 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
                     hp1.inv.world.metaPolymorphic vw1 e metaVal hvw1 hmeta hp0⟩
               · simp only [hsb0, ↓reduceIte] at hscope
                 cases Result.ok_injective hscope; exact .inr hselfScope
-        cases hasF with
-        | true =>
-          simp only [not_true_eq_false, ↓reduceIte] at hcall
+        by_cases hf0 : metaVal.free = 0#u32
+        swap
+        · simp only [hf0, ↓reduceIte] at hcall
           rcases guarded_spec hp1.inv hcall with ⟨e0, rfl, hpG⟩ | ⟨d1, d2, en2, hcallG, rfl, hinv1⟩
           · exact ⟨G, hp1.trans hpG, trivial⟩
           · have hpD1 : EnginePost W G Δ self1 { self1 with depth := d1 } G :=
@@ -2853,12 +2857,15 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
             cases r with
             | Err _ => trivial
             | Ok v => exact hres
-        | false =>
-          simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at hcall
+        · simp only [hf0, ↓reduceIte] at hcall
           obtain ⟨⟨r1, self2⟩, hfk, hcall⟩ := bind_eq_ok hcall
+          have hhasF : nbe.View.has_free vw1 e = ok false := by
+            unfold nbe.View.has_free nbe.View.free
+            rw [hmeta, bind_ok, bind_ok, hf0]
+            rfl
           have hnf : ¬ HasFree W e :=
-            hp1.inv.world.metaHasFree vw1 e false hvw1 hhasF rfl (.inl (fast_key_env_meta hfk hvw1))
-          obtain ⟨G2, hp2, hfkOut⟩ := fast_key_env_spec W hp1.inv (hrep.mono hp1.ext) hnf hallow hfk
+            hp1.inv.world.metaHasFree vw1 e false hvw1 hhasF rfl (.inl ⟨metaVal, hmeta⟩)
+          obtain ⟨G2, hp2, hfkOut⟩ := fast_key_env_spec W hp1.inv (hrep.mono hp1.ext) hnf hallow hvw1 hmeta hfk
           have hp12 := hp1.trans hp2
           cases r1 with
           | Err e1 =>

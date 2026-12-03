@@ -63,12 +63,14 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' env1 e σ r hinv hrep hbel hallow h
   core_opaque dsimp only [Proof.Core.eval_memo.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  obtain ⟨b, hb, h⟩ := bind_eq_ok h
-  cases b with
-  | true =>
-    simp only [↓reduceIte] at h
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  by_cases hgt : m.free > 0#u32
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hgt)] at h
+    have hb : nbe.View.has_free vw e = ok true := by
+      unfold nbe.View.has_free nbe.View.free
+      rw [hm, bind_ok, bind_ok]
+      exact congrArg ok (decide_eq_true hgt)
     have hhf : HasFree W e := hinv.world.metaHasFreeTrue vw e hvw hb
-    obtain ⟨m, hm, h⟩ := bind_eq_ok h
     obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
     split at h
     · -- `short_bound ≠ 0`: guarded `eval_compound`
@@ -141,12 +143,15 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
           rw [evalOrigin_has_free hhf]
           intro Δ' hcur hΔ'
           exact Derives.eval_agree (hev0 Δ' hcur hΔ') rfl hAgree hRestr
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false hgt)] at h
     obtain ⟨⟨r0, self1⟩, hfk, h⟩ := bind_eq_ok h
+    have hb : nbe.View.has_free vw e = ok false := by
+      unfold nbe.View.has_free nbe.View.free
+      rw [hm, bind_ok, bind_ok]
+      exact congrArg ok (decide_eq_false hgt)
     have hnf : ¬ HasFree W e :=
-      hinv.world.metaHasFree vw e false hvw hb rfl (.inl (fast_key_env_meta hfk hvw))
-    obtain ⟨G1, hp1, hfkOut⟩ := fast_key_env_spec W hinv hrep hnf hallow hfk
+      hinv.world.metaHasFree vw e false hvw hb rfl (.inl ⟨m, hm⟩)
+    obtain ⟨G1, hp1, hfkOut⟩ := fast_key_env_spec W hinv hrep hnf hallow hvw hm hfk
     cases r0 with
     | Err e1 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

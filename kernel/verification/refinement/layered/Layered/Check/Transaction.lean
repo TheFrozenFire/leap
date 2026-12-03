@@ -204,7 +204,7 @@ theorem terms_rewind_restores (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {mark
       arenaVals t'.scope.«meta» = arenaVals t0.scope.«meta» ∧
       arenaVals t'.u.levels = arenaVals t0.u.levels := by
   obtain ⟨n1, n2⟩ := mark
-  unfold term.Terms.rewind at h
+  unfold term.Terms.rewind term.Terms.rewind_nodes at h
   obtain ⟨hm', hhm', h⟩ := bind_eq_ok h
   obtain ⟨vp', hvp', h⟩ := bind_eq_ok h
   obtain ⟨vl', hvl', h⟩ := bind_eq_ok h

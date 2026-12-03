@@ -1337,6 +1337,8 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                               obtain ⟨l, usRest, husEq, hl1R⟩ := husCons
                               have hlPos : l.Positive := universes_positive_sound hp1.inv hl1R hbPos
                               obtain ⟨vw3, hvw3, hs2⟩ := bind_eq_ok hs2
+                              obtain ⟨family, _, hs2⟩ := bind_eq_ok hs2
+                              obtain ⟨samePkg, _, hs2⟩ := bind_eq_ok hs2
                               obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
                               obtain ⟨o1, ho1, hs2⟩ := bind_eq_ok hs2
                               obtain ⟨mkLvl, hmkLvl, hs2⟩ := bind_eq_ok hs2
@@ -1405,6 +1407,18 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                                         Evidence W G3.locals o
                                           (.quotCheck n us (args.take (quotMajor c))
                                             (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))) := by
+                                by_cases hspkg : samePkg = false
+                                · subst hspkg
+                                  simp only [Bool.false_eq_true, ↓reduceIte] at hs4
+                                  cases Result.ok_injective hs4
+                                  exact ⟨(fun _ hc => by cases hc; exact ⟨G1, hp2⟩),
+                                    (fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+                                have hspkgT : samePkg = true := by
+                                  cases samePkg with
+                                  | false => exact absurd rfl hspkg
+                                  | true => rfl
+                                subst hspkgT
+                                simp only [↓reduceIte] at hs4
                                 cases lvlAgrees with
                                 | false =>
                                   simp only [Bool.false_eq_true, ↓reduceIte] at hs4

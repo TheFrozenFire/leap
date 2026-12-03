@@ -2,7 +2,7 @@
 # Reproduce the Lean 4.36.0-rc2 refinement workspace (`kernel/verification/refinement/`)
 # from a stated `kernel/src` commit in one command:
 #   1. Populate & patch `kernel/verification/refinement/.lake/aeneas` from
-#      `zksecurity/aeneas-pp@6ada8662` + `patches/03-aeneas-pp-lean436.patch`.
+#      `zksecurity/aeneas-pp@03c159c3` + `patches/03-aeneas-pp-lean436.patch`.
 #   2. Extract the stated `kernel/src` commit with Charon + Aeneas + `normalize-image.py`
 #      into `kernel/verification/refinement/generated/Kernel/` and write `Generated.stamp`.
 #
@@ -17,11 +17,11 @@ repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=9f5a5d8b4d5303784d5cb92ac1d38ac333911ad4
+commit=a5413c7ef6e2c2de3853841d3985f6eef2360f9a
 mode=whole
 apply_probe_patches=0
 setup_only=0
-aeneas_pp_rev=6ada8662aa87925b2ef5306aac1a862c5369f736
+aeneas_pp_rev=03c159c3d4c1269a5654d4fc290604a59b5a9563
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -38,20 +38,26 @@ done
 # 1. Setup patched Aeneas Lean backend (4.36.0-rc2) inside refinement/.lake/aeneas.
 aeneas_dst="$refinement/.lake/aeneas"
 setup_aeneas_backend() {
-  if [[ -f "$aeneas_dst/.patched-436" ]]; then
-    echo "Aeneas 4.36 backend already present at $aeneas_dst"
+  if [[ -f "$aeneas_dst/.patched-436" ]] && grep -q "^${aeneas_pp_rev} " "$aeneas_dst/.patched-436"; then
+    echo "Aeneas 4.36 backend ($aeneas_pp_rev) already present at $aeneas_dst"
     return
+  fi
+  local prev_build=""
+  if [[ -d "$aeneas_dst/.lake/build" ]]; then
+    prev_build=$(mktemp -d /tmp/aeneas-prev-build-XXXXXX)
+    mv "$aeneas_dst/.lake/build" "$prev_build/build"
   fi
   mkdir -p "$refinement/.lake"
   rm -rf "$aeneas_dst"
+  mkdir -p "$aeneas_dst"
   if [[ -d "${AENEAS_BACKEND_SRC:-/home/agent/aeneas-probe/aeneas-backend/backends/lean}" ]]; then
-    cp -a "${AENEAS_BACKEND_SRC:-/home/agent/aeneas-probe/aeneas-backend/backends/lean}" "$aeneas_dst"
+    tar -C "${AENEAS_BACKEND_SRC:-/home/agent/aeneas-probe/aeneas-backend/backends/lean}" --exclude=.lake --exclude=.git -cf - . | tar -C "$aeneas_dst" -xf -
   else
     tmp_clone=$(mktemp -d)
     trap 'rm -rf "$tmp_clone"' RETURN
     git clone --no-checkout https://github.com/zksecurity/aeneas-pp "$tmp_clone"
     git -C "$tmp_clone" checkout "$aeneas_pp_rev"
-    cp -a "$tmp_clone/backends/lean" "$aeneas_dst"
+    tar -C "$tmp_clone/backends/lean" --exclude=.lake --exclude=.git -cf - . | tar -C "$aeneas_dst" -xf -
   fi
   rm -rf "$aeneas_dst/.lake"
   # Apply 5-line Lean 4.36.0-rc2 compatibility patch if not already applied.
@@ -62,8 +68,12 @@ setup_aeneas_backend() {
   sed -i 's|"https://github.com/leanprover-community/mathlib4.git" @ "v4.35.0"|"https://github.com/leanprover-community/mathlib4" @ "v4.36.0-rc2"|' "$aeneas_dst/lakefile.lean"
   printf 'leanprover/lean4:v4.36.0-rc2\n' > "$aeneas_dst/lean-toolchain"
   rm -f "$aeneas_dst/lake-manifest.json"
-  # Reuse prebuilt Aeneas 4.36 build cache if present from the probe directory.
-  if [[ -d "/home/agent/aeneas-probe/lean436-q3/.lake/packages/aeneas/.lake/build" ]]; then
+  # Reuse prebuilt Aeneas 4.36 build cache if present.
+  if [[ -n "$prev_build" && -d "$prev_build/build" ]]; then
+    mkdir -p "$aeneas_dst/.lake"
+    mv "$prev_build/build" "$aeneas_dst/.lake/build"
+    rm -rf "$prev_build"
+  elif [[ -d "/home/agent/aeneas-probe/lean436-q3/.lake/packages/aeneas/.lake/build" ]]; then
     mkdir -p "$aeneas_dst/.lake"
     cp -a "/home/agent/aeneas-probe/lean436-q3/.lake/packages/aeneas/.lake/build" "$aeneas_dst/.lake/build"
   fi

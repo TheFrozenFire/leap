@@ -229,8 +229,7 @@ private theorem has_nat_predecessor_mono_cv {W G G1 Δ} {en e1 : nbe.Engine} {vw
     ∃ vw1, nbe.Engine.view e1 = ok vw1 ∧ nbe.View.has_nat_predecessor vw1 v = ok true := by
   let vw1 : nbe.View :=
     { t := e1.t, s := e1.s, nodes := e1.nodes, «meta» := e1.«meta»,
-      env := e1.env, context := e1.context,
-      locals := alloc.vec.Vec.deref e1.locals, known := e1.known }
+      env := e1.env, context := e1.context, known := e1.known }
   have hvw1 : nbe.Engine.view e1 = ok vw1 := rfl
   refine ⟨vw1, hvw1, ?_⟩
   unfold nbe.View.has_nat_predecessor at hhas ⊢
@@ -254,7 +253,7 @@ private theorem has_nat_predecessor_mono_cv {W G G1 Δ} {en e1 : nbe.Engine} {vw
   have hknEq : vw1.known = vw.known := by
     have h0 := view_spec hvw
     change e1.known = vw.known
-    rw [h0.2.2.2.2.2.2.2, hp.sameKnown]
+    rw [h0.2.2.2.2.2.2, hp.sameKnown]
   cases v1 with
   | Neutral hd sp =>
     cases hd with

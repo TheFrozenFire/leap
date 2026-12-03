@@ -298,10 +298,10 @@ theorem push_spec {e e' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
 
 theorem view_spec {e : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view e = ok vw) :
     vw.t = e.t ∧ vw.s = e.s ∧ vw.nodes = e.nodes ∧ vw.meta = e.meta ∧
-    vw.env = e.env ∧ vw.context = e.context ∧ vw.locals.val = e.locals.val ∧ vw.known = e.known := by
+    vw.env = e.env ∧ vw.context = e.context ∧ vw.known = e.known := by
   unfold nbe.Engine.view at h
   cases Result.ok_injective h
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, by simp [alloc.vec.Vec.deref], rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem view_val_spec {vw : nbe.View} {v : nbe.V} {val : nbe.Val}
     (h : nbe.View.val vw v = ok val) :
@@ -801,7 +801,7 @@ theorem nat_predecessor_spec {e e' : nbe.Engine} {v res : nbe.V}
         1 ≤ n ∧ ReadsVal (EngineRd e') res (.nat (n - 1)))) := by
   unfold nbe.Engine.nat_predecessor at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  obtain ⟨hvt, hvs, _, _, hvenv, _, _, _⟩ := view_spec hvw
+  obtain ⟨hvt, hvs, _, _, hvenv, _, _⟩ := view_spec hvw
   obtain ⟨val, hval, h⟩ := bind_eq_ok h
   have hslot : (EngineRd e).slotVal v = some val := by
     have := view_val_spec hval
@@ -1060,7 +1060,7 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨c, hc, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, _, _, hvwEnv, _, _, _⟩ := view_spec hvw
+    obtain ⟨_, _, _, _, hvwEnv, _, _⟩ := view_spec hvw
     have hcAll : ∀ vw', vw'.env = e.env → nbe.View.class vw' n = ok c := by
       intro vw' h'; rw [view_class_env_only (h'.trans hvwEnv.symm)]; exact hc
     obtain ⟨_, _, hslot, he1, hext1, hcl1⟩ := push_spec hpush
@@ -1209,9 +1209,9 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
           (EngineRd e2).slotVal w = some (.Str k) := by
       intro e2 hext ht2 hn2 k w hmem
       rcases hlit k w hmem with ⟨n, i, ⟨vw0, hvw0, hnd0⟩, hsw, ⟨bn, hbn, hbv⟩⟩ | hstr
-      · obtain ⟨ht0, _, hn0, _, _, _, _, _⟩ := view_spec hvw0
+      · obtain ⟨ht0, _, hn0, _, _, _, _⟩ := view_spec hvw0
         refine Or.inl ⟨n, i, ⟨nbe.View.mk e2.t e2.s e2.nodes e2.meta
-          e2.env e2.context e2.locals.deref e2.known,
+          e2.env e2.context e2.known,
           rfl, ?_⟩, hext.vals w _ hsw, bn, hext.nats _ _ hbn, hbv⟩
         rw [view_node_eq_of_fields (by exact hn2.trans hn0.symm) (by exact ht2.trans ht0.symm)]
         exact hnd0
@@ -1252,9 +1252,9 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
       have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := hm } } := by
         intro k w hmem
         rcases hashmap_insert_entries_mem eq_spec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
-        · obtain ⟨htv, _, hnv, _, _, _, _, _⟩ := view_spec hvw
+        · obtain ⟨htv, _, hnv, _, _, _, _⟩ := view_spec hvw
           refine Or.inl ⟨n1, i, ⟨nbe.View.mk e1.t { e1.s with literals := hm }
-            e1.nodes e1.meta e1.env e1.context e1.locals.deref e1.known, rfl, ?_⟩, hslot, hnatAt⟩
+            e1.nodes e1.meta e1.env e1.context e1.known, rfl, ?_⟩, hslot, hnatAt⟩
           rw [view_node_eq_of_fields (by exact hnodes1.trans hnv.symm) (by exact ht1.trans htv.symm)]
           exact hnode
         · exact hlitMono _ hext ht1 hnodes1 k w (hlitsEq ▸ hold)

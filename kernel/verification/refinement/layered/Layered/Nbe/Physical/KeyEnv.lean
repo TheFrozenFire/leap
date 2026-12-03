@@ -3261,33 +3261,20 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
             obtain ⟨G2, σ', hp2, hrepK, hagK, hresK, hbelK, huK⟩ := hloop1
             exact ⟨G2, hp1.trans hp2, σ', hrepK, hagK, hresK, hbelK, huK⟩
 
-/-- `fast_key_env` reads the metadata of its term first. -/
-theorem fast_key_env_meta {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
-    {r : core.result.Result nbe.EnvId nbe.Failure}
-    (h : nbe.Engine.fast_key_env en env1 e = ok (r, en')) {vw : nbe.View}
-    (hvw : nbe.Engine.view en = ok vw) : ∃ m, nbe.View.impl.meta vw e = ok m := by
-  unfold nbe.Engine.fast_key_env at h
-  obtain ⟨vw', hvw', h⟩ := bind_eq_ok h
-  rw [hvw] at hvw'
-  cases Result.ok_injective hvw'
-  obtain ⟨m, hm, _⟩ := bind_eq_ok h
-  exact ⟨m, hm⟩
-
-/-- Unconditional soundness theorem for `nbe.Engine.fast_key_env`, discharging `FastKeyEnvSpec W`. -/
+/-- Unconditional soundness theorem for `nbe.Engine.fast_key_env_with_meta`, discharging `FastKeyEnvSpec W`. -/
 theorem fast_key_env_spec (W : World) : FastKeyEnvSpec W := by
-  intro G Δ en en' env1 e σ r hinv hrep _ hallow h
-  unfold nbe.Engine.fast_key_env at h
-  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  intro G Δ en en' vw env1 e m σ r hinv hrep _ hallow hvw hm h
+  unfold nbe.Engine.fast_key_env_with_meta at h
   obtain ⟨⟨support, mask⟩, hks, h⟩ := bind_eq_ok h
   unfold scope_backend.Meta.impl.key_support at hks
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hks)
   cases hsup : m.key_support with
   | Closed =>
     rw [hsup] at h
+    obtain ⟨vw', hvw', h⟩ := bind_eq_ok h
     obtain ⟨root, hroot, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨hrootRep, hrootOrig⟩ := view_root_of_spec hinv hvw hrep hroot
+    obtain ⟨hrootRep, hrootOrig⟩ := view_root_of_spec hinv hvw' hrep hroot
     have hclosed := hinv.world.metaKeySupportClosed vw e m hvw hm hsup
     have hag : Agree W e (.mk σ.substOpt []) σ :=
       ⟨rfl, fun i hna => absurd (hclosed i) hna⟩
@@ -3313,8 +3300,6 @@ theorem fast_key_env_spec (W : World) : FastKeyEnvSpec W := by
     rw [hsup] at h
     obtain ⟨_, h1, h⟩ := bind_eq_ok h; cases Result.ok_injective h1
     obtain ⟨node, _, h⟩ := bind_eq_ok h
-    obtain ⟨vw1, _, h⟩ := bind_eq_ok h
-    obtain ⟨m1, _, h⟩ := bind_eq_ok h
     obtain ⟨i1, _, h⟩ := bind_eq_ok h
     obtain ⟨_, h2, h⟩ := bind_eq_ok h; cases Result.ok_injective h2
     by_cases hgt : i1 > core.convert.num.FromU64U32.from node.len
@@ -3333,6 +3318,7 @@ theorem fast_key_env_spec (W : World) : FastKeyEnvSpec W := by
         simp only [↓reduceIte] at h
         by_cases hle128 : node.len <= 128#u32
         · rw [ite_eq_left_of_eq_true _ _ (eq_true hle128)] at h
+          obtain ⟨vw2, _, h⟩ := bind_eq_ok h
           obtain ⟨nd, _, h⟩ := bind_eq_ok h
           obtain ⟨b1, _, h⟩ := bind_eq_ok h
           cases b1 with

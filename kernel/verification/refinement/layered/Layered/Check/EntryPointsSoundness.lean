@@ -48,8 +48,7 @@ and batch-execution lemmas directly from `Kernel.Funs` using only explicit per-c
      `BatchWorkerInv`, `batchWorkerInv_of_fork`, `batchWorkerInv_step`,
      `finish_batch_metalean_sound`, `submit_ok`, `flush_ok`, and `flush_metalean_sound`:
      composes the full `flush` pipeline directly from `Kernel.Funs`, preserving `StorePoolEntryOK`
-     across batches and yielding `DeclMetaleanSound` for every queued safe job (assuming
-     `¬ DiagnosticFallback`).
+     across batches and yielding `DeclMetaleanSound` for every queued safe job.
 4. **§4 Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`,
    Quotients & Inductives):**
    - `signature_into_decl_ok`, `views_context_ok`, `input_install_views_frame`,
@@ -70,22 +69,18 @@ and batch-execution lemmas directly from `Kernel.Funs` using only explicit per-c
      `ForallEnv (StepOK Entry.SetSupported)` from the Rust entry-point executions and explicit
      per-step binding/type/framing premises — including `hAxOK`, `hReservedStep`/`hPropProj`/`hHeadTy`,
      `hStoreAuth`/`hAuthEq`/`hCkBridge`, `InductiveBlockWF` sub-obligations in `declareInductive`,
-     `NativeAuthorized*`/inductive frames, `hNoDiag` on `flushBatch`, and scoping to non-auto-submit
-     safe non-reserved declarations; quotient/inductive constructors carry `hMetaOut` explicitly as
-     the `nbe.rs:1185` (`View::has_free`) pin artifact queued for removal on re-pin), `M1EntryTrace`
-     / `M1EntryTrace.toDeclStream`, `m1_entry_stream_sound`,
+     `NativeAuthorized*`/inductive frames, and scoping to non-auto-submit safe non-reserved
+     declarations), `M1EntryTrace` / `M1EntryTrace.toDeclStream`, `m1_entry_stream_sound`,
      `m1_entry_stream_classical_model_exists`, and `m1_entry_stream_consistent`.
 6. **§6 Concrete Compile-Time End-to-End Chaining Tests:**
    - `m1_chain_new_level_node_declare_flush`: compiles an explicit `M1EntryTrace` through
      `new → str_name → level → level → node → node → declare (Definition) → flush` (parameterized
-     by the framing/worker/no-diagnostic obligations `hAuthStr`, `hNoAuth6`, `hNoDiag`, etc.) and
-     proves `M1InputCoupled`, `WorldAgreesC`, logical consistency
-     (`E.Con ∧ ¬ ∃ e, E[.nil] ⊢ e : Expr.falseTy`), and settled coverage
-     (`∃ occ, T₇.B.resolve nm = some occ`) of the declared definition.
+     by the framing/worker obligations `hAuthStr`, `hNoAuth6`, etc.) and proves `M1InputCoupled`,
+     `WorldAgreesC`, logical consistency (`E.Con ∧ ¬ ∃ e, E[.nil] ⊢ e : Expr.falseTy`), and settled
+     coverage (`∃ occ, T₇.B.resolve nm = some occ`) of the declared definition.
    - `m1_chain_declare_quot_type`: concrete single-step quotient chaining witness exercising
      `M1EntryStep.declareQuotType` through `M1EntryStep.toDeclStep`, mechanically discharging
-     `hCkBridge`/`hHeadTy`/`hPropProj` (still taking `hMetaOut` explicitly, which is not satisfiable
-     on pin `9f5a5d8b4d` due to the `nbe.rs:1185` `View::has_free` artifact).
+     `hCkBridge`/`hHeadTy`/`hPropProj`.
 -/
 
 set_option autoImplicit false
@@ -563,6 +558,7 @@ private theorem env_new_invariants {e : env.Environment} {t : term.Terms}
   obtain ⟨ani, hani, he0⟩ := bind_eq_ok he0
   obtain ⟨occ, hocc, he0⟩ := bind_eq_ok he0
   obtain ⟨ml, _, he0⟩ := bind_eq_ok he0
+  obtain ⟨ow, _, he0⟩ := bind_eq_ok he0
   have he0Eq := Result.ok_injective he0
   unfold core.option.Option.Insts.CoreDefaultDefault.default at hocc
   cases Result.ok_injective hocc
@@ -740,6 +736,8 @@ theorem input_new_entry_sound
         U32.Insts.Leap_kernelStorageStableHash mv.«local» = Result.ok 0#usize := by
     unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at hmv
     obtain ⟨m, hm, hmv⟩ := bind_eq_ok hmv
+    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
+    obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
     obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
     obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
     obtain ⟨_, _, hmv⟩ := bind_eq_ok hmv
@@ -1615,16 +1613,19 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
     simp only [alloc.sync.Arc.deref]
     exact hlen
   unfold term.Terms.rewind at hrew
-  obtain ⟨hm', hhm', hrew⟩ := bind_eq_ok hrew
-  obtain ⟨vp', hvp', hrew⟩ := bind_eq_ok hrew
-  obtain ⟨vl', hvl', hrew⟩ := bind_eq_ok hrew
-  obtain ⟨⟨bs, s'⟩, hsr, hrew⟩ := bind_eq_ok hrew
-  obtain ⟨uMbs, hmbs, hrew⟩ := bind_eq_ok hrew
+  obtain ⟨self1, hrewN, hrew⟩ := bind_eq_ok hrew
+  obtain ⟨u', hur, hrew⟩ := bind_eq_ok hrew
+  cases Result.ok_injective hrew
+  unfold term.Terms.rewind_nodes at hrewN
+  obtain ⟨hm', hhm', hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨vp', hvp', hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨vl', hvl', hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨⟨bs, s'⟩, hsr, hrewN⟩ := bind_eq_ok hrewN
+  obtain ⟨uMbs, hmbs, hrewN⟩ := bind_eq_ok hrewN
   cases uMbs
   have hbsTrue : bs = true := massert_ok hmbs
   rw [hbsTrue] at hsr
-  obtain ⟨u', hur, hrew⟩ := bind_eq_ok hrew
-  cases Result.ok_injective hrew
+  cases Result.ok_injective hrewN
   have hhmE : hm'.contents.entries = [] := by
     unfold std.collections.hash.map.HashMap.clear at hhm'
     cases Result.ok_injective hhm'; rfl
@@ -3089,7 +3090,6 @@ def BatchWorkerInv (pb : parse.PendingBatch) (tBase : term.Terms)
   StoreOK t.u.levels t.scope ∧
   LevelArenaWF t.u.levels ∧
   InstOK t ∧
-  (∀ k m, arenaCell t.scope.«meta» k = some m → m.free.val = 0) ∧
   t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true ∧
   t.scope.nodes.base = tBase.scope.nodes.base ∧
   t.scope.«meta».base = tBase.scope.«meta».base ∧
@@ -3146,7 +3146,6 @@ private theorem staticWorld_congr_cells (hF : NativeAuthorizedFrame)
 `BatchWorkerInv pb tBase knOf terms st`. -/
 theorem batchWorkerInv_of_fork {pb : parse.PendingBatch} {tBase terms : term.Terms} {st : nbe.Store}
     {knOf : synthetic.Context → nbe.Known}
-    (hmeta0 : ∀ k m, arenaCell tBase.scope.«meta» k = some m → m.free.val = 0)
     (hokC : StoreOK terms.u.levels terms.scope) (hlwC : LevelArenaWF terms.u.levels) (hinstC : InstOK terms)
     (hpnc : terms.scope.nodes.private = true) (hpmc : terms.scope.«meta».private = true)
     (hplc : terms.u.levels.private = true)
@@ -3163,7 +3162,7 @@ theorem batchWorkerInv_of_fork {pb : parse.PendingBatch} {tBase terms : term.Ter
         ∃ G, StoreInv (staticWorld terms pb.env job.context (knOf job.context)) G st pb.env ∧
           ∀ lid, G.locals st.context.val lid = none) :
     BatchWorkerInv pb tBase knOf terms st :=
-  ⟨hokC, hlwC, hinstC, fun k m hm => hmeta0 k m (hcmC k ▸ hm),
+  ⟨hokC, hlwC, hinstC,
     hpnc, hpmc, hplc, hbnc, hbmc, hblc, hcnC, hcmC, hclC, hStNone, hStSome⟩
 
 /-- **Proved `BatchWorkerInv` step preservation (`hStepOK`):**
@@ -3194,18 +3193,6 @@ theorem batchWorkerInv_step (hF : NativeAuthorizedFrame)
             (staticWorld tBase pb.env job.context (knOf job.context)).known.nat_succ s)) ∧
       PinD2StringFallback (staticWorld tBase pb.env job.context (knOf job.context)) ∧
       GenKnownMatch (staticWorld tBase pb.env job.context (knOf job.context)) (gOf job.context))
-    (hNoDiag : ∀ (t0 : term.Terms) (store1 : nbe.Store) (job : parse.Job) (en0 : nbe.Engine),
-      job ∈ pb.jobs.val →
-      StoreOK t0.u.levels t0.scope → LevelArenaWF t0.u.levels → InstOK t0 →
-      (∀ k, arenaCell t0.scope.nodes k = arenaCell tBase.scope.nodes k) →
-      (∀ k, arenaCell t0.scope.«meta» k = arenaCell tBase.scope.«meta» k) →
-      (∀ k, arenaCell t0.u.levels k = arenaCell tBase.u.levels k) →
-      EnvOK t0 pb.env job.context (rowsOf job.context) →
-      store1.generation = some job.context.generation →
-      (∃ G, StoreInv (staticWorld t0 pb.env job.context (knOf job.context)) G store1 pb.env ∧
-        ∀ lid, G.locals store1.context.val lid = none) →
-      DeclEngine t0 pb.env job.context store1 job.decl job.limits en0 →
-      ¬ DiagnosticFallback en0 job.decl job.value job.«theorem»)
     (hokBase : StoreOK tBase.u.levels tBase.scope) (hlwBase : LevelArenaWF tBase.u.levels) :
     ∀ (terms : term.Terms) (st : nbe.Store) (base : Usize × Usize),
       BatchWorkerInv pb tBase knOf terms st →
@@ -3216,8 +3203,8 @@ theorem batchWorkerInv_step (hF : NativeAuthorizedFrame)
         parse.check_one t0 pb.env st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) →
         BatchWorkerInv pb tBase knOf t1 st1 := by
   intro terms st base hIinit hckpt t0 t1 st0 st1 job bud0 bud1 hI0 hmem hchk
-  obtain ⟨hokInit, hlwInit, _, _, _, _, _, hbnInit, hbmInit, hblInit, hcnInit, hcmInit, hclInit, _, _⟩ := hIinit
-  obtain ⟨hok0, hlw0, hinst0, hm0, hpn0, hpm0, hpl0, hbn0, hbm0, hbl0, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
+  obtain ⟨hokInit, hlwInit, _, _, _, _, hbnInit, hbmInit, hblInit, hcnInit, hcmInit, hclInit, _, _⟩ := hIinit
+  obtain ⟨hok0, hlw0, hinst0, hpn0, hpm0, hpl0, hbn0, hbm0, hbl0, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
   obtain ⟨hEBase, hAuthBase, hPinBase, hGkmBase⟩ := hBaseOK job hmem
   have hll0 : arenaLen t0.u.levels = arenaLen tBase.u.levels := by
     by_contra hne
@@ -3240,7 +3227,7 @@ theorem batchWorkerInv_step (hF : NativeAuthorizedFrame)
       (fun tVal hv => by
         have htEq : tVal = t0 := hValEq t0 job tVal hmem hv
         subst htEq
-        exact ⟨hok0, hlw0, hm0, hE0, by rw [hW0Eq]; exact hAuthBase, by rw [hW0Eq]; exact hPinBase,
+        exact ⟨hok0, hlw0, hE0, by rw [hW0Eq]; exact hAuthBase, by rw [hW0Eq]; exact hPinBase,
           by rw [hW0Eq]; exact hGkmBase, hSt⟩)
       (hdead job hmem) (hSafe job hmem) hchk
   have hPost : ∃ (tVal : term.Terms) (G' : Ghost),
@@ -3255,44 +3242,22 @@ theorem batchWorkerInv_step (hF : NativeAuthorizedFrame)
         rcases hgen with hnone | hsome
         · exact ⟨Ghost.init, hst0None hnone _⟩
         · exact hst0Some _ hsome job hmem rfl
-      obtain ⟨store1, tVal, hfc, hgen1', hv, _, hP⟩ := hCheckOne G (fun _ => hG)
+      obtain ⟨store1, tVal, hfc, hgen1', hv, _, G', hinv', hloc', hgen', hbr, _⟩ := hCheckOne G (fun _ => hG)
       have htEq : tVal = t0 := hValEq t0 job tVal hmem hv
-      rcases hP with ⟨G', hinv', hloc', hgen', hbr, _⟩ | ⟨en0, hen0, hdiag⟩
-      · refine ⟨tVal, G', htEq, hinv', hloc', hgen', ?_⟩
-        rcases hbr with ⟨ht1, _⟩ | ⟨hrew, _⟩
-        · exact .inl ht1
-        · exact .inr hrew
-      · subst htEq
-        obtain ⟨G1, hinv1, _, hsame, hdiff⟩ :=
-          store_for_context_inv (W := staticWorld tVal pb.env job.context (knOf job.context)) (G := G)
-            (fun _ => hG.1) hfc
-        have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-          rcases hgen with hn0 | hs0
-          · obtain ⟨rfl, rfl⟩ := hsame (.inl hn0); exact hG.2
-          · obtain ⟨rfl, rfl⟩ := hsame (.inr hs0); exact hG.2
-        exact (hNoDiag tVal store1 job en0 hmem hok0 hlw0 hinst0 hcn0 hcm0 hcl0 hE0 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag).elim
-    · obtain ⟨store1, tVal, hfc, hgen1', hv, _, hP⟩ := hCheckOne Ghost.init (fun hbad => (hgen hbad).elim)
+      refine ⟨tVal, G', htEq, hinv', hloc', hgen', ?_⟩
+      rcases hbr with ⟨ht1, _⟩ | ⟨hrew, _⟩
+      · exact .inl ht1
+      · exact .inr hrew
+    · obtain ⟨store1, tVal, hfc, hgen1', hv, _, G', hinv', hloc', hgen', hbr, _⟩ :=
+        hCheckOne Ghost.init (fun hbad => (hgen hbad).elim)
       have htEq : tVal = t0 := hValEq t0 job tVal hmem hv
-      rcases hP with ⟨G', hinv', hloc', hgen', hbr, _⟩ | ⟨en0, hen0, hdiag⟩
-      · refine ⟨tVal, G', htEq, hinv', hloc', hgen', ?_⟩
-        rcases hbr with ⟨ht1, _⟩ | ⟨hrew, _⟩
-        · exact .inl ht1
-        · exact .inr hrew
-      · subst htEq
-        obtain ⟨G1, hinv1, _, _, hdiff⟩ :=
-          store_for_context_inv (W := staticWorld tVal pb.env job.context (knOf job.context)) (G := Ghost.init)
-            (fun hbad => (hgen hbad).elim) hfc
-        have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-          cases hsg0 : st0.generation with
-          | none => exact (hgen (.inl hsg0)).elim
-          | some g0 =>
-            have hne : g0 ≠ job.context.generation := fun heq => hgen (.inr (by rw [hsg0, heq]))
-            obtain ⟨rfl, hctx0, _, _⟩ := hdiff g0 hsg0 hne
-            intro lid; rw [hctx0]; rfl
-        exact (hNoDiag tVal store1 job en0 hmem hok0 hlw0 hinst0 hcn0 hcm0 hcl0 hE0 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag).elim
+      refine ⟨tVal, G', htEq, hinv', hloc', hgen', ?_⟩
+      rcases hbr with ⟨ht1, _⟩ | ⟨hrew, _⟩
+      · exact .inl ht1
+      · exact .inr hrew
   obtain ⟨tVal, G', rfl, hinv1, hloc1, hgen1, hbr⟩ := hPost
   rcases hbr with rfl | hrew
-  · refine ⟨hok0, hlw0, hinst0, hm0, hpn0, hpm0, hpl0, hbn0, hbm0, hbl0, hcn0, hcm0, hcl0,
+  · refine ⟨hok0, hlw0, hinst0, hpn0, hpm0, hpl0, hbn0, hbm0, hbl0, hcn0, hcm0, hcl0,
       (fun hnone => by rw [hgen1] at hnone; cases hnone), ?_⟩
     intro gen hgs job' hmem' hgen'
     rw [hgen1] at hgs
@@ -3318,8 +3283,7 @@ theorem batchWorkerInv_step (hF : NativeAuthorizedFrame)
     have hW1Eq : staticWorld t1 pb.env job.context (knOf job.context) =
         staticWorld tVal pb.env job.context (knOf job.context) := by
       rw [staticWorld_congr_cells hF hokBase hlwBase hEBase hcn1B hcl1B, hW0Eq]
-    refine ⟨hok1, hlw1, hinst1, fun k m hm => hm0 k m (by rw [hcm0, ← hcm1B]; exact hm),
-      hpn1, hpm1, hpl1, hbn1.trans hbnInit, hbm1.trans hbmInit, hbl1.trans hblInit,
+    refine ⟨hok1, hlw1, hinst1, hpn1, hpm1, hpl1, hbn1.trans hbnInit, hbm1.trans hbmInit, hbl1.trans hblInit,
       hcn1B, hcm1B, hcl1B,
       (fun hnone => by rw [hgen1] at hnone; cases hnone), ?_⟩
     intro gen hgs job' hmem' hgen'
@@ -3361,7 +3325,6 @@ theorem finish_batch_metalean_sound
       BatchWorkerInv pb tBase knOf t0 st0 → job ∈ pb.jobs.val →
       ∀ t1, builtins.validate t0 pb.env job.context job.decl = Result.ok (.Ok (), t1) →
         StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-        (∀ k m, arenaCell t1.scope.«meta» k = some m → m.free.val = 0) ∧
         EnvOK t1 pb.env job.context (rowsOf job.context) ∧
         (∀ n, (staticWorld t1 pb.env job.context (knOf job.context)).authorized n →
           (∀ z, (staticWorld t1 pb.env job.context (knOf job.context)).known.nat_zero = some z →
@@ -3397,10 +3360,8 @@ theorem finish_batch_metalean_sound
         BatchWorkerInv pb tBase knOf t0 st0 ∧
         nbe.Store.for_context st0 job.context.generation = Result.ok store1 ∧
         builtins.validate t0 pb.env job.context job.decl = Result.ok (.Ok (), tVal) ∧
-        (DeclMetaleanSound (staticWorld tVal pb.env job.context (knOf job.context))
-          (gOf job.context) job.decl job.value job.«theorem» ∨
-         ∃ en0, DeclEngine tVal pb.env job.context store1 job.decl job.limits en0 ∧
-           DiagnosticFallback en0 job.decl job.value job.«theorem») := by
+        DeclMetaleanSound (staticWorld tVal pb.env job.context (knOf job.context))
+          (gOf job.context) job.decl job.value job.«theorem» := by
   obtain ⟨_, _, hpend', hpb', hjb', _, _, _, _, hdecls, hnm, hcc⟩ := finish_ok hMapErrOk hpb h
   have hAll := finish_workers_all_jobs_checked (BatchWorkerInv pb tBase knOf)
     hMapErrOk hCatch hStepOK hWorkers hpb h
@@ -3422,24 +3383,19 @@ theorem finish_batch_metalean_sound
     check_one_metalean_sound (g := gOf job.context) (G := G) (rows := rowsOf job.context)
       (hkn job hmem)
       (fun t1' hv1 =>
-        let ⟨a, b, c, d, e, f, g, _⟩ := hVal0 t1' hv1
-        ⟨a, b, c, d, e, f, g, hSt t1' hv1⟩)
+        let ⟨a, b, c, d, e, f, _⟩ := hVal0 t1' hv1
+        ⟨a, b, c, d, e, f, hSt t1' hv1⟩)
       (hdead job hmem) huns hchk
   by_cases hgen : st0.generation = none ∨ st0.generation = some job.context.generation
-  · obtain ⟨G, hG⟩ := (hVal0 tVal0 hv0).2.2.2.2.2.2.2 hgen
-    obtain ⟨store1, tVal, hfc, _, hv1, _, hPost⟩ := hCheckOne G (fun t1' hv1' _ => by
+  · obtain ⟨G, hG⟩ := (hVal0 tVal0 hv0).2.2.2.2.2.2 hgen
+    obtain ⟨store1, tVal, hfc, _, hv1, _, _, _, _, _, _, hSound⟩ := hCheckOne G (fun t1' hv1' _ => by
       rw [hv0] at hv1'
       have := (Prod.mk.inj (Result.ok_injective hv1')).2
       subst this; exact hG)
-    refine ⟨t0, tVal, st0, store1, hI0, hfc, hv1, ?_⟩
-    rcases hPost with ⟨_, _, _, _, _, hSound⟩ | hDiag
-    · exact Or.inl hSound
-    · exact Or.inr hDiag
-  · obtain ⟨store1, tVal, hfc, _, hv1, _, hPost⟩ := hCheckOne Ghost.init (fun _ _ hbad => (hgen hbad).elim)
-    refine ⟨t0, tVal, st0, store1, hI0, hfc, hv1, ?_⟩
-    rcases hPost with ⟨_, _, _, _, _, hSound⟩ | hDiag
-    · exact Or.inl hSound
-    · exact Or.inr hDiag
+    exact ⟨t0, tVal, st0, store1, hI0, hfc, hv1, hSound⟩
+  · obtain ⟨store1, tVal, hfc, _, hv1, _, _, _, _, _, _, hSound⟩ :=
+      hCheckOne Ghost.init (fun _ _ hbad => (hgen hbad).elim)
+    exact ⟨t0, tVal, st0, store1, hI0, hfc, hv1, hSound⟩
 
 /-- **Direct `parse.Input.submit` soundness (zero `submitBatchLaws`):**
 first drains any prior pending batch via `finish`, then if `jobs` is non-empty calls `submit_jobs`. -/
@@ -3991,10 +3947,9 @@ private theorem worker_entry_store_ok {T0 : Type} (RangesInst : parse.Ranges T0)
 composes `flush_ok`, `finish_framing`, `submit_jobs_ok`, `batchWorkerInv_of_fork`,
 `batchWorkerInv_step` (with `terms_rewind_private_at_base` + `check_one_metalean_sound`),
 `finish_batch_metalean_sound`, `worker_entry_store_ok`, and `retire_snapshot_framing` inside a
-single `parse.Input.flush` call. When `inp.pending_batch = none` and `¬ DiagnosticFallback` on the
-queued safe jobs, `flush` drains `inp'` with full physical invariants (`StoreOK`, `LevelArenaWF`,
-`InstOK`, `meta.free = 0`, `NameTablesOK`, `EnvOK`, `jobs = []`, `pending = []`,
-`pending_batch = none`, `StorePoolEntryOK` on `inp'.stores`, `views`, `transaction`,
+single `parse.Input.flush` call. When `inp.pending_batch = none`, `flush` drains `inp'` with full
+physical invariants (`StoreOK`, `LevelArenaWF`, `InstOK`, `NameTablesOK`, `EnvOK`, `jobs = []`,
+`pending = []`, `pending_batch = none`, `StorePoolEntryOK` on `inp'.stores`, `views`, `transaction`,
 `transaction_failed = false`, `context`, `generations`, `checks`, all `arenaCell`s) AND yields
 `DeclMetaleanSound` on `inp'` for EVERY job in `inp.jobs.val`. -/
 theorem flush_metalean_sound
@@ -4020,7 +3975,6 @@ theorem flush_metalean_sound
     {gOf : synthetic.Context → GenContextC}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t)
-    (hmeta0 : ∀ k m, arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0)
     (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env inp.context rows)
     (hNoPb : inp.pending_batch = none)
     (hStores : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s)
@@ -4048,22 +4002,6 @@ theorem flush_metalean_sound
             (staticWorld inp.t inp.env job.context job.context.known).known.nat_succ s)) ∧
       PinD2StringFallback (staticWorld inp.t inp.env job.context job.context.known) ∧
       GenKnownMatch (staticWorld inp.t inp.env job.context job.context.known) (gOf job.context))
-    (hNoDiag : ∀ (pbEnv : env.Environment) (t0 : term.Terms) (store1 : nbe.Store)
-      (job : parse.Job) (en0 : nbe.Engine),
-      job ∈ inp.jobs.val →
-      pbEnv.decls = inp.env.decls → pbEnv.name_map = inp.env.name_map →
-      (∀ k, arenaCell pbEnv.names k = arenaCell inp.env.names k) →
-      (∀ k, arenaCell pbEnv.name_keys k = arenaCell inp.env.name_keys k) →
-      StoreOK t0.u.levels t0.scope → LevelArenaWF t0.u.levels → InstOK t0 →
-      (∀ k, arenaCell t0.scope.nodes k = arenaCell inp.t.scope.nodes k) →
-      (∀ k, arenaCell t0.scope.«meta» k = arenaCell inp.t.scope.«meta» k) →
-      (∀ k, arenaCell t0.u.levels k = arenaCell inp.t.u.levels k) →
-      EnvOK t0 pbEnv job.context rows →
-      store1.generation = some job.context.generation →
-      (∃ G, StoreInv (staticWorld t0 pbEnv job.context job.context.known) G store1 pbEnv ∧
-        ∀ lid, G.locals store1.context.val lid = none) →
-      DeclEngine t0 pbEnv job.context store1 job.decl job.limits en0 →
-      ¬ DiagnosticFallback en0 job.decl job.value job.«theorem»)
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp.transaction_failed = false ∧
     inp'.transaction_failed = false ∧
@@ -4078,7 +4016,6 @@ theorem flush_metalean_sound
     StoreOK inp'.t.u.levels inp'.t.scope ∧
     LevelArenaWF inp'.t.u.levels ∧
     InstOK inp'.t ∧
-    (∀ k m, arenaCell inp'.t.scope.«meta» k = some m → m.free.val = 0) ∧
     (∀ k, arenaCell inp'.t.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
     (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
     (∀ k, arenaCell inp'.t.u.levels k = arenaCell inp.t.u.levels k) ∧
@@ -4214,7 +4151,6 @@ theorem flush_metalean_sound
         hNamesFinal (fun k => (hckE2 k).trans (hckE1 k)) hNodesFinal hLevelsFinal (hll2.trans hll1) s (hStores s (hStores2Mem s hs))
     refine ⟨htf0, htf', hjb', hpd', hpb', hvw2.trans hvw1, htr2.trans htr1, hctx2.trans hctx1,
       hgen2.trans hgen1, hchk2.trans hchk1, hok2, hlw2, hinst2,
-      fun k m hm => hmeta0 k m (by rw [← hMetaFinal]; exact hm),
       hNodesFinal, hMetaFinal, hLevelsFinal,
       hDeclsFinal, hNMFinal, hni2.trans hni1, hCCFinal,
       hNamesFinal, fun k => (hckE2 k).trans (hckE1 k),
@@ -4320,18 +4256,11 @@ theorem flush_metalean_sound
     have hStepOK := batchWorkerInv_step hF (pb := pb) (tBase := tBase)
       (rowsOf := fun _ => rows) (knOf := knOf) (gOf := gOf)
       ⟨htnB, htmB, htlB⟩ hknPb hdeadPb hSafePb hGenUniqPb hValEqPb hBaseOKPb
-      (fun t0 st1 job en0 hmem hok0 hlw0 hinst0 hcn0 hcm0 hcl0 hE0 hgen1 hst1 =>
-        hNoDiag pb.env t0 st1 job en0 (by rw [← hpbJobsInp]; exact hmem)
-          hpbDInp hpbNMInp hpbNamesInp hpbKeysInp hok0 hlw0 hinst0
-          (fun k => (hcn0 k).trans (hcnBInp k))
-          (fun k => (hcm0 k).trans (hcmBInp k))
-          (fun k => (hcl0 k).trans (hclBInp k)) hE0 hgen1 hst1)
       hokB hlwB
     have hValInvPb : ∀ (t0 : term.Terms) (st0 : nbe.Store) (job : parse.Job),
         BatchWorkerInv pb tBase knOf t0 st0 → job ∈ pb.jobs.val →
         ∀ t1, builtins.validate t0 pb.env job.context job.decl = Result.ok (.Ok (), t1) →
           StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧
-          (∀ k m, arenaCell t1.scope.«meta» k = some m → m.free.val = 0) ∧
           EnvOK t1 pb.env job.context rows ∧
           (∀ n, (staticWorld t1 pb.env job.context (knOf job.context)).authorized n →
             (∀ z, (staticWorld t1 pb.env job.context (knOf job.context)).known.nat_zero = some z →
@@ -4348,7 +4277,7 @@ theorem flush_metalean_sound
       intro t0 st0 job hI0 hmem t1 hv
       have htEq : t1 = t0 := hValEqPb t0 job t1 hmem hv
       subst htEq
-      obtain ⟨hok0, hlw0, _, hm0, _, _, _, _, _, _, hcn0, _, hcl0, hst0None, hst0Some⟩ := hI0
+      obtain ⟨hok0, hlw0, _, _, _, _, _, _, _, hcn0, _, hcl0, hst0None, hst0Some⟩ := hI0
       obtain ⟨hEBase, hAuthBase, hPinBase, hGkmBase⟩ := hBaseOKPb job hmem
       have hll0 : arenaLen t1.u.levels = arenaLen tBase.u.levels :=
         hLenFromCells hlwB.mem hlw0.mem hcl0
@@ -4357,7 +4286,7 @@ theorem flush_metalean_sound
       have hW0Eq : staticWorld t1 pb.env job.context (knOf job.context) =
           staticWorld tBase pb.env job.context (knOf job.context) :=
         staticWorld_congr_cells hF hokB hlwB hEBase hcn0 hcl0
-      refine ⟨hok0, hlw0, hm0, hE0, by rw [hW0Eq]; exact hAuthBase, by rw [hW0Eq]; exact hPinBase,
+      refine ⟨hok0, hlw0, hE0, by rw [hW0Eq]; exact hAuthBase, by rw [hW0Eq]; exact hPinBase,
         by rw [hW0Eq]; exact hGkmBase, fun hgen => ?_⟩
       rcases hgen with hnone | hsome
       · exact ⟨Ghost.init, hst0None hnone _⟩
@@ -4374,7 +4303,7 @@ theorem flush_metalean_sound
         (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) →
         BatchWorkerInv pb tBase knOf terms st := by
       intro terms st hPst hokC hlwC hinstC hpnc hpmc hplc hbnc hbmc hblc hcnC hcmC hclC
-      refine batchWorkerInv_of_fork (fun k m hm => hmeta0 k m (by rw [← hcmBInp]; exact hm))
+      refine batchWorkerInv_of_fork
         hokC hlwC hinstC hpnc hpmc hplc hbnc hbmc hblc hcnC hcmC hclC ?_ ?_
       · intro hnone W'
         rcases hPst with ⟨_, hNone⟩ | ⟨_, _, hsome, _⟩
@@ -4463,7 +4392,7 @@ theorem flush_metalean_sound
           cases hsg : st1.generation with
           | none =>
             exfalso
-            have ⟨hok0, hlw0, hinst0, hm0, _, _, _, _, _, _, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
+            have ⟨hok0, hlw0, hinst0, _, _, _, _, _, _, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
             obtain ⟨hEBase, _, _, _⟩ := hBaseOKPb job hmemPb
             have hVal0 := hValInvPb t0 st0 job hI0 hmemPb
             by_cases hgen : st0.generation = none ∨ st0.generation = some job.context.generation
@@ -4472,53 +4401,24 @@ theorem flush_metalean_sound
                 rcases hgen with hn0 | hs0
                 · exact ⟨Ghost.init, hst0None hn0 _⟩
                 · exact hst0Some _ hs0 job hmemPb rfl
-              obtain ⟨store1, tVal, hfc, hgen1', hv, _, hP⟩ := check_one_metalean_sound (g := gOf job.context)
+              obtain ⟨_, _, _, _, _, _, _, _, _, hgen1, _, _⟩ := check_one_metalean_sound (g := gOf job.context)
                 (G := G0) (rows := rows) (hknPb job hmemPb)
                 (fun t1' hv1 => by
                   have := hValEqPb t0 job t1' hmemPb hv1; subst this
-                  obtain ⟨a, b, c, d0, e0, f0, g0, _⟩ := hVal0 t1' hv1
-                  exact ⟨a, b, c, d0, e0, f0, g0, fun _ => hG0⟩)
+                  obtain ⟨a, b, c, d0, e0, f0, _⟩ := hVal0 t1' hv1
+                  exact ⟨a, b, c, d0, e0, f0, fun _ => hG0⟩)
                 (hdeadPb job hmemPb) (hSafePb job hmemPb) hchk
-              rcases hP with ⟨_, _, _, hgen1, _, _⟩ | ⟨en0, hen0, hdiag⟩
-              · rw [hgen1] at hsg; cases hsg
-              · have htEq := hValEqPb t0 job tVal hmemPb hv; subst htEq
-                obtain ⟨G1, hinv1, _, hsame, _⟩ :=
-                  store_for_context_inv (W := staticWorld tVal pb.env job.context (knOf job.context)) (G := G0)
-                    (fun _ => hG0.1) hfc
-                have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-                  rcases hgen with hn0 | hs0
-                  · obtain ⟨rfl, rfl⟩ := hsame (.inl hn0); exact hG0.2
-                  · obtain ⟨rfl, rfl⟩ := hsame (.inr hs0); exact hG0.2
-                exact hNoDiag pb.env tVal store1 job en0 hmemInp hpbDInp hpbNMInp hpbNamesInp hpbKeysInp
-                  hok0 hlw0 hinst0 (fun k => (hcn0 k).trans (hcnBInp k))
-                  (fun k => (hcm0 k).trans (hcmBInp k)) (fun k => (hcl0 k).trans (hclBInp k))
-                  (hVal0 tVal hv).2.2.2.1 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag
-            · obtain ⟨store1, tVal, hfc, hgen1', hv, _, hP⟩ := check_one_metalean_sound (g := gOf job.context)
+              rw [hgen1] at hsg; cases hsg
+            · obtain ⟨_, _, _, _, _, _, _, _, _, hgen1, _, _⟩ := check_one_metalean_sound (g := gOf job.context)
                 (G := Ghost.init) (rows := rows) (hknPb job hmemPb)
                 (fun t1' hv1 => by
-                  obtain ⟨a, b, c, d0, e0, f0, g0, _⟩ := hVal0 t1' hv1
-                  exact ⟨a, b, c, d0, e0, f0, g0, fun hbad => (hgen hbad).elim⟩)
+                  obtain ⟨a, b, c, d0, e0, f0, _⟩ := hVal0 t1' hv1
+                  exact ⟨a, b, c, d0, e0, f0, fun hbad => (hgen hbad).elim⟩)
                 (hdeadPb job hmemPb) (hSafePb job hmemPb) hchk
-              rcases hP with ⟨_, _, _, hgen1, _, _⟩ | ⟨en0, hen0, hdiag⟩
-              · rw [hgen1] at hsg; cases hsg
-              · have htEq := hValEqPb t0 job tVal hmemPb hv; subst htEq
-                obtain ⟨G1, hinv1, _, _, hdiff⟩ :=
-                  store_for_context_inv (W := staticWorld tVal pb.env job.context (knOf job.context)) (G := Ghost.init)
-                    (fun hbad => (hgen hbad).elim) hfc
-                have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-                  cases hsg0 : st0.generation with
-                  | none => exact (hgen (.inl hsg0)).elim
-                  | some g0 =>
-                    have hne : g0 ≠ job.context.generation := fun heq => hgen (.inr (by rw [hsg0, heq]))
-                    obtain ⟨rfl, hctx0, _, _⟩ := hdiff g0 hsg0 hne
-                    intro lid; rw [hctx0]; rfl
-                exact hNoDiag pb.env tVal store1 job en0 hmemInp hpbDInp hpbNMInp hpbNamesInp hpbKeysInp
-                  hok0 hlw0 hinst0 (fun k => (hcn0 k).trans (hcnBInp k))
-                  (fun k => (hcm0 k).trans (hcmBInp k)) (fun k => (hcl0 k).trans (hclBInp k))
-                  (hVal0 tVal hv).2.2.2.1 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag
+              rw [hgen1] at hsg; cases hsg
           | some gen =>
             have hgenEq : gen = job.context.generation := by
-              have ⟨hok0, hlw0, hinst0, _, _, _, _, _, _, _, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
+              have ⟨hok0, hlw0, hinst0, _, _, _, _, _, _, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
               have hVal0 := hValInvPb t0 st0 job hI0 hmemPb
               by_cases hgen : st0.generation = none ∨ st0.generation = some job.context.generation
               · have ⟨G0, hG0⟩ : ∃ G, StoreInv (staticWorld t0 pb.env job.context (knOf job.context)) G st0 pb.env ∧
@@ -4526,63 +4426,34 @@ theorem flush_metalean_sound
                   rcases hgen with hn0 | hs0
                   · exact ⟨Ghost.init, hst0None hn0 _⟩
                   · exact hst0Some _ hs0 job hmemPb rfl
-                obtain ⟨store1, tVal, hfc, hgen1', hv, _, hP⟩ := check_one_metalean_sound (g := gOf job.context)
+                obtain ⟨_, _, _, _, _, _, _, _, _, hgen1, _, _⟩ := check_one_metalean_sound (g := gOf job.context)
                   (G := G0) (rows := rows) (hknPb job hmemPb)
                   (fun t1' hv1 => by
                     have := hValEqPb t0 job t1' hmemPb hv1; subst this
-                    obtain ⟨a, b, c, d0, e0, f0, g0, _⟩ := hVal0 t1' hv1
-                    exact ⟨a, b, c, d0, e0, f0, g0, fun _ => hG0⟩)
+                    obtain ⟨a, b, c, d0, e0, f0, _⟩ := hVal0 t1' hv1
+                    exact ⟨a, b, c, d0, e0, f0, fun _ => hG0⟩)
                   (hdeadPb job hmemPb) (hSafePb job hmemPb) hchk
-                rcases hP with ⟨_, _, _, hgen1, _, _⟩ | ⟨en0, hen0, hdiag⟩
-                · rw [hgen1] at hsg; exact (Option.some.inj hsg).symm
-                · have htEq := hValEqPb t0 job tVal hmemPb hv; subst htEq
-                  obtain ⟨G1, hinv1, _, hsame, _⟩ :=
-                    store_for_context_inv (W := staticWorld tVal pb.env job.context (knOf job.context)) (G := G0)
-                      (fun _ => hG0.1) hfc
-                  have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-                    rcases hgen with hn0 | hs0
-                    · obtain ⟨rfl, rfl⟩ := hsame (.inl hn0); exact hG0.2
-                    · obtain ⟨rfl, rfl⟩ := hsame (.inr hs0); exact hG0.2
-                  exact (hNoDiag pb.env tVal store1 job en0 hmemInp hpbDInp hpbNMInp hpbNamesInp hpbKeysInp
-                    hok0 hlw0 hinst0 (fun k => (hcn0 k).trans (hcnBInp k))
-                    (fun k => (hcm0 k).trans (hcmBInp k)) (fun k => (hcl0 k).trans (hclBInp k))
-                    (hVal0 tVal hv).2.2.2.1 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag).elim
-              · obtain ⟨store1, tVal, hfc, hgen1', hv, _, hP⟩ := check_one_metalean_sound (g := gOf job.context)
+                rw [hgen1] at hsg; exact (Option.some.inj hsg).symm
+              · obtain ⟨_, _, _, _, _, _, _, _, _, hgen1, _, _⟩ := check_one_metalean_sound (g := gOf job.context)
                   (G := Ghost.init) (rows := rows) (hknPb job hmemPb)
                   (fun t1' hv1 => by
-                    obtain ⟨a, b, c, d0, e0, f0, g0, _⟩ := hVal0 t1' hv1
-                    exact ⟨a, b, c, d0, e0, f0, g0, fun hbad => (hgen hbad).elim⟩)
+                    obtain ⟨a, b, c, d0, e0, f0, _⟩ := hVal0 t1' hv1
+                    exact ⟨a, b, c, d0, e0, f0, fun hbad => (hgen hbad).elim⟩)
                   (hdeadPb job hmemPb) (hSafePb job hmemPb) hchk
-                rcases hP with ⟨_, _, _, hgen1, _, _⟩ | ⟨en0, hen0, hdiag⟩
-                · rw [hgen1] at hsg; exact (Option.some.inj hsg).symm
-                · have htEq := hValEqPb t0 job tVal hmemPb hv; subst htEq
-                  obtain ⟨G1, hinv1, _, _, hdiff⟩ :=
-                    store_for_context_inv (W := staticWorld tVal pb.env job.context (knOf job.context)) (G := Ghost.init)
-                      (fun hbad => (hgen hbad).elim) hfc
-                  have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-                    cases hsg0 : st0.generation with
-                    | none => exact (hgen (.inl hsg0)).elim
-                    | some g0 =>
-                      have hne : g0 ≠ job.context.generation := fun heq => hgen (.inr (by rw [hsg0, heq]))
-                      obtain ⟨rfl, hctx0, _, _⟩ := hdiff g0 hsg0 hne
-                      intro lid; rw [hctx0]; rfl
-                  exact (hNoDiag pb.env tVal store1 job en0 hmemInp hpbDInp hpbNMInp hpbNamesInp hpbKeysInp
-                    hok0 hlw0 hinst0 (fun k => (hcn0 k).trans (hcnBInp k))
-                    (fun k => (hcm0 k).trans (hcmBInp k)) (fun k => (hcl0 k).trans (hclBInp k))
-                    (hVal0 tVal hv).2.2.2.1 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag).elim
+                rw [hgen1] at hsg; exact (Option.some.inj hsg).symm
             subst hgenEq
-            obtain ⟨G1, hinv1, hloc1⟩ := hI1.2.2.2.2.2.2.2.2.2.2.2.2.2.2 job.context.generation hsg job hmemPb rfl
+            obtain ⟨G1, hinv1, hloc1⟩ := hI1.2.2.2.2.2.2.2.2.2.2.2.2.2 job.context.generation hsg job hmemPb rfl
             have hEjob1 : EnvOK t1 pb.env job.context rows :=
               envOK_of_cells_eq (hBaseOKPb job hmemPb).1 rfl rfl rfl (hBaseOKPb job hmemPb).1.namesWF
-                rfl (fun _ => rfl) hI1.2.2.2.2.2.2.2.2.2.2.1
-                (hLenFromCells hlwB.mem hI1.2.1.mem hI1.2.2.2.2.2.2.2.2.2.2.2.2.1)
+                rfl (fun _ => rfl) hI1.2.2.2.2.2.2.2.2.2.1
+                (hLenFromCells hlwB.mem hI1.2.1.mem hI1.2.2.2.2.2.2.2.2.2.2.2.1)
             have hEjobOut : EnvOK inp'.t inp'.env job.context rows :=
               envOK_of_cells_eq (hJobsEnv job hmemInp) hDeclsFinal hNMFinal hCCFinal hE3.namesWF
                 hLenNamesFinal hNamesFinal hNodesFinal hLenLevelsFinal
             have hWOutEq := staticWorld_congr_env_cells (kn := job.context.known) hFEnv (hJobsDeadCtx job hmemInp).1
               hEjob1 hEjobOut
-              (fun k => (hNodesFinal k).trans ((hcnBInp k).symm.trans (hI1.2.2.2.2.2.2.2.2.2.2.1 k).symm))
-              (fun k => (hLevelsFinal k).trans ((hclBInp k).symm.trans (hI1.2.2.2.2.2.2.2.2.2.2.2.2.1 k).symm))
+              (fun k => (hNodesFinal k).trans ((hcnBInp k).symm.trans (hI1.2.2.2.2.2.2.2.2.2.1 k).symm))
+              (fun k => (hLevelsFinal k).trans ((hclBInp k).symm.trans (hI1.2.2.2.2.2.2.2.2.2.2.2.1 k).symm))
               (fun k => (hNamesFinal k).trans (hpbNamesInp k).symm)
               (fun k => (hKeysFinal k).trans (hpbKeysInp k).symm)
             have hknOut : KnownOK inp'.env job.context job.context.known := by
@@ -4601,7 +4472,7 @@ theorem flush_metalean_sound
         exact hPoolOut
     refine ⟨htf0, htf', hjb', hpd', hpb', hvw3.trans (hvw2.trans hvw1), htr3.trans (htr2.trans htr1),
       hCtxFinal, hGenFinal, hchk3.trans (hchk2.trans hchk1),
-      hok3, hlw3, hinst3, fun k m hm => hmeta0 k m (by rw [← hMetaFinal]; exact hm),
+      hok3, hlw3, hinst3,
       hNodesFinal, hMetaFinal, hLevelsFinal,
       hDeclsFinal, hNMFinal, hNIFinal, hCCFinal,
       hNamesFinal, hKeysFinal, hnt3, by rw [hctx3]; exact hE3, hStoresOut, ?_⟩
@@ -4611,15 +4482,15 @@ theorem flush_metalean_sound
       simp [hpbJobsInp]
     have hSafeIdx : (pb.jobs.val[idx]'hidxPb).decl.unsafe_ = false := by
       rw [hJobEq]; exact hJobsSafe _ (List.getElem_mem hidx)
-    obtain ⟨t0, tVal, st0, store1, hI0, hfc, hv, hRes⟩ := hJobsSound idx hidxPb hSafeIdx
+    obtain ⟨t0, tVal, st0, store1, hI0, hfc, hv, hSound⟩ := hJobsSound idx hidxPb hSafeIdx
     have hmemPb : pb.jobs.val[idx]'hidxPb ∈ pb.jobs.val := List.getElem_mem hidxPb
     have hmemInp : inp.jobs.val[idx]'hidx ∈ inp.jobs.val := List.getElem_mem hidx
     have htEq : tVal = t0 := hValEqPb t0 _ tVal hmemPb hv
     subst htEq
     have hW0Eq : staticWorld tVal pb.env (pb.jobs.val[idx]'hidxPb).context (knOf (pb.jobs.val[idx]'hidxPb).context) =
         staticWorld tBase pb.env (pb.jobs.val[idx]'hidxPb).context (knOf (pb.jobs.val[idx]'hidxPb).context) :=
-      staticWorld_congr_cells hF hokB hlwB (hBaseOKPb _ hmemPb).1 hI0.2.2.2.2.2.2.2.2.2.2.1
-        hI0.2.2.2.2.2.2.2.2.2.2.2.2.1
+      staticWorld_congr_cells hF hokB hlwB (hBaseOKPb _ hmemPb).1 hI0.2.2.2.2.2.2.2.2.2.1
+        hI0.2.2.2.2.2.2.2.2.2.2.2.1
     have hEjobOut : EnvOK inp'.t inp'.env (inp.jobs.val[idx]'hidx).context rows :=
       envOK_of_cells_eq (hJobsEnv _ hmemInp) hDeclsFinal hNMFinal hCCFinal hE3.namesWF
         hLenNamesFinal hNamesFinal hNodesFinal hLenLevelsFinal
@@ -4630,49 +4501,7 @@ theorem flush_metalean_sound
       (fun k => (hLevelsFinal k).trans (hclBInp k).symm)
       (fun k => (hNamesFinal k).trans (hpbNamesInp k).symm)
       (fun k => (hKeysFinal k).trans (hpbKeysInp k).symm)
-    rcases hRes with hSound | ⟨en0, hen0, hdiag⟩
-    · rw [hW0Eq, hJobEq, ← hWBaseOut] at hSound; exact hSound
-    · obtain ⟨hok0, hlw0, hinst0, _, _, _, _, _, _, _, hcn0, hcm0, hcl0, hst0None, hst0Some⟩ := hI0
-      have ⟨G1, hinv1, hgen1', hloc1⟩ :
-          ∃ G1, StoreInv (staticWorld tVal pb.env (pb.jobs.val[idx]'hidxPb).context
-            (knOf (pb.jobs.val[idx]'hidxPb).context)) G1 store1 pb.env ∧
-          store1.generation = some (pb.jobs.val[idx]'hidxPb).context.generation ∧
-          ∀ lid, G1.locals store1.context.val lid = none := by
-        by_cases hgen : st0.generation = none ∨ st0.generation = some (pb.jobs.val[idx]'hidxPb).context.generation
-        · have ⟨G0, hG0⟩ : ∃ G, StoreInv (staticWorld tVal pb.env (pb.jobs.val[idx]'hidxPb).context
-              (knOf (pb.jobs.val[idx]'hidxPb).context)) G st0 pb.env ∧
-              ∀ lid, G.locals st0.context.val lid = none := by
-            rcases hgen with hn0 | hs0
-            · exact ⟨Ghost.init, hst0None hn0 _⟩
-            · exact hst0Some _ hs0 _ hmemPb rfl
-          obtain ⟨G1, hinv1, hgen1', hsame, _⟩ :=
-            store_for_context_inv (W := staticWorld tVal pb.env (pb.jobs.val[idx]'hidxPb).context
-              (knOf (pb.jobs.val[idx]'hidxPb).context)) (G := G0) (fun _ => hG0.1) hfc
-          have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-            rcases hgen with hn0 | hs0
-            · obtain ⟨rfl, rfl⟩ := hsame (.inl hn0); exact hG0.2
-            · obtain ⟨rfl, rfl⟩ := hsame (.inr hs0); exact hG0.2
-          exact ⟨G1, hinv1, hgen1', hloc1⟩
-        · obtain ⟨G1, hinv1, hgen1', _, hdiff⟩ :=
-            store_for_context_inv (W := staticWorld tVal pb.env (pb.jobs.val[idx]'hidxPb).context
-              (knOf (pb.jobs.val[idx]'hidxPb).context)) (G := Ghost.init) (fun hbad => (hgen hbad).elim) hfc
-          have hloc1 : ∀ lid, G1.locals store1.context.val lid = none := by
-            cases hsg0 : st0.generation with
-            | none => exact (hgen (.inl hsg0)).elim
-            | some g0 =>
-              have hne : g0 ≠ (pb.jobs.val[idx]'hidxPb).context.generation := fun heq => hgen (.inr (by rw [hsg0, heq]))
-              obtain ⟨rfl, hctx0, _, _⟩ := hdiff g0 hsg0 hne
-              intro lid; rw [hctx0]; rfl
-          exact ⟨G1, hinv1, hgen1', hloc1⟩
-      have hEVal0 : EnvOK tVal pb.env (inp.jobs.val[idx]'hidx).context rows := by
-        rw [← hJobEq]
-        exact envOK_of_cells_eq (hBaseOKPb _ hmemPb).1 rfl rfl rfl (hBaseOKPb _ hmemPb).1.namesWF
-          rfl (fun _ => rfl) hcn0 (hLenFromCells hlwB.mem hlw0.mem hcl0)
-      rw [hJobEq] at hen0 hdiag hinv1 hgen1'
-      exact (hNoDiag pb.env tVal store1 _ en0 hmemInp hpbDInp hpbNMInp hpbNamesInp hpbKeysInp
-        hok0 hlw0 hinst0 (fun k => (hcn0 k).trans (hcnBInp k))
-        (fun k => (hcm0 k).trans (hcmBInp k)) (fun k => (hcl0 k).trans (hclBInp k))
-        hEVal0 hgen1' ⟨G1, hinv1, hloc1⟩ hen0 hdiag).elim
+    rw [hW0Eq, hJobEq, ← hWBaseOut] at hSound; exact hSound
 
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
@@ -4726,16 +4555,40 @@ private theorem env_insert_arc_tables {ev ev' : env.Environment} {d : alloc.sync
     · iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).1
     · obtain ⟨b1, _, h⟩ := bind_eq_ok h
+      have hput : ∀ {ev0 : env.Environment},
+          env.Environment.put ev0 d = Result.ok ev' →
+          ev0.names = ev.names → ev0.name_map = ev.name_map →
+          ev0.name_keys = ev.name_keys → ev0.name_intern = ev.name_intern →
+          ev'.names = ev.names ∧ ev'.name_map = ev.name_map ∧
+          ev'.name_keys = ev.name_keys ∧ ev'.name_intern = ev.name_intern := by
+        intro ev0 hpu hn hm hk hi
+        unfold env.Environment.put at hpu
+        cases hw : ev0.written with
+        | none =>
+          rw [hw] at hpu; dsimp only at hpu
+          obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+          simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+          obtain ⟨m2, _, hpu⟩ := bind_eq_ok hpu
+          cases Result.ok_injective hpu
+          obtain ⟨h1, h2, h3, h4⟩ := env_decls_mut_tables hdm m2
+          exact ⟨h1.trans hn, h2.trans hm, h3.trans hk, h4.trans hi⟩
+        | some w =>
+          rw [hw] at hpu; dsimp only at hpu
+          simp only [lift, alloc.sync.Arc.deref, bind_ok] at hpu
+          obtain ⟨w1, _, hpu⟩ := bind_eq_ok hpu
+          obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+          obtain ⟨m2, _, hpu⟩ := bind_eq_ok hpu
+          cases Result.ok_injective hpu
+          obtain ⟨h1, h2, h3, h4⟩ := env_decls_mut_tables hdm m2
+          exact ⟨h1.trans hn, h2.trans hm, h3.trans hk, h4.trans hi⟩
       split at h
       · obtain ⟨i, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, _, h⟩ := bind_eq_ok h
+        obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact env_decls_mut_tables hdm m2
-      · obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, _, h⟩ := bind_eq_ok h
+        exact hput hpu rfl rfl rfl rfl
+      · obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact env_decls_mut_tables hdm m2
+        exact hput hpu rfl rfl rfl rfl
 
 private theorem cmpByteList_eq : ∀ xs ys : List U8, StdModel.cmpByteList xs ys = .eq → xs = ys
   | [], [], _ => rfl
@@ -5574,6 +5427,85 @@ theorem input_install_safe_ok
                       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
                       exact Or.inl rfl
 
+private theorem display_outer_tables (inp : parse.Input) :
+    ∀ (n : U32) (res : U32 × parse.Input),
+      parse.views.Input.display inp n = Result.ok res →
+      InputOuterEq res.2 inp ∧ (NameTablesOK inp.env → NameTablesOK res.2.env) := by
+  partial_induct parse.views.Input.display
+  intro loop ih n res h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨o1, _, h⟩ := bind_eq_ok h
+  cases o1 with
+  | some _ =>
+    cases Result.ok_injective h
+    exact ⟨InputOuterEq.refl _, id⟩
+  | none =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨nk1, _, h⟩ := bind_eq_ok h
+    cases nk1 with
+    | Root =>
+      cases Result.ok_injective h
+      exact ⟨InputOuterEq.refl _, id⟩
+    | Str pre s =>
+      obtain ⟨⟨p, self1⟩, hrec, h⟩ := bind_eq_ok h
+      obtain ⟨hO1, hnt1⟩ := ih pre (p, self1) hrec
+      change (if p = pre then _ else _) = _ at h
+      by_cases hpeq : p = pre
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true hpeq)] at h
+        cases Result.ok_injective h
+        exact ⟨hO1, hnt1⟩
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hpeq)] at h
+        obtain ⟨s1, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨n1, e⟩, hsn, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨hO1, fun hnt => (str_name_tables (hnt1 hnt) hsn).1⟩
+    | Num pre i =>
+      obtain ⟨⟨p, self1⟩, hrec, h⟩ := bind_eq_ok h
+      obtain ⟨hO1, hnt1⟩ := ih pre (p, self1) hrec
+      change (if p = pre then _ else _) = _ at h
+      by_cases hpeq : p = pre
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true hpeq)] at h
+        cases Result.ok_injective h
+        exact ⟨hO1, hnt1⟩
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false hpeq)] at h
+        obtain ⟨⟨n1, e⟩, hnn, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨hO1, fun hnt => (num_name_tables (hnt1 hnt) hnn).1⟩
+
+private theorem display_name_outer_tables {inp inp' : parse.Input} {n d : U32}
+    (h : parse.views.Input.display_name inp n = Result.ok (d, inp')) :
+    InputOuterEq inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
+  unfold parse.views.Input.display_name at h
+  obtain ⟨i, _, h⟩ := bind_eq_ok h
+  by_cases hi : i = 0#usize
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hi)] at h
+    obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    by_cases hi1 : i1 = 0#usize
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hi1)] at h
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨InputOuterEq.refl _, id⟩
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hi1)] at h
+      exact display_outer_tables inp n (d, inp') h
+  · rw [ite_eq_right_of_eq_false _ _ (eq_false hi)] at h
+    exact display_outer_tables inp n (d, inp') h
+
+private theorem quotient_prerequisite_outer_tables {inp inp' : parse.Input} {text : Str} {n : U32}
+    (h : quotient.prerequisite inp text = Result.ok (n, inp')) :
+    InputOuterEq inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
+  unfold quotient.prerequisite at h
+  obtain ⟨⟨n0, e⟩, he, h⟩ := bind_eq_ok h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  cases b with
+  | true =>
+    rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
+    obtain ⟨n1, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨InputOuterEq.refl _, fun hnt => env_name_tables hnt he⟩
+  | false =>
+    rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨InputOuterEq.refl _, fun hnt => env_name_tables hnt he⟩
+
 private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     InputOuterEq inp' inp ∧ (NameTablesOK inp.env → NameTablesOK inp'.env) := by
@@ -5611,36 +5543,57 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                 cases Sum.inr.inj (Result.ok_injective hs); exact ⟨e, rfl⟩
       obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
     | inl expected =>
+      obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨input1, display⟩, hdisp, h⟩ := bind_eq_ok h
+      have hDispOT : InputOuterEq input1 inp ∧ (NameTablesOK inp.env → NameTablesOK input1.env) := by
+        cases bRoot with
+        | false =>
+          rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hdisp
+          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
+          exact ⟨InputOuterEq.refl _, id⟩
+        | true =>
+          rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hdisp
+          obtain ⟨⟨d1, inp2⟩, hdn, hdisp⟩ := bind_eq_ok hdisp
+          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
+          exact display_name_outer_tables hdn
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨b1, _, h⟩ := bind_eq_ok h
-      split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-      · obtain ⟨b2, _, h⟩ := bind_eq_ok h
+      obtain ⟨b2, _, h⟩ := bind_eq_ok h
+      cases b2 with
+      | true =>
+        rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+      | false =>
+        rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
+        obtain ⟨b3, _, h⟩ := bind_eq_ok h
         obtain ⟨count, _, h⟩ := bind_eq_ok h
-        dsimp only at h
-        split at h
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, e⟩, he, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, e1⟩, he1, h⟩ := bind_eq_ok h
+        by_cases hlenc : (alloc.vec.Vec.len d.params != count) = true
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true hlenc)] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+        · rw [ite_eq_right_of_eq_false _ _ (eq_false hlenc)] at h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, input2⟩, hpr1, h⟩ := bind_eq_ok h
+          obtain ⟨hPr1O, hPr1NT⟩ := quotient_prerequisite_outer_tables hpr1
+          obtain ⟨⟨_, input3⟩, hpr2, h⟩ := bind_eq_ok h
+          obtain ⟨hPr2O, hPr2NT⟩ := quotient_prerequisite_outer_tables hpr2
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨s2, hs2, h2⟩ := bind_eq_ok h
+          clear h
           cases s2 with
           | inr p =>
-            have hp := (Prod.mk.inj (Result.ok_injective h)).1
+            have hp := (Prod.mk.inj (Result.ok_injective h2)).1
             have hErr : ∃ e0, p.1 = .Err e0 := by
               split at hs2
               · obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
                 cases r1 with
                 | Err e0 => cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
                 | Ok val =>
-                  obtain ⟨⟨d1, b4⟩, _, hs2⟩ := bind_eq_ok hs2
-                  change (if b4 = true then _ else _) = _ at hs2
+                  obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
+                  change (if b5 = true then _ else _) = _ at hs2
                   split at hs2
                   · split at hs2
                     · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
@@ -5653,15 +5606,15 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                     cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
               · cases Result.ok_injective hs2
             obtain ⟨_, he0⟩ := hErr; rw [he0] at hp; cases hp
-          | inl e2 =>
-            have he2 : e2 = e1 := by
+          | inl input4 =>
+            have h4Eq : input4 = input3 := by
               split at hs2
               · obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
                 cases r1 with
                 | Err _ => cases Result.ok_injective hs2
                 | Ok val =>
-                  obtain ⟨⟨d1, b4⟩, _, hs2⟩ := bind_eq_ok hs2
-                  change (if b4 = true then _ else _) = _ at hs2
+                  obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
+                  change (if b5 = true then _ else _) = _ at hs2
                   split at hs2
                   · split at hs2
                     · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
@@ -5670,7 +5623,8 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                       · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
                   · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
               · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            subst input4
+            obtain ⟨_, _, h⟩ := bind_eq_ok h2
             obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
             cases s3 with
             | inr p =>
@@ -5681,8 +5635,8 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                   cases r1 with
                   | Err e0 => cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
                   | Ok val =>
-                    obtain ⟨⟨d1, b5⟩, _, hs3⟩ := bind_eq_ok hs3
-                    change (if b5 = true then _ else _) = _ at hs3
+                    obtain ⟨⟨d1, b6⟩, _, hs3⟩ := bind_eq_ok hs3
+                    change (if b6 = true then _ else _) = _ at hs3
                     split at hs3
                     · split at hs3
                       · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
@@ -5696,7 +5650,8 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                 · cases Result.ok_injective hs3
               obtain ⟨_, he0⟩ := hErr; rw [he0] at hp; cases hp
             | inl _ =>
-              obtain ⟨⟨_, e3⟩, he3, h⟩ := bind_eq_ok h
+              obtain ⟨⟨_, input5⟩, hpr3, h⟩ := bind_eq_ok h
+              obtain ⟨hPr3O, hPr3NT⟩ := quotient_prerequisite_outer_tables hpr3
               obtain ⟨r1, _, h⟩ := bind_eq_ok h
               cases r1 with
               | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -5707,7 +5662,7 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                 | Ok val =>
                   simp only [] at h
                   cases hvk : val.kind with
-                  | Inductive i3 i4 ctors _ _ _ _ _ _ =>
+                  | Inductive i3 i4 ctors _ _ nst all _ _ =>
                     rw [hvk] at h; dsimp only at h
                     cases hi3 : i3.val with
                     | zero =>
@@ -5736,49 +5691,89 @@ private theorem quotient_declare_outer_tables {inp inp' : parse.Input} {d : env.
                               cases (Prod.mk.inj (Result.ok_injective h)).1
                             | zero =>
                               rw [hi4] at h
-                              change (if _ then _ else _) = _ at h
-                              split at h
-                              · obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                              · split at h
-                                · obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                · obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                  obtain ⟨r3, _, h⟩ := bind_eq_ok h
-                                  cases r3 with
-                                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                  | Ok _ =>
-                                    obtain ⟨r4, _, h⟩ := bind_eq_ok h
-                                    cases r4 with
-                                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                    | Ok _ =>
+                              obtain ⟨_, _, h⟩ := bind_eq_ok h
+                              obtain ⟨b6All, _, h⟩ := bind_eq_ok h
+                              cases b6All with
+                              | true =>
+                                rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
+                                obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                              | false =>
+                                rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
+                                by_cases hnst0 : (nst != 0#usize) = true
+                                · rw [ite_eq_left_of_eq_true _ _ (eq_true hnst0)] at h
+                                  obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                · rw [ite_eq_right_of_eq_false _ _ (eq_false hnst0)] at h
+                                  by_cases hplen : (alloc.vec.Vec.len val.params != 1#usize) = true
+                                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hplen)] at h
+                                    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hplen)] at h
+                                    by_cases hclen : (alloc.vec.Vec.len ctors != 1#usize) = true
+                                    · rw [ite_eq_left_of_eq_true _ _ (eq_true hclen)] at h
+                                      obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                    · rw [ite_eq_right_of_eq_false _ _ (eq_false hclen)] at h
                                       obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨⟨r5, _⟩, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                      cases r5 with
+                                      obtain ⟨r3, _, h⟩ := bind_eq_ok h
+                                      cases r3 with
                                       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                                       | Ok _ =>
-                                        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                        obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                        obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                        obtain ⟨⟨r6, _⟩, _, h⟩ := bind_eq_ok h
-                                        obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                        cases r6 with
+                                        obtain ⟨r4, _, h⟩ := bind_eq_ok h
+                                        cases r4 with
                                         | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                                         | Ok _ =>
-                                          obtain ⟨⟨r7, _⟩, _, h⟩ := bind_eq_ok h
-                                          cases r7 with
-                                          | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                          | Ok _ =>
-                                            obtain ⟨⟨r8, e4⟩, hins, h⟩ := bind_eq_ok h
-                                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                            refine ⟨InputOuterEq.refl _, fun hnt => ?_⟩
-                                            rw [he2] at he3
-                                            exact hInsNT hins (env_name_tables (env_name_tables (env_name_tables hnt he) he1) he3)
+                                          obtain ⟨⟨d1Eq, b7Eq⟩, _, h⟩ := bind_eq_ok h
+                                          change (if b7Eq = true then _ else _) = _ at h
+                                          cases b7Eq with
+                                          | false =>
+                                            rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
+                                            obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                          | true =>
+                                            rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
+                                            by_cases hvu : val.unsafe_ = true
+                                            · rw [ite_eq_left_of_eq_true _ _ (eq_true hvu)] at h
+                                              obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                            · rw [ite_eq_right_of_eq_false _ _ (eq_false hvu)] at h
+                                              by_cases hvp : val.partial = true
+                                              · rw [ite_eq_left_of_eq_true _ _ (eq_true hvp)] at h
+                                                obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                              · rw [ite_eq_right_of_eq_false _ _ (eq_false hvp)] at h
+                                                by_cases hdu : d1Eq.unsafe_ = true
+                                                · rw [ite_eq_left_of_eq_true _ _ (eq_true hdu)] at h
+                                                  obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                                · rw [ite_eq_right_of_eq_false _ _ (eq_false hdu)] at h
+                                                  by_cases hdp : d1Eq.partial = true
+                                                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hdp)] at h
+                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
+                                                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hdp)] at h
+                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨⟨r5, _⟩, _, h⟩ := bind_eq_ok h
+                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                    cases r5 with
+                                                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                                                    | Ok _ =>
+                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
+                                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
+                                                      obtain ⟨⟨r6, _⟩, _, h⟩ := bind_eq_ok h
+                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+                                                      cases r6 with
+                                                      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                                                      | Ok _ =>
+                                                        obtain ⟨⟨r7, _⟩, _, h⟩ := bind_eq_ok h
+                                                        cases r7 with
+                                                        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                                                        | Ok _ =>
+                                                          obtain ⟨⟨r8, e4⟩, hins, h⟩ := bind_eq_ok h
+                                                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                                                          have hOut : InputOuterEq input5 inp :=
+                                                            hPr3O.trans (hPr2O.trans (hPr1O.trans hDispOT.1))
+                                                          refine ⟨hOut, fun hnt => ?_⟩
+                                                          exact hInsNT hins (hPr3NT (hPr2NT (hPr1NT (hDispOT.2 hnt))))
                   | _ =>
                     rw [hvk] at h; dsimp only at h
                     obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -6941,6 +6936,24 @@ private theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declarati
       obtain ⟨⟨names, types⟩, _, h⟩ := bind_eq_ok h
       obtain ⟨it, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨b, _⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      cases s1 with
+      | inr p =>
+        have hp := (Prod.mk.inj (Result.ok_injective h)).1
+        have hErr : ∃ e, p.1 = .Err e := by
+          cases bRoot with
+          | false =>
+            rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs1
+            cases Result.ok_injective hs1
+          | true =>
+            rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hs1
+            obtain ⟨r0, _, hs1⟩ := bind_eq_ok hs1
+            cases r0 with
+            | Ok _ => cases Result.ok_injective hs1
+            | Err e => cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨e, rfl⟩
+        obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
+      | inl _ =>
       obtain ⟨r1, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨res, c⟩, hand, h⟩ := bind_eq_ok h
       obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
@@ -7237,6 +7250,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
     (hE : EnvOK inp.t inp.env inp.context rows)
     (hlive : inp.context.live = false)
     (hNoMod : inp.views.current = none)
+    (hroot : inp.root = false)
     (hFresh : declaration.identical.Input.identical_redeclaration inp (.Quotient sig kind) = Result.ok (.Ok false))
     (h : declaration.Input.declare inp (.Quotient sig kind) = Result.ok (.Ok (), inp')) :
     ∃ (kindStr : Str) (s : String) (decl : env.Decl) (inp1 : parse.Input)
@@ -7356,7 +7370,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       hQ, hMk, hEq, hName, hPLen, hU, hV, hTy, hDq, hDm, hEqInd,
       huns, hpart, hE1, hnone, hN3, hNM3, hDK3, hNG3, hNK3, hE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
       hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL, hPost⟩ :=
-      quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hqd
+      quotient_declare_metalean_sound hok hlw hinst hELive hdk hStrOk hroot hqd
     have hCtxEq : inp'.context = inp.context := hctx.trans hO.2.2.2.2.2.2.2.1
     have hExtNames : ArenaExtends inp.env.names inp'.env.names := by
       rw [hevEq, hN3]; exact (hNK3 hE.namesWF).2
@@ -7944,7 +7958,7 @@ def M1Target.init (K₀ : U32 → Prop) : M1Target where
 
 /-- **Genuine M1 Input-to-Metalean Coupling (`B4` + settled coverage closed):**
 pins `inp` directly to its OWN dead context `inp.context` (no existential `ctx`), carries all
-physical kernel invariants (`StoreOK`, `LevelArenaWF`, `InstOK`, `meta.free = 0`, `NameTablesOK`,
+physical kernel invariants (`StoreOK`, `LevelArenaWF`, `InstOK`, `NameTablesOK`,
 `EnvOK inp.t inp.env inp.context rows`, `KnownOK`, `views.current = none`, empty `views.local`,
 `transaction_failed = false`, `pending_batch = none`, `StorePoolEntryOK` on `inp.stores`, fresh
 `StoreInv` on `inp.checks`, queued-job invariants with generation uniqueness), AND guarantees
@@ -7955,7 +7969,6 @@ def M1InputCoupled (inp : parse.Input) (T : M1Target) : Prop :=
     StoreOK inp.t.u.levels inp.t.scope ∧
     LevelArenaWF inp.t.u.levels ∧
     InstOK inp.t ∧
-    (∀ k m, arenaCell inp.t.scope.«meta» k = some m → m.free.val = 0) ∧
     NameTablesOK inp.env ∧
     EnvOK inp.t inp.env inp.context rows ∧
     inp.context.live = false ∧
@@ -7989,7 +8002,7 @@ theorem M1InputCoupled.settled_coverage {inp : parse.Input} {T : M1Target}
     (hGet : env.Environment.get inp.env n = Result.ok (.Ok d))
     (hUns : d.unsafe_ = false) (hPart : d.«partial» = false) :
     ∃ occ, T.B.resolve n = some occ := by
-  obtain ⟨rows, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _, _, _, hCov⟩ := hC
+  obtain ⟨rows, _, _, _, _, hE, _, _, _, _, _, _, _, _, _, _, _, hCov⟩ := hC
   have hrow : rows n = some d := (env_get_rows hE.table n d).mp hGet
   rcases hCov n d hrow hUns hPart with hRes | ⟨job, hmem, _⟩
   · exact hRes
@@ -9109,7 +9122,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
   | node {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32} {raw : RawTerm} {T : M1Target}
       (hF : NativeAuthorizedFrame)
       (hraw : RawOfNode (arenaCell inp.t.scope.nodes) nd raw)
-      (hfree0 : raw.freeBound = 0)
       (hRust : parse.Input.node inp nd = Result.ok (idx, inp')) :
       M1EntryStep (inp, T) (inp', T)
   | declareIdentical {inp inp' : parse.Input} {d : declaration.Declaration} {T : M1Target}
@@ -9229,30 +9241,14 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               (staticWorld inp.t inp.env job.context job.context.known).known.nat_succ s)) ∧
         PinD2StringFallback (staticWorld inp.t inp.env job.context job.context.known) ∧
         GenKnownMatch (staticWorld inp.t inp.env job.context job.context.known) (gOf job.context))
-      (hNoDiag : ∀ (pbEnv : env.Environment) (t0 : term.Terms) (store1 : nbe.Store)
-        (job : parse.Job) (en0 : nbe.Engine),
-        job ∈ inp.jobs.val →
-        pbEnv.decls = inp.env.decls → pbEnv.name_map = inp.env.name_map →
-        (∀ k, arenaCell pbEnv.names k = arenaCell inp.env.names k) →
-        (∀ k, arenaCell pbEnv.name_keys k = arenaCell inp.env.name_keys k) →
-        StoreOK t0.u.levels t0.scope → LevelArenaWF t0.u.levels → InstOK t0 →
-        (∀ k, arenaCell t0.scope.nodes k = arenaCell inp.t.scope.nodes k) →
-        (∀ k, arenaCell t0.scope.«meta» k = arenaCell inp.t.scope.«meta» k) →
-        (∀ k, arenaCell t0.u.levels k = arenaCell inp.t.u.levels k) →
-        (∃ rows, EnvOK inp.t inp.env inp.context rows ∧ EnvOK t0 pbEnv job.context rows) →
-        store1.generation = some job.context.generation →
-        (∃ G, StoreInv (staticWorld t0 pbEnv job.context job.context.known) G store1 pbEnv ∧
-          ∀ lid, G.locals store1.context.val lid = none) →
-        DeclEngine t0 pbEnv job.context store1 job.decl job.limits en0 →
-        ¬ DiagnosticFallback en0 job.decl job.value job.«theorem»)
       (hRust : parse.Input.flush inp = Result.ok (.Ok (), inp'))
       (admit : FlushBatchAdmit inp' gOf inp.jobs.val T₀ T₁) :
       M1EntryStep (inp, T₀) (inp', T₁)
   | declareQuotType {inp inp' : parse.Input} {sig : declaration.Signature}
       {T₀ : M1Target}
+      (hroot : inp.root = false)
       (hFresh : declaration.identical.Input.identical_redeclaration inp (.Quotient sig .«Type») = Result.ok (.Ok false))
       (hRust : declaration.Input.declare inp (.Quotient sig .«Type») = Result.ok (.Ok (), inp'))
-      (hMetaOut : ∀ k m, arenaCell inp'.t.scope.«meta» k = some m → m.free.val = 0)
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
         ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
@@ -9384,9 +9380,9 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         (inp', ⟨g₁, K₁, _, T₀.E.snoc (.quot ηeq), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩)
   | declareQuotMember {inp inp' : parse.Input} {sig : declaration.Signature}
       {kind : declaration.QuotientKind} {T₀ : M1Target}
+      (hroot : inp.root = false)
       (hFresh : declaration.identical.Input.identical_redeclaration inp (.Quotient sig kind) = Result.ok (.Ok false))
       (hRust : declaration.Input.declare inp (.Quotient sig kind) = Result.ok (.Ok (), inp'))
-      (hMetaOut : ∀ k m, arenaCell inp'.t.scope.«meta» k = some m → m.free.val = 0)
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
         ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
@@ -9536,7 +9532,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           cb.signature.params.val = []))
       (hFresh : declaration.identical.Input.identical_redeclaration inp (.Inductive block) = Result.ok (.Ok false))
       (hRust : declaration.Input.declare inp (.Inductive block) = Result.ok (.Ok (), inp'))
-      (hMetaOut : ∀ k m, arenaCell inp'.t.scope.«meta» k = some m → m.free.val = 0)
       (hStoreAuth : ∀ s ∈ inp.stores.val, s.generation ≠ none →
         ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
         ∀ m, native.authorized inp.t inp.env ctx m = Result.ok true →
@@ -9997,7 +9992,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           T.g T.K (T.toLogicalWorld inp' hE₀) ∧
         M1InputCoupled inp' T := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨hinp', hDK, hNG, hNK, hNC, hxNm, hnt', hE', _⟩ := input_str_name_sound hnt hE hRust
       have htEq : inp'.t = inp.t := by rw [hinp']
@@ -10075,7 +10070,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           (by rw [hinp']) (by rw [hinp']) (Or.inl hctxEq) (fun j hj => Or.inl (by rw [hinp'] at hj; exact hj))
           hStoreAuth hStores
         refine ⟨rows, by rw [htEq]; exact hok, by rw [htEq]; exact hlw, by rw [htEq]; exact hinst,
-          by rw [htEq]; exact hmeta0, hnt', hE'ctx, by rw [hctxEq]; exact hlive,
+          hnt', hE'ctx, by rw [hctxEq]; exact hlive,
           by rw [hinp']; exact hgenLe, hknOK', by rw [hinp']; exact hvwCur,
           by rw [hinp']; exact hvwLoc, by rw [hinp']; exact htf, by rw [hinp']; exact hNoPb,
           hStores', by rw [hinp']; exact hChkInv, ?_, by rw [hinp']; exact hJobsGenUniq,
@@ -10098,7 +10093,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           T.g T.K (T.toLogicalWorld inp' hE₀) ∧
         M1InputCoupled inp' T := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨hinp', hDK, hNG, hNK, hNC, hxNm, hnt', hE', _⟩ := input_num_name_sound hnt hE hRust
       have htEq : inp'.t = inp.t := by rw [hinp']
@@ -10176,7 +10171,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           (by rw [hinp']) (by rw [hinp']) (Or.inl hctxEq) (fun j hj => Or.inl (by rw [hinp'] at hj; exact hj))
           hStoreAuth hStores
         refine ⟨rows, by rw [htEq]; exact hok, by rw [htEq]; exact hlw, by rw [htEq]; exact hinst,
-          by rw [htEq]; exact hmeta0, hnt', hE'ctx, by rw [hctxEq]; exact hlive,
+          hnt', hE'ctx, by rw [hctxEq]; exact hlive,
           by rw [hinp']; exact hgenLe, hknOK', by rw [hinp']; exact hvwCur,
           by rw [hinp']; exact hvwLoc, by rw [hinp']; exact htf, by rw [hinp']; exact hNoPb,
           hStores', by rw [hinp']; exact hChkInv, ?_, by rw [hinp']; exact hJobsGenUniq,
@@ -10199,7 +10194,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           T.g T.K (T.toLogicalWorld inp' hE₀) ∧
         M1InputCoupled inp' T := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨hinp', ht', hok', hlw', hinst', hxL, _, hE'⟩ := input_level_sound hok hlw hinst hE hRust
       have hevEq : inp'.env = inp.env := by rw [hinp']
@@ -10235,7 +10230,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             by rw [hevEq]; exact hckn, hcE',
             by rw [hevEq]; exact hcinv.mono_world (by rw [hevEq] at hWE; exact hWE), hcloc⟩
       have hC₁ : M1InputCoupled inp' T := by
-        refine ⟨rows, hok', hlw', hinst', by rw [hscEq]; exact hmeta0, by rw [hevEq]; exact hnt,
+        refine ⟨rows, hok', hlw', hinst', by rw [hevEq]; exact hnt,
           hE'ctx, by rw [hctxEq]; exact hlive, by rw [hinp']; exact hgenLe,
           by rw [hevEq, hctxEq]; exact hknOK, by rw [hinp']; exact hvwCur,
           by rw [hinp']; exact hvwLoc, by rw [hinp']; exact htf, by rw [hinp']; exact hNoPb,
@@ -10249,16 +10244,15 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           by rw [hevEq]; exact h8.grow hxN hlw.mem hlw'.mem hxL⟩
       exact ⟨by simpa [M1Target.toLogicalWorld, hctxEq] using hWBuild.1, hC₁⟩
     exact ⟨hE₀, ⟨⟨⟨.refl, Category.comp_id _, fun _ => hAll.1⟩, hAll.2, .refl⟩⟩⟩
-  | @node inp inp' nd idx raw T hF hraw hfree0 hRust =>
+  | @node inp inp' nd idx raw T hF hraw hRust =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hAll :
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           T.g T.K (T.toLogicalWorld inp' hE₀) ∧
         M1InputCoupled inp' T := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨hinp', ht', hok', hlw', hinst', hxN, _, _, hE'⟩ := input_node_sound hok hlw hinst hE hraw hRust
-      have hmeta0' := input_node_meta_free_zero hok hlw hinst hE hmeta0 hraw hfree0 hRust
       have hevEq : inp'.env = inp.env := by rw [hinp']
       have hctxEq : inp'.context = inp.context := by rw [hinp']
       have huEq : inp'.t.u = inp.t.u := by rw [ht']
@@ -10292,7 +10286,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             by rw [hevEq]; exact hckn, hcE',
             by rw [hevEq]; exact hcinv.mono_world (by rw [hevEq] at hWE; exact hWE), hcloc⟩
       have hC₁ : M1InputCoupled inp' T := by
-        refine ⟨rows, hok', hlw', hinst', hmeta0', by rw [hevEq]; exact hnt,
+        refine ⟨rows, hok', hlw', hinst', by rw [hevEq]; exact hnt,
           hE'ctx, by rw [hctxEq]; exact hlive, by rw [hinp']; exact hgenLe,
           by rw [hevEq, hctxEq]; exact hknOK, by rw [hinp']; exact hvwCur,
           by rw [hinp']; exact hvwLoc, by rw [hinp']; exact htf, by rw [hinp']; exact hNoPb,
@@ -10309,7 +10303,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
   | @declareIdentical inp inp' d T hMapErr1 hIdent hRust =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hEq : inp' = inp := by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, hvwCur, _⟩ := hC₀
+      obtain ⟨_, _, _, _, _, _, _, _, _, hvwCur, _⟩ := hC₀
       obtain ⟨_, _, _, _, hCases⟩ := declare_ok_dispatch hMapErr1 hvwCur hRust
       rcases hCases with ⟨_, rfl⟩ | ⟨hbad, _⟩
       · rfl
@@ -10323,7 +10317,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) ∧
         M1InputCoupled inp' { T with g := g₁ } := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨_, htfOut, _, _, hCases⟩ := declare_ok_dispatch hMapErr1 hvwCur hRust
       rcases hCases with ⟨hid, _⟩ | ⟨_, hArm⟩
@@ -10428,7 +10422,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         have hC₁ : M1InputCoupled inp' { T with g := g₁ } := by
           refine ⟨Function.update rows d0.name (some d1),
             by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
-            by rw [ht']; exact hmeta0, by rw [henv']; exact hntM, hE',
+            by rw [henv']; exact hntM, hE',
             by rw [hctx']; exact hliveM, hGenLe'.2.1, by rw [henv', hctx']; exact hknOKM,
             by rw [hinp'Eq, hvwM]; exact hvwCur, by rw [hinp'Eq, hvwM]; exact hvwLoc,
             htfOut, by rw [hinp'Eq, hpbM]; exact hNoPb, hStores',
@@ -10496,20 +10490,19 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           T.g T.K (T.toLogicalWorld inp' hE₀) ∧
         M1InputCoupled inp' T := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
-      obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst', hmeta0',
+      obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst',
         hcn', _, hcl', _, _, _, _, hcnE', hckE', hnt', hE', hStores', _⟩ :=
         flush_metalean_sound (gOf := fun _ => T.g) hF hFEnv hPool hCatch hArcGetMut hMapErrOk
-          hok hlw hinst hmeta0 hnt hE hNoPb hStores
+          hok hlw hinst hnt hE hNoPb hStores
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
           (fun j hj => by rw [hEmpty] at hj; cases hj)
-          (fun j hj => by rw [hEmpty] at hj; cases hj)
-          (fun _ _ _ j _ hj => by rw [hEmpty] at hj; cases hj) hRust
+          (fun j hj => by rw [hEmpty] at hj; cases hj) hRust
       have hWEq : staticWorld inp'.t inp'.env inp'.context inp'.context.known =
           staticWorld inp.t inp.env inp.context inp.context.known := by
         rw [hctx']
@@ -10529,7 +10522,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         unfold synthetic.resolve at h0 ⊢
         simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
       have hC₁ : M1InputCoupled inp' T := by
-        refine ⟨rows, hok', hlw', hinst', hmeta0', hnt', hE', (by rw [hctx']; exact hlive),
+        refine ⟨rows, hok', hlw', hinst', hnt', hE', (by rw [hctx']; exact hlive),
           (by rw [hctx', hgen']; exact hgenLe), hknOK', (by rw [hvw']; exact hvwCur),
           (by rw [hvw']; exact hvwLoc), htf', hpb', hStores', (by rw [hchk']; exact hChkInv),
           (fun j hj => by rw [hjb'] at hj; cases hj),
@@ -10541,7 +10534,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       exact ⟨hWA1, hC₁⟩
     exact ⟨hE₀, ⟨⟨⟨.refl, Category.comp_id _, fun _ => hAll.1⟩, hAll.2, .refl⟩⟩⟩
   | @flushBatch inp inp' T₀ T₁ hF hFEnv hPool hCatch hArcGetMut hMapErrOk gOf
-      hJobsKindOrName hJobsWorld hNoDiag hRust admit =>
+      hJobsKindOrName hJobsWorld hRust admit =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     have hFlushPrep :
         (staticWorld inp'.t inp'.env inp'.context inp'.context.known =
@@ -10555,21 +10548,18 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         ((∀ n occ, T₀.B.resolve n = some occ → T₁.B.resolve n = some occ) →
           (∀ j ∈ inp.jobs.val, ∃ occ, T₁.B.resolve j.decl.name = some occ) →
           M1InputCoupled inp' T₁) := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
-      obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst', hmeta0',
+      obtain ⟨_, htf', hjb', _, hpb', hvw', _, hctx', hgen', hchk', hok', hlw', hinst',
         hcn', _, hcl', _, _, _, _, hcnE', hckE', hnt', hE', hStores', hJobsSoundIdx⟩ :=
         flush_metalean_sound (gOf := gOf) hF hFEnv hPool hCatch hArcGetMut hMapErrOk
-          hok hlw hinst hmeta0 hnt hE hNoPb hStores
+          hok hlw hinst hnt hE hNoPb hStores
           (fun j hj => (hJobsInv j hj).1)
           hJobsKindOrName
           (fun j hj => ⟨(hJobsInv j hj).2.2.2.1, (hJobsInv j hj).2.2.2.2.1, (hJobsInv j hj).2.2.2.2.2.1⟩)
           (fun j hj => (hJobsInv j hj).2.2.2.2.2.2.1)
           (fun j hj => (hJobsInv j hj).2.2.2.2.2.2.2)
-          hJobsGenUniq hJobsWorld
-          (fun pbEnv t0 st1 job en0 hmem hD hNM hNm hK hok0 hlw0 hinst0 hcn0 hcm0 hcl0 hE0 hgen1 hst1 hen0 =>
-            hNoDiag pbEnv t0 st1 job en0 hmem hD hNM hNm hK hok0 hlw0 hinst0 hcn0 hcm0 hcl0 ⟨rows, hE, hE0⟩ hgen1 hst1 hen0)
-          hRust
+          hJobsGenUniq hJobsWorld hRust
       have hWEq : staticWorld inp'.t inp'.env inp'.context inp'.context.known =
           staticWorld inp.t inp.env inp.context inp.context.known := by
         rw [hctx']
@@ -10604,7 +10594,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         unfold synthetic.resolve at h0 ⊢
         simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
       refine ⟨hWEq, hL₀Eq, hJobsGkm', hJobsSoundMem, fun hResMono hCovBatch => ?_⟩
-      refine ⟨rows, hok', hlw', hinst', hmeta0', hnt', hE', (by rw [hctx']; exact hlive),
+      refine ⟨rows, hok', hlw', hinst', hnt', hE', (by rw [hctx']; exact hlive),
         (by rw [hctx', hgen']; exact hgenLe), hknOK', (by rw [hvw']; exact hvwCur),
         (by rw [hvw']; exact hvwLoc), htf', hpb', hStores', (by rw [hchk']; exact hChkInv),
         (fun j hj => by rw [hjb'] at hj; cases hj),
@@ -10625,7 +10615,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
     let hSt : DeclStreamStep (T₀.toCheckedWorld inp hE₀) (T₁.toCheckedWorld inp' hE₁) :=
       declStreamStep_comp hStPre stBatch
     exact ⟨hE₁, ⟨⟨hSt, hFlushPrep.2.2.2.2 hResMono hCovBatch, forallEnv_comp_local .refl hSuppBatch⟩⟩⟩
-  | @declareQuotType inp inp' sig T₀ hFresh hRust hMetaOut hStoreAuth ηeq hEqBlock
+  | @declareQuotType inp inp' sig T₀ hroot hFresh hRust hStoreAuth ηeq hEqBlock
       hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj
       hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
       hNatStep hHeadTy hPropProj =>
@@ -10636,14 +10626,14 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           g₁ K₁ (T₁.toLogicalWorld inp' hE₁) ∧
         M1InputCoupled inp' T₁ := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨kindStr, s, decl, inp1, quot, mk, eq, u, v, eA, eB, e3, ck6,
         hks, hStrEq, hsig, hdk, hndDecl, _, _, hQ, hMk, hEq, _, _, _, _, _, _, _, _, huns, hpart, hnone,
         hnt', _, _, hN3, _, hDK3, hNG3, hNK3, hCkE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
         hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL,
         _, _, hjb', _, hpb', hst', hvw', _, htf', hctx', hgen', hchkInv', hPost⟩ :=
-        quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+        quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
       obtain ⟨hdName, hdParams, hdTy, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig
       rcases decl with ⟨dName, dParams, dTy, dKind, dUns, dPart, dId⟩
       dsimp only at hdName hdParams hdTy hdk hndDecl huns hpart hnone hPost
@@ -10737,7 +10727,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         unfold synthetic.resolve at h0 ⊢
         simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
       have hC₁ : M1InputCoupled inp' T₁ := by
-        refine ⟨Function.update rows decl.name (some decl), hok', hlw', hinst', hMetaOut, hnt', hE'ctx,
+        refine ⟨Function.update rows decl.name (some decl), hok', hlw', hinst', hnt', hE'ctx,
           by rw [hctx']; exact hlive, by rw [hctx', hgen']; exact hgenLe, hknOK',
           by rw [hvw']; exact hvwCur, by rw [hvw']; exact hvwLoc, htf', by rw [hpb']; exact hNoPb,
           hStores', hchkInv', ?_, by rw [hjb']; exact hJobsGenUniq, ?_⟩
@@ -10765,7 +10755,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             · exact Or.inr ⟨j, by rw [hjb']; exact hj, hjn⟩
       exact ⟨hWA1, hC₁⟩
     exact ⟨hE₁, ⟨⟨⟨.step .refl, rfl, fun _ => hAll.1⟩, hAll.2, .step .refl trivial⟩⟩⟩
-  | @declareQuotMember inp inp' sig kind T₀ hFresh hRust hMetaOut hStoreAuth η rcNew hqRole hrcKind
+  | @declareQuotMember inp inp' sig kind T₀ hroot hFresh hRust hStoreAuth η rcNew hqRole hrcKind
       hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj
       hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
       hNatStep hHeadTy =>
@@ -10775,14 +10765,14 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
           g₁ K₁ (T₁.toLogicalWorld inp' hE₀) ∧
         M1InputCoupled inp' T₁ := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       obtain ⟨kindStr, s, decl, inp1, quot, mk, eq, u, v, eA, eB, e3, ck6,
         hks, hStrEq, hsig, hdk, hndDecl, _, _, hQ, hMk, hEq, _, _, _, _, _, _, _, _, huns, hpart, hnone,
         hnt', _, _, hN3, _, hDK3, hNG3, hNK3, hCkE3, hKn3, hKnNew3, hCkEnv, hCkCtx,
         hCkSt, hCkLv, hCkNo, hCkMe, hCkLoc, hExN, hExL,
         _, _, hjb', _, hpb', hst', hvw', _, htf', hctx', hgen', hchkInv', hPost⟩ :=
-        quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+        quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
       obtain ⟨hdName, hdParams, hdTy, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig
       rcases decl with ⟨dName, dParams, dTy, dKind, dUns, dPart, dId⟩
       dsimp only at hdName hdParams hdTy hdk hndDecl huns hpart hnone hPost
@@ -10899,7 +10889,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         unfold synthetic.resolve at h0 ⊢
         simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
       have hC₁ : M1InputCoupled inp' T₁ := by
-        refine ⟨Function.update rows decl.name (some decl), hok', hlw', hinst', hMetaOut, hnt', hE'ctx,
+        refine ⟨Function.update rows decl.name (some decl), hok', hlw', hinst', hnt', hE'ctx,
           by rw [hctx']; exact hlive, by rw [hctx', hgen']; exact hgenLe, hknOK',
           by rw [hvw']; exact hvwCur, by rw [hvw']; exact hvwLoc, htf', by rw [hpb']; exact hNoPb,
           hStores', hchkInv', ?_, by rw [hjb']; exact hJobsGenUniq, ?_⟩
@@ -10929,7 +10919,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
     exact ⟨hE₀, ⟨⟨⟨.refl, Category.comp_id _, fun _ => hAll.1⟩, hAll.2, .refl⟩⟩⟩
   | @declareInductive inp inp' block T₀ knLive0 knLive1
       hF hNP hRA hbv hEH hauth hccr hNR hKI hKOut hpinA hSafeBlock hStrBlock hFresh hRust
-      hMetaOut hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
+      hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
       hLiveBridge0 hLiveBridge1 hIndAdmit =>
     dsimp only at hE₀ hC₀ hWA₀ ⊢
     let T₁ : M1Target := ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
@@ -10940,7 +10930,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             g₁ K₁ (T₁.toLogicalWorld inp' hE₁)) ∧
         M1InputCoupled inp' T₁ ∧
         Metalean.StepOK Entry.SetSupported T₀.E (.inductive I) := by
-      obtain ⟨rows, hok, hlw, hinst, hmeta0, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+      obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
         htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
       have hWALive0 : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0)
           gLive0 KLive0 (T₀.toLogicalWorld inp hE₀) :=
@@ -11057,7 +11047,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         simp only [hlive, Bool.false_eq_true, ↓reduceIte] at h0 ⊢; exact h0
       have hC₁ : M1InputCoupled inp' T₁ := by
         refine ⟨_, by rw [htEq]; exact hok1, by rw [htEq]; exact hlw1, by rw [htEq]; exact hinst1,
-          hMetaOut, by rw [hevEq]; exact hnt1, hE'ctx, by rw [hctx']; exact hlive,
+          by rw [hevEq]; exact hnt1, hE'ctx, by rw [hctx']; exact hlive,
           by rw [hctx', hgen']; exact hgenLe, hknOK', by rw [hvw']; exact hvwCur,
           by rw [hvw']; exact hvwLoc, htf', by rw [hpb']; exact hNoPb,
           hStores', hchkInv', ?_, by rw [hjb']; exact hJobsGenUniq, ?_⟩
@@ -11145,10 +11135,10 @@ private theorem input_new_coupled_init
   have hkn0 : nbe.Known.new inp₀.env inp₀.context = Result.ok inp₀.context.known := by
     unfold nbe.Known.new synthetic.known
     simp only [hlive0, Bool.false_eq_true, ↓reduceIte]
-  obtain ⟨hjb, _, hpb, hst, htf, _, hvwC, hvwL, hlive, hgen0, hcgen0, hok, hlw, hinst, hmeta0,
+  obtain ⟨hjb, _, hpb, hst, htf, _, hvwC, hvwL, hlive, hgen0, hcgen0, hok, hlw, hinst, _,
     hECtx, _, hknOK, hnt, hchk, hWA, hnd0, hlv0, _⟩ := input_new_entry_sound (K := K₀) hnew hkn0
   have hC₀ : M1InputCoupled inp₀ (M1Target.init K₀) := by
-    refine ⟨fun _ => none, hok, hlw, hinst, hmeta0, hnt, hECtx, hlive,
+    refine ⟨fun _ => none, hok, hlw, hinst, hnt, hECtx, hlive,
       (by rw [hgen0, hcgen0]), hknOK, hvwC, hvwL, htf, hpb,
       (fun s hs => by rw [hst] at hs; cases hs), hchk,
       (fun j hj => by rw [hjb] at hj; cases hj),
@@ -11341,23 +11331,7 @@ theorem m1_chain_new_level_node_declare_flush
     (hflush : parse.Input.flush inp₆ = Result.ok (.Ok (), inp₇))
     (hAuthStr : ∀ m, (staticWorld inp₁.t inp₁.env inp₁.context inp₁.context.known).authorized m =
       (staticWorld inp₀.t inp₀.env inp₀.context inp₀.context.known).authorized m)
-    (hNoAuth6 : ∀ m, ¬ (staticWorld inp₆.t inp₆.env inp₆.context inp₆.context.known).authorized m)
-    (hNoDiag : ∀ (pbEnv : env.Environment) (t0 : term.Terms) (store1 : nbe.Store)
-      (job : parse.Job) (en0 : nbe.Engine),
-      job ∈ inp₆.jobs.val →
-      pbEnv.decls = inp₆.env.decls → pbEnv.name_map = inp₆.env.name_map →
-      (∀ k, arenaCell pbEnv.names k = arenaCell inp₆.env.names k) →
-      (∀ k, arenaCell pbEnv.name_keys k = arenaCell inp₆.env.name_keys k) →
-      StoreOK t0.u.levels t0.scope → LevelArenaWF t0.u.levels → InstOK t0 →
-      (∀ k, arenaCell t0.scope.nodes k = arenaCell inp₆.t.scope.nodes k) →
-      (∀ k, arenaCell t0.scope.«meta» k = arenaCell inp₆.t.scope.«meta» k) →
-      (∀ k, arenaCell t0.u.levels k = arenaCell inp₆.t.u.levels k) →
-      (∃ rows, EnvOK inp₆.t inp₆.env inp₆.context rows ∧ EnvOK t0 pbEnv job.context rows) →
-      store1.generation = some job.context.generation →
-      (∃ G, StoreInv (staticWorld t0 pbEnv job.context job.context.known) G store1 pbEnv ∧
-        ∀ lid, G.locals store1.context.val lid = none) →
-      DeclEngine t0 pbEnv job.context store1 job.decl job.limits en0 →
-      ¬ DiagnosticFallback en0 job.decl job.value job.«theorem») :
+    (hNoAuth6 : ∀ m, ¬ (staticWorld inp₆.t inp₆.env inp₆.context inp₆.context.known).authorized m) :
     ∃ (T₇ : M1Target) (hE₇ : EnvWF T₇.E),
       M1InputCoupled inp₇ T₇ ∧
       WorldAgreesC (staticWorld inp₇.t inp₇.env inp₇.context inp₇.context.known)
@@ -11373,7 +11347,7 @@ theorem m1_chain_new_level_node_declare_flush
   -- Step 1: `str_name`
   have hStores0Empty : inp₀.stores.val = [] := by
     have hkn : nbe.Known.new inp₀.env inp₀.context = Result.ok inp₀.context.known := by
-      obtain ⟨_, _, _, _, _, _, _, hlive0, _⟩ := hC₀
+      obtain ⟨_, _, _, _, _, _, hlive0, _⟩ := hC₀
       unfold nbe.Known.new synthetic.known; simp only [hlive0, Bool.false_eq_true, ↓reduceIte]
     exact (input_new_entry_sound (K := fun _ => False) hnew hkn).2.2.2.1
   let s1 : M1EntryStep (inp₀, T₀) (inp₁, T₀) :=
@@ -11384,16 +11358,16 @@ theorem m1_chain_new_level_node_declare_flush
   let s3 : M1EntryStep (inp₂, T₀) (inp₃, T₀) := .level hF hlev1
   -- Step 4: `node (.Sort u0)`
   let s4 : M1EntryStep (inp₃, T₀) (inp₄, T₀) :=
-    .node hF (nd := .«Sort» u0) (raw := .sort u0) rfl rfl hndVal
+    .node hF (nd := .«Sort» u0) (raw := .sort u0) rfl hndVal
   -- Step 5: `node (.Sort u1)`
   let s5 : M1EntryStep (inp₄, T₀) (inp₅, T₀) :=
-    .node hF (nd := .«Sort» u1) (raw := .sort u1) rfl rfl hndTy
+    .node hF (nd := .«Sort» u1) (raw := .sort u1) rfl hndTy
   -- Track concrete state across Steps 1–5 so Steps 6–7 discharge all obligations without effort:
   have htr5 : M1EntryTrace (inp₀, T₀) (inp₅, T₀) :=
     .snoc (.snoc (.snoc (.snoc (.snoc (.nil _) s1) s2) s3) s4) s5
   obtain ⟨hE₅, hC₅, hWA₅, _⟩ := m1_entry_stream_sound hnew htr5
   -- Track framing across steps 1–5:
-  have ⟨rows0, hok0, hlw0, hinst0, _, hnt0, hE0, hlive0, _⟩ := hC₀
+  have ⟨rows0, hok0, hlw0, hinst0, hnt0, hE0, hlive0, _⟩ := hC₀
   have hRows0None : ∀ n, rows0 n = none := by
     have hkn : nbe.Known.new inp₀.env inp₀.context = Result.ok inp₀.context.known := by
       unfold nbe.Known.new synthetic.known; simp only [hlive0, Bool.false_eq_true, ↓reduceIte]
@@ -11447,7 +11421,8 @@ theorem m1_chain_new_level_node_declare_flush
   have hNoSub5 : inp₅.defer_submit = true ∨ inp₅.jobs.val.length + 1 < parse.BATCH.val := by
     right; rw [hJobs5Empty]; simp only [List.length_nil, Nat.zero_add]; unfold parse.BATCH; decide
   -- Track the single queued job in `inp₆.jobs.val` AND derive `hKnown6` + `hPin6` directly from `hdecl`!
-  obtain ⟨_, _, _, _, hCases6⟩ := declare_ok_dispatch hMapErr1 hC₅.choose_spec.2.2.2.2.2.2.2.2.2.1 hdecl
+  obtain ⟨_, _, _, _, _, _, hlive5C, _, hknOK5C, hvwCur5C, hvwLoc5C, _⟩ := hC₅
+  obtain ⟨_, _, _, _, hCases6⟩ := declare_ok_dispatch hMapErr1 hvwCur5C hdecl
   have hJob6 : ∃ (d1 : env.Decl) (lim : limits.Limits),
       d1.name = nm ∧ d1.params.val = [] ∧ d1.ty = tyIdx ∧ d1.kind = .Definition valIdx hints ∧
       d1.unsafe_ = false ∧ d1.«partial» = false ∧
@@ -11462,8 +11437,7 @@ theorem m1_chain_new_level_node_declare_flush
       have hnt5 : NameTablesOK inp₅.env := by rw [hinp5, hinp4, hinp3, hinp2]; exact hnt1
       obtain ⟨_, _, _, d1, inpMid, lim, hd1n, hd1p, hd1ty, hd1k, hd1u, hd1pt,
         htM, _, _, _, _, _, _, _, hdefM, _, henNM, _, _, _, _, hgenStepM, hknOKM, _, hEM, hjbM, hNoAuto⟩ :=
-        input_install_safe_ok hok5 hnt5 hE5' hC₅.choose_spec.2.2.2.2.2.2.1
-          hC₅.choose_spec.2.2.2.2.2.2.2.2.1 hC₅.choose_spec.2.2.2.2.2.2.2.2.2.2.1
+        input_install_safe_ok hok5 hnt5 hE5' hlive5C hknOK5C hvwLoc5C
           ⟨hd0u, hd0pt⟩ (.inr (.inl ⟨valIdx, hints, hd0k, rfl⟩))
           (arenaCell_some_lt hE5'.namesWF hd0nm) hinst0
       have hinp6Eq : inp₆ = { inpMid with count := inp₆.count } := by
@@ -11552,42 +11526,31 @@ theorem m1_chain_new_level_node_declare_flush
       support_mono := fun _ _ h => by cases h
       indDecor_mono := fun _ _ h => by cases h }
   -- Pull cell facts forward to `inp₇`:
-  have hFlushMeta := flush_metalean_sound (gOf := fun _ => emptyGen) hF hFEnv hPool hCatch hArcGetMut hMapErrOk
-    hC₆.choose_spec.1 hC₆.choose_spec.2.1 hC₆.choose_spec.2.2.1 hC₆.choose_spec.2.2.2.1
-    hC₆.choose_spec.2.2.2.2.1 hC₆.choose_spec.2.2.2.2.2.1 hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.1
-    hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    (fun j hj => (hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j hj).1)
-    (fun j hj => by rw [hjb6, List.mem_singleton] at hj; subst hj; exact .inl ⟨valIdx, hints, hd1k⟩)
-    (fun j hj => ⟨(hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j hj).2.2.2.1,
-      (hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j hj).2.2.2.2.1,
-      (hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j hj).2.2.2.2.2.1⟩)
-    (fun j hj => (hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j hj).2.2.2.2.2.2.1)
-    (fun j hj => (hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 j hj).2.2.2.2.2.2.2)
-    hC₆.choose_spec.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    (fun j hj => by
-      rw [hjb6, List.mem_singleton] at hj; subst hj
-      exact ⟨fun m hm => (hNoAuth6 m hm).elim, hPin6, hKnown6⟩)
-    (fun pbEnv t0 st1 job en0 hmem hD hNM hNm hK hok0 hlw0 hinst0 hcn0 hcm0 hcl0 hE0 hgen1 hst1 hen0 =>
-      hNoDiag pbEnv t0 st1 job en0 hmem hD hNM hNm hK hok0 hlw0 hinst0 hcn0 hcm0 hcl0
-        ⟨_, hC₆.choose_spec.2.2.2.2.2.1, hE0⟩ hgen1 hst1 hen0)
-    hflush
-  have hcn76 := hFlushMeta.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hcl76 := hFlushMeta.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hcnE76 := hFlushMeta.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hckE76 := hFlushMeta.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  have hCtx76 := hFlushMeta.2.2.2.2.2.2.2.1
+  obtain ⟨rows6, hok6, hlw6, hinst6, hnt6, hE6C, hlive6C, _, _, _, _, _, hNoPb6, hStores6, _, hJobsInv6, hJobsGenUniq6, _⟩ := hC₆
+  obtain ⟨_, _, hjb7Empty, _, _, _, _, hCtx76, _, _, _, _, _,
+    hcn76, _, hcl76, _, _, _, _, hcnE76, hckE76, _, hE6', _, _⟩ :=
+    flush_metalean_sound (gOf := fun _ => emptyGen) hF hFEnv hPool hCatch hArcGetMut hMapErrOk
+      hok6 hlw6 hinst6 hnt6 hE6C hNoPb6 hStores6
+      (fun j hj => (hJobsInv6 j hj).1)
+      (fun j hj => by rw [hjb6, List.mem_singleton] at hj; subst hj; exact .inl ⟨valIdx, hints, hd1k⟩)
+      (fun j hj => ⟨(hJobsInv6 j hj).2.2.2.1, (hJobsInv6 j hj).2.2.2.2.1, (hJobsInv6 j hj).2.2.2.2.2.1⟩)
+      (fun j hj => (hJobsInv6 j hj).2.2.2.2.2.2.1)
+      (fun j hj => (hJobsInv6 j hj).2.2.2.2.2.2.2)
+      hJobsGenUniq6
+      (fun j hj => by
+        rw [hjb6, List.mem_singleton] at hj; subst hj
+        exact ⟨fun m hm => (hNoAuth6 m hm).elim, hPin6, hKnown6⟩)
+      hflush
   have hE7rows : EnvOK inp₇.t inp₇.env inp₇.context (Function.update rows0 nm (some d1)) := by
-    have hE6' := hFlushMeta.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-    -- `hE6'` has `hC₆.choose`, which equals `Function.update rows0 nm (some d1)` by `env_get_rows`!
-    have hEqRows : hC₆.choose = Function.update rows0 nm (some d1) := by
+    have hEqRows : rows6 = Function.update rows0 nm (some d1) := by
       funext n
       cases hr : Function.update rows0 nm (some d1) n with
-      | some d => exact (env_get_rows hC₆.choose_spec.2.2.2.2.2.1.table n d).mp ((env_get_rows hE6.table n d).mpr hr)
+      | some d => exact (env_get_rows hE6C.table n d).mp ((env_get_rows hE6.table n d).mpr hr)
       | none =>
-        cases hr2 : hC₆.choose n with
+        cases hr2 : rows6 n with
         | none => rfl
         | some d =>
-          have := (env_get_rows hE6.table n d).mp ((env_get_rows hC₆.choose_spec.2.2.2.2.2.1.table n d).mpr hr2)
+          have := (env_get_rows hE6.table n d).mp ((env_get_rows hE6C.table n d).mpr hr2)
           rw [hr] at this; cases this
     rw [← hEqRows]; exact hE6'
   have hu0Cell7 : arenaCell inp₇.t.u.levels u0.val = some .Zero := by
@@ -11605,7 +11568,7 @@ theorem m1_chain_new_level_node_declare_flush
   have hW76Eq : staticWorld inp₇.t inp₇.env inp₇.context inp₇.context.known =
       staticWorld inp₆.t inp₆.env inp₆.context inp₆.context.known := by
     rw [hCtx76]
-    exact staticWorld_congr_env_cells hFEnv hC₆.choose_spec.2.2.2.2.2.2.1
+    exact staticWorld_congr_env_cells hFEnv hlive6C
       hE6 (by rw [← hCtx76]; exact hE7rows) hcn76 hcl76 hcnE76 hckE76
   have hnd1 : d1.params.val.Nodup := by rw [hd1p]; exact .nil
   let admit7 : FlushBatchAdmit inp₇ (fun _ => emptyGen) (List.nil ++ [job0]) T₀
@@ -11684,11 +11647,11 @@ theorem m1_chain_new_level_node_declare_flush
       (fun j hj => by
         rw [hjb6, List.mem_singleton] at hj; subst hj
         exact ⟨fun m hm => (hNoAuth6 m hm).elim, hPin6, hKnown6⟩)
-      hNoDiag hflush hAdmit7'
+      hflush hAdmit7'
   let tr7 : M1EntryTrace (inp₀, T₀) (inp₇, T₇) := .snoc htr6 s7
   obtain ⟨hE₇, hC₇, hWA₇, hCon₇, hNoFalse₇⟩ := m1_entry_stream_consistent hnew tr7
   have hCovNm : ∃ occ, T₇.B.resolve nm = some occ :=
-    hC₇.settled_coverage hFlushMeta.2.2.1
+    hC₇.settled_coverage hjb7Empty
       ((env_get_rows hE7rows.table nm d1).mpr (by simp [Function.update])) hd1u hd1pt
   exact ⟨T₇, hE₇, hC₇, hWA₇, hCon₇, hNoFalse₇, hCovNm⟩
 
@@ -11716,11 +11679,7 @@ instantiates `M1EntryStep.declareQuotType` and compiles it through `M1EntryStep.
 environment containing `Eq` (no definitions, no known builtin names), mechanically discharging
 `hCkBridge` (using the H3 `nbe.Known.new` + `env.Environment.name` provenance equations), `hHeadTy`
 (via `quotHeadSpec_wf`), and `hPropProj` (vacuously on `punitEnv.snoc Eq.block.snoc .quot`), and
-deriving `EnvWF`, `M1InputCoupled`, `WorldAgreesC`, and settled coverage of `Quot`.
-
-Note: this theorem still takes `hMetaOut` explicitly; on pin `9f5a5d8b4d` `quotient::declare`
-interns `Free(i)` locals, so `hMetaOut` is a pin artifact (`nbe.rs:1185` `View::has_free`) queued
-for removal on the upcoming re-pin rather than a claim of quotient inhabitability on `9f5a5d8b4d`. -/
+deriving `EnvWF`, `M1InputCoupled`, `WorldAgreesC`, and settled coverage of `Quot`. -/
 theorem m1_chain_declare_quot_type
     {inp inp' : parse.Input}
     {B₀ : BindingTable (Metalean.Checker.Value.punitEnv.snoc (.inductive Eq.block)) Env.Prefix.refl.step}
@@ -11753,9 +11712,9 @@ theorem m1_chain_declare_quot_type
     (hPiRel : arenaCell inp.t.scope.nodes piRelIdx.val = some (.Pi b0Idx piInnerIdx))
     (hPiOut : arenaCell inp.t.scope.nodes piOuterIdx.val = some (.Pi piRelIdx suIdx))
     (hSigTy : arenaCell inp.t.scope.nodes sig.ty.val = some (.Pi suIdx piOuterIdx))
+    (hroot : inp.root = false)
     (hFresh : declaration.identical.Input.identical_redeclaration inp (.Quotient sig .«Type») = Result.ok (.Ok false))
-    (hRust : declaration.Input.declare inp (.Quotient sig .«Type») = Result.ok (.Ok (), inp'))
-    (hMetaOut : ∀ k m, arenaCell inp'.t.scope.«meta» k = some m → m.free.val = 0) :
+    (hRust : declaration.Input.declare inp (.Quotient sig .«Type») = Result.ok (.Ok (), inp')) :
     ∃ (T₁ : M1Target) (hE₁ : EnvWF T₁.E),
       M1InputCoupled inp' T₁ ∧
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
@@ -11853,13 +11812,13 @@ theorem m1_chain_declare_quot_type
             have h0 := B₀.seedPriv o rc0 hc
             cases rc0 <;> simp only [RoleCoord.entryIndex, RoleCoord.map, Head.map, Head.position] at h0 ⊢ <;> exact h0
       support := fun _ => none }
-  have ⟨rows, hok, hlw, hinst, _, hnt, hE, hlive, _, _, hvwCur, _, _, _, _, _, _, _, _⟩ := hC₀
+  have ⟨rows, hok, hlw, hinst, hnt, hE, hlive, _, _, hvwCur, _, _, _, _, _, _, _, _⟩ := hC₀
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     hQuns, hQpart, hQnone, _, _, hE'ctx, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ :=
-    quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+    quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
   have hSigNone : rows sig.name = none := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hsig', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnone', _⟩ :=
-      quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+      quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
     obtain ⟨hdName, _, _, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig'
     rw [← hdName]; exact hnone'
   have hB₀SigNone : B₀.resolve sig.name = none := by
@@ -11957,7 +11916,7 @@ theorem m1_chain_declare_quot_type
   -- Construct `M1EntryStep.declareQuotType`!
   let stepQ : M1EntryStep (inp, T₀)
       (inp', ⟨emptyGen, fun _ => False, _, E₁, T₀.pre.step, B₁, [], .nil, false, false⟩) :=
-    .declareQuotType hFresh hRust hMetaOut
+    .declareQuotType hroot hFresh hRust
       (fun s hs => by rw [hStoresEmpty] at hs; cases hs)
       Head.here (by simp [T₀, E₀, Env.get, Entry.map, Entry.block]) hndNew occNew ty₀ htyD htyP emptyGen
       (fun ck6 e3 hCkEnv hCkCtx _ hKnNew3 _ _ _ _ _ hNames3 hDeclEqCk _ _ _ hExN _ => by
@@ -12013,7 +11972,7 @@ theorem m1_chain_declare_quot_type
           obtain ⟨dOld, hdOld, _⟩ := hWA₀.resolveSafe n occ hres
           obtain ⟨_, _, decl, _, _, _, _, _, _, _, _, _, _, _, _, hsig', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
             _, _, hE'1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ :=
-            quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+            quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
           obtain ⟨hdName', _, _, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig'
           have hDeclOld : (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n =
               (staticWorld inp.t inp.env inp.context inp.context.known).decl n := by
@@ -12025,7 +11984,7 @@ theorem m1_chain_declare_quot_type
         dsimp only [B₁] at hres
         obtain ⟨_, _, decl, _, _, _, _, _, _, _, _, _, _, _, _, hsig', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hdu, hdp, _,
           _, _, hE'1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ :=
-          quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+          quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
         obtain ⟨hdName', _, _, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig'
         by_cases hn : n = sig.name
         · subst hn
@@ -12050,7 +12009,7 @@ theorem m1_chain_declare_quot_type
       (by
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
           _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hctx', _, _, _⟩ :=
-          quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+          quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
         have hkm0 := hWA₀.knownMatch
         cases hkm0
         constructor <;> (dsimp only [staticWorld]; rw [hctx']; assumption))
@@ -12060,7 +12019,7 @@ theorem m1_chain_declare_quot_type
         exfalso
         obtain ⟨_, _, decl, _, _, _, _, _, _, _, _, _, _, _, _, hsig', hdk', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
           _, _, hE'1, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ :=
-          quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hFresh hRust
+          quotient_declare_entry_sound hok hlw hinst hnt hE hlive hvwCur hroot hFresh hRust
         obtain ⟨hdName', _, _, _, _, _, _, _, _, _⟩ := signature_into_decl_ok hsig'
         unfold World.ClassIs World.cls at hCls
         change classOf ((staticWorld inp.t inp'.env inp'.context inp'.context.known).decl cname) =

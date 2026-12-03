@@ -989,7 +989,7 @@ theorem identity_levels_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     (hl : (EngineRd en).LvlsReads levels us)
     (hid : nbe.View.identity_levels vw params levels = ok true) :
     us = params.val.map Lvl.param ∧ params.val.length = us.length := by
-  obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
+  obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.identity_levels at hid
   obtain ⟨lvls1, hlvls1, hid⟩ := bind_eq_ok hid
   cases hlenNe : (Slice.len params != Slice.len lvls1) with
