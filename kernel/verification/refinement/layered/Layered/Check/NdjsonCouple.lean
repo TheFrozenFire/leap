@@ -137,4 +137,303 @@ theorem coupled_builder {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T
 
 #print axioms coupled_builder
 
+/-- The premises of a step that adds rows without a logical entry (`declareConst` of the typed path): the new
+generation context `g₁` resolves the footprint and the fixed spellings into the binding table, matches the known
+constants, keeps the reserved builtins and the native arithmetic of the resolved constants, and the pooled stores
+keep their native authorization. -/
+def RowPremises (inp inp' : parse.Input) (T : M1Target) (g₁ : GenContextC) : Prop :=
+  (∀ n d0, CFootprint (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K n →
+    (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d0 → d0.Safe →
+    ∃ occ, T.B.resolve n = some occ) ∧
+  (∀ sp ∈ fixedSpellings,
+    match g₁.resolve sp with
+    | none => T.B.support sp = none
+    | some n =>
+      match (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n with
+      | some d0 =>
+        if d0.unsafe_ = false ∧ d0.partial_ = false then
+          ∃ occ, T.B.resolve n = some occ ∧ T.B.support sp = some occ
+        else T.B.support sp = none
+      | none => T.B.support sp = none) ∧
+  GenKnownMatch (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ ∧
+  ((∀ n d0, g₁.resolve `Nat = some n →
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d0 → d0.Safe →
+      T.g.resolve `Nat = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d0) ∧
+    (∀ n d0, g₁.resolve `Nat.zero = some n →
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d0 → d0.Safe →
+      T.g.resolve `Nat.zero = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d0) ∧
+    (∀ n d0, g₁.resolve `Nat.succ = some n →
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d0 → d0.Safe →
+      T.g.resolve `Nat.succ = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d0) ∧
+    (∀ n d0, g₁.resolve `Bool = some n →
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d0 → d0.Safe →
+      T.g.resolve `Bool = some n ∧ (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d0)) ∧
+  (∀ cname op x y r occ rc,
+    (staticWorld inp'.t inp'.env inp'.context inp'.context.known).ClassIs cname .Definition →
+    (staticWorld inp'.t inp'.env inp'.context inp'.context.known).natOp cname = some op →
+    (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized cname →
+    NativeResult (staticWorld inp'.t inp'.env inp'.context inp'.context.known) op x y r →
+    T.B.resolve cname = some occ → T.B.coord occ = some rc →
+    (staticWorld inp.t inp.env inp.context inp.context.known).natOp cname = some op ∧
+    (staticWorld inp.t inp.env inp.context inp.context.known).authorized cname ∧
+    NativeResult (staticWorld inp.t inp.env inp.context inp.context.known) op x y r) ∧
+  (∀ s ∈ inp.stores.val, s.generation ≠ none →
+    ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
+    ∀ m, NativeMatch inp.t inp.env ctx m → NativeMatch inp'.t inp'.env ctx m)
+
+/-- A safe declaration installed while submission is deferred (`parse.rs:1276-1369`) is queued: the M1
+coupling moves to the new generation context `g₁` under the premises of the typed `declareConst`. -/
+theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T.E} {g₁ : GenContextC}
+    {d0 : env.Decl} {valOpt : Option U32} {thm fp : Bool}
+    (hC : M1InputCoupled inp T)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K
+      (T.toLogicalWorld inp hE₀))
+    (hdefer : inp.defer_submit = true) (huns0 : d0.unsafe_ = false) (hpart0 : d0.«partial» = false)
+    (hkind0 : d0.kind = .Axiom ∨ (∃ v hints, d0.kind = .Definition v hints ∧ valOpt = some v) ∨ d0.kind = .Opaque)
+    (hnamed0 : d0.name.val < arenaLen inp.env.names)
+    (hinstC : parse.Input.install inp d0 valOpt thm fp = Result.ok (.Ok (), inp'))
+    (hP : RowPremises inp inp' T g₁) :
+    M1InputCoupled inp' { T with g := g₁ } ∧
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K
+        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) := by
+  obtain ⟨hResolvesFoot, hSpellings, hKnown, hReservedStep, hNatStep, hStoreAuth⟩ := hP
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
+  obtain ⟨hNone0, _, _, d1, inpMid, lim, hd1Name, _, _, _, hd1Uns, hd1Part,
+    htM, hchkM, hpdM, hpbM, hstM, hvwM, htrM, htfM, hdefM,
+    henN, henNM, henNK, henNI, hntM, hliveM, hgenStepM, hknOKM, _, hEM, hjbM, hNoAutoOrSub⟩ :=
+    input_install_safe_ok hok hnt hE hlive hknOK hvwLoc ⟨huns0, hpart0⟩ hkind0 hnamed0 hinstC
+  have hinp'Eq : inp' = { inpMid with count := inp'.count } := by
+    rcases hNoAutoOrSub with heq | ⟨hdefFalse, _, _⟩
+    · exact heq
+    · rw [hdefM, hdefer] at hdefFalse; cases hdefFalse
+  have ht' : inp'.t = inp.t := by rw [hinp'Eq]; exact htM
+  have henv' : inp'.env = inpMid.env := by rw [hinp'Eq]
+  have hctx' : inp'.context = inpMid.context := by rw [hinp'Eq]
+  have hgen' : inp'.generations = inpMid.generations := by rw [hinp'Eq]
+  have hjb' : inp'.jobs.val = inp.jobs.val ++
+      [{ decl := d1, value := valOpt, «theorem» := thm, limits := lim, context := inp'.context }] := by
+    rw [hctx', hinp'Eq]; exact hjbM
+  have hE' : EnvOK inp'.t inp'.env inp'.context (Function.update rows d0.name (some d1)) := by
+    rw [hinp'Eq]; exact hEM
+  have hSubRows : ∀ n d', rows n = some d' → Function.update rows d0.name (some d1) n = some d' := by
+    intro n d' hr
+    have hne : n ≠ d0.name := fun heq => by rw [heq, hNone0] at hr; cases hr
+    simp [Function.update, hne, hr]
+  have hDeclOld : ∀ n d' occ,
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' →
+      T.B.resolve n = some occ →
+      (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d' := by
+    intro n d' occ hd' hres
+    obtain ⟨dOld, hdOld, _⟩ := hWA.resolveSafe n occ hres
+    have hne : n ≠ d0.name := by
+      intro heq; rw [heq, staticWorld_decl_eq_rows hE, hNone0] at hdOld; cases hdOld
+    rw [staticWorld_decl_eq_rows hE'] at hd'
+    rw [staticWorld_decl_eq_rows hE]
+    simpa [Function.update, hne] using hd'
+  have hResolveSafe' : ∀ n occ, T.B.resolve n = some occ →
+      ∃ d', (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' ∧ d'.Safe := by
+    intro n occ hres
+    obtain ⟨dOld, hdOld, hsafeOld⟩ := hWA.resolveSafe n occ hres
+    rw [staticWorld_decl_eq_rows hE] at hdOld
+    cases hr : rows n with
+    | none => simp [hr] at hdOld
+    | some dr =>
+      simp only [hr, Option.map_some, Option.some.injEq] at hdOld
+      subst hdOld
+      refine ⟨declInfo dr, ?_, hsafeOld⟩
+      rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
+  have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
+      g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
+    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      T.ps T.hnodup T.unsafe_ T.partial_
+      (fun _ _ h => by rw [ht']; exact h) (fun _ _ h => by rw [ht']; exact h)
+      hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
+      (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
+      hReservedStep hNatStep
+  have hGenLe' : inp.generations.val ≤ inp'.generations.val ∧
+      inp'.context.generation.val ≤ inp'.generations.val ∧
+      (inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val) := by
+    rw [hctx', hgen']
+    rcases hgenStepM with ⟨hce, hge⟩ | ⟨hlt, hcg, _, _, _⟩
+    · exact ⟨by rw [hge], by rw [hce, hge]; exact hgenLe, Or.inl hce⟩
+    · exact ⟨Nat.le_of_lt hlt, by rw [hcg], Or.inr (by rw [hcg]; exact hlt)⟩
+  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht']; exact ArenaExtends.refl _
+  have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht']; exact ArenaExtends.refl _
+  have hxNm : ArenaExtends inp.env.names inp'.env.names := by
+    rw [henv', henN]; exact ArenaExtends.refl _
+  have hStores' := storePool_extend_rows hE' hxN hxL hxNm hSubRows
+    (by rw [hinp'Eq]; exact hstM) hGenLe'.1 hGenLe'.2.2
+    (fun j hj => by
+      rw [hjb'] at hj
+      rcases List.mem_append.mp hj with h0 | h1
+      · exact Or.inl h0
+      · simp only [List.mem_singleton] at h1; exact Or.inr (by rw [h1]))
+    hStoreAuth hStores
+  refine ⟨⟨Function.update rows d0.name (some d1),
+    by rw [ht']; exact hok, by rw [ht']; exact hlw, by rw [ht']; exact hinst,
+    by rw [henv']; exact hntM, hE',
+    by rw [hctx']; exact hliveM, hGenLe'.2.1, by rw [henv', hctx']; exact hknOKM,
+    by rw [hinp'Eq, hvwM]; exact hvwCur, by rw [hinp'Eq, hvwM]; exact hvwLoc,
+    by rw [hinp'Eq, htfM]; exact htf, by rw [hinp'Eq, hpbM]; exact hNoPb, hStores',
+    by rw [hinp'Eq, hchkM]; exact hChkInv, ?_, ?_, ?_⟩, hWA1⟩
+  · intro job hj
+    rw [hjb'] at hj
+    rcases List.mem_append.mp hj with hj0 | hj1
+    · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj0
+      have hknJ' : KnownOK inp'.env job.context job.context.known := by
+        intro slot text hsm
+        rw [resolve_dead inp.env inp'.env job.context text h4]
+        exact h7 slot text hsm
+      have hRN : ∀ text n, text ∈ reservedTexts → synthetic.resolve inp'.env job.context text = Result.ok (some n) →
+          arenaCell inp'.env.names n.val = some text := fun text n hrt hres => by
+        rw [resolve_dead inp.env inp'.env job.context text h4] at hres
+        exact hxNm n.val text (h8.reservedNamed text n hrt hres)
+      have hEJ' : EnvOK inp'.t inp'.env job.context (Function.update rows d0.name (some d1)) :=
+        { hE' with reservedNamed := hRN }
+      have hCtxJ' : job.context.generation = inp'.context.generation → job.context = inp'.context := by
+        intro heq
+        rcases hGenLe'.2.2 with hce | hlt
+        · rw [hce] at heq ⊢; exact h6 heq
+        · have hval : job.context.generation.val = inp'.context.generation.val := congrArg UScalar.val heq
+          omega
+      exact ⟨h1, h2, hSubRows _ _ h3, h4, Nat.le_trans h5 hGenLe'.1, hCtxJ', hknJ', hEJ'⟩
+    · simp only [List.mem_singleton] at hj1
+      subst hj1
+      exact ⟨hd1Uns, hd1Part, by simp [Function.update, hd1Name],
+        by rw [hctx']; exact hliveM, hGenLe'.2.1, fun _ => rfl,
+        by rw [henv', hctx']; exact hknOKM, hE'⟩
+  · intro j1 hj1 j2 hj2 hgenEq
+    rw [hjb'] at hj1 hj2
+    rcases List.mem_append.mp hj1 with h1a | h1b <;> rcases List.mem_append.mp hj2 with h2a | h2b
+    · exact hJobsGenUniq j1 h1a j2 h2a hgenEq
+    · simp only [List.mem_singleton] at h2b; subst h2b
+      obtain ⟨_, _, _, _, h5, h6, _, _⟩ := hJobsInv j1 h1a
+      rcases hGenLe'.2.2 with hce | hlt
+      · rw [hce] at hgenEq ⊢; exact h6 hgenEq
+      · dsimp only at hgenEq
+        have hval : j1.context.generation.val = inp'.context.generation.val := congrArg UScalar.val hgenEq
+        omega
+    · simp only [List.mem_singleton] at h1b; subst h1b
+      obtain ⟨_, _, _, _, h5, h6, _, _⟩ := hJobsInv j2 h2a
+      rcases hGenLe'.2.2 with hce | hlt
+      · rw [hce] at hgenEq ⊢; exact (h6 hgenEq.symm).symm
+      · dsimp only at hgenEq
+        have hval : inp'.context.generation.val = j2.context.generation.val := congrArg UScalar.val hgenEq
+        omega
+    · simp only [List.mem_singleton] at h1b h2b; rw [h1b, h2b]
+  · intro n d' hr hu hp
+    by_cases hne : n = d0.name
+    · subst hne
+      exact Or.inr ⟨{ decl := d1, value := valOpt, «theorem» := thm, limits := lim, context := inp'.context },
+        by rw [hjb']; simp, hd1Name⟩
+    · simp only [Function.update, hne] at hr
+      rcases hCov n d' hr hu hp with hRes | ⟨j, hj, hjn⟩
+      · exact Or.inl hRes
+      · exact Or.inr ⟨j, by rw [hjb']; exact List.mem_append_left _ hj, hjn⟩
+
+#print axioms coupled_install_safe
+
+/-- An unsafe or partial declaration installed (`parse.rs:1187-1250`) adds its row without a job: the M1
+coupling moves to the new generation context `g₁` under the premises of the typed `declareConst`. -/
+theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {T : M1Target}
+    {hE₀ : EnvWF T.E} {g₁ : GenContextC} {d : env.Decl} {value : Option U32} {thm fp : Bool}
+    (hC : M1InputCoupled inp T)
+    (hWA : WorldAgreesC (staticWorld inp.t inp.env inp.context inp.context.known) T.g T.K
+      (T.toLogicalWorld inp hE₀))
+    (hu : d.unsafe_ = true ∨ d.«partial» = true)
+    (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
+    (hNamed : d.name.val < arenaLen inp.env.names)
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp'))
+    (hP : RowPremises inp inp' T g₁) :
+    M1InputCoupled inp' { T with g := g₁ } ∧
+      WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ T.K
+        (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) := by
+  obtain ⟨hResolvesFoot, hSpellings, hKnown, hReservedStep, hNatStep, hStoreAuth⟩ := hP
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
+    htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
+  obtain ⟨hNone0, inp1, d1, hcore, heq, hn1, -, -, -, hu1, hp1, hv, hE1, hnm, hmap, hkeys, hint⟩ :=
+    install_uninterpreted_ok hok hE hu hNamed hKind h
+  obtain ⟨hok', hlw', hinst', hxN, hxL⟩ := hbv _ _ _ _ _ _ hv hok hlw hinst
+  have hctx : inp'.context = inp.context := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.1
+  have hgen : inp'.generations = inp.generations := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hjb : inp'.jobs = inp.jobs := by rw [heq]; exact hcore.2.2.2.2.1
+  have hvw : inp'.views = inp.views := by rw [heq]; exact hcore.2.2.2.2.2.2.2.2.1
+  have hst : inp'.stores = inp.stores := by rw [heq]; exact hcore.2.2.2.2.2.2.2.1
+  have hpb : inp'.pending_batch = inp.pending_batch := by rw [heq]; exact hcore.2.2.2.2.2.2.1
+  have htf' : inp'.transaction_failed = inp.transaction_failed := by
+    rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.1
+  have hchk : inp'.checks = inp.checks := by rw [heq]; exact hcore.2.2.1
+  have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
+  have hE' : EnvOK inp'.t inp'.env inp'.context (Function.update rows d.name (some d1)) := by
+    rw [hctx]; exact hE1.grow hxN hlw.mem hlw'.mem hxL
+  have hSubRows : ∀ n d', rows n = some d' → Function.update rows d.name (some d1) n = some d' := by
+    intro n d' hr
+    have hne : n ≠ d.name := fun he => by rw [he, hNone0] at hr; cases hr
+    simp [Function.update, hne, hr]
+  have hDeclOld : ∀ n d' occ,
+      (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' →
+      T.B.resolve n = some occ →
+      (staticWorld inp.t inp.env inp.context inp.context.known).decl n = some d' := by
+    intro n d' occ hd' hres
+    obtain ⟨dOld, hdOld, _⟩ := hWA.resolveSafe n occ hres
+    have hne : n ≠ d.name := by
+      intro he; rw [he, staticWorld_decl_eq_rows hE, hNone0] at hdOld; cases hdOld
+    rw [staticWorld_decl_eq_rows hE'] at hd'
+    rw [staticWorld_decl_eq_rows hE]
+    simpa [Function.update, hne] using hd'
+  have hResolveSafe' : ∀ n occ, T.B.resolve n = some occ →
+      ∃ d', (staticWorld inp'.t inp'.env inp'.context inp'.context.known).decl n = some d' ∧ d'.Safe := by
+    intro n occ hres
+    obtain ⟨dOld, hdOld, hsafeOld⟩ := hWA.resolveSafe n occ hres
+    rw [staticWorld_decl_eq_rows hE] at hdOld
+    cases hr : rows n with
+    | none => simp [hr] at hdOld
+    | some dr =>
+      simp only [hr, Option.map_some, Option.some.injEq] at hdOld
+      subst hdOld
+      refine ⟨declInfo dr, ?_, hsafeOld⟩
+      rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
+  have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
+      g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
+    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      T.ps T.hnodup T.unsafe_ T.partial_
+      (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
+      hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
+      (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h) staticWorld_levels_eval
+      hReservedStep hNatStep
+  have hStores' := storePool_extend_rows hE' hxN hxL hxNm hSubRows hst (by rw [hgen])
+    (Or.inl hctx) (fun j hj => Or.inl (by rw [hjb] at hj; exact hj)) hStoreAuth hStores
+  refine ⟨⟨Function.update rows d.name (some d1), hok', hlw', hinst', hnt.congr hnm hmap hkeys hint, hE',
+    by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hgenLe,
+    fun slot text hs => ?_, by rw [hvw]; exact hvwCur, by rw [hvw]; exact hvwLoc,
+    by rw [htf']; exact htf, by rw [hpb]; exact hNoPb, hStores', by rw [hchk]; exact hChkInv,
+    fun job hj => ?_, by rw [hjb]; exact hJobsGenUniq, fun n d' hr hun hpn => ?_⟩, hWA1⟩
+  · rw [hctx] at hs ⊢
+    rw [resolve_dead inp.env inp'.env inp.context text hlive]
+    exact hknOK slot text hs
+  · rw [hjb] at hj
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hJobsInv job hj
+    have hRN : ∀ text n, text ∈ reservedTexts → synthetic.resolve inp'.env job.context text =
+        Result.ok (some n) → arenaCell inp'.env.names n.val = some text := fun text n hrt hres => by
+      rw [resolve_dead inp.env inp'.env job.context text h4] at hres
+      exact hxNm n.val text (h8.reservedNamed text n hrt hres)
+    refine ⟨h1, h2, hSubRows _ _ h3, h4, by rw [hgen]; exact h5, by rw [hctx]; exact h6,
+      fun slot text hsm => ?_, { hE' with reservedNamed := hRN }⟩
+    rw [resolve_dead inp.env inp'.env job.context text h4]
+    exact h7 slot text hsm
+  · by_cases hne : n = d.name
+    · subst hne
+      simp only [Function.update_self, Option.some.injEq] at hr
+      subst hr
+      rcases hu with hu | hu
+      · rw [hu1, hu] at hun; cases hun
+      · rw [hp1, hu] at hpn; cases hpn
+    · rw [Function.update_of_ne hne] at hr
+      rcases hCov n d' hr hun hpn with hRes | ⟨j, hj, hjn⟩
+      · exact Or.inl hRes
+      · exact Or.inr ⟨j, by rw [hjb]; exact hj, hjn⟩
+
+#print axioms coupled_install_unsafe
+
 end Layered.Check

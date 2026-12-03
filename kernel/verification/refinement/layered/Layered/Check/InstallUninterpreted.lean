@@ -139,7 +139,7 @@ theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value 
     (hu : d.unsafe_ = true ∨ d.«partial» = true) (hnamed : d.name.val < arenaLen inp.env.names)
     (hk : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
-    ∃ (inp1 : parse.Input) (d' : env.Decl), InputInstallCoreEq inp1 inp ∧
+    rows d.name = none ∧ ∃ (inp1 : parse.Input) (d' : env.Decl), InputInstallCoreEq inp1 inp ∧
       inp' = { inp1 with t := inp'.t, env := inp'.env, count := inp'.count } ∧
       d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
       d'.«partial» = d.«partial» ∧
@@ -153,7 +153,7 @@ theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value 
   have ht : self2.t = inp.t := hcore.1
   rw [henv, ht] at hv
   rw [henv] at hins
-  obtain ⟨-, -, hnm, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
+  obtain ⟨hfresh, -, hnm, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
   have hrow : RowOK inp.t inp.env d' := by
     refine ⟨by rw [hty]; exact check_closed_ok hok hcl, fun v0 hints0 hd => ?_,
       fun _ _ _ _ _ _ _ _ hd => ?_, fun _ _ _ _ _ _ _ _ _ hd => ?_, fun _ _ _ hd => ?_,
@@ -163,7 +163,7 @@ theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value 
     exact check_closed_ok hok (hval _ hvs)
   have hE' := hE.insert hins hrow
   rw [hn] at hE'
-  exact ⟨self2, d', hcore, rfl, hn, hp, hty, hkd, hus, hpa, hv, hE', hnm, hmap, hkeys, hint⟩
+  exact ⟨by rw [← hn]; exact hfresh, self2, d', hcore, rfl, hn, hp, hty, hkd, hus, hpa, hv, hE', hnm, hmap, hkeys, hint⟩
 
 #print axioms install_uninterpreted_ok
 
@@ -201,7 +201,7 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
       simp only at h
       obtain ⟨i, -, h⟩ := bind_eq_ok h
       have hrow := hrows (d, v) (by rw [he]; exact .head _)
-      obtain ⟨-, -, hnm, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
+      obtain ⟨hfresh, -, hnm, hmap, hkeys, hint⟩ := env_insert_rows hE.table hins
       have hE1 := hE.insert hins hrow
       obtain ⟨heq, hE2, hnm2, hmap2, hkeys2, hint2⟩ := ih iter1 { self with env := e, count := i } out h _ hE1
         (fun p hp => (hrows p (by rw [he]; exact .tail _ hp)).insert hE.table hins) inp' hout

@@ -8775,7 +8775,7 @@ theorem staticWorld_decl_eq_rows {t : term.Terms} {ev : env.Environment}
     · rename_i hneg
       exact (hneg ⟨d, (hSide d).mpr hr⟩).elim
 
-private theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
+theorem staticWorld_levels_eval {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (l : U32) (v : Lvl)
     (h : (staticWorld t ev ctx kn).level l = some v) :
     RawUnivEval (arenaCell t.u.levels) l v := by
