@@ -570,11 +570,10 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
         for (_, (p, _)) in view.applied.drain() { dec(p); }
         view.carried.clear();
         view.layers_ready = false;
-        view.swap(&mut rt.host.exts);
-        let outer_records = super::super::RECORDS.with(|r| r.replace(records.clone()));
-        ensure_import_layers(rt);
-        super::super::RECORDS.with(|r| r.replace(outer_records));
-        view.swap(&mut rt.host.exts);
+        view.dependency_layer = 0;
+        view.entries_layer = 0;
+        view.scoped_dependency_layer = 0;
+        view.scoped_entries_layer = 0;
     }
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };

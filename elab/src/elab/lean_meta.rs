@@ -3078,12 +3078,12 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
 }
 
 /// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
-/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the
-/// messages its build logged, which Lake replays for it, as a build's `M.messages` holds them ([`trace_messages`]).
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR); and the log
+/// of its build, as its trace records it ([`StockFiles::messages`]).
 pub struct StockFiles {
     pub olean: Vec<(std::path::PathBuf, u64)>,
     pub ir: Vec<(std::path::PathBuf, u64)>,
-    pub messages: String,
+    log: serde_json::Value,
 }
 
 impl StockFiles {
@@ -3093,7 +3093,7 @@ impl StockFiles {
         let base = olean.with_extension("");
         let trace = base.with_extension("trace");
         let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
-        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let mut json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
         let outputs = &json["outputs"];
         let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
             let s = v.as_str().ok_or_else(|| format!("{}: an output that is not a file's hash", trace.display()))?;
@@ -3110,7 +3110,13 @@ impl StockFiles {
             (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
             (sig, ir) => vec![file(sig)?, file(ir)?],
         };
-        Ok(StockFiles { olean, ir, messages: trace_messages(&json["log"]) })
+        Ok(StockFiles { olean, ir, log: json["log"].take() })
+    }
+
+    /// The messages the module's build logged, which Lake replays for it, as a build's `M.messages` holds them
+    /// ([`trace_messages`]).
+    pub fn messages(&self) -> String {
+        trace_messages(&self.log)
     }
 }
 
@@ -3188,12 +3194,11 @@ pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Opti
     env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
 }
 
-/// The interface of the current module's environment's IR of function `f` ([`env::ir_head`]): LeapMeta's `irSig`, and
-/// with `via` its `irVia`; none when it has no IR of `f`.
-pub fn ir_head<C: Core>(e: &mut Elab<C>, f: crate::name::Name, via: bool) -> Result<Option<(String, Option<String>)>, String> {
-    let module = e.module;
+/// The interface of leap's compiled code of function `f` of module `definer`, from that module's own IR
+/// ([`env::ir_head`]): LeapMeta's `irSig`, and with `via` its `irVia`; none when it has no IR of `f`.
+pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::name::Name, via: bool) -> Result<Option<(String, Option<String>)>, String> {
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
-    env::ir_head(&mut meta.rt, module, f, via).map_err(|t| t.0)
+    env::ir_head(&mut meta.rt, definer, f, via).map_err(|t| t.0)
 }
 
 /// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its

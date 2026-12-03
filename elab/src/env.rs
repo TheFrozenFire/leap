@@ -175,13 +175,17 @@ impl Const {
     }
 
     /// The axiom view of a declaration whose value is hidden by `Lean.addDeclCore`.
-    pub(crate) fn exported_axiom(&self) -> Self {
-        let unsafe_ = match self.kind {
+    #[inline]
+    pub(crate) fn exported_axiom_unsafe(&self) -> bool {
+        match self.kind {
             Kind::Thm { .. } => false,
             Kind::Def { partial, .. } => self.unsafe_ || partial,
             _ => self.unsafe_,
-        };
-        Self { name: self.name, lparams: self.lparams.clone(), ty: self.ty, kind: Kind::Axiom, unsafe_ }
+        }
+    }
+
+    pub(crate) fn exported_axiom(&self) -> Self {
+        Self { name: self.name, lparams: self.lparams.clone(), ty: self.ty, kind: Kind::Axiom, unsafe_: self.exported_axiom_unsafe() }
     }
 }
 
@@ -590,19 +594,29 @@ const CONSTANT_CHUNK: usize = 256;
 
 #[derive(Clone, Default)]
 struct ConstantPrefix {
-    chunks: Arc<Vec<Arc<[OnceLock<Box<Const>>]>>>,
+    chunks: Arc<Vec<OnceLock<Arc<[OnceLock<Box<Const>>]>>>>,
     len: usize,
 }
 
 impl ConstantPrefix {
+    fn alloc_chunk() -> Arc<[OnceLock<Box<Const>>]> {
+        (0..CONSTANT_CHUNK).map(|_| OnceLock::new()).collect::<Vec<_>>().into()
+    }
+    #[inline]
+    fn get_slot(&self, index: usize) -> Option<&OnceLock<Box<Const>>> {
+        assert!(index < self.len, "constant outside the published prefix");
+        let chunk = self.chunks[index / CONSTANT_CHUNK].get()?;
+        Some(&chunk[index % CONSTANT_CHUNK])
+    }
     #[inline]
     fn slot(&self, index: usize) -> &OnceLock<Box<Const>> {
         assert!(index < self.len, "constant outside the published prefix");
-        &self.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK]
+        let chunk = self.chunks[index / CONSTANT_CHUNK].get_or_init(Self::alloc_chunk);
+        &chunk[index % CONSTANT_CHUNK]
     }
     #[inline]
     fn at(&self, index: usize) -> &Const {
-        self.slot(index).get().expect("published constant")
+        self.get_slot(index).and_then(|s| s.get()).expect("published constant")
     }
 }
 
@@ -624,8 +638,7 @@ impl LocalConstants {
     fn reserve_slot(&mut self) -> usize {
         let index = self.prefix.len;
         if index % CONSTANT_CHUNK == 0 {
-            let chunk = (0..CONSTANT_CHUNK).map(|_| OnceLock::new()).collect::<Vec<_>>();
-            Arc::make_mut(&mut self.prefix.chunks).push(chunk.into());
+            Arc::make_mut(&mut self.prefix.chunks).push(OnceLock::new());
         }
         self.prefix.len += 1;
         index
@@ -635,8 +648,7 @@ impl LocalConstants {
         let meta = LocalMeta { name: constant.name, source: (u32::MAX, 0), lparams: constant.lparams.len() as u32 };
         let index = self.reserve_slot();
         self.meta.push(meta);
-        self.prefix.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK]
-            .set(Box::new(constant)).expect("a new constant position");
+        self.prefix.slot(index).set(Box::new(constant)).expect("a new constant position");
     }
 
     fn push_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) {
@@ -655,7 +667,7 @@ impl LocalConstants {
 
     #[inline]
     fn get_if_decoded(&self, index: usize) -> Option<&Const> {
-        self.prefix.slot(index).get().map(Box::as_ref)
+        self.prefix.get_slot(index)?.get().map(Box::as_ref)
     }
 
     #[cold]
@@ -699,12 +711,11 @@ impl FromIterator<Const> for LocalConstants {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct ConstantRevision {
-    parent: usize,
-    depth: usize,
+    parent: u32,
+    depth: u32,
     name: Name,
     old: u32,
     value: u32,
-    padding: u32,
 }
 
 enum IndexBase {
@@ -1213,9 +1224,10 @@ impl Env {
     }
     fn revise(&mut self, n: Name, value: u32) {
         let old = self.index[n.0 as usize];
-        let parent = self.revision;
-        let depth = constant_depth(self.revisions.as_slice(), parent) + 1;
-        self.revisions.push(ConstantRevision { parent, depth, name: n, old, value, padding: 0 });
+        let parent = u32::try_from(self.revision).expect("constant revision count fits in u32");
+        let depth = u32::try_from(constant_depth(self.revisions.as_slice(), self.revision) + 1)
+            .expect("constant revision depth fits in u32");
+        self.revisions.push(ConstantRevision { parent, depth, name: n, old, value });
         self.revision = self.revisions.len();
         self.index.set(n.0 as usize, value);
     }
@@ -1233,13 +1245,13 @@ impl Env {
                 if value != u32::MAX {
                     names.push(name);
                 }
-                previous = parent;
+                previous = parent as usize;
             } else {
                 let ConstantRevision { parent, name, old, .. } = revisions[current - 1];
                 if old != u32::MAX {
                     names.push(name);
                 }
-                current = parent;
+                current = parent as usize;
             }
         }
         names
@@ -1253,10 +1265,10 @@ impl Env {
             if constant_depth(revisions, self.revision) >= constant_depth(revisions, target) {
                 let ConstantRevision { parent, name, old, .. } = revisions[self.revision - 1];
                 self.index.set(name.0 as usize, old);
-                self.revision = parent;
+                self.revision = parent as usize;
             } else {
                 forward.push(target);
-                target = revisions[target - 1].parent;
+                target = revisions[target - 1].parent as usize;
             }
         }
         for v in forward.into_iter().rev() {
@@ -1316,7 +1328,7 @@ impl Env {
 }
 
 fn constant_depth(revisions: &[ConstantRevision], revision: usize) -> usize {
-    if revision == 0 { 0 } else { revisions[revision - 1].depth }
+    if revision == 0 { 0 } else { revisions[revision - 1].depth as usize }
 }
 
 fn constant_walk(revisions: &[ConstantRevision], from: usize, to: usize) -> Walk {
@@ -1326,11 +1338,11 @@ fn constant_walk(revisions: &[ConstantRevision], from: usize, to: usize) -> Walk
         if constant_depth(revisions, at) >= constant_depth(revisions, target) {
             let ConstantRevision { parent, name, old, value, .. } = revisions[at - 1];
             back.push((name, old, value));
-            at = parent;
+            at = parent as usize;
         } else {
             let ConstantRevision { parent, name, old, value, .. } = revisions[target - 1];
             forward.push((name, value, old));
-            target = parent;
+            target = parent as usize;
         }
     }
     back.extend(forward.into_iter().rev());

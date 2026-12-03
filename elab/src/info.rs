@@ -29,7 +29,51 @@ impl Red {
     }
 }
 
-type RedIndex = SharedMap<Name, Vec<(u32, Red)>>;
+/// Compact append-only imported reducibility index: entries live in one shared `AppendVec` of
+/// `(source, red, prev)` links (12 bytes per entry, no per-key `Vec` heap allocations), and `heads`
+/// maps each name to its latest link. Clones share both in O(1) and isolate later updates.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct RedIndex {
+    heads: SharedMap<Name, u32>,
+    links: crate::shared::AppendVec<(u32, Red, u32)>,
+}
+
+impl RedIndex {
+    fn ptr_eq(&self, other: &Self) -> bool {
+        self.heads.ptr_eq(&other.heads) && self.links.len() == other.links.len()
+    }
+
+    fn contains_key(&self, n: &Name) -> bool {
+        self.heads.contains_key(n)
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.links = Default::default();
+    }
+
+    fn insert_source(&mut self, name: Name, source: u32, value: Red) {
+        let prev = self.heads.get(&name).copied().unwrap_or(u32::MAX);
+        let link = u32::try_from(self.links.len()).expect("reducibility links below 2^32");
+        self.links.push((source, value, prev));
+        self.heads.insert(name, link);
+    }
+
+    fn lookup_visible(&self, n: &Name, sources: &[u64]) -> Option<&Red> {
+        let mut cur = *self.heads.get(n)?;
+        let mut best: Option<(u32, &Red)> = None;
+        while cur != u32::MAX {
+            let (source, red, prev) = &self.links[cur as usize];
+            if sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
+                && best.is_none_or(|(best_source, _)| *source > best_source)
+            {
+                best = Some((*source, red));
+            }
+            cur = *prev;
+        }
+        best.map(|(_, value)| value)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum RedScopeChange {
@@ -184,9 +228,7 @@ impl Reducibility {
     }
     pub fn get(&self, n: &Name) -> Option<&Red> {
         if let Some(value) = self.entries.get(n) { return value.as_ref(); }
-        self.imported.get(n)?.iter().rev().find(|(source, _)| {
-            self.sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
-        }).map(|(_, value)| value)
+        self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
         self.memo[Self::slot(n)].set(None);
@@ -473,14 +515,29 @@ struct UnfoldEntry {
     erase: bool,
 }
 
-/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded in order as
+/// Where a simp set's scoped entries are in force: the namespaces whose scoped entries are active (Lean's
+/// `ScopedEnvExtension.activateScoped`, by `open` and `namespace`) and the module being elaborated.
+pub struct SimpScope<'a> {
+    pub active: &'a dyn Fn(Name) -> bool,
+    pub current: Option<u32>,
+}
+
+/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded as
 /// `addSimpTheorem` (whose `eraseFwdIfBwd` erases the converse when it is a lemma) and `eraseCore` do: bit `inv` is
 /// whether that direction is a lemma, bit `2 + inv` whether it is erased. (`eraseCore`'s `toUnfold` and
-/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.)
-fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
+/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.) An add
+/// scoped to a namespace (`scope_of`) is in force only where the namespace is active. Lean's state takes an imported
+/// module's scoped entries when the namespace is opened, after every imported global entry, so the fold takes the
+/// imported global events in order, then the imported scoped ones in force, then the current module's.
+fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry, scope_of: &dyn Fn(&DirEvent) -> Option<Name>, scope: &SimpScope) -> u8 {
     let mut s = 0u8;
-    for e in events {
-        if !sees.sees_entry(e.module, origin) {
+    let current = |e: &DirEvent| Some(e.module) == scope.current;
+    let in_force = |e: &DirEvent| sees.sees_entry(e.module, origin) && scope_of(e).is_none_or(|ns| (scope.active)(ns));
+    let imported_global = events.iter().filter(|e| !current(e) && (e.flags & ERASE != 0 || scope_of(e).is_none()));
+    let imported_scoped = events.iter().filter(|e| !current(e) && e.flags & ERASE == 0 && scope_of(e).is_some());
+    let own = events.iter().filter(|e| current(e));
+    for e in imported_global.chain(imported_scoped).chain(own) {
+        if !in_force(e) {
             continue;
         }
         let d = (e.flags & INV != 0) as u8;
@@ -863,16 +920,30 @@ impl<'a> SimpSetView<'a> {
         });
         flat.chain(added)
     }
-    /// Lean's `isLemma`: whether `lemmaNames` holds declaration `origin` in direction `inv`.
-    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+    /// Lean's `isLemma` where `scope` holds: whether `lemmaNames` holds declaration `origin` in direction `inv`.
+    pub fn has_lemma(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
         match self.events_of(origin) {
-            Some(ev) => fold_events(ev, origin, self.sees) & (1 << inv as u8) != 0,
-            None => self.records_of(origin).any(|i| self.thm(i).inv == inv && self.visible(i)),
+            Some(ev) => self.fold(ev, origin, scope) & (1 << inv as u8) != 0,
+            None => self.records_of(origin).any(|i| {
+                let t = self.thm(i);
+                t.inv == inv && self.visible(i) && t.scope.is_none_or(|ns| (scope.active)(ns))
+            }),
         }
     }
-    /// Whether `erased` holds declaration `origin` in direction `inv`.
-    pub fn erased(&self, origin: Name, inv: bool) -> bool {
-        self.events_of(origin).is_some_and(|ev| fold_events(ev, origin, self.sees) & (4 << inv as u8) != 0)
+    /// Whether `erased` holds declaration `origin` in direction `inv` where `scope` holds.
+    pub fn erased(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
+        self.events_of(origin).is_some_and(|ev| self.fold(ev, origin, scope) & (4 << inv as u8) != 0)
+    }
+    /// [`fold_events`] of declaration `origin`'s events, an add taking the scope of its theorem records (same module
+    /// and direction; global when any of them is).
+    fn fold(&self, events: &[DirEvent], origin: Name, scope: &SimpScope) -> u8 {
+        let scope_of = |e: &DirEvent| {
+            let inv = e.flags & INV != 0;
+            let mut scopes = self.records_of(origin).map(|i| self.thm(i)).filter(|t| t.module == e.module && t.inv == inv).map(|t| t.scope);
+            let first = scopes.next().flatten()?;
+            scopes.all(|s| s.is_some()).then_some(first)
+        };
+        fold_events(events, origin, self.sees, &scope_of, scope)
     }
     /// The declarations and directions erasures of the run erased (`attribute [-simp]`, which only the module that
     /// makes it sees).
@@ -932,10 +1003,10 @@ impl<'a> SimpSetView<'a> {
     /// Lean's `SimpTheorems.erase` of declaration `decl` (`attribute [-simp] decl`): the declarations and directions
     /// `eraseCore` erases, its own or failing those its converse's, with the equation lemmas of a definition; none if
     /// there is nothing to erase.
-    pub fn erase_origins(&self, decl: Name) -> Option<Vec<(Name, bool)>> {
-        let o = if self.has_lemma(decl, false) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
+    pub fn erase_origins(&self, decl: Name, scope: &SimpScope) -> Option<Vec<(Name, bool)>> {
+        let o = if self.has_lemma(decl, false, scope) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
             (decl, false)
-        } else if self.has_lemma(decl, true) {
+        } else if self.has_lemma(decl, true, scope) {
             (decl, true)
         } else {
             return None;
@@ -1495,19 +1566,21 @@ pub enum Added {
     Red(Name, Red),
     ScopedRed { name: Name, status: Red, scope: Name },
     DefaultInstance { class: Name, inst: Name, prio: u32 },
-    CustomEliminator { induction: bool, types: Vec<Name>, elim: Name },
-    Ext(ExtEntry),
-    Congr { fun: Name, thm: CongrThm },
-    Refl(Name, Vec<crate::meta::discr::Key>),
-    Monotone(Name, Vec<crate::meta::discr::Key>),
+    CustomEliminator(Box<(bool, Vec<Name>, Name)>),
+    Ext(Box<ExtEntry>),
+    Congr(Box<(Name, CongrThm)>),
+    Refl(Box<(Name, Vec<crate::meta::discr::Key>)>),
+    Monotone(Box<(Name, Vec<crate::meta::discr::Key>)>),
     MatchPattern(Name),
-    Coe(Name, CoeInfo),
+    Coe { name: Name, kind: CoeKind, num_args: u32, coercee: u32 },
     Alias(Name, Name),
     Namespace(Name),
     /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
-    Eqns(Name, Vec<Name>),
-    UnificationHint(UnificationHintEntry),
+    Eqns(Box<(Name, Vec<Name>)>),
+    UnificationHint(Box<UnificationHintEntry>),
 }
+
+const _: () = assert!(std::mem::size_of::<Added>() <= 16);
 
 /// A unification hint's constant and discrimination-tree path.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -1617,7 +1690,7 @@ pub struct Info {
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
     /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
     #[serde(skip)]
-    namespace_heads: SharedMap<Name, u32>,
+    namespace_heads: crate::shared::LayeredMap<Name, u32>,
     /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
     #[serde(skip)]
     namespace_links: crate::shared::AppendVec<(u32, u32)>,
@@ -1644,7 +1717,7 @@ pub struct Info {
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
     pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
-    pub matchers: SharedMap<Name, MatcherInfo>,
+    pub matchers: crate::shared::LayeredMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
@@ -1945,11 +2018,7 @@ impl Views {
             self.sources.entry(*module).or_default().0.push(i);
             if self.disk.is_some() && let Added::Red(name, value) = entry {
                 let source = self.source_positions[module];
-                let entries = self.red.entry(*name).or_default();
-                match entries.binary_search_by_key(&source, |&(source, _)| source) {
-                    Ok(i) => entries[i].1 = *value,
-                    Err(i) => entries.insert(i, (source, *value)),
-                }
+                self.red.insert_source(*name, source, *value);
             }
         }
         // The scope appends local candidates after the registrations that carry import keys.
@@ -2033,10 +2102,12 @@ impl Info {
     /// view caches read-only so the lane neither mutates nor retires zygote pages.
     pub fn layer_for_lane(&mut self) {
         self.in_lane = true;
+        self.namespace_heads.freeze_for_lane();
         self.classes.freeze_for_lane();
         self.structures.freeze_for_lane();
         self.aux_parent_projections.freeze_for_lane();
         self.projections.freeze_for_lane();
+        self.matchers.freeze_for_lane();
         self.sparse_cases_on.freeze_for_lane();
         self.congr_kinds.freeze_for_lane();
         self.structural_rec.freeze_for_lane();
@@ -2526,7 +2597,8 @@ mod tests {
     fn imported_reducibility_views_share_entries_and_isolate_overrides() {
         let n = Name(1);
         let mut index = RedIndex::default();
-        index.insert(n, vec![(0, Red::Reducible), (65, Red::Irreducible)]);
+        index.insert_source(n, 0, Red::Reducible);
+        index.insert_source(n, 65, Red::Irreducible);
         let mut base = Reducibility::default();
         base.import_source(&index, 0);
         assert_eq!(base.lookup(n), Red::Reducible);
@@ -2542,11 +2614,17 @@ mod tests {
         assert_eq!(branch.lookup(n), Red::ImplicitReducible);
         let restored: Reducibility = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
         assert_eq!(restored.lookup(n), Red::ImplicitReducible);
-        index.insert(n, vec![(0, Red::InstanceReducible)]);
+        index.insert_source(n, 0, Red::InstanceReducible);
         let mut updated = base.clone();
         updated.import_source(&index, 0);
         assert_eq!(updated.lookup(n), Red::InstanceReducible);
         assert_eq!(base.lookup(n), Red::Reducible);
+        // Out-of-order source insertion still prefers the highest visible source.
+        index.insert_source(n, 10, Red::Reducible);
+        let mut multi = Reducibility::default();
+        multi.import_source(&index, 10);
+        multi.import_source(&index, 65);
+        assert_eq!(multi.lookup(n), Red::Irreducible);
         branch.clear();
         assert_eq!(branch.get(&n), None);
         assert_eq!(base.lookup(n), Red::Reducible);
