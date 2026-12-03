@@ -2089,20 +2089,22 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     use crate::meta::Ex;
     let ex: Obj = match e {
-        Ex::Error(msg) => {
-            let Some(data) = observed_structure(rt, &msg)? else {
+        Ex::Error(msg) => match observed_structure(rt, &msg)? {
+            None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
                 let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
                 let reference = lean_syntax(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
-            };
-            let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
-            data.bind(rt, &reference)?;
-            let reference = lean_syntax(&mut rt.host, &reference);
-            // `Exception.error ref msg`.
-            Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
-        }
+            }
+            Some(data) => {
+                let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
+                data.bind(rt, &reference)?;
+                let reference = lean_syntax(&mut rt.host, &reference);
+                // `Exception.error ref msg`.
+                Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
+            }
+        },
         Ex::AutoBound(n) => {
             let n = super::syntax::lean_name_owned(&mut rt.host, n);
             lean_rt::calls::mk_auto_bound_exception(rt, n)?
