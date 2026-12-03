@@ -14,7 +14,7 @@ use crate::meta::discr::Key;
 use crate::name::Name;
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::typed::Erased;
-use lean_rt::name::{NameKey, name_eq};
+use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;

@@ -107,8 +107,8 @@ fn check_goal_tags() {
     // Replace the type at the same Lean name and declaration index, as a restored context may do.
     let y = elab.n("branch.y");
     let mut decl = declaration(fresh.borrow()).to_owned().into_mut();
-    decl.set_user_name(super::syntax::lean_name_owned(&mut rt.host, y));
-    decl.set_type(super::handles::term(&mut rt.host, other_ty));
+    decl.set_user_name(super::super::syntax::lean_name_owned(&mut rt.host, y));
+    decl.set_type(super::super::handles::term(&mut rt.host, other_ty));
     let changed = with_decl(rt, fresh.borrow(), name, decl.into_obj());
     // The declaration keeps the index the engine metavariable was made for: the same metavariable, redeclared in place.
     sync_to(rt, changed.borrow()).unwrap();
