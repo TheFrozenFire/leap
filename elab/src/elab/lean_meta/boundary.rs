@@ -11,13 +11,12 @@ use super::handles::{self, expr, level, to_expr, to_level};
 use super::{MetaHost, owned, state, terms};
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use lean_rt::interp::{Own, R, Rt, Trap, trap};
+use lean_rt::interp::{R, Rt, Trap, trap};
 #[cfg(test)]
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed};
 use lean_rt::obj::*;
 use lean_rt::view::{Array, IoResult, List, Nat, Opt, Prod, StRef};
-use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView};
 
 type H<C> = MetaHost<C>;
@@ -217,9 +216,9 @@ fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermSta
 pub(super) fn end_term_state_roots<C: Core>(rt: &mut Rt<H<C>>, mark: usize) {
     let popped: Vec<(O, usize, usize)> = rt.host.term_states.roots.drain(mark..).collect();
     for (r, owner, last) in popped.into_iter().rev() {
-        let st = unsafe { *cell_val(r) };
-        if st as usize != last {
-            sync_restored_term_state_from(rt, r, owner, st);
+        let key = lent_cell::<lean::TermState>(r).with_value(rt, |st| st.addr());
+        if key != last {
+            sync_restored_term_state_from(rt, r, owner, key);
         }
         dec(r);
     }
@@ -247,10 +246,9 @@ fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTer
 
 /// If Lean restored `*r` (or a `Term.SavedState`'s `s.elab`) to an earlier recorded `Term.State` for `owner`,
 /// restore its native term state and bind the post-restore `*r` pointer (which `setInfoState` may have copied) to it.
-fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize, saved_state: O) {
-    let after = unsafe { *cell_val(r) };
-    let after_key = after as usize;
-    let saved_key = saved_state as usize;
+fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize, saved_key: usize) {
+    let cell = lent_cell::<lean::TermState>(r);
+    let after_key = cell.with_value(rt, |st| st.addr());
     let restored = {
         let Some(slot) = rt.host.term_states.own.get(&owner) else { return };
         slot.versions.get(&saved_key)
@@ -266,9 +264,7 @@ fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize,
         };
         if let Some(slot) = rt.host.term_states.own.get_mut(&owner) {
             if after_key != saved_key && !slot.versions.contains_key(&after_key) {
-                inc(after);
-                let obj = unsafe { Obj::from_raw(after) };
-                slot.record_version(after_key, obj, current);
+                slot.record_version(after_key, cell.get_owned().erase(), current);
             }
         }
         rt.host.term_states.set_last_of(r, owner, after_key);
@@ -277,9 +273,9 @@ fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize,
 
 /// Sync the currently installed owner's native term state with `*r` on entry to a native `TermElabM` call.
 fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
+    let cell = lent_cell::<lean::TermState>(r);
     let owner = rt.host.term_states.current;
-    let st = unsafe { *cell_val(r) };
-    let key = st as usize;
+    let key = cell.with_value(rt, |st| st.addr());
     if rt.host.term_states.last_of(r, owner) == Some(key) {
         return;
     }
@@ -290,18 +286,17 @@ fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
         rt.host.term_states.set_last_of(r, owner, key);
     } else {
         let captured = NativeTermState::capture(rt.elab());
-        inc(st);
-        let obj = unsafe { Obj::from_raw(st) };
-        rt.host.term_states.own.entry(owner).or_default().record_version(key, obj, captured);
+        let st = cell.get_owned();
+        rt.host.term_states.own.entry(owner).or_default().record_version(key, st.erase(), captured);
         rt.host.term_states.set_last_of(r, owner, key);
     }
 }
 
 /// Publish native term-state changes on `*r` so an earlier `Term.SavedState` keeps its own `Term.State` pointer.
 fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
+    let cell = lent_cell::<lean::TermState>(r);
     let owner = rt.host.term_states.current;
-    let st = unsafe { *cell_val(r) };
-    let key = st as usize;
+    let key = cell.with_value(rt, |st| st.addr());
     let existing_holds = {
         let el = rt.host.elab_ref();
         rt.host.term_states.own.get(&owner).and_then(|slot| slot.versions.get(&key).map(|(_, saved)| saved.holds(el)))
@@ -309,22 +304,17 @@ fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
     let final_key = match existing_holds {
         Some(true) => key,
         Some(false) => {
-            let fresh = unsafe { copy_ctor(st) };
-            unsafe {
-                dec(st);
-                *cell_val(r) = fresh;
-            }
+            let fresh = cell.with_value(rt, |st| st.copy_ctor());
+            let fresh_key = fresh.borrow().addr();
+            drop(cell.swap(rt, fresh.clone()).expect("the term state reference takes its fresh copy"));
             let captured = NativeTermState::capture(rt.elab());
-            inc(fresh);
-            let obj = unsafe { Obj::from_raw(fresh) };
-            rt.host.term_states.own.entry(owner).or_default().record_version(fresh as usize, obj, captured);
-            fresh as usize
+            rt.host.term_states.own.entry(owner).or_default().record_version(fresh_key, fresh.erase(), captured);
+            fresh_key
         }
         None => {
             let captured = NativeTermState::capture(rt.elab());
-            inc(st);
-            let obj = unsafe { Obj::from_raw(st) };
-            rt.host.term_states.own.entry(owner).or_default().record_version(key, obj, captured);
+            let st = cell.get_owned();
+            rt.host.term_states.own.entry(owner).or_default().record_version(key, st.erase(), captured);
             key
         }
     };
@@ -398,15 +388,8 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
 
 /// `Meta.Context`'s fields.
 const MCTX_CONFIG: usize = 0;
+#[cfg(test)]
 const MCTX_LCTX: usize = 2;
-const MCTX_LOCAL_INSTANCES: usize = 3;
-pub(super) const MCTX_DEF_EQ_CONTEXT: usize = 4;
-
-/// `Meta.Context`'s scalar fields, after its seven objects: `trackZetaDelta`, `univApprox`, `inTypeClassResolution`.
-const MCTX_OBJS: usize = 7;
-const MCTX_ZETA_DELTA_SET: usize = 1;
-const MCTX_CUSTOM_CAN_UNFOLD: usize = 6;
-const MCTX_SYNTH_PENDING_DEPTH: usize = 5;
 
 /// The key of the `Meta.Config` of Lean code's Meta context `meta_ctx` (`ConfigWithKey.key`, `Config.toKey`).
 fn config_key(meta_ctx: O) -> u64 {
@@ -621,8 +604,7 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
 /// `Meta.State`.
 pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, roots: &[Expr]) -> R<()> {
-    let st = unsafe { *cell_val(ms_ref) };
-    let m = unsafe { Ref::from_raw(st).cast::<lean_rt::views::MetaState>() }.mctx().to_owned();
+    let m = lent_cell::<lean::MetaState>(ms_ref).with_value(rt, |st| st.mctx().to_owned());
     leave_from(rt, ms_ref, old, roots, m)
 }
 
@@ -756,9 +738,6 @@ pub(super) fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -
     Ok(in_context(rt, e))
 }
 
-fn ok(v: O) -> R<u64> {
-    Ok(io_ok(v) as u64)
-}
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
@@ -876,15 +855,15 @@ fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u6
     rt.call_borrowing(f, &all)
 }
 
+#[cfg(test)]
 fn local_decl(context: O, id: O) -> R<Option<O>> {
     Ok(super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(context, 0)).cast() }, unsafe { Ref::from_raw(id).cast() }).map(Ref::raw))
 }
 
-/// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` (any variant; the term state reference is the sixth
-/// argument from the end): Lean's body, whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the
-/// engine's pending list too, so that its synthesis sees only what `k` registered.
-fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let tsref = a[a.len() - 6] as O;
+/// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` with the term state reference `tsref`: Lean's body
+/// (`lean`), whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the engine's pending list too,
+/// so that its synthesis sees only what `k` registered.
+fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_term_state(rt, tsref, |rt| {
         let saved = std::mem::take(&mut rt.elab().pending);
         let owner = rt.host.term_states.current;
@@ -895,7 +874,7 @@ fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // Give the inner scope its own `Term.State` pointer so a `Term.saveState` inside `k` restores the empty
         // inner pending list rather than the outer scope's.
         sync_out_term_state(rt, tsref);
-        let r = rt.fallback(a);
+        let r = lean(rt);
         sync_in_term_state(rt, tsref);
         let scope = rt.host.term_states.synthesis_scopes.pop().expect("synthesis scope");
         assert_eq!(scope.owner, owner);
@@ -909,109 +888,101 @@ fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     })
 }
 
-/// `Lean.Elab.Term.saveState` (and `._redArg`): record the saved `Term.State` pointer with the owner's current
-/// native term state so a later `SavedState.restore` always finds it, even if Lean mutated `Term.State` between
-/// native calls before calling `saveState`.
-fn term_save_state<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let tsref = if a.len() == 4 { a[0] as O } else { a[a.len() - 6] as O };
-    let r = rt.fallback(a)?;
-    if unsafe { tag(r as O) } == 0 {
-        let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
-        let saved_obj = unsafe { ctor_get(r as O, 0) };
-        let elab_state = unsafe { ctor_get(saved_obj, 1) };
-        let key = elab_state as usize;
-        let is_current = owner == rt.host.term_states.current;
-        // If Lean restored `*tsref` to an earlier recorded `Term.State` (e.g. `set s` in
-        // `withoutModifyingElabMetaStateWithInfo`) before calling `saveState`, restore that snapshot
-        // instead of overwriting it with the discarded native state.
-        let action = {
-            let is_last = rt.host.term_states.last_of(tsref, owner) == Some(key);
-            let slot = rt.host.term_states.own.get(&owner);
-            match slot.and_then(|s| s.versions.get(&key).map(|(_, v)| (is_last, v))) {
-                Some((false, v)) => Some(Ok(v.clone())),
-                Some((true, v)) => {
-                    if is_current && !v.holds(rt.host.elab_ref()) {
-                        Some(Err(()))
-                    } else {
-                        None
-                    }
+/// `Lean.Elab.Term.saveState` (and `._redArg`), Lean's result `r` for the term state reference `tsref`: record the
+/// saved `Term.State` pointer with the owner's current native term state so a later `SavedState.restore` always finds
+/// it, even if Lean mutated `Term.State` between native calls before calling `saveState`.
+fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
+    let (saved, key) = match r.borrow().view() {
+        lean::EstOutView::Ok(v) => (v.field0().to_owned(), v.field0().elab().addr()),
+        lean::EstOutView::Error(_) => return Ok(r),
+    };
+    let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+    let is_current = owner == rt.host.term_states.current;
+    // If Lean restored `*tsref` to an earlier recorded `Term.State` (e.g. `set s` in
+    // `withoutModifyingElabMetaStateWithInfo`) before calling `saveState`, restore that snapshot
+    // instead of overwriting it with the discarded native state.
+    let action = {
+        let is_last = rt.host.term_states.last_of(tsref, owner) == Some(key);
+        let slot = rt.host.term_states.own.get(&owner);
+        match slot.and_then(|s| s.versions.get(&key).map(|(_, v)| (is_last, v))) {
+            Some((false, v)) => Some(Ok(v.clone())),
+            Some((true, v)) => {
+                if is_current && !v.holds(rt.host.elab_ref()) {
+                    Some(Err(()))
+                } else {
+                    None
                 }
-                None => None,
             }
-        };
-        match action {
-            Some(Ok(restored)) => {
-                restore_term_state(rt, owner, restored);
-                rt.host.term_states.set_last_of(tsref, owner, key);
+            None => None,
+        }
+    };
+    match action {
+        Some(Ok(restored)) => {
+            restore_term_state(rt, owner, restored);
+            rt.host.term_states.set_last_of(tsref, owner, key);
+        }
+        Some(Err(())) => {
+            // The saved state and the reference (when it still holds it) take a fresh copy, the native state's version.
+            drop(r);
+            let fresh = saved.borrow().elab().copy_ctor();
+            let fresh_key = fresh.borrow().addr();
+            let cell = lent_cell::<lean::TermState>(tsref);
+            if cell.with_value(rt, |st| st.addr()) == key {
+                drop(cell.swap(rt, fresh.clone())?);
             }
-            Some(Err(())) => {
-                let fresh = unsafe { copy_ctor(elab_state) };
-                unsafe {
-                    if *cell_val(tsref) == elab_state {
-                        inc(fresh);
-                        dec(elab_state);
-                        *cell_val(tsref) = fresh;
-                    }
-                    dec(elab_state);
-                    ctor_set(saved_obj, 1, fresh);
+            let mut saved = saved.into_mut();
+            saved.set_elab(fresh.clone());
+            let captured = NativeTermState::capture(rt.elab());
+            rt.host.term_states.own.entry(owner).or_default().record_version(fresh_key, fresh.erase(), captured);
+            rt.host.term_states.set_last_of(tsref, owner, fresh_key);
+            return Ok(Obj::<IoResult<lean::TermSavedState>>::ok(saved.into_obj()));
+        }
+        None => {
+            if !rt.host.term_states.own.get(&owner).is_some_and(|s| s.versions.contains_key(&key)) {
+                let captured = if is_current {
+                    NativeTermState::capture(rt.elab())
+                } else {
+                    rt.host.term_states.own.get(&owner).map(|s| s.suspended.clone()).unwrap_or_default()
+                };
+                if !is_current && owner != 0 {
+                    rt.host.term_states.own.entry(owner).or_insert_with(|| {
+                        TermStateSlot { _reference: Some(lent_cell::<lean::TermState>(tsref).erase().to_owned()), ..Default::default() }
+                    });
                 }
-                let captured = NativeTermState::capture(rt.elab());
-                inc(fresh);
-                let obj = unsafe { Obj::from_raw(fresh) };
-                rt.host.term_states.own.entry(owner).or_default().record_version(fresh as usize, obj, captured);
-                rt.host.term_states.set_last_of(tsref, owner, fresh as usize);
+                let elab = saved.borrow().elab().to_owned();
+                rt.host.term_states.own.entry(owner).or_default().record_version(key, elab.erase(), captured);
             }
-            None => {
-                if !rt.host.term_states.own.get(&owner).is_some_and(|s| s.versions.contains_key(&key)) {
-                    let captured = if is_current {
-                        NativeTermState::capture(rt.elab())
-                    } else {
-                        rt.host.term_states.own.get(&owner).map(|s| s.suspended.clone()).unwrap_or_default()
-                    };
-                    if !is_current && owner != 0 {
-                        rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                            inc(tsref);
-                            TermStateSlot { _reference: Some(unsafe { Obj::from_raw(tsref) }), ..Default::default() }
-                        });
-                    }
-                    inc(elab_state);
-                    let obj = unsafe { Obj::from_raw(elab_state) };
-                    rt.host.term_states.own.entry(owner).or_default().record_version(key, obj, captured);
-                }
-                rt.host.term_states.set_last_of(tsref, owner, key);
-            }
+            rt.host.term_states.set_last_of(tsref, owner, key);
         }
     }
     Ok(r)
 }
 
-/// `Lean.Elab.Term.SavedState.restore` (and `._redArg`): after Lean restores `s.meta`, writes `s.elab` into
-/// `tsref`, and (when `restoreInfo == false`) calls `setInfoState` which allocates a fresh `Term.State` copy in
-/// `tsref`, look up `s.elab` to restore the native term state and record the post-restore `*tsref` pointer.
-fn term_saved_state_restore<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let s_elab = unsafe { ctor_get(a[0] as O, 1) };
-    let tsref = if a.len() == 6 { a[2] as O } else { a[a.len() - 6] as O };
-    let r = rt.fallback(a)?;
-    if unsafe { tag(r as O) } == 0 {
+/// `Lean.Elab.Term.SavedState.restore s` with the term state reference `tsref`, after Lean's (`lean`), which restores
+/// `s.meta`, writes `s.elab` into `tsref`, and (when `restoreInfo == false`) calls `setInfoState`, which allocates a
+/// fresh `Term.State` copy in `tsref`: look up `s.elab` to restore the native term state and record the post-restore
+/// `*tsref` pointer.
+fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
+    let saved_key = s.elab().addr();
+    let r = lean(rt)?;
+    if r.borrow().tag() == 0 {
         let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
-        sync_restored_term_state_from(rt, tsref, owner, s_elab);
+        sync_restored_term_state_from(rt, tsref, owner, saved_key);
     }
     Ok(r)
 }
 
-fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let context = unsafe { ctor_get(a[1] as O, MCTX_LCTX) };
-    if let Some(decl) = local_decl(context, a[0] as O)? {
-        let ty = unsafe { ctor_get(decl, 3) };
-        inc(ty);
-        return ok(ty);
+/// `FVarId.getType id` in the caller's `MetaM` (`mctx`): the declared type, else `throwUnknownFVarId` in the Core
+/// context and state reference `core`.
+fn fvar_type_of<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, lean::Name>, mctx: Ref<'_, lean::MetaContext>, core: [u64; 2]) -> R<Obj<IoResult<lean::Expr>>> {
+    if let Some(decl) = super::phm::id_value(mctx.lctx().fvar_id_to_decl(), id) {
+        let ty = match decl.view() {
+            lean::LocalDeclView::Cdecl(c) => c.type_(),
+            lean::LocalDeclView::Ldecl(l) => l.type_(),
+        };
+        return Ok(Obj::<IoResult<lean::Expr>>::ok(ty.to_owned()));
     }
-    // `FVarId.throwUnknown`, in the Core context and state the variant passes (the last two before the world).
-    let n = a.len();
-    if n < 6 {
-        return trap(format!("FVarId.getType of an undeclared variable through a {n}-argument variant"));
-    }
-    lean_throw(rt, "Leap.throwUnknownFVarId", &[a[0]], &a[n - 3..n - 1])
+    io_result(lean_throw(rt, "Leap.throwUnknownFVarId", &[id.raw() as u64], &core))
 }
 
 /// `whnfCore (e)` and the Meta and Core contexts and states: the engine's, in the caller's settings.
@@ -1470,6 +1441,7 @@ impl<'a> MetaRefs<'a> {
     ///
     /// # Safety
     /// The words are a `MetaM` call's references, alive for `'a`.
+    #[cfg(test)]
     pub(super) unsafe fn of_words(a: &'a [u64]) -> Self {
         unsafe { MetaRefs { ctx: Ref::from_raw(a[0] as O).cast(), sref: Ref::from_raw(a[1] as O).cast(), cctx: Ref::from_raw(a[2] as O).cast(), csref: Ref::from_raw(a[3] as O).cast() } }
     }
@@ -2425,10 +2397,6 @@ fn elaborate_forwarded<C: Core>(
     }
 }
 
-/// The scalar offset of `Term.Context.holesAsSyntheticOpaque` among the context's `Bool`s (`mayPostpone`, `errToSorry`,
-/// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
-/// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
-const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 
 
 /// Use the Lean caller's recovery policy (`Term.Context.errToSorry`) for the entire native term operation, including
@@ -2444,8 +2412,6 @@ fn with_error_recovery<C: Core, T>(rt: &mut Rt<H<C>>, tctx: Ref<'_, lean::TermCo
 fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, tctx: Ref<'_, lean::TermContext>) -> bool {
     std::mem::replace(&mut rt.elab().ignore_tc_failures, tctx.ignore_t_c_failures())
 }
-/// `Term.Context.autoBoundImplicitContext`, its third object field.
-const TERM_CTX_AUTO_BOUND: usize = 2;
 
 /// `withAutoBoundImplicit`, the variables it bound so far. An empty scope with `autoImplicit` off still
 /// affects unknown-identifier diagnostics. Return the native caller's context for restoration.
@@ -3677,24 +3643,87 @@ lean_rt::prim! {
     }
 }
 
+lean_rt::prim! {
+    /// `FVarId.getType (fvarId)` in `MetaM`.
+    fn fvar_get_type[C: Core](rt: H<C>) for lean_rt::overrides::FVarIdGetType => (id, ctx, _sref, cctx, csref, _w) -> Obj<IoResult<lean::Expr>> {
+        fvar_type_of(rt, id.borrow(), ctx, [cctx.raw() as u64, csref.raw() as u64])
+    }
+}
+
+lean_rt::prim! {
+    /// `FVarId.getType._redArg (fvarId)`, with the Meta and Core contexts and the Core state reference.
+    fn fvar_get_type_red[C: Core](rt: H<C>) for lean_rt::overrides::FVarIdGetTypeRedArg => (id, ctx, cctx, csref, _w) -> Obj<IoResult<lean::Expr>> {
+        fvar_type_of(rt, id.borrow(), ctx, [cctx.raw() as u64, csref.raw() as u64])
+    }
+}
+
+lean_rt::prim! {
+    /// `withSynthesizeImp (k) (postpone)` in `TermElabM`.
+    fn with_synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImp => (ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+    }
+}
+
+lean_rt::prim! {
+    /// `withSynthesizeImp._redArg (k) (postpone)` in `TermElabM`.
+    fn with_synthesize_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImpRedArg => (k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+    }
+}
+
+lean_rt::prim! {
+    /// `withSynthesizeLightImp (k)` in `TermElabM`.
+    fn with_synthesize_light[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImp => (ty, k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
+    }
+}
+
+lean_rt::prim! {
+    /// `withSynthesizeLightImp._redArg (k)` in `TermElabM`.
+    fn with_synthesize_light_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImpRedArg => (k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.saveState` in `TermElabM`.
+    fn save_state[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveState => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
+        let r = rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w))?;
+        term_save_state_of(rt, tsref.raw(), r)
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.saveState._redArg (tsref) (sref) (csref)`.
+    fn save_state_red[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveStateRedArg => (tsref, sref, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
+        let r = rt.fallback_fn((tsref, sref, csref, w))?;
+        term_save_state_of(rt, tsref.raw(), r)
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.SavedState.restore (s) (restoreInfo)` in `TermElabM`.
+    fn saved_state_restore[C: Core](rt: H<C>) for lean_rt::overrides::TermSavedStateRestore => (s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        let saved = s.clone();
+        term_saved_state_restore_of(rt, saved.borrow(), tsref.raw(), |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
+    }
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
     rt.over_sig::<lean_rt::overrides::LeapTermStateRoot>(term_state_root::<C>);
     rt.over_sig::<lean_rt::overrides::MatchGetMatcherInfo>(matcher_info::<C>);
     if super::file_build() { rt.over_sig::<lean_rt::overrides::EnvironmentGetProjectionFnInfo>(projection_info::<C>); }
     rt.over_sig::<lean_rt::overrides::CoreCheckSystem>(check_system_prim::<C>);
-    // Its body serves each arity it is called at.
-    rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
-    rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
-    for imp in ["withSynthesizeImp", "withSynthesizeLightImp"] {
-        for variant in ["", "._redArg"] {
-            rt.over(&format!("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.{imp}{variant}"), with_synthesis_scope, Own::Borrow);
-        }
-    }
-    for variant in ["", "._redArg"] {
-        rt.over(&format!("Lean.Elab.Term.saveState{variant}"), term_save_state, Own::Borrow);
-    }
-    rt.over("Lean.Elab.Term.SavedState.restore", term_saved_state_restore, Own::Borrow);
+    rt.over_sig::<lean_rt::overrides::FVarIdGetType>(fvar_get_type::<C>);
+    rt.over_sig::<lean_rt::overrides::FVarIdGetTypeRedArg>(fvar_get_type_red::<C>);
+    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeImp>(with_synthesize::<C>);
+    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeImpRedArg>(with_synthesize_red::<C>);
+    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeLightImp>(with_synthesize_light::<C>);
+    rt.over_sig::<lean_rt::overrides::TermWithSynthesizeLightImpRedArg>(with_synthesize_light_red::<C>);
+    rt.over_sig::<lean_rt::overrides::TermSaveState>(save_state::<C>);
+    rt.over_sig::<lean_rt::overrides::TermSaveStateRedArg>(save_state_red::<C>);
+    rt.over_sig::<lean_rt::overrides::TermSavedStateRestore>(saved_state_restore::<C>);
     terms::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
@@ -3758,7 +3787,15 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod expression_tests {
     use super::*;
     use super::handles::tags;
+    use lean_rt::interp::Own;
     use lean_rt::typed::arg;
+
+    /// `FVarId.getType` on the words `[fvarId, ctx, sref, cctx, csref, world]` (borrowed).
+    fn fvar_type_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+        // SAFETY: the query's arguments, borrowed for the call.
+        let (id, ctx) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast()) };
+        fvar_type_of(rt, id, ctx, [a[3], a[4]]).map(|o| o.into_raw() as u64)
+    }
 
     /// `getProjectionFnInfo?` on the words `[env, projName]` (borrowed).
     fn projection_info_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -4101,7 +4138,7 @@ mod expression_tests {
                 let id = var.fvar_id(rt).unwrap().raw();
                 let Some(decl) = local_decl(lctx.borrow().raw(), id).unwrap() else { panic!("local lookup"); };
                 assert_eq!(unsafe { ctor_get(decl, 1) }, id);
-                for (f, input, handler) in [(get_type, id, fvar_type::<Native> as Prim<H<Native>>)] {
+                for (f, input, handler) in [(get_type, id, fvar_type_words::<Native> as Prim<H<Native>>)] {
                     let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
                     for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
                     let expected = rt.call_ir(f, &args).unwrap() as O;

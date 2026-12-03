@@ -22444,6 +22444,140 @@ impl Obj<LeapNativeLetRec> {
     pub fn into_mut(self) -> LeapNativeLetRecMut { LeapNativeLetRecMut(self.unshared_obj()) }
 }
 
+/// `Lean.Elab.Term.SavedState`
+pub enum TermSavedState {}
+
+impl Shape for TermSavedState {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<MetaSavedState>(o, 0); todo.push::<TermState>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.Elab.Term.SavedState: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, TermSavedState> {
+    /// `meta : Lean.Meta.SavedState`
+    #[inline(always)]
+    pub fn meta(self) -> Ref<'a, MetaSavedState> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `elab : Lean.Elab.Term.State`
+    #[inline(always)]
+    pub fn elab(self) -> Ref<'a, TermState> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<TermSavedState> {
+    /// `Lean.Elab.Term.SavedState.mk`
+    pub fn new(meta: Obj<MetaSavedState>, elab: Obj<TermState>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [meta.erase(), elab.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.Term.SavedState.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct TermSavedStateMut(Obj<TermSavedState>);
+
+impl TermSavedStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, TermSavedState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<TermSavedState> { self.0 }
+    /// `meta : Lean.Meta.SavedState`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_meta(&mut self, v: Obj<MetaSavedState>) -> Obj<MetaSavedState> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `meta : Lean.Meta.SavedState`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_meta(&mut self, f: impl FnOnce(Obj<MetaSavedState>) -> Obj<MetaSavedState>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `meta : Lean.Meta.SavedState`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_meta<E>(mut self, f: impl FnOnce(Obj<MetaSavedState>) -> Result<Obj<MetaSavedState>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_meta(&mut self, v: Obj<MetaSavedState>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `elab : Lean.Elab.Term.State`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_elab(&mut self, v: Obj<TermState>) -> Obj<TermState> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `elab : Lean.Elab.Term.State`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_elab(&mut self, f: impl FnOnce(Obj<TermState>) -> Obj<TermState>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `elab : Lean.Elab.Term.State`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_elab<E>(mut self, f: impl FnOnce(Obj<TermState>) -> Result<Obj<TermState>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_elab(&mut self, v: Obj<TermState>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<TermSavedState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> TermSavedStateMut { TermSavedStateMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.SavedState`
+pub enum MetaSavedState {}
+
+impl Shape for MetaSavedState {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<Any>(o, 0); todo.push::<MetaState>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.Meta.SavedState: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, MetaSavedState> {
+    /// `core : Lean.Core.SavedState`
+    #[inline(always)]
+    pub fn core(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 2, 0) } }
+    /// `meta : Lean.Meta.State`
+    #[inline(always)]
+    pub fn meta(self) -> Ref<'a, MetaState> { unsafe { self.obj_field(0, 2, 1) } }
+}
+
+impl Obj<MetaSavedState> {
+    /// `Lean.Meta.SavedState.mk`
+    pub fn new(core: Obj<Any>, meta: Obj<MetaState>) -> Self {
+        let mut o = Obj::ctor::<2>(0, [core.erase(), meta.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.SavedState.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaSavedStateMut(Obj<MetaSavedState>);
+
+impl MetaSavedStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaSavedState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaSavedState> { self.0 }
+    /// `core : Lean.Core.SavedState`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_core(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `core : Lean.Core.SavedState`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_core(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `core : Lean.Core.SavedState`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_core<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_core(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `meta : Lean.Meta.State`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_meta(&mut self, v: Obj<MetaState>) -> Obj<MetaState> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `meta : Lean.Meta.State`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_meta(&mut self, f: impl FnOnce(Obj<MetaState>) -> Obj<MetaState>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `meta : Lean.Meta.State`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_meta<E>(mut self, f: impl FnOnce(Obj<MetaState>) -> Result<Obj<MetaState>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_meta(&mut self, v: Obj<MetaState>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl Obj<MetaSavedState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaSavedStateMut { MetaSavedStateMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -22753,4 +22887,6 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Elab.Command.State.mk", cidx: 0, size: 13, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.AutoBoundImplicitContext.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
     Layout { name: "Leap.NativeLetRec.mk", cidx: 0, size: 15, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.Term.SavedState.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.SavedState.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
 ];
