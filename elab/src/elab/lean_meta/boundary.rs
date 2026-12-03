@@ -2513,7 +2513,7 @@ fn enter_auto_bound<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> R<Option<Vec<Exp
 /// `Term.withLevelNames` can narrow the caller's names. Auto-bound levels discovered during
 /// elaboration belong to its term state and are visible before the caller leaves that scope.
 fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let names = super::frame::decode_levels(rt, unsafe { ctor_get(*cell_val(state), 0) });
+    let names = super::frame::decode_levels(rt, unsafe { Ref::from_raw(ctor_get(*cell_val(state), 0)).cast() });
     let saved = std::mem::replace(&mut rt.elab().level_names, names.clone());
     let result = f(rt);
     if rt.elab().level_names != names {
