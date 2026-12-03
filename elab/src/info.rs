@@ -1393,7 +1393,7 @@ pub struct Info {
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
     /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
     #[serde(skip)]
-    namespace_heads: SharedMap<Name, u32>,
+    namespace_heads: crate::shared::LayeredMap<Name, u32>,
     /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
     #[serde(skip)]
     namespace_links: crate::shared::AppendVec<(u32, u32)>,
@@ -1420,7 +1420,7 @@ pub struct Info {
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
     pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
-    pub matchers: SharedMap<Name, MatcherInfo>,
+    pub matchers: crate::shared::LayeredMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
@@ -1804,10 +1804,12 @@ impl Info {
     /// view caches read-only so the lane neither mutates nor retires zygote pages.
     pub fn layer_for_lane(&mut self) {
         self.in_lane = true;
+        self.namespace_heads.freeze_for_lane();
         self.classes.freeze_for_lane();
         self.structures.freeze_for_lane();
         self.aux_parent_projections.freeze_for_lane();
         self.projections.freeze_for_lane();
+        self.matchers.freeze_for_lane();
         self.sparse_cases_on.freeze_for_lane();
         self.congr_kinds.freeze_for_lane();
         self.structural_rec.freeze_for_lane();
