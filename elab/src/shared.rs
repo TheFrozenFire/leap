@@ -113,10 +113,13 @@ impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for Append
 pub struct LaneMap<K, V> {
     zygote: rustc_hash::FxHashMap<K, V>,
     own: rustc_hash::FxHashMap<K, V>,
+    /// True once `own` has inserted a key that also exists in `zygote`, so `get` must check `own` first.
+    /// Otherwise `zygote` is checked first (one hash lookup instead of two on the common zygote hit).
+    shadowed: bool,
 }
 
 impl<K, V> Default for LaneMap<K, V> {
-    fn default() -> Self { Self { zygote: Default::default(), own: Default::default() } }
+    fn default() -> Self { Self { zygote: Default::default(), own: Default::default(), shadowed: false } }
 }
 
 impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
@@ -125,22 +128,36 @@ impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
     where
         K: std::borrow::Borrow<Q>,
     {
+        if !self.shadowed {
+            if !self.zygote.is_empty() && let Some(v) = self.zygote.get(key) {
+                return Some(v);
+            }
+            if !self.own.is_empty() {
+                return self.own.get(key);
+            }
+            return None;
+        }
         if !self.own.is_empty() && let Some(v) = self.own.get(key) {
             return Some(v);
         }
         self.zygote.get(key)
     }
     pub fn insert(&mut self, key: K, value: V) {
+        if !self.shadowed && !self.zygote.is_empty() && self.zygote.contains_key(&key) {
+            self.shadowed = true;
+        }
         self.own.insert(key, value);
     }
     pub fn remove_own(&mut self, key: &K) -> Option<V> {
         self.own.remove(key)
     }
     pub fn len(&self) -> usize { self.zygote.len() + self.own.len() }
+    pub fn keys(&self) -> impl Iterator<Item = &K> { self.zygote.keys().chain(self.own.keys()) }
     /// In a lane just forked from the zygote: the entries so far become the zygote's layer.
     pub fn layer_for_lane(&mut self) {
         assert!(self.zygote.is_empty(), "a lane forked from a lane");
         self.zygote = std::mem::take(&mut self.own);
+        self.shadowed = false;
     }
 }
 
