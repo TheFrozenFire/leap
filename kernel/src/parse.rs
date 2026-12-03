@@ -1877,6 +1877,31 @@ impl Input {
         pages::trim_decoded_pages(self);
         Ok(())
     }
+    /// Record in the pooled checking stores, one per checking thread, the native verdict of every binary Nat
+    /// operation declared under its spelling, as the current context resolves the result heads: for an input that
+    /// forks the processes checking later declarations, so that each starts with the verdicts instead of stopping a
+    /// check for each. Queued checks are finished first.
+    pub fn record_native_verdicts(&mut self) -> Result<()> {
+        self.flush()?;
+        let context = self.context();
+        while self.stores.len() < self.threads.get() {
+            self.stores.push(Store::default());
+        }
+        let first = std::mem::take(&mut self.stores[0]).for_context(&context);
+        self.stores[0] = first;
+        crate::native::record(&mut self.t, &self.env, &context, self.stores[0].verdicts());
+        let recorded = self.stores[0].verdicts().clone();
+        let mut i = 1;
+        while i < self.stores.len() {
+            let mut store = std::mem::take(&mut self.stores[i]).for_context(&context);
+            for (&n, &verdict) in &recorded {
+                store.verdicts().entry(n).or_insert(verdict);
+            }
+            self.stores[i] = store;
+            i += 1;
+        }
+        Ok(())
+    }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
     /// block begun by NDJSON records to be complete. After failure, roll back
