@@ -265,3 +265,13 @@ fn extra_mod_uses_of_tactic_shapes() {
 fn extra_mod_uses_of_an_equation_proof_s_split_if_stay_in_its_realization() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_equation_simp_if.lean"))]);
 }
+
+/// Lean code that elaborates a lemma through `evalTactic` inside a well-founded definition's `decreasing_by` records
+/// the lemma's module as an extra module use (Strata's `term_by_mem` in `EliminateExceptions`).
+#[test]
+fn extra_mod_uses_of_a_lemma_lean_code_elaborates_in_decreasing_by() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/extra_mod_uses_eval_tactic_def.lean")),
+        ("CompPoly", include_str!("../fixtures/extra_mod_uses_eval_tactic_use.lean")),
+    ]);
+}
