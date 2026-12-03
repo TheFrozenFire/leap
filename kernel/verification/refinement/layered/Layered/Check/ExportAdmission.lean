@@ -320,6 +320,66 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
 
 #print axioms export_tail_ok
 
+/-- `inductive::reserved_recursor_names`' loop (`inductive.rs:796-802`) gives each name the structural
+name `X.rec` keyed by it. -/
+theorem reserved_recursor_names_loop_keys :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
+      ∃ new : List U32, out.1.val = recnames.val ++ new ∧
+        List.Forall₂ (fun n rn => arenaCell out.2.env.name_keys rn.val = some (.Str n (toStr "rec")))
+          (sliceRest iter) new ∧ ArenaExtends inp.env.name_keys out.2.env.name_keys := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    simp only at h1
+    cases Result.ok_injective h1
+    have hnil : sliceRest iter = [] := List.head?_eq_none_iff.mp ho1.symm
+    rw [hnil]
+    exact ⟨[], by simp, .nil, ArenaExtends.refl _⟩
+  | some n =>
+    simp only at h1
+    have hcons : sliceRest iter = n :: sliceRest iter1 := by
+      rw [hrest]; exact (List.cons_head?_tail ho1.symm).symm
+    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
+    obtain ⟨hnt', -, hcell, hxk⟩ := str_name_tables hnt hsn
+    obtain ⟨new, heq, hf, hx⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
+    refine ⟨i :: new, by rw [heq, Layered.Nbe.vec_push hpush]; simp, ?_, hxk.trans hx⟩
+    rw [hcons]
+    exact .cons (hx _ _ hcell) hf
+
+theorem forall₂_key_nodup {α β γ : Type} {f : β → Option γ} {g : α → γ} (hg : ∀ a a', g a = g a' → a = a') :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ (fun a b => f b = some (g a)) xs ys → xs.Nodup → ys.Nodup
+  | _, _, .nil, _ => .nil
+  | _, _, @List.Forall₂.cons _ _ _ a b as' bs' hab hrest, hnd => by
+    refine .cons (fun hb' => ?_) (forall₂_key_nodup hg hrest (List.nodup_cons.mp hnd).2)
+    obtain ⟨a', ha', hab'⟩ := forall₂_left_exists hrest.flip _ hb'
+    rw [hab] at hab'
+    exact (List.nodup_cons.mp hnd).1 (hg _ _ (Option.some.inj hab') ▸ ha')
+
+/-- `inductive::reserved_recursor_names` (`inductive.rs:796-802`) gives distinct names distinct recursor
+names. -/
+theorem reserved_recursor_names_nodup {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hnt : NameTablesOK inp.env) (hnd : names.val.Nodup)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) : recnames.val.Nodup := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨new, heq, hf, -⟩ := reserved_recursor_names_loop_keys _ inp _ (recnames, inp') h1 hnt
+  have hnew : recnames.val = new := by
+    simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using heq
+  rw [hnew]
+  have hsr : sliceRest ({ slice := names, i := 0 } : core.slice.iter.Iter U32) = names.val := by simp [sliceRest]
+  rw [hsr] at hf
+  exact forall₂_key_nodup (fun a a' h => by cases h; rfl) hf hnd
+
 /-- **Admission of an NDJSON inductive record with supplied recursors** (`inductive::add`,
 `inductive.rs:474-482` → `check_block` → `generate_nested` → `verify_recs` → metadata → `validate_all`):
 the record runs `check_block` with its supplied recursors on the input with the header's levels interned,
@@ -346,6 +406,14 @@ theorem inductive_add_export_generate_inner
       inductive.check_block input1 inds ctors header (.Export recs) = Result.ok (.Ok (), out) ∧
       header.names.val = inds.val.map (·.d.name) ∧ input1 = { input with t := input1.t } ∧
       inds.val[0]? = some i0 ∧ (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
+      (blockNames inds.val ctors.val recs.val).Nodup ∧
+      (∀ i ∈ inds.val, TermClosed input.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input.t c.d.ty) ∧
+      (∀ rc ∈ recs.val, TermClosed input.t rc.d.ty ∧ ∀ np ni nm nmin rules k ind,
+        rc.d.kind = .Recursor np ni nm nmin rules k ind → ∀ rule ∈ rules.val, TermClosed input.t rule.rhs) ∧
+      recnames.val.Nodup ∧ (∀ rn ∈ recnames.val, rn ∉ header.names.val ∧ ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
+      (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
+        i.all.val = header.names.val) ∧
+      (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) ∧
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
       (∀ r ∈ recs.val, r.d.unsafe_ = false) →
         ∃ nst1 : inductive.Nested,
@@ -516,22 +584,41 @@ theorem inductive_add_export_generate_inner
                       c ∉ omittedNames decls.val recs.val) ∧
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
                       ∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
-                        c ∉ omittedNames decls.val recs.val)))))) := by
+                        c ∉ omittedNames decls.val recs.val) ∧
+                  ArenaExtends input.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends input.t.u.levels out4.t.u.levels ∧
+                  ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
+                  (∀ d ∈ decls.val, rows d.name = none) ∧
+                  (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) ∧
+                  (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
+                  (∀ d ∈ decls.val, d.«partial» = false ∧ ∀ np ni nm nmin rules k ind,
+                    d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
+                      ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name))))))) := by
   obtain ⟨inds, ctors, header, recs, input1, hcb, hfsI, hcfsI, hrfsI, hrnd, hnames, hnp, hinp1, hsc1, hxN1, hxL1,
     hok1, hlw1, hinst1, hE1, hK1, hst1, hnt1, -, -⟩ :=
     add_export_block_ok hF hokI hlwI hinstI hEI hKI hstI hntI hT hV h
-  obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, -, -, hcR, -, -,
-    -, -, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, -, hnt3, hrecR, hused, -, hExp, hd3⟩ :=
+  obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, hcR, hNodup,
+    -, hIndU, hCtorU, hrecLen, hRecTaken, ht3, hck3, hxNm3, hE3, hK3, hst3, hgn, hrrn, hnt3, hrecR, hused, -, hExp, hd3⟩ :=
     check_block_front hRA hok1 hlw1 hE1 hK1 hst1 hnt1 hnp hcb
   obtain ⟨-, input5, input6, hvr, hmeta, hval⟩ := hExp recs rfl
   have hev1 : input1.env = input.env := by rw [hinp1]
   have hxs : ArenaExtends input1.t.scope.nodes input.t.scope.nodes := by rw [hsc1]; exact ArenaExtends.refl _
-  refine ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd,
-    fun hsI hsC hsR => ?_⟩
+  have hrnNodup : recnames.val.Nodup := by
+    obtain ⟨input1', -, he1, -, hr⟩ := hrrn
+    have hnd : (alloc.vec.Vec.deref header.names).val.Nodup := by
+      rw [vec_deref_val, hnames]
+      exact (List.nodup_append.mp (List.nodup_append.mp hNodup).1).1
+    exact reserved_recursor_names_nodup (by rw [he1]; exact hnt1) hnd hr
+  refine ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd, hNodup,
+    fun i hi => termClosed_mono (hcI i hi) hxs, fun c hc => termClosed_mono (hcC c hc) hxs,
+    fun rc hrc => ⟨termClosed_mono (hcR rc hrc).1 hxs,
+      fun np ni nm nmin rules k ind hk r hr => termClosed_mono ((hcR rc hrc).2 np ni nm nmin rules k ind hk r hr) hxs⟩,
+    hrnNodup,
+    fun rn hrn => ⟨(hRecTaken rn hrn).2.1, (hRecTaken rn hrn).2.2⟩, hIndU,
+    fun c hc => ⟨(hCtorU c hc).1, (hCtorU c hc).2.1, (hCtorU c hc).2.2.1⟩, fun hsI hsC hsR => ?_⟩
   exact inductive_generate_inner_of_front hF hNP hauth hccr hNR _ hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1
     hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 (generate_nested_export hgn) hnt3 hrecR
     (fun i hi => hfsI i hi (hsI i hi)) (fun c hc => ⟨⟨(hcfsI c hc).1 (hsC c hc), (hcfsI c hc).2⟩, hsC c hc⟩)
-    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 _ _ hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hfr4 hDNj _ hindF4
+    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hfr4 hDNj hdF hindF4
       hE4 hnest0 => by
       subst hnest0
       have hDN : ∀ d ∈ decls.val, d.name ∈ recnames.val := fun d hd => by
@@ -552,7 +639,7 @@ theorem inductive_add_export_generate_inner
         hok4 hlw4 hinst4 hresLt hxN4 hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hindF4 hE4 hdcI hokI hEI.table hd4 hfresh hdi
         hvr hmeta hval
       exact ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
-        fun n hn => hav n ((hused n).mpr hn)⟩)
+        fun n hn => hav n ((hused n).mpr hn), hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩)
 
 #print axioms inductive_add_export_generate_inner
 
@@ -600,67 +687,6 @@ theorem rawLvlMap_params_self {levels : Nat → Option level_ast.Univ} {ps : Lis
   | free => exact fun _ => .free
   | natLit => exact fun _ => .natLit
   | strLit => exact fun _ => .strLit
-
-/-- `inductive::reserved_recursor_names`' loop (`inductive.rs:796-802`) gives each name the structural
-name `X.rec` keyed by it. -/
-theorem reserved_recursor_names_loop_keys :
-    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
-      ∃ new : List U32, out.1.val = recnames.val ++ new ∧
-        List.Forall₂ (fun n rn => arenaCell out.2.env.name_keys rn.val = some (.Str n (toStr "rec")))
-          (sliceRest iter) new ∧ ArenaExtends inp.env.name_keys out.2.env.name_keys := by
-  partial_induct inductive.reserved_recursor_names_loop
-  intro loop ih iter inp recnames out h hnt
-  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
-  cases o with
-  | none =>
-    simp only at h1
-    cases Result.ok_injective h1
-    have hnil : sliceRest iter = [] := List.head?_eq_none_iff.mp ho1.symm
-    rw [hnil]
-    exact ⟨[], by simp, .nil, ArenaExtends.refl _⟩
-  | some n =>
-    simp only at h1
-    have hcons : sliceRest iter = n :: sliceRest iter1 := by
-      rw [hrest]; exact (List.cons_head?_tail ho1.symm).symm
-    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
-    obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
-    obtain ⟨hnt', -, hcell, hxk⟩ := str_name_tables hnt hsn
-    obtain ⟨new, heq, hf, hx⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
-    refine ⟨i :: new, by rw [heq, Layered.Nbe.vec_push hpush]; simp, ?_, hxk.trans hx⟩
-    rw [hcons]
-    exact .cons (hx _ _ hcell) hf
-
-theorem forall₂_key_nodup {α β γ : Type} {f : β → Option γ} {g : α → γ} (hg : ∀ a a', g a = g a' → a = a') :
-    ∀ {xs : List α} {ys : List β}, List.Forall₂ (fun a b => f b = some (g a)) xs ys → xs.Nodup → ys.Nodup
-  | _, _, .nil, _ => .nil
-  | _, _, @List.Forall₂.cons _ _ _ a b as' bs' hab hrest, hnd => by
-    refine .cons (fun hb' => ?_) (forall₂_key_nodup hg hrest (List.nodup_cons.mp hnd).2)
-    obtain ⟨a', ha', hab'⟩ := forall₂_left_exists hrest.flip _ hb'
-    rw [hab] at hab'
-    exact (List.nodup_cons.mp hnd).1 (hg _ _ (Option.some.inj hab') ▸ ha')
-
-/-- `inductive::reserved_recursor_names` (`inductive.rs:796-802`) gives distinct names distinct recursor
-names. -/
-theorem reserved_recursor_names_nodup {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (hnt : NameTablesOK inp.env) (hnd : names.val.Nodup)
-    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) : recnames.val.Nodup := by
-  unfold inductive.reserved_recursor_names at h
-  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨new, heq, hf, -⟩ := reserved_recursor_names_loop_keys _ inp _ (recnames, inp') h1 hnt
-  have hnew : recnames.val = new := by
-    simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using heq
-  rw [hnew]
-  have hsr : sliceRest ({ slice := names, i := 0 } : core.slice.iter.Iter U32) = names.val := by simp [sliceRest]
-  rw [hsr] at hf
-  exact forall₂_key_nodup (fun a a' h => by cases h; rfl) hf hnd
-
 /-- Mapping levels keeps the constants a term mentions. -/
 theorem rawLvlMap_constIn {R : U32 → U32 → Prop} {a b : RawTerm} (h : RawLvlMap R a b) (c : U32) :
     ConstIn c a ↔ ConstIn c b := by
