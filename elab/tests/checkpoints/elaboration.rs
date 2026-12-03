@@ -516,3 +516,12 @@ fn private_sparse_cases_on_cache_privacy() {
 fn dangling_dot_completion() {
     check_project(&[("CompPoly", include_str!("../fixtures/dangling_dot_completion.lean"))]);
 }
+
+/// The parameters a mutual `partial def`'s `let rec` uses only in its `do` block are used: no unused-variable warning,
+/// as stock gives none (StrataDDM.Format's `formatArguments`).
+#[test]
+fn let_rec_do_block_uses_parameters() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/let_rec_do_uses.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
+    assert!(!messages.contains("unused variable"), "{messages}");
+}
