@@ -953,9 +953,11 @@ pub struct Exts {
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
     lane_scoped_finalized: FxHashMap<(usize, usize), State>,
+    lane_published_layer: FxHashMap<usize, usize>,
     lane_entry_keys: FxHashMap<(usize, usize), usize>,
     lane_entry_key_ids: FxHashMap<(usize, usize, usize), usize>,
     lane_entry_sources: Vec<(usize, O, usize)>,
+    lane_project_entry_keys: rustc_hash::FxHashSet<usize>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), State>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch and native
@@ -1142,10 +1144,23 @@ impl Exts {
         }
     }
 
+    pub(super) fn is_project_entry_key(&self, key: usize) -> bool {
+        self.project_entry_keys.contains(&key)
+            || (!self.lane_project_entry_keys.is_empty() && self.lane_project_entry_keys.contains(&key))
+    }
+
     fn forget_project_imports(&mut self) {
         if self.lane_mode {
-            self.lane_dependency_states.clear();
-            self.lane_scoped_finalized.clear();
+            let imports = &self.imports;
+            let import_plan = &self.import_plan;
+            self.lane_dependency_states.retain(|&(layer, _), _| {
+                !imports.is_project(layer) || import_plan.last_reader(layer).is_some()
+            });
+            let project_keys = &self.project_entry_keys;
+            let lane_project_keys = &self.lane_project_entry_keys;
+            self.lane_scoped_finalized.retain(|&(_, key), _| {
+                !project_keys.contains(&key) && !lane_project_keys.contains(&key)
+            });
             return;
         }
         self.dependency_states.retain(|&(layer, _), state| {
@@ -1909,12 +1924,23 @@ impl ImportState {
         // Borrow a prior fold from the import cache. Do not keep an otherwise
         // dead module view alive for a later publication.
         let previous = scoped_layer
-            .and_then(|_| rt.host.exts.scoped_imports[&index].published_layer)
+            .and_then(|_| {
+                if rt.host.exts.lane_mode {
+                    rt.host.exts.lane_published_layer.get(&index).copied()
+                        .or_else(|| rt.host.exts.scoped_imports[&index].published_layer)
+                } else {
+                    rt.host.exts.scoped_imports[&index].published_layer
+                }
+            })
             .and_then(|layer| rt.host.exts.dependency_state_get((layer, index)))
             .unwrap_or_else(|| bx(0));
         let published = realize::imported_state(rt, &payload, previous)?;
-        if let Some(layer) = scoped_layer && !rt.host.exts.lane_mode {
-            rt.host.exts.scoped_imports.get_mut(&index).expect("scoped imports").published_layer = Some(layer);
+        if let Some(layer) = scoped_layer {
+            if rt.host.exts.lane_mode {
+                rt.host.exts.lane_published_layer.insert(index, layer);
+            } else {
+                rt.host.exts.scoped_imports.get_mut(&index).expect("scoped imports").published_layer = Some(layer);
+            }
         }
         Ok(State(match entries {
             Some(entries) => mk(0, &[entries.into_object(), published], 0),
@@ -9643,47 +9669,52 @@ mod import_tests {
     #[test]
     fn exts_import_cache_lane_layering() {
         let mut exts = Exts::default();
-        exts.dependency_state_insert((1, 10), bx(100));
-        exts.dependency_state_insert((2, 20), bx(200));
-        exts.cache_entry_key(10, 1, 7);
+        let dep1 = exts.imports.extend(0, ImportSource::Image(0, false));
+        let dep2 = exts.imports.extend(dep1, ImportSource::Image(1, false));
+        let proj = exts.imports.extend(dep2, ImportSource::Entries(ModuleId(0), false));
+        exts.dependency_state_insert((dep1, 10), bx(100));
+        exts.dependency_state_insert((dep2, 20), bx(200));
+        exts.cache_entry_key(10, dep1, 7);
         exts.entry_sources.push((0, bx(1), 1));
-        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(100)));
-        assert_eq!(exts.cached_entry_key(10, 1), Some(7));
+        assert_eq!(exts.dependency_state_get((dep1, 10)), Some(bx(100)));
+        assert_eq!(exts.cached_entry_key(10, dep1), Some(7));
 
+        exts.imports.freeze();
         exts.layer_for_lane();
         // Lane writes go to overlays; zygote tables stay untouched.
-        exts.dependency_state_insert((1, 10), bx(101));
-        exts.dependency_state_insert((3, 10), bx(103));
-        exts.cache_entry_key(10, 2, 9);
+        exts.dependency_state_insert((dep1, 10), bx(101));
+        exts.dependency_state_insert((proj, 10), bx(103));
+        exts.cache_entry_key(10, dep2, 9);
         exts.lane_entry_sources.push((1, bx(2), 2));
-        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(101)));
-        assert_eq!(exts.dependency_state_get((2, 20)), Some(bx(200)));
-        assert_eq!(exts.dependency_state_get((3, 10)), Some(bx(103)));
-        assert_eq!(exts.cached_entry_key(10, 1), Some(7));
-        assert_eq!(exts.cached_entry_key(10, 2), Some(9));
+        assert_eq!(exts.dependency_state_get((dep1, 10)), Some(bx(101)));
+        assert_eq!(exts.dependency_state_get((dep2, 20)), Some(bx(200)));
+        assert_eq!(exts.dependency_state_get((proj, 10)), Some(bx(103)));
+        assert_eq!(exts.cached_entry_key(10, dep1), Some(7));
+        assert_eq!(exts.cached_entry_key(10, dep2), Some(9));
         assert_eq!(exts.entry_source(1), (0, bx(1), 1));
         assert_eq!(exts.entry_source(2), (1, bx(2), 2));
         assert_eq!(exts.dependency_states.len(), 2);
-        assert_eq!(exts.dependency_states[&(1, 10)], bx(100));
+        assert_eq!(exts.dependency_states[&(dep1, 10)], bx(100));
         assert_eq!(exts.entry_sources.len(), 1);
 
         // Per-extension invalidation hides zygote entries for that extension without mutating zygote.
         exts.lane_invalidated_deps.insert(20);
-        assert_eq!(exts.dependency_state_get((2, 20)), None);
-        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(101)));
+        assert_eq!(exts.dependency_state_get((dep2, 20)), None);
+        assert_eq!(exts.dependency_state_get((dep1, 10)), Some(bx(101)));
         assert_eq!(exts.dependency_states.len(), 2);
 
-        // `forget_project_imports` in lane mode clears only lane overlays.
+        // `forget_project_imports` in lane mode drops project layers and retains non-project lane overlays.
         exts.forget_project_imports();
-        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(100)));
-        assert_eq!(exts.dependency_state_get((3, 10)), None);
+        assert_eq!(exts.dependency_state_get((dep1, 10)), Some(bx(101)));
+        assert_eq!(exts.dependency_state_get((proj, 10)), None);
         assert_eq!(exts.dependency_states.len(), 2);
 
         // `lane_ignore_zygote_deps` hides all zygote dependency states without mutating zygote.
         exts.lane_ignore_zygote_deps = true;
-        assert_eq!(exts.dependency_state_get((1, 10)), None);
-        exts.dependency_state_insert((1, 10), bx(300));
-        assert_eq!(exts.dependency_state_get((1, 10)), Some(bx(300)));
+        exts.lane_dependency_states.clear();
+        assert_eq!(exts.dependency_state_get((dep1, 10)), None);
+        exts.dependency_state_insert((dep1, 10), bx(300));
+        assert_eq!(exts.dependency_state_get((dep1, 10)), Some(bx(300)));
         assert_eq!(exts.dependency_states.len(), 2);
     }
 }
