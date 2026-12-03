@@ -1840,6 +1840,7 @@ impl<C: Core> Elab<C> {
                 "elabAsElim" => crate::record::Record::Tag(crate::record::Tag::ElabAsElim, n),
                 "matcherLike" => crate::record::Record::Tag(crate::record::Tag::MatcherLike, n),
                 "ctorElim" => crate::record::Record::Tag(crate::record::Tag::CtorElim, n),
+                "completionBlackList" => crate::record::Record::Tag(crate::record::Tag::CompletionBlackList, n),
                 _ => unreachable!("a construction's record"),
             };
             self.m.add_entry(&rec);
@@ -1881,7 +1882,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(c) = self.mk_ctor_idx(ind)? {
             let n = c.name;
-            self.add_derived(c, index_export, &["protected"])?;
+            self.add_derived(c, index_export, &["completionBlackList", "protected"])?;
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }
@@ -1912,9 +1913,9 @@ impl<C: Core> Elab<C> {
             let n = c.name;
             let last = self.m.st_ref().names.last_str(n).unwrap_or_default().to_string();
             let tags: &[&str] = match last.as_str() {
-                "ctorElimType" => &["reducible", "protected"],
-                "ctorElim" => &["reducible", "protected", "auxRecursor"],
-                _ => &["reducible", "elabAsElim", "protected", "auxRecursor", "ctorElim"],
+                "ctorElimType" => &["reducible", "completionBlackList", "protected"],
+                "ctorElim" => &["reducible", "auxRecursor", "completionBlackList", "protected"],
+                _ => &["reducible", "elabAsElim", "auxRecursor", "ctorElim", "completionBlackList", "protected"],
             };
             self.add_derived(c, exported, &[])?;
             self.compile_later(&[n]);
@@ -1968,7 +1969,7 @@ impl<C: Core> Elab<C> {
             self.pend_entry(rec);
         } else if large && !prop {
             let t = self.mk_no_confusion_type(ind)?;
-            self.add_derived(t, exported, &["reducible", "protected"])?;
+            self.add_derived(t, exported, &["reducible", "completionBlackList", "protected"])?;
             let c = self.mk_no_confusion_const(ind)?;
             let n = c.name;
             self.add_derived(c, exported, &["reducible", "protected"])?;
