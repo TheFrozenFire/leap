@@ -4507,7 +4507,7 @@ axiom core.result.Result.or
     T F)
 
 /-- [leap_kernel::parse::checkers::run]:
-    Source: 'src/parse/checkers.rs', lines 69:0-73:1 -/
+    Source: 'src/parse/checkers.rs', lines 88:0-92:1 -/
 axiom parse.checkers.run
   {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TuplePairTBoolInst :
   core.ops.function.FnOnce T1 Unit (T × Bool)) :
