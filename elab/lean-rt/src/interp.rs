@@ -3398,8 +3398,8 @@ mod tests {
                     let leaf = ir(&mut rt, "literal_return", 1, vec![], vec![]);
                     let literal = if ty == Ty::Object && !is_scalar(value as O) {
                         mark_persistent(value as O);
-                        Lit::Str(value as O)
-                    } else { Lit::Num(if ty == Ty::Object { value as O } else { crate::prims::num::mk_nat(value.into()) }) };
+                        Lit::Str(unsafe { Ref::from_raw(value as O).cast() })
+                    } else { Lit::number(if ty == Ty::Object { unbx(value as O) as u64 } else { value }) };
                     let code = Code { params: vec![0], nvars: 3,
                         body: Block { instrs: vec![Instr::VDecl(1, ty.clone(), Expr::Lit(literal))],
                             term: Box::new(if through_join { Term::Jmp(0, vec![Arg::Var(1)]) }
@@ -3975,18 +3975,15 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         rt.prim("check_literals", check, Own::Borrow);
         let check = named(&mut rt, "check_literals");
-        let number = crate::prims::num::mk_nat_u64(u64::MAX);
-        let text = mk_string("literal pair");
-        mark_persistent(number);
-        mark_persistent(text);
+        let (number, text) = (Lit::number(u64::MAX), Lit::string("literal pair"));
         let alts = (0..2).map(|branch| (Some(branch), false, Block {
             instrs: vec![
-                Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(number))),
-                Instr::VDecl(2, Ty::Object, Expr::Lit(Lit::Str(text))),
+                Instr::VDecl(1, Ty::U64, Expr::Lit(number)),
+                Instr::VDecl(2, Ty::Object, Expr::Lit(text)),
                 Instr::VDecl(3, Ty::Object, Expr::Ctor(CtorInfo {
                     name: bx(0), cidx: 7, size: 0, usize: 0, ssize: 0,
                 }, vec![])),
-                Instr::VDecl(4, Ty::U8, Expr::Lit(Lit::Num(bx(branch as usize)))),
+                Instr::VDecl(4, Ty::U8, Expr::Lit(Lit::number(branch as u64))),
                 Instr::VDecl(5, Ty::U8, Expr::Fap(check, (1..=4).map(Arg::Var).collect())),
             ],
             term: Box::new(Term::Ret(Arg::Var(5))),
@@ -4073,7 +4070,7 @@ mod tests {
             for explicit in 0..=1 {
                 let f = ir(&mut rt, "sharing_branch", 1, vec![], vec![]);
                 let selected = Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(1))) };
-                let default = Block { instrs: vec![Instr::VDecl(2, Ty::U64, Expr::Lit(Lit::Num(bx(17))))],
+                let default = Block { instrs: vec![Instr::VDecl(2, Ty::U64, Expr::Lit(Lit::number(17)))],
                     term: Box::new(Term::Ret(Arg::Var(2))) };
                 let mut alts = vec![(Some(explicit), false, selected), (None, false, default)];
                 if default_first { alts.reverse(); }
@@ -4915,7 +4912,7 @@ mod tests {
                     let mut rt = Rt::new(TestHost);
                     let f = ir(&mut rt, "case_alternatives", 1, vec![], vec![]);
                     let ret = |value| Block {
-                        instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(bx(value))))],
+                        instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::number(value as u64)))],
                         term: Box::new(Term::Ret(Arg::Var(1))),
                     };
                     let mut alternatives = vec![(Some(1), false, ret(11))];

@@ -1589,28 +1589,25 @@ impl Fun<'_> {
                 }
             }
             Expr::Lit(Lit::Str(s)) => {
-                let j = match self.image_offset(*s) {
+                let j = match self.image_offset(s.addr()) {
                     Some(off) => self.lits.get(2, off.to_string()),
-                    None => self.lits.get(0, unsafe { str_ref(*s) }.to_string()),
+                    None => self.lits.get(0, s.as_str().to_string()),
                 };
                 self.lit(j)
             }
             Expr::Lit(Lit::Num(n)) => {
                 if ty.is_obj() {
-                    if is_scalar(*n) {
-                        (*n as u64).to_string()
+                    if n.is_scalar() {
+                        (n.addr() as u64).to_string()
                     } else {
-                        let j = match self.image_offset(*n) {
+                        let j = match self.image_offset(n.addr()) {
                             Some(off) => self.lits.get(2, off.to_string()),
-                            None => self.lits.get(1, unsafe { mpz_value(*n) }.to_string()),
+                            None => self.lits.get(1, n.big().to_string()),
                         };
                         self.lit(j)
                     }
-                } else if is_scalar(*n) {
-                    (unbx(*n) as u64).to_string()
                 } else {
-                    let (_, digits) = unsafe { mpz_value(*n) }.to_u64_digits();
-                    digits.first().copied().unwrap_or(0).to_string()
+                    n.to_u64_wrapping().to_string()
                 }
             }
             Expr::IsShared(y) => {
@@ -1628,8 +1625,7 @@ impl Fun<'_> {
 
     /// The offset of a literal object in the module's IR image: the interpreter uses the image's object, and so does
     /// native code, so that what Lean code builds from it is the same, down to what writing it out shares.
-    fn image_offset(&self, o: O) -> Option<usize> {
-        let a = o as usize;
+    fn image_offset(&self, a: usize) -> Option<usize> {
         (self.image.0 <= a && a < self.image.0 + self.image.1).then(|| a - self.image.0)
     }
 

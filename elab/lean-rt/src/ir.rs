@@ -61,10 +61,33 @@ pub struct CtorInfo {
     pub ssize: u32,
 }
 
-#[derive(Clone, Debug)]
+/// A literal, persistent: an instruction borrows it on every execution.
+#[derive(Clone, Copy, Debug)]
 pub enum Lit {
-    Num(O),
-    Str(O),
+    Num(Ref<'static, crate::view::Nat>),
+    Str(Ref<'static, crate::view::Str>),
+}
+
+impl Lit {
+    /// The string literal `s`.
+    pub fn string(s: &str) -> Lit {
+        // SAFETY: a persistent string, alive for the process.
+        Lit::Str(unsafe { Ref::from_raw(mk_cached_string(s)).cast() })
+    }
+    /// The natural-number literal `n`.
+    pub fn number(n: u64) -> Lit {
+        let o = crate::prims::num::mk_nat_u64(n);
+        mark_persistent(o);
+        // SAFETY: a persistent natural number, alive for the process.
+        Lit::Num(unsafe { Ref::from_raw(o).cast() })
+    }
+    /// The literal's object.
+    pub fn object(self) -> Ref<'static> {
+        match self {
+            Lit::Num(n) => n.erase(),
+            Lit::Str(s) => s.erase(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -465,8 +488,9 @@ impl<R: Resolve> Dec<'_, R> {
                 11 => {
                     let v = f(0);
                     let string = tag(v) != 0;
-                    let x = lasting_literal(ctor_get(v, 0), string);
-                    Expr::Lit(if string { Lit::Str(x) } else { Lit::Num(x) })
+                    // `lasting_literal` makes the literal persistent.
+                    let x = Ref::from_raw(lasting_literal(ctor_get(v, 0), string));
+                    Expr::Lit(if string { Lit::Str(x.cast()) } else { Lit::Num(x.cast()) })
                 }
                 12 => Expr::IsShared(self.var(f(0))),
                 k => panic!("IR expression {k}"),
