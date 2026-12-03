@@ -243,6 +243,132 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
 
 #print axioms readInv_const_record
 
+theorem nameOK_of_names_extend {ev ev' : env.Environment} (hnt : NameTablesOK ev) (hnt' : NameTablesOK ev')
+    (hx : ArenaExtends ev.names ev'.names) {n : U32} (h : NameOK ev n) : NameOK ev' n := by
+  obtain ⟨k, hk⟩ := h
+  have hlt := arenaCell_some_lt hnt.2.1 hk
+  rw [← hnt.2.2.1] at hlt
+  obtain ⟨x, hx0⟩ := arenaCell_of_lt hnt.1 hlt
+  have hlt' := arenaCell_some_lt hnt'.1 (hx _ _ hx0)
+  rw [hnt'.2.2.1] at hlt'
+  exact arenaCell_of_lt hnt'.2.1 hlt'
+
+/-- A quotient record (`quotient.rs:9-15`), committed with its checkpoint, write log and rewind, keeps the read
+invariant, and the logical world moves by the step its typed analogue makes from the input with the log open. -/
+theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e : env.Environment}
+    {v w : json.Value} {T₀ T₁ : M1Target} {hE₀ : EnvWF T₀.E}
+    (hI : ReadInv pre T₀ hE₀) (hroot : pre.root = false)
+    (hc : parse.Input.commit_inner pre (.Other v) = Result.ok (.Ok (), post))
+    (hlog : env.Environment.log_writes pre.env = Result.ok e)
+    (hrec : parse.Input.record { pre with env := e } v = Result.ok (.Ok (), mid))
+    (hq : quotient.add { pre with env := e } w = Result.ok (.Ok (), m1))
+    (hfp : parse.Input.finish_package m1 (.Ok ()) = Result.ok (.Ok (), mid))
+    (hStoreAuth : ∀ s ∈ pre.stores.val, s.generation ≠ none →
+      ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
+      ∀ m, NativeMatch pre.t e ctx m → NativeMatch mid.t mid.env ctx m)
+    (hstep : M1InputCoupled { pre with env := e } T₀ →
+      WorldAgreesC (staticWorld pre.t e pre.context pre.context.known) T₀.g T₀.K
+        (T₀.toLogicalWorld { pre with env := e } hE₀) →
+      ∃ hE₁ : EnvWF T₁.E,
+        (ArenaExtends pre.t.scope.nodes mid.t.scope.nodes ∧ ArenaExtends pre.t.u.levels mid.t.u.levels) ∧
+        Nonempty (Σ' st : DeclStreamStep (T₀.toCheckedWorld { pre with env := e } hE₀) (T₁.toCheckedWorld mid hE₁),
+          M1InputCoupled mid T₁ ∧ Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre)) :
+    ∃ hE₁ : EnvWF T₁.E, ReadInv post T₁ hE₁ ∧
+      Nonempty (Σ' st : DeclStreamStep (T₀.toCheckedWorld pre hE₀) (T₁.toCheckedWorld post hE₁),
+        Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre) := by
+  obtain ⟨wl, rfl⟩ := log_writes_env hlog
+  rcases commit_inner_frame hc with hct | ⟨v', self1, nodes, lv, e', self2, written, e1, t, hct, hck, hlw', hrec',
+    htw, hrw, hkh, rfl⟩
+  · unfold parse.Input.commit_term at hct; cases (Prod.mk.inj (Result.ok_injective hct)).1
+  unfold parse.Input.commit_term at hct
+  obtain ⟨hv, rfl⟩ := Prod.mk.inj (Result.ok_injective hct)
+  cases hv
+  rw [hlw'] at hlog
+  cases Result.ok_injective hlog
+  rw [hrec] at hrec'
+  cases (Prod.mk.inj (Result.ok_injective hrec')).2
+  obtain ⟨hC, hWA, hT, hdc, hdefer, hclq⟩ := hI
+  obtain ⟨hCw, hWAw⟩ := coupled_written (hE₀ := hE₀) wl hC hWA
+  obtain ⟨hE₁, ⟨hxN, hxL⟩, ⟨⟨st, hCm, hst⟩⟩⟩ := hstep hCw hWAw
+  -- the package's physical facts
+  have hCw0 := hCw
+  obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, -, -, hcur, -, htf, -⟩ := hCw0
+  obtain ⟨kind, s, d, hinto, hbd, hqd⟩ := quotient_add_frame hq
+  obtain ⟨hdk, -⟩ := base_decl_ok hbd
+  have hStrEq : StdModel.strOfString s = Result.ok kind := by
+    unfold core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str
+      alloc.string.String.Insts.CoreConvertFromShared0Str.from at hinto
+    exact strOfString_stringOfStr hinto
+  obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hnone, hnt', -, hEd, hN3, -, -, -, hNK3,
+    -⟩ := quotient_package_entry_sound hok hlw hinst hnt hE hlive hroot htf hdk hStrEq hqd hfp
+  obtain ⟨hO, -, -⟩ := quotient_declare_outer_tables hqd
+  have hfr : mid = { m1 with checks := mid.checks, count := mid.count } := by
+    unfold parse.Input.finish_package at hfp
+    obtain ⟨_, -, hfp⟩ := bind_eq_ok hfp
+    obtain ⟨_, -, hfp⟩ := bind_eq_ok hfp
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hfp)
+    rfl
+  have hOm : InputOuterEq mid { pre with env := { pre.env with written := wl } } := by rw [hfr]; exact hO
+  have hxNm : ArenaExtends pre.env.names mid.env.names := by
+    rw [hN3]; exact (hNK3 hE.namesWF).2
+  have hCm0 := hCm
+  obtain ⟨rows2, hok2, hlw2, -, hnt2, hE2, -, -, -, hcur2, -⟩ := hCm0
+  have hsub : ∀ n d', rows n = some d' → rows2 n = some d' := by
+    intro n d' hr
+    have hne : n ≠ d.name := fun he => by rw [he, hnone] at hr; cases hr
+    have h1 : Function.update rows d.name (some d) n = some d' := by simp [Function.update, hne, hr]
+    exact (env_get_rows hE2.table n d').mp ((env_get_rows hEd.table n d').mpr h1)
+  have hdecl : ∀ n, Declared { pre with env := { pre.env with written := wl } } n → Declared mid n :=
+    declared_mono hcur hcur2 hE hE2 hsub
+  obtain ⟨hdc2, hmk⟩ := quotArm_depClosed hq hfp hdc hok hxN hdecl
+  have hn := checkpoint_nodes hck
+  have hmb2 := hmk (DepClosed.marksBelow hok.terms.nodesWF hdc)
+  obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
+  subst he1
+  have hRd := hEd.rowsIn
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+    intro rows' hE'
+    have : rows' = Function.update rows d.name (some d) := funext fun n => by
+      cases h1 : rows' n with
+      | none =>
+        cases h2 : Function.update rows d.name (some d) n with
+        | none => rfl
+        | some d2 =>
+          have := (env_get_rows hEd.table n d2).mpr h2
+          rw [(env_get_rows hE'.table n d2).mp this] at h1; cases h1
+      | some d1 => exact ((env_get_rows hEd.table n d1).mp ((env_get_rows hE'.table n d1).mpr h1)).symm
+    subst this
+    exact hRd
+  have hT2 : IngestTablesOK mid := by
+    unfold IngestTablesOK
+    rw [hOm.maps.1, hOm.maps.2.1, hOm.maps.2.2.1]
+    exact ⟨hT.1.mono fun _ h => nameOK_of_names_extend hnt hnt2 hxNm h,
+      hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, hxL _ _ hc⟩, hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN, h0⟩⟩
+  have hStoreAuth' : ∀ s ∈ pre.stores.val, s.generation ≠ none →
+      ∀ ctx, ctx.live = false → s.generation = some ctx.generation →
+      ∀ m, NativeMatch pre.t pre.env ctx m → NativeMatch mid.t mid.env ctx m := fun s hs hg ctx hl hsg m hm =>
+    hStoreAuth s hs hg ctx hl hsg m
+      ((authorizedEnvCongr pre.t pre.env { pre.env with written := wl } ctx m rfl rfl rfl rfl rfl rfl).mpr hm)
+  have hrw' := fun (hWAm : WorldAgreesC (staticWorld mid.t mid.env mid.context mid.context.known) T₁.g T₁.K
+      (T₁.toLogicalWorld mid hE₁)) =>
+    coupled_rewind (pre := pre) hC hCm hWAm hokT hinstT hu hcells hxN hxL hxNm hrows2
+      (fun n d h => (env_get_rows hE2.table n d).mpr (hsub n d ((env_get_rows hE.table n d).mp
+        (by rw [env_get_congr rfl rfl rfl]; exact h))))
+      hOm.2.2.2.1 (by rw [hOm.2.2.2.2.2.2.2.2.1]) (Or.inl hOm.2.2.2.2.2.2.2.1)
+      (fun j hj => Or.inl (by rw [hOm.1] at hj; exact hj)) hStoreAuth'
+  have hW : ∀ ctx kn, staticWorld pre.t { pre.env with written := wl } ctx kn = staticWorld pre.t pre.env ctx kn :=
+    fun _ _ => staticWorld_env_congr authorizedEnvCongr rfl rfl rfl rfl rfl rfl
+  obtain ⟨hCp, hWAp⟩ := hrw' (st.preserves hWAw)
+  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hTp : IngestTablesOK { mid with t := t, env := { mid.env with written := none } } :=
+    ⟨hT2.1, by rw [hu]; exact hT2.2.1, by
+      rw [hOm.maps.2.2.1]
+      exact hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, by rw [hcellsF]; exact hraw, h0⟩⟩
+  have hdef' : mid.defer_submit = true := hOm.2.2.2.2.2.2.2.2.2.2.2.2.2.trans hdefer
+  have hcl' : mid.clique = none := hOm.2.2.2.2.2.2.2.2.2.2.2.2.1.trans hclq
+  refine ⟨hE₁, ⟨hCp, hWAp, hTp, hdc', hdef', hcl'⟩,
+    ⟨⟨⟨st.stepPre, st.preEq, fun h => (hrw' (st.preserves (by dsimp only [M1Target.toCheckedWorld] at h ⊢; rw [hW]; exact h))).2⟩, hst⟩⟩⟩
+
 /-- One line of a read, with the premises of its typed analogue (`parse.rs:584-604`): the closure accepted
 line `k + 1` from `s` to `s'`, by one of the shapes below, and the target moves from `T` to `T'`. -/
 inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : ReadState) (T : M1Target)
