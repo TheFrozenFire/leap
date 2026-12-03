@@ -51,24 +51,25 @@ shard() {
   env -u REMOTE_VM REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
   echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
+# start NAME CMD...: as gate.sh's (OUT/planned.txt).
+start() {
+  echo "$1" >> "$out/planned.txt"
+  shard "$@" &
+  pids+=($!)
+}
 : > "$out/shards.txt"
+: > "$out/planned.txt"
 pids=()
-shard mathlib-compstark bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark &
-pids+=($!)
-shard mathlib-aeneas bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean &
-pids+=($!)
-shard mathlib-clean bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean &
-pids+=($!)
-shard core-tests bench/gate/shard-core-tests.sh "$out" &
-pids+=($!)
-shard verus bench/gate/shard-verus.sh "$out" &
-pids+=($!)
+start mathlib-compstark bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark
+start mathlib-aeneas bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean
+start mathlib-clean bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean
+start core-tests bench/gate/shard-core-tests.sh "$out"
+start verus bench/gate/shard-verus.sh "$out"
 while read -r name workspace targets; do
   printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
-  shard "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace" &
-  pids+=($!)
+  start "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
 done < bench/gate/nightly-lake.txt
-wait "${pids[@]}"
+for pid in "${pids[@]}"; do wait "$pid" || true; done
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?

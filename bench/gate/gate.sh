@@ -34,21 +34,26 @@ shard() {
   env -u REMOTE_VM REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
   echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
+# start NAME CMD...: shard NAME in the background, listed in OUT/planned.txt first, so that the verdict fails a shard
+# whose wrapper ended without its row in shards.txt.
+start() {
+  echo "$1" >> "$out/planned.txt"
+  shard "$@" &
+  pids+=($!)
+}
 : > "$out/shards.txt"
+: > "$out/planned.txt"
 pids=()
 for k in 1 2 3; do
-  shard "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" "$(cat "bench/gate/workspace-$k.txt")" &
-  pids+=($!)
+  start "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" "$(cat "bench/gate/workspace-$k.txt")"
 done
-shard core-tests bench/gate/shard-core-tests.sh "$out" &
-pids+=($!)
+start core-tests bench/gate/shard-core-tests.sh "$out"
 # The kernel's Verus gate, for a candidate that changes its verified code or its proofs (against main, where it forked).
 if git diff --name-only "$(git -C "$HOME/code/leap" merge-base origin/main "$sha")" "$sha" |
     grep -qE '^kernel/(src/verified_[^/]*\.rs|verification/)'; then
-  shard verus bench/gate/shard-verus.sh "$out" &
-  pids+=($!)
+  start verus bench/gate/shard-verus.sh "$out"
 fi
-wait "${pids[@]}"
+for pid in "${pids[@]}"; do wait "$pid" || true; done
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?
 ended=$(date +%s)
