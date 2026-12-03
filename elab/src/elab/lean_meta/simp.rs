@@ -404,58 +404,52 @@ fn unmapped<T>(why: &str) -> Result<T, String> {
 #[derive(Clone)]
 pub struct LeanSimpOptions(env::State);
 
-// Lean's Config has three object fields and one scalar byte per remaining field.
-macro_rules! simp_config_scalars {
-    ($apply:ident, $cfg:ident, $raw:ident) => {
-        $apply!($cfg, $raw,
-            0 contextual, 1 memoize, 2 single_pass, 3 zeta, 4 beta, 5 eta,
-            7 iota, 8 proj, 9 decide, 10 arith, 11 auto_unfold, 12 dsimp,
-            13 fail_if_unchanged, 14 ground, 15 unfold_partial_app, 16 zeta_delta,
-            17 index, 18 implicit_def_eq_proofs, 19 zeta_unused, 20 catch_runtime,
-            21 zeta_have, 22 let_to_have, 23 congr_consts, 24 bit_vec_of_nat,
-            25 warn_exponents, 26 suggestions, 27 locals, 28 instances);
-    };
+fn read_config(c: Ref<'_, lean::MetaSimpConfig>) -> SimpCfg {
+    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u32::MAX);
+    SimpCfg {
+        max_steps: nat(c.max_steps()),
+        max_discharge_depth: nat(c.max_discharge_depth()),
+        eta_struct: c.eta_struct(),
+        max_suggestions: c.max_suggestions().get().map(nat),
+        contextual: c.contextual(),
+        memoize: c.memoize(),
+        single_pass: c.single_pass(),
+        zeta: c.zeta(),
+        beta: c.beta(),
+        eta: c.eta(),
+        iota: c.iota(),
+        proj: c.proj(),
+        decide: c.decide(),
+        arith: c.arith(),
+        auto_unfold: c.auto_unfold(),
+        dsimp: c.dsimp(),
+        fail_if_unchanged: c.fail_if_unchanged(),
+        ground: c.ground(),
+        unfold_partial_app: c.unfold_partial_app(),
+        zeta_delta: c.zeta_delta(),
+        index: c.index_(),
+        implicit_def_eq_proofs: c.implicit_def_eq_proofs(),
+        zeta_unused: c.zeta_unused(),
+        catch_runtime: c.catch_runtime(),
+        zeta_have: c.zeta_have(),
+        let_to_have: c.let_to_have(),
+        congr_consts: c.congr_consts(),
+        bit_vec_of_nat: c.bit_vec_of_nat(),
+        warn_exponents: c.warn_exponents(),
+        suggestions: c.suggestions(),
+        locals: c.locals(),
+        instances: c.instances(),
+    }
 }
 
-fn read_config(raw: O) -> SimpCfg {
-    let nat = |i| nat_value(unsafe { ctor_get(raw, i) }).unwrap_or(u32::MAX);
-    let mut cfg = SimpCfg {
-        max_steps: nat(0),
-        max_discharge_depth: nat(1),
-        eta_struct: unsafe { *ctor_scalar(raw, 3, 6) },
-        max_suggestions: unsafe {
-            let value = ctor_get(raw, 2);
-            (!is_scalar(value)).then(|| {
-                nat_value(ctor_get(value, 0)).unwrap_or(u32::MAX)
-            })
-        },
-        ..Default::default()
-    };
-    macro_rules! read {
-        ($cfg:ident, $raw:ident, $($at:literal $field:ident),*) => {
-            $( $cfg.$field = unsafe { *ctor_scalar($raw, 3, $at) != 0 }; )*
-        };
-    }
-    simp_config_scalars!(read, cfg, raw);
-    cfg
-}
-
-fn lean_config(cfg: &SimpCfg) -> O {
-    let raw = unsafe {
-        let o = alloc_ctor(0, 3, 29);
-        ctor_set(o, 0, bx(cfg.max_steps as usize));
-        ctor_set(o, 1, bx(cfg.max_discharge_depth as usize));
-        ctor_set(o, 2, opt(cfg.max_suggestions.map(|n| bx(n as usize))));
-        *ctor_scalar(o, 3, 6) = cfg.eta_struct;
-        o
-    };
-    macro_rules! write {
-        ($cfg:ident, $raw:ident, $($at:literal $field:ident),*) => {
-            $( unsafe { *ctor_scalar($raw, 3, $at) = u8::from($cfg.$field) }; )*
-        };
-    }
-    simp_config_scalars!(write, cfg, raw);
-    raw
+fn lean_config(cfg: &SimpCfg) -> Obj<lean::MetaSimpConfig> {
+    let nat = |n: u32| Obj::<Nat>::of_u64(n.into());
+    let max_suggestions = cfg.max_suggestions.map_or_else(Obj::none, |n| Obj::some(nat(n)));
+    Obj::<lean::MetaSimpConfig>::new(nat(cfg.max_steps), nat(cfg.max_discharge_depth), cfg.contextual, cfg.memoize, cfg.single_pass, cfg.zeta,
+        cfg.beta, cfg.eta, cfg.eta_struct, cfg.iota, cfg.proj, cfg.decide, cfg.arith, cfg.auto_unfold, cfg.dsimp, cfg.fail_if_unchanged,
+        cfg.ground, cfg.unfold_partial_app, cfg.zeta_delta, cfg.index, cfg.implicit_def_eq_proofs, cfg.zeta_unused, cfg.catch_runtime,
+        cfg.zeta_have, cfg.let_to_have, cfg.congr_consts, cfg.bit_vec_of_nat, cfg.warn_exponents, cfg.suggestions, max_suggestions,
+        cfg.locals, cfg.instances)
 }
 
 impl<C: Core> Elab<C> {
@@ -490,8 +484,9 @@ impl<C: Core> Elab<C> {
             drop(meta);
             self.m.set_lctx(lctx);
             let value = result?;
-            cfg = read_config(unsafe { ctor_get(value.0, 0) });
-            user = Some(LeanSimpOptions(env::State::retain(unsafe { ctor_get(value.0, 1) })));
+            let config = value.borrow().field(0).downcast::<lean::MetaSimpConfig>().map_err(|e| Ex::error(e))?;
+            cfg = read_config(config);
+            user = Some(LeanSimpOptions(env::State(value.borrow().field(1).to_owned().into_raw())));
         }
         cfg.instances |= self.m.opts().dsimp_instances;
         if cfg.arith {
@@ -853,12 +848,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return main_ir(rt, a, "Lean frontend environment".into());
     }
     // Configuration checks need no native state. Unsupported runs enter their original IR directly.
-    let context = a[1] as O;
-    if unsafe { *ctor_scalar(context, 10, 8) } != 0 {
+    // SAFETY: `mainCore`'s `Simp.Context`, borrowed for the call.
+    let context: Ref<'_, lean::MetaSimpContext> = unsafe { Ref::from_raw(a[1] as O).cast() };
+    if context.in_d_simp() {
         return main_ir(rt, a, "inDSimp".into());
     }
-    let max_discharge = unsafe { *(ctor_scalar(context, 10, 0) as *const u32) };
-    let cfg = SimpCfg { max_discharge_depth: max_discharge, ..read_config(unsafe { ctor_get(context, 0) }) };
+    let cfg = SimpCfg { max_discharge_depth: context.max_discharge_depth(), ..read_config(context.config()) };
     // The context shared by the callbacks: `Simp.State` for them is a fresh reference to `s`.
     let sref = unsafe {
         inc(a[2] as O);
@@ -1179,7 +1174,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let spec = super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?;
         let env0 = env::State::retain(spec.borrow().env().raw());
         let spec = env::State(spec.into_raw());
-        let config = env::State(lean_config(&ctx.cfg));
+        let config = env::State(lean_config(&ctx.cfg).into_raw());
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
             None => env::State(rt.call(rt.host.fns.options_empty, &[])? as O),

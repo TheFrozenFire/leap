@@ -1704,7 +1704,7 @@ fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarCo
 impl Added<'_> {
     /// Whether it gives a metavariable the version assigns another value.
     fn reassigns(&self) -> bool {
-        [&self.assigns, &self.delayed, &self.lassigns].iter().any(|xs| xs.iter().any(|(_, _, old)| old.is_some()))
+        self.assigns.iter().any(|c| c.2.is_some()) || self.delayed.iter().any(|c| c.2.is_some()) || self.lassigns.iter().any(|c| c.2.is_some())
     }
 }
 
@@ -1803,7 +1803,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let Some((i, added)) = base_of(rt, mc, top) else {
         return trap("a metavariable context that extends none synchronized before");
     };
-    let Added { decls, ldecls, .. } = &added;
+    let Added { decls, ldecls, assigns, delayed, lassigns } = added;
     let depth = meta_depth(mc.depth())? as usize;
     // A declaration's type may mention an earlier metavariable.
     let mut expr_decls = decls.iter().map(|(k, d, old)| Ok((*k, *d, old.as_ref().map(Obj::borrow), meta_index(d.index_())?, meta_depth(d.depth())?)))
@@ -1819,13 +1819,12 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     // assigned them, so it continues from the base.
     let top = rt.host.sync.versions.len() - 1;
     let names_engine = |hs: &super::handles::Handles| {
-        added.decls.iter().any(|(k, _, _)| hs.mvar_bindings().contains_key(&NameKey(k.raw())))
-            || added.ldecls.iter().any(|(k, _, _)| hs.lmvar_bindings().contains_key(&NameKey(k.raw())))
+        decls.iter().any(|(k, _, _)| hs.mvar_bindings().contains_key(&NameKey(k.raw())))
+            || ldecls.iter().any(|(k, _, _)| hs.lmvar_bindings().contains_key(&NameKey(k.raw())))
     };
     if i < top && (i != 0 || names_engine(&rt.host.hs)) {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
-    let Added { assigns, delayed, lassigns, .. } = added;
     let mut open = rt.host.sync.versions[i].open.clone();
     let (mut lmvars, mut lopen, llog) = {
         let v = &rt.host.sync.versions[i];
