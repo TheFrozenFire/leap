@@ -37,11 +37,15 @@ taken() {
   rm -f "$ticket.batch"
   return 1
 }
+# The queue's lock ($Q/lock) makes choosing the leader, taking its slot and claiming its riders one step: without it a
+# second ticket could see itself first while the leader claims, lead a batch of its own and claim the same riders.
+exec {qlock}>> "$Q/lock"
 while :; do
   if [ -e "$ticket.status" ]; then
     cat "$out/verdict.txt" 2> /dev/null || true
     exit "$(cat "$ticket.status")"
   fi
+  flock "$qlock"
   if ! taken && [ "$(live | while read -r t; do [ -e "$t.batch" ] || { echo "$t"; break; }; done)" = "$ticket" ]; then
     slot=
     for k in 0 1; do
@@ -49,8 +53,10 @@ while :; do
       if flock -n "$fd"; then slot=$k; break; fi
       exec {fd}>&-
     done
+    # The leader keeps the queue's lock until it has claimed its riders.
     [ -z "$slot" ] || break
   fi
+  flock -u "$qlock"
   sleep 10
 done
 # The leader: every waiting ticket rides this batch, its own first.
@@ -65,6 +71,8 @@ while read -r t; do
   echo "$batch $$" > "$t.batch"
   riders+=("$t")
 done < <(live)
+flock -u "$qlock"
+exec {qlock}>&-
 started=$(date +%s)
 asked=$(for t in "${riders[@]}"; do echo "${ASKED[$t]}"; done | sort -n | head -1)
 bdir=$HOME/code/leap-scratch/gates/batch-$batch
