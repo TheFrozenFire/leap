@@ -484,9 +484,9 @@ impl<C: Core> Elab<C> {
             drop(meta);
             self.m.set_lctx(lctx);
             let value = result?;
-            let config = value.borrow().field(0).downcast::<lean::MetaSimpConfig>().map_err(|e| Ex::error(e))?;
+            let config = value.ref_handle().field(0).downcast::<lean::MetaSimpConfig>().map_err(|e| Ex::error(e))?;
             cfg = read_config(config);
-            user = Some(LeanSimpOptions(env::State(value.borrow().field(1).to_owned().into_raw())));
+            user = Some(LeanSimpOptions(env::State(value.ref_handle().field(1).to_owned().into_raw())));
         }
         cfg.instances |= self.m.opts().dsimp_instances;
         if cfg.arith {
@@ -498,13 +498,21 @@ impl<C: Core> Elab<C> {
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
-fn closure_of<C: Core>(rt: &Rt<H<C>>, c: O, fixed: usize) -> Option<String> {
+fn closure_of<C: Core>(rt: &Rt<H<C>>, c: Ref<'_>, fixed: usize) -> Option<String> {
+    let c = c.raw();
+    // SAFETY: a closure's header, read once its tag says it is one.
     unsafe {
         if is_scalar(c) || tag(c) != CLOSURE || closure_fixed(c) != fixed {
             return None;
         }
         Some(rt.name_of(closure_fun(c) as u32))
     }
+}
+
+/// The first fixed argument of closure `c`, which has one.
+fn first_fixed(c: Ref<'_>) -> O {
+    // SAFETY: a closure with a fixed argument, as `closure_of` found it.
+    unsafe { *closure_args(c.raw()) }
 }
 
 /// Lean's `DiscrTree.Key` as the native one.
@@ -535,30 +543,27 @@ fn native_simproc(name: &str) -> bool {
 }
 
 fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
-    let (lctx_ctx, methods) = (a[1] as O, a[3] as O);
+    // SAFETY: `mainCore`'s `Simp.Context` and `Simp.Methods`, borrowed for the call.
+    let (sctx, methods): (Ref<'_, lean::MetaSimpContext>, Ref<'_, lean::MetaSimpMethods>) = unsafe { (Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[3] as O).cast()) };
     let env = unsafe { ctor_get(*cell_val(a[7] as O), 0) };
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     // `Simp.mkMethods`: the default procedures over one simprocs array, and a discharger.
-    let pre = closure_of(rt, unsafe { ctor_get(methods, 0) }, 1);
-    let post = closure_of(rt, unsafe { ctor_get(methods, 1) }, 1);
-    let dpre = closure_of(rt, unsafe { ctor_get(methods, 2) }, 1);
-    let dpost = closure_of(rt, unsafe { ctor_get(methods, 3) }, 1);
+    let procs = [methods.pre(), methods.post(), methods.dpre(), methods.dpost()];
     let defaults = ["Lean.Meta.Simp.preDefault._boxed", "Lean.Meta.Simp.postDefault._boxed", "Lean.Meta.Simp.dpreDefault._boxed", "Lean.Meta.Simp.dpostDefault._boxed"];
-    if [pre, post, dpre, dpost].iter().zip(defaults).any(|(c, d)| c.as_deref() != Some(d)) {
+    if procs.iter().zip(defaults).any(|(&c, d)| closure_of(rt, c, 1).as_deref() != Some(d)) {
         return unmapped("methods other than mkMethods'");
     }
-    let simprocs = unsafe { *closure_args(ctor_get(methods, 0)) };
-    if (1..4).any(|i| unsafe { *closure_args(ctor_get(methods, i)) } != simprocs) {
+    let simprocs = first_fixed(procs[0]);
+    if procs[1..].iter().any(|&c| first_fixed(c) != simprocs) {
         return unmapped("methods over different simprocs");
     }
     let mut ctx = SimpCtx::new(Vec::new(), cfg);
     // The native simprocs run only as the simprocs array has them: all with the default set, else the ones listed.
     ctx.simprocs = false;
-    ctx.discharge_depth = unsafe { *(ctor_scalar(lctx_ctx, 10, 4) as *const u32) };
+    ctx.discharge_depth = sctx.discharge_depth();
     // Simp sets: the base set, theorems added (to the first set only, as the native simp has them) and erased,
     // declarations to unfold.
-    // SAFETY: `Simp.Context.simpTheorems`, a `SimpTheoremsArray`.
-    let thms: Ref<'_, Array<lean::MetaSimpTheorems>> = unsafe { Ref::from_raw(ctor_get(lctx_ctx, 6)).cast() };
+    let thms = sctx.simp_theorems();
     let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
     let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
     let mut decls = rustc_hash::FxHashSet::default();
@@ -662,9 +667,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     }
     // The caller's `zetaDeltaSet` and the let variables unfolded when it prepared the context.
     let mut zd = Vec::new();
-    // SAFETY: `Simp.Context.zetaDeltaSet` and `initUsedZetaDelta`, `FVarIdSet`s.
-    let (zeta_delta, init_used): (Ref<'_, lean::TreeImpl<lean::Name, Any>>, Ref<'_, lean::TreeImpl<lean::Name, Any>>) =
-        unsafe { (Ref::from_raw(ctor_get(lctx_ctx, 2)).cast(), Ref::from_raw(ctor_get(lctx_ctx, 3)).cast()) };
+    let (zeta_delta, init_used) = (sctx.zeta_delta_set(), sctx.init_used_zeta_delta());
     tree_keys(zeta_delta, &mut zd);
     for x in zd {
         match rt.host.hs.fvar_of.get(&NameKey(x.raw())) {
@@ -679,16 +682,15 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     let mut used = Vec::new();
     tree_keys(init_used, &mut used);
     ctx.init_used_zeta_delta.extend(used.into_iter().filter_map(|x| rt.host.hs.fvar_of.get(&NameKey(x.raw())).copied()));
-    ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
+    ctx.congr_view = Some(congr_view(rt, env::State(sctx.congr_theorems().to_owned().into_raw())).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
     take_simprocs(rt, &mut ctx, simprocs, env)?;
     ctx.lean_env = Some(LeanEnv(senv.clone()));
-    ctx.lean_well_behaved_discharge = unsafe { *ctor_scalar(methods, 5, 0) != 0 };
-    let disch = unsafe { ctor_get(methods, 4) };
+    ctx.lean_well_behaved_discharge = methods.well_behaved_discharge();
+    let disch = methods.discharge();
     if closure_of(rt, disch, 0).as_deref() != Some("Lean.Meta.Simp.dischargeDefault?._boxed") {
-        inc(disch);
-        ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch })));
+        ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch.to_owned().into_raw() })));
     }
     Ok(Mapped { ctx, added: entries, erased: erased_ids, term_origins })
 }
