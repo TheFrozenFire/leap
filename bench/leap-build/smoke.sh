@@ -2,7 +2,8 @@
 # `leap build Dep smoke` of a root package and its local dependency, both configured by `lakefile.lean`, from a fresh copy (no
 # Lake configuration cache, sources the user cache has not seen), then `leap exe smoke`, on the checkout's own
 # toolchain set (`deps/leap/NAME`, NAME what `leapmeta-key.py dir HEAD` names): it passes when both succeed, the
-# program prints `smoke 42` and `leap exe` builds nothing `leap build` built.
+# program prints `smoke 42`, `leap exe` builds nothing `leap build` built, and a package over the root built next
+# builds nothing but its own module.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -26,4 +27,14 @@ out=$( (exec -a leap "$leap" exe smoke) 2> "$work/exe.log" ) || { cat "$work/exe
 # The build before built every module the program takes, over the dependency set the program's build finds.
 ! grep -q "Built" "$work/exe.log" || { cat "$work/exe.log" >&2; echo "leap-build smoke: leap exe smoke rebuilt modules leap build had built" >&2; exit 1; }
 [ "$out" = "smoke 42" ] || { echo "leap-build smoke: leap exe smoke printed '$out', not 'smoke 42'" >&2; exit 1; }
+# A package over the root, built next with the same cache: Root, built above over the dependency set of Dep, is a
+# dependency here, built over the toolchain's set, and comes from the user cache as Dep does: nothing is built but Top.
+mkdir -p "$work/top"
+cp "$work/root/lean-toolchain" "$work/top/"
+printf 'import Lake\nopen Lake DSL\n\npackage top\n\nrequire root from ".." / "root"\n\nlean_lib Top\n' > "$work/top/lakefile.lean"
+printf 'import Root\n\ndef Top.value : Nat := Root.value + 1\n' > "$work/top/Top.lean"
+cd "$work/top"
+(exec -a leap "$leap" build Top) > "$work/top.log" 2>&1 || { cat "$work/top.log" >&2; echo "leap-build smoke: leap build Top failed" >&2; exit 1; }
+built=$(grep -o "Built [A-Za-z.]*" "$work/top.log" | sort -u | tr '\n' ' ')
+[ "$built" = "Built Top " ] || { cat "$work/top.log" >&2; echo "leap-build smoke: leap build Top built $built, not Top alone" >&2; exit 1; }
 echo "leap-build smoke: pass"
