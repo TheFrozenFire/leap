@@ -3194,8 +3194,8 @@ fn olean_refusals(logs: &[PathBuf]) -> Vec<(String, Vec<String>)> {
 
 /// Those of `modules` whose stock build Lake can take as it is as far as the sources tell, as Lake's check would find:
 /// each with its `.olean` in its package's build ([`crate::build::plan::lake_olean`]) beside a trace that records its
-/// source as it is now ([`source_traced`]), and so each of its imports among `modules`. A module whose `.olean` is not
-/// at Lake's default path is left to Lake's check.
+/// source as it is now ([`crate::build::plan::source_traced`]), and so each of its imports among `modules`. A module
+/// whose `.olean` is not at Lake's default path is left to Lake's check.
 fn lake_fresh(modules: &[&crate::build::plan::Module]) -> rustc_hash::FxHashSet<String> {
     let by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> = modules.iter().map(|m| (m.name.as_str(), *m)).collect();
     fn fresh<'a>(name: &'a str, by_name: &rustc_hash::FxHashMap<&'a str, &'a crate::build::plan::Module>,
@@ -3203,35 +3203,14 @@ fn lake_fresh(modules: &[&crate::build::plan::Module]) -> rustc_hash::FxHashSet<
     {
         if let Some(&f) = memo.get(name) { return f; }
         let m = by_name[name];
-        let own = crate::build::plan::lake_olean(&m.name, &m.file).is_none_or(|olean| olean.is_file() && source_traced(m, &olean));
+        let own = crate::build::plan::lake_olean(&m.name, &m.file)
+            .is_none_or(|olean| olean.is_file() && crate::build::plan::source_traced(&m.name, &m.file, &olean));
         let f = own && m.imports.iter().all(|i| !by_name.contains_key(i.module.as_str()) || fresh(i.module.as_str(), by_name, memo));
         memo.insert(name, f);
         f
     }
     let mut memo = rustc_hash::FxHashMap::default();
     modules.iter().filter(|m| fresh(m.name.as_str(), &by_name, &mut memo)).map(|m| m.name.clone()).collect()
-}
-
-/// Whether the trace beside module `m`'s `.olean` (`olean`) records its source as it is now: the input naming the
-/// source has its Lake hash (`verified::lake_hash` of its text, its line endings Lake's). A trace naming no source is
-/// left to Lake's check.
-fn source_traced(m: &crate::build::plan::Module, olean: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(olean.with_extension("trace")) else { return false };
-    let Ok(trace) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
-    let relative: PathBuf = m.name.split('.').map(|p| p.trim_start_matches('«').trim_end_matches('»')).collect::<PathBuf>().with_extension("lean");
-    fn recorded<'a>(v: &'a serde_json::Value, relative: &Path) -> Option<&'a str> {
-        let serde_json::Value::Array(items) = v else { return None };
-        if let [serde_json::Value::String(input), serde_json::Value::String(hash)] = items.as_slice()
-            && Path::new(input).ends_with(relative)
-        {
-            return Some(hash);
-        }
-        items.iter().find_map(|item| recorded(item, relative))
-    }
-    let Some(hash) = recorded(&trace["inputs"], &relative) else { return true };
-    let Ok(source) = std::fs::read(&m.file) else { return false };
-    let source = String::from_utf8_lossy(&source).replace("\r\n", "\n");
-    hash == format!("{:016x}", lean_rt::verified::lake_hash(source.as_bytes()))
 }
 
 /// A module's messages (`LINE:COL[-LINE:COL]: SEVERITY[(KIND)]: TEXT` and its continuation lines) as Lake prints them for

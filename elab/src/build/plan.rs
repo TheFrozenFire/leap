@@ -348,6 +348,28 @@ pub fn lake_olean(name: &str, file: &Path) -> Option<PathBuf> {
     Some(package.join(".lake/build/lib/lean").join(olean))
 }
 
+/// Whether the trace beside module `name`'s `.olean` (`olean`), of source `file`, records its source as it is now: the input naming the
+/// source has its Lake hash (`verified::lake_hash` of its text, its line endings Lake's). A trace naming no source is
+/// left to Lake's check.
+pub fn source_traced(name: &str, file: &Path, olean: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(olean.with_extension("trace")) else { return false };
+    let Ok(trace) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
+    let relative: PathBuf = name.split('.').map(|p| p.trim_start_matches('«').trim_end_matches('»')).collect::<PathBuf>().with_extension("lean");
+    fn recorded<'a>(v: &'a serde_json::Value, relative: &Path) -> Option<&'a str> {
+        let serde_json::Value::Array(items) = v else { return None };
+        if let [serde_json::Value::String(input), serde_json::Value::String(hash)] = items.as_slice()
+            && Path::new(input).ends_with(relative)
+        {
+            return Some(hash);
+        }
+        items.iter().find_map(|item| recorded(item, relative))
+    }
+    let Some(hash) = recorded(&trace["inputs"], &relative) else { return true };
+    let Ok(source) = std::fs::read(file) else { return false };
+    let source = String::from_utf8_lossy(&source).replace("\r\n", "\n");
+    hash == format!("{:016x}", lean_rt::verified::lake_hash(source.as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_imports;

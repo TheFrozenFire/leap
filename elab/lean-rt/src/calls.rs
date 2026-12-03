@@ -561,16 +561,28 @@ pub fn stock_compiler_uses<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R
     rt.call_stub(91, (d, ))
 }
 
-/// `Leap.irHead : Lean.IR.Decl → String`
+/// `Leap.irSig : Lean.IR.Decl → String`
 #[inline(always)]
-pub fn ir_head<H: Host>(rt: &mut Rt<H>, d: Obj<Any>) -> R<Obj<Str>> {
+pub fn ir_sig<H: Host>(rt: &mut Rt<H>, d: Ref<'_, Any>) -> R<Obj<Str>> {
     rt.call_stub(92, (d, ))
 }
 
-/// `Leap.irHeads : Array Lean.IR.Decl → Array (Prod Lean.Name String)`
+/// `Leap.irVia : Lean.IR.Decl → Option String`
 #[inline(always)]
-pub fn ir_heads<H: Host>(rt: &mut Rt<H>, decls: Obj<Array<Any>>) -> R<Obj<Array<Prod<Name, Str>>>> {
-    rt.call_stub(93, (decls, ))
+pub fn ir_via<H: Host>(rt: &mut Rt<H>, d: Obj<Any>) -> R<Obj<Opt<Str>>> {
+    rt.call_stub(93, (d, ))
+}
+
+/// `Leap.irNames : Lean.ModuleData → Array Lean.Name`
+#[inline(always)]
+pub fn ir_names<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Array<Name>>> {
+    rt.call_stub(94, (d, ))
+}
+
+/// `Leap.irHeadsAt : Lean.ModuleData → Array Lean.Name → Array (Option (Prod String (Option String)))`
+#[inline(always)]
+pub fn ir_heads_at<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>, names: Obj<Array<Name>>) -> R<Obj<Array<Opt<Prod<Str, Opt<Str>>>>>> {
+    rt.call_stub(95, (d, names, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -667,6 +679,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Expr.headBeta", Sig { params: &[<Obj<Expr> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
     ("Lean.Meta.Grind.Goal.getRoot?", Sig { params: &[<Ref<'static, GrindGoal> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS], result: <Obj<Opt<Expr>> as Param>::PASS }),
     ("Leap.stockCompilerUses", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Prod<Array<Name>, Array<Name>>> as Param>::PASS }),
-    ("Leap.irHead", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
-    ("Leap.irHeads", Sig { params: &[<Obj<Array<Any>> as Param>::PASS], result: <Obj<Array<Prod<Name, Str>>> as Param>::PASS }),
+    ("Leap.irSig", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.irVia", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Opt<Str>> as Param>::PASS }),
+    ("Leap.irNames", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
+    ("Leap.irHeadsAt", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS], result: <Obj<Array<Opt<Prod<Str, Opt<Str>>>>> as Param>::PASS }),
 ];

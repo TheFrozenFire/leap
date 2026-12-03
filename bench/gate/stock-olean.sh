@@ -5,17 +5,16 @@
 #   convert     bench/gate/stock-olean/tiny: every module converted, stock's messages replayed; a rebuild does nothing
 #   edit        then an edit of Tiny/B.lean: it builds from source, the rest from the cache, without Lake's check
 #   no-olean    then `--no-olean`: every module built by leap, none of the cache's conversions taken
-#   mix-undefined  a call no import defines, one of a declaration with no compiled code (LEAP_TEST_IR_USE), and ones
-#                  of functions stock's build of the import compiled to another interface than leap's
-#                  (LEAP_TEST_STOCK_IR_HEAD): refused
+#   mix-undefined  a call no import defines, one of a declaration with no compiled code (LEAP_TEST_IR_USE), ones of
+#                  functions stock's build of the import has no compiled code of (LEAP_TEST_STOCK_IR_DROP), and ones
+#                  over a damaged stock .olean of the import: refused
 #   mix-again   a second build of the mix project: nothing built or converted again
 #   dep-set     the mixing rule over a dependency package leap built (bench/gate/stock-olean/dep): calls of its
 #               declaration and its _redArg form convert
 #   mix-*       the mixing rule (bench/gate/stock-olean/mix): over a Mix.A leap built, modules that use its declarations,
 #               its boxed and reduced-arity (_redArg) forms, in calls and closures, and an auxiliary theorem convert,
-#               and run; ones that call a
-#               specialisation its compiler made or mention an auxiliary definition, its own or a module's leap built over
-#               a conversion, are refused
+#               and run; ones that call a specialisation its compiler made or mention an auxiliary definition, its own
+#               or a module's leap built over a conversion, are refused
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
 #   foreign     one .olean's header naming another Lean build, the hashes its build recorded updated to its bytes:
@@ -24,7 +23,7 @@
 #               completes, every module from source, the abort the reason given
 #   mathlib     the closure of Mathlib.Logic.Equiv.Array and Mathlib.Computability.TuringMachine.ToPartrec (whose
 #               `compile_inductive%` definitions name its inductive types in their `all`) in the shared Mathlib
-#               checkout's own build (`lake exe cache get`): every module converted or refused with a reason, at least 848
+#               checkout's own build (`lake exe cache get`): every module converted or refused with a reason, at least 870
 set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
@@ -118,21 +117,28 @@ for use in Mix.nowhere scale_zero; do
   grep -h "Mix.Pos: its stock .olean is not used" "$w/mix-$use"/.lake/leap/*.log 2>/dev/null | head -1 > "$out/mix-$use.why"
   rm -rf "$w/mix-$use" "$w/home-mix-$use"
 done
-# Interfaces leap's build of Mix.A does not share with stock's (LEAP_TEST_STOCK_IR_HEAD gives stock's function another):
-# scale's, which Mix.Pos calls, and lenA's, the wrapper of the lenA._redArg Mix.Red calls.
-heads=("scale:() → tobj" "lenA:() → tobj")
-callers=(Mix.Pos Mix.Red)
-for i in 0 1; do
+# Stock's build of Mix.A without the compiled code of a function (LEAP_TEST_STOCK_IR_DROP): scale, which Mix.Pos calls,
+# and lenA, the wrapper of the lenA._redArg Mix.Red calls; and Mix.A's stock .olean damaged after Lake's build, which
+# Lake still offers Mix.Pos over and the rule does not read. Each refuses its importer.
+cases=("scale Mix.Pos" "lenA Mix.Red" "damaged Mix.Pos")
+for i in 0 1 2; do
+  read -r drop caller <<< "${cases[$i]}"
   cp -r "$w/mix-base" "$w/mix-head-$i"
   HOME_NAME=mix-head-$i build "mix-head-$i-a" "$w/mix-head-$i" --no-olean Mix.A
-  LEAP_TEST_STOCK_IR_HEAD=${heads[$i]} HOME_NAME=mix-head-$i build "mix-head-$i" "$w/mix-head-$i"
-  grep -h "${callers[$i]}: its stock .olean is not used" "$w/mix-head-$i"/.lake/leap/*.log 2>/dev/null | head -1 > "$out/mix-head-$i.why"
+  if [ "$drop" = damaged ]; then
+    python3 -c "import sys; p=sys.argv[1]; b=bytearray(open(p,'rb').read()); b[200]^=0xff; open(p,'wb').write(b)" "$w/mix-head-$i/.lake/build/lib/lean/Mix/A.olean"
+    HOME_NAME=mix-head-$i build "mix-head-$i" "$w/mix-head-$i"
+  else
+    LEAP_TEST_STOCK_IR_DROP=$drop HOME_NAME=mix-head-$i build "mix-head-$i" "$w/mix-head-$i"
+  fi
+  grep -h "$caller: its stock .olean is not used" "$w/mix-head-$i"/.lake/leap/*.log 2>/dev/null | head -1 > "$out/mix-head-$i.why"
   rm -rf "$w/mix-head-$i" "$w/home-mix-head-$i"
 done
 grep -q "calls Mix.nowhere, which none of its imports defines" "$out/mix-Mix.nowhere.why" \
   && grep -q "calls scale_zero, of which leap's build of Mix.A has no compiled code" "$out/mix-scale_zero.why" \
-  && grep -q "calls scale, which leap's build of Mix.A compiles to (.*, stock's to () → tobj" "$out/mix-head-0.why" \
-  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (.* via (.*, stock's to () → tobj" "$out/mix-head-1.why"
+  && grep -q "calls scale, which leap's build of Mix.A compiles to (.*, stock's to none" "$out/mix-head-0.why" \
+  && grep -q "calls lenA._redArg, whose declaration leap's build of Mix.A compiles to (.* via (.*, stock's to none" "$out/mix-head-1.why" \
+  && grep -q "calls scale of Mix.A, whose stock build is not read: .*Mix/A.olean: its hash" "$out/mix-head-2.why"
 row mix-undefined $(( $? == 0 )) "$(cat "$out"/mix-Mix.nowhere.why "$out"/mix-scale_zero.why "$out"/mix-head-*.why | sed 's/.*not used: //' | tr '\n' ';')"
 
 # A second build of the mix project, with the same cache: nothing is built or converted again.
@@ -222,11 +228,12 @@ rm -rf "$w/mathlib/.lake/leap"
 build mathlib "$w/mathlib" Mathlib.Logic.Equiv.Array Mathlib.Computability.TuringMachine.ToPartrec; code=$?
 n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 # Every module converted or refused with a reason. Three call toolchain instances leap's build names apart
-# (`instImpl._@…`, its recorded renames), and the modules over them that leap then built cannot take theirs: 848.
+# (`instImpl._@…`, its recorded renames), and the modules over them that leap then built cannot take theirs: at least
+# 870 convert.
 grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log > "$out/mathlib-refused.txt" 2>/dev/null
 nrefused=$(grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | cut -d: -f1 | sort -u | wc -l)
 renamed=$(grep -h "names apart" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | wc -l)
-[ $code = 0 ] && [ "$n" -ge 848 ] && [ $(( n + nrefused )) = "$all" ] && [ "$renamed" -gt 0 ]
+[ $code = 0 ] && [ "$n" -ge 870 ] && [ $(( n + nrefused )) = "$all" ] && [ "$renamed" -gt 0 ]
 row mathlib $(( $? == 0 )) "exit $code, $n of $all converted, $nrefused refused with a reason ($renamed for names leap's toolchain renames)"
 rm -rf "$w/mathlib" "$w/home-mathlib"
 

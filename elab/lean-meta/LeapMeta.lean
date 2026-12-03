@@ -4328,31 +4328,29 @@ def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
 
 /-- The interface of the IR declaration `d` a call of it is made against: its parameters' IR types, `@& ` before a
-borrowed one's, and its result's, as `IRType.toString` writes them; and when its body applies its reduced-arity form
-(`d.name ++ _redArg`, of which `reduceArity` leaves `d` the wrapper), the positions of the parameters it passes it (`◾`
-for an irrelevant argument, `?` for another variable). -/
-partial def irHead (d : IR.Decl) : String :=
+borrowed one's, and its result's, as `IRType.toString` writes them. -/
+def irSig (d : IR.Decl) : String :=
   let ps := d.params.toList.map fun p => (if p.borrow then "@& " else "") ++ toString p.ty
-  let head := s!"({", ".intercalate ps}) → {d.resultType}"
+  s!"({", ".intercalate ps}) → {d.resultType}"
+
+/-- When the body of the IR declaration `d` applies its reduced-arity form (`d.name ++ _redArg`, of which
+`reduceArity` leaves `d` the wrapper), the positions of the parameters it passes it (`◾` for an irrelevant argument,
+`?` for another variable). -/
+partial def irVia (d : IR.Decl) : Option String :=
   match d with
   | .fdecl (xs := xs) (body := b) .. =>
-    match reduced (Name.str d.name "_redArg") b with
-    | some ys =>
+    (reduced (Name.str d.name "_redArg") b).map fun ys =>
       let at_ : IR.Arg → String
         | .var x => (xs.findIdx? (·.x == x)).map toString |>.getD "?"
         | .erased => "◾"
-      s!"{head} via ({", ".intercalate (ys.toList.map at_)})"
-    | none => head
-  | .extern .. => head
+      s!"({", ".intercalate (ys.toList.map at_)})"
+  | .extern .. => none
 where
   reduced (r : Name) : IR.FnBody → Option (Array IR.Arg)
     | .vdecl _ _ (.fap c ys) b => if c == r then some ys else reduced r b
     | .jdecl _ _ v b => reduced r v <|> reduced r b
     | .case _ _ _ alts => alts.findSome? (reduced r ·.body)
     | b => if b.isTerminal then none else reduced r b.body
-
-/-- The IR declarations `decls` with their interfaces ([`irHead`]). -/
-def irHeads (decls : Array IR.Decl) : Array (Name × String) := decls.map fun d => (d.name, irHead d)
 
 /-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
 partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody
@@ -5215,6 +5213,18 @@ unsafe def stockCompilerUses (d : ModuleData) : Array Name × Array Name := Id.r
     uses := uses.insert e.declName
     keys := e.key.getUsedConstants.foldl (·.insert ·) keys
   return (uses.toArray, keys.toArray)
+
+/-- The names of the IR declarations of a stock module's IR data `d` (`declMapExt`'s entries). -/
+unsafe def irNames (d : ModuleData) : Array Name :=
+  (stockEntries IR.Decl d `Lean.IR.declMapExt).map (·.name)
+
+/-- Of each function of `names`, the interface ([`irSig`]) and reduced-arity positions ([`irVia`]) of its declaration
+in a stock module's IR data `d`, whose `declMapExt` entries are sorted by name; none when it has none. -/
+unsafe def irHeadsAt (d : ModuleData) (names : Array Name) : Array (Option (String × Option String)) :=
+  let decls := stockEntries IR.Decl d `Lean.IR.declMapExt
+  names.map fun n =>
+    (decls.binSearch (IR.Decl.extern n #[] default default) (fun a b => Name.quickLt a.name b.name)).map fun d =>
+      (irSig d, irVia d)
 
 /-- A module known from its stock `.olean`: the lane's environment, and the module's data at the private level, which
 an environment that imports it outside the module system holds, and its constants' names. -/
