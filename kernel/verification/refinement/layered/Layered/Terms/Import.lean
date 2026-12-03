@@ -21,6 +21,7 @@ namespace Layered.Terms
 /-- `Terms::import_node` (`term.rs:187-193`) is `Storage::node` on a node whose levels lie in the arena,
 with some sharing flag. -/
 theorem import_node_core {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
+    (hw : InMemoryArenaWF t.u.levels)
     (h : term.Terms.import_node t n = ok (i, t')) :
     t' = { t with scope := t'.scope } ∧ ∃ leaf uh,
       NodeLevelsOK (fun l => l.val < arenaLen t.u.levels) n ∧
@@ -42,7 +43,7 @@ theorem import_node_core {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
     · rename_i hbt
       obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
       have hin := levels_before_true (hbt ▸ hb)
-      rw [arena_len_spec hlen] at hin
+      rw [arena_len_spec hw hlen] at hin
       refine ⟨rfl, leaf, ?_⟩
       split at hc <;> exact ⟨_, hin, hleaf, hc⟩
     · cases Result.ok_injective hc
@@ -55,7 +56,7 @@ theorem terms_import_node_store_ok {t t' : term.Terms} {n : expr_ast.Node} {i : 
     t' = { t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧
       ArenaExtends t.scope.nodes t'.scope.nodes ∧ ArenaExtends t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (arenaCell t'.scope.nodes) i r := by
-  obtain ⟨hsc, leaf, uh, hin, hleaf, hc⟩ := import_node_core h
+  obtain ⟨hsc, leaf, uh, hin, hleaf, hc⟩ := import_node_core hok.terms.levelsWF h
   obtain ⟨_, hx, hf, hxm, -⟩ := storage_node_spec hok.terms.wf hc
   have hu : t'.u = t.u := by rw [hsc]
   refine ⟨hsc, ?_, hx, hxm, found_raw hf (hr.mono hx)⟩
@@ -114,7 +115,7 @@ theorem append_eq_node {L : verified_arena.Arena level_ast.Univ} {s s' : scope_b
   unfold scope_backend.Storage.append at h
   obtain ⟨len, hlen, h⟩ := bind_eq_ok h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  have hlv := arena_len_spec hlen
+  have hlv := arena_len_spec hok.nodesWF hlen
   cases o with
   | none => simp [core.option.Option.expect] at h
   | some val =>

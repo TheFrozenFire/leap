@@ -38,7 +38,7 @@ theorem terms_node_store_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
     · rename_i hbt
       obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
       have hin := levels_before_true (hbt ▸ hb)
-      rw [arena_len_spec hlen] at hin
+      rw [arena_len_spec hok.terms.levelsWF hlen] at hin
       exact (storage_node_store_ok hok (fun hf => parameters_false hok.terms.levelsWF (hf ▸ hleaf))
         hin hc).1
     · cases Result.ok_injective hc
