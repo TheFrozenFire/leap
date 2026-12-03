@@ -345,7 +345,7 @@ pub fn thaw(base: &Arc<Frozen>, threads: NonZeroUsize) -> Input {
     );
     input.count = base.count;
     input.thaw_views(&base.views);
-    input.seed_verdicts(base.verdicts.0, &base.verdicts.1);
+    input.base_verdicts = base.verdicts.clone();
     input
 }
 

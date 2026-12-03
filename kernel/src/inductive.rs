@@ -569,7 +569,7 @@ fn check_block(
         ps,
         levels,
     } = header;
-    crate::native::record(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, input.checks.verdicts());
+    input.record_check_verdicts();
     check_block_closed(input, &inds, &ctors, &recursors)?;
     check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {

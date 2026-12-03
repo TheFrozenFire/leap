@@ -244,6 +244,10 @@ pub struct Input {
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
     pub(crate) checks: Store,
+    /// The native verdicts of the operations of the frozen base this input was thawed from (`snapshot::thaw`), and
+    /// the result heads they were checked with: no rollback reaches below the base, so they hold for the input's
+    /// life, and every store it makes starts with them.
+    pub(crate) base_verdicts: ([Option<Name>; 5], rustc_hash::FxHashMap<Name, bool>),
     /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
     /// spelling installations, the current module and the module view's resolution generation.
     context: std::sync::Arc<crate::synthetic::Context>,
@@ -398,6 +402,7 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
+            base_verdicts: ([None; 5], rustc_hash::FxHashMap::default()),
             context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
             context_source: (0, None, 0),
             context_reset: true,
@@ -1845,7 +1850,7 @@ impl Input {
         self.t.freeze();
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
-        let store = self.stores.pop().unwrap_or_default();
+        let store = self.pooled_store();
         let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
         let state = RecheckState { terms, store, batch, seen, before, base };
         let found = match catch_worker(state, &mut progress, recheck_run) {
@@ -1882,9 +1887,19 @@ impl Input {
         pages::trim_decoded_pages(self);
         Ok(())
     }
-    /// The native verdicts its pooled stores hold, for the result heads `heads`.
+    /// A pooled checking store, or a new one with the base's native verdicts.
+    fn pooled_store(&mut self) -> Store {
+        match self.stores.pop() {
+            Some(store) => store,
+            None => Store::with_verdicts(self.base_verdicts.0, self.base_verdicts.1.clone()),
+        }
+    }
+    /// The native verdicts the input knows for the result heads `heads`: the base's and its pooled stores'.
     pub(crate) fn pooled_verdicts(&self, heads: [Option<Name>; 5]) -> rustc_hash::FxHashMap<Name, bool> {
         let mut verdicts = rustc_hash::FxHashMap::default();
+        if self.base_verdicts.0 == heads {
+            verdicts.clone_from(&self.base_verdicts.1);
+        }
         let mut i = 0;
         while i < self.stores.len() {
             if self.stores[i].verdict_heads() == heads {
@@ -1896,11 +1911,17 @@ impl Input {
         }
         verdicts
     }
-    /// Pool a store for each checking thread holding `verdicts`, checked with the result heads `heads`.
-    pub(crate) fn seed_verdicts(&mut self, heads: [Option<Name>; 5], verdicts: &rustc_hash::FxHashMap<Name, bool>) {
-        while self.stores.len() < self.threads.get() {
-            self.stores.push(Store::with_verdicts(heads, verdicts.clone()));
+    /// Record in the store of inductive and quotient checks the native verdict of every operation declared under its
+    /// spelling (`native::record`), starting from the base's when the environment resolves the result heads alike.
+    pub(crate) fn record_check_verdicts(&mut self) {
+        let known = crate::nbe::Known::new(&self.env, &crate::synthetic::Context::LIVE);
+        let heads = [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false];
+        if heads == self.base_verdicts.0 {
+            for (&n, &verdict) in &self.base_verdicts.1 {
+                self.checks.verdicts().entry(n).or_insert(verdict);
+            }
         }
+        crate::native::record(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, self.checks.verdicts());
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -2025,7 +2046,7 @@ impl Input {
             let (terms, lease) = self.t.fork_leased();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
-            let store = self.stores.pop().unwrap_or_default();
+            let store = self.pooled_store();
             match checkers::run(work(worker_id, terms, store)) {
                 Ok(handle) => dispatched.push(Dispatched { handle, lease }),
                 Err(e) => {
