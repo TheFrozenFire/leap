@@ -118,7 +118,7 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
         // The compile's own instructions are this thread's; its tools' (opt, llc, the linker) are charged with them.
         let own = crate::instr::raw();
         let ((), tools) = crate::instr::charged_tools(|| {
-            let decls: Vec<O> = decls.iter().map(Ref::raw).collect();
+            let decls: Vec<_> = decls.iter().map(|d| d.downcast::<lean_rt::views::IrDecl>().expect("an IR declaration")).collect();
             let code = lean_native::module_code(name.raw(), &decls, rt.not_from_ir().into_iter().collect());
             lean_native::build_module(&code, &dir, &lib).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         });
@@ -128,7 +128,7 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
         }
     });
     if !exports.is_empty() {
-        let decls: Vec<O> = decls.iter().map(Ref::raw).collect();
+        let decls: Vec<_> = decls.iter().map(|d| d.downcast::<lean_rt::views::IrDecl>().expect("an IR declaration")).collect();
         let code = lean_native::export_code(&decls, exports).unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
         let lib = dir.join("precompiled").join(format!("{}.exports.so", code.key));
         build_once(&lib, || {

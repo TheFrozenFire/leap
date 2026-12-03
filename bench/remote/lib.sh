@@ -519,9 +519,10 @@ stop_idle() {
       '' | validate) quiet=1800 ;;
       *) quiet=600 ;;
     esac
-    # Until $R/idle-short-until (Unix seconds, for a day's spend), the pool's VMs stop after 2 minutes too.
-    if [ "$(date +%s)" -lt "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] && grep -q "^$id " "$R/pool.tsv"; then quiet=120; fi
     [ "$event" != resume ] || quiet=1800
+    # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
+    # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
+    [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
@@ -1119,9 +1120,11 @@ shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 
-# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins) and
-# that were published more than a day ago: a bisection's probe of a commit of the last day reads the generation that
-# commit read (shared_generation_for).
+# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins),
+# but for those of the last day that end an era: a bisection's probe of a commit of the last day reads a generation of
+# its formats (shared_generation_for), and the formats change only with a landing's publication (generations.log's
+# `land` lines), so of each era of the last day before the current one its last generation stays, the one before a
+# landing's.
 shared_gc() {
   local fd f pid cur keep d n pending
   mkdir -p "$R/pins" "$GENERATIONS"
@@ -1143,10 +1146,13 @@ shared_gc() {
     # A pin goes when its process unpins, which may be between the two lines.
     if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f" 2> /dev/null || true) "; else rm -f "$f"; fi
   done
+  # The generations of the last day whose successor a landing published.
+  for n in $(awk -F'\t' '$3 ~ /^land / {print $1 - 1}' "$R/generations.log" 2> /dev/null); do
+    [ -d "$GENERATIONS/$n" ] && [ -n "$(find "$GENERATIONS/$n" -maxdepth 0 -mmin -1440)" ] && keep+="$n "
+  done
   for d in "$GENERATIONS"/*; do
     n=${d##*/}
-    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] &&
-      [ -z "$(find "$d" -maxdepth 0 -mmin -1440)" ] || continue
+    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] || continue
     mv "$d" "$(mktemp -d "$GENERATIONS/.trash.XXXXXX")/"
   done
   exec {fd}>&-

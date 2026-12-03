@@ -1,6 +1,7 @@
 //! Goal manipulation (Lean's `Meta/Tactic`): reverting and introducing variables, clearing,
 //! asserting, and substituting equations, on goals given by their metavariable.
 use crate::meta::kabstract::Occurrences;
+use crate::meta::msg_data::MsgData;
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -363,11 +364,13 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         for y in self.m.ctx_fvars(lctx) {
             if y != x && self.decl_depends_on(y, x) {
-                return err("clear: a variable depends on it");
+                let (ye, xe) = (self.m.st().fvar(y), self.m.st().fvar(x));
+                return self.throw_tactic_ex("clear", g, crate::md!["variable '", ye, "' depends on '", xe, "'"]);
             }
         }
         if self.expr_depends_on(target, x) {
-            return err("clear: the target depends on it");
+            let xe = self.m.st().fvar(x);
+            return self.throw_tactic_ex("clear", g, crate::md!["target depends on '", xe, "'"]);
         }
         let c = self.m.ctx_erase(lctx, &[x]);
         self.m.set_lctx(c);
@@ -444,12 +447,18 @@ impl<C: Core> Elab<C> {
     pub(super) fn subst_core(&mut self, g: u32, h: u32, symm: bool, mut fsub: FVarSubst, try_to_skip: bool) -> R<(FVarSubst, u32)> {
         self.goal_type(g);
         let hty = self.m.fdecl(h).ty;
-        let Some((_, lhs, rhs)) = self.match_eq(hty)? else { return err("subst: argument must be an equality proof") };
+        let Some((_, lhs, rhs)) = self.match_eq(hty)? else {
+            return self.throw_tactic_ex("subst", g, crate::md!["argument must be an equality proof"]);
+        };
         let a = self.m.instantiate_mvars(if symm { rhs } else { lhs });
         let b = self.m.instantiate_mvars(if symm { lhs } else { rhs });
-        let E::FVar(a_id) = self.m.st_ref().get(a) else { return err("subst: invalid equality proof, variable expected") };
+        let E::FVar(a_id) = self.m.st_ref().get(a) else {
+            let form = if symm { "(t = x)" } else { "(x = t)" };
+            return self.throw_tactic_ex("subst", g, crate::md!["invalid equality proof, it is not of the form ", form,
+                MsgData::Indent(hty), "\nafter WHNF, variable expected, but obtained", MsgData::Indent(a)]);
+        };
         if self.depends_on(b, a_id) {
-            return err("subst: the variable occurs in the other side");
+            return self.throw_tactic_ex("subst", g, crate::md!["'", a, "' occurs at", MsgData::Indent(b)]);
         }
         let (vars, g) = self.revert(g, &[a_id, h], true)?;
         // The equation mentions a variable reverted after it (`h : n = ↑i`, `i : Fin (n + 1)`): out of scope once the
