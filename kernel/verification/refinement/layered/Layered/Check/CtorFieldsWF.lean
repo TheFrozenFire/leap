@@ -1,5 +1,6 @@
 import Layered.Check.InductiveBridge
 import Layered.Check.VerifyRecsOk
+import Layered.Check.RigidTele
 
 /-!
 # Constructor Fields Read Before Admission
@@ -1194,6 +1195,97 @@ theorem ctorOrdinary_wf {rows : U32 → Option env.Decl} {W : World} {g : GenCon
     (fun _ _ _ h => by simp [VarMap.empty] at h) hrc (by simp [rawPiPeel]) hrcN hrcF hrcB (fun _ => rfl)
     (fun _ hp => by simp at hp) (fun _ h => by simp [VarMap.empty] at h) (by simpa using hOR.1)
   exact fun k => hPF.2.2.2.2.1 k (by rw [hNF]; exact k.isLt)
+
+/-! ### The constructor type's inference, peeled along the walk -/
+
+/-- The walk over a constructor's telescope also peels the inference of its Π chain: a parameter or
+ordinary binder's domain strengthens into the world `W₀` with `S` masked and extends the reading frame
+(`hKeep`, with the domain's cleanliness from `hKeepClean`); a recursive binder, which the rest of the type
+never reads (`hSkipAv`), extends it as a placeholder (`hSkip`). The motive `Q` follows the frame. -/
+theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : GenContextC} {T : LocalTable}
+    {Δ Δ₀ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
+    {inds : Slice inductive.Ind} {lvls : Slice U32} {S : U32 → Bool} {F : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S) (hKnown : KnownClean W₀ S) (hLocSub : LocalsSubClosed W₀ S F Δ₀ Δ)
+    (hkm : GenKnownMatch W₀ g) (hu : Δ₀.unsafe_ = false) (L : LogicalWorld)
+    (hL : WorldAgreesC W₀ g (fun c => S c = false) L) (hLps : L.ps = Δ₀.params) (hLu : L.unsafe_ = false)
+    (hCtx : ∀ c, CCtxNames W₀.node Δ₀ c → S c = false)
+    (hnd : ∀ u : U32, W.node u = arenaCell ckF.en.t.scope.nodes u.val)
+    {s sF : CtorWalkState} {e ef : U32} {xs : List U32}
+    (Q : CtorWalkState → (n len : Nat) → Metalean.Ctx L.ζ L.ps.length 0 n → LocalTele L.ζ L.ps.length len n →
+      (U32 → Option (Var len)) → Subst L.ζ L.ps.length len n → Prop)
+    (hKeepClean : ∀ (st st' : CtorWalkState) (e' a b x : U32),
+      arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
+      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
+      (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) → CleanTerm W₀ S F a)
+    (hKeep : ∀ (st st' : CtorWalkState) (a x : U32) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
+      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
+      (d' : Expr L.ζ L.ps.length len) (D' : Expr L.ζ L.ps.length n) (lv : Level L.ps.length),
+      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
+      (st.1.length < np.val ∨ st'.2.2.val = st.2.2.val ++ [none]) →
+      Q st n len Γ Ξ φ sub → (L.E[Γ] ⊢ ok) →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d' →
+      (L.E[Γ] ⊢ d'.subst sub : .sort lv) → (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv) →
+      (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ a d₂ →
+        L.E[Γ] ⊢ d'.subst sub ≡ d₂.subst sub : .sort lv) →
+      Q st' (n + 1) (len + 1) (Γ.snoc D') (Ξ.snocVar d') (liftFree φ) sub.lift)
+    (hSkipAv : ∀ (st st' : CtorWalkState) (e' a b x : U32),
+      arenaCell ckF.en.t.scope.nodes e'.val = some (.Pi a b) →
+      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
+      np.val ≤ st.1.length → st'.2.2.val ≠ st.2.2.val ++ [none] → Avoids W b 0)
+    (hSkip : ∀ (st st' : CtorWalkState) (a x : U32) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
+      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      CtorStep rows W T Δ ckF np ps ul .Positive inds lvls st a x st' →
+      np.val ≤ st.1.length → st'.2.2.val ≠ st.2.2.val ++ [none] →
+      Q st n len Γ Ξ φ sub →
+      Q st' n (len + 1) Γ (Ξ.snocLet (.sort .zero) (.sort .zero)) (liftFree φ) (sub.extend (.sort .zero)))
+    (hct : CtorTele (arenaCell ckF.en.t.scope.nodes)
+      (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs sF ef) :
+    ∀ (σ : CEnv) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      Q s n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → CleanEnvFor W₀ S F e σ →
+      (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
+      LocalsOK W₀ L Γ ρ Δ₀.locals → σ.noSubst = true → FreeMapAgrees ρ.loc φ sub →
+      CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
+      ∃ (σF : CEnv) (τF : CVal) (nF lenF : Nat) (ΓF : Metalean.Ctx L.ζ L.ps.length 0 nF)
+        (ρF : VarMap L.ζ L.ps.length nF) (ΞF : LocalTele L.ζ L.ps.length lenF nF)
+        (φF : U32 → Option (Var lenF)) (subF : Subst L.ζ L.ps.length lenF nF),
+        Q sF nF lenF ΓF ΞF φF subF ∧ Derives W Δ (.infer .full σF ef τF) ∧ CleanEnvFor W₀ S F ef σF ∧
+        (L.E[ΓF] ⊢ ok) ∧ CtxEquiv L.E ΞF.toCtx ΓF ∧ SubstEquiv L.E ΓF subF ΞF.letSubst ∧
+        LocalsOK W₀ L ΓF ρF Δ₀.locals ∧ σF.noSubst = true ∧ FreeMapAgrees ρF.loc φF subF ∧
+        CEnvRepOn W₀ L ΓF ρF (maskEnv W₀ S F σF) L.ps L.hnodup lenF Level.param subF
+          (fun i => ¬ Avoids W₀ ef i) := by
+  induction hct with
+  | stop _ _ =>
+    intro σ τ n len Γ ρ Ξ φ sub hQ hInf hσC hΓ hctx hsubEq hloc hσid hfm hσRep
+    exact ⟨σ, τ, n, len, Γ, ρ, Ξ, φ, sub, hQ, hInf, hσC, hΓ, hctx, hsubEq, hloc, hσid, hfm, hσRep⟩
+  | @pi s s' s'' e a b x ef xs' hc hstep hrest ih =>
+    intro σ τ n len Γ ρ Ξ φ sub hQ hInf hσC hΓ hctx hsubEq hloc hσid hfm hσRep
+    have hndW : W.node e = some (.Pi a b) := by rw [hnd]; exact hc
+    have hndW₀ : W₀.node e = some (.Pi a b) := by rw [hSub.node_eq]; exact hndW
+    by_cases hkeep : s.1.length < np.val ∨ s'.2.2.val = s.2.2.val ++ [none]
+    · have hac := hKeepClean s s' e a b x hc hstep hkeep
+      obtain ⟨σ', k, d, bt, _, _, d', D', lv, ρ', _, hres, cd, hBodyInf, _, _, hdDen, _, _, hdTy, hDEq, hdAlt,
+          hΓD', hctx', hsubEq', hloc', hfm', hpush⟩ :=
+        rigidPi_keep hSub hKnown hLocSub hkm hu L hL hLps hLu hCtx hInf hndW hac (cleanEnvFor_piDom hndW₀ hσC)
+          Γ ρ Ξ φ sub hΓ hctx hsubEq hloc hσid hfm hσRep
+      exact ih (σ'.push (.rigidVar k d)) bt (Γ.snoc D') ρ' (Ξ.snocVar d') (liftFree φ) sub.lift
+        (hKeep s s' a x Γ Ξ φ sub d' D' lv hstep hkeep hQ hΓ hdDen hdTy hDEq hdAlt) hBodyInf
+        (cleanEnvFor_push (cleanEnvForBody_restricts hres (cleanEnvFor_piBody hndW₀ hσC)) ⟨cd, trivial⟩)
+        hΓD' hctx' hsubEq' hloc' (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid)
+        hfm' hpush
+    · have hnp : np.val ≤ s.1.length := Nat.le_of_not_lt (fun h => hkeep (.inl h))
+      have hrec : s'.2.2.val ≠ s.2.2.val ++ [none] := fun h => hkeep (.inr h)
+      have hav := hSkipAv s s' e a b x hc hstep hnp hrec
+      obtain ⟨σ', k, d, bt, _, _, _, hres, hBodyInf, _, _, hctx', hsubEq', hfm', hpush⟩ :=
+        rigidPi_skip (F := F) hSub L hInf hndW hav Γ ρ Ξ φ sub hctx hsubEq hfm hσRep
+      exact ih (σ'.push (.rigidVar k d)) bt Γ ρ (Ξ.snocLet (.sort .zero) (.sort .zero)) (liftFree φ)
+        (sub.extend (.sort .zero)) (hSkip s s' a x Γ Ξ φ sub hstep hnp hrec hQ) hBodyInf
+        (cleanEnvFor_push_avoid (cleanEnvForBody_restricts hres (cleanEnvFor_piBody hndW₀ hσC))
+          ((avoids_world_eq hSub.node_eq).mpr hav))
+        hΓ hctx' hsubEq' hloc (by change σ'.substOpt.isNone = true; rw [hres.1]; exact hσid)
+        hfm' hpush
+
+#print axioms ctorRigid_walk
 
 #print axioms ordinaryField_step
 #print axioms ctorFields_walk
