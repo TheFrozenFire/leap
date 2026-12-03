@@ -10081,8 +10081,9 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).natOp cname = some op ∧
           (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1).authorized cname ∧
           NativeResult (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1) op x y r))
-      -- Inner inductive-block binding & coverage obligations fed into `inductive_declare_entry_sound`
-      -- (ZERO `EnvWF`, ZERO `InductiveBlockWF`, ZERO `Entry.SetSupported`, ZERO `WorldAgreesC`!)
+      -- The block's binding and coverage obligations over every run of `inductive.add_typed`, fed into
+      -- `inductive_declare_entry_sound`; `EnvWF`, `Entry.SetSupported` and `WorldAgreesC` of the new entry
+      -- are derived, the constructor fields' well-formedness is among the obligations.
       (hIndAdmit : ∀ (hE₀ : EnvWF T₀.E) (rows : U32 → Option env.Decl),
         EnvOK inp.t inp.env inp.context rows →
         let L₀ := T₀.toLogicalWorld inp hE₀
