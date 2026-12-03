@@ -4550,6 +4550,7 @@ mod query;
 pub(crate) mod pages;
 #[path = "parse/checkers.rs"]
 mod checkers;
+pub use checkers::{bind as bind_checkers, pool as checker_pool, Pool as CheckerPool};
 pub use transaction::Checkpoint;
 pub(crate) use views::COPY;
 #[cfg(test)]
