@@ -586,7 +586,6 @@ impl<C: Core> Elab<C> {
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
-            self.replayed_keys.push(key);
         }
         self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;

@@ -8832,7 +8832,6 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         }
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
-        rt.elab().replayed_keys.push(n);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     if !rt.elab().realizes(n) {
