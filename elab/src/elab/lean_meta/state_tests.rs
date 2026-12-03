@@ -365,9 +365,9 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         let sort = elab.m.st.sort(universe);
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id).borrow().raw();
+        let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id);
         let mut all = roots.clone(); all.push(sort);
-        let base = initial(rt, &all).unwrap().into_raw();
+        let base = initial(rt, &all).unwrap();
         let version = rt.host.sync.versions.len() - 1;
         let get_expr = super::super::fun(rt, "Lean.MetavarContext.getExprAssignmentCore?");
         let get_delayed = super::super::fun(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?");
@@ -375,36 +375,31 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         for kind in [0, 1, 2, 2, 0, 1] {
             restore_version(rt, version);
             for _ in 0..3 {
-                inc(base);
-                let quiet = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
-                assert_eq!(quiet, base);
-                dec(quiet);
+                let quiet = write_back(rt, base.clone(), &[]).unwrap();
+                assert!(quiet.borrow().same(base.borrow()));
             }
             match kind {
                 0 => elab.m.assign(ids[0], prop),
                 1 => elab.m.assign_delayed(ids[1], Vec::new(), ids[2]),
                 _ => elab.m.lassign_set(universe_id, crate::level::Level(0)),
             }
-            inc(base);
-            let out = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
+            let out = write_back(rt, base.clone(), &[]).unwrap();
             let (query, name) = match kind {
-                0 => (get_expr, mvar_name(&mut rt.host, ids[0]).borrow().raw()),
-                1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).borrow().raw()),
-                _ => (get_level, universe_name),
+                0 => (get_expr, mvar_name(&mut rt.host, ids[0]).erase()),
+                1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).erase()),
+                _ => (get_level, universe_name.clone()),
             };
-            let value = rt.call_borrowing(query, &[out as u64, name as u64]).unwrap() as O;
-            assert!(!is_scalar(value));
-            unsafe {
-                let value = ctor_get(value, 0);
-                match kind {
-                    0 => assert_eq!(to_expr(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), prop),
-                    1 => assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(value, 1)), mvar_name(&mut rt.host, ids[2]).borrow().erase())),
-                    _ => assert_eq!(super::super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), crate::level::Level(0)),
-                }
+            let value = rt.call_borrowing(query, &[out.borrow().raw() as u64, name.borrow().raw() as u64]).unwrap() as O;
+            // SAFETY: the query's owned `Option`.
+            let value: Obj<Opt<Any>> = unsafe { Obj::from_raw(value).cast() };
+            let value = value.borrow().get().expect("an assignment");
+            match kind {
+                0 => assert_eq!(to_expr(&mut rt.host, value).unwrap(), prop),
+                1 => assert!(lean_rt::name::name_eq(value.field(1), mvar_name(&mut rt.host, ids[2]).borrow().erase())),
+                _ => assert_eq!(super::super::handles::to_level(&mut rt.host, value).unwrap(), crate::level::Level(0)),
             }
-            dec(value); dec(out);
         }
-        dec(base);
+        drop(base);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());

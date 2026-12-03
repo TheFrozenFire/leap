@@ -29,9 +29,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `MetavarContext`'s fields.
 pub(super) mod mctx {
-    pub const DEPTH: usize = 0;
-    pub const LMVAR_COUNTER: usize = 2;
-    pub const MVAR_COUNTER: usize = 3;
     pub const LDECLS: usize = 4;
     pub const DECLS: usize = 5;
     pub const LASSIGNMENT: usize = 7;
