@@ -29,7 +29,7 @@ impl Info {
             for r in crate::record_bin::decode(names, bytes).unwrap_or_else(|e| panic!("{label}: {e}")) {
                 // An imported module's `extraModUses` entries are dropped on import (`addImportedFn _ := {}`).
                 if !matches!(r, Record::ExtraModUse { .. }) {
-                    self.apply_record(names, &r, module, None);
+                    self.apply_record(names, &r, module, None, false);
                 }
             }
         } else {
@@ -246,19 +246,22 @@ impl Info {
         (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added: added.map(|s| &**s), sees })
     }
     pub(crate) fn instance_record_count(&self) -> usize {
-        self.inst_keys.len()
+        self.instance_records
     }
 
-    /// The discrimination tree keys of the `i`-th instance.
+    /// The discrimination tree keys of the `i`-th instance (stored for scoped and live-module registrations).
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
-        &self.inst_keys[i]
+        self.inst_keys
+            .get(&(i as u32))
+            .map(Box::as_ref)
+            .expect("instance keys stored for scoped or live-module instance")
     }
     /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
     /// does, and into the maps at once (instances are left to the caller's instance index; simp theorems go after
     /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
     pub fn add_record(&mut self, names: &mut Names, r: &Record, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
-        self.apply_record(names, r, module, None);
+        self.apply_record(names, r, module, None, true);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(module, a);
@@ -271,11 +274,18 @@ impl Info {
             return;
         }
         let r = Record::from_json(names, v).unwrap_or_else(|e| panic!("elaboration data: {e}"));
-        self.apply_record(names, &r, module, None);
+        self.apply_record(names, &r, module, None, false);
     }
 
     /// Take up record `r` of module `module`: into the maps, or into `added` for what applies in order.
-    pub(crate) fn apply_record(&mut self, names: &mut Names, r: &Record, module: u32, local_depth: Option<usize>) {
+    pub(crate) fn apply_record(
+        &mut self,
+        names: &mut Names,
+        r: &Record,
+        module: u32,
+        local_depth: Option<usize>,
+        store_unscoped_keys: bool,
+    ) {
         if self.source_order.last() != Some(&module) && !self.source_order.contains(&module) {
             self.source_order.push(module);
         }
@@ -321,10 +331,15 @@ impl Info {
                     name: *name, class: class.unwrap_or(Name::ANON), prio: *priority,
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
+                let idx = self.instances.len() as u32;
                 let keys = keys(names, &mut self.big_lits, ks);
-                if e.scope.is_none() { self.inst_trie.insert(&keys, self.instances.len() as u32); }
+                let store_keys = e.scope.is_some() || store_unscoped_keys;
+                if e.scope.is_none() { self.inst_trie.insert(&keys, idx); }
                 self.instances.push(e);
-                self.inst_keys.push(keys);
+                self.instance_records += 1;
+                if store_keys {
+                    self.inst_keys.insert(idx, keys.into_boxed_slice());
+                }
             }
             Record::DefaultInstance { name, class, priority } => {
                 self.added.push((module, Added::DefaultInstance { class: *class, inst: *name, prio: *priority }));
@@ -1096,6 +1111,7 @@ impl Clone for Info {
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),
+            instance_records: self.instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
             namespace_heads: self.namespace_heads.clone(),

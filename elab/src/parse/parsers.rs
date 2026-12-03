@@ -978,6 +978,7 @@ impl Parsers {
             }
             if children[layer] != 0 { live.insert(layer, scope); }
         }
+        self.g.shrink_to_fit();
     }
     /// Completed dependency scopes live in `bases`; intermediate import layers and evaluated constants are
     /// rebuildable scratch, just as when the compiled parser environment is loaded from its cache.
@@ -986,6 +987,7 @@ impl Parsers {
         self.layers = Vec::new();
         self.base_layers = FxHashMap::default();
         self.memo = self.memo.fresh();
+        self.g.shrink_to_fit();
     }
     fn base(&mut self, src: &mut Src, export: &Export, prefix: &[String]) -> usize {
         if let Some(&layer) = self.base_layers.get(prefix) { return layer; }
@@ -1087,6 +1089,15 @@ impl Parsers {
         });
         self.failures.truncate(failures);
         if complete { self.modules.insert(m.to_string(), Rc::new(out)); }
+    }
+
+    /// Read the parser entries of every module of `export` ([`Parsers::compile_module`]), a lanes build's zygote's
+    /// dependencies at its start, its graph then shrunk to what it holds, as [`Parsers::warm`] leaves it.
+    pub fn compile_modules(&mut self, src: &mut Src, export: &Export) {
+        let mut modules: Vec<&String> = export.modules.keys().collect();
+        modules.sort_unstable();
+        for m in modules { self.compile_module(src, export, m); }
+        self.g.shrink_to_fit();
     }
 
     /// A module's entries, with the namespace each scoped one is scoped to, read once, and whether all of them read:
