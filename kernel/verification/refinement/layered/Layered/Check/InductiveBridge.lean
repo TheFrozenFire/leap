@@ -9367,6 +9367,174 @@ theorem publicRule_iota_sound_aux {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀
 #print axioms rowReadsAsC_new_quot
 #print axioms rowReadsAsC_new_inductive
 #print axioms rowReadsAsC_new_constructor
+/-- Helper: build a `U32 → Nat` valuation matching `ν : Param ps.length → Nat` on duplicate-free `ps`. -/
+theorem exists_u32_valuation {ps : List U32} (hnd : ps.Nodup) (ν : Param ps.length → Nat) :
+    ∃ φ : U32 → Nat, ∀ i : Param ps.length, φ (ps[i.val]'i.isLt) = ν i := by
+  classical
+  refine ⟨fun u => if h : ∃ i : Param ps.length, ps[i.val] = u then ν h.choose else 0, fun i => ?_⟩
+  have hex : ∃ j : Param ps.length, ps[j.val] = ps[i.val] := ⟨i, rfl⟩
+  simp only [hex, ↓reduceDIte]
+  congr 1
+  exact Fin.ext ((List.Nodup.getElem_inj_iff hnd).mp hex.choose_spec)
+
+theorem lvlDenotes_eval_eq {ps : List U32} (hnd : ps.Nodup) {ul : Lvl}
+    {lv₁ lv₂ : Level ps.length}
+    (h1 : LvlDenotes ps ul lv₁) (h2 : LvlDenotes ps ul lv₂) :
+    ∀ ν : Param ps.length → Nat, lv₁.eval ν = lv₂.eval ν := by
+  intro ν
+  obtain ⟨φ, hφ⟩ := exists_u32_valuation hnd ν
+  rw [← h1 ν φ hφ, h2 ν φ hφ]
+
+theorem ctxEquiv_append_right {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
+    {P : Level ℓ → Prop} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 a} {Δ : Metalean.Ctx ζ ℓ a b}
+    (hEq : CtxEquiv E Γ₁ Γ₂) (hΔ : TeleWF E P Γ₁ Δ) :
+    CtxEquiv E (Γ₁ ++ Δ) (Γ₂ ++ Δ) := by
+  induction Δ with
+  | nil => exact hEq
+  | snoc Δ₀ B ih =>
+    cases hΔ with
+    | snoc hpre hB =>
+      obtain ⟨_, _, hBu⟩ := hB
+      exact .snoc (ih hpre) (TypeEq.ofDefEq hBu)
+
+theorem teleWF_ctxOK {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat} {P : Level ℓ → Prop}
+    {Γ : Metalean.Ctx ζ ℓ 0 a} {Δ : Metalean.Ctx ζ ℓ a b}
+    (hΓ : E[Γ] ⊢ ok) (hΔ : TeleWF E P Γ Δ) : E[Γ ++ Δ] ⊢ ok := by
+  induction hΔ with
+  | nil => exact hΓ
+  | snoc _ hA ih =>
+    obtain ⟨u, _, hAu⟩ := hA
+    exact .snoc ih ⟨u, hAu⟩
+
+theorem teleWF_ctxOK_nil {ζ : Sigs} {E : Env ζ} {ℓ m : Nat} {P : Level ℓ → Prop}
+    {Δ : Metalean.Ctx ζ ℓ 0 m} (hΔ : TeleWF E P .nil Δ) : E[Δ] ⊢ ok := by
+  have h := teleWF_ctxOK .nil hΔ
+  rwa [Tele.nil_append] at h
+
+theorem splitTele0Aux_fst_castEnd_eq {ζ : Sigs} {ℓ p q m₁ m₂ : Nat}
+    (h12 : m₁ = m₂) (hm : m₂ = p + q) (Δ : Metalean.Ctx ζ ℓ 0 m₁) :
+    (splitTele0Aux (p := p) hm (Δ.castEnd h12)).1 = (splitTele0Aux (p := p) (h12.trans hm) Δ).1 := by
+  subst h12; rfl
+
+theorem splitTele0Aux_fst_q_eq {ζ : Sigs} {ℓ p q₁ q₂ m : Nat}
+    (hq : q₁ = q₂) (h1 : m = p + q₁) (h2 : m = p + q₂) (Δ : Metalean.Ctx ζ ℓ 0 m) :
+    (splitTele0Aux (p := p) h1 Δ).1 = (splitTele0Aux (p := p) h2 Δ).1 := by
+  subst hq; rfl
+
+theorem teleWF_entry_ok_aux {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {P : Level ℓ → Prop} :
+    ∀ {q m : Nat} (hm : m = k + (q + 1)) (Δ : Metalean.Ctx ζ ℓ 0 m),
+      TeleWF E P .nil Δ →
+      let Δ_pre : Metalean.Ctx ζ ℓ 0 k := (splitTele0Aux (p := k) hm Δ).1
+      (E[Δ_pre] ⊢ ok) ∧ ∃ u : Level ℓ, P u ∧
+        (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ (Nat.zero_le k) (by omega) : .sort u)
+  | 0, _, hm, .nil, _ => absurd hm (by omega)
+  | 0, _, hm, .snoc Δ₀ A, hΔ => by
+    have hkn : _ = k := Nat.succ.inj hm
+    subst hkn
+    cases hΔ with
+    | snoc hpre hA =>
+      obtain ⟨u, hPu, hAu⟩ := hA
+      rw [Tele.nil_append] at hAu
+      refine ⟨teleWF_ctxOK_nil hpre, u, hPu, ?_⟩
+      simpa [splitTele0Aux, Tele.castEnd, Metalean.Ctx.entry] using hAu
+  | q + 1, _, hm, .nil, _ => absurd hm (by omega)
+  | q + 1, m₀ + 1, hm, .snoc Δ₀ A, hΔ => by
+    cases hΔ with
+    | snoc hpre _ =>
+      have hm' : m₀ = k + (q + 1) := Nat.succ.inj hm
+      obtain ⟨hOK, u, hPu, hAu⟩ := teleWF_entry_ok_aux hm' Δ₀ hpre
+      refine ⟨hOK, u, hPu, ?_⟩
+      have hne : k ≠ m₀ := by omega
+      simpa [splitTele0Aux, Metalean.Ctx.entry, hne] using hAu
+
+theorem teleWF_entry_ok {ζ : Sigs} {E : Env ζ} {ℓ m : Nat} {P : Level ℓ → Prop}
+    {Δ : Metalean.Ctx ζ ℓ 0 m} (hΔ : TeleWF E P .nil Δ) :
+    ∀ (k : Nat) (hk : k < m),
+      let Δ_pre : Metalean.Ctx ζ ℓ 0 k :=
+        (splitTele0 (p := k) (q := m - k) (Δ.castEnd (by omega))).1
+      (E[Δ_pre] ⊢ ok) ∧ ∃ u : Level ℓ, P u ∧ (E[Δ_pre] ⊢ Metalean.Ctx.entry Δ (Nat.zero_le k) hk : .sort u) := by
+  intro k hk
+  have hq : m - k = (m - k - 1) + 1 := by omega
+  have hPreEq : (splitTele0 (p := k) (q := m - k) (Δ.castEnd (by omega))).1 =
+      (splitTele0Aux (p := k) (q := (m - k - 1) + 1) (by omega) Δ).1 := by
+    unfold splitTele0
+    rw [splitTele0Aux_fst_castEnd_eq]
+    exact splitTele0Aux_fst_q_eq hq _ _ Δ
+  obtain ⟨hOK, u, hPu, hAu⟩ := teleWF_entry_ok_aux (k := k) (q := m - k - 1) (by omega) Δ hΔ
+  exact ⟨by rw [hPreEq]; exact hOK, u, hPu, by rw [hPreEq]; exact hAu⟩
+
+theorem ctxEquiv_pi_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
+    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (hΓ₁ : E[Γ₁] ⊢ ok) (hEq : CtxEquiv E Γ₁ Γ₂)
+    {B₁ B₂ : Expr ζ ℓ n} (hB : E[Γ₁] ⊢ B₁ ≡ B₂ typ) :
+    E[.nil] ⊢ Γ₁.pi B₁ ≡ Γ₂.pi B₂ typ := by
+  induction hEq with
+  | nil => exact hB
+  | snoc hpre hA ih =>
+    cases hΓ₁ with
+    | snoc hΓ₀ _ =>
+      exact ih hΓ₀ (TypeEq.forallE_congr' hE hΓ₀ hA hB)
+
+theorem splitTele0_self {ζ : Sigs} {ℓ n : Nat} (Δ : Metalean.Ctx ζ ℓ 0 n) :
+    (splitTele0 (p := n) (q := n - n) (Δ.castEnd (by omega))).1 = Δ := by
+  have hAux : ∀ {q : Nat} (hq : q = 0) (hm : n = n + q),
+      (splitTele0Aux (p := n) (q := q) rfl (Δ.castEnd hm)).1 = Δ := by
+    intro q hq hm; subst hq; rfl
+  exact hAux (q := n - n) (by omega) (by omega)
+
+theorem splitTele0_append_left {ζ : Sigs} {ℓ np ni : Nat}
+    (Δ₁ : Metalean.Ctx ζ ℓ 0 np) (Δ₂ : Metalean.Ctx ζ ℓ np (np + ni)) :
+    (splitTele0 (p := np) (q := (np + ni) - np) ((Δ₁ ++ Δ₂).castEnd (by omega))).1 = Δ₁ := by
+  have hAux : ∀ {m q : Nat} (hm : m = np + q) (Δ : Metalean.Ctx ζ ℓ np m),
+      (splitTele0Aux (p := np) (q := q) hm (Δ₁ ++ Δ)).1 = Δ₁ := by
+    intro m q
+    induction q generalizing m with
+    | zero =>
+      intro hm Δ
+      cases Δ with
+      | nil => cases hm; rfl
+      | snoc Δ' _ =>
+        have : np < _ := Nat.lt_succ_of_le (Tele.le Δ')
+        omega
+    | succ q ih =>
+      intro hm Δ
+      cases Δ with
+      | nil => omega
+      | snoc Δ' B =>
+        have h' : _ = np + q := Nat.succ.inj hm
+        exact ih h' Δ'
+  have hCast : ∀ {q : Nat} (hm : np + ni = np + q),
+      (splitTele0Aux (p := np) (q := q) rfl ((Δ₁ ++ Δ₂).castEnd hm)).1 =
+        (splitTele0Aux (p := np) (q := q) hm (Δ₁ ++ Δ₂)).1 := by
+    intro q hm
+    have hq : q = ni := by omega
+    subst hq; rfl
+  rw [splitTele0, hCast (q := (np + ni) - np) (by omega)]
+  exact hAux (q := (np + ni) - np) (by omega) Δ₂
+
+theorem splitTele0_succ {ζ : Sigs} {ℓ : Nat} :
+    ∀ {np : Nat} (Δ : Metalean.Ctx ζ ℓ 0 np) (k : Nat) (hk : k < np),
+      (splitTele0 (p := k + 1) (q := np - (k + 1)) (Δ.castEnd (by omega))).1 =
+        ((splitTele0 (p := k) (q := np - k) (Δ.castEnd (by omega))).1).snoc
+          (Metalean.Ctx.entry Δ (Nat.zero_le k) hk)
+  | 0, .nil, _, hk => absurd hk (Nat.not_lt_zero _)
+  | m + 1, .snoc Δ' B, k, hk => by
+    by_cases hkm : k = m
+    · subst hkm
+      rw [splitTele0_self (Δ'.snoc B), splitTele0_snoc_last Δ' B,
+        Metalean.Ctx.entry_snoc_self Δ' B (Nat.zero_le k) hk]
+    · have hlt : k < m := by omega
+      rw [splitTele0_snoc_lt hlt Δ' B,
+        Metalean.Ctx.entry_snoc_of_lt Δ' B (Nat.zero_le k) hk hlt]
+      by_cases hkm1 : k + 1 = m
+      · rw [show (splitTele0 (p := k + 1) (q := m + 1 - (k + 1)) ((Δ'.snoc B).castEnd (by omega))).1 =
+            (splitTele0 (p := k + 1) (q := m - (k + 1)) (Δ'.castEnd (by omega))).1 by
+          subst hkm1
+          rw [splitTele0_snoc_last Δ' B, splitTele0_self Δ']]
+        exact splitTele0_succ Δ' k hlt
+      · have hlt1 : k + 1 < m := by omega
+        rw [splitTele0_snoc_lt hlt1 Δ' B]
+        exact splitTele0_succ Δ' k hlt
+
 #print axioms rowReadsAsC_new_recursor
 #print axioms publicRule_iota_sound_primary
 #print axioms publicRule_iota_sound_aux
