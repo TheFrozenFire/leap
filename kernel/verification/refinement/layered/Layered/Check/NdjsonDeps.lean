@@ -34,6 +34,12 @@ inductive ConstReach (nodes : Nat → Option expr_ast.Node) : U32 → U32 → Pr
 def Declared (inp : parse.Input) (n : U32) : Prop :=
   ∃ d, parse.views.Input.get_dependency inp n = ok (.Ok d)
 
+/-- A walk from the worklist `todo` that turns the marks `M` into `M'` marks only nodes inside every set
+that contains the worklist and is closed under children. -/
+def MarksBound (nodes : Nat → Option expr_ast.Node) (M M' : U32 → Prop) (todo : List U32) : Prop :=
+  ∀ P : U32 → Prop, (∀ u x, P u → nodes u.val = some x → ∀ c ∈ nodeChildren x, P c) → (∀ u ∈ todo, P u) →
+    ∀ u, M' u → M u ∨ P u
+
 /-- A node the dependency walk has checked. -/
 def Marked (owner : alloc.vec.Vec U32) (u : U32) : Prop :=
   ∃ o, owner.val[u.val]? = some o ∧ o ≠ core.num.U32.MAX
@@ -253,7 +259,9 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
       ∀ G : List U32, LocalClosed self (arenaCell self.t.scope.nodes) self.dep_graph.owner todo.val →
       (∀ g ∈ G, Marked self.dep_graph.owner g ∨ g ∈ todo.val ∨
         ∀ n, ¬ ConstReach (arenaCell self.t.scope.nodes) g n) →
-      DepWalkPost self out.2.1 G := by
+      DepWalkPost self out.2.1 G ∧
+        MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
+          todo.val := by
   partial_induct parse.Input.check_dependencies_for_loop_loop
   intro loop ih todo self out h hok hwf G hlc hG
   obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
@@ -263,13 +271,13 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
     cases Result.ok_injective h
     have hnil : todo.val = [] := List.getLast?_eq_none_iff.mp ho.symm
     rw [hnil] at hlc hG
-    exact ⟨rfl, rfl, rfl, rfl, hlc, fun g hg => (hG g hg).elim .inl
-      (fun h => h.elim (fun h => absurd h List.not_mem_nil) .inr)⟩
+    exact ⟨⟨rfl, rfl, rfl, rfl, hlc, fun g hg => (hG g hg).elim .inl
+      (fun h => h.elim (fun h => absurd h List.not_mem_nil) .inr)⟩, fun _ _ _ _ hu => .inl hu⟩
   | some e =>
     have htodo : todo.val = todo1.val ++ [e] := by
       rw [htd]
       exact (List.dropLast_append_getLast? e ho.symm).symm
-    rw [htodo] at hlc hG
+    rw [htodo] at hlc hG ⊢
     obtain ⟨idx, hidx, h⟩ := bind_eq_ok h
     simp only [lift] at hidx
     cases Result.ok_injective hidx
@@ -289,7 +297,9 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
             ∃ x, arenaCell self.t.scope.nodes e.val = some x ∧
               (Marked self.dep_graph.owner e ∨ ∀ n ∈ nodeConsts x, Declared self n) ∧
               todo'.val = todo1.val ++ nodeChildren x)) →
-        DepWalkPost self out.2.1 G := by
+        DepWalkPost self out.2.1 G ∧
+          MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked out.2.1.dep_graph.owner)
+            (todo1.val ++ [e]) := by
       intro self' todo' hrec ht he hv hrd hst
       have hst' : (self'.dep_graph.owner = self.dep_graph.owner ∧ todo'.val = todo1.val ∧
             (Marked self.dep_graph.owner e ∨ ∀ n, ¬ ConstReach (arenaCell self.t.scope.nodes) e n)) ∨
@@ -300,9 +310,28 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
               todo'.val = todo1.val ++ nodeChildren x) := hst
       obtain ⟨hlc', hG'⟩ := localClosed_step (inp' := self') (owner' := self'.dep_graph.owner) (todo' := todo'.val)
         (fun n => declared_congr hv he) hlc hG hst'
-      obtain ⟨h1, h2, h3, h0, h4, h5⟩ := ih todo' self' out hrec hok (by rw [ht]; exact hwf) G (by rw [ht]; exact hlc')
-        (by rw [ht]; exact hG')
-      exact ⟨h1.trans ht, h2.trans he, h3.trans hv, h0.trans hrd, by rw [ht] at h4; exact h4, by rw [ht] at h5; exact h5⟩
+      obtain ⟨⟨h1, h2, h3, h0, h4, h5⟩, hb⟩ := ih todo' self' out hrec hok (by rw [ht]; exact hwf) G
+        (by rw [ht]; exact hlc') (by rw [ht]; exact hG')
+      refine ⟨⟨h1.trans ht, h2.trans he, h3.trans hv, h0.trans hrd, by rw [ht] at h4; exact h4,
+        by rw [ht] at h5; exact h5⟩, ?_⟩
+      intro P hcl htP u hu
+      rw [ht] at hb
+      have heP : P e := htP e (List.mem_append_right _ (List.mem_singleton_self e))
+      have ht1 : ∀ c ∈ todo1.val, P c := fun c hc => htP c (List.mem_append_left _ hc)
+      rcases hst' with ⟨hown, htd', -⟩ | ⟨v0, hv0, hlen0, hset0, x, hx, -, htd'⟩
+      · rw [← hown]
+        exact hb P hcl (by rw [htd']; exact ht1) u hu
+      · have htd2 : ∀ c ∈ todo'.val, P c := by
+          rw [htd']
+          intro c hc
+          rcases List.mem_append.mp hc with hc | hc
+          · exact ht1 c hc
+          · exact hcl e x heP hx c hc
+        rcases hb P hcl htd2 u hu with hm | hm
+        · rcases (marked_set hv0 hlen0 hset0).mp hm with rfl | hm
+          · exact .inr heP
+          · exact .inl hm
+        · exact .inr hm
     have herr : ∀ {e1 : error_ast.Error error.Diagnostic} {x : parse.Input} {v : alloc.vec.Vec U32},
         (ok (.Err e1, x, v) : Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
           parse.Input × alloc.vec.Vec U32)) = ok out → False := fun h => by
@@ -515,7 +544,9 @@ theorem dep_for_loop_ok (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ cor
             obtain ⟨_, -, hc2⟩ := bind_eq_ok hc2
             obtain ⟨o1, -, hc2⟩ := bind_eq_ok hc2
             have hfin : ∀ dg : parse.DepGraph, dg.owner = v →
-                s2 = .inr (.inr (.inl ({ self with dep_graph := dg }, todo2))) → DepWalkPost self out.2.1 G := by
+                s2 = .inr (.inr (.inl ({ self with dep_graph := dg }, todo2))) → DepWalkPost self out.2.1 G ∧
+                  MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner)
+                    (Marked out.2.1.dep_graph.owner) (todo2.val ++ [e]) := by
               intro dg hdg hs2'
               have hl := fin_job _ _ (route_set _ _ hs2')
               rcases hv with ⟨rfl, hpm⟩ | ⟨i, hi, hvs, hdcl⟩
@@ -686,7 +717,8 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
     (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
       LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
-      ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+      (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
+      MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner) [root] := by
   unfold parse.Input.check_dependencies_for at h
   obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hsc
@@ -727,15 +759,20 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
       x.views = self.views → x.recording_deps = self.recording_deps → (∀ u, Marked x.dep_graph.owner u ↔ Marked v u) → rp ≠ core.num.U32.MAX →
       self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
         LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
-        ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+        (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
+        MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
+          [root] := by
     intro x he ht hen hvw hrd hm hne
     subst he
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
-    exact ⟨ht, hen, hvw, hrd, hlcv x hvw hen _ hm, hroot hne⟩
+    exact ⟨ht, hen, hvw, hrd, hlcv x hvw hen _ hm, hroot hne,
+      fun _ _ _ u hu => .inl ((hmv u).mp ((hm u).mp hu))⟩
   have slow : s1 = .inl () →
       self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧ self'.recording_deps = self.recording_deps ∧
         LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
-        ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+        (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
+        MarksBound (arenaCell self.t.scope.nodes) (Marked self.dep_graph.owner) (Marked self'.dep_graph.owner)
+          [root] := by
     intro he
     subst he
     obtain ⟨⟨tk, v1⟩, -, hk⟩ := bind_eq_ok hk
@@ -746,11 +783,12 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
     obtain ⟨⟨result, self1, todo3⟩, hl, hk⟩ := bind_eq_ok hk
     obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
     unfold parse.Input.check_dependencies_for_loop at hl
-    obtain ⟨h1, h2, h3, h0, h4, h5⟩ := dep_for_loop_ok owner_id _ hid todo2 _ _ hl hres hwf [root]
+    obtain ⟨⟨h1, h2, h3, h0, h4, h5⟩, hb⟩ := dep_for_loop_ok owner_id _ hid todo2 _ _ hl hres hwf [root]
       ((hlcv { self with dep_graph := { self.dep_graph with owner := v }, dep_todo := v1 } rfl rfl v
         (fun _ => Iff.rfl)).mono_todo (fun c hc => by cases hc))
       (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact .inr (.inl (by rw [htp']; simp)))
-    refine ⟨h1, h2, h3, h0, ⟨fun u x hm hx => ?_, h4.2⟩, fun n hr => ?_⟩
+    refine ⟨h1, h2, h3, h0, ⟨fun u x hm hx => ?_, h4.2⟩, fun n hr => ?_,
+      fun P hcl hrP u hu => (hb P hcl (by rw [htp']; exact hrP) u hu).imp (hmv u).mp id⟩
     · obtain ⟨c1, c2⟩ := h4.1 u x hm hx
       exact ⟨fun n hn => (declared_congr rfl rfl).mpr ((declared_congr h3 h2).mpr ((declared_congr h3 h2).mp (c1 n hn))), c2⟩
     · rcases h5 root (List.mem_singleton_self _) with hm | hm
@@ -879,13 +917,14 @@ theorem mark_tail {α : Type} {deps : alloc.vec.Vec Bool} {c : U32} {b1 : Bool} 
           else ok (back true, undo)
         let todo4 ← alloc.vec.Vec.push todo c
         K v2 v3 todo4) = ok r) :
-    ∃ v v1 todo', MarkStep deps todo.val v todo'.val ∧ MarkedB v c ∧ K v v1 todo' = ok r := by
+    ∃ v v1 todo', MarkStep deps todo.val v todo'.val ∧ (∀ u ∈ todo'.val, u ∈ todo.val ∨ u = c) ∧
+      MarkedB v c ∧ K v v1 todo' = ok r := by
   obtain ⟨hget, hmk⟩ := bool_mark hm
   have hmono : ∀ u, MarkedB deps u → MarkedB (back true) u := fun u hu => (hmk u).mpr (.inr hu)
   cases b1 with
   | true =>
     simp only [↓reduceIte] at h
-    refine ⟨_, undo, todo, ⟨hmono, fun u hu => .inl ?_, fun _ h => h⟩, (hmk c).mpr (.inl rfl), h⟩
+    refine ⟨_, undo, todo, ⟨hmono, fun u hu => .inl ?_, fun _ h => h⟩, fun _ h => .inl h, (hmk c).mpr (.inl rfl), h⟩
     rcases (hmk u).mp hu with rfl | hu
     · exact hget
     · exact hu
@@ -903,7 +942,7 @@ theorem mark_tail {α : Type} {deps : alloc.vec.Vec Bool} {c : U32} {b1 : Bool} 
         exact (Prod.mk.inj (Result.ok_injective hv)).1.symm
     subst hv2
     refine ⟨_, v3, todo4, ⟨hmono, fun u hu => ?_, fun u hu => by rw [push_val hp]; simp [hu]⟩,
-      (hmk c).mpr (.inl rfl), h⟩
+      fun u hu => by rw [push_val hp] at hu; simpa using hu, (hmk c).mpr (.inl rfl), h⟩
     rcases (hmk u).mp hu with rfl | hu
     · exact .inr (by rw [push_val hp]; simp)
     · exact .inl hu
@@ -952,7 +991,8 @@ theorem depB_loop_ok :
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ ClosedB out.2.1 (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
-        ∀ g ∈ G, MarkedB out.2.1.dependencies g := by
+        (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
+        MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self out h hok hwf G hcb hG
   obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
@@ -962,12 +1002,12 @@ theorem depB_loop_ok :
     cases Result.ok_injective h
     have hnil : todo.val = [] := List.getLast?_eq_none_iff.mp ho.symm
     rw [hnil] at hcb
-    exact ⟨rfl, rfl, rfl, rfl, hcb, hG⟩
+    exact ⟨rfl, rfl, rfl, rfl, hcb, hG, fun _ _ _ _ hu => .inl hu⟩
   | some e =>
     have htodo : todo.val = todo1.val ++ [e] := by
       rw [htd]
       exact (List.dropLast_append_getLast? e ho.symm).symm
-    rw [htodo] at hcb
+    rw [htodo] at hcb ⊢
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
     cases Result.ok_injective hs
@@ -982,17 +1022,32 @@ theorem depB_loop_ok :
     have cont : ∀ (self' : parse.Input) (todo' : alloc.vec.Vec U32), s2 = .inl (self', todo') →
         self'.t = self.t → self'.env = self.env → self'.views = self.views →
         self'.recording_deps = self.recording_deps → MarkStep self.dependencies todo1.val self'.dependencies todo'.val →
+        (∀ u ∈ todo'.val, u ∈ todo1.val ∨ u ∈ nodeChildren nd) →
         (∀ n ∈ nodeConsts nd, Declared self n) → (∀ c ∈ nodeChildren nd, MarkedB self'.dependencies c) →
         out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
           out.2.1.recording_deps = self.recording_deps ∧ ClosedB out.2.1 (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
-          ∀ g ∈ G, MarkedB out.2.1.dependencies g := by
-      intro self' todo' hs2e ht he hv hrd hms hcon hch
+          (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
+          MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies)
+            (todo1.val ++ [e]) := by
+      intro self' todo' hs2e ht he hv hrd hms htq hcon hch
       subst hs2e
       have hrec : loop todo' self' = ok out := h
       have hcb' := closedB_step (inp' := self') (fun n => declared_congr hv he) hcb hcell hms hcon hch
-      obtain ⟨h1, h2, h3, h0, h4, h5⟩ := ih todo' self' out hrec hok (by rw [ht]; exact hwf) G
+      obtain ⟨h1, h2, h3, h0, h4, h5, hb⟩ := ih todo' self' out hrec hok (by rw [ht]; exact hwf) G
         (by rw [ht]; exact hcb') (fun g hg => hms.1 g (hG g hg))
-      exact ⟨h1.trans ht, h2.trans he, h3.trans hv, h0.trans hrd, by rw [ht] at h4; exact h4, h5⟩
+      refine ⟨h1.trans ht, h2.trans he, h3.trans hv, h0.trans hrd, by rw [ht] at h4; exact h4, h5, ?_⟩
+      intro P hcl htP u hu
+      rw [ht] at hb
+      have heP : P e := htP e (List.mem_append_right _ (List.mem_singleton_self e))
+      have htd2 : ∀ c ∈ todo'.val, P c := fun c hc => by
+        rcases htq c hc with hc | hc
+        · exact htP c (List.mem_append_left _ hc)
+        · exact hcl e nd heP hcell c hc
+      rcases hb P hcl htd2 u hu with hm | hm
+      · rcases hms.2.1 u hm with hm | hm
+        · exact .inl hm
+        · exact .inr (htd2 u hm)
+      · exact .inr hm
     have fin_err : ∀ t, s2 = .inr t → (∃ e1, t.1 = .Err e1) → False := by
       intro t he ht
       subst he
@@ -1011,7 +1066,7 @@ theorem depB_loop_ok :
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok d =>
-        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _)
+        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
           (fun n hn => by simp only [nodeConsts, List.mem_singleton] at hn; subst hn; exact ⟨d, hr⟩)
           (by simp [nodeChildren])
     | App a b | Lam a b | Pi a b =>
@@ -1022,15 +1077,17 @@ theorem depB_loop_ok :
       cases Result.ok_injective hi1
       obtain ⟨⟨b1, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
       obtain ⟨⟨v, v1, todo3⟩, hif, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨w, w1, t1, hms1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
+      obtain ⟨w, w1, t1, hms1, hq1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
       cases Result.ok_injective hk1
       obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
       simp only [lift] at hi2
       cases Result.ok_injective hi2
       obtain ⟨⟨b4, back1⟩, hmut1, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨w', w1', t2, hms2, hmb, hk2⟩ := mark_tail
+      obtain ⟨w', w1', t2, hms2, hq2, hmb, hk2⟩ := mark_tail
         (K := fun x y z => ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } : parse.Input), z))) hmut1 hs2
-      exact cont _ t2 (Result.ok_injective hk2).symm rfl rfl rfl rfl (hms1.trans hms2) (by simp [nodeConsts])
+      exact cont _ t2 (Result.ok_injective hk2).symm rfl rfl rfl rfl (hms1.trans hms2)
+        (fun u hu => (hq2 u hu).elim (fun hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren])))
+        (by simp [nodeConsts])
         (fun c hc => by
           simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
           rcases hc with rfl | rfl
@@ -1041,24 +1098,26 @@ theorem depB_loop_ok :
       cases Result.ok_injective hi1
       obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
       obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w, w1, t1, hms1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
+      obtain ⟨w, w1, t1, hms1, hq1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
       cases Result.ok_injective hk1
       obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
       simp only [lift] at hi2
       cases Result.ok_injective hi2
       obtain ⟨⟨b4, back1⟩, hmut1, hs1⟩ := bind_eq_ok hs1
       obtain ⟨⟨v', v1', todo4⟩, hif1, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w', w1', t2, hms2, hmb, hk2⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut1 hif1
+      obtain ⟨w', w1', t2, hms2, hq2, hmb, hk2⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut1 hif1
       cases Result.ok_injective hk2
       obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
       simp only [lift] at hi3
       cases Result.ok_injective hi3
       obtain ⟨⟨b7, back2⟩, hmut2, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w'', w1'', t3, hms3, hmc, hk3⟩ := mark_tail
+      obtain ⟨w'', w1'', t3, hms3, hq3, hmc, hk3⟩ := mark_tail
         (K := fun x y z => ok (Sum.inr (Sum.inl (({ self with dependencies := x, dependency_undo := y } : parse.Input), z))))
         hmut2 hs1
       exact cont _ t3 (route_set _ (Result.ok_injective hk3).symm) rfl rfl rfl rfl
-        ((hms1.trans hms2).trans hms3) (by simp [nodeConsts])
+        ((hms1.trans hms2).trans hms3)
+        (fun u hu => (hq3 u hu).elim (fun hu => (hq2 u hu).elim (fun hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren]))) (fun h => .inr (by subst h; simp [nodeChildren])))
+        (by simp [nodeConsts])
         (fun c hc => by
           simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
           rcases hc with rfl | rfl | rfl
@@ -1069,13 +1128,14 @@ theorem depB_loop_ok :
       cases Result.ok_injective hi1
       obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
       obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨w, w1, t1, hms1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
+      obtain ⟨w, w1, t1, hms1, hq1, hma, hk1⟩ := mark_tail (K := fun a b c => ok (a, b, c)) hmut hif
       cases Result.ok_injective hk1
       obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok d =>
         exact cont _ _ (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl hms1
+          (fun u hu => (hq1 u hu).elim .inl (fun h => .inr (by subst h; simp [nodeChildren])))
           (fun n hn => by
             simp only [nodeConsts, List.mem_singleton] at hn
             subst hn
@@ -1087,7 +1147,7 @@ theorem depB_loop_ok :
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok _ =>
-        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _)
+        exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
           (by simp [nodeConsts]) (by simp [nodeChildren])
     | Str k =>
       obtain ⟨⟨r, self1⟩, hsl, hs1⟩ := bind_eq_ok hs1
@@ -1095,10 +1155,10 @@ theorem depB_loop_ok :
       cases r with
       | Err e1 => exact (fin_err _ (route_err _ (Result.ok_injective hs1).symm) ⟨e1, rfl⟩).elim
       | Ok _ =>
-        exact cont _ todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _)
+        exact cont _ todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
           (by simp [nodeConsts]) (by simp [nodeChildren])
     | Bound k | Free k | «Sort» k =>
-      exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _)
+      exact cont self todo1 (route_set _ (Result.ok_injective hs1).symm) rfl rfl rfl rfl (MarkStep.refl _ _) (fun _ h => .inl h)
         (by simp [nodeConsts]) (by simp [nodeChildren])
 
 #print axioms depB_loop_ok
@@ -1165,13 +1225,19 @@ def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner []
   else ClosedB inp (arenaCell inp.t.scope.nodes) inp.dependencies []
 
+/-- A node the dependency table in use marks. -/
+def DepMarked (inp : parse.Input) (u : U32) : Prop :=
+  if inp.recording_deps then Marked inp.dep_graph.owner u else MarkedB inp.dependencies u
+
 /-- `check_dependencies` (`parse.rs:1630-1649`): when it succeeds, every constant named at or below
-`root` is declared, and the dependency table stays closed. -/
+`root` is declared, the dependency table stays closed, and every node it newly marks lies in every
+child-closed set containing `root`. -/
 theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF self.t.scope.nodes)
     (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
-      ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+      (∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n) ∧
+      MarksBound (arenaCell self.t.scope.nodes) (DepMarked self) (DepMarked self') [root] := by
   unfold parse.Input.check_dependencies at h
   unfold DepClosed at hdc ⊢
   cases hrd : self.recording_deps with
@@ -1179,10 +1245,12 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
     simp only [hrd, ↓reduceIte] at hdc h
     generalize hnj0 : parse.NON_JOB_OWNER = nj0 at h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
-    obtain ⟨h1, h2, h3, h0, h4, h5⟩ := dep_for_ok (non_job_owner_ne (hnj0.trans hi)) hwf hdc h
-    refine ⟨h1, h2, h3, h0.trans hrd, ?_, h5⟩
-    simp only [h0, hrd, h1, ↓reduceIte]
-    exact h4
+    obtain ⟨h1, h2, h3, h0, h4, h5, h6⟩ := dep_for_ok (non_job_owner_ne (hnj0.trans hi)) hwf hdc h
+    refine ⟨h1, h2, h3, h0.trans hrd, ?_, h5, fun P hcl hr u hu => ?_⟩
+    · simp only [h0, hrd, h1, ↓reduceIte]
+      exact h4
+    · simp only [DepMarked, h0, hrd, ↓reduceIte] at hu ⊢
+      exact h6 P hcl hr u hu
   | false =>
     simp only [hrd, Bool.false_eq_true, ↓reduceIte] at hdc h
     obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
@@ -1206,7 +1274,11 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
     | true =>
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hmr : MarkedB self.dependencies root := (hmv root).mp hget
-      refine ⟨m1, m2, m3, m4, ?_, fun n hr => ClosedB.reach hdc hr hmr⟩
+      refine ⟨m1, m2, m3, m4, ?_, fun n hr => ClosedB.reach hdc hr hmr, fun P _ hr u hu => by
+        simp only [DepMarked, m4, hrd, Bool.false_eq_true, ↓reduceIte] at hu ⊢
+        rcases (hmk' u).mp hu with rfl | hm
+        · exact .inr (hr _ (List.mem_singleton_self _))
+        · exact .inl hm⟩
       simp only [m4, m1, Bool.false_eq_true, ↓reduceIte]
       refine ⟨fun u x hm hx => ?_, fun u hm => hdc.2 u (((hmk' u).mp hm).elim (fun he => he ▸ hmr) id)⟩
       have hm0 : MarkedB self.dependencies u := ((hmk' u).mp hm).elim (fun he => he ▸ hmr) id
@@ -1239,17 +1311,24 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
           · exact .inr ⟨fun n hn => (declared_congr m3 m2).mpr (c1 n hn),
               fun c hc => (hmk' c).mpr (.inr (c2 c hc))⟩
       have hT : ({ self1 with dep_todo := v1 } : parse.Input).t = self.t := m1
-      obtain ⟨l1, l2, l3, l0, l4, l5⟩ := depB_loop_ok todo2 _ _ hl hres (by rw [hT]; exact hwf) [root]
+      obtain ⟨l1, l2, l3, l0, l4, l5, l6⟩ := depB_loop_ok todo2 _ _ hl hres (by rw [hT]; exact hwf) [root]
         (by rw [hT, htp']; exact hcb0)
         (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact (hmk' _).mpr (.inl rfl))
-      rw [hT] at l1 l4
-      refine ⟨l1, l2.trans m2, l3.trans m3, l0.trans m4, ?_, fun n hr => ?_⟩
+      rw [hT] at l1 l4 l6
+      refine ⟨l1, l2.trans m2, l3.trans m3, l0.trans m4, ?_, fun n hr => ?_, fun P hcl hr u hu => ?_⟩
       · have hr2 : self2.recording_deps = false := l0.trans m4
         simp only [hr2, Bool.false_eq_true, ↓reduceIte]
         rw [l1]
         exact l4.congr (fun n => declared_congr rfl rfl)
       · exact (declared_congr (l3.trans m3) (l2.trans m2)).mp
           (ClosedB.reach l4 hr (l5 root (List.mem_singleton_self _)))
+      · have hr2 : self2.recording_deps = false := l0.trans m4
+        simp only [DepMarked, hr2, hrd, Bool.false_eq_true, ↓reduceIte] at hu ⊢
+        rcases l6 P hcl (by rw [htp']; exact hr) u hu with hm | hm
+        · rcases (hmk' u).mp hm with rfl | hm
+          · exact .inr (hr _ (List.mem_singleton_self _))
+          · exact .inl hm
+        · exact .inr hm
 
 #print axioms dep_ok
 

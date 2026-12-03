@@ -85,7 +85,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
       cases hres
     | Ok u =>
       cases u
-      obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach⟩ := dep_ok hwf hdc hcd
+      obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach, -⟩ := dep_ok hwf hdc hcd
       obtain ⟨hdc', ht', he', hv', hr', hall⟩ := ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
       refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, hr'.trans h1r, fun r hr c hc => ?_⟩
       rw [hcons] at hr
@@ -230,7 +230,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | Err e => cases Result.ok_injective h; cases hok
   | Ok u =>
   cases u
-  obtain ⟨h1t, h1e, h1v, -, hdc1, hreach1⟩ := dep_ok hsok.terms.nodesWF hdc hdep
+  obtain ⟨h1t, h1e, h1v, -, hdc1, hreach1, -⟩ := dep_ok hsok.terms.nodesWF hdc hdep
   try dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
