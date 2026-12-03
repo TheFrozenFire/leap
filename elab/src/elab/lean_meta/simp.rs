@@ -31,7 +31,7 @@ pub(crate) type CongrView = Rc<FxHashMap<Name, Rc<[crate::info::CongrThm]>>>;
 
 fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     use lean_rt::{view::{Array, List, Nat, Prod}, views::Name as LeanName};
-    type CongrEntries = Array<Prod<LeanName, List<Any>>>;
+    type CongrEntries = Array<Prod<LeanName, List<lean::MetaSimpCongrTheorem>>>;
 
     // Persistent values belong to their image, so this cache can retain only reference-counted states.
     let cacheable = !is_scalar(state.0) && unsafe { !is_persistent(state.0) };
@@ -46,11 +46,8 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     for pair in entries.iter() {
         let head = super::syntax::native_name_ref(&mut rt.host, pair.fst());
         let theorems: Vec<_> = pair.snd().iter().map(|thm| {
-            // `SimpCongrTheorem`: theorem name, function name, hypothesis positions and priority.
-            let name = super::syntax::native_name_ref(&mut rt.host, unsafe { thm.field(0).cast() });
-            let hyps: Ref<'_, Array<Nat>> = unsafe { thm.field(2).cast() };
-            let prio = to_u32(unsafe { thm.field(3).cast() });
-            crate::info::CongrThm { name, hyps: hyps.iter().map(to_u32).collect(), prio }
+            let name = super::syntax::native_name_ref(&mut rt.host, thm.theorem_name());
+            crate::info::CongrThm { name, hyps: thm.hypotheses_pos().iter().map(to_u32).collect(), prio: to_u32(thm.priority()) }
         }).collect();
         view.insert(head, Rc::from(theorems));
     }
