@@ -206,7 +206,12 @@ impl<C: Core> Elab<C> {
     fn unfold_eqn_for_core(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         if self.m.find(name).is_some() {
-            return Ok(Some(name));
+            // `env.contains` sees this branch's constants: the `eq_def` of a non-recursive definition that an earlier
+            // declaration's asynchronous proof realized is made again here only when asked to (`nonRec`).
+            if self.contains_on_branch(name) || non_rec || self.is_recursive_definition(c) {
+                return Ok(Some(name));
+            }
+            return Ok(None);
         }
         if !self.should_generate_eqn_thms(c)? {
             return Ok(None);
@@ -285,9 +290,9 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
-            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            self.add_realized_const(owner, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         } else {
-            self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
+            self.realize_unfold_eqn(owner, name, lparams, ty, rfl)?;
         }
         Ok(Some(name))
     }

@@ -102,19 +102,29 @@ impl Info {
             }
             Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio, m)),
-            Added::CustomEliminator { induction, types, elim } => {
+            Added::CustomEliminator(b) => {
+                let (induction, types, elim) = *b;
                 self.custom_eliminators.entry((induction, types)).or_default().push((m, elim));
             }
-            Added::Ext(e) => self.ext_theorems.push_back((e, m)),
-            Added::Congr { fun, thm } => self.congr_thms.entry(fun).or_default().push((thm, m)),
-            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys, m)),
-            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys, m)),
-            Added::UnificationHint(entry) => self.unification_hints.push(entry),
+            Added::Ext(e) => self.ext_theorems.push_back((*e, m)),
+            Added::Congr(b) => {
+                let (fun, thm) = *b;
+                self.congr_thms.entry(fun).or_default().push((thm, m));
+            }
+            Added::Refl(b) => {
+                let (n, keys) = *b;
+                self.refl_lemmas.push_back((n, keys, m));
+            }
+            Added::Monotone(b) => {
+                let (n, keys) = *b;
+                self.monotone_lemmas.push_back((n, keys, m));
+            }
+            Added::UnificationHint(entry) => self.unification_hints.push(*entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
-            Added::Coe(n, c) => {
-                self.coes.insert(n, c);
+            Added::Coe { name: n, kind, num_args, coercee } => {
+                self.coes.insert(n, CoeInfo { kind, num_args, coercee });
             }
             Added::Alias(a, t) => {
                 // As Lean's `addAliasEntry`: a new target goes first.
@@ -126,7 +136,8 @@ impl Info {
             Added::Namespace(n) => {
                 self.namespaces.insert(n);
             }
-            Added::Eqns(n, thms) => {
+            Added::Eqns(b) => {
+                let (n, thms) = *b;
                 self.eqns.insert(n, thms);
             }
         }
@@ -359,36 +370,36 @@ impl Info {
             }
             Record::CustomEliminator { name, induction, type_names, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::CustomEliminator { induction: *induction, types: type_names.clone(), elim: *name }));
+                    self.added.push((module, Added::CustomEliminator(Box::new((*induction, type_names.clone(), *name)))));
                 }
             }
             Record::Ext { name, priority, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
-                self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys, scope: *scope })));
+                self.added.push((module, Added::Ext(Box::new(ExtEntry { name: *name, prio: *priority, keys, scope: *scope }))));
             }
             Record::Congr { name, fun, hyps, priority, scope } => {
                 if scope.is_none() {
-                    self.added.push((module, Added::Congr { fun: *fun, thm: CongrThm { name: *name, hyps: hyps.clone(), prio: *priority } }));
+                    self.added.push((module, Added::Congr(Box::new((*fun, CongrThm { name: *name, hyps: hyps.clone(), prio: *priority })))));
                 }
             }
             Record::Refl { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Refl(*name, keys)));
+                    self.added.push((module, Added::Refl(Box::new((*name, keys)))));
                 }
             }
             Record::PartialFixpointMonotone { name, keys: ks, scope } => {
                 if scope.is_none() {
                     let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Monotone(*name, keys)));
+                    self.added.push((module, Added::Monotone(Box::new((*name, keys)))));
                 }
             }
             Record::UnificationHint { name, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
                 let entry = UnificationHintEntry { name: *name, scope: *scope, keys, module };
-                self.added.push((module, Added::UnificationHint(entry)));
+                self.added.push((module, Added::UnificationHint(Box::new(entry))));
             }
-            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
+            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(Box::new((*name, thms.clone()))))),
             Record::NoIndex { name, inv, keys: kss } => {
                 let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
                 self.no_index_keys.insert((*name, *inv), keys);
@@ -400,11 +411,11 @@ impl Info {
                     "coeSort" => CoeKind::CoeSort,
                     _ => CoeKind::Coe,
                 };
-                self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
+                self.added.push((module, Added::Coe { name: *name, kind, num_args: *num_args, coercee: *coercee }));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
-            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta)); }
-            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone())); }
+            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
+            Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone()), ()); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
             Record::Tag(tag, name) => {
                 let name = *name;
@@ -825,6 +836,217 @@ mod tests {
         assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_1.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_123.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold().collect::<Vec<_>>(), vec![(Name(300), None)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_merged_stream_matches_in_memory_byte_for_byte() {
+        fn ref_save_merged_bytes(base: Option<&SimpSets>, sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, stamp: u64) -> Vec<u8> {
+            let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), crate::meta::discr::FlatArrays::default());
+            let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut chains, mut chain_members, mut origins, mut events, mut dir_events) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let mut all_names: Vec<Name> = sets.keys().copied().collect();
+            if let Some(b) = base {
+                for &name in b.sets.keys() {
+                    if !sets.contains_key(&name) { all_names.push(name); }
+                }
+            }
+            all_names.sort_unstable();
+            for name in all_names {
+                let flat = base.and_then(|b| b.get(&name));
+                let added = sets.get(&name).map(|s| &**s);
+                let flat_len = flat.map_or(0, |f| f.len());
+                let chains_start = chains.len() as u32;
+                let mut flat_chain_map: Vec<u32> = Vec::new();
+                if let Some(f) = flat {
+                    flat_chain_map.resize(f.chains.len(), NO_LINK);
+                    for (ci, r) in f.chains.iter().enumerate() {
+                        let members = &f.chain_members[r.start as usize..(r.start + r.len) as usize];
+                        let extended = added.is_some_and(|s| members.first().is_some_and(|m| s.flat_chains.contains_key(m)));
+                        if !extended {
+                            let new_c = chains.len() as u32 - chains_start;
+                            flat_chain_map[ci] = new_c;
+                            chains.push(ChainRec { start: chain_members.len() as u32, len: members.len() as u32 });
+                            chain_members.extend_from_slice(members);
+                        }
+                    }
+                }
+                let added_chain_base = chains.len() as u32 - chains_start;
+                if let Some(s) = added {
+                    for c in &s.chains {
+                        chains.push(ChainRec { start: chain_members.len() as u32, len: c.len() as u32 });
+                        chain_members.extend_from_slice(c);
+                    }
+                }
+                let thms_start = thms.len() as u32;
+                if let Some(f) = flat {
+                    for (i, t) in f.thms.iter().enumerate() {
+                        let keys_start = keys.len() as u32;
+                        keys.extend_from_slice(&f.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize]);
+                        let chain = if let Some(&c) = added.and_then(|s| s.flat_chains.get(&(i as u32))) {
+                            added_chain_base + c
+                        } else if t.chain != NO_LINK {
+                            flat_chain_map[t.chain as usize]
+                        } else {
+                            NO_LINK
+                        };
+                        thms.push(ThmRec { keys_start, chain, ..*t });
+                    }
+                }
+                if let Some(s) = added {
+                    for slot in &s.thms {
+                        let t = &slot.thm;
+                        let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
+                        let scope = t.scope.map_or(u32::MAX, |n| n.0);
+                        let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
+                        keys.extend(t.keys.iter().map(|k| k.rec()));
+                        let chain = if slot.chain != NO_LINK { added_chain_base + slot.chain } else { NO_LINK };
+                        thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain });
+                    }
+                }
+                let total_thms = thms.len() as u32 - thms_start;
+                let (p0, p1) = crate::meta::discr::flatten_merged(flat.map(|f| f.pre), added.map(|s| &s.pre), flat_len, &mut tries);
+                let (q0, q1) = crate::meta::discr::flatten_merged(flat.map(|f| f.post), added.map(|s| &s.post), flat_len, &mut tries);
+                let unfold_start = unfold.len() as u32;
+                if let Some(f) = flat { unfold.extend_from_slice(f.unfold); }
+                if let Some(s) = added {
+                    unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
+                }
+                let ut_start = unfold_thms.len() as u32;
+                let mut ut_entries: Vec<(Name, Vec<(&[Name], u32)>)> = Vec::new();
+                if let Some(f) = flat {
+                    for x in f.unfold_thms {
+                        let slice = &f.unfold_names[x.start as usize..(x.start + x.len) as usize];
+                        if let Some(last) = ut_entries.last_mut().filter(|(n, _)| *n == x.name) {
+                            last.1.push((slice, x.module));
+                        } else {
+                            ut_entries.push((x.name, vec![(slice, x.module)]));
+                        }
+                    }
+                }
+                if let Some(s) = added && !s.unfold_thms.is_empty() {
+                    let mut ut_map: FxHashMap<Name, Vec<(&[Name], u32)>> = ut_entries.into_iter().collect();
+                    for (&n, regs) in &s.unfold_thms {
+                        let list = ut_map.entry(n).or_default();
+                        for (ns, module) in regs { list.push((ns.as_slice(), *module)); }
+                    }
+                    ut_entries = ut_map.into_iter().collect();
+                    ut_entries.sort_unstable_by_key(|(n, _)| *n);
+                }
+                for (n, regs) in ut_entries {
+                    for (ns, module) in regs {
+                        unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module });
+                        unfold_names.extend_from_slice(ns);
+                    }
+                }
+                let origins_start = origins.len() as u32;
+                if let Some(f) = flat { origins.extend_from_slice(f.origins); }
+                if let Some(s) = added {
+                    origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: flat_len + j as u32 }));
+                }
+                origins[origins_start as usize..].sort_unstable_by_key(|r| (r.origin, r.thm));
+                let events_start = events.len() as u32;
+                let mut ev_list: Vec<(Name, &[DirEvent])> = Vec::new();
+                if let Some(f) = flat {
+                    for e in f.events {
+                        if added.is_some_and(|s| s.events.contains_key(&e.origin)) { continue; }
+                        ev_list.push((e.origin, &f.dir_events[e.start as usize..(e.start + e.len) as usize]));
+                    }
+                }
+                if let Some(s) = added {
+                    for (&origin, es) in &s.events { ev_list.push((origin, es.as_slice())); }
+                }
+                ev_list.sort_unstable_by_key(|(n, _)| *n);
+                for (origin, es) in ev_list {
+                    events.push(EventsRec { origin, start: dir_events.len() as u32, len: es.len() as u32 });
+                    dir_events.extend_from_slice(es);
+                }
+                recs.push(SetRec {
+                    name: name.0,
+                    thms: [thms_start, total_thms],
+                    pre: [p0, p1],
+                    post: [q0, q1],
+                    unfold: [unfold_start, unfold.len() as u32 - unfold_start],
+                    unfold_thms: [ut_start, unfold_thms.len() as u32 - ut_start],
+                    chains: [chains_start, chains.len() as u32 - chains_start],
+                    origins: [origins_start, total_thms],
+                    events: [events_start, events.len() as u32 - events_start],
+                });
+            }
+            let arrays: [&[u8]; 15] = [
+                bytemuck::cast_slice(&recs), bytemuck::cast_slice(&thms), bytemuck::cast_slice(&keys),
+                bytemuck::cast_slice(&tries.nodes), bytemuck::cast_slice(&tries.vals), bytemuck::cast_slice(&tries.kids), bytemuck::cast_slice(&tries.table),
+                bytemuck::cast_slice(&unfold), bytemuck::cast_slice(&unfold_thms), bytemuck::cast_slice(&unfold_names),
+                bytemuck::cast_slice(&chains), bytemuck::cast_slice(&chain_members), bytemuck::cast_slice(&origins),
+                bytemuck::cast_slice(&events), bytemuck::cast_slice(&dir_events),
+            ];
+            let mut out = Vec::new();
+            out.extend_from_slice(&stamp.to_le_bytes());
+            out.extend_from_slice(&SCHEMA.to_le_bytes());
+            let mut at = 16 + 8 * arrays.len() as u32;
+            for a in arrays {
+                out.extend_from_slice(&at.to_le_bytes());
+                out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                at += a.len() as u32;
+            }
+            for a in arrays { out.extend_from_slice(a); }
+            out
+        }
+
+        let dir = std::env::temp_dir().join(format!("leap-stream-simp-bytes-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p1 = dir.join("simp-1.bin");
+        let p2 = dir.join("simp-2.bin");
+
+        let (set_flat_only, set_merged, set_added_only) = (Name(3), Name(7), Name(11));
+        let mk = |origin, proof, inv, prio, post, keys: Vec<Key>, module| SimpThm {
+            origin: Name(origin), inv, proof: Name(proof), prio, post, perm: false, rfl: false, scope: None, keys, module,
+        };
+        let mut info = Info::default();
+        let add = |info: &mut Info, set: Name, t: SimpThm| {
+            let simp_sets = info.simp_sets.clone();
+            let flat = simp_sets.get(&set);
+            info.update_simp_set(set, None, t, |s, t| s.add_thm(flat, t));
+        };
+
+        // Round 1: populate set_flat_only and set_merged (with >= INDEX_MIN children to trigger hash tables).
+        add(&mut info, set_flat_only, mk(50, 500, false, 1000, true, vec![Key::Const(Name(50), 0)], 1));
+        for i in 0..24 {
+            add(&mut info, set_merged, mk(100 + i, 200 + i, false, 1000, i % 2 == 0, vec![Key::Const(Name(1000 + i), 1), Key::Star], 1));
+        }
+        // Two chains in flat: one will stay unextended (proof 200), one will be extended (proof 201).
+        add(&mut info, set_merged, mk(300, 200, false, 900, true, vec![Key::Const(Name(1000), 1), Key::Star], 2));
+        add(&mut info, set_merged, mk(301, 201, false, 900, false, vec![Key::Const(Name(1001), 1), Key::Star], 2));
+        // Forward+backward events on origin 105 (flat-only event) and 106 (will be overridden in round 2).
+        add(&mut info, set_merged, mk(105, 405, true, 1000, true, vec![Key::Star, Key::Lit(5)], 2));
+        add(&mut info, set_merged, mk(106, 406, true, 1000, true, vec![Key::Star, Key::Lit(6)], 2));
+        info.update_simp_set(set_merged, None, UnfoldEntry { name: Name(700), scope: None, module: 1, erase: false }, |s, u| s.unfold.push_back(u));
+        info.update_simp_set(set_merged, None, (vec![Name(701)], 1), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(702), Name(703)], 2), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(711)], 2), |s, e| s.unfold_thms.entry(Name(710)).or_default().push(e));
+
+        let expected1 = ref_save_merged_bytes(None, &info.simp_data, 77);
+        SimpSets::save_merged(None, &info.simp_data, &p1, 77).unwrap();
+        assert_eq!(std::fs::read(&p1).unwrap(), expected1);
+        info.simp_sets = SimpSets::map(&p1, 77).into();
+        info.simp_data = Default::default();
+
+        // Round 2: extend chain 201, add new chain, interleave origins/unfold_thms/events, and create set_added_only.
+        add(&mut info, set_merged, mk(302, 201, false, 800, false, vec![Key::Const(Name(1001), 1), Key::Star], 3));
+        add(&mut info, set_merged, mk(40, 900, false, 1000, true, vec![Key::Const(Name(1040), 1), Key::Star], 3));
+        add(&mut info, set_merged, mk(41, 900, false, 850, true, vec![Key::Const(Name(1040), 1), Key::Star], 4));
+        add(&mut info, set_merged, mk(106, 416, false, 1000, true, vec![Key::Star, Key::Lit(6)], 4));
+        add(&mut info, set_merged, mk(104, 414, true, 1000, true, vec![Key::Star, Key::Lit(4)], 4));
+        info.update_simp_set(set_merged, None, UnfoldEntry { name: Name(705), scope: Some(Name(9)), module: 3, erase: false }, |s, u| s.unfold.push_back(u));
+        info.update_simp_set(set_merged, None, (vec![Name(691)], 3), |s, e| s.unfold_thms.entry(Name(690)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(704)], 3), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(721)], 4), |s, e| s.unfold_thms.entry(Name(720)).or_default().push(e));
+        add(&mut info, set_added_only, mk(800, 801, false, 1000, false, vec![Key::Const(Name(800), 0)], 4));
+
+        let expected2 = ref_save_merged_bytes(Some(&info.simp_sets), &info.simp_data, 77);
+        SimpSets::save_merged(Some(&info.simp_sets), &info.simp_data, &p2, 77).unwrap();
+        assert_eq!(std::fs::read(&p2).unwrap(), expected2);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

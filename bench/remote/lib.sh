@@ -503,21 +503,19 @@ IDLE_STOP=$R/idle-stop.txt
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
-# running, a 5-minute load of at most 1). How long: 3 minutes on a gate VM while more than $GATE_WARM gate VMs run (the
-# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM keep the 10
-# minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
+# running, a 5-minute load of at most 1). How long: 2 minutes on a gate VM (the CI's: a lease resumes a stopped one
+# in minutes, which the CI's time absorbs at less cost than gate VMs kept warm between CIs), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
 # head's results, and on the others, whose workers also work on them over ssh; and after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
 # slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
-GATE_WARM=2
 stop_idle() {
-  local id g lock last event fd fds status quiet
+  local id lock last event fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
     case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
-      gate) [ "$(for g in $(pool gate); do [ -e "$R/stopped/$g" ] || echo "$g"; done | wc -l)" -gt "$GATE_WARM" ] && quiet=180 || quiet=600 ;;
+      gate) quiet=120 ;;
       '' | validate) quiet=1800 ;;
       *) quiet=600 ;;
     esac
@@ -598,6 +596,12 @@ vm_resume() {
           3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;
           *) say "$id: checking its restored disk's hard links failed"; return 1 ;;
         esac
+        # A restore can leave files empty: in the clone, an empty ref or object file is never valid (a broken pack fails
+        # every push to the VM, and each job on it fails fast), so they go, and pushes send those objects again.
+        local emptied
+        emptied=$(vm_ssh_for 120 "$id" 'g=/home/agent/code/leap/.git; find $g/refs $g/objects -type f -size 0 -print -delete 2>/dev/null | wc -l') ||
+          { say "$id: checking its restored clone failed"; return 1; }
+        [ "${emptied:-0}" = 0 ] || say "$id: its restored clone had $emptied empty ref or object files; removed them"
         rm -f "$R/stopped/$id"
         lease_log resume "$id"
         return 0

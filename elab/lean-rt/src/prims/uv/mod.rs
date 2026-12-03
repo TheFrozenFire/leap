@@ -17,6 +17,7 @@ pub mod udp;
 
 use crate::interp::{Host, R, Rt, Trap};
 use crate::obj::*;
+use crate::tasks::Promise;
 use ffi::*;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -124,42 +125,96 @@ pub(crate) extern "C" fn free_handle(h: *mut uv_handle_t) {
 pub(crate) fn close(h: *mut uv_handle_t) {
     unsafe { uv_close(h, Some(free_handle)) }
 }
-/// The Lean object of handle `h`.
-pub(crate) fn handle_object(h: *mut uv_handle_t) -> O {
-    unsafe { uv_handle_get_data(h) as O }
+/// A libuv handle's state, owned by its Lean object (an external object of kind `KIND`), which closes its handle
+/// when released. Its fields change through `Cell`s: Lean code and callbacks reach it through shared references.
+pub(crate) trait UvState: Sized + 'static {
+    const KIND: usize;
+    /// The libuv handle, closed (and its memory freed) when the state is released.
+    fn handle(&self) -> *mut uv_handle_t;
 }
 
-/// `Except.ok v`.
-pub(crate) fn except_ok(v: O) -> O {
-    unsafe {
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, v);
-        r
+/// A Lean object owning a `T` ([`UvState`]).
+pub(crate) struct Handle<T>(std::marker::PhantomData<T>);
+
+/// A new handle object owning `state`, which its libuv handle names as its data.
+pub(crate) fn new_handle<T: UvState>(state: T) -> Obj<Handle<T>> {
+    unsafe fn finalize<T: UvState>(data: usize) {
+        // SAFETY: the object's data is the `T` `new_handle` boxed, released once.
+        let state = unsafe { Box::from_raw(data as *mut T) };
+        close(state.handle());
     }
+    let uv = state.handle();
+    // SAFETY: an external object of `T`'s kind owning the boxed state, released by `finalize`.
+    let obj: Obj<Handle<T>> = unsafe { Obj::from_raw(alloc_external_owned(T::KIND, Box::into_raw(Box::new(state)) as usize, finalize::<T>)).cast() };
+    // SAFETY: the handle's data slot names its object, which owns the handle.
+    unsafe { uv_handle_set_data(uv, obj.borrow().raw() as *mut _) };
+    obj
+}
+
+impl<'a, T: UvState> Ref<'a, Handle<T>> {
+    /// The handle's state.
+    pub(crate) fn state(self) -> &'a T {
+        assert!(self.is_external(), "a libuv handle object");
+        // SAFETY: an external object; its kind says it holds a `T`, which lives while the object does.
+        unsafe {
+            assert_eq!(external_kind(self.raw()), T::KIND, "a libuv handle object of another kind");
+            &*(external_data(self.raw()) as *const T)
+        }
+    }
+}
+
+/// The Lean object of handle `h`, which a callback borrows while the loop keeps it alive.
+pub(crate) fn handle_ref<'a, T: UvState>(h: *mut uv_handle_t) -> Ref<'a, Handle<T>> {
+    // SAFETY: `new_handle` set the handle's data to its object.
+    unsafe { Ref::from_raw(uv_handle_get_data(h) as O).cast() }
+}
+
+/// Give request `req` `data`, boxed, which its completion callback takes back with [`take_req_data`].
+///
+/// # Safety
+/// `req` is a request whose data slot is free.
+pub(crate) unsafe fn set_req_data<T>(req: *mut uv_req_t, data: T) {
+    // SAFETY: the caller's.
+    unsafe { uv_req_set_data(req, Box::into_raw(Box::new(data)) as *mut _) }
+}
+
+/// The data [`set_req_data`] gave request `req`.
+///
+/// # Safety
+/// `req`'s data was set by `set_req_data::<T>`, and is taken once.
+pub(crate) unsafe fn take_req_data<T>(req: *mut uv_req_t) -> T {
+    // SAFETY: the caller's.
+    *unsafe { Box::from_raw(uv_req_get_data(req) as *mut T) }
+}
+
+/// `EST.Out.ok v`.
+pub(crate) fn ok_value<T>(v: Obj<T>) -> R<Obj> {
+    Ok(Obj::<crate::view::IoResult<T>>::ok(v).erase())
+}
+/// `Except.ok v`.
+pub(crate) fn except_ok(v: Obj) -> Obj {
+    Obj::ctor(1, [v], 0)
 }
 /// `Except.error e`.
-pub(crate) fn except_error(e: O) -> O {
-    unsafe {
-        let r = alloc_ctor(0, 1, 0);
-        ctor_set(r, 0, e);
-        r
-    }
+pub(crate) fn except_error(e: Obj) -> Obj {
+    Obj::ctor(0, [e], 0)
 }
 /// `IO.Error` of libuv error `code`.
-pub(crate) fn uv_error(code: i32) -> O {
-    super::io::uv_error(code, -code, None)
+pub(crate) fn uv_error(code: i32) -> Obj {
+    // SAFETY: `uv_error` gives an owned `IO.Error`.
+    unsafe { Obj::from_raw(super::io::uv_error(code, -code, None)) }
 }
 /// `EST.Out.error` of libuv error `code`.
 pub(crate) fn uv_fail(code: i32) -> R<crate::obj::Obj> {
-    super::io::fail(uv_error(code))
+    super::io::fail(uv_error(code).into_raw())
 }
 /// `0` as success (`Unit`), otherwise the error of libuv error `code`.
 pub(crate) fn uv_status(code: i32) -> R<crate::obj::Obj> {
     if code == 0 { super::io::unit() } else { uv_fail(code) }
 }
 /// `lean_promise_resolve_with_code`: resolve `promise` with `Except.ok ()` for status `0`, else with the error.
-pub(crate) fn resolve_with_code<H: Host>(rt: &mut Rt<H>, promise: O, status: i32) -> R<()> {
-    let v = if status == 0 { except_ok(bx(0)) } else { except_error(uv_error(status)) };
+pub(crate) fn resolve_with_code<H: Host>(rt: &mut Rt<H>, promise: Ref<'_, Promise>, status: i32) -> R<()> {
+    let v = if status == 0 { except_ok(Obj::scalar(0)) } else { except_error(uv_error(status)) };
     crate::tasks::resolve(rt, promise, v)
 }
 

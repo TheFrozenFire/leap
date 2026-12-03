@@ -1244,3 +1244,17 @@ fn prefix_relocation_survives_nested_rollback_and_taken_candidate_fallback() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_failed_transaction_enters_no_module() {
+    let mut b = base();
+    let (q, hp) = (b.q, b.hp);
+    let wrong = b.input.env.name("wrong");
+    let checkpoint = b.input.checkpoint().unwrap();
+    assert!(theorem(&mut b.input, wrong, q, hp).is_err());
+    let error = b.input.enter_module(1, "Module0000000001", &[]).unwrap_err().to_string();
+    assert!(error.contains("rollback required"), "{error}");
+    assert!(!b.input.in_module());
+    b.input.rollback(checkpoint).unwrap();
+    module(&mut b.input, 1, &[], |_| Ok(())).unwrap();
+}

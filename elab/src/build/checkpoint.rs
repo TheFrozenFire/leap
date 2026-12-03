@@ -211,7 +211,7 @@ pub(super) fn restore_artifact_from(
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let modules = meta.modules.as_ref().expect("the build's modules");
     let native = cx.artifacts.native(k, modules);
-    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(native.clone(), at.clone())
+    meta.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone())).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
@@ -222,7 +222,7 @@ pub(super) fn restore_artifact_from(
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
     for record in crate::record_bin::decode(&mut meta.st.names, section(Section::Records)).expect("checkpoint records") {
-        meta.add_held_entry(&record);
+        meta.install_entry(&record);
     }
     crate::elab::lean_meta::drop_records(module);
     meta.entries_changed();
@@ -403,10 +403,12 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
-    /// Build shared image entry tables before forking multiple lanes.
+    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
+    /// `Section::Ir` and `Section::Entries` pages so only pages lanes actually touch stay mapped.
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
+        crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -541,9 +543,12 @@ impl<'a> Zygote<'a> {
             self.absorb_parser_reports();
         }
         self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
-        if installed && !restaged_heap && self.installed_count / 200 > installed_before / 200 {
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+        if installed && self.installed_count / 200 > installed_before / 200 {
+            crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
+            if !restaged_heap {
+                unsafe extern "C" { fn mi_collect(force: bool); }
+                unsafe { mi_collect(true); }
+            }
         }
         if installed && std::env::var_os("LEAP_ZYGOTE_MEM_STATS").is_some()
             && self.installed_count / 100 > installed_before / 100
@@ -682,6 +687,9 @@ impl<'a> Zygote<'a> {
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
+        if prepared > 0 {
+            crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
+        }
         let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
             "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
             "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
@@ -700,14 +708,15 @@ impl<'a> Zygote<'a> {
         }
     }
 
-    /// Fork the zygote's kernel worker, which holds the dependencies and the modules it installed, for lane `lane`'s
-    /// next process: the abstract socket the forked worker listens on and its pid; none when the build has no kernel.
-    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, u32)> {
-        let kernel = self.cx.e.m.kernel.as_mut()?;
+    /// Open a session of the zygote's kernel, which holds the dependencies and the modules it installed, for lane
+    /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
+    /// kernel.
+    pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let pid = kernel.fork(&name).unwrap_or_else(|e| panic!("fork a kernel worker for lane {lane}: {e}"));
-        Some((name, pid))
+        let session = self.cx.e.m.with_live_kernel(|kernel| kernel.fork(&name))?
+            .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        Some((name, session))
     }
 
     /// Whether every module of the build is published.

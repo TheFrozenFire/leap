@@ -7,6 +7,10 @@
 # service or scope, the user's or the system's, other than login sessions and Boat's own).
 set -uo pipefail
 busy() { echo "$*"; exit 0; }
+# A large VM (8 cores) with more than 100 GB on its disk stays up: Boat resumes a stopped large VM only while its disk
+# fits a large machine (111.8 GiB). disk-watch.sh reports it to its owner.
+used=$(df -BG --output=used / | tail -1 | tr -dc 0-9)
+[ "$(nproc)" -gt 8 ] || [ "$used" -le 100 ] || busy "disk $used GB used, above what a large VM can resume with"
 read -r _ load _ < /proc/loadavg
 awk -v l="$load" 'BEGIN { exit !(l > 1) }' && busy "load $load"
 for j in /home/agent/.remote-jobs/slot-*/current /home/agent/.remote-jobs/slot-*/build; do
