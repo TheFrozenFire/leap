@@ -158,6 +158,21 @@ theorem export_validate_avoid (hbv : BuiltinsValidateFrame) {input input5 input6
 
 #print axioms export_validate_avoid
 
+theorem withInduct_eq_recursor {k g : env.Kind} {np ni nm nmin : Usize} {rules : alloc.vec.Vec env.Rule} {kk : Bool}
+    {ind : U32} (h : withInduct k g = .Recursor np ni nm nmin rules kk ind) :
+    ∃ ind', k = .Recursor np ni nm nmin rules kk ind' := by
+  unfold withInduct at h
+  split at h
+  · obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := env.Kind.Recursor.inj h
+    exact ⟨_, rfl⟩
+  · exact ⟨_, h⟩
+
+theorem DepFields.marksBelow {a b : parse.Input} {N : Nat} (hd : DepFields a b) (h : MarksBelow b N) :
+    MarksBelow a N := fun u hu => h u (by
+  unfold DepMarked at hu ⊢
+  rw [hd.2.1, hd.2.2.1, hd.2.2.2] at hu
+  exact hu)
+
 /-- The tail of `check_block` with supplied recursors (`inductive.rs:593-602`), from the generation's
 output `out4`: `verify_recs` writes the certified supplied recursors over the generated ones and removes the
 omitted ones, the metadata rows replace the formers' and `validate_all` revisits the block. The output
@@ -195,7 +210,9 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
       Result.ok (.Ok (), input5))
     (hmeta : inductive.install_inductive_metadata input5 (alloc.vec.Vec.deref inds) recursive reflexive nested res
       (alloc.vec.Vec.deref ils) = Result.ok input6)
-    (hval : inductive.validate_all input6 used = Result.ok (.Ok (), out)) :
+    (hval : inductive.validate_all input6 used = Result.ok (.Ok (), out))
+    (hcI : ∀ i ∈ inds.val, TermClosed input.t i.d.ty) (hcC : ∀ c ∈ ctors.val, TermClosed input.t c.d.ty)
+    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows) :
     ∃ (dsSup dsMeta : List env.Decl),
       List.Forall₂ (SuppliedRow decls.val) recs.val dsSup ∧
       List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) dsMeta ∧
@@ -221,7 +238,8 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
           c ∉ omittedNames decls.val recs.val) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
           RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
-            c ∉ omittedNames decls.val recs.val) := by
+            c ∉ omittedNames decls.val recs.val) ∧
+      DepClosed out ∧ (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) := by
   have hgen : GeneratedReads (arenaCell out4.t.scope.nodes) (alloc.vec.Vec.deref decls).val := by
     rw [vec_deref_val]
     intro d hd
@@ -314,9 +332,74 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
     rw [foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsSup _ n hnsup]
     exact hR4)
   rw [hck5] at hckOut
-  exact ⟨dsSup, dsMeta, hdsSup, hdsMeta, hokOut, hlwOut, hinstOut, hntOut (hnt4.congr hn5 hm5 hk5 hi5),
+  obtain ⟨hinp6, -, -, -, -, dsm, hdsm, hE6⟩ := install_inductive_metadata_ok hmeta hE5 hres5
+    (fun i hi => hfs5 i (by rw [vec_deref_val] at hi; exact hi))
+  rw [vec_deref_val, vec_deref_val] at hdsm
+  have ht6 : input6.t = input5.t := by rw [hinp6]
+  have hd6 : DepFields input6 input := by rw [hinp6, hinp5]; exact hd4
+  have hxN6 : ArenaExtends input.t.scope.nodes input6.t.scope.nodes := by rw [ht6]; exact hxN4.trans hxN5
+  have hdc6 : DepClosed input6 :=
+    DepClosed.grow hdcI hokI hxN6
+      (fun n hn => declared_of_rows hE6.table hd6.1 hn (foldl_update_isSome (·.name) (fun x => x) dsm (by
+        obtain ⟨d, hd⟩ := declared_rows hrowsI hn
+        have hnom : n ∉ omittedNames decls.val recs.val := fun hm => by
+          obtain ⟨x, hx, hxn⟩ := List.mem_map.mp (List.mem_filter.mp hm).1
+          rw [← hxn, hfresh x hx] at hd
+          cases hd
+        simp only [omittedNames] at hnom
+        simp only [hnom, ↓reduceIte]
+        exact foldl_update_isSome _ _ _ (foldl_update_isSome _ _ _ (foldl_update_isSome _ _ _
+          (foldl_update_isSome _ _ _ ⟨d, hd⟩))))))
+      hd6.2.1 hd6.2.2.2 hd6.2.2.1
+  obtain ⟨hdcOut, hmkOut⟩ := validate_all_dep_marks hbv hval hE6.table (by rw [ht6]; exact hok5)
+    (by rw [ht6]; exact hlw5) (by rw [ht6]; exact hinst5) hdc6
+  refine ⟨dsSup, dsMeta, hdsSup, hdsMeta, hokOut, hlwOut, hinstOut, hntOut (hnt4.congr hn5 hm5 hk5 hi5),
     hxN5.trans hxNOut, hxL5.trans hxLOut, hnmOut.trans hn5, hckOut, by rw [hckOut]; exact hstOut, hEOut,
-    fun a ha => (hcert a ha).mono hxNOut hxLOut, havoid, hav⟩
+    fun a ha => (hcert a ha).mono hxNOut hxLOut, havoid, hav, hdcOut,
+    fun hm => hmkOut input.t.scope.nodes hokI.terms.nodesWF hxN6 (fun n _ d hd => ?_) (hd6.marksBelow hm)⟩
+  have hcl' : TermClosed input.t d.ty ∧ ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+      ∀ r ∈ rules.val, TermClosed input.t r.rhs := by
+    rcases foldl_update_mem_or (·.name) (fun x => x) dsm _ n d hd with ⟨x, hx, -, hdx⟩ | ⟨hb, -⟩
+    · obtain ⟨ik, hik, ident, hxe⟩ := forall₂_left_exists hdsm.flip _ hx
+      subst hdx
+      rw [hxe]
+      exact ⟨hcI ik.1 (List.of_mem_zip hik).1, fun _ _ _ _ _ _ _ hk => by cases hk⟩
+    split at hb
+    · cases hb
+    rename_i hnom
+    rcases foldl_update_mem_or (·.name) (fun x => x) dsSup _ n d hb with ⟨x, hx, -, hdx⟩ | ⟨hb, hneSup⟩
+    · obtain ⟨a, ha, g, -, -, hxe⟩ := ht5 hx
+      subst hdx
+      rw [hxe]
+      refine ⟨(hcl a ha).1, fun np ni nm nmin rules k ind hk r hr => ?_⟩
+      obtain ⟨ind', hka⟩ := withInduct_eq_recursor hk
+      exact (hcl a ha).2 np ni nm nmin rules k ind' hka r hr
+    rcases foldl_update_mem_or (·.name) (fun x => x) decls.val _ n d hb with ⟨x, hx, hxn, -⟩ | ⟨hb, -⟩
+    · exfalso
+      have hrec : ∃ a ∈ recs.val, a.d.name = n := by
+        by_contra hno
+        apply hnom
+        refine List.mem_filter.mpr ⟨List.mem_map.mpr ⟨x, hx, hxn⟩, ?_⟩
+        rw [List.all_eq_true]
+        intro a ha
+        exact bne_iff_ne.mpr fun he => hno ⟨a, ha, he⟩
+      obtain ⟨a, ha, han⟩ := hrec
+      obtain ⟨y, hy, g, -, -, hye⟩ := forall₂_left_exists hdsSup _ ha
+      exact hneSup y hy (by rw [hye]; exact han)
+    rcases foldl_update_mem_or (·.d.name) (ctorRow i0.params) ctors.val _ n d hb with ⟨c, hc, -, hdc⟩ | ⟨hb, -⟩
+    · subst hdc
+      exact ⟨hcC c hc, fun _ _ _ _ _ _ _ hk => by simp [ctorRow] at hk⟩
+    rcases foldl_update_mem_or (·.name) (fun x => x) ds rows n d hb with ⟨x, hx, -, hdx⟩ | ⟨hb, -⟩
+    · obtain ⟨ik, hik, nv, ident, -, hxe⟩ := forall₂_left_exists hds.flip _ hx
+      subst hdx
+      rw [hxe]
+      exact ⟨hcI ik.1 (List.of_mem_zip hik).1, fun _ _ _ _ _ _ _ hk => by cases hk⟩
+    exact ⟨hEI.tyClosed n d hb, fun np ni nm nmin rules k ind hk r hr =>
+      hEI.rhsClosed n d np ni nm nmin rules k ind r hb hk hr⟩
+  obtain ⟨⟨raw, hraw, -⟩, hrules⟩ := hcl'
+  exact ⟨⟨raw, hraw⟩, fun np ni nm nmin rules k ind hk r hr =>
+    let ⟨raw', h', _⟩ := hrules np ni nm nmin rules k ind hk r hr
+    ⟨raw', h'⟩⟩
 
 #print axioms export_tail_ok
 
@@ -585,6 +668,8 @@ theorem inductive_add_export_generate_inner
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
                       ∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
                         c ∉ omittedNames decls.val recs.val) ∧
+                  DepClosed out ∧
+                  (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
                   ArenaExtends input.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends input.t.u.levels out4.t.u.levels ∧
                   ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
                   (∀ d ∈ decls.val, rows d.name = none) ∧
@@ -631,15 +716,15 @@ theorem inductive_add_export_generate_inner
         taken_false_rows hE3.table (hRecTaken _ (hDN d hd)).1
       have hdi : ∀ d ∈ decls.val, ∀ i ∈ inds.val, d.name ≠ i.d.name := fun d hd i hi he =>
         (hRecTaken _ (hDN d hd)).2.1 (by rw [hnames, he]; exact List.mem_map_of_mem hi)
-      obtain ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, hav⟩ :=
+      obtain ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, hav, hdcOut, hmkOut⟩ :=
         export_tail_ok hbv hntI
         (fun rc hrc => ⟨termClosed_mono (hcR rc hrc).1 hxs,
           fun np ni nm nmin rules k ind hk r hr => termClosed_mono ((hcR rc hrc).2 np ni nm nmin rules k ind hk r hr) hxs⟩)
         (fun r hr => (hrfsI r hr (hsR r hr)).grow hxs hnt1.1 hntI.1 (by rw [hev1]; exact ArenaExtends.refl _))
         hok4 hlw4 hinst4 hresLt hxN4 hxNm4 hnt4 hst4 hds1 hDeclRec hRow4 hindF4 hE4 hdcI hokI hEI.table hd4 hfresh hdi
-        hvr hmeta hval
+        hvr hmeta hval (fun i hi => termClosed_mono (hcI i hi) hxs) (fun c hc => termClosed_mono (hcC c hc) hxs) hEI
       exact ⟨dsSup, dsMeta, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
-        fun n hn => hav n ((hused n).mpr hn), hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩)
+        fun n hn => hav n ((hused n).mpr hn), hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩)
 
 #print axioms inductive_add_export_generate_inner
 

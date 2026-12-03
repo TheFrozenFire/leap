@@ -532,6 +532,8 @@ theorem inductive_add_export_metalean_sound
                     ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
                       ∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
                         c ∉ omittedNames decls.val recs.val) ∧
+                  DepClosed out ∧
+                  (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
                   ArenaExtends input.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends input.t.u.levels out4.t.u.levels ∧
                   ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends ck5.en.t.u.levels out4.t.u.levels ∧
                   (∀ d ∈ decls.val, rows d.name = none) ∧
@@ -784,9 +786,9 @@ theorem inductive_add_export_metalean_sound
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
-    hEOut, hcert, hrulesAv, hav, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩ := hClosed
+    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF⟩ := hClosed
   refine ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
-    hEOut, hcert, hrulesAv, hav, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hKOut, ?_⟩
+    hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hKOut, ?_⟩
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hord hordLvl hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hBuiltin hResolveSafe hResolvesFoot
