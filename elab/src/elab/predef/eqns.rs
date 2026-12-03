@@ -34,15 +34,28 @@ impl EquationViews {
 
 impl<C: Core> Elab<C> {
     /// Equation proofs and attributes use the reducibility saved by `enableRealizationsForConst`.
-    /// Nested realizations publish into the current environment. The caches track the reducibility version.
+    /// Nested realizations publish into the current environment: the reducibility of the auxiliary declarations they
+    /// made (a splitter's sparse `casesOn`), still registered when `f` ends, carries over to the outer view. The caches
+    /// track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
         }).and_then(|i| self.equation_views.views.get(i));
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
+            let mark = self.aux_restore.len();
             let outer = std::mem::replace(&mut self.m.info_mut().red, red.clone());
             let result = f(self);
+            let made: Vec<(Name, crate::info::Red)> = self.aux_restore.get(mark..).unwrap_or_default().iter()
+                .filter(|r| r.suspended.is_none())
+                .filter_map(|r| match r.restore {
+                    crate::elab::decl::AuxRestore::Red(n, _) => self.m.info().red.get(&n).map(|&v| (n, v)),
+                    _ => None,
+                })
+                .collect();
             self.m.info_mut().red = outer;
+            for (n, v) in made {
+                self.m.info_mut().red.insert(n, v);
+            }
             result
         } else {
             f(self)
