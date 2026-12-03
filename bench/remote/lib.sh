@@ -503,13 +503,12 @@ IDLE_STOP=$R/idle-stop.txt
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
 # running, a 5-minute load of at most 1). How long: 3 minutes on a gate VM while more than $GATE_WARM gate VMs run (the
-# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM, one CI slot's shards,
-# keep the 10 minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
-# head's results, and on the others, whose workers also work on them over ssh; and after a resume 15 on a gate VM
-# (gate_wake's, while land merges and checks ahead of its CI), 30 on the others. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
+# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM keep the 10
+# minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
+# head's results, and on the others, whose workers also work on them over ssh; and after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
 # slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
-GATE_WARM=4
+GATE_WARM=2
 stop_idle() {
   local id g lock last event fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
@@ -521,9 +520,7 @@ stop_idle() {
       '' | validate) quiet=1800 ;;
       *) quiet=600 ;;
     esac
-    if [ "$event" = resume ]; then
-      [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" = gate ] && quiet=900 || quiet=1800
-    fi
+    [ "$event" != resume ] || quiet=1800
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
@@ -605,22 +602,6 @@ vm_resume() {
   done
   say "$id did not come back within 20 minutes"
   return 1
-}
-
-# gate_wake N: resume stopped gate VMs (pool role gate) until N run, at once, for a CI about to start (land wakes them
-# while it merges and checks, so that their resumes of minutes overlap that). Each resume's line in leases.log keeps
-# its VM from stop_idle for 30 minutes.
-gate_wake() {
-  local want=$1 id running=0 stopped=()
-  for id in $(pool gate); do
-    if [ -e "$R/stopped/$id" ]; then stopped+=("$id"); else running=$((running + 1)); fi
-  done
-  for id in "${stopped[@]}"; do
-    [ "$running" -lt "$want" ] || break
-    vm_resume "$id" > /dev/null 2>&1 &
-    running=$((running + 1))
-  done
-  wait
 }
 
 # Full-project file builds run in FULL_LANES lanes, the parallel build as it runs on 8 cores, and the other parts in one,

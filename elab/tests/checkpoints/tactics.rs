@@ -561,6 +561,11 @@ fn size_of_fields_in_exported_view() {
     check_project(&[("CompPoly", include_str!("../fixtures/size_of_fields_in_exported_view.lean"))]);
 }
 
+#[test]
+fn simp_arg_nested_simp_unfolds_listed_let() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_nested_simp_unfolds_listed_let.lean"))]);
+}
+
 /// A postponed term and a tactic block resume in their metavariable's local context (`mvarId.withContext`), not the one
 /// they were postponed in: `grw`'s rule matching under a binder extends it with the bound variable.
 #[test]

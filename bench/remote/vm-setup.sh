@@ -290,6 +290,9 @@ protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run', 'kernel-data'}
 CACHES = ('env-cache',)  # the verification board's environment snapshots, one entry per key
 if os.path.isdir(PROJECTS):
     cands.extend((newest(f'{PROJECTS}/{e}'), f'{PROJECTS}/{e}') for e in os.listdir(PROJECTS))
+ARENA = f'{H}/.cache/kernel-arena'  # the daily Kernel Arena run's cache (bench/kernel-arena), one entry per top-level name
+if os.path.isdir(ARENA):
+    cands.extend((newest(f'{ARENA}/{e}'), f'{ARENA}/{e}') for e in os.listdir(ARENA))
 for n in os.listdir(S):
     p = f'{S}/{n}'
     if n in CACHES and os.path.isdir(p):
@@ -320,8 +323,8 @@ if os.path.isdir(f'{H}/scratch'):
         except OSError:
             pass
 # The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/scratch, ~/validate and stale
-# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
-# objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
+# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots, native objects
+# and the Kernel Arena run's cache (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
 # used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
 # making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while
@@ -367,7 +370,8 @@ def in_use(p):
 
 
 def tier(p):
-    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or any(p.startswith(f'{S}/{c}/') for c in CACHES):
+    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or p.startswith(ARENA + '/') or \
+            any(p.startswith(f'{S}/{c}/') for c in CACHES):
         return 2
     if p.startswith(f'{H}/.cache/leap/') and not p.startswith(WORK):
         return 1
