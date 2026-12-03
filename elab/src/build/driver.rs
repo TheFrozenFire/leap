@@ -1935,7 +1935,9 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         }
     }
     let own_ir: FxHashSet<Name> = own_ir.iter().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, f)).collect();
-    for &f in &stock.ir_uses {
+    // The gate's call of `LEAP_TEST_IR_USE` (which only its test sets): one no import defines, or of no compiled code.
+    let test_use = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
+    for &f in stock.ir_uses.iter().chain(&test_use) {
         if own_ir.contains(&f) { continue; }
         let definer = crate::elab::lean_meta::ir_definer(&mut cx.e, f)?;
         let meta = &cx.e.m;

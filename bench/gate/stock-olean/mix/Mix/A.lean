@@ -23,3 +23,6 @@ def bump (x : UInt8) : UInt8 := x + 1
 
 /-- Its proof is abstracted as `safe._proof_1`. -/
 def safe : Fin 3 := ⟨2, by decide⟩
+
+/-- A theorem: a declaration of no compiled code (the gate calls it through `LEAP_TEST_IR_USE`). -/
+theorem scale_zero (n : Nat) : scale 0 n = 1 := by simp [scale]
