@@ -670,6 +670,16 @@ theorem reserved_recursor_names_nodup {inp inp' : parse.Input} {names : Slice U3
   rw [hsr] at hf
   exact forall₂_key_nodup (fun a a' h => by cases h; rfl) hf hnd
 
+/-- Mapping levels keeps the constants a term mentions. -/
+theorem rawLvlMap_constIn {R : U32 → U32 → Prop} {a b : RawTerm} (h : RawLvlMap R a b) (c : U32) :
+    ConstIn c a ↔ ConstIn c b := by
+  induction h with
+  | bound | free | sort _ | natLit | strLit => exact Iff.rfl
+  | const _ => exact Iff.rfl
+  | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 => exact or_congr ih1 ih2
+  | letE _ _ _ ih1 ih2 ih3 => exact or_congr ih1 (or_congr ih2 ih3)
+  | proj _ ih => exact or_congr Iff.rfl ih
+
 #print axioms rawLvlMap_params_self
 
 end Layered.Check
