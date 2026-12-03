@@ -97,3 +97,4 @@ Leap.appendNativeMetaTraces as append_native_meta_traces
 Leap.advanceNGen as advance_ngen
 Leap.addZetaDeltaFVarIds as add_zeta_delta_fvar_ids
 Leap.freshBinderName as fresh_binder_name
+Leap.stockCompilerUses as stock_compiler_uses

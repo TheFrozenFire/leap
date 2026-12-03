@@ -603,6 +603,12 @@ pub fn fresh_binder_name<H: Host>(rt: &mut Rt<H>, ctx: Obj<CoreContext>, s: Obj<
     rt.call_stub(98, (ctx, s, ))
 }
 
+/// `Leap.stockCompilerUses : Lean.ModuleData → Prod (Array Lean.Name) (Array Lean.Name)`
+#[inline(always)]
+pub fn stock_compiler_uses<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Prod<Array<Name>, Array<Name>>>> {
+    rt.call_stub(99, (d, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -704,4 +710,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.advanceNGen", Sig { params: &[<Obj<CoreState> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
     ("Leap.addZetaDeltaFVarIds", Sig { params: &[<Obj<MetaState> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<MetaState> as Param>::PASS }),
     ("Leap.freshBinderName", Sig { params: &[<Obj<CoreContext> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<Prod<Name, CoreState>> as Param>::PASS }),
+    ("Leap.stockCompilerUses", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Prod<Array<Name>, Array<Name>>> as Param>::PASS }),
 ];
