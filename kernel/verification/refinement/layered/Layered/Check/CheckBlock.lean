@@ -180,13 +180,25 @@ def litOut : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error er
   | .inl i => i
   | .inr p => p.2
 
-/-- An input step keeps the environment, the terms and the checking store. -/
-def InputFrame (i i' : parse.Input) : Prop := i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks
+/-- The fields the dependency check reads beside the environment and the terms: the views, the recording
+flag and the two dependency tables. -/
+def DepFields (a b : parse.Input) : Prop :=
+  a.views = b.views ∧ a.recording_deps = b.recording_deps ∧ a.dependencies = b.dependencies ∧
+    a.dep_graph.owner = b.dep_graph.owner
 
-theorem InputFrame.refl (i : parse.Input) : InputFrame i i := ⟨rfl, rfl, rfl⟩
+theorem DepFields.refl (a : parse.Input) : DepFields a a := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem DepFields.trans {a b c : parse.Input} (h1 : DepFields a b) (h2 : DepFields b c) : DepFields a c :=
+  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.trans h2.2.2.2⟩
+
+/-- An input step keeps the environment, the terms, the checking store and the dependency fields. -/
+def InputFrame (i i' : parse.Input) : Prop :=
+  i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks ∧ DepFields i' i
+
+theorem InputFrame.refl (i : parse.Input) : InputFrame i i := ⟨rfl, rfl, rfl, DepFields.refl i⟩
 
 theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : InputFrame b c) : InputFrame a c :=
-  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.trans h1.2.2⟩
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.trans h1.2.2.2⟩
 
 theorem string_literal_support_input {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -855,7 +867,8 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
             (alloc.vec.Vec.deref header.names) = ok (.Ok (), input5) ∧
           inductive.install_inductive_metadata input5 (alloc.vec.Vec.deref inds) recursive reflexive nested res
             (alloc.vec.Vec.deref ils) = ok input6 ∧
-          inductive.validate_all input6 used = ok (.Ok (), out)) := by
+          inductive.validate_all input6 used = ok (.Ok (), out)) ∧
+      DepFields input3 input := by
   have hRN := recursorNamesFrame_of hRA
   unfold inductive.check_block at h
   obtain ⟨r, hcl, h1⟩ := bind_eq_ok h
@@ -960,7 +973,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
   -- the block checks
   obtain ⟨hcI, hcC, hcR⟩ := check_block_closed_ok hokI hcl
   rw [vec_deref_val] at hcI hcC
-  obtain ⟨he1, ht1, hc1⟩ := check_block_literals_input hlit
+  obtain ⟨he1, ht1, hc1, hd1⟩ := check_block_literals_input hlit
   obtain ⟨hnd, htk, hused⟩ := reserve_names_sound hres
   rw [hsl, vec_deref_val, vec_deref_val] at hnd htk hused
   rw [he1] at htk
@@ -999,7 +1012,8 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
   rw [ht1] at hE3
   refine ⟨input3, recnames, input4, generated, recursive, reflexive, nested, result, index_levels, i, used,
     hi0, hcI, hcC, fun rc hrc => ?_, hnd, htk, hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn,
-    ⟨input1, ht1, he1, hc1, hrrn⟩, hnt3, hp3, hrecR, hused, fun hG => ?_, fun recs hE => ?_⟩
+    ⟨input1, ht1, he1, hc1, hrrn⟩, hnt3, hp3, hrecR, hused, fun hG => ?_, fun recs hE => ?_,
+    by rw [hinp3]; exact hd1⟩
   · cases recursors with
     | Generated => cases hrc
     | Export rs =>
@@ -1137,7 +1151,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
               = some d ∧ ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) := by
   obtain ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, used, hi0, hcI, hcC, -, hnd, htk,
-    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hrrn, hnt3, hp3, hrecR, hused, hG, -⟩ :=
+    hmeta', hcp', hlenR, hcrn', ht3, hc3, hnx3, hE3, hK3, hst3, hgn, hrrn, hnt3, hp3, hrecR, hused, hG, -, -⟩ :=
     check_block_front hRA hokI hlwI hEI hKI hstI hntI hpinA hnp h
   obtain ⟨used1, input5, hu1, hinst, hval⟩ := hG rfl
   refine ⟨input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, i0, hi0, hcI, hcC, hnd, htk,

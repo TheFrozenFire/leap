@@ -615,7 +615,8 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) n
           = some d0) ∧
       EnvOK inp5.t inp5.env synthetic.Context.LIVE
-        (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
+        (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
+      inp5 = { inp2 with t := inp5.t, env := inp5.env, checks := inp5.checks } := by
   have hv2 : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules := by
     rw [← without_rules_val hwr]; simp [alloc.vec.Vec.deref, alloc.vec.Vec.val]
   obtain ⟨hinp3, hn3, hm3, hk3, hi3, hnot3, hE3⟩ := declare_ok hdc hE9 (fun d hd => by
@@ -630,13 +631,15 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
   have hE4 : EnvOK inp4.t inp4.env synthetic.Context.LIVE
       ((alloc.vec.Vec.deref v2).val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) := by
     rw [hev4]; exact hE3.grow hxN4 hlw9.mem hlw4.mem hxL4
-  obtain ⟨ht5, hn5, hm5, hk5, hi5, hst5, hE5⟩ := install_rules_ok hir hE4 (fun d hd =>
+  obtain ⟨ht5, hn5, hm5, hk5, hi5, hst5, hE5, hinp5⟩ := install_rules_ok hir hE4 (fun d hd =>
     (hrows d hd).mono hxN4 hlw9.mem hlw4.mem hxL4 (by rw [hev4, hn3]))
   have hfold := foldl_update_clearRules decls.val rows2
   rw [hv2, hfold] at hE5
   refine ⟨by rw [ht5]; exact hok4, by rw [ht5]; exact hlw4, by rw [ht5]; exact hinst4, by rw [ht5]; exact hxN4,
     by rw [ht5]; exact hxL4, by rw [hn5, hev4, hn3], by rw [hm5, hev4, hm3], by rw [hk5, hev4, hk3], by rw [hi5, hev4, hi3],
-    fun W => (store_default_inv hst5).1, fun n d0 hd0 => ?_, by rw [ht5]; exact hE5⟩
+    fun W => (store_default_inv hst5).1, fun n d0 hd0 => ?_, by rw [ht5]; exact hE5, ?_⟩
+  swap
+  · rw [hinp5, hinp4, hinp3]
   have hnm := hnot3 n d0 hd0
   rw [hv2, List.map_map] at hnm
   simp only [Function.comp_def, clearRules_name] at hnm
@@ -865,7 +868,8 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
                 (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
                   Function.update r c.d.name (some (ctorRow i0.params c)))
                 (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-                  rows))))) := by
+                  rows))) ∧
+            out = { inp with t := out.t, env := out.env, checks := out.checks })) := by
   unfold inductive.generate_inner at h
   -- phase 1
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
@@ -1250,7 +1254,7 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
       obtain ⟨x, hx⟩ := arenaCell_of_lt hEI.namesWF (hrn n (List.mem_of_getElem? hni))
       obtain rfl := Option.some.inj (hc.symm.trans (hIE _ _ hx))
       exact hrsv i n ind hni hind text hx ht
-  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO⟩ :=
+  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO, hfrO⟩ :=
     generate_phase5 hccr hq8.outer.store hq8.outer.levels hq8.outer.inst hE9 hrows hwr hdcl hcr hir
   rw [vec_deref_val] at hEO
   have hN58 : ArenaExtends ck5.en.t.scope.nodes ck8.en.t.scope.nodes := by
@@ -1264,7 +1268,8 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     (((hxL1.trans hxL3).trans hxL5).trans hL58).trans hxLO,
     hN58.trans hxNO, hL58.trans hxLO, by rw [hnO]; exact hIE, hntE.congr hnO hmO hkO hiO, hstO,
     fun d hd => (hrows d (by rw [vec_deref_val]; exact hd)).mono hxNO hq8.outer.levels.mem hlwO.mem hxLO hnO,
-    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO⟩
+    fun n d0 hd0 => by rw [vec_deref_val] at hpresO; exact hpresO n d0 (hsub2 n d0 (hsub1 n d0 hd0)), hEO,
+    by rw [hfrO, hinp2, hinp1]⟩
 
 #print axioms generate_inner_ok
 #print axioms ctorRaw_of_certs
