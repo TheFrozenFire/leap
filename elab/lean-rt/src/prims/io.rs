@@ -39,13 +39,86 @@ struct FileStream {
 unsafe impl Send for FileStream {}
 unsafe impl Sync for FileStream {}
 
+// SAFETY (each block of this impl): `fp` is an open stream this value owns (or the process's standard input, never
+// closed), and the buffers passed are as large as the lengths given with them.
 impl FileStream {
-    fn new(fp: *mut libc::FILE, regular: bool) -> FileStream {
-        FileStream { fp, regular }
+    /// The file at `path`, opened with `open(2)` flags `flags` (close-on-exec), as a stream of mode `mode`; else
+    /// `errno`.
+    fn open(path: &CStr, flags: i32, mode: &CStr, regular: bool) -> Result<FileStream, i32> {
+        unsafe {
+            let fd = libc::open(path.as_ptr(), flags | libc::O_CLOEXEC, 0o666);
+            if fd == -1 {
+                return Err(errno());
+            }
+            let fp = libc::fdopen(fd, mode.as_ptr());
+            if fp.is_null() {
+                let error = errno();
+                libc::close(fd);
+                return Err(error);
+            }
+            Ok(FileStream { fp, regular })
+        }
     }
-
-    fn as_ptr(&self) -> *mut libc::FILE {
-        self.fp
+    /// The stream of descriptor `fd`, which it takes, in mode `mode`; not a regular file's.
+    fn of_fd(fd: i32, mode: &CStr) -> FileStream {
+        FileStream { fp: unsafe { libc::fdopen(fd, mode.as_ptr()) }, regular: false }
+    }
+    /// The process's standard input.
+    fn stdin() -> FileStream {
+        FileStream { fp: unsafe { stdin }, regular: false }
+    }
+    /// Write `b`: whether all of it was written, and `errno`.
+    fn write(&self, b: &[u8]) -> (bool, i32) {
+        let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), self.fp) };
+        (m == b.len(), errno())
+    }
+    /// `fflush`: its result and `errno`.
+    fn flush(&self) -> (i32, i32) {
+        (unsafe { libc::fflush(self.fp) }, errno())
+    }
+    /// Read at most `n` bytes into `buf`: whether the stream is at its end (which is cleared), and `errno`.
+    fn read(&self, buf: &mut Vec<u8>, n: usize) -> (bool, i32) {
+        buf.resize(n, 0);
+        unsafe {
+            let m = libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, self.fp);
+            buf.truncate(m);
+            let eof = m == 0 && libc::feof(self.fp) != 0;
+            if eof {
+                libc::clearerr(self.fp);
+            }
+            (eof, errno())
+        }
+    }
+    /// The next line with its newline, empty at the end (which is cleared), or `errno` of a failed read.
+    fn get_line(&self) -> (Vec<u8>, Option<i32>) {
+        unsafe {
+            let mut line: *mut libc::c_char = std::ptr::null_mut();
+            let mut cap = 0usize;
+            let n = libc::getline(&mut line, &mut cap, self.fp);
+            let bytes = if n > 0 { std::slice::from_raw_parts(line as *const u8, n as usize).to_vec() } else { Vec::new() };
+            libc::free(line as *mut libc::c_void);
+            let failed = (libc::ferror(self.fp) != 0).then(errno);
+            if failed.is_none() && libc::feof(self.fp) != 0 {
+                libc::clearerr(self.fp);
+            }
+            (bytes, failed)
+        }
+    }
+    /// The stream's file descriptor.
+    fn fileno(&self) -> i32 {
+        unsafe { libc::fileno(self.fp) }
+    }
+    /// Seek to the start: the result and `errno`.
+    fn rewind(&self) -> (i32, i32) {
+        (unsafe { libc::fseek(self.fp, 0, libc::SEEK_SET) }, errno())
+    }
+    /// Cut the file at the current position: the result and `errno`.
+    fn truncate(&self) -> (i32, i32) {
+        (unsafe { libc::ftruncate(libc::fileno(self.fp), libc::ftello(self.fp)) }, errno())
+    }
+    /// `flock` of the file with operation `op`: the result and `errno`.
+    fn flock(&self, op: i32) -> (i32, i32) {
+        (unsafe { libc::flock(libc::fileno(self.fp), op) }, errno())
     }
 }
 
@@ -58,14 +131,17 @@ fn on_stream<H: Host, T: Send + 'static>(rt: &mut Rt<H>, fp: &FileStream, f: imp
 
 impl Drop for FileStream {
     fn drop(&mut self) {
-        if !self.fp.is_null() && self.fp != unsafe { stdin } {
-            unsafe { libc::fclose(self.fp) };
+        // SAFETY: the stream this value owns, closed once; the standard input stays open.
+        unsafe {
+            if !self.fp.is_null() && self.fp != stdin {
+                libc::fclose(self.fp);
+            }
         }
     }
 }
 
-fn file_handle(fp: *mut libc::FILE) -> Handle {
-    Handle::File(Arc::new(FileStream::new(fp, false)))
+fn file_handle(stream: FileStream) -> Handle {
+    Handle::File(Arc::new(stream))
 }
 
 unsafe extern "C" {
@@ -438,19 +514,7 @@ crate::prim! {
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
         let regular = std::fs::metadata(path.str()).map_or(true, |m| m.is_file());
-        let open = move || {
-            let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
-            if fd == -1 {
-                return Err(errno());
-            }
-            let fp = unsafe { libc::fdopen(fd, fmode.as_ptr()) };
-            if fp.is_null() {
-                let error = errno();
-                unsafe { libc::close(fd) };
-                return Err(error);
-            }
-            Ok(FileStream::new(fp, regular))
-        };
+        let open = move || FileStream::open(&p, flags, fmode, regular);
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
             Ok(stream) => ok(wrap(Handle::File(Arc::new(stream)))),
@@ -471,11 +535,8 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
         }
         Handle::File(fp) => {
             let (fp, b) = (Arc::clone(fp), b.to_vec());
-            let (m, n, e) = on_stream(rt, &Arc::clone(&fp), move || {
-                let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), fp.as_ptr()) };
-                (m, b.len(), errno())
-            })?;
-            if m == n { unit() } else { fail(io_error(e, None)) }
+            let (all, e) = on_stream(rt, &Arc::clone(&fp), move || fp.write(&b))?;
+            if all { unit() } else { fail(io_error(e, None)) }
         }
     }
 }
@@ -513,7 +574,7 @@ crate::prim! {
             }
             Handle::File(fp) => {
                 let fp = Arc::clone(fp);
-                let (r, e) = on_stream(rt, &Arc::clone(&fp), move || (unsafe { libc::fflush(fp.as_ptr()) }, errno()))?;
+                let (r, e) = on_stream(rt, &Arc::clone(&fp), move || fp.flush())?;
                 if r == 0 { unit() } else { fail(io_error(e, None)) }
             }
         }
@@ -532,15 +593,8 @@ crate::prim! {
             return fail(io_error(libc::ENOMEM, None));
         }
         let (buf, eof, e) = on_stream(rt, &Arc::clone(&fp), move || {
-            let fp = fp.as_ptr();
-            buf.resize(n, 0);
-            let m = unsafe { libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, fp) };
-            buf.truncate(m);
-            let eof = m == 0 && unsafe { libc::feof(fp) } != 0;
-            if eof {
-                unsafe { libc::clearerr(fp) };
-            }
-            (buf, eof, errno())
+            let (eof, e) = fp.read(&mut buf, n);
+            (buf, eof, e)
         })?;
         if !buf.is_empty() || eof {
             return ok(mk_byte_array(&buf));
@@ -552,19 +606,7 @@ crate::prim! {
     /// `IO.FS.Handle.getLine (h : @&)`: the next line with its newline, empty at the end.
     pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
         let fp = stream!(h);
-        let (bytes, failed) = on_stream(rt, &Arc::clone(&fp), move || {
-            let fp = fp.as_ptr();
-            let mut line: *mut libc::c_char = std::ptr::null_mut();
-            let mut cap = 0usize;
-            let n = unsafe { libc::getline(&mut line, &mut cap, fp) };
-            let bytes = if n > 0 { unsafe { std::slice::from_raw_parts(line as *const u8, n as usize) }.to_vec() } else { Vec::new() };
-            unsafe { libc::free(line as *mut libc::c_void) };
-            let failed = (unsafe { libc::ferror(fp) } != 0).then(errno);
-            if failed.is_none() && unsafe { libc::feof(fp) } != 0 {
-                unsafe { libc::clearerr(fp) };
-            }
-            (bytes, failed)
-        })?;
+        let (bytes, failed) = on_stream(rt, &Arc::clone(&fp), move || fp.get_line())?;
         if let Some(e) = failed {
             return fail(io_error(e, None));
         }
@@ -575,7 +617,7 @@ crate::prim! {
     pub(crate) fn is_tty(rt, h: Ref, _w: Erased) -> bool {
         let fd = match handle(h) {
             Handle::Std(fd) => *fd,
-            Handle::File(fp) => unsafe { libc::fileno(fp.as_ptr()) },
+            Handle::File(fp) => fp.fileno(),
         };
         Ok(unsafe { libc::isatty(fd) } == 1)
     }
@@ -584,9 +626,7 @@ crate::prim! {
     /// `IO.FS.Handle.rewind (h : @&)`.
     pub(crate) fn rewind(rt, h: Ref, _w: Erased) -> Obj {
         let fp = stream!(h);
-        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || {
-            (unsafe { libc::fseek(fp.as_ptr(), 0, libc::SEEK_SET) }, errno())
-        })?;
+        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.rewind())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
@@ -594,20 +634,14 @@ crate::prim! {
     /// `IO.FS.Handle.truncate (h : @&)`: cut the file at the current position.
     pub(crate) fn truncate(rt, h: Ref, _w: Erased) -> Obj {
         let fp = stream!(h);
-        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || {
-            let fp = fp.as_ptr();
-            (unsafe { libc::ftruncate(libc::fileno(fp), libc::ftello(fp)) }, errno())
-        })?;
+        let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.truncate())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
 /// `flock` of handle `h`'s file with operation `op`: its result and `errno`.
 fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>> {
     let fp = stream(h)?;
-    let apply = move || {
-        let fd = unsafe { libc::fileno(fp.as_ptr()) };
-        (unsafe { libc::flock(fd, op) }, errno())
-    };
+    let apply = move || fp.flock(op);
     if op & libc::LOCK_NB != 0 || op == libc::LOCK_UN {
         return Ok(apply());
     }
@@ -650,7 +684,7 @@ fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     if let Some(s) = &rt.io.streams[fd as usize] {
         return Ok(s.clone());
     }
-    let h = wrap(if fd == 0 { file_handle(unsafe { stdin }) } else { Handle::Std(fd) });
+    let h = wrap(if fd == 0 { file_handle(FileStream::stdin()) } else { Handle::Std(fd) });
     let of_handle = rt.find_str("IO.FS.Stream.ofHandle").ok_or_else(|| crate::interp::Trap("IO.FS.Stream.ofHandle is not loaded".into()))?;
     let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
     rt.io.streams[fd as usize] = Some(s.clone());
@@ -883,10 +917,10 @@ crate::prim! {
             let e = errno();
             return fail(uv_error(-e, e, None));
         }
-        let fp = unsafe { libc::fdopen(fd, c"r+".as_ptr()) };
+        let stream = FileStream::of_fd(fd, c"r+");
         unsafe {
             let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, wrap(file_handle(fp)));
+            ctor_set(pair, 0, wrap(file_handle(stream)));
             ctor_set(pair, 1, mk_string_from_bytes(t.as_bytes()));
             ok(pair)
         }
@@ -1128,7 +1162,7 @@ crate::prim! {
                 if let Some(p) = p {
                     let (theirs, mine, mode) = if fd == 0 { (p[0], p[1], c"w") } else { (p[1], p[0], c"r") };
                     libc::close(theirs);
-                    ours[fd] = wrap(file_handle(libc::fdopen(mine, mode.as_ptr())));
+                    ours[fd] = wrap(file_handle(FileStream::of_fd(mine, mode)));
                 }
             }
             rt.io.children.push((pid as u32, counter));
