@@ -27,15 +27,15 @@ theorem vec_insert_empty_ok (u : U32) :
     ∃ v' : alloc.vec.Vec U32,
       alloc.vec.Vec.insert (alloc.vec.Vec.new U32) 0#usize u = Result.ok v' ∧
       v'.val = [u] := by
+  have hpos : 0 < Usize.max := by
+    rcases Usize.bounds_eq with h | h <;> rw [h]
+    · rw [U32.max_eq]; decide
+    · rw [U64.max_eq]; decide
   have h1 : ([u] : List U32).length ≤ Usize.max := by
-    rcases System.Platform.numBits_eq with hbits | hbits <;>
-      simp [Usize.max, Usize.numBits, UScalarTy.numBits, hbits]
-  have hne : Usize.numBits ≠ 0 := by
-    rcases System.Platform.numBits_eq with hbits | hbits <;>
-      simp [Usize.numBits, UScalarTy.numBits, hbits]
+    change 1 ≤ Usize.max; omega
   refine ⟨alloc.vec.Vec.from [u] h1, ?_, rfl⟩
   unfold alloc.vec.Vec.insert
-  simp [alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.length, alloc.vec.Vec.val, Usize.max, hne]
+  simp [alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.length, alloc.vec.Vec.val, hpos]
 
 /-! ### 2. Concrete `InductiveBlockWF`, `EnvWF`, and `Entry.SetSupported` for `Nat`, `Bool`, `Eq`, `List`, `Vec`, `Tree` -/
 
