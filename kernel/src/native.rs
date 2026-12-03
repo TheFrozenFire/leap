@@ -143,8 +143,7 @@ pub(crate) fn authorized(
 }
 
 /// Record in `verdicts` the verdict of each operation `env` declares under its spelling that has none yet: for the
-/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`), and
-/// after a check stopped at a missing verdict, so that a store stops a check at most once per operation declared.
+/// checks of inductive types and quotients, whose engines use only recorded verdicts (`nbe::Native::Recorded`).
 pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut FxHashMap<Name, bool>) {
     let mut i = 0;
     while i < Op::ALL.len() {

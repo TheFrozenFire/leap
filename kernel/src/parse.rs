@@ -2913,11 +2913,11 @@ mod tests {
         assert!(other.context.generation > job.context.generation);
         let (_, warm, r) = check_job(base.fork(), &env, Store::default(), job);
         r.unwrap();
-        // The check stopped at `Nat.div`, and the store records the verdicts of all fourteen operations.
-        assert_eq!(warm.authorizations(), 14);
+        // `Nat.div`'s verdict and those of `Nat.sub` and `Nat.ble`, which its schemas build on.
+        assert_eq!(warm.authorizations(), 3);
         let (_, kept, r) = check_job(base.fork(), &env, warm, same);
         r.unwrap();
-        assert_eq!(kept.authorizations(), 14);
+        assert_eq!(kept.authorizations(), 3);
         let (_, fresh, r) = check_job(base.fork(), &env, kept, other);
         r.unwrap();
         assert_eq!(fresh.authorizations(), 0);
