@@ -771,7 +771,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
       ils.val.length = inds.val.length ∧
-      Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
+      (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧ WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
       LevelArenaWF ck3.en.t.u.levels ∧
       ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
       ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels ∧
@@ -1174,7 +1174,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
   obtain ⟨hok7, hlw7, hinst7, hsc7, hip7, hxL7, hE7, hnm7, hknE, hntE, hauth7, hbt, hbf, hbte, hbfe⟩ := hbranch
   refine ⟨i1, ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, val2, t7, hi0,
     hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
-    hinv3, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
+    ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hn1, hev1], hloc3⟩, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7, hnv,
     ⟨_, _, input1, _, input2, _, hpl, hws, hfd, hrec, hdci, by rw [hit1, hic1]; exact hc2, hcc, hdc, by rw [hit2, hic2]; exact hc4, heo⟩,

@@ -15,7 +15,7 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
 
 1. **Canonical Gadgets Bridge (§1, wired to `inductive.Gadgets.find`):**
    - `denoteCoord_level_arity_unique`, `unary_gadget_exprDenotes`, `binary_gadget_exprDenotes`,
-     `gadgetsSound_of_gadgetsOK`, `gadgetsSound_of_gadgets_find`, and `gadgetsSound_of_gadgetsInv`
+     `gadgetsSound_of_gadgetsOK` and `gadgetsSound_of_gadgetsInv`
      proving `GadgetsSound` directly from `Unannotate.gadgets_find_ok` / `GadgetsInv` +
      `WorldAgreesC` + `unary_gadget_beta` / `binary_gadget_beta`.
 2. **Universe, Type-Former, Elimination-into-`Prop`, K-Like, Admission & `SetSupported` Bridges (§2):**
@@ -323,19 +323,17 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
     {t : term.Terms} {rows : U32 → Option env.Decl} {gad : inductive.Gadgets}
     (hL : WorldAgreesC W g K L)
     (hOK : GadgetsOK t rows gad)
-    (hRowW : ∀ n d, rows n = some d → W.decl n = some (declInfo d))
-    (hFoot : ∀ n, (some n ∈ gad.unary.val ∨ some n ∈ gad.binary.val) → CFootprint W g K n)
+    (hRowW : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → W.decl n = some (declInfo d))
     (hnd : L.nodes = arenaCell t.scope.nodes)
     (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
     GadgetsSound L gad.unary.val gad.binary.val := by
   refine ⟨?_, ?_⟩
   · -- Unary gadgets (`outParam`, `semiOutParam`)
-    intro n hn
+    intro n hn occ hres
     obtain ⟨d, value, hints, sort, body, l, p, hrow, hkind, huns, hpart, hps,
       hvalC, hsortC, hlvlC, hbodyC, -⟩ := hOK.1 n hn
-    have hWd : W.decl n = some (declInfo d) := hRowW n d hrow
+    have hWd : W.decl n = some (declInfo d) := hRowW n d occ hrow hres
     have hSafe : (declInfo d).Safe := ⟨huns, hpart⟩
-    obtain ⟨occ, hres⟩ := hL.resolvesSafeFoot n (declInfo d) (hFoot n (.inl hn)) hWd hSafe
     obtain ⟨rc, hnd', ty₀, u, hco, _, _, _, hdtTy, hdef, _, _, _, _⟩ :=
       hL.declSound n (declInfo d) occ hWd hres
     have hdk : (declInfo d).kind = .Definition value hints := by simp [declInfo, hkind]
@@ -343,7 +341,7 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
     obtain ⟨v₀, hvD, _, hvTy, hdelta⟩ := hdef value hints hdk hSafe
     have hlen1 : (declInfo d).params.length = 1 := by simp [hdps]
     obtain ⟨tRef, htRef, _⟩ := hdtTy ([Level.zero] : List (Level 0)) (by simp [hlen1])
-    refine ⟨occ, rc, hres, hco, ?_⟩
+    refine ⟨rc, hco, ?_⟩
     intro ℓ m Γ ls t₀ A uApp hΓ hdt happ
     have hlsLen : ls.length = (declInfo d).params.length := by
       have h1 := denoteCoord_level_arity_unique hdt htRef
@@ -369,13 +367,12 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
       Defeq.uniqTy L.hE .nil hDelta.right hLamTy
     exact unary_gadget_beta L.hE hΓ (TypeEq.conv hTyEq hDelta) happ
   · -- Binary gadgets (`optParam`, `autoParam`)
-    intro n hn
+    intro n hn occ hres
     obtain ⟨d, value, hints, sort, body, l, p, hrow, hkind, huns, hpart, hps,
       hvalC, hsortC, hlvlC, -, hbodyC⟩ := hOK.2 n hn
     obtain ⟨a, b, hlamC, hbndC⟩ := hbodyC rfl
-    have hWd : W.decl n = some (declInfo d) := hRowW n d hrow
+    have hWd : W.decl n = some (declInfo d) := hRowW n d occ hrow hres
     have hSafe : (declInfo d).Safe := ⟨huns, hpart⟩
-    obtain ⟨occ, hres⟩ := hL.resolvesSafeFoot n (declInfo d) (hFoot n (.inr hn)) hWd hSafe
     obtain ⟨rc, hnd', ty₀, u, hco, _, _, _, hdtTy, hdef, _, _, _, _⟩ :=
       hL.declSound n (declInfo d) occ hWd hres
     have hdk : (declInfo d).kind = .Definition value hints := by simp [declInfo, hkind]
@@ -383,7 +380,7 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
     obtain ⟨v₀, hvD, _, hvTy, hdelta⟩ := hdef value hints hdk hSafe
     have hlen1 : (declInfo d).params.length = 1 := by simp [hdps]
     obtain ⟨tRef, htRef, _⟩ := hdtTy ([Level.zero] : List (Level 0)) (by simp [hlen1])
-    refine ⟨occ, rc, hres, hco, ?_⟩
+    refine ⟨rc, hco, ?_⟩
     intro ℓ m Γ ls t₀ A y uApp hΓ hdt happ2
     have hlsLen : ls.length = (declInfo d).params.length := by
       have h1 := denoteCoord_level_arity_unique hdt htRef
@@ -423,21 +420,6 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
       Defeq.uniqTy L.hE .nil hDelta.right hOuterLam
     exact binary_gadget_beta L.hE hΓ (TypeEq.conv hTyEq hDelta) happ2
 
-/-- Direct Rust-wired corollary: `inductive.Gadgets.find` produces a `GadgetsSound` table. -/
-theorem gadgetsSound_of_gadgets_find {W : World} {g : GenContextC} {K : U32 → Prop}
-    {L : LogicalWorld} {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
-    {rows : U32 → Option env.Decl} {gad : inductive.Gadgets}
-    (hL : WorldAgreesC W g K L)
-    (hrows : EnvRows e rows)
-    (hwn : InMemoryArenaWF t.scope.nodes) (hwl : InMemoryArenaWF t.u.levels)
-    (hfind : inductive.Gadgets.find t e ctx = Result.ok gad)
-    (hRowW : ∀ n d, rows n = some d → W.decl n = some (declInfo d))
-    (hFoot : ∀ n, (some n ∈ gad.unary.val ∨ some n ∈ gad.binary.val) → CFootprint W g K n)
-    (hnd : L.nodes = arenaCell t.scope.nodes)
-    (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
-    GadgetsSound L gad.unary.val gad.binary.val :=
-  gadgetsSound_of_gadgetsOK hL (gadgets_find_ok hrows hwn hwl hfind) hRowW hFoot hnd hlv
-
 /-- Direct `GadgetsInv` → `GadgetsSound` corollary for `generate_inner_ok`'s cached `ck1.gadgets`
 (wiring `GadgetsInv ck1.en.t rows ck1.gadgets` directly into `FormerCert`'s pinned `g`). -/
 theorem gadgetsSound_of_gadgetsInv {W : World} {g : GenContextC} {K : U32 → Prop}
@@ -446,12 +428,11 @@ theorem gadgetsSound_of_gadgetsInv {W : World} {g : GenContextC} {K : U32 → Pr
     (hL : WorldAgreesC W g K L)
     (hInv : GadgetsInv t rows gs)
     (hSome : gs = some gad)
-    (hRowW : ∀ n d, rows n = some d → W.decl n = some (declInfo d))
-    (hFoot : ∀ n, (some n ∈ gad.unary.val ∨ some n ∈ gad.binary.val) → CFootprint W g K n)
+    (hRowW : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → W.decl n = some (declInfo d))
     (hnd : L.nodes = arenaCell t.scope.nodes)
     (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
     GadgetsSound L gad.unary.val gad.binary.val :=
-  gadgetsSound_of_gadgetsOK hL (hInv gad hSome) hRowW hFoot hnd hlv
+  gadgetsSound_of_gadgetsOK hL (hInv gad hSome) hRowW hnd hlv
 
 /-! ### 2. Universe, Elimination, K-Like, Admission & `SetSupported` Bridges -/
 
@@ -654,8 +635,7 @@ theorem formers_of_generate_inner
     (hNoFree : ∀ (s : Fin inds.val.length),
       ∀ i, ¬ CTermFrees (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty i)
     (hNames : ∀ (s : Fin inds.val.length) c,
-      CTermNames (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty c → S c = false)
-    (hGad : ∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) → S n = false) :
+      CTermNames (engineWorld ck1.en).node (inds.val[s.val]'s.isLt).d.ty c → S c = false) :
     (∀ g, ck1.gadgets = some g → GadgetsSound L₁ g.unary.val g.binary.val) ∧
     ∃ (Δ_params₀ : Metalean.Ctx L₁.ζ L₁.ps.length 0 i0.params.val) (lv₀ : Level L₁.ps.length),
       TeleWF L₁.E (fun _ => True) .nil Δ_params₀ ∧
@@ -669,7 +649,7 @@ theorem formers_of_generate_inner
           ExprProjTeleOK L₁.E L₁.B L₁.nodes (inds.val[s.val]'s.isLt).d.ty ty' ∧
           (L₁.E[.nil] ⊢ ty' ≡ (Δ_params₀ ++ Δ_idx).pi (.sort lv₀) typ) := by
   have hGadSound : ∀ g, ck1.gadgets = some g → GadgetsSound L₁ g.unary.val g.binary.val :=
-    fun g hg => gadgetsSound_of_gadgetsInv hL₁ hgI1 hg hRowW (fun n hn => CFootprint.ofKey (hGad g hg n hn)) hLnd hLsrcNat
+    fun g hg => gadgetsSound_of_gadgetsInv hL₁ hgI1 hg (fun n d _ hr _ => hRowW n d hr) hLnd hLsrcNat
   -- Shared fresh-binder helper: discharges `l.ty` / `RepC` / `TypeEq` whenever `BinderPolarity`
   -- opened a fresh local (`s = 0` or `np ≤ k`).
   have hFreshBinder : ∀ {xa : U32 × U32} {xi : U32},
@@ -1802,7 +1782,7 @@ theorem inductive_generate_inner_of_front
               i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
             List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
             ils.val.length = inds.val.length ∧
-            Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧
+            (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
             WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
             LevelArenaWF ck3.en.t.u.levels ∧
             ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
@@ -2184,7 +2164,7 @@ theorem inductive_add_typed_generate_inner
               i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
             List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
             ils.val.length = inds.val.length ∧
-            Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧
+            (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
             WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
             LevelArenaWF ck3.en.t.u.levels ∧
             ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
@@ -2720,8 +2700,6 @@ theorem inductive_generate_inner_to_metalean_rows
         (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
     (hBlockFoot : ∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
       CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c)
-    (hGadFoot : ∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
-      CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n)
     (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
     {ι : IndSig} (I : Inductive L₀.ζ ι)
     (h0 : ι.nnested = 0)
@@ -2965,7 +2943,6 @@ theorem inductive_generate_inner_to_metalean_rows
       (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1
       (hClean1 S hFrS fun ind hind c hc => (hSF c).mpr (hBlockFoot ind hind c hc)) hNoFree1
       (fun s c hc => (hSF c).mpr (hBlockFoot _ (List.getElem_mem s.isLt) c hc))
-      (fun g hg n hn => (hSF n).mpr (hGadFoot g hg n hn))
   obtain ⟨hLvlEq, hParamsEq, hIdxMatch⟩ := hFormerMatch Δ_params₀ lv₀ hWFp₀ hLvD₀ hFormers
   have hLvDenI : LvlDenotes i0.d.params.val ul (hnlevels ▸ I.level) := fun ν φ hm => by
     rw [hLvlEq ν]; exact hLvD₀ ν φ hm
@@ -3376,8 +3353,6 @@ theorem inductive_generate_inner_to_metalean
         (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false))
     (hBlockFoot : ∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
       CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c)
-    (hGadFoot : ∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
-      CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n)
     (hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row))
     {ι : IndSig} (I : Inductive L₀.ζ ι)
     (h0 : ι.nnested = 0)
@@ -3738,7 +3713,7 @@ theorem inductive_add_typed_metalean_sound
               i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
             List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
             ils.val.length = inds.val.length ∧
-            Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧
+            (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
             WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
             LevelArenaWF ck3.en.t.u.levels ∧
             ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
@@ -3849,8 +3824,6 @@ theorem inductive_add_typed_metalean_sound
                           (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
                       (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
-                      (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
-                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) →
                       ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
                         (h0 : ι.nnested = 0)
                         (hnsorts : ι.nsorts = inds.val.length)
@@ -4101,7 +4074,7 @@ theorem inductive_add_typed_metalean_sound
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
   refine ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
     hxN5Out, hxL5Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
-  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot hGadFoot
+  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot
     ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub
     hFormerMatch hord hordLvl hrecTele hrecIdx hrecIdxFam htgt
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
@@ -4118,7 +4091,7 @@ theorem inductive_add_typed_metalean_sound
   exact inductive_generate_inner_to_metalean hEI hi0 hIndUnif0 hCtorUnif0
     hΔ1p (hΔ1u.trans hi0Safe) hinv1 hlv1 hClean1 hNoFree1 hgI1 hds1 hilsLen hcerts3 hlw3 hlw5
     hxN13 hxL13 hxL35 hxN1Out hxL1Out hxN3Out hxL3Out hb5 hsu hMinLen hDeclOut hkEq hbt hbf
-    hMetaRows hxNOut hxLOut hEOut hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hGadFoot hRowW1
+    hMetaRows hxNOut hxLOut hEOut hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hRowW1
     I h0 hnsorts hnparams hnlevels hnindices
     hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hord hordLvl hrecTele hrecIdx
     hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
@@ -4129,7 +4102,6 @@ theorem inductive_add_typed_metalean_sound
 #print axioms unary_gadget_exprDenotes
 #print axioms binary_gadget_exprDenotes
 #print axioms gadgetsSound_of_gadgetsOK
-#print axioms gadgetsSound_of_gadgets_find
 #print axioms gadgetsSound_of_gadgetsInv
 #print axioms former_binders_distinct_of_pairwise
 #print axioms level_eq_zero_of_terms_level_eq

@@ -562,7 +562,7 @@ theorem inductive_add_export_generate_inner
                   i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
                 List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
                 ils.val.length = inds.val.length ∧
-                Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧
+                (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
                 WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
                 LevelArenaWF ck3.en.t.u.levels ∧
                 ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧

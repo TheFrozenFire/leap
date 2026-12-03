@@ -1036,16 +1036,16 @@ from `Gadgets::find`, `inductive.rs:370-395`): every unary gadget resolves to a 
 definitionally equal to `λ (α : Sort u), α`, and every binary gadget resolves to a constant
 definitionally equal to `λ (α : Sort u) (_ : B), α`. -/
 structure GadgetsSound (L : LogicalWorld) (unary binary : List (Option U32)) : Prop where
-  unary_eq : ∀ n, some n ∈ unary →
-    ∃ occ rc, L.B.resolve n = some occ ∧ L.B.coord occ = some rc ∧
+  unary_eq : ∀ n, some n ∈ unary → ∀ occ, L.B.resolve n = some occ →
+    ∃ rc, L.B.coord occ = some rc ∧
       ∀ {ℓ m : Nat} (Γ : Metalean.Ctx L.ζ ℓ 0 m) (ls : List (Level ℓ))
         (t : Expr L.ζ ℓ 0) (A : Expr L.ζ ℓ m) (u : Level ℓ),
         (L.E[Γ] ⊢ ok) →
         denoteCoord L.E L.B rc ls = some t →
         (L.E[Γ] ⊢ .app t.wkClosed A : .sort u) →
         (L.E[Γ] ⊢ .app t.wkClosed A ≡ A : .sort u)
-  binary_eq : ∀ n, some n ∈ binary →
-    ∃ occ rc, L.B.resolve n = some occ ∧ L.B.coord occ = some rc ∧
+  binary_eq : ∀ n, some n ∈ binary → ∀ occ, L.B.resolve n = some occ →
+    ∃ rc, L.B.coord occ = some rc ∧
       ∀ {ℓ m : Nat} (Γ : Metalean.Ctx L.ζ ℓ 0 m) (ls : List (Level ℓ))
         (t : Expr L.ζ ℓ 0) (A y : Expr L.ζ ℓ m) (u : Level ℓ),
         (L.E[Γ] ⊢ ok) →
@@ -1092,8 +1092,7 @@ theorem unannotates_defeq {L : LogicalWorld} {unary binary : List (Option U32)}
         cases hpt with
         | app hcp _ hpta =>
           rw [hce] at hcp; cases hcp
-          obtain ⟨occ', rc', hres', hco', heq⟩ := hG.unary_eq nm hmem
-          rw [hres] at hres'; cases hres'
+          obtain ⟨rc', hco', heq⟩ := hG.unary_eq nm hmem _ hres
           rw [hco] at hco'; cases hco'
           have hty' : L.E[Γ] ⊢ .app (t0.wkClosed (n := n)) (a'.subst sub) : .sort u := by
             simpa [Expr.subst, Expr.wkClosed_subst] using hty
@@ -1128,8 +1127,7 @@ theorem unannotates_defeq {L : LogicalWorld} {unary binary : List (Option U32)}
             cases hptfa with
             | app hcpfa _ hptx =>
               rw [hcfa] at hcpfa; cases hcpfa
-              obtain ⟨occ', rc', hres', hco', heq⟩ := hG.binary_eq nm hmem
-              rw [hres] at hres'; cases hres'
+              obtain ⟨rc', hco', heq⟩ := hG.binary_eq nm hmem _ hres
               rw [hco] at hco'; cases hco'
               have hty' : L.E[Γ] ⊢ .app (.app (t0.wkClosed (n := n)) (x'.subst sub)) (y'.subst sub) : .sort u := by
                 simpa [Expr.subst, Expr.wkClosed_subst] using hty

@@ -426,7 +426,7 @@ theorem inductive_add_export_metalean_sound
                   i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
                 List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
                 ils.val.length = inds.val.length ∧
-                Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧
+                (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
                 WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
                 LevelArenaWF ck3.en.t.u.levels ∧
                 ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
@@ -559,8 +559,6 @@ theorem inductive_add_export_metalean_sound
                           (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
                       (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                         CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
-                      (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
-                        CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) →
                       ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
                         (h0 : ι.nnested = 0)
                         (hnsorts : ι.nsorts = inds.val.length)
@@ -812,7 +810,7 @@ theorem inductive_add_export_metalean_sound
       rw [hinp1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact (validate_all_outer_eq hval').trans ((install_inductive_metadata_outer_eq hmeta').trans (h3.trans
       (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans h7)))))
-  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot hGadFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
+  intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hord hordLvl hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hBuiltin hResolveSafe hResolvesFoot
     hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
@@ -855,7 +853,7 @@ theorem inductive_add_export_metalean_sound
       simp only [withRows, blockRows] at hd
       obtain ⟨dRaw, h1, h2⟩ := Option.map_eq_some_iff.mp hd
       exact ⟨dRaw, h1, h2.symm⟩)
-    hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hGadFoot hRowW1
+    hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hRowW1
     I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hord hordLvl
     hrecTele hrecIdx hrecIdxFam htgt ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
     hIndRowBind hCtorRowBind hRecrRowBind hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown

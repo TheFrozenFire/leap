@@ -7985,7 +7985,7 @@ theorem inductive_declare_entry_sound
                  i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
                List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds ∧
                ils.val.length = inds.val.length ∧
-               Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧
+               (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) ∧
                WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) ∧
                LevelArenaWF ck3.en.t.u.levels ∧
                ArenaExtends ck1.en.t.scope.nodes ck3.en.t.scope.nodes ∧
@@ -8096,8 +8096,6 @@ theorem inductive_declare_entry_sound
                              (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) →
                          (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                            CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) →
-                         (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
-                           CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) →
                          ∀ {ι : IndSig} (I : Inductive L₀.ζ ι)
                            (h0 : ι.nnested = 0)
                            (hnsorts : ι.nsorts = inds.val.length)
@@ -10013,7 +10011,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               params.val.length = i0.params.val →
               List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
               ils.val.length = inds.val.length →
-              Inv (engineWorld ck3.en) G3 Δ3 ck3.en →
+              (Inv (engineWorld ck3.en) G3 Δ3 ck3.en ∧ OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ck3.en ∧ ck3.en.context = synthetic.Context.LIVE ∧ ck3.en.known = ck1.en.known ∧ ck3.en.env.names = ck1.en.env.names ∧ (∃ added, ck3.en.locals.val = ck1.en.locals.val ++ added)) →
               WorldExtends (engineWorld ck1.en) (engineWorld ck3.en) →
               Inv (engineWorld ck5.en) G5 Δ5 ck5.en →
               WorldExtends (engineWorld ck3.en) (engineWorld ck5.en) →
@@ -10099,8 +10097,6 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                     (engineWorld ck1.en).decl n = some d → d.Safe → ∃ occ, L₀.B.resolve n = some occ) ∧
                   (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c →
                     CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) c) ∧
-                  (∀ g, ck1.gadgets = some g → ∀ n, (some n ∈ g.unary.val ∨ some n ∈ g.binary.val) →
-                    CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ) n) ∧
                   (∀ sp ∈ fixedSpellings,
                     match g_ck1.resolve sp with
                     | none => L₀.B.support sp = none
@@ -11715,7 +11711,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       have hAdmit4 := hAdmit3 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is dsMeta
         hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
-        hGkmCk1, hFootCk1, hBlockFootCk1, hGadFootCk1, hSpellCk1, hResCk1, hNatCk1,
+        hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
         hSum, h00, h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15,
         h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := hAdmit4
       have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, T₀.B.resolve c = some occ)
@@ -11763,7 +11759,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         exact worldAgreesC_congr_u32 hW' hN' hS'
       obtain ⟨_, _, hSetSupp, hE₁, hWALive1⟩ :=
         hFinal (g₁ := gLive1) (g_ck1 := g_ck1) (K₁ := KLive1) hnd0
-          hGkmCk1 hWACk1 hBlockFootCk1 hGadFootCk1
+          hGkmCk1 hWACk1 hBlockFootCk1
           I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 h05 h06 h07 h08 h09
           ps₁ hnodup₁ u₁ p₁ B₁ dec h10 h11 hext h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28 h29
       have hWALive1' : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1)
