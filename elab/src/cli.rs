@@ -2477,9 +2477,10 @@ impl Workspace {
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
             return built;
         }
-        let key = base.key();
+        let key = base.toolchain_key();
         let store = out.join("artifacts");
-        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = built.iter().cloned().collect();
+        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> =
+            base.modules.iter().map(|m| (m.header.module.clone(), m.hash)).chain(built.iter().cloned()).collect();
         let mut modules = built;
         // In the earlier set's build order, an import order: a module's imports are decided before it.
         for m in &earlier.modules[n..] {
@@ -2565,12 +2566,15 @@ impl Workspace {
             &|k| dependencies[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
             &|k| dependencies[k].name.clone());
         let modules: Vec<(String, crate::artifact::Hash)> = order.into_iter().map(|k| (entries[k].0.clone(), entries[k].2.artifact)).collect();
+        // Named by its modules and its layers over the toolchain.
         let mut key = blake3::Hasher::new();
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
+        key.update(crate::build::deps::Layers::over(&base).text().as_bytes());
         let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
         if !dir.join("modules.txt").is_file() {
             std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
-            crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"));
+            crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"),
+                Some(crate::build::deps::Layers::over(&base)));
         }
         if let Some(stamps) = stamps {
             let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect() };
@@ -2688,10 +2692,12 @@ impl Workspace {
     fn launcher(&self, exe: &crate::build::plan::Exe) {
         let modules = std::fs::read_to_string(self.set().join("modules.txt"))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", self.set().join("modules.txt").display())));
+        let base = crate::build::deps::Layers::read(&self.set())
+            .unwrap_or_else(|| fail(&format!("{}: a workspace set without layers", self.set().display()))).base;
         let toolchain = load_set(&self.base);
         let runtime = std::env::current_exe().expect("this executable").display().to_string();
         crate::launch::write_executable(&self.exe_path(exe), &crate::launch::Payload {
-            runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules });
+            runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules, base });
     }
 }
 
@@ -3265,7 +3271,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     leap_only: bool) -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>
 {
-    let key = base.key();
+    let key = base.toolchain_key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
     let mut entries = Vec::with_capacity(modules.len());
@@ -3458,6 +3464,7 @@ pub fn meta_export(args: &[String]) -> i32 {
 fn program_set_key(base_set: &crate::build::deps::DependencySet, source: &str) -> String {
     let mut key = blake3::Hasher::new();
     key.update(&base_set.key());
+    key.update(crate::build::deps::Layers::over(base_set).text().as_bytes());
     key.update(source.as_bytes());
     key.finalize().to_hex()[..32].to_owned()
 }
@@ -3513,6 +3520,7 @@ fn materialize_bundled_program(
         &bundled.join("artifacts"),
         &built,
         &base.join("head.jsonl"),
+        Some(crate::build::deps::Layers::over(base_set)),
     );
     if let Some(parent) = dir.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -3574,7 +3582,8 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
         }
         fail_with_log(&format!("leap's build of {module} failed"), &work.join("build.log"));
     }
-    crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"));
+    crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
+        Some(crate::build::deps::Layers::over(&base_set)));
     std::fs::create_dir_all(dir.parent().expect("the programs' directory")).expect("create the programs' directory");
     // A concurrent `leap` that made it first leaves its own.
     if std::fs::rename(&work, &dir).is_err() { let _ = std::fs::remove_dir_all(&work); }
@@ -4205,7 +4214,7 @@ fn has_any_cached_artifact(
     modules: &[&crate::build::plan::Module],
     settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
 ) -> bool {
-    let key = base.key();
+    let key = base.toolchain_key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
     for m in modules {

@@ -4,9 +4,9 @@
 //! the artifact reports again, and the files its elaboration read (`include_str` and the like) with their BLAKE3, which
 //! a lookup checks: the artifact is the key's only while they are unchanged. A module's key is BLAKE3 over the build
 //! identity of the binary that elaborates it (`LEAP_BUILD_ID`: its sources, LeapMeta's and the toolchain's, the artifact
-//! format among them), the identity of the dependency set it is built over (its artifact's header names it), the
-//! module's name, its source, its Lake settings (all its effective options) and its direct imports' artifact hashes in
-//! header order.
+//! format among them), the identity of the toolchain's set it is built over (its artifact's header names it, the same
+//! whether the build took the rest of its imports from a dependency set or built them), the module's name, its source,
+//! its Lake settings (all its effective options) and its direct imports' artifact hashes in header order.
 //! Artifacts and entries are written once, by rename, so concurrent builds need no lock.
 use crate::artifact::Hash;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ impl UserCache {
         UserCache { store, index }
     }
 
-    /// The key of module `module`, built over the dependency set `base` (its identity), with source `source`, Lake
+    /// The key of module `module`, built over the toolchain's set `base` (its identity), with source `source`, Lake
     /// settings `settings` and direct imports' artifacts `imports`.
     pub(crate) fn key(base: &Hash, module: &str, source: &[u8], settings: &str, imports: &[Hash]) -> Hash {
         Self::key_of(env!("LEAP_BUILD_ID"), base, module, source, settings, imports)
