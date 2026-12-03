@@ -148,7 +148,9 @@ pub(crate) fn record(t: &mut Terms, env: &Environment, context: &Context, verdic
     let mut i = 0;
     while i < Op::ALL.len() {
         let op = Op::ALL[i];
-        if let Some(&n) = env.name_map().get(op.spelling()) {
+        if let Some(&n) = env.name_map().get(op.spelling())
+            && env.contains_decl(n)
+        {
             authorized(t, env, context, verdicts, n);
         }
         i += 1;
@@ -1962,7 +1964,6 @@ impl Verifier<'_> {
             self.holds(&[], boolean, lhs, w)?;
             i += 1;
         }
-        Some(())?;
         Some(())
     }
 
@@ -2158,6 +2159,18 @@ mod tests {
             d.kind = Kind::Definition { value, hints };
         });
         assert_eq!(native(&mut input), except(&["gcd"]));
+    }
+
+    /// `Nat.mod` is named in Init well before its definition, with inductive types checked in between: those checks
+    /// record no verdict for it, and every operation is native in the store of inductive checks once declared.
+    #[test]
+    fn a_spelling_named_before_its_declaration_gets_no_early_verdict() {
+        let mut input = init();
+        input.record_check_verdicts();
+        for op in OPERATIONS {
+            let n = input.env.name_map()[format!("Nat.{op}").as_str()];
+            assert_eq!(input.checks.recorded_verdicts().get(&n), Some(&true), "Nat.{op}");
+        }
     }
 
     /// An unsafe or partial helper is not unfolded by the schema check: an unsafe `Nat.add._f` takes every

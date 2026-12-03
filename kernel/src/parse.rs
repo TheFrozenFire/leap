@@ -1911,12 +1911,15 @@ impl Input {
         }
         verdicts
     }
+    /// The result heads as the environment names them ([`crate::synthetic::Context::LIVE`]).
+    pub(crate) fn live_heads(&self) -> [Option<Name>; 5] {
+        let known = crate::nbe::Known::new(&self.env, &crate::synthetic::Context::LIVE);
+        [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false]
+    }
     /// Record in the store of inductive and quotient checks the native verdict of every operation declared under its
     /// spelling (`native::record`), starting from the base's when the environment resolves the result heads alike.
     pub(crate) fn record_check_verdicts(&mut self) {
-        let known = crate::nbe::Known::new(&self.env, &crate::synthetic::Context::LIVE);
-        let heads = [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false];
-        if heads == self.base_verdicts.0 {
+        if self.live_heads() == self.base_verdicts.0 {
             for (&n, &verdict) in &self.base_verdicts.1 {
                 self.checks.verdicts().entry(n).or_insert(verdict);
             }

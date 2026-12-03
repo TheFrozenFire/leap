@@ -49,11 +49,13 @@ impl Input {
             Answer::Term(_) => unreachable!("a conversion answers whether it holds"),
         }
     }
-    /// `query` under the first `n` binders of its terms. A query that reaches a binary Nat operation without a
-    /// native verdict stops; the operation's verdict is recorded and the query asked again.
+    /// `query` under the first `n` binders of its terms, from the native verdicts the input knows. A query that
+    /// reaches a binary Nat operation without a native verdict stops; the operation's verdict is recorded and the
+    /// query asked again.
     fn query(&mut self, params: Vec<Name>, query: Query, n: usize) -> Result<Answer> {
         self.flush()?;
-        let mut store = Store::default();
+        let heads = self.live_heads();
+        let mut store = Store::with_verdicts(heads, self.pooled_verdicts(heads));
         loop {
             let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, &crate::synthetic::Context::LIVE, store, params.clone());
             ck.en.native_on_demand();

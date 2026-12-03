@@ -5276,7 +5276,7 @@ impl<'a> Engine<'a> {
         }
         let sig = match self.declared_signature(n) {
             Ok(sig) => sig,
-            Err(error) if self.aborted => return Err(error),
+            Err(error) if self.aborted || self.budget.spent() => return Err(error),
             Err(_) => Signature::default(),
         };
         let sig = Signature {

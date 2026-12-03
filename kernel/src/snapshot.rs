@@ -1956,4 +1956,21 @@ mod tests {
         let refrozen = freeze(thawed).unwrap_or_else(|(e, _)| panic!("{e}"));
         assert_eq!(refrozen.verdicts, frozen.verdicts);
     }
+
+    /// A base frozen while `Nat.mod` is named but not yet declared records no verdict for it, so an input thawed from
+    /// the base checks it once it is declared.
+    #[test]
+    fn a_freeze_records_no_verdict_for_an_undeclared_spelling() {
+        let text = include_str!("../tests/nat-init-4.35.0.ndjson");
+        let cut = text.find("\n{\"def\":{\"all\":[1010],").unwrap() + 1;
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(text[..cut].as_bytes(), None).unwrap();
+        let modulo = input.env.name_map()["Nat.mod"];
+        assert!(!input.env.contains_decl(modulo));
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        assert!(!frozen.verdicts.1.contains_key(&modulo));
+        assert!(!frozen.verdicts.1.is_empty() && frozen.verdicts.1.values().all(|&v| v));
+        let thawed = thaw(&frozen, NonZeroUsize::MIN);
+        assert!(!thawed.pooled_verdicts(frozen.verdicts.0).contains_key(&modulo));
+    }
 }
