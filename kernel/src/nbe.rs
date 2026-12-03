@@ -236,6 +236,14 @@ struct Spine {
     len: u32,
 }
 
+impl Spine {
+    /// One past the spine's last argument in `Store::spine_args`.
+    #[inline(always)]
+    fn end(self) -> usize {
+        self.start.checked_add(self.len).expect("spine end overflow") as usize
+    }
+}
+
 #[inline]
 fn head_hash(head: Head) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
@@ -269,7 +277,7 @@ fn neu_hash_of(vals: &[Slot], spines: &[Spine], spine_args: &[V], v: V) -> u32 {
         _ => unreachable!("neu_hash_of on non-neutral"),
     };
     let s = spines[sp as usize];
-    let args = &spine_args[s.start as usize..(s.start + s.len) as usize];
+    let args = &spine_args[s.start as usize..s.end()];
     neu_hash_parts(head, args, &[])
 }
 
@@ -698,7 +706,7 @@ impl Store {
     /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
     pub fn new_local_context(&mut self) {
-        self.context += 1;
+        self.context = self.context.checked_add(1).expect("local context overflow");
         self.insts.clear();
     }
 
@@ -1071,7 +1079,7 @@ impl<'v, 'a> View<'v, 'a> {
     #[inline(always)]
     fn args(self, sp: u32) -> &'v [V] {
         let s = self.s.spines[sp as usize];
-        &self.s.spine_args[s.start as usize..(s.start + s.len) as usize]
+        &self.s.spine_args[s.start as usize..s.end()]
     }
 
     #[inline(always)]
@@ -1678,7 +1686,7 @@ impl<'a> Engine<'a> {
                 if s.len as usize != total {
                     return false;
                 }
-                let stored = &spine_args[s.start as usize..(s.start + s.len) as usize];
+                let stored = &spine_args[s.start as usize..s.end()];
                 let prefix = &spine_args[pstart..pstart + plen];
                 stored[..plen] == *prefix && stored[plen..] == *extra
             },
@@ -1691,15 +1699,14 @@ impl<'a> Engine<'a> {
             0
         } else {
             let start = id(self.s.spine_args.len());
+            let len = id(total);
+            assert!(start.checked_add(len).is_some(), "spine argument store exhausted");
             if plen > 0 {
                 self.s.spine_args.extend_from_within(pstart..pstart + plen);
             }
             self.s.spine_args.extend_from_slice(extra);
             let sp = id(self.s.spines.len());
-            self.s.spines.push(Spine {
-                start,
-                len: id(total),
-            });
+            self.s.spines.push(Spine { start, len });
             sp
         };
         let v = self.push(Val::Neutral(head, sp));
@@ -5767,6 +5774,15 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Local context identities never wrap onto a context whose locals the store still holds.
+    #[test]
+    #[should_panic(expected = "local context overflow")]
+    fn local_contexts_do_not_wrap() {
+        let mut store = Store::default();
+        store.context = u32::MAX;
+        store.new_local_context();
+    }
 
     /// A spent heartbeat budget fails conversion at its first unfolding
     /// (`charge_probe`), and rejects the check even when the check goes on
