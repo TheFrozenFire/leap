@@ -26,10 +26,12 @@ tree=$(mktemp -d /tmp/nightly.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap '(source "$tree/bench/remote/lib.sh" 2> /dev/null && shared_unpin) || true; git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 cd "$tree"
-# One generation of the shared data for every shard (each remote-run would otherwise pin the newest one when it leases,
-# and a publication while shards wait for VMs would mix two in one verdict), pinned for this process.
+# One generation of the shared data for every shard, pinned for this process: the newest one the revision reads
+# (shared_newest_for: a landing that changed the formats after the candidate merged main publishes a generation it
+# cannot read), and the same for every shard (each remote-run would otherwise pin the newest when it leases).
 export REMOTE_SHARED_GENERATION
-REMOTE_SHARED_GENERATION=$(source bench/remote/lib.sh && shared_pin > /dev/null && echo "$SHARED_PINNED")
+REMOTE_SHARED_GENERATION=$(source bench/remote/lib.sh && REMOTE_SHARED_GENERATION=$(shared_newest_for "$sha") && shared_pin > /dev/null &&
+  echo "$SHARED_PINNED")
 # The nightly's lists, every module and test, in place of select.py's: each project's own
 # modules (those its stock export lists with a source in its checkout), Init, Std, Lean and Lake, and
 # every test stock passes.

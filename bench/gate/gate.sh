@@ -27,10 +27,12 @@ tree=$(mktemp -d /tmp/gate.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap '(source "$tree/bench/remote/lib.sh" 2> /dev/null && shared_unpin) || true; git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 cd "$tree"
-# One generation of the shared data for every shard (each remote-run would otherwise pin the newest one when it leases,
-# and a publication while shards wait for VMs would mix two in one verdict), pinned for this process.
+# One generation of the shared data for every shard, pinned for this process: the newest one the revision reads
+# (shared_newest_for: a landing that changed the formats after the candidate merged main publishes a generation it
+# cannot read), and the same for every shard (each remote-run would otherwise pin the newest when it leases).
 export REMOTE_SHARED_GENERATION
-REMOTE_SHARED_GENERATION=$(source bench/remote/lib.sh && shared_pin > /dev/null && echo "$SHARED_PINNED")
+REMOTE_SHARED_GENERATION=$(source bench/remote/lib.sh && REMOTE_SHARED_GENERATION=$(shared_newest_for "$sha") && shared_pin > /dev/null &&
+  echo "$SHARED_PINNED")
 shard() {
   local name=$1 t=$SECONDS status=0
   shift

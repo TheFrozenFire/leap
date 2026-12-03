@@ -1070,6 +1070,18 @@ shared_generation_for() {
   return 1
 }
 
+# shared_newest_for SHA: the newest kept generation SHA's builds can read (shared_build_check): the current one, unless
+# a landing changed the formats after SHA merged main (SHA's CI then reads the generation of its own formats).
+shared_newest_for() {
+  local n SHARED_PINNED
+  for n in $(ls "$GENERATIONS" | grep -E '^[0-9]+$' | sort -rn); do
+    SHARED_PINNED=$n
+    shared_build_check "$1" 2> /dev/null && { echo "$n"; return 0; }
+  done
+  say "no kept generation is one ${1:0:12} reads"
+  return 1
+}
+
 # shared_read_check SHA: whether SHA's jobs can read the pinned generation: its exports' format, its snapshot schema
 # and its dependency sets' artifact format are SHA's (what validation and the closure check need besides is in
 # shared_validation_check and shared_build_check).
