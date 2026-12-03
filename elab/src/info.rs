@@ -1137,19 +1137,24 @@ impl SimpSets {
             bytemuck::cast_slice(&events),
             bytemuck::cast_slice(&dir_events),
         ];
-        let mut out = Vec::new();
-        out.extend_from_slice(&stamp.to_le_bytes());
-        out.extend_from_slice(&SCHEMA.to_le_bytes());
+        let mut header = Vec::with_capacity(16 + 8 * arrays.len());
+        header.extend_from_slice(&stamp.to_le_bytes());
+        header.extend_from_slice(&SCHEMA.to_le_bytes());
         let mut at = 16 + 8 * arrays.len() as u32;
         for a in arrays {
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+            header.extend_from_slice(&at.to_le_bytes());
+            header.extend_from_slice(&(a.len() as u32).to_le_bytes());
             at += a.len() as u32;
         }
-        for a in arrays {
-            out.extend_from_slice(a);
-        }
-        crate::env::replace(path, &out)
+        crate::env::replace_with(path, |file| {
+            use std::io::Write;
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            w.write_all(&header)?;
+            for a in arrays {
+                w.write_all(a)?;
+            }
+            w.flush()
+        })
     }
     fn save(sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         Self::save_merged(None, sets, path, stamp)
@@ -1355,7 +1360,8 @@ pub struct Info {
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
-    /// `inst_view` holds.
+    /// `inst_view` holds. Saved flat to `inst.bin` and mapped read-only on load.
+    #[serde(skip)]
     pub inst_trie: crate::meta::discr::InstTrie,
     /// The instances the current view sees.
     #[serde(skip)]
@@ -1499,15 +1505,19 @@ impl Info {
         let es = self.custom_eliminators.get(&(induction, key))?;
         es.iter().max_by_key(|&&(m, _)| self.entry_rank.of(m)).map(|&(_, c)| c)
     }
-    /// Write the data to `elab.bin` and `simp.bin` in `dir`, after the stamp of the snapshot whose name table
-    /// holds its names and the fingerprint of the types it is written as.
+    /// Write the data to `elab.bin`, `simp.bin`, and `inst.bin` in `dir`, after the stamp of the snapshot whose name
+    /// table holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
-        let mut out = Vec::new();
-        out.extend_from_slice(&stamp.to_le_bytes());
-        out.extend_from_slice(&SCHEMA.to_le_bytes());
-        bincode::serialize_into(&mut out, self).map_err(std::io::Error::other)?;
-        crate::env::replace(&dir.join("elab.bin"), &out)
+        self.inst_trie.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
+        crate::env::replace_with(&dir.join("elab.bin"), |file| {
+            use std::io::Write;
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            w.write_all(&stamp.to_le_bytes())?;
+            w.write_all(&SCHEMA.to_le_bytes())?;
+            bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
+            w.flush()
+        })
     }
     /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
@@ -1519,6 +1529,7 @@ impl Info {
         assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
         let mut info: Info = bincode::deserialize(&data[16..]).expect("elaboration data");
         info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp).into();
+        info.inst_trie = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
         info
     }
     pub fn red(&self, n: Name) -> Red {
