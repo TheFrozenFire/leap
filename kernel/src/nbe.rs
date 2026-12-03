@@ -100,6 +100,10 @@ fn id(len: usize) -> u32 {
     }
 }
 const STUCK: u32 = u32::MAX - 1;
+/// The sum of two counts of a declaration's arguments (parameters, motives, minors, indices, fields).
+fn add_arity(a: usize, b: usize) -> usize {
+    a.checked_add(b).expect("declaration arity overflow")
+}
 /// Nesting limit of the engine's recursion; deeper inputs are declined. A
 /// level takes about 800 bytes of stack, so the limit stays well within
 /// `parse::STACK_BYTES`; real exports reach about 100,000 levels.
@@ -1630,6 +1634,7 @@ impl<'a> Engine<'a> {
     }
 
     fn fresh(&mut self, level: u32, ty: V) -> V {
+        assert!(level < u32::MAX, "binder depth overflow");
         let key = pack(level, ty.0);
         match self.s.vars.probe(key) {
             Probe::Found(v) => v,
@@ -1756,6 +1761,7 @@ impl<'a> Engine<'a> {
             Probe::Vacant(slot) => slot,
         };
         let p = self.s.envs[parent.0 as usize];
+        let len = p.len.checked_add(1).expect("environment length overflow");
         let base_id = if p.frame_start != NONE || p.len == 0 {
             parent
         } else {
@@ -1791,7 +1797,7 @@ impl<'a> Engine<'a> {
             self.s.envs.push(EnvNode {
                 parent,
                 value,
-                len: p.len + 1,
+                len,
                 subst: p.subst,
                 frame_start: start | DENSE_FRAME,
                 base: e,
@@ -1803,7 +1809,7 @@ impl<'a> Engine<'a> {
             self.s.envs.push(EnvNode {
                 parent,
                 value,
-                len: p.len + 1,
+                len,
                 subst: p.subst,
                 frame_start: NONE,
                 base: base_id,
@@ -2811,7 +2817,7 @@ impl<'a> Engine<'a> {
             && let Kind::Constructor { induct, params, fields } = self.view().decl(c)?.kind
             && induct == n
             && (i as usize) < fields
-            && self.view().spine_len(sp) as usize == params + fields
+            && self.view().spine_len(sp) as usize == add_arity(params, fields)
         {
             // A proposition's proofs all denote the same element, so a
             // constructor application in a structure that can be a proposition
@@ -3058,7 +3064,7 @@ impl<'a> Engine<'a> {
                 return Ok(Some(BigUint::from(succs)));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
-                succs += 1;
+                succs = succs.checked_add(1).expect("nat successor count overflow");
                 let pred = self.view().args(sp)[0];
                 v = self.whnf(pred)?;
                 continue;
@@ -3516,7 +3522,7 @@ impl<'a> Engine<'a> {
         if d.params.len() != self.view().levels(levels).len() {
             return Ok(None);
         }
-        let major_index = params + motives + minors + indices;
+        let major_index = add_arity(add_arity(add_arity(params, motives), minors), indices);
         if (self.view().spine_len(sp) as usize) <= major_index {
             return Ok(None);
         }
@@ -3572,7 +3578,7 @@ impl<'a> Engine<'a> {
         };
         if (string_major && ctor_params != 0)
             || fields != rule.nfields
-            || self.view().spine_len(csp) as usize != ctor_params + fields
+            || self.view().spine_len(csp) as usize != add_arity(ctor_params, fields)
         {
             return Ok(None);
         }
@@ -3748,7 +3754,7 @@ impl<'a> Engine<'a> {
             return Ok(major);
         }
         let c = self.constant(ctor, ls);
-        let mut ctor_args = SmallVec::<[V; 16]>::with_capacity(params + fields);
+        let mut ctor_args = SmallVec::<[V; 16]>::with_capacity(add_arity(params, fields));
         ctor_args.extend_from_slice(&self.view().args(sp)[..params]);
         for f in 0..fields {
             let p = self.project(major, induct, f as u32)?;
@@ -5451,7 +5457,7 @@ impl<'a> Engine<'a> {
         else {
             return Ok(false);
         };
-        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != params + fields {
+        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != add_arity(params, fields) {
             return Ok(false);
         }
         let tx = self.value_type(x)?;
@@ -5774,6 +5780,32 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A binder variable's level stays below `u32::MAX`.
+    #[test]
+    #[should_panic(expected = "binder depth overflow")]
+    fn a_binder_variable_past_the_last_level_is_refused() {
+        let environment = Environment::new();
+        let mut en = Engine::new(
+            Terms::new(),
+            None,
+            None,
+            &environment,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let ty = en.sort(0);
+        en.fresh(u32::MAX, ty);
+    }
+
+    #[test]
+    #[should_panic(expected = "declaration arity overflow")]
+    fn arities_do_not_wrap() {
+        add_arity(usize::MAX, 1);
+    }
 
     /// Local context identities never wrap onto a context whose locals the store still holds.
     #[test]
