@@ -7235,6 +7235,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: O) -> R<O> {
 
 /// Where a build module's entries of an IR extension state come from (`ImportedModule.irData?`): its exported data,
 /// its private data (a file that is not a `module`, which has no `.ir`), or its `.ir`.
+#[derive(Clone, Copy)]
 enum BuildIr { Exported, Data, Ir }
 
 /// What module `module`'s IR extension states take from its header, the same for every extension: each build module
@@ -7243,6 +7244,7 @@ pub(super) struct IrSources {
     module: Name,
     owners_revision: usize,
     build: Vec<(ModuleId, String, BuildIr)>,
+    build_map: FxHashMap<ModuleId, BuildIr>,
     ir_images: Option<FxHashSet<usize>>,
 }
 
@@ -7280,12 +7282,14 @@ fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSourc
     // Every build module the module imports, its IR alone included: a module reached through a private import of a
     // `meta import`ed module has no data in the importer's view, only the IR its header names.
     let mut build = Vec::new();
+    let mut build_map = FxHashMap::default();
     for (src, _) in imported(rt, module)?.srcs.clone() {
         let Src::Build(n) = src else { continue };
         let text = rt.elab().m.st_ref().names.display(n).to_string();
         let m = rt.host.exts.intern_module(&text);
         let is_module = rt.elab().m.module_imports(n).is_some_and(|(is_module, _)| is_module);
         let source = if !needs_ir(&text) { BuildIr::Exported } else if !is_module { BuildIr::Data } else { BuildIr::Ir };
+        build_map.insert(m, source);
         build.push((m, text, source));
     }
     // The images whose IR the module imports, and those that can have entries: theirs, and those of the data.
@@ -7293,7 +7297,7 @@ fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSourc
         let indices = module_indices(rt);
         texts.iter().filter_map(|text| indices.get(text).copied()).collect()
     });
-    let sources = std::rc::Rc::new(IrSources { module, owners_revision: rt.host.exts.owners_revision, build, ir_images });
+    let sources = std::rc::Rc::new(IrSources { module, owners_revision: rt.host.exts.owners_revision, build, build_map, ir_images });
     rt.host.exts.ir_sources = Some(sources.clone());
     Ok(sources)
 }
@@ -7423,7 +7427,7 @@ fn single_module_imported_entries<C: Core>(
         Src::Build(n) => {
             let text = rt.elab().m.st_ref().names.display(n).to_string();
             let m = rt.host.exts.intern_module(&text);
-            let ir_arr = match sources.build.iter().find(|(bm, _, _)| *bm == m).map(|(_, _, s)| s) {
+            let ir_arr = match sources.build_map.get(&m) {
                 Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
                 Some(BuildIr::Data) => Some(module_entries(rt, m, true, &name)),
                 Some(BuildIr::Ir) => module_ir_entries(rt, &text, &name),
