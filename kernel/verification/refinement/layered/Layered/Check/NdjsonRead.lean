@@ -377,7 +377,7 @@ extend. -/
 theorem IngestTablesOK.transfer {a b : parse.Input} (hT : IngestTablesOK a) (hm : MapsKeep b a)
     (hK : ArenaExtends a.env.name_keys b.env.name_keys) (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
     (hxL : ArenaExtends a.t.u.levels b.t.u.levels) : IngestTablesOK b := by
-  obtain ⟨hn, hl, hx⟩ := hm
+  obtain ⟨hn, hl, hx, -⟩ := hm
   refine ⟨?_, ?_, ?_⟩
   · rw [hn]; exact hT.1.mono fun _ h => NameOK.mono hK h
   · rw [hl]; exact hT.2.1.mono fun _ ⟨u, hc⟩ => ⟨u, hxL _ _ hc⟩

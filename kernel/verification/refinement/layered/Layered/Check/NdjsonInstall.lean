@@ -41,15 +41,14 @@ theorem MarksBelow.of_dep_for {self self' : parse.Input} {root owner_id : U32}
   · obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
     exact arenaCell_some_lt hwa hy
 
-/-- The ingest index maps of two inputs agree. -/
+/-- The ingest index maps and the open mutual block of two inputs agree. -/
 def MapsKeep (a b : parse.Input) : Prop :=
-  a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs
+  a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs ∧ a.clique = b.clique
 
 theorem MapsKeep.trans {a b c : parse.Input} (h1 : MapsKeep a b) (h2 : MapsKeep b c) : MapsKeep a c :=
-  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
+  ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, h1.2.2.1.trans h2.2.2.1, h1.2.2.2.trans h2.2.2.2⟩
 
-theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b :=
-  ⟨h.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.1⟩
+theorem InputOuterEq.maps {a b : parse.Input} (h : InputOuterEq a b) : MapsKeep a b := h.2.2.2.2.2.2.2.2.2
 
 /-- `fingerprint_of` changes only its cache. -/
 theorem fingerprint_of_frame {self self' : parse.Input} {e : U32}
@@ -60,7 +59,7 @@ theorem fingerprint_of_frame {self self' : parse.Input} {e : U32}
       self'.defer_submit = self.defer_submit ∧ self'.jobs = self.jobs ∧ MapsKeep self' self := by
   unfold declaration.identical.fingerprint_of at h
   unwind h
-  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
 
 /-- `Input::context` changes only the context and its bookkeeping. -/
 theorem views_context_frame {s s' : parse.Input} {c : alloc.sync.Arc synthetic.Context}
@@ -70,7 +69,7 @@ theorem views_context_frame {s s' : parse.Input} {c : alloc.sync.Arc synthetic.C
       s'.jobs = s.jobs ∧ MapsKeep s' s := by
   unfold parse.views.Input.context at hc
   unwind hc
-  all_goals (cases Result.ok_injective hc; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  all_goals (cases Result.ok_injective hc; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
 
 /-- Inserting a row keeps every declared constant declared. -/
 theorem declared_insert {a b : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
@@ -342,7 +341,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     unwind hs2 using [fingerprint_of_frame]
     all_goals first
       | (simp at hs2; done)
-      | (cases Result.ok_injective hs2; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+      | (cases Result.ok_injective hs2; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
       | (cases Result.ok_injective hs2; clear_steps; simp_all only [TailFrame, MapsKeep, and_true])
   obtain ⟨ht2, he2, hv2, hr2, hg2, hd2, hdf2, -, hm2⟩ := hF2
   have hmI : MapsKeep self2 inp := hm2.trans hK1.1.2.2.2.2.maps
