@@ -1971,7 +1971,11 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
         // Each call passes what leap's function takes: arguments of its parameters' IR types, all of them in a full
         // application, fewer in a partial one. Which parameters are borrowed the call does not show: that leap's are
         // stock's rests on leap's IR of the import being stock's.
-        let fits = |args: &[String], full: bool| if full { args == params.as_slice() } else { args.len() < params.len() && args == &params[..args.len()] };
+        // An argument of a scalar or aggregate type is passed as that; an object of any of the object types (`obj`,
+        // `tobj`, `tagged`, or an erased `◾`) is a pointer or boxed scalar the callee takes as `tobj` does.
+        fn class(t: &str) -> &str { if matches!(t, "obj" | "tobj" | "tagged" | "◾") { "object" } else { t } }
+        let same = |args: &[String], params: &[String]| args.iter().zip(params).all(|(a, p)| class(a) == class(p));
+        let fits = |args: &[String], full: bool| if full { args.len() == params.len() && same(args, &params) } else { args.len() < params.len() && same(args, &params) };
         if let Some((_, args, full)) = calls.iter().find(|(g, args, full)| *g == f && !fits(args, *full)) {
             return Err(format!("its compiled code applies {} to ({}){}, which leap's build of {} takes ({})",
                 names.display(f), args.join(", "), if *full { "" } else { " in part" }, names.display(definer), params.join(", ")));
@@ -1983,6 +1987,9 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
     // A body's or specialisation's name no import defines leap's compiler would call by it; a key's, which no key of
     // leap's names, matches none (`ToExpr`'s markers among them).
     let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+    // A reduced-arity or boxed form it names is taken as its compiled code's call of it is (whose interface was
+    // checked above): when its compiled code calls it too.
+    let called: FxHashSet<Name> = stock.ir_uses.iter().copied().collect();
     let (bodies, keys) = &stock.compiler_uses;
     for (&n, in_key) in bodies.iter().map(|n| (n, false)).chain(keys.iter().map(|n| (n, true))) {
         if own.contains(&n) || own_ir.contains(&n) { continue; }
@@ -1994,7 +2001,10 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, own_i
             return Err(format!("its compiler data names {}, which none of its imports defines", names.display(n)));
         };
         if !theirs.contains(&definer) { continue; }
-        let of_declaration = !super::equiv::auxiliary(names, n) && meta.env.index_of(n).is_some_and(|i| owner(meta, i) == definer);
+        let strip = |n: Name, last: &str| if names.last_str(n) == Some(last) { names.prefix(n) } else { n };
+        let decl = strip(strip(n, "_boxed"), "_redArg");
+        let of_declaration = !super::equiv::auxiliary(names, decl) && (decl == n || called.contains(&n))
+            && meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer);
         if !of_declaration {
             return Err(format!("its compiler data names {}, which leap's compiler made in {}: stock's may be another",
                 names.display(n), names.display(definer)));
