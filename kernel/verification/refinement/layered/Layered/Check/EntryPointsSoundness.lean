@@ -10726,6 +10726,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
           quotHeadSpec T₀.E η qk ls = some H ∧
           (T₀.E[.nil] ⊢ H.type ≡
             ty₀{fun i : Param dParams.val.length => ls[i.val]'(by have := i.isLt; omega)} typ)) :
+    (ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
     Nonempty (Σ' (st : DeclStreamStep (T₀.toCheckedWorld inp hE₀)
         (M1Target.toCheckedWorld ⟨g₁, K₁, T₀.ζ, T₀.E, T₀.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₀)),
       M1InputCoupled inp' ⟨g₁, K₁, T₀.ζ, T₀.E, T₀.pre, B₁, ps₁, hnodup₁, u₁, p₁⟩ ∧
@@ -10735,7 +10736,8 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
   have hAll :
       WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
         g₁ K₁ (T₁.toLogicalWorld inp' hE₀) ∧
-      M1InputCoupled inp' T₁ := by
+      M1InputCoupled inp' T₁ ∧
+      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels := by
     obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
       htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC₀
     obtain ⟨quot, mk, eq, u, v, eA, eB, e3, ck6,
@@ -10850,8 +10852,8 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
           rcases hCov n d' hr hu hp with ⟨occ, hocc⟩ | ⟨j, hj, hjn⟩
           · exact Or.inl ⟨occ, hext.resolve_mono n occ hocc⟩
           · exact Or.inr ⟨j, by rw [hjb']; exact hj, hjn⟩
-    exact ⟨hWA1, hC₁⟩
-  exact ⟨⟨⟨.refl, Category.comp_id _, fun _ => hAll.1⟩, hAll.2, .refl⟩⟩
+    exact ⟨hWA1, hC₁, hxN', hxL'⟩
+  exact ⟨⟨hAll.2.2.1, hAll.2.2.2⟩, ⟨⟨⟨.refl, Category.comp_id _, fun _ => hAll.1⟩, hAll.2.1, .refl⟩⟩⟩
 
 /-- **Compilation of every `M1EntryStep` into `EnvWF` + `DeclStreamStep` + `M1InputCoupled`
 + `ForallEnv (StepOK Entry.SetSupported)`:** calls §2 (`input_str_name_sound`, `input_num_name_sound`,
@@ -11565,10 +11567,10 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           have : ("ind").toByteArray.size = 3 := by decide
           rw [this]; scalar_tac)).mp hk
         rw [hs, hk]
-    exact ⟨hE₀, quot_member_step hE₀ hC₀ hWA₀ hroot hdk hksToS hStrEq hqd hfp hStoreAuth η rcNew
+    exact ⟨hE₀, (quot_member_step hE₀ hC₀ hWA₀ hroot hdk hksToS hStrEq hqd hfp hStoreAuth η rcNew
       (fun s' h => hqRole s' (h ▸ hks)) hrcKind hndNew occNew ty₀ htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁
       B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe hResolvesFoot hSpellings hKnown hReservedStep
-      hNatStep hHeadTy⟩
+      hNatStep hHeadTy).2⟩
   | @declareInductive inp inp' block T₀ knLive0 knLive1
       hNP hRA hbv hccr hNR hKI hKOut hSafeBlock hFresh hRust
       hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
