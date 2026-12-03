@@ -26,7 +26,7 @@ leased, open_since = {}, {}
 log = R / 'leases.log'
 for line in log.read_text().splitlines() if log.is_file() else []:
     # Each line: time, event, VM, slot (lines from before releases named their slot have no slot: skipped).
-    if len(line.split()) < 4:
+    if len(line.split()) < 4 or not line.split()[0].isdigit():
         continue
     t, event, vm, slot, *_ = line.split()
     t = float(t)
@@ -39,16 +39,17 @@ for (vm, _), begin in open_since.items():
     leased[vm] = leased.get(vm, 0) + max(0, now - max(begin, start))
 since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(start))
 table = {}
-for vm in boat('list')['sandboxes']:
-    if vm['id'] not in roles:
+# Every VM of the pool, stopped ones included (`boat list` shows the running ones).
+for vm in roles:
+    if not vm.startswith('bx_'):
         continue
-    usage = boat('usage', vm['id'], '--since', since)
-    role = roles[vm['id']]
+    usage = boat('usage', vm, '--since', since)
+    role = roles[vm]
     ran = usage['seconds'] / usage['billingMultiplier'] / 3600
     row = table.setdefault(role, [0, 0, 0, 0])
     row[0] += 1
     row[1] += ran
-    row[2] += leased.get(vm['id'], 0) / 3600
+    row[2] += leased.get(vm, 0) / 3600
     row[3] += usage['dollars']
 print(f'last {hours:g} h: per role, VMs, VM hours run, slot hours leased, share of slot hours leased, $')
 for role, (vms, ran, held, dollars) in sorted(table.items()):

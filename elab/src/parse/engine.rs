@@ -68,11 +68,11 @@ pub enum P {
     SepByNoAntiquot { p: Pid, sep: Pid, trailing: bool, one: bool },
     SymbolNoAntiquot(Rc<str>),
     NonReservedSymbolNoAntiquot(Rc<str>, bool),
-    UnicodeSymbolNoAntiquot(Rc<str>, Rc<str>),
+    UnicodeSymbolNoAntiquot(Box<(Rc<str>, Rc<str>)>),
     TokenWithAntiquot(Pid),
     /// A literal token of the kind (`numLitNoAntiquot`, `strLitNoAntiquot`, ...), with its first-token key and
     /// the description its errors expect.
-    Lit { kind: Name, key: Rc<str>, desc: Rc<str> },
+    Lit(Box<LitInfo>),
     HexnumNoAntiquot,
     IdentNoAntiquot,
     RawIdentNoAntiquot,
@@ -142,6 +142,13 @@ pub enum P {
     WithOpen(Pid, bool),
     /// `parserOfStack offset prec`: the parser the identifier `offset` below the top of the stack names.
     ParserOfStack(u32, u32),
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LitInfo {
+    pub kind: Name,
+    pub key: Rc<str>,
+    pub desc: Rc<str>,
 }
 
 /// What runs the Lean functions parsers take as arguments: predicates on characters and on syntax.
@@ -334,7 +341,7 @@ impl Kinds {
 pub struct Graph {
     pub(super) nodes: Vec<P>,
     #[serde(with = "info_cache")]
-    infos: Vec<Option<Rc<PInfo>>>,
+    infos: FxHashMap<Pid, Rc<PInfo>>,
     /// The Lean functions parsers take as arguments.
     #[serde(skip)]
     pub(super) closures: Vec<V>,
@@ -514,7 +521,6 @@ impl Graph {
             id
         } else {
             self.nodes.push(p);
-            self.infos.push(None);
             (self.nodes.len() - 1) as Pid
         }
     }
@@ -540,26 +546,26 @@ impl Graph {
             }
         } else {
             self.nodes[idx] = p;
-            self.infos[idx] = None;
+            self.infos.remove(&id);
         }
     }
     /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
     /// combinators can compute theirs again from the graph if a later parser uses them.
     pub(super) fn retain_decl_infos(&mut self) {
-        let mut keep = vec![false; self.infos.len()];
-        for &id in self.decls.values() {
-            keep[id as usize] = true;
-        }
-        for (slot, keep) in self.infos.iter_mut().zip(keep) {
-            if !keep { *slot = None; }
-        }
+        let keep: FxHashSet<Pid> = self.decls.values().copied().collect();
+        self.infos.retain(|id, _| keep.contains(id));
+        self.shrink_to_fit();
+    }
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.nodes.shrink_to_fit();
+        self.infos.shrink_to_fit();
     }
     /// The info of a parser whose info was computed.
     pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
         if !self.lane_infos.is_empty() && let Some(slot) = self.lane_infos.get(&id) {
             return slot.clone().expect("parser info computed");
         }
-        self.infos.get(id as usize).and_then(|s| s.clone()).expect("parser info computed")
+        self.infos.get(&id).cloned().expect("parser info computed")
     }
     /// The parser's info, as Lean's combinators compute it.
     pub fn info(&mut self, id: Pid) -> Rc<PInfo> {
@@ -575,18 +581,18 @@ impl Graph {
                     None => {}
                 }
             }
-            if let Some(Some(i)) = self.infos.get(id as usize) {
+            if let Some(i) = self.infos.get(&id) {
                 return i.clone();
             }
             let i = self.compute_info(id);
             self.lane_infos.insert(id, Some(i.clone()));
             return i;
         }
-        if let Some(i) = &self.infos[id as usize] {
+        if let Some(i) = self.infos.get(&id) {
             return i.clone();
         }
         let i = self.compute_info(id);
-        self.infos[id as usize] = Some(i.clone());
+        self.infos.insert(id, i.clone());
         i
     }
     fn compute_info(&mut self, id: Pid) -> Rc<PInfo> {
@@ -623,8 +629,11 @@ impl Graph {
             P::NonReservedSymbolNoAntiquot(s, include_ident) => {
                 PInfo::new(First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), Vec::new())
             }
-            P::UnicodeSymbolNoAntiquot(s, a) => PInfo::new(First::Tokens(vec![s.clone(), a.clone()]), vec![s, a]),
-            P::Lit { key, .. } => PInfo::atomic(&key),
+            P::UnicodeSymbolNoAntiquot(pair) => {
+                let (s, a) = *pair;
+                PInfo::new(First::Tokens(vec![s.clone(), a.clone()]), vec![s, a])
+            }
+            P::Lit(lit) => PInfo::atomic(&lit.key),
             P::HexnumNoAntiquot => PInfo::atomic("hexnum"),
             P::IdentNoAntiquot | P::IdentEq(_) => PInfo::atomic("ident"),
             P::FieldIdxFn => PInfo::atomic("fieldIdx"),
@@ -639,28 +648,40 @@ mod info_cache {
     use super::*;
     use serde::{Deserialize, Serialize};
 
-    pub fn serialize<S: serde::Serializer>(infos: &[Option<Rc<PInfo>>], serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(infos: &FxHashMap<Pid, Rc<PInfo>>, serializer: S) -> Result<S::Ok, S::Error> {
         let mut ids = FxHashMap::default();
         let mut values = Vec::new();
-        let slots: Vec<_> = infos.iter().map(|info| info.as_ref().map(|info| {
-            *ids.entry(Rc::as_ptr(info)).or_insert_with(|| {
+        let mut entries: Vec<(Pid, u32)> = infos.iter().map(|(&pid, info)| {
+            let id = *ids.entry(Rc::as_ptr(info)).or_insert_with(|| {
                 let id = u32::try_from(values.len()).expect("parser info index");
                 values.push(&**info);
                 id
-            })
-        })).collect();
-        (values, slots).serialize(serializer)
+            });
+            (pid, id)
+        }).collect();
+        entries.sort_unstable_by_key(|&(pid, _)| pid);
+        (values, entries).serialize(serializer)
     }
 
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Option<Rc<PInfo>>>, D::Error> {
-        let (values, slots): (Vec<Rc<PInfo>>, Vec<Option<u32>>) = Deserialize::deserialize(deserializer)?;
-        slots.into_iter().map(|slot| slot.map(|id| values.get(id as usize).cloned()
-            .ok_or_else(|| serde::de::Error::custom("parser info index out of bounds"))).transpose()).collect()
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FxHashMap<Pid, Rc<PInfo>>, D::Error> {
+        let (values, entries): (Vec<Rc<PInfo>>, Vec<(Pid, u32)>) = Deserialize::deserialize(deserializer)?;
+        let mut out = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
+        for (pid, id) in entries {
+            let info = values.get(id as usize).cloned()
+                .ok_or_else(|| serde::de::Error::custom("parser info index out of bounds"))?;
+            out.insert(pid, info);
+        }
+        Ok(out)
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn parser_node_stays_compact() {
+            assert!(std::mem::size_of::<P>() <= 24, "P grew to {} bytes", std::mem::size_of::<P>());
+        }
 
         #[test]
         fn dependency_cache_retains_named_parser_info_and_recomputes_its_children() {
@@ -673,7 +694,7 @@ mod info_cache {
             graph.retain_decl_infos();
             let bytes = bincode::serialize(&graph).unwrap();
             let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
-            assert!(restored.infos[node as usize].is_none());
+            assert!(!restored.infos.contains_key(&node));
             for info in [restored.info_cached(parser), restored.info(node)] {
                 assert_eq!(info.first, expected.first);
                 assert_eq!(info.tokens, expected.tokens);
@@ -1258,8 +1279,8 @@ impl<'a> Engine<'a> {
                 let ex: Rc<str> = format!("'{sym}'").into();
                 self.satisfy_symbol(|v| **v == *sym, vec![ex], c, s);
             }
-            P::UnicodeSymbolNoAntiquot(sym, ascii) => {
-                let (sym, ascii) = (sym.clone(), ascii.clone());
+            P::UnicodeSymbolNoAntiquot(pair) => {
+                let (sym, ascii) = (pair.0.clone(), pair.1.clone());
                 let ex: Rc<str> = format!("'{sym}', '{ascii}'").into();
                 self.satisfy_symbol(|v| **v == *sym || **v == *ascii, vec![ex], c, s);
             }
@@ -1284,7 +1305,7 @@ impl<'a> Engine<'a> {
                     self.token_antiquot(c, s);
                 }
             }
-            P::Lit { kind, desc, .. } => self.expect_token(*kind, desc, c, s),
+            P::Lit(lit) => self.expect_token(lit.kind, &lit.desc, c, s),
             P::HexnumNoAntiquot => {
                 let start = s.pos;
                 let lx = Lexer::new(self.src, &c.scope.tokens);
