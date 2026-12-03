@@ -440,3 +440,10 @@ fn a_well_founded_match_s_realized_splitter_records_its_sparse_cases_on_reducibl
         ("CompPoly", include_str!("../fixtures/sparse_splitter_wf_user.lean")),
     ]);
 }
+
+/// `unfold` of a non-recursive definition whose `eq_def` an earlier theorem's proof realized delta-expands it, as Lean's
+/// `getUnfoldEqnFor?` finds no `eq_def` on this branch.
+#[test]
+fn unfold_does_not_take_an_eq_def_another_proof_realized() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unfold_eq_def_other_branch.lean"))]);
+}
