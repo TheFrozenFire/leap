@@ -29,6 +29,8 @@ pub struct StockModule {
     pub structural: Vec<(Name, StructuralEqnInfo)>,
     /// The functions its compiled code (its IR declarations) calls, its own among them.
     pub ir_uses: Vec<Name>,
+    /// The constants and functions its compiler data names ([`compiler_uses`]), its own among them.
+    pub compiler_uses: Vec<Name>,
 }
 
 /// A count the kernel bounds: a small natural number below 2^32.
@@ -60,6 +62,14 @@ pub(crate) fn ir_uses<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, ir: Ref<'_, lean
     }
     Ok(uses)
 }
+/// The constants and functions a stock module's compiler data names, from its private part's data `d`: LeapMeta's
+/// `stockCompilerUses` (its exported LCNF bodies, which an importer's compilation inlines, and its specialisation
+/// cache, which an importer's reuses).
+pub(crate) fn compiler_uses<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_, lean::ModuleData>) -> lean_rt::interp::R<Vec<Name>> {
+    let names = lean_rt::calls::stock_compiler_uses(rt, d)?;
+    Ok(name_array(&mut rt.host, names.borrow()))
+}
+
 fn expr<C: Core>(h: &mut H<C>, e: Ref<lean::Expr>) -> Result<crate::expr::Expr, String> {
     super::handles::to_expr(h, e.erase()).map_err(|t| t.0)
 }
@@ -239,7 +249,7 @@ pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, modu
     } else {
         serde_json::json!({"module": false})
     };
-    Ok(StockModule { consts, parser, visibility, wf, structural, ir_uses: Vec::new() })
+    Ok(StockModule { consts, parser, visibility, wf, structural, ir_uses: Vec::new(), compiler_uses: Vec::new() })
 }
 
 /// `consts` in an order the kernel admits them in: each unit after the module's own constants its members mention,
