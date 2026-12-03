@@ -1226,38 +1226,40 @@ fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us
     }
     io_result(lean_throw(rt, "Leap.throwIncorrectLevels", &[name.raw() as u64, us.raw() as u64], &m.words()))
 }
-pub(super) fn is_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let x = entered_try!(rt, a[3] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[0] as O).cast() }));
-    let y = entered_try!(rt, a[3] as O, old, to_expr_here(rt, unsafe { Ref::from_raw(a[1] as O).cast() }));
-    // In the caller's environment: what its Lean code added (reducibility, instances, …) is in force.
-    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let r = match traced_meta(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
+/// `isExprDefEqAux t s` in the caller's `MetaM` (`m`), in the caller's environment: what its Lean code added
+/// (reducibility, instances, …) is in force.
+fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, t));
+    let y = entered_try!(rt, m.sref.raw(), old, to_expr_here(rt, s));
+    let env = m.csref.get_owned().borrow().env().raw();
+    let r = match traced_meta(rt, m.cctx.raw(), |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
-            leave(rt, a[3] as O, old, &[])?;
+            leave(rt, m.sref.raw(), old, &[])?;
             return Err(t);
         }
     };
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[3] as O, old, &[])?;
-            return e;
+            leave(rt, m.sref.raw(), old, &[])?;
+            return io_result(e);
         }
     };
-    leave(rt, a[3] as O, old, &[])?;
-    ok(bx(r as usize))
+    leave(rt, m.sref.raw(), old, &[])?;
+    Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(r as usize)))
 }
-pub(super) fn is_level_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
-    let x = entered_try!(rt, a[3] as O, old, to_level(&mut rt.host, unsafe { arg(a, 0) }));
-    let y = entered_try!(rt, a[3] as O, old, to_level(&mut rt.host, unsafe { arg(a, 1) }));
+/// `isLevelDefEqAux u v` in the caller's `MetaM` (`m`).
+fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Ref<'_, lean::Level>, m: MetaRefs<'_>) -> R<Obj<IoResult<Any>>> {
+    let old = m.enter(rt)?;
+    let x = entered_try!(rt, m.sref.raw(), old, to_level(&mut rt.host, u.erase()));
+    let y = entered_try!(rt, m.sref.raw(), old, to_level(&mut rt.host, v.erase()));
     let r = rt.elab().m.is_level_def_eq(x, y);
-    leave(rt, a[3] as O, old, &[])?;
+    leave(rt, m.sref.raw(), old, &[])?;
     match r {
-        Ok(equal) => ok(bx(equal as usize)),
-        Err(e) => ex_error(rt, e),
+        Ok(equal) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(equal as usize))),
+        Err(e) => io_result(ex_error(rt, e)),
     }
 }
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
@@ -3374,15 +3376,21 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     /// `isExprDefEqAux (t s)` in `MetaM`.
-    pub(super) fn is_def_eq[C: Core](rt: H<C>, t: Obj, s: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.borrow().raw(), &[t.borrow().raw() as u64, s.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], is_def_eq_in)
+    pub(super) fn is_def_eq[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsExprDefEqAux => (t, s, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+            return rt.fallback_fn((t, s, ctx, sref, cctx, csref, w));
+        }
+        is_def_eq_of(rt, t.borrow(), s.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
     }
 }
 
 lean_rt::prim! {
     /// `isLevelDefEqAux (u v)` in `MetaM`.
-    pub(super) fn is_level_def_eq[C: Core](rt: H<C>, u: Obj, v: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.borrow().raw(), &[u.borrow().raw() as u64, v.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], is_level_def_eq_in)
+    pub(super) fn is_level_def_eq[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsLevelDefEqAux => (u, v, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+            return rt.fallback_fn((u, v, ctx, sref, cctx, csref, w));
+        }
+        is_level_def_eq_of(rt, u.borrow(), v.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
     }
 }
 
