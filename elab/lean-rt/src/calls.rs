@@ -945,34 +945,58 @@ pub fn apply_parser_alias<H: Host>(rt: &mut Rt<H>, name: Obj<Name>, args: Ref<'_
     rt.call_stub(155, (name, args, field2, ))
 }
 
+/// `Leap.irSig : Lean.IR.Decl → String`
+#[inline(always)]
+pub fn ir_sig<H: Host>(rt: &mut Rt<H>, d: Ref<'_, IrDecl>) -> R<Obj<Str>> {
+    rt.call_stub(156, (d, ))
+}
+
+/// `Leap.irVia : Lean.IR.Decl → Option String`
+#[inline(always)]
+pub fn ir_via<H: Host>(rt: &mut Rt<H>, d: Obj<IrDecl>) -> R<Obj<Opt<Str>>> {
+    rt.call_stub(157, (d, ))
+}
+
+/// `Leap.irNames : Lean.ModuleData → Array Lean.Name`
+#[inline(always)]
+pub fn ir_names<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>) -> R<Obj<Array<Name>>> {
+    rt.call_stub(158, (d, ))
+}
+
+/// `Leap.irHeadsAt : Lean.ModuleData → Array Lean.Name → Array (Option (Prod String (Option String)))`
+#[inline(always)]
+pub fn ir_heads_at<H: Host>(rt: &mut Rt<H>, d: Ref<'_, ModuleData>, names: Obj<Array<Name>>) -> R<Obj<Array<Opt<Prod<Str, Opt<Str>>>>>> {
+    rt.call_stub(159, (d, names, ))
+}
+
 /// `Leap.matchEqnsOf : Array Lean.Name → Lean.Name → Lean.Meta.Match.MatcherInfo → Lean.Meta.Match.MatchEqns`
 #[inline(always)]
 pub fn match_eqns_of<H: Host>(rt: &mut Rt<H>, eqn_names: Obj<Array<Name>>, splitter_name: Obj<Name>, info: Obj<MatcherInfo>) -> R<Obj<MetaMatchMatchEqns>> {
-    rt.call_stub(156, (eqn_names, splitter_name, info, ))
+    rt.call_stub(160, (eqn_names, splitter_name, info, ))
 }
 
 /// `Leap.keyedConfigOf : UInt64 → Lean.Meta.ConfigWithKey`
 #[inline(always)]
 pub fn keyed_config_of<H: Host>(rt: &mut Rt<H>, key: u64) -> R<Obj<MetaConfigWithKey>> {
-    rt.call_stub(157, (key, ))
+    rt.call_stub(161, (key, ))
 }
 
 /// `Leap.frameOptionsOf : Lean.Options → List Lean.Name → Leap.FrameOptions`
 #[inline(always)]
 pub fn frame_options_of<H: Host>(rt: &mut Rt<H>, opts: Obj<Options>, traces: Obj<List<Name>>) -> R<Obj<Any>> {
-    rt.call_stub(158, (opts, traces, ))
+    rt.call_stub(162, (opts, traces, ))
 }
 
 /// `Lean.Compiler.getInlineAttribute? : Lean.Environment → Lean.Name → Option Lean.Compiler.InlineAttributeKind`
 #[inline(always)]
 pub fn get_inline_attribute<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<Obj<Opt<Any>>> {
-    rt.call_stub(159, (env, decl_name, ))
+    rt.call_stub(163, (env, decl_name, ))
 }
 
 /// `Leap.registerNativeLetRecs : Array (Array Leap.NativeLetRec) → Lean.Elab.Term.TermElabM Unit`
 #[inline(always)]
 pub fn register_native_let_recs<H: Host>(rt: &mut Rt<H>, blocks: Ref<'_, Array<Array<LeapNativeLetRec>>>, a: Ref<'_, TermContext>, a2: Ref<'_, StRef<TermState>>, a3: Ref<'_, MetaContext>, a4: Ref<'_, StRef<MetaState>>, a5: Ref<'_, CoreContext>, a6: Ref<'_, StRef<CoreState>>, field7: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(160, (blocks, a, a2, a3, a4, a5, a6, field7, ))
+    rt.call_stub(164, (blocks, a, a2, a3, a4, a5, a6, field7, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -1133,6 +1157,10 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Parser.parserAliasesRef", Sig { params: &[], result: <Obj<Any> as Param>::PASS }),
     ("Leap.parserAliasEntries", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Prod<Nat, Prod<Name, Prod<Opt<Name>, Prod<Opt<Nat>, Any>>>>>>>> as Param>::PASS }),
     ("Leap.applyParserAlias", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.irSig", Sig { params: &[<Ref<'static, IrDecl> as Param>::PASS], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.irVia", Sig { params: &[<Obj<IrDecl> as Param>::PASS], result: <Obj<Opt<Str>> as Param>::PASS }),
+    ("Leap.irNames", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
+    ("Leap.irHeadsAt", Sig { params: &[<Ref<'static, ModuleData> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS], result: <Obj<Array<Opt<Prod<Str, Opt<Str>>>>> as Param>::PASS }),
     ("Leap.matchEqnsOf", Sig { params: &[<Obj<Array<Name>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<MatcherInfo> as Param>::PASS], result: <Obj<MetaMatchMatchEqns> as Param>::PASS }),
     ("Leap.keyedConfigOf", Sig { params: &[<u64 as Param>::PASS], result: <Obj<MetaConfigWithKey> as Param>::PASS }),
     ("Leap.frameOptionsOf", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
