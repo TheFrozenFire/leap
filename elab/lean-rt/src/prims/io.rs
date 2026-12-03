@@ -423,10 +423,6 @@ fn os_fail(file: Option<Ref>) -> R<Obj> {
 fn user_fail(msg: &str) -> R<Obj> {
     Ok(unsafe { Obj::from_raw(io_error_msg(msg)) })
 }
-/// `0` as success, otherwise the error of `errno` about `file`.
-fn status(r: i32, file: Option<Ref>) -> R<Obj> {
-    if r == 0 { unit() } else { os_fail(file) }
-}
 
 /// `s` as a C string, or the error `mk_embedded_nul_error` gives when it has a NUL byte.
 fn c_str(s: Ref) -> Result<CString, R<Obj>> {
