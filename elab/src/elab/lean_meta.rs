@@ -3188,12 +3188,11 @@ pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Opti
     env::ir_definer(&mut meta.rt, module, f).map_err(|t| t.0)
 }
 
-/// The interface of the current module's environment's IR of function `f` ([`env::ir_head`]): LeapMeta's `irSig`, and
-/// with `via` its `irVia`; none when it has no IR of `f`.
-pub fn ir_head<C: Core>(e: &mut Elab<C>, f: crate::name::Name, via: bool) -> Result<Option<(String, Option<String>)>, String> {
-    let module = e.module;
+/// The interface of leap's compiled code of function `f` of module `definer`, from that module's own IR
+/// ([`env::ir_head`]): LeapMeta's `irSig`, and with `via` its `irVia`; none when it has no IR of `f`.
+pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::name::Name, via: bool) -> Result<Option<(String, Option<String>)>, String> {
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
-    env::ir_head(&mut meta.rt, module, f, via).map_err(|t| t.0)
+    env::ir_head(&mut meta.rt, definer, f, via).map_err(|t| t.0)
 }
 
 /// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its

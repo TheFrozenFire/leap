@@ -4165,16 +4165,23 @@ pub(crate) fn ir_definer<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name) -> R
     Ok(rt.host.exts.headers[&module.0].by_native_module.iter().find_map(|(&m, &k)| (k == p).then_some(m)))
 }
 
-/// The interface of module `module`'s environment's IR of function `f` (`IR.findInterpDecl`): LeapMeta's `irSig`, and
-/// with `via` its `irVia`; none when it has no IR of `f`.
-pub(crate) fn ir_head<C: Core>(rt: &mut Rt<H<C>>, module: Name, f: Name, via: bool) -> R<Option<(String, Option<String>)>> {
-    let env = environment(rt, module)?.into_obj();
-    let name = super::syntax::lean_name_owned(&mut rt.host, f);
-    let decl = lean_rt::calls::find_ir_decl(rt, env, name)?;
-    let Some(d) = decl.borrow().get() else { return Ok(None) };
-    let sig = lean_rt::calls::ir_sig(rt, d)?.borrow().as_str().to_owned();
-    let via = if via { lean_rt::calls::ir_via(rt, d.to_owned())?.borrow().get().map(|v| v.as_str().to_owned()) } else { None };
-    Ok(Some((sig, via)))
+/// The interface of leap's compiled code of function `f` of module `definer`, from that module's own IR (its `.ir`'s
+/// counterpart, every declaration with its body), not an importer's view of it, which of a `module` imported at the
+/// exported level holds bodiless externs: LeapMeta's `irSig`, and with `via` its `irVia`; none when it has no IR of `f`.
+/// A module of this build's has its IR among the build's; one of the dependency set, in its image.
+pub(crate) fn ir_head<C: Core>(rt: &mut Rt<H<C>>, definer: Name, f: Name, via: bool) -> R<Option<(String, Option<String>)>> {
+    let name = lean_name(&mut rt.host, f);
+    if let Some(d) = build_ir_decl(rt, name).map(State::retain) {
+        let sig = lean_rt::calls::ir_sig(rt, d.ref_handle())?.borrow().as_str().to_owned();
+        let via = if via { lean_rt::calls::ir_via(rt, d.ref_handle().to_owned())?.borrow().get().map(|v| v.as_str().to_owned()) } else { None };
+        return Ok(Some((sig, via)));
+    }
+    let text = rt.elab().m.st_ref().names.display(definer).to_string();
+    let Some(&i) = module_indices(rt).get(&text) else { return Ok(None) };
+    let root = State::retain(rt.host.im.modules()[i].ir.root);
+    let data = root.ref_handle().downcast::<lean_rt::views::ModuleData>().map_err(|e| Trap(format!("{text}'s IR: {e}")))?;
+    let head = super::stock::ir_heads_at(rt, data, &[f])?.pop().flatten();
+    Ok(head.map(|(sig, v)| (sig, if via { v } else { None })))
 }
 
 /// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no

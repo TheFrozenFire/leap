@@ -2097,7 +2097,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
     // Each call's function, and of a reduced-arity form its wrapper, with leap's head of each.
     let mut wanted: Vec<(Name, Name, Head, Option<(Name, Option<Head>)>)> = Vec::new();
     for &(definer, f) in calls {
-        let Some(head) = crate::elab::lean_meta::ir_head(&mut cx.e, f, false)? else {
+        let Some(head) = crate::elab::lean_meta::ir_head(&mut cx.e, definer, f, false)? else {
             let names = &cx.e.m.st.names;
             return Err(format!("its compiled code calls {}, of which leap's build of {} has no compiled code", names.display(f), names.display(definer)));
         };
@@ -2105,7 +2105,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
         let unboxed = if names.last_str(f) == Some("_boxed") { names.prefix(f) } else { f };
         let wrapper = (names.last_str(unboxed) == Some("_redArg")).then(|| names.prefix(unboxed));
         let wrapper = match wrapper {
-            Some(w) => Some((w, crate::elab::lean_meta::ir_head(&mut cx.e, w, true)?)),
+            Some(w) => Some((w, crate::elab::lean_meta::ir_head(&mut cx.e, definer, w, true)?)),
             None => None,
         };
         wanted.push((definer, f, head, wrapper));
