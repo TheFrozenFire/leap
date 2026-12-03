@@ -2013,6 +2013,13 @@ fn same_mask(leap: Option<&Head>, stock: Option<&Head>) -> bool {
     }
 }
 
+/// Whether a function of interface `sig` takes nothing it reads: each of its parameters `void` or irrelevant (`◾`),
+/// passed `◾` by every call, as a reduced-arity form that keeps no parameter or only the world token takes them.
+fn reads_no_argument(sig: &str) -> bool {
+    let params = sig.strip_prefix('(').and_then(|s| s.split_once(") →")).map_or("", |(p, _)| p);
+    params.split(", ").filter(|p| !p.is_empty()).all(|p| matches!(p.trim_start_matches("@& "), "void" | "◾"))
+}
+
 /// A head as messages write it.
 fn show(h: Option<&Head>) -> String {
     match h {
@@ -2023,8 +2030,8 @@ fn show(h: Option<&Head>) -> String {
 }
 
 /// That leap's build of each import `definer` compiled each function `f` of `calls` to the interface stock's build of it
-/// did ([`same_sig`]), which stock compiled the module's calls against, and of a reduced-arity form, kept the same
-/// parameters ([`same_mask`]). Stock's build of an import is its `.olean` beside its source `sources[definer]`, whose
+/// did ([`same_sig`]), which stock compiled the module's calls against, and of a reduced-arity form that reads an
+/// argument ([`reads_no_argument`]), kept the same parameters ([`same_mask`]). Stock's build of an import is its `.olean` beside its source `sources[definer]`, whose
 /// trace records the source as it is (Lake's build of the module took it as up to date with it), read once per import
 /// and lane for the functions asked of it ([`crate::elab::lean_meta::stock_ir_heads`]).
 fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, calls: &[(Name, Name)]) -> Result<(), String> {
@@ -2080,7 +2087,7 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
             return Err(format!("its compiled code calls {}, which leap's build of {} compiles to {}, stock's to {}",
                 names.display(*f), names.display(*definer), head.0, stock_of(*f).map_or("none", |h| h.0.as_str())));
         }
-        if let Some((w, leap)) = wrapper && !same_mask(leap.as_ref(), stock_of(*w)) {
+        if let Some((w, leap)) = wrapper && !reads_no_argument(&head.0) && !same_mask(leap.as_ref(), stock_of(*w)) {
             return Err(format!("its compiled code calls {}, whose declaration leap's build of {} compiles to {}, stock's to {}",
                 names.display(*f), names.display(*definer), show(leap.as_ref()), show(stock_of(*w))));
         }
@@ -2669,7 +2676,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Head, same_mask, same_sig};
+    use super::{Head, reads_no_argument, same_mask, same_sig};
 
     fn head(sig: &str, via: Option<&str>) -> Head { (sig.into(), via.map(Into::into)) }
 
@@ -2696,5 +2703,16 @@ mod tests {
         let unknown = head("(◾, @& tobj) → tobj", Some("(?)"));
         assert!(!same_mask(Some(&unknown), Some(&unknown)));
         assert!(!same_mask(None, Some(&leap)));
+    }
+
+    /// A reduced-arity form that keeps no parameter (its `void` dummy) or only the world token reads no argument, so
+    /// which parameters it keeps cannot matter; one with an object or scalar parameter does.
+    #[test]
+    fn forms_of_irrelevant_parameters_read_no_argument() {
+        assert!(reads_no_argument("(void) → obj"));
+        assert!(reads_no_argument("(◾, void) → tobj"));
+        assert!(reads_no_argument("() → tobj"));
+        assert!(!reads_no_argument("(@& tobj) → tobj"));
+        assert!(!reads_no_argument("(void, u8) → obj"));
     }
 }
