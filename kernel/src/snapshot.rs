@@ -767,17 +767,57 @@ fn encode_decl_record(name: u32, d: &Decl, pool: &mut Pools) -> [u32; 8] {
 
 fn hashes_from_base_table(old_table: &[u64], base_len: usize, total_len: usize) -> Vec<u32> {
     let mut hashes = vec![0u32; total_len];
+    let mut seen_bits = vec![0u64; base_len.div_ceil(64)];
     let mut seen = 0usize;
     for &entry in old_table {
         if entry != 0 {
             let id = (entry as u32).checked_sub(1).expect("invalid base table slot") as usize;
             assert!(id < base_len, "base table id out of range");
+            let mask = 1u64 << (id & 63);
+            assert!(seen_bits[id >> 6] & mask == 0, "duplicate base table id");
+            seen_bits[id >> 6] |= mask;
             hashes[id] = (entry >> 32) as u32;
             seen += 1;
         }
     }
     assert_eq!(seen, base_len, "incomplete base hash table");
     hashes
+}
+
+#[inline]
+fn old_hint_key(nk: u32, old_nodes: u32, node_count: u32, old_names: u32, name_count: u32) -> Option<u32> {
+    if nk < old_nodes {
+        Some(nk)
+    } else if nk >= node_count && nk < node_count + old_names {
+        Some(old_nodes + (nk - node_count))
+    } else if nk == node_count + name_count {
+        Some(old_nodes + old_names)
+    } else {
+        None
+    }
+}
+
+/// Stream the `total_keys + 1` prefix-sum offsets of `HINT_TABLE` directly to `out` in 64 KiB chunks,
+/// avoiding a multi-hundred-MiB in-memory `Vec<u32>` during restage.
+fn stream_hint_table<W: Write + Seek>(
+    out: &mut flat::Writer<W>,
+    total_keys: usize,
+    mut bucket_len: impl FnMut(u32) -> u32,
+) -> io::Result<u32> {
+    const CHUNK: usize = 16_384;
+    let mut buf = Vec::with_capacity(CHUNK);
+    let mut offset = 0u32;
+    for nk in 0..total_keys as u32 {
+        buf.push(offset);
+        if buf.len() == CHUNK {
+            out.u32s(HINT_TABLE, &buf)?;
+            buf.clear();
+        }
+        offset = offset.checked_add(bucket_len(nk)).expect("hint index exhausted");
+    }
+    buf.push(offset);
+    out.u32s(HINT_TABLE, &buf)?;
+    Ok(offset)
 }
 
 /// Write `input` as a base to `w`, from `source`, with `bootstrap` as its replay registry (empty for an export's
@@ -1016,21 +1056,10 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
                 }
             }
             new_entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
-            let mut hint_directory = Vec::with_capacity(total_keys + 1);
             let mut written_hints = 0u32;
             let mut ni = 0usize;
             for nk in 0..total_keys as u32 {
-                hint_directory.push(written_hints);
-                let old_k = if nk < old_nodes {
-                    Some(nk)
-                } else if nk >= node_count && nk < node_count + old_names {
-                    Some(old_nodes + (nk - node_count))
-                } else if nk == node_count + name_count {
-                    Some(old_nodes + old_names)
-                } else {
-                    None
-                };
-                let old_bucket = match old_k {
+                let old_bucket = match old_hint_key(nk, old_nodes, node_count, old_names, name_count) {
                     Some(ok) => {
                         let lo = old_dir[ok as usize] as usize;
                         let hi = old_dir[ok as usize + 1] as usize;
@@ -1096,8 +1125,20 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
                 ni = ni_end;
             }
             assert_eq!(ni, new_entries.len(), "a hinted node's key beyond the index");
-            hint_directory.push(written_hints);
-            out.u32s(HINT_TABLE, &hint_directory)?;
+            let mut dir_ni = 0usize;
+            let dir_total = stream_hint_table(&mut out, total_keys, |nk| {
+                let old_count = match old_hint_key(nk, old_nodes, node_count, old_names, name_count) {
+                    Some(ok) => old_dir[ok as usize + 1] - old_dir[ok as usize],
+                    None => 0,
+                };
+                let start = dir_ni;
+                while dir_ni < new_entries.len() && new_entries[dir_ni].0 == nk {
+                    dir_ni += 1;
+                }
+                old_count.checked_add((dir_ni - start) as u32).expect("hint index exhausted")
+            })?;
+            assert_eq!(dir_ni, new_entries.len(), "a hinted node's key beyond the index");
+            assert_eq!(dir_total, written_hints, "hint directory total mismatch");
         } else {
             let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
             for (_, &head) in input.t.hints.heads.entries() {
@@ -1107,15 +1148,36 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
                     next = input.t.hints.previous.get(&id).copied();
                 }
             }
-            let entries = ids.into_iter().map(|id| {
+            let mut entries: Vec<(u32, u64, u32)> = ids.into_iter().map(|id| {
                 input.t.nodes.with_uncached(id as usize, |node| {
                     let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
                     (key, crate::verified_node_eq::fingerprint(node), id)
                 })
             }).collect();
-            let (hint_directory, hints) = crate::hint_index::build(entries, total_keys);
-            out.u32s(HINTS, &hints)?;
-            out.u32s(HINT_TABLE, &hint_directory)?;
+            entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
+            const HINT_CHUNK: usize = 16_384;
+            let mut hint_buf = Vec::with_capacity(HINT_CHUNK);
+            for &(_, hash, id) in &entries {
+                hint_buf.push(hash as u32);
+                hint_buf.push(id);
+                if hint_buf.len() == HINT_CHUNK {
+                    out.u32s(HINTS, &hint_buf)?;
+                    hint_buf.clear();
+                }
+            }
+            if !hint_buf.is_empty() {
+                out.u32s(HINTS, &hint_buf)?;
+            }
+            let mut ei = 0usize;
+            let dir_total = stream_hint_table(&mut out, total_keys, |nk| {
+                let start = ei;
+                while ei < entries.len() && entries[ei].0 == nk {
+                    ei += 1;
+                }
+                (ei - start) as u32
+            })?;
+            assert_eq!(ei, entries.len(), "a hinted node's key beyond the index");
+            assert_eq!(dir_total as usize, entries.len(), "hint directory total mismatch");
         }
     }
     out.u64s(LEVEL_TABLE, &table(&level_hashes))?;
@@ -1790,7 +1852,10 @@ mod tests {
         let mut from_inc = from_image(inc_img, NonZeroUsize::MIN).unwrap();
         assert_eq!(from_inc.count, from_full.count);
         assert_eq!(from_inc.t.nodes.len(), from_full.t.nodes.len());
+        assert_eq!(from_full.t.nodes.len(), full.t.nodes.len());
         for i in 0..from_full.t.nodes.len() {
+            assert_eq!(from_full.t.nodes[i], full.t.nodes[i], "full truth node {i}");
+            assert_eq!(from_full.t.meta[i], full.t.meta[i], "full truth meta {i}");
             assert_eq!(from_inc.t.nodes[i], from_full.t.nodes[i], "node {i}");
             assert_eq!(from_inc.t.meta[i], from_full.t.meta[i], "meta {i}");
         }
@@ -1839,5 +1904,30 @@ mod tests {
         bad_meta[0] = META_ESC_BIT | (u32::MAX & !META_ESC_BIT);
         image.sections[META - 1] = Data::U32(Arc::new(bad_meta));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_meta(&image, 0))).is_err());
+    }
+
+    #[test]
+    fn image_load_rejects_inconsistent_escape_counts_and_rewind_encodes_cleanly() {
+        // Negative Image::load count check: corrupt NODES_ESC count above NODES count.
+        let mut bytes = encode(&fixture(), b"reg", (1, 2), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        // Header layout: 8B magic + 4B version + 32B hash + 6*8B metadata = 92B, then 17 * 32B section entries.
+        // Section 2 (NODES_ESC) entry starts at 92 + 32 = 124; its `n` field is at offset +16 = 140.
+        let bad_n = (u32::MAX as u64).to_le_bytes();
+        bytes[140..148].copy_from_slice(&bad_n);
+        assert!(Image::load(flat::owned(&bytes), (1, 2)).is_err());
+
+        // Rewind-then-encode on an image-backed input preserves exact prefix and remaining suffix.
+        let mut inc = image_backed();
+        let base_nodes = inc.t.nodes.len();
+        let kept = inc.t.mk_sort(0);
+        let mark = inc.t.begin();
+        let _discarded = inc.t.mk_bvar(7);
+        inc.t.rollback(mark);
+        inc.t.freeze();
+        assert_eq!(inc.t.nodes.len(), base_nodes + 1);
+        let roundtripped = from_image(encoded(&inc), NonZeroUsize::MIN).unwrap();
+        assert_eq!(roundtripped.t.nodes.len(), base_nodes + 1);
+        assert_eq!(roundtripped.t.nodes[kept as usize], inc.t.nodes[kept as usize]);
+        assert_eq!(roundtripped.t.meta[kept as usize], inc.t.meta[kept as usize]);
     }
 }
