@@ -122,8 +122,7 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
   · simp only [Bool.false_eq_true, ↓reduceIte] at hi
     obtain ⟨sp, _, hi⟩ := bind_eq_ok hi
     split at hi
-    · obtain ⟨i, _, hi⟩ := bind_eq_ok hi
-      obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
+    · obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
       exact env_put_rows h hpu rfl rfl rfl rfl rfl
     · obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi

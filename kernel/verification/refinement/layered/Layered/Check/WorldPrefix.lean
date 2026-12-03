@@ -123,6 +123,7 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
   srcLevels := ⟨hlw.mem, fun _ _ h => engineWorld_level.mpr (LvlEval.mono hxL h),
     fun _ _ hlt h => LvlEval.of_extends hxL hlw (engineWorld_level.mp h) hlt⟩
   node vw e n hvw hn := hxN _ _ (engineWorld_node hok.terms.nodesWF hnb vw e n hvw hn)
+  nodeBound := hwF.nodeBound
   decl vw n d hvw hd := by
     rw [view_eq hvw] at hd
     exact hwF.decl (engineView F) n d rfl (by rw [view_decl_env (show (engineView F).env = (engineView M).env from henv)]; exact hd)
