@@ -454,11 +454,11 @@ private theorem avoids_lam_body' {W : World} {e d b : Std.U32} {i : Nat}
     (hnd : W.node e = some (.Lam d b)) (h : Avoids W e i) : Avoids W b (i + 1) := by
   cases h with | lam h1 _ hb => rw [hnd] at h1; cases h1; exact hb | _ => simp_all
 
-private theorem avoids_pi_dom' {W : World} {e d b : Std.U32} {i : Nat}
+theorem avoids_pi_dom' {W : World} {e d b : Std.U32} {i : Nat}
     (hnd : W.node e = some (.Pi d b)) (h : Avoids W e i) : Avoids W d i := by
   cases h with | pi h1 hd _ => rw [hnd] at h1; cases h1; exact hd | _ => simp_all
 
-private theorem avoids_pi_body' {W : World} {e d b : Std.U32} {i : Nat}
+theorem avoids_pi_body' {W : World} {e d b : Std.U32} {i : Nat}
     (hnd : W.node e = some (.Pi d b)) (h : Avoids W e i) : Avoids W b (i + 1) := by
   cases h with | pi h1 _ hb => rw [hnd] at h1; cases h1; exact hb | _ => simp_all
 
@@ -474,7 +474,7 @@ private theorem avoids_let_body' {W : World} {e t v b : Std.U32} {i : Nat}
     (hnd : W.node e = some (.Let t v b)) (h : Avoids W e i) : Avoids W b (i + 1) := by
   cases h with | letE h1 _ _ hb => rw [hnd] at h1; cases h1; exact hb | _ => simp_all
 
-private theorem cEnvRepOn_of_agree_restricts {W : World} {L : LogicalWorld} {n k : Nat}
+theorem cEnvRepOn_of_agree_restricts {W : World} {L : LogicalWorld} {n k : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {σ σ' : CEnv} {e : Std.U32} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}

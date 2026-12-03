@@ -1,4 +1,4 @@
-import Layered.Check.InductiveSoundness
+import Layered.Check.InductiveBridge
 
 /-!
 # Reading Π Telescopes Under Rigid Binders
@@ -115,5 +115,106 @@ theorem rigidBinder_skip {W : World} {L : LogicalWorld} {σ : CEnv} {k n len : N
     exact hsubEq w
 
 #print axioms rigidBinder_skip
+
+/-- The names of a masked environment avoid the mask. -/
+theorem cEnvNames_maskEnv_clean {W : World} {S : U32 → Bool} {F : Nat → Prop} {c : U32} :
+    ∀ {σ : CEnv}, CEnvNames W.node (maskEnv W S F σ) c → S c = false
+  | .mk s cs, h => by
+    have key : ∀ (cs : List (Option CVal)) a, some a ∈ maskCells W S F cs →
+        ∃ b, CleanVal W S F b ∧ a = maskVal W S F b := by
+      intro cs
+      induction cs with
+      | nil => intro a h; simp [maskCells] at h
+      | cons o cs ih =>
+        intro a h
+        cases o with
+        | none =>
+          simp only [maskCells, List.mem_cons] at h
+          rcases h with h | h
+          · cases h
+          · exact ih a h
+        | some b =>
+          simp only [maskCells, List.mem_cons] at h
+          rcases h with h | h
+          · split at h
+            · rename_i hb
+              cases h
+              exact ⟨b, @of_decide_eq_true _ (Classical.propDecidable _) hb, rfl⟩
+            · cases h
+          · exact ih a h
+    cases h with
+    | cell hmem hnm =>
+      obtain ⟨b, hb, rfl⟩ := key cs _ hmem
+      exact cValNames_maskVal_clean hb hnm
+
+/-- One kept Π binder of an inference in the world `W`: its domain's certificates strengthen into the world
+`W₀` with `S` masked, the domain reads in the frame, and the frame extends by it for the body, whose inference
+the peel exposes. -/
+theorem rigidPi_keep {W₀ W : World} {S : U32 → Bool} {F : Nat → Prop} {g : GenContextC} {Δ Δ₀ : Ctx}
+    (hSub : WorldSubClosed W₀ W S) (hKnown : KnownClean W₀ S) (hLocSub : LocalsSubClosed W₀ S F Δ₀ Δ)
+    (hkm : GenKnownMatch W₀ g) (hu : Δ₀.unsafe_ = false) (L : LogicalWorld)
+    (hL : WorldAgreesC W₀ g (fun c => S c = false) L) (hLps : L.ps = Δ₀.params) (hLu : L.unsafe_ = false)
+    (hCtx : ∀ c, CCtxNames W₀.node Δ₀ c → S c = false)
+    {σ : CEnv} {e dom body : U32} {τ : CVal}
+    (hInf : Derives W Δ (.infer .full σ e τ)) (hnd : W.node e = some (.Pi dom body))
+    (hdomC : CleanTerm W₀ S F dom) (hσC : CleanEnvFor W₀ S F dom σ)
+    {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len))
+    (sub : Subst L.ζ L.ps.length len n)
+    (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsubEq : SubstEquiv L.E Γ sub Ξ.letSubst)
+    (hloc : LocalsOK W₀ L Γ ρ Δ₀.locals) (hσid : σ.noSubst = true) (hfm : FreeMapAgrees ρ.loc φ sub)
+    (hσRep : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub
+      (fun i => ¬ Avoids W₀ e i)) :
+    ∃ (σ' : CEnv) (k : Nat) (d bt : CVal) (u₁ u₂ : Lvl) (d' : Expr L.ζ L.ps.length len)
+      (D' : Expr L.ζ L.ps.length n) (lv₁ : Level L.ps.length) (ρ' : VarMap L.ζ L.ps.length (n + 1)),
+      Agree W e σ' σ ∧ σ'.Restricts σ ∧ CleanVal W₀ S F d ∧
+      Derives W Δ (.infer .full (σ'.push (.rigidVar k d)) body bt) ∧ Derives W Δ (.whnf bt (.sort u₂)) ∧
+      τ = .sort (u₁.imax u₂) ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ dom d' ∧
+      ExprProjTeleOK L.E L.B L.nodes dom d' ∧ LvlDenotes L.ps u₁ lv₁ ∧
+      (L.E[Γ] ⊢ d'.subst sub : .sort lv₁) ∧ (L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort lv₁) ∧
+      (∀ d₂ : Expr L.ζ L.ps.length len, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ dom d₂ →
+        L.E[Γ] ⊢ d'.subst sub ≡ d₂.subst sub : .sort lv₁) ∧
+      (L.E[Γ.snoc D'] ⊢ ok) ∧ CtxEquiv L.E (Ξ.snocVar d').toCtx (Γ.snoc D') ∧
+      SubstEquiv L.E (Γ.snoc D') sub.lift (Ξ.snocVar d').letSubst ∧
+      LocalsOK W₀ L (Γ.snoc D') ρ' Δ₀.locals ∧ FreeMapAgrees ρ'.loc (liftFree φ) sub.lift ∧
+      CEnvRepOn W₀ L (Γ.snoc D') ρ' (maskEnv W₀ S F (σ'.push (.rigidVar k d))) L.ps L.hnodup (len + 1)
+        Level.param sub.lift (fun i => ¬ Avoids W₀ body i) := by
+  obtain ⟨σ', dt, u₁, d, k, bt, u₂, hag, hres, hDomInf, hDtWh, hEvD, hσ'B, hdB, hBodyInf, hBtWh, hτ⟩ :=
+    derives_inferFull_pi_inv hInf hnd
+  have hσ'C : CleanEnvFor W₀ S F dom σ' := cleanEnvFor_restricts hres hσC
+  obtain ⟨cdt, hDomInf₀⟩ := derives_strengthen_stage1 hSub hKnown hDomInf hLocSub ⟨hσ'C, hdomC⟩
+  obtain ⟨_, hDtWh₀⟩ := derives_strengthen_stage1 hSub hKnown hDtWh hLocSub cdt
+  obtain ⟨cd, hEvD₀⟩ := derives_strengthen_stage1 hSub hKnown hEvD hLocSub ⟨hσ'C, hdomC⟩
+  have hnd₀ : W₀.node e = some (.Pi dom body) := by rw [hSub.node_eq]; exact hnd
+  have hσ'Rep : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ') L.ps L.hnodup len Level.param sub
+      (fun i => ¬ Avoids W₀ e i) :=
+    cEnvRepOn_of_agree_restricts (maskEnv_agree hSub.node_eq hag) (maskEnv_restricts hres) hσRep
+  have hσ'D : CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ') L.ps L.hnodup len Level.param sub
+      (fun i => ¬ Avoids W₀ dom i) := hσ'Rep.mono (fun _ hi hav => hi (avoids_pi_dom' hnd₀ hav))
+  let ρr := ρ.restrictRigid k
+  have hσ'Dr : CEnvRepOn W₀ L Γ ρr (maskEnv W₀ S F σ') L.ps L.hnodup len Level.param sub
+      (fun i => ¬ Avoids W₀ dom i) :=
+    cEnvRepOn_frame (ρ₁ := ρ) (ρ₂ := ρr) ((mask_below).2.2 hσ'B) rfl (restrictRigid_agree ρ.rigid k) hσ'D
+  have hNames : ∀ c, CEnvNames W₀.node (maskEnv W₀ S F σ') c ∨ CTermNames W₀.node dom c → S c = false :=
+    fun c hc => hc.elim cEnvNames_maskEnv_clean (hdomC.1 c)
+  have hLI : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀
+      (.infer .full (maskEnv W₀ S F σ') dom (maskVal W₀ S F dt))) L :=
+    hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => hNames c h)
+  have hLW : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.whnf (maskVal W₀ S F dt) (.sort u₁))) L :=
+    hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => cValNames_maskVal_clean cdt h)
+  have hLE : WorldAgreesC W₀ g (Form.inputNames W₀ Δ₀ (.eval (maskEnv W₀ S F σ') dom (maskVal W₀ S F d))) L :=
+    hL.of_sub fun c hc => hc.elim (hCtx c) (fun h => hNames c h)
+  obtain ⟨d', D', lv₁, hdDen, hdpt, hlv₁, hdTy, hDEq, _, hdAlt, hΓD', hctx', hsubEq', _, hloc', hfm', hpush⟩ :=
+    rigidBinder_step hkm hDomInf₀ hDtWh₀ hEvD₀ ((mask_below).1 hdB) hu L hLI hLW hLE hLps hLu Γ ρr Ξ φ sub
+      hΓ hctx hsubEq RigidDomBelow.restrict (hloc.restrictRigid (k := k)) ((mask_below).2.2 hσ'B)
+      (by rw [maskEnv_noSubst]; simp only [CEnv.noSubst, hres.1]; exact hσid) hfm hσ'Dr
+  refine ⟨σ', k, d, bt, u₁, u₂, d', D', lv₁, _, hag, hres, cd, hBodyInf, hBtWh, hτ, hdDen, hdpt, hlv₁, hdTy, hDEq,
+    hdAlt, hΓD', hctx', hsubEq', hloc', hfm', ?_⟩
+  rw [maskEnv_push_clean (a := .rigidVar _ _) ⟨cd, trivial⟩]
+  exact hpush _ (cEnvRepOn_frame (ρ₁ := ρ) (ρ₂ := ρr) ((mask_below).2.2 hσ'B) rfl (restrictRigid_agree ρ.rigid k)
+    (hσ'Rep.mono (fun _ hi hav => hi (avoids_pi_body' hnd₀ hav))))
+
+#print axioms rigidPi_keep
 
 end Layered.Check
