@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn lazy_axiom_cache_handles_sibling_reuse_and_lane_isolation() {
-        let mut st = Store::default();
+        let mut st = Store::empty();
         let a_mod = st.names.of("ModA");
         let b_mod = st.names.of("ModB");
         let foo = st.names.of("foo");
