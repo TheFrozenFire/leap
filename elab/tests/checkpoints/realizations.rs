@@ -404,3 +404,10 @@ fn a_private_proof_s_realized_splitter_records_its_sparse_cases_on_reducible() {
 fn lean_code_s_aux_lemmas_are_local_to_each_theorem_body() {
     check_project(&[("CompPoly", include_str!("../fixtures/aux_lemma_branch_local.lean"))]);
 }
+
+/// A realization sees the realization contexts of the constants enabled before its own: the unfolding equation of the
+/// first function of a mutual block cannot realize the second's `congr_simp`, which stock then realizes nowhere here.
+#[test]
+fn a_realization_sees_only_the_contexts_enabled_before_its_constant() {
+    check_project(&[("CompPoly", include_str!("../fixtures/realization_context_order.lean"))]);
+}
