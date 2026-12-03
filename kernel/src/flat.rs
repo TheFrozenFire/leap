@@ -7,24 +7,26 @@ use std::{
 };
 
 pub const NODES: usize = 1;
-pub const META: usize = 2;
-pub const LEVELS: usize = 3;
-pub const NAMES: usize = 4;
-pub const DECLS: usize = 5;
-pub const WORDS: usize = 6;
-pub const BYTES: usize = 7;
-pub const HINTS: usize = 8;
-pub const HINT_TABLE: usize = 9;
-pub const LEVEL_TABLE: usize = 10;
-pub const NAME_TABLE: usize = 11;
-pub const DISPLAY_TABLE: usize = 12;
-pub const DECL_INDEX: usize = 13;
-pub const FREE_NAMES: usize = 14;
-pub const BOOTSTRAP: usize = 15;
-const SECTIONS: usize = 15;
-const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1];
+pub const NODES_ESC: usize = 2;
+pub const META: usize = 3;
+pub const META_ESC: usize = 4;
+pub const LEVELS: usize = 5;
+pub const NAMES: usize = 6;
+pub const DECLS: usize = 7;
+pub const WORDS: usize = 8;
+pub const BYTES: usize = 9;
+pub const HINTS: usize = 10;
+pub const HINT_TABLE: usize = 11;
+pub const LEVEL_TABLE: usize = 12;
+pub const NAME_TABLE: usize = 13;
+pub const DISPLAY_TABLE: usize = 14;
+pub const DECL_INDEX: usize = 15;
+pub const FREE_NAMES: usize = 16;
+pub const BOOTSTRAP: usize = 17;
+const SECTIONS: usize = 17;
+const WIDTHS: [u64; SECTIONS] = [12, 12, 4, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 8;
+const VERSION: u64 = 9;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 
@@ -93,6 +95,9 @@ impl Image {
     }
     pub(crate) fn section(&self, id: usize) -> Data {
         self.sections[id - 1].clone()
+    }
+    pub(crate) fn section_bytes(&self, id: usize) -> &[u8] {
+        self.sections[id - 1].bytes()
     }
     /// A hash table section as the owned vector the storage maps index.
     pub fn table(&self, id: usize) -> Arc<Vec<u64>> {
@@ -184,6 +189,9 @@ impl Image {
         }
         if end != file_len
             || counts[NODES - 1] != counts[META - 1]
+            || counts[NODES_ESC - 1] > counts[NODES - 1]
+            || counts[META_ESC - 1] > counts[META - 1]
+            || counts[META_ESC - 1] >= (1 << 31)
             || counts[DECL_INDEX - 1] != counts[NAMES - 1]
             || counts[LEVELS - 1] == 0
             || counts[NAMES - 1] == 0
