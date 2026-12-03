@@ -201,7 +201,108 @@ theorem binderLocal_masked {W : World} {g : GenContextC} {T : LocalTable} {Δ : 
     repC_of_maskVal hnd l.ty hCleanOut (repC_node_congr (W₁ := maskWorld W S) (W₂ := W) rfl hRepMask),
     hEq.trans (TypeEq.ofDefEq hEq')⟩
 
+/-- One ordinary constructor field in the walk over a constructor's telescope: its `FieldCert` gives the
+field's type in the current frame `Γ`, and the field's fresh local `xi` extends the frame by that type. -/
+theorem ordinaryField_step {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} {a : U32} {ul : Lvl}
+    {nodes : Nat → Option expr_ast.Node}
+    (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
+    (hStr : StringKnownClean W S) (hkm : GenKnownMatch W g) (huns : Δ.unsafe_ = false)
+    (L : LogicalWorld) (hL : WorldAgreesC (maskWorld W S) g (fun c => S c = false) L)
+    (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false)
+    (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
+    (hnd : ∀ u : U32, W.node u = nodes u.val) (hLnd : L.nodes = nodes)
+    {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (φ : U32 → Option (Var n))
+    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow ρ.rigid 0)
+    (hPart : LocalsPartialOK W L Γ ρ (T Δ.context))
+    (hFree : FreeMapAgrees ρ.loc φ Subst.id)
+    (hCleanT : ∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
+      CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+      (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ.loc idx).isSome) eVal))
+    (hClean : CleanTerm W S (fun idx => (ρ.loc idx).isSome) a)
+    (hav : ∀ i, Avoids W a i)
+    (hfc : FieldCert W T Δ a ul)
+    {ra q2 : RawTerm} {unary binary : List (Option U32)} (hGad : GadgetsSound L unary binary)
+    (hra : RawTermDenotes nodes a ra) (hUn : Unannotates unary binary ra q2)
+    {xi : U32} (hφfresh : φ xi = none)
+    (hLoc : ∀ lid l, T Δ.context lid = some l → l.index = xi.val →
+      l.ty.Below 0 ∧ l.value = none ∧ ∃ tyExpr, RawTermDenotes nodes tyExpr q2 ∧
+        Replays W T Δ (.eval CEnv.empty tyExpr l.ty)) :
+    ∃ (u : Lvl) (lv : Level L.ps.length) (A : Expr L.ζ L.ps.length n),
+      (ul = Lvl.zero ∨ ∀ ν, u ν ≤ ul ν) ∧ LvlDenotes L.ps u lv ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ a A ∧
+      ExprProjTeleOK L.E L.B L.nodes a A ∧
+      (L.E[Γ] ⊢ A : .sort lv) ∧
+      (∀ a₂ : Expr L.ζ L.ps.length n,
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ a a₂ →
+        L.E[Γ] ⊢ A ≡ a₂ : .sort lv) ∧
+      (L.E[Γ.snoc A] ⊢ ok) ∧
+      RigidDomBelow (ρ.wk.extendLoc xi.val (.var (Fin.last n))).rigid 0 ∧
+      LocalsPartialOK W L (Γ.snoc A) (ρ.wk.extendLoc xi.val (.var (Fin.last n))) (T Δ.context) ∧
+      FreeMapAgrees (ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc (extendFree φ xi) Subst.id ∧
+      (∀ lid l, T Δ.context lid = some l → ((ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc l.index).isSome →
+        CleanVal W S (fun idx => ((ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc idx).isSome) l.ty ∧
+        (∀ eVal, l.value = some eVal →
+          CleanTerm W S (fun idx => ((ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc idx).isSome) eVal)) ∧
+      (∀ idx, ((ρ.wk.extendLoc xi.val (.var (Fin.last n))).loc idx).isSome ↔
+        (ρ.loc idx).isSome ∨ idx = xi.val) := by
+  obtain ⟨u, lv, A, hb, hlv, hD, hP, hTy, huniq⟩ :=
+    fieldCert_sound S hSubW hKn hkm huns L hL hLps hLu 0 Γ ρ φ hΓ hβ hPart hFree hCleanT hClean hav hfc
+  have hΓA : L.E[Γ.snoc A] ⊢ ok := hΓ.snoc ⟨lv, hTy⟩
+  have hρFresh : ρ.loc xi.val = none := by
+    cases hloc : ρ.loc xi.val with
+    | none => rfl
+    | some e0 =>
+      obtain ⟨v0, hv0, _⟩ := hFree.2 xi e0 hloc
+      rw [hφfresh] at hv0; cases hv0
+  let ρ1 := ρ.wk.extendLoc xi.val (.var (Fin.last n))
+  have hF1_iff : ∀ idx : Nat, (ρ1.loc idx).isSome ↔ (ρ.loc idx).isSome ∨ idx = xi.val := by
+    intro idx
+    by_cases hix : idx = xi.val
+    · subst hix; simp [ρ1, VarMap.extendLoc]
+    · simp [ρ1, VarMap.extendLoc, VarMap.wk, hix]
+  have hF_sub_F1 : ∀ idx : Nat, (ρ.loc idx).isSome → (ρ1.loc idx).isSome :=
+    fun idx hi => (hF1_iff idx).mpr (.inl hi)
+  have hmonoLoc : ∀ j e0, ρ.wk.loc j = some e0 → ρ1.loc j = some e0 := by
+    intro j e0 hj
+    by_cases hjx : j = xi.val
+    · subst hjx; simp [VarMap.wk, hρFresh] at hj
+    · simp [ρ1, VarMap.extendLoc, hjx, hj]
+  have hBind : ∀ lid l, T Δ.context lid = some l → l.index = xi.val →
+      l.ty.Below 0 ∧ l.value = none ∧ CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
+      ∃ T_slot, RepC W L Γ ρ l.ty T_slot ∧ (L.E[Γ] ⊢ A ≡ T_slot typ) := by
+    intro lid l hl hidx
+    obtain ⟨hb0, hvalNone, tyExpr, htyRaw, hEval⟩ := hLoc lid l hl hidx
+    obtain ⟨A_slot, hDenSlot, hPtSlot, hEqSlot⟩ :=
+      unannotates_defeq hGad hΓ (sub := Subst.id) hUn (by rw [hLnd]; exact hra) (by rw [hLnd]; exact htyRaw)
+        hD hP (by simpa [Expr.subst_id] using hTy)
+    have hEqSlot' : L.E[Γ] ⊢ A ≡ A_slot : .sort lv := by simpa [Expr.subst_id] using hEqSlot
+    have hmbRa : ra.maxBound ≤ 0 := maxBound_le_of_avoids hnd hra (fun i _ => hav i)
+    have hmbQ : q2.maxBound ≤ 0 := Nat.le_trans (unannotates_maxBound_le hUn) hmbRa
+    have havTy : ∀ i, Avoids W tyExpr i := fun i => avoids_of_maxBound hnd htyRaw hmbQ (Nat.zero_le i)
+    obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
+      binderLocal_masked S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
+        hEval hL hRes havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
+    exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
+  have hPart1 : LocalsPartialOK W L (Γ.snoc A) ρ1 (T Δ.context) := by
+    refine LocalsPartialOK.snocVar hΓA hρFresh hPart fun lid l hl hidx => ?_
+    obtain ⟨hb0, hvalNone, _, T_slot, hRep, hEqSlot⟩ := hBind lid l hl hidx
+    refine ⟨hb0, hvalNone, T_slot.wk, ?_, typeEq_wk A hEqSlot⟩
+    exact Sound.repC_mono_loc (ρ₁ := ρ.wk) (ρ₂ := ρ1) rfl hmonoLoc (Sound.repC_wk L Γ A ρ l.ty T_slot hRep)
+  have hCleanT1 : ∀ lid l, T Δ.context lid = some l → (ρ1.loc l.index).isSome →
+      CleanVal W S (fun idx => (ρ1.loc idx).isSome) l.ty ∧
+      (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ1.loc idx).isSome) eVal) := by
+    intro lid l hl hact
+    rcases (hF1_iff l.index).mp hact with hold | hnew
+    · obtain ⟨hcTy, hcVal⟩ := hCleanT lid l hl hold
+      exact ⟨cleanVal_mono_free hF_sub_F1 hcTy, fun eVal hv => (hcVal eVal hv).mono_free hF_sub_F1⟩
+    · obtain ⟨_, hvalNone, hcTy, _⟩ := hBind lid l hl hnew
+      exact ⟨cleanVal_mono_free hF_sub_F1 hcTy, fun _ hv => by rw [hvalNone] at hv; cases hv⟩
+  exact ⟨u, lv, A, hb, hlv, hD, hP, hTy, huniq, hΓA, rigidDomBelow_snocVar hβ xi.val, hPart1,
+    freeMapAgrees_snocVar hFree hφfresh, hCleanT1, hF1_iff⟩
+
 #print axioms repC_node_congr
+#print axioms ordinaryField_step
 #print axioms binderLocal_masked
 #print axioms fieldCert_sound
 

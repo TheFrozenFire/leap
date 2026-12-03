@@ -3154,7 +3154,7 @@ def TelePrefixesMatch {W : World} {T : LocalTable} {Δ : Ctx}
         ExprProjTeleOK L.E L.B L.nodes (xs[p - n]'(by omega)).2
           (Metalean.Ctx.entry (Γ ++ Δ_out) (Nat.zero_le p) hlt))
 
-private theorem typeEq_wk {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+theorem typeEq_wk {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ : Metalean.Ctx ζ ℓ 0 n} (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n}
     (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
     E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
