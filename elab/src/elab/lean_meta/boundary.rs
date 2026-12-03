@@ -1509,9 +1509,6 @@ pub(super) const MAX_BVAR_RANGE: u32 = (1 << 20) - 1;
 pub(super) fn objs(arr: O) -> Vec<O> {
     (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
 }
-fn nat<T: TryFrom<u64>>(o: O) -> R<T> {
-    super::nat(o, "index out of range")
-}
 /// The Lean value of store term `e`.
 pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
     // SAFETY: `handles::expr` gives an `Expr`.
@@ -2173,7 +2170,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(s_ref));
     let outer_view = super::enter_caller(rt, s_ref);
-    let r = forwarded_command(rt, &a, &stx, entry);
+    let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
@@ -2222,22 +2219,23 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
 /// The command `stx` elaborated for the Lean caller of `elab_command` (its arguments `a`), in the namespace and
 /// visibility of the caller's innermost scope: its kernel diagnostic, if the kernel refused a declaration.
 /// Its info trees and parser entries are the caller's.
-fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx, entry: CommandEntry) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
-    let s_ref = a[2] as O;
+fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, stx: &crate::parse::stx::Stx, entry: CommandEntry) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
+    let s_ref = csref.raw();
     super::take_up_before_native(rt, s_ref)?;
-    let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
+    let state = csref.get_owned();
+    let env = state.borrow().env().raw();
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
     // the command's epochs descend from that environment's, so that none of them brings it back.
-    super::env::select_constants_epoch(rt, unsafe { ctor_get(state.0, 0) });
-    super::layers::select_environment(rt, unsafe { ctor_get(state.0, 0) }, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
+    super::env::select_constants_epoch(rt, env);
+    super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
     let outer_options = super::env::State(super::options::caller(rt)?.into_raw());
-    if let Err(e) = super::scopes::set_native(rt, unsafe { Ref::from_raw(ctor_get(state.0, 2)).cast() })? {
+    if let Err(e) = super::scopes::set_native(rt, state.borrow().scopes())? {
         return Ok(Err(e));
     }
-    let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O);
+    let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.borrow().raw() as u64])? as O);
     let consts0 = rt.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.elab().effects.parser.len();
@@ -2249,16 +2247,16 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // The command's records are in a layer of its own, in the caller's environment once it returns.
     let layer = super::layers::enter(rt);
     let r = super::env::with_forwarded_declarations(rt, consts0, |rt| {
-        super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
-            super::env::with_forwarded_extensions(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
+        super::overlay::with(rt, env, |rt| {
+            super::env::with_forwarded_extensions(rt, env, |rt| {
                 super::options::with_native_from(rt, outer_options, opts, |rt| {
                     let el = rt.elab();
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
                     let exporting = el.exporting();
-                    let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(unsafe { ctor_get(state.0, 0) }));
+                    let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(env));
                     // The forwarded command publishes its own namespaces to the caller's environment.
                     let mut outer_namespaces = std::mem::take(&mut el.new_namespaces);
-                    let r = elaborate_forwarded(rt, a, stx, entry).map_err(crate::meta::Ex::trap);
+                    let r = elaborate_forwarded(rt, cctx, csref, stx, entry).map_err(crate::meta::Ex::trap);
                     let el = rt.elab();
                     outer_namespaces.append(&mut el.new_namespaces);
                     el.new_namespaces = outer_namespaces;
@@ -2317,7 +2315,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         // Lean's parser attribute hooks (the formatter's and parenthesizer's compilers) run MetaM code from an empty
         // metavariable context: it extends a base of its own, as in the frame of a Lean command the engine runs.
         drop(super::state::record_base(rt)?);
-        let out = rt.call_borrowing(f, &[arr as u64, a[0], a[1], a[2], bx(0) as u64]);
+        let out = rt.call_borrowing(f, &[arr as u64, syntax.raw() as u64, cctx.raw() as u64, s_ref as u64, bx(0) as u64]);
         super::state::restore_base(rt);
         rt.host.sync.clear();
         dec(arr);
@@ -2332,27 +2330,26 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 }
 
 fn elaborate_forwarded<C: Core>(
-    rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx, entry: CommandEntry,
+    rt: &mut Rt<H<C>>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, stx: &crate::parse::stx::Stx, entry: CommandEntry,
 ) -> R<crate::meta::R<()>> {
     match entry {
         CommandEntry::Command => Ok(rt.elab().elab_nested_command(stx)),
         CommandEntry::Declaration => {
-            let f = super::fun(rt, "Leap.commandDeclarationContext");
-            let context = super::env::State(rt.call_borrowing(f, &[a[1]])? as O);
-            let reference = super::syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(context.0, 0)) })?;
-            let state = a[2] as O;
-            let reader = unsafe { ctor_get(context.0, 1) };
-            let scope: u64 = nat(unsafe { ctor_get(reader, 0) })?;
-            let current: u64 = nat(unsafe { ctor_get(reader, 1) })?;
-            let limit: u64 = nat(unsafe { ctor_get(*cell_val(state), 5) })?;
+            let small = |n: Ref<'_, Nat>| n.small().map_or_else(|| trap("index out of range"), |v| Ok(v as u64));
+            let context = lean_rt::calls::command_declaration_context(rt, cctx)?;
+            let reference = super::syntax::of_lean(&mut rt.host, context.borrow().fst().erase())?;
+            let state = csref.raw();
+            let reader = context.borrow().snd();
+            let scope = small(reader.fst())?;
+            let current = small(reader.snd())?;
+            let limit = csref.with_value(rt, |st| small(st.max_rec_depth()))?;
             let depth = crate::core::RecursionDepth {
                 current: u32::try_from(current).unwrap_or(u32::MAX),
                 limit: Some(u32::try_from(limit).unwrap_or(u32::MAX)),
             };
             let el = rt.elab();
             let saved = (el.aux_name_base, el.aux_name_idx, std::mem::take(&mut el.aux_name_parents));
-            let command_state = lent_cell::<lean::CommandState>(state);
-            let result = set_decl_ngen(&mut rt.host, command_state.get_owned().borrow().aux_decl_n_gen()).and_then(|()| {
+            let result = set_decl_ngen(&mut rt.host, csref.get_owned().borrow().aux_decl_n_gen()).and_then(|()| {
                 let outer = std::mem::replace(&mut rt.elab().command_scope, scope);
                 let outer_depth = rt.elab().m.replace_recursion_depth(depth);
                 let result = super::traces::with_command_traces(rt, state, |rt| {
@@ -2361,7 +2358,7 @@ fn elaborate_forwarded<C: Core>(
                 rt.elab().m.replace_recursion_depth(outer_depth);
                 rt.elab().command_scope = outer;
                 let generator = decl_ngen(&mut rt.host);
-                command_state.modify(rt, |st| {
+                csref.modify(rt, |st| {
                     let mut st = st.into_mut();
                     st.set_aux_decl_n_gen(generator);
                     (st.into_obj(), ())
