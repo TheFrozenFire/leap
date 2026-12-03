@@ -211,4 +211,91 @@ theorem same_name_modulo_copy_frame {ev ev' other : env.Environment} (hw : InMem
 
 #print axioms same_name_modulo_copy_frame
 
+/-- `StdModel.all`, named apart for its replay. -/
+noncomputable def allReplay {I P T : Type} (it : core.iter.traits.iterator.Iterator I T)
+    (pred : core.ops.function.FnMut P T Bool) := StdModel.all it pred
+
+/-- `all` over a stateless predicate answers `true` again for a predicate state that answers `true`
+wherever the first one does. -/
+theorem all_true_frame {I P T : Type} {it : core.iter.traits.iterator.Iterator I T}
+    {pred : core.ops.function.FnMut P T Bool} {c c' : P}
+    (hstate : ∀ x b c1, pred.call_mut c x = ok (b, c1) → c1 = c)
+    (hc : ∀ x, pred.call_mut c x = ok (true, c) → pred.call_mut c' x = ok (true, c')) :
+    ∀ (self : I) (p : P) (r : I), StdModel.all it pred self p = ok (true, r) → p = c →
+      allReplay it pred self c' = ok (true, r) := by
+  partial_induct StdModel.all
+  intro loop ih self p r h hp
+  subst hp
+  unfold allReplay
+  rw [StdModel.all.eq_def]
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  simp only [hn, bind_ok, Aeneas.Std.uncurry_apply_pair] at h ⊢
+  cases item with
+  | none => exact h
+  | some x =>
+    dsimp only at h ⊢
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    have hp1 := hstate x keep p1 hk
+    subst hp1
+    cases keep with
+    | false => simp [Aeneas.Std.uncurry_apply_pair] at h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      rw [hc x hk, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
+      exact ih self1 _ r h rfl
+
+/-- `Match` retargeted to the term store `t` and the environment `ev`. -/
+def retarget (m : native.Match) (t : term.Terms) (ev : env.Environment) : native.Match :=
+  { m with actual := t, env := ev }
+
+/-- `Match::name` answers `true` again over an environment whose name keys extend. -/
+theorem match_name_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environment}
+    (hw : InMemoryArenaWF m.env.name_keys) (hw' : InMemoryArenaWF ev'.name_keys)
+    (hx : ArenaExtends m.env.name_keys ev'.name_keys) {a b : U32} {r : Bool}
+    (h : native.Match.name m a b = ok r) : native.Match.name (retarget m t' ev') a b = ok r := by
+  unfold native.Match.name at h ⊢
+  have := same_name_modulo_copy_frame hw hw' hx a b r h
+  unfold smcReplay at this
+  exact this
+
+/-- `Match::names` answers `true` again over an environment whose name keys extend. -/
+theorem match_names_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environment}
+    (hw : InMemoryArenaWF m.env.name_keys) (hw' : InMemoryArenaWF ev'.name_keys)
+    (hx : ArenaExtends m.env.name_keys ev'.name_keys) {a b : Slice U32} {m1 : native.Match}
+    (h : native.Match.names m a b = ok (true, m1)) :
+    m1 = m ∧ native.Match.names (retarget m t' ev') a b = ok (true, retarget m t' ev') := by
+  unfold native.Match.names at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · rename_i hlen
+    simp only [hlen, ↓reduceIte]
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨z, hz, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b1, z1⟩, hall, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨rfl, ?_⟩
+    rw [hi2, bind_ok, hz, bind_ok]
+    unfold core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.all at hall ⊢
+    have hall' := all_true_frame (c := m) (c' := retarget m t' ev')
+      (fun x b c1 hx1 => by
+        simp only [native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut] at hx1
+        obtain ⟨b2, -, hx1⟩ := bind_eq_ok hx1
+        exact (Prod.mk.inj (Result.ok_injective hx1)).2.symm)
+      (fun x hx1 => by
+        obtain ⟨xa, xb⟩ := x
+        simp only [Aeneas.Std.uncurry_apply_pair, native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut] at hx1 ⊢
+        obtain ⟨b2, hb2, hx1⟩ := bind_eq_ok hx1
+        cases (Prod.mk.inj (Result.ok_injective hx1)).1
+        rw [match_name_frame hw hw' hx hb2, bind_ok])
+      z m z1 hall rfl
+    unfold allReplay at hall'
+    rw [hall']
+    simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
+  · cases (Prod.mk.inj (Result.ok_injective h)).1
+
+#print axioms match_names_frame
+
 end Layered.Check
