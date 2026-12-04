@@ -158,3 +158,4 @@ Lean.ScopedEnvExtension
 Lean.PersistentEnvExtension
 Lean.Meta.TransparencyMode
 Lean.Meta.Occurrences
+Leap.NativeDiagnostics

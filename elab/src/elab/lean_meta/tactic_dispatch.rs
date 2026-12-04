@@ -1,4 +1,5 @@
 //! Lean.Elab.Tactic.Basic's ordered macro and tactic handler search.
+#![forbid(unsafe_code)]
 use super::*;
 use crate::elab::syntax_cmds::native_macro::NativeMacro;
 use crate::meta::Ex;
@@ -25,24 +26,21 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let module = rt.elab().module;
         let env = env::environment(rt, module).map_err(|Trap(t)| Ex::error(t))?;
-        let f = rt.host.fns.no_fallback_attr;
-        let attr = env::State(rt.call(f, &[]).map_err(|Trap(t)| Ex::error(t))? as O);
-        let decl = syntax::lean_name(&mut rt.host, decl);
-        let has_tag = rt.host.fns.has_tag;
-        rt.call_borrowing(has_tag, &[attr.0 as u64, env.0 as u64, decl as u64])
-            .map(|v| v != 0).map_err(|Trap(t)| Ex::error(t))
+        let attr = lean_rt::calls::no_fallback_attr(rt).map_err(|Trap(t)| Ex::error(t))?;
+        let decl = syntax::lean_name_owned(&mut rt.host, decl);
+        lean_rt::calls::has_tag(rt, attr.borrow(), env.into_obj(), decl).map_err(|Trap(t)| Ex::error(t))
     }
 
     fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s).map_err(|Trap(s)| Ex::error(s))?; }
         let caller = self.rt.host.sync.suspend();
-        let tactic = unsafe { Obj::<Any>::from_raw(syntax::to_lean(&mut self.rt.host, stx)) };
+        let tactic = boundary::lean_syntax(&mut self.rt.host, stx).erase();
         let reference = if stx.head_pos().is_some() {
             tactic.clone()
         } else {
             let reference = self.rt.elab().reference.clone();
-            unsafe { Obj::from_raw(syntax::to_lean(&mut self.rt.host, &reference)) }
+            boundary::lean_syntax(&mut self.rt.host, &reference).erase()
         };
         let el = self.rt.elab();
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());

@@ -129,7 +129,6 @@ pub struct HostFns {
     term_reader: Option<term_reader::Functions>,
     postponed: Option<postponed::Functions>,
     never_extract_attr: u32,
-    no_fallback_attr: u32,
     has_tag: u32,
     ematch: Option<grind::EMatchFunctions>,
     grind_simprocs: Option<grind::SimprocFunctions>,
@@ -1805,7 +1804,7 @@ impl<C: Core> Meta<C> {
             term_reader: Some(term_reader::Functions::resolve(&mut rt)),
             postponed: Some(postponed::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
-            no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
+           
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
            
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
@@ -2172,7 +2171,7 @@ impl<C: Core> Meta<C> {
             // `expandMacroImpl?` catches unsupported syntax inside `MacroM` and retains its fresh scopes.
             // `adaptMacro` lifts one tactic macro directly, so `liftMacroM` commits only a successful run.
             if (tag(r) == 0 || matches!(scope, super::hygiene::QuotationScope::Fresh))
-                && let Err(Trap(message)) = advance_macro_scope(ctor_get(s, 0))
+                && let Err(Trap(message)) = advance_macro_scope(Ref::from_raw(ctor_get(s, 0)).cast())
             {
                 dec(r);
                 dec(stx);
@@ -4011,8 +4010,8 @@ fn nat<T: TryFrom<u64>>(o: O, message: &str) -> lean_rt::interp::R<T> {
 }
 
 /// Advance the native elaborator's macro scopes to Lean's `nextMacroScope` (borrowed).
-fn advance_macro_scope(next: O) -> lean_rt::interp::R<()> {
-    crate::elab::hygiene::advance_next_scope(nat(next, "macro scope out of range")?);
+fn advance_macro_scope(next: Ref<'_, lean_rt::view::Nat>) -> lean_rt::interp::R<()> {
+    crate::elab::hygiene::advance_next_scope(next.to_machine().ok_or_else(|| Trap("macro scope out of range".into()))?);
     Ok(())
 }
 

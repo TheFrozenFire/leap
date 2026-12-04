@@ -30,8 +30,7 @@ impl Normalize<'_> {
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        let check = fns(rt).check_system;
-        let checked = rt.call_fn(check, (self.component.clone(),).core(self.core))?;
+        let checked = lean_rt::calls::check_system(rt, self.component.clone(), self.core.ctx, self.core.state, Erased)?;
         if checked.borrow().ok().is_none() { return Ok(Step::Error(checked.rethrow())); }
         drop(checked);
         macro_rules! visit {
@@ -46,25 +45,22 @@ impl Normalize<'_> {
             matches!(head.view(rt)?, ExprView::Lam(_))
         };
         let out = if beta_head {
-            let f = fns(rt).head_beta;
-            let reduced = rt.call_fn(f, (e.to_owned(),))?;
+            let reduced = lean_rt::calls::head_beta(rt, e.to_owned())?;
             let out = self.visit(rt, reduced.borrow(), budget - 1);
             drop(reduced);
             match out? { Step::Expr(e) => e, out => return Ok(out) }
         } else { match view {
             ExprView::Sort(s) if !self.beta => {
                 let old = s.u(rt)?;
-                let f = fns(rt).normalize_level;
-                let new = rt.call_fn(f, (old,))?;
+                let new = lean_rt::calls::normalize_level(rt, old)?;
                 if new.borrow().same(old) { drop(new); e.to_owned() }
                 else { constructors::mk_sort(rt, new)? }
             }
             ExprView::Const(c) if !self.beta => {
-                let f = fns(rt).normalize_level;
                 let mut changed = false;
                 let mut levels = Vec::new();
                 for old in c.us(rt)?.iter() {
-                    let new = rt.call_fn(f, (old,))?;
+                    let new = lean_rt::calls::normalize_level(rt, old)?;
                     changed |= !old.same(new.borrow());
                     levels.push(new);
                 }

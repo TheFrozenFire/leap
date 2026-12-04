@@ -13336,7 +13336,7 @@ pub struct FrameOut<T0>(PhantomData<fn() -> (T0, )>);
 impl<T0: Shape> Shape for FrameOut<T0> {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 10, size } if size >= 88 => { todo.push::<Except<Any, T0>>(o, 0); todo.push::<Any>(o, 1); todo.push::<MetavarContext>(o, 2); todo.push::<Nat>(o, 3); todo.push::<List<Name>>(o, 4); todo.push::<Array<PendingOut>>(o, 5); todo.push::<Array<Any>>(o, 6); todo.push::<Array<PostponedEntry>>(o, 7); todo.push::<Opt<Any>>(o, 8); todo.push::<Array<Any>>(o, 9); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 10, size } if size >= 88 => { todo.push::<Except<Any, T0>>(o, 0); todo.push::<Any>(o, 1); todo.push::<MetavarContext>(o, 2); todo.push::<Nat>(o, 3); todo.push::<List<Name>>(o, 4); todo.push::<Array<PendingOut>>(o, 5); todo.push::<Array<Any>>(o, 6); todo.push::<Array<PostponedEntry>>(o, 7); todo.push::<Opt<LeapNativeDiagnostics>>(o, 8); todo.push::<Array<Any>>(o, 9); Ok(()) }
             c => Err(format!("a Leap.Out: {c}")),
         }
     }
@@ -13369,7 +13369,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
     pub fn postponed(self) -> Ref<'a, Array<PostponedEntry>> { unsafe { self.obj_field(0, 10, 7) } }
     /// `diagnostics : Option Leap.NativeDiagnostics`
     #[inline(always)]
-    pub fn diagnostics(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 10, 8) } }
+    pub fn diagnostics(self) -> Ref<'a, Opt<LeapNativeDiagnostics>> { unsafe { self.obj_field(0, 10, 8) } }
     /// `traces : Array Lean.TraceElem`
     #[inline(always)]
     pub fn traces(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 10, 9) } }
@@ -13377,7 +13377,7 @@ impl<'a, T0> Ref<'a, FrameOut<T0>> {
 
 impl<T0> Obj<FrameOut<T0>> {
     /// `Leap.Out.mk`
-    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<PendingOut>>, info_trees: Obj<Array<Any>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<Any>>, traces: Obj<Array<Any>>) -> Self {
+    pub fn new(result: Obj<Except<Any, T0>>, env: Obj<Any>, mctx: Obj<MetavarContext>, next_macro_scope: Obj<Nat>, level_names: Obj<List<Name>>, pending: Obj<Array<PendingOut>>, info_trees: Obj<Array<Any>>, postponed: Obj<Array<PostponedEntry>>, diagnostics: Obj<Opt<LeapNativeDiagnostics>>, traces: Obj<Array<Any>>) -> Self {
         let mut o = Obj::ctor::<10>(0, [result.erase(), env.erase(), mctx.erase(), next_macro_scope.erase(), level_names.erase(), pending.erase(), info_trees.erase(), postponed.erase(), diagnostics.erase(), traces.erase()], 0);
         unsafe { o.cast() }
     }
@@ -13482,15 +13482,15 @@ impl<T0> FrameOutMut<T0> {
     pub fn set_postponed(&mut self, v: Obj<Array<PostponedEntry>>) { unsafe { self.0.set_field(7, v.erase()) } }
     /// `diagnostics : Option Leap.NativeDiagnostics`, replaced by `v`: the old value.
     #[inline(always)]
-    pub fn replace_diagnostics(&mut self, v: Obj<Opt<Any>>) -> Obj<Opt<Any>> { unsafe { self.0.replace_field(8, v.erase()).cast() } }
+    pub fn replace_diagnostics(&mut self, v: Obj<Opt<LeapNativeDiagnostics>>) -> Obj<Opt<LeapNativeDiagnostics>> { unsafe { self.0.replace_field(8, v.erase()).cast() } }
     /// `diagnostics : Option Leap.NativeDiagnostics`, given to `f`, which gives the new value.
     #[inline(always)]
-    pub fn update_diagnostics(&mut self, f: impl FnOnce(Obj<Opt<Any>>) -> Obj<Opt<Any>>) { unsafe { self.0.update_field(8, |old| f(old.cast()).erase()) } }
+    pub fn update_diagnostics(&mut self, f: impl FnOnce(Obj<Opt<LeapNativeDiagnostics>>) -> Obj<Opt<LeapNativeDiagnostics>>) { unsafe { self.0.update_field(8, |old| f(old.cast()).erase()) } }
     /// `diagnostics : Option Leap.NativeDiagnostics`, given to `f`, which gives the new value or an error, which drops the whole value.
     #[inline(always)]
-    pub fn try_update_diagnostics<E>(mut self, f: impl FnOnce(Obj<Opt<Any>>) -> Result<Obj<Opt<Any>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(8, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    pub fn try_update_diagnostics<E>(mut self, f: impl FnOnce(Obj<Opt<LeapNativeDiagnostics>>) -> Result<Obj<Opt<LeapNativeDiagnostics>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(8, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
     #[inline(always)]
-    pub fn set_diagnostics(&mut self, v: Obj<Opt<Any>>) { unsafe { self.0.set_field(8, v.erase()) } }
+    pub fn set_diagnostics(&mut self, v: Obj<Opt<LeapNativeDiagnostics>>) { unsafe { self.0.set_field(8, v.erase()) } }
     /// `traces : Array Lean.TraceElem`, replaced by `v`: the old value.
     #[inline(always)]
     pub fn replace_traces(&mut self, v: Obj<Array<Any>>) -> Obj<Array<Any>> { unsafe { self.0.replace_field(9, v.erase()).cast() } }
@@ -24070,6 +24070,115 @@ impl Obj<MetaOccurrences> {
     }
 }
 
+/// `Leap.NativeDiagnostics`
+pub enum LeapNativeDiagnostics {}
+
+impl Shape for LeapNativeDiagnostics {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 5, size } if size >= 48 => { todo.push::<Array<Prod<Name, Nat>>>(o, 0); todo.push::<Array<Prod<Name, Nat>>>(o, 1); todo.push::<Array<Prod<Name, Nat>>>(o, 2); todo.push::<Array<Prod<Name, Nat>>>(o, 3); todo.push::<Array<Prod<Expr, MessageData>>>(o, 4); Ok(()) }
+            c => Err(format!("a Leap.NativeDiagnostics: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, LeapNativeDiagnostics> {
+    /// `unfolded : Array (Prod Lean.Name Nat)`
+    #[inline(always)]
+    pub fn unfolded(self) -> Ref<'a, Array<Prod<Name, Nat>>> { unsafe { self.obj_field(0, 5, 0) } }
+    /// `axioms : Array (Prod Lean.Name Nat)`
+    #[inline(always)]
+    pub fn axioms(self) -> Ref<'a, Array<Prod<Name, Nat>>> { unsafe { self.obj_field(0, 5, 1) } }
+    /// `heuristics : Array (Prod Lean.Name Nat)`
+    #[inline(always)]
+    pub fn heuristics(self) -> Ref<'a, Array<Prod<Name, Nat>>> { unsafe { self.obj_field(0, 5, 2) } }
+    /// `instances : Array (Prod Lean.Name Nat)`
+    #[inline(always)]
+    pub fn instances(self) -> Ref<'a, Array<Prod<Name, Nat>>> { unsafe { self.obj_field(0, 5, 3) } }
+    /// `pending : Array (Prod Lean.Expr Lean.MessageData)`
+    #[inline(always)]
+    pub fn pending(self) -> Ref<'a, Array<Prod<Expr, MessageData>>> { unsafe { self.obj_field(0, 5, 4) } }
+}
+
+impl Obj<LeapNativeDiagnostics> {
+    /// `Leap.NativeDiagnostics.mk`
+    pub fn new(unfolded: Obj<Array<Prod<Name, Nat>>>, axioms: Obj<Array<Prod<Name, Nat>>>, heuristics: Obj<Array<Prod<Name, Nat>>>, instances: Obj<Array<Prod<Name, Nat>>>, pending: Obj<Array<Prod<Expr, MessageData>>>) -> Self {
+        let mut o = Obj::ctor::<5>(0, [unfolded.erase(), axioms.erase(), heuristics.erase(), instances.erase(), pending.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Leap.NativeDiagnostics.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapNativeDiagnosticsMut(Obj<LeapNativeDiagnostics>);
+
+impl LeapNativeDiagnosticsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapNativeDiagnostics> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapNativeDiagnostics> { self.0 }
+    /// `unfolded : Array (Prod Lean.Name Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_unfolded(&mut self, v: Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `unfolded : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_unfolded(&mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `unfolded : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_unfolded<E>(mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Result<Obj<Array<Prod<Name, Nat>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_unfolded(&mut self, v: Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `axioms : Array (Prod Lean.Name Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_axioms(&mut self, v: Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `axioms : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_axioms(&mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `axioms : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_axioms<E>(mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Result<Obj<Array<Prod<Name, Nat>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_axioms(&mut self, v: Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `heuristics : Array (Prod Lean.Name Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_heuristics(&mut self, v: Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `heuristics : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_heuristics(&mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `heuristics : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_heuristics<E>(mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Result<Obj<Array<Prod<Name, Nat>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_heuristics(&mut self, v: Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.set_field(2, v.erase()) } }
+    /// `instances : Array (Prod Lean.Name Nat)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_instances(&mut self, v: Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `instances : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_instances(&mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `instances : Array (Prod Lean.Name Nat)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_instances<E>(mut self, f: impl FnOnce(Obj<Array<Prod<Name, Nat>>>) -> Result<Obj<Array<Prod<Name, Nat>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_instances(&mut self, v: Obj<Array<Prod<Name, Nat>>>) { unsafe { self.0.set_field(3, v.erase()) } }
+    /// `pending : Array (Prod Lean.Expr Lean.MessageData)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_pending(&mut self, v: Obj<Array<Prod<Expr, MessageData>>>) -> Obj<Array<Prod<Expr, MessageData>>> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `pending : Array (Prod Lean.Expr Lean.MessageData)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_pending(&mut self, f: impl FnOnce(Obj<Array<Prod<Expr, MessageData>>>) -> Obj<Array<Prod<Expr, MessageData>>>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `pending : Array (Prod Lean.Expr Lean.MessageData)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_pending<E>(mut self, f: impl FnOnce(Obj<Array<Prod<Expr, MessageData>>>) -> Result<Obj<Array<Prod<Expr, MessageData>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_pending(&mut self, v: Obj<Array<Prod<Expr, MessageData>>>) { unsafe { self.0.set_field(4, v.erase()) } }
+}
+
+impl Obj<LeapNativeDiagnostics> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> LeapNativeDiagnosticsMut { LeapNativeDiagnosticsMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -24407,4 +24516,5 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Meta.Occurrences.all", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Occurrences.pos", cidx: 1, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Meta.Occurrences.neg", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Leap.NativeDiagnostics.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
 ];

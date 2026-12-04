@@ -220,3 +220,69 @@ Leap.hintTerm
 Leap.diagnosticTerm
 Leap.instanceDiagnostic
 Leap.diagnosticGoalsMessage
+Leap.beginFrontendProfile
+Leap.finishFrontendProfile
+Leap.appendNativeCommandTraces
+Leap.nativeMetaTrace
+Leap.nativeTraceEnabled
+Leap.kernelException
+Leap.kernelError
+Lean.Meta.whnfCore as whnf_core
+Lean.Meta.unfoldDefinition? as unfold_definition
+Lean.Expr.etaExpandedStrict? as eta_expanded_strict
+Lean.Meta.DiscrTree.reduceDT as reduce_dt
+Lean.Meta.isMatcherAppCore? as is_matcher_app_core
+Lean.isRecCore as is_rec_core
+Lean.MVarId.isReadOnlyOrSyntheticOpaque as is_read_only_or_synthetic_opaque
+Lean.Meta.Grind.isPatternDontCare as is_pattern_dont_care
+Lean.Meta.Grind.groundPattern? as ground_pattern
+Lean.Meta.Grind.isOffsetPattern? as is_offset_pattern
+Lean.Meta.Grind.isGenPattern? as is_gen_pattern
+Lean.Meta.Grind.GenPatternInfo.assign? as gen_pattern_assign
+Lean.Meta.Simp.getSEvalSimprocs as get_seval_simprocs
+Lean.Meta.Simp.simprocDeclExt as simproc_decl_ext
+Lean.Meta.Simp.builtinSimprocDeclsRef as builtin_simproc_decls_ref
+Leap.postponedToArray as postponed_to_array
+Leap.coreReference as core_reference
+Leap.postponedFromArray as postponed_from_array
+Leap.termReaderFields as term_reader_fields
+Leap.termChecksDeprecation as term_checks_deprecation
+Leap.coreNamespace as core_namespace
+Leap.termSectionFVars as term_section_fvars
+Lean.Expr.bvar._override as expr_bvar
+Lean.Expr.mdata._override as expr_mdata
+Lean.Expr.proj._override as expr_proj
+Lean.Level.data._override as level_data
+Lean.Name.appendIndexAfter as append_index_after
+Lean.mkLevelMax' as mk_level_max
+Lean.simpLevelMax' as simp_level_max
+Lean.mkLevelIMax' as mk_level_imax
+Lean.simpLevelIMax' as simp_level_imax
+Lean.Meta.getMatcherInfoCore? as get_matcher_info_core
+Lean.Meta.litToCtor as lit_to_ctor
+Lean.Meta.isOffset? as is_offset
+Lean.Meta.whnf as whnf
+Lean.mkNatLit as mk_nat_lit
+Lean.mkNatAdd as mk_nat_add
+_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType as infer_const_type
+_private.Lean.Meta.InferType.0.Lean.Meta.inferFVarType as infer_fvar_type
+Lean.FVarId.getType as fvar_get_type
+_private.Lean.Meta.InferType.0.Lean.Meta.inferMVarType as infer_mvar_type
+_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProposition as is_arrow_proposition
+_private.Lean.Meta.InferType.0.Lean.Meta.isArrowProp as is_arrow_prop
+Lean.Meta.isPropQuick as is_prop_quick
+Lean.Meta.isProofQuick as is_proof_quick
+Lean.Meta.inferType as infer_type
+Lean.Meta.whnfD as whnf_d
+Lean.Meta.isProp as is_prop
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isDecidable as grind_is_decidable
+Lean.ConstantInfo.instantiateTypeLevelParams as instantiate_type_level_params
+Lean.Meta.Grind.isMarkedSubsingletonApp as is_marked_subsingleton_app
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable as grind_is_proof_or_decidable
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.preprocess as mark_preprocess
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitForall as mark_visit_forall
+_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visitLambda as mark_visit_lambda
+_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash as alpha_hash
+_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy as alpha_share_dummy
+_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go as alpha_share_go
+_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.shareCommonAlphaInc.go as alpha_share_inc
