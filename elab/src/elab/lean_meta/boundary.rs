@@ -1412,6 +1412,11 @@ pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
     // SAFETY: an `ST.Ref` Lean code passed, alive for the call.
     unsafe { Ref::from_raw(cell).cast() }
 }
+/// The cell `r`, a value of type `IO.Ref T` that a stub gives at its erased type.
+pub(super) fn io_ref<'a, T>(r: Ref<'a>) -> Ref<'a, lean_rt::view::StRef<T>> {
+    // SAFETY: the caller's value is an `ST.Ref` of a `T`, as its declaration types it.
+    unsafe { r.cast() }
+}
 /// The `MetaM` reader and state references a call from Lean code passes (`Meta.Context`, its `Meta.State` reference,
 /// `Core.Context`, its `Core.State` reference), borrowed for the call.
 #[derive(Clone, Copy)]

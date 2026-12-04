@@ -83,7 +83,8 @@ fn get_simprocs_in<C: Core>(
         return rt.fallback_fn((ctx, core_ref, Erased));
     };
     let builtin_ref = lean_rt::calls::builtin_simproc_decls_ref(rt)?;
-    let builtin = builtin_ref.borrow().downcast::<StRef<Any>>().map_err(lean_rt::interp::Trap)?.get_owned();
+    // `IO.Ref BuiltinSimprocs`, which the stub gives at its erased type.
+    let builtin = super::super::boundary::io_ref::<Any>(builtin_ref.borrow()).get_owned();
     let options = ctx.to_cold().options();
     if let Some(table) = rt.host.grind_simprocs.last.take() {
         let mut same = table.matches(
