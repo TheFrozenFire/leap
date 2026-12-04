@@ -9,7 +9,9 @@ levels (`recrRow_build`), and every level instance follows by instantiating the 
 
 Every family former's type is read as a literal Π chain over the parameters and indices (`hLit`, the premise
 `FormersLiteral` of the typed admission). The minor premise group enters as `MinorsOblig`, which holds without
-constructors (`minors_nil`); for blocks with constructors it is a premise of the admission (`RecrCtorOblig`).
+constructors (`minors_nil`); for blocks with constructors it is an open premise of the admission (`RecrCtorOblig`),
+together with the computation rules. The minor premise readings of `RecursorMinor`, which are to discharge it, cover
+recursive fields with an empty argument telescope only.
 -/
 
 set_option autoImplicit false

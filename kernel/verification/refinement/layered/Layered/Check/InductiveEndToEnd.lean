@@ -73,7 +73,9 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      coordinates, and `IndRowBind` for blocks with constructors), `CtorRowBind`, `RecrRowsOblig` (the recursors'
      coordinates, `FormersLiteral`: every family former's type is a literal Π chain over the parameters and indices,
      and `RecrCtorOblig` for blocks with constructors), `hSingleSub`, and `BindingTable` extension/support side
-     conditions. The recursor rows are read from the recursor declarations' certificates (`RecDeclCerts`).
+     conditions. The recursor rows' types are read from the recursor declarations' certificates (`RecDeclCerts`);
+     for blocks with constructors their minor premises and computation rules are the open premises of
+     `RecrCtorOblig`.
 -/
 
 set_option autoImplicit false
@@ -1870,6 +1872,7 @@ theorem inductive_generate_inner_of_front
       ArenaExtends input.t.scope.nodes out4.t.scope.nodes → ArenaExtends input.t.u.levels out4.t.u.levels →
       ArenaExtends ck5.en.t.scope.nodes out4.t.scope.nodes → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
       ArenaExtends input.env.names out4.env.names → NameTablesOK out4.env →
+      nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE →
       (∀ W', StoreInv W' Ghost.init out4.checks out4.env) →
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
       (∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind) →
@@ -2235,12 +2238,12 @@ theorem inductive_generate_inner_of_front
       hxL78.trans hxL84, hlw4.zeroAt0, ?_⟩
     rw [vec_deref_val]
     exact hlvC1.imp fun _ _ h => (((hxL13.trans hxL35).trans hxL54) _ _ h)
-  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, -, -, -, hxNm4, hnt4, hst4, hRow4, _, hE4, hfr4⟩ :=
+  obtain ⟨hok4, hlw4, hinst4, hresLt, hxN4, hxL4, hxN54, hxL54, -, -, -, hxNm4, hnt4, hKn4, hst4, hRow4, _, hE4, hfr4⟩ :=
     hOut4
   have hindF4 : ∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d := fun i hi =>
     (hfs i hi).grow (hxN2.trans hxN4) hnt1.1 hE4.namesWF (hxNm2.trans hxNm4)
   exact hTail ds ck5 names hok4 hlw4 hinst4 hresLt (hxN12.trans hxN4) (hxL12.trans hxL4) hxN54 hxL54
-    (hxNm12.trans hxNm4) hnt4 hst4 hds1 hDeclRec hRow4 (by rw [hfr4, hinp2]) hDeclNames hDeclInd hindF4 hE4 hnest0
+    (hxNm12.trans hxNm4) hnt4 (by rw [hKn4, hEnv2]) hst4 hds1 hDeclRec hRow4 (by rw [hfr4, hinp2]) hDeclNames hDeclInd hindF4 hE4 hnest0
 
 /-- **Outer-Refinement Composition (`add_typed` → `check_block` → `generate_inner` →
 `recursor_declarations_ok`):** chains `add_typed_block_ok`, `check_block_generated_ok`,
@@ -2452,7 +2455,8 @@ theorem inductive_add_typed_generate_inner
                     ArenaExtends input.env.names out.env.names ∧
                     ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
                     ArenaExtends out4.t.u.levels out.t.u.levels ∧
-                    out.checks = out4.checks ∧
+                    (out.checks = out4.checks ∧
+                      nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE) ∧
                     (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
                     (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
@@ -2502,7 +2506,8 @@ theorem inductive_add_typed_generate_inner
                     ArenaExtends input.env.names out.env.names ∧
                     ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
                     ArenaExtends out4.t.u.levels out.t.u.levels ∧
-                    out.checks = out4.checks ∧
+                    (out.checks = out4.checks ∧
+                      nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE) ∧
                     (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
                     (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
@@ -2511,9 +2516,9 @@ theorem inductive_add_typed_generate_inner
                           d.unsafe_ = false ∧ d.«partial» = false)))
     hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hrecR
     hfs hcfs
-    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hst4 hds1 hDeclRec _ hfr4 _ _ hindF4 hE4
+    (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hKn4 hst4 hds1 hDeclRec _ hfr4 _ _ hindF4 hE4
       hnest0 => by
-      obtain ⟨dsMeta, hMetaRows, hckOut, hnmOut, _, _, _, hntOut, hokOut, hlwOut, hinstOut,
+      obtain ⟨dsMeta, hMetaRows, hckOut, hnmOut, hmapOut, _, _, hntOut, hokOut, hlwOut, hinstOut,
         hxNOut, hxLOut, hEOut, hRsvOut⟩ := hMeta _ hok4 hlw4 hinst4 hE4 hresLt hindF4
       have hstOut : ∀ W', StoreInv W' Ghost.init out.checks out.env :=
         storeInv_of_meta_replace hckOut hst4 hds1 (hnest0 ▸ hMetaRows) hDeclRec hE4 hEOut
@@ -2540,7 +2545,8 @@ theorem inductive_add_typed_generate_inner
         have ho5 : input5.dep_graph.owner = input.dep_graph.owner := by rw [hinp5]; exact hd4.2.2.2
         exact ⟨hdcO, hrO.trans hr5, fun h0 => (congrArg parse.DepGraph.owner (hgO (hr5.trans h0))).trans ho5⟩
       exact ⟨dsMeta, hDep, hnest0 ▸ hMetaRows, hokOut, hlwOut, hinstOut, hntOut hnt4, hxN4.trans hxNOut,
-        hxL4.trans hxLOut, (by rw [hnmOut]; exact hxNm4), hxNOut, hxLOut, hckOut, hstOut,
+        hxL4.trans hxLOut, (by rw [hnmOut]; exact hxNm4), hxNOut, hxLOut,
+        ⟨hckOut, by rw [known_new_name_map hmapOut, hKn4, hK3, ← hev1, hK1]⟩, hstOut,
         hEOut, hRsvOut⟩)
   exact ⟨inds, ctors, header, input1, input3, recnames, nst1, i0,
     hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hi0, hcI, hcC,
@@ -4749,7 +4755,8 @@ theorem inductive_add_typed_metalean_sound
                     ArenaExtends input.env.names out.env.names ∧
                     ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
                     ArenaExtends out4.t.u.levels out.t.u.levels ∧
-                    out.checks = out4.checks ∧
+                    (out.checks = out4.checks ∧
+                      nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE) ∧
                     (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
                     (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
@@ -4986,9 +4993,9 @@ theorem inductive_add_typed_metalean_sound
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
     hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hCerts, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
-    hxN4Out, hxL4Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
+    hxN4Out, hxL4Out, hckKnOut, hstOut, hEOut, hRsvOut⟩ := hClosed
   refine ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
-    hxN4Out, hxL4Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
+    hxN4Out, hxL4Out, hckKnOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
   have hMinLen := hCerts.minLen
   have hxN5Out : ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes := hCerts.ck5Out.1.trans hxN4Out
   have hxL5Out : ArenaExtends ck5.en.t.u.levels out.t.u.levels := hCerts.ck5Out.2.trans hxL4Out
