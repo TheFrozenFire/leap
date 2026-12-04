@@ -515,7 +515,9 @@ impl<C: Core> Host for MetaHost<C> {
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
-        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+        let o = unsafe { Ref::from_raw(o) };
+        if let Some(built) = simp::trie::lazy::value(rt, o)? { return Ok(built.into_raw()); }
+        handles::native_term(rt, o).map(Obj::into_raw)
     }
     /// A task starts from its creator's context (`TaskContext::created`); outside elaboration (the runtime's
     /// initializers) it has none.
