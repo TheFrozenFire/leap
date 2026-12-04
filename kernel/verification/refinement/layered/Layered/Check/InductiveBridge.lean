@@ -7146,7 +7146,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
           RawTermDenotes (arenaCell t.scope.nodes) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
           Avoid (rAs[k]'(by omega)) ∧
           Indep (rAs[k]'(by omega)) ∧
-          (∃ unary binary, Unannotates unary binary (rAs[k]'(by omega)) (qs[k]'hk).2) ∧
+          (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val (rAs[k]'(by omega)) (qs[k]'hk).2) ∧
           ∃ (φ_k : U32 → Option (Var (n + k))),
             (∀ (j : Nat) (hj : j < k), φ_k (qs[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
             (∀ (fv : U32),
@@ -7182,8 +7182,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
     have hmbB : rB.maxBound ≤ 1 := by omega
     have hmbOpen : (rB.substOne (.free xi) 0).maxBound = 0 :=
       rawTerm_substOne_zero_maxBound rfl hmbB
-    have hUn : ∃ unary binary, Unannotates unary binary rA rA1 := by
-      obtain ⟨g, _, hUn'⟩ := hg; exact ⟨g.unary.val, g.binary.val, hUn'⟩
+    have hUn : ∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val rA rA1 := hg
     cases hD with
     | @pi _ _ _ _ _ _ _ A B' hc' hAD hBD =>
       rw [hc] at hc'; cases hc'
@@ -7256,7 +7255,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
               ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
             Avoid ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
             Indep ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
-            (∃ unary binary, Unannotates unary binary
+            (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val
               ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
             ∃ (φ_k : U32 → Option (Var (n + k))),
               (∀ (j : Nat) (hj : j < k),
@@ -7363,7 +7362,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
                 RawTermDenotes (arenaCell t.scope.nodes) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
                 Avoid (rAs[k]'(by omega)) ∧
                 Indep (rAs[k]'(by omega)) ∧
-                (∃ unary binary, Unannotates unary binary (rAs[k]'(by omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
+                (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val (rAs[k]'(by omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
                 ∃ (φ_k : U32 → Option (Var (n + k))),
                   (∀ (j : Nat) (hj : j < k),
                     φ_k (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
