@@ -166,7 +166,8 @@ function lineChart(parent, rows, series, opt = {}) {
   rows = rows.filter(r => inRange(r.t) && (r.report != null || series.some(s => r.values[s.key] != null))).sort((a, b) => a.t - b.t);
   if (!rows.length) { el('div', { class: 'empty' }, box, 'No runs in this range.'); return; }
   const value = opt.value || fmt;
-  const W = Math.max(260, box.clientWidth), H = opt.height || 200;
+  const W = Math.max(260, box.clientWidth);
+  let H = opt.height || 200;
   const longest = Math.max(...series.map(s => `${s.name} ${value(0)}`.length));
   // On a narrow screen several series' labels go in a legend below the chart rather than at its right edge.
   const narrow = W < 480 && series.length > 1;
@@ -184,6 +185,18 @@ function lineChart(parent, rows, series, opt = {}) {
   let t0 = rows[0].t, t1 = rows[rows.length - 1].t;
   if (t1 - t0 < DAY) { t0 -= DAY / 2; t1 += DAY / 2; }
   const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (sc(hi) - sc(v)) / (sc(hi) - sc(lo) || 1) * (H - m.t - m.b);
+  // Steps: a dashed line each, and its label in a band above the plot, in the first of three rows where it clears the
+  // labels before it (one that would run past the plot ends at its line). A label with no free row, or any on a narrow
+  // chart, is left to the tooltip of the first point at or after its step. The band adds to the chart's height.
+  const steps = (opt.steps || []).filter(st => st.t >= t0 && st.t <= t1).sort((a, b) => a.t - b.t), rowEnds = [-Infinity, -Infinity, -Infinity];
+  for (const st of steps) {
+    if (W < 480) break;
+    const sx = x(st.t), w = 6.2 * st.label.length, right = sx + 4 + w <= W - m.r, start = right ? sx + 4 : sx - 4 - w;
+    st.row = rowEnds.findIndex(end => start >= end + 8);
+    if (st.row >= 0) { rowEnds[st.row] = start + w; st.right = right; }
+  }
+  const band = 13 * rowEnds.filter(end => end > -Infinity).length;
+  m.t += band; H += band;
   const svg = el('svg:svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': opt.label || '' }, box);
   const step = yt.length > 1 ? +(yt[1] - yt[0]).toFixed(10) : 1,
     tick = opt.tick || (opt.log ? (v => fmt(v, v < 1 ? 2 : 0)) : (v => fmt(v, (String(step).split('.')[1] || '').length)));
@@ -196,11 +209,10 @@ function lineChart(parent, rows, series, opt = {}) {
     el('svg:line', { x1: m.l, x2: W - m.r, y1: y(opt.ref.value), y2: y(opt.ref.value), stroke: css('--muted'), 'stroke-width': 1 }, svg);
     el('svg:text', { x: m.l + 4, y: y(opt.ref.value) - 4 }, svg, opt.ref.label);
   }
-  for (const st of opt.steps || []) {
-    if (st.t < t0 || st.t > t1) continue;
-    el('svg:line', { x1: x(st.t), x2: x(st.t), y1: m.t, y2: H - m.b, stroke: css('--muted'), 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
-    // A narrow chart keeps a step's line; its label would run past the chart (the tooltip's time places it).
-    if (W >= 480) el('svg:text', { x: x(st.t) + 4, y: m.t + 10 }, svg, st.label);
+  for (const st of steps) {
+    const sx = x(st.t);
+    el('svg:line', { x1: sx, x2: sx, y1: m.t - band, y2: H - m.b, stroke: css('--muted'), 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
+    if (st.row >= 0) el('svg:text', { x: st.right ? sx + 4 : sx - 4, y: 10 + 13 * st.row, 'text-anchor': st.right ? 'start' : 'end' }, svg, st.label);
   }
   const days = Math.max(1, Math.round((t1 - t0) / DAY)), every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 64)));
   const first = new Date(t0); first.setHours(0, 0, 0, 0);
@@ -279,6 +291,7 @@ function lineChart(parent, rows, series, opt = {}) {
     }
     const detail = r.report ?? r.detail;
     if (detail) el('div', { class: 'report' }, tip, detail);
+    for (const st of steps.filter(st => st.t <= r.t && (!i || st.t > rows[i - 1].t))) el('div', { class: 'report' }, tip, `From here: ${st.label}`);
     tip.style.display = 'block';
     const bw = box.clientWidth;
     tip.style.left = (px + 12 + tip.offsetWidth > bw ? Math.max(0, px - 12 - tip.offsetWidth) : px + 12) + 'px';
