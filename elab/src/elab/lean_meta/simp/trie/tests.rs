@@ -93,7 +93,7 @@
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
-            let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == INSERT).expect("simp trie insertion") as u32;
+            let f = rt.fns.iter().position(|f| f.name.to_string() == INSERT).expect("simp trie insertion") as u32;
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[f as usize].host = false;
             let mut versions = Vec::new();
@@ -125,7 +125,7 @@
                         assert_eq!(key_lt(a, b), expected);
                     }
                 }
-                let search = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == "Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg").unwrap() as u32;
+                let search = rt.fns.iter().position(|f| f.name.to_string() == "Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg").unwrap() as u32;
                 rt.fns[search as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[search as usize].host = false;
                 cases.sort_by(|&a, &b| if key_lt(a, b) { std::cmp::Ordering::Less } else if key_lt(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });

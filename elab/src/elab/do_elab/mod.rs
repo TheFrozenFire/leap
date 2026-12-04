@@ -1145,7 +1145,17 @@ mod tests {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             crate::elab::lean_meta::set_imports(&["Lean".into()]);
             let snapshot = std::env::var("LEAP_TEST_SNAPSHOT").expect("an imported declaration snapshot");
-            let mut el = Elab::new(crate::load(&snapshot));
+            let mut m = crate::load(&snapshot);
+            m.modules = Some(crate::modules::Modules::load(std::path::Path::new(&snapshot), &mut m.st.names, &m.env));
+            let mut el = Elab::new(m);
+            // Elaborate as a module of the snapshot whose closure has the `doElem` parsers: without a module, Lean code
+            // sees the entries of every module the meta layer loaded, `Std.Time.Notation`'s too, whose constants a
+            // project's snapshot need not have.
+            let module = el.m.n("Lean.Elab.Do");
+            el.m.enter_module(module);
+            let (view, order) = (el.m.module_view(), el.m.module_import_order());
+            crate::elab::lean_meta::enter_module(&el, &view, &order);
+            el.module = module;
             assert!(el.parser_view.is_none());
             let do_expr = Syntax::node(el.k.do_expr, vec![Syntax::ident(el.m.n("act"))]);
             let term = Syntax::ident(el.m.n("act"));

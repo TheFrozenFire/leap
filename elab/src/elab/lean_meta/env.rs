@@ -4489,7 +4489,7 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     let &(_, end, i) = regions.get(regions.partition_point(|r| r.0 <= declaration).checked_sub(1)?)?;
     if declaration >= end || super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules()[i].name)) { return None; }
     // The function's name is the image's, persistent: the record outlives the borrowed `n`.
-    rt.host.exts.extra_owners.insert(NameKey(name), i);
+    rt.host.exts.extra_owners.insert(NameKey(name.raw()), i);
     Some(i)
 }
 
@@ -5943,6 +5943,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// module's own constant of the same name, which then has no epoch of its own.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {
     rt.host.exts.epochs.begin_module();
+    // The overlays retain the previous module's environment and its callers'.
+    rt.host.overlays = Default::default();
     rt.host.exts.added_at.retain_modules(loads);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
@@ -5951,11 +5953,15 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     let same_order = rt.host.exts.order.len() == order.len() && rt.host.exts.order.iter().zip(order).all(|((id, private), (name, other))| {
         private == other && rt.host.exts.module_names.names[id.0 as usize].as_ref() == name
     });
-    // A module's own states start afresh, also after a module with the same view (a sibling with the same imports).
+    // A module's own states start afresh, also after a module with the same view (a sibling with the same imports). A
+    // file build's imported realization contexts are the module's, which a sibling does not use.
     if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && same_order {
         forget_states(rt);
         rt.host.exts.forget_terms();
-        if super::file_build() { rt.host.exts.realizations.end_module(); }
+        if super::file_build() {
+            rt.host.exts.realizations.forget_imported();
+            rt.host.exts.realizations.end_module();
+        }
         return;
     }
     let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
@@ -8365,7 +8371,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
             // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
             let boxed = super::boxed_function(rt, f)?;
             if boxed != f {
-                load_reachable(rt, env, rt.fns[boxed as usize].name)?;
+                load_reachable(rt, env, rt.fns[boxed as usize].name.raw())?;
             }
             super::closure(rt, boxed)?.into_raw()
         }
@@ -8386,7 +8392,7 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts
     let f = super::fun(rt, "Leap.markModInitsRun");
     let out = rt.call_borrowing(f, &[names.0 as u64, bx(0) as u64])? as O;
     dec(est_value(rt, out, "the imported modules' initializers")?);
-    let decls: Vec<O> = inits.iter().map(|&f| { let n = rt.fns[f as usize].name; inc(n); n }).collect();
+    let decls: Vec<O> = inits.iter().map(|&f| rt.fns[f as usize].name.to_owned().into_raw()).collect();
     let decls = State(lean_rt::prims::array::mk_array(&decls));
     let g = super::fun(rt, "Leap.initsToRun");
     let runs = State(rt.call_borrowing(g, &[env as u64, opts as u64, import as u64, decls.0 as u64])? as O);
