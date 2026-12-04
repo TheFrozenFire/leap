@@ -1514,22 +1514,22 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 /// that code's `Core.State` (in the reference `s_ref`), whose metavariable context is `mctx` (borrowed): the trees
 /// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live, and the holes `filled` the
 /// native elaborator filled meanwhile in that state's assignment (`assignInfoHoleId`).
-pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree], filled: &[(u32, std::rc::Rc<Tree>)]) -> R<()> {
+pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt::view::StRef<lean_rt::views::CoreState>>, mctx: Obj<MetavarContext>,
+    ts: &[Tree], filled: &[(u32, std::rc::Rc<Tree>)],
+) -> R<()> {
     if ts.is_empty() && filled.is_empty() {
         return Ok(());
     }
-    let enabled = super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref)
-        .with_value(rt, |core| core.info_state().enabled());
+    let enabled = s_ref.with_value(rt, |core| core.info_state().enabled());
     if !enabled {
         return Ok(());
     }
-    inc(mctx);
     let all: Vec<Tree> = ts.iter().cloned().chain(filled.iter().map(|(_, t)| (**t).clone())).collect();
-    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx, true)?;
+    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx.into_raw(), true)?;
     let (trees, vals) = converted.split_at(ts.len());
     let ids: Vec<_> = filled.iter().map(|&(m, _)| handles::mvar_name(&mut rt.host, m)).collect();
     let (trees, ids, vals) = (tree_array(trees), Obj::array_of(ids.into_iter()), tree_array(vals));
-    super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref).take_with(rt, |rt, st| {
+    s_ref.take_with(rt, |rt, st| {
         Ok((lean_rt::calls::push_core_info_trees(rt, st, trees.borrow(), ids.borrow(), vals.borrow())?, ()))
     })
 }

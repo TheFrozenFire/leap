@@ -1151,7 +1151,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
@@ -1215,7 +1215,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         leave(rt, old, &[])?;
         return trap("index out of range");
     };
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
@@ -1253,7 +1253,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
         engine.set_lctx(c2);
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let r = traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| {
             Ok(rt.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
@@ -1405,6 +1405,10 @@ pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef
         st.set_aux_decl_n_gen(g);
         (st.into_obj(), ())
     })
+}
+/// The environment of the Core state `csref` holds, borrowed while the state holds it.
+fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> O {
+    csref.get_owned().borrow().env().raw()
 }
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
 pub(super) fn lent_cell<'a, T>(cell: O) -> Ref<'a, lean_rt::view::StRef<T>> {
@@ -1846,7 +1850,7 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, mark: InfoMark, m: MetaRefs<'_>) 
         .collect();
     // The Meta state is read, not written, while its trees go to the Core state.
     let st = m.sref.get_owned();
-    super::info::push_core_trees(rt, m.csref.raw(), st.borrow().mctx().raw(), &trees, &filled)
+    super::info::push_core_trees(rt, m.csref, st.borrow().mctx().to_owned(), &trees, &filled)
 }
 
 
@@ -2737,7 +2741,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         AppHead::Const(n) => Err(super::syntax::native_name_ref(&mut rt.host, n)),
         AppHead::Term(f) => Ok(entered_try!(rt, old, to_expr_here(rt, f))),
     };
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let fresh0 = rt.elab().app_builder_fresh;
     let r = super::overlay::with(rt, env, |rt| {
         let e = rt.elab();
@@ -2783,7 +2787,7 @@ fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Pr
         leave(rt, old, &[])?;
         return io_result(ex_error(rt, e));
     }
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     let mut blocks = Vec::new();
     let mut inlines = rustc_hash::FxHashMap::default();
     for pair in computed.iter() {
@@ -2828,7 +2832,7 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
         }
     };
     entered_try!(rt, old, decl_ngen_from_core(&mut rt.host, m.csref));
-    let env = m.csref.get_owned().borrow().env().raw();
+    let env = state_env(m.csref);
     // Marked in the caller's environment, after what it went back from left (`for_core_state`).
     let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| {
         let e = rt.elab();
