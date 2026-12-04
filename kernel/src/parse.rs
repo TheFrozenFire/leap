@@ -2985,8 +2985,9 @@ mod tests {
     }
 
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
-    /// keeps the native verdicts a job of an earlier one recorded, as the later context resolves every engine-known name
-    /// alike.
+    /// keeps the native verdicts a job of an earlier one recorded when the later context resolves every engine-known
+    /// name alike (here it differs only on `semiOutParam`, which the engine does not know), and drops them when it does not
+    /// (on `eagerReduce`).
     #[test]
     fn a_store_serves_one_context_generation() {
         use crate::declaration::{Declaration, Signature};
@@ -3009,14 +3010,17 @@ mod tests {
         let at = input.t.constant(a, &[]);
         let same = axiom_named(&mut input, "same", at);
         let prop = input.t.node(Node::Sort(0));
-        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        axiom_named(&mut input, "semiOutParam", prop);
         let other = axiom_named(&mut input, "other", at);
+        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let unknown = axiom_named(&mut input, "unknown", at);
         input.t.freeze();
         let (env, env_lease) = input.env.snapshot_for_checking();
         let (base, lease) = input.t.fork_leased();
-        let (job, same, other) = (queued(&input, x), queued(&input, same), queued(&input, other));
+        let (job, same, other, unknown) = (queued(&input, x), queued(&input, same), queued(&input, other), queued(&input, unknown));
         assert_eq!(same.context.generation, job.context.generation);
         assert!(other.context.generation > job.context.generation);
+        assert!(unknown.context.generation > other.context.generation);
         let (_, warm, r) = check_job(base.fork(), &env, Store::default(), job);
         r.unwrap();
         // `Nat.div`'s verdict and those of `Nat.sub` and `Nat.ble`, which its schemas build on.
@@ -3028,6 +3032,9 @@ mod tests {
         r.unwrap();
         assert_eq!(fresh.authorizations(), 3);
         assert_eq!(fresh.generation(), Some(other.context.generation));
+        let (_, dropped, r) = check_job(base.fork(), &env, fresh, unknown);
+        r.unwrap();
+        assert_eq!(dropped.authorizations(), 0);
         drop(base);
         input.t.retire(lease);
         drop(env);
@@ -3427,10 +3434,10 @@ mod tests {
 
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
     /// and in the cold re-check. The worker walks `gens_x`, a theorem whose check records a native authorisation, to
-    /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `eagerReduce`) and the one after at
-    /// `gens_y` (after `Char`), each with a fresh store keeping the verdicts, and returns that store. The re-check of a
-    /// later batch, which `settle_batch` hands the last store a worker returned, checks `gens_d0` (after `String`) with
-    /// it.
+    /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `autoParam`) and the one after at
+    /// `gens_y` (after `semiOutParam`), each with a fresh store keeping the verdicts, as no engine-known name resolves
+    /// differently, and returns that store. The re-check of a later batch, which `settle_batch` hands the last store a
+    /// worker returned, checks `gens_d0` (after `optParam`) with it.
     #[test]
     fn a_batch_over_context_generations_serves_each_check_its_generations_store() {
         use crate::declaration::{Declaration, Safety, Signature};
@@ -3467,15 +3474,15 @@ mod tests {
         let generation = |input: &Input, name: &str| queued(input, input.env.name_map()[name]).context.generation;
         theorem(&mut input, "gens_x");
         define(&mut input, "gens_a_last", arrow, identity);
-        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        axiom_named(&mut input, "autoParam", prop);
         define(&mut input, "gens_b0", arrow, identity);
-        axiom_named(&mut input, "Char", prop);
+        axiom_named(&mut input, "semiOutParam", prop);
         theorem(&mut input, "gens_y");
         for i in input.jobs.len()..REORDER_MIN_JOBS {
             define(&mut input, &format!("gens_c{i}"), arrow, identity);
         }
         let (a, b, c) = (generation(&input, "gens_x"), generation(&input, "gens_b0"), generation(&input, "gens_y"));
-        assert!(a < b && b < c && generation(&input, "Char") == b);
+        assert!(a < b && b < c && generation(&input, "semiOutParam") == b);
         input.flush().unwrap();
         let (before, kept) = store_of("gens_a_last");
         assert!(before == Some(a) && kept > 0, "{before:?} {kept}");
@@ -3484,7 +3491,7 @@ mod tests {
         let returned = input.stores.last().unwrap();
         assert!(returned.generation() == Some(c) && returned.authorizations() > 0);
         // A later batch, failing at `gens_late`, whose re-check gets that store.
-        axiom_named(&mut input, "String", prop);
+        axiom_named(&mut input, "optParam", prop);
         let d0 = define(&mut input, "gens_d0", arrow, identity);
         let uses_d0 = input.t.constant(d0, &[]);
         define(&mut input, "gens_late", prop, uses_d0);
