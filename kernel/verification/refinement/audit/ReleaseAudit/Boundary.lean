@@ -40,7 +40,6 @@ def libraryAxioms : Array Name := #[
   `core.option.Option.Insts.CoreHashHash.hash,
   `core.result.Result.Insts.CoreFmtDebug.fmt,
   `core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure,
-  `core.slice.Slice.partition_point,
   `core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt,
   `core.sync.atomic.Atomic,
   `core.sync.atomic.private.Align8,

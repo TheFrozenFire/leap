@@ -1070,11 +1070,6 @@ axiom core.option.Option.get_or_insert_with
   core.ops.function.FnOnce F Unit T) :
   Option T → F → Result (T × (T → Option T))
 
-axiom core.slice.Slice.partition_point
-  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleShared0TBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  Slice T → P → Result Std.Usize
-
 axiom storage.packed.Pages.is_shared
   {T : Type _} : storage.packed.Pages T → Result Bool
 
