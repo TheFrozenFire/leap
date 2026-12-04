@@ -1094,7 +1094,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     unfold alloc.vec.IntoIteratorVec.into_iter at hiter
     cases Result.ok_injective hiter
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
-    obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, -, -, hpeel, hrun, hfresh, hfp, hnpi, hret⟩ :=
+    obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, -, -, hpeel, -, hrun, hfresh, hfp, hnpi, hret⟩ :=
       ctor_fields_ok hF hcf hinv ho hmeta hrc hps
     obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hq1.outer.store.terms.nodesWF hret hsp
     cases sres with

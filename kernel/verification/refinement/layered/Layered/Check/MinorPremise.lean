@@ -574,7 +574,9 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G' rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm), QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
       GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
-      PeelRaw rc params.val.length rbP ∧ OpenedRun ck'.en.t.scope.nodes ck'.en.locals fields.val fqs ∧
+      PeelRaw rc params.val.length rbP ∧
+      (∃ h, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
+      OpenedRun ck'.en.t.scope.nodes ck'.en.locals fields.val fqs ∧
       (∀ q ∈ fqs, ck.en.locals.val.length ≤ q.1.val) ∧
       FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
       inds.val[idx]? = some ind ∧ mqs[idx]? = some mq ∧
@@ -651,7 +653,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   obtain ⟨⟨hz, hf, hv⟩, hck⟩ := h'
   subst i4 fields0 v ck3
   -- the fields and the return type
-  obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, hg1I, hst1, hpeel, hrun, hfresh, hfp, -, hret⟩ := ctor_fields_ok hF hcf hinv ho hmeta hrc hps
+  obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, hg1I, hst1, hpeel, ⟨hP, hhP⟩, hrun, hfresh, hfp, -, hret⟩ := ctor_fields_ok hF hcf hinv ho hmeta hrc hps
   obtain ⟨hck2, ind, hind, hhead, hlenS, hpS, hisS, -⟩ := ind_app_some hq1.outer.store.terms.nodesWF hret hia
   subst ck2
   have hloc1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
@@ -704,7 +706,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
     obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
   refine ⟨G', rbP, fqs, rbF, w, zq, idx.val, ind, mq, h04.trans hq', hm', hgR,
-    fun g hg => hstR g (hst1 g hg), hpeel, hrun.grow hT.xN hT.locals, hfresh, hfp.gadgets_mono hstR, hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS (varOK_args hps1), hw, ?_, hz,
+    fun g hg => hstR g (hst1 g hg), hpeel, ⟨hP, hhP.mono hT.xN⟩, hrun.grow hT.xN hT.locals, hfresh, hfp.gadgets_mono hstR, hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS (varOK_args hps1), hw, ?_, hz,
     by rw [hzq]; simp, ?_, ?_⟩
   · rw [hrecs]
     simpa [alloc.vec.Vec.new] using hnew
@@ -726,7 +728,8 @@ def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.V
     (args : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))
     (op : List (U32 × RawTerm)) : Prop :=
   ∃ rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm),
-    PeelRaw cr.2.1 np rbP ∧ OpenedRun nodes locals args.1.val fqs ∧ (∀ q ∈ fqs, n0 ≤ q.1.val) ∧
+    PeelRaw cr.2.1 np rbP ∧ (∃ h, RawTermDenotes (arenaCell nodes) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
+    OpenedRun nodes locals args.1.val fqs ∧ (∀ q ∈ fqs, n0 ≤ q.1.val) ∧
     FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
     inds[idx]? = some ind ∧ mqs[idx]? = some mq ∧
     (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).1 = .const ind.d.name levels ∧
@@ -752,8 +755,8 @@ theorem MinorCert.mono {a b : verified_arena.Arena expr_ast.Node} {locals locals
     (h : MinorCert a locals gs n0 np inds levels pqs mqs cr minor args op) (hx : ArenaExtends a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) (hgs : ∀ g, gs = some g → gs' = some g) :
     MinorCert b locals' gs' n0' np inds levels pqs mqs cr minor args op := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, h13, h14, h15⟩ := h
-  exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4.gadgets_mono hgs,
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP⟩, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, h13, h14, h15⟩ := h
+  exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP.mono hx⟩, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4.gadgets_mono hgs,
     h5, h6, h7, h8, h8', MinorWalk.gadgets_mono hgs h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, h13, fun q hq => le_trans hn (h14 q hq), h15⟩
 
 theorem minorOpened_le_last {fqs : List (U32 × RawTerm)} {w : List (RecRaw × (U32 × RawTerm))} {zq : U32 × RawTerm}
@@ -834,7 +837,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     try simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨minors1, hm1v, h⟩ := bind_eq_ok h
     obtain ⟨args1, ha1v, h⟩ := bind_eq_ok h
-    obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hm1, hgI1, hst1, hpeel, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
+    obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hm1, hgI1, hst1, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
       hw, hrecs, hz, hzq, hord, hfr⟩ := minor_premise_ok hF hmp hinv ho hmeta hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
     have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
     obtain ⟨G', newM, newA, hq', hm', hgR, hstR, hms, has, hlMA, opens, hlo, hcerts, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
@@ -850,7 +853,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
       by simp [hlMA], minorOpened fqs w zq :: opens, by simp [hlo],
       .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (ArenaExtends.refl _) ⟨[], by simp⟩ hl01 fun _ h => h), ?_, ?_,
       zq :: Mq, .cons (hz.grow hq'.xN hq'.locals) hMq, List.Pairwise.cons (fun q hq => ?_) hMqo, fun q hq => ?_⟩
-    · exact MinorCert.mono ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, hpeel, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS,
+    · exact MinorCert.mono ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS,
         htk, hw, hrecs, hz, hzq, hord, hfr, rfl⟩ hq'.xN hq'.locals (le_refl _) hstR
     · rw [List.flatten_cons, List.pairwise_append]
       refine ⟨hord, hopw, fun a ha b hb => ?_⟩
