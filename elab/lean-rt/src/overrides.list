@@ -87,3 +87,8 @@ _private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.withSynthesizeLightImp._redAr
 Lean.Elab.Term.saveState as TermSaveState
 Lean.Elab.Term.saveState._redArg as TermSaveStateRedArg
 Lean.Elab.Term.SavedState.restore as TermSavedStateRestore
+Lean.Meta.Simp.mainCore as SimpMainCore
+Lean.Meta.Simp.simpImpl as SimpImpl
+_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.dsimpImpl as DsimpImpl
+Leap.nativeSimpStep as NativeSimpStep
+Leap.nativeDischarge as NativeDischarge
