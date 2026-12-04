@@ -234,12 +234,10 @@ def lookupEntries (ij : InputJournal) (names : List U32) : List InstalledEntry :
 def drainedBool (r : Kernel.parse.Input) : Bool :=
   !r.transaction_failed && r.jobs.val.isEmpty && r.pending.val.isEmpty
 
-/-- Total M1–M3 journal transition `advance(s, e)` implementing every M1–M3 row of the §1.3 table
-(`ideas/kernel-end-statement.md` lines 106–119). Produces a `discrepancy` observation on
-missing IDs or incompatible frame effects. -/
-noncomputable def advance (s0 : Journal) (ev : CallEvent) : Journal × List Obs :=
-  let idx := s0.nextEvent
-  let s := { eraseDropped s0 ev.hostObs.droppedInputs with nextEvent := idx + 1 }
+/-- M1–M3 journal transition of event `idx` on the journal `s` from which the caller's dropped
+inputs are already erased, implementing every M1–M3 row of the §1.3 table. Produces a
+`discrepancy` observation on missing IDs or incompatible frame effects. -/
+noncomputable def advanceAt (s : Journal) (idx : Nat) (ev : CallEvent) : Journal × List Obs :=
   match ev with
   | ⟨.newInput _, _, iid, post, _⟩ =>
     match post.inputs iid with
@@ -565,6 +563,12 @@ noncomputable def advance (s0 : Journal) (ev : CallEvent) : Journal × List Obs 
           }
           (s.setInput iid ij', [.retainedPrefix idx iid ij.H postArenas])
     | _, _, _ => (s, [.discrepancy idx "defEqUnder on missing InputId"])
+
+/-- Total M1–M3 journal transition `advance(s, e)` (`ideas/kernel-end-statement.md` §1.3): erase
+the inputs the caller dropped before the call, then apply `advanceAt` at event `s.nextEvent`. -/
+noncomputable def advance (s0 : Journal) (ev : CallEvent) : Journal × List Obs :=
+  advanceAt { eraseDropped s0 ev.hostObs.droppedInputs with nextEvent := s0.nextEvent + 1 }
+    s0.nextEvent ev
 
 /-- Left-to-right history fold `scan` (`ideas/kernel-end-statement.md` §1.3):
 `scan [] = (Journal.empty, [])` and
