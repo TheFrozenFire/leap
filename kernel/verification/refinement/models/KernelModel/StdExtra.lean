@@ -824,3 +824,33 @@ theorem StdModel.partitionPoint_cut {T P : Type _} (pred : core.ops.function.FnM
   · have := cut.isLt
     have hc : cut.val = 0 := by omega
     exact ⟨_, rfl, by simp [hc]⟩
+
+@[rust_fun "alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::eq"]
+def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq : String → Str → Result Bool :=
+  alloc.string.String.Insts.CoreCmpPartialEqStr.eq
+
+@[rust_fun "core::option::{core::clone::Clone<core::option::Option<@T>>}::clone_from"]
+def core.option.Option.Insts.CoreCloneClone.clone_from
+    {T : Type _} (inst : core.clone.Clone T) : Option T → Option T → Result (Option T)
+  | some dst, some src => do
+    let value ← inst.clone_from dst src
+    ok (some value)
+  | _, src => core.option.Option.Insts.CoreCloneClone.clone inst src
+
+/-- Rust's slice-to-vector clone updates the overlapping prefix with element `clone_from`
+and clones the remaining source elements into the destination. -/
+def StdModel.cloneIntoList {T : Type _} (inst : core.clone.Clone T) :
+    List T → (src : List T) → Result {ys : List T // ys.length = src.length}
+  | _, [] => ok ⟨[], rfl⟩
+  | [], x :: xs => StdModel.cloneList inst (x :: xs)
+  | y :: ys, x :: xs => do
+    let z ← inst.clone_from y x
+    let zs ← StdModel.cloneIntoList inst ys xs
+    ok ⟨z :: zs.val, congrArg Nat.succ zs.property⟩
+
+@[rust_fun "alloc::vec::{core::clone::Clone<alloc::vec::Vec<@T, @A>>}::clone_from"]
+def alloc.vec.Vec.Insts.CoreCloneClone.clone_from {T A : Type _}
+    (inst : core.clone.Clone T) (_ : core.clone.Clone A)
+    (dst src : alloc.vec.Vec T) : Result (alloc.vec.Vec T) := do
+  let ys ← StdModel.cloneIntoList inst dst.val src.val
+  ok (.from ys.val (by rw [ys.property]; exact src.property))
