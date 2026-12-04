@@ -560,4 +560,103 @@ theorem exprDenotes_weaken_mid {L : LogicalWorld} {n x k : Nat} {Γ : Metalean.C
 
 #print axioms exprDenotes_weaken_mid
 
+/-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
+the stacked locals closed, over the binders before it. -/
+inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
+    {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre)
+    (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
+    (ps : List U32) (hnodup : ps.Nodup) {k : Nat} (φ₀ : U32 → Option (Var k)) :
+    {m m' : Nat} → (clos : List U32) →
+    LocalTele ζ ps.length (k + clos.length) m →
+    List (U32 × RawTerm) →
+    (clos' : List U32) →
+    Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length) →
+    LocalTele ζ ps.length (k + clos'.length) m' → Prop where
+  | nil {m : Nat} {clos : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m} :
+      BindRawDenotesC E K B nodes levels ps hnodup φ₀ clos Ξ List.nil clos .nil Ξ
+  | cons {m m' : Nat} {clos : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+      {xi : U32} {rT : RawTerm} {A : Expr ζ ps.length (k + clos.length)}
+      {rest : List (U32 × RawTerm)} {clos' : List U32}
+      {Δ_rest : Metalean.Ctx ζ ps.length (k + (xi :: clos).length) (k + clos'.length)}
+      {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'} :
+      φ₀ xi = none → xi ∉ clos →
+      (∀ h, RawTermDenotes nodes h (closeStack rT clos 0) →
+        ExprDenotes E K B nodes levels ps hnodup Ξ (liftFreeN clos.length φ₀) h A ∧ ExprProjTeleOK E B nodes h A) →
+      BindRawDenotesC E K B nodes levels ps hnodup φ₀ (xi :: clos) (Ξ.snocVar A) rest clos' Δ_rest Ξ' →
+      BindRawDenotesC E K B nodes levels ps hnodup φ₀ clos Ξ ((xi, rT) :: rest) clos'
+        (((.nil : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos.length)).snoc A) ++ Δ_rest) Ξ'
+
+/-- A free-form binder list reads in closed form. -/
+theorem BindRawDenotes.closed {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
+    {m m' : Nat} {clos clos' : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {xs : List (U32 × RawTerm)} {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
+    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    (h : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ') :
+    (∀ x ∈ clos, φ₀ x = none) → clos.Nodup →
+    BindRawDenotesC E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ' := by
+  induction h with
+  | nil => intro _ _; exact .nil
+  | @cons m m' clos Ξ xi rT ty A rest clos' Δ_rest Ξ' hxiFresh hxiNot hTyR hTyD hTyP hRest ih =>
+    intro hfresh hnd
+    refine .cons hxiFresh hxiNot (fun h hh => exprDenotes_closeStack hfresh hnd hTyD hTyP hTyR hh) (ih ?_ ?_)
+    · intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hxiFresh
+      · exact hfresh x hx
+    · exact List.nodup_cons.mpr ⟨hxiNot, hnd⟩
+
+/-- `exprDenotes_bindRaw_stack` for closed-form binder lists. -/
+theorem exprDenotes_bindRawC_stack {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
+    (lam : Bool) {m m' : Nat} {clos clos' : List U32}
+    {Ξ : LocalTele ζ ps.length (k + clos.length) m} {xs : List (U32 × RawTerm)}
+    {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
+    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    (hbind : BindRawDenotesC E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ') :
+    ∀ {e : U32} {rb : RawTerm} {b' : Expr ζ ps.length (k + clos'.length)},
+      (∀ {e_body : U32},
+        RawTermDenotes nodes e_body (closeStack rb clos' 0) →
+        ExprDenotes E K B nodes levels ps hnodup Ξ' (liftFreeN clos'.length φ₀) e_body b' ∧
+        ExprProjTeleOK E B nodes e_body b') →
+      RawTermDenotes nodes e (closeStack (bindRaw lam xs rb) clos 0) →
+      ExprDenotes E K B nodes levels ps hnodup Ξ (liftFreeN clos.length φ₀) e
+        (if lam then Δ.lam b' else Δ.pi b') ∧
+      ExprProjTeleOK E B nodes e (if lam then Δ.lam b' else Δ.pi b') := by
+  induction hbind with
+  | nil =>
+    intro e rb b' hBody hE
+    cases lam <;> exact hBody hE
+  | @cons m m' clos Ξ xi rT A rest clos' Δ_rest Ξ' _ _ hTy _ ih =>
+    intro e rb b' hBody hE
+    rw [show bindRaw lam ((xi, rT) :: rest) rb = binderRaw lam rT ((bindRaw lam rest rb).close xi 0) from rfl] at hE
+    rw [closeStack_binderRaw] at hE
+    have hBodyStack : closeStack ((bindRaw lam rest rb).close xi 0) clos 1 =
+        closeStack (bindRaw lam rest rb) (xi :: clos) 0 := rfl
+    rw [hBodyStack] at hE
+    cases lam with
+    | true =>
+      simp only [binderRaw, ↓reduceIte] at hE ⊢
+      cases hE with | lam hc heT heB =>
+      obtain ⟨dA, pA⟩ := hTy _ heT
+      obtain ⟨dB, pB⟩ := ih hBody heB
+      have hlamCons : (((.nil : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos.length)).snoc A) ++ Δ_rest).lam b' =
+          .lam A (Δ_rest.lam b') := by
+        simp [Metalean.Ctx.lam, Tele.foldr_append]
+      rw [hlamCons]
+      exact ⟨.lam hc dA dB, .lam hc pA pB⟩
+    | false =>
+      simp only [binderRaw, Bool.false_eq_true, ↓reduceIte] at hE ⊢
+      cases hE with | pi hc heT heB =>
+      obtain ⟨dA, pA⟩ := hTy _ heT
+      obtain ⟨dB, pB⟩ := ih hBody heB
+      rw [ctx_pi_cons]
+      exact ⟨.pi hc dA dB, .pi hc pA pB⟩
+
+#print axioms exprDenotes_bindRawC_stack
+
 end Layered.Check
