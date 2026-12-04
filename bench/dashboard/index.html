@@ -166,17 +166,25 @@ function lineChart(parent, rows, series, opt = {}) {
   const value = opt.value || fmt;
   const W = Math.max(260, box.clientWidth), H = opt.height || 200;
   const longest = Math.max(...series.map(s => `${s.name} ${value(0)}`.length));
-  const m = { l: 44, r: Math.min(190, 14 + 6.4 * longest), t: 10, b: 22 };
+  // On a narrow screen several series' labels go in a legend below the chart rather than at its right edge.
+  const narrow = W < 480 && series.length > 1;
+  const m = { l: 44, r: narrow ? 16 : Math.min(190, 14 + 6.4 * longest), t: 10, b: 22 };
   const vals = rows.flatMap(r => series.map(s => r.values[s.key])).filter(v => v != null);
   if (opt.ref) vals.push(opt.ref.value);
   let lo = opt.min != null ? Math.min(opt.min, ...vals) : Math.min(...vals), hi = opt.max != null ? opt.max : Math.max(...vals);
-  if (opt.min == null) { const pad = (hi - lo) * 0.12 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad; }
-  const yt = niceTicks(lo, hi, 4); lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
+  if (opt.log) { lo /= 1.1; hi *= 1.1; }
+  else if (opt.min == null) { const pad = (hi - lo) * 0.12 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad; }
+  // A log scale ticks at powers of two.
+  const yt = opt.log ? Array.from({ length: Math.ceil(Math.log2(hi)) - Math.floor(Math.log2(lo)) + 1 }, (_, i) => 2 ** (Math.floor(Math.log2(lo)) + i))
+    : niceTicks(lo, hi, 4);
+  lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
+  const sc = opt.log ? Math.log : v => v;
   let t0 = rows[0].t, t1 = rows[rows.length - 1].t;
   if (t1 - t0 < DAY) { t0 -= DAY / 2; t1 += DAY / 2; }
-  const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (hi - v) / (hi - lo || 1) * (H - m.t - m.b);
+  const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (sc(hi) - sc(v)) / (sc(hi) - sc(lo) || 1) * (H - m.t - m.b);
   const svg = el('svg:svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': opt.label || '' }, box);
-  const step = yt.length > 1 ? +(yt[1] - yt[0]).toFixed(10) : 1, tick = opt.tick || (v => fmt(v, (String(step).split('.')[1] || '').length));
+  const step = yt.length > 1 ? +(yt[1] - yt[0]).toFixed(10) : 1,
+    tick = opt.tick || (opt.log ? (v => fmt(v, v < 1 ? 2 : 0)) : (v => fmt(v, (String(step).split('.')[1] || '').length)));
   for (const v of yt) {
     el('svg:line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: css('--grid'), 'stroke-width': 1 }, svg);
     el('svg:text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end' }, svg, tick(v));
@@ -218,22 +226,34 @@ function lineChart(parent, rows, series, opt = {}) {
       if (r.report != null) segments.push([]);
       else if (r.values[s.key] != null) segments.at(-1).push(r);
     }
-    const last = segments.flat().at(-1);
-    if (!last) continue;
+    // The right-edge label: the latest point, or the latest that opt.end picks.
+    const all = segments.flat();
+    if (!all.length) continue;
+    const last = (opt.end && all.filter(opt.end).at(-1)) || all.at(-1);
     for (const pts of segments) {
       if (!pts.length) continue;
       const path = el('svg:path', { d: pts.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.values[s.key]).toFixed(1)}`).join(''),
         fill: 'none', stroke: css(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
       if (s.dash) path.setAttribute('stroke-dasharray', s.dash);
-      if (pts.length < 3) for (const r of pts) el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
+      if (opt.marks) for (const r of pts) marker(svg, opt.marks[r.method], x(r.t), y(r.values[s.key]), css(s.color));
+      else if (pts.length < 3) for (const r of pts) el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
     }
     el('svg:circle', { cx: x(last.t), cy: y(last.values[s.key]), r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2 }, svg);
-    ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key] });
+    ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key], color: css(s.color) });
   }
   // Direct labels at the right edge: each series' name and latest value, nudged apart only where they would overlap.
   ends.sort((a, b) => a.y - b.y);
   ends.forEach((e, i) => { e.ly = i && e.y - ends[i - 1].ly < 13 ? ends[i - 1].ly + 13 : e.y; });
-  for (const e of ends) {
+  if (narrow) {
+    const lg = el('div', { class: 'legend' }, box);
+    for (const e of ends) {
+      const item = el('span', {}, lg);
+      el('span', { class: 'key', style: `background:${e.color}` }, item);
+      item.append(`${e.name} `);
+      el('b', {}, item, value(e.v));
+    }
+  }
+  for (const e of narrow ? [] : ends) {
     const t = el('svg:text', { class: 'end', x: W - m.r + 10, y: e.ly + 4 }, svg);
     if (series.length > 1) el('svg:tspan', {}, t, `${e.name} `);
     el('svg:tspan', { class: 'val' }, t, value(e.v));
@@ -275,6 +295,13 @@ function lineChart(parent, rows, series, opt = {}) {
     if (e.key === 'ArrowLeft') focus = Math.max(0, focus - 1); else if (e.key === 'ArrowRight') focus = Math.min(rows.length - 1, focus + 1); else return;
     e.preventDefault(); show(focus);
   });
+}
+
+// A point marker of SHAPE (dot, ring, square, triangle, diamond) at X, Y in COLOR: filled for a dot, else an outline.
+function marker(svg, shape, x, y, color) {
+  const at = { dot: `M${x - 3.5},${y}a3.5,3.5 0 1,0 7,0a3.5,3.5 0 1,0 -7,0`, ring: `M${x - 3.5},${y}a3.5,3.5 0 1,0 7,0a3.5,3.5 0 1,0 -7,0`,
+    square: `M${x - 3.2},${y - 3.2}h6.4v6.4h-6.4Z`, triangle: `M${x},${y - 4.2}l4,7h-8Z`, diamond: `M${x},${y - 4.5}l4.5,4.5l-4.5,4.5l-4.5,-4.5Z` }[shape];
+  el('svg:path', { d: at, fill: shape === 'dot' ? color : css('--surface'), stroke: color, 'stroke-width': 1.5 }, svg);
 }
 
 function card(parent, title, sub, wide) {
@@ -342,8 +369,11 @@ function series() {
   const wallNote = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].wall && r.files[k].wall.machine) || '' : 'daily run';
   const memOf = (r, k) => r.files[k] && r.files[k].peakAnon && r.files[k].stockPeakAnon && r.files[k].peakAnon / r.files[k].stockPeakAnon;
   // The memory milestone (bench/memory-milestone/run.sh): leap's cold all-Mathlib build against stock's on the same VM type.
-  const ms = (DATA.milestone || []).filter(r => r.leap.exit === 0 && r.stock).map(r => ({ ...at(r), r,
-    anon: r.leap.peakCgroup / r.stock.peakCgroup, pss: r.leap.peakPss / r.stock.peakPss, wall: r.leap.wallSeconds / r.stock.wallSeconds }));
+  // Every cold all-Mathlib run of main on the timeline, each with its method; the headline is the milestone's own runs.
+  const msAll = (DATA.milestone || []).filter(r => r.leap.exit === 0 && r.stock).map(r => ({ ...at(r), r, method: r.method,
+    anon: r.leap.peakCgroup && r.leap.peakCgroup / r.stock.peakCgroup, pss: r.leap.peakPss / r.stock.peakPss,
+    wall: r.method === 'deps' ? null : r.leap.wallSeconds / r.stock.wallSeconds }));
+  const ms = msAll.filter(p => p.method === 'milestone');
   const mk = k => ms.map(p => ({ ...p, v: p[k] }));
   // The heartbeat report (bench/heartbeats/report.py): leap's heartbeats over stock's, all joined commands of all projects.
   const hb = (DATA.heartbeats || []).map(r => {
@@ -352,7 +382,7 @@ function series() {
     return stock ? { ...at(r), r, v: leap / stock, over: ps.reduce((a, x) => a + x.over, 0), commands: ps.reduce((a, x) => a + x.commands, 0) } : null;
   }).filter(Boolean);
   return { e2e, projects, core, mathlib, span: ratio(DATA.validate, spanOf), wall: ratio(wallRows, wallOf), memory: ratio(DATA.validate, memOf),
-    spanOf, wallOf, wallNote, memOf, wallRows, milestone: ms, msAnon: mk('anon'), msPss: mk('pss'), msWall: mk('wall'), hb };
+    spanOf, wallOf, wallNote, memOf, wallRows, milestone: ms, msAll, msAnon: mk('anon'), msPss: mk('pss'), msWall: mk('wall'), hb };
 }
 
 function render() {
@@ -384,12 +414,27 @@ function render() {
 
   // The memory milestone.
   const msg = document.getElementById('milestone-grid'); msg.replaceChildren();
-  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it; below 1 is leaner or faster. A nightly run of main, against stock\'s measured once per Mathlib pin and toolchain.', true);
-  const MS = [{ key: 'anon', name: 'peak RAM (cgroup anon)', color: '--s1' }, { key: 'pss', name: 'total Pss at the peak', color: '--s2' }, { key: 'wall', name: 'wall time', color: '--s3' }];
+  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it; below 1 is leaner or faster, on a log scale. Every cold all-Mathlib run of main so far, at the Mathlib pin of the projects, against the median of stock\'s runs there; the marker shows how a run was made, the tooltip what set it apart. The dependency lane\'s all-Mathlib build (its own lanes, Mathlib\'s packages included, total Pss only) is the dashed line.', true);
+  const MS = [{ key: 'anon', name: 'peak RAM (cgroup anon)', color: '--s1' }, { key: 'pss', name: 'total Pss at the peak', color: '--s2' },
+    { key: 'wall', name: 'wall time', color: '--s3' }, { key: 'deps', name: 'Pss, dependency lane', color: '--s2', dash: '5 4' }];
+  const METHODS = { milestone: ['dot', 'the milestone\'s run (fresh VM, cold 8 lanes on 8 cores)'], harness: ['ring', 'a worker\'s cold 8-lane run of main (A/B base or census)'],
+    probe: ['triangle', 'main with a diagnostic probe or perf sampling'], deps: ['diamond', 'the dependency lane\'s all-Mathlib part'] };
   const gibOf = b => fmt(b / 2 ** 30, 2) + ' GiB';
-  lineChart(c, S.milestone.map(p => ({ ...p, values: { anon: p.anon, pss: p.pss, wall: p.wall },
-    note: { anon: `${gibOf(p.r.leap.peakCgroup)} vs ${gibOf(p.r.stock.peakCgroup)}`, pss: `${gibOf(p.r.leap.peakPss)} vs ${gibOf(p.r.stock.peakPss)}`,
-      wall: `${fmt(p.r.leap.wallSeconds)} s vs ${fmt(p.r.stock.wallSeconds)} s` } })), MS, { value: times, min: 0, ref: { value: 1, label: 'stock' } });
+  lineChart(c, S.msAll.map(p => ({ ...p,
+    values: p.method === 'deps' ? { deps: p.pss } : { anon: p.anon, pss: p.pss, wall: p.wall },
+    title: `${fmtTime(p.t)} · main ${(p.r.main || p.r.revision).slice(0, 9)}`,
+    detail: [p.r.note || METHODS[p.method][1], p.r.revision !== p.r.main ? `built from ${p.r.revision.slice(0, 9)}` : ''].filter(Boolean).join('; '),
+    note: { anon: p.anon && `${gibOf(p.r.leap.peakCgroup)} vs ${gibOf(p.r.stock.peakCgroup)}`, pss: `${gibOf(p.r.leap.peakPss)} vs ${gibOf(p.r.stock.peakPss)}`,
+      deps: `${gibOf(p.r.leap.peakPss)} vs ${gibOf(p.r.stock.peakPss)}`, wall: `${fmt(p.r.leap.wallSeconds)} s vs ${fmt(p.r.stock.wallSeconds)} s` } })),
+    MS, { value: times, log: true, height: 280, end: r => r.method === 'milestone' || r.method === 'deps', ref: { value: 1, label: 'stock' }, marks: Object.fromEntries(Object.entries(METHODS).map(([k, v]) => [k, v[0]])) });
+  const msLegend = el('div', { class: 'legend' }, c);
+  for (const [k, [shape, name]] of Object.entries(METHODS)) {
+    const n = S.msAll.filter(p => p.method === k && inRange(p.t)).length;
+    if (!n) continue;
+    const item = el('span', {}, msLegend), svg = el('svg:svg', { width: 12, height: 12, viewBox: '0 0 12 12' }, item);
+    marker(svg, shape, 6, 6.5, css('--ink-2'));
+    item.append(`${name} (${n})`);
+  }
   const lm = lastOf(S.milestone);
   if (lm) {
     const f = el('div', { class: 'facts' }, c), fact = (k, v) => { const d = el('div', {}, f, k + ' '); el('b', {}, d, v); };
