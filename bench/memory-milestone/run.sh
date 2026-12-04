@@ -36,13 +36,15 @@ if [ "$shape" = root ]; then
   fetch "$project" "$shared/ml-check" "$mathlib" "$mathlib_url"
   manifest=$project/lake-manifest.json
 else
-  # A fresh `lake new u math` project: the template's lakefile with Mathlib at the pin, one module importing Mathlib,
-  # Mathlib's toolchain, and the manifest `lake update` writes (Mathlib's entry, then its packages, inherited).
-  project=$work/u packages=$project/.lake/packages
+  # A fresh `lake new u math` project (Lake 4.35's math template, word for word) with its require pinned to the
+  # Mathlib pin and `import Mathlib` at the head of its one module; Mathlib's toolchain; and the manifest `lake update`
+  # writes: Mathlib's entry (the scoped require's, its URL Reservoir's), then Mathlib's packages, inherited. No package
+  # has build state, and each is a git checkout at its revision, as Lake's load checks.
+  project=$work/u packages=$project/.lake/packages mathlib_url=https://github.com/leanprover-community/mathlib4
   mkdir -p "$project/U" "$packages"
   fetch "$packages/mathlib" "$shared/ml-check" "$mathlib" "$mathlib_url"
   cp "$packages/mathlib/lean-toolchain" "$project/"
-  printf 'import U.Basic\n' > "$project/U.lean"
+  printf -- '-- This module serves as the root of the `U` library.\n-- Import modules here that should be built as part of the library.\nimport U.Basic\n' > "$project/U.lean"
   printf 'import Mathlib\n\ndef hello := "world"\n' > "$project/U/Basic.lean"
   cat > "$project/lakefile.toml" <<EOF
 name = "u"
@@ -51,13 +53,14 @@ keywords = ["math"]
 defaultTargets = ["U"]
 
 [leanOptions]
-pp.unicode.fun = true
-autoImplicit = false
+pp.unicode.fun = true # pretty-prints \`fun a ↦ b\`
 relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+maxSynthPendingDepth = 3
 
 [[require]]
 name = "mathlib"
-git = "$mathlib_url"
+scope = "leanprover-community"
 rev = "$mathlib"
 
 [[lean_lib]]
@@ -68,7 +71,7 @@ import json, sys
 from pathlib import Path
 project, rev, url = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 inner = json.loads((project / '.lake/packages/mathlib/lake-manifest.json').read_text())
-entry = {'url': url, 'type': 'git', 'subDir': None, 'scope': '', 'rev': rev, 'name': 'mathlib',
+entry = {'url': url, 'type': 'git', 'subDir': None, 'scope': 'leanprover-community', 'rev': rev, 'name': 'mathlib',
          'manifestFile': 'lake-manifest.json', 'inputRev': rev, 'inherited': False, 'configFile': 'lakefile.lean'}
 packages = [entry] + [{**p, 'inherited': True} for p in inner['packages']]
 (project / 'lake-manifest.json').write_text(json.dumps(
