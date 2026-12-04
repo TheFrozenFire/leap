@@ -49,6 +49,88 @@ For the reading of expressions, move the constructors at `src/LeapRefinement/End
 
 The concrete adapter also owes equivalences for every relation the signed conclusion observes, including raw tree comparison, binder peeling, returned domains and the staged inductive clauses. Agreement on closed constants alone does not establish that bridge.
 
+## Submissions and installed rows
+
+Source signatures and installed row signatures contain the same three fields. A submitted theorem and opaque declaration remain separate. The installed identity retains either a body and its theorem tag, a 128-bit fingerprint, or inductive metadata. It is necessary for error accounting and duplicate receipts even when the theory creates zero logical entries. The following views live alongside `Cells`. `Export.Hints`, `Export.Safety` and `Export.QuotKind` are the pure enumerations in `Metalean/Export/Basic.lean:129–146`.
+
+```lean
+structure SignatureView (H : Type) where
+  name : H
+  params : List H
+  ty : H
+
+structure RuleView (H : Type) where
+  ctor : H
+  nfields : Nat
+  rhs : H
+
+inductive IdentityView (H : Type) where
+  | body (v : H) (theoremTag : Bool)
+  | theoremHash (fingerprint : Nat)
+  | former (params indices : Nat) (ctors all : List H) (nested : Nat)
+      (recursive reflexive unsafeFlag : Bool)
+  | ctor (parent : H) (params fields : Nat) (unsafeFlag : Bool)
+
+inductive KindView (H : Type) where
+  | axiomRow
+  | definition (value : H) (hints : Metalean.Export.Hints)
+  | opaqueRow
+  | former (params indices : Nat) (ctors : List H) (recursive reflexive : Bool)
+      (nested : Nat) (all : List H) (resultLevel indexLevel : H)
+  | ctor (parent : H) (params fields : Nat)
+  | recursor (params indices motives minors : Nat) (rules : List (RuleView H))
+      (k : Bool) (parent : H)
+  | quotient (tag : String)
+
+structure RowView (H : Type) extends SignatureView H where
+  kind : KindView H
+  unsafeFlag : Bool
+  partialFlag : Bool
+  identity : Option (IdentityView H)
+
+structure SubmittedCtor (H : Type) where
+  sig : SignatureView H
+  fields : Nat
+  unsafeFlag : Bool
+
+structure SubmittedFormer (H : Type) where
+  sig : SignatureView H
+  indices : Nat
+  constructors : List (SubmittedCtor H)
+  unsafeFlag : Bool
+
+structure SubmittedDef (H : Type) where
+  sig : SignatureView H
+  value : H
+  hints : Metalean.Export.Hints
+
+inductive DeclView (H : Type) where
+  | axiomRow (sig : SignatureView H) (unsafeFlag : Bool)
+  | definition (d : SubmittedDef H) (safety : Metalean.Export.Safety)
+  | theoremRow (sig : SignatureView H) (value : H)
+  | opaqueRow (sig : SignatureView H) (value : H) (unsafeFlag : Bool)
+  | block (params : Nat) (types : List (SubmittedFormer H))
+  | quotient (sig : SignatureView H) (kind : Metalean.Export.QuotKind)
+  | mutualDefs (defs : List (SubmittedDef H)) (safety : Metalean.Export.Safety)
+
+structure RecordView (H : Type) where
+  epoch : Nat
+  eventIdx : Nat
+  submitted : DeclView H
+  before : Cells H
+  expectedNames : List H
+  submittedSafe : Bool
+  rows : List (H × RowView H)
+  removed : List H
+  after : Cells H
+
+inductive Cut (H : Type) where
+  | fresh (epoch : Nat)
+  | snoc (pred : Cut H) (q : RecordView H)
+```
+
+Project concrete declarations into these views by constructor matching in `generated/Kernel/Types.lean:303–376,734–809`. Use unsigned values for counts, indices, heights and fingerprints. Preserve handles for names and expression or universe references. The stored quotient tag is a string; a submitted quotient kind is a four-way sum. Copy flags, removed keys, argument order, every rule and both retained inductive identity vectors. The refinement proves the `expectedNames` and `submittedSafe` fields equal the functions of the submitted declaration at creation of the record. The pure interface retains both fields so that mapping an arbitrary old record requires no reachability or well-formedness proof. Fresh row order and duplicate member order are separately computed functions.
+
 ## Cuts, names and the observer
 
 A cut has an input-allocation identity and an ordered sequence of fresh accepted submissions that have settled on that history. Each row has an occurrence identity given by its input allocation, declaration event and index in the block. The index is in canonical role order for fresh declarations. A duplicate receipt instead uses submitted member order. Interned slot numbers can be reused after rollback. A theory-side name is a structural `Lean.Name`, and the map from a particular scope's name slots to names is a partial function. Different scopes can give the same slot number different meanings.
@@ -75,8 +157,8 @@ structure Catalogue where
 def atName (c : Catalogue) (n : Lean.Name) : Option Placement :=
   (c.rows.find? (fun r => r.name == n)).map NamedPlacement.occurrence
 
-def resolveAt (c : Catalogue) (decode : Nat → Option Lean.Name)
-    (slot : Nat) : Option Placement :=
+def resolveAt {H : Type} (c : Catalogue) (decode : H → Option Lean.Name)
+    (slot : H) : Option Placement :=
   (decode slot).bind (atName c)
 
 def supportAt (c : Catalogue) (spellings : List Lean.Name)
