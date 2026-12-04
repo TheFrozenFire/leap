@@ -3730,9 +3730,11 @@ mod expression_tests {
     fn expression_search_keeps_lean_objects_and_matches_native_views() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
-            fn predicate<const EXTENDED: bool>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
-                let found = matches!(unsafe { arg(a, 0).cast::<lean::Expr>() }.view(rt)?, ExprView::Fvar(_));
-                Ok(bx(if EXTENDED { usize::from(!found) } else { usize::from(found) }) as u64)
+            lean_rt::prim! {
+                fn predicate[const EXTENDED: bool](rt: H<Native>, e: Ref<lean::Expr>) -> Obj {
+                    let found = matches!(e.view(rt)?, ExprView::Fvar(_));
+                    Ok(Obj::scalar(if EXTENDED { usize::from(!found) } else { usize::from(found) }))
+                }
             }
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
@@ -3743,42 +3745,32 @@ mod expression_tests {
             let local = elab.m.push_local(name, ty, None, crate::expr::BI::Default, true);
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let name = lean_rt::images::mk_name("x");
-            let raw = rt.call_borrowing(rt.host.hs.expr_ctor[1], &[name as u64]).unwrap() as O;
-            let view = expr(&mut rt.host, local).into_raw();
-            let mut nodes = vec![raw, view];
+            let name = || Obj::<lean::Name>::of_str("x");
+            let raw = lean_rt::calls::expr_fvar(rt, name()).unwrap();
+            let view = lean_expr(&mut rt.host, local);
+            let mut nodes = vec![raw.clone(), view.clone()];
             for child in [raw, view] {
-                for (tag, args) in [
-                    (5, vec![child as u64, child as u64]),
-                    (6, vec![name as u64, child as u64, child as u64, 0]),
-                    (7, vec![name as u64, child as u64, child as u64, 0]),
-                    (8, vec![name as u64, child as u64, child as u64, child as u64, 0]),
-                    (10, vec![bx(0) as u64, child as u64]),
-                    (11, vec![name as u64, bx(0) as u64, child as u64]),
-                ] {
-                    nodes.push(rt.call_borrowing(rt.host.hs.expr_ctor[tag], &args).unwrap() as O);
-                }
+                let c = || child.clone();
+                nodes.push(lean_rt::calls::expr_app(rt, c(), c()).unwrap());
+                nodes.push(lean_rt::calls::expr_lam(rt, name(), c(), c(), 0).unwrap());
+                nodes.push(lean_rt::calls::expr_forall(rt, name(), c(), c(), 0).unwrap());
+                nodes.push(lean_rt::calls::expr_let(rt, name(), c(), c(), c(), false).unwrap());
+                nodes.push(lean_rt::calls::expr_mdata(rt, Obj::list_of(std::iter::empty()), c()).unwrap());
+                nodes.push(lean_rt::calls::expr_proj(rt, name(), Obj::<Nat>::small(0), c()).unwrap());
             }
-            let missing = lean_rt::images::mk_name("unknown");
-            nodes.push(rt.call_borrowing(rt.host.hs.expr_ctor[1], &[missing as u64]).unwrap() as O);
-            for (extended, handler) in [(false, predicate::<false> as Prim<H<Native>>), (true, predicate::<true>)] {
-                let f = rt.fun_id(lean_rt::images::mk_name(if extended { "testFindExt" } else { "testFind" }));
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler, Own::Borrow);
-                let p = unsafe { alloc_closure(f as usize, 1, 0) };
-                for &e in &nodes {
-                    let expected = terms::find(rt, unsafe { Ref::from_raw(e).cast() }, unsafe { Ref::from_raw(p).cast() }, extended).unwrap().into_raw();
+            nodes.push(lean_rt::calls::expr_fvar(rt, Obj::<lean::Name>::of_str("unknown")).unwrap());
+            for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
+                let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, Own::Typed(handler.sig));
+                let p = super::super::closure_of(f, 1, Vec::new());
+                for e in &nodes {
+                    let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
                     let expressions = rt.elab().m.st_ref().ex.len();
-                    let out = if extended { find_ext_in(rt, &[p as u64, e as u64]) }
-                        else { find_in(rt, &[p as u64, e as u64]) }.unwrap() as O;
+                    let out = find_of(rt, p.borrow(), e.borrow(), extended).unwrap();
                     assert_eq!(rt.elab().m.st_ref().ex.len(), expressions);
-                    assert_eq!(is_scalar(out), is_scalar(expected));
-                    if !is_scalar(out) { assert_eq!(unsafe { ctor_get(out, 0) }, unsafe { ctor_get(expected, 0) }); }
-                    dec(out); dec(expected);
+                    assert_eq!(out.borrow().get().map(|x| x.addr()), expected.borrow().get().map(|x| x.addr()));
                 }
-                dec(p);
             }
-            for e in nodes { dec(e); }
-            dec(name); dec(missing);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
