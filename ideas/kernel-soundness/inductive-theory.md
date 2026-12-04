@@ -252,7 +252,7 @@ For an auxiliary member X is the container's exchange, carried as in 7.3.
 
 ## 9. The generated correspondence
 
-`GeneratedRecCorresp` (E/Realizes.lean:1231-1337, under the views, without `exactRoles`, which the bridge adds). The counts, the owner clauses, `kFlag` and the positionwise constructor labels are read off `GenerateViews` and the installed rows' equality with its output (6.5); `kFlag` uses that `I.level` is pointwise zero exactly when the run's level test succeeded. The typed clauses are four statements about the trees `GenerateViews` builds, each proved by following the construction of the tree; the inductive interface's section on the two rule judgments gives the order of construction, and the lemmas are the following.
+`GeneratedRecCorresp` (E/Realizes.lean:1231-1337, under the views, without `exactRoles`, which the bridge adds). The counts, the owner clauses, `kFlag` and the positionwise constructor labels are read off `GenerateViews` and the installed rows' equality with its output (6.5); `kFlag` uses that `I.level` is pointwise zero exactly when the run's level test succeeded. The typed clauses are four statements about the trees `GenerateViews` builds, each proved by following the construction of the tree. The statements of G1, G2 and G4 are the corresponding conjuncts of the signed structure verbatim (the signature conjunct at :1283-1290, and for each rule the two `TypedRead` conjuncts and the final equation at :1322-1337), so no statement is left to choose; the inductive interface's section on the two rule judgments gives the order of construction, and the lemmas are the following.
 
 **G1 (recursor signature at the constructor stage).** For each member the generated type `Π P M m X z, M X z` has a reading `R_ty` in the stage world through the completed table at `stageCRules`, typed at a sort, with `TypeEqR … stageCRules .nil R_ty (recrHeadSpecWithPerm … decor).type`, and the same conversion at `.all`. The parameter, index and major binders are the former readings of section 8 instantiated at the recursor's universes. The generator's field binders carry the written domains, so a minor's type as read is the Π over the written field readings and one IH binder per recursive position in public order, ending in the motive at the target indices and the constructor applied to the fields. It is typed at `stageCRules`: the field telescope by the constructor evidence moved by instance 3, the constructor application by `ctorDF` (allowed at the new head) from the field variables at the positional types, which `toPos` of X (section 8) supplies, and each IH binder from the recursive exit's conversion. The conversion to the minor of `recrHeadSpecWithPerm` is, binder by binder, the conversion of the written reading to the entry of `srcFields` (the two are readings of the same written domain, so this is coherence of readings, L8) and, for an IH binder, the β-reduced recursive shape. For an auxiliary member the constructor is the container's at the entry's levels and parameters.
 
@@ -274,6 +274,8 @@ For an auxiliary member X is the container's exchange, carried as in 7.3.
 | `B.iotaType … : .sort l` | the motive variable applied to the target indices and the constructor application, typed by `appDF` from the rows above |
 
 The lemma gives `publicRuleSaturatedRedex ≡ B.iotaRhs .here ls l ps' ms' adaptMins s c fds recFds`. `iotaRhs` is the adapter applied to the positional fields and the core IHs; β-reducing the adapter gives the minor variable applied to the public fields and the core IHs in public order, the two field substitutions being inverse on variables. It remains to compare, for each recursive position, the core IH (the λ over the positional `tele` of the target's recursor node at the positional indices and the field applied to the telescope) with the generated one (`λ x, r P M m i (f[j] x)` as read): the recursor constant's reading is the closed head term, which `HeadSpec.term_saturate_defeq` turns into the recursor node at the same prefix, indices and major; the binder domains and index arguments are readings in the completed world of the walk's clean trees for `Δ` and `κ`, and the positional `tele` and `indices` are their collapse images mapped, so they are convertible by the comparison of section 4 at `.all` (`exprDenotes_unique_defeq_gen`). λ and application congruence assemble the IH, and the two sides meet at the same minor application. This is the only place where the new block's computation rule is used.
+
+For an auxiliary member `publicRule_iota_sound_aux` (IB:9631-9700) has the first six premises of the table and two field premises in place of the last four: the ordinary field variables typed at the container constructor's ordinary field types at the auxiliary levels and `B.auxParams .here a ls ps'`, and the recursive ones at its `instantiatedType` there. Both are the public field variables carried by the container's exchange (7.3) at those levels and parameters. Its conclusion has `B.auxIotaRhs` in place of `B.iotaRhs`, and the remaining comparison of IHs is the same, with the IH slots of the auxiliary constructor (7.1).
 
 The oriented-rule clause (`OrientedRuleRhs` with its IH witnesses) is syntactic: it is the equality of the installed tree with `GenerateViews`' output, in the form the pending amendment of that clause fixes.
 
@@ -307,7 +309,9 @@ The interpretation `⟦e⟧_Ω : Expr ζ₀ ℓ (N + n)` of `e : Expr (ζ₀.sno
 
 **L7 (substitution congruence at `K`).** `Defeq.subst_congr_or_eq` (`Metalean/Checker/Value/SubstCongr.lean:254`) at `K` in a context well formed at `K`: its proof is an induction on the expression that uses only retyping and the inversion lemmas, taken from L6, and the congruence rules, which every rule set has for the structural constructors and `K` has at the new head for the nodes it can type.
 
-**L8 (coherence of readings at `K`).** The statement of `exprDenotes_unique_defeq_gen` (`layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean:241-452`) with every judgment, context equivalence and substitution equivalence at `K`, the context well formed at `K`, and for each projection of the chosen reading its predecessor selector certificate. *Proof.* The induction of that theorem. Its appeals to well-formedness of the environment are, by line of that proof: `Defeq.retype` (bound, free, sort, const, app, pi and projection cases) by L6; `Defeq.app_inv`, `lam_inv`, `forallE_inv`, `letE_inv`, `ind_inv`, `canonicalProjTerm_typing_inv` by L6; `Defeq.subst_congr_or_eq` (binder, let and projection cases) by L7; `regular` at `K`, which holds for a quotient-regular rule set (MT/Defs.lean:422) and the stage rule sets allow every rule at earlier heads; in the projection case `Defeq.uniqTy`, `TypeEq.sort_uniq` and `Defeq.ind_inj` at the owner by L3 and L5, the owner block's `paramType_congr` from the predecessor's well-formedness mapped forward, and `GenericProjOK.level_unique` and `.congr` on the certificates, the first comparing the two level indices in the completed world and the second applied to the older selector mapped to `K`. All permissible owners are older heads. ∎
+**L8 (coherence of readings at `K`).** The statement of `exprDenotes_unique_defeq_gen` (`layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean:241-452`) with every judgment, context equivalence and substitution equivalence at `K`, the context well formed at `K`, and for each projection of the chosen reading its predecessor selector certificate. *Proof.* The induction of that theorem. Its appeals to well-formedness of the environment are, by line of that proof: `Defeq.retype` (bound, free, sort, const, app, pi and projection cases) by L6; `Defeq.app_inv`, `lam_inv`, `forallE_inv`, `letE_inv`, `ind_inv`, `canonicalProjTerm_typing_inv` by L6; `Defeq.subst_congr_or_eq` (binder, let and projection cases) by L7; `regular` at `K`, which holds for a quotient-regular rule set (MT/Defs.lean:422) and the stage rule sets allow every rule at earlier heads; in the projection case `Defeq.uniqTy`, `TypeEq.sort_uniq` and `Defeq.ind_inj` at the owner by L3 and L5, the owner block's `paramType_congr` from the predecessor's well-formedness mapped forward, and `GenericProjOK.level_unique` and `.congr` on the certificates, as follows. All permissible owners are older heads. ∎
+
+*The projection case of L8.* Both readings read the same projection node, so the table gives the same owner `η₀↑`, constructor and field index; they may differ in the levels `ls₁, ls₂`, the hidden parameters `ps₁, ps₂`, the certificate levels `v₁, v₂` and the subject readings. The induction hypothesis converts the subjects at `K`; L3 on the subject's two types gives `.ind η₀↑ s ls₁ ps₁ ≡ .ind η₀↑ s ls₂ ps₂` at `K`, and L5 gives `ls₁ = ls₂` and `ps₁ ≡ ps₂` at `K`, entry by entry at the owner's parameter types. The chosen reading has its certificate in the predecessor, `GenericProjOK E₀ η₀ ηU s c hi ls v₁ fi` (interface); the other reading carries `GenericProjOK E₁ η₀↑ … v₂ fi` in its own projection premise (E/Syntax.lean:584-594). `v₁ = v₂`: map the predecessor certificate to `E₁` (`GenericProjOK.map`, `Metalean/Checker/Value/Projection.lean:1917`) and apply `level_unique` (:1902-1909) there, `E₁` being well formed when L8 is used. The congruence of the two canonical projection terms at `K` does not come from `congr` in `E₁`, whose conclusion is at the full rule set: interpret `ps₁ ≡ ps₂` and the subjects' conversion by L1, apply `congr` (:2363-2375) in the well-formed `E₀` at the context `Ω ++ ⟦Γ⟧` with the predecessor certificate, whose premises are exactly those two interpreted judgments, and come back by `DefeqR.map`, substitution by `ρ_Ω` and L2; the interpretation of a canonical projection term at an older owner is the canonical projection term of the interpreted arguments, because it is built from the owner's recursor node, λ and substitution.
 
 For stage `F` alone, L1 and L2 say that the public family-axiom world could play the role of `E₀[Ω]`; slots are used because a constructor's type mentions the families and a recursor has one more universe parameter.
 
@@ -415,23 +419,54 @@ structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
 
 `ty_shape` is an equality because `ty`, `cparams`, `W` and `isW` are the chosen readings of one tree and of its literal subtrees. `cparams_conv` is the per-binder check of a constructor's parameter domain against the shared one at the shared prefix (`check_ctor`, `kernel/src/inductive.rs:1304-1326`); `CtxEquiv X₀ cparams fe.params↑` follows by induction on `q`. Derived for `CtorEv`, not given: the return application `(F j Level.param).apps (P ++ is)` is typed in `X[fe.params↑ ++ Φ]`, from `ty_typed` and `ty_conv` by regularity and `forallE_inv` along the telescope, and its sort is `fe.level` by `const_inv`, `app_inv` and uniqueness of types; this is where 5.1 starts. The interface adds, as properties of the chosen readings and of the trees: each `O`, each entry of `Δ`, each `κ i` and each `is i` is the reading of a clean tree (section 4); a field's exit kind, `arity` and `t` are those of its `FieldWalk`; for a nonempty registry the trees of `PubCtorEv.ty` and of the primary `CtorEv.ty` are related by `ReplaceBody`; an auxiliary member's former and constructor trees are `SpecializeMember` outputs followed by `ReplaceBody`.
 
+For a qualifying member the support-restricted items use the interface's indices: `S g` (the strict transitive support of the public written domain of `g` in field-introduction order), `L g` its increasing list in `Fin g.val`, and `thin g a : Fin (np + a) → Fin (np + g.val)` for `a ≤ (L g).length`, which fixes the parameters and sends `np + i` to `np + (L g)[i]`. Since `S h ⊆ S g` for `h ∈ S g`, there is for each `i` an inclusion `inc g i : Fin (np + (L (L g)[i]).length) → Fin (np + i)` of the support of the `i`-th member into the members before it, with `thin g i ∘ inc g i = thin (L g)[i] _`.
+
 ```lean
-/-- Section 11, P1: support-restricted items for a qualifying member, per written field `g`. -/
-structure SupportEv (fe : FormerEv E₀ ℓ₀ k) (c : CtorEv fe j) (g : Fin c.nf) where
-  S : Finset (Fin g)                       -- closed under the written annotations of its members
-  ΦS : (the sub-telescope of c.Φ↾g on S, over fe.params↑)
-  dom_typed : X[fe.params↑ ++ ΦS] ⊢ (c.Φ g restricted to S) : .sort (c.u g)
-  exit : ExitEv fe (fe.params↑ ++ ΦS) (c.Φ g restricted to S) (c.u g)
-  members : ∀ h ∈ S, (the same two items for h in the sub-telescope on S below h)
+/-- Per written field `g` of the constructor: its two domains in their own support. -/
+structure SupportEv (fe : FormerEv E₀ ℓ₀ k) (c : CtorEv fe (castAdd r s)) (pc : PubCtorEv fe s)
+    (g : Fin c.nf) where
+  dom  : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ (fe.np + (L g).length)   -- expanded world
+  domW : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ (fe.np + (L g).length)   -- public world
+  uW : Level ℓ₀
+  dom_ren  : dom.rename (thin g (L g).length) = c.Φ g
+  domW_ren : domW.rename (thin g (L g).length) = pc.W g
 ```
 
-The interface fixes the dependent indexing of `ΦS` (a thinning of the prefix) and states that weakening these items along the thinning gives `c.dom_typed g` and `c.exit g`; `S` contains the earlier fields occurring raw in `g`'s domain and, with each member, those occurring raw in its annotation.
+Given `sv : ∀ g, SupportEv fe c pc g`, the two support telescopes of `g` are defined from the members' own items: `ΦS g` has at position `i` the expression `(sv (L g)[i]).dom.rename (inc g i)`, and `WS g` likewise from `domW`. By `dom_ren` and the equation for `inc`, renaming the entry at `i` by `thin g i` gives the full entry `c.Φ (L g)[i]`, and the same for `W`; these are the interface's statement that the full-context entries are weakenings of the chosen representatives. The judgments, stated after the telescopes:
 
-Elimination (6.5) is carried as a proposition about the block of 7.1 once it is defined, since its clauses speak of the positional fields: `onlyProp = false → (1 < k → Level.one ≤ fe.level) ∧ (k = 1 → Level.one ≤ fe.level ∨ nctors = 0 ∨ (nctors = 1 ∧ ∀ g, the tree of g is a returned index of the constructor ∨ c.u g = .zero))`. The first disjunct of the last clause is syntactic and is the interface's.
+```lean
+structure SupportTyped (sv : ∀ g, SupportEv fe c pc g) (g : Fin c.nf) where
+  dom_typed  : X[fe.params↑ ++ ΦS g] ⊢ (sv g).dom : .sort (c.u g)
+  domW_typed : X₀[fe.params↑ ++ WS g] ⊢ (sv g).domW : .sort (sv g).uW
+  exit : ExitEv fe (fe.params↑ ++ ΦS g) (sv g).dom (c.u g)
+  exit_ren : (exit renamed along `thin g (L g).length`, extended by the identity on the argument
+    binders of a recursive exit) = c.exit g
+```
 
-## 13. Still to be written
+`exit_ren` identifies, constructor by constructor of `ExitEv`, the clean presentation, the argument telescope, the target and the indices with those of the full context, and transports the two judgments by renaming. `c.dom_typed g` is `dom_typed` renamed. P1 (section 11) runs C1 to C3 on `ΦS g`; the retained conversion of the session interface's constructor clause is the per-field conversion of X (section 8) between `WS g` and the positional domain, from `exit` and, for a nonempty registry, S2 between `(sv g).dom` and `(sv g).domW` at the two telescopes.
 
-- `GenericProjOK.level_unique` and `.congr` in the form L8 uses them (certificates of the predecessor, compared in the completed world, congruence at a stage), from the interface's statement of the selector certificate.
-- The four reading lemmas cited in S1 restated under the views (their layered statements are over arena functions and `RawTerm`; the pure copies are over `Cells H` and `BlockRaw H`).
-- G1 and G2 of section 9 to the level of named lemma statements over `recrHeadSpecWithPerm` and `publicRuleRedexPiType`; the premise table of G4 repeated for `publicRule_iota_sound_aux`.
-- Section 12's `SupportEv` with its thinning made exact, and the elimination clause as a Lean proposition, once the interface fixes the syntactic fields.
+Elimination is the interface's `EliminationEv`, stated on the flattened constructor vector `C` of the expanded group with `Fixed c g := BlockRaw.free (fieldId c g) ∈ retIndices c` and `fieldLevel c g`, which is `c.u g` of the `CtorEv` of that constructor:
+
+```lean
+def EliminationEv := onlyProp = false →
+  (1 < k → Level.one ≤ fe.level) ∧
+  (k = 1 → Level.one ≤ fe.level ∨ C = [] ∨
+    ∃ c, C = [c] ∧ ∀ g, Fixed c g ∨ fieldLevel c g = .zero)
+```
+
+It is the negation of `eliminates_only_into_prop` (`kernel/src/inductive.rs`, the function before `recursor_declarations`: not positive, and then more than one member, more than one constructor, or one constructor with an unfixed data field). In 7.2, `Fixed c g` gives `(targetIndices i).isVar` at the positional variable of `g`: the index tree is the field's local, its reading is the field's variable, `g` is ordinary because a returned index is independent of the recursive fields, and `σ` sends an ordinary field's variable to its positional variable.
+
+## 13. Lemmas restated under the views, and what the plan depends on
+
+The layered lemmas this plan cites about readings are stated over arena functions and `RawTerm`. As in the session theory (its table of restated lemmas), each is restated over `H`, `Cells H` and `BlockRaw H` and proved by the same induction, the only edits being the view constructors in pattern matches:
+
+| Lemma | Source | Used in |
+| --- | --- | --- |
+| `exprDenotes_rename` | `layered/Layered/Check/SuppliedRecs.lean:127-141` | S1, level copy |
+| `exprDenotes_peel` | `layered/Layered/Check/RecursorBridge.lean:358` | S1, literal Π prefix; section 12, `ty_shape` |
+| `exprDenotes_substOne_raw_aux` | IB:6291 (private there) | S1, `openPis` |
+| `exprDenotes_bindRaw_closed` | IB:4816 | S1, closing the block parameters |
+| `exprDenotes_rawTerm_eq` | IB:410 | S1, one reading per raw tree |
+| `exprDenotes_unique_defeq_gen` | `layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean:241-452` | S2, sections 8, 9, 11 at `.all`; template of L8 |
+
+The plan depends on the inductive interface for: the Lean definitions of `ReplaceBody`, `SpecializeMember` and `GenerateViews`, to which S1, S2 and G1 to G4 refer by name; the top-level evidence structure that collects section 12's structures with the syntactic fields; and the properties of the chosen readings listed in section 12. It takes the discovery relation with its level function and occurrence guards, the oriented-rule clause with its IH witnesses, and the positional variant in the form the signed statement fixes them.
