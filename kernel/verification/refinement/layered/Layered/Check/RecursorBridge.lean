@@ -728,6 +728,29 @@ theorem bindRaw_weaken_mid {L : LogicalWorld} {n N : Nat} {Γ : Metalean.Ctx L.�
 
 #print axioms bindRaw_weaken_mid
 
+/-- A binder list extends by one binder read over the whole list. -/
+theorem BindRawDenotes.snoc {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
+    {m m' : Nat} {clos clos' : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {xs : List (U32 × RawTerm)} {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
+    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    (h : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ')
+    {xi : U32} {rT : RawTerm} {ty : U32} {A : Expr ζ ps.length (k + clos'.length)}
+    (hxiFresh : φ₀ xi = none) (hxiNot : xi ∉ clos') (hTyR : RawTermDenotes nodes ty rT)
+    (hTyD : ExprDenotes E K B nodes levels ps hnodup Ξ' (extendFreeStack φ₀ clos') ty A)
+    (hTyP : ExprProjTeleOK E B nodes ty A) :
+    BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ (xs ++ [(xi, rT)]) (xi :: clos')
+      (Δ ++ ((.nil : Metalean.Ctx ζ ps.length (k + clos'.length) (k + clos'.length)).snoc A)) (Ξ'.snocVar A) := by
+  induction h with
+  | nil => exact .cons hxiFresh hxiNot hTyR hTyD hTyP .nil
+  | cons hf hn hr hd hp _ ih =>
+    rw [Tele.append_assoc]
+    exact .cons hf hn hr hd hp (ih hxiNot hTyD hTyP)
+
+#print axioms BindRawDenotes.snoc
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
