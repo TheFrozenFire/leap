@@ -86,6 +86,9 @@ impl MapKey for OriginKey {
     }
 }
 
+/// Whether two discrimination keys are equal, as the root map compares them.
+pub(in crate::elab::lean_meta) fn same_key(a: Ref<lean::DiscrKey>, b: Ref<lean::DiscrKey>) -> bool { DiscrKeyKey::eq_key(a, b) }
+
 /// The borrowed trie at a discrimination key in a persistent root map.
 pub(in crate::elab::lean_meta) fn find_typed<'a, T>(root: Ref<'a, lean::DiscrTree<T>>, key: Ref<lean::DiscrKey>) -> Option<Ref<'a, DiscrTrie<T>>> {
     phm::phm_find(root, DiscrKeyKey::hash_key(key), |other| Ok::<_, Infallible>(DiscrKeyKey::eq_key(key, other)))
@@ -119,7 +122,7 @@ fn grow<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>, 
     if V::LAZY && rt.host.exts.lazy_tries.folding {
         // SAFETY: the one lazy value type is the theorem trie's.
         let (value, child) = unsafe { (value.cast::<lean::MetaSimpTheorem>(), child.map(|c| c.cast::<DiscrTrie<lean::MetaSimpTheorem>>())) };
-        let made = super::lazy::defer(&mut rt.host.exts.lazy_tries, child, keys, value);
+        let made = super::lazy::defer::<C>(rt, child, keys, value)?;
         // SAFETY: as above.
         return Ok(unsafe { made.cast() });
     }

@@ -38,6 +38,8 @@ struct Lazy {
     /// Whether the running fold may still append to this object.
     open: bool,
     built: Option<O>,
+    /// Check mode only: the subtree as the eager fold builds it.
+    eager: Option<O>,
 }
 
 /// The lazy subtrees of this process and the state of the import fold that makes them.
@@ -48,6 +50,9 @@ pub(in crate::elab::lean_meta) struct LazyTries {
     /// Whether the call running is an import fold's `addEntry`, whose root alterations defer.
     pub(in crate::elab::lean_meta) folding: bool,
     forced: usize,
+    /// Check mode (`LEAP_SIMP_VIEW=check`): each object also keeps the eager subtree, and is built and compared with
+    /// it when the fold's state is kept.
+    check: Option<bool>,
 }
 
 impl LazyTries {
@@ -73,7 +78,31 @@ pub(in crate::elab::lean_meta) fn is_lazy(o: O) -> bool {
 
 /// The root value under the theorem's first key after an import fold's insertion of it into `child`, the value there
 /// before (none when the key is new): a lazy subtree with the theorem appended.
-pub(in crate::elab::lean_meta) fn defer(lazy: &mut LazyTries, child: Option<Obj<Trie>>, keys: Ref<Array<DiscrKey>>, value: Ref<lean::MetaSimpTheorem>) -> Obj<Trie> {
+pub(in crate::elab::lean_meta) fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<Trie>>, keys: Ref<Array<DiscrKey>>, value: Ref<lean::MetaSimpTheorem>) -> R<Obj<Trie>> {
+    let check = checking(rt);
+    // The eager subtree before this entry, in check mode.
+    let before = match &child {
+        _ if !check => None,
+        Some(c) if is_lazy(c.borrow().raw()) => {
+            // SAFETY: a lazy subtree's data is its index.
+            let eager = rt.host.exts.lazy_tries.tries[unsafe { external_data(c.borrow().raw()) }].eager;
+            eager
+        }
+        Some(c) => Some(c.borrow().raw()),
+        None => None,
+    };
+    let eager = if check {
+        let folding = std::mem::replace(&mut rt.host.exts.lazy_tries.folding, false);
+        let built = match before {
+            Some(b) => { inc(b); insert::<C, SimpTheorem>(rt, keys, value, 1, unsafe { Obj::from_raw(b).cast() }) }
+            None => Ok(create::<C, SimpTheorem>(rt, keys, value, 1)),
+        };
+        rt.host.exts.lazy_tries.folding = folding;
+        let built = built?.into_raw();
+        mark_persistent(built);
+        Some(built)
+    } else { None };
+    let lazy = &mut rt.host.exts.lazy_tries;
     let (keys, value) = (keys.to_owned().into_raw(), value.to_owned().into_raw());
     mark_persistent(keys);
     mark_persistent(value);
@@ -89,26 +118,31 @@ pub(in crate::elab::lean_meta) fn defer(lazy: &mut LazyTries, child: Option<Obj<
             if t.open {
                 t.pending = pending;
                 t.len += 1;
+                t.eager = eager;
                 c
             } else {
                 let base = t.base;
                 let len = t.len + 1;
-                lazy.make(Lazy { base, pending, len, open: true, built: None })
+                lazy.make(Lazy { base, pending, len, open: true, built: None, eager })
             }
         }
         Some(c) => {
             let base = c.into_raw();
             mark_persistent(base);
             let pending = Rc::new(RefCell::new(Pending { entries: vec![entry], built: Vec::new() }));
-            lazy.make(Lazy { base: Some(base), pending, len: 1, open: true, built: None })
+            lazy.make(Lazy { base: Some(base), pending, len: 1, open: true, built: None, eager })
         }
         None => {
             let pending = Rc::new(RefCell::new(Pending { entries: vec![entry], built: Vec::new() }));
-            lazy.make(Lazy { base: None, pending, len: 1, open: true, built: None })
+            lazy.make(Lazy { base: None, pending, len: 1, open: true, built: None, eager })
         }
     };
     // SAFETY: a lazy subtree stands for a `Trie` of theorems.
-    unsafe { Obj::from_raw(made).cast() }
+    Ok(unsafe { Obj::from_raw(made).cast() })
+}
+
+fn checking<C: Core>(rt: &mut Rt<H<C>>) -> bool {
+    *rt.host.exts.lazy_tries.check.get_or_insert_with(|| std::env::var("LEAP_SIMP_VIEW").is_ok_and(|v| v == "check"))
 }
 
 /// The entry list to append to for an object of `len` entries: its own when nothing else appended past it, else a
@@ -121,10 +155,40 @@ fn continued(pending: &Rc<RefCell<Pending>>, len: usize) -> Rc<RefCell<Pending>>
 }
 
 /// The fold's state is kept: the objects it made stand for what they hold now.
-pub(in crate::elab::lean_meta) fn seal(lazy: &mut LazyTries) {
-    for k in lazy.open.drain(..) {
-        lazy.tries[k].open = false;
+pub(in crate::elab::lean_meta) fn seal<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    let sealed: Vec<usize> = rt.host.exts.lazy_tries.open.drain(..).collect();
+    for &k in &sealed {
+        rt.host.exts.lazy_tries.tries[k].open = false;
     }
+    if !checking(rt) { return Ok(()); }
+    for k in sealed {
+        let t = &rt.host.exts.lazy_tries.tries[k];
+        let (len, eager, base) = (t.len, t.eager.expect("check mode's eager subtree"), t.base);
+        // SAFETY: a fresh external standing for the same entries, which the check builds without touching `k`.
+        let probe = rt.host.exts.lazy_tries.make(Lazy { base, pending: rt.host.exts.lazy_tries.tries[k].pending.clone(), len, open: false, built: None, eager: None });
+        let built = force(rt, probe)?;
+        if let Some(diff) = differ(built, eager) {
+            return lean_rt::interp::trap(format!("lazy simp subtree {k} ({len} entries) differs from the eager fold: {diff}"));
+        }
+    }
+    Ok(())
+}
+
+/// Where two theorem subtrees differ: values by identity and in order, children by key and in order.
+fn differ(a: O, b: O) -> Option<String> {
+    // SAFETY: two `Trie.node`s of theorems.
+    let (a, b) = unsafe { (Ref::from_raw(a).cast::<Trie>(), Ref::from_raw(b).cast::<Trie>()) };
+    let (va, vb) = (a.vs(), b.vs());
+    if va.len() != vb.len() || va.iter().zip(vb.iter()).any(|(x, y)| !x.same(y)) {
+        return Some(format!("values {} against {}", va.len(), vb.len()));
+    }
+    let (ca, cb) = (a.children(), b.children());
+    if ca.len() != cb.len() { return Some(format!("children {} against {}", ca.len(), cb.len())); }
+    for (j, (x, y)) in ca.iter().zip(cb.iter()).enumerate() {
+        if !super::map::same_key(x.fst(), y.fst()) { return Some(format!("child {j}'s key")); }
+        if let Some(d) = differ(x.snd().raw(), y.snd().raw()) { return Some(format!("child {j}: {d}")); }
+    }
+    None
 }
 
 /// The subtree lazy subtree `o` stands for (borrowed from it), built on first use: the entries folded by Lean's

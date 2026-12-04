@@ -5721,11 +5721,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         }
         if in_lane {
             if next == key {
-                super::simp::trie::lazy::seal(&mut rt.host.exts.lazy_tries);
+                super::simp::trie::lazy::seal(rt)?;
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::retain(state), State::retain(scoped)));
             }
         } else if next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth) {
-            super::simp::trie::lazy::seal(&mut rt.host.exts.lazy_tries);
+            super::simp::trie::lazy::seal(rt)?;
             inc(state);
             inc(scoped);
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, (state, scoped));
@@ -5733,7 +5733,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
     }
     // Pass owned `(state, scoped)` directly into `finalize` (exclusive in lanes so `finalize` can update in place
     // without retaining the unfinalized accumulator).
-    super::simp::trie::lazy::seal(&mut rt.host.exts.lazy_tries);
+    super::simp::trie::lazy::seal(rt)?;
     let finalize = unsafe { ctor_get(descr, 5) };
     let active = unsafe { ctor_get(ctor_get(ctor_get(template, 0), 0), 1) };
     for o in [finalize, active] { inc(o); }
