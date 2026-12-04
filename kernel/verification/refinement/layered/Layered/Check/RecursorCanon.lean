@@ -788,4 +788,61 @@ theorem publicRecrTele_inl_eq {ζ : Sigs} (E : Env ζ) {ℓ : Nat} {ι : IndSig}
 
 #print axioms publicRecrTele_inl_eq
 
+theorem exprRecast_sort {ζ : Sigs} {ℓ n n' : Nat} (h : n = n') (u : Level ℓ) :
+    exprRecast rfl h (.sort u : Expr ζ ℓ n) = .sort u := by
+  subst h; rfl
+
+/-- **A recursor row's type against the public recursor type.** When `recTyRaw`'s five binder lists read as a chain
+of telescopes whose concatenation is entrywise convertible to the public recursor telescope, and its body reads as
+the public body, the row's type reads as a type convertible to the public recursor head's type. -/
+theorem recrType_assemble {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive ι)} {s : Fin ι.nsorts}
+    {ls : Fin ι.nlevels → Level L.ps.length} {l : Level L.ps.length} {dec : IndBlockDecor L.E η}
+    {Pv Mv Miv : List (U32 × RawTerm)} {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)}
+    {c1 c2 c3 c4 c5 : List U32}
+    {Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
+    {ΔM : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c2.length)}
+    {ΔMi : Metalean.Ctx L.ζ L.ps.length (0 + c2.length) (0 + c3.length)}
+    {Δ4 : Metalean.Ctx L.ζ L.ps.length (0 + c3.length) (0 + c4.length)}
+    {Δ5 : Metalean.Ctx L.ζ L.ps.length (0 + c4.length) (0 + c5.length)}
+    (h1 : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) List.nil .nil Pv
+      c1 Δ1 (varTele Δ1))
+    (h2 : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c1
+      (varTele Δ1) Mv c2 ΔM (varTele (Δ1 ++ ΔM)))
+    (h3 : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
+      (varTele (Δ1 ++ ΔM)) Miv c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)))
+    (h4 : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c3
+      (varTele ((Δ1 ++ ΔM) ++ ΔMi)) iq.1 c4 Δ4 (varTele (((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4)))
+    (h5 : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c4
+      (varTele (((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4)) ([iq.2.1]) c5 Δ5
+      (varTele ((((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5)))
+    (hnd : c5.Nodup) (hb5 : ι.recrEnd (.inl s) = 0 + c5.length)
+    (hbody : ∀ {eb : U32}, RawTermDenotes L.nodes eb (closeStack (recBodyRaw iq) c5 0) →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+        (varTele ((((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5)) (fun _ => none) eb
+        (exprRecast rfl hb5 (ι.recrBody (.inl s))) ∧
+      ExprProjTeleOK L.E L.B L.nodes eb (exprRecast rfl hb5 (ι.recrBody (ζ₁ := L.ζ) (ℓ := L.ps.length) (.inl s))))
+    (hok : L.E[(((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5] ⊢ ok)
+    (hEquiv : CtxEquiv L.E (((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4 ++ Δ5)
+      (ctxRecast rfl hb5 (publicRecrTele L.E η (.inl s) ls l dec)))
+    (hret : L.E[publicRecrTele L.E η (.inl s) ls l dec] ⊢ ι.recrBody (.inl s) typ)
+    {e : U32} (he : RawTermDenotes L.nodes e (recTyRaw Pv Mv Miv iq)) :
+    ∃ ty₀ : Expr L.ζ L.ps.length 0,
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e ty₀ ∧
+      ExprProjTeleOK L.E L.B L.nodes e ty₀ ∧
+      L.E[.nil] ⊢ (recrHeadSpecWithPerm L.E η (.inl s) ls l dec).type ≡ ty₀ typ := by
+  obtain ⟨hD, hP⟩ := recTyRaw_read h1 h2 h3 h4 h5 hnd hbody he
+  refine ⟨_, hD, hP, ?_⟩
+  have hpi : Δ1.pi (ΔM.pi (ΔMi.pi (Δ4.pi (Δ5.pi (exprRecast rfl hb5 (ι.recrBody (.inl s))))))) =
+      (((((Δ1 ++ ΔM) ++ ΔMi) ++ Δ4) ++ Δ5)).pi (exprRecast rfl hb5 (ι.recrBody (.inl s))) := by
+    simp only [ctx_pi_append]
+  rw [hpi]
+  obtain ⟨u, hu⟩ := hret
+  have hu' := typing_recast' (e := ι.recrBody (.inl s)) (T := .sort u) hb5 hu
+  rw [exprRecast_sort] at hu'
+  have h := ctxEquiv_pi_typeEq L.hE hok hEquiv (IsType.typeEq ⟨_, ctxEquiv_toLeft hEquiv hu'⟩)
+  rw [pi_ctxRecast] at h
+  exact h.symm
+
+#print axioms recrType_assemble
+
 end Layered.Check
