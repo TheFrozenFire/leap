@@ -73,6 +73,24 @@ theorem recr_allLevels {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.in
 
 #print axioms recr_allLevels
 
+/-- A recursor row type's facts: the row type reads as a closed type, and at every level instance the public recursor
+head is well formed with its type convertible to the instantiated reading. -/
+def RecrTypeFacts (L : LogicalWorld) {ι : IndSig} (η : Head L.ζ (.inductive ι)) (s : Fin ι.nsorts)
+    (dec : IndBlockDecor L.E η) (hpsLen : L.ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    (e : U32) : Prop :=
+  ∃ (ty₀ : Expr L.ζ L.ps.length 0) (u : Level L.ps.length),
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) e ty₀ ∧
+    ExprProjTeleOK L.E L.B L.nodes e ty₀ ∧ (L.E[.nil] ⊢ ty₀ : .sort u) ∧
+    ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = L.ps.length),
+      let lsFun : Param L.ps.length → Level ℓ := fun i => ls[i.val]'(by have := i.isLt; omega)
+      let lsI : Fin ι.nlevels → Level ℓ := fun j =>
+        if hop : dec.onlyProp then ls[j.val]'(by have := j.isLt; simp [hop] at hpsLen; omega)
+        else ls[j.val + 1]'(by have := j.isLt; simp [hop] at hpsLen; omega)
+      let l : Level ℓ :=
+        if hop : dec.onlyProp then .zero else ls[0]'(by simp [hop] at hpsLen; omega)
+      let H := recrHeadSpecWithPerm L.E η (.inl s) lsI l dec
+      (L.E[H.tele] ⊢ ok) ∧ (L.E[H.tele] ⊢ H.body : H.ret) ∧ (L.E[.nil] ⊢ H.type ≡ ty₀{lsFun} typ)
+
 /-- **A recursor row's type, at every level instance.** From the recursor declarations' certificates, the families'
 facts at the recursor's own levels, and the minor premise group, the row of family `s` reads as a closed type, convertible
 at every level instance to the public recursor head's type, whose telescope is well formed and body well typed. -/
@@ -463,5 +481,126 @@ theorem elim_univDenotes {LvOut : Nat → Option level_ast.Univ} {ps0 ps1 : List
     simp [recLGen, hop]; rfl
 
 #print axioms elim_univDenotes
+
+/-- The minor premise group obligation: the minor premise locals read stacked on the parameters and motives as a
+telescope entrywise convertible to the public case binders. -/
+def MinorsOblig (L : LogicalWorld) {ι : IndSig} (η : Head L.ζ (.inductive ι)) (dec : IndBlockDecor L.E η)
+    (hpsLen : L.ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    (pqs : List (U32 × RawTerm)) (Mv Miv : List (U32 × RawTerm)) : Prop :=
+  ∀ (c2 : List U32) (_ : c2 = (Mv.map (·.1)).reverse ++ (pqs.map (·.1)).reverse)
+    (Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length))
+    (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
+    (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
+    CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{recLsGen dec hpsLen})) →
+    L.E[Δ1 ++ ΔM] ⊢ ok →
+    CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
+      L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+      L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen))) →
+    BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) List.nil .nil pqs
+      ((pqs.map (·.1)).reverse) Δ1 (varTele Δ1) →
+    BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none)
+      ((pqs.map (·.1)).reverse) (varTele Δ1) Mv c2 ΔM (varTele (Δ1 ++ ΔM)) →
+    ∃ (c3 : List U32) (ΔMi : Metalean.Ctx L.ζ L.ps.length (0 + c2.length) (0 + c3.length))
+      (hm3 : ι.motivesEnd + Fin.sum ι.nctors = 0 + c3.length),
+      c3 = (Miv.map (·.1)).reverse ++ c2 ∧
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
+        (varTele (Δ1 ++ ΔM)) Miv c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
+      L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
+      CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
+        L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+        L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+        publicPrimaryCaseBinders L.E η (recLsGen dec hpsLen) dec))
+
+/-- The world a block's recursor rows are read in: the environment extended by the block, the output arenas, and
+the recursor's universe parameters. -/
+def recWorld {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι} (hE₁ : EnvWF (E₀.snoc (.inductive I)))
+    {pre₀ : punitEnv.as ⟶ E₀.as} (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step)
+    (NOut : Nat → Option expr_ast.Node) (LvOut : Nat → Option level_ast.Univ) (ps1 : List U32) (hnd1 : ps1.Nodup) :
+    LogicalWorld :=
+  LogicalWorld.mk (ζ₀.snoc (.inductive ι)) (E₀.snoc (.inductive I)) hE₁ pre₀.step B₁ NOut LvOut ps1 hnd1 false false
+
+/-- **A recursor row from the run's certificates.** The families' former readings before admission, the recursor
+declarations' certificates, the levels, and the minor premise group give family `s`'s row type at every level instance
+of the public recursor head. -/
+theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    (hE₁ : EnvWF (E₀.snoc (.inductive I))) {pre₀ : punitEnv.as ⟶ E₀.as} {B₀ : BindingTable E₀ pre₀}
+    {B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step} (hext : BindingTableExtends B₀ B₁ (.step .refl))
+    (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here) (h0 : ι.nnested = 0) (s : Fin ι.nsorts)
+    {N1 : Nat → Option expr_ast.Node} {Lv1 LvOut : Nat → Option level_ast.Univ}
+    {NA : verified_arena.Arena expr_ast.Node}
+    (hndm : ∀ e nd, N1 e = some nd → arenaCell NA e = some nd) (hlvm : ∀ l u, Lv1 l = some u → LvOut l = some u)
+    {ps0 ps1 : List U32} (hnd0 : ps0.Nodup) (hnd1 : ps1.Nodup) (hnl : ι.nlevels = ps0.length)
+    (hcase : (dec.onlyProp = true ∧ ps1 = ps0) ∨ (dec.onlyProp = false ∧ ∃ n0, ps1 = n0 :: ps0))
+    (hpsLen : ps1.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    {gs : Option inductive.Gadgets}
+    (hG : ∀ g, gs = some g →
+      GadgetsSound (recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1) g.unary.val g.binary.val)
+    (hAllow : ((E₀.snoc (.inductive I)).get .here).block.RecAllowed (recLsGen dec hpsLen) (recLGen dec hpsLen))
+    (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
+      Metalean.CtxWF (E₀.snoc (.inductive I)) (((E₀.snoc (.inductive I)).get .here).block.params{recLsGen dec hpsLen} ++
+        (dec.srcFields (.inl s₀) c){recLsGen dec hpsLen}))
+    (hmatch : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (dec.ctorPerm (.inl s₀) c).TeleMatch
+      (((((E₀.snoc (.inductive I)).get .here).block.ctors s₀ c).fieldTele ((E₀.snoc (.inductive I)).get .here).block
+        .here (recLsGen dec hpsLen) .var).castEnd (Nat.add_assoc ..))
+      ((dec.srcFields (.inl s₀) c){recLsGen dec hpsLen}))
+    (inds : List inductive.Ind) (hnsorts : inds.length = ι.nsorts)
+    (hni : ∀ t : Fin ι.nsorts, (inds[t.val]'(by omega)).indices.val = ι.nindices t)
+    (hFam0 : ∀ t : Fin ι.nsorts, ∃ ty' : Expr ζ₀ ps0.length 0,
+      ExprDenotes E₀ .all B₀ N1 Lv1 ps0 hnd0 .nil (fun _ => none) (inds[t.val]'(by omega)).d.ty ty' ∧
+      ExprProjTeleOK E₀ B₀ N1 (inds[t.val]'(by omega)).d.ty ty' ∧
+      E₀[.nil] ⊢ (hnl ▸ ((I.params ++ I.indices t).pi (.sort I.level)) : Expr ζ₀ ps0.length 0) ≡ ty' typ)
+    (pqs : List (U32 × RawTerm)) (hlenP : pqs.length = ι.nparams)
+    (hLit : ∀ t : Fin ι.nsorts, ∃ R, RawTermDenotes (arenaCell NA) (inds[t.val]'(by omega)).d.ty R ∧
+      R.maxBound = 0 ∧ ∀ j < pqs.length + (inds[t.val]'(by omega)).indices.val, ∃ a b, rawPiPeel R j = some (.pi a b))
+    (hres : ∀ t : Fin ι.nsorts, ∃ occ, B₁.resolve (inds[t.val]'(by omega)).d.name = some occ ∧
+      B₁.coord occ = some (.ind .here t))
+    {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} (hxN : ArenaExtends en.t.scope.nodes NA)
+    {levels : Slice U32} {elim : U32} (infos : List inductive.Info) (hinfos : infos.length = ι.nsorts)
+    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) (hIs : Is.length = ι.nsorts)
+    (hMC : ∀ t : Fin ι.nsorts, ∃ n, MotiveCert W T Δ en gs n pqs levels elim (inds[t.val]'(by omega))
+      (infos[t.val]'(by omega)))
+    (hII : ∀ t : Fin ι.nsorts, InfoIn en.t.scope.nodes en.locals (infos[t.val]'(by omega)) (Is[t.val]'(by omega)))
+    (hpw : ∀ t : Fin ι.nsorts, (pqs ++ (Is[t.val]'(by omega)).1 ++ [(Is[t.val]'(by omega)).2.1]).Pairwise
+      (fun a b => a.1.val < b.1.val))
+    (h0s : 0 < ι.nsorts) {e0 : U32}
+    (hpeel0 : PiPeel W T Δ (arenaCell en.t.scope.nodes) gs (inds[0]'(by omega)).d.ty pqs e0)
+    {params : List U32} (hVarP : List.Forall₂ (VarOK en.t.scope.nodes en.locals) params pqs)
+    (hlv : List.Forall₂ (fun l p => LvOut l.val = some (.Param p)) levels.val ps0)
+    (helim : (dec.onlyProp = true ∧ LvOut elim.val = some .Zero) ∨
+      (dec.onlyProp = false ∧ ∃ n0, LvOut elim.val = some (.Param n0) ∧ ps1 = n0 :: ps0))
+    (Miv : List (U32 × RawTerm))
+    (hndAll : ((pqs ++ Is.map (·.2.2) ++ Miv ++ (Is[s.val]'(by omega)).1 ++
+      [(Is[s.val]'(by omega)).2.1]).map (·.1)).Nodup)
+    (hMinors : (Fin.sum ι.nctors = 0 ∧ Miv = []) ∨
+      MinorsOblig (recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1) .here dec hpsLen pqs (Is.map (·.2.2)) Miv)
+    {e : U32} (he : RawTermDenotes (arenaCell NA) e (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[s.val]'(by omega)))) :
+    RecrTypeFacts (recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1) .here s dec hpsLen e := by
+  let L₁ := recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1
+  obtain ⟨hus, hlsF⟩ := levels_univDenotes hnd1 hnl dec hcase hpsLen hlv
+  have hu := elim_univDenotes (ps0 := ps0) hnd1 dec hpsLen helim
+  have hfam : ∀ t : Fin ι.nsorts, FamilyRowFacts L₁ gs .here (recLsGen dec hpsLen) pqs levels.val elim t
+      (inds[t.val]'(by omega)).d.ty (Is[t.val]'(by omega)) := by
+    intro t
+    obtain ⟨ty', hd0, hpt0, hF0⟩ := hFam0 t
+    obtain ⟨R, hR, hmbR, hlit⟩ := hLit t
+    obtain ⟨T1, hd1, hpt1, hT1⟩ := formerFacts_L1 hext dec hndm hlvm hnd0 hnd1 hnl hcase hpsLen t hR hd0 hpt0 hF0
+    obtain ⟨n, hmc⟩ := hMC t
+    obtain ⟨occ, hres1, hco1⟩ := hres t
+    exact familyRowFacts_of_cert (L := L₁) rfl hxN hmc (hII t) hR hmbR hd1 hpt1 hlit hT1 (hpw t) (hni t) hres1 hco1
+  have hlocP : ∀ q ∈ pqs, ∃ a, RawTermDenotes L₁.nodes a q.2 := by
+    intro q hq
+    obtain ⟨v, hv⟩ := forall₂_mem_right hVarP hq
+    obtain ⟨ty, _, _, _, hr⟩ := hv
+    exact ⟨ty, hr.mono hxN⟩
+  have hpeelO : PiPeel W T Δ L₁.nodes gs (inds[0]'(by omega)).d.ty pqs e0 :=
+    hpeel0.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
+  have hMin : MinorsOblig L₁ .here dec hpsLen pqs (Is.map (·.2.2)) Miv := by
+    rcases hMinors with ⟨hnc, rfl⟩ | hM
+    · exact minors_nil (L := L₁) dec hpsLen hnc pqs (Is.map (·.2.2))
+    · exact hM
+  exact recrRowType_core (L := L₁) hG h0 s dec hpsLen hAllow hsrc hmatch pqs hlenP hlocP Is hIs
+    (fun t => (inds[t.val]'(by omega)).d.ty) hfam h0s hpeelO hus hlsF hu Miv hndAll hMin he
+
+#print axioms recrRowBind_parts
 
 end Layered.Check
