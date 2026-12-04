@@ -10,7 +10,7 @@
 # hour (`behind`, at most one an hour).
 # drain: the queued tips one at a time, each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
-# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
+# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the OUT of the last audited tip that wrote both inventories (or nothing). A tip whose
 # audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
 # and that wrote both inventories takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
 # premises.diff made again against this tip's own PREV (its contracts.tsv and premises.txt.gz). OUT/meta.json records the tip, the
@@ -106,7 +106,9 @@ audit() {
   local sha=$1 vm out prev print reuse start status meta
   vm=$(cat "$A/vm")
   out=$results/$sha
-  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {p = $1} END {print p}' "$results/index.tsv" 2>/dev/null)
+  # PREV: the last audited tip that wrote both inventories (a parser or type failure leaves none to diff against).
+  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {print $1}' "$results/index.tsv" 2>/dev/null | tac |
+    while read -r p; do [ -s "$results/$p/contracts.tsv" ] && [ -s "$results/$p/premises.txt.gz" ] && { echo "$p"; break; }; done)
   prev=${prev:+$results/$prev}
   rm -rf "$out"
   mkdir -p "$out"
