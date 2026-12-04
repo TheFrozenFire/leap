@@ -61,29 +61,21 @@ theorem ctx_rel_pi_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n m m' : Nat
   rw [← ctx_pi_append] at hEq
   exact ctx_pi_inj hE hok hEq
 
-/-- **A motive's type over the parameters.** Over parameters `Γ1` convertible to the public parameters `P`, a
-motive read as the Π over index readings `ΔI` entrywise convertible to the public indices `Idx`, and a major
-premise reading convertible to the public one, into the elimination sort, is convertible to the public motive
-type. -/
-theorem motive_base_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n np a ni : Nat} (hn : n = np)
-    (ha : np + ni = a) {Γ1 : Metalean.Ctx ζ ℓ 0 n} {P : Metalean.Ctx ζ ℓ 0 np}
-    (hΓP : CtxEquiv E Γ1 (ctxRecast rfl hn.symm P)) {ΔI : Metalean.Ctx ζ ℓ n a}
+/-- **A motive's type over the parameters.** A motive read over `Γ1` as the Π over index readings `ΔI` entrywise
+convertible to the public indices `Idx`, and a major premise reading convertible to the public one, into the
+elimination sort, is convertible to the public motive type. -/
+theorem motive_base_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n np a ni : Nat} (hn : np = n)
+    (ha : np + ni = a) {Γ1 : Metalean.Ctx ζ ℓ 0 n} {ΔI : Metalean.Ctx ζ ℓ n a}
     {Idx : Metalean.Ctx ζ ℓ np (np + ni)} (hok : E[Γ1 ++ ΔI] ⊢ ok)
-    (hIdx : CtxEquiv E (Γ1 ++ ΔI) (ctxRecast rfl ha (P ++ Idx)))
+    (hIdx : CtxEquiv E (Γ1 ++ ΔI) (Γ1 ++ teleRecast hn ha Idx))
     {Amaj : Expr ζ ℓ a} {C : Expr ζ ℓ (np + ni)} (hmaj : E[Γ1 ++ ΔI] ⊢ Amaj ≡ exprRecast rfl ha C typ)
     (l : Level ℓ) :
-    E[Γ1] ⊢ (ΔI.snoc Amaj).pi (.sort l) ≡ exprRecast rfl hn.symm ((Idx.snoc C).pi (.sort l)) typ := by
+    E[Γ1] ⊢ (ΔI.snoc Amaj).pi (.sort l) ≡ exprRecast rfl hn ((Idx.snoc C).pi (.sort l)) typ := by
   subst hn ha
-  have hPI : E[P ++ Idx] ⊢ ok := ctxEquiv_wf_left (ctxEquiv_symm hIdx) hok
-  have hswap : CtxEquiv E (P ++ Idx) (Γ1 ++ Idx) :=
-    ctxEquiv_append_right (ctxEquiv_symm hΓP) (teleWF_of_ok hPI)
-  have hrel : CtxEquiv E (Γ1 ++ ΔI.snoc Amaj) (Γ1 ++ Idx.snoc C) :=
-    .snoc (ctxEquiv_trans hIdx hswap) hmaj
-  have hokM : E[Γ1 ++ ΔI.snoc Amaj] ⊢ ok := ctxEquiv_wf_left hrel
-    (.snoc (ctxEquiv_wf_left (ctxEquiv_symm (ctxEquiv_trans hIdx hswap)) hok)
-      (by
-        obtain ⟨u, hu⟩ := (typeEq_ctxEquiv_toRight (ctxEquiv_trans hIdx hswap) hmaj).right
-        exact ⟨u, hu⟩))
+  have hrel : CtxEquiv E (Γ1 ++ ΔI.snoc Amaj) (Γ1 ++ Idx.snoc C) := .snoc hIdx hmaj
+  have hokM : E[Γ1 ++ ΔI.snoc Amaj] ⊢ ok := by
+    obtain ⟨u, hu⟩ := hmaj.left
+    exact .snoc hok ⟨u, hu⟩
   exact relPi_congr hE (ΔI.snoc Amaj) (Idx.snoc C) hrel hokM (TypeEq.ofDefEq .sortDF)
 
 #print axioms motive_base_typeEq
@@ -150,5 +142,57 @@ theorem embTele_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ P : Metalean
     exact .snoc ih hsub
 
 #print axioms embTele_ctxEquiv
+
+theorem teleRecast_trans {ζ : Sigs} {ℓ a a' a'' b b' b'' : Nat} (ha : a = a') (hb : b = b') (ha' : a' = a'')
+    (hb' : b' = b'') (Δ : Metalean.Ctx ζ ℓ a b) :
+    teleRecast ha' hb' (teleRecast ha hb Δ) = teleRecast (ha.trans ha') (hb.trans hb') Δ := by
+  subst ha hb ha' hb'; rfl
+
+/-- **A family's indices over the parameters.** Over parameters `Γ` convertible to the public parameters `Pc`, the
+index locals a `MotiveCert` opens for a family whose type is convertible to `Π Pc, Π Idx, Sort lv` read as a
+telescope entrywise convertible to `Idx`. -/
+theorem family_indices_canon {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx}
+    {gs : Option inductive.Gadgets} (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {np ni : Nat} {Pc : Metalean.Ctx L.ζ L.ps.length 0 np} {Idx : Metalean.Ctx L.ζ L.ps.length np (np + ni)}
+    {lv : Level L.ps.length} {ty tyI eI : U32} {pqs qsI : List (U32 × RawTerm)} {R : RawTerm}
+    {ty' : Expr L.ζ L.ps.length 0} (hn : np = 0 + ((pqs.map (·.1)).reverse).length)
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)}
+    (hinst : InstPis W T Δ₀ L.nodes ty pqs tyI) (hpeel : PiPeel W T Δ₀ L.nodes gs tyI qsI eI)
+    (hR : RawTermDenotes L.nodes ty R)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
+    (hlit : ∀ j < pqs.length + qsI.length, ∃ a b, rawPiPeel R j = some (.pi a b))
+    (hEq : L.E[.nil] ⊢ ty' ≡ (Pc ++ Idx).pi (.sort lv) typ) (hΓ : L.E[Γ] ⊢ ok)
+    (hΓP : CtxEquiv L.E Γ (ctxRecast rfl hn Pc))
+    (hpw : (pqs ++ qsI).Pairwise (fun a b => a.1.val < b.1.val))
+    (hloc : ∀ q ∈ qsI, ∃ a, RawTermDenotes L.nodes a q.2) (hlen : qsI.length = ni) :
+    ∃ (cI : List U32)
+      (ΔI : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length)
+        (0 + ((pqs.map (·.1)).reverse).length + cI.length))
+      (hb : np + ni = 0 + ((pqs.map (·.1)).reverse).length + cI.length),
+      cI = (qsI.map (·.1)).reverse ∧
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+        (extendFreeStack (k := 0) (fun _ => none) (pqs.map (·.1)).reverse) List.nil (varTele Γ) qsI cI ΔI
+        (varTele (Γ ++ ΔI)) ∧
+      (L.E[Γ ++ ΔI] ⊢ ok) ∧ (∀ q ∈ qsI, q.2.maxBound = 0) ∧
+      CtxEquiv L.E (Γ ++ ΔI) (Γ ++ teleRecast hn hb Idx) := by
+  have hEq' : L.E[.nil] ⊢ ty' ≡ (ctxRecast rfl hn Pc).pi (exprRecast rfl hn (Idx.pi (.sort lv))) typ := by
+    rw [pi_ctxRecast, ← ctx_pi_append]; exact hEq
+  obtain ⟨cI, ΔI, t', T', hcI, hbind, hok, hpi, hTB, hmb⟩ :=
+    indices_read hG hinst hpeel hR hd hpt hlit hEq' hΓ hΓP hpw hloc
+  have hlenI : cI.length = ni := by rw [hcI]; simp [hlen]
+  have hb' : np + ni = 0 + ((pqs.map (·.1)).reverse).length + ni := by omega
+  have hB : exprRecast rfl hn (Idx.pi (.sort lv)) =
+      (teleRecast hn hb' Idx).pi (exprRecast rfl hb' (.sort lv)) := (pi_teleRecast hn hb' Idx _).symm
+  have htot : L.E[.nil] ⊢ (Γ ++ ΔI).pi t' ≡ Γ.pi ((teleRecast hn hb' Idx).pi (exprRecast rfl hb' (.sort lv))) typ := by
+    rw [← hB]
+    exact hpi.trans (ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) hTB)
+  have hcl : 0 + ((pqs.map (·.1)).reverse).length + cI.length = 0 + ((pqs.map (·.1)).reverse).length + ni := by
+    omega
+  obtain ⟨hctx, -⟩ := ctx_rel_pi_inj L.hE hcl hok htot
+  rw [teleRecast_trans] at hctx
+  exact ⟨cI, ΔI, hb'.trans hcl.symm, hcI, hbind, hok, hmb, hctx⟩
+
+#print axioms family_indices_canon
 
 end Layered.Check
