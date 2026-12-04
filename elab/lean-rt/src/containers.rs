@@ -417,10 +417,11 @@ impl<'a, E: Elem> Ref<'a, ScalarArray<E>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub fn as_slice(self) -> &'a [E] {
-        checked_elems::<E>(self.raw());
+        let o = self.raw();
+        checked_elems::<E>(o);
         // SAFETY: a scalar array of `E`s holds its size in `E`s at its 8-aligned data, which lives while it is
         // borrowed and changes only through an exclusive owner.
-        unsafe { std::slice::from_raw_parts(sarray_data(self.raw()) as *const E, array_size(self.raw())) }
+        unsafe { std::slice::from_raw_parts(sarray_data(o) as *const E, array_size(o)) }
     }
     #[inline(always)]
     pub fn len(self) -> usize {
@@ -465,8 +466,9 @@ impl<E: Elem> Obj<ScalarArray<E>> {
         // SAFETY: the boxed zero holds the place, unread, while the array is made exclusive (which cannot unwind).
         let a = std::mem::replace(self, unsafe { Obj::scalar(0).cast() }).reserve(0);
         *self = a;
+        let o = self.borrow().raw();
         // SAFETY: the array is exclusive and owned by `self`, which the slice borrows mutably.
-        unsafe { std::slice::from_raw_parts_mut(sarray_data(self.borrow().raw()) as *mut E, array_size(self.borrow().raw())) }
+        unsafe { std::slice::from_raw_parts_mut(sarray_data(o) as *mut E, array_size(o)) }
     }
     /// `push`: `v` appended, in place when exclusive.
     pub fn push(self, v: E) -> Self {
@@ -582,6 +584,41 @@ impl Obj<Float32> {
         o.set_scalar_field(0, 0, x);
         // SAFETY: a constructor of no object fields holding `x` in its 4 scalar bytes is a boxed `Float32`.
         unsafe { o.cast() }
+    }
+}
+
+// External objects.
+
+/// A Rust value a Lean external object of kind `KIND` owns: each kind holds one type.
+pub trait ExternalKind: Sized + 'static {
+    const KIND: usize;
+}
+
+/// A Lean external object owning a `T`, which is dropped when the object is released.
+pub struct External<T>(PhantomData<T>);
+
+impl<T: ExternalKind> Obj<External<T>> {
+    /// A new object owning `value`.
+    pub fn new(value: T) -> Self {
+        unsafe fn finalize<T>(data: usize) {
+            // SAFETY: the boxed `T` that `new` gave the object, released once.
+            drop(unsafe { Box::from_raw(data as *mut T) });
+        }
+        // SAFETY: an external object of `T`'s kind owning the boxed value, which `finalize` drops.
+        unsafe { Obj::from_raw(alloc_external_owned(T::KIND, Box::into_raw(Box::new(value)) as usize, finalize::<T>)).cast() }
+    }
+}
+
+impl<'a, T: ExternalKind> Ref<'a, External<T>> {
+    /// The value the object owns.
+    pub fn get(self) -> &'a T {
+        assert!(self.is_external(), "an external object");
+        let o = self.raw();
+        // SAFETY: an external object whose kind says it owns a `T`, alive while the object is.
+        unsafe {
+            assert_eq!(external_kind(o), T::KIND, "an external object of another kind");
+            &*(external_data(o) as *const T)
+        }
     }
 }
 

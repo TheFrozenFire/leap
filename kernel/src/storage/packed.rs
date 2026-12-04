@@ -14,6 +14,9 @@ use std::{
 
 // Isolated lookups should decode only a small run of neighboring records.
 const PAGE: usize = 64;
+// Group page slots into lazily allocated super-blocks (4,096 records each) so
+// large mapped bases do not allocate an eager flat OnceLock array per 64 records.
+const SUPER_PAGES: usize = 64;
 struct Residents<T> {
     bytes: usize,
     active: VecDeque<(usize, usize)>,
@@ -34,7 +37,8 @@ struct Cache<T> {
     decoded_bytes: fn(&[T]) -> usize,
     image: Arc<Image>,
     len: usize,
-    cache: Box<[OnceLock<Box<[T]>>]>,
+    num_pages: usize,
+    cache: Box<[OnceLock<Box<[OnceLock<Box<[T]>>]>>]>,
     decode: fn(&Image, usize) -> T,
 }
 impl<T> Pages<T> {
@@ -99,9 +103,12 @@ impl<T> Cache<T> {
         decode: fn(&Image, usize) -> T,
         decoded_bytes: fn(&[T]) -> usize,
     ) -> Self {
+        let num_pages = len.div_ceil(PAGE);
+        let num_super = num_pages.div_ceil(SUPER_PAGES);
         Self {
             image,
             len,
+            num_pages,
             residents: Mutex::new(Residents {
                 bytes: 0,
                 active: VecDeque::new(),
@@ -110,14 +117,21 @@ impl<T> Cache<T> {
                 parked: FxHashMap::default(),
             }),
             decoded_bytes,
-            cache: (0..len.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
+            cache: (0..num_super).map(|_| OnceLock::new()).collect(),
             decode,
         }
     }
     #[inline]
     fn get(&self, i: usize) -> &T {
         let page = i / PAGE;
-        let values = self.cache[page].get_or_init(|| self.decode_page(page));
+        let super_idx = page / SUPER_PAGES;
+        let sub_idx = page % SUPER_PAGES;
+        let sub = self.cache[super_idx].get_or_init(|| {
+            let base = super_idx * SUPER_PAGES;
+            let count = (self.num_pages - base).min(SUPER_PAGES);
+            (0..count).map(|_| OnceLock::new()).collect()
+        });
+        let values = sub[sub_idx].get_or_init(|| self.decode_page(page));
         &values[i % PAGE]
     }
     fn decode_uncached(&self, i: usize) -> T {
@@ -147,7 +161,13 @@ impl<T> Cache<T> {
     }
 
     fn trim(&mut self, limit: usize) {
-        let residents = self.residents.get_mut().unwrap();
+        let Self { residents, cache, .. } = self;
+        let residents = residents.get_mut().unwrap();
+        let take_slot = |cache: &mut Box<[OnceLock<Box<[OnceLock<Box<[T]>>]>>]>, page: usize| {
+            cache[page / SUPER_PAGES]
+                .get_mut()
+                .and_then(|sub| sub[page % SUPER_PAGES].take())
+        };
         while residents.bytes > limit {
             if let Some((page, bytes)) = residents.probation.pop_front() {
                 residents.probation_bytes -= bytes;
@@ -158,7 +178,7 @@ impl<T> Cache<T> {
                 residents.bytes -= bytes;
             } else {
                 let (page, bytes) = residents.active.pop_front().unwrap();
-                self.cache[page].take();
+                take_slot(cache, page);
                 residents.bytes -= bytes;
             }
         }
@@ -167,7 +187,7 @@ impl<T> Cache<T> {
         let target = residents.bytes / 4;
         while residents.probation_bytes < target {
             let (page, bytes) = residents.active.pop_front().unwrap();
-            let values = self.cache[page].take().unwrap();
+            let values = take_slot(cache, page).unwrap();
             residents.parked.insert(page, values);
             residents.probation.push_back((page, bytes));
             residents.probation_bytes += bytes;
@@ -269,7 +289,7 @@ mod tests {
         let page_bytes = PAGE * size_of::<usize>();
         let first = std::ptr::from_ref(pages.get(0));
         pages.trim(8 * page_bytes);
-        assert!(pages.cache.cache[0].get().is_none());
+        assert!(pages.cache.cache[0].get().unwrap()[0].get().is_none());
         assert_eq!(std::ptr::from_ref(pages.get(0)), first);
         pages.trim(7 * page_bytes);
         assert_eq!(pages.decoded_pages(), 7);
@@ -301,5 +321,26 @@ mod tests {
         assert!(!pages.is_shared());
         pages.trim(0);
         assert_eq!(pages.decoded_pages(), 0);
+    }
+
+    #[test]
+    fn two_level_directory_allocates_sub_blocks_on_demand() {
+        let image = Arc::new(Image { count: 0, sections: Vec::new() });
+        let total = 100_000usize;
+        let mut pages = Pages::new(image, total, |_, i| i * 7 + 1, std::mem::size_of_val);
+        let expected_super = total.div_ceil(PAGE).div_ceil(SUPER_PAGES);
+        assert_eq!(pages.cache.cache.len(), expected_super);
+        assert!(pages.cache.cache.iter().all(|s| s.get().is_none()));
+        // Touch first, middle, and very last record (partial trailing page and partial trailing super-block).
+        for idx in [0, 50_000, total - 1] {
+            assert_eq!(*pages.get(idx), idx * 7 + 1);
+        }
+        let populated = pages.cache.cache.iter().filter(|s| s.get().is_some()).count();
+        assert_eq!(populated, 3);
+        assert_eq!(pages.decoded_pages(), 3);
+        pages.trim(0);
+        assert_eq!(pages.decoded_pages(), 0);
+        assert_eq!(pages.bytes(), 0);
+        assert_eq!(*pages.get(total - 1), (total - 1) * 7 + 1);
     }
 }

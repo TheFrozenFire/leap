@@ -748,14 +748,8 @@ pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
     if rt.trace_frames {
         eprintln!("[meta] error {msg} (in {})", rt.current_frames());
     }
-    let f = rt.host.fns.mk_error;
-    let m = mk_string(msg);
-    let e = rt.call(f, &[m as u64])? as O;
-    unsafe {
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, e);
-        Ok(r as u64)
-    }
+    let e = lean_rt::calls::mk_error(rt, Obj::string_of(msg))?;
+    Ok(Obj::<IoResult<Any>>::error(e).into_raw() as u64)
 }
 
 fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
@@ -781,8 +775,9 @@ fn whnf_frozen_inductive<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, 
     while let ExprView::App(app) = head.view(rt)? { head = app.fn_(rt)?; }
     let ExprView::Const(constant) = head.view(rt)? else { return Ok(None) };
     let name = constant.decl_name(rt)?;
-    let core = m.csref.get_owned();
-    let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else { return Ok(None) };
+    // The state is read, not held: a write to it while a copy is alive would copy it whole.
+    let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name)? };
+    let Some(info) = info else { return Ok(None) };
     if !matches!(info.borrow().view(), lean::ConstantInfoView::InductInfo(_)) { return Ok(None); }
     let name = super::syntax::native_name_ref(&mut rt.host, name);
     let info = rt.elab().m.info();
@@ -1062,9 +1057,10 @@ fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, ids: Obj<Array
 
 /// Only definitions need the unfolding predicate; avoid building completed async tasks for the query.
 fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: MetaRefs<'_>, no_exception: bool) -> R<Obj<IoResult<Opt<lean::ConstantInfo>>>> {
-    let core = m.csref.get_owned();
     let none = || Ok(Obj::<IoResult<Opt<lean::ConstantInfo>>>::ok(Obj::none()));
-    let Some(info) = super::env::lookup_constant_info(rt, core.borrow().env(), name)? else {
+    // The state is read, not held: `canUnfold` may write it, which would copy it whole while a copy is alive.
+    let info = { let core = m.csref.get_owned(); super::env::lookup_constant_info(rt, core.borrow().env(), name)? };
+    let Some(info) = info else {
         if no_exception { return none(); }
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
@@ -1094,8 +1090,8 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
     let declared = match e.view(rt)? {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let core = m.csref.get_owned();
-            if !super::env::has_current_type_binding(rt, core.borrow().env().raw(), name.raw()) {
+            let bound = { let core = m.csref.get_owned(); super::env::has_current_type_binding(rt, core.borrow().env().raw(), name.raw()) };
+            if !bound {
                 let levels = v.us(rt)?;
                 return infer_const_type_of(rt, name, levels, m);
             }
@@ -1137,9 +1133,10 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
 /// `inferConstType name us` in the caller's `MetaM` (`m`): the constant's type at the levels `us`, which must be as
 /// many as its parameters (`getConstVal`, `throwIncorrectNumberOfLevels`).
 fn infer_const_type_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, us: Ref<'_, List<lean::Level>>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    let core = m.csref.get_owned();
+    // The state is read, not held: `coreTypeInst` writes its cache, which would copy it whole while a copy is alive.
+    let found = { let core = m.csref.get_owned(); super::env::find_const_val_in(rt, core.borrow().env().raw(), name.raw())? };
     // SAFETY: `find_const_val_in` gives an `Option ConstantVal`, owned.
-    let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(super::env::find_const_val_in(rt, core.borrow().env().raw(), name.raw())?).cast() };
+    let found: Obj<Opt<lean::ConstantVal>> = unsafe { Obj::from_raw(found).cast() };
     let Some(cv) = found.borrow().get() else {
         return lean_rt::calls::throw_unknown_const(rt, name.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
     };
@@ -1155,7 +1152,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
     let env = m.csref.get_owned().borrow().env().raw();
-    let r = match traced_meta(rt, m.cctx.raw(), |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
+    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, old, &[])?;
@@ -1185,11 +1182,11 @@ fn is_level_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, u: Ref<'_, lean::Level>, v: Re
     }
 }
 /// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
-fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let opts = rt.call_borrowing(rt.host.fns.core_options, &[core as u64])? as O;
-    super::options::with_native(rt, opts, |rt| {
+fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let opts = core.to_cold().options().to_owned();
+    super::options::with_native(rt, opts.into_raw(), |rt| {
         let result = action(rt);
-        emit_meta_traces(rt, core)?;
+        emit_meta_traces(rt, core.raw())?;
         result
     })?
 }
@@ -1220,7 +1217,7 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         return trap("index out of range");
     };
     let env = m.csref.get_owned().borrow().env().raw();
-    let r = entered_try!(rt, old, traced_meta(rt, m.cctx.raw(), |rt| {
+    let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
     let e = rt.elab().m.st().mvar(mv);
@@ -1258,7 +1255,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = m.csref.get_owned().borrow().env().raw();
-    let r = traced_meta(rt, m.cctx.raw(), |rt| {
+    let r = traced_meta(rt, m.cctx, |rt| {
         super::overlay::with(rt, env, |rt| {
             Ok(rt.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
         })
@@ -1472,6 +1469,13 @@ fn elaborates_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, lean_rt::view::StRef<lea
 /// Whether the environment of the Command state `csref` elaborates natively.
 fn elaborates_command_in<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> bool {
     csref.with_value(rt, |st| super::env::elaborates_natively(rt, st.env().raw()))
+}
+/// `Leap.commandOptions`: the options of the innermost scope of the Command state `csref`.
+fn command_options<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CommandState>>) -> R<Obj<lean::Options>> {
+    csref.with_value(rt, |st| match st.scopes().uncons() {
+        Some((scope, _)) => Ok(scope.opts().to_owned()),
+        None => trap("a command state without scopes"),
+    })
 }
 
 /// A raw result word (`ok`, `ex_error`): an `IO` result.
@@ -1773,8 +1777,7 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
     let mut objs = Vec::with_capacity(infos.len());
     for (id, reference, kind) in infos {
         let m = mvar(rt, id);
-        // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
-        let r: Obj<lean::Syntax> = unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, &reference)).cast() };
+        let r = lean_syntax(&mut rt.host, &reference);
         let info = match kind {
             ExportedKind::Hole => lean_rt::calls::mvar_error_hole(rt, m.borrow(), r)?,
             ExportedKind::ImplicitArg(ctx, app) => {
@@ -1863,20 +1866,16 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Text => vec![State(mk_string(text))],
         Msg::Instance { args, note, .. } => {
             let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
-            let extra = match note {
-                None => bx(0),
-                Some(crate::meta::InstanceNote::Text(s)) => {
-                    let f = super::fun(rt, "Leap.instanceNoteOfString");
-                    super::env::some(rt.call(f, &[mk_string(s) as u64])? as O)
-                }
-                Some(crate::meta::InstanceNote::Lean(m)) => super::env::some(m.clone().into_raw()),
+            let extra: Obj<Opt<Any>> = match note {
+                None => Obj::none(),
+                Some(crate::meta::InstanceNote::Text(s)) => Obj::some(lean_rt::calls::instance_note_of_string(rt, Obj::string_of(s))?.erase()),
+                Some(crate::meta::InstanceNote::Lean(m)) => Obj::some(m.clone()),
                 Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
-                    let f = super::fun(rt, "Leap.numeralInstanceNote");
-                    let ty = expr(&mut rt.host, *ty).into_raw();
-                    super::env::some(rt.call(f, &[mk_string(v) as u64, ty as u64])? as O)
+                    let ty = lean_expr(&mut rt.host, *ty);
+                    Obj::some(lean_rt::calls::numeral_instance_note(rt, Obj::string_of(v), ty)?.erase())
                 }
             };
-            args.push(State(extra));
+            args.push(State(extra.into_raw()));
             args
         }
         Msg::PatternCount { expected, patterns } => {
@@ -2087,56 +2086,43 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
-    match e {
-        crate::meta::Ex::Error(msg) => {
-            let Some(data) = observed_structure(rt, &msg)? else {
+    use crate::meta::Ex;
+    let ex: Obj = match e {
+        Ex::Error(msg) => match observed_structure(rt, &msg)? {
+            None => {
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
                 let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
-                let reference = super::syntax::to_lean(&mut rt.host, &reference);
-                let m = mk_string(&text);
-                let ex = rt.call(rt.host.fns.mk_error_at, &[reference as u64, m as u64])? as O;
-                return Ok(super::syntax::mk(1, &[ex]) as u64);
-            };
-            let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
-            data.bind(rt, &reference)?;
-            let reference = super::syntax::to_lean(&mut rt.host, &reference);
-            let data = data.data(rt)?;
-            let ex = super::syntax::mk(0, &[reference, data.into_object()]);
-            Ok(super::syntax::mk(1, &[ex]) as u64)
-        }
-        crate::meta::Ex::AutoBound(n) => {
-            let f = rt.find_str("Leap.mkAutoBoundException").expect("auto-bound exception constructor");
-            let n = super::syntax::lean_name(&mut rt.host, n);
-            let ex = rt.call(f, &[n as u64])? as O;
-            unsafe {
-                let r = alloc_ctor(1, 1, 0);
-                ctor_set(r, 0, ex);
-                Ok(r as u64)
+                let reference = lean_syntax(&mut rt.host, &reference);
+                lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
-        }
-        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic | crate::meta::Ex::AbortTerm | crate::meta::Ex::Abort => {
-            let f = match e {
-                crate::meta::Ex::Stuck => rt.host.fns.mk_stuck_exception,
-                crate::meta::Ex::Postpone => rt.host.fns.mk_postpone_exception,
-                crate::meta::Ex::AbortTerm => rt.host.fns.mk_abort_term_exception,
-                crate::meta::Ex::Abort => rt.host.fns.mk_abort_command_exception,
-                _ => rt.host.fns.mk_abort_tactic_exception,
-            };
-            let e = rt.call(f, &[bx(0) as u64])? as O;
-            unsafe {
-                let r = alloc_ctor(1, 1, 0);
-                ctor_set(r, 0, e);
-                Ok(r as u64)
+            Some(data) => {
+                let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
+                data.bind(rt, &reference)?;
+                let reference = lean_syntax(&mut rt.host, &reference);
+                // `Exception.error ref msg`.
+                Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
             }
+        },
+        Ex::AutoBound(n) => {
+            let n = super::syntax::lean_name_owned(&mut rt.host, n);
+            lean_rt::calls::mk_auto_bound_exception(rt, n)?
         }
-        crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
-        crate::meta::Ex::UnsupportedSyntax => {
-            let f = rt.find_str("Leap.mkUnsupportedSyntaxException").expect("unsupported-syntax exception constructor");
-            let ex = rt.call(f, &[bx(0) as u64])? as O;
-            Ok(super::syntax::mk(1, &[ex]) as u64)
-        }
-    }
+        Ex::Stuck => lean_rt::calls::mk_stuck_exception(rt, Obj::scalar(0))?,
+        Ex::Postpone => lean_rt::calls::mk_postpone_exception(rt, Obj::scalar(0))?,
+        Ex::AbortTerm => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
+        Ex::Abort => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
+        Ex::AbortTactic => lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?,
+        Ex::Internal(ex) => ex.value.into_obj(),
+        Ex::UnsupportedSyntax => lean_rt::calls::mk_unsupported_syntax_exception(rt, Obj::scalar(0))?,
+    };
+    Ok(Obj::<IoResult<Any>>::error(ex).into_raw() as u64)
+}
+
+/// The Lean syntax of `s`, owned.
+fn lean_syntax<C: Core>(h: &mut H<C>, s: &crate::syntax::Syntax) -> Obj<lean::Syntax> {
+    // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
+    unsafe { Obj::from_raw(super::syntax::to_lean(h, s)).cast() }
 }
 
 #[derive(Clone, Copy)]
@@ -2210,9 +2196,8 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
         Ok(Some(report)) => match entry {
             CommandEntry::Command => io_result(super::kernel_exception::log(rt, &a, &report)),
             CommandEntry::Declaration => {
-                let state = csref.get_owned();
-                let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.borrow().raw() as u64])? as O);
-                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0))
+                let opts = command_options(rt, csref)?;
+                io_result(super::kernel_exception::kernel_error(rt, Some(&report), "", opts.borrow().raw()))
             }
         },
         Ok(None) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),
@@ -2239,7 +2224,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     if let Err(e) = super::scopes::set_native(rt, state.borrow().scopes())? {
         return Ok(Err(e));
     }
-    let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.borrow().raw() as u64])? as O);
+    let opts = super::env::State(command_options(rt, csref)?.into_raw());
     let consts0 = rt.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.elab().effects.parser.len();
@@ -2527,8 +2512,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
 /// `Leap.registerNativeLetRecs` on the `let rec` blocks `blocks` in the caller's term state (`t`): its `TermElabM`
 /// result.
 fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_rec::LetRecToLift>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
-    // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
-    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| -> Obj<lean::Syntax> { unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, s)).cast() } };
+    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| lean_syntax(&mut rt.host, s);
     let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| super::syntax::lean_name_owned(&mut rt.host, n);
     let mut objs = Vec::with_capacity(blocks.len());
     for block in blocks {
@@ -4145,7 +4129,7 @@ mod expression_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            let f = rt.host.fns.check_system;
+            let f = rt.find_str("Lean.Core.checkSystem").expect("Lean.Core.checkSystem");
             let token_new = super::super::fun(rt, "IO.CancelToken.new");
             let token_set = super::super::fun(rt, "IO.CancelToken.set");
             let module = lean_rt::obj::mk_string("transform");
