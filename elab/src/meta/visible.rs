@@ -55,10 +55,10 @@ impl Meta {
     }
     /// The `i`-th constant, or its axiom form.
     #[inline]
-    pub(crate) fn materialized(&self, i: usize, axiom: bool) -> Option<&crate::env::Const> {
+    pub(crate) fn materialized(&self, i: usize, axiom: bool) -> &crate::env::Const {
         let c = self.env.at(&self.st, i);
-        if !axiom { return Some(c); }
-        self.modules.as_ref().expect("modules").axiom_form(i, c)
+        if !axiom { return c; }
+        self.modules.as_ref().expect("modules").axiom_form(i, c).expect("an axiom export's constant")
     }
 
     /// The declaring module adds only `Declaration.getNames` to its elaboration environment. After import, its

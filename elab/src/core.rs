@@ -86,7 +86,7 @@ pub trait Core: 'static {
     /// See `Meta::resolve_kernel`.
     fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
     /// See `Meta::materialize`.
-    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> Option<&'a Const>;
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const;
     /// Whether installation `i` is kernel-only in the current module.
     fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
@@ -812,7 +812,7 @@ impl Core for Meta {
     fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
         Meta::resolve_kernel(self, n)
     }
-    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> Option<&'a Const> {
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const {
         Meta::materialize(self, r)
     }
     fn is_kernel_only(&self, i: usize) -> bool {

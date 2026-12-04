@@ -2110,16 +2110,16 @@ impl Meta {
 
     /// The constant a resolution found.
     #[inline]
-    pub fn materialize<'a>(&'a self, r: Resolved<'a>) -> Option<&'a crate::env::Const> {
+    pub fn materialize<'a>(&'a self, r: Resolved<'a>) -> &'a crate::env::Const {
         match r {
-            Resolved::Aux(c) => Some(c),
+            Resolved::Aux(c) => c,
             Resolved::Indexed { i, axiom } => self.materialized(i, axiom),
         }
     }
 
     fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
         let r = self.resolve_in::<KERNEL>(n)?;
-        self.materialize(r)
+        Some(self.materialize(r))
     }
 
     /// The one lookup of a name behind `find`, `contains` and `resolve`: the branch view, the current declaration's

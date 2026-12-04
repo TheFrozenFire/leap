@@ -738,6 +738,15 @@ pub(crate) struct ConstSection<'a> {
 
 struct Cursor<'a>(&'a [u8], usize);
 
+/// A constant record's head ([`ConstSection::record_head`]).
+struct RecordHead<'a> {
+    name: u32,
+    lparams: Cursor<'a>,
+    ty: u32,
+    flags: u32,
+    rest: Cursor<'a>,
+}
+
 impl<'a> Cursor<'a> {
     #[inline]
     fn u32(&mut self) -> u32 {
@@ -1088,24 +1097,30 @@ impl<'a> ConstSection<'a> {
     /// Constant `idx`'s kind as [`ConstSection::decode_const`] reads it ([`Kind::tag`]), without decoding its names or
     /// terms.
     pub(crate) fn kind_tag(&self, idx: usize) -> u8 {
+        (self.record_head(idx).flags & 0xff) as u8
+    }
+
+    /// Constant `idx`'s record up to its kind's fields: its name's id, a cursor at its universe parameters' ids (a
+    /// count, then the ids), its type's node and its flags word (kind in the low byte), and a cursor after them.
+    fn record_head(&self, idx: usize) -> RecordHead<'_> {
         let off = self.u32_at(self.off_const_offsets, idx) as usize;
         let mut c = Cursor(self.bytes, self.off_const_records + off);
-        c.u32();
-        let lparams = c.u32() as usize;
-        for _ in 0..lparams { c.u32(); }
-        c.u32();
-        (c.u32() & 0xff) as u8
+        let name = c.u32();
+        let lparams = Cursor(self.bytes, c.1);
+        let n = c.u32() as usize;
+        c.1 += 4 * n;
+        let ty = c.u32();
+        let flags = c.u32();
+        RecordHead { name, lparams, ty, flags, rest: c }
     }
 
     /// Decode constant `idx`. When `lazy_module` is `Some(mod_idx)`, a theorem's proof value is NOT decoded and is
     /// returned as `LazyExpr::lazy(mod_idx, proof_node_id)`.
     pub(crate) fn decode_const(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
-        let off = self.u32_at(self.off_const_offsets, idx) as usize;
-        let mut c = Cursor(self.bytes, self.off_const_records + off);
-        let name = self.decode_decl_name(c.u32(), sink, memo);
-        let lparams: Vec<Name> = c.u32s().into_iter().map(|id| self.decode_name(id, sink, memo)).collect();
-        let ty = self.decode_expr(c.u32(), sink, memo);
-        let flags = c.u32();
+        let RecordHead { name, mut lparams, ty, flags, rest: mut c } = self.record_head(idx);
+        let name = self.decode_decl_name(name, sink, memo);
+        let lparams: Vec<Name> = lparams.u32s().into_iter().map(|id| self.decode_name(id, sink, memo)).collect();
+        let ty = self.decode_expr(ty, sink, memo);
         let kind_tag = flags & 0xff;
         let unsafe_ = (flags & (1 << 8)) != 0;
         let read_block = |ids: Vec<u32>, sink: &mut dyn FnMut(u32) -> Name| -> Block {
@@ -1358,5 +1373,39 @@ mod tests {
             st2.app(a, expected_999)
         };
         assert_eq!(st2.ex.get(resolved), st2.ex.get(expected));
+    }
+
+    #[test]
+    fn kind_tag_is_the_decoded_kind_of_every_record() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let u = st.names.of("u");
+        let n = |st: &mut Store, s: &str| st.names.of(s);
+        let t = n(&mut st, "M.T");
+        let t_e = st.cnst(t, &[]);
+        let mk = n(&mut st, "M.T.mk");
+        let consts = [
+            Const { name: n(&mut st, "M.a"), lparams: vec![u], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            Const { name: n(&mut st, "M.d"), lparams: vec![u], ty: prop,
+                kind: Kind::Def { value: prop, hints: Hints::Regular(1), all: Block::Alone, partial: true }, unsafe_: false },
+            Const { name: n(&mut st, "M.t"), lparams: vec![], ty: prop,
+                kind: Kind::Thm { value: LazyExpr::ready(prop), all: Block::Alone }, unsafe_: false },
+            Const { name: n(&mut st, "M.o"), lparams: vec![], ty: prop, kind: Kind::Opaque { value: prop, all: Block::Alone }, unsafe_: true },
+            Const { name: n(&mut st, "Quot"), lparams: vec![u], ty: prop, kind: Kind::Quot(0), unsafe_: false },
+            Const { name: t, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![t], ctors: vec![mk],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false },
+            Const { name: mk, lparams: vec![], ty: t_e, kind: Kind::Ctor { induct: t, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false },
+            Const { name: n(&mut st, "M.T.rec"), lparams: vec![u], ty: prop, kind: Kind::Rec { all: vec![t], nparams: 0, nindices: 0,
+                nmotives: 1, nminors: 1, rules: vec![RecRule { ctor: mk, nfields: 0, rhs: prop }], k: false }, unsafe_: false },
+        ];
+        let bytes = write(&st, &consts.iter().collect::<Vec<_>>(), &Env::new(Vec::new()));
+        let sec = ConstSection::parse(&bytes).unwrap();
+        let st2 = Store::empty();
+        let mut memo = DecodeMemo::default();
+        let mut sink = SharedStoreSink { st: &st2 };
+        for i in 0..sec.const_count() {
+            assert_eq!(sec.kind_tag(i), sec.decode_const(i, Some(0), &mut sink, &mut memo).kind.tag(), "record {i}");
+        }
+        assert_eq!(sec.const_count(), consts.len());
     }
 }

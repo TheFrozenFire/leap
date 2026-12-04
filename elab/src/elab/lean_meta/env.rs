@@ -2171,7 +2171,7 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
             if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
                 return Some(c.0);
             }
-            return indexed_info(h, i, axiom);
+            return Some(indexed_info(h, i, axiom));
         }
         Resolved::Aux(c) => {
             let version = ConstVersion::of(c);
@@ -2191,15 +2191,15 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
 
 /// The `ConstantInfo` of the `i`-th constant, or of its axiom form, borrowed from the cache that every reader of that
 /// version and form shares (`find?`, `moduleData.constants`): an index and form identify an immutable version.
-fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> Option<O> {
+fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> O {
     if let Some(&o) = h.exts.imported_consts.get(&(i, axiom)) {
-        return Some(o);
+        return o;
     }
     h.elab_held();
-    let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom })?.clone();
+    let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
     let o = encode_constant_info(h, &c);
     h.exts.imported_consts.insert((i, axiom), o);
-    Some(o)
+    o
 }
 
 /// External objects standing for a lazy imported `TheoremVal` whose proof (`field 1`) decodes on first projection.
@@ -4456,7 +4456,7 @@ fn part_constant_infos<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool, names
     let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
         let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
         let (i, axiom) = forms[&n];
-        State::retain(indexed_info(&mut rt.host, i, axiom).expect("a module part's constant")).into_object()
+        State::retain(indexed_info(&mut rt.host, i, axiom)).into_object()
     }).collect();
     lean_rt::prims::array::mk_array(&objects)
 }
