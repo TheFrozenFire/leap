@@ -1121,6 +1121,40 @@ theorem spine_substBlock_const (args : List RawTerm) (d : Nat) {n : U32} {us : L
 
 #print axioms spine_substBlock_const
 
+theorem PeelRaw.functional {r a b : RawTerm} {n : Nat} (ha : PeelRaw r n a) (hb : PeelRaw r n b) : a = b := by
+  induction ha with
+  | zero => cases hb; rfl
+  | succ _ ih => cases hb with | succ hb' => exact ih hb'
+
+/-- **A recursive field's shape, reopened.** When a recursive field opens no argument locals, the shape the
+positivity check recorded for it, a binder list over the constructor's earlier locals closing its domain, reopens
+at any locals `oqs` as the field's domain instantiated at them. -/
+theorem shape_reopen {gs : Option inductive.Gadgets} {raf rfam rsh rbM rbF : RawTerm}
+    {qs₂ oqs : List (U32 × RawTerm)} {n : U32} {us : List U32}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {rows : U32 → Option env.Decl}
+    {Avoid Indep : RawTerm → Prop}
+    (hfree : ∀ i, ¬ FreeIn i raf) (hmb : raf.maxBound ≤ qs₂.length) (hnd : (qs₂.map (·.1)).Nodup)
+    (hhead : (RawTerm.spine raf).1 = .const n us)
+    (hrow : ∀ d, rows n = some d → ∀ value hints, d.kind ≠ .Definition value hints)
+    (hpos : PosSteps nodes levels rows Avoid Indep (raf.substBlock (qs₂.map fun q => RawTerm.free q.1) 0) List.nil rfam)
+    (hsh : rsh = bindRaw false qs₂ rfam) (hlen : oqs.length = qs₂.length)
+    (hpeel : PeelRaw rsh oqs.length rbM) (hfp : FieldPeel gs rbM oqs List.nil rbF) :
+    rbF.substBlock (oqs.map fun q => RawTerm.free q.1) 0 = raf.substBlock (oqs.map fun q => RawTerm.free q.1) 0 := by
+  have hrfam := posSteps_const_nil hpos (by rw [spine_substBlock_const _ _ _ hhead]) hrow
+  subst hrfam hsh
+  have hp := peelRaw_bindRaw (raf.substBlock (qs₂.map fun q => RawTerm.free q.1) 0) qs₂ List.nil
+  simp only [closeStack, List.append_nil] at hp
+  rw [hlen] at hpeel
+  have hM := PeelRaw.functional hpeel hp
+  have hcl := closeStack_substBlock_free hnd raf 0 hfree (by simpa using hmb)
+  rw [List.map_map] at hcl
+  have hcl' : closeStack (raf.substBlock (qs₂.map fun q => RawTerm.free q.1) 0) (qs₂.map (·.1)).reverse 0 = raf :=
+    hcl
+  have hFeq : rbF = rbM := by cases hfp; rfl
+  rw [hFeq, hM, hcl']
+
+#print axioms shape_reopen
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
