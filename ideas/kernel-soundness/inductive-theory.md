@@ -330,10 +330,104 @@ The coupling, T10, by hypothesis:
 
 Map-stability. The invariant is asked in every well-formed target of an environment map from `W₁.E`, with the certificates given in the target, and certificates do not reflect along a map. So P1 is used in two steps. The first step is the part of the proof before `τ`: the judgments `(O g)°` typed over `Γ°_S`, and for a recursive field its base type, as judgments of `W₁.E` (the predecessor judgments mapped along `.step .refl`). These are mapped to the target by the environment map (`DefeqR.map` for a renaming of heads; the block of the mapped head is the mapped block). The second step, the construction of `τ` and the two syntactic identifications, is then run in the target with the target's certificates; it uses nothing but those judgments, the certificates, and the fact that the decoration at the mapped head is the mapped decoration, so that its mentioned fields are the same.
 
-## 12. Still to be written
+## 12. Typed evidence fields
+
+This section states the typed part of the evidence as Lean structures, for merging into the inductive interface. It contains Metalean data and judgments only. The interface ties each expression to cells by saying of which slot, through which table and at which telescope it is the chosen reading, and supplies the syntactic fields (walks, registry, replacement, generator output, raw uses, reserved shapes). Fixed throughout: `E₀ : Env ζ₀` with `EnvWF E₀`, the universe count `ℓ₀`, the number `p` of primary members, the registry length `r`, `k := p + r`, and `F j ls := .const (famAxHeadOf ζ₀ ℓ₀ _ j) ls`. For a telescope `Φ` of `n` fields over the parameters, `Φ↾g` is its prefix of the first `g` fields and `Φ g` its entry at `g`, an expression in the context `params↑ ++ Φ↾g`.
+
+```lean
+/-- 6.1 and 6.3: the formers of the expanded block, primary members first. -/
+structure FormerEv (E₀ : Env ζ₀) (ℓ₀ k : Nat) where
+  np : Nat
+  params : Ctx ζ₀ ℓ₀ 0 np
+  nidx : Fin k → Nat
+  indices : (j : Fin k) → Ctx ζ₀ ℓ₀ np (np + nidx j)
+  level : Level ℓ₀
+  A : Fin k → Expr ζ₀ ℓ₀ 0
+  uA : Fin k → Level ℓ₀
+  params_wf : TeleWF E₀ (fun _ => True) .nil params
+  indices_wf : ∀ j, TeleWF E₀ (fun _ => True) params (indices j)
+  A_typed : ∀ j, E₀[.nil] ⊢ A j : .sort (uA j)
+  A_conv : ∀ j, E₀[.nil] ⊢ A j ≡ (params ++ indices j).pi (.sort level) : .sort (uA j)
+```
+
+`A (castAdd r s)` is `As s` and `A (natAdd p a)` is `Bs a` of section 2. With `fe : FormerEv E₀ ℓ₀ k`: `X₀ := axEnv E₀ (fun s : Fin p => fe.A (castAdd r s))`, `X := axEnv E₀ fe.A`, and `P` the parameter variables.
+
+```lean
+/-- 6.2 and 6.3: one registry entry. `J` is the container's signature, `η` its head in `E₀`. -/
+structure EntryEv (fe : FormerEv E₀ ℓ₀ k) (a : Fin r) where
+  J : IndSig
+  η : Head ζ₀ (.inductive J)
+  sort : Fin J.nsorts
+  us : Fin J.nlevels → Level ℓ₀
+  d : Fin J.nparams → Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np
+  d_typed : ∀ q, X₀[fe.params↑] ⊢ d q :
+    ((E₀.get η).block.paramType us (fun q' => (d q').unmap) q)↑
+  nidx_eq : J.nindices sort = fe.nidx (natAdd p a)
+  level_eq : (E₀.get η).block.level{us} = fe.level
+```
+
+Here `↑` maps a predecessor expression into the family-axiom world along its prefix, and `paramType` is taken in `X₀` at the mapped block; the interface states `d_typed` in that form, which is what `check_occurrences` establishes after 5.1.
+
+```lean
+/-- The exit of one written field in the prefix context `Γ`. -/
+inductive ExitEv (fe : FormerEv E₀ ℓ₀ k) {n : Nat} (Γ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ₀ 0 n)
+    (dom : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ n) (u : Level ℓ₀) : Type
+  | ordinary (O : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ n)
+      (conv : X[Γ] ⊢ dom ≡ O : .sort u)
+  | recursive (arity : Nat) (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ₀ n (n + arity))
+      (t : Fin k) (κ : Fin (fe.nidx t) → Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ (n + arity))
+      (tele_wf : TeleWF X (fun _ => True) Γ Δ)
+      (conv : X[Γ] ⊢ dom ≡ Δ.pi ((F t Level.param).apps (P ++ κ)) : .sort u)
+
+/-- 6.4: one constructor of an expanded member `j`. -/
+structure CtorEv (fe : FormerEv E₀ ℓ₀ k) (j : Fin k) where
+  nf : Nat
+  Φ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ₀ fe.np (fe.np + nf)
+  u : Fin nf → Level ℓ₀
+  is : Fin (fe.nidx j) → Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ (fe.np + nf)
+  ty : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ 0
+  uTy : Level ℓ₀
+  ty_typed : X[.nil] ⊢ ty : .sort uTy
+  ty_conv : X[.nil] ⊢ ty ≡ (fe.params↑ ++ Φ).pi ((F j Level.param).apps (P ++ is)) : .sort uTy
+  dom_typed : ∀ g, X[fe.params↑ ++ Φ↾g] ⊢ Φ g : .sort (u g)
+  bound : ∀ g, fe.level = .zero ∨ u g ≤ fe.level
+  exit : ∀ g, ExitEv fe (fe.params↑ ++ Φ↾g) (Φ g) (u g)
+  ret_typed : X[fe.params↑ ++ Φ] ⊢ (F j Level.param).apps (P ++ is) : .sort fe.level
+
+/-- 6.2: one original constructor of a primary member `s`, with the chosen written field readings. -/
+structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
+  nf : Nat
+  cparams : Ctx (famAxSigs ζ₀ ℓ₀ p) ℓ₀ 0 fe.np
+  W : Ctx (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np (fe.np + nf)
+  isW : Fin (fe.nidx (castAdd r s)) → Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ (fe.np + nf)
+  ty : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ 0
+  uTy : Level ℓ₀
+  ty_typed : X₀[.nil] ⊢ ty : .sort uTy
+  ty_shape : ty = (cparams ++ W).pi ((F s Level.param).apps (P ++ isW))
+  cparams_conv : CtxEquiv X₀ cparams fe.params↑
+  W_wf : TeleWF X₀ (fun _ => True) fe.params↑ W
+```
+
+`ty_shape` is an equality because `ty`, `cparams`, `W` and `isW` are the chosen readings of one tree and of its literal subtrees. The interface adds, as properties of the chosen readings and of the trees: each `O`, each entry of `Δ`, each `κ i` and each `is i` is the reading of a clean tree (section 4); a field's exit kind, `arity` and `t` are those of its `FieldWalk`; for a nonempty registry the trees of `PubCtorEv.ty` and of the primary `CtorEv.ty` are related by `ReplaceBody`; an auxiliary member's former and constructor trees are `SpecializeMember` outputs followed by `ReplaceBody`.
+
+```lean
+/-- Section 11, P1: support-restricted items for a qualifying member, per written field `g`. -/
+structure SupportEv (fe : FormerEv E₀ ℓ₀ k) (c : CtorEv fe j) (g : Fin c.nf) where
+  S : Finset (Fin g)                       -- closed under the written annotations of its members
+  ΦS : (the sub-telescope of c.Φ↾g on S, over fe.params↑)
+  dom_typed : X[fe.params↑ ++ ΦS] ⊢ (c.Φ g restricted to S) : .sort (c.u g)
+  exit : ExitEv fe (fe.params↑ ++ ΦS) (c.Φ g restricted to S) (c.u g)
+  members : ∀ h ∈ S, (the same two items for h in the sub-telescope on S below h)
+```
+
+The interface fixes the dependent indexing of `ΦS` (a thinning of the prefix) and states that weakening these items along the thinning gives `c.dom_typed g` and `c.exit g`; `S` contains the earlier fields occurring raw in `g`'s domain and, with each member, those occurring raw in its annotation.
+
+Elimination (6.5) is carried as a proposition about the block of 7.1 once it is defined, since its clauses speak of the positional fields: `onlyProp = false → (1 < k → Level.one ≤ fe.level) ∧ (k = 1 → Level.one ≤ fe.level ∨ nctors = 0 ∨ (nctors = 1 ∧ ∀ g, the tree of g is a returned index of the constructor ∨ c.u g = .zero))`. The first disjunct of the last clause is syntactic and is the interface's.
+
+## 13. Still to be written
 
 - `GenericProjOK.level_unique` and `.congr` in the form L8 uses them (certificates of the predecessor, compared in the completed world, congruence at a stage), from the interface's statement of the selector certificate.
 - The exact statements, under the views, of the `exprDenotes_*` lemmas cited in S1 and of the renaming lemma used for `toPos`.
 - G1 and G2 of section 9 to the level of named lemma statements over `recrHeadSpecWithPerm` and `publicRuleRedexPiType`; the premise table of G4 repeated for `publicRule_iota_sound_aux`.
 - Section 11, hypothesis 6 against the final text of the restated projection-motive invariant, and hypothesis 1 for constructor rows against the final text of the corrected constructor-row clause; the canonical-block computations of hypothesis 5.
-- The evidence of section 6 as one Lean structure over the interface's views.
+- Section 12's `SupportEv` with its thinning made exact, and the elimination clause as a Lean proposition, once the interface fixes the syntactic fields.
