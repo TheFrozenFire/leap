@@ -212,4 +212,52 @@ theorem minors_nil {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
 
 #print axioms minors_nil
 
+/-- **A family's row facts from its motive certificate.** The `MotiveCert` walk of a family, its `InfoIn` locals
+`iq`, and the family former's facts in `L` (whose nodes extend the certificate's arena) give `FamilyRowFacts`. -/
+theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets} {ι : IndSig}
+    {η : Head L.ζ (.inductive ι)} {ls : Fin ι.nlevels → Level L.ps.length} {t : Fin ι.nsorts}
+    {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {n0 : Nat} {pqs : List (U32 × RawTerm)}
+    {levels : Slice U32} {elim : U32} {ind : inductive.Ind} {info : inductive.Info}
+    {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} {N : verified_arena.Arena expr_ast.Node}
+    (hN : L.nodes = arenaCell N) (hxN : ArenaExtends en.t.scope.nodes N)
+    (hMC : MotiveCert W T Δ en gs n0 pqs levels elim ind info)
+    (hIn : InfoIn en.t.scope.nodes en.locals info iq)
+    {R : RawTerm} {ty' : Expr L.ζ L.ps.length 0} (hR : RawTermDenotes L.nodes ind.d.ty R) (hmb : R.maxBound = 0)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ind.d.ty ty')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes ind.d.ty ty')
+    (hlit : ∀ j < pqs.length + ind.indices.val, ∃ a b, rawPiPeel R j = some (.pi a b))
+    (hEq : L.E[.nil] ⊢ ty' ≡ ((L.E.get η).block.params{ls} ++ ((L.E.get η).block.indices t){ls}).pi
+      (.sort ((L.E.get η).block.level{ls})) typ)
+    (hpw : (pqs ++ iq.1 ++ [iq.2.1]).Pairwise (fun a b => a.1.val < b.1.val))
+    (hni : ind.indices.val = ι.nindices t) {occ : Occurrence} (hres : L.B.resolve ind.d.name = some occ)
+    (hco : L.B.coord occ = some (.ind η t)) :
+    FamilyRowFacts L gs η ls pqs levels.val elim t ind.d.ty iq := by
+  obtain ⟨tyI, eI, qsI, xM, xMo, hlen, hinst, hpeel, -, ⟨hrun, -⟩, -, -⟩ := hMC
+  obtain ⟨hIdx, -, hMaj, hMot⟩ := hIn
+  obtain ⟨q1, q2, hq, hrunI, hrun2⟩ := forall₂_append_left_inv hrun
+  have hq1 : q1 = iq.1 := forall₂_varOK_functional hrunI hIdx
+  have hq2 : q2 = [iq.2.1, iq.2.2] := forall₂_varOK_functional hrun2 (.cons hMaj (.cons hMot .nil))
+  rw [hq1, hq2] at hq
+  obtain ⟨hqs, hrest⟩ := List.append_inj' hq rfl
+  simp only [List.cons.injEq, and_true] at hrest
+  obtain ⟨hmajq, hmotq⟩ := hrest
+  subst hqs
+  have hvar : ∀ {v : U32} {q : U32 × RawTerm}, VarOK en.t.scope.nodes en.locals v q →
+      ∃ a, RawTermDenotes L.nodes a q.2 := fun {v q} hv => by
+    obtain ⟨ty, _, _, _, hr⟩ := hv
+    exact ⟨ty, by rw [hN]; exact hr.mono hxN⟩
+  obtain ⟨tyM, htyM⟩ := hvar hMaj
+  obtain ⟨aM, haM⟩ := hvar hMot
+  have hlenI : iq.1.length = ι.nindices t := by rw [← hni, ← hlen]; exact hIdx.length_eq.symm
+  refine ⟨W, T, Δ, tyI, eI, ind.d.name, R, ty', occ, tyM, aM, ?_, ?_, hR, hmb, hd, hpt,
+    fun j hj => hlit j (by omega), hEq, hpw, fun q hq => ?_, hlenI, hres, hco, ?_, ?_, htyM, haM⟩
+  · rw [hN]; exact hinst.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN
+  · rw [hN]; exact hpeel.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
+  · obtain ⟨v, hv⟩ := forall₂_mem_right hIdx hq
+    exact hvar hv
+  · rw [← hmajq]
+  · rw [← hmotq, ← hmajq]
+
+#print axioms familyRowFacts_of_cert
+
 end Layered.Check
