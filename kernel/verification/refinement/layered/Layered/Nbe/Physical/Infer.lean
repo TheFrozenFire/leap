@@ -71,16 +71,6 @@ private theorem map_err_spec {T E F O : Type}
     obtain ⟨f, _, h⟩ := bind_eq_ok h
     exact ⟨f, (Result.ok_injective h).symm⟩
 
-private theorem heartbeat_post {W G Δ} {en en' : nbe.Engine}
-    {r : core.result.Result Unit nbe.Failure}
-    (hinv : Inv W G Δ en) (h : nbe.Engine.heartbeat en = ok (r, en')) :
-    EnginePost W G Δ en en' G := by
-  unfold nbe.Engine.heartbeat at h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-
 private theorem piRep_lift_origin_inf {W G} {Δ : Ctx} {R pi P o₁ o₂}
     (hpi : PiRep W G R pi P o₁) (href : o₁.Refines o₂) :
     PiRep W G R pi P o₂ := by
@@ -2693,7 +2683,7 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
           .inferStr hndW (hder Δ' hcur hp hsc hu hpa trivial)⟩
   | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ =>
     obtain ⟨⟨r0, self1⟩, hhb, hcall⟩ := bind_eq_ok hcall
-    have hp1 : EnginePost W G Δ en self1 G := heartbeat_post hinv hhb
+    have hp1 : EnginePost W G Δ en self1 G := Inv.of_heartbeat hinv hhb
     cases r0 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)

@@ -89,7 +89,7 @@ theorem Inv.withProbe {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (p : Opt
     EnginePost W G Δ en { en with probe := p } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with probe := p }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -113,7 +113,7 @@ theorem Inv.withAborted {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (ab : 
     EnginePost W G Δ en { en with aborted := ab } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with aborted := ab }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -138,7 +138,7 @@ theorem Inv.withProbeAborted {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en)
     EnginePost W G Δ en { en with probe := p, aborted := ab } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with probe := p, aborted := ab }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -162,7 +162,7 @@ theorem Inv.withDepth {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (dp : U3
     EnginePost W G Δ en { en with depth := dp } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with depth := dp }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -302,7 +302,7 @@ theorem Inv.setEqual {W G Δ} {en : nbe.Engine}
         · exact hinv.cache.equal eager.val tbl hget k0 u hold
       · simp only [hi, ↓reduceIte] at ht0
         exact hinv.cache.equal idx t0 ht0 k0 u hk0
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -383,7 +383,7 @@ theorem Inv.setUnequal {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -464,7 +464,7 @@ theorem Inv.setIncongruent {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -517,7 +517,7 @@ theorem Inv.setSignature {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -716,37 +716,6 @@ theorem conv_loop1_spec {W G Δ} {eager : Usize} {verdict : Bool} :
   exact hP iter en en' h hinv live hkeys
 
 /-! ### 4. `charge_probe` and `guarded` -/
-
-theorem Inv.of_heartbeat {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Failure}
-    (hinv : Inv W G Δ en) (h : nbe.Engine.heartbeat en = ok (r, en')) :
-    EnginePost W G Δ en en' G := by
-  unfold nbe.Engine.heartbeat at h
-  obtain ⟨⟨r1, b1⟩, hhb, h⟩ := bind_eq_ok h
-  have hmk : EnginePost W G Δ en { en with budget := b1 } G := by
-    have hx : StoreExtends (EngineRd en) (EngineRd { en with budget := b1 }) :=
-      StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    exact
-      { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
-        levels := hinv.levels
-        clearable := hinv.clearable
-        localEvalClearable := hinv.localEvalClearable
-        cache := hinv.cache
-        valsRead := hinv.valsRead
-        envsRead := hinv.envsRead
-        envOrigin := hinv.envOrigin
-        valsClass := hinv.valsClass
-        closureOrigin := hinv.closureOrigin
-        neuOrigin := hinv.neuOrigin
-        localHead := hinv.localHead
-        frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
-        localEval := hinv.localEval
-        trialEvals := hinv.trialEvals
-        spinesPos := hinv.spinesPos
-        extra := hinv.extra.mono hx (.refl _ _) }
-  obtain ⟨r2, _, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact hmk
 
 theorem charge_probe_step_spec {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Failure}
     (hinv : Inv W G Δ en) (h : nbe.Engine.charge_probe en = ok (r, en')) :
@@ -1590,14 +1559,14 @@ private theorem absent_arguments_loop0_spec {W G Δ} {en : nbe.Engine}
       LamsTo W val0 arity.val.toNat body →
       nbe.Engine.absent_arguments_loop0 en en.t en.env en.context en.s en.params en.locals
         en.local_binders en.local_infer en.local_eval en.local_values en.scope en.unsafe_
-        en.known en.string_expansion_supported en.eager en.d en.depth en.depth_limit
+        en.known en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit
         en.budget en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe
         en.aborted body arity = ok (body', arity') →
       0 ≤ arity'.val ∧ arity'.val ≤ 64 ∧ LamsTo W val0 arity'.val.toNat body' := by
   have hP : ∀ (body : U32) (arity : I32) (res : U32 × I32),
       nbe.Engine.absent_arguments_loop0 en en.t en.env en.context en.s en.params en.locals
         en.local_binders en.local_infer en.local_eval en.local_values en.scope en.unsafe_
-        en.known en.string_expansion_supported en.eager en.d en.depth en.depth_limit
+        en.known en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit
         en.budget en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe
         en.aborted body arity = ok res →
       0 ≤ arity.val → arity.val ≤ 64 →
@@ -1673,7 +1642,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
       (∀ i < 64, absent.val.testBit i = true → AbsentArg W n i) →
       nbe.Engine.absent_arguments_loop1 en en.t en.env en.context en.s en.params en.locals
         en.local_binders en.local_infer en.local_eval en.local_values en.scope en.unsafe_
-        en.known en.string_expansion_supported en.eager en.d en.depth en.depth_limit
+        en.known en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit
         en.budget en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe
         en.aborted n i5 v5 ty value hints b5 b6 o2 value body arity used ty1 absent iter i6
         en.nodes en.«meta» en.env en.context = ok absent' →
@@ -1682,7 +1651,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
       (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
       (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
       (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32)
-      (b : Bool) (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 i2 i3 : U32)
+      (b : Bool) (k : nbe.Known) (o : Option Bool) (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32)
       (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i4 : U32)
       (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
       (n0 i5 : U32) (v5 : alloc.vec.Vec U32) (ty0 val0 : U32) (h0 : env.Hints)
@@ -1690,13 +1659,13 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
       (ar : I32) (us : U64) (ty1 : U32) (absent : U64) (iter : core.ops.range.Range I32)
       (i6 : U64) (s1 : Slice expr_ast.Node) (s2 : Slice scope_backend.Meta)
       (e1 : env.Environment) (c1 : synthetic.Context) (absent' : U64),
-      nbe.Engine.absent_arguments_loop1 en t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3
+      nbe.Engine.absent_arguments_loop1 en t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3
         b2 a b3 i4 v4 o1 b4 n0 i5 v5 ty0 val0 h0 b5 b6 o2 val1 bd ar us ty1 absent iter i6
         s1 s2 e1 c1 = ok absent' →
       t = en.t → e = en.env → c = en.context → s = en.s → v = en.params →
       v1 = en.locals → v2 = en.local_binders → t1 = en.local_infer → t2 = en.local_eval →
       v3 = en.local_values → i = en.scope → b = en.unsafe_ → k = en.known →
-      o = en.string_expansion_supported → b1 = en.eager → i1 = en.d → i2 = en.depth →
+      o = en.string_expansion_supported → b1 = en.eager → mode = en.native → wanted = en.wanted → i1 = en.d → i2 = en.depth →
       i3 = en.depth_limit → b2 = en.budget → a = en.admission → b3 = en.in_whnf →
       i4 = en.first_trial_env → v4 = en.trial_evals → o1 = en.probe → b4 = en.aborted →
       n0 = n → val0 = value → h0 = hints → val1 = value → bd = body → ar = arity → us = used →
@@ -1706,14 +1675,14 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
       (∀ idx < 64, absent.val.testBit idx = true → AbsentArg W n idx) →
       ∀ idx < 64, absent'.val.testBit idx = true → AbsentArg W n idx := by
     partial_induct nbe.Engine.absent_arguments_loop1
-    · intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4
+    · intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4
         n0 i5 v5 ty0 val0 h0 b5 b6 o2 val1 bd ar us ty1 absent iter i6 s1 s2 e1 c1 absent'
-        h ht he hc hs hv hv1 hv2 ht1 ht2 hv3 hi hb hk ho hb1 hi1 hi2 hi3 hb2 ha hb3
+        h ht he hc hs hv hv1 hv2 ht1 ht2 hv3 hi hb hk ho hb1 hmode hwanted hi1 hi2 hi3 hb2 ha hb3
         hi4 hv4 ho1 hb4 hn0 hval0 hh0 hval1 hbd har hus hs1 hs2 he1 hc1
         hge hend hpis habs
       dsimp only at h
       subst ht; subst he; subst hc; subst hs; subst hv; subst hv1; subst hv2
-      subst ht1; subst ht2; subst hv3; subst hi; subst hb; subst hk; subst ho; subst hb1
+      subst ht1; subst ht2; subst hv3; subst hi; subst hb; subst hk; subst ho; subst hb1; subst hmode; subst hwanted
       subst hi1; subst hi2; subst hi3; subst hb2; subst ha; subst hb3; subst hi4; subst hv4
       subst ho1; subst hb4; subst n0; subst val0; subst h0; subst val1; subst bd
       subst ar; subst us; subst hs1; subst hs2; subst he1; subst hc1
@@ -1790,33 +1759,33 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
                     hd, hkind, hsafe, hlams, by omega, havBody, hpis, hWnd, havRest⟩
               exact ih en.t en.env en.context en.s en.params en.locals en.local_binders
                 en.local_infer en.local_eval en.local_values en.scope en.unsafe_ en.known
-                en.string_expansion_supported en.eager en.d en.depth en.depth_limit en.budget
+                en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget
                 en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe en.aborted
                 n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest (absent ||| i14) iter1 i6
                 en.nodes en.«meta» en.env en.context absent' h
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
                 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
                 (by omega) (hend1.trans hend) hpis' habs'
             · simp only [hb1, ↓reduceIte] at hs3
               cases Result.ok_injective hs3
               exact ih en.t en.env en.context en.s en.params en.locals en.local_binders
                 en.local_infer en.local_eval en.local_values en.scope en.unsafe_ en.known
-                en.string_expansion_supported en.eager en.d en.depth en.depth_limit en.budget
+                en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget
                 en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe en.aborted
                 n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest absent iter1 i6
                 en.nodes en.«meta» en.env en.context absent' h
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
                 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
                 (by omega) (hend1.trans hend) hpis' habs
           · simp only [hb0, ↓reduceIte] at hs3
             cases Result.ok_injective hs3
             exact ih en.t en.env en.context en.s en.params en.locals en.local_binders
               en.local_infer en.local_eval en.local_values en.scope en.unsafe_ en.known
-              en.string_expansion_supported en.eager en.d en.depth en.depth_limit en.budget
+              en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget
               en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe en.aborted
               n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest absent iter1 i6
               en.nodes en.«meta» en.env en.context absent' h
-              rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+              rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
               rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
               (by omega) (hend1.trans hend) hpis' habs
         | _ =>
@@ -1826,10 +1795,10 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
   intro ty1 absent absent' iter i5 v5 ty b5 b6 o2 i6 hge hend hpis habs h
   exact hP en.t en.env en.context en.s en.params en.locals en.local_binders en.local_infer
     en.local_eval en.local_values en.scope en.unsafe_ en.known en.string_expansion_supported
-    en.eager en.d en.depth en.depth_limit en.budget en.admission en.in_whnf en.first_trial_env
+    en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget en.admission en.in_whnf en.first_trial_env
     en.trial_evals en.probe en.aborted n i5 v5 ty value hints b5 b6 o2 value body arity used
     ty1 absent iter i6 en.nodes en.«meta» en.env en.context absent' h
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
     rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hge hend hpis habs
 
 theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask : U64}

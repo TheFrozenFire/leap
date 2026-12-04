@@ -556,18 +556,22 @@ theorem signature_step {W : World} {fs : Proof.Core.Functions}
       split at h
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G1, hp1, trivial⟩
-      · obtain ⟨sig0, hsig0, h2⟩ := bind_eq_ok h
-        have hsig0Arg := sig_default_eq hsig0
-        obtain ⟨⟨absMask, self2⟩, habs, h3⟩ := bind_eq_ok h2
-        obtain ⟨hself2Eq, habsSound⟩ := Inv.of_absent_arguments hp1.inv habs
-        rw [hself2Eq] at h3
-        obtain ⟨⟨_, hm⟩, hhm, h4⟩ := bind_eq_ok h3
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
-        have hVac : ∀ j, j < 64 → sig0.argument_props.val.testBit j = true →
-            Evidence W G1.locals .independent (.sigArg n j) := fun j _ hbit => by
-          rw [hsig0Arg, u64_zero_testBit] at hbit; cases hbit
-        have hpIns := Inv.setSignature hp1.inv hhm hVac habsSound
-        exact ⟨G1, hp1.trans hpIns, hVac, habsSound⟩
+      · obtain ⟨spent, _, h⟩ := bind_eq_ok h
+        split at h
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G1, hp1, trivial⟩
+        · obtain ⟨sig0, hsig0, h2⟩ := bind_eq_ok h
+          have hsig0Arg := sig_default_eq hsig0
+          obtain ⟨⟨absMask, self2⟩, habs, h3⟩ := bind_eq_ok h2
+          obtain ⟨hself2Eq, habsSound⟩ := Inv.of_absent_arguments hp1.inv habs
+          rw [hself2Eq] at h3
+          obtain ⟨⟨_, hm⟩, hhm, h4⟩ := bind_eq_ok h3
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
+          have hVac : ∀ j, j < 64 → sig0.argument_props.val.testBit j = true →
+              Evidence W G1.locals .independent (.sigArg n j) := fun j _ hbit => by
+            rw [hsig0Arg, u64_zero_testBit] at hbit; cases hbit
+          have hpIns := Inv.setSignature hp1.inv hhm hVac habsSound
+          exact ⟨G1, hp1.trans hpIns, hVac, habsSound⟩
 
 /-! ### 5. `static_proof` -/
 

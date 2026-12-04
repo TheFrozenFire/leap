@@ -671,7 +671,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         spinesPos := hinv.spinesPos
         extra := hinv.extra.mono hx (.refl _ _) }
     refine ⟨G, σ.sparseWindow (maskIndices 64 m.val) 0 fnd.len.val, fnd,
-      ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEq, rfl, ?_, ?_, hfu.trans hcapRef⟩
     · refine ⟨rfl, fun i a hc => ?_⟩
       rw [CEnv.sparseWindow_cell] at hc
@@ -992,7 +992,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         spinesPos := hinv.spinesPos
         extra := hinv.extra.mono hx hg }
     refine ⟨G', σ.sparseWindow (maskIndices 64 m.val) 0 i4.val, newNode,
-      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       hrepNew, hnewGet, hstartNe, hstartNotDense, hi4Le64, rfl, rfl, ?_, ?_, hGi2 ▸ hcapRef⟩
     · refine ⟨rfl, fun i a hc => ?_⟩
       rw [CEnv.sparseWindow_cell] at hc
@@ -1889,7 +1889,7 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
-  exact ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem array_index_range_to_val_k {α : Type} {n : Usize} {a : Array α n} {e : Usize} {sl : Slice α}
     (h : core.array.Array.index (core.ops.index.IndexSlice

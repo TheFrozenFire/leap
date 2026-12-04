@@ -326,7 +326,9 @@ theorem store_release_values_inv {W : World} {G : Ghost} {s s' : nbe.Store}
   cases Result.ok_injective h
   obtain ⟨hpost, _, _, _⟩ := store_default_spec hs1
   have hpost' :
-      StorePostInit { s1 with native := s.native, signatures := s.signatures, generation := s.generation } := by
+      StorePostInit { s1 with
+        native := s.native, signatures := s.signatures,
+        generation := s.generation, verdict_heads := s.verdict_heads } := by
     cases hpost with
     | mk hcl hemp hvals hspines hsa henvs hfv hlists hnats hsubsts hlocals hlids =>
       exact ⟨by cases hcl; constructor <;> assumption,
@@ -419,7 +421,8 @@ theorem EnginePost.trans_withD {W : World} {G G1 G2 : Ghost} {Δ : Ctx}
     sameScope := h2.sameScope.trans h1.sameScope
     sameUnsafe := h2.sameUnsafe.trans h1.sameUnsafe
     sameSynContext := h2.sameSynContext.trans h1.sameSynContext
-    sameD := rfl }
+    sameD := rfl
+    sameNative := h2.sameNative.trans h1.sameNative }
 
 theorem EnginePost.withD_self {W : World} {G G1 : Ghost} {Δ : Ctx} {en e1 : nbe.Engine}
     (h1 : EnginePost W G Δ en e1 G1) : EnginePost W G Δ en { e1 with d := en.d } G1 := by
