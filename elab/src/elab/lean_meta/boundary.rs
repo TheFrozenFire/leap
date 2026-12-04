@@ -3716,11 +3716,6 @@ mod expression_tests {
         projection_info_of(rt, env.to_owned(), name.to_owned()).map(|o| o.into_raw() as u64)
     }
 
-    /// `liftLooseBVars` (`lowerLooseBVars` when `lower`) on the words `[e, s, d]`.
-    fn shift<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lower: bool) -> R<u64> {
-        let (e, s, d) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast()) };
-        if lower { lower_loose_of(rt, e, s, d) } else { lift_loose_of(rt, e, s, d) }.map(|o| o.into_raw() as u64)
-    }
     /// `findImpl?` (`findExtImpl?` when `ext`) on the words `[p, e]`.
     fn search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], ext: bool) -> R<u64> {
         let (p, e) = unsafe { (Ref::from_raw(a[0] as O), Ref::from_raw(a[1] as O).cast()) };
@@ -3728,8 +3723,6 @@ mod expression_tests {
     }
     fn find_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, false) }
     fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { search(rt, a, true) }
-    fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, false) }
-    fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { shift(rt, a, true) }
     use crate::meta::Transparency;
 
     #[test]
@@ -3888,17 +3881,14 @@ mod expression_tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let locals: Vec<_> = ["range.x", "range.y", "range.z"].into_iter().map(|text| {
-                let name = lean_rt::images::mk_name(text);
-                rt.call(rt.host.hs.expr_ctor[1], &[name as u64]).unwrap() as O
-            }).collect();
-            for &o in &locals { inc(o); }
-            let values = lean_rt::prims::array::mk_array(&locals);
+            let locals: Vec<Obj<lean::Expr>> = ["x", "y", "z"].into_iter()
+                .map(|text| lean_rt::calls::expr_fvar(rt, lean_rt::name::mk_str(lean_rt::name::mk_str(Obj::<lean::Name>::anonymous_impl(), "range"), text)).unwrap())
+                .collect();
+            let values = Obj::array_of(locals.iter().cloned());
             // `instantiateRange` (`instantiateRevRange` when `rev`) of term `e` by `values[begin..end]`.
-            let inst_range_of = |rt: &mut Rt<H<Native>>, e: O, begin: usize, end: usize, rev: bool| {
+            let inst_range_of = |rt: &mut Rt<H<Native>>, e: Ref<'_, lean::Expr>, begin: usize, end: usize, rev: bool| {
                 let (begin, end) = (Obj::<Nat>::small(begin), Obj::<Nat>::small(end));
-                let (e, subst) = unsafe { (Ref::from_raw(e).cast(), Ref::from_raw(values).cast()) };
-                inst_range(rt, e, begin.borrow(), end.borrow(), subst, rev)
+                inst_range(rt, e, begin.borrow(), end.borrow(), values.borrow(), rev)
             };
             let zero = elab.m.st.bvar(0);
             let one = elab.m.st.bvar(1);
@@ -3906,48 +3896,45 @@ mod expression_tests {
             let prop = elab.m.st.prop();
             let bound = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, one);
             let closed = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, zero);
+            let closed_term = lean_expr(&mut rt.host, closed);
             for term in [zero, app, bound, closed] {
-                let term = expr(&mut rt.host, term).into_raw();
-                let range = handles::expr_range(rt, unsafe { Ref::from_raw(term) }).unwrap();
-                assert_eq!(range, (handles::expr_data(rt, unsafe { Ref::from_raw(term) }).unwrap() >> 44) as u32);
+                let term = lean_expr(&mut rt.host, term);
+                let range = handles::expr_range(rt, term.borrow().erase()).unwrap();
+                assert_eq!(range, (handles::expr_data(rt, term.borrow().erase()).unwrap() >> 44) as u32);
                 for start in 0..=range + 1 {
+                    let start = Obj::<Nat>::small(start as usize);
                     // A shift by nothing, or of the bound variables past the range, keeps the term.
-                    for (handler, delta) in [(lift_loose_in::<Native> as Prim<H<Native>>, 0), (lower_loose_in::<Native>, 0), (lift_loose_in::<Native>, 1)] {
-                        let result = handler(rt, &[term as u64, bx(start as usize) as u64, bx(delta) as u64]).unwrap() as O;
-                        if delta == 0 || start >= range { assert_eq!(result, term); }
-                        dec(result);
+                    for (lower, delta) in [(false, 0), (true, 0), (false, 1)] {
+                        let delta_nat = Obj::<Nat>::small(delta);
+                        let result = if lower { lower_loose_of(rt, term.borrow(), start.borrow(), delta_nat.borrow()) }
+                            else { lift_loose_of(rt, term.borrow(), start.borrow(), delta_nat.borrow()) }.unwrap();
+                        if delta == 0 || start.borrow().small().unwrap() >= range as usize { assert_eq!(result.borrow().addr(), term.borrow().addr()); }
                     }
                 }
                 for begin in 0..=locals.len() {
                     for end in begin..=locals.len() {
                         for rev in [false, true] {
-                            let result = inst_range_of(rt, term, begin, end, rev).unwrap();
-                            if begin == end || term == expr(&mut rt.host, closed).into_raw() { assert_eq!(result.borrow().raw(), term); }
+                            let result = inst_range_of(rt, term.borrow(), begin, end, rev).unwrap();
+                            if begin == end || term.borrow().addr() == closed_term.borrow().addr() { assert_eq!(result.borrow().addr(), term.borrow().addr()); }
                         }
                     }
                 }
             }
-            let name = lean_rt::images::mk_name("closedObject");
-            let closed_object = rt.call_borrowing(rt.host.hs.expr_ctor[4], &[name as u64, bx(0) as u64]).unwrap() as O;
-            dec(name);
+            let closed_object = lean_rt::calls::expr_const(rt, Obj::<lean::Name>::of_str("closedObject"), Obj::list_of(std::iter::empty())).unwrap();
             let before = rt.elab().m.st.ex.local_len();
-            assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(closed_object).cast() }, Obj::<Nat>::small(0).borrow()).unwrap());
-            for handler in [lift_loose_in::<Native> as Prim<H<Native>>, lower_loose_in::<Native>] {
-                let result = handler(rt, &[closed_object as u64, bx(0) as u64, bx(1) as u64]).unwrap() as O;
-                assert_eq!(result, closed_object);
-                dec(result);
+            assert!(!has_loose_bvar_of(rt, closed_object.borrow(), Obj::<Nat>::small(0).borrow()).unwrap());
+            for lower in [false, true] {
+                let (s, d) = (Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+                let result = if lower { lower_loose_of(rt, closed_object.borrow(), s.borrow(), d.borrow()) }
+                    else { lift_loose_of(rt, closed_object.borrow(), s.borrow(), d.borrow()) }.unwrap();
+                assert_eq!(result.borrow().addr(), closed_object.borrow().addr());
             }
             assert_eq!(rt.elab().m.st.ex.local_len(), before);
-            dec(closed_object);
-            let typed: Vec<Ref<lean::Expr>> = locals.iter().map(|&l| unsafe { Ref::from_raw(l).cast() }).collect();
-            let closed_local = inst_go(rt, typed[0], &typed[1..], false).unwrap().into_raw();
-            assert_eq!(closed_local, locals[0]);
-            dec(closed_local);
-            let closed = expr(&mut rt.host, closed).into_raw();
-            assert!(inst_range_of(rt, closed, 2, 1, false).is_err());
-            assert!(inst_range_of(rt, closed, 0, 4, true).is_err());
-            dec(values);
-            for o in locals { dec(o); }
+            let typed: Vec<Ref<lean::Expr>> = locals.iter().map(|l| l.borrow()).collect();
+            let closed_local = inst_go(rt, typed[0], &typed[1..], false).unwrap();
+            assert_eq!(closed_local.borrow().addr(), locals[0].borrow().addr());
+            assert!(inst_range_of(rt, closed_term.borrow(), 2, 1, false).is_err());
+            assert!(inst_range_of(rt, closed_term.borrow(), 0, 4, true).is_err());
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
@@ -3965,27 +3952,28 @@ mod expression_tests {
             let rt = &mut layer.rt;
             let zero = terms::mk_bvar(rt, 0).unwrap();
             let native_zero = elab.m.st.bvar(0);
-            let external_zero = expr(&mut rt.host, native_zero);
+            let external_zero = lean_expr(&mut rt.host, native_zero);
             let wide = 1usize << 32;
-            let heap = Obj::of_big(num_bigint::BigInt::from(u64::MAX) + 1u32);
-            for term in [zero.erase(), external_zero] {
-                let value = term.borrow().raw() as u64;
-                for index in [bx(wide) as u64, heap.borrow().raw() as u64] {
-                    assert!(!has_loose_bvar_of(rt, unsafe { Ref::from_raw(value as O).cast() }, unsafe { Ref::from_raw(index as O).cast() }).unwrap());
-                    let lowered = owned(lower_loose_in(rt, &[value, bx(0) as u64, index])).unwrap();
-                    assert!(lowered.borrow().same(term.borrow()));
+            let heap = Obj::<Nat>::of_big(num_bigint::BigInt::from(u64::MAX) + 1u32);
+            let nat = Obj::<Nat>::small;
+            for term in [zero, external_zero] {
+                let term = term.borrow();
+                for index in [nat(wide), heap.clone()] {
+                    assert!(!has_loose_bvar_of(rt, term, index.borrow()).unwrap());
+                    let lowered = lower_loose_of(rt, term, nat(0).borrow(), index.borrow()).unwrap();
+                    assert!(lowered.borrow().same(term));
                 }
-                assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(wide) as u64]).is_err());
-                let boxed = owned(lift_loose_in(rt, &[value, bx(0) as u64, heap.borrow().raw() as u64])).unwrap();
-                assert!(boxed.borrow().same(term.borrow()));
-                assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(MAX_BVAR_RANGE as usize) as u64]).is_err());
-                let unchanged = owned(lift_loose_in(rt, &[value, bx(wide) as u64, bx(1) as u64])).unwrap();
-                assert!(unchanged.borrow().same(term.borrow()));
+                assert!(lift_loose_of(rt, term, nat(0).borrow(), nat(wide).borrow()).is_err());
+                let boxed = lift_loose_of(rt, term, nat(0).borrow(), heap.borrow()).unwrap();
+                assert!(boxed.borrow().same(term));
+                assert!(lift_loose_of(rt, term, nat(0).borrow(), nat(MAX_BVAR_RANGE as usize).borrow()).is_err());
+                let unchanged = lift_loose_of(rt, term, nat(wide).borrow(), nat(1).borrow()).unwrap();
+                assert!(unchanged.borrow().same(term));
             }
-            let invalid = Obj::ctor(tags::BVAR as u8, [Obj::scalar(wide)], 8);
-            unsafe { (ctor_scalar(invalid.borrow().raw(), 1, 0) as *mut u64).write_unaligned(1 << 44); }
+            let mut invalid = Obj::ctor(tags::BVAR as u8, [Obj::scalar(wide)], 8);
+            invalid.set_scalar_field::<u64>(1, 0, 1 << 44);
             assert!(matches!(handles::to_expr(&mut rt.host, invalid.borrow()), Err(Trap(message)) if message == "too many bound variables"));
-            let invalid: Ref<lean::Expr> = unsafe { invalid.borrow().cast() };
+            let invalid = invalid.borrow().downcast::<lean::Expr>().expect("a bound variable");
             assert!(!terms::has_loose_bvar(rt, invalid, 0).unwrap());
             assert!(terms::lift(rt, invalid, 0, 1).unwrap().borrow().same(invalid));
             rt.host.hs.end_declaration();
