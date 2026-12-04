@@ -61,10 +61,19 @@ Syntactic data, independent of any world: the ordered universe parameters; the c
 
 The Lean structure for this, over the interface's views, is the next section to be written; it follows the interface's indexing by family, constructor and written field.
 
-## 7. Still to be written
+## 7. What exists and what the plan adds
+
+The layered library already holds the consumer and most of the substitution machinery; their statements are pure Metalean and move into the theory library.
+- `inductiveBlockWF_of_famAx` (`layered/Layered/Check/InductiveSoundness.lean:748-942`) proves `InductiveBlockWF E₀ I` for ordinary and nested blocks from: the predecessor facts `hp`, `hi`, `hauxIdx`, `hauxIdxEq`, `hlevelEq`, `hord`, `hrecTele`, `htgt`, `hauxRel`; the primary family-axiom facts `hauxParams`; and the extended family-axiom facts `hrecIdx`, `hauxIhTele`, `hauxIhIdx`, `hauxIhConv`, each given as a judgment in the family-axiom environment together with an equality or family-only conversion of its image to the positional component. This theorem is the target of the plan: sections 3 to 5 produce its hypotheses.
+- `FamMap`, `FamTarget`, `substFamAxM`, `substFamAxCtxM` and their commutation lemmas with renaming, application, substitution and level instantiation (`layered/Layered/Check/FamAxBridge.lean:243-320, 360-720`) are the instantiation of family axioms by typed terms, for targets in `E₀.snoc (.inductive I)` at the family-only rule set, with `famMapPrimary` and `famMapExtended` as the two instances. The metatheorem of section 3 is their generalization to an arbitrary target environment and rule set, so that the collapse into the predecessor and the restoration into the public family-axiom world are instances of the same development.
+- `stage1_strengthen_infer_sort_sound` and its companions (InductiveSoundness.lean:488-700) strengthen an engine certificate of a term that is clean as written to the predecessor world and a smaller local table. The plan does not use them: a constituent that is clean only after head exposure was never inferred by the engine, the collapse is needed for it, and the collapse then covers the written-clean case as well, without the premises those lemmas carry about known slots and local tables.
+
+What the plan adds to these: the generalized instantiation; the collapse instance with `PUnit`; the reading lemma of section 4; the per-index derivation of section 5; the construction of `ι`, `I` and the decoration from the interface's syntactic data; both signed correspondences; and the successor world with its catalogue, ledger and coupling.
+
+## 8. Still to be written
 
 - The exact statement of the instantiation metatheorem and the rule-by-rule stability check.
 - The construction of `ι`, `I` and the decoration from the evidence, including the field permutation and the auxiliary sorts from the registry.
-- `InductiveBlockWF` field by field from sections 3 to 5, with `relevance` and the case of a common level that can be zero.
+- Each hypothesis of `inductiveBlockWF_of_famAx` from sections 3 to 5, with `hauxRel` and the case of a common level that can be zero.
 - `SubmittedIndCorresp` (with `FamilyStageTable`, `AuxDiscoverySpec`, `TypedFieldExchange`) and `GeneratedRecCorresp`.
 - The successor world with a decorated head (after `extendBindingSnocInd`, FR:758), `CatOK`, `LedgerT`, and `CutSem` at the new cut: the new rows' readings, constructor kinds, the `Reserved` clauses when the block is `Nat`, `Bool` or `Eq`, and `propProj` across an inductive step.
