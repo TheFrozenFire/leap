@@ -282,7 +282,7 @@ impl<C: Core> Elab<C> {
 
     fn monad_app(&mut self, ctx: &DoCtx<C>, a: Expr) -> R<Expr> {
         if ctx.ops.is_some() {
-            return self.lean_do_op(ctx, "Leap.runDoMonadApp", &[a]);
+            return self.lean_do_op(ctx, crate::elab::lean_meta::DoOp::MonadApp(a));
         }
         Ok(self.m.st().app(ctx.mi.m, a))
     }
@@ -330,7 +330,7 @@ impl<C: Core> Elab<C> {
     /// `pure (α := α) e` (`DoOps.default.mkPureApp`).
     fn mk_pure_app(&mut self, ctx: &DoCtx<C>, a: Expr, e: Expr) -> R<Expr> {
         if ctx.ops.is_some() {
-            return self.lean_do_op(ctx, "Leap.runDoPure", &[a, e]);
+            return self.lean_do_op(ctx, crate::elab::lean_meta::DoOp::Pure(a, e));
         }
         let MonadInfo { m, u, v } = ctx.mi;
         if ctx.liveness == CodeLiveness::DeadSyntactically {
@@ -350,7 +350,7 @@ impl<C: Core> Elab<C> {
     /// `bind (α := α) (β := β) e k` (`DoOps.default.mkBindApp`).
     fn mk_bind_app(&mut self, ctx: &DoCtx<C>, a: Expr, b: Expr, e: Expr, k: Expr) -> R<Expr> {
         if ctx.ops.is_some() {
-            return self.lean_do_op(ctx, "Leap.runDoBind", &[a, b, e, k]);
+            return self.lean_do_op(ctx, crate::elab::lean_meta::DoOp::Bind(a, b, e, k));
         }
         let MonadInfo { m, u, v } = ctx.mi;
         let l = self.m.st().lv.succ(u);

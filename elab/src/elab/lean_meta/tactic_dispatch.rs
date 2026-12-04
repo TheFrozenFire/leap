@@ -35,12 +35,12 @@ impl<C: Core> Meta<C> {
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s).map_err(|Trap(s)| Ex::error(s))?; }
         let caller = self.rt.host.sync.suspend();
-        let tactic = boundary::lean_syntax(&mut self.rt.host, stx).erase();
+        let tactic = syntax::to_lean_owned(&mut self.rt.host, stx).erase();
         let reference = if stx.head_pos().is_some() {
             tactic.clone()
         } else {
             let reference = self.rt.elab().reference.clone();
-            boundary::lean_syntax(&mut self.rt.host, &reference).erase()
+            syntax::to_lean_owned(&mut self.rt.host, &reference).erase()
         };
         let el = self.rt.elab();
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());

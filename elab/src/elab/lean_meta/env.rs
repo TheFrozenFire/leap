@@ -1026,6 +1026,8 @@ pub struct Exts {
     module_data_objects: FxHashMap<(usize, bool), O>,
     /// Lazy imported `TheoremVal` external objects (`K_THM_VAL`), whose field 1 (`value`) decodes on first projection.
     thm_val_views: Vec<ThmValView>,
+    /// The simp theorem tries' lazy root subtrees (`K_LAZY_TRIE`).
+    pub(in crate::elab::lean_meta) lazy_tries: super::simp::trie::lazy::LazyTries,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: Shared<rustc_hash::FxHashSet<usize>>,
     /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
@@ -1158,7 +1160,8 @@ impl Exts {
             "orderedEntries": self.ordered_entries.len(), "irStates": self.ir_states.len(),
             "entrySources": self.entry_sources.len(),
             "buildIRModules": self.module_ir_entries.len(), "buildIRDecls": self.build_ir_cache.len(),
-            "irOwners": self.ir_owners.len(), "buildData": self.build_data.len()})
+            "irOwners": self.ir_owners.len(), "buildData": self.build_data.len(),
+            "lazySimpTries": self.lazy_tries.counts().0, "lazySimpTriesBuilt": self.lazy_tries.counts().1})
     }
     /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
     /// (`advance_import_plan` releases them). Live environments own any other project states they still need;
@@ -5585,7 +5588,7 @@ pub(super) fn checked_environment<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
 /// neither the module's instructions nor the command's heartbeats.
-fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, work: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+pub(in crate::elab::lean_meta) fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, work: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
     let beats = lean_rt::obj::heartbeats();
     let (r, d) = crate::instr::excluding(|| work(rt));
     rt.host.exts.excluded += d;
@@ -5715,7 +5718,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
             if global {
                 let add = unsafe { ctor_get(descr, 4) };
                 inc(add);
-                state = rt.apply(add, &[state, beta])?;
+                // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
+                // until it is kept below, and `decode` does not read it.
+                rt.host.exts.lazy_tries.folding = true;
+                let added = rt.apply(add, &[state, beta]);
+                rt.host.exts.lazy_tries.folding = false;
+                state = added?;
             } else {
                 let ns = unsafe { ctor_get(entry, 0) };
                 inc(ns);
@@ -5724,9 +5732,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         }
         if in_lane {
             if next == key {
+                super::simp::trie::lazy::seal(rt)?;
                 rt.host.exts.lane_scoped_states.insert((i, next), (State::retain(state), State::retain(scoped)));
             }
         } else if next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth) {
+            super::simp::trie::lazy::seal(rt)?;
             inc(state);
             inc(scoped);
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, (state, scoped));
@@ -5734,6 +5744,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
     }
     // Pass owned `(state, scoped)` directly into `finalize` (exclusive in lanes so `finalize` can update in place
     // without retaining the unfinalized accumulator).
+    super::simp::trie::lazy::seal(rt)?;
     let finalize = unsafe { ctor_get(descr, 5) };
     let active = unsafe { ctor_get(ctor_get(ctor_get(template, 0), 0), 1) };
     for o in [finalize, active] { inc(o); }
@@ -8694,7 +8705,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bo
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
         return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
-    if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
+    if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, a[3] as O)? {
         return super::boundary::ex_error(rt, e);
     }
     drop(rt.elab().m.take_kernel_report());
@@ -9070,7 +9081,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, state)? {
+        if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, state)? {
             return super::boundary::ex_error(rt, e);
         }
         let force = a[1] & 1 != 0;
