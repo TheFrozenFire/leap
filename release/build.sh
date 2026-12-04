@@ -20,10 +20,10 @@
 #
 # Beside the tarball, OUT gets the record of the binaries' build: cargo-build.log, cargo's verbose output (its command and
 # every crate's rustc invocation, the environment cargo sets for each), and build.json: the cargo command, the Rust
-# toolchain (`rustc -vV`, `cargo -V`), the target and profile, the environment variables cargo, rustc and the build
-# scripts read that are set (a `RUSTC_WRAPPER`, which cargo runs every rustc invocation under, among them), and each
-# binary's SHA-256, GNU build-id and rustc version. The build starts from no `target/measure`, so that the log has every
-# crate's invocation.
+# toolchain (`rustc -vV`, `cargo -V`), the target and profile, the build settings the environment sets (named ones: the
+# toolchain, a `RUSTC_WRAPPER` cargo runs every rustc invocation under, codegen flags, profile and target overrides, the
+# C toolchain; no other variable, which may hold credentials), and each binary's SHA-256, GNU build-id and rustc
+# version. The build starts from no `target/measure`, so that the log has every crate's invocation.
 #
 # Needs SRC's Rust toolchain with the llvm-tools component and elan's stock toolchain of the version, on a Linux x86_64
 # machine.
@@ -138,9 +138,13 @@ rustc['version'] = Path(stage, 'rustc-vV').read_text().splitlines()[0]
 profiles = tomllib.loads(Path(elab, 'Cargo.toml').read_text())['profile']
 # `measure` and what it inherits from Cargo.toml (`release`; cargo's own defaults beneath are the toolchain's).
 profile = {'measure': profiles['measure'], 'release': profiles.get('release', {})}
-# What cargo, rustc and the build scripts read of the environment, where set.
-read = re.compile(r'^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC_BOOTSTRAP|RUSTUP_TOOLCHAIN|'
-                  r'CARGO_.*|CC|CXX|AR|LD|CFLAGS|CXXFLAGS|LDFLAGS|TARGET_CC|TARGET_CFLAGS|SOURCE_DATE_EPOCH|LEAP_.*)$')
+# The environment's settings of the build, where set, by name: the toolchain and wrappers, codegen flags, the profile and
+# target overrides cargo reads, the C toolchain build scripts use, and the release's own. Nothing else of the environment
+# is recorded (it may hold credentials, such as cargo's registry tokens).
+read = re.compile(r'^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|RUSTC|RUSTC_WRAPPER|'
+                  r'RUSTC_WORKSPACE_WRAPPER|RUSTC_BOOTSTRAP|RUSTUP_TOOLCHAIN|CARGO_PROFILE_(MEASURE|RELEASE)_[A-Z_]+|'
+                  r'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_(LINKER|RUSTFLAGS)|CARGO_INCREMENTAL|CC|CXX|AR|CFLAGS|CXXFLAGS|'
+                  r'LDFLAGS|SOURCE_DATE_EPOCH|LEAP_VERSION|LEAP_COMMIT)$')
 def elf(path):
     data = Path(path).read_bytes()
     notes = subprocess.run(['readelf', '-n', path], capture_output=True, text=True, check=True).stdout
