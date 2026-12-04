@@ -21,6 +21,7 @@ private def wfIfLowerArms (stmts : List Nat) : StateM Nat (List Nat) := do
       | _ => pure (s' ++ (← wfIfLowerArms rest))
   termination_by sizeOf stmts
   decreasing_by
+    trace_state
     all_goals simp_wf
     all_goals (try (simp_all; omega))
     all_goals omega
