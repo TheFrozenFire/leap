@@ -1,6 +1,6 @@
 //! Lean's approximate proposition and proof classifiers, on immutable expression spines.
 use super::*;
-use super::super::metam::{MetaArgs, MetaFn, MetaOwnedFn, With, meta_call};
+use super::super::metam::{MetaArgs, MetaFn, With, meta_call};
 use lean_rt::calls;
 use lean_rt::typed::Erased;
 use lean_rt::view::{Array, Bool, IoResult, Prod, StRef};
