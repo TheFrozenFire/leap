@@ -90,7 +90,8 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     }
     let changed = super::env::changed_overlay_extensions(rt, env0.0, env)?;
     // Only the simp sets whose states the two environments may read differently are compared: comparing builds them.
-    let compare = super::env::differing_extension_states(rt, env0.0, env, &simp_set_indices(rt)?)?;
+    let sets = simp_set_indices(rt)?;
+    let compare = super::env::differing_extension_states(rt, env0.0, env, &sets)?;
     let names: Vec<O> = changed.iter().map(|(_, n, _)| { inc(n.0); n.0 }).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let since = rt.elab().command_records;
@@ -175,7 +176,8 @@ fn simp_set_indices<C: Core>(rt: &mut Rt<H<C>>) -> R<Vec<usize>> {
 pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<()> {
     // Comparing a simp set's states would build them, from all the imports, in every module: only the sets the two
     // environments may read differently are compared.
-    let compare = super::env::differing_extension_states(rt, env0, env, &simp_set_indices(rt)?)?;
+    let sets = simp_set_indices(rt)?;
+    let compare = super::env::differing_extension_states(rt, env0, env, &sets)?;
     if compare.is_empty() { return Ok(()); }
     let compare = State(lean_rt::prims::array::mk_array(&compare.iter().map(|&i| bx(i)).collect::<Vec<O>>()));
     let f = rt.find_str("Leap.localSimpRecords").expect("Leap.localSimpRecords");
