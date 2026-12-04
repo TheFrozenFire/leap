@@ -80,13 +80,15 @@ fingerprint() {
 }
 
 # record SHA EXIT: the tip's line in index.tsv and its end event(s).
+# The verdict is durable once index.tsv (written beside and renamed) has the tip's line: record fails, and the tip stays
+# queued, when that write does not succeed.
 record() {
   local sha=$1 exit=$2 json
-  json=$(cat "$results/$sha/meta.json")
-  # A tip audited again (its drain was stopped after its verdict and before it left the queue) has one line, the last.
+  json=$(cat "$results/$sha/meta.json") || return 1
+  # A tip audited again has one line, the last.
   { grep -v "^$sha"$'\t' "$results/index.tsv" 2> /dev/null || true
-    printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")"; } > "$results/index.tsv.tmp"
-  mv "$results/index.tsv.tmp" "$results/index.tsv"
+    printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")"; } \
+    > "$results/index.tsv.tmp" && mv "$results/index.tsv.tmp" "$results/index.tsv" || return 1
   ln -sfn "$sha" "$results/latest"
   event "$(cat "$A/owner")" "kernel-audit-${sha:0:12}" "$json"
   [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
@@ -112,7 +114,7 @@ audit() {
   vm=$(cat "$A/vm")
   out=$results/$sha
   # PREV: the last audited tip that wrote both inventories (a parser or type failure leaves none to diff against).
-  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {print $1}' "$results/index.tsv" 2>/dev/null | tac |
+  prev=$(awk -F'\t' -v sha="$sha" '$1 != sha && ($3 == "0" || $3 == "1") {print $1}' "$results/index.tsv" 2>/dev/null | tac |
     while read -r p; do [ -s "$results/$p/contracts.tsv" ] && [ -s "$results/$p/premises.txt.gz" ] && { echo "$p"; break; }; done)
   prev=${prev:+$results/$prev}
   rm -rf "$out"
@@ -189,12 +191,16 @@ prune() {
 drain() {
   local sha
   [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$branch"
-  # A tip leaves the queue once its verdict is in index.tsv: a drain stopped before (the unit stopped, the host
-  # restarted) leaves it first in the queue, and the next drain audits it again.
+  # A tip leaves the queue once its verdict is durable (record): a drain stopped before that (the unit stopped, the host
+  # restarted) leaves it first in the queue, and the next drain audits it again; one stopped after its verdict and
+  # before it left the queue finds the verdict (its index.tsv line and its meta.json with an exit) and only dequeues it.
+  # A verdict that cannot be recorded stops the drain with the tip still queued (the next tick starts it again).
   while :; do
     sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue") 9>> "$A/queue.lock")
     [ -n "$sha" ] || break
-    audit "$sha"
+    if ! { grep -q "^$sha"$'\t' "$results/index.tsv" 2> /dev/null && jq -e 'has("exit")' "$results/$sha/meta.json" > /dev/null 2>&1; }; then
+      audit "$sha" || { echo "kernel-audit: the verdict of $sha could not be recorded; it stays queued" >&2; exit 1; }
+    fi
     (flock 9; [ "$(awk 'NR == 1 {print $1}' "$A/queue")" != "$sha" ] || sed -i 1d "$A/queue") 9>> "$A/queue.lock"
   done
   prune
