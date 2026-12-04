@@ -242,7 +242,7 @@ function lineChart(parent, rows, series, opt = {}) {
       else if (pts.length < 3) for (const r of pts) el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
     }
     el('svg:circle', { cx: x(last.t), cy: y(last.values[s.key]), r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2 }, svg);
-    ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key], color: css(s.color) });
+    ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key], color: css(s.color), dash: s.dash });
   }
   // Direct labels at the right edge: each series' name and latest value, nudged apart only where they would overlap.
   ends.sort((a, b) => a.y - b.y);
@@ -251,7 +251,7 @@ function lineChart(parent, rows, series, opt = {}) {
     const lg = el('div', { class: 'legend' }, box);
     for (const e of ends) {
       const item = el('span', {}, lg);
-      el('span', { class: 'key', style: `background:${e.color}` }, item);
+      el('span', { class: 'key', style: e.dash ? `height:0;border-top:2px dashed ${e.color}` : `background:${e.color}` }, item);
       item.append(`${e.name} `);
       el('b', {}, item, value(e.v));
     }
@@ -544,18 +544,25 @@ function render() {
     note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, { ...ratio, steps: stepsOf('wall', PS.map(s => s.key)) });
 
   more(sp, '8-core span in instructions and cycles', d => {
+    // One chart per measure, the projects as lines: leap's span solid, stock's dashed in the project's color.
     const g = el('div', { class: 'grid' }, d);
-    for (const s of PS) {
-      const c = card(g, s.name, 'Leap\'s 8-core span in G instructions and in G cycles (user plus kernel, the median of the last five runs), and stock\'s; cycles: noisy on shared VMs.');
-      const recent = [];
-      const rows = DATA.validate.filter(r => r.files[s.key]).map(r => {
-        const f = r.files[s.key];
-        if (f.spanCycles != null) recent.push(f.spanCycles);
-        return { ...at(r), values: { ins: f.span, cyc: f.spanCycles != null ? median(recent.slice(-5)) : null, stockCyc: f.stockSpanCycles } };
-      });
-      const stock = [...DATA.validate].reverse().map(r => r.files[s.key] && r.files[s.key].stockSpan).find(v => v != null);
-      lineChart(c, rows, [{ key: 'ins', name: 'instructions', color: '--s1' }, { key: 'cyc', name: 'cycles', color: '--s2' }, { key: 'stockCyc', name: 'stock cycles', color: '--s3' }],
-        { min: 0, ref: stock != null ? { value: stock, label: 'stock instructions' } : undefined, height: 180, steps: stepsOf('span', [s.key]) });
+    const both = PS.flatMap(s => [s, { key: `${s.key}-stock`, name: `${s.name}, stock`, color: s.color, dash: '5 3' }]);
+    const recent = Object.fromEntries(PS.map(s => [s.key, []]));
+    const rows = DATA.validate.map(r => {
+      const ins = {}, cyc = {};
+      for (const { key } of PS) {
+        const f = r.files[key];
+        if (!f) continue;
+        if (f.spanCycles != null) recent[key].push(f.spanCycles);
+        ins[key] = f.span; ins[`${key}-stock`] = f.stockSpan;
+        cyc[key] = f.spanCycles != null ? median(recent[key].slice(-5)) : null;
+      }
+      return { ...at(r), ins, cyc };
+    });
+    for (const [measure, name, sub, series] of [['ins', 'G instructions', 'Each project\'s 8-core span in G instructions, leap\'s and stock\'s.', both],
+      ['cyc', 'G cycles', 'Each project\'s 8-core span in G cycles, user plus kernel, the median of its last five runs; noisy on shared VMs.', PS]]) {
+      lineChart(card(g, `8-core span, ${name}`, sub), rows.map(r => ({ ...r, values: r[measure] })), series,
+        { min: 0, steps: stepsOf('span', PS.map(s => s.key)) });
     }
   });
   more(sp, 'Landing guard modules', guards => {
