@@ -290,11 +290,11 @@ PY
       done
       # The tests that need the meta layer's Lean images, a snapshot or a test module, which a plain `cargo test` skips
       # (#[ignore]): each in a process of its own (the images and imports it loads are the process's), run by its test
-      # executable from its package's directory as cargo runs it, with the Lean library of lean-meta's toolchain and this
-      # tree's LeapMeta build (RealizeTests built for the realization tests), CompPoly's shared snapshot as the imported
-      # environment, and the toolchain's library as the .olean tree lean-rt's verifier reads. Each test's output follows
-      # the rest of the suite's, whole.
-      lib=$HOME/.elan/toolchains/$(sed 's|/|--|; s|:|---|' "$tree/elab/lean-meta/lean-toolchain")/lib/lean
+      # executable from its package's directory as cargo runs it, over CompPoly: its shared snapshot as the imported
+      # environment, its packages' and the toolchain's libraries with this tree's LeapMeta build (RealizeTests built for
+      # the realization tests) as the Lean path, and Batteries' Lake build as the tree lean-rt's verifier reads. Each
+      # test's output follows the rest of the suite's, whole.
+      lib=$(cat "$s/verif-elab/comppoly-env/lean-path.txt")
       (cd "$tree/elab/lean-meta" && lake build RealizeTests) > "$d/realize-tests.log" 2>&1 || true
       mkdir -p "$d/ignored"
       (cd "$tree/elab" && { cargo test --release -q --lib --bins --no-run --message-format=json --target-dir target/fixtures &&
@@ -309,7 +309,7 @@ PY
       ignored_test() {
         local log=$d/ignored/$3.log status=0
         (cd "$1" && LEAP_LEAN_PATH="$lib:$image" LEAP_PROOF_SNAPSHOT=$s/snap/comppoly LEAP_TEST_SNAPSHOT=$s/snap/comppoly \
-          LEAP_VERIFY_LIB=$lib TMPDIR=$tmp timeout 1800 "$2" --ignored --exact "$3") > "$log" 2>&1 || status=$?
+          LEAP_VERIFY_LIB=$s/projects/CompPoly/.lake/packages/batteries/.lake/build/lib/lean TMPDIR=$tmp timeout 1800 "$2" --ignored --exact "$3") > "$log" 2>&1 || status=$?
         grep -qE "^test $3 \.\.\. (ok|FAILED)$" "$log" ||
           { tail -40 "$log" > "$log.tail"; printf 'test %s ... FAILED\n---- %s stdout ----\nexit %s, no result:\n' "$3" "$3" "$status";
             cat "$log.tail"; echo 'failures:'; rm "$log.tail"; } >> "$log"
