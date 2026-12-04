@@ -1,6 +1,6 @@
 //! The images of an import closure: each module's `.ir` (with `.ir.sig`) and, on demand, its `.olean`
 //! parts, found on a search path laid out as Lean's `LEAN_PATH` (`A/B/C.ir` for module `A.B.C`).
-use crate::name::{Comp, NameKey, components, name_string};
+use crate::name::{Comp, NameKey, name_components, name_string};
 use crate::obj::*;
 use crate::region::{self, Region, module_data};
 use std::path::PathBuf;
@@ -71,9 +71,9 @@ pub struct Images {
     pub startup_search_dirs: Vec<PathBuf>,
 }
 
-fn rel_path(n: O) -> PathBuf {
+fn rel_path(n: Ref<'_, crate::views::Name>) -> PathBuf {
     let mut p = PathBuf::new();
-    for c in unsafe { components(n) } {
+    for c in name_components(n) {
         match c {
             Comp::Str(s) => p.push(s),
             Comp::Num(k) => p.push(k.to_string()),
@@ -276,7 +276,7 @@ impl Images {
     }
 
     /// The path of module `n` without extension: where its `.olean` is.
-    fn locate(&self, n: O) -> Option<PathBuf> {
+    fn locate(&self, n: Ref<'_, crate::views::Name>) -> Option<PathBuf> {
         let rel = rel_path(n);
         let mut candidate = PathBuf::new();
         for dir in self.search.iter() {
@@ -292,10 +292,7 @@ impl Images {
     }
 
     fn locate_text(&self, n: &str) -> Option<PathBuf> {
-        let name = mk_name(n);
-        let path = self.locate(name);
-        dec(name);
-        path
+        self.locate(Obj::<crate::views::Name>::of_str(n).borrow())
     }
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first), a module `provided`
@@ -317,7 +314,8 @@ impl Images {
                     let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
                         Some((ir, path)) => (ir, None, path),
                         None => {
-                            let Some(path) = self.locate(n) else {
+                            // SAFETY: a module name, which the caller or the importing module's image keeps.
+                            let Some(path) = self.locate(unsafe { Ref::from_raw(n).cast() }) else {
                                 return Err(region::Error::Format(format!("module {} not found", name_string(n))));
                             };
                             // A module of the module system has its IR in `.ir`; others in their only `.olean`.

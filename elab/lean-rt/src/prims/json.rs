@@ -142,7 +142,7 @@ mod tests {
         dec(name);
         // Keep all recursive calls on the reference IR, including when the builtin is installed.
         let saved_name = rt.fns[f as usize].name;
-        let reference_name = crate::images::mk_name("JsonStringReference");
+        let reference_name = Obj::<crate::views::Name>::of_str("JsonStringReference").persist();
         rt.fns[f as usize].name = reference_name;
         let mut cases: Vec<String> = ["", "\"tail", "abc\"tail", "α😀\"", "a\n", "a\0", "\\q", "\\u0Z00", "\\u123", "\\", "\\\"\\\\\\/\\b\\f\\n\\r\\t\""]
             .into_iter().map(str::to_owned).collect();
@@ -170,7 +170,6 @@ mod tests {
             }
         }
         rt.fns[f as usize].name = saved_name;
-        dec(reference_name);
         let name = crate::images::mk_name("Lean.Json.Parser.str");
         let wrapper = rt.find(name).unwrap();
         dec(name);
