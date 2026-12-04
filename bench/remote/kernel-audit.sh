@@ -10,11 +10,14 @@
 # hour (`behind`, at most one an hour).
 # drain: the queued tips one at a time, each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
-# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
+# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the OUT of the last audited tip that wrote both inventories (or nothing). A tip whose
 # audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
-# takes that audit's result instead of running again (OUT/meta.json's reusedFrom). OUT/meta.json records the tip, the
+# and that wrote both inventories takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
+# premises.diff made again against this tip's own PREV (its contracts.tsv and premises.txt.gz). OUT/meta.json records the tip, the
 # previous audited tip, the input fingerprint, the VM, the start and end and the exit status (0 the audit passes, 1 it
-# fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`.
+# fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`;
+# one whose worktree cannot be checked out at exactly that commit with `checkout-failed`, and the run itself checks that
+# the VM's tree is at it (exit 97 otherwise). A tip leaves the queue only once its verdict is recorded (drain).
 # Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
 # also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it.
 # OUT's build outputs (OUT/build) go after 7 days, but the last 10 tips' (prune, in drain).
@@ -77,25 +80,52 @@ fingerprint() {
 }
 
 # record SHA EXIT: the tip's line in index.tsv and its end event(s).
+# The verdict is durable once index.tsv (written beside and renamed) has the tip's line: record fails, and the tip stays
+# queued, when that write does not succeed.
 record() {
   local sha=$1 exit=$2 json
-  json=$(cat "$results/$sha/meta.json")
-  printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")" >> "$results/index.tsv"
+  json=$(cat "$results/$sha/meta.json") || return 1
+  # A tip audited again has one line, the last.
+  { grep -v "^$sha"$'\t' "$results/index.tsv" 2> /dev/null || true
+    printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")"; } \
+    > "$results/index.tsv.tmp" && mv "$results/index.tsv.tmp" "$results/index.tsv" || return 1
   ln -sfn "$sha" "$results/latest"
   event "$(cat "$A/owner")" "kernel-audit-${sha:0:12}" "$json"
   [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
+}
+
+# rediff PREV OUT SHA: OUT's contracts.diff and premises.diff against PREV's inventories (none for an empty PREV), as
+# unified diffs of their sorted lines.
+rediff() {
+  local status before=/dev/null
+  [ -z "$1" ] || before=$1/contracts.tsv
+  diff -u --label "${1:+${1##*/}/}contracts.tsv" --label "$3/contracts.tsv" "$before" \
+    "$2/contracts.tsv" > "$2/contracts.diff"
+  status=$?
+  [ "$status" -le 1 ] || return 1
+  diff -u --label "${1:+${1##*/}/}premises.txt" --label "$3/premises.txt" <(if [ -n "$1" ]; then zcat "$1/premises.txt.gz"; fi) \
+    <(zcat "$2/premises.txt.gz") > "$2/premises.diff"
+  status=$?
+  [ "$status" -le 1 ]
 }
 
 audit() {
   local sha=$1 vm out prev print reuse start status meta
   vm=$(cat "$A/vm")
   out=$results/$sha
-  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {p = $1} END {print p}' "$results/index.tsv" 2>/dev/null)
+  # PREV: the last audited tip that wrote both inventories (a parser or type failure leaves none to diff against).
+  prev=$(awk -F'\t' -v sha="$sha" '$1 != sha && ($3 == "0" || $3 == "1") {print $1}' "$results/index.tsv" 2>/dev/null | tac |
+    while read -r p; do [ -s "$results/$p/contracts.tsv" ] && [ -s "$results/$p/premises.txt.gz" ] && { echo "$p"; break; }; done)
   prev=${prev:+$results/$prev}
   rm -rf "$out"
   mkdir -p "$out"
   meta=$(jq -nc --arg sha "$sha" --arg prev "${prev##*/}" --arg vm "$vm" --arg start "$(date -u +%FT%TZ)" \
     '{sha: $sha, previous: $prev, vm: $vm, start: $start}')
+  if ! git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    jq -c '. + {exit: "checkout-failed", end: (now | todate)}' <<< "$meta" > "$out/meta.json"
+    record "$sha" checkout-failed
+    return
+  fi
   if ! git -C "$repo" cat-file -e "$sha:kernel/verification/audit/run.sh" 2>/dev/null; then
     jq -c '. + {exit: "no-runner"}' <<< "$meta" > "$out/meta.json"
     record "$sha" no-runner
@@ -104,17 +134,35 @@ audit() {
   print=$(fingerprint "$sha")
   reuse=
   if [ -n "$print" ]; then
-    reuse=$(for m in "$results"/*/meta.json; do jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null; done | head -1)
+    # Only an audit that wrote both inventories (contracts.tsv, premises.txt.gz) is reused: one a parser or type failure
+    # stopped has none to diff, and its tip's run goes again.
+    reuse=$(for m in "$results"/*/meta.json; do
+      [ -s "${m%/*}/contracts.tsv" ] && [ -s "${m%/*}/premises.txt.gz" ] || continue
+      jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null
+    done | head -1)
   fi
   if [ -n "$reuse" ]; then
     cp -al "$results/$reuse/." "$out/"
-    rm -f "$out/meta.json"
+    # The change against this tip's own previous audit, not the reused one's: its two diffs made again from the inventories
+    # (sorted lines), as new files rather than through the hard links.
+    rm -f "$out/meta.json" "$out/contracts.diff" "$out/premises.diff"
+    rediff "$prev" "$out" "$sha" || {
+      jq -c --arg p "$print" --arg r "$reuse" '. + {fingerprint: $p, reusedFrom: $r, exit: "rediff-failed", end: (now | todate)}' \
+        <<< "$meta" > "$out/meta.json"
+      record "$sha" rediff-failed
+      return
+    }
     jq -c --arg p "$print" --arg r "$reuse" --argjson e "$(jq .exit "$results/$reuse/meta.json")" \
       '. + {fingerprint: $p, reusedFrom: $r, exit: $e, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
     record "$sha" "$(jq -r .exit "$out/meta.json")"
     return
   fi
-  git -C "$tree" checkout -q --detach -f "$sha"
+  # The worktree at exactly SHA, or no audit: a checkout that fails would leave the previous tip's tree.
+  if ! git -C "$tree" checkout -q --detach -f "$sha" || [ "$(git -C "$tree" rev-parse HEAD)" != "$sha" ]; then
+    jq -c '. + {exit: "checkout-failed", end: (now | todate)}' <<< "$meta" > "$out/meta.json"
+    record "$sha" checkout-failed
+    return
+  fi
   # The previous audit's OUT, which the run diffs against, at the same path on the VM.
   "$REMOTE_DIR/vm-wake" "$vm" > /dev/null
   if [ -n "$prev" ]; then
@@ -122,8 +170,10 @@ audit() {
   fi
   start=$SECONDS
   status=0
-  (cd "$tree" && REMOTE_VM=$vm "$REMOTE_DIR/remote-run" bash kernel/verification/audit/run.sh "$out" "$prev") \
-    > "$out/remote-run.log" 2>&1 || status=$?
+  # On the VM, the run starts only in a tree at SHA (exit 97 otherwise).
+  (cd "$tree" && REMOTE_VM=$vm "$REMOTE_DIR/remote-run" bash -c \
+    '[ "$(git rev-parse HEAD)" = "$1" ] || { echo "kernel-audit: the VM tree is at $(git rev-parse HEAD), not $1" >&2; exit 97; }
+     exec bash kernel/verification/audit/run.sh "$2" "$3"' _ "$sha" "$out" "$prev") > "$out/remote-run.log" 2>&1 || status=$?
   jq -c --arg p "$print" --argjson e "$status" --argjson w "$((SECONDS - start))" \
     '. + {fingerprint: $p, exit: $e, wallSeconds: $w, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
   record "$sha" "$status"
@@ -141,10 +191,17 @@ prune() {
 drain() {
   local sha
   [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$branch"
+  # A tip leaves the queue once its verdict is durable (record): a drain stopped before that (the unit stopped, the host
+  # restarted) leaves it first in the queue, and the next drain audits it again; one stopped after its verdict and
+  # before it left the queue finds the verdict (its index.tsv line and its meta.json with an exit) and only dequeues it.
+  # A verdict that cannot be recorded stops the drain with the tip still queued (the next tick starts it again).
   while :; do
-    sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue"; sed -i 1d "$A/queue") 9>> "$A/queue.lock")
+    sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue") 9>> "$A/queue.lock")
     [ -n "$sha" ] || break
-    audit "$sha"
+    if ! { grep -q "^$sha"$'\t' "$results/index.tsv" 2> /dev/null && jq -e 'has("exit")' "$results/$sha/meta.json" > /dev/null 2>&1; }; then
+      audit "$sha" || { echo "kernel-audit: the verdict of $sha could not be recorded; it stays queued" >&2; exit 1; }
+    fi
+    (flock 9; [ "$(awk 'NR == 1 {print $1}' "$A/queue")" != "$sha" ] || sed -i 1d "$A/queue") 9>> "$A/queue.lock"
   done
   prune
 }
