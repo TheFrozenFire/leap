@@ -117,7 +117,9 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?.into_obj();
     // SAFETY: the trace classes and the frame's reference syntax, owned.
-    let (traces, ref_stx) = unsafe { (Obj::from_raw(super::trace_classes()).cast(), Obj::from_raw(input.ref_stx).cast()) };
+    let traces = super::trace_classes();
+    // SAFETY: the frame's reference syntax, owned.
+    let ref_stx = unsafe { Obj::from_raw(input.ref_stx).cast() };
     let macro_stack = super::term_reader::macro_stack(rt);
     let fixed = rt.elab().term_reader.fixed.clone();
     let fixed = fixed_array(rt, &fixed)?;
@@ -273,7 +275,7 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
     // Drop constants removed by `withoutModifyingEnv` before a later kernel request can publish them.
     if rt.host.exts.newest_epoch() != epoch0 {
         super::forget_unseen(rt, epoch0, env).map_err(lean_rt::interp::Trap)?;
-        let caller = rt.host.core_state.get().map_or(env, |state| unsafe { ctor_get(*cell_val(state), 0) });
+        let caller = rt.host.core_state.get().map_or(env, |state| super::boundary::lent_cell::<lean_rt::views::CoreState>(state).with_value(rt, |s| s.env().raw()));
         if super::env::engine_environment(caller) {
             let view = super::env::hidden_constants(rt, caller);
             rt.elab().m.engine().refresh_branch_view(view);
