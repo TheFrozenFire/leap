@@ -170,7 +170,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, proof)?;
             let value = self.all_implicit(value, nimp);
             let lparams = self.m.find(c).unwrap().lparams.clone();
-            let name = self.m.st().names.str(c, "inj");
+            let name = self.m.st().names.str_scoped(c, "inj");
             Ok(Some(Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false }))
         })();
         self.m.set_lctx(saved);
@@ -330,13 +330,13 @@ impl<C: Core> Elab<C> {
             let ty = self.m.mk_forall(&bs, target)?;
             let lparams = self.m.find(c).unwrap().lparams.clone();
             let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-            let inj_name = self.m.st().names.str(c, "inj");
+            let inj_name = self.m.st().names.str_scoped(c, "inj");
             let inj = self.m.st().cnst(inj_name, &us);
             let inj = self.m.st().apps(inj, &bs);
             let conv = self.inj_converse(&s, conj)?;
             let pi = self.mk_const_app("Eq.propIntro", &[], &[eq, conj, inj, conv]);
             let value = self.m.mk_lambda(&bs, pi)?;
-            let name = self.m.st().names.str(c, "injEq");
+            let name = self.m.st().names.str_scoped(c, "injEq");
             Ok(Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
