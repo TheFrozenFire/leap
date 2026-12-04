@@ -336,10 +336,12 @@ fn exception(engine: &mut Engine<'_>, mut failure: Failure) -> Error {
 pub(super) fn verdict<T>(engine: &mut Engine<'_>, result: Result<T>) -> crate::check::Result<T> {
     match result {
         Ok(value) => Ok(value),
-        // A check stopped for a missing native verdict runs again from the start (`check::check_declaration`,
-        // `Input::query`), which drops this error unread: it gets no diagnostic.
-        Err(_) if engine.wanted().is_some() => Err(Error::Unsupported("stopped for a native verdict".into())),
         Err(failure) => {
+            // A check stopped for a missing native verdict runs again from the start (`check::check_declaration`,
+            // `Input::query`), which drops this error unread: it gets no diagnostic.
+            if engine.wanted().is_some() {
+                return Err(Error::Unsupported("stopped for a native verdict".into()));
+            }
             let mut error = exception(engine, failure);
             if let Some(lctx) = error.local_context_mut() {
                 lctx.locals = engine.diagnostic_context().locals;
