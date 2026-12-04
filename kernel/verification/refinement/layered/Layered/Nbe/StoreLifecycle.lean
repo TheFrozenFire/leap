@@ -484,45 +484,100 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
     (hclVec hlists) (hclVec hnats) (hclVec hsubsts) (hclVec hlocals) (hclHm hlist_ids) h
   exact hres
 
-/-- Generation barrier `nbe.Store.for_context` (`nbe.rs:659-665`):
-- If `s.generation = some g` with `g ≠ generation`, discards the store and returns a freshly
-  initialized `StorePostInit` store with empty `signatures` and `native` stamped with `generation`.
-- If `s.generation = none` or `s.generation = some generation`, retains `s` and stamps `generation`. -/
-theorem store_for_context_spec {s s' : nbe.Store} {generation : Std.U64}
-    (h : nbe.Store.for_context s generation = ok s') :
-    s'.generation = some generation ∧
-    (∀ g, s.generation = some g → g ≠ generation →
-      StorePostInit s' ∧ s'.signatures.contents.entries = [] ∧ s'.native.contents.entries = []) ∧
-    ((s.generation = none ∨ s.generation = some generation) →
-      s' = { s with generation := some generation }) := by
+private theorem verdict_heads_zip (f : Option U32 × Option U32 → Result Bool)
+    (hf : ∀ x y, f (x, y) = ok (decide (x = y))) :
+    ∀ (a b : List (Option U32)), a.length = b.length →
+      List.allM f (a.zip b) = ok (decide (a = b))
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, hl => by
+    simp only [List.zip_cons_cons, List.allM, hf]
+    change (Std.bind (ok (decide (x = y))) _) = _
+    rw [bind_ok]
+    by_cases h : x = y
+    · subst h
+      simp only [decide_true]
+      exact (verdict_heads_zip f hf xs ys (by simpa using hl)).trans (by simp)
+    · simp [h, Pure.pure]
+
+/-- Comparison of the cache key by the extracted array and option dictionaries. -/
+theorem verdict_heads_ne {k : Usize} (a b : Array (Option U32) k) :
+    core.array.equality.PartialEqArray.ne (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
+      a b = ok (decide (a ≠ b)) := by
+  unfold core.array.equality.PartialEqArray.ne core.array.equality.PartialEqArray.eq
+  rw [ite_eq_left (a.property.trans b.property.symm), verdict_heads_zip _ ?_ _ _ (a.property.trans b.property.symm)]
+  · by_cases he : a = b
+    · subst b; simp
+    · have hne : a.val ≠ b.val := fun h => he (Std.Array.ext _ _ h)
+      simp [he, hne]
+  · intro x y
+    cases x <;> cases y <;>
+      simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+        core.cmp.PartialEq.ne.default, liftFun2, core.cmp.impls.PartialEqU32.eq]
+
+/-- A changed generation replaces the value store. The comparison of the recorded heads
+determines which verdict map is returned on either generation branch. -/
+theorem store_for_context_spec {s s' : nbe.Store} {ctx : synthetic.Context}
+    (h : nbe.Store.for_context s ctx = ok s') :
+    ∃ heads base vs, synthetic.Context.heads ctx = ok heads ∧
+      ((s.generation = none ∨ s.generation = some ctx.generation) → base = s) ∧
+      (∀ g, s.generation = some g → g ≠ ctx.generation →
+        ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+          base = { fresh with native := s.native, verdict_heads := s.verdict_heads }) ∧
+      (s.verdict_heads = heads → vs = s.native) ∧
+      (s.verdict_heads ≠ heads → std.collections.hash.map.HashMap.clear s.native = ok vs) ∧
+      s' = { base with native := vs, generation := some ctx.generation, verdict_heads := heads } := by
   unfold nbe.Store.for_context at h
-  obtain ⟨b, hb, h⟩ := bind_eq_ok h
-  unfold core.option.Option.is_some_and at hb
-  cases hgen : s.generation with
-  | none =>
-    rw [hgen] at hb
-    cases Result.ok_injective hb
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨heads, hh, h⟩ := bind_eq_ok h
+  obtain ⟨changed, hc, h⟩ := bind_eq_ok h
+  obtain ⟨base, hb, h⟩ := bind_eq_ok h
+  have generation : ((s.generation = none ∨ s.generation = some ctx.generation) → base = s) ∧
+      (∀ g, s.generation = some g → g ≠ ctx.generation →
+        ∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
+          base = { fresh with native := s.native, verdict_heads := s.verdict_heads }) := by
+    unfold core.option.Option.is_some_and at hc
+    cases hg : s.generation with
+    | none =>
+      rw [hg] at hc
+      cases Result.ok_injective hc
+      cases Result.ok_injective hb
+      exact ⟨fun _ => rfl, fun _ hf _ => by cases hf⟩
+    | some g =>
+      rw [hg] at hc
+      unfold nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool
+        nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once at hc
+      cases Result.ok_injective hc
+      by_cases he : g = ctx.generation
+      · simp [he] at hb
+        subst base
+        exact ⟨fun _ => rfl, fun _ hf hn => by cases hf; exact (hn he).elim⟩
+      · simp only [bne_iff_ne, ite_eq_left he] at hb
+        obtain ⟨⟨map, _⟩, htake, hb⟩ := bind_eq_ok hb
+        unfold core.mem.take at htake
+        obtain ⟨_, _, htake⟩ := bind_eq_ok htake
+        obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective htake)
+        obtain ⟨fresh, hf, hb⟩ := bind_eq_ok hb
+        cases Result.ok_injective hb
+        exact ⟨fun hd => by rcases hd with h | h <;> cases h; contradiction,
+          fun _ _ _ => ⟨fresh, hf, rfl⟩⟩
+  have kept : base.native = s.native ∧ base.verdict_heads = s.verdict_heads := by
+    cases hg : s.generation with
+    | none => simp [generation.1 (.inl hg)]
+    | some g =>
+      by_cases he : g = ctx.generation
+      · simp [generation.1 (.inr (he ▸ hg))]
+      · obtain ⟨_, _, rfl⟩ := generation.2 g hg he
+        exact ⟨rfl, rfl⟩
+  rw [verdict_heads_ne, bind_ok, kept.2] at h
+  by_cases hk : s.verdict_heads = heads
+  · simp only [hk, ne_self_iff_false, decide_false, Bool.false_eq_true, ↓reduceIte] at h
     cases Result.ok_injective h
-    exact ⟨rfl, (fun g hg _ => by cases hg), fun _ => rfl⟩
-  | some g =>
-    rw [hgen] at hb
-    unfold nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool
-      nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once at hb
-    cases Result.ok_injective hb
-    by_cases heq : g = generation
-    · subst heq
-      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
-      cases Result.ok_injective h
-      exact ⟨rfl, fun _ hg hne => by cases hg; exact (hne rfl).elim, fun _ => rfl⟩
-    · simp only [bne_iff_ne, ite_eq_left heq] at h
-      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-      cases Result.ok_injective h
-      obtain ⟨hpost, hsig, hnat, _⟩ := store_default_spec hs1
-      refine ⟨rfl, fun _ _ _ => ⟨hpost.withGeneration (some generation), hsig, hnat⟩, fun hdisj => ?_⟩
-      rcases hdisj with h1 | h1
-      · cases h1
-      · cases h1; exact (heq rfl).elim
+    exact ⟨heads, base, base.native, hh, generation.1, generation.2, fun _ => kept.1,
+      fun hn => (hn hk).elim, rfl⟩
+  · rw [ite_eq_left (decide_eq_true hk)] at h
+    obtain ⟨vs, hm, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨heads, base, vs, hh, generation.1, generation.2, fun he => (hk he).elim,
+      fun _ => kept.1 ▸ hm, rfl⟩
 
 /-- `nbe.Store.new_local_context` bumps `context` by 1 and clears `insts`, preserving
 `StoreClearable`, `StoreExtends` on every reading, `signatures`, `native`, and `generation`. -/
