@@ -111,7 +111,7 @@ structure Inv (fullInd : Bool) (D : TDiagram H) (O : Origins H) : Prop where
       Ext m exts addeds (D.world _ hu)
 ```
 
-`former` holds at the seed block by `PUnit.sig`; at a settled block it needs the block to have a former (section 8, item 5).
+`former` holds at the seed block by `PUnit.sig`; at a settled block it needs the block to have a former (section 8, item 5). `reflect` is a consequence of `ok` and is listed for use: by `CatOK.roles` at both cuts an old inductive head other than the seed's is decorated in the predecessor, the last conjunct of the step's `BindingsExtendT` gives its image the mapped decoration, and the seed's head is undecorated in both.
 
 ## 3. New lemmas about readings
 
