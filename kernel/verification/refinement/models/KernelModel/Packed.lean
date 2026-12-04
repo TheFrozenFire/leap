@@ -72,6 +72,20 @@ def row (rows : storage.packed.MappedArtifactRows) (range : Nat × Nat)
     if start + width > rows.bytes.length then fail .panic
     else ok (some ((rows.bytes.drop start).take width))
 
+theorem row_length {rows : storage.packed.MappedArtifactRows} {range : Nat × Nat}
+    {width : Nat} {i : Usize} {bs : List U8} (h : row rows range width i = ok (some bs)) :
+    bs.length = width := by
+  unfold row at h
+  split at h
+  · simp at h
+  · dsimp only at h
+    split at h
+    · simp at h
+    · have eq := Result.ok_injective h
+      cases eq
+      rw [List.length_take, List.length_drop]
+      omega
+
 def boundedId (id : U32) (bound : Usize) : Option U32 :=
   if id.val < bound.val then some id else none
 
@@ -119,11 +133,21 @@ def encoded_tables (rows : storage.packed.MappedArtifactRows) : Result (Slice U8
   if rows.names.1 < 4 || start > stop || stop > rows.bytes.length then fail .panic
   else
     let tableBytes := (rows.bytes.drop start).take (stop - start)
-    if h : tableBytes.length ≤ Usize.max then ok (Slice.from tableBytes h) else fail .panic
+    ok (Slice.from tableBytes (by
+      simp only [tableBytes, List.length_take, List.length_drop]
+      have := rows.bytesLen
+      omega))
+
+theorem encodedRows_length {α : Type} (rows : List α) (encode : α → List U8)
+    (width : Nat) (hw : ∀ x, (encode x).length = width) :
+    (rows.flatMap encode).length = width * rows.length := by
+  induction rows with
+  | nil => simp
+  | cons x xs ih => simp [hw, ih, Nat.mul_succ, Nat.add_comm]
 
 def from_owned (names levels : Slice U32) (parameters : Slice Bool)
     (terms declarations displays : Slice U32) (addresses : Slice (Array U8 32#usize × U32))
-    (nameBound levelBound termBound : Usize) : Result storage.packed.MappedArtifactRows := do
+    (nameBound levelBound termBound : Usize) : Result storage.packed.MappedArtifactRows :=
   let n := names.val.length
   let l := levels.val.length
   let t := terms.val.length
@@ -133,8 +157,8 @@ def from_owned (names levels : Slice U32) (parameters : Slice Bool)
   let termEnd := levelEnd + 4 + 4 * t
   let declEnd := termEnd + 4 + 44 * d
   if l != parameters.val.length || d != displays.val.length || d != addresses.val.length ||
-      max (max n l) (max t d) > U32.max || declEnd > Usize.max / 2 then fail .panic
-  else
+      max (max n l) (max t d) > U32.max then fail .panic
+  else if capacity : declEnd ≤ Usize.max / 2 then
     let nameData := names.val.flatMap fun id => wordBytes id.val
     let levelData := (levels.val.zip parameters.val).flatMap fun (id, param) =>
       wordBytes id.val ++ [if param then 1#u8 else 0#u8]
@@ -142,12 +166,27 @@ def from_owned (names levels : Slice U32) (parameters : Slice Bool)
     let declData := ((declarations.val.zip displays.val).zip addresses.val).flatMap
       fun ((id, display), (digest, member)) =>
         wordBytes id.val ++ wordBytes display.val ++ digest.val ++ wordBytes member.val
+    let bytes := wordBytes n ++ nameData ++ wordBytes l ++ levelData ++ wordBytes t ++ termData ++
+      wordBytes d ++ declData
+    have nameLen : nameData.length = 4 * n := encodedRows_length _ _ 4 (by intros; rfl)
+    have termLen : termData.length = 4 * t := encodedRows_length _ _ 4 (by intros; rfl)
+    have levelLen : levelData.length = 5 * (levels.val.zip parameters.val).length :=
+      encodedRows_length _ _ 5 (by intros; rfl)
+    have declLen : declData.length = 44 * ((declarations.val.zip displays.val).zip addresses.val).length :=
+      encodedRows_length _ _ 44 (by
+        rintro ⟨⟨id, display⟩, digest, member⟩
+        simp [wordBytes, digest.property])
     ok {
-      bytes := wordBytes n ++ nameData ++ wordBytes l ++ levelData ++ wordBytes t ++ termData ++
-        wordBytes d ++ declData
+      bytes
+      bytesLen := by
+        simp only [bytes, List.length_append, nameLen, termLen, levelLen, declLen, List.length_zip]
+        simp only [wordBytes, List.length_map, List.length_cons, List.length_nil]
+        dsimp only [declEnd, termEnd, levelEnd, nameEnd, n, l, t, d] at *
+        omega
       names := (4, nameEnd), levels := (nameEnd + 4, levelEnd)
       terms := (levelEnd + 4, termEnd), declarations := (termEnd + 4, declEnd)
       nameBound, levelBound, termBound
     }
+  else fail .panic
 
 end storage.packed.MappedArtifactRows

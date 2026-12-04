@@ -19,6 +19,7 @@ structure storage.packed.MappedOwnerBase where
 /-- Byte ranges of the four physical tables, excluding their count prefixes. -/
 structure storage.packed.MappedArtifactRows where
   bytes : List U8
+  bytesLen : bytes.length ≤ Usize.max
   names : Nat × Nat
   levels : Nat × Nat
   terms : Nat × Nat
