@@ -16,17 +16,10 @@ impl<C: Core> crate::elab::Elab<C> {
         let reference = self.get_ref().clone();
         let mut meta = super::Meta::enter(self).filter(|_| super::file_build())?;
         let rt = &mut meta.rt;
-        let query = super::fun(rt, "Leap.queryEqns");
         let result = super::messages::run_frame(rt, &reference, crate::meta::Ctx(0), &[], |rt, spec| {
-            let name = lean_name(&mut rt.host, name);
-            rt.call_borrowing(query, &[spec.raw() as u64, name as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-        }).map(|out| {
-            if is_scalar(out.0) { return None; }
-            let names = unsafe { ctor_get(out.0, 0) };
-            Some((0..unsafe { array_size(names) }).map(|i| {
-                native_name(&mut rt.host, unsafe { array_get(names, i) })
-            }).collect())
-        });
+            let name = super::syntax::lean_name_owned(&mut rt.host, name);
+            lean_rt::calls::query_eqns(rt, spec, name, lean_rt::typed::Erased)
+        }).map(|out| out.borrow().get().map(|names| names.iter().map(|n| super::syntax::native_name_ref(&mut rt.host, n)).collect()));
         drop(meta);
         Some(result)
     }

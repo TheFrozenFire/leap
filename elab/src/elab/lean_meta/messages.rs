@@ -558,21 +558,19 @@ pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: Resumed, c
 
 /// Run a diagnostic at its source location and keep the resulting message log and info leaves: its value, or the
 /// exception it threw.
-pub(super) fn run_frame<C: Core>(
+pub(super) fn run_frame<C: Core, T>(
     rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx, roots: &[Expr],
-    run: impl FnOnce(&mut Rt<MetaHost<C>>, Ref<'_, lean_rt::views::FrameSpec>) -> RuntimeResult<Obj>,
-) -> crate::meta::R<env::State> {
+    run: impl FnOnce(&mut Rt<MetaHost<C>>, Obj<lean::FrameSpec>) -> RuntimeResult<Obj<lean_rt::view::IoResult<lean::FrameOut<T>>>>,
+) -> crate::meta::R<Obj<T>> {
     let caller = rt.host.sync.suspend();
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
-        let out = run(rt, spec.borrow())?;
+        let out = run(rt, spec.clone())?;
         let env0 = env::State::retain(spec.borrow().env().raw());
-        let out: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> =
-            unsafe { out.cast() };
         let ran = frame::finish(rt, &env0, out, epoch0)?;
-        Ok(ran.result().map(|value| env::State::retain(value.raw())).map_err(Clone::clone))
+        Ok(ran.result().map(|value| value.to_owned()).map_err(Clone::clone))
     })();
     rt.host.sync.resume(caller);
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))

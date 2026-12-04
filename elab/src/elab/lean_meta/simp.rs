@@ -241,13 +241,16 @@ fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<
 }
 
 /// The values a `DiscrTree` (its root map) has that `old` lacks.
-fn discr_added<'a, T>(old: Option<Ref<'a, DiscrTree<T>>>, new: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
+fn discr_added<'a, C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<'a, DiscrTree<lean::MetaSimpTheorem>>>, new: Ref<'a, DiscrTree<lean::MetaSimpTheorem>>, out: &mut Vec<Ref<'a, lean::MetaSimpTheorem>>) -> R<()> {
     let mut ch = Vec::new();
     let mut removed = false;
     phm_diff(old, new, &key_eq, &mut ch, &mut removed);
     for (_, t, ot) in ch {
+        let t = trie::lazy::resolved(rt, t)?;
+        let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?), None => None };
         trie_added(ot, t, out);
     }
+    Ok(())
 }
 
 /// The keys of a `Std.TreeSet`.
@@ -260,7 +263,7 @@ fn tree_keys<'a, K, V>(t: Ref<'a, lean::TreeImpl<K, V>>, out: &mut Vec<Ref<'a, K
 }
 
 /// The entries of a `Std.HashMap`.
-fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> Vec<(Ref<'a, K>, Ref<'a, V>)> {
+pub(super) fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> Vec<(Ref<'a, K>, Ref<'a, V>)> {
     let mut v = Vec::new();
     for mut l in m.buckets().iter() {
         while let lean::AssocListView::Cons(x) = l.view() {
@@ -467,23 +470,21 @@ impl<C: Core> Elab<C> {
         let mut user = None;
         if stx.arg(0).nargs() != 0 {
             let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
-            let recover = self.tactic_recover as u64;
-            let kind = match kind { SimpKind::Simp => 0, SimpKind::SimpAll => 1, SimpKind::DSimp => 2 };
+            let recover = self.tactic_recover;
+            let kind: u8 = match kind { SimpKind::Simp => 0, SimpKind::SimpAll => 1, SimpKind::DSimp => 2 };
             let lctx = self.m.lctx();
             let mut meta = super::Meta::enter(self).ok_or_else(|| Ex::error("simp configuration requires the Lean meta layer"))?;
             let rt = &mut meta.rt;
             let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
-                let f = super::fun(rt, "Leap.elabSimpConfig");
-                let stx = env::State(super::syntax::to_lean(&mut rt.host, stx));
-                let goals = env::State(super::lean_goals(&mut rt.host, goals).into_raw());
-                rt.call_borrowing(f, &[spec.raw() as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                let stx = super::boundary::lean_syntax(&mut rt.host, stx);
+                let goals = super::lean_goals(&mut rt.host, goals);
+                lean_rt::calls::elab_simp_config(rt, spec, stx, goals, kind, recover, lean_rt::typed::Erased)
             });
             drop(meta);
             self.m.set_lctx(lctx);
             let value = result?;
-            let config = value.ref_handle().field(0).downcast::<lean::MetaSimpConfig>().map_err(|e| Ex::error(e))?;
-            cfg = read_config(config);
-            user = Some(LeanSimpOptions(env::State(value.ref_handle().field(1).to_owned().into_raw())));
+            cfg = read_config(value.borrow().fst());
+            user = Some(LeanSimpOptions(env::State(value.borrow().snd().to_owned().into_raw())));
         }
         cfg.instances |= self.m.opts().dsimp_instances;
         if cfg.arith {
@@ -585,8 +586,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             }
         }
         let mut added = Vec::new();
-        discr_added(b.map(|b| b.pre()), t.pre(), &mut added);
-        discr_added(b.map(|b| b.post()), t.post(), &mut added);
+        discr_added(rt, b.map(|b| b.pre()), t.pre(), &mut added).map_err(|e| format!("{e:?}"))?;
+        discr_added(rt, b.map(|b| b.post()), t.post(), &mut added).map_err(|e| format!("{e:?}"))?;
         if !added.is_empty() && i > 0 {
             return unmapped("theorems added to a later simp set");
         }

@@ -113,7 +113,6 @@ pub struct HostFns {
     scope_ops: u32,
     scoped_exts_ref: u32,
     parser_entries_command: u32,
-    forwarded_parser_entries_command: u32,
     set_file: u32,
     original_kind: u32,
     io_error_to_string: u32,
@@ -130,7 +129,6 @@ pub struct HostFns {
     term_reader: Option<term_reader::Functions>,
     postponed: Option<postponed::Functions>,
     never_extract_attr: u32,
-    no_fallback_attr: u32,
     has_tag: u32,
     ematch: Option<grind::EMatchFunctions>,
     grind_simprocs: Option<grind::SimprocFunctions>,
@@ -288,7 +286,7 @@ pub struct MetaHost<C: Core> {
     forward_depth: usize,
     /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
-    forwarded_parser_entries: Vec<O>,
+    forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
@@ -391,7 +389,7 @@ struct TaskCalls<C: Core> {
     fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
-    forwarded_parser_entries: Vec<O>,
+    forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
 }
 
 impl<C: Core> TaskContext<C> {
@@ -503,12 +501,6 @@ impl<C: Core> TaskContext<C> {
     }
 }
 
-impl<C: Core> Drop for TaskCalls<C> {
-    fn drop(&mut self) {
-        for o in self.forwarded_parser_entries.drain(..) { dec(o); }
-    }
-}
-
 impl<C: Core> Host for MetaHost<C> {
     fn is_stage0(&self) -> bool { self.stage0 }
     fn can_hold_local_handles(&self) -> bool { self.has_elab() }
@@ -523,7 +515,9 @@ impl<C: Core> Host for MetaHost<C> {
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
-        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+        let o = unsafe { Ref::from_raw(o) };
+        if let Some(built) = simp::trie::lazy::value(rt, o)? { return Ok(built.into_raw()); }
+        handles::native_term(rt, o).map(Obj::into_raw)
     }
     /// A task starts from its creator's context (`TaskContext::created`); outside elaboration (the runtime's
     /// initializers) it has none.
@@ -1083,6 +1077,19 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// environment it leaves, the next macro scope, its info trees and the scopes it changed.
 type CommandOut = lean_rt::view::Opt<lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::view::Nat, lean_rt::view::Prod<lean_rt::view::Array<Any>, lean_rt::view::Opt<lean_rt::view::List<lean_rt::views::CommandScope>>>>>>;
 
+/// A parser entry a forwarded command declared (`Leap.parserEntriesCommand`'s): its scope kind (global, scoped,
+/// local), the scope's namespace and the `ParserExtension.OLeanEntry`.
+type ForwardedParserEntry = lean_rt::view::Prod<lean_rt::view::Nat, lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::ParserOLeanEntry>>;
+
+/// A Lean elaborator of a tactic's configuration (`Leap.decideConfig`, `Leap.omegaConfig`, …): its syntax, the goals
+/// and whether the tactic recovers from errors.
+type TacticConfig<C, T> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, Obj<lean_rt::views::Syntax>, Obj<lean_rt::view::List<lean_rt::views::Name>>, bool, lean_rt::typed::Erased)
+    -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<lean_rt::views::FrameOut<T>>>>;
+
+/// A Lean renderer of a term (`Leap.hintTerm`, `Leap.diagnosticTerm`).
+type TermRenderer<C> = fn(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>, Obj<lean_rt::views::Expr>, lean_rt::typed::Erased)
+    -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<lean_rt::views::FrameOut<lean_rt::view::Str>>>>;
+
 /// The closure of runtime function `f` applied to `fixed`, owned.
 fn partial<C: Core>(rt: &Rt<MetaHost<C>>, f: u32, fixed: Vec<Obj>) -> Obj {
     let arity = rt.arity(f).unwrap_or_else(|| panic!("{} has a declaration", rt.name_of(f)));
@@ -1144,32 +1151,17 @@ fn records_of(module: &str, from: usize) -> im::Vector<std::rc::Rc<Logged>> {
 /// its `[builtin_init]` initializers put in its `tableRef`, an `SMap` (a `Std.HashMap` stage, then a
 /// `PersistentHashMap`) from syntax kind to a list of `AttributeEntry { key, declName; value }`: the syntax kind and
 /// the declaration.
-fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(NameKey, u32)> {
-    let Some(f) = rt.find_str(attr) else { return Vec::new() };
-    let Ok(a) = rt.call(f, &[]) else { return Vec::new() };
+fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: Obj<lean_rt::views::KeyedDeclsAttribute<Any>>) -> Vec<(NameKey, u32)> {
+    let table = attr.borrow().table_ref().get_owned();
+    let table = table.borrow();
+    let mut kvs = simp::hashmap_entries(table.field1());
+    phm::phm_all(table.field2(), &mut kvs);
     let mut out = Vec::new();
-    unsafe {
-        let table = env::State::reference_value(ctor_get(a as O, 1));
-        let mut kvs = Vec::new();
-        // `Std.HashMap` (its `Raw`: size, buckets of `AssocList`s, `cons k v tail` with tag 1).
-        let bs = ctor_get(ctor_get(table.0, 0), 1);
-        for i in 0..array_size(bs) {
-            let mut c = array_get(bs, i);
-            while !is_scalar(c) {
-                kvs.push((ctor_get(c, 0), ctor_get(c, 1)));
-                c = ctor_get(c, 2);
-            }
-        }
-        let mut entries = Vec::new();
-        phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(table.0, 1)).cast(), &mut entries);
-        kvs.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
-        for (k, mut l) in kvs {
-            let key = NameKey(k);
-            while !is_scalar(l) {
-                let decl = ctor_get(ctor_get(ctor_get(l, 0), 0), 1);
-                out.push((key, rt.fun_id(decl)));
-                l = ctor_get(l, 1);
-            }
+    for (k, l) in kvs {
+        // The table's names are the attribute's, which its `[builtin_init]` keeps for the run.
+        let key = NameKey(k.raw());
+        for e in l.iter() {
+            out.push((key, rt.fun_id(e.to_o_lean_entry().decl_name().raw())));
         }
     }
     out
@@ -1801,7 +1793,7 @@ impl<C: Core> Meta<C> {
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
            
@@ -1814,7 +1806,7 @@ impl<C: Core> Meta<C> {
             term_reader: Some(term_reader::Functions::resolve(&mut rt)),
             postponed: Some(postponed::Functions::resolve(&mut rt)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
-            no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
+           
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
            
             grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
@@ -1883,18 +1875,18 @@ impl<C: Core> Meta<C> {
         }
         log_meta("resolve_and_inits");
         if file_build() {
-            let f = fun(&mut rt, "Lean.Elab.macroAttribute");
-            let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
-            // KeyedDeclsAttribute.ext.ext.toEnvExtension.
-            rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
+            let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
+            rt.host.macro_extension = Some(env::State(attr.borrow().ext().ext().to_env_extension().to_owned().into_raw()));
         }
         let f = fun(&mut rt, "Leap.doElemBuiltinTable");
         let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
         rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
             .expect("builtin do elaborators")));
-        for (attr, table) in [("Lean.Elab.macroAttribute", Table::Macros), ("Lean.Elab.Tactic.tacticElabAttribute", Table::Tactics),
-            ("Lean.Elab.Command.commandElabAttribute", Table::Commands), ("Lean.Elab.Term.termElabAttribute", Table::Terms)]
-        {
+        let attrs: [(fn(&mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean_rt::views::KeyedDeclsAttribute<Any>>>, Table); 4] = [
+            (lean_rt::calls::macro_attribute, Table::Macros), (lean_rt::calls::tactic_elab_attribute, Table::Tactics),
+            (lean_rt::calls::command_elab_attribute, Table::Commands), (lean_rt::calls::term_elab_attribute, Table::Terms)];
+        for (attr, table) in attrs {
+            let attr = attr(&mut rt).expect("a builtin elaborator attribute");
             let es = builtin_entries(&mut rt, attr);
             let t = match table {
                 Table::Macros => &mut rt.host.macros,
@@ -2181,7 +2173,7 @@ impl<C: Core> Meta<C> {
             // `expandMacroImpl?` catches unsupported syntax inside `MacroM` and retains its fresh scopes.
             // `adaptMacro` lifts one tactic macro directly, so `liftMacroM` commits only a successful run.
             if (tag(r) == 0 || matches!(scope, super::hygiene::QuotationScope::Fresh))
-                && let Err(Trap(message)) = advance_macro_scope(ctor_get(s, 0))
+                && let Err(Trap(message)) = advance_macro_scope(Ref::from_raw(ctor_get(s, 0)).cast())
             {
                 dec(r);
                 dec(stx);
@@ -2202,10 +2194,9 @@ impl<C: Core> Meta<C> {
                         }
                     };
                     let lctx = self.rt.elab().m.lctx();
-                    let emitted = messages::run_frame(&mut self.rt, &reference, lctx, &[], |rt, spec| {
-                        let f = fun(rt, "Leap.macroTraces");
-                        rt.call_borrowing(f, &[spec.raw() as u64, traces.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-                    });
+                    // SAFETY: `Macro.State.traces`, a `List (Name × String)`.
+                    let traces = unsafe { traces.into_obj().cast() };
+                    let emitted = messages::run_frame(&mut self.rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::macro_traces(rt, spec, traces, lean_rt::typed::Erased));
                     if let Err(e) = emitted {
                         let message = self.rt.elab().ex_text(&e);
                         dec(r);
@@ -2381,21 +2372,17 @@ impl<C: Core> Meta<C> {
         let names = frame::decode_levels(rt, ran.out.borrow().level_names());
         rt.elab().level_names = names;
         // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
-        register_pending(rt, ran.out.borrow().pending().raw()).map_err(tr)?;
+        register_pending(rt, ran.out.borrow().pending()).map_err(tr)?;
         handles::to_expr(&mut rt.host, term).map_err(tr)
     }
 
     /// Render a string in a Lean frame with the supplied locals and metavariables.
-    fn render_string(&mut self, entry: &str, lctx: crate::meta::Ctx, roots: &[crate::expr::Expr],
-        argument: impl FnOnce(&mut MetaHost<C>) -> O) -> Result<String, String> {
+    fn render_string(&mut self, lctx: crate::meta::Ctx, roots: &[crate::expr::Expr],
+        render: impl FnOnce(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<lean_rt::views::FrameOut<lean_rt::view::Str>>>>,
+    ) -> Result<String, String> {
         let rt = &mut self.rt;
-        let tr = |Trap(t)| format!("meta layer: {t}");
-        let f = rt.find_str(entry).ok_or_else(|| format!("missing renderer {entry}"))?;
-        let value = messages::run_frame(rt, &Stx::missing(), lctx, roots, |rt, spec| {
-            let arg = env::State(argument(&mut rt.host));
-            rt.call_borrowing(f, &[spec.raw() as u64, arg.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-        }).map_err(|ex| messages::ex_text(rt, &ex))?;
-        Ok(unsafe { str_ref(value.0) }.to_owned())
+        let value = messages::run_frame(rt, &Stx::missing(), lctx, roots, render).map_err(|ex| messages::ex_text(rt, &ex))?;
+        Ok(value.borrow().as_str().to_owned())
     }
 
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
@@ -2455,57 +2442,58 @@ impl<C: Core> Meta<C> {
     }
 }
 
-/// Register the synthetic metavariables `pending` (an `Array PendingOut`, borrowed) as the engine's, those still
-/// unassigned.
-pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) -> lean_rt::interp::R<()> {
-    for &p in boundary::objs(pending).iter() {
-        let mv = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(0))?;
+/// Register the synthetic metavariables `pending` as the engine's, those still unassigned.
+pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: Ref<'_, lean_rt::view::Array<lean_rt::views::PendingOut>>) -> lean_rt::interp::R<()> {
+    use lean_rt::views::{PendingOutView, TacticMVarKindView};
+    for p in pending.iter() {
+        let view = p.view();
+        let mvar = match view {
+            PendingOutView::TypeClass(v) => v.mvar(),
+            PendingOutView::Coe(v) => v.mvar(),
+            PendingOutView::Tactic(v) => v.mvar(),
+            PendingOutView::Postponed(v) => v.mvar(),
+        };
+        let mv = handles::to_expr(&mut rt.host, mvar.erase())?;
         let e = rt.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
-        if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
+        if e.m.is_assigned(id) && !matches!(view, PendingOutView::TypeClass(_)) {
             continue;
         }
         let mut reference = None;
-        let kind = match unsafe { tag(p) } {
-            0 => {
-                reference = Some(syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?);
-                let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
-                let note = if is_scalar(opt.raw()) {
-                    None
-                } else {
-                    let data = env::retain_value(rt, opt.field(0))?;
-                    Some(crate::meta::InstanceNote::Lean(data))
+        let kind = match view {
+            PendingOutView::TypeClass(v) => {
+                reference = Some(syntax::of_lean(&mut rt.host, v.ref_().erase())?);
+                let note = match v.extra().get() {
+                    None => None,
+                    Some(data) => Some(crate::meta::InstanceNote::Lean(env::retain_value(rt, data.erase())?)),
                 };
                 crate::elab::SynthKind::TypeClass { note }
             }
-            1 => {
-                let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
-                let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
-                // `PendingOut.coe mvar expectedType e header? f?`.
-                let header = unsafe { ctor_get(p, 3) };
-                let header = if is_scalar(header) { String::new() } else { unsafe { str_ref(ctor_get(header, 0)) }.to_owned() };
-                let f = unsafe { ctor_get(p, 4) };
-                let f = if is_scalar(f) { None } else { Some(handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(f) }.field(0))?) };
-                crate::elab::SynthKind::Coe { e: v, expected, header, f, calc: None }
-            }
-            2 => {
-                // The `by` block (`tacticCode`).
-                let code = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
-                let kind = unsafe { ctor_get(p, 2) };
-                let kind = if is_scalar(kind) {
-                    super::tactic::TacticKind::Term
-                } else {
-                    let name = syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 0) });
-                    if unsafe { tag(kind) } == 1 { super::tactic::TacticKind::AutoParam(name) }
-                    else { super::tactic::TacticKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
+            PendingOutView::Coe(v) => {
+                let expected = handles::to_expr(&mut rt.host, v.expected_type().erase())?;
+                let e = handles::to_expr(&mut rt.host, v.e().erase())?;
+                let header = v.header().get().map_or_else(String::new, |h| h.as_str().to_owned());
+                let f = match v.f().get() {
+                    None => None,
+                    Some(f) => Some(handles::to_expr(&mut rt.host, f.erase())?),
                 };
-                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 3)).cast() })?;
-                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars }
+                crate::elab::SynthKind::Coe { e, expected, header, f, calc: None }
             }
-            _ => {
-                let stx = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(p, 1)) })?;
-                let context = term_reader::saved(rt, unsafe { Ref::from_raw(ctor_get(p, 2)).cast() })?;
+            PendingOutView::Tactic(v) => {
+                // The `by` block (`tacticCode`).
+                let code = syntax::of_lean(&mut rt.host, v.code().erase())?;
+                let kind = match v.kind().view() {
+                    TacticMVarKindView::Term => super::tactic::TacticKind::Term,
+                    TacticMVarKindView::AutoParam(k) => super::tactic::TacticKind::AutoParam(syntax::native_name_ref(&mut rt.host, k.arg_name())),
+                    TacticMVarKindView::FieldAutoParam(k) => super::tactic::TacticKind::FieldAutoParam(
+                        syntax::native_name_ref(&mut rt.host, k.field_name()), syntax::native_name_ref(&mut rt.host, k.struct_name())),
+                };
+                let context = term_reader::saved(rt, v.context())?;
+                crate::elab::SynthKind::Tactic { stx: code, context, kind, delay_on_mvars: v.delay_on_m_vars() }
+            }
+            PendingOutView::Postponed(v) => {
+                let stx = syntax::of_lean(&mut rt.host, v.stx().erase())?;
+                let context = term_reader::saved(rt, v.context())?;
                 crate::elab::SynthKind::Postponed { stx, context }
             }
         };
@@ -2583,84 +2571,32 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
 ) -> Option<crate::elab::predef::partial_fixpoint::EqnInfo> {
     use crate::elab::predef::fixed_params::FixedParamPerms;
     use crate::elab::predef::partial_fixpoint::{EqnInfo, FixpointType};
+    use lean_rt::views::{ElabPartialFixpointTypeView, PartialFixpointEqnInfo};
     let mut meta = Meta::enter(e)?;
     let rt = &mut meta.rt;
     let first = env::imported_partial_fixpoint_entry(rt, c)?;
-    let nat_usize = |o: O| -> Option<usize> {
-        if is_scalar(o) { Some(unbx(o)) } else { None }
+    let info = first.ref_handle().downcast::<PartialFixpointEqnInfo>().ok()?;
+    let lparams: Vec<_> = info.level_params().iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
+    let decl_names: Vec<_> = info.decl_names().iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
+    let non_rec = syntax::native_name_ref(&mut rt.host, info.decl_name_non_rec());
+    let fp = info.fixed_param_perms();
+    let perms = FixedParamPerms {
+        num_fixed: fp.num_fixed().small()?,
+        perms: fp.perms().iter().map(|row| row.iter().map(|o| match o.get() { None => Some(None), Some(n) => n.small().map(Some) }).collect::<Option<_>>()).collect::<Option<_>>()?,
+        rev_deps: fp.rev_deps().iter().map(|ds| ds.iter().map(|d| d.iter().map(|n| n.small()).collect::<Option<_>>()).collect::<Option<_>>()).collect::<Option<_>>()?,
     };
-    let (lparams, decl_names, non_rec, perms, types) = unsafe {
-        let info = first.0;
-        // PartialFixpoint.EqnInfo fields:
-        // 0: declName, 1: levelParams, 2: type, 3: value,
-        // 4: declNames, 5: declNameNonRec, 6: fixedParamPerms, 7: fixpointType
-        let mut lparams = Vec::new();
-        let mut lp = ctor_get(info, 1);
-        while !is_scalar(lp) {
-            lparams.push(syntax::native_name(&mut rt.host, ctor_get(lp, 0)));
-            lp = ctor_get(lp, 1);
-        }
-        let dn_arr = ctor_get(info, 4);
-        let mut decl_names = Vec::with_capacity(array_size(dn_arr));
-        for i in 0..array_size(dn_arr) {
-            decl_names.push(syntax::native_name(&mut rt.host, array_get(dn_arr, i)));
-        }
-        let non_rec = syntax::native_name(&mut rt.host, ctor_get(info, 5));
-        let fp = ctor_get(info, 6);
-        let num_fixed = nat_usize(ctor_get(fp, 0))?;
-        let perms_arr = ctor_get(fp, 1);
-        let mut perms_vec = Vec::with_capacity(array_size(perms_arr));
-        for i in 0..array_size(perms_arr) {
-            let p = array_get(perms_arr, i);
-            let mut row = Vec::with_capacity(array_size(p));
-            for j in 0..array_size(p) {
-                let opt = array_get(p, j);
-                if is_scalar(opt) {
-                    row.push(None);
-                } else {
-                    row.push(Some(nat_usize(ctor_get(opt, 0))?));
-                }
-            }
-            perms_vec.push(row);
-        }
-        let rd_arr = ctor_get(fp, 2);
-        let mut rev_deps = Vec::with_capacity(array_size(rd_arr));
-        for i in 0..array_size(rd_arr) {
-            let ds = array_get(rd_arr, i);
-            let mut drow = Vec::with_capacity(array_size(ds));
-            for j in 0..array_size(ds) {
-                let d = array_get(ds, j);
-                let mut items = Vec::with_capacity(array_size(d));
-                for k in 0..array_size(d) {
-                    items.push(nat_usize(array_get(d, k))?);
-                }
-                drow.push(items);
-            }
-            rev_deps.push(drow);
-        }
-        let ft_arr = ctor_get(info, 7);
-        let mut types = Vec::with_capacity(array_size(ft_arr));
-        for i in 0..array_size(ft_arr) {
-            let tag = unbx(array_get(ft_arr, i));
-            types.push(match tag {
-                0 => FixpointType::Partial,
-                1 => FixpointType::Coinductive,
-                _ => FixpointType::Inductive,
-            });
-        }
-        (lparams, decl_names, non_rec, FixedParamPerms { num_fixed, perms: perms_vec, rev_deps }, types)
-    };
+    let types = info.fixpoint_type().iter().map(|t| match t.view() {
+        ElabPartialFixpointTypeView::PartialFixpoint => FixpointType::Partial,
+        ElabPartialFixpointTypeView::CoinductiveFixpoint => FixpointType::Coinductive,
+        ElabPartialFixpointTypeView::InductiveFixpoint => FixpointType::Inductive,
+    }).collect();
     let mut fun_types = Vec::with_capacity(decl_names.len());
     let mut values = Vec::with_capacity(decl_names.len());
     for &d in &decl_names {
-        let entry = if d == c {
-            env::State::retain(first.0)
-        } else {
-            env::imported_partial_fixpoint_entry(rt, d)?
-        };
-        let (ty_o, val_o) = unsafe { (ctor_get(entry.0, 2), ctor_get(entry.0, 3)) };
-        let ty = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(ty_o) }).ok()?;
-        let val = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(val_o) }).ok()?;
+        let entry = if d == c { first.clone() } else { env::imported_partial_fixpoint_entry(rt, d)? };
+        let entry = entry.ref_handle().downcast::<PartialFixpointEqnInfo>().ok()?;
+        let ty = handles::to_expr(&mut rt.host, entry.type_().erase()).ok()?;
+        let val = handles::to_expr(&mut rt.host, entry.value().erase()).ok()?;
         let ty = rt.elab().m.st().persist(ty).expect("the persistent segment is full");
         let val = rt.elab().m.st().persist(val).expect("the persistent segment is full");
         fun_types.push(ty);
@@ -3288,6 +3224,30 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
+/// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms
+/// converted from its objects are cached by their addresses.
+#[derive(Clone, Copy)]
+pub struct StockOlean {
+    image: &'static lean_rt::verified::Image,
+    parts: usize,
+}
+
+impl StockOlean {
+    /// The image of the module whose files are `files`.
+    pub fn read(files: &StockFiles) -> Result<StockOlean, String> {
+        let paths: Vec<(&std::path::Path, u64)> = files.olean.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+        let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?.into_immortal();
+        Ok(StockOlean { image, parts: files.olean.len() })
+    }
+
+    /// Its constants named `names`, of its private part, which has them all ([`stock::constants_named`]).
+    pub fn constants<C: Core>(&self, e: &mut Elab<C>, names: &[crate::name::Name]) -> Result<Vec<Option<crate::env::Const>>, String> {
+        let root = self.image.module_data(self.parts - 1).map_err(|e| format!("part {}: {e}", self.parts - 1))?;
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        stock::constants_named(&mut meta.rt.host, root, names)
+    }
+}
+
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
 /// import whose compiled code it is; none when no import has it.
 pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<crate::name::Name>, String> {
@@ -3307,7 +3267,10 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::n
 /// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
 /// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
 /// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
-/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused.
+/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused. The one host code on
+/// that path is the `Name.append` override `irVia` reaches (`terms::constructors`' `name_append_hygienic`), which reads
+/// the names structurally and keeps nothing of them: a host override added to that path must keep to the same, and the
+/// debug build's check below fails the process when one does not.
 pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
     -> Result<Vec<Option<(String, Option<String>)>>, String>
 {
@@ -4076,8 +4039,8 @@ fn nat<T: TryFrom<u64>>(o: O, message: &str) -> lean_rt::interp::R<T> {
 }
 
 /// Advance the native elaborator's macro scopes to Lean's `nextMacroScope` (borrowed).
-fn advance_macro_scope(next: O) -> lean_rt::interp::R<()> {
-    crate::elab::hygiene::advance_next_scope(nat(next, "macro scope out of range")?);
+fn advance_macro_scope(next: Ref<'_, lean_rt::view::Nat>) -> lean_rt::interp::R<()> {
+    crate::elab::hygiene::advance_next_scope(next.to_machine().ok_or_else(|| Trap("macro scope out of range".into()))?);
     Ok(())
 }
 
@@ -4557,9 +4520,8 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("inductive universe warning needs the meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, src, lctx, &roots, |rt, spec| {
-            let args = Obj::array(levels.iter().map(|&l| handles::level(&mut rt.host, l).erase()));
-            let f = rt.find_str("Leap.inductiveUniverseWarning").expect("Leap.inductiveUniverseWarning");
-            rt.call_borrowing(f, &[spec.raw() as u64, args.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let args = Obj::array_of(levels.iter().map(|&l| handles::level(&mut rt.host, l)).collect::<Vec<_>>().into_iter());
+            lean_rt::calls::inductive_universe_warning(rt, spec, args, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -4922,42 +4884,29 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let Some(mut meta) = Meta::enter(self) else { return err("parser entries without the meta layer") };
+        use lean_rt::views::{Name as LeanName, ParserOLeanEntry};
         let h = &mut meta.rt.host;
-        let obj = |tag: u8, fields: &[O], scalars: usize| unsafe {
-            let o = alloc_ctor(tag, fields.len(), scalars);
-            for (i, &f) in fields.iter().enumerate() {
-                ctor_set(o, i, f);
-            }
-            o
-        };
-        let arr: Vec<O> = entries.iter().map(|(e, scope)| {
-            // `ParserExtension.OLeanEntry`: token, kind, category (with its behavior), parser.
+        let arr: Vec<Obj<ForwardedParserEntry>> = entries.iter().map(|(e, scope)| {
             let entry = match e {
-                Entry::Token(t) => obj(0, &[mk_string(t)], 0),
-                Entry::Kind(k) => obj(1, &[syntax::lean_name(h, *k)], 0),
-                Entry::Category { cat, decl, behavior } => {
-                    let o = obj(2, &[syntax::lean_name(h, *cat), syntax::lean_name(h, *decl)], 1);
-                    unsafe { *ctor_scalar(o, 2, 0) = *behavior as u8 };
-                    o
-                }
-                Entry::Parser { cat, decl, prio } => obj(3, &[syntax::lean_name(h, *cat), syntax::lean_name(h, *decl), bx(*prio as usize)], 0),
+                Entry::Token(t) => Obj::<ParserOLeanEntry>::token(Obj::string_of(t)),
+                Entry::Kind(k) => Obj::<ParserOLeanEntry>::kind(syntax::lean_name_owned(h, *k)),
+                Entry::Category { cat, decl, behavior } =>
+                    Obj::<ParserOLeanEntry>::category(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), *behavior as u8),
+                Entry::Parser { cat, decl, prio } =>
+                    Obj::<ParserOLeanEntry>::parser(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), Obj::<lean_rt::view::Nat>::small(*prio as usize)),
             };
             let (k, ns) = match scope {
-                Kind::Global => (0, bx(0)),
-                Kind::Scoped(ns) => (1, syntax::lean_name(h, *ns)),
-                Kind::Local => (2, bx(0)),
+                Kind::Global => (0, Obj::<LeanName>::anonymous_impl()),
+                Kind::Scoped(ns) => (1, syntax::lean_name_owned(h, *ns)),
+                Kind::Local => (2, Obj::<LeanName>::anonymous_impl()),
             };
-            obj(0, &[bx(k), obj(0, &[ns, entry], 0)], 0)
+            Obj::pair(Obj::<lean_rt::view::Nat>::small(k), Obj::pair(ns, entry))
         }).collect();
         if h.forward_depth > 0 {
-            for &e in &arr {
-                inc(e);
-                h.forwarded_parser_entries.push(e);
-            }
+            h.forwarded_parser_entries.extend(arr.iter().cloned());
         }
-        // SAFETY: `mk_array` gives the array owned.
-        let arr = unsafe { Obj::from_raw(lean_rt::prims::array::mk_array(&arr)) };
-        let cmd = partial(&meta.rt, meta.rt.host.fns.parser_entries_command, vec![arr]);
+        let arr = Obj::array_of(arr.into_iter());
+        let cmd = partial(&meta.rt, meta.rt.host.fns.parser_entries_command, vec![arr.erase()]);
         let r = meta.run_lean_command(bx(0), |rt, spec| lean_rt::calls::run_command(rt, spec, cmd, Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased));
         drop(meta);
         match r {
@@ -5091,18 +5040,21 @@ impl<C: Core> Elab<C> {
 
     /// Print a term for insertion into source, with metavariables delaborated as holes.
     pub(super) fn pretty_hint_term(&mut self, value: crate::expr::Expr) -> R<String> {
-        self.pretty_term("Leap.hintTerm", value)
+        self.pretty_term(lean_rt::calls::hint_term, value)
     }
 
     /// Lean's `ppExpr` followed by `Format.pretty`.
     pub(super) fn pretty_diagnostic_term(&mut self, value: crate::expr::Expr) -> R<String> {
-        self.pretty_term("Leap.diagnosticTerm", value)
+        self.pretty_term(lean_rt::calls::diagnostic_term, value)
     }
 
-    fn pretty_term(&mut self, renderer: &str, value: crate::expr::Expr) -> R<String> {
+    fn pretty_term(&mut self, renderer: TermRenderer<C>, value: crate::expr::Expr) -> R<String> {
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("term rendering requires the Lean meta layer"))?;
-        let r = meta.render_string(renderer, lctx, &[value], |host| handles::expr(host, value).into_raw());
+        let r = meta.render_string(lctx, &[value], |rt, spec| {
+            let value = handles::term(&mut rt.host, value);
+            renderer(rt, spec, value, lean_rt::typed::Erased)
+        });
         drop(meta);
         r.map_err(crate::meta::Ex::error)
     }
@@ -5237,11 +5189,9 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = refused.into_iter().try_for_each(|n| {
-            let n = env::State(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n)));
-            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
-                let f = fun(rt, "Leap.nativeExponentWarning");
-                rt.call_borrowing(f, &[spec.raw() as u64, n.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-            }).map(drop)
+            // SAFETY: `mk_nat` gives a `Nat`, owned.
+            let n = unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n))).cast() };
+            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
         });
         drop(meta);
         result
@@ -5302,11 +5252,14 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let sev = bx(severity as usize) as u64;
             if let Some(data) = boundary::observed_structure(rt, &msg).map_err(crate::meta::Ex::trap)? {
-                let lean = data.data(rt).map_err(crate::meta::Ex::trap)?;
+                // SAFETY: a structured message's `MessageData`, owned.
+                let lean = unsafe { data.data(rt).map_err(crate::meta::Ex::trap)?.into_obj().cast() };
                 messages::logging(rt, &data, |rt| messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
-                    let f = fun(rt, "Leap.nativeStructuredMessage");
-                    let opt = env::State(linter.map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n))));
-                    rt.call_borrowing(f, &[spec.raw() as u64, sev, opt.0 as u64, lean.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                    let linter = match linter {
+                        Some(n) => Obj::some(syntax::lean_name_owned(&mut rt.host, n)),
+                        None => Obj::none(),
+                    };
+                    lean_rt::calls::native_structured_message(rt, spec, Obj::<lean_rt::view::Nat>::small(severity as usize), linter, lean, lean_rt::typed::Erased)
                 }))?;
             } else {
                 let logged = (|| {
@@ -5378,10 +5331,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("tactic suggestions require the Lean meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, keyword, lctx, &[], |rt, spec| {
-            let original = env::State(syntax::to_lean(&mut rt.host, original));
-            let replacement = env::State(syntax::to_lean(&mut rt.host, replacement));
-            let f = fun(rt, "Leap.nativeTacticSuggestion");
-            rt.call_borrowing(f, &[spec.raw() as u64, original.0 as u64, replacement.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let original = boundary::lean_syntax(&mut rt.host, original);
+            let replacement = boundary::lean_syntax(&mut rt.host, replacement);
+            lean_rt::calls::native_tactic_suggestion(rt, spec, original, replacement, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -5394,10 +5346,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("term suggestions require the Lean meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, keyword, lctx, &[replacement], |rt, spec| {
-            let original = env::State(syntax::to_lean(&mut rt.host, &original));
-            let replacement = handles::expr(&mut rt.host, replacement);
-            let f = fun(rt, "Leap.nativeTermSuggestion");
-            rt.call_borrowing(f, &[spec.raw() as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let original = boundary::lean_syntax(&mut rt.host, &original);
+            let replacement = handles::term(&mut rt.host, replacement);
+            lean_rt::calls::native_term_suggestion(rt, spec, original, replacement, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -5409,11 +5360,10 @@ impl<C: Core> Elab<C> {
         let term = self.m.st().mvar(goal);
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("library search requires the Lean meta layer"))?;
         let value = messages::run_frame(&mut meta.rt, &reference, lctx, &[term], |rt, spec| {
-            let f = fun(rt, "Leap.searchLibraryForTerm");
             let id = handles::mvar_name(&mut rt.host, goal);
-            rt.call_borrowing(f, &[spec.raw() as u64, id.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            lean_rt::calls::search_library_for_term(rt, spec, id, lean_rt::typed::Erased)
         })?;
-        Ok(if is_scalar(value.0) { None } else { Some(unsafe { unbx(ctor_get(value.0, 0)) } != 0) })
+        Ok(value.borrow().get().map(|found| found.obj_tag() != 0))
     }
 
     /// Lean's `GuessLex.reportTerminationMeasures` (measure `fn_`) and `Structural.reportTermMeasure` (structural
@@ -5425,37 +5375,34 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("termination measure reports require the Lean meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, pre_ref, lctx, &[value, fn_], |rt, spec| {
-            let pre_ref = env::State(syntax::to_lean(&mut rt.host, pre_ref));
-            let by_q = env::State(match by_q {
-                Some(r) => { let r = syntax::to_lean(&mut rt.host, r); unsafe { let o = alloc_ctor(1, 1, 0); ctor_set(o, 0, r); o } }
-                None => bx(0),
-            });
-            let value = handles::expr(&mut rt.host, value);
-            let fn_ = handles::expr(&mut rt.host, fn_);
-            let rec_arg = env::State(match rec_arg {
-                Some(i) => unsafe { let o = alloc_ctor(1, 1, 0); ctor_set(o, 0, bx(i)); o },
-                None => bx(0),
-            });
-            let f = fun(rt, "Leap.reportTerminationMeasure");
-            rt.call_borrowing(f, &[spec.raw() as u64, pre_ref.0 as u64, by_q.0 as u64, value.borrow().raw() as u64, fn_.borrow().raw() as u64,
-                rec_arg.0 as u64, bx(extra_params) as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let pre_ref = boundary::lean_syntax(&mut rt.host, pre_ref);
+            let by_q = match by_q {
+                Some(r) => Obj::some(boundary::lean_syntax(&mut rt.host, r)),
+                None => Obj::none(),
+            };
+            let value = handles::term(&mut rt.host, value);
+            let fn_ = handles::term(&mut rt.host, fn_);
+            let rec_arg = match rec_arg {
+                Some(i) => Obj::some(Obj::<lean_rt::view::Nat>::small(i)),
+                None => Obj::none(),
+            };
+            lean_rt::calls::report_termination_measure(rt, spec, pre_ref, by_q, value, fn_, rec_arg, Obj::<lean_rt::view::Nat>::small(extra_params), lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
     }
 
     /// Run a registered configuration elaborator in the calling tactic context.
-    fn eval_tactic_config(&mut self, cfg: &Stx, goals: &[u32], elaborator: &str) -> R<env::State> {
+    fn eval_tactic_config<T>(&mut self, cfg: &Stx, goals: &[u32], elaborator: TacticConfig<C, T>) -> R<Obj<T>> {
         let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
-        let recover = self.tactic_recover as u64;
+        let recover = self.tactic_recover;
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("tactic configuration requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, cfg, lctx, &roots, |rt, spec| {
-            let f = fun(rt, elaborator);
-            let cfg = env::State(syntax::to_lean(&mut rt.host, cfg));
-            let goals = env::State(lean_goals(&mut rt.host, goals).into_raw());
-            rt.call_borrowing(f, &[spec.raw() as u64, cfg.0 as u64, goals.0 as u64, recover, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let cfg = boundary::lean_syntax(&mut rt.host, cfg);
+            let goals = lean_goals(&mut rt.host, goals);
+            elaborator(rt, spec, cfg, goals, recover, lean_rt::typed::Erased)
         });
         drop(meta);
         result
@@ -5465,8 +5412,8 @@ impl<C: Core> Elab<C> {
         if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
             return Ok(false);
         }
-        let value = self.eval_tactic_config(cfg, goals, "Leap.constructorFirst")?;
-        Ok(unbx(value.0) != 0)
+        let value = self.eval_tactic_config(cfg, goals, lean_rt::calls::constructor_first)?;
+        Ok(value.borrow().obj_tag() != 0)
     }
 
     pub(super) fn decide_config(&mut self, cfg: &Stx, goals: &[u32], native: bool) -> R<super::tactic_basic::DecideConfig> {
@@ -5474,16 +5421,10 @@ impl<C: Core> Elab<C> {
         if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
             return Ok(DecideConfig::default());
         }
-        let elaborator = if native { "Leap.nativeDecideConfig" } else { "Leap.decideConfig" };
+        let elaborator = if native { lean_rt::calls::native_decide_config } else { lean_rt::calls::decide_config };
         let value = self.eval_tactic_config(cfg, goals, elaborator)?;
-        Ok(unsafe {
-            let rest = ctor_get(value.0, 1);
-            DecideConfig {
-                kernel: unbx(ctor_get(value.0, 0)) != 0,
-                native: unbx(ctor_get(rest, 0)) != 0,
-                revert: unbx(ctor_get(rest, 1)) != 0,
-            }
-        })
+        let (value, rest) = (value.borrow(), value.borrow().snd());
+        Ok(DecideConfig { kernel: value.fst().obj_tag() != 0, native: rest.fst().obj_tag() != 0, revert: rest.snd().obj_tag() != 0 })
     }
 
     pub(super) fn native_decide_proof(&mut self, name: Name, target: crate::expr::Expr, dec: crate::expr::Expr) -> R<crate::expr::Expr> {
@@ -5492,14 +5433,12 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("native decision requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let value = messages::run_frame(rt, &reference, lctx, &[target, dec], |rt, spec| {
-            let f = fun(rt, "Leap.nativeDecideProof");
-            let name = env::State(syntax::lean_name(&mut rt.host, name));
-            let target = handles::expr(&mut rt.host, target);
-            let dec = handles::expr(&mut rt.host, dec);
-            rt.call_borrowing(f, &[spec.raw() as u64, name.0 as u64, target.borrow().raw() as u64, dec.borrow().raw() as u64, bx(0) as u64])
-                .map(|o| unsafe { Obj::from_raw(o as O) })
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let target = handles::term(&mut rt.host, target);
+            let dec = handles::term(&mut rt.host, dec);
+            lean_rt::calls::native_decide_proof(rt, spec, name, target, dec, lean_rt::typed::Erased)
         })?;
-        handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(value.0) }).map_err(crate::meta::Ex::trap)
+        handles::to_expr(&mut rt.host, value.borrow().erase()).map_err(crate::meta::Ex::trap)
     }
 
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
@@ -5507,16 +5446,14 @@ impl<C: Core> Elab<C> {
         if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {
             return Ok(OmegaConfig::default());
         }
-        let value = self.eval_tactic_config(cfg, goals, "Leap.omegaConfig")?;
-        Ok(unsafe {
-            let tail = ctor_get(value.0, 1);
-            let last = ctor_get(tail, 1);
-            OmegaConfig {
-                split_disjunctions: unbx(ctor_get(value.0, 0)) != 0,
-                split_nat_sub: unbx(ctor_get(tail, 0)) != 0,
-                split_nat_abs: unbx(ctor_get(last, 0)) != 0,
-                split_min_max: unbx(ctor_get(last, 1)) != 0,
-            }
+        let value = self.eval_tactic_config(cfg, goals, lean_rt::calls::omega_config)?;
+        let value = value.borrow();
+        let (tail, last) = (value.snd(), value.snd().snd());
+        Ok(OmegaConfig {
+            split_disjunctions: value.fst().obj_tag() != 0,
+            split_nat_sub: tail.fst().obj_tag() != 0,
+            split_nat_abs: last.fst().obj_tag() != 0,
+            split_min_max: last.snd().obj_tag() != 0,
         })
     }
 
@@ -5528,35 +5465,19 @@ impl<C: Core> Elab<C> {
         if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
             return Ok(RewriteConfig::default());
         }
-        let value = self.eval_tactic_config(cfg, goals, "Leap.rewriteConfig")?;
-        let (transparency, offset_constraints, occs) = unsafe {
-            let tail = ctor_get(value.0, 1);
-            (unbx(ctor_get(value.0, 0)), unbx(ctor_get(tail, 0)) != 0, ctor_get(tail, 1))
+        use lean_rt::views::{MetaOccurrencesView as O, MetaTransparencyModeView as M};
+        let value = self.eval_tactic_config(cfg, goals, lean_rt::calls::rewrite_config)?;
+        let value = value.borrow();
+        let transparency = match value.fst().view() {
+            M::All => T::All, M::Default => T::Default, M::Reducible => T::Reducible,
+            M::Instances => T::Instances, M::None => T::None, M::Implicit => T::Implicit,
         };
-        let transparency = match transparency {
-            0 => T::All, 1 => T::Default, 2 => T::Reducible,
-            3 => T::Instances, 4 => T::None, 5 => T::Implicit,
-            _ => return err("invalid Lean transparency mode"),
-        };
-        let occurrences = if is_scalar(occs) {
-            Occurrences::All
-        } else {
-            let mut list = unsafe { ctor_get(occs, 0) };
-            let mut indices = Vec::new();
-            while !is_scalar(list) {
-                let i = unsafe { ctor_get(list, 0) };
-                if is_scalar(i) {
-                    indices.push(unbx(i) as u64);
-                } else if let Some(n) = num_traits::ToPrimitive::to_u64(&lean_rt::prims::num::big(i)) {
-                    indices.push(n);
-                }
-                list = unsafe { ctor_get(list, 1) };
-            }
-            match unsafe { tag(occs) } {
-                1 => Occurrences::Pos(indices),
-                2 => Occurrences::Neg(indices),
-                _ => return err("invalid Lean occurrence selector"),
-            }
+        let offset_constraints = value.snd().fst().obj_tag() != 0;
+        let indices = |l: Ref<'_, lean_rt::view::List<lean_rt::view::Nat>>| l.iter().filter_map(|i| i.to_machine::<u64>()).collect();
+        let occurrences = match value.snd().snd().view() {
+            O::All => Occurrences::All,
+            O::Pos(p) => Occurrences::Pos(indices(p.idxs())),
+            O::Neg(n) => Occurrences::Neg(indices(n.idxs())),
         };
         Ok(RewriteConfig { transparency, offset_constraints, occurrences })
     }
@@ -5567,19 +5488,22 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::Error("instance diagnostics require the Lean meta layer".into()))?;
         let roots = diagnostic.roots();
-        let result = meta.render_string("Leap.instanceDiagnostic", lctx, &roots, |host| {
+        let result = meta.render_string(lctx, &roots, |rt, spec| {
+            let host = &mut rt.host;
             fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
                 let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x).into_raw()).collect();
                 lean_rt::prims::array::mk_array(&xs)
             }
             let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
-            match diagnostic {
+            let problem = match diagnostic {
                 D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target).into_raw()]),
                 D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
                 D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty).into_raw(), terms(host, &args)]),
                 D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target).into_raw()]),
                 D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
-            }
+            };
+            // SAFETY: `Leap.InstanceDiagnostic`'s constructors, owned.
+            lean_rt::calls::instance_diagnostic(rt, spec, unsafe { Obj::from_raw(problem) }, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map_err(|e| crate::meta::Ex::Error(e.into()))
@@ -5590,7 +5514,10 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.mdecl(goals[0]).lctx;
         let roots: Vec<_> = goals.iter().map(|&goal| self.m.st().mvar(goal)).collect();
         let mut meta = Meta::enter(self).ok_or("goal rendering requires the Lean meta layer")?;
-        meta.render_string("Leap.diagnosticGoalsMessage", lctx, &roots, |host| lean_goals(host, goals).into_raw())
+        meta.render_string(lctx, &roots, |rt, spec| {
+            let goals = lean_goals(&mut rt.host, goals);
+            lean_rt::calls::diagnostic_goals_message(rt, spec, goals, lean_rt::typed::Erased)
+        })
     }
 
     /// The exception Lean's synchronous `addDecl` raises for a kernel refusal.
@@ -5635,14 +5562,11 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()); };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
-            let theorem = unsafe { Obj::from_raw(native_origin(rt, origin)) };
-            let others = used.iter().filter(|o| o.id() != origin.id())
-                .map(|o| unsafe { Obj::from_raw(native_origin(rt, o)) }).collect::<Vec<_>>();
-            let others = Obj::array(others.into_iter());
-            let message = messages::ex_text(rt, &exception);
-            let message = Obj::string(&message);
-            let f = fun(rt, "Leap.warnNativeSimpLoop");
-            rt.call_borrowing(f, &[spec.raw() as u64, theorem.borrow().raw() as u64, others.borrow().raw() as u64, message.borrow().raw() as u64, forced as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let theorem = native_origin(rt, origin);
+            let others = used.iter().filter(|o| o.id() != origin.id()).map(|o| native_origin(rt, o)).collect::<Vec<_>>();
+            let others = Obj::array_of(others.into_iter());
+            let message = Obj::string_of(&messages::ex_text(rt, &exception));
+            lean_rt::calls::warn_native_simp_loop(rt, spec, theorem, others, message, forced, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -5660,33 +5584,17 @@ impl<C: Core> Elab<C> {
         let roots: Vec<_> = diag.bad_keys.iter().map(|(_, _, p)| *p).collect();
         let result = messages::run_frame(rt, &reference, ctx, &roots, |rt, spec| {
             let counts = |rt: &mut Rt<MetaHost<C>>, c: &im::HashMap<super::simp_stats::OriginId, (super::simp_stats::Origin, u32)>| {
-                let v: Vec<O> = c.values().map(|(o, n)| {
-                    let o = native_origin(rt, o);
-                    unsafe {
-                        let p = alloc_ctor(0, 2, 0);
-                        ctor_set(p, 0, o);
-                        ctor_set(p, 1, bx(*n as usize));
-                        p
-                    }
-                }).collect();
-                env::State(lean_rt::prims::array::mk_array(&v))
+                let v: Vec<_> = c.values().map(|(o, n)| Obj::pair(native_origin(rt, o), Obj::<lean_rt::view::Nat>::small(*n as usize))).collect();
+                Obj::array_of(v.into_iter())
             };
             let used = counts(rt, &diag.used);
             let tried = counts(rt, &diag.tried);
-            let congr: Vec<O> = diag.congr.iter().map(|(&n, &k)| {
-                let ln = syntax::lean_name(&mut rt.host, n);
-                inc(ln);
-                unsafe {
-                    let p = alloc_ctor(0, 2, 0);
-                    ctor_set(p, 0, ln);
-                    ctor_set(p, 1, bx(k as usize));
-                    p
-                }
-            }).collect();
-            let congr = env::State(lean_rt::prims::array::mk_array(&congr));
-            let bad = env::State(simp::bad_key_entries(rt, diag, native_origin));
-            let f = rt.find_str("Leap.reportSimpDiag").expect("Leap.reportSimpDiag");
-            rt.call_borrowing(f, &[spec.raw() as u64, used.0 as u64, tried.0 as u64, congr.0 as u64, bad.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let congr: Vec<_> = diag.congr.iter()
+                .map(|(&n, &k)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), Obj::<lean_rt::view::Nat>::small(k as usize))).collect();
+            let congr = Obj::array_of(congr.into_iter());
+            // SAFETY: `bad_key_entries` gives the `Array (Origin × Array DiscrTree.Key × Expr)`, owned.
+            let bad: Obj<lean_rt::view::Array<_>> = unsafe { Obj::from_raw(simp::bad_key_entries(rt, diag, |rt, o| native_origin(rt, o).into_raw())).cast() };
+            lean_rt::calls::report_simp_diag(rt, spec, used.borrow(), tried.borrow(), congr.borrow(), bad.borrow(), lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -5699,15 +5607,16 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
-            let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
-            let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
-            let lead = env::State(mk_string(lead));
-            let extra = env::State(match extra {
-                Some(extra) => env::some(boundary::native_msg(rt, extra)?.into_raw()),
-                None => bx(0),
-            });
+            let app = match app {
+                Some(e) => Obj::some(handles::term(&mut rt.host, e)),
+                None => Obj::none(),
+            };
+            let extra = match extra {
+                Some(extra) => Obj::some(boundary::native_msg(rt, extra)?),
+                None => Obj::none(),
+            };
             let goal = handles::mvar_name(&mut rt.host, goal);
-            rt.call_borrowing(f, &[spec.raw() as u64, lead.0 as u64, goal.borrow().raw() as u64, app.0 as u64, extra.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            lean_rt::calls::log_unassigned_m_var(rt, spec, Obj::string_of(lead), goal, app, extra, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -5721,13 +5630,12 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("universe diagnostics require the Lean pretty printer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
-            let f = rt.find_str("Leap.logUnassignedLevels").expect("Leap.logUnassignedLevels");
-            let data = env::State(match data {
-                Some(data) => env::some(boundary::native_msg(rt, data)?.into_raw()),
-                None => bx(0),
-            });
-            let e = handles::expr(&mut rt.host, expr);
-            rt.call_borrowing(f, &[spec.raw() as u64, data.0 as u64, e.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let data = match data {
+                Some(data) => Obj::some(boundary::native_msg(rt, data)?),
+                None => Obj::none(),
+            };
+            let e = handles::term(&mut rt.host, expr);
+            lean_rt::calls::log_unassigned_levels(rt, spec, data, e, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)
@@ -6968,41 +6876,14 @@ fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx
     Ok(Syntax::with_info(Node::Node(*k, args), s.1))
 }
 
-/// A native simp origin as Lean's `Simp.Origin` (owned).
-fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origin) -> O {
+/// A native simp origin as Lean's `Simp.Origin`.
+fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origin) -> Obj<lean_rt::views::SimpOrigin> {
     use super::simp_stats::Origin;
-    let name = |rt: &mut Rt<MetaHost<C>>, n: Name| {
-        let o = syntax::lean_name(&mut rt.host, n);
-        inc(o);
-        o
-    };
-    unsafe {
-        match o {
-            Origin::Decl { name: n, post, inv } => {
-                let c = alloc_ctor(0, 1, 2);
-                ctor_set(c, 0, name(rt, *n));
-                *ctor_scalar(c, 1, 0) = *post as u8;
-                *ctor_scalar(c, 1, 1) = *inv as u8;
-                c
-            }
-            Origin::Fvar(x) => {
-                let n = handles::fvar_name(&mut rt.host, *x).into_raw();
-                let c = alloc_ctor(1, 1, 0);
-                ctor_set(c, 0, n);
-                c
-            }
-            Origin::Stx { id, stx } => {
-                let c = alloc_ctor(2, 2, 0);
-                ctor_set(c, 0, name(rt, *id));
-                ctor_set(c, 1, syntax::to_lean(&mut rt.host, stx));
-                c
-            }
-            Origin::Other(n) => {
-                let c = alloc_ctor(3, 1, 0);
-                ctor_set(c, 0, name(rt, *n));
-                c
-            }
-        }
+    match o {
+        Origin::Decl { name, post, inv } => Obj::<lean_rt::views::SimpOrigin>::decl(syntax::lean_name_owned(&mut rt.host, *name), *post as u8, *inv as u8),
+        Origin::Fvar(x) => Obj::<lean_rt::views::SimpOrigin>::fvar(handles::fvar_name(&mut rt.host, *x)),
+        Origin::Stx { id, stx } => Obj::<lean_rt::views::SimpOrigin>::stx(syntax::lean_name_owned(&mut rt.host, *id), boundary::lean_syntax(&mut rt.host, stx)),
+        Origin::Other(n) => Obj::<lean_rt::views::SimpOrigin>::other(syntax::lean_name_owned(&mut rt.host, *n)),
     }
 }
 
