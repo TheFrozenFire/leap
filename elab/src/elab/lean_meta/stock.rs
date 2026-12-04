@@ -96,6 +96,29 @@ fn expr<C: Core>(h: &mut H<C>, e: Ref<lean::Expr>) -> Result<crate::expr::Expr, 
     super::handles::to_expr(h, e.erase()).map_err(|t| t.0)
 }
 
+/// The constants named `names` of the module whose `.olean` part `d` is: each its constant, none when `d` has none of
+/// that name. Only those are converted.
+pub(super) fn constants_named<C: Core>(h: &mut H<C>, d: Ref<'_, lean::ModuleData>, names: &[Name]) -> Result<Vec<Option<Const>>, String> {
+    use lean::ConstantInfoView as V;
+    let wanted: FxHashSet<Name> = names.iter().copied().collect();
+    let mut found: FxHashMap<Name, Const> = FxHashMap::default();
+    for info in d.constants().iter() {
+        let cv = match info.view() {
+            V::AxiomInfo(c) => c.val().to_constant_val(),
+            V::DefnInfo(c) => c.val().to_constant_val(),
+            V::ThmInfo(c) => c.val().to_constant_val(),
+            V::OpaqueInfo(c) => c.val().to_constant_val(),
+            V::QuotInfo(c) => c.val().to_constant_val(),
+            V::InductInfo(c) => c.val().to_constant_val(),
+            V::CtorInfo(c) => c.val().to_constant_val(),
+            V::RecInfo(c) => c.val().to_constant_val(),
+        };
+        let n = native_name_ref(h, cv.name());
+        if wanted.contains(&n) { found.insert(n, constant(h, info)?); }
+    }
+    Ok(names.iter().map(|n| found.remove(n)).collect())
+}
+
 /// The native constant of `info`, checked to be a `ConstantInfo`.
 fn constant<C: Core>(h: &mut H<C>, info: Ref<lean::ConstantInfo>) -> Result<Const, String> {
     use lean::ConstantInfoView as V;

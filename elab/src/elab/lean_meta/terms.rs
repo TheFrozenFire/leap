@@ -8,6 +8,7 @@ use super::handles::term as expr;
 use crate::core::Core;
 use lean_rt::interp::{Host, R, Rt, Trap};
 use lean_rt::obj::*;
+use lean_rt::calls;
 use lean_rt::typed::Fun;
 use lean_rt::view::{List, Nat, Opt};
 use lean_rt::views::{self as lean, DataValueView, ExprView, LevelView, LiteralView};
@@ -68,21 +69,9 @@ const PROJ: usize = 11;
 
 /// The Lean functions the term primitives call, resolved and checked against their declarations at load.
 pub(super) struct Fns {
-    bvar: Fun<(Obj<Nat>,), Obj<lean::Expr>>,
-    mdata: Fun<(Obj<lean::KVMap>, Obj<lean::Expr>), Obj<lean::Expr>>,
-    proj: Fun<(Obj<lean::Name>, Obj<Nat>, Obj<lean::Expr>), Obj<lean::Expr>>,
-    level_data: Fun<(Ref<'static, lean::Level>,), u64>,
-    kvmap_eqv: Fun<(Ref<'static, lean::KVMap>, Ref<'static, lean::KVMap>), bool>,
-    reducibility_status: Fun<(Obj, Obj<lean::Name>), u8>,
-    projection_info: Fun<(Obj, Obj<lean::Name>), Obj<Opt<Any>>>,
-    level_updates: levels::Updates,
-    check_system: super::metam::CoreFn<(Obj<lean_rt::view::Str>,), Any>,
-    head_beta: Fun<(Obj<lean::Expr>,), Obj<lean::Expr>>,
-    normalize_level: Fun<(Ref<'static, lean::Level>,), Obj<lean::Level>>,
-    append_index_after: Fun<(Obj<lean::Name>, Obj<Nat>), Obj<lean::Name>>,
     transform_visit: transform::Visit,
     sharing: sharing::Functions,
-    mark: mark::Functions,
+    mark: mark::Constants,
     classify: classify::Functions,
 }
 
@@ -93,27 +82,10 @@ impl Fns {
             rt.typed_fn(f)
         }
         Fns {
-            bvar: typed(rt, "Lean.Expr.bvar._override"),
-            mdata: typed(rt, "Lean.Expr.mdata._override"),
-            proj: typed(rt, "Lean.Expr.proj._override"),
-            level_data: typed(rt, "Lean.Level.data._override"),
-            kvmap_eqv: typed(rt, "Lean.KVMap.eqv"),
-            reducibility_status: typed(rt, "Lean.getReducibilityStatusCore"),
-            projection_info: typed(rt, "Lean.Environment.getProjectionFnInfo?"),
-            check_system: typed(rt, "Lean.Core.checkSystem"),
-            head_beta: typed(rt, "Lean.Expr.headBeta"),
-            normalize_level: typed(rt, "Lean.Level.normalize"),
-            append_index_after: typed(rt, "Lean.Name.appendIndexAfter"),
             transform_visit: transform::Visit::resolve(rt),
             sharing: sharing::Functions::resolve(rt),
-            mark: mark::Functions::resolve(rt),
+            mark: mark::Constants::resolve(rt),
             classify: classify::Functions::resolve(rt),
-            level_updates: levels::Updates {
-                max: typed(rt, "Lean.mkLevelMax'"),
-                simp_max: typed(rt, "Lean.simpLevelMax'"),
-                imax: typed(rt, "Lean.mkLevelIMax'"),
-                simp_imax: typed(rt, "Lean.simpLevelIMax'"),
-            },
         }
     }
 }
@@ -144,18 +116,15 @@ fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
 
 /// `Expr.bvar i`.
 pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj<lean::Expr>> {
-    let f = fns(rt).bvar;
-    rt.call_fn(f, (Obj::small(i),))
+    calls::expr_bvar(rt, Obj::small(i))
 }
 /// `Expr.mdata d e`.
 fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
-    let f = fns(rt).mdata;
-    rt.call_fn(f, (d, e))
+    calls::expr_mdata(rt, d, e)
 }
 /// `Expr.proj s i e`.
 fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
-    let f = fns(rt).proj;
-    rt.call_fn(f, (s, i, e))
+    calls::expr_proj(rt, s, i, e)
 }
 use constructors::{mk_app, mk_binding, mk_let, mk_mvar};
 pub(super) use queries::expr_eq;
@@ -626,8 +595,7 @@ fn name_cmp(a: Ref<lean::Name>, b: Ref<lean::Name>) -> std::cmp::Ordering {
 fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: Ref<lean::Level>) -> R<u64> {
     Ok(match l.view(rt)? {
         LevelView::Zero => {
-            let f = fns(rt).level_data;
-            rt.call_fn(f, (l,))?
+            calls::level_data(rt, l)?
         }
         LevelView::Succ(v) => v.data(rt)?,
         LevelView::Max(v) => v.data(rt)?,
