@@ -277,3 +277,21 @@ fn a_module_counts_its_first_use_of_an_earlier_persisted_term_once() {
     assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
     assert_eq!(since(before, Path::Store), 1, "a lookup");
 }
+
+/// A term the module's own declaration made and persisted was counted when made: a later use is not a first use.
+#[test]
+fn a_module_does_not_count_its_own_persisted_terms_again() {
+    let mut m = meta();
+    m.st.ex.begin_module();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let app = m.st.app(one, two);
+    let persisted = m.st.persist(app).unwrap();
+    let (f, a) = match m.st.get(persisted) {
+        crate::expr::E::App(f, a) => (f, a),
+        _ => unreachable!(),
+    };
+    let made = m.st.ex.made_nodes();
+    assert_eq!(m.st.app(f, a), persisted);
+    assert_eq!(m.st.ex.made_nodes(), made, "the module made it");
+}
