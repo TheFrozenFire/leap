@@ -145,4 +145,160 @@ theorem PiPeel.literal {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → 
 
 #print axioms PiPeel.literal
 
+private theorem exprDenotes_pi_inv' {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e dom cod : U32} {t : Expr ζ ps.length n}
+    (hNode : nodes e.val = some (.Pi dom cod))
+    (h : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e t) :
+    ∃ (d' : Expr ζ ps.length n) (b' : Expr ζ ps.length (n + 1)),
+      t = .forallE d' b' ∧
+      ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ dom d' ∧
+      ExprDenotes E .all B nodes srcLevels ps hnd (Ξ.snocVar d') (liftFree φ) cod b' := by
+  cases h with
+  | pi h1 hd hb => rw [hNode] at h1; cases h1; exact ⟨_, _, rfl, hd, hb⟩
+  | _ => simp_all
+
+private theorem exprProjTeleOK_pi_inv' {ζ : Sigs} {E : Env ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {ℓ n : Nat} {e d b : U32}
+    {d' : Expr ζ ℓ n} {b' : Expr ζ ℓ (n + 1)}
+    (hnd : nodes e.val = some (.Pi d b))
+    (hpt : ExprProjTeleOK E B nodes e (.forallE d' b')) :
+    ExprProjTeleOK E B nodes d d' ∧ ExprProjTeleOK E B nodes b b' := by
+  cases hpt with
+  | pi hnd' hd hb => rw [hnd] at hnd'; cases hnd'; exact ⟨hd, hb⟩
+  | const hnd' | natLit hnd' | strLit hnd' => rw [hnd] at hnd'; cases hnd'
+
+private theorem liftFreeN_none' {n : Nat} (d : Nat) :
+    liftFreeN (n := n) d (fun _ => none) = fun _ => none := by
+  funext fv
+  rw [liftFreeN_apply]
+  rfl
+
+private theorem liftFree_none {n : Nat} : liftFree (fun _ : U32 => (none : Option (Var n))) = fun _ => none := by
+  funext fv; simp [liftFree]
+
+/-- **Reading a phase-4 Π walk.** A `PiPeel` walk over a literal Π chain whose closed form reads as `t`
+over `Γ` opens locals whose types read, over the locals before them, as a telescope `Δ` extending `Γ`
+(`BindRawDenotes`): each local's type is its binder's domain with the gadget annotations the checker's sound
+gadgets strip, and the telescope's Π type over the remaining chain is convertible to `Γ.pi t`. -/
+theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx} {gs : Option inductive.Gadgets}
+    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {e e' : U32} {qs : List (U32 × RawTerm)} (hpeel : PiPeel W T Δ₀ L.nodes gs e qs e') :
+    ∀ (pre : List (U32 × RawTerm)) (clos : List U32) (Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + clos.length))
+      (c : U32) (R : RawTerm) (t : Expr L.ζ L.ps.length (0 + clos.length)),
+      clos = (pre.map (·.1)).reverse →
+      (pre ++ qs).Pairwise (fun a b => a.1.val < b.1.val) →
+      (∀ q ∈ qs, ∃ a, RawTermDenotes L.nodes a q.2) →
+      L.E[Γ] ⊢ ok → L.E[Γ] ⊢ t typ →
+      RawTermDenotes L.nodes c R →
+      RawTermDenotes L.nodes e (R.substBlock (pre.map fun q => RawTerm.free q.1) 0) →
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (fun _ => none) c t →
+      ExprProjTeleOK L.E L.B L.nodes c t →
+      (∀ k < qs.length, ∃ a b, rawPiPeel R k = some (.pi a b)) →
+      ∃ (clos' : List U32) (Δ : Metalean.Ctx L.ζ L.ps.length (0 + clos.length) (0 + clos'.length))
+        (t' : Expr L.ζ L.ps.length (0 + clos'.length)),
+        clos' = ((pre ++ qs).map (·.1)).reverse ∧
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (fun _ => none) clos (varTele Γ) qs clos'
+          Δ (varTele (Γ ++ Δ)) ∧
+        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) := by
+  induction hpeel with
+  | nil =>
+    intro pre clos Γ c R t hclos _ _ hΓ ht _ _ _ _ _
+    exact ⟨clos, .nil, t, by simp [hclos], .nil, hΓ,
+      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht)⟩
+  | @cons e w a b e1 e' ra rb q qs hw hc hra hun hrb he1 _ ih =>
+    intro pre clos Γ c R t hclos hpw hloc hΓ ht hcR he hd hpt hlit
+    obtain ⟨ra0, rb0, hR⟩ := hlit 0 (by simp)
+    simp only [rawPiPeel, Option.some.injEq] at hR
+    subst hR
+    have hpi : RawTermDenotes L.nodes e (.pi (ra0.substBlock (pre.map fun q => RawTerm.free q.1) 0)
+        (rb0.substBlock (pre.map fun q => RawTerm.free q.1) 1)) := by simpa [RawTerm.substBlock] using he
+    cases hpi with
+    | pi hce hda hdb =>
+    have hwe : w = e := by
+      rcases hw with h | ⟨-, n, hn, hnp⟩
+      · exact h
+      · rw [hce] at hn; cases hn; exact absurd rfl (hnp _ _)
+    subst hwe
+    rw [hce] at hc
+    cases hc
+    have hraEq := RawTermDenotes.functional hra hda
+    have hrbEq := RawTermDenotes.functional hrb hdb
+    subst hraEq hrbEq
+    cases hcR with
+    | @pi _ ca cb _ _ hcc hca hcb =>
+    obtain ⟨d', b', rfl, hdd, hdb'⟩ := exprDenotes_pi_inv' hcc hd
+    obtain ⟨hpd, hpb⟩ := exprProjTeleOK_pi_inv' hcc hpt
+    obtain ⟨u0, ht0⟩ := ht
+    obtain ⟨⟨u, hdT⟩, hbT⟩ := DefeqR.forallE_inv ht0
+    -- the domain, read with the locals opened so far
+    have hnd : (pre.map (·.1)).Nodup :=
+      List.pairwise_map.mpr ((List.pairwise_append.mp hpw).1.imp fun h he => by rw [he] at h; exact Nat.lt_irrefl _ h)
+    subst hclos
+    obtain ⟨hdA0, hpA⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) (pre.map (·.1)) (fun _ _ => rfl) hnd hdd hpd 0
+      (by simp) (fun fv => by simp [liftFreeN_none']) hca
+      (by have := exprDenotes_maxBound_le hdd hca; simp at this ⊢; omega)
+      (by rw [List.map_map]; exact hda)
+    have hdA : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ)
+        (extendFreeStack (fun _ => none) (pre.map (·.1)).reverse) a d' := by
+      convert hdA0 using 1
+      funext fv
+      simp only [liftFreeN]
+      cases extendFreeStack (fun _ => none) (pre.map (·.1)).reverse fv <;> rfl
+    -- the local's type strips the domain's gadget annotations
+    obtain ⟨a1, ha1⟩ := hloc q List.mem_cons_self
+    obtain ⟨g, hg, hU⟩ := hun
+    obtain ⟨A', hA', hpA', hdefA⟩ := unannotates_defeq (hG g hg) hΓ (Ξ := varTele Γ) (sub := Subst.id) hU hda ha1
+      hdA hpA (by rw [Expr.subst_id]; exact hdT)
+    rw [Expr.subst_id, Expr.subst_id] at hdefA
+    have hDA : L.E[Γ] ⊢ d' ≡ A' typ := TypeEq.ofDefEq hdefA
+    have hAT : L.E[Γ] ⊢ A' typ := hDA.right
+    have hΓ' : L.E[Γ.snoc A'] ⊢ ok := .snoc hΓ hAT
+    have hbA : L.E[Γ.snoc A'] ⊢ b' typ := by
+      obtain ⟨u₂, hb⟩ := hbT
+      exact ⟨u₂, Defeq.snocConvTy hDA hb⟩
+    have hdb'' : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ.snoc A')) (fun _ => none)
+        cb b' := by
+      rw [liftFree_none] at hdb'
+      refine exprDenotes_snocVar_conv (u := u) ?_ hdb'
+      rw [varTele_toCtx, varTele_letSubst, Expr.subst_id, Expr.subst_id]
+      exact hdefA
+    have hnot : q.1 ∉ (pre.map (·.1)).reverse := by
+      intro hm
+      obtain ⟨p, hp, hpq⟩ := List.mem_map.mp (List.mem_reverse.mp hm)
+      have hlt := (List.pairwise_append.mp hpw).2.2 p hp q List.mem_cons_self
+      rw [hpq] at hlt
+      exact Nat.lt_irrefl _ hlt
+    obtain ⟨clos', Δr, t', hclos', hbind, hok, hEq⟩ := ih (pre ++ [q]) (q.1 :: (pre.map (·.1)).reverse) (Γ.snoc A') cb rb0 b'
+      (by simp) (by simpa using hpw) (fun q' hq' => hloc q' (List.mem_cons_of_mem _ hq')) hΓ' hbA hcb
+      (by rw [← substBlock_frees_append]; exact he1) hdb'' hpb
+      (fun k hk => by simpa [rawPiPeel] using hlit (k + 1) (by simp; omega))
+    have hassoc : Γ ++ ((Tele.nil.snoc A') ++ Δr) = (Γ.snoc A') ++ Δr := by
+      rw [← Tele.append_assoc]; rfl
+    refine ⟨clos', (Tele.nil.snoc A') ++ Δr, t', by rw [hclos']; simp, ?_, by rw [hassoc]; exact hok, ?_⟩
+    · rw [hassoc]
+      exact .cons rfl hnot ha1 hA' hpA' hbind
+    · rw [hassoc]
+      exact hEq.trans (ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ)
+        (TypeEq.forallE_congr' L.hE hΓ hDA.symm (IsType.typeEq hbA)))
+
+#print axioms piPeel_read
+
+/-- Π types over telescopes of the same length are convertible only binder by binder: the telescopes are
+entrywise convertible and so are the bodies. -/
+theorem ctx_pi_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ : Nat} :
+    ∀ {m : Nat} {Γ P : Metalean.Ctx ζ ℓ 0 m} {t B : Expr ζ ℓ m},
+      E[Γ] ⊢ ok → E[.nil] ⊢ Γ.pi t ≡ P.pi B typ → CtxEquiv E Γ P ∧ E[Γ] ⊢ t ≡ B typ
+  | 0, .nil, .nil, _, _, _, h => ⟨.nil, h⟩
+  | _ + 1, .snoc _ _, .snoc _ _, _, _, hΓ, h => by
+    cases hΓ with
+    | snoc hΓ0 _ =>
+      obtain ⟨hctx, hfa⟩ := ctx_pi_inj hE hΓ0 h
+      obtain ⟨hAC, htB⟩ := TypeEq.forallE_inj hE hΓ0 hfa
+      exact ⟨.snoc hctx hAC, htB⟩
+
+#print axioms ctx_pi_inj
+
 end Layered.Check
