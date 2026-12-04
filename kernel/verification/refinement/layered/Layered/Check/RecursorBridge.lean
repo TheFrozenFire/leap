@@ -467,4 +467,54 @@ theorem indHead_apps_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat
 
 #print axioms indHead_apps_typeEq
 
+theorem rawPiPeel_add : ∀ (a b : Nat) (R R' : RawTerm), rawPiPeel R a = some R' → rawPiPeel R (a + b) = rawPiPeel R' b
+  | 0, b, R, R', h => by
+    simp only [rawPiPeel, Option.some.injEq] at h
+    subst h
+    simp
+  | a + 1, b, R, R', h => by
+    rw [show a + 1 + b = (a + b) + 1 by omega]
+    cases R with
+    | pi _ rb => simp only [rawPiPeel] at h ⊢; exact rawPiPeel_add a b rb R' h
+    | _ => simp [rawPiPeel] at h
+
+/-- **A family's index locals.** A phase-4 motive walk instantiates a family's type, a literal Π chain over its
+`k` parameters and the index binders, at the parameter locals `pqs`, then opens the index locals `qsI`. Over a
+parameter telescope `Γ` the locals bind entrywise convertibly to the family's parameters `P`, the index locals
+bind as a telescope `Δ` extending `Γ` (`BindRawDenotes`), whose Π type over the chain's tail is convertible to
+`Γ.pi B`, where the family's type is convertible to `P.pi B`. -/
+theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx} {gs : Option inductive.Gadgets}
+    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {ty tyI eI : U32} {pqs qsI : List (U32 × RawTerm)} {R : RawTerm}
+    {ty' : Expr L.ζ L.ps.length 0}
+    {P Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)}
+    {B : Expr L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length)}
+    (hinst : InstPis W T Δ₀ L.nodes ty pqs tyI) (hpeel : PiPeel W T Δ₀ L.nodes gs tyI qsI eI)
+    (hR : RawTermDenotes L.nodes ty R)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
+    (hlit : ∀ j < pqs.length + qsI.length, ∃ a b, rawPiPeel R j = some (.pi a b))
+    (hEq : L.E[.nil] ⊢ ty' ≡ P.pi B typ) (hΓ : L.E[Γ] ⊢ ok) (hΓP : CtxEquiv L.E Γ P)
+    (hpw : (pqs ++ qsI).Pairwise (fun a b => a.1.val < b.1.val))
+    (hloc : ∀ q ∈ qsI, ∃ a, RawTermDenotes L.nodes a q.2) :
+    ∃ (clos' : List U32) (Δ : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + clos'.length))
+      (t' : Expr L.ζ L.ps.length (0 + clos'.length)) (T' : Expr L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length)),
+      clos' = ((pqs ++ qsI).map (·.1)).reverse ∧
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (fun _ => none) ((pqs.map (·.1)).reverse)
+        (varTele Γ) qsI clos' Δ (varTele (Γ ++ Δ)) ∧
+      (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi T' typ) ∧ (L.E[Γ] ⊢ T' ≡ B typ) := by
+  obtain ⟨c', R', T', hR', hc', hdT, hpT, hTB⟩ := family_tail_read (k := pqs.length) (by simp) hR hd hpt
+    (fun j hj => hlit j (by omega)) hEq hΓP
+  obtain ⟨R'', hR'', htyI⟩ := InstPis.literal hinst R ([] : List (U32 × RawTerm)) (by rw [List.map_nil, RawTerm.substBlock_nil]; exact hR)
+    (fun j hj => hlit j (by omega))
+  rw [hR'] at hR''
+  cases hR''
+  obtain ⟨clos', Δ, t', hclos', hbind, hok, hpi⟩ := piPeel_read hG hpeel pqs _ Γ c' R' T' rfl hpw hloc hΓ hTB.left
+    hc' (by simpa using htyI) hdT hpT (fun j hj => by
+      have h := hlit (pqs.length + j) (by omega)
+      rwa [rawPiPeel_add _ _ _ _ hR'] at h)
+  exact ⟨clos', Δ, t', T', hclos', hbind, hok, hpi, hTB⟩
+
+#print axioms indices_read
+
 end Layered.Check
