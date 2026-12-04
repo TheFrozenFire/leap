@@ -252,6 +252,33 @@ mod tests {
         i
     }
 
+    #[test]
+    fn checked_and_unchecked_literal_types() {
+        for canonical in [true, false] {
+            let mut i = input();
+            if !canonical {
+                // Keep the constructor's type available for checked inference.
+                let name = i.env.name("String.ofList");
+                let mut decl = i.env.get(name).unwrap().clone();
+                decl.kind = Kind::Opaque;
+                i.env.decls_mut().insert(name, Arc::new(decl));
+            }
+            let literal = i.t.node(Node::Str(Arc::new("λ".to_owned())));
+            let t = std::mem::replace(&mut i.t, Terms::new());
+            let mut ck = crate::check::Checker::new(
+                t, &i.env, &crate::synthetic::Context::LIVE, Default::default(), vec![],
+            );
+            let value = ck.en.eval_term(literal).unwrap();
+            assert!(ck.en.checked_type(value).is_ok());
+            if canonical {
+                assert!(ck.en.value_type(value).is_ok());
+            } else {
+                assert!(matches!(ck.en.value_type(value), Err(crate::nbe::Failure::Error(e))
+                    if e.to_string() == "string literal requires the canonical String package"));
+            }
+        }
+    }
+
     fn declines_signature(name: &str) {
         let mut i = input();
         let n = i.env.name(name);

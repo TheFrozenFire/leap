@@ -2993,17 +2993,16 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The type of a string literal: `String`, after checking (in checking
-    /// mode) that its constructor form has type `String`. Under the
-    /// supported schema every constructor form has that type: the schema
-    /// fixes the closed, safe signatures of `String.ofList`, `List.cons`,
-    /// `List.nil` at level 0, `Char.ofNat` and `Char`, and each character
-    /// is `Char.ofNat` of a Nat literal. Other environments check the
-    /// literal's own constructor form.
+    /// The canonical package gives every literal type `String`. With other
+    /// signatures, checking mode verifies the literal's constructor form.
     fn string_type(&mut self, s: V, check: bool) -> Result<V> {
+        let supported = self.string_expansion_supported();
+        if !supported && !check {
+            return Err("string literal requires the canonical String package".into());
+        }
         let string_name = self.view().known(self.known.string, "String")?;
         let string = self.named(string_name, &[]);
-        if !check || self.string_expansion_supported() {
+        if supported {
             return Ok(string);
         }
         let d = self.view().decl(string_name)?;
