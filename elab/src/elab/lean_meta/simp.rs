@@ -245,9 +245,20 @@ fn discr_added<'a, C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<'a, DiscrTree<lea
     let mut removed = false;
     phm_diff(old, new, &key_eq, &mut ch, &mut removed);
     for (_, t, ot) in ch {
+        let fast = trie::lazy::added_by(rt, ot, t)?;
+        if let Some(added) = &fast && !trie::lazy::check_mode(rt) {
+            out.extend(added.iter().copied());
+            continue;
+        }
         let t = trie::lazy::resolved(rt, t)?;
         let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?), None => None };
+        let from = out.len();
         trie_added(ot, t, out);
+        if let Some(added) = fast
+            && (added.len() != out.len() - from || added.iter().zip(&out[from..]).any(|(a, b)| !a.same(*b)))
+        {
+            return trap(format!("the lazy subtree diff found {} theorems where the built subtrees give {}", added.len(), out.len() - from));
+        }
     }
     Ok(())
 }
@@ -491,6 +502,26 @@ impl<C: Core> Elab<C> {
             cfg.arith = self.m.find(support).is_some();
         }
         Ok((cfg, user))
+    }
+
+    /// `norm_cast`'s configuration `stx` (its `optConfig`, with items) as Lean's `elabNormCastConfig` elaborates it on
+    /// `goals`: the simp configuration its passes run with (`NormCastConfig.toConfig`).
+    pub(in crate::elab) fn elab_norm_cast_config(&mut self, stx: &crate::syntax::Syntax, goals: &[u32]) -> crate::meta::R<SimpCfg> {
+        use crate::meta::Ex;
+        let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
+        let recover = self.tactic_recover;
+        let lctx = self.m.lctx();
+        let mut meta = super::Meta::enter(self).ok_or_else(|| Ex::error("norm_cast configuration requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
+            let stx = super::syntax::to_lean_owned(&mut rt.host, stx);
+            let goals = super::lean_goals(&mut rt.host, goals);
+            lean_rt::calls::elab_norm_cast_config(rt, spec, stx, goals, recover, lean_rt::typed::Erased)
+        });
+        drop(meta);
+        self.m.set_lctx(lctx);
+        let value = result?;
+        Ok(read_config(value.borrow()))
     }
 }
 

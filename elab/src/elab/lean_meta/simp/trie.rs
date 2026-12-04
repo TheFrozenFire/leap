@@ -261,6 +261,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg", find_key::<C>());
     rt.over_typed("Lean.Meta.DiscrTree.Key.lt", key_lt_prim::<C>());
     map::register(rt);
+    lazy::register(rt);
 }
 
 #[cfg(test)]

@@ -52,7 +52,7 @@ crate::prim! {
         drop(prev);
         let mut c = compactor.borrow().get().0.borrow_mut();
         // A closure is written with its function's name, which the reading process resolves (`read`).
-        let names: Vec<O> = if allow_closures != 0 { rt.fns.iter().map(|f| f.name).collect() } else { Vec::new() };
+        let names: Vec<O> = if allow_closures != 0 { rt.fns.iter().map(|f| f.name.raw()).collect() } else { Vec::new() };
         let mut name_of = |f: usize| names[f];
         let closures: Option<&mut dyn FnMut(usize) -> O> = if allow_closures != 0 { Some(&mut name_of) } else { None };
         let r = c.save(std::path::Path::new(&path), data.raw(), &mut |o| H::ext_value(rt, o).map_err(|crate::interp::Trap(t)| t), closures);

@@ -527,7 +527,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_llvm_verify_module", "Lean.LLVM.verifyModule", Opaque, llvm::unavailable_usize_usize_void__tobject()),
         t("lean_llvm_void_type_in_context", "Lean.LLVM.voidType", Opaque, llvm::unavailable_usize_void__usize()),
         t("lean_llvm_write_bitcode_to_file", "Lean.LLVM.writeBitcodeToFile", Opaque, llvm::unavailable_usize_usize_bobject_void__tagged()),
-        t("lean_name_eq", "Lean.Name.beq", Definition, sys::name_eq_raw()),
+        t("lean_name_eq", "Lean.Name.beq", Definition, sys::name_eq()),
         t("lean_closure_max_args", "Lean.closureMaxArgsFn", Opaque, sys::closure_max_args()),
         t("lean_display_cumulative_profiling_times", "Lean.displayCumulativeProfilingTimes", Opaque, sys::display_cumulative_profiling_times()),
         t("lean_get_githash", "Lean.getGithash", Opaque, sys::githash()),
