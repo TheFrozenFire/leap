@@ -630,6 +630,104 @@ theorem exprDenotes_weaken_mid {L : LogicalWorld} {n N k : Nat} {Γ : Metalean.C
 
 #print axioms exprDenotes_weaken_mid
 
+theorem ctxWF_append_left {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} :
+    ∀ {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, E[Γ ++ Δ] ⊢ ok → E[Γ] ⊢ ok
+  | _, .nil, h => h
+  | _, .snoc _ _, h => by
+    cases h with
+    | snoc h0 _ => exact ctxWF_append_left h0
+
+theorem teleWF_of_ok {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} :
+    ∀ {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, E[Γ ++ Δ] ⊢ ok → TeleWF E (fun _ => True) Γ Δ
+  | _, .nil, _ => .nil
+  | _, .snoc _ _, h => by
+    cases h with
+    | snoc h0 hA =>
+      obtain ⟨u, hu⟩ := hA
+      exact .snoc (teleWF_of_ok h0) ⟨u, trivial, hu⟩
+
+/-- **Weakening a binder list in the middle.** A binder list read over `Γ` extended by `Δpre`, its stacked locals
+`clos` read through `φP`, reads after inserting `X` between `Γ` and `Δpre` under any base map `φC` sending `φP`'s
+locals to the same variables: each binder's type becomes its renaming past `X`. -/
+theorem bindRaw_weaken_mid {L : LogicalWorld} {n N : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {X : Metalean.Ctx L.ζ L.ps.length n N} (hΓX : L.E[Γ ++ X] ⊢ ok)
+    {φP : U32 → Option (Var n)} {φC : U32 → Option (Var N)}
+    (hφ : ∀ fv v, φP fv = some v → φC fv = some ⟨v.val, by have := Tele.le X; omega⟩) :
+    ∀ (qs : List (U32 × RawTerm)) (clos clos' : List U32) (Δpre : Metalean.Ctx L.ζ L.ps.length n (n + clos.length))
+      (Δ : Metalean.Ctx L.ζ L.ps.length (n + clos.length) (n + clos'.length)) {m' : Nat}
+      (Ξ' : LocalTele L.ζ L.ps.length (n + clos'.length) m'),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φP clos (varTele (Γ ++ Δpre)) qs clos' Δ Ξ' →
+      L.E[(Γ ++ Δpre) ++ Δ] ⊢ ok → clos.Nodup →
+      (∀ q ∈ qs, q.2.maxBound = 0) → (∀ q ∈ qs, φC q.1 = none) →
+      ∃ Δ' : Metalean.Ctx L.ζ L.ps.length (N + clos.length) (N + clos'.length),
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φC clos
+          (varTele ((Γ ++ X) ++ Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+            Expr L.ζ L.ps.length N)) clos.length Δpre)) qs clos' Δ'
+          (varTele ((Γ ++ X) ++ Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+            Expr L.ζ L.ps.length N)) clos'.length (Δpre ++ Δ)))
+  | [], clos, clos', Δpre, Δ, _, Ξ', h, _, _, _, _ => by
+    cases h
+    exact ⟨.nil, .nil⟩
+  | (xi, rT) :: rest, clos, clos', Δpre, Δ, _, Ξ', h, hok, hnd, hmb, hfr => by
+    cases h with
+    | @cons _ _ _ _ _ _ ty A _ _ Δ_rest _ hxiFresh hxiNot hTyR hTyD hTyP hRest =>
+    have hassoc : (Γ ++ Δpre) ++ ((Tele.nil.snoc A) ++ Δ_rest) = ((Γ ++ Δpre).snoc A) ++ Δ_rest := by
+      rw [← Tele.append_assoc]; rfl
+    rw [hassoc] at hok
+    have hokA := ctxWF_append_left hok
+    have hokP : L.E[Γ ++ Δpre] ⊢ ok := ctxWF_append_left (Δ := Tele.nil.snoc A) hokA
+    obtain ⟨u, hAu⟩ : ∃ u, L.E[Γ ++ Δpre] ⊢ A : .sort u := by cases hokA with | snoc _ hA => exact hA
+    have hφ' : ∀ fv v, extendFreeStack φP clos fv = some v →
+        extendFreeStack φC clos fv = some (midRen (Tele.le X) clos.length v) := by
+      intro fv v hv
+      by_cases hm : fv ∈ clos
+      · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm
+        rw [extendFreeStack_getElem φP clos hnd j hj] at hv
+        cases hv
+        rw [extendFreeStack_getElem φC clos hnd j hj]
+        unfold midRen
+        split
+        · rename_i h; simp at h; omega
+        · congr 1; apply Fin.ext; simp; omega
+      · rw [extendFreeStack_not_mem φP clos fv hm] at hv
+        rw [extendFreeStack_not_mem φC clos fv hm]
+        cases hP : φP fv with
+        | none => rw [hP] at hv; cases hv
+        | some w =>
+          rw [hP] at hv
+          cases hv
+          rw [hφ fv w hP]
+          unfold midRen
+          simp
+    obtain ⟨hA', hpA'⟩ := exprDenotes_weaken_mid (X := X) (Δ := Δpre) hΓX (teleWF_of_ok hokP) hokP hTyD hTyP hTyR
+      (hmb _ List.mem_cons_self) ⟨_, hAu⟩ hφ'
+    have hσeq : A.subst (Subst.liftN (fun v : Var n => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+        Expr L.ζ L.ps.length N)) clos.length) = A.rename (midRen (Tele.le X) clos.length) := by
+      rw [← Expr.subst_vars]
+      congr 1
+      funext v
+      rw [subst_liftN_eq]
+      unfold midRen
+      split
+      · rfl
+      · congr 1; apply Fin.ext; simp only; omega
+    obtain ⟨Δ'r, hbindR⟩ := bindRaw_weaken_mid hΓX hφ rest (xi :: clos) clos' (Δpre.snoc A) Δ_rest Ξ' hRest hok
+      (List.nodup_cons.mpr ⟨hxiNot, hnd⟩) (fun q hq => hmb q (List.mem_cons_of_mem _ hq))
+      (fun q hq => hfr q (List.mem_cons_of_mem _ hq))
+    have hΞ : Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+        Expr L.ζ L.ps.length N)) (xi :: clos).length (Δpre.snoc A) =
+        (Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by have := Tele.le X; omega⟩ :
+          Expr L.ζ L.ps.length N)) clos.length Δpre).snoc (A.rename (midRen (Tele.le X) clos.length)) := by
+      rw [← hσeq]; rfl
+    rw [hΞ] at hbindR
+    have hΔeq : Δpre ++ ((Tele.nil.snoc A) ++ Δ_rest) = Δpre.snoc A ++ Δ_rest := by
+      rw [← Tele.append_assoc]; rfl
+    refine ⟨(Tele.nil.snoc (A.rename (midRen (Tele.le X) clos.length))) ++ Δ'r, ?_⟩
+    rw [hΔeq]
+    exact .cons (hfr _ List.mem_cons_self) hxiNot hTyR hA' hpA' hbindR
+
+#print axioms bindRaw_weaken_mid
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
