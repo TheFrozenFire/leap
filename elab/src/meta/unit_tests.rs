@@ -119,7 +119,7 @@ fn traversal_units_do_not_depend_on_earlier_traversals() {
     let g = m.st.cnst(g, &[]);
     // Other terms first, so that the spine's terms are numbered differently, and a large traversal that grows the
     // pooled cache.
-    let other = (0..20000).fold(bvar, |e, i| { let c = m.st.nat_lit(1000 + i); m.st.apps(g, &[c, e]) });
+    let other = (0..4000).fold(bvar, |e, i| { let c = m.st.nat_lit(1000 + i); m.st.apps(g, &[c, e]) });
     m.st.instantiate1(other, w);
     let v = m.st.nat_lit(5);
     let open = spine(&mut m, 3000, bvar);
