@@ -5,12 +5,15 @@ leap-rows.py's) against stock's rows of the same project (stock-rows.sh's, cache
 ~/code/leap-scratch/hb-stock/NAME/KEY, KEY stock_key.py's). Run in the nightly's tree, after its shards.
 
 Writes OUT/heartbeats/NAME.tsv per project, the joined rows (module, k, leap's line, stock's line, leap's and stock's
-heartbeats and ends), OUT/heartbeats/report.md, and OUT/heartbeats/pending.txt: the projects whose stock rows for their
+heartbeats and ends), OUT/heartbeats/report.md, OUT/heartbeats/summary.json (per project: commands joined, leap's
+and stock's total heartbeats over them, the rows leap is above stock in, the one-sided timeouts; and G3's counts), and
+OUT/heartbeats/pending.txt: the projects whose stock rows for their
 KEY are not made yet (NAME WORKSPACE TARGETS KEY), which the nightly starts stock-rows.sh for. The report lists, per
 project: the rows where leap counts more than stock and both ended `ok`, by excess; the one-sided timeouts; the rows one
 side has and the other lacks, per module; and the modules whose commands' lines differ between the sides (a parse
 divergence, not joined). G3: the rows whose heartbeats differ between the duper shard (the default lanes) and the
 heartbeat-lanes shard (the same build in one lane)."""
+import json
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -51,6 +54,7 @@ report = ['# Heartbeats: leap against stock, per command', '',
           'A report, not a gate (ideas/heartbeats.md, G2 and G3). Rows are keyed by module and command index; both sides '
           'count raw heartbeats.', '']
 pending = []
+summary = {'projects': {}, 'g3': None}
 (out / 'heartbeats').mkdir(exist_ok=True)
 for name, ws, targets in projects():
     leap_file = out / f'mathlib-{name}' / 'build' / 'heartbeats.tsv'
@@ -79,6 +83,10 @@ for name, ws, targets in projects():
     one_sided = [k_ for k_ in joined if (leap[k_][2] in TIMEOUTS) != (stock[k_][2] in TIMEOUTS)]
     leap_only = Counter(m for m, _ in leap.keys() - stock.keys() if m not in diverged)
     stock_only = Counter(m for m, _ in stock.keys() - leap.keys() if m not in diverged)
+    summary['projects'][name] = {
+        'commands': len(joined), 'leap': sum(leap[k_][1] for k_ in joined), 'stock': sum(stock[k_][1] for k_ in joined),
+        'over': len(over), 'oneSidedTimeouts': len(one_sided), 'diverged': len(diverged),
+        'leapOnly': sum(leap_only.values()), 'stockOnly': sum(stock_only.values())}
     report += [f'{len(joined)} commands joined in {len({m for m, _ in joined})} modules; leap above stock in {len(over)} '
                f'(both ok); {len(one_sided)} one-sided timeouts; {len(diverged)} modules with a parse divergence; '
                f'{sum(leap_only.values())} rows leap only, {sum(stock_only.values())} stock only.', '']
@@ -105,6 +113,7 @@ a, b = out / 'mathlib-duper/build/heartbeats.tsv', out / 'heartbeat-lanes/build/
 if a.is_file() and b.is_file():
     x, y = leap_rows(a), leap_rows(b)
     differ = sorted(k_ for k_ in x.keys() & y.keys() if x[k_][1] != y[k_][1])
+    summary['g3'] = {'project': 'duper', 'commands': len(x.keys() & y.keys()), 'differ': len(differ)}
     report += [f'{len(x.keys() & y.keys())} commands in both; {len(differ)} with different heartbeats; '
                f'{len(x.keys() ^ y.keys())} in one run only.', '']
     report += [f'- {m} k={i}: {x[(m, i)][1]} (default lanes), {y[(m, i)][1]} (one lane)' for m, i in differ[:50]]
@@ -113,4 +122,5 @@ else:
 report.append('')
 (out / 'heartbeats' / 'report.md').write_text('\n'.join(report))
 (out / 'heartbeats' / 'pending.txt').write_text(''.join(p + '\n' for p in pending))
+(out / 'heartbeats' / 'summary.json').write_text(json.dumps(summary, indent=1) + '\n')
 print('\n'.join(report[:3]))

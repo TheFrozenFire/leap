@@ -80,12 +80,24 @@ while read -r name workspace targets; do
   printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
   start "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
 done < bench/gate/nightly-lake.txt
+# The memory milestone: a cold build of all of Mathlib by this revision's measured build (bench/memory-milestone/run.sh,
+# on a whole xlarge), against stock's measured for the same Mathlib pin and toolchain (below).
+REMOTE_BUILD=measure start memory-milestone bench/memory-milestone/run.sh leap "$out/memory-milestone"
 # The heartbeat report's G3: duper's build again in one lane, whose rows must equal the default lanes'.
 start heartbeat-lanes env LEAP_COLD_LANES=1 bench/gate/shard-mathlib.sh "$out/heartbeat-lanes" bench/gate/nightly-duper.txt projects/Duper
 for pid in "${pids[@]}"; do wait "$pid" || true; done
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?
+# Stock's side of the memory milestone, measured once per Mathlib pin and toolchain on a pool xlarge (for the
+# dashboard; the next nightly's run compares with it).
+pin=$(git -C "$S/ml-check" rev-parse HEAD)
+milestone=$S/memory-milestone/stock/${pin:0:12}-$(sed 's/.*:v//' "$S/ml-check/lean-toolchain")
+if ! ls "$milestone"/*/result.json > /dev/null 2>&1 && ! systemctl --user is-active -q memory-milestone-stock; then
+  mkdir -p "$milestone"
+  systemd-run --user --unit=memory-milestone-stock --collect -E PATH="$PATH" -E HOME="$HOME" --working-directory="$HOME/code/leap" \
+    bash -c 'env -u REMOTE_VM REMOTE_TYPE=xlarge bench/remote/remote-run bench/memory-milestone/run.sh stock "$1/$(date -u +%m%d-%H%M)-stock" > "$1/job.log" 2>&1' _ "$milestone"
+fi
 # The heartbeat report (a report, not part of the verdict), and stock's rows for the projects that lack them for their
 # inputs, each made on a pool VM by a unit of its own from the main checkout, for the next nightly.
 python3 -B bench/heartbeats/report.py "$out" || echo "the heartbeat report failed" >&2
