@@ -1578,7 +1578,7 @@ fn a_restaged_replay_keeps_a_route_to_a_minted_copy() {
 /// lacks or leaving out one it has, and a registry whose module holds fewer declaration rows than the image owns to it.
 #[test]
 fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
-    use crate::flat::{BOOTSTRAP, DECL_INDEX, Data, Image};
+    use crate::flat::{BOOTSTRAP, DECL_INDEX, DECLS, Data, Image};
     use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
     let mut producer = input();
     let foundation_module = module(1, "Foundation", &[]);
@@ -1625,6 +1625,24 @@ fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
         let error = load(extra, &sections).err().expect("an index slot without a declaration");
         assert_eq!(error.to_string(), "kernel bootstrap image declaration index mismatch");
     }
+
+    let Data::Loaded(_, decls) = &image.sections[DECLS - 1] else { panic!("loaded declarations") };
+    let declaration_words = image.u32s(DECLS);
+    let names = [declaration_words[0] as usize, declaration_words[8] as usize];
+    let after_identities = registry.start + previous_magic.len() + 32 + 4 + sections.len() * (4 + 32 + 1);
+    let owner_start = after_identities.next_multiple_of(4) + 4;
+    let unsorted = file.backing(|bytes| {
+        for (start, width) in [(decls.start, 32), (owner_start, 8)] {
+            let (first, second) = bytes[start..start + 2 * width].split_at_mut(width);
+            first.swap_with_slice(second);
+        }
+        for (name, slot) in names.into_iter().zip([2u32, 1]) {
+            let offset = index.start + 4 * name;
+            bytes[offset..offset + 4].copy_from_slice(&slot.to_le_bytes());
+        }
+    });
+    let error = load(unsorted, &sections).err().expect("declarations out of name order");
+    assert_eq!(error.to_string(), "kernel bootstrap image declaration index mismatch");
 }
 
 /// A bootstrap image of `Foundation` and `Dependent` replayed, with its kernel ABI fingerprint zeroed (the header's word

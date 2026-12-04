@@ -130,14 +130,20 @@ pub(crate) fn decode_bootstrap_registry(
     let owners_range = owners_start..owners_start + owners_bytes.len();
     let mapped_owners: &[u32] = bytemuck::cast_slice(owners_bytes);
 
-    // Ownership and copy lookup use DECL_INDEX directly, including names with no registry row.
-    let declaration_records = image.u32s(DECLS).chunks_exact(8);
+    // DECLS is in name order for prefix extension, and DECL_INDEX is its exact reverse lookup.
+    let mut declaration_records = image.u32s(DECLS).chunks_exact(8).enumerate();
     for (name, &slot) in image.u32s(DECL_INDEX).iter().enumerate() {
-        if let Some(record) = slot.checked_sub(1) {
-            if declaration_records.clone().nth(record as usize).map(|row| row[0] as usize) != Some(name) {
-                return Err("kernel bootstrap image declaration index mismatch".into());
-            }
+        if slot == 0 {
+            continue;
         }
+        if !declaration_records.next().is_some_and(|(row, words)| {
+            slot as usize == row + 1 && words[0] as usize == name
+        }) {
+            return Err("kernel bootstrap image declaration index mismatch".into());
+        }
+    }
+    if declaration_records.next().is_some() {
+        return Err("kernel bootstrap image declaration index mismatch".into());
     }
 
     let mut seen = vec![0u64; decl_count.div_ceil(64)];
