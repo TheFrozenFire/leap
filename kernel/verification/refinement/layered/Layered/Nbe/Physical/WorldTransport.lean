@@ -254,8 +254,9 @@ theorem ValsStrOK.mono_world (hX : WorldExtends W W') (h : ValsStrOK W R) : Vals
     obtain ⟨s, hs⟩ := h v e hsv
     exact ⟨s, hX.node _ _ hs⟩
 
-theorem NativeOK.mono_world (hX : WorldExtends W W') (h : NativeOK W R) : NativeOK W' R :=
-  fun n yes hmem hy => hX.authorized n (h n yes hmem hy)
+theorem NativeOK.mono_world (hX : WorldExtends W W')
+    (href : ∀ n op, W'.natOp n = some op → W.natOp n = some op) (h : NativeOK W R) : NativeOK W' R :=
+  fun n yes hm hy op hop => hX.authorized n (h n yes hm hy op (href n op hop))
 
 theorem RulesOK.mono_world (hX : WorldExtends W W') (h : RulesOK W G R) : RulesOK W' G R :=
   fun n rhs l v hmem => by
@@ -299,11 +300,12 @@ theorem LocalInferOK.mono_world (hX : WorldExtends W W') (h : LocalInferOK W G �
     obtain ⟨root, e, σ, τ, h1, h2, h3, h4, h5, h6⟩ := h k v hk
     exact ⟨root, e, σ, τ, h1, h2, h3, h4, h5, h6.mono_world hX⟩
 
-theorem LocalsAndExtraOK.mono_world (hX : WorldExtends W W') (h : LocalsAndExtraOK W G Δ en) :
+theorem LocalsAndExtraOK.mono_world (hX : WorldExtends W W')
+    (href : ∀ n op, W'.natOp n = some op → W.natOp n = some op) (h : LocalsAndExtraOK W G Δ en) :
     LocalsAndExtraOK W' G Δ en :=
   { h with
     openLocals := h.openLocals.mono_world hX
-    native := h.native.mono_world hX
+    native := h.native.mono_world hX href
     rules := h.rules.mono_world hX
     valsStr := h.valsStr.mono_world hX
     localInfer := h.localInfer.mono_world hX
@@ -312,7 +314,8 @@ theorem LocalsAndExtraOK.mono_world (hX : WorldExtends W W') (h : LocalsAndExtra
     strSupported := fun hs W₀ hX₀ => h.strSupported hs W₀ (hX.trans hX₀) }
 
 /-- The engine invariant holds in every extension of its world that the engine still matches. -/
-theorem Inv.mono_world (hX : WorldExtends W W') (hw : WorldMatches W' en) (h : Inv W G Δ en) :
+theorem Inv.mono_world (hX : WorldExtends W W')
+    (href : ∀ n op, W'.natOp n = some op → W.natOp n = some op) (hw : WorldMatches W' en) (h : Inv W G Δ en) :
     Inv W' G Δ en :=
   { h with
     world := hw
@@ -321,7 +324,20 @@ theorem Inv.mono_world (hX : WorldExtends W W') (hw : WorldMatches W' en) (h : I
     closureOrigin := h.closureOrigin.mono_world hX
     localEval := h.localEval.mono_world hX
     trialEvals := h.trialEvals.mono_world hX
-    extra := h.extra.mono_world hX }
+    extra := h.extra.mono_world hX href }
+
+/-- Transport value storage along a world extension using authorization in the target world for the retained verdicts. -/
+theorem StoreInv.mono_world_of_native (hX : WorldExtends W W') {s : nbe.Store} {env : env.Environment}
+    (hn : NativeOK W' ⟨s, env⟩) (h : StoreInv W G s env) : StoreInv W' G s env :=
+  { h with
+    cache := h.cache.mono_world hX
+    valsClass := h.valsClass.mono_world hX
+    closureOrigin := h.closureOrigin.mono_world hX
+    native := hn
+    rules := h.rules.mono_world hX
+    valsStr := h.valsStr.mono_world hX
+    constInfer := h.constInfer.mono_world hX
+    signatures := h.signatures.mono_world hX }
 
 /-- The store invariant holds in every extension of its world. -/
 theorem StoreInv.mono_world (hX : WorldExtends W W') {s : nbe.Store} {env : env.Environment}

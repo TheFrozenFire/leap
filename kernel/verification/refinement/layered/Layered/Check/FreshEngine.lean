@@ -112,14 +112,14 @@ theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : InMemoryArenaWF vw1.env.names
 
 theorem nat_op_choose_eq {M F : nbe.Engine} {n : U32}
     (hgrow : ∀ s, nbe.View.name (engineView M) n = ok s → nbe.View.name (engineView F) n = ok s)
-    {op : nbe.NatOp} (h : (engineWorld M).natOp n = some op) : (engineWorld F).natOp n = some op := by
+    {op : native.Op} (h : (engineWorld M).natOp n = some op) : (engineWorld F).natOp n = some op := by
   classical
   simp only [engineWorld] at h ⊢
   split at h
   · rename_i hM
     cases h
     obtain ⟨s, hs, hop⟩ := hM.choose_spec
-    have hF : ∃ op s, nbe.View.name (engineView F) n = ok s ∧ nbe.nat_op s = ok (some op) :=
+    have hF : ∃ op s, nbe.View.name (engineView F) n = ok s ∧ native.Op.of s = ok (some op) :=
       ⟨_, s, hgrow s hs, hop⟩
     split
     · rename_i hF'

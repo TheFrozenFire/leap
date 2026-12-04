@@ -68,6 +68,30 @@ def PackageBaseVerdicts (inp : parse.Input) : Prop :=
       (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32) heads inp.base_verdicts.1 = ok true →
     VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.base_verdicts.2
 
+/-- Header construction interns universe levels and preserves the inputs to package recording. -/
+theorem package_verdicts_at_header {input header : parse.Input} {kn : nbe.Known}
+    (shape : header = { input with t := header.t }) (scope : header.t.scope = input.t.scope)
+    (levels : ArenaExtends input.t.u.levels header.t.u.levels)
+    (res : KnownResolutions input.env synthetic.Context.LIVE kn) (closed : DeclsClosed input.t input.env)
+    (checks : VerdictsOK input.t input.env synthetic.Context.LIVE input.checks.native)
+    (base : PackageBaseVerdicts input) :
+    KnownResolutions header.env synthetic.Context.LIVE kn ∧ DeclsClosed header.t header.env ∧
+    VerdictsOK header.t header.env synthetic.Context.LIVE header.checks.native ∧ PackageBaseVerdicts header := by
+  have envEq : header.env = input.env := by rw [shape]
+  have checkEq : header.checks = input.checks := by rw [shape]
+  have baseEq : header.base_verdicts = input.base_verdicts := by rw [shape]
+  have grow (vs : NativeVerdicts) (hv : VerdictsOK input.t input.env synthetic.Context.LIVE vs) :
+      VerdictsOK header.t input.env synthetic.Context.LIVE vs :=
+    hv.grow (by rw [scope]; exact .refl _) levels (.refl _) (.refl _) (fun _ _ _ p => p)
+      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
+  refine ⟨envEq ▸ res, envEq ▸ closed.of_cells (by rw [scope]), ?_, ?_⟩
+  · rw [checkEq, envEq]
+    exact grow _ checks
+  · intro heads hheads hmatch
+    rw [baseEq] at hmatch ⊢
+    rw [envEq]
+    exact grow _ (base heads (by simpa only [parse.Input.live_heads, envEq] using hheads) hmatch)
+
 /-- Recording can update the native map and the term store. All other fields, including the package key, are kept. -/
 theorem record_check_verdicts_shape {inp out : parse.Input}
     (h : parse.Input.record_check_verdicts inp = ok out) :
@@ -133,6 +157,46 @@ theorem record_check_verdicts_frame (vf : VerifierFrame) {inp out : parse.Input}
     subst out
     refine ⟨?_, record_frame_verdicts vf hs hl hi he hk hr hc hv hrec⟩
     rw [hshape]
+
+/-- Every live engine over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
+which the store `s` satisfies the store invariant in the engine's world. -/
+def StoreInvAt (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe.Store) : Prop :=
+  ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = synthetic.Context.LIVE → en.known = kn →
+    ∃ G, StoreInv (engineWorld en) G s ev
+
+/-- The recorded package keeps the value store and installs a map justified in the live checker world. -/
+theorem StoreInvAt.recorded {inp recorded : parse.Input} {kn : nbe.Known}
+    (h : StoreInvAt inp.t inp.env kn inp.checks)
+    (shape : recorded = { inp with t := recorded.t, checks := { inp.checks with native := recorded.checks.native } })
+    (hn : arenaCell recorded.t.scope.nodes = arenaCell inp.t.scope.nodes)
+    (hl : arenaCell recorded.t.u.levels = arenaCell inp.t.u.levels)
+    (hv : VerdictsOK recorded.t inp.env synthetic.Context.LIVE recorded.checks.native) :
+    StoreInvAt recorded.t inp.env kn recorded.checks := by
+  intro en ht he hc hk
+  let src := { en with t := inp.t }
+  obtain ⟨G, hs⟩ := h src rfl he hc hk
+  have hn' : arenaCell en.t.scope.nodes = arenaCell inp.t.scope.nodes := ht ▸ hn
+  have hl' : arenaCell en.t.u.levels = arenaCell inp.t.u.levels := ht ▸ hl
+  have hw : engineWorld en = engineWorld src := by
+    have hm : ∀ n, NativeMatch en.t en.env en.context n ↔ NativeMatch inp.t en.env en.context n :=
+      fun _ => ⟨NativeMatch.of_equal_cells hn'.symm hl'.symm, NativeMatch.of_equal_cells hn' hl'⟩
+    classical
+    let levelAt (cells : Nat → Option level_ast.Univ) (l : U32) :=
+      if h : ∃ u, Layered.Nbe.LvlEval cells l u then some h.choose else none
+    have sameLevels := congrArg levelAt hl'
+    unfold engineWorld
+    congr 1
+    · funext e; exact congrFun hn' e.val
+    · funext l; exact congrFun hl' l.val
+    · funext n; simp only [src, hm, engineView, nbe.View.name]
+  rw [← hw] at hs
+  have guard : NativeOK (engineWorld en) ⟨recorded.checks, inp.env⟩ :=
+    VerdictsOK.nativeOK_for (by rw [ht, he, hc]; exact hv)
+  have heq := congrArg parse.Input.checks shape
+  change recorded.checks = { inp.checks with native := recorded.checks.native } at heq
+  rw [heq] at guard ⊢
+  exact ⟨G, hs.transport (hnat := guard) (by cases hs.clearable; constructor <;> assumption)
+    (fun _ _ p => p) rfl rfl (fun _ _ p => p) hs.cache.scopes hs.scopesValid hs.scopesBound hs.lastScopeValid⟩
 
 /-- Finishing a package clears value storage while preserving the map, its key,
 and its live receipts. -/

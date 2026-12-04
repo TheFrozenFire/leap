@@ -27,7 +27,7 @@ private theorem env_at_cells {t t' : term.Terms} {ev ctx rows}
     rhsClosed := by simpa only [TermClosed, hn] using he.rhsClosed
     resLevel := by simpa only [hl] using he.resLevel }
 
-private theorem receipt_at_cells {t t' : term.Terms} {ev ctx n}
+theorem NativeMatch.of_equal_cells {t t' : term.Terms} {ev ctx n}
     (hn : arenaCell t'.scope.nodes = arenaCell t.scope.nodes)
     (hl : arenaCell t'.u.levels = arenaCell t.u.levels)
     (h : NativeMatch t ev ctx n) : NativeMatch t' ev ctx n :=
@@ -185,9 +185,9 @@ private theorem verifier_receipts (vf : VerifierFrame) {ev ctx kn}
           obtain ⟨i', _, h⟩ := bind_eq_ok h
           obtain ⟨hs1, hl1, hi1, he1, hc1, hn, hlev⟩ :=
             authorization_cells vf hs hl hi he hk hr hc hv (returned_of_le (authBelow _ _ _) ha)
-          have hv1 : VerdictsOK t1 ev ctx vs1 := fun m hm => receipt_at_cells hn hlev (hvs m hm)
+          have hv1 : VerdictsOK t1 ev ctx vs1 := fun m hm => NativeMatch.of_equal_cells hn hlev (hvs m hm)
           have hnext := loopIH _ _ _ _ _ _ _ _ h hs1 hl1 hi1 he1 hc1 hv1
-          exact fun m hm => receipt_at_cells hn.symm hlev.symm (hnext m hm)
+          exact fun m hm => NativeMatch.of_equal_cells hn.symm hlev.symm (hnext m hm)
         | false => cases Result.ok_injective h; exact hvs
     · obtain ⟨known, _, h⟩ := bind_eq_ok h
       split at h <;> try (cases Result.ok_injective h; exact hv)
@@ -215,7 +215,7 @@ theorem authorized_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs n b t' vs'
     VerdictsOK t' ev ctx vs' ∧ (b = true → NativeMatch t' ev ctx n) := by
   obtain ⟨cache, root⟩ := (verifier_receipts vf rows hk hr).1 t vs n b t' vs' (by delta native.authorized at ha; exact ha) hs hl hi he hc hv
   obtain ⟨_, _, _, _, _, hn, hlev⟩ := authorization_cells vf hs hl hi he hk hr hc hv ha
-  exact ⟨fun m hm => receipt_at_cells hn hlev (cache m hm), fun yes => receipt_at_cells hn hlev (root yes)⟩
+  exact ⟨fun m hm => NativeMatch.of_equal_cells hn hlev (cache m hm), fun yes => NativeMatch.of_equal_cells hn hlev (root yes)⟩
 
 /-- Recording the recognized operations preserves provenance across each authorization
 and each absent or undeclared operation. -/

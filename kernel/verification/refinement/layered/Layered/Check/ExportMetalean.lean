@@ -339,6 +339,9 @@ theorem inductive_add_export_metalean_sound
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
+    (vf : VerifierFrame) (hresI : KnownResolutions input.env synthetic.Context.LIVE kn)
+    (hclosed : DeclsClosed input.t input.env) (hvi : VerdictsOK input.t input.env synthetic.Context.LIVE input.checks.native)
+    (hbase : PackageBaseVerdicts input)
     (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
     (hT : IngestTablesOK input) (hV : VisibleOK input)
     (hdcI : DepClosed input) (h : inductive.add input v = Result.ok (.Ok (), out))
@@ -348,10 +351,13 @@ theorem inductive_add_export_metalean_sound
     (hL₀nd : L₀.nodes = arenaCell input.t.scope.nodes)
     (hL₀src : L₀.srcLevels = arenaCell input.t.u.levels) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
-      (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 input3 : parse.Input)
+      (header : inductive.BlockHeader) (recs : alloc.vec.Vec inductive.Rec) (input1 recorded input3 : parse.Input)
       (recnames : alloc.vec.Vec U32) (i0 : inductive.Ind),
       inductive.check_block input1 inds ctors header (.Export recs) = Result.ok (.Ok (), out) ∧
       header.names.val = inds.val.map (·.d.name) ∧ input1 = { input with t := input1.t } ∧
+      parse.Input.record_check_verdicts input1 = Result.ok recorded ∧
+      recorded = { input1 with t := recorded.t, checks := { input1.checks with native := recorded.checks.native } } ∧
+      VerdictsOK recorded.t input1.env synthetic.Context.LIVE recorded.checks.native ∧
       inds.val[0]? = some i0 ∧ (∀ r ∈ recs.val, r.d.«partial» = false ∧ r.d.params.val.Nodup) ∧
       (blockNames inds.val ctors.val recs.val).Nodup ∧
       (∀ i ∈ inds.val, TermClosed input.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input.t c.d.ty) ∧
@@ -361,8 +367,9 @@ theorem inductive_add_export_metalean_sound
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np) ∧
-      input3.t = input1.t ∧ input3.checks = input1.checks ∧
-      (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
+      input3.t = recorded.t ∧ input3.checks = recorded.checks ∧
+      VerdictsOK recorded.t input3.env synthetic.Context.LIVE recorded.checks.native ∧
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       ((∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
       (∀ r ∈ recs.val, r.d.unsafe_ = false) →
@@ -749,11 +756,11 @@ theorem inductive_add_export_metalean_sound
                         ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁,
                             L₁.drop (· ∈ omittedNames decls.val recs.val) (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val))⟩,
                           Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre))))) := by
-  obtain ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd, hNodup, hcI, hcC,
-    hcR, hrnNodup, hrnFresh, hIndU, hCtorU, ht3, hck3, hrrn, hSafe⟩ :=
-    inductive_add_export_generate_inner nativeAuthorizedFrame hNP hRA hbv authorizedMono hccr hNR hokI hlwI hinstI hEI hKI hstI hntI hT hV hdcI h
-  refine ⟨inds, ctors, header, recs, input1, input3, recnames, i0, hcb, hnames, hinp1, hi0, hrnd, hNodup, hcI, hcC,
-    hcR, hrnNodup, hrnFresh, hIndU, hCtorU, ht3, hck3, hrrn, fun hsI hsC hsR => ?_⟩
+  obtain ⟨inds, ctors, header, recs, input1, recorded, input3, recnames, i0, hcb, hnames, hinp1, hr, hshape, hvR, hi0, hrnd, hNodup, hcI, hcC,
+    hcR, hrnNodup, hrnFresh, hIndU, hCtorU, ht3, hck3, hv3, hrrn, hSafe⟩ :=
+    inductive_add_export_generate_inner nativeAuthorizedFrame hNP hRA hbv authorizedMono hccr hNR hokI hlwI hinstI hEI hKI vf hresI hclosed hvi hbase hstI hntI hT hV hdcI h
+  refine ⟨inds, ctors, header, recs, input1, recorded, input3, recnames, i0, hcb, hnames, hinp1, hr, hshape, hvR, hi0, hrnd, hNodup, hcI, hcC,
+    hcR, hrnNodup, hrnFresh, hIndU, hCtorU, ht3, hck3, hv3, hrrn, fun hsI hsC hsR => ?_⟩
   obtain ⟨nst1, hNstProv, hNN⟩ := hSafe hsI hsC hsR
   refine ⟨nst1, hNstProv, fun hnstNil => ?_⟩
   obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, hnest0, hgn, hNstProv2, hgen, hEnv2, hxN12,
@@ -785,10 +792,12 @@ theorem inductive_add_export_metalean_sound
       rw [hinp5]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     have h4 : InputOuterEq out4 input3 := by
       rw [hfr4]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have h6 : InputOuterEq recorded input1 := by
+      rw [hshape]; exact InputOuterEq.refl _
     have h7 : InputOuterEq input1 input := by
       rw [hinp1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact (validate_all_outer_eq hval').trans ((install_inductive_metadata_outer_eq hmeta').trans (h3.trans
-      (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans h7)))))
+      (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans (h6.trans h7))))))
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
     hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows hOldResolve hBuiltin hResolveSafe hResolvesFoot

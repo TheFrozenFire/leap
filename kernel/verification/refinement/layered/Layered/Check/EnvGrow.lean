@@ -58,7 +58,7 @@ theorem StoreInv.env_grow {W : World} {G : Ghost} {s : nbe.Store} {ev ev' : env.
     (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
     (hsub : ∀ n d, rows n = some d → rows' n = some d) : StoreInv W G s ev' :=
   h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
-    h.lastScopeValid (hheadsEnv := fun hh => HeadsTableOK.env_grow hh hE hE' hsub)
+    h.lastScopeValid (hnat := h.native) (hheadsEnv := fun hh => HeadsTableOK.env_grow hh hE hE' hsub)
 
 /-! ### Environments with the same declarations -/
 
@@ -101,7 +101,7 @@ theorem StoreInv.env_congr {W : World} {G : Ghost} {s : nbe.Store} {ev ev' : env
     (h : StoreInv W G s ev) (hc : ev'.checking_cache = ev.checking_cache) (hd : ev'.decls = ev.decls) :
     StoreInv W G s ev' :=
   h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
-    h.lastScopeValid (hheadsEnv := fun hh k v n ls hpack hhas => by
+    h.lastScopeValid (hnat := h.native) (hheadsEnv := fun hh k v n ls hpack hhas => by
       obtain ⟨c, hslot, hcls, hcont⟩ := hh k v n ls hpack hhas
       refine ⟨c, hslot, fun vw hvw => ?_, by rw [contains_decl_congr hc hd]; exact hcont⟩
       rw [view_class_congr (vw := { vw with env := ev }) (by rw [hvw]; exact hc) (by rw [hvw]; exact hd)]

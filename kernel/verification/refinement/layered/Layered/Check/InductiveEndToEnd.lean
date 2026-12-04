@@ -1958,7 +1958,7 @@ theorem inductive_generate_inner_of_front
     (Tail : parse.Input → alloc.vec.Vec env.Decl → Bool → Bool → U32 → alloc.vec.Vec U32 → List env.Decl →
       check.Checker → alloc.vec.Vec U32 → Prop)
     (hnames : header.names.val = inds.val.map (·.d.name))
-    (hinp1 : input1 = { input with t := input1.t })
+    (hEqNm : input1.env.names = input.env.names)
     (hxN1 : ArenaExtends input.t.scope.nodes input1.t.scope.nodes)
     (hxL1 : ArenaExtends input.t.u.levels input1.t.u.levels)
     (hok1 : StoreOK input1.t.u.levels input1.t.scope) (hlw1 : LevelArenaWF input1.t.u.levels)
@@ -2164,7 +2164,6 @@ theorem inductive_generate_inner_of_front
   have hxL12 : ArenaExtends input.t.u.levels inp2.t.u.levels := hxL1.trans hxL2
   have hxNm12 : ArenaExtends input.env.names inp2.env.names := by
     rw [hEnv2]
-    have hEqNm : input1.env.names = input.env.names := by rw [hinp1]
     rwa [hEqNm] at hxNm3
   refine ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils,
     hnest0, hgn, ⟨nst, inp1', hNstNew, hNstRc⟩, hgen, hEnv2, hxN12, hxL12, hxNm12, hok2, hlw2, hinst2, hE2, hK2, hst2', hnt2,
@@ -2624,7 +2623,7 @@ theorem inductive_add_typed_generate_inner
                       ∃ d, rowsFinal n = some d ∧
                         ∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
                           d.unsafe_ = false ∧ d.«partial» = false)))
-    hnames hinp1 hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hrecR
+    hnames (by rw [hinp1]) hxN1 hxL1 hok1 hlw1 hinst1 hnt1 hi0 hrecLen ht3 hck3 hxNm3 hE3 hK3 hst3 hgn hnt3 hrecR
     hfs hcfs
     (fun ds ck5 names hok4 hlw4 hinst4 hresLt hxN4 hxL4 hxN54 hxL54 hxNm4 hnt4 hKn4 hst4 hds1 hDeclRec _ hfr4 _ _ hindF4 hE4
       hnest0 => by
