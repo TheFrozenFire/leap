@@ -2373,7 +2373,7 @@ impl<C: Core> Meta<C> {
                 ex => Err(ex),
             }
         };
-        let out = goals_of(&mut rt.host, gs.field(0).raw()).map_err(tr)?;
+        let out = gs.field(0).downcast().map_err(Trap).and_then(|goals| goals_of(&mut rt.host, goals)).map_err(tr)?;
         if rt.trace_frames {
             let e = rt.elab();
             let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
@@ -2468,17 +2468,11 @@ pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> Obj<lean_rt::v
 }
 
 /// A Lean `List MVarId` (borrowed) as native goals.
-pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Goals> {
-    let mut v = Vec::new();
-    while !is_scalar(l) {
-        let n = unsafe { ctor_get(l, 0) };
-        match h.hs.mvar_bindings().get(&NameKey(n)) {
-            Some(&m) => v.push(m),
-            None => return lean_rt::interp::trap(format!("unknown goal {}", name_string(n))),
-        }
-        l = unsafe { ctor_get(l, 1) };
-    }
-    Ok(v)
+pub fn goals_of<C: Core>(h: &mut MetaHost<C>, goals: Ref<'_, lean_rt::view::List<lean_rt::views::MVarId>>) -> lean_rt::interp::R<Goals> {
+    goals.iter().map(|n| match h.hs.mvar_bindings().get(&NameKey(n.raw())) {
+        Some(&m) => Ok(m),
+        None => lean_rt::interp::trap(format!("unknown goal {}", n.to_string())),
+    }).collect()
 }
 
 /// Elaborate the following declarations as declarations of a module, as `Meta::enter_module` does on the engine's

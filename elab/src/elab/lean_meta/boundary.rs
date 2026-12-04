@@ -511,35 +511,34 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
 pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
-    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u32::MAX);
-    unsafe {
-        crate::core::RecursionDepth {
-            current: nat(ctor_get(ctx, 1)), // Core.Context.currRecDepth
-            limit: Some(nat(ctor_get(ctor_get(ctx, 0), 3))), // Core.Context.Cold.maxRecDepth
-        }
-    }
+    let ctx = lent_core_context(ctx);
+    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u32::MAX);
+    crate::core::RecursionDepth { current: nat(ctx.curr_rec_depth()), limit: Some(nat(ctx.to_cold().max_rec_depth())) }
+}
+
+/// The `Core.Context` `ctx` a Lean call lends.
+fn lent_core_context<'a>(ctx: O) -> Ref<'a, lean::CoreContext> {
+    // SAFETY: a `Core.Context` Lean code passed, alive for the call.
+    unsafe { Ref::from_raw(ctx).cast() }
 }
 
 /// The heartbeat budget of a Lean call (`Core.Context.Cold.initHeartbeats` and `maxHeartbeats`), which
 /// `withCurrHeartbeats` restarts, as [`crate::core::Core::replace_core_budget`] takes it.
 pub(super) fn core_heartbeat_budget(ctx: O) -> (u64, u64) {
-    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u64::MAX);
-    unsafe { (nat(ctor_get(ctor_get(ctx, 0), 6)), nat(ctor_get(ctor_get(ctx, 0), 7))) }
+    let cold = lent_core_context(ctx).to_cold();
+    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u64::MAX);
+    (nat(cold.init_heartbeats()), nat(cold.max_heartbeats()))
 }
 
 /// Continue in an existing Core reader at the native caller's current recursion depth.
 pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
-    let depth = bx(depth as usize);
-    unsafe {
-        if ctor_get(ctx, 1) == depth {
-            inc(ctx);
-            return ctx;
-        }
-        let ctx = copy_ctor(ctx);
-        dec(ctor_get(ctx, 1));
-        ctor_set(ctx, 1, depth);
-        ctx
+    let ctx = lent_core_context(ctx);
+    if ctx.curr_rec_depth().small() == Some(depth as usize) {
+        return ctx.to_owned().into_raw();
     }
+    let mut ctx = ctx.to_owned().into_mut();
+    ctx.set_curr_rec_depth(Obj::<Nat>::small(depth as usize));
+    ctx.into_obj().into_raw()
 }
 
 /// Lean code's unfolding predicate `p` (`Config → ConstantInfo → CoreM Bool`) on the definition `n` with `cfg`, in
@@ -1728,7 +1727,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     let old = t.enter(rt)?;
     let stx = entered_try!(rt, old, super::syntax::of_lean(&mut rt.host, stx.erase()));
     // `Tactic.State` has one field, so its reference holds the goal list itself.
-    let mut goals = entered_try!(rt, old, super::goals_of(&mut rt.host, goals_ref.get_owned().borrow().raw()));
+    let mut goals = entered_try!(rt, old, super::goals_of(&mut rt.host, goals_ref.get_owned().borrow()));
     let trees0 = info_mark(rt);
     let realized0 = realization_marks(rt);
     // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
@@ -1753,7 +1752,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
     leave(rt, old, &roots)?;
-    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_realizations(rt, realized0, t.m.csref);
     hand_info_trees(rt, trees0, t.m)?;
     let gl = super::lean_goals(&mut rt.host, &goals);
     drop(goals_ref.swap(rt, gl)?);
@@ -1813,7 +1812,8 @@ fn realization_marks<C: Core>(rt: &mut Rt<H<C>>) -> (usize, usize) {
 /// The constants the native elaborator realized since `marks` (a reserved name it resolved, say) and the memoized
 /// realizations it replayed, in the Lean caller's environment (its `Core.State` in `core_ref`), as Lean's
 /// `realizeConst` adds them there.
-fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: O) {
+fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: Ref<'_, StRef<lean::CoreState>>) {
+    let core_ref = core_ref.raw();
     let e = rt.elab();
     let added: Vec<crate::name::Name> = e.effects.consts[consts.min(e.effects.consts.len())..].iter().map(|c| c.name).collect();
     let replays: Vec<crate::name::Name> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
@@ -2468,7 +2468,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     leave(rt, old, &roots)?;
     hand_info_trees(rt, trees0, t.m)?;
-    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_realizations(rt, realized0, t.m.csref);
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     if !let_recs.is_empty() {
         let registered = hand_let_recs(rt, let_recs, t)?;
@@ -2547,7 +2547,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     let r = entered_try!(rt, old, r);
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, t.m)?;
-    hand_realizations(rt, realized0, t.m.csref.raw());
+    hand_realizations(rt, realized0, t.m.csref);
     hand_mvar_errors(rt, &errors0, t.tsref)?;
     match r {
         Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
