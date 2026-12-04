@@ -343,7 +343,7 @@ fn kind(code: i32) -> Kind {
 
 /// libuv's message for error `code`.
 pub fn uv_strerror(code: i32) -> String {
-    unsafe { CStr::from_ptr(super::uv::ffi::uv_strerror(code)) }.to_string_lossy().into_owned()
+    super::uv::ffi::strerror(code)
 }
 
 /// `lean_crt_to_uv_err`: the libuv error for `errno` value `e`, approximated where libuv has none.
@@ -368,7 +368,7 @@ fn crt_to_uv(e: i32) -> i32 {
 
 /// `decode_uv_error_impl`: the `IO.Error` of libuv error `code`, with `posix` as its OS code and `file` as its file
 /// name where the constructor has one.
-pub fn uv_error(code: i32, posix: i32, file: Option<Ref>) -> O {
+pub fn uv_error(code: i32, posix: i32, file: Option<Ref>) -> Obj {
     let k = kind(code);
     let details = Obj::string(&uv_strerror(code));
     let name = file.map(Ref::to_owned);
@@ -382,12 +382,12 @@ pub fn uv_error(code: i32, posix: i32, file: Option<Ref>) -> O {
     };
     let n = if matches!(k, Kind::AlreadyExists | Kind::InvalidArgument | Kind::PermissionDenied | Kind::ResourceExhausted | Kind::InappropriateType | Kind::NoSuchThing | Kind::Interrupted | Kind::NoFileOrDirectory) { 2 } else { 1 };
     e.set_scalar_field(n, 0, posix as u32);
-    e.into_raw()
+    e
 }
 
 /// `decode_io_error`: the `IO.Error` of `errno` value `e`.
 pub fn io_error(e: i32, file: Option<Ref>) -> O {
-    uv_error(crt_to_uv(e), e, file)
+    uv_error(crt_to_uv(e), e, file).into_raw()
 }
 
 pub(crate) fn some(v: O) -> O {
@@ -473,7 +473,7 @@ fn uv_status(r: std::io::Result<()>, file: Option<Ref>) -> R<Obj> {
         Ok(()) => unit(),
         Err(e) => {
             let e = os_code(&e);
-            fail(uv_error(-e, e, file))
+            fail(uv_error(-e, e, file).into_raw())
         }
     }
 }
@@ -809,7 +809,7 @@ fn metadata_of(path: Ref, follow: bool) -> R<Obj> {
         Ok(st) => st,
         Err(e) => {
             let e = os_code(&e);
-            return fail(uv_error(-e, e, Some(path)));
+            return fail(uv_error(-e, e, Some(path)).into_raw());
         }
     };
     let t = st.file_type();
@@ -886,7 +886,7 @@ crate::prim! {
         let t = unsafe { CString::from_raw(t) };
         if fd < 0 {
             let e = errno();
-            return fail(uv_error(-e, e, None));
+            return fail(uv_error(-e, e, None).into_raw());
         }
         let stream = FileStream::of_fd(fd, c"r+");
         unsafe {
@@ -905,7 +905,7 @@ crate::prim! {
         let t = unsafe { CString::from_raw(t) };
         if r.is_null() {
             let e = errno();
-            return fail(uv_error(-e, e, None));
+            return fail(uv_error(-e, e, None).into_raw());
         }
         ok(mk_string_from_bytes(t.as_bytes()))
     }

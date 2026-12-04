@@ -3107,25 +3107,23 @@ mod tests {
 
     #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
-        use crate::prims::uv::{self, ffi::*};
+        use crate::prims::uv::{self, UvHandle, ffi::uv_handle_t};
         use std::sync::mpsc::{Sender, channel};
         use std::time::Duration;
 
         extern "C" fn signal(handle: *mut uv_handle_t) {
-            let sender = unsafe { Box::from_raw(uv_handle_get_data(handle).cast::<Sender<()>>()) };
+            let handle = UvHandle::of_callback(handle);
+            let sender = unsafe { Box::from_raw(handle.data().cast::<Sender<()>>()) };
             let _ = sender.send(());
-            uv::close(handle);
+            handle.close();
         }
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         let (sender, receiver) = channel::<()>();
-        let timer = uv::alloc_handle(UV_TIMER);
-        unsafe {
-            assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
-            uv_handle_set_data(timer, Box::into_raw(Box::new(sender)).cast());
-            assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
-        }
+        let timer = UvHandle::timer().unwrap();
+        timer.set_data(Box::into_raw(Box::new(sender)).cast());
+        assert_eq!(timer.timer_start(signal, 1, 0), 0);
         let result = crate::tasks::blocking(&mut rt, move || receiver.recv_timeout(Duration::from_secs(2)));
         while uv::run_once(&mut rt).unwrap() {}
         assert!(result.unwrap().is_ok());
@@ -3133,12 +3131,13 @@ mod tests {
 
     #[test]
     fn task_scheduler_can_block_in_a_synchronous_timer_continuation() {
-        use crate::prims::uv::{self, ffi::*};
+        use crate::prims::uv::{self, UvHandle, ffi::uv_handle_t};
         use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
 
         extern "C" fn signal(handle: *mut uv_handle_t) {
-            let promise: Obj<crate::tasks::Promise> = unsafe { Obj::from_raw(uv_handle_get_data(handle).cast()).cast() };
-            uv::close(handle);
+            let handle = UvHandle::of_callback(handle);
+            let promise: Obj<crate::tasks::Promise> = unsafe { Obj::from_raw(handle.data().cast()).cast() };
+            handle.close();
             uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow(), Obj::scalar(41)));
         }
 
@@ -3157,25 +3156,22 @@ mod tests {
         let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
         let closure = unsafe { alloc_closure(f as usize, 2, 0) };
         let task = (io_map_task().imp)(&mut rt, &[0, 0, closure as u64, source, bx(0) as u64, 1, 0]).unwrap();
-        let timer = uv::alloc_handle(UV_TIMER);
-        unsafe {
-            assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
-            uv_handle_set_data(timer, promise.cast());
-            assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
-        }
+        let timer = UvHandle::timer().unwrap();
+        timer.set_data(promise.cast());
+        assert_eq!(timer.timer_start(signal, 1, 0), 0);
         assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(42) as u64);
         while uv::run_once(&mut rt).unwrap() {}
     }
 
     #[test]
     fn task_scheduler_sleeps_from_the_current_time() {
-        use crate::prims::uv::{self, ffi::uv_update_time};
+        use crate::prims::uv;
         use std::time::{Duration, Instant};
 
         let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         // Leave the cached loop clock behind the current time before starting a new sleep.
-        unsafe { uv_update_time(uv::uv_loop()) };
+        uv::ffi::update_time();
         std::thread::sleep(Duration::from_millis(40));
         let start = Instant::now();
         crate::tasks::sleep(&mut rt, 25).unwrap();
