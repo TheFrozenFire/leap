@@ -460,6 +460,23 @@ impl<H: Host> crate::interp::Rt<H> {
         self.apply(f.into_raw(), &args).map(|o| result(o as u64))
     }
 
+    /// The IR of the function of generated signature `S` (never the host's replacement of it), on `args` as the
+    /// signature takes them, lending its [`Ref`]s and giving its [`Obj`]s: what a replacement stands in for. A trap when
+    /// the runtime has no such function or its declaration passes the parameters or result otherwise.
+    pub fn call_ir_sig<'a, S: Signature>(&mut self, args: S::Params<'a>) -> crate::interp::R<S::Result>
+    where
+        S::Params<'a>: Args,
+        S::Result: Param,
+    {
+        let Some(f) = self.find_str(S::NAME) else { return crate::interp::trap(format!("no function {}", S::NAME)) };
+        let Some(head) = self.fns[f as usize].head.as_ref() else { return crate::interp::trap(format!("{} has no declaration", S::NAME)) };
+        if let Err(e) = S::SIG.check(head) {
+            return crate::interp::trap(format!("{}: {e}", S::NAME));
+        }
+        let words = args.words();
+        self.call_ir(f, words.as_ref()).map(result)
+    }
+
     /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
     /// Lean's code.
     #[inline(always)]
