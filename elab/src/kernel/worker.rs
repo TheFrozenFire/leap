@@ -2310,6 +2310,7 @@ fn write_bootstrap_image_bounded(
             .map_err(|e| format!("{}: {e}", path.display()))
     };
     let mut remaining = sections[start..].iter().map(|(_, at)| at.len).sum::<u64>();
+    // The dependency cache writer lease owns this staging path until the image is published.
     let mut prefix = path.to_path_buf();
     prefix.as_mut_os_string().push(format!(".replay-{}", std::process::id()));
     loop {
