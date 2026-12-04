@@ -116,15 +116,6 @@ impl IndexMap {
     fn fresh(&self, n: u64) -> Option<()> {
         (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
     }
-    #[inline]
-    fn get_small(&self, n: u64) -> Option<u32> {
-        if let Ok(idx) = usize::try_from(n)
-            && let Some(&v) = self.dense.get(idx)
-        {
-            return Some(v);
-        }
-        self.sparse.get(&Index::Small(n)).copied()
-    }
 }
 impl FromIterator<(Index, u32)> for IndexMap {
     fn from_iter<T: IntoIterator<Item = (Index, u32)>>(values: T) -> Self {
@@ -253,6 +244,10 @@ pub struct Input {
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
     pub(crate) checks: Store,
+    /// The native verdicts of the operations of the frozen base this input was thawed from (`snapshot::thaw`), and
+    /// the result heads they were checked with: no rollback reaches below the base, so they hold for the input's
+    /// life, and every store it makes starts with them.
+    pub(crate) base_verdicts: ([Option<Name>; 5], rustc_hash::FxHashMap<Name, bool>),
     /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
     /// spelling installations, the current module and the module view's resolution generation.
     context: std::sync::Arc<crate::synthetic::Context>,
@@ -407,6 +402,7 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
+            base_verdicts: ([None; 5], rustc_hash::FxHashMap::default()),
             context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
             context_source: (0, None, 0),
             context_reset: true,
@@ -806,159 +802,6 @@ impl Input {
         };
         Some(len)
     }
-    /// Fast byte-level parser for expression/name lines with arbitrary (possibly
-    /// sparse) `u64` export indices, **valid only for the embedded
-    /// `nat_reference/*.ndjson` streams** loaded by `native::Reference::load`
-    /// (verified bit-for-bit against the pinned images by `nat_reference::image_tests`).
-    ///
-    /// Unlike the general reader, this helper skips `read_name_part` (reserved copy
-    /// component screening), skips `visible_constant` (module view remapping), and
-    /// appends compound nodes without structural deduplication. Do not call it on
-    /// untrusted exports or inputs with a module view, transaction, or declarations.
-    pub(crate) fn fast_native_reference_line(&mut self, rest: &[u8]) -> Option<usize> {
-        assert!(
-            self.views.is_empty()
-                && self.transaction.is_none()
-                && self.jobs.is_empty()
-                && self.count == 0,
-            "fast_native_reference_line is only valid for embedded native reference streams"
-        );
-        let mut c = Exact::new(rest);
-        let len = match rest.get(2)? {
-            b'a' => {
-                c.literal(b"{\"app\":{\"arg\":")?;
-                let a = self.exprs.get_small(c.natural()?)?;
-                c.literal(b",\"fn\":")?;
-                let f = self.exprs.get_small(c.natural()?)?;
-                c.literal(b"},\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_compound(Node::App(f, a));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'b' => {
-                c.literal(b"{\"bvar\":")?;
-                let bv = u32::try_from(c.natural()?).ok()?;
-                c.literal(b",\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_node(Node::Bound(bv));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'f' => {
-                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
-                c.binder_info()?;
-                let (d, b) = self.sparse_binder_fields(&mut c)?;
-                c.literal(b",\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_compound(Node::Pi(d, b));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'i' if rest.get(3) == Some(&b'e') => {
-                c.literal(b"{\"ie\":")?;
-                let id = c.natural()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                if c.literal(b",\"lam\":{\"binderInfo\":").is_some() {
-                    c.binder_info()?;
-                    let (d, b) = self.sparse_binder_fields(&mut c)?;
-                    c.literal(b"}")?;
-                    let len = c.line_end()?;
-                    let e = self.t.import_compound(Node::Lam(d, b));
-                    self.exprs.insert(Index::Small(id), e);
-                    len
-                } else if c.literal(b",\"sort\":").is_some() {
-                    let l = self.levels.get_small(c.natural()?)?;
-                    c.literal(b"}")?;
-                    let len = c.line_end()?;
-                    let e = self.t.import_node(Node::Sort(l));
-                    self.exprs.insert(Index::Small(id), e);
-                    len
-                } else {
-                    return None;
-                }
-            }
-            b'c' => {
-                c.literal(b"{\"const\":{\"name\":")?;
-                let n = self.names.get_small(c.natural()?)?;
-                c.literal(b",\"us\":[")?;
-                let mut us = Vec::new();
-                if c.literal(b"]").is_none() {
-                    loop {
-                        us.push(self.levels.get_small(c.natural()?)?);
-                        if c.literal(b"]").is_some() {
-                            break;
-                        }
-                        c.literal(b",")?;
-                    }
-                }
-                c.literal(b"},\"ie\":")?;
-                let id = c.natural()?;
-                c.literal(b"}")?;
-                let len = c.line_end()?;
-                if self.exprs.get_small(id).is_some() {
-                    return None;
-                }
-                let e = self.t.import_node(Node::Const(n, us.into()));
-                self.exprs.insert(Index::Small(id), e);
-                len
-            }
-            b'i' if rest.get(3) == Some(&b'n') => {
-                c.literal(b"{\"in\":")?;
-                let id = c.natural()?;
-                if self.names.get_small(id).is_some() {
-                    return None;
-                }
-                let (n, len) = if c.literal(b",\"str\":{\"pre\":").is_some() {
-                    let pre = self.names.get_small(c.natural()?)?;
-                    c.literal(b",\"str\":")?;
-                    let part = c.plain_string()?;
-                    c.literal(b"}}")?;
-                    let len = c.line_end()?;
-                    (self.env.str_name(pre, part), len)
-                } else {
-                    c.literal(b",\"num\":{\"i\":")?;
-                    let i = c.natural()?;
-                    c.literal(b",\"pre\":")?;
-                    let pre = self.names.get_small(c.natural()?)?;
-                    c.literal(b"}}")?;
-                    let len = c.line_end()?;
-                    (self.env.num_name(pre, BigUint::from(i)), len)
-                };
-                self.names.insert(Index::Small(id), n);
-                len
-            }
-            _ => return None,
-        };
-        Some(len)
-    }
-    fn sparse_binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
-        c.literal(b",\"body\":")?;
-        let b = self.exprs.get_small(c.natural()?)?;
-        c.literal(b",\"name\":")?;
-        self.names.get_small(c.natural()?)?;
-        c.literal(b",\"type\":")?;
-        let d = self.exprs.get_small(c.natural()?)?;
-        c.literal(b"}")?;
-        Some((d, b))
-    }
     /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
     /// body.
     fn binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
@@ -1146,7 +989,7 @@ impl Input {
         }
     }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
-        self.checks = Store::default();
+        self.checks.reset_keeping_verdicts();
         result?;
         self.count += 1;
         Ok(())
@@ -2007,7 +1850,7 @@ impl Input {
         self.t.freeze();
         let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
-        let store = self.stores.pop().unwrap_or_default();
+        let store = self.pooled_store();
         let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
         let state = RecheckState { terms, store, batch, seen, before, base };
         let found = match catch_worker(state, &mut progress, recheck_run) {
@@ -2028,16 +1871,60 @@ impl Input {
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
-    /// Release pooled workers' stores and trim decoded snapshot pages at a
-    /// quiescent module boundary. Declarations and handles survive.
+    /// Release the values of pooled workers' stores, keeping what they know of declarations by name (relevance
+    /// signatures and native verdicts), and trim decoded snapshot pages at a quiescent module boundary. Declarations
+    /// and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         self.transaction_ready()?;
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
-        self.stores = Vec::new();
+        let mut i = 0;
+        while i < self.stores.len() {
+            self.stores[i].release_values();
+            i += 1;
+        }
         pages::trim_decoded_pages(self);
         Ok(())
+    }
+    /// A pooled checking store, or a new one with the base's native verdicts.
+    fn pooled_store(&mut self) -> Store {
+        match self.stores.pop() {
+            Some(store) => store,
+            None => Store::with_verdicts(self.base_verdicts.0, self.base_verdicts.1.clone()),
+        }
+    }
+    /// The native verdicts the input knows for the result heads `heads`: the base's and its pooled stores'.
+    pub(crate) fn pooled_verdicts(&self, heads: [Option<Name>; 5]) -> rustc_hash::FxHashMap<Name, bool> {
+        let mut verdicts = rustc_hash::FxHashMap::default();
+        if self.base_verdicts.0 == heads {
+            verdicts = self.base_verdicts.1.clone();
+        }
+        let mut i = 0;
+        while i < self.stores.len() {
+            if self.stores[i].verdict_heads() == heads {
+                for (&n, &verdict) in self.stores[i].recorded_verdicts() {
+                    verdicts.insert(n, verdict);
+                }
+            }
+            i += 1;
+        }
+        verdicts
+    }
+    /// The result heads as the environment names them ([`crate::synthetic::Context::LIVE`]).
+    pub(crate) fn live_heads(&self) -> [Option<Name>; 5] {
+        let known = crate::nbe::Known::new(&self.env, &crate::synthetic::Context::LIVE);
+        [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false]
+    }
+    /// Record in the store of inductive and quotient checks the native verdict of every operation declared under its
+    /// spelling (`native::record`), starting from the base's when the environment resolves the result heads alike.
+    pub(crate) fn record_check_verdicts(&mut self) {
+        if self.live_heads() == self.base_verdicts.0 {
+            for (&n, &verdict) in &self.base_verdicts.1 {
+                self.checks.verdicts().entry(n).or_insert(verdict);
+            }
+        }
+        crate::native::record(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, self.checks.verdicts());
     }
     /// Finish all queued declaration checks, reporting the first failing
     /// declaration in submission order, then require every mutual definition
@@ -2162,7 +2049,7 @@ impl Input {
             let (terms, lease) = self.t.fork_leased();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
-            let store = self.stores.pop().unwrap_or_default();
+            let store = self.pooled_store();
             match checkers::run(work(worker_id, terms, store)) {
                 Ok(handle) => dispatched.push(Dispatched { handle, lease }),
                 Err(e) => {
@@ -2811,7 +2698,7 @@ fn check_job(
     #[cfg(test)]
     let before = store.generation();
     // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
-    let store = store.for_context(job.context.generation);
+    let store = store.for_context(&job.context);
     #[cfg(test)]
     tests::store_probe(env, job, before, &store);
     check_validated(t, env, store, job)
@@ -2995,7 +2882,7 @@ mod tests {
         let (mut input, a, d) = arithmetic_after_definition();
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
         let early = variant(queued(&input, d), Some(five));
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let at = input.t.constant(a, &[]);
         let later = axiom_named(&mut input, "later", at);
         let late = variant(&early, Some(five));
@@ -3023,7 +2910,7 @@ mod tests {
         use crate::env::Hints;
         let (mut input, _, d) = arithmetic_after_definition();
         let early = variant(queued(&input, d), queued(&input, d).value);
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let nat = input.env.name_map()["Nat"];
         let natt = input.t.constant(nat, &[]);
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
@@ -3047,13 +2934,13 @@ mod tests {
         assert_eq!(store.generation(), Some(late.context.generation));
     }
 
-    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store,
-    /// without the native authorisations a job of an earlier one recorded, which a job of the same generation keeps.
+    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store, which
+    /// keeps the native verdicts a job of an earlier one recorded, as the later context resolves the result heads alike.
     #[test]
     fn a_store_serves_one_context_generation() {
         use crate::declaration::{Declaration, Signature};
         let (mut input, a, _) = arithmetic_after_definition();
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
@@ -3081,13 +2968,14 @@ mod tests {
         assert!(other.context.generation > job.context.generation);
         let (_, warm, r) = check_job(base.fork(), &env, Store::default(), job);
         r.unwrap();
-        assert_eq!(warm.authorizations(), 1);
+        // `Nat.div`'s verdict and those of `Nat.sub` and `Nat.ble`, which its schemas build on.
+        assert_eq!(warm.authorizations(), 3);
         let (_, kept, r) = check_job(base.fork(), &env, warm, same);
         r.unwrap();
-        assert_eq!(kept.authorizations(), 1);
+        assert_eq!(kept.authorizations(), 3);
         let (_, fresh, r) = check_job(base.fork(), &env, kept, other);
         r.unwrap();
-        assert_eq!(fresh.authorizations(), 0);
+        assert_eq!(fresh.authorizations(), 3);
         assert_eq!(fresh.generation(), Some(other.context.generation));
         drop(base);
         input.t.retire(lease);
@@ -3489,14 +3377,15 @@ mod tests {
     /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
     /// and in the cold re-check. The worker walks `gens_x`, a theorem whose check records a native authorisation, to
     /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `eagerReduce`) and the one after at
-    /// `gens_y` (after `Char`), which records an authorisation too, and returns that store. The re-check of a later
-    /// batch, which `settle_batch` hands the last store a worker returned, checks `gens_d0` (after `String`) with it.
+    /// `gens_y` (after `Char`), each with a fresh store keeping the verdicts, and returns that store. The re-check of a
+    /// later batch, which `settle_batch` hands the last store a worker returned, checks `gens_d0` (after `String`) with
+    /// it.
     #[test]
     fn a_batch_over_context_generations_serves_each_check_its_generations_store() {
         use crate::declaration::{Declaration, Safety, Signature};
         use crate::env::Hints;
         let mut input = input_with(1);
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
@@ -3539,7 +3428,7 @@ mod tests {
         input.flush().unwrap();
         let (before, kept) = store_of("gens_a_last");
         assert!(before == Some(a) && kept > 0, "{before:?} {kept}");
-        assert_eq!(store_of("gens_b0"), (Some(a), 0));
+        assert_eq!(store_of("gens_b0"), (Some(a), kept));
         assert_eq!(store_of("gens_y").0, Some(b));
         let returned = input.stores.last().unwrap();
         assert!(returned.generation() == Some(c) && returned.authorizations() > 0);
@@ -3565,7 +3454,8 @@ mod tests {
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
         assert!(error.contains("gens_late"), "{error}");
         input.release_batch(batch);
-        assert_eq!(store_of("gens_d0"), (Some(c), 0));
+        assert_eq!(store_of("gens_d0").0, Some(c));
+        assert!(store_of("gens_d0").1 > 0);
     }
 
     /// Declarations `fd_{tag}{i}` for `i < count`, each `Prop → Prop`.
@@ -3871,8 +3761,10 @@ mod tests {
         assert!(input.release_checking_memory().is_err());
         input.flush().unwrap();
         assert!(!input.stores.is_empty());
+        let before: usize = input.stores.iter().map(Store::size).sum();
         input.release_checking_memory().unwrap();
-        assert!(input.stores.is_empty() && input.stores.capacity() == 0);
+        let after: usize = input.stores.iter().map(Store::size).sum();
+        assert!(after < before && input.stores.iter().all(|s| s.size() == Store::default().size()), "{before} {after}");
         let second = input.env.name("second");
         let uses = input.t.constant(first, &[]);
         input.declare(Declaration::Definition {
@@ -4488,7 +4380,7 @@ mod tests {
 
         // Exit code preservation: earlier exit-code-1 type error beats a later exit-code-2 decline.
         // An inductive whose type reduces `Nat.pow 2 (2^32)` declines with exit code 2 on its own.
-        let nat_ref = include_str!("nat_reference/v4.34.1.ndjson");
+        let nat_ref = include_str!("../tests/nat-init-4.35.0.ndjson");
         let decline_inductive = concat!(
             "{\"il\":1000001,\"succ\":0}\n",
             "{\"il\":1000002,\"succ\":1000001}\n",

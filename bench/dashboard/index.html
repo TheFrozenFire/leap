@@ -104,7 +104,7 @@ a { color: var(--ink); }
   <h2 id="speed">Speed against stock</h2>
   <div class="grid" id="speed-grid"></div>
 
-  <h2 id="memory">Project memory against stock</h2>
+  <h2 id="memory">Memory against stock: all of Mathlib and the projects</h2>
   <div class="grid" id="memory-grid"></div>
 
   <h2 id="heartbeats">Heartbeats against stock</h2>
@@ -166,7 +166,8 @@ function lineChart(parent, rows, series, opt = {}) {
   rows = rows.filter(r => inRange(r.t) && (r.report != null || series.some(s => r.values[s.key] != null))).sort((a, b) => a.t - b.t);
   if (!rows.length) { el('div', { class: 'empty' }, box, 'No runs in this range.'); return; }
   const value = opt.value || fmt;
-  const W = Math.max(260, box.clientWidth), H = opt.height || 200;
+  const W = Math.max(260, box.clientWidth);
+  let H = opt.height || 200;
   const longest = Math.max(...series.map(s => `${s.name} ${value(0)}`.length));
   // On a narrow screen several series' labels go in a legend below the chart rather than at its right edge.
   const narrow = W < 480 && series.length > 1;
@@ -181,9 +182,22 @@ function lineChart(parent, rows, series, opt = {}) {
     : niceTicks(lo, hi, 4);
   lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
   const sc = opt.log ? Math.log : v => v;
-  let t0 = rows[0].t, t1 = rows[rows.length - 1].t;
+  // opt.span: the time axis's [start, end], for charts that share one.
+  let [t0, t1] = opt.span || [rows[0].t, rows[rows.length - 1].t];
   if (t1 - t0 < DAY) { t0 -= DAY / 2; t1 += DAY / 2; }
   const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (sc(hi) - sc(v)) / (sc(hi) - sc(lo) || 1) * (H - m.t - m.b);
+  // Steps: a dashed line each, and its label in a band above the plot, in the first of three rows where it clears the
+  // labels before it (one that would run past the plot ends at its line). A label with no free row, or any on a narrow
+  // chart, is left to the tooltip of the first point at or after its step. The band adds to the chart's height.
+  const steps = (opt.steps || []).filter(st => st.t >= t0 && st.t <= t1).sort((a, b) => a.t - b.t), rowEnds = [-Infinity, -Infinity, -Infinity];
+  for (const st of steps) {
+    if (W < 480) break;
+    const sx = x(st.t), w = 6.2 * st.label.length, right = sx + 4 + w <= W - m.r, start = right ? sx + 4 : sx - 4 - w;
+    st.row = rowEnds.findIndex(end => start >= end + 8);
+    if (st.row >= 0) { rowEnds[st.row] = start + w; st.right = right; }
+  }
+  const band = 13 * rowEnds.filter(end => end > -Infinity).length;
+  m.t += band; H += band;
   const svg = el('svg:svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': opt.label || '' }, box);
   const step = yt.length > 1 ? +(yt[1] - yt[0]).toFixed(10) : 1,
     tick = opt.tick || (opt.log ? (v => fmt(v, v < 1 ? 2 : 0)) : (v => fmt(v, (String(step).split('.')[1] || '').length)));
@@ -196,10 +210,10 @@ function lineChart(parent, rows, series, opt = {}) {
     el('svg:line', { x1: m.l, x2: W - m.r, y1: y(opt.ref.value), y2: y(opt.ref.value), stroke: css('--muted'), 'stroke-width': 1 }, svg);
     el('svg:text', { x: m.l + 4, y: y(opt.ref.value) - 4 }, svg, opt.ref.label);
   }
-  for (const st of opt.steps || []) {
-    if (st.t < t0 || st.t > t1) continue;
-    el('svg:line', { x1: x(st.t), x2: x(st.t), y1: m.t, y2: H - m.b, stroke: css('--muted'), 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
-    el('svg:text', { x: x(st.t) + 4, y: m.t + 10 }, svg, st.label);
+  for (const st of steps) {
+    const sx = x(st.t);
+    el('svg:line', { x1: sx, x2: sx, y1: m.t - band, y2: H - m.b, stroke: css('--muted'), 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
+    if (st.row >= 0) el('svg:text', { x: st.right ? sx + 4 : sx - 4, y: 10 + 13 * st.row, 'text-anchor': st.right ? 'start' : 'end' }, svg, st.label);
   }
   const days = Math.max(1, Math.round((t1 - t0) / DAY)), every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 64)));
   const first = new Date(t0); first.setHours(0, 0, 0, 0);
@@ -241,7 +255,7 @@ function lineChart(parent, rows, series, opt = {}) {
       else if (pts.length < 3) for (const r of pts) el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
     }
     el('svg:circle', { cx: x(last.t), cy: y(last.values[s.key]), r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2 }, svg);
-    ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key], color: css(s.color) });
+    ends.push({ y: y(last.values[s.key]), name: s.name, v: last.values[s.key], color: css(s.color), dash: s.dash });
   }
   // Direct labels at the right edge: each series' name and latest value, nudged apart only where they would overlap.
   ends.sort((a, b) => a.y - b.y);
@@ -250,7 +264,7 @@ function lineChart(parent, rows, series, opt = {}) {
     const lg = el('div', { class: 'legend' }, box);
     for (const e of ends) {
       const item = el('span', {}, lg);
-      el('span', { class: 'key', style: `background:${e.color}` }, item);
+      el('span', { class: 'key', style: e.dash ? `height:0;border-top:2px dashed ${e.color}` : `background:${e.color}` }, item);
       item.append(`${e.name} `);
       el('b', {}, item, value(e.v));
     }
@@ -278,6 +292,7 @@ function lineChart(parent, rows, series, opt = {}) {
     }
     const detail = r.report ?? r.detail;
     if (detail) el('div', { class: 'report' }, tip, detail);
+    for (const st of steps.filter(st => st.t <= r.t && (!i || st.t > rows[i - 1].t))) el('div', { class: 'report' }, tip, `From here: ${st.label}`);
     tip.style.display = 'block';
     const bw = box.clientWidth;
     tip.style.left = (px + 12 + tip.offsetWidth > bw ? Math.max(0, px - 12 - tip.offsetWidth) : px + 12) + 'px';
@@ -543,18 +558,25 @@ function render() {
     note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, { ...ratio, steps: stepsOf('wall', PS.map(s => s.key)) });
 
   more(sp, '8-core span in instructions and cycles', d => {
+    // One chart per measure, the projects as lines: leap's span solid, stock's dashed in the project's color.
     const g = el('div', { class: 'grid' }, d);
-    for (const s of PS) {
-      const c = card(g, s.name, 'Leap\'s 8-core span in G instructions and in G cycles (user plus kernel, the median of the last five runs), and stock\'s; cycles: noisy on shared VMs.');
-      const recent = [];
-      const rows = DATA.validate.filter(r => r.files[s.key]).map(r => {
-        const f = r.files[s.key];
-        if (f.spanCycles != null) recent.push(f.spanCycles);
-        return { ...at(r), values: { ins: f.span, cyc: f.spanCycles != null ? median(recent.slice(-5)) : null, stockCyc: f.stockSpanCycles } };
-      });
-      const stock = [...DATA.validate].reverse().map(r => r.files[s.key] && r.files[s.key].stockSpan).find(v => v != null);
-      lineChart(c, rows, [{ key: 'ins', name: 'instructions', color: '--s1' }, { key: 'cyc', name: 'cycles', color: '--s2' }, { key: 'stockCyc', name: 'stock cycles', color: '--s3' }],
-        { min: 0, ref: stock != null ? { value: stock, label: 'stock instructions' } : undefined, height: 180, steps: stepsOf('span', [s.key]) });
+    const both = PS.flatMap(s => [s, { key: `${s.key}-stock`, name: `${s.name}, stock`, color: s.color, dash: '5 3' }]);
+    const recent = Object.fromEntries(PS.map(s => [s.key, []]));
+    const rows = DATA.validate.map(r => {
+      const ins = {}, cyc = {};
+      for (const { key } of PS) {
+        const f = r.files[key];
+        if (!f) continue;
+        if (f.spanCycles != null) recent[key].push(f.spanCycles);
+        ins[key] = f.span; ins[`${key}-stock`] = f.stockSpan;
+        cyc[key] = f.spanCycles != null ? median(recent[key].slice(-5)) : null;
+      }
+      return { ...at(r), ins, cyc };
+    });
+    for (const [measure, name, sub, series] of [['ins', 'G instructions', 'Each project\'s 8-core span in G instructions, leap\'s and stock\'s.', both],
+      ['cyc', 'G cycles', 'Each project\'s 8-core span in G cycles, user plus kernel, the median of its last five runs; noisy on shared VMs.', PS]]) {
+      lineChart(card(g, `8-core span, ${name}`, sub), rows.map(r => ({ ...r, values: r[measure] })), series,
+        { min: 0, steps: stepsOf('span', PS.map(s => s.key)) });
     }
   });
   more(sp, 'Landing guard modules', guards => {
@@ -576,22 +598,37 @@ function render() {
 
   // Memory.
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
-  c = card(mem, 'Full-project peak RAM, leap ÷ stock', 'By commit time, per validation: the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same machine. Each point\'s note has the second check, the process tree\'s peak PSS, and as a diagnostic the peak with the page cache read from cold caches.', true);
+  // All of Mathlib (the milestone's cold 8-lane runs) beside each project's full build (per validation), leap's over
+  // stock's on one scale for both measures, by commit time.
+  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak; one scale and one time axis for both, below 1 is leaner.', true);
   const memoryGrid = el('div', { class: 'grid' }, c);
-  const pssSeries = [{ key: 'single', name: 'Single-round', color: '--s1' }];
   const gib = v => v ? `${fmt(v, 2)} GiB` : '–';
-  const pssNote = f => `anon: leap ${gib(f.peakAnon)}, stock ${gib(f.stockPeakAnon)}; PSS: leap ${gib(f.peakPss)}, stock ${gib(f.stockPeakPss)}; with page cache: leap ${gib(f.peakMemory)}, stock ${gib(f.stockPeakMemory)}`;
-  for (const { key, name } of PS) {
-    const panel = card(memoryGrid, name);
-    const rows = [];
+  const MEM = [{ key: 'mathlib', name: 'All of Mathlib', color: '--s4' }, ...PS];
+  const memRows = measure => {
+    const rows = S.msAll.filter(p => p.method !== 'deps' && p[measure] != null).map(p => {
+      const [leap, stock] = measure === 'anon' ? [p.r.leap.peakCgroup, p.r.stock.peakCgroup] : [p.r.leap.peakPss, p.r.stock.peakPss];
+      return { ...at({ ...p.r, time: p.r.commitTime || p.r.time }), method: p.method, values: { mathlib: p[measure] },
+        note: { mathlib: `${gib(leap / 2 ** 30)} vs ${gib(stock / 2 ** 30)}` } };
+    });
+    const [ours, theirs] = measure === 'anon' ? ['peakAnon', 'stockPeakAnon'] : ['peakPss', 'stockPeakPss'];
     for (const r of DATA.validate) {
-      const v = S.memOf(r, key);
-      if (!v) continue;
-      const f = r.files[key];
-      rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values: { single: v },
-        note: { single: pssNote(f) } });
+      const values = {}, note = {};
+      for (const { key } of PS) {
+        const f = r.files[key];
+        if (!f || !f[ours] || !f[theirs]) continue;
+        values[key] = f[ours] / f[theirs];
+        note[key] = `${gib(f[ours])} vs ${gib(f[theirs])}`;
+      }
+      if (Object.keys(values).length) rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values, note });
     }
-    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak RAM`, steps: stepsOf('memory', [key]) });
+    return rows;
+  };
+  const memAll = { anon: memRows('anon'), pss: memRows('pss') };
+  const memShown = Object.values(memAll).flatMap(rows => rows.filter(r => inRange(r.t)));
+  const memMax = Math.max(1, ...memShown.flatMap(r => Object.values(r.values)));
+  const memSpan = memShown.length ? [Math.min(...memShown.map(r => r.t)), Math.max(...memShown.map(r => r.t))] : undefined;
+  for (const [measure, name] of [['anon', 'Peak RAM (cgroup anon)'], ['pss', 'Total Pss at the peak']]) {
+    lineChart(card(memoryGrid, name), memAll[measure], MEM, { ...ratio, max: memMax, span: memSpan, end: r => !r.method || r.method === 'milestone', label: `${name}, leap ÷ stock`, steps: stepsOf('memory', PS.map(s => s.key)) });
   }
   c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak RAM (the build cgroup\'s peak anonymous memory) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k) => r.guards[k] && r.guards[k].peakAnon && r.guards[k].stockPeakAnon ? r.guards[k].peakAnon / r.guards[k].stockPeakAnon : null;
