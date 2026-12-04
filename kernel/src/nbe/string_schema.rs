@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn declined_string_projection_keeps_its_type_and_syntax() {
+    fn string_projection_typing_and_reduction_follow_the_schema() {
         use crate::{
             declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature},
             env::{Hints, Kind},
@@ -637,15 +637,24 @@ mod tests {
                 super::super::Store::default(),
                 vec![],
             );
-            assert!(checker.check_type(projection, nat).unwrap());
-            let value = checker.en.eval_term(projection).unwrap();
-            let value_type = checker.en.checked_type(value).ok().unwrap();
-            let expected_type = checker.en.eval_term(nat).unwrap();
-            assert!(checker.en.types_agree(value_type, expected_type).unwrap());
             let reduced = checker.reduce(projection).unwrap();
-            let expected = if schema_supported { zero } else { projection };
-            assert!(checker.en.t.same_structure(reduced, expected));
-            assert_eq!(checker.defeq(projection, zero).unwrap(), schema_supported);
+            let value = checker.en.eval_term(projection).unwrap();
+            if schema_supported {
+                assert!(checker.check_type(projection, nat).unwrap());
+                let value_type = checker.en.checked_type(value).ok().unwrap();
+                let expected_type = checker.en.eval_term(nat).unwrap();
+                assert!(checker.en.types_agree(value_type, expected_type).unwrap());
+                assert!(checker.en.t.same_structure(reduced, zero));
+                assert!(checker.defeq(projection, zero).unwrap());
+            } else {
+                assert!(checker.en.t.same_structure(reduced, projection));
+                let error = checker.check_type(projection, nat).unwrap_err();
+                assert_eq!(error.to_string(), "string literal requires the canonical String package");
+                assert!(matches!(checker.en.checked_type(value), Err(crate::nbe::Failure::Error(e))
+                    if e.to_string() == "string literal requires the canonical String package"));
+                let error = checker.defeq(projection, zero).unwrap_err();
+                assert_eq!(error.to_string(), "string literal requires the canonical String package");
+            }
         }
     }
 }
