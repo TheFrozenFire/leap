@@ -603,4 +603,47 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
 
 #print axioms recrRowBind_parts
 
+theorem subperm_nodup {α : Type} {l₁ l₂ : List α} (h : l₁.Subperm l₂) (h₂ : l₂.Nodup) : l₁.Nodup := by
+  obtain ⟨l, hp, hsl⟩ := h
+  exact hp.nodup_iff.mp (h₂.sublist hsl)
+
+theorem map_motive_sublist_flatMap :
+    ∀ (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
+      (Is.map (·.2.2)).Sublist (Is.flatMap fun iq => iq.1 ++ [iq.2.1, iq.2.2])
+  | [] => List.Sublist.slnil
+  | iq :: rest => by
+    simp only [List.map_cons, List.flatMap_cons]
+    exact List.Sublist.append (l₁ := [iq.2.2]) (List.singleton_sublist.mpr (by simp))
+      (map_motive_sublist_flatMap rest)
+
+/-- The recursor row's locals are distinct: they are opened in increasing order. -/
+theorem hndAll_of_pairwise (Pv Miv : List (U32 × RawTerm))
+    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) (opens : List (List (U32 × RawTerm)))
+    (hpw : (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
+      (fun a b => a.1.val < b.1.val))
+    (hsub : Miv.Sublist opens.flatten) (s : Nat) (hs : s < Is.length) :
+    ((Pv ++ Is.map (·.2.2) ++ Miv ++ (Is[s]'hs).1 ++ [(Is[s]'hs).2.1]).map (·.1)).Nodup := by
+  have hB : ((Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).map (·.1)).Nodup :=
+    List.pairwise_map.mpr (hpw.imp fun {a b} h e => by rw [e] at h; exact Nat.lt_irrefl _ h)
+  obtain ⟨A, C, hIs, hA⟩ : ∃ A C, Is = A ++ (Is[s]'hs) :: C ∧ A.length = s :=
+    ⟨Is.take s, Is.drop (s + 1), by simp, by simp; omega⟩
+  set iq := Is[s]'hs
+  have hperm : List.Perm (Pv ++ Is.map (·.2.2) ++ Miv ++ iq.1 ++ [iq.2.1])
+      (Pv ++ (A.map (·.2.2) ++ ((iq.1 ++ [iq.2.1, iq.2.2]) ++ C.map (·.2.2))) ++ Miv) := by
+    rw [hIs]
+    rw [List.perm_iff_count]
+    intro a
+    simp only [List.map_append, List.map_cons, List.count_append, List.count_cons, List.count_nil]
+    omega
+  have hsl : (Pv ++ (A.map (·.2.2) ++ ((iq.1 ++ [iq.2.1, iq.2.2]) ++ C.map (·.2.2))) ++ Miv).Sublist
+      (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten) := by
+    rw [hIs]
+    simp only [List.flatMap_append, List.flatMap_cons]
+    refine List.Sublist.append (List.Sublist.append (List.Sublist.refl Pv) ?_) hsub
+    exact List.Sublist.append (map_motive_sublist_flatMap A)
+      (List.Sublist.append (List.Sublist.refl _) (map_motive_sublist_flatMap C))
+  exact (hperm.map _).nodup_iff.mpr (hB.sublist (hsl.map _))
+
+#print axioms hndAll_of_pairwise
+
 end Layered.Check
