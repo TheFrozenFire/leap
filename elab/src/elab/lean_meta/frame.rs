@@ -20,7 +20,7 @@ pub(super) struct FrameIn<'a> {
     /// The terms whose metavariables (with their assignments) the run's metavariable context declares.
     pub roots: &'a [Expr],
     /// The syntax the run elaborates (`Core.Context.ref`), consumed.
-    pub ref_stx: O,
+    pub ref_stx: Obj<lean::Syntax>,
     /// Whether the run is a command's: its universe names are the scope's (`Command.Scope.levelNames`), not those of
     /// the term being elaborated.
     pub command: bool,
@@ -119,7 +119,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     // SAFETY: the trace classes and the frame's reference syntax, owned.
     let traces = super::trace_classes();
     // SAFETY: the frame's reference syntax, owned.
-    let ref_stx = unsafe { Obj::from_raw(input.ref_stx).cast() };
+    let ref_stx = input.ref_stx;
     let macro_stack = super::term_reader::macro_stack(rt);
     let fixed = rt.elab().term_reader.fixed.clone();
     let fixed = fixed_array(rt, &fixed)?;
