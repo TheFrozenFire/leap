@@ -8,13 +8,17 @@
 # passes, each candidate passes; when it fails, the batch is halved and each half run again, down to single candidates,
 # so that a failing candidate gets its own verdict and the others pass. A batch of one runs the CI on its candidate as is.
 # Each candidate's OUT then holds the verdict of the run that decided it (verdict.txt names the batch) and its exit status
-# is that run's: land reads it as from a CI of its own. Batches are lines of $R/batches.jsonl: the candidates, the runs
+# is that run's: land reads it as from a CI of its own. The first slot takes any batch; the second takes one of two
+# candidates or more, or one whose candidate has waited SECOND_SLOT_WAIT seconds: a CI's VM time is the same whatever its
+# batch's size, so a lone candidate waits a little for the first slot or for company rather than running alone at the
+# full cost while the other CI runs. Batches are lines of $R/batches.jsonl: the candidates, the runs
 # (their candidates, merge, pass) and when.
 set -euo pipefail
 gate=$1 sha=$2 out=$(realpath -m "$3")
 R=$HOME/code/leap-scratch/remote
 repo=$HOME/code/leap
 Q=$R/gate-queue
+SECOND_SLOT_WAIT=1800
 mkdir -p "$Q" "$out"
 ticket=$Q/$(date +%s%N).$$
 printf '%s %s %s\n' "$sha" "$out" "$(date +%s)" > "$ticket"
@@ -48,7 +52,11 @@ while :; do
   flock "$qlock"
   if ! taken && [ "$(live | while read -r t; do [ -e "$t.batch" ] || { echo "$t"; break; }; done)" = "$ticket" ]; then
     slot=
+    waiting=$(live | while read -r t; do [ -e "$t.batch" ] || echo "$t"; done | wc -l)
+    asked_ns=${ticket##*/}
+    waited=$(( $(date +%s) - ${asked_ns%%.*} / 1000000000 ))
     for k in 0 1; do
+      [ "$k" = 0 ] || [ "$waiting" -ge 2 ] || [ "$waited" -ge "$SECOND_SLOT_WAIT" ] || continue
       exec {fd}>> "$R/gate-slot.$k"
       if flock -n "$fd"; then slot=$k; break; fi
       exec {fd}>&-
