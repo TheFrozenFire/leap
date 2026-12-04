@@ -1262,8 +1262,7 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
           nMotives.val = ι.nsorts + ι.nnested ∧
           nMinors.val = Fin.sum ι.nctors + Fin.sum ι.auxNctors ∧
           (kFlag = true ↔
-            ι.nsorts = 1 ∧ ι.nnested = 0 ∧ decor.onlyProp = true ∧
-            (∀ ν, I.level.eval ν = 0) ∧
+            ι.nsorts = 1 ∧ ι.nnested = 0 ∧ (∀ ν, I.level.eval ν = 0) ∧
             ∃ (h0 : 0 < ι.nsorts), ι.nctors ⟨0, h0⟩ = 1 ∧
               ∃ (hc0 : 0 < ι.nctors ⟨0, h0⟩), ι.allCtorArity (.inl ⟨0, h0⟩) ⟨0, hc0⟩ = 0) ∧
           -- Owner family name matches submitted primary former OR restored container former:
