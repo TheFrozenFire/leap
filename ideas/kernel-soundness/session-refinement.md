@@ -614,10 +614,23 @@ def RowView.mentions (c : Cells H) (r : RowView H) (s : H) : Prop :=
 def RowView.treeIn (c : Cells H) (r : RowView H) : Prop :=
   ∀ root ∈ r.termRoots, ∀ e, Below index c root e → ∃ nd, c.node (index e) = some nd
 
-/-- Every row's terms lie in its own cells and mention only names of rows of the cut. -/
+/-- The names whose rows a literal's reading needs (`NAT_LITERAL_NAMES`, `STRING_LITERAL_NAMES`, `kernel/src/term.rs:57-73`). -/
+def natLitNames : List Lean.Name := [`Nat, `Nat.zero, `Nat.succ]
+def strLitNames : List Lean.Name :=
+  [`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons] ++ natLitNames
+
+def RowView.hasNatLit (c : Cells H) (r : RowView H) : Prop :=
+  ∃ root ∈ r.termRoots, ∃ e k, Below index c root e ∧ c.node (index e) = some (.natLit k)
+
+def RowView.hasStrLit (c : Cells H) (r : RowView H) : Prop :=
+  ∃ root ∈ r.termRoots, ∃ e text, Below index c root e ∧ c.node (index e) = some (.strLit text)
+
+/-- Every row's terms lie in its own cells, mention only names of rows of the cut, and a row with a literal has the literal's support rows in the cut. -/
 def RowsClosed (h : Cut H) : Prop :=
   ∀ r ∈ h.rows index, RowView.treeIn index r.cells r.row ∧
-    ∀ s, RowView.mentions index r.cells r.row s → ∃ r' ∈ h.rows index, decodeName index r.cells s = some r'.name
+    (∀ s, RowView.mentions index r.cells r.row s → ∃ r' ∈ h.rows index, decodeName index r.cells s = some r'.name) ∧
+    (RowView.hasNatLit index r.cells r.row → ∀ nm ∈ natLitNames, ∃ r' ∈ h.rows index, r'.name = nm) ∧
+    (RowView.hasStrLit index r.cells r.row → ∀ nm ∈ strLitNames, ∃ r' ∈ h.rows index, r'.name = nm)
 ```
 
 `mentions` is `CRowEdge` (`layered/Layered/Nbe/CTermNames.lean:35-60`) with the physical row replaced by the row view and `W.node` by `c.node`, without the safety condition on a definition's body (a superset): `Below` followed by a constant or projection-owner cell is `CTermNames` (:17-30), and the five metadata cases are `ctorInduct`, `recInduct`, `recRuleCtor`, `indCtor`, `indAll`.
@@ -629,7 +642,7 @@ def RowsClosed (h : Cut H) : Prop :=
 Then `footIn`. Proof: show by induction on `CFootprint Wp g K n` that a physical row at `n` is a row of `h`: `Wp.decl n = some d → ∃ r ∈ h.rows, decodeName c n = some r.name ∧ viewRow d = r.row.toInfo`. `ofKey` and `ofSpelling` are (keys) and (spellings) followed by (all rows) and functionality of `Wp.decl`. `step`: every constructor of `CRowEdge Wp n m` has a physical row `dₙ` at `n`; the induction hypothesis makes it the row `r` of `h`; the edge says `m` is mentioned by `dₙ` read in the check's cells, and since `r`'s terms lie in `r.cells` (`treeIn`) and `CellsLe r.cells c`, the same cells are read, so `m` is mentioned by `r.row` in `r.cells`; `RowsClosed` gives a row `r'` of `h` with `decodeName r.cells m = some r'.name`, the theory plan's T3 gives the same in `c`, and (all rows) identifies a physical row at `m`, if there is one, with `r'`. Finally, for a safe physical row the row of `h` it equals is safe, and a safe row belongs to a safe record (`RecordShape`'s flagged case), which is `footIn`.
 
 **Where the inputs come from.**
-- `RowsClosed` is maintained along the cut, one record at a time; a later row never invalidates an earlier one. Safe constant: `check_dependencies` on its type and body at install (`parse.rs:1319-1340`) succeeds only if every constant and projection owner named is declared (`dep_ok`, `layered/Layered/Check/NdjsonDeps.lean:1293`, under the memo invariant `DepClosed`, :1281; the memo is undone on rollback, `parse.rs:1883-1887`), and on an unpoisoned input the declared rows at that moment are the rows of the cut so far. Flagged constant or mutual block: `check_uninterpreted_expr` (`parse.rs:1530-1600`) requires every constant and projection owner to be a member of the block or a declared row (`get_dependency`). Quotient: its signature mentions only `Quot`, `Quot.mk`, `Eq`, each required to be a declared row before use (`quotient.rs:60-90`); the type row mentions none. Block rows (formers, constructors, generated recursors): from the inductive milestone, with `BlockArm`.
+- `RowsClosed` is maintained along the cut, one record at a time; a later row never invalidates an earlier one. Its two literal clauses come from the same walks that give the mention clause: each walk calls `literal_dependencies(&NAT_LITERAL_NAMES)` at a natural-number literal and `string_literal_support` at a string literal (`parse.rs:1606-1607` for flagged terms, `:1771-1772`, `:1808-1815`, `:1868-1874` for safe ones), and `literal_dependencies` (`:1896-1904`) returns `Ok` only if `Input::spelling` finds a declared row for every name of the list. `dep_ok` (NdjsonDeps:1293-1298) concludes only that constants are declared, so the plan adds its literal companion: under the hypotheses of `dep_ok`, if a literal cell lies at or below `root` then every name of its list has `Input::spelling` defined. Its proof is the induction of `dep_ok` with one more conjunct in the memo invariant, because a marked node is not walked again: every marked literal cell has its list's spellings declared (`DepClosed`, NdjsonDeps:1281, gains this conjunct; it is preserved by an insertion, which never undeclares a spelling, and restored with the memo on rollback by `DepUndoOK`). Safe constant: `check_dependencies` on its type and body at install (`parse.rs:1319-1340`) succeeds only if every constant and projection owner named is declared (`dep_ok`, `layered/Layered/Check/NdjsonDeps.lean:1293`, under the memo invariant `DepClosed`, :1281; the memo is undone on rollback, `parse.rs:1883-1887`), and on an unpoisoned input the declared rows at that moment are the rows of the cut so far. Flagged constant or mutual block: `check_uninterpreted_expr` (`parse.rs:1530-1600`) requires every constant and projection owner to be a member of the block or a declared row (`get_dependency`). Quotient: its signature mentions only `Quot`, `Quot.mk`, `Eq`, each required to be a declared row before use (`quotient.rs:60-90`); the type row mentions none. Block rows (formers, constructors, generated recursors): from the inductive milestone, with `BlockArm`.
 - (all rows): the session invariant's catalogue on an unpoisoned input, carried to the dispatch snapshot (`EnvSnapshotCellsEq`).
 - (keys) for `K = DeclInputNames`: the job's own `check_dependencies`, as for `RowsClosed` of its row, at the cut before its row.
 - (spellings): the stored job context resolves a spelling only to a row installed before the job's row (`Input::spelling`, `parse/views.rs:797-801`: the name must be a declared, visible row).
@@ -668,20 +681,68 @@ def KnownResolutions (ev : env.Environment) (ctx : synthetic.Context) (k : nbe.K
 def HeadsKept (evs : env.Environment) (ctxs : synthetic.Context) (evt : env.Environment) (ctxt : synthetic.Context) : Prop :=
   ∀ text ∈ knownTexts, ∀ m, synthetic.resolve evs ctxs text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m)
 
-def SafeDeclsKept (evs evt : env.Environment) : Prop :=
-  ∀ m d, lookupDeclInMap evs.decls m = ok (some d) → d.unsafe_ = false → d.partial = false →
-    lookupDeclInMap evt.decls m = ok (some d)
+def declSafe (d : env.Decl) : Prop := d.unsafe_ = false ∧ d.partial = false
+
+/-- A kind whose row contributes only its type to a footprint when the row is flagged. -/
+def plainKind : env.Kind → Prop
+  | .Axiom | .Opaque | .Definition _ _ => True
+  | _ => False
+
+/-- A declared name stays declared; a safe row stays the same row; a flagged row stays flagged with the same footprint edges. -/
+def RowsKept (evs evt : env.Environment) : Prop :=
+  ∀ m d, lookupDeclInMap evs.decls m = ok (some d) →
+    ∃ d', lookupDeclInMap evt.decls m = ok (some d') ∧
+      (declSafe d → d' = d) ∧
+      (¬ declSafe d → ¬ declSafe d' ∧ d'.ty = d.ty ∧ (d'.kind = d.kind ∨ (plainKind d.kind ∧ plainKind d'.kind)))
+
+/-- The term slots of a physical row a check can enter, and the names its block metadata holds. -/
+def declRoots (d : env.Decl) : List U32 :=
+  d.ty :: match d.kind with
+    | .Definition v _ => [v]
+    | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+    | _ => []
+
+def declMeta (d : env.Decl) : List U32 :=
+  match d.kind with
+  | .Constructor ind _ _ => [ind]
+  | .Recursor _ _ _ _ rules _ ind => ind :: rules.val.map (·.ctor)
+  | .Inductive _ _ ctors _ _ _ all _ _ => ctors.val ++ all.val
+  | _ => []
+
+inductive NodeBelow (nodes : Nat → Option expr_ast.Node) (root : U32) : U32 → Prop
+  | root : NodeBelow nodes root root
+  | child {e x c} : NodeBelow nodes root e → nodes e.val = some x → c ∈ nodeChildren x → NodeBelow nodes root c
+
+def natLitTexts : List Str := ["Nat", "Nat.zero", "Nat.succ"].map toStr
+def strLitTexts : List Str :=
+  ["String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil", "List.cons"].map toStr ++ natLitTexts
+
+def Spelled (ev : env.Environment) (text : Str) : Prop :=
+  ∃ n d, nameGet ev text = ok (some n) ∧ lookupDeclInMap ev.decls n = ok (some d)
+
+/-- Every name a declared row mentions is declared, and a row with a literal has the literal's support rows declared. No typing, no cut, no safety. -/
+structure DeclsClosed (t : term.Terms) (ev : env.Environment) : Prop where
+  consts : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ n,
+    ConstReach (arenaCell t.scope.nodes) root n → ∃ d', lookupDeclInMap ev.decls n = ok (some d')
+  blockMeta : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ n ∈ declMeta d,
+    ∃ d', lookupDeclInMap ev.decls n = ok (some d')
+  nat : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
+    NodeBelow (arenaCell t.scope.nodes) root e → arenaCell t.scope.nodes e.val = some (.Nat k) →
+    ∀ text ∈ natLitTexts, Spelled ev text
+  str : ∀ m d, lookupDeclInMap ev.decls m = ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
+    NodeBelow (arenaCell t.scope.nodes) root e → arenaCell t.scope.nodes e.val = some (.Str x) →
+    ∀ text ∈ strLitTexts, Spelled ev text
 
 inductive NativeMatch : term.Terms → env.Environment → synthetic.Context → U32 → Prop
   | run {t t' ev ctx rows k vs vs' n} :
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
-      nbe.Known.new ev ctx = ok k → KnownResolutions ev ctx k →
+      nbe.Known.new ev ctx = ok k → KnownResolutions ev ctx k → DeclsClosed t ev →
       (∀ m, vs.get m = some true → NativeMatch t ev ctx m) →
       native.verify t ev ctx vs n = ok (true, t', vs') → NativeMatch t ev ctx n
   | grow {ts tt evs evt ctxs ctxt n} :
       ArenaExtends ts.scope.nodes tt.scope.nodes → ArenaExtends ts.u.levels tt.u.levels →
       IndexExtends evs.name_keys evt.name_keys → IndexExtends evs.names evt.names →
-      HeadsKept evs ctxs evt ctxt → SafeDeclsKept evs evt →
+      HeadsKept evs ctxs evt ctxt → RowsKept evs evt →
       NativeMatch ts evs ctxs n → NativeMatch tt evt ctxt n
   | shrink {ts tt ev ctx rows n} :
       StoreOK tt.u.levels tt.scope → LevelArenaWF tt.u.levels → EnvOK tt ev ctx rows →
@@ -698,9 +759,15 @@ def NativeOK (W : World) (R : Rd) : Prop :=
 
 The fourteen fields follow `GenKnownMatch` (Motives:90–104). `KnownOK` at EnvOK:99–110 constrains twelve slots. At a live context unfold the successful `Known.new` and `Known.resolved`; at a job use its captured `Context.new` resolution array. Both give the additional `eagerReduce` and `And` equations. When a lemma accepts an arbitrary context with an arbitrary cached `known` record, carry these two equations explicitly at the run, just as for the other twelve. In the definition of `NativeMatch.run` they are the premise `KnownResolutions`. `NativeMatch` keeps its place in `engineWorld.authorized` (`layered/Layered/Check/EngineWorld.lean:64-65`), so the `nativeSound` field of `WorldAgreesC` and `NativeAt` above keep their statements. `VerdictsOK` is unguarded because `verify` caches dependencies it finds by normalized spelling (`native.rs:165, 181-187`), which may have no engine-facing operation name; the engine's `NativeOK` is guarded because the engine tests the display name before it reads the map.
 
-**Contract of `authorized`.** From `StoreOK`, `LevelArenaWF`, `InstOK t`, `EnvOK t ev ctx rows`, `nbe.Known.new ev ctx = ok k`, `KnownResolutions ev ctx k`, `VerdictsOK t ev ctx vs` and `native.authorized t ev ctx vs n = ok (b, t', vs')`: (i) `t'` has the node, meta and level cells and lengths of `t`; (ii) `VerdictsOK t' ev ctx vs'`; (iii) `b = true → NativeMatch t' ev ctx n`. By the fixpoint induction of `authorized` and `verify`: a hit returns the entry and the same map; a miss returning `true` is `run` at the entry state followed by `grow` along (i); nested calls are the induction hypothesis. `record` iterates it.
+**The origin premise and the transport of rows.** `Closure::of` skips a constant that has no declaration (`87d700b16a:kernel/src/native.rs`, the `continue` after `env.decls().get(&n)`), and `EnvOK.tyClosed` says only that a row's terms have no free variable, so a run by itself does not say that what a row mentions was declared when it ran. `DeclsClosed t ev` says it: constants and projection owners below a row's type, definition body and rule right-hand sides (`ConstReach`, `layered/Layered/Check/NdjsonDeps.lean:30-33`), the names in its block metadata, and for a literal cell the rows spelled by the literal's support list. It is the physical image of `RowsClosed` and has the same sources.
 
-**Existing lemmas.** `NativeMatch.mono_ctx`, `mono` (`layered/Layered/Check/NativeMatches.lean:416-436`), `nativeMatch_of_safe_decls` (`layered/Layered/Check/M4Views.lean:363-372`) and both directions of `authorizedAgrees` (`layered/Layered/Check/Transaction.lean:839-848`) are `grow`; `NativeMatch.of_extends` (NativeMatches.lean:495-499) is `shrink`; `NativeAuthorizedFrame` (`layered/Layered/Check/TermStep.lean:30-34`) is `shrink` one way and `grow` the other. Their statements stand.
+*Producer (`declsClosed_of_cut`).* Let `c` be a cut with `CutWF index c`, `RowsClosed index c` and every row's cells below the cells of `(t, ev)`; let every declared row of `ev` be the row of `c` at the slot naming it (`PhysicalCatalogueEq` against the entries of `c`, with `NameKeysOK ev`). Then `DeclsClosed t ev`. Proof: a declared row `d` at slot `m` is a row `r` of `c` with `viewRow d = r.row.toInfo`; `declRoots d` and `declMeta d` are `r.row.termRoots` and the metadata list of `mentions` under the view; by `treeIn` and `CellsLe r.cells` the cells at and below a root are the same in `r.cells` and in `t`, so `ConstReach` from a root in `t` is `Below` followed by a constant or owner cell in `r.cells`, a literal cell below a root in `t` is `hasNatLit` or `hasStrLit`, and `RowsClosed` gives a row `r'` of `c` with the mentioned slot decoding to `r'.name`, or named by the support name; `r'` is a declared row of `ev` at the slot that decodes to its name, which for a mentioned slot is that slot (one slot per name, `NameKeysOK`), and for a support name is the slot `nameGet` returns for its text (`NameKeysOK.spelling`). At the callers of `authorized`: a worker runs on the dispatch snapshot, whose declarations are the owner's at the dispatch (`BatchReach.call`, `submit_jobs_ok`), where the catalogue is the cut with its queue, plus the row being installed when the dispatch is the automatic one inside a `declare`, whose own walk has just succeeded; its fork has the dispatch cells. A query runs after its flush on the settled cut. A package records before it reserves a name (`inductive.rs:572`, `quotient.rs:21`), on the catalogue of the cut and queue. In each case `c` is `v (ij.H.appendSubmitted ij.Q)`, extended by the one record in the automatic-dispatch case, and its facts are `InputReady.cut`.
+
+`RowsKept` replaces a condition on safe rows only. It is implied by keeping every row (the hypothesis `hdecl` of `NativeMatch.mono`), which is what every call of this milestone gives: no row is replaced or removed except by a rollback, which empties the holders. A mask that shows a partial definition as an axiom of its type keeps the name declared, keeps it flagged and keeps its type, and both kinds are plain. The flag clause is needed because a footprint walks flagged rows too (`CRowEdge.ty`, the rule and metadata edges; only the definition-body edge asks for a safe row, CTermNames.lean:38-39): with it and equal cells, a flagged row has the same edges in source and target. With `DeclsClosed` at the origin it gives what the consumer's table needs: a dependency of a safe origin row is declared at the origin; were it flagged there it would be flagged at the consumer, where the coupled reading of the dependent row resolves it through the checker table and so makes it safe; hence it is a safe origin row and the same row at the consumer.
+
+**Contract of `authorized`.** From `StoreOK`, `LevelArenaWF`, `InstOK t`, `EnvOK t ev ctx rows`, `nbe.Known.new ev ctx = ok k`, `KnownResolutions ev ctx k`, `DeclsClosed t ev`, `VerdictsOK t ev ctx vs` and `native.authorized t ev ctx vs n = ok (b, t', vs')`: (i) `t'` has the node, meta and level cells and lengths of `t`; (ii) `VerdictsOK t' ev ctx vs'`; (iii) `b = true → NativeMatch t' ev ctx n`. By the fixpoint induction of `authorized` and `verify`: a hit returns the entry and the same map; a miss returning `true` is `run` at the entry state followed by `grow` along (i); nested calls are the induction hypothesis. `record` iterates it.
+
+**Existing lemmas.** `NativeMatch.mono_ctx`, `mono` (`layered/Layered/Check/NativeMatches.lean:416-436`), `nativeMatch_of_safe_decls` (`layered/Layered/Check/M4Views.lean:363-372`) and both directions of `authorizedAgrees` (`layered/Layered/Check/Transaction.lean:839-848`) are `grow`; `NativeMatch.of_extends` (NativeMatches.lean:495-499) is `shrink`; `NativeAuthorizedFrame` (`layered/Layered/Check/TermStep.lean:30-34`) is `shrink` one way and `grow` the other. Their statements stand, with one exception: `nativeMatch_of_safe_decls` assumes only that safe rows persist, which no longer suffices; its hypothesis `hdecl` becomes `RowsKept evs evt`. Its two callers (M4Views.lean:1472, 2332) change a map by a mask over one domain and hold the safe rows in both directions; what they additionally owe is that a row the mask changes is a partial definition shown as an axiom of the same type, which is the mask's definition (`parse/transaction.rs:601-603`). `mono_ctx` and `mono` keep every row and `authorizedAgrees` has equal lookups, so all three give `RowsKept`.
 
 **An engine run.** The owner holds `VerdictsOK en.t en.env en.context store.native` when it builds the engine, which gives the guarded `NativeOK (engineWorld en) R`. The run's postcondition states `en'.s.native = en.s.native` on either verdict (the read at `nbe.rs:3386` is the engine's only access), and `VerdictsOK` moves to the returned terms by `grow`. `NativeOK.mono_world` needs `natOp` reflected at its call site, or the target is built from the transported `VerdictsOK`.
 
