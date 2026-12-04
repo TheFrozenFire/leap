@@ -23,73 +23,6 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
-/// The LeapMeta functions building Lean's info objects.
-#[derive(Default, Clone, Copy)]
-pub struct Fns {
-    node: u32,
-    context: u32,
-    hole: u32,
-    term_info: u32,
-    partial_term_info: u32,
-    command_info: u32,
-    tactic_info: u32,
-    macro_expansion_info: u32,
-    field_info: u32,
-    field_redecl_info: u32,
-    field_completion: u32,
-    dot_completion: u32,
-    dot_term_completion: u32,
-    end_section_completion: u32,
-    id_completion: u32,
-    error_name_completion: u32,
-    error_name_info: u32,
-    fvar_alias_info: u32,
-    body_info: u32,
-    async_body_info: u32,
-    unused_simp_args_info: u32,
-    coe_expansion_info: u32,
-    command_ctx: u32,
-    parent_decl_ctx: u32,
-    auto_implicit_ctx: u32,
-    elaborator_of: u32,
-    empty_mctx: u32,
-}
-
-impl Fns {
-    pub fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
-        let mut f = |n: &str| super::fun(rt, n);
-        Fns {
-            node: f("Leap.infoNode"),
-            context: f("Leap.infoContext"),
-            hole: f("Leap.infoHole"),
-            term_info: f("Leap.termInfo"),
-            partial_term_info: f("Leap.partialTermInfo"),
-            command_info: f("Leap.commandInfo"),
-            tactic_info: f("Leap.tacticInfo"),
-            macro_expansion_info: f("Leap.macroExpansionInfo"),
-            field_info: f("Leap.fieldInfo"),
-            field_redecl_info: f("Leap.fieldRedeclInfo"),
-            field_completion: f("Leap.fieldCompletion"),
-            dot_completion: f("Leap.dotCompletion"),
-            dot_term_completion: f("Leap.dotTermCompletion"),
-            end_section_completion: f("Leap.endSectionCompletion"),
-            id_completion: f("Leap.idCompletion"),
-            error_name_completion: f("Leap.errorNameCompletion"),
-            error_name_info: f("Leap.errorNameInfo"),
-            fvar_alias_info: f("Leap.fvarAliasInfo"),
-            body_info: f("Leap.bodyInfo"),
-            async_body_info: f("Leap.asyncBodyInfo"),
-            unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
-            coe_expansion_info: f("Leap.coeExpansionInfo"),
-            command_ctx: f("Leap.commandCtx"),
-            parent_decl_ctx: f("Leap.parentDeclCtx"),
-            auto_implicit_ctx: f("Leap.autoImplicitCtx"),
-            elaborator_of: f("Leap.elaboratorOf"),
-            empty_mctx: f("Leap.emptyMCtx"),
-        }
-    }
-}
-
 /// A tactic's projected metavariable context, as Lean's.
 pub(super) type Projection = (Rc<Metavariables>, Obj<MetavarContext>);
 
@@ -562,181 +495,170 @@ impl Conv {
         if let Some(&o) = self.elaborators.get(&(cat, kind.0)) {
             return Ok(o);
         }
-        let k = syntax::lean_name(&mut rt.host, kind);
-        inc(self.env);
-        let o = call(rt, rt.host.info_fns.elaborator_of, &[self.env as u64, bx(cat as usize) as u64, k as u64])?;
+        let k = syntax::lean_name_owned(&mut rt.host, kind);
+        let category = Obj::<lean_rt::view::Nat>::small(cat as usize);
+        let o = lean_rt::calls::elaborator_of(rt, held(self.env), category.borrow(), k.borrow())?.into_raw();
         mark_persistent(o);
         self.elaborators.insert((cat, kind.0), o);
         Ok(o)
     }
 
     fn info<C: Core>(&mut self, rt: &mut Rt<H<C>>, i: &Info, roots: TacticRoots) -> R<O> {
-        let f = rt.host.info_fns;
-        match i {
+        use lean_rt::calls::*;
+        use lean_rt::view::{Array, Nat, Opt};
+        use lean_rt::views::{Expr as LeanExpr, LocalContext, MetavarContext, Name as LeanName, Syntax as LeanSyntax};
+        let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| syntax::lean_name_owned(&mut rt.host, n);
+        let out = match i {
             Info::Term { elaborator, stx, lctx, expected, expr, is_binder, displayable } => {
-                let el = self.elaborator(rt, *elaborator)?;
-                let stx = self.syntax(rt, stx);
-                let lctx = self.lctx(rt, *lctx)?;
-                let expected = self.opt_term(rt, *expected)?;
-                let expr = self.term(rt, *expr)?;
-                let flags = *is_binder as usize | (*displayable as usize) << 1;
-                call(rt, f.term_info, &[el as u64, stx as u64, lctx as u64, expected as u64, expr as u64, bx(flags) as u64])
+                let el = made::<LeanName>(self.elaborator(rt, *elaborator)?);
+                let stx = made::<LeanSyntax>(self.syntax(rt, stx));
+                let lctx = made::<LocalContext>(self.lctx(rt, *lctx)?);
+                let expected = made::<Opt<LeanExpr>>(self.opt_term(rt, *expected)?);
+                let expr = made::<LeanExpr>(self.term(rt, *expr)?);
+                let flags = Obj::<Nat>::small(*is_binder as usize | (*displayable as usize) << 1);
+                term_info(rt, el, stx, lctx, expected, expr, flags.borrow())?
             }
             Info::PartialTerm { elaborator, stx, lctx, expected } => {
-                let el = self.elaborator(rt, *elaborator)?;
-                let stx = self.syntax(rt, stx);
-                let lctx = self.lctx(rt, *lctx)?;
-                let expected = self.opt_term(rt, *expected)?;
-                call(rt, f.partial_term_info, &[el as u64, stx as u64, lctx as u64, expected as u64])
+                let el = made(self.elaborator(rt, *elaborator)?);
+                let stx = made(self.syntax(rt, stx));
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let expected = made(self.opt_term(rt, *expected)?);
+                partial_term_info(rt, el, stx, lctx, expected)?
             }
             Info::Command { elaborator, stx } => {
-                let el = self.elaborator(rt, *elaborator)?;
-                let stx = self.syntax(rt, stx);
-                call(rt, f.command_info, &[el as u64, stx as u64])
+                let el = made(self.elaborator(rt, *elaborator)?);
+                let stx = made(self.syntax(rt, stx));
+                command_info(rt, el, stx)?
             }
             Info::Tactic { elaborator, stx, before, after } => {
-                let el = self.elaborator(rt, *elaborator)?;
-                let stx = self.syntax(rt, stx);
-                let goals = |s: &Self, rt: &mut Rt<H<C>>, gs: &[u32]| {
-                    let v: Vec<O> = gs.iter().map(|&m| s.mvar(rt, m)).collect();
-                    lean_rt::prims::array::mk_array(&v)
+                let el = made(self.elaborator(rt, *elaborator)?);
+                let stx = made(self.syntax(rt, stx));
+                let goals = |s: &Self, rt: &mut Rt<H<C>>, gs: &[u32]| -> Obj<Array<LeanName>> {
+                    Obj::array_of(gs.iter().map(|&m| made(s.mvar(rt, m))).collect::<Vec<_>>().into_iter())
                 };
                 let goals_before = goals(self, rt, &before.goals);
                 let goals_after = goals(self, rt, &after.goals);
-                let mctx_before = self.tactic_context(rt, before, &[], TacticRoots::default())?;
-                let mctx_after = self.tactic_context(rt, after, &before.goals, roots)?;
-                call(rt, f.tactic_info, &[el as u64, stx as u64, mctx_before as u64, goals_before as u64, mctx_after as u64, goals_after as u64])
+                let mctx_before = made::<MetavarContext>(self.tactic_context(rt, before, &[], TacticRoots::default())?);
+                let mctx_after = made::<MetavarContext>(self.tactic_context(rt, after, &before.goals, roots)?);
+                tactic_info(rt, el, stx, mctx_before, goals_before, mctx_after, goals_after)?
             }
             Info::MacroExpansion { lctx, stx, output } => {
-                let lctx = self.lctx(rt, *lctx)?;
-                let (stx, output) = (self.syntax(rt, stx), self.syntax(rt, output));
-                call(rt, f.macro_expansion_info, &[lctx as u64, stx as u64, output as u64])
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let (stx, output) = (made(self.syntax(rt, stx)), made(self.syntax(rt, output)));
+                macro_expansion_info(rt, lctx, stx, output)?
             }
-            Info::FieldCompletion { stx, name, lctx, structure } => {
-                let stx = self.syntax(rt, stx);
-                let name = syntax::lean_name(&mut rt.host, *name);
-                let lctx = self.lctx(rt, *lctx)?;
-                let structure = syntax::lean_name(&mut rt.host, *structure);
-                call(rt, f.field_completion, &[stx as u64, name as u64, lctx as u64, structure as u64])
+            Info::FieldCompletion { stx, name: n, lctx, structure } => {
+                let stx = made(self.syntax(rt, stx));
+                let n = name(rt, *n);
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let structure = name(rt, *structure);
+                field_completion(rt, stx, n, lctx, structure)?
             }
             Info::DotTermCompletion { stx, lctx, expr, expected } => {
-                let stx = self.syntax(rt, stx);
-                let lctx = self.lctx(rt, *lctx)?;
-                let expr = self.term(rt, *expr)?;
-                let expected = self.opt_term(rt, *expected)?;
-                call(rt, f.dot_term_completion, &[stx as u64, lctx as u64, expr as u64, expected as u64])
+                let stx = made(self.syntax(rt, stx));
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let expr = made(self.term(rt, *expr)?);
+                let expected = made(self.opt_term(rt, *expected)?);
+                dot_term_completion(rt, stx, lctx, expr, expected)?
             }
-            Info::DotCompletion { stx, name, lctx, expected } => {
-                let stx = self.syntax(rt, stx);
-                let name = syntax::lean_name(&mut rt.host, *name);
-                let lctx = self.lctx(rt, *lctx)?;
-                let expected = self.opt_term(rt, *expected)?;
-                call(rt, f.dot_completion, &[stx as u64, name as u64, lctx as u64, expected as u64])
+            Info::DotCompletion { stx, name: n, lctx, expected } => {
+                let stx = made(self.syntax(rt, stx));
+                let n = name(rt, *n);
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let expected = made(self.opt_term(rt, *expected)?);
+                dot_completion(rt, stx, n, lctx, expected)?
             }
             Info::IdCompletion { stx, id, dangling, lctx, expected } => {
-                let stx = self.syntax(rt, stx);
-                let id = syntax::lean_name(&mut rt.host, *id);
-                let lctx = self.lctx(rt, *lctx)?;
-                let expected = self.opt_term(rt, *expected)?;
-                call(rt, f.id_completion, &[stx as u64, id as u64, u64::from(*dangling), lctx as u64, expected as u64])
+                let stx = made(self.syntax(rt, stx));
+                let id = name(rt, *id);
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let expected = made(self.opt_term(rt, *expected)?);
+                id_completion(rt, stx, id, *dangling, lctx, expected)?
             }
             Info::EndSectionCompletion { stx, id, dangling, scopes } => {
-                let stx = self.syntax(rt, stx);
-                let id = match id {
-                    Some(n) => env::some(syntax::lean_name(&mut rt.host, *n)),
-                    None => bx(0),
-                };
-                let scopes: Vec<O> = scopes.iter().map(|s| mk_string(s)).collect();
-                let scopes = lean_rt::prims::array::mk_array(&scopes);
-                call(rt, f.end_section_completion, &[stx as u64, id as u64, usize::from(*dangling) as u64, scopes as u64])
+                let stx = made(self.syntax(rt, stx));
+                let id = id.map_or_else(Obj::none, |n| Obj::some(name(rt, n)));
+                let scopes = Obj::array_of(scopes.iter().map(|s| Obj::string_of(s)).collect::<Vec<_>>().into_iter());
+                end_section_completion(rt, stx, id, *dangling, scopes)?
             }
             Info::ErrorNameCompletion { stx, partial } => {
-                let stx = self.syntax(rt, stx);
-                let partial = self.syntax(rt, partial);
-                call(rt, f.error_name_completion, &[stx as u64, partial as u64])
+                let stx = made(self.syntax(rt, stx));
+                let partial = made(self.syntax(rt, partial));
+                error_name_completion(rt, stx, partial)?
             }
-            Info::ErrorName { stx, name } => {
-                let stx = self.syntax(rt, stx);
-                let name = syntax::lean_name(&mut rt.host, *name);
-                call(rt, f.error_name_info, &[stx as u64, name as u64])
+            Info::ErrorName { stx, name: n } => {
+                let stx = made(self.syntax(rt, stx));
+                let n = name(rt, *n);
+                error_name_info(rt, stx, n)?
             }
             Info::Field { proj, field, lctx, val, stx } => {
-                let (proj, field) = (syntax::lean_name(&mut rt.host, *proj), syntax::lean_name(&mut rt.host, *field));
-                let lctx = self.lctx(rt, *lctx)?;
-                let val = self.term(rt, *val)?;
-                let stx = self.syntax(rt, stx);
-                call(rt, f.field_info, &[proj as u64, field as u64, lctx as u64, val as u64, stx as u64])
+                let (proj, field) = (name(rt, *proj), name(rt, *field));
+                let lctx = made(self.lctx(rt, *lctx)?);
+                let val = made(self.term(rt, *val)?);
+                let stx = made(self.syntax(rt, stx));
+                field_info(rt, proj, field, lctx, val, stx)?
             }
             Info::FieldRedecl { stx } => {
-                let stx = self.syntax(rt, stx);
-                call(rt, f.field_redecl_info, &[stx as u64])
+                let stx = made(self.syntax(rt, stx));
+                field_redecl_info(rt, stx)?
             }
             Info::FVarAlias { user_name, id, base } => {
-                let un = syntax::lean_name(&mut rt.host, *user_name);
-                let (id, base) = (self.fvar(rt, *id), self.fvar(rt, *base));
-                call(rt, f.fvar_alias_info, &[un as u64, id as u64, base as u64])
+                let un = name(rt, *user_name);
+                let (id, base) = (made(self.fvar(rt, *id)), made(self.fvar(rt, *base)));
+                fvar_alias_info(rt, un, id, base)?
             }
             Info::Body { stx, value } => {
-                let stx = self.syntax(rt, stx);
-                let value = self.opt_term(rt, *value)?;
-                call(rt, f.body_info, &[stx as u64, value as u64])
+                let stx = made(self.syntax(rt, stx));
+                let value = made(self.opt_term(rt, *value)?);
+                body_info(rt, stx, value)?
             }
             Info::AsyncBody { stx } => {
-                let stx = self.syntax(rt, stx);
-                call(rt, f.async_body_info, &[stx as u64])
+                let stx = made(self.syntax(rt, stx));
+                async_body_info(rt, stx)?
             }
             Info::CoeExpansion { stx, declarations } => {
-                let stx = self.syntax(rt, stx);
-                let names: Vec<O> = declarations.iter().map(|&name| syntax::lean_name(&mut rt.host, name)).collect();
-                let names = lean_rt::prims::array::mk_array(&names);
-                call(rt, f.coe_expansion_info, &[stx as u64, names as u64])
+                let stx = made(self.syntax(rt, stx));
+                let names: Vec<_> = declarations.iter().map(|&n| name(rt, n)).collect();
+                coe_expansion_info(rt, stx, Obj::array_of(names.into_iter()))?
             }
             Info::UnusedSimpArgs { stx, mask } => {
-                let stx = self.syntax(rt, stx);
-                let mask: Vec<O> = mask.iter().map(|&b| bx(b as usize)).collect();
-                let mask = lean_rt::prims::array::mk_array(&mask);
-                call(rt, f.unused_simp_args_info, &[stx as u64, mask as u64])
+                let stx = made(self.syntax(rt, stx));
+                let mask = Obj::array_of(mask.iter().map(|&b| Obj::scalar(b as usize)).collect::<Vec<_>>().into_iter());
+                unused_simp_args_info(rt, stx, mask)?
             }
-        }
+        };
+        Ok(out.into_raw())
     }
 
     fn context<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: &Context) -> R<O> {
-        let f = rt.host.info_fns;
-        match c {
+        use lean_rt::calls::*;
+        let out = match c {
             Context::Command => {
-                let opts = super::options::caller(rt)?.into_raw() as u64;
+                let opts = super::options::caller(rt)?;
                 let ns = rt.elab().scope.ns;
-                let ns = syntax::lean_name(&mut rt.host, ns);
-                let opens = super::open_decls(&mut rt.host);
-                inc(self.env);
-                inc(self.mctx);
-                inc(self.ngen_prefix);
-                let args = [self.env as u64, self.mctx as u64, opts, ns as u64, opens as u64, self.ngen_prefix as u64, bx(0) as u64];
-                let out = call(rt, f.command_ctx, &args)?;
-                env::est_value(rt, out, "an info tree's command context")
+                let ns = syntax::lean_name_owned(&mut rt.host, ns);
+                let opens = made(super::open_decls(&mut rt.host));
+                let out = info_command_ctx(rt, held(self.env), held(self.mctx), opts, ns, opens, held(self.ngen_prefix), lean_rt::typed::Erased)?;
+                super::io_value(rt, out, "an info tree's command context")?
             }
             Context::SavedCommand(context) => {
-                for object in [context.env, context.options, context.namespace, context.opens, self.mctx, self.ngen_prefix] {
-                    inc(object);
-                }
-                let args = [context.env as u64, self.mctx as u64, context.options as u64,
-                    context.namespace as u64, context.opens as u64, self.ngen_prefix as u64, bx(0) as u64];
-                let out = call(rt, f.command_ctx, &args)?;
-                env::est_value(rt, out, "a saved command info context")
+                let out = info_command_ctx(rt, held(context.env), held(self.mctx), held(context.options),
+                    held(context.namespace), held(context.opens), held(self.ngen_prefix), lean_rt::typed::Erased)?;
+                super::io_value(rt, out, "a saved command info context")?
             }
             Context::ParentDecl(n) => {
-                let n = syntax::lean_name(&mut rt.host, *n);
-                call(rt, f.parent_decl_ctx, &[n as u64])
+                let n = syntax::lean_name_owned(&mut rt.host, *n);
+                info_parent_decl_ctx(rt, n)?
             }
             Context::AutoImplicit(xs) => {
                 let mut v = Vec::with_capacity(xs.len());
                 for &x in xs {
-                    v.push(self.term(rt, x)?);
+                    v.push(made(self.term(rt, x)?));
                 }
-                let a = lean_rt::prims::array::mk_array(&v);
-                call(rt, f.auto_implicit_ctx, &[a as u64])
+                info_auto_implicit_ctx(rt, Obj::array_of(v.into_iter()))?
             }
-        }
+        };
+        Ok(out.into_raw())
     }
 
     /// A free variable or metavariable ID of Lean code's trees: the conversion's name for an engine variable, Lean's
@@ -793,9 +715,9 @@ impl Conv {
         let i = match self.tactic_contexts.get(&point.version) {
             Some(&i) => i,
             None => {
-                let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-                let target = unsafe { Obj::from_raw(copy_ctor(empty)) };
-                dec(empty);
+                let empty = lean_rt::calls::info_empty_mctx(rt, Obj::scalar(0))?;
+                let target = made(unsafe { copy_ctor(empty.borrow().raw()) });
+                drop(empty);
                 let i = self.pending_contexts.len();
                 self.pending_contexts.push((point.version.clone(), TacticRoots::default(), target));
                 self.tactic_contexts.insert(point.version.clone(), i);
@@ -837,8 +759,7 @@ impl Conv {
         let (old_exprs, old_levels, old_fvars, mut m) = match &last {
             Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), &old.fvar_assignments, m.clone()),
             None => {
-                let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-                (&[][..], &[][..], &empty_fvars, unsafe { Obj::from_raw(empty).cast() })
+                (&[][..], &[][..], &empty_fvars, lean_rt::calls::info_empty_mctx(rt, Obj::scalar(0))?)
             }
         };
         m = state::with_depth(m, projection.depth);
@@ -927,9 +848,8 @@ impl Conv {
         let old_names = old_exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         if !old_names.eq(new_names.clone()) {
-            let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-            m = state::with_user_names(m, empty);
-            dec(empty);
+            let empty = lean_rt::calls::info_empty_mctx(rt, Obj::scalar(0))?;
+            m = state::with_user_names(m, empty.borrow().raw());
             for (i, name) in new_names {
                 let id = unsafe { Obj::<Any>::from_raw(self.mvar(rt, i)) };
                 let name = syntax::lean_name(&mut rt.host, name);
@@ -1037,7 +957,7 @@ impl Conv {
             }
         }
         let mut parts_of: FxHashMap<u32, [u64; 6]> = decls.into_iter().collect();
-        let mut m = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
+        let mut m = lean_rt::calls::info_empty_mctx(rt, Obj::scalar(0))?.into_raw();
         for x in order {
             let parts = parts_of.remove(&x).expect("a declaration's parts");
             let name = Self::var(self.mvar_prefix, self.var_bases[1], x);
@@ -1293,7 +1213,6 @@ fn fill_context(target: O, source: O) {
 
 /// The Lean tree of `t`.
 fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
-    let f = rt.host.info_fns;
     match t {
         Tree::Context(c, t) => {
             let outer = if matches!(c, Context::Command | Context::SavedCommand(_)) {
@@ -1304,7 +1223,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             if outer.is_some() {
                 with_conv(rt, |cv, _| { cv.tactic_roots = outer; Ok(()) })?;
             }
-            call(rt, f.context, &[c as u64, t as u64])
+            Ok(lean_rt::calls::info_context(rt, made(c), made(t))?.into_raw())
         }
         Tree::Node(i, cs) => {
             let tactic = matches!(i, Info::Tactic { .. });
@@ -1324,15 +1243,15 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
                     cv.info(rt, i, roots)
                 })?);
             }
-            let a = lean_rt::prims::array::mk_array(&v);
-            call(rt, f.node, &[info.expect("converted info node") as u64, a as u64])
+            let children = Obj::array_of(v.into_iter().map(made::<lean_rt::views::InfoTree>));
+            Ok(lean_rt::calls::info_node(rt, made(info.expect("converted info node")), children.borrow())?.into_raw())
         }
         Tree::Hole(m) => {
             let m = with_conv(rt, |cv, rt| {
                 cv.holes.push(*m);
                 Ok(cv.mvar(rt, *m))
             })?;
-            call(rt, f.hole, &[m as u64])
+            Ok(lean_rt::calls::info_hole(rt, made(m))?.into_raw())
         }
         Tree::Lean(t) => {
             // SAFETY: a Lean `InfoTree` the native tree holds.
@@ -1451,6 +1370,12 @@ pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tre
 /// The trees of a Lean `Array InfoTree` (borrowed).
 pub(super) fn lean_trees(a: Ref<'_, lean_rt::view::Array<lean_rt::views::InfoTree>>) -> Vec<LeanTree> {
     a.iter().map(|t| LeanTree(t.to_owned().into_raw())).collect()
+}
+
+/// An object of Lean type `T` the conversion or its context holds, retained.
+fn held<T>(o: O) -> Obj<T> {
+    // SAFETY: an object of the type its caller names, which the conversion holds: retained for the receiver.
+    unsafe { Ref::from_raw(o).cast::<T>() }.to_owned()
 }
 
 /// An object of Lean type `T` the conversion made, owned.
@@ -1643,11 +1568,11 @@ mod tests {
             let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
             let count = Arc::new(AtomicUsize::new(0));
             let child = unsafe { alloc_external_owned(240, Box::into_raw(Box::new(count.clone())) as usize, dropped) };
-            let children = lean_rt::prims::array::mk_array(&[child]);
-            let f = meta.rt.host.info_fns.node;
-            let node = call(&mut meta.rt, f, &[bx(0) as u64, children as u64]).unwrap();
+            let children = Obj::array_of(std::iter::once(made::<lean_rt::views::InfoTree>(child)));
+            let node = lean_rt::calls::info_node(&mut meta.rt, Obj::scalar(0), children.borrow()).unwrap();
+            drop(children);
             assert_eq!(count.load(Ordering::Relaxed), 0);
-            dec(node);
+            drop(node);
             assert_eq!(count.load(Ordering::Relaxed), 1);
         }).unwrap().join().unwrap();
     }
