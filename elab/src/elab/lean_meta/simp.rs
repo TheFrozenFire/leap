@@ -473,7 +473,7 @@ impl<C: Core> Elab<C> {
             let mut meta = super::Meta::enter(self).ok_or_else(|| Ex::error("simp configuration requires the Lean meta layer"))?;
             let rt = &mut meta.rt;
             let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
-                let stx = super::boundary::lean_syntax(&mut rt.host, stx);
+                let stx = super::syntax::to_lean_owned(&mut rt.host, stx);
                 let goals = super::lean_goals(&mut rt.host, goals);
                 lean_rt::calls::elab_simp_config(rt, spec, stx, goals, kind, recover, lean_rt::typed::Erased)
             });

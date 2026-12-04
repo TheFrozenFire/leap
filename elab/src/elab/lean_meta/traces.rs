@@ -201,7 +201,7 @@ fn meta_entry<C: Core>(
         .collect::<lean_rt::interp::R<Vec<_>>>()?;
     let children = Obj::array_of(children.into_iter().map(env::State::into_obj));
     let class = Obj::<lean_rt::views::Name>::of_str(event.class.name());
-    let reference = boundary::lean_syntax(&mut rt.host, reference);
+    let reference = syntax::to_lean_owned(&mut rt.host, reference);
     // SAFETY: a structured message's `MessageData`, owned.
     let data = unsafe { data.into_obj().cast() };
     let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(event.start), Obj::<lean_rt::view::Nat>::of_u64(event.stop));

@@ -179,7 +179,7 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Synt
     {
         return (ds.clone(), us.clone());
     }
-    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| super::boundary::lean_syntax(&mut rt.host, d)).collect();
+    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| super::syntax::to_lean_owned(&mut rt.host, d)).collect();
     let us: Vec<_> = uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)).collect();
     let arrays = (Obj::array_of(ds.into_iter()), Obj::array_of(us.into_iter()));
     rt.host.section_vars = Some(((decls, uids), arrays.clone()));

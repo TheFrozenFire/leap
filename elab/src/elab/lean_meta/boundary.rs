@@ -1774,7 +1774,7 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
     let mut objs = Vec::with_capacity(infos.len());
     for (id, reference, kind) in infos {
         let m = mvar(rt, id);
-        let r = lean_syntax(&mut rt.host, &reference);
+        let r = super::syntax::to_lean_owned(&mut rt.host, &reference);
         let info = match kind {
             ExportedKind::Hole => lean_rt::calls::mvar_error_hole(rt, m.borrow(), r)?,
             ExportedKind::ImplicitArg(ctx, app) => {
@@ -2091,13 +2091,13 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 // A plain error at the reference it has.
                 let text = super::messages::error_text(rt, &msg).to_owned();
                 let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
-                let reference = lean_syntax(&mut rt.host, &reference);
+                let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 lean_rt::calls::mk_error_at(rt, reference, Obj::string_of(&text))?
             }
             Some(data) => {
                 let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
                 data.bind(rt, &reference)?;
-                let reference = lean_syntax(&mut rt.host, &reference);
+                let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
                 // `Exception.error ref msg`.
                 Obj::ctor(0, [reference.erase(), data.data(rt)?.into_obj()], 0)
             }
@@ -2117,11 +2117,6 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
     Ok(Obj::<IoResult<Any>>::error(ex).into_raw() as u64)
 }
 
-/// The Lean syntax of `s`, owned.
-pub(super) fn lean_syntax<C: Core>(h: &mut H<C>, s: &crate::syntax::Syntax) -> Obj<lean::Syntax> {
-    // SAFETY: `syntax::to_lean` gives an owned `Syntax`.
-    unsafe { Obj::from_raw(super::syntax::to_lean(h, s)).cast() }
-}
 
 #[derive(Clone, Copy)]
 enum CommandEntry {
@@ -2495,7 +2490,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
 /// `Leap.registerNativeLetRecs` on the `let rec` blocks `blocks` in the caller's term state (`t`): its `TermElabM`
 /// result.
 fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_rec::LetRecToLift>>, t: TermRefs<'_>) -> R<Obj<IoResult<Any>>> {
-    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| lean_syntax(&mut rt.host, s);
+    let stx = |rt: &mut Rt<H<C>>, s: &crate::syntax::Syntax| super::syntax::to_lean_owned(&mut rt.host, s);
     let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| super::syntax::lean_name_owned(&mut rt.host, n);
     let mut objs = Vec::with_capacity(blocks.len());
     for block in blocks {

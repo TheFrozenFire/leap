@@ -4201,7 +4201,7 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
     let h = &mut rt.host;
     let groups: Vec<_> = groups.iter().map(|group| {
         let names: Vec<_> = group.names.iter().map(|&n| syntax::lean_name_owned(h, n)).collect();
-        let reference = boundary::lean_syntax(h, &group.reference);
+        let reference = syntax::to_lean_owned(h, &group.reference);
         let realized_for = group.realized_for.map_or_else(Obj::none, |n| Obj::some(syntax::lean_name_owned(h, n)));
         Obj::pair(Obj::array_of(names.into_iter()), Obj::pair(Obj::scalar(group.errors as usize), Obj::pair(reference, realized_for)))
     }).collect();
@@ -4285,7 +4285,7 @@ impl<C: Core> Meta<C> {
         // `attrInstance`: attrKind (`scoped`, `local` or none), then the attribute's syntax. `AttributeKind`:
         // global, local, scoped, an enumeration the IR passes unboxed.
         let kind: u8 = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
-        let stx = boundary::lean_syntax(&mut rt.host, &inst.arg(1));
+        let stx = syntax::to_lean_owned(&mut rt.host, &inst.arg(1));
         let ldecl = syntax::lean_name_owned(&mut rt.host, decl);
         // `applyAttributesCore`'s `withDeclName decl`: the declaration name generator of `decl`, which a
         // declaration's own attributes continue (`withDeclNameForAuxNaming` keeps an unchanged prefix's index).
@@ -4514,7 +4514,7 @@ impl<C: Core> Elab<C> {
         let module = rt.elab().module;
         let env = env::environment(rt, module).map_err(tr)?;
         let opts = options::caller(rt).map_err(tr)?;
-        let stx = boundary::lean_syntax(&mut rt.host, header);
+        let stx = syntax::to_lean_owned(&mut rt.host, header);
         drop(lean_rt::calls::run_header_checks(rt, env.ref_handle(), opts, stx, lean_rt::typed::Erased).map_err(tr)?);
         Ok(())
     }
@@ -4554,7 +4554,7 @@ impl<C: Core> Elab<C> {
             kept_trees = trees;
             // SAFETY: `mk_array` gives the array owned.
             let array = unsafe { Obj::from_raw(lean_rt::prims::array::mk_array(&raw_trees)).cast() };
-            let stx = boundary::lean_syntax(&mut meta.rt.host, stx);
+            let stx = syntax::to_lean_owned(&mut meta.rt.host, stx);
             let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command(stx.clone().into_raw(), |rt, spec| lean_rt::calls::run_frontend_linters(rt, spec, stx, array, lean_rt::typed::Erased));
             meta.rt.elab().end_lint_realized(outer);
@@ -5231,8 +5231,8 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("tactic suggestions require the Lean meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, keyword, lctx, &[], |rt, spec| {
-            let original = boundary::lean_syntax(&mut rt.host, original);
-            let replacement = boundary::lean_syntax(&mut rt.host, replacement);
+            let original = syntax::to_lean_owned(&mut rt.host, original);
+            let replacement = syntax::to_lean_owned(&mut rt.host, replacement);
             lean_rt::calls::native_tactic_suggestion(rt, spec, original, replacement, lean_rt::typed::Erased)
         });
         drop(meta);
@@ -5246,7 +5246,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("term suggestions require the Lean meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, keyword, lctx, &[replacement], |rt, spec| {
-            let original = boundary::lean_syntax(&mut rt.host, &original);
+            let original = syntax::to_lean_owned(&mut rt.host, &original);
             let replacement = handles::term(&mut rt.host, replacement);
             lean_rt::calls::native_term_suggestion(rt, spec, original, replacement, lean_rt::typed::Erased)
         });
@@ -5275,9 +5275,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return err("termination measure reports require the Lean meta layer") };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, pre_ref, lctx, &[value, fn_], |rt, spec| {
-            let pre_ref = boundary::lean_syntax(&mut rt.host, pre_ref);
+            let pre_ref = syntax::to_lean_owned(&mut rt.host, pre_ref);
             let by_q = match by_q {
-                Some(r) => Obj::some(boundary::lean_syntax(&mut rt.host, r)),
+                Some(r) => Obj::some(syntax::to_lean_owned(&mut rt.host, r)),
                 None => Obj::none(),
             };
             let value = handles::term(&mut rt.host, value);
@@ -5300,7 +5300,7 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("tactic configuration requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, cfg, lctx, &roots, |rt, spec| {
-            let cfg = boundary::lean_syntax(&mut rt.host, cfg);
+            let cfg = syntax::to_lean_owned(&mut rt.host, cfg);
             let goals = lean_goals(&mut rt.host, goals);
             elaborator(rt, spec, cfg, goals, recover, lean_rt::typed::Erased)
         });
@@ -5564,7 +5564,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let la = syntax::lean_name_owned(&mut rt.host, attr);
         let ld = syntax::lean_name_owned(&mut rt.host, decl);
-        let s = boundary::lean_syntax(&mut rt.host, stx);
+        let s = syntax::to_lean_owned(&mut rt.host, stx);
         let ran = meta.run_lean_command(s.clone().into_raw(), |rt, spec| lean_rt::calls::run_erase_attribute(rt, spec, la, ld, s, lean_rt::typed::Erased));
         drop(meta);
         match ran {
@@ -6760,7 +6760,7 @@ fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origi
     match o {
         Origin::Decl { name, post, inv } => Obj::<lean_rt::views::SimpOrigin>::decl(syntax::lean_name_owned(&mut rt.host, *name), *post as u8, *inv as u8),
         Origin::Fvar(x) => Obj::<lean_rt::views::SimpOrigin>::fvar(handles::fvar_name(&mut rt.host, *x)),
-        Origin::Stx { id, stx } => Obj::<lean_rt::views::SimpOrigin>::stx(syntax::lean_name_owned(&mut rt.host, *id), boundary::lean_syntax(&mut rt.host, stx)),
+        Origin::Stx { id, stx } => Obj::<lean_rt::views::SimpOrigin>::stx(syntax::lean_name_owned(&mut rt.host, *id), syntax::to_lean_owned(&mut rt.host, stx)),
         Origin::Other(n) => Obj::<lean_rt::views::SimpOrigin>::other(syntax::lean_name_owned(&mut rt.host, *n)),
     }
 }
