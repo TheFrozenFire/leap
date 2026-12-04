@@ -1058,9 +1058,10 @@ theorem has_unfixed_data_field_loop_err (ra : small_args.Arguments) :
 locals, up to a return type that is not a Π: each is an argument of the return type or a proposition. -/
 def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (rc : RawTerm) (np : Nat)
     (pqs : List (U32 × RawTerm)) : Prop :=
-  ∃ (fields : alloc.vec.Vec U32) (ret : U32) (rbP rbF : RawTerm) (fqs : List (U32 × RawTerm)),
+  ∃ (fields : alloc.vec.Vec U32) (ret : U32) (rbP rbF : RawTerm) (fqs : List (U32 × RawTerm))
+    (gs : Option inductive.Gadgets),
     PeelRaw rc np rbP ∧ OpenedRun en.t.scope.nodes en.locals fields.val fqs ∧
-    FieldPeel (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
+    FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
     (∀ p ∈ pqs, ∀ q ∈ fqs, p.1.val < q.1.val) ∧
     RawTermDenotes (arenaCell en.t.scope.nodes) ret (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0) ∧
     ∀ f ∈ fields.val, (∃ args : small_args.Arguments, ArgsOK args ∧
@@ -1093,7 +1094,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     unfold alloc.vec.IntoIteratorVec.into_iter at hiter
     cases Result.ok_injective hiter
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
-    obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, hpeel, hrun, hfresh, hfp, hnpi, hret⟩ :=
+    obtain ⟨G1, rbP, fqs, rbF, hq1, hm1, -, -, hpeel, -, hrun, hfresh, hfp, hnpi, hret⟩ :=
       ctor_fields_ok hF hcf hinv ho hmeta hrc hps
     obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hq1.outer.store.terms.nodesWF hret hsp
     cases sres with
@@ -1109,7 +1110,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
         hq1.inv hq1.outer
       refine ⟨G', hq1.trans hq', fun hb => ?_⟩
       obtain ⟨-, hall⟩ := hres hb
-      refine ⟨fields, ret, rbP, rbF, fqs, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
+      refine ⟨fields, ret, rbP, rbF, fqs, _, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
         hret.mono hq'.xN, fun f hf =>
         (hall f hf).imp (fun hm => ⟨ra, hraOK, hraR.imp fun _ _ h => h.mono hq'.xN, hm⟩) id⟩
       obtain ⟨v, hv⟩ := forall₂_mem_right hps hp

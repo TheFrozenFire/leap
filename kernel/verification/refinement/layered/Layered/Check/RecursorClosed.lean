@@ -49,7 +49,8 @@ theorem freeIn_peelRaw {i : U32} {r rbF : RawTerm} {m : Nat} (h : PeelRaw r m rb
   | zero => exact hi
   | succ _ ih => exact .inr (ih hi)
 
-theorem FieldPeel.body {i : U32} {r rbF : RawTerm} {pre qs : List (U32 × RawTerm)} (h : FieldPeel r pre qs rbF)
+theorem FieldPeel.body {gs : Option inductive.Gadgets} {i : U32} {r rbF : RawTerm} {pre qs : List (U32 × RawTerm)}
+    (h : FieldPeel gs r pre qs rbF)
     (hi : FreeIn i rbF) : FreeIn i r := by
   induction h with
   | nil => exact hi
@@ -57,13 +58,14 @@ theorem FieldPeel.body {i : U32} {r rbF : RawTerm} {pre qs : List (U32 × RawTer
 
 /-- Peeling fields off a term that mentions only allowed locals, after allowed locals, opens a scoped
 telescope. -/
-theorem FieldPeel.scoped {r rbF : RawTerm} {pre qs : List (U32 × RawTerm)} (h : FieldPeel r pre qs rbF) :
+theorem FieldPeel.scoped {gs : Option inductive.Gadgets} {r rbF : RawTerm} {pre qs : List (U32 × RawTerm)}
+    (h : FieldPeel gs r pre qs rbF) :
     ∀ {F : Nat → Prop}, (∀ i, FreeIn i r → F i.val) → (∀ q ∈ pre, F q.1.val) → TeleScoped F qs := by
   induction h with
   | nil => intro F _ _; trivial
   | @cons ra rb rbF pre _ q hun _ ih =>
     intro F hr hpre
-    obtain ⟨un, bin, hU⟩ := hun
+    obtain ⟨g, -, hU⟩ := hun
     refine ⟨fun i hi => ?_, ih (F := fun j => F j ∨ j = q.1.val) (fun i hi => .inl (hr i (.inr hi)))
       (fun p hp => ?_)⟩
     · rcases freeIn_substBlock (freeIn_unannotates hU hi) with h | ⟨a, ha, h⟩
@@ -185,10 +187,10 @@ theorem motiveRaw_scoped {n : U32} {us : List U32} {pqs qsI : List (U32 × RawTe
 field is one of the fields, its arguments are a scoped telescope, its indices mention the allowed locals
 and its arguments, and its induction hypothesis mentions the allowed locals once the motives are
 allowed. -/
-theorem MinorWalk.scoped {np : Nat} {inds : List inductive.Ind} {levels : List U32}
+theorem MinorWalk.scoped {gs : Option inductive.Gadgets} {np : Nat} {inds : List inductive.Ind} {levels : List U32}
     {pqs mqs : List (U32 × RawTerm)} {A : Nat → Prop} :
     ∀ {oqs fqs : List (U32 × RawTerm)} {shs : List (Option (RawTerm × Nat))} {w : List (RecRaw × (U32 × RawTerm))},
-      MinorWalk np inds levels pqs mqs oqs fqs shs w →
+      MinorWalk gs np inds levels pqs mqs oqs fqs shs w →
       (∀ q ∈ oqs, A q.1.val) → (∀ q ∈ fqs, A q.1.val) →
       (∀ rsh n, some (rsh, n) ∈ shs → ∀ i, ¬ FreeIn i rsh) →
       ∀ x ∈ w, x.1.1 ∈ fqs ∧ TeleScoped A x.1.2.2.2 ∧
@@ -242,9 +244,10 @@ theorem MinorWalk.scoped {np : Nat} {inds : List inductive.Ind} {levels : List U
 after the parameters, its recursive fields' arguments and indices are scoped after the parameters and
 fields, and its type mentions only the parameters and motives. -/
 theorem MinorCert.scoped {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec.Vec (U32 × Option U32)}
-    {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)}
+    {gs : Option inductive.Gadgets} {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32}
+    {pqs mqs : List (U32 × RawTerm)}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32} {args : CtorArgsT}
-    {op : List (U32 × RawTerm)} (h : MinorCert N L n0 np inds levels pqs mqs cr minor args op)
+    {op : List (U32 × RawTerm)} (h : MinorCert N L gs n0 np inds levels pqs mqs cr minor args op)
     (hcr : ∀ i, ¬ FreeIn i cr.2.1) (hsh : ∀ rsh n, some (rsh, n) ∈ cr.2.2 → ∀ i, ¬ FreeIn i rsh) :
     ∃ (fqs : List (U32 × RawTerm)) (w : List (RecRaw × (U32 × RawTerm))) (zq : U32 × RawTerm),
       OpenedRun N L args.1.val fqs ∧ List.Forall₂ (RecEntry N L) args.2.val (w.map Prod.fst) ∧
@@ -252,7 +255,7 @@ theorem MinorCert.scoped {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec
       (∀ x ∈ w, x.1.1 ∈ fqs ∧ TeleScoped (addQs (addQs (fun _ => False) pqs) fqs) x.1.2.2.2 ∧
         ∀ y ∈ x.1.2.2.1, ∀ i, FreeIn i y → addQs (addQs (addQs (fun _ => False) pqs) fqs) x.1.2.2.2 i.val) ∧
       ∀ i, FreeIn i zq.2 → addQs (addQs (fun _ => False) pqs) mqs i.val := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, h2, -, h4, -, h6, -, -, -, h9, h10, h11, h12, -, -, -⟩ := h
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, -, h2, -, h4, -, h6, -, -, -, h9, h10, h11, h12, -, -, -⟩ := h
   have hr0 : ∀ i, FreeIn i (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) →
       addQs (fun _ => False) pqs i.val := fun i hi => by
     rcases freeIn_substBlock hi with h | ⟨a, ha, h⟩
@@ -291,10 +294,11 @@ theorem MinorCert.scoped {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec
 
 /-- A family's decoded motive info: its indices are a scoped telescope after the parameters, its major
 premise's type mentions the parameters and indices, and its motive's type only the parameters. -/
-theorem MotiveCert.scoped {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {n : Nat}
+theorem MotiveCert.scoped {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {gs : Option inductive.Gadgets}
+    {n : Nat}
     {pqs : List (U32 × RawTerm)} {levels : Slice U32} {elim : U32} {i : inductive.Ind} {info : inductive.Info}
     {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)}
-    (hc : MotiveCert W T Δ en n pqs levels elim i info) (hI : InfoIn en.t.scope.nodes en.locals info iq) :
+    (hc : MotiveCert W T Δ en gs n pqs levels elim i info) (hI : InfoIn en.t.scope.nodes en.locals info iq) :
     TeleScoped (addQs (fun _ => False) pqs) iq.1 ∧
       (∀ j, FreeIn j iq.2.1.2 → addQs (addQs (fun _ => False) pqs) iq.1 j.val) ∧
       ∀ j, FreeIn j iq.2.2.2 → addQs (fun _ => False) pqs j.val := by
@@ -466,6 +470,7 @@ theorem minor_at {A B C D : Type} {P : A → B → C → D → Prop} {crs : List
 /-- The generated recursors' types and rule right-hand sides are closed, given the certificates
 `recursor_declarations` leaves, closed constructor types and closed recursive field shapes. -/
 theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine}
+    {gs : Option inductive.Gadgets}
     {self : inductive.Recursors} {inds : List inductive.Ind} {ctors : List inductive.Ctor}
     {pqs : List (U32 × RawTerm)} {infos : List inductive.Info}
     {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))} {n0 np : Nat} {ms : List U32}
@@ -474,10 +479,10 @@ theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.E
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))} {levels : Slice U32} {elim : U32}
     {npU nInds : Usize} {kk : Bool} {decls : List env.Decl}
     (hTP : TeleScoped (fun _ => False) pqs)
-    (hcertsM : List.Forall₂ (fun i info => ∃ n, MotiveCert W T Δ en n pqs levels elim i info) inds infos)
+    (hcertsM : List.Forall₂ (fun i info => ∃ n, MotiveCert W T Δ en gs n pqs levels elim i info) inds infos)
     (hIs : List.Forall₂ (InfoIn en.t.scope.nodes en.locals) infos Is)
     (hMiv : List.Forall₂ (VarOK en.t.scope.nodes en.locals) ms Miv)
-    (hcertsMin : List.Forall₂ (fun cr x => MinorCert en.t.scope.nodes en.locals n0 np inds levels.val pqs
+    (hcertsMin : List.Forall₂ (fun cr x => MinorCert en.t.scope.nodes en.locals gs n0 np inds levels.val pqs
       (Is.map (·.2.2)) cr x.1 x.2.1 x.2.2) crs (ms.zip (cas.zip opens)))
     (hR : List.Forall₂ (RuleIn self en.t.scope.nodes en.locals) (ctors.zip cas) Rs)
     (hlen : crs.length = ms.length) (hctors : ctors.length = ms.length)

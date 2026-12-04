@@ -2076,9 +2076,10 @@ theorem inductive_generate_inner_of_front
     hPhase45
   have hshEq : (alloc.vec.Vec.deref shapes).val = shapes.val := Slice.from_val shapes.val shapes.property
   obtain ⟨_, selfRec, i0R, Pv, _, Is, _, _, ms, _, _, Miv, Rs,
-    _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, hRuleIn, _, hDeclOut, _⟩ :=
+    _, _, _, _, hsn, hsu, hsk, hi0R, _, _, _, _, _, _, _, _, _, hminEq, hMivVar, hMivLen, _, _, hRuleIn, _, hDeclOut, _⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hmeta7 htys7
       (by rw [hshEq]; exact hcrs) (by rw [hshEq]; exact hlen7) hrlen2 hcls7
+      (by obtain ⟨_, -, hws7, -⟩ := hCk7Prov; rw [with_safety_gadgets hws7]; exact gadgetsInv_none)
   have hi0REq : i0R = i0 := by
     have h1 : inds.val[0]? = some i0R := hi0R
     rw [hi0] at h1

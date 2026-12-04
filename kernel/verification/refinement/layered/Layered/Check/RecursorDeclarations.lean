@@ -158,20 +158,21 @@ checked locals in order. -/
 theorem binder_locals_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32} {n : Usize}
     {vs : alloc.vec.Vec U32} (h : inductive.binder_locals ck ty n = ok (.Ok vs, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (hty : ty.val < arenaLen ck.en.t.scope.nodes) :
+    (hty : ty.val < arenaLen ck.en.t.scope.nodes) (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G' qs, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+      GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       OpenedRun ck'.en.t.scope.nodes ck'.en.locals vs.val qs ∧
       (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
-      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ty qs e' ∧
+      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ck'.gadgets ty qs e' ∧
         ∀ F, (∀ i, F i → i < ck.en.locals.val.length) → LocalsScoped ck.en.t.scope.nodes ck.en.locals.val F →
           RawScoped ck.en.t.scope.nodes ty F → TeleScoped F qs ∧
             RawScoped ck'.en.t.scope.nodes e' (addQs F qs) ∧
             LocalsScoped ck'.en.t.scope.nodes ck'.en.locals.val (addQs F qs)) ∧
       qs.length = n.val := by
   unfold inductive.binder_locals at h
-  obtain ⟨G', qs, hq, hm, hrun, hfr, hpeel, hlen⟩ :=
-    binder_locals_loop_ok hF _ _ _ _ _ h vs ck' rfl G Δ hinv ho hmeta hty [] ⟨by simp [alloc.vec.Vec.new], .nil⟩
-  exact ⟨G', qs, hq, hm, by simpa using hrun, hfr, hpeel, by simpa using hlen⟩
+  obtain ⟨G', qs, hq, hm, hgR, hstR, hrun, hfr, hpeel, hlen⟩ :=
+    binder_locals_loop_ok hF _ _ _ _ _ h vs ck' rfl G Δ hinv ho hmeta hty hgI [] ⟨by simp [alloc.vec.Vec.new], .nil⟩
+  exact ⟨G', qs, hq, hm, hgR, hstR, by simpa using hrun, hfr, hpeel, by simpa using hlen⟩
 
 include hF in
 /-- `inductive::motive_infos` (`inductive.rs:1520-1531`): each family of the block gets its motive
@@ -184,22 +185,24 @@ theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : 
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
     (hpl : ∀ q ∈ pqs, q.1.val < ck.en.locals.val.length)
     (hL : LocalsScoped ck.en.t.scope.nodes ck.en.locals.val (addQs (fun _ => False) pqs))
-    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False)) :
+    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False))
+    (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G' qs, QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+      GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       List.Forall₂ (fun i info => ∃ n0, ck.en.locals.val.length ≤ n0 ∧
-        MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en n0 pqs levels elim i info) inds.val infos.val ∧
+        MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n0 pqs levels elim i info) inds.val infos.val ∧
       OpenedRun ck'.en.t.scope.nodes ck'.en.locals (infos.val.flatMap infoHandles) qs ∧
       ∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val := by
   unfold inductive.motive_infos at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨G', rest, qs', hq, hm, hinf, hall, hrun, hfr⟩ :=
+  obtain ⟨G', rest, qs', hq, hm, hgR, hstR, hinf, hall, hrun, hfr⟩ :=
     motive_infos_loop_ok hF params levels elim _ ck _ _ h infos ck' rfl G Δ hinv ho hmeta
       (by simpa [sliceRest] using htys) pqs hps [] ⟨by simp [alloc.vec.Vec.new], .nil⟩ hpl hL
-      (by simpa [sliceRest] using hcls)
+      (by simpa [sliceRest] using hcls) hgI
   simp [alloc.vec.Vec.new] at hinf
-  refine ⟨G', qs', hq, hm, ?_, by simpa using hrun, hfr⟩
+  refine ⟨G', qs', hq, hm, hgR, hstR, ?_, by simpa using hrun, hfr⟩
   rw [hinf]
   simpa [sliceRest] using hall
 
@@ -277,9 +280,9 @@ theorem infos_split {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec.Vec 
       obtain ⟨iq, hiq, rfl⟩ := List.mem_map.mp hm'
       exact hab qmo (by simp) iq.2.2 (hord' iq hiq).2
 
-theorem MinorWalk.idx {np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)} :
+theorem MinorWalk.idx {gs : Option inductive.Gadgets} {np : Nat} {inds : List inductive.Ind} {levels : List U32} {pqs mqs : List (U32 × RawTerm)} :
     ∀ {oqs fqs : List (U32 × RawTerm)} {shs : List (Option (RawTerm × Nat))} {w : List (RecRaw × (U32 × RawTerm))},
-      MinorWalk np inds levels pqs mqs oqs fqs shs w → ∀ x ∈ w, ∃ ind, inds[x.1.2.1]? = some ind
+      MinorWalk gs np inds levels pqs mqs oqs fqs shs w → ∀ x ∈ w, ∃ ind, inds[x.1.2.1]? = some ind
   | _, _, _, _, .nil => fun _ h => by cases h
   | _, _, _, _, .skip hw => MinorWalk.idx hw
   | _, _, _, _, .recur hr hw => fun x hx => by
@@ -294,12 +297,12 @@ def recDec (names : List U32) (r : RecRaw) : RecDec :=
 
 /-- A constructor's `MinorCert` decodes its arguments for `Recursors::rule`. -/
 theorem MinorCert.ruleIn {self : inductive.Recursors} {N : verified_arena.Arena expr_ast.Node}
-    {L : alloc.vec.Vec (U32 × Option U32)} {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32}
+    {L : alloc.vec.Vec (U32 × Option U32)} {gs : Option inductive.Gadgets} {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32}
     {pqs mqs : List (U32 × RawTerm)} {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} {minor : U32}
-    {args : CtorArgsT} {op : List (U32 × RawTerm)} (h : MinorCert N L n0 np inds levels pqs mqs cr minor args op)
+    {args : CtorArgsT} {op : List (U32 × RawTerm)} (h : MinorCert N L gs n0 np inds levels pqs mqs cr minor args op)
     (hn0 : 0 < n0)
     (hnames : inds.length ≤ self.names.val.length) : ∃ y, RuleIn self N L (cr.1, args) y := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, -, hrun, hfr, -, -, -, -, -, -, hw, hrec, -, -, -, hfrO, -⟩ := h
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, -, -, hrun, hfr, -, -, -, -, -, -, hw, hrec, -, -, -, hfrO, -⟩ := h
   refine ⟨(cr.1, fqs.map (fun q => RawTerm.free q.1), fqs, (w.map Prod.fst).map (recDec self.names.val)), rfl,
     varOK_args hrun.1, hrun.1, ?_, ?_⟩
   · rw [hrun.1.length_eq]
@@ -369,25 +372,27 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
     (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)
-    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False)) :
+    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False))
+    (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ (G' : Ghost) (self : inductive.Recursors) (i0 : inductive.Ind) (pqs : List (U32 × RawTerm))
       (infos : List inductive.Info) (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)))
       (qsM : List (U32 × RawTerm)) (n0 : Nat) (ms : List U32) (cas : List CtorArgsT)
       (opens : List (List (U32 × RawTerm))) (Miv : List (U32 × RawTerm))
       (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)),
       QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
+      GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       self.names = recnames ∧ self.universes = recps ∧ self.k = k ∧ inds.val[0]? = some i0 ∧
       List.Forall₂ (LvlEval (arenaCell ck'.en.t.u.levels)) self.levels.val (paramLevels recps.val) ∧
       pqs.length = i0.params.val ∧ List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) self.params.val pqs ∧
-      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) i0.d.ty pqs e') ∧
+      (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (arenaCell ck'.en.t.scope.nodes) ck'.gadgets i0.d.ty pqs e') ∧
       self.motives.val = infos.map (·.motive) ∧
-      List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en n pqs levels elim i info)
+      List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n pqs levels elim i info)
         inds.val infos ∧
       List.Forall₂ (InfoIn ck'.en.t.scope.nodes ck'.en.locals) infos Is ∧ (∀ iq ∈ Is, InfoOrd iq) ∧
       qsM = Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ∧
       self.minors.val = ms ∧ List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) ms Miv ∧
       Miv.length = ctors.val.length ∧ 0 < n0 ∧
-      List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals n0 self.params.val.length inds.val
+      List.Forall₂ (fun cr x => MinorCert ck'.en.t.scope.nodes ck'.en.locals ck'.gadgets n0 self.params.val.length inds.val
         levels.val pqs (Is.map (·.2.2)) cr x.1 x.2.1 x.2.2) crs (ms.zip (cas.zip opens)) ∧
       List.Forall₂ (RuleIn self ck'.en.t.scope.nodes ck'.en.locals) (ctors.val.zip cas) Rs ∧
       (pqs ++ qsM ++ opens.flatten).Pairwise (fun a b => a.1.val < b.1.val) ∧
@@ -436,7 +441,8 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     simpa using this
   have hty0 : i0.d.ty.val < arenaLen t.scope.nodes := by
     rw [hsT]; exact htys i0 (List.mem_of_getElem? hi0v)
-  obtain ⟨G1, pqs, hq1, hm1, hrunP, hfrP, hpeelP, hlenP⟩ := binder_locals_ok hF hbl hinvT hoT hmeta hty0
+  obtain ⟨G1, pqs, hq1, hm1, hgI1, hst1, hrunP, hfrP, hpeelP, hlenP⟩ :=
+    binder_locals_ok hF hbl hinvT hoT hmeta hty0 (hgI.mono hqT.xN hqT.xL)
   have hq01 := hqT.trans hq1
   have hclsT : ∀ i ∈ inds.val, RawScoped t.scope.nodes i.d.ty (fun _ => False) := fun i hi => by
     rw [hsT]; exact hcls i hi
@@ -445,9 +451,9 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have htys1 : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck1.en.t.scope.nodes := fun i hi =>
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.nodesWF hq1.outer.store.terms.nodesWF hq01.xN)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
-  obtain ⟨G2, qsM, hq2, hm2, hcertsM, hrunM, hfrM⟩ := motive_infos_ok hF hmi hq1.inv hq1.outer hm1 htys1
+  obtain ⟨G2, qsM, hq2, hm2, hgI2, hst2, hcertsM, hrunM, hfrM⟩ := motive_infos_ok hF hmi hq1.inv hq1.outer hm1 htys1
     (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
-    hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h => h)
+    hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h => h) hgI1
   have hq02 := hq01.trans hq2
   -- the motives
   unfold core.slice.Slice.iter at hi1
@@ -488,8 +494,8 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     rw [hdm, hmotv, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
     exact hIs.imp fun _ _ h => h.2.2.2
   -- the minor premises
-  obtain ⟨G3, hq3, hm3, hlMA, opens, hlo, hcertsMin, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ := minor_premises_ok hF hmp hq2.inv hq2.outer hm2 hne2
-    (by rw [hdp]; exact (hrunP.grow hq2.xN hq2.locals).1) hmq (hcr.imp fun _ _ hc => hc.mono hq02.xN) hlen
+  obtain ⟨G3, hq3, hm3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ := minor_premises_ok hF hmp hq2.inv hq2.outer hm2 hne2
+    (by rw [hdp]; exact (hrunP.grow hq2.xN hq2.locals).1) hmq (hcr.imp fun _ _ hc => hc.mono hq02.xN) hlen hgI2
   have hq03 := hq02.trans hq3
   have hq13 := hq2.trans hq3
   have hn2 : 0 < ck2.en.locals.val.length := List.length_pos_iff.mpr hne2
@@ -546,6 +552,9 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have hq4' : QuotePost rows G3 Δ ck3.en ck4.en G3 := by rw [hen]; exact hq4
   have hL : ck4.en.locals = ck3.en.locals := by rw [hen]
   have hq' := hq03.trans hq4'
+  have hg43 : ck4.gadgets = ck3.gadgets := by rw [hck4]
+  have hst34 : ∀ g, ck3.gadgets = some g → ck4.gadgets = some g := fun g hg => by rw [hg43]; exact hg
+  have hst24 : ∀ g, ck2.gadgets = some g → ck4.gadgets = some g := fun g hg => hst34 g (hst3 g hg)
   have hq3' := hq3.trans hq4'
   have hq13' := hq2.trans hq3'
   have hqT' := (hq1.trans hq13')
@@ -571,20 +580,21 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     rw [← hMq.length_eq]
     omega
   refine ⟨G3, self, i0, pqs, infos.val, Is, qsM, ck2.en.locals.val.length, minors.val, ctor_args.val, opens, Mq, Rs,
-    hq', by rw [hq4'.meta]; exact hm3, by rw [← hself], by rw [← hself], hk, hi0v,
+    hq', by rw [hq4'.meta]; exact hm3, hgI3.of_eq hg43 hq4'.xN hq4'.xL, fun g hg => hst24 g (hst2 g (hst1 g hg)),
+    by rw [← hself], by rw [← hself], hk, hi0v,
     by rw [← hself]; simpa [alloc.vec.Vec.deref] using hlv.imp fun _ _ he => LvlEval.mono hqT'.xL he,
     hlenP, by rw [← hself]; simpa [alloc.vec.Vec.deref] using (hrunP.grow hq13'.xN hq13'.locals).1, ?_,
     by rw [← hself]; simpa [alloc.vec.Vec.deref] using hmotv,
     hcertsM.imp fun _ _ hc => by
       obtain ⟨n, -, hc⟩ := hc
-      exact ⟨n, hc.mono hq3'.wx hq3'.ghost.locals hq3'.xN hq3'.locals⟩,
+      exact ⟨n, hc.mono hq3'.wx hq3'.ghost.locals hq3'.xN hq3'.locals hst24⟩,
     hIs.imp fun _ _ hI => hI.grow hq3'.xN hq3'.locals, fun iq hiq => (hord iq hiq).1, hqsM,
     by rw [← hself]; simp [alloc.vec.Vec.deref], hMq.imp fun _ _ hv => hv.grow hq4'.xN hq4'.locals, hlens, hn2,
     by rw [← hself]; simpa [alloc.vec.Vec.deref] using
-      hcertsMin.imp fun _ _ hc => hc.mono hq4'.xN hq4'.locals (le_refl _),
+      hcertsMin.imp fun _ _ hc => hc.mono hq4'.xN hq4'.locals (le_refl _) hst34,
     by rw [hL]; exact hR.imp fun _ _ hr => hr.mono hq4'.xN, hpw, hdecls, hTP⟩
   obtain ⟨e', hpe, -⟩ := hpeelP
-  exact ⟨e', hpe.mono hq13'.wx hq13'.ghost.locals hq13'.xN⟩
+  exact ⟨e', hpe.mono hq13'.wx hq13'.ghost.locals hq13'.xN fun g hg => hst24 g (hst2 g hg)⟩
 
 #print axioms recursor_declarations_ok
 

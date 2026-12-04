@@ -520,6 +520,20 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
 
 #print axioms generate_phase4
 
+/-- A checker made by `Checker::with_safety` holds no gadgets yet. -/
+theorem with_safety_gadgets {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
+    {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (h : check.Checker.with_safety t e ctx st ps unsafe_ = ok ck) : ck.gadgets = none := by
+  unfold check.Checker.with_safety at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+/-- A checker holding no gadgets keeps the gadget invariant over any rows. -/
+theorem gadgetsInv_none {t : term.Terms} {rows : U32 → Option env.Decl} : GadgetsInv t rows none :=
+  fun _ h => by cases h
+
 /-- The known constants of an environment depend only on its name map. -/
 theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.name_map) (ctx : synthetic.Context) :
     nbe.Known.new ev' ctx = nbe.Known.new ev ctx := by
@@ -1200,10 +1214,10 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
   have hlen : ctors.val.length = shapes.val.length := hcerts.length_eq
   have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope.nodes i.d.ty (fun _ => False) := fun i hi =>
     RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57)
-  obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, hsn, -, -, -, -, -, -, -, -, hcertsM, hIs, -, -, -,
+  obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, -, -, -, hsn, -, -, -, -, -, -, -, -, hcertsM, hIs, -, -, -,
     hMiv, hMivLen, -, hcertsMin, hR, -, hdo, hTPR⟩ :=
     recursor_declarations_ok hF hrd hinv7 ho7 hm7 htys7 (by rw [vec_deref_val]; exact hcrs7)
-      (by rw [vec_deref_val]; exact hlen) hrlen hcls7
+      (by rw [vec_deref_val]; exact hlen) hrlen hcls7 (by rw [with_safety_gadgets hws7]; exact gadgetsInv_none)
   refine ⟨ck7, G7, Δ7, ck8, recps, k, elim, hinv7, ho7, hm7, hX7, ht7,
     ⟨e, hev7, hws7, fun hb => ⟨by rw [(hbte hb).1, hev5], (hbte hb).2⟩,
       fun hb => by obtain ⟨n, h1, h2⟩ := hbfe hb; exact ⟨n, by rw [hev5]; exact h1, h2⟩⟩, hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hrd, hkeq,

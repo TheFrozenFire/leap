@@ -896,4 +896,271 @@ theorem publicCaseType_isType {E : Env ζ} {ι : IndSig} {η : Head ζ (.inducti
       Expr.subst]
     rfl
 
+/-- **The public recursor telescope is well formed** when every primary constructor's source-order field telescope is
+well formed and matches the canonical one along its permutation, and the block is not nested. -/
+theorem publicRecrTele_wf {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (hB : InductiveWF E η)
+    (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (d : IndBlockDecor E η) (hnest : ι.nnested = 0)
+    (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
+      E[(E.get η).block.params{ls} ++ (d.srcFields (.inl s₀) c){ls}] ⊢ ok)
+    (hmatch : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (d.ctorPerm (.inl s₀) c).TeleMatch
+      ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      ((d.srcFields (.inl s₀) c){ls})) :
+    TeleWF E (fun _ => True) .nil (publicRecrTele E η s ls l d) := by
+  have hpsTele : TeleWF E (fun _ => True) .nil (E.get η).block.params{ls} := by
+    simpa using hB.params.instLevel (Q := fun _ => True) ls fun _ => trivial
+  have hΓparams : E[(E.get η).block.params{ls}] ⊢ ok := by
+    simpa using hpsTele.appendCtxWF .nil
+  have hparamVars (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls}] ⊢ Expr.var p :
+        (E.get η).block.paramType ls Expr.var p := by
+    simpa using hΓparams.var p
+  have hms₁ : TeleWF E (fun _ => True) (E.get η).block.params{ls}
+      (E.primaryMotiveBinders η ls l) := by
+    apply TeleWF.ofTypes
+    intro s₀
+    have ⟨v, ht⟩ := Ctx.pi_isType ((hB.allMotiveTele (.inl s₀) hΓparams hparamVars).appendCtxWF hΓparams)
+      (Defeq.sortDF (l := l))
+    exact ⟨v, trivial, ht⟩
+  have hΓms₁ := hms₁.appendCtxWF hΓparams
+  have hparamMs₁ (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l] ⊢
+        Expr.var (p.castAdd ι.nsorts) :
+        (E.get η).block.paramType ls (fun p => Expr.var (p.castAdd ι.nsorts)) p := by
+    simpa using (hparamVars p).wkN (Δ := E.primaryMotiveBinders η ls l)
+  have hms₂ : TeleWF E (fun _ => True)
+      ((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l)
+      (E.auxMotiveBinders η ls l) := by
+    apply TeleWF.ofTypes
+    intro a
+    have ⟨v, ht⟩ := Ctx.pi_isType ((hB.allMotiveTele (.inr a) hΓms₁ hparamMs₁).appendCtxWF hΓms₁)
+      (Defeq.sortDF (l := l))
+    exact ⟨v, trivial, ht⟩
+  have hΓmotives := hms₂.appendCtxWF hΓms₁
+  have hparamMotives (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l] ⊢
+        Expr.var ((p.castAdd ι.nsorts).castAdd ι.nnested) :
+        (E.get η).block.paramType ls
+          (fun p => Expr.var ((p.castAdd ι.nsorts).castAdd ι.nnested)) p := by
+    simpa using (hparamMs₁ p).wkN (Δ := E.auxMotiveBinders η ls l)
+  have hmotiveVars (t : ι.SortIdx) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l] ⊢
+        (match t with
+          | .inl s₀ => Expr.var ((s₀.natAdd ι.nparams).castAdd ι.nnested)
+          | .inr a => Expr.var (a.natAdd (ι.nparams + ι.nsorts))) :
+        E.allMotiveType η ls (fun p => Expr.var ((p.castAdd ι.nsorts).castAdd ι.nnested)) l t := by
+    cases t with
+    | inl s₀ =>
+      have hv := (hΓms₁.var (Fin.natAdd ι.nparams s₀)).wkN (Δ := E.auxMotiveBinders η ls l)
+      simpa [Env.primaryMotiveBinders] using hv
+    | inr a =>
+      have hv := hΓmotives.var (Fin.natAdd (ι.nparams + ι.nsorts) a)
+      simpa [Env.auxMotiveBinders] using hv
+  have hmins₁ : TeleWF E (fun _ => True)
+      ((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l)
+      (publicPrimaryCaseBinders E η ls d) := by
+    apply TeleWF.ofTypes
+    intro tag
+    obtain ⟨⟨s₀, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.nctors point = tag :=
+      ⟨_, Fin.encodeSigma_decodeSigma ..⟩
+    have ⟨v, ht⟩ := publicCaseType_isType hB d s₀ c hΓmotives (fun p => hparamMotives p) hmotiveVars
+      (hsrc s₀ c) (hmatch s₀ c)
+    rw [Fin.decodeSigma_encodeSigma]
+    exact ⟨v, trivial, ht⟩
+  have hΓcases₁ := hmins₁.appendCtxWF hΓmotives
+  have hparamCases₁ (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d] ⊢
+        Expr.var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors)) :
+        (E.get η).block.paramType ls
+          (fun p => Expr.var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))) p := by
+    simpa using (hparamMotives p).wkN (Δ := publicPrimaryCaseBinders E η ls d)
+  have hmotiveCases₁ (t : ι.SortIdx) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d] ⊢
+        (match t with
+          | .inl s₀ => Expr.var (((s₀.natAdd ι.nparams).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))
+          | .inr a => Expr.var ((a.natAdd (ι.nparams + ι.nsorts)).castAdd (Fin.sum ι.nctors))) :
+        E.allMotiveType η ls
+          (fun p => Expr.var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))) l t := by
+    have h := (hmotiveVars t).wkN (Δ := publicPrimaryCaseBinders E η ls d)
+    cases t <;> simpa using h
+  have hmins₂ : TeleWF E (fun _ => True)
+      ((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d)
+      (publicAuxCaseBinders E η ls d) := by
+    apply TeleWF.ofTypes
+    intro tag
+    obtain ⟨⟨a, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.auxNctors point = tag :=
+      ⟨_, Fin.encodeSigma_decodeSigma ..⟩
+    exact absurd a.isLt (by omega)
+  have hΓcases := hmins₂.appendCtxWF hΓcases₁
+  let ps : Fin ι.nparams → Expr ζ ℓ ι.casesEnd :=
+    fun p => .var (p.castLE (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega))
+  have hparamCases (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d] ⊢
+        ps p : (E.get η).block.paramType ls ps p := by
+    simpa [ps, Fin.castAdd, Fin.castLE] using (hparamCases₁ p).wkN (Δ := publicAuxCaseBinders E η ls d)
+  have his := hB.allIndexTele s hparamCases
+  have hΓindices := his.appendCtxWF hΓcases
+  have hparamIndices (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d ++
+          E.allIndexTele η ls s ps] ⊢ (ps p).wkN (ι.allNindices s) :
+        (E.get η).block.paramType ls (fun p => (ps p).wkN (ι.allNindices s)) p := by
+    simpa using (hparamCases p).wkN
+  have hindexVars (i : Fin (ι.allNindices s)) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d ++
+          E.allIndexTele η ls s ps] ⊢ Expr.var ⟨ι.casesEnd + i.val, by omega⟩ :
+        E.allIndexType η ls s (fun p => (ps p).wkN (ι.allNindices s))
+          (fun i => Expr.var ⟨ι.casesEnd + i.val, by omega⟩) i := by
+    have hv := hΓindices.var (Fin.natAdd ι.casesEnd i)
+    rw [Env.allIndexTele_get] at hv
+    simpa [Fin.natAdd] using hv
+  have hmaj := hB.sortType_congr s hparamIndices hindexVars
+  have h1 := hpsTele.append (by simpa using hms₁)
+  have h2 := h1.append (by simpa using hms₂)
+  have h3 := h2.append (by simpa using hmins₁)
+  have h4 := h3.append (by simpa using hmins₂)
+  have h5 := h4.append (by simpa using his)
+  exact .snoc h5 ⟨E.viewLevel η ls s, trivial, by simpa [ps] using hmaj⟩
+
+
+/-- In a context `Q ++ PC ++ AC ++ IT` closed by `m`, the slots outside the segment `PC ++ AC` do not depend on it. -/
+theorem get_cases_irrel {a b c e : Nat} (Q : Ctx ζ ℓ 0 a) (PC PC' : Ctx ζ ℓ a b) (AC AC' : Ctx ζ ℓ b c)
+    (IT : Ctx ζ ℓ c e) (m : Expr ζ ℓ e) (v : Var (e + 1)) (hv : v.val < a ∨ c ≤ v.val) :
+    ((Q ++ PC ++ AC ++ IT).snoc m).get v = ((Q ++ PC' ++ AC' ++ IT).snoc m).get v := by
+  have hab : a ≤ b := Tele.le PC
+  have hbc : b ≤ c := Tele.le AC
+  have hce : c ≤ e := Tele.le IT
+  by_cases hl : v.val = e
+  · have hv' : v = Fin.last e := Fin.ext hl
+    rw [hv', Ctx.get_last, Ctx.get_last]
+  · rw [Ctx.get_eq_entry_rename _ v v.val v.isLt rfl, Ctx.get_eq_entry_rename _ v v.val v.isLt rfl]
+    have hlt : v.val < e := by have := v.isLt; omega
+    rw [Ctx.entry_snoc_of_lt _ _ _ _ hlt, Ctx.entry_snoc_of_lt _ _ _ _ hlt]
+    rcases hv with hv | hv
+    · rw [Ctx.entry_append_left _ IT _ (by omega) (by omega), Ctx.entry_append_left _ AC _ (by omega) (by omega),
+        Ctx.entry_append_left _ PC _ (by omega) (by omega), Ctx.entry_append_left _ IT _ (by omega) (by omega),
+        Ctx.entry_append_left _ AC' _ (by omega) (by omega), Ctx.entry_append_left _ PC' _ (by omega) (by omega)]
+    · rw [Ctx.entry_append_right _ IT _ hv hlt, Ctx.entry_append_right _ IT _ hv hlt]
+
+/-- **The public recursor head is well typed.** For a non-nested block whose primary constructors' source-order
+field telescopes are well formed and match the canonical ones along their permutations, the public recursor
+telescope of `recrHeadSpecWithPerm` is well formed and its body has its return type, whenever the canonical
+recursor is allowed at the levels. The canonical recursor (`recrHeadSpec_wf`) substitutes into the public
+telescope, each canonical minor premise becoming the adaptor of the public one. -/
+theorem recrHeadSpecWithPerm_wf {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (s : ι.SortIdx)
+    (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (d : IndBlockDecor E η) (hE : EnvWF E)
+    (hallow : (E.get η).block.RecAllowed ls l) (hnest : ι.nnested = 0)
+    (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
+      E[(E.get η).block.params{ls} ++ (d.srcFields (.inl s₀) c){ls}] ⊢ ok)
+    (hmatch : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (d.ctorPerm (.inl s₀) c).TeleMatch
+      ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      ((d.srcFields (.inl s₀) c){ls})) :
+    let H := recrHeadSpecWithPerm E η s ls l d
+    E[H.tele] ⊢ ok ∧ E[H.tele] ⊢ H.body : H.ret := by
+  intro H
+  have hB := hE.inductiveWF η
+  have hTele : E[publicRecrTele E η s ls l d] ⊢ ok := by
+    simpa using (publicRecrTele_wf hB s ls l d hnest hsrc hmatch).appendCtxWF .nil
+  refine ⟨hTele, ?_⟩
+  obtain ⟨-, hBody⟩ := recrHeadSpec_wf (s := s) (ls := ls) (l := l) hE hallow
+  let psV : Fin ι.nparams → Expr ζ ℓ (ι.recrEnd s) := fun p => .var (IndSig.RecrBinder.param (s := s) p).resolve
+  let msV : ι.SortIdx → Expr ζ ℓ (ι.recrEnd s) := fun t => .var (IndSig.RecrBinder.motive (s := s) t).resolve
+  let isV : Fin (ι.allNindices s) → Expr ζ ℓ (ι.recrEnd s) := fun i => .var (IndSig.RecrBinder.index (s := s) i).resolve
+  let majV : Expr ζ ℓ (ι.recrEnd s) := .var (IndSig.RecrBinder.major (s := s)).resolve
+  let adapt (t : ι.SortIdx) (c : Fin (ι.allNctors t)) : Expr ζ ℓ (ι.recrEnd s) :=
+    let base := ι.recrEnd s
+    let arity := ι.allCtorArity t c
+    let nIhs := ι.allCtorNIhs t c
+    let caseTele : Ctx ζ ℓ base (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
+      E.allCaseTele η ls psV msV t c
+    let minorVar : Expr ζ ℓ (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
+      .var ⟨(IndSig.RecrBinder.case (s := s) t c).resolve.val, by
+        have h := (IndSig.RecrBinder.case (s := s) t c).resolve.isLt; omega⟩
+    let p := d.ctorPerm t c
+    let pubFieldArgs : Fin arity → Expr ζ ℓ (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
+      fun j =>
+        let pos := p.toMeta j
+        .var ⟨base + pos.val, by have := pos.isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩
+    let pubIhArgs : Fin nIhs → Expr ζ ℓ (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
+      fun k =>
+        let coreIdx := publicIhCoreIdx d t c k
+        .var ⟨base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + coreIdx.val,
+          by have := coreIdx.isLt; omega⟩
+    caseTele.lam ((minorVar.apps pubFieldArgs).apps pubIhArgs)
+  have hHbody : H.body = .recr η s ls l psV msV adapt isV majV := rfl
+  have hshared : ∀ b : IndSig.RecrBinder ι s, (∀ t c, b ≠ .case t c) →
+      E[publicRecrTele E η s ls l d] ⊢ .var b.resolve : E.recrBinderType η ls l psV msV isV b := by
+    intro b hb
+    have hv := hTele.var b.resolve
+    have hirr : Ctx.get b.resolve (publicRecrTele E η s ls l d) = Ctx.get b.resolve (E.allRecrTele η s ls l) := by
+      dsimp only [publicRecrTele, Env.allRecrTele]
+      apply get_cases_irrel
+      cases b with
+      | param p => left; simp [IndSig.RecrBinder.resolve, IndSig.motivesEnd]; omega
+      | motive t =>
+        left
+        cases t with
+        | inl t => simp [IndSig.RecrBinder.resolve, IndSig.motivesEnd]; omega
+        | inr a => simp [IndSig.RecrBinder.resolve, IndSig.motivesEnd]
+      | case t c => exact absurd rfl (hb t c)
+      | index i => right; simp [IndSig.RecrBinder.resolve]
+      | major => right; simp [IndSig.RecrBinder.resolve]
+    have hcan := E.allRecrTele_get_subst η ls l psV msV (fun t c => .var (IndSig.RecrBinder.case (s := s) t c).resolve)
+      isV majV b
+    rw [Inductive.recrSubst_vars, Expr.subst_id] at hcan
+    rwa [hirr, hcan] at hv
+  have hpsT : ∀ p, E[publicRecrTele E η s ls l d] ⊢ psV p : (E.get η).block.paramType ls psV p :=
+    fun p => hshared (.param p) (fun _ _ h => by cases h)
+  have hmsT : ∀ t, E[publicRecrTele E η s ls l d] ⊢ msV t : E.allMotiveType η ls psV l t :=
+    fun t => hshared (.motive t) (fun _ _ h => by cases h)
+  have hcase : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
+      E[publicRecrTele E η s ls l d] ⊢ adapt (.inl s₀) c : E.allCaseFnType η ls psV msV (.inl s₀) c := by
+    intro s₀ c
+    have hm : E[publicRecrTele E η s ls l d] ⊢ .var (IndSig.RecrBinder.case (s := s) (.inl s₀) c).resolve :
+        publicCaseType E η ls psV msV d (.inl s₀) c := by
+      have hv := hTele.var (IndSig.RecrBinder.case (s := s) (.inl s₀) c).resolve
+      have hg := publicRecrTele_get_case_subst E η s ls l d s₀ c Subst.id
+      rw [Expr.subst_id] at hg
+      rw [hg] at hv
+      exact hv
+    have hadapt := publicMinor_adapt_typed hB d s₀ c hTele hpsT hmsT (hmatch s₀ c) hm
+    have hC := (hB.allCaseTele (.inl s₀) c hTele hpsT hmsT).appendCtxWF hTele
+    exact Ctx.lam_congr hC hadapt
+  have hσ : E[publicRecrTele E η s ls l d] ⊢ Inductive.recrSubst psV msV adapt isV majV ⊣
+      E.allRecrTele η s ls l := by
+    intro v
+    obtain ⟨b, rfl⟩ := IndSig.RecrBinder.resolve_surjective v
+    rw [E.allRecrTele_get_subst η ls l psV msV adapt isV majV b]
+    cases b with
+    | param p => rw [Inductive.recrSubst_param]; exact hshared (.param p) (fun _ _ h => by cases h)
+    | motive t => rw [Inductive.recrSubst_motive]; exact hshared (.motive t) (fun _ _ h => by cases h)
+    | case t c =>
+      rw [Inductive.recrSubst_case]
+      cases t with
+      | inl s₀ => exact hcase s₀ c
+      | inr a => exact absurd a.isLt (by omega)
+    | index i => rw [Inductive.recrSubst_index]; exact hshared (.index i) (fun _ _ h => by cases h)
+    | major => rw [Inductive.recrSubst_major]; exact hshared .major (fun _ _ h => by cases h)
+  have hsub := hBody.substitution hσ
+  change E[publicRecrTele E η s ls l d] ⊢ Expr.recr η s ls l psV msV adapt isV majV : ι.recrBody s
+  have hp : ∀ i, Inductive.recrSubst psV msV adapt isV majV (IndSig.RecrBinder.param (s := s) i).resolve = psV i :=
+    fun i => Inductive.recrSubst_param psV msV adapt isV majV i
+  have hi : ∀ i, Inductive.recrSubst psV msV adapt isV majV (IndSig.RecrBinder.index (s := s) i).resolve = isV i :=
+    fun i => Inductive.recrSubst_index psV msV adapt isV majV i
+  have hj : Inductive.recrSubst psV msV adapt isV majV (IndSig.RecrBinder.major (s := s)).resolve = majV :=
+    Inductive.recrSubst_major psV msV adapt isV majV
+  have hm : ∀ t, Inductive.recrSubst psV msV adapt isV majV (IndSig.RecrBinder.motive (s := s) t).resolve = msV t :=
+    fun t => Inductive.recrSubst_motive psV msV adapt isV majV t
+  convert hsub using 1
+  · simp only [recrHeadSpec, Expr.subst, hp, hi, hj, hm, Inductive.recrSubst_case]
+  · simp only [recrHeadSpec, Expr.subst, hp, hi, hj, hm, Inductive.recrSubst_case]
+  · simp only [recrHeadSpec, IndSig.recrBody, Inductive.motiveResult_subst, Expr.subst, hi, hj, hm]
+    rfl
+
+#print axioms recrHeadSpecWithPerm_wf
+
 end Layered.Check
