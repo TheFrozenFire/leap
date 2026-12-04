@@ -430,4 +430,20 @@ theorem stackedGroup_canon {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ct
 
 #print axioms stackedGroup_canon
 
+/-- Entrywise convertible relative telescopes stay so under a well-typed substitution of their base. -/
+theorem ctxEquiv_substN {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    {Γ' : Metalean.Ctx ζ ℓ 0 n'} {σ : Subst ζ ℓ n n'} (hσ : E[Γ'] ⊢ σ ⊣ Γ) (hΓ' : E[Γ'] ⊢ ok) :
+    ∀ {k : Nat} {Δ₁ Δ₂ : Metalean.Ctx ζ ℓ n (n + k)}, CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂) → E[Γ ++ Δ₁] ⊢ ok →
+      CtxEquiv E (Γ' ++ Metalean.Ctx.substN σ k Δ₁) (Γ' ++ Metalean.Ctx.substN σ k Δ₂)
+  | 0, _, _, _, _ => CtxEquiv.refl hΓ'
+  | k + 1, .snoc D₁ A₁, .snoc D₂ A₂, h, hok => by
+    cases h with
+    | snoc hpre hA =>
+      cases hok with
+      | snoc hok0 _ =>
+        have ih := ctxEquiv_substN hσ hΓ' hpre hok0
+        exact .snoc ih (TypeEq.substitution (SubstWF.liftN (teleWF_of_ok hok0) hσ) hA)
+
+#print axioms ctxEquiv_substN
+
 end Layered.Check
