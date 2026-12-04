@@ -395,9 +395,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         base(image.clone(), image.records(NAMES), decode_name_entry),
         crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
-    let decls = Map::from_dense(
+    let decls = Map::from_mapped_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
-        image.index(DECL_INDEX),
+        crate::storage::packed::DenseIndex::new(&image, DECL_INDEX),
     );
     let mut input = Input::new(threads);
     input.t = terms;

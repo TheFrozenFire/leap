@@ -206,6 +206,8 @@ fn check_attribute_declarations() {
     let ty = elab.m.st().persist(ty).unwrap();
     let value = elab.m.st().persist(value).unwrap();
     elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
+    // Its elaborator gives the definition a realization context, which its attribute's realizations need.
+    elab.enable_realizations(parent);
     let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
     let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);

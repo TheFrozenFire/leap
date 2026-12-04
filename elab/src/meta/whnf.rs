@@ -1020,7 +1020,7 @@ impl Meta {
         }
         let n = self.st.names.str(c, "_sunfold");
         // The declaration's own `_sunfold` shadows the hidden stock one.
-        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen::<false>(n).is_some())).then_some(n);
+        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen_form::<false>(n).is_some())).then_some(n);
         self.caches.sunfold.insert(c, r);
         r
     }
