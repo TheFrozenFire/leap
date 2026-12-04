@@ -48,8 +48,11 @@ revision=$(git -C "$repo" rev-parse HEAD)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cargo_args=(build --profile measure -v --bin leap-elab --bin leap-launch)
-# The build's own settings, over the caller's environment (whose RUSTC_WRAPPER, for one, cargo applies).
-build_env=(LEAP_VERSION="$tag" LEAP_COMMIT="${revision:0:10}" RUSTFLAGS=-Ctarget-cpu=x86-64-v3)
+# The build's own settings, over the caller's environment (whose RUSTC_WRAPPER, for one, cargo applies). Its time is the
+# commit's (SOURCE_DATE_EPOCH, which C sources' `__DATE__`/`__TIME__` take, mimalloc's among them), so that the
+# binaries are the same bytes in every build of TAG with the recorded toolchain.
+build_env=(LEAP_VERSION="$tag" LEAP_COMMIT="${revision:0:10}" RUSTFLAGS=-Ctarget-cpu=x86-64-v3
+  SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$revision")")
 (cd "$repo/elab" && env "${build_env[@]}" cargo "${cargo_args[@]}") 2> "$stage/cargo-build.log" || { tail -40 "$stage/cargo-build.log" >&2; exit 1; }
 root=$stage/$name
 mkdir -p "$root/bin" "$root/libexec" "$root/elan/toolchains/$toolchain"
