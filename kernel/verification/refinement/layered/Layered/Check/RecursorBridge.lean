@@ -1104,6 +1104,23 @@ theorem posSteps_const_nil {nodes : Nat → Option expr_ast.Node} {levels : Nat 
 
 #print axioms posSteps_const_nil
 
+/-- Instantiating a constant-headed application keeps its head and instantiates its arguments. -/
+theorem spine_substBlock_const (args : List RawTerm) (d : Nat) {n : U32} {us : List U32} :
+    ∀ (r : RawTerm), (RawTerm.spine r).1 = .const n us →
+      RawTerm.spine (r.substBlock args d) = (.const n us, (RawTerm.spine r).2.map (·.substBlock args d))
+  | .app f a, h => by
+    simp only [RawTerm.spine] at h
+    simp only [RawTerm.substBlock, RawTerm.spine, spine_substBlock_const args d f h, List.map_append,
+      List.map_cons, List.map_nil]
+  | .const n' us', h => by
+    simp only [RawTerm.spine] at h
+    cases h
+    simp [RawTerm.spine, RawTerm.substBlock]
+  | .bound _, h | .free _, h | .sort _, h | .natLit _, h | .strLit _, h | .lam _ _, h | .pi _ _, h
+  | .letE _ _ _, h | .proj _ _ _, h => by simp [RawTerm.spine] at h
+
+#print axioms spine_substBlock_const
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
