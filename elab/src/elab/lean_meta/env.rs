@@ -9328,15 +9328,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
             ).collect();
             if !taken.is_empty() {
                 let records = super::new_records(rt, &State::retain(env0), env1, &taken)?;
-                let pairs: Vec<(String, O)> = (0..unsafe { array_size(records.0) }).map(|i| unsafe {
-                    let pair = array_get(records.0, i);
-                    let entries = ctor_get(pair, 1);
-                    inc(entries);
-                    (str_ref(ctor_get(pair, 0)).to_string(), entries)
-                }).collect();
+                let pairs: Vec<(String, Obj<lean_rt::view::Array<Any>>)> = records.borrow().iter()
+                    .map(|pair| (pair.fst().as_str().to_owned(), pair.snd().to_owned())).collect();
                 drop(records);
                 for (record, entries) in pairs {
-                    let entries = super::frame::Owned(entries);
+                    let entries = super::frame::Owned(entries.into_raw());
                     let elab = rt.elab();
                     let record = crate::record::Record::from_json(&mut elab.m.st().names, &crate::json::J::parse(&record))
                         .map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
