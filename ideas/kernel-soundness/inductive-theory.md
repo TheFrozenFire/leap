@@ -85,9 +85,17 @@ The structural rules (`var`, `symm`, `trans`, `sortDF`, `appDF`, `lamDF`, `foral
 
 No separate transport restores private families inside a family-axiom world. Metalean's auxiliary sort is the container application, so the image of an expanded constructor type under `famTargetExtended` already speaks of the container, and it is compared with the image of the original constructor type under `famTargetPrimary` in the stage world (section 6.4), using `famAuxTerm_apps_defeqNoRec` (LF:3075) for the β-steps.
 
-## 4. Readings under an instantiation
+## 4. Conservativity and the readings of clean trees
 
-If a raw tree is read in a family-axiom world and resolves no family slot and no recursive local, then its reading maps under the instantiation to a reading of the same raw tree through the target table. Induction on the reading: a constant resolves to a predecessor head, on which the instantiation composed with weakening is the identity; a projection carries its hidden subject typing and decoration test, which are witnesses and map along the instantiation; literals and bound variables are unchanged. Coherence of readings then identifies the result with any other reading of the tree in the target. No statement is made about a denoted expression being syntactically independent of the families.
+**R1 (conservativity).** With `T` the collapse (instance 2): if `X[Γ.map (famAxPrefix ζ₀ ℓ₀ k)] ⊢ e₁.map _ ≡ e₂.map _ : t.map _` then `E₀[Γ] ⊢ e₁ ≡ e₂ : t`. This is `axInst_sound` with `axInst T (e.map (famAxPrefix …)) = e` (`substFamAxM_of_prefix`, LF:655, restated). A family-axiom world proves nothing new about predecessor expressions.
+
+**R2 (a clean tree's reading descends).** Notation of 5.2. Let a tree be clean at `params↑ ++ Φ[0:m]`: it resolves no family slot, in constants, projection owners and literal supports alike, and no local of an earlier recursive field occurs in it. If `x` is a reading of it (`ExprDenotes`, E/Syntax.lean:613-676 under the views) in `X` through the expanded table at that telescope, then `x° := (axInst T x).subst (σ m)` is a reading of the same tree in `E₀` at `.all` through the predecessor table at `Γ° m`, with the free map restricted to parameters and ordinary locals.
+
+*Proof.* Induction on the derivation, generalized to a telescope extended by the binders inside the tree, with `σ m` lifted over them. `bound`, `sort`: unchanged cells. A free local is a parameter or an ordinary field, which `σ m` sends to its variable. `const`: the slot resolves to a predecessor placement, whose coordinate in `X` is the predecessor's mapped, and `denoteCoord` commutes with the prefix (the session theory's `reads_map`), so the image is the predecessor's denotation by R1's equation. `app`, `lam`, `pi`, `letE`: induction hypotheses. `natLit`, `strLit`: the denotations are closed and built at predecessor placements. `proj`: the owner is a predecessor structure with the same decoration; the subject's reading is the induction hypothesis; the hidden subject typing is a judgment of `X` and maps by C2 of 5.2 at the lifted substitution; the projection-motive witness speaks of predecessor heads only and descends by R1. ∎
+
+R2 uses C1 and C2 of 5.2 at the same `m`, and C1 at `m` uses R2 only for fields before `m`, so the two inductions are one. The predecessor reading `x°` is typed whenever `x` is, by C2, and in the well-formed `E₀` at `.all` any other reading of the tree is convertible to it (`exprDenotes_unique_defeq_gen`, `layered/Layered/Check/SpinesAndCheckRules.lean:241`), so it is a `TypedRead`.
+
+A reading with a projection carries hidden parameters chosen with the subject's type, so `x` need not be the image of a predecessor expression even for a clean tree, and `x°` may differ from the stage image of `x` in those parameters. For a clean tree without projections `x = x₀.map (famAxPrefix …)` syntactically, and then the stage image of `x` and the image of `x°` in the stage world are the same expression up to the renaming of field variables. With projections their conversion at the family-only rules is the restricted coherence of readings that the interface supplies; the theory uses it only in the typed field exchange.
 
 ## 5. Per-index judgments and the collapse of a constructor context
 
@@ -101,7 +109,7 @@ Fix a constructor of an expanded member, `X := axEnv E₀ A` the expanded world 
 - an ordinary exit with a clean tree, whose reading is `O g`, and `X[params↑ ++ Φ[0:g]] ⊢ Φ g ≡ O g : .sort (u g)`;
 - a recursive exit with argument telescope `Δ g`, target `t g` and indices `κ g`, with `X[params↑ ++ Φ[0:g]] ⊢ Φ g ≡ (Δ g).pi (F (t g) P (κ g)) : .sort (u g)` and `TeleWF X _ (params↑ ++ Φ[0:g]) (Δ g)`.
 
-Clean means: no family slot is resolved in the tree and no local of an earlier recursive field occurs in it. By section 4 a clean tree read in `X` at `params↑ ++ Φ[0:m]` has a predecessor reading over the parameters and the ordinary fields among the first `m`; write `e°` for it. The positional context is `Γ° m := params ++ (O g)°` over the ordinary `g < m`, in written order.
+Clean is as in section 4. For an expression `e` at `params↑ ++ Φ[0:m]` write `e° := (axInst T e).subst (σ m)`, with `σ m` defined next. The positional context is `Γ° m := params ++ (O g)°` over the ordinary `g < m`, in written order.
 
 Define by recursion on `m` the substitution `σ m` from `Γ° m` into `axInstCtx T (params↑ ++ Φ[0:m])`: a parameter goes to itself, an ordinary field to its variable in `Γ° m`, and a recursive field `g` to `(Δ' g).lam PUnit.unit.{level}`, where `Δ' g := (axInstCtx T (Δ g)).subst (σ g)`.
 
@@ -109,10 +117,10 @@ Define by recursion on `m` the substitution `σ m` from `Γ° m` into `axInstCtx
 
 **C2.** If `X[params↑ ++ Φ[0:m]] ⊢ e₁ ≡ e₂ : t` then `E₀[Γ° m] ⊢ (axInst T e₁).subst (σ m) ≡ (axInst T e₂).subst (σ m) : (axInst T t).subst (σ m)`.
 
-**C3.** If `e` is the reading of a clean tree at `params↑ ++ Φ[0:m]` then `(axInst T e).subst (σ m) = e°`.
+**C3.** If `e` is a reading of a clean tree at `params↑ ++ Φ[0:m]` then `e°` is a reading of that tree in `E₀` at `Γ° m` (R2 of section 4).
 
-*Proof.* C2 at `m` is `axInst_sound` followed by `DefeqR.substitution` (MT/Substitution.lean:187) with C1 at `m`. C3 is section 4 for the head part and, for the variables, the definition of `σ m` on parameters and ordinary fields; a recursive field's variable does not occur. C1 is by induction on `m`; the step adds field `g = m`.
-- Ordinary. The new variable has type `(O g)°` weakened. The required type is `(axInst T (Φ g)).subst (σ g)` weakened. C2 at `g` applied to the evidence conversion, with C3 on its right side, gives `E₀[Γ° g] ⊢ (axInst T (Φ g)).subst (σ g) ≡ (O g)° : .sort (u g)`, and `defeqDF` concludes.
+*Proof.* C2 at `m` is `axInst_sound` followed by `DefeqR.substitution` (MT/Substitution.lean:187) with C1 at `m`. C3 is R2, proved in the same induction. C1 is by induction on `m`; the step adds field `g = m`.
+- Ordinary. The new variable has type `(O g)°` weakened. The required type is `(axInst T (Φ g)).subst (σ g)` weakened. C2 at `g` applied to the evidence conversion gives `E₀[Γ° g] ⊢ (axInst T (Φ g)).subst (σ g) ≡ (O g)° : .sort (u g)`, and `defeqDF` concludes.
 - Recursive. C2 at `g` applied to the evidence conversion gives `(axInst T (Φ g)).subst (σ g) ≡ (Δ' g).pi (((params ++ indices (t g)).lam PUnit.{level}).wkClosed.apps _) : .sort (u g)`. The body β-reduces to `PUnit.{level}` by `ctx_lam_wkClosed_apps_beta_R` (LF:2364), whose substitution premise is the per-index judgments of 5.1 mapped by C2, and the reduction is carried under `Δ' g` by the Π congruence over a telescope (LF:2888, `typeEqNoRec_pi_congr`, restated for an arbitrary rule set). `TeleWF E₀ _ (Γ° g) (Δ' g)` is the evidence telescope mapped by C2 entry by entry, so `ctx_lam_typed_R` (LF:790) types `(Δ' g).lam PUnit.unit.{level}` at `(Δ' g).pi PUnit.{level}`, and `defeqDF` moves it to the required type. ∎
 
 Consequences, each a positional component of section 7 obtained in the predecessor:
@@ -191,7 +199,7 @@ Elimination: `I.RecAllowed` is proved by the case split of `recAllowed_of_genera
 
 ## 8. Still to be written
 
-- Section 4 against the exact projection clause of the session interface's typed reading.
+- The statement of the restricted coherence of readings taken from the interface (section 4, last paragraph).
 - The specialization lemma (statement and proof), used by 6.3 and by the three auxiliary hypotheses of 7.2, with the container row's conversion and the positional order of an auxiliary constructor's fields.
 - `SubmittedIndCorresp` (with `FamilyStageTable`, `AuxDiscoverySpec`, `TypedFieldExchange`) and `GeneratedRecCorresp`, from 6.2, 6.4 and 6.5 through instance 3.
 - The successor world with a decorated head (after `extendBindingSnocInd`, FR:758), `CatOK`, `LedgerT`, and `CutSem` at the new cut: the new rows' readings, constructor kinds, the `Reserved` clauses when the block is `Nat`, `Bool` or `Eq`, and `propProj` across an inductive step.
