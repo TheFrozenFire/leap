@@ -1790,8 +1790,8 @@ def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck5 ck7 
     Mv = Is.map (·.2.2) ∧
     (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
       (fun a b => a.1.val < b.1.val) ∧
-    Miv.Sublist opens.flatten ∧ Miv.length = ctors.length ∧ Rs.length = ctors.length ∧
-    selfRec.minors.val.length = ctors.length ∧
+    Miv.Sublist opens.flatten ∧ List.Forall₂ (VarOK ck8.en.t.scope.nodes ck8.en.locals) selfRec.minors.val Miv ∧
+    Miv.length = ctors.length ∧ Rs.length = ctors.length ∧ selfRec.minors.val.length = ctors.length ∧
     GadgetsInv ck8.en.t (ctors.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
         Function.update r c.d.name (some (ctorRow i0.params c)))
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
@@ -1813,21 +1813,21 @@ theorem RecDeclCerts.mono
     (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is)
     (hN : ArenaExtends N N') (hL : ArenaExtends Lv Lv') :
     RecDeclCerts rows ds ck5 ck7 ck8 selfRec N' Lv' Δ inds ctors i0 levels elim Pv Mv Miv Rs Is := by
-  obtain ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hxN5, hxL5, hxN, hxL, hx7,
-    hz, hc⟩ := h
-  exact ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hxN5.trans hN,
+  obtain ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, hxN5, hxL5, hxN, hxL,
+    hx7, hz, hc⟩ := h
+  exact ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, hxN5.trans hN,
     hxL5.trans hL, hxN.trans hN, hxL.trans hL, hx7.trans hL, hL _ _ hz, hc.imp fun _ _ h => hL _ _ h⟩
 
 theorem RecDeclCerts.minLen
     (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is) :
     selfRec.minors.val.length = ctors.length := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h, -⟩ := h
   exact h
 
 theorem RecDeclCerts.ck5Out
     (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is) :
     ArenaExtends ck5.en.t.scope.nodes N ∧ ArenaExtends ck5.en.t.u.levels Lv := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hxN5, hxL5, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hxN5, hxL5, -⟩ := h
   exact ⟨hxN5, hxL5⟩
 
 end RecDeclCertsLemmas
@@ -2229,7 +2229,8 @@ theorem inductive_generate_inner_of_front
     have h5 : ctors.val.length = shapes.val.length := hlen7
     simp only [List.length_zip] at h1 h2 h4
     refine ⟨_, infos, e08, selfRec.params.val, opens, hPeel8, hPvLen, hVarP, hMC, hII, rfl, hqsM ▸ hpw,
-      miv_sublist_opens hMivVar hMinC (by simp only [List.length_zip]; omega), hm, by omega, hMinLen, hgI8, hxN54,
+      miv_sublist_opens hMivVar hMinC (by simp only [List.length_zip]; omega),
+      (by rw [hminEq]; exact hMivVar), hm, by omega, hMinLen, hgI8, hxN54,
       hxL54, hxN84, hxL84,
       hxL78.trans hxL84, hlw4.zeroAt0, ?_⟩
     rw [vec_deref_val]
@@ -4001,7 +4002,7 @@ theorem inductive_generate_inner_to_metalean_rows
                 s dec hpsLen' r := by
             intro ps' hps' hnd' hpsLen'
             subst hps'
-            obtain ⟨T8, infos8, e08, params8, opens8, hPeel8, hPvLen, hVarP8, hMC8, hII8, hMvEq, hpw8, hMivSub,
+            obtain ⟨T8, infos8, e08, params8, opens8, hPeel8, hPvLen, hVarP8, hMC8, hII8, hMvEq, hpw8, hMivSub, -,
               hMivLenC, hRsLen, -, hgI8, -, -, hxN8O, hxL8O, hxL7O, hZeroO, hlvO⟩ := hCerts
             subst hMvEq
             have hinfLen : infos8.length = ι.nsorts := hMC8.length_eq.symm.trans hnsorts.symm

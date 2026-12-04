@@ -9943,7 +9943,12 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
           input1 = { inp with t := input1.t } →
           ArenaExtends inp.t.scope.nodes input1.t.scope.nodes →
           ArenaExtends inp.t.u.levels input1.t.u.levels →
-          inds.val[0]? = some i0 →
+          (inds.val[0]? = some i0 ∧ (blockNames inds.val ctors.val ([])).Nodup ∧
+            (∀ n ∈ blockNames inds.val ctors.val ([]), env.Environment.taken input1.env n = Result.ok false) ∧
+            (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧
+              rn ∉ header.names.val ∧ ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
+            EnvOK input1.t input3.env synthetic.Context.LIVE rows ∧
+            nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok knLive0) →
           input3.t = input1.t → input3.checks = input1.checks →
           (∃ input1' : parse.Input, input1'.t = input1.t ∧ input1'.env = input1.env ∧ input1'.checks = input1.checks ∧
             inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
@@ -10029,7 +10034,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                 selfRec.names = recnames.slice →
                 selfRec.universes = recps.slice →
                 selfRec.k = kLike →
-                selfRec.minors.val.length = ctors.val.length →
+                RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                  (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is →
                 List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                   (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
                   (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
@@ -10039,7 +10045,14 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                 (b = true → elim = 0#u32 ∧ recps = i0.d.params) →
                 (b = false → ∃ n, arenaCell ck7.en.t.u.levels elim.val = some (level_ast.Univ.Param n) ∧
                   recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) →
-                List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta →
+                (List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta ∧
+                  EnvOK inp1.t inp1.env synthetic.Context.LIVE
+                    (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+                      (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+                        (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
+                            Function.update r c.d.name (some (ctorRow i0.params c)))
+                          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+                            rows))))) →
                 let rows4 := decls.val.foldl
                   (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                   (ctors.val.foldl
@@ -11627,14 +11640,15 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
       obtain ⟨inp1, hadd, hfp, htEq, hevEq, hjb', _, hpb', hst', hvw', _, htf', hctx', hgen',
         hchkInv', hDeadCtx, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
-        hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, _, _, _, _, _, _,
-        ht3Eq, hchk3Eq, _, _, _, hrrn, hNstProv, hGenInner⟩ :=
+        hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, hNodupB, hTakenB, _, _, _, hRecTakenB,
+        ht3Eq, hchk3Eq, _, hE3, hK3, hrrn, hNstProv, hGenInner⟩ :=
         inductive_declare_entry_sound hNP hRA hbv hccr hNR
           hok hlw hinst hnt hE hlive hKI
           (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
           hSafeBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl
       have hAdmit1 := hIndAdmit hE₀ rows hE inp1 inds ctors header input1 input3 recnames nst1 i0
-        hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01 hi0At ht3Eq hchk3Eq hrrn hNstProv
+        hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01
+        ⟨hi0At, hNodupB, hTakenB, hRecTakenB, hE3, hK3⟩ ht3Eq hchk3Eq hrrn hNstProv
       obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, hnest0, hgn, hNstProv2, hgi,
         hEnv2Eq, hxN2, hxL2, _, hok2, hlw2, hinst2, _, _, _, _, _, hMeta2⟩ := hGenInner hAdmit1.1
       have hAdmit2 := hAdmit1.2 inp2 out4 decls recursive reflexive res ils (hnest0 ▸ hgn) hNstProv2 hgi hEnv2Eq hok2 hlw2 hinst2
@@ -11651,7 +11665,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, _, _, hELive1, _, _, hFinal⟩ :=
         hMeta7
       have hAdmit4 := hAdmit3 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is dsMeta
-        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hCerts7.minLen hDeclOut hkEq hbt hbf hMetaRow
+        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hCerts7 hDeclOut hkEq hbt hbf ⟨hMetaRow, hELive1⟩
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
         hSum, h00, h01, h02, h03, h04, hKnP, h04a, h04b, h04c, h04d, h05, h10, h11, h12, h13, h14, h15,

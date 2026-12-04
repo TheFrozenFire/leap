@@ -549,14 +549,15 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
         hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
     obtain ⟨inp1, hadd, hfp, htEq, hevEq, _, _, _, _, _, _, _, _, _,
       _, _, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
-      hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, _, _, _, _, _, _,
-      ht3Eq, hchk3Eq, _, _, _, hrrn, hNstProv, hGenInner⟩ :=
+      hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, hNodupB, hTakenB, _, _, _, hRecTakenB,
+      ht3Eq, hchk3Eq, _, hE3, hK3, hrrn, hNstProv, hGenInner⟩ :=
       inductive_declare_entry_sound hNP hRA hbv' hccr hNR
         hok hlw hinst hnt hE hlive hKI
         (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
         hSafeBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl
     have hAdmit1 := hIndAdmit hE₀ rows hE inp1 inds ctors header input1 input3 recnames nst1 i0
-      hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01 hi0At ht3Eq hchk3Eq hrrn hNstProv
+      hadd hcb htEq hevEq hIndsB hCtorsB hHdrNames hInp1Eq hxN01 hxL01
+      ⟨hi0At, hNodupB, hTakenB, hRecTakenB, hE3, hK3⟩ ht3Eq hchk3Eq hrrn hNstProv
     obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta2⟩ := hGenInner hAdmit1.1
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
       -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta7⟩ := hMeta2
