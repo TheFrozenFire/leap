@@ -627,8 +627,8 @@ mod tests {
                 elab.m.dec_rec_depth();
                 Ok(())
             }).unwrap().unwrap();
-            let exhausted = env::State(boundary::core_at_depth(ctx.0, 8));
-            let result = with_core(rt, super::super::boundary::lent_core_context(exhausted.0), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
+            let exhausted = boundary::core_at_depth(boundary::lent_core_context(ctx.0), 8);
+            let result = with_core(rt, exhausted.borrow(), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
             assert!(result.is_err());
             assert_eq!(elab.m.recursion_depth().current, 0);
             assert_eq!(elab.m.recursion_depth().limit, None);

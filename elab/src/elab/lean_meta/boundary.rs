@@ -445,9 +445,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     }
     let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
     let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
-        // The predicate and configuration, which the caller holds for the call, as words the closure carries.
-        let (p, cfg) = (custom.raw() as usize, mctx.keyed_config().config().raw() as usize);
-        let (core_ctx, cs_ref) = (m.cctx.raw() as usize, m.csref.raw() as usize);
+        // The predicate and configuration, and the caller's Core context and state, held by the closure.
+        let (p, cfg) = (custom.to_owned(), mctx.keyed_config().config().to_owned());
+        let (core_ctx, csref) = (m.cctx.to_owned(), m.csref.to_owned());
         let el = rt.elab();
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
         // The elaborators the predicate's calls hold the lending engine's data in, one per nested call.
@@ -465,7 +465,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
             let r = {
                 let mut meta = super::Meta::enter(&mut el).expect("a loaded meta layer");
                 let rt = &mut meta.rt;
-                match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
+                match custom_can_unfold(rt, p.borrow().erase(), cfg.borrow().erase(), core_ctx.borrow(), csref.borrow(), n) {
                     Ok(Ok(b)) => b,
                     Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
                         rt.host.unfold_failure.get_or_insert(msg);
@@ -516,34 +516,29 @@ pub(super) fn core_heartbeat_budget(ctx: Ref<'_, lean::CoreContext>) -> (u64, u6
 }
 
 /// Continue in an existing Core reader at the native caller's current recursion depth.
-pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
-    let ctx = lent_core_context(ctx);
+pub(super) fn core_at_depth(ctx: Ref<'_, lean::CoreContext>, depth: u32) -> Obj<lean::CoreContext> {
     if ctx.curr_rec_depth().small() == Some(depth as usize) {
-        return ctx.to_owned().into_raw();
+        return ctx.to_owned();
     }
     let mut ctx = ctx.to_owned().into_mut();
     ctx.set_curr_rec_depth(Obj::<Nat>::small(depth as usize));
-    ctx.into_obj().into_raw()
+    ctx.into_obj()
 }
 
 /// Lean code's unfolding predicate `p` (`Config → ConstantInfo → CoreM Bool`) on the definition `n` with `cfg`, in
 /// the caller's Core context and state (all borrowed); `Err` with an exception's message.
-fn custom_can_unfold<C: Core>(rt: &mut Rt<H<C>>, p: O, cfg: O, core_ctx: O, cs_ref: O, n: crate::name::Name) -> R<Result<bool, String>> {
-    let env = unsafe { ctor_get(*cell_val(cs_ref), 0) };
-    let name = super::syntax::lean_name(&mut rt.host, n);
-    let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(Ok(false)) };
+fn custom_can_unfold<C: Core>(
+    rt: &mut Rt<H<C>>, p: Ref<'_>, cfg: Ref<'_>, core_ctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>, n: crate::name::Name,
+) -> R<Result<bool, String>> {
+    let env = csref.with_value(rt, |st| st.env().to_owned());
+    let name = super::syntax::lean_name_owned(&mut rt.host, n);
+    let Some(info) = super::env::lookup_constant_info(rt, env.borrow(), name.borrow())? else { return Ok(Ok(false)) };
     let core_ctx = core_at_depth(core_ctx, rt.elab().m.recursion_depth().current);
-    for o in [p, cfg, info.0, cs_ref] {
-        inc(o);
-    }
-    let r = rt.apply(p, &[cfg, info.0, core_ctx, cs_ref, bx(0)])?;
-    let out = if unsafe { tag(r) } == 0 {
-        Ok(unsafe { ctor_get(r, 0) } != bx(0))
-    } else {
-        Err("a custom unfolding predicate threw an exception".to_string())
-    };
-    dec(r);
-    Ok(out)
+    let r: Obj<IoResult<Any>> = rt.apply_obj(p.to_owned(), [cfg.to_owned(), info.erase(), core_ctx.erase(), csref.erase().to_owned(), Obj::scalar(0)])?;
+    Ok(match r.into_result() {
+        Ok(b) => Ok(b.borrow().unbox() != 0),
+        Err(_) => Err("a custom unfolding predicate threw an exception".to_string()),
+    })
 }
 
 macro_rules! entered_try {
