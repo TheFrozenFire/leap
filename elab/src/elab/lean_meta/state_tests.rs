@@ -852,3 +852,44 @@ fn isolated_indices_leave_the_callers_numbering() {
     assert_eq!(caller.reserve(5, 10, |_| false), 12);
     assert_eq!((caller.get(3), caller.get(4)), (Some(10), Some(11)));
 }
+
+/// Lean's empty context is one shared object that every independent `MetaM` run starts from (a reserved name's
+/// realization, run again for a memoized one). Synchronized again after Lean went back to an earlier context, it is a
+/// branch made from nothing, not the version it was before; and a later context of Lean's continues from the version
+/// it extends, which keeps its metavariables as they were there, never from an empty one.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn the_shared_empty_context_is_a_branch_made_from_nothing() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let id_of = |elab: &mut Elab<Native>, e: Expr| { let E::MVar(i) = elab.m.st.get(e) else { unreachable!() }; i };
+        let root = elab.m.new_mvar(ty, MKind::Natural);
+        let other = elab.m.new_mvar(ty, MKind::Natural);
+        let (id, other) = (id_of(&mut elab, root), id_of(&mut elab, other));
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[root]).unwrap();
+        elab.m.assign(id, prop);
+        let assigned = write_back(rt, base.clone(), &[root]).unwrap();
+        let empty = rt.host.sync.f.empty_mctx();
+        sync(rt, empty.borrow().raw()).unwrap();
+        sync(rt, assigned.borrow().raw()).unwrap();
+        sync(rt, empty.borrow().raw()).unwrap();
+        assert_eq!(elab.m.assignment(id), Some(prop), "a branch made from nothing keeps the engine's state");
+        let name = mvar_name(&mut rt.host, id);
+        let later = add_decl(rt, base.clone(), other, 1).unwrap();
+        sync(rt, later.borrow().raw()).unwrap();
+        assert_eq!(rt.host.hs.mvar_bindings()[&NameKey(name.borrow().raw())], id, "the metavariable keeps its binding");
+        assert_eq!(elab.m.assignment(id), None, "the context continues from the version before the assignment");
+        drop((base, assigned, empty, later, name));
+        rt.host.sync.end_declaration();
+        rt.host.hs.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
+}

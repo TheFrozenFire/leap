@@ -508,7 +508,8 @@ impl<C: Core> Sync<C> {
     fn release_above(&mut self, n: usize) {
         self.scanned_revision = None;
         for v in self.versions.drain(n..) {
-            if v.obj.as_ref().is_some_and(|o| held(o.borrow().raw())) {
+            // An empty context is no state to go back to (`sync_go`).
+            if v.obj.as_ref().is_some_and(|o| held(o.borrow().raw()) && !is_empty(o.borrow())) {
                 let other = self.held.insert(v.raw() as usize, v);
                 debug_assert!(other.is_none(), "a context is one version");
             } else {
@@ -1687,6 +1688,16 @@ struct Added<'m> {
 }
 
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
+/// Whether context `m` declares and assigns nothing.
+fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
+    fn none<V>(n: Ref<'_, PhmNode<lean::Name, V>>) -> bool {
+        let (mut changes, mut removed) = (Vec::new(), false);
+        super::phm::phm_diff(None, n, &|x, y| x.eq(y), &mut changes, &mut removed);
+        changes.is_empty()
+    }
+    none(m.decls()) && none(m.e_assignment()) && none(m.d_assignment()) && none(m.l_decls()) && none(m.l_assignment())
+}
+
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
     let mut a = Added { decls: Vec::new(), assigns: Vec::new(), delayed: Vec::new(), ldecls: Vec::new(), lassigns: Vec::new() };
     let mut removed = false;
@@ -1716,6 +1727,8 @@ fn base_of<'m, C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'m, lean::MetavarContex
     let mut sibling = false;
     for i in (1..=top).rev() {
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
+        // Every context extends an empty one: only the frame's base stands for a context made from nothing.
+        if is_empty(base.borrow()) { continue; }
         let Some(a) = extension(base.borrow(), m) else { continue };
         if !a.reassigns() {
             return Some((i, a));
@@ -1778,10 +1791,13 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         drop(record_base(rt)?);
     }
     let top = rt.host.sync.versions.len() - 1;
-    if rt.host.sync.versions[top].raw() == m {
+    // Lean's empty context is one shared object that every independent `MetaM` run starts from: its address names no
+    // state Lean went back to, and it is always a branch made from nothing.
+    let empty = is_empty(mc);
+    if !empty && rt.host.sync.versions[top].raw() == m {
         return Ok(());
     }
-    if let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj.as_ref().is_some_and(|o| o.borrow().raw() == m)) {
+    if !empty && let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj.as_ref().is_some_and(|o| o.borrow().raw() == m)) {
         if rt.trace_frames {
             eprintln!("[sync] restore version {i} of {top}");
         }
@@ -1789,7 +1805,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         with_postponed(rt, |rt| restore_version(rt, i));
         return Ok(());
     }
-    if let Some(v) = rt.host.sync.held.remove(&(m as usize)) {
+    if !empty && let Some(v) = rt.host.sync.held.remove(&(m as usize)) {
         if rt.trace_frames {
             eprintln!("[sync] restore a held version ({} others held)", rt.host.sync.held.len());
         }
