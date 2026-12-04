@@ -3188,7 +3188,7 @@ theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     (∃ sub2, Obs.freshReceipt 4 0 (.fresh 0) (.fresh 0) sub2 ∈ observations p ∧
       sub2.captured.eventIdx = 4) := by
   intro dX1 dX2 decl1 decl2 st0 st1 st2 st3 st4 obsEmpty ev0 ev1 ev2 ev3 ev4 p
-  simp only [observations, scan, scanAux, advance, current, eraseDropped,
+  simp only [observations, scan, scanAux, advance, advanceAt, current, eraseDropped,
     p, ev0, ev1, ev2, ev3, ev4, st0, st1, st2, st3, st4, obsEmpty,
     hFail0, hFail1, hFail2,
     lookupEntries, freshRowEntries, submittedPrimaryNames, settleInstalledKeys,
