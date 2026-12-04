@@ -12,7 +12,7 @@
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
 # OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
 # audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
-# takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
+# and that wrote both inventories takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
 # premises.diff made again against this tip's own PREV (its contracts.tsv and premises.txt.gz). OUT/meta.json records the tip, the
 # previous audited tip, the input fingerprint, the VM, the start and end and the exit status (0 the audit passes, 1 it
 # fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`.
@@ -120,7 +120,12 @@ audit() {
   print=$(fingerprint "$sha")
   reuse=
   if [ -n "$print" ]; then
-    reuse=$(for m in "$results"/*/meta.json; do jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null; done | head -1)
+    # Only an audit that wrote both inventories (contracts.tsv, premises.txt.gz) is reused: one a parser or type failure
+    # stopped has none to diff, and its tip's run goes again.
+    reuse=$(for m in "$results"/*/meta.json; do
+      [ -s "${m%/*}/contracts.tsv" ] && [ -s "${m%/*}/premises.txt.gz" ] || continue
+      jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null
+    done | head -1)
   fi
   if [ -n "$reuse" ]; then
     cp -al "$results/$reuse/." "$out/"
