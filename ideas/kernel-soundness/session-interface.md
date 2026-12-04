@@ -149,21 +149,16 @@ structure NamedPlacement where
   occurrence : Placement
   safe : Bool
 
-structure Catalogue where
-  rows : List NamedPlacement
-  uniqueNames : (rows.map NamedPlacement.name).Nodup
-  uniqueOccurrences : (rows.map NamedPlacement.occurrence).Nodup
+def atName (rows : List NamedPlacement) (n : Lean.Name) : Option Placement :=
+  (rows.find? (fun r => r.name == n)).map NamedPlacement.occurrence
 
-def atName (c : Catalogue) (n : Lean.Name) : Option Placement :=
-  (c.rows.find? (fun r => r.name == n)).map NamedPlacement.occurrence
-
-def resolveAt {H : Type} (c : Catalogue) (decode : H → Option Lean.Name)
+def resolveAt {H : Type} (rows : List NamedPlacement) (decode : H → Option Lean.Name)
     (slot : H) : Option Placement :=
-  (decode slot).bind (atName c)
+  (decode slot).bind (atName rows)
 
-def supportAt (c : Catalogue) (spellings : List Lean.Name)
+def supportAt (rows : List NamedPlacement) (spellings : List Lean.Name)
     (n : Lean.Name) : Option Placement :=
-  if n ∈ spellings then atName c n else none
+  if n ∈ spellings then atName rows n else none
 
 def onCoordinates {α : Type} (coord : Placement → Option α)
     (o : Option Placement) : Option Placement :=
@@ -174,7 +169,7 @@ theorem onCoordinates_bind {α : Type} (coord : Placement → Option α)
     (onCoordinates coord o).bind coord = o.bind coord
 ```
 
-The theory fixes `spellings` to the signed spelling list. Its public table takes `resolveAt` and `supportAt` for every placement including flagged rows. Its checker table applies `onCoordinates` to both results. Both tables use the same coordinate map and inductive decorations. For the displayed theorem, split on `o`. At `none` both sides reduce to `none`. At `some p`, split on `coord p`. A missing coordinate gives `none` on both sides, and `some r` gives `some r` on both. For the lookup equation of `atName`, induct on the rows. If the head name matches, the tail contains no row of that name by `uniqueNames`. Otherwise drop the head and apply the induction hypothesis. Substitution yields the exact graph of either public lookup. For an arbitrary scope, `decode slot = some n` means the finite structural derivation of the slot's name is `n`. A scope with a cyclic or missing key can have `none`. This specification applies even to the arbitrary completed scopes quantified over by the end statement.
+The theory fixes `spellings` to the signed spelling list. Its public table takes `resolveAt` and `supportAt` for every placement including flagged rows. Its checker table applies `onCoordinates` to both results. Both tables use the same coordinate map and inductive decorations. For the displayed theorem, split on `o`. At `none` both sides reduce to `none`. At `some p`, split on `coord p`. A missing coordinate gives `none` on both sides, and `some r` gives `some r` on both. For the lookup equation of `atName`, induct on the rows. If the head name matches, the tail contains no row of that name by the duplicate-free name list in `CutWF`. Otherwise drop the head and apply the induction hypothesis. Substitution yields the exact graph of either public lookup. For an arbitrary scope, `decode slot = some n` means the finite structural derivation of the slot's name is `n`. A scope with a cyclic or missing key can have `none`. This specification applies even to the arbitrary completed scopes quantified over by the end statement.
 
 ## What crosses the interface
 
