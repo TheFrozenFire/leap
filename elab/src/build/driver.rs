@@ -1295,7 +1295,7 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k, modules), at.clone())).collect();
         let mut kernel = crate::kernel::worker::BuildKernel::start()
             .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-        kernel.write_bootstrap_image(&staging.join("kernel.image"), sections)
+        kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, None)
             .unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
     }).expect("prepare the dependencies' kernel image");
     lease.published();
