@@ -261,18 +261,23 @@ impl MapPool {
         c
     }
     pub fn give(&mut self, c: Box<TCache>) {
-        self.free.push(c);
+        if c.slots.len() <= 1 << TCACHE_KEEP_BITS {
+            self.free.push(c);
+        }
     }
 }
 
-const TCACHE_BITS: u32 = 16;
-/// The bits of a new traversal cache, which grows fourfold up to [`TCACHE_BITS`] once one traversal took more entries
-/// than it has slots, so that a pool of caches for small traversals keeps to a few pages.
+/// The bits of the largest traversal cache the pool keeps for reuse, so that one large traversal does not hold its
+/// memory afterwards.
+const TCACHE_KEEP_BITS: u32 = 16;
+/// The bits of a new traversal cache, which grows fourfold whenever it is three quarters full.
 const TCACHE_MIN_BITS: u32 = 10;
 
-/// A direct-mapped memo from a term and a caller-supplied key to a term. The key identifies the binder offset
+/// A memo from a term and a caller-supplied key to a term, by linear probing. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old
-/// entries, and a collision replaces the old entry.
+/// entries. The memo is exact: it keeps every entry of the current traversal, so that what a traversal visits, and
+/// the units it counts, depend on the term alone, not on term numbering or earlier traversals (ideas/heartbeats.md,
+/// rule 6).
 pub struct TCache {
     slots: Box<[(u64, u32, u32)]>,
     shift: u32,
@@ -303,22 +308,55 @@ impl TCache {
     pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
         crate::units::unit(crate::units::Path::Traverse);
         let key = (e.0 as u64) | (off as u64) << 32;
-        let (k, v, g) = self.slots[self.slot(key)];
-        (g == self.generation && k == key).then_some(Expr(v))
+        let mask = self.slots.len() - 1;
+        let mut i = self.slot(key);
+        loop {
+            let (k, v, g) = self.slots[i];
+            if g != self.generation {
+                return None;
+            }
+            if k == key {
+                return Some(Expr(v));
+            }
+            i = (i + 1) & mask;
+        }
     }
     #[inline]
     pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
-        self.puts += 1;
-        if self.puts > self.slots.len() && self.shift > 64 - TCACHE_BITS {
-            // Entries of the current traversal are dropped: a cache only.
-            let bits = (64 - self.shift + 2).min(TCACHE_BITS);
-            self.slots = vec![(0, 0, 0); 1 << bits].into_boxed_slice();
-            self.shift = 64 - bits;
-            self.puts = 0;
+        if (self.puts + 1) * 4 > self.slots.len() * 3 {
+            self.grow();
         }
         let key = (e.0 as u64) | (off as u64) << 32;
-        let slot = self.slot(key);
-        self.slots[slot] = (key, r.0, self.generation);
+        if self.insert(key, r.0) {
+            self.puts += 1;
+        }
+    }
+    /// Whether `key` was new.
+    #[inline]
+    fn insert(&mut self, key: u64, v: u32) -> bool {
+        let mask = self.slots.len() - 1;
+        let mut i = self.slot(key);
+        loop {
+            let (k, _, g) = self.slots[i];
+            if g != self.generation || k == key {
+                self.slots[i] = (key, v, self.generation);
+                return g != self.generation;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+    #[inline(never)]
+    fn grow(&mut self) {
+        let bits = 64 - self.shift + 2;
+        let old = std::mem::replace(&mut self.slots, vec![(0, 0, 0); 1 << bits].into_boxed_slice());
+        self.shift = 64 - bits;
+        let generation = self.generation;
+        self.generation = 1;
+        for (k, v, g) in old.iter().copied() {
+            if g == generation {
+                self.insert(k, v);
+            }
+        }
     }
 }
 
