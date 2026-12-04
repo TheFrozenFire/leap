@@ -4,14 +4,15 @@ public import Kernel
 public import LeapRefinement.Decode
 
 /-!
-# End Statement §1: Concrete M1–M3 Call Alphabet, Host State, `StepPinnedSlice`, `ExecPinnedSlice`, and `Live`
+# End Statement §1: Build Identity, Concrete M1–M3 Call Alphabet, Host State, `StepPinned`, `ExecPinned`, and `Live`
 
 Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 and §6 for the
 M1–M3 alphabets (`tier ≤ 3`). M4 calls (views, artifacts, snapshots, inspections, memory
 release) remain specified on the page and are omitted from Lean until M4 roots are extracted.
 
-`StepPinnedSlice` / `ExecPinnedSlice` is the M1–M3 transition graph over the extracted functions
-in `Kernel.Funs`. -/
+`StepGraph` is the M1–M3 transition graph over the extracted functions in `Kernel.Funs`;
+`StepPinned b` / `ExecPinned b` restrict it to a build `b` whose kernel is that extracted image.
+`LeapAlphabet b` is the union of the ABI entries the two consumers of `b` call. -/
 
 @[expose] public section
 
@@ -106,7 +107,7 @@ def HostState.empty : HostState where
 
 /-- Physical between-boundary host observations for one M1–M3 call: caller-owned input/token
 drops, thread limits before the call, and physical declaration-map delta `(installedDelta,
-removedKeys)` constrained against `lookupDeclInMap` in `StepPinnedSlice`. -/
+removedKeys)` constrained against `lookupDeclInMap` in `StepGraph`. -/
 structure HostObs (_c : Call) where
   droppedInputs : List InputId
   droppedTokens : List TokenId
@@ -331,13 +332,13 @@ def FrameUpdateInput (pre post : HostState) (iid : InputId) (inp' : Kernel.parse
 def OwnsActiveCheckpoint (st : HostState) (iid : InputId) (tid : TokenId) : Prop :=
   ∃ oid rest, st.tokenOwnerIds tid = some oid ∧ st.activeOwnerIds iid = oid :: rest
 
-/-- Single-step M1–M3 slice transition `StepPinnedSlice st ev` (`ideas/kernel-end-statement.md` §1.1):
+/-- Single-step M1–M3 transition `StepGraph st ev` of the extracted image (`ideas/kernel-end-statement.md` §1.1):
 1. `ev.pre` arises from `st` via `HostFrameBetween st ev.hostObs ev.pre`.
 2. `(ev.ret, ev.post)` satisfies the exact graph equation of the fixed Aeneas-extracted function
    in `Kernel.Funs`, framing untouched inputs/tokens, applying by-value moves (`rollbackCp`
    consumes `tid` even on refusal; `commitCp` borrows `tid`), recording physical map deltas on
    `declare`/`commitCp`/`rollbackCp`, and enforcing value-ID M2 ownership (`OwnsActiveCheckpoint`). -/
-def StepPinnedSlice (st : HostState) (ev : CallEvent) : Prop :=
+def StepGraph (st : HostState) (ev : CallEvent) : Prop :=
   HostFrameBetween st ev.hostObs ev.pre ∧
   match ev with
   | ⟨.newInput threads, pre, ret, post, _⟩ =>
@@ -459,12 +460,6 @@ def StepPinnedSlice (st : HostState) (ev : CallEvent) : Prop :=
       pre.inputs iid = some inp ∧
       Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n = Result.ok (ret, inp') ∧
       FrameUpdateInput pre post iid inp'
-
-/-- `ExecPinnedSlice p` holds iff `p` is generated inductively from the empty host state by
-`StepPinnedSlice` (the M1–M3 slice graph over `Kernel.Funs`). -/
-inductive ExecPinnedSlice : RustPrefix → Prop where
-  | nil  : ExecPinnedSlice []
-  | snoc {p ev} : ExecPinnedSlice p → StepPinnedSlice (endState p) ev → ExecPinnedSlice (p ++ [ev])
 
 /-! ### Physical arena reading via extracted `Arena.try_get` and handle liveness (`Live`) -/
 
@@ -619,5 +614,112 @@ def UsesTransactions (A : Call → Prop) : Prop :=
   (∃ iid, A (.checkpoint iid)) ∨
   (∃ iid tid, A (.commitCp iid tid)) ∨
   (∃ iid tid, A (.rollbackCp iid tid))
+
+/-! ### Build identity, ABI entries and the consumer alphabet (§§1.1, 5) -/
+
+/-- Identity of the extracted kernel image: the digests and tools `Generated.stamp` records. -/
+structure KernelImage where
+  commit : String
+  sourceDigest : String
+  generatedDigest : String
+  charon : String
+  aeneas : String
+  lean : String
+  overflowChecks : Bool
+  deriving DecidableEq
+
+/-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
+def extractedImage : KernelImage where
+  commit := "55f09f35085db719ad946eccc99fc6cd6b963ce7"
+  sourceDigest := "b6eb7e142ca68afb21088b66d32c3020da58037b2365acadb1bb414966af0811"
+  generatedDigest := "1c4ed2c391e7081cec2eef2c3f65f816489f7565b90490e8316e7aae2653ed34"
+  charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
+  aeneas := "03c159c3"
+  lean := "leanprover/lean4:v4.36.0-rc2"
+  overflowChecks := false
+
+/-- Identity of a deployed executable and its build (§5): source pin, executable digest, Cargo
+manifest and lock, profile, exact build command and environment, compiler and target, panic,
+overflow and debug-assertion settings, LTO and codegen units, and the runtime Lean version. -/
+structure ExecutableIdentity where
+  sourceCommit : String
+  sha256 : String
+  manifestDigest : String
+  profile : String
+  buildCommand : String
+  rustc : String
+  target : String
+  panicAbort : Bool
+  overflowChecks : Bool
+  debugAssertions : Bool
+  fatLto : Bool
+  codegenUnits : Nat
+  runtimeLean : String
+  deriving DecidableEq
+
+/-- A kernel ABI operation, one per public Rust entry point a consumer can call (§1.1). -/
+inductive AbiEntry where
+  | inputNew | strName | numName | level | node | declare | flush
+  | checkpoint | commitCheckpoint | rollback
+  | whnfUnder | inferUnder | isDefEqUnder
+  | inputNewRoot | nameNativeModule | declarationIdentity | baseModules | baseOwner
+  | enterModule | enterRootView | visibleConstant | declarationName | declared | displayName
+  | repeated | viewGeneration
+  | beginModuleArtifact | commitModuleArtifact | rollbackModuleArtifact | importModuleArtifact
+  | snapshotPath | snapshotCreate | snapshotWrite | snapshotLoad | snapshotLoadMapped
+  | snapshotWriteBootstrap | snapshotLoadBootstrapMapped | snapshotLoadBootstrapMappedRoot
+  | snapshotFreeze | snapshotThaw | snapshotThawRoot
+  | getDecl | nameKey | nameText | nameCount | getLevel | getNode | termCounts | count
+  | releaseCheckingMemory | takeLargeCheckingRelease
+  deriving DecidableEq
+
+/-- One consumer of a build in one `argv[0]` mode: its executable and the kernel ABI entries the
+compiler-derived inventory finds it calls, through every supported entry point. -/
+structure ConsumerBuild where
+  mode : String
+  executable : ExecutableIdentity
+  inventory : List AbiEntry
+
+/-- A deployed build (§§1, 5): its kernel image and its two consumers, the elaborator with its
+worker and the `leap` CLI. The two may share an executable. -/
+structure BuildIdentity where
+  kernel : KernelImage
+  elaborator : ConsumerBuild
+  cli : ConsumerBuild
+
+/-- The ABI entry a call invokes. -/
+def Call.entry : Call → AbiEntry
+  | .newInput _ => .inputNew
+  | .strName _ _ _ => .strName
+  | .numName _ _ _ => .numName
+  | .level _ _ => .level
+  | .node _ _ => .node
+  | .declare _ _ => .declare
+  | .flush _ => .flush
+  | .checkpoint _ => .checkpoint
+  | .commitCp _ _ => .commitCheckpoint
+  | .rollbackCp _ _ => .rollback
+  | .whnfUnder _ _ _ _ => .whnfUnder
+  | .inferUnder _ _ _ _ => .inferUnder
+  | .defEqUnder _ _ _ _ _ => .isDefEqUnder
+
+/-- `LeapAlphabet b`: the calls of an entry either consumer of `b` calls (§1.1). -/
+def LeapAlphabet (b : BuildIdentity) (c : Call) : Prop :=
+  c.entry ∈ b.elaborator.inventory ∨ c.entry ∈ b.cli.inventory
+
+/-- Every entry the inventories of `b` name is modeled by some call constructor. -/
+def InventoryModeled (b : BuildIdentity) : Prop :=
+  ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory → ∃ c : Call, c.entry = e
+
+/-- One returned call of build `b`: its kernel is the extracted image and the call follows that
+image's graph. -/
+def StepPinned (b : BuildIdentity) (st : HostState) (ev : CallEvent) : Prop :=
+  b.kernel = extractedImage ∧ StepGraph st ev
+
+/-- `ExecPinned b p` holds iff `p` is generated inductively from the empty host state by
+`StepPinned b` (§1.1). -/
+inductive ExecPinned (b : BuildIdentity) : RustPrefix → Prop where
+  | nil : ExecPinned b []
+  | snoc {p ev} : ExecPinned b p → StepPinned b (endState p) ev → ExecPinned b (p ++ [ev])
 
 end Leap.EndStatement

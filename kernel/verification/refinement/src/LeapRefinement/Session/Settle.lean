@@ -58,10 +58,10 @@ theorem step_settleOrPoison {p : RustPrefix} {ev : CallEvent} {iid : InputId}
       subst ho
       exact hc.retainedAt hpo.2 hpost
 
-theorem step_flush {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_flush {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {pre post : HostState} {ret : core.result.Result Unit KernelError}
     {obs : HostObs (.flush iid)}
-    (hR : Reachable A (p ++ [⟨.flush iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.flush iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.flush iid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
@@ -87,10 +87,10 @@ theorem step_flush {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPr
       (step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost (.inr hpo) ?_).2⟩ <;>
     · rw [hadv, hnd]; rfl
 
-theorem step_checkpoint {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_checkpoint {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {pre post : HostState} {ret : core.result.Result TokenId KernelError}
     {obs : HostObs (.checkpoint iid)}
-    (hR : Reachable A (p ++ [⟨.checkpoint iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.checkpoint iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.checkpoint iid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', rawRet, hpre, hcall, hmatch⟩ := hstep
@@ -172,10 +172,10 @@ theorem InputCoupled.topFrame {p : RustPrefix} {st : HostState} {iid : InputId} 
     refine ⟨fr, rest, rfl, ?_, by rw [hact]; exact hmap.2⟩
     rw [hfok.1, hmap.1, hH.tokensNamed tid oid htok]
 
-theorem step_commit {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_commit {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {tid : TokenId} {pre post : HostState}
     {ret : core.result.Result Unit KernelError} {obs : HostObs (.commitCp iid tid)}
-    (hR : Reachable A (p ++ [⟨.commitCp iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.commitCp iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.commitCp iid tid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', cp, hpre, hcp, hcall, -, hin, hnext, htok, hnt, htown, hlim, hret⟩ := hstep
@@ -238,10 +238,10 @@ theorem step_commit {A : Call → Prop} (obl : PhysicalObligations A) {p : RustP
       subst ho
       exact hcoup.2
 
-theorem step_rollback {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_rollback {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {tid : TokenId} {pre post : HostState}
     {ret : core.result.Result Unit KernelError} {obs : HostObs (.rollbackCp iid tid)}
-    (hR : Reachable A (p ++ [⟨.rollbackCp iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.rollbackCp iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.rollbackCp iid tid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', cp, hpre, hcp, hcall, -, hin, hnext, htok, hnt, htown, hlim, hret⟩ := hstep

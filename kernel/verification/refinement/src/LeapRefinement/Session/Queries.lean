@@ -12,9 +12,9 @@ open Aeneas Aeneas.Std
 
 namespace Leap.EndStatement
 
-theorem step_newInput {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_newInput {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {threads : NonZeroUsize} {pre post : HostState} {ret : InputId} {obs : HostObs (.newInput threads)}
-    (hR : Reachable A (p ++ [⟨.newInput threads, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.newInput threads, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.newInput threads, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp', hnew, hret, hin, hnext, htok, hnt, hown, htown, hlim⟩ := hstep
@@ -53,10 +53,10 @@ theorem step_newInput {A : Call → Prop} (obl : PhysicalObligations A) {p : Rus
       owners := by rw [hown, hHpre.deadOwners _ hfresh]; rfl
       frames := by simp }
 
-theorem step_strName {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_strName {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {pfx : U32} {s : String} {pre post : HostState} {ret : U32}
     {obs : HostObs (.strName iid pfx s)}
-    (hR : Reachable A (p ++ [⟨.strName iid pfx s, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.strName iid pfx s, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.strName iid pfx s, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hs, hpre, hcall, hU⟩ := hstep
@@ -71,10 +71,10 @@ theorem step_strName {A : Call → Prop} (obl : PhysicalObligations A) {p : Rust
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)),
     ⟨snoc_getElem_length p _, inp', hs, hpost, hcell⟩, by rw [hadv]; simp⟩
 
-theorem step_numName {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_numName {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {pfx : U32} {k : BigUint} {pre post : HostState} {ret : U32}
     {obs : HostObs (.numName iid pfx k)}
-    (hR : Reachable A (p ++ [⟨.numName iid pfx k, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.numName iid pfx k, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.numName iid pfx k, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
@@ -89,10 +89,10 @@ theorem step_numName {A : Call → Prop} (obl : PhysicalObligations A) {p : Rust
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)),
     ⟨snoc_getElem_length p _, inp', hpost, hcell⟩, by rw [hadv]; simp⟩
 
-theorem step_level {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_level {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {u : Kernel.level_ast.Univ} {pre post : HostState} {ret : U32}
     {obs : HostObs (.level iid u)}
-    (hR : Reachable A (p ++ [⟨.level iid u, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.level iid u, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.level iid u, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
@@ -107,10 +107,10 @@ theorem step_level {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPr
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)),
     ⟨snoc_getElem_length p _, inp', hpost, hcell⟩, by rw [hadv]; simp⟩
 
-theorem step_node {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_node {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {e : Kernel.expr_ast.Node} {pre post : HostState} {ret : U32}
     {obs : HostObs (.node iid e)}
-    (hR : Reachable A (p ++ [⟨.node iid e, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.node iid e, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.node iid e, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
@@ -153,10 +153,10 @@ theorem step_queryOk {p : RustPrefix} {ev : CallEvent} {iid : InputId}
     · exact hc.settledAt hs hpost
     · exact ho
 
-theorem step_whnf {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_whnf {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {params : List U32} {e : U32} {n : Usize} {pre post : HostState}
     {ret : core.result.Result U32 KernelError} {obs : HostObs (.whnfUnder iid params e n)}
-    (hR : Reachable A (p ++ [⟨.whnfUnder iid params e n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.whnfUnder iid params e n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.whnfUnder iid params e n, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hp, hpre, hcall, hU⟩ := hstep
@@ -177,10 +177,10 @@ theorem step_whnf {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPre
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 
-theorem step_infer {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
+theorem step_infer {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
     {iid : InputId} {params : List U32} {e : U32} {n : Usize} {pre post : HostState}
     {ret : core.result.Result U32 KernelError} {obs : HostObs (.inferUnder iid params e n)}
-    (hR : Reachable A (p ++ [⟨.inferUnder iid params e n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    (hR : Reachable b A (p ++ [⟨.inferUnder iid params e n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.inferUnder iid params e n, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hp, hpre, hcall, hU⟩ := hstep
@@ -201,27 +201,27 @@ theorem step_infer {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPr
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 
-theorem step_defEq {A : Call → Prop} (obl : PhysicalObligations A) {p : RustPrefix}
-    {iid : InputId} {params : List U32} {a b : U32} {n : Usize} {pre post : HostState}
-    {ret : core.result.Result Bool KernelError} {obs : HostObs (.defEqUnder iid params a b n)}
-    (hR : Reachable A (p ++ [⟨.defEqUnder iid params a b n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
-    StepPhys p ⟨.defEqUnder iid params a b n, pre, ret, post, obs⟩ := by
+theorem step_defEq {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : InputId} {params : List U32} {x y : U32} {n : Usize} {pre post : HostState}
+    {ret : core.result.Result Bool KernelError} {obs : HostObs (.defEqUnder iid params x y n)}
+    (hR : Reachable b A (p ++ [⟨.defEqUnder iid params x y n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.defEqUnder iid params x y n, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hp, hpre, hcall, hU⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
   obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
   have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
-  have hadv := advance_eq (journal p) ⟨.defEqUnder iid params a b n, pre, ret, post, obs⟩
+  have hadv := advance_eq (journal p) ⟨.defEqUnder iid params x y n, pre, ret, post, obs⟩
   rw [journal_nextEvent] at hadv
   simp only [advanceAt, hij, hpre, hpost] at hadv
   cases ret with
   | Ok res =>
-    obtain ⟨hs, hk⟩ := obl.defEqOk p iid params a b n pre res post obs inp inp' hp hR hpre hcall
+    obtain ⟨hs, hk⟩ := obl.defEqOk p iid params x y n pre res post obs inp inp' hp hR hpre hcall
     obtain ⟨hinv, hobs⟩ := step_queryOk hHpre hCpre hijid hc hpre hU hpost hs
       (physicalAt_query hpre hpost hs.2.1 (hc.settledCat hs) hk) hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost, hs.2.1⟩, hobs⟩
   | Err err =>
-    have hout := obl.defEqErr p iid params a b n pre err post obs inp inp' hp hR hpre hcall
+    have hout := obl.defEqErr p iid params x y n pre err post obs inp inp' hp hR hpre hcall
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 

@@ -12,7 +12,7 @@ import Metalean.Metatheory.Unique
 Named concrete finite Lean separator theorems proving that the repaired definitions (aligned to
 `ideas/kernel-end-statement.md` at `ad1ac10906`) exclude every M1–M3 separating counterexample
 across the M1–M3 statement predicates and still admit every required positive control (no
-over-strengthening). None requires an `ExecPinnedSlice` proof.
+over-strengthening). None requires an `ExecPinned` proof.
 -/
 
 @[expose] public section
