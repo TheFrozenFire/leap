@@ -636,9 +636,10 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
 }
 
 /// A persistent constructor for process-lifetime, context-independent caches. Fields consume their values as in `alloc_ctor`.
+/// Not counted: whether a cache already holds an object depends on what the process did before, and the cache is the
+/// runtime's own, not an allocation of the Lean code it serves.
 pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
-    count_object();
     unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
 }
 
