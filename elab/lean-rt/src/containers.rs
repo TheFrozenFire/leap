@@ -622,6 +622,62 @@ impl<'a, T: ExternalKind> Ref<'a, External<T>> {
     }
 }
 
+impl<T> Obj<T> {
+    /// The object made persistent, with everything it reaches: never freed, so borrowed for as long as anything.
+    pub fn persist(self) -> Ref<'static, T> {
+        let o = self.into_raw();
+        mark_persistent(o);
+        // SAFETY: a persistent object is never freed.
+        unsafe { Ref::from_raw(o).cast() }
+    }
+}
+
+impl<T: ExternalKind> Obj<External<T>> {
+    /// A new object owning `value`, persistent: never freed, so `value` is never dropped.
+    pub fn new_persistent(value: T) -> Ref<'static, External<T>> {
+        Obj::<External<T>>::new(value).persist()
+    }
+}
+
+impl<'a, U> Ref<'a, U> {
+    /// The value as an external object of `T`'s kind, if it is one.
+    pub fn external<T: ExternalKind>(self) -> Option<Ref<'a, External<T>>> {
+        if !self.is_external() {
+            return None;
+        }
+        let o = self.raw();
+        // SAFETY: an external object, whose kind word says what it owns.
+        unsafe { (external_kind(o) == T::KIND).then(|| Ref::from_raw(o).cast()) }
+    }
+}
+
+/// An external object that Lean code sees as a value of `For`: it reads its constructor and fields through the host's
+/// projection protocol (`Host::ext_tag`, `Host::ext_proj`).
+pub trait StandIn: ExternalKind {
+    type For;
+}
+
+impl<T: StandIn> Ref<'static, External<T>> {
+    /// The object as the `T::For` it stands in for.
+    ///
+    /// # Safety
+    /// What reads a `T::For` that may be this object checks it with [`Ref::external`] first: the generated views read a
+    /// constructor's layout, which an external object does not have.
+    pub unsafe fn stand_in(self) -> Ref<'static, T::For> {
+        // SAFETY: the caller's.
+        unsafe { self.cast() }
+    }
+}
+
+impl<'a, T> Ref<'a, crate::views::DiscrTrie<T>> {
+    /// The trie with its values seen as any values: a polymorphic trie holds them boxed whatever their type.
+    pub fn erase_values(self) -> Ref<'a, crate::views::DiscrTrie<Any>> {
+        // SAFETY: `DiscrTrie`'s values are boxed objects for every value type, so reading them as `Any` reads what
+        // they are.
+        unsafe { self.cast() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +721,29 @@ mod tests {
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&output.stderr).contains("array marked by `Array.markLinear` was used non-linearly"));
+    }
+
+    struct Pending(std::cell::RefCell<Vec<u32>>);
+    impl ExternalKind for Pending {
+        const KIND: usize = 250;
+    }
+    impl StandIn for Pending {
+        type For = crate::view::Array<Any>;
+    }
+
+    #[test]
+    fn persistent_externals_stand_in_and_downcast_by_kind() {
+        let r = Obj::<External<Pending>>::new_persistent(Pending(std::cell::RefCell::new(vec![1])));
+        assert!(r.is_persistent());
+        r.get().0.borrow_mut().push(2);
+        // SAFETY: nothing reads the stand-in as an array.
+        let seen = unsafe { r.stand_in() };
+        let back = seen.external::<Pending>().expect("an external of the kind");
+        assert_eq!(*back.get().0.borrow(), vec![1, 2]);
+        assert!(back.same(r));
+        assert!(Obj::string("x").borrow().external::<Pending>().is_none());
+        let s = Obj::string("kept").persist();
+        assert!(s.is_persistent());
+        assert_eq!(s.str(), "kept");
     }
 }
