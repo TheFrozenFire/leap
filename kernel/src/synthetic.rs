@@ -74,11 +74,11 @@ impl Context {
         let known = crate::nbe::Known::resolved(|text| position(text).and_then(|i| names[i]));
         Self { generation, names, known, live: false }
     }
-    /// The heads native arithmetic results are built from (`native`): `Nat`, `Nat.zero`, `Nat.succ`, `Bool.true` and
-    /// `Bool.false`, as this context resolves them.
-    pub(crate) fn heads(&self) -> [Option<Name>; 5] {
-        let k = &self.known;
-        [k.nat, k.nat_zero, k.nat_succ, k.bool_true, k.bool_false]
+    /// The engine-known names (`nbe::Known`) as this context resolves them, which a native verdict is checked with
+    /// and kept for (`native`). Not [`Context::LIVE`]'s, which resolves them at each lookup (`known`).
+    pub(crate) fn known(&self) -> crate::nbe::Known {
+        assert!(!self.live, "the live context resolves the engine-known names at each lookup");
+        self.known
     }
     /// Whether this is [`Context::LIVE`].
     pub(crate) fn live(&self) -> bool {

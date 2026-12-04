@@ -54,8 +54,8 @@ impl Input {
     /// query asked again.
     fn query(&mut self, params: Vec<Name>, query: Query, n: usize) -> Result<Answer> {
         self.flush()?;
-        let heads = self.live_heads();
-        let mut store = Store::with_verdicts(heads, self.pooled_verdicts(heads));
+        let known = self.live_known();
+        let mut store = Store::with_verdicts(known, self.pooled_verdicts(known));
         loop {
             let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, &crate::synthetic::Context::LIVE, store, params.clone());
             ck.en.native_on_demand();
