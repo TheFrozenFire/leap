@@ -1,0 +1,242 @@
+# Module theorem, theory side: origins, world morphisms and transported steps
+
+**Unsigned draft by the Fable reviewer.**
+
+This is the pure half of the module and artifact milestone. It is Lean over Metalean's rules and over the pure objects of the [session interface](session-interface.md) and the [module interface](module-interface.md); it mentions no Rust state, no bytes and no extracted code. It proves that a coupled diagram of worlds can be extended at a record whose step was justified at another cut: at a larger cut of the same input, at a second build of the same content, and at a receiver that replays a section. The [session theory](session-theory.md) and the [inductive theory](inductive-theory.md) justify a step at the cut where the checker ran; this plan moves it.
+
+## Scope
+
+Lean sources are relative to `kernel/verification/refinement` at `835d327e5a`. SE is `layered/Layered/Check/SigsEmb.lean`, SS is `layered/Layered/Check/SigsEmbSyntax.lean`, FR is `layered/Layered/Check/FootprintRestrict.lean`, MA is `layered/Layered/Check/M4Artifacts.lean`, SP is `layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean`, E is `src/LeapRefinement/EndStatement`. T1 to T23 are the lemmas of the session theory and L8 is the coherence lemma of the inductive theory, section 10. `index`, `H`, `Cells H`, `Cut H`, `RecordView H`, `PlacedRow H`, `Placement`, `TWorld`, `TDiagram H`, `CutWF`, `CatOK`, `CutSem`, `LedgerT`, `BindingsExtendT`, `StepT`, `CutOKT`, `RecordEvidence` and `session_arms` are those of the session interface and theory.
+
+Three facts shape the plan.
+
+1. A judgment of Metalean cannot be restricted to a sub-environment after the fact: a derivation's intermediate terms may mention heads that its endpoints do not, and Metalean has no normalization theorem to remove them. So a step is justified once, at the smallest cut that holds everything it used (its *home*), and every other world that contains the record receives the head-renamed entry. Nothing in this plan strengthens a judgment.
+2. A reading is unique up to conversion only (a projection node chooses its hidden parameters), so two independent justifications of the same content produce convertible entries, not equal ones, and Metalean has no theory of environment maps up to conversion. Replay needs exact lookup naturality on the dependency slice. So each record has one *origin*, every other occurrence of that content takes the origin's entry, and independent checks of content the selection identifies are not both used for entries.
+3. The maps between worlds are therefore determined by origins, and are unique. Functoriality, agreement of overlapping imports and the map out of a dependency slice built from several imports all follow from one uniqueness lemma (C0) and need no separate gluing argument.
+
+The refinement supplies, for a fixed prefix, selection, plans and roots: the origin of every row, the correspondence of cells between a record and its origin, and the checker's evidence at each home. Section 8 lists these inputs exactly.
+
+## 1. Lemmas used as they stand
+
+| Lemma | Source | Use |
+| --- | --- | --- |
+| `EnvMap`, `EnvMap.id`, `comp`, `ofPrefix`, `snoc` | SE:349–385 | maps of environments along a head renaming that need not preserve order |
+| `entryMapHead_id`, `entryMapHead_comp`, `entry_map_eq_mapHead` | SE:308–315 | composing renamings on entries |
+| `MapsToHeadRen`, `all_right`, `noRec_liftSelf` | SE:410–426 | rule sets along a renaming |
+| `SigsEmb`, `EnvSub`, `EnvSub.toEnvMap` | SE:428–533 | order-preserving case |
+| `defeqR_mapHead`, `typeEqR_mapHead`, `teleWFR_mapHead`, `ctxWFR_mapHead` | SE:1404–1699 | judgments |
+| `inductiveBlockWF_mapHead` | SE:1703 | block well-formedness |
+| `env_all*_mapHead`, `publicRecrTele_mapHead`, `primaryMotiveBinders_mapHead`, `auxMotiveBinders_mapHead`, `public*CaseBinders_mapHead` | SE:884–1244, SS:683–717 | canonical telescopes of a block |
+| `roleCoordMapHead`, `roleCoordMapHead_inj`, `indBlockDecorMapHead`, `localTeleMapHead` | SS:31–143 | coordinates, decorations, local telescopes |
+| `genericProjOK_mapHead`, `telescopeProjOK_mapHead`, `canonicalProjTerm_mapHead`, `denoteCoord_mapHead`, `litC_mapHead`, `litN_mapHead`, `litS_mapHead` | SS:381–886 | projections, constants, literals |
+| `NodePlaced`, `exprDenotes_mapHead_placed` | SS:899–987 | readings across two arenas |
+| `rowReadsAsC_mapHead` and the rule lemmas before it | FR:47–380 | the model for N4 |
+| `PropProjMotiveOKMapStable`, composition with a prefix | FR:415–455 | projection motives |
+| `HeadRen.Injective`, `liftSelf`, `ofPrefix`; `DeltaEntries.transport`; `replay_delta_envMap_sound` | MA:8699–8900 | extension by a renamed entry |
+| `exprDenotes_unique_defeq_gen` | SP:241 | the universal conjunct of `TypedRead` at `.all` |
+
+`replay_delta_envMap_sound` is stated in a refinement file but mentions only Metalean and SE objects; the worker moves it, with `DeltaEntries`, `DeltaWF` and `HeadRen.Injective`, to a file without extracted imports.
+
+## 2. Definitions
+
+### 2.1 Cuts with replayed blocks
+
+The module interface extends `Cut H` by replayed blocks. A replayed block `b` has an input allocation, the import event, a row base, its installed rows, the cells after its installation and a safety bit; its `i`-th row has placement `⟨b.epoch, b.eventIdx, b.rowBase + i⟩`. Write `h.push x` for the extension of `h` by an item `x`, a record or a replayed block. `rows`, `named`, `safeOccs`, `safeAxioms`, `placed` and `CutWF` extend to a replayed block by the clauses they have for a record with those rows, placements and cells; `RecordShape` of a replayed block asks only that its rows are safe exactly when its safety bit is set. `Sub s t` is the least relation with `Sub (.fresh e) (.fresh e)`, `Sub s t → Sub s (t.push x)` and `Sub s t → Sub (s.push x) (t.push x)`.
+
+### 2.2 Origins
+
+```lean
+/-- An origin record and the origin of one of its rows. -/
+structure Origins (H : Type) where
+  OrgRec : Type
+  orgRec : Item H → OrgRec
+  /-- The cut just before the origin record, and the origin record itself. -/
+  home₀ : OrgRec → Cut H
+  homeItem : OrgRec → Item H
+  home_self : ∀ κ, orgRec (homeItem κ) = κ
+
+def Origins.org (O : Origins H) (x : Item H) (i : Nat) : O.OrgRec × Nat := (O.orgRec x, i)
+```
+
+A row of an item `x` at index `i` has origin `(O.orgRec x, i)`; the rows of an item correspond to the rows of its origin record index by index. `home₁ κ := (home₀ κ).push (homeItem κ)`. An item is *at home* in a cut when it is `homeItem` of its own origin and the cut's predecessor of it is `home₀`. For a cut `u`, `orgs u` is the list of row origins of its safe rows in order; `OrgInj u` says this list has no duplicate. An *origin embedding* of `u` into `t` is the function `φ` on placements of rows of `u` that sends a row to the row of `t` with the same origin; it exists when every origin of `u` occurs in `t`, and under `OrgInj t` it is unique.
+
+The diagram of this plan contains three kinds of cut: cuts of the inputs of the prefix, sub-cuts of them (a home is in general a sub-cut), and the slice cuts of selected external leaves, presented over the same view type. A leaf's cuts enter with their invariant as a hypothesis; every other cut is added by one of the two steps of section 7.
+
+### 2.3 Placed rows
+
+`Reloc H` is a triple of maps `name node level : H → H` between two cells. For cells `a b`, a relocation `ρc` and a root `e`, `TreePlaced a b ρc e` is `NodePlaced` (SS:899–918) with `φ := ρc.name`, `nodeMap := ρc.node`, `levelMap := ρc.level`, restricted to the node cells reachable from `e` in `a`, together with: every level cell reachable from those nodes is mapped constructor for constructor, a parameter cell `param p` going to `param (ρc.name p)`. For rows `r` in cells `a` and `r'` in cells `b`, `RowPlaced ρc r r'` says: the universe parameter lists correspond (`r'.params = r.params.map ρc.name`), the kinds are the same constructor with handles mapped (a definition's value by `node`, a constructor's parent and an inductive's constructor and sibling lists by `name`, a recursor's rules by `name` on the constructor and `node` on the right-hand side, numbers and flags equal), the type roots correspond by `node`, the two safety flags are equal, and `TreePlaced a b ρc` holds at the type root and at every value and rule root. `ItemPlaced x y` gives, for each row index, such a relocation between the `i`-th rows; for two records it also gives `DeclPlaced`, the same correspondence between the two submitted declarations in their `before` cells, for those components of the submission that the format retains (everything except the value of a theorem and of an opaque whose retained identity is not its body).
+
+For cuts `s`, `t`, an origin embedding `φ` and placed rows `r`, `r'` with relocation `ρc`, `RefsPlaced s t φ ρc r r'` says: for every name handle `n` occurring in a cell reachable from a root of `r`, or in its kind, with `resolveAt (s.named index) (decodeName index r.cells) n = some o`, we have `resolveAt (t.named index) (decodeName index r'.cells) (ρc.name n) = some (φ o)`; and for every `k ∈ fixedSpellings` with `supportAt (s.named index) fixedSpellings k = some o`, `supportAt (t.named index) fixedSpellings k = some (φ o)`.
+
+### 2.4 World morphisms
+
+```lean
+structure WMor (Ws Wt : TWorld) (φ : Placement → Placement) where
+  ρ : HeadRen Ws.ζ Wt.ζ
+  env : EnvMap Ws.E Wt.E ρ
+  inj : ρ.Injective
+  seed : ρ.apply ((Head.here : Head punitSigs (.inductive PUnit.sig)).map Ws.pre.sigs) =
+    (Head.here : Head punitSigs (.inductive PUnit.sig)).map Wt.pre.sigs
+  coord : ∀ o rc, Ws.coord o = some rc → Wt.coord (φ o) = some (roleCoordMapHead ρ rc)
+  decor : ∀ {ι} (η : Head Ws.ζ (.inductive ι)),
+    Wt.indDecor (ρ.apply η) = (Ws.indDecor η).map (indBlockDecorMapHead ρ)
+```
+
+The decoration clause is an equation of options, so it reflects: a decorated image head has a decorated source. Every world of this plan has seed `punitEnv` (inputs are fresh allocations); the image milestone generalizes `seed`.
+
+`Ext m exts addeds Wt₁`, for `m : WMor Ws₀ Wt₀ φ`, a source step `exts : Ws₀.E.as ⟶ Ws₁.E.as` with `BindingsExtendT Ws₀ Ws₁ exts addeds`, and a target world `Wt₁`, says there are `extt : Wt₀.E.as ⟶ Wt₁.E.as` and `m₁ : WMor Ws₁ Wt₁ φ` with
+
+- the square `m₁.ρ.apply (η.map exts.sigs) = (m.ρ.apply η).map extt.sigs` for every head `η` of `Ws₀.ζ`;
+- `BindingsExtendT Wt₀ Wt₁ extt (addeds.map fun p => (φ p.1, roleCoordMapHead m₁.ρ p.2))`;
+- every head of `Wt₁.ζ` is `η₀.map extt.sigs` or `m₁.ρ.apply ηs` for a head `ηs` of `Ws₁.ζ` that is not in the image of `exts`;
+- decorations reflect along `extt`: `Wt₁.indDecor (η.map extt.sigs) = some d₁ → ∃ d₀, Wt₀.indDecor η = some d₀ ∧ d₁ = d₀.map extt`.
+
+Here `φ` is taken already extended to the placements of `addeds`.
+
+### 2.5 The invariant
+
+`RealizesM` is the session `RealizesT` with one more clause: at `h.push b` for a replayed block `b` it is `RealizesM D h ∧ ReplayStepT D h b` (section 6). `CutOKM` is `CutOKT` with `RealizesM`. For a diagram `D` and origins `O`:
+
+```lean
+structure Inv (fullInd : Bool) (D : TDiagram H) (O : Origins H) : Prop where
+  ok : ∀ h hh, CutOKM index fullInd D h hh ∧ CutSem index h (D.world h hh)
+  orgInj : ∀ h, D.inDom h → OrgInj O h
+  former : ∀ h hh {ι} (η : Head (D.world h hh).ζ (.inductive ι)), 0 < ι.nsorts
+  reflect : ∀ h x (hh : D.inDom (h.push x)), decorations reflect from `D.world (h.push x)` to `D.world h`
+  /-- Every item of every cut takes its origin's step. -/
+  home : ∀ u x (hu : D.inDom (u.push x)), let κ := O.orgRec x
+    ∃ (h₀ : D.inDom (O.home₀ κ)) (h₁ : D.inDom (O.home₁ κ)) (φ : Placement → Placement)
+      (m : WMor (D.world _ h₀) (D.world u (D.closed _ hu)) φ) exts addeds,
+      φ is the origin embedding of `home₁ κ` into `u.push x` ∧
+      BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds ∧
+      Ext m exts addeds (D.world _ hu)
+```
+
+`former` holds at the seed block by `PUnit.sig`; at a settled block it needs the block to have a former (section 8, item 5).
+
+## 3. New lemmas about readings
+
+**N1 (`reads_placed`).** The statement of `exprDenotes_mapHead_placed` (SS:929) with three changes: the table hypothesis `BindingTableMapAt` is asked only at name handles occurring in cells reachable from `e` and at the spellings whose literals occur there; `NodePlaced` is replaced by `TreePlaced … e`; and the universe parameter list of the target is `ps.map ρc.name` with its own `Nodup` proof, the two expressions being related by the cast along `List.length_map`. *Proof.* The induction of SS:940–987. Every case uses the node clause at the node it is at and recurses into children, which are reachable; the table is consulted at `const` and `proj` nodes (the second clause, at a handle of the tree) and at literals (the fourth clause). The `sort` and `const` cases need `UnivDenotes` at the mapped level: induction on the level tree, a parameter `p` at position `i` of `ps` going to `ρc.name p` at position `i` of `ps.map ρc.name` (`List.idxOf` of an injective image; injectivity on `ps` follows from the target's `Nodup`).
+
+**N2 (`typedRead_placed`).** Let `EnvMap E₁ E₂ ρ`, `EnvWF E₂`, the hypotheses of N1 at `K₁ = K₂ = .all`, and `TypedRead E₁ .all B₁ a.node a.level ps hnd Ξ (fun _ => none) e r T`. Then `TypedRead E₂ .all B₂ b.node b.level (ps.map ρc.name) hnd' (localTeleMapHead ρ Ξ) (fun _ => none) (ρc.node e) (r.mapHead ρ) (T.mapHead ρ)`, up to the cast of N1. *Proof.* The reading is N1. The typing is `defeqR_mapHead` with `localTeleMapHead_toCtx` and `localTeleMapHead_letSubst` (used at SS:964–966). The universal conjunct is `exprDenotes_unique_defeq_gen` (SP:241) in `E₂` with `Γ := (localTeleMapHead ρ Ξ).toCtx`, both telescopes equal, both substitutions the let substitution, `hty` the mapped typing; its context is well formed because the mapped typing has a well-formed context.
+
+**N3 (`typedRead_placed_stage`).** The same at `K₁ = K₂` one of `stageFRules`, `stageCRules`, `stageR0Rules` over `E₁.snoc (.inductive I)` and `E₂.snoc (.inductive (inductiveMapHead ρ I))` with the renaming `ρ.liftSelf`, given `EnvWF E₂` and `InductiveBlockWF E₂ (inductiveMapHead ρ I)`. *Proof.* Reading and typing as in N2, with `MapsToHeadRen K (ρ.liftSelf _) K` for the three stage sets: each allows every rule at `.there η` and a fixed set of rule kinds at `.here` (E/Realizes.lean:420–436), and `liftSelf` fixes `.here` (the proof of `noRec_liftSelf`, SE:418). The universal conjunct is L8 of the inductive theory in the target stage world. L8 uses of the block only `EnvWF` of the predecessor and `InductiveBlockWF` of the block (its slot contexts are built in L0 from the family type formation, `CtorWF` and `InductiveWF.allRecrTele`, all fields or consequences of `InductiveBlockWF`), and for each projection of the chosen reading its selector certificate, which is `telescopeProjOK_mapHead` of the source's.
+
+**N4 (`rowReads_placed`).** Let `L₁ L₂ : LogicalWorld H` with `EnvMap L₁.E L₂.E ρ`, tables related as in N1 at the roots of `r`, `RowPlaced ρc r r'`, `L₂`'s cells and parameter list those of `r'`, coordinates related at `r.occ ↦ o'` (`L₁.B.coord r.occ = some rc → L₂.B.coord o' = some (roleCoordMapHead ρ rc)`), and decorations related by the equation of `WMor.decor`. Then `RowReads L₁ r r.occ → RowReads L₂ r' o'`. *Proof.* The proof of `rowReadsAsC_mapHead` (FR:231–380) with `exprDenotes_mapHead` replaced by N1, `hnd`/`hlev` replaced by `TreePlaced`, and each handle inside the row's kind replaced by its `ρc` image, which `RowPlaced` provides. The two clauses the session interface adds to `RowReadsAsC` are transported as T10's last paragraph transports them along a prefix, with `Expr.map` replaced by `Expr.mapHead`: `RowFieldExchange` by `ctxWFR_mapHead`, N5 on both substitutions, `typeEqR_mapHead` on the field conversions and `defeqR_mapHead` on the index judgments, the inverse equations and the IH order being equations of finite indices; the written constructor reading by N1 and induction on the literal Π prefix, its terminal conversion by `typeEqR_mapHead`, and the equivalence of raw use and public-field mention because `TreePlaced` preserves the shape of the stored type and `expr_mentions_mapHead` (used at FR:57) preserves mentions.
+
+**N5.** (a) `SubstWFR E₁ K₁ Γ Δ σ → SubstWFR E₂ K₂ (Γ.mapHead ρ) (Δ.mapHead ρ) (fun v => (σ v).mapHead ρ)` under `EnvMap` and `MapsToHeadRen`: pointwise `defeqR_mapHead` and `Expr.mapHead_subst`. (b) `roleCoordMapHead` and `indBlockDecorMapHead` commute with composition of renamings and with `RoleCoord.map`/`IndBlockDecor.map` along a prefix: cases on the coordinate; fieldwise on the decoration with `Ctx.mapHead` functoriality. (c) (`EnvMap.snoc_left`) If `EnvMap E₁ E₂ ρ`, `e : Entry ζ₁ sig`, `η₂ : Head ζ₂ sig` and `E₂.get η₂ = entryMapHead ρ e`, then the renaming `ρ⁺` of `ζ₁.snoc sig` with `ρ⁺ (.there η) = ρ η` and `ρ⁺ .here = η₂` satisfies `EnvMap (E₁.snoc e) E₂ ρ⁺`. Cases on the head: at `.there η`, `(E₁.snoc e).get (.there η)` is `(E₁.get η).map (.step .refl)`, which is `entryMapHead (.step .refl).toHeadRen (E₁.get η)` by `entry_map_eq_mapHead`, and `ρ⁺ ∘ (.step .refl).toHeadRen = ρ`, so `entryMapHead_comp` and the hypothesis give the equation; at `.here` the same computation with `e`. (d) `WMor.comp`: componentwise from `EnvMap.comp`, composition of injective maps, and (b). (e) A prefix `ext` with `BindingsExtendT W₀ W₁ ext added` and decorations reflecting gives `WMor W₀ W₁ id` with `ρ := ext.sigs.toHeadRen`: `EnvMap.ofPrefix`, `HeadRen.Injective.ofPrefix`, the first three conjuncts of `BindingsExtendT` for the seed, its fourth for coordinates, its last and the reflection for decorations.
+
+## 4. Uniqueness and coherence
+
+**C0 (`wmor_unique`).** Let `m m' : WMor Ws Wt φ`, `CatOK index s Ws` for some cut `s`, and `0 < ι.nsorts` for every inductive head of `Ws.ζ` other than the seed's. Then `m.ρ.apply η = m'.ρ.apply η` for every head `η`. *Proof.* By `CatOK.roles`, `RolesBound Ws sig η`. A constant head has an occurrence `o` with `Ws.coord o = some (.const kind nl η)`; `coord` of both morphisms gives `Wt.coord (φ o) = some (.const kind nl (m.ρ.apply η))` and the same with `m'`, and the constructor is injective. A quotient head: the same with `.quotTy`. An inductive head at the seed position: the head at the seed position of a signature is unique, so `η` is the seed head and `seed` of both gives the equation. Any other inductive head: `0 < ι.nsorts` gives a former occurrence with coordinate `.ind η ⟨0, _⟩`, and the argument for constants applies.
+
+**C1 (`coherence`).** Assume `Inv fullInd D O`. Let `u`, `t` be in the domain and let every origin of `u` occur in `t`, with `φ` the origin embedding. Then there is a `WMor (D.world u) (D.world t) φ`, and for cuts `u`, `t`, `v` these morphisms compose. *Proof.* Composition is C0 applied to the composite (N5d) and the morphism of the composite embedding, which is the origin embedding of `u` into `v`. Existence is by induction on `u`, whose predecessors are in the domain.
+
+`u = .fresh e`: its world is the fresh world, with environment `punitEnv` and no coordinate or decoration. Take `ρ := (D.world t).pre.sigs.toHeadRen`: `EnvMap.ofPrefix`, `Injective.ofPrefix`, `seed` by definition, `coord` vacuous, and `decor` because the seed head of `D.world t` has no decoration (`CatOK.roles` at the seed position).
+
+`u = u₀.push y`: every origin of `u₀` occurs in `t`, so the induction hypothesis gives `m₀ : WMor (D.world u₀) (D.world t) φ`. The rows of `y` have the origins of the rows of exactly one item `y'` of `t` (items are atomic and `OrgInj t`); let `t₀'` be the cut of `t` just before `y'` and `t₁' := t₀'.push y'`, both in the domain, and let `pfx : WMor (D.world t₁') (D.world t) id` be the composite of the prefix morphisms of N5e along the items of `t` after `y'` (`Inv.reflect` supplies the reflection). Let `κ := O.orgRec y = O.orgRec y'`. `Inv.home` at `(u₀, y)` gives `m_u : WMor (D.world (home₀ κ)) (D.world u₀) _`, the source step `exts`, `addeds` and `Ext m_u exts addeds (D.world u)`; at `(t₀', y')` it gives `m_t` and `Ext m_t exts' addeds' (D.world t₁')` for the same source worlds, and `exts = exts'`, `addeds = addeds'` because both are the step between the same two worlds of the diagram (a prefix morphism between two environments is unique, and `addeds` is determined up to order by the two coordinate maps; fix the order of the home step).
+
+If the home step adds no head (`exts` is an identity of signatures), `D.world u` has the signature of `D.world u₀` by the third clause of `Ext`; take `ρ := m₀.ρ`. `env`, `inj`, `seed` and `decor` are those of `m₀` up to the identity prefix. `coord` at an old placement is `m₀.coord` with the fourth conjunct of both `BindingsExtendT`. `coord` at a placement of `y`: the pair is `(φ_u o, roleCoordMapHead m_u.ρ rc)` for a pair `(o, rc)` of `addeds`, and the corresponding pair of `y'` is `(φ_t o, roleCoordMapHead m_t.ρ rc)` mapped along `pfx`. The two renamings `m₀.ρ ∘ m_u.ρ` and `pfx.ρ ∘ m_t.ρ` (with the step into `t₁'`) are world morphisms from `D.world (home₀ κ)` to `D.world t` over the origin embedding of `home₀ κ` into `t`, so they agree by C0, whose hypotheses are `Inv.ok` and `Inv.former` at `home₀ κ`. N5b turns this into the equation of coordinates.
+
+If the home step adds a head of signature `sig` with entry `e`: `Ext` gives `(D.world u).ζ = (D.world u₀).ζ.snoc sig` with entry `entryMapHead m_u.ρ e` at the new head, and the new head of `D.world t₁'` has entry `entryMapHead m_t.ρ e`; let `η' ` be its image in `D.world t` along `pfx`. Define `ρ` by N5c with `ρ := m₀.ρ` on old heads and `.here ↦ η'`. Its hypothesis is `(D.world t).E.get η' = entryMapHead m₀.ρ (entryMapHead m_u.ρ e)`. The left side is `entryMapHead (pfx.ρ ∘ step ∘ m_t.ρ) e` by `pfx.env`, `Ext`'s morphism at the new head and `entryMapHead_comp`; the right side is `entryMapHead (m₀.ρ ∘ m_u.ρ) e`; the two renamings agree by C0 as above. `inj`: `m₀.ρ` is injective and `η'` is not in its image, because a head in its image is bound, by `coord`, at placements `φ o` with `o` a row of `u₀`, while `η'` is bound at the placements of `y'`, which are different rows of `t` by `OrgInj`, and coordinates are injective (`TWorld.coordInj`); a head with no bound placement is the seed head, which is in the image and is not `η'`. `seed` is `m₀.seed`. `coord` at old placements is `m₀.coord` and the fourth conjunct; at the placements of `y` it is the argument of the previous case with the new head sent to `η'`. `decor` at an old head is `m₀.decor` with `Inv.reflect` for `u`; at the new head both sides are the decoration of the home step's new head mapped by the two equal renamings (`WMor.decor` of the two `Ext` morphisms, and of `pfx`). ∎
+
+C1 is what the refinement plan calls the theory's coherence lemma. Applied to a dependency slice of a section and a receiver it gives the environment map of replay with no gluing step: the slice's origins occur in the receiver, whichever imports brought them and in whatever order. Applied to a sub-cut and a larger cut of one input it is an `EnvSub`, because the origin embedding is then the identity on placements and both cuts list their items in the order of the input (induction on `Sub`, `keep` and `skip` following the two cases above).
+
+## 5. Transporting a step
+
+Throughout, `m : WMor Ws₀ Wt₀ φ`, `EnvWF Ws₀.E`, `EnvWF Ws₁.E`, `EnvWF Wt₀.E`.
+
+**X0 (`ext_exists`).** Let `BindingsExtendT Ws₀ Ws₁ exts addeds` be a source step of one of three shapes: (a) `Ws₁.E` is `Ws₀.E.snoc e`, every pair of `addeds` is at the new head, and `Ws₁.indDecor` at the new head is given; (b) `Ws₁.E = Ws₀.E` and `addeds = [(o, rc)]` with `rc` a role of an old head that no placement of `Ws₀` holds; (c) `Ws₁ = Ws₀` and `addeds = []`. Let `φ` send the placements of `addeds` injectively to placements without coordinate in `Wt₀`. Then there is `Wt₁` with `Ext m exts addeds Wt₁` and `EnvWF Wt₁.E`. *Proof.* (a) `Wt₁` is `Wt₀.snoc (entryMapHead m.ρ e)` (T7) at the first pair, followed by `bindRole` (T9) for the remaining pairs, each at `(φ o, roleCoordMapHead (m.ρ.liftSelf sig) rc)`, with the decoration of the new head `indBlockDecorMapHead (m.ρ.liftSelf sig)` of the source's. `EnvWF` and `EnvMap` at `m.ρ.liftSelf sig`, its injectivity and the square are `replay_delta_envMap_sound` (MA:8863) at the one-entry delta, whose `DeltaWF` premise is `EntryWF Ws₀.E e` from `EnvWF Ws₁.E`. `BindingsExtendT` is T8 and T9's conclusion. `coord` of the new morphism at an old placement is `m.coord` and N5b; at an added one it holds by construction. `decor`: old heads by `m.decor` and T7's definition of the decoration on old heads, the new head by construction. The third and fourth clauses of `Ext` are a case split on a head of a `snoc` and T7's definition. (b) `Wt₁ := Wt₀.bindRole (φ o) (roleCoordMapHead m.ρ rc)`; the role is unheld in `Wt₀` because a placement holding it would, by `roleCoordMapHead_inj` and the uniqueness of `m.ρ`'s preimages, be the image of a holder in `Ws₀`, the image being closed under the roles of a head by `CatOK` of the target (stated as a premise where X0 is used); the morphism is `m` with one more coordinate. (c) `Wt₁ := Wt₀`.
+
+**X1 (`coupling_transported`).** In the situation of X0, let `s₁ = s₀.push x`, `t₁ = t₀.push y`, `CutWF index t₁`, `CatOK`, `CutSem` and the ledger at `(s₀, Ws₀)`, `(s₁, Ws₁)` and `(t₀, Wt₀)`, `ItemPlaced x y`, `RefsPlaced s₁ t₁ φ` for each pair of rows, the placements of `addeds` being exactly those of the safe rows of `x` and `φ` sending the placement of row `i` of `x` to that of row `i` of `y`, and `Ext m exts addeds Wt₁`. Then `CatOK index t₁ Wt₁`, `CutSem index t₁ Wt₁` and the ledger at `t₁`, given the two items below. *Proof.* T13 with (a) the placement hypothesis, (b) the third clause of `Ext` (a new head is the image of a new source head, whose roles are bound by `CatOK` at `s₁` to placements of `x`, hence by `coord` to placements of `y`), (c) the fourth clause. T10 with hypothesis 0 from the placement hypothesis; 1 from `CutSem.rows` at `s₁` for the rows of `x` and N4 along the extended morphism, its table hypothesis being `RefsPlaced` composed with `coord` (a resolved handle of the tree goes to a placement whose coordinate is the mapped one, and the checker table's filter keeps it because the mapped coordinate is defined); 2 the fourth clause of `Ext`; 3 because `RowPlaced` preserves the kind; 5 by T11 when no row of `y` has one of the seven reserved names, and otherwise from `CutSem.reserved` at `s₁`, the support clause of `RefsPlaced` and `litC_mapHead`, `litN_mapHead` (SS:844–867), the block that carries a reserved name carrying all the names its clause mentions; 6 at old heads by T12's argument along `extt`, and at the new head by instantiating the source's `PropProjMotiveOKStable`, which quantifies over all well-formed targets of seed-preserving environment maps, at the composite of `m₁.ρ` with the target's own map (FR:448). The ledger is T14 with (a) for a new axiom row of `y`: the source ledger at `s₁` gives a reading of the origin row's type in `Ws₀` through the public table of `s₀`, N1 along `m` gives the reading of the placed row's type in `Wt₀`, and the entry's type is its `mapHead` by the first clause of `Ext` and `EnvMap`; (b) the third clause of `Ext` and the source ledger's backward direction.
+
+The two items X1 does not prove are T10's hypothesis 4, the quotient clauses, and the ledger's reading when the target's public table of `t₀` does not resolve a handle of the axiom's type. The second cannot happen: the type's handles resolve in `s₀` and `RefsPlaced` moves them to `t₀` (the target rows they name are older rows of `t₁`, since `φ` maps `s₀` into `t₀`). The first is settled with the module interface (section 9, item 2).
+
+**X2 (`step_transported`).** In the situation of X1 with `x`, `y` records, `StepT fullInd s₀ x Ws₀ Ws₁` and `DeclPlaced` for the two submissions, `StepT fullInd t₀ y Wt₀ Wt₁` holds, except for the body conjunct of a theorem or erased opaque, which is RC below. *Proof.* By the dispatch of `StepT`; witnesses are the `mapHead` images of the source's.
+
+- `StepFlagged`: shape (c), the conclusion is `Ext`'s `BindingsExtendT` at the empty list.
+- `StepConst`: `A := A_s.mapHead m.ρ`, `u` unchanged, `entry := entryMapHead m.ρ entry_s`. The type's `TypedRead` is N2; `Wt₀.E ⊢ A : .sort u` is `defeqR_mapHead`; the theorem's level condition is unchanged; for a definition the value's `TypedRead` is N2 and its typing `defeqR_mapHead`; the entry equations are `entryMapHead` on the three constructors; the last conjunct is `Ext`.
+- `StepQuotType`: `ηEq := m.ρ.apply ηEq_s`, `occEq := φ occEq_s` by the support clause of `RefsPlaced` and `coord`; the block equation by `EnvMap.get_block` (SE:397) and `eq_block_mapHead` (SE:1806); `TypedRead` by N2; `quotHeadSpec` commutes with `mapHead` (`headSpec_term_mapHead`, SS:564, and its type analogue); the two judgments over the extended environment by `defeqR_mapHead` along `m.ρ.liftSelf`, which is an `EnvMap` of the two extended environments by `EnvMap.snoc`.
+- `StepQuotMember`: the same with `ηQ := m.ρ.apply ηQ_s`, shape (b).
+- `StepBlock`: `I := inductiveMapHead m.ρ I_s`, `decor := indBlockDecorMapHead (m.ρ.liftSelf _) decor_s`. `InductiveBlockWF` is `inductiveBlockWF_mapHead`. The table `B` of the target is the target's public table at the successor cut, and its decoration at the new head is `Ext`'s. The correspondences are transported clause by clause according to the kind of clause, as in the table.
+
+| Kind of clause | Examples | Transport |
+| --- | --- | --- |
+| a judgment of Metalean at `.all` or a stage rule set | the conversions of former and constructor types to the block's telescopes; the context, substitution, field and index judgments of `TypedFieldExchange` | `defeqR_mapHead`, `typeEqR_mapHead`, `ctxWFR_mapHead`, N5a, with `MapsToHeadRen` of the stage sets from N3 |
+| a typed reading of a submitted or installed tree | former types, constructor types, recursor types, rule right-hand sides | N2 at `.all`, N3 at a stage, the trees related by `DeclPlaced` or `RowPlaced` |
+| a canonical term or telescope of the block | `argTele`, `ctorHeadSpec … .type`, `publicRecrTele`, the motive and case binders, the redex and right-hand side of a rule | the `env_all*_mapHead`, `publicRecrTele_mapHead`, `*Binders_mapHead`, `publicRule*_mapHead` (FR:110–211), `recrHeadSpecWithPerm_term_mapHead` (FR:123) lemmas |
+| an equation or order of finite indices, counts, flags | `nsortsEq`, `nparamsEq`, arities, the IH order of `TypedFieldExchange`, `roleCountEq` | unchanged, with the counts of the placed submission equal by `DeclPlaced` |
+| a statement about the stage table | `FamilyStageTable` | the target's stage table is the one its five equivalences define over the target's predecessor table; each equivalence transports because resolution of the tree's handles and of the family names is moved by `RefsPlaced` and the family placements by `φ` |
+| a raw-tree computation | `DiscoverQueueRun`, `peelRawPis`, the seed queue of `AuxDiscoverySpec` | N6 below |
+| a catalogue of the predecessor cut | `PriorContainerCatalogue` | rebuilt at `t₀` by the construction the inductive theory uses at `s₀`, which needs only `CatOK` and `CutSem` there; it agrees with the source's catalogue on the names occurring in the block's trees, by `RefsPlaced` |
+
+**N6 (`discover_placed`).** `DiscoverQueueRun containers primaryNames params [] queue reg` depends on `containers` only at the names occurring in `queue`, and is preserved by a relocation of the raw trees that maps those names by `ρc.name`, with the registry's container placements mapped by `φ` and its raw levels and abstracted parameters mapped by `ρc`. *Proof.* Induction on the run (E/Realizes.lean:815–912): each `DiscoverExprStep` inspects one node of a tree of the queue, consults `containers` at the head name of an application spine in that tree, and compares registry keys structurally; `TreePlaced` maps the node, `RefsPlaced` maps the lookup, and structural equality of keys is preserved because `ρc` is applied to both sides and placements are mapped injectively.
+
+**RC (`const_retyped`).** Let `y` be a theorem or opaque record at `(t₀, Wt₀)` with `ConstEvidence index t₀ y sig val isThm`, `CatOK` and `CutSem` at `(t₀, Wt₀)`, and let `A_c` satisfy `TypedRead Wt₀.E .all (Wt₀.pub index t₀ y.before) … sig.ty A_c (.sort u_c)`. Then the body conjunct of `StepConst` holds with the type `A_c`: there is `v'` with `TypedRead … v v' A_c` and `Wt₀.E ⊢ v' : A_c`. *Proof.* The evidence at `Wt₀` gives `A`, `u`, a typed reading of the type at `A`, and `v'` with `TypedRead … v v' A`. The universal conjunct of the reading at `A_c`, applied to the reading `A`, gives `A_c ≡ A` at `.sort u_c`; conversion retypes `v'` and every reading of `v` at `A_c`, which is the three conjuncts of `TypedRead … v v' A_c`. ∎
+
+So a record that takes its entry from an origin elsewhere keeps its own checker's evidence for exactly the part the format does not retain, and takes everything that enters the environment from the origin.
+
+## 6. Replay
+
+For a replayed block `b` after a receiver cut `t₀`, with origin record `κ`:
+
+```lean
+def ReplayStepT (D : TDiagram H) (O : Origins H) (t₀ : Cut H) (b : Item H) : Prop :=
+  ∃ (hh₀ : D.inDom t₀) (hh₁ : D.inDom (t₀.push b))
+    (h₀ : D.inDom (O.home₀ (O.orgRec b))) (h₁ : D.inDom (O.home₁ (O.orgRec b)))
+    (φ : Placement → Placement) (m : WMor (D.world _ h₀) (D.world _ hh₀) φ) exts addeds,
+    BindingsExtendT (D.world _ h₀) (D.world _ h₁) exts addeds ∧
+    Ext m exts addeds (D.world _ hh₁)
+```
+
+This is the pure content of the signed `ReplayEq` for one block: the receiver keeps its seed and extends `aboveSeed` by exactly the step `Ext` describes (the first three conjuncts of the target's `BindingsExtendT`); its new entry is the source's under the renaming induced by the placement; every new role is the transported source role at the placed occurrence; and no other head or coordinate appears. A flagged block is shape (c). The bridge to the signed predicate, with its bytes, addresses and selected nodes, is the refinement's.
+
+**R (`replay_block`).** Let `Inv fullInd D O`, `t₀` in the domain, `b` a replayed block with `CutWF index (t₀.push b)`, `¬ D.inDom (t₀.push b)`, `κ := O.orgRec b` with both home cuts in the domain, every origin of `home₀ κ` occurring in `t₀`, the origins of `b`'s rows not occurring in `t₀`, `ItemPlaced (homeItem κ) b` and `RefsPlaced`. Then there is `W₁` such that `Inv fullInd (D.extend (t₀.push b) W₁ _) O`. *Proof.* C1 gives `m`. The home step is the step of the diagram between its two home worlds, with `BindingsExtendT` from `RealizesM` there (each clause of `StepT` and of `ReplayStepT` ends in one). X0 gives `W₁` and `EnvWF`; the target placements have no coordinate by `CatOK.dom` at `t₀` and `CutWF`. X1 gives `CatOK`, `CutSem` and the ledger. `RealizesM` at the new cut is `ReplayStepT` by construction. `Inv.orgInj` is the freshness hypothesis; `former` because the new head has the signature of the source's; `reflect` is the fourth clause of `Ext`; `home` at the new item is the construction, and at older items it is unchanged because `D.extend` keeps old worlds (T23's argument).
+
+## 7. The theorem the refinement composes with
+
+```lean
+theorem module_arms (fullInd : Bool) (O : Origins H) :
+    -- an item at home: the session arm at its home cut
+    (∀ D h q (hh : D.inDom h), Inv index fullInd D O → CutWF index (h.push (.record q)) →
+      ¬ D.inDom (h.push (.record q)) → O.home₀ (O.orgRec (.record q)) = h →
+      O.homeItem (O.orgRec (.record q)) = .record q → (origins of q's rows do not occur in h) →
+      RecordEvidence index fullInd h q →
+      ∃ W₁, Inv index fullInd (D.extend (h.push (.record q)) W₁ hh) O) ∧
+    -- a record away from home: the transported step
+    (∀ D t₀ y (hh : D.inDom t₀), Inv index fullInd D O → CutWF index (t₀.push (.record y)) →
+      ¬ D.inDom (t₀.push (.record y)) → TransportReady index D O t₀ (.record y) →
+      (∀ sig val isThm, y is a theorem or erased opaque with these → ConstEvidence index t₀ y sig val isThm) →
+      ∃ W₁, Inv index fullInd (D.extend (t₀.push (.record y)) W₁ hh) O) ∧
+    -- a replayed block
+    (∀ D t₀ b (hh : D.inDom t₀), Inv index fullInd D O → CutWF index (t₀.push b) → b is replayed →
+      ¬ D.inDom (t₀.push b) → TransportReady index D O t₀ b →
+      ∃ W₁, Inv index fullInd (D.extend (t₀.push b) W₁ hh) O) ∧
+    -- queries, unchanged
+    (∀ D h (hh : D.inDom h) obs, Inv index fullInd D O → QueryEvidence index h obs →
+      QueryPostT index h (D.world h hh) obs)
+```
+
+`TransportReady D O t₀ y` collects the hypotheses of R: both home cuts of `O.orgRec y` are in the domain, every origin of `home₀` occurs in `t₀`, the origins of `y`'s rows do not, and `ItemPlaced`, `RefsPlaced` hold between the home item and `y`.
+
+*Proof.* First clause: `session_arms`, second clause, at `h`. Its proof inspects the diagram only through `CutOKT`'s `EnvWF`, `CatOK` and ledger and through `CutSem` at `h`, and carries `RealizesT` at older cuts untouched, so it holds with `RealizesM`. It returns `W₁` with `CutOKM` and `CutSem`; `Inv.home` at the new item is the identity morphism (`EnvMap.id`) with `Ext` read off the arm's `BindingsExtendT` (a one-step prefix adds exactly the heads outside its image, and each arm's world is T7's or T9's, whose decorations reflect); `orgInj` is the freshness hypothesis; `former` at a block's head is item 5 of section 8; old items by T23. Second clause: C1, X0, X1 as in R, and `StepT` at the new cut by X2 with RC for the body of a theorem or erased opaque. Third clause: R. Fourth: T22.
+
+Two uses of the second clause. *A larger cut of the same input*: `y` is the home item itself, `ItemPlaced` is the identity relocation, and `RefsPlaced` follows from `Sub` by T1 and T2 (a name that resolves in a cut resolves to the same placement in a larger cut with distinct names). The theorem's or opaque's body needs no second evidence here: the home step's own body reading transports by N2, the trees being the same. *A second build of content the selection identifies with an earlier one or with a leaf's*: `ItemPlaced` comes from the equality of the two encodings, and the body of a theorem comes from the second build's own evidence by RC.
+
+## 8. What this plan needs from the refinement plan and the interface
+
+1. `Origins`: for the fixed prefix, selection, plans and roots, an origin for every item of every cut the diagram will contain, such that the origins of the rows of a cut are distinct, every item's home is a cut closed under the origins its own trees and its checker's footprint reach, and homes are well founded (an origin's home contains only items whose origins come earlier in the construction order). The identifications are those the plans and qualified addresses force and their compositions, no others: two items have the same origin only when one is a replay of the other's section rows, a larger-cut occurrence of the same record, or a build whose section the selection matches to it.
+2. The form of the quotient clauses of `CutSem` in a view (per quotient group, by the occurrences the primitive captured). They mention placements and heads only, so they transport along `φ` and `m.ρ`; X1's item is written against that form once the interface fixes it. With the session's name-based form the transport needs a section to keep the four quotient names and `Eq` at their exact keys.
+3. `ItemPlaced`, `DeclPlaced` and `RefsPlaced` for every item away from home: identity relocations inside one input; the placement of a replay; the equality of two encodings for a second build. `DeclPlaced` covers exactly the components of a submission that the format retains.
+4. `RecordEvidence` at the home cut of every record at home, quantified over all coupled worlds of that cut (the interface's `HomeEvidence`); and `ConstEvidence` at its own cut for a theorem or erased opaque away from home.
+5. A settled safe block has at least one former, so that `0 < ι.nsorts` at its head.
+6. For a selected external leaf: its slice cuts, their worlds and `Inv` restricted to them, as hypotheses. This is more than the signed root predicate states (environment formation, encoded rows realized, catalogue and ledger): it contains `CutSem`, hence the written constructor telescope with its support-restricted conversions and the map-stable projection-motive condition, and it contains the step relations of the leaf's blocks, which X2 needs when a local build takes a leaf's entry. Whether the signed predicate implies these, and whether two leaves that the selection forces onto a common product agree exactly after renaming, is open and with the coordinator.
+
+## 9. Open points of this draft
+
+1. X2's table classifies the clauses of the signed correspondences by kind; the enumeration field by field of `GeneratedRecCorresp` and `PositionalIndCorresp` (E/Realizes.lean:1231–1402) against that table is not written yet. `PositionalIndCorresp.kIndDenotes` needs a `mapHead` lemma for `KInductive.Denotes`, which is not in SE or SS.
+2. X1's quotient item (section 8, item 2).
+3. X0 case (b) uses that a role unheld at the source is unheld at the target; this follows from `CatOK` at both ends and C0's argument and should be stated as its own lemma.
+4. C1 fixes the order of `addeds` at a home step; `Inv.home` should name the home step's list once instead of quantifying it.
+5. N3's claim that L8 depends on the block only through `InductiveBlockWF` is read off L0 of the inductive theory and must be rechecked when that document is signed.
+6. Leaf slices are presented over the same view type as the inputs; the interface has to say how a decoded section's records become `Cells`.
