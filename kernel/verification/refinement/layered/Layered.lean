@@ -82,6 +82,7 @@ import Layered.Check.RecursorRule
 import Layered.Check.RecursorBridge
 import Layered.Check.RecursorAssembly
 import Layered.Check.RecursorCanon
+import Layered.Check.RecursorRow
 import Layered.Check.RecursorSpec
 import Layered.Check.Recursors
 import Layered.Check.Replays
