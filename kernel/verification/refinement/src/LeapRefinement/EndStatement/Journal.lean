@@ -256,13 +256,17 @@ noncomputable def advanceAt (s : Journal) (idx : Nat) (ev : CallEvent) : Journal
   | ⟨.strName iid _ _, _, _, post, _⟩
   | ⟨.numName iid _ _, _, _, post, _⟩
   | ⟨.level iid _, _, _, post, _⟩
-  | ⟨.node iid _, _, _, post, _⟩ =>
+  | ⟨.node iid _, _, _, post, _⟩
+  | ⟨.inspect iid _, _, _, post, _⟩
+  | ⟨.viewOp iid _, _, _, post, _⟩
+  | ⟨.releaseMem iid, _, _, post, _⟩
+  | ⟨.takeRelease iid, _, _, post, _⟩ =>
     match s.inputs iid, post.inputs iid with
     | some ij, some inp =>
       (s.setInput iid { ij with
         failed := inp.transaction_failed
         arenas := captureArenas inp }, [])
-    | _, _ => (s, [.discrepancy idx "builder call on missing InputId"])
+    | _, _ => (s, [.discrepancy idx "builder, inspection, naming or memory call on missing InputId"])
   | ⟨.declare iid decl, pre, ret, post, obs⟩ =>
     match s.inputs iid, pre.inputs iid, post.inputs iid with
     | some ij, some preInp, some postInp =>

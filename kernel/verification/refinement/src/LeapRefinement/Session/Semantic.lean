@@ -47,41 +47,44 @@ section
 variable {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop} {C : RustPrefix → Diagram → Prop}
   {M : RustPrefix → CallEvent → InputId → List SubmittedRecord → Diagram → Prop}
 
+theorem live_mono {p : RustPrefix} {D D' : Diagram}
+    (h : ∀ iid ij, (journal p).inputs iid = some ij → D.inDom ij.H ∧ ∀ fr ∈ ij.frames, D.inDom fr.cut)
+    (hle : D.Le D') :
+    ∀ iid ij, (journal p).inputs iid = some ij → D'.inDom ij.H ∧ ∀ fr ∈ ij.frames, D'.inDom fr.cut :=
+  fun iid ij hj => ⟨(hle _ (h iid ij hj).1).1, fun fr hfr => (hle _ ((h iid ij hj).2 fr hfr)).1⟩
+
 /-- Settling a queue extends the diagram along it, one submission at a time, carrying the cursor. -/
 theorem settle_chain (obl : SemanticObligations fullInd b A C M)
     {p : RustPrefix} {ev : CallEvent} {iid : InputId} {ij : InputJournal}
     (hR : Reachable b A (p ++ [ev])) (hF : StepFacts p ev) (hj : (journal p).inputs iid = some ij)
     (hq : SettlesQueue iid ev) :
     ∀ (pre : List SubmittedRecord), (∃ rest, ij.Q = pre ++ rest) → ∀ D : Diagram,
-      (∀ h (hh : D.inDom h), CutOKCore fullInd D h hh) → D.inDom ij.H → M p ev iid List.nil D →
-      ∃ D', D.Le D' ∧ (∀ h (hh : D'.inDom h), CutOKCore fullInd D' h hh) ∧
+      DiagramOK fullInd p D → M p ev iid List.nil D →
+      ∃ D', D.Le D' ∧ DiagramOK fullInd p D' ∧
         D'.inDom (ij.H.appendSubmitted pre) ∧ M p ev iid pre D' := by
   intro pre
   induction pre using List.reverseRecOn with
-  | nil => intro _ D hD hH hM; exact ⟨D, .refl D, hD, hH, hM⟩
+  | nil => intro _ D hD hM; exact ⟨D, .refl D, hD, (hD.2 iid ij hj).1, hM⟩
   | append_singleton pre q ih =>
-    rintro ⟨rest, hrest⟩ D hD hH hM
-    obtain ⟨D₁, hle₁, hD₁, hin₁, hM₁⟩ := ih ⟨q :: rest, by simp [hrest]⟩ D hD hH hM
-    obtain ⟨W, hW, hMW⟩ := obl.settle (recordKind q) p ev iid ij pre rest q D₁ hin₁ hR hF hj
+    rintro ⟨rest, hrest⟩ D hD hM
+    obtain ⟨D₁, hle₁, hD₁, hin₁, hM₁⟩ := ih ⟨q :: rest, by simp [hrest]⟩ D hD hM
+    obtain ⟨W, hW, hMW⟩ := obl.settle (recordKind q) p ev iid ij pre rest q D₁ hin₁ hR hF hD₁ hj
       (by simp [hrest]) hq rfl hM₁
     let h' : HistoryCut := .snoc (ij.H.appendSubmitted pre) q
+    have hle' := D₁.extend_le h' W hin₁
     rw [appendSubmitted_snoc]
-    refine ⟨D₁.extend h' W hin₁, hle₁.trans (D₁.extend_le h' W hin₁), ?_,
+    refine ⟨D₁.extend h' W hin₁, hle₁.trans hle', ⟨?_, live_mono hD₁.2 hle'⟩,
       D₁.extend_self h' W hin₁, hMW⟩
     intro h hh
     by_cases hold : D₁.inDom h
-    · exact (hD₁ h hold).mono (D₁.extend_le h' W hin₁)
+    · exact (hD₁.1 h hold).mono hle'
     · rcases hh with hh | rfl
       · exact absurd hh hold
       · exact hW
 
 theorem SettlesQueue.unique {a a' : InputId} {ev : CallEvent} (ha : SettlesQueue a ev)
-    (hb : SettlesQueue a' ev) : a = a' := by
-  rcases ev with ⟨c, pre, ret, post, obs⟩
-  cases c <;> cases ret <;> simp only [SettlesQueue] at ha hb <;>
-    first
-    | exact ha.symm.trans hb
-    | exact ha.1.symm.trans hb.1
+    (hb : SettlesQueue a' ev) : a = a' :=
+  Option.some.inj (ha.1.symm.trans hb.1)
 
 theorem erased_some {s0 : Journal} {dropped : List InputId} {iid : InputId} {ij : InputJournal}
     (h : (erasedJournal s0 dropped).inputs iid = some ij) : s0.inputs iid = some ij := by
@@ -97,28 +100,32 @@ theorem couple_step (obl : SemanticObligations fullInd b A C M)
     ∃ D₁ : Diagram, D.Le D₁ ∧ (∀ h (hh : D₁.inDom h), CutOKCore fullInd D₁ h hh) ∧
       (∀ iid ij, SettlesQueue iid ev → (journal p).inputs iid = some ij →
         D₁.inDom (ij.H.appendSubmitted ij.Q)) ∧ C (p ++ [ev]) D₁ := by
+  have hOK : DiagramOK fullInd p D := ⟨hS.cutOK, hS.live⟩
   by_cases hx : ∃ iid ij, SettlesQueue iid ev ∧ (journal p).inputs iid = some ij
   · obtain ⟨iid, ij, hq, hj⟩ := hx
-    have hM := obl.openSettle p ev iid ij D hR hF hj hq hS.couple
-    obtain ⟨D₁, hle, hD₁, hin, hM₁⟩ := settle_chain obl hR hF hj hq ij.Q ⟨[], by simp⟩ D hS.cutOK
-      (hS.live iid ij hj).1 hM
-    refine ⟨D₁, hle, hD₁, fun iid' ij' hq' hj' => ?_, obl.closeSettle p ev iid ij D₁ hR hF hj hq hM₁⟩
+    have hM := obl.openSettle p ev iid ij D hR hF hOK hj hq hS.couple
+    obtain ⟨D₁, hle, hD₁, hin, hM₁⟩ := settle_chain obl hR hF hj hq ij.Q ⟨[], by simp⟩ D hOK hM
+    refine ⟨D₁, hle, hD₁.1, fun iid' ij' hq' hj' => ?_,
+      obl.closeSettle p ev iid ij D₁ hR hF hD₁ hj hq hM₁⟩
     obtain rfl := SettlesQueue.unique hq hq'
     rw [hj] at hj'
     cases hj'
     exact hin
   · refine ⟨D, .refl D, hS.cutOK, fun iid ij hq hj => absurd ⟨iid, ij, hq, hj⟩ hx, ?_⟩
     have hstep := hR.of_snoc.2.2.1
-    rcases nonSettling_kind hI hstep hx with h | h | h | h | h | h | h | h | h
-    · exact obl.newInput p ev D hR hF h hS.couple
-    · exact obl.builder p ev D hR hF h hS.couple
-    · exact obl.declareOkFresh p ev D hR hF h hS.couple
-    · exact obl.declareOkDuplicate p ev D hR hF h hS.couple
-    · exact obl.declareErr p ev D hR hF h hS.couple
-    · exact obl.flushErr p ev D hR hF h hS.couple
-    · exact obl.refusalPoisoned p ev D hR hF h hS.couple
-    · exact obl.refusalUnchanged p ev D hR hF h hS.couple
-    · exact obl.rollbackOk p ev D hR hF h hS.couple
+    rcases nonSettling_kind hI hstep hx with h | h | h | h | h | h | h | h | h | h | h | h
+    · exact obl.newInput p ev D hR hF hOK h hS.couple
+    · exact obl.builder p ev D hR hF hOK h hS.couple
+    · exact obl.declareOkFresh p ev D hR hF hOK h hS.couple
+    · exact obl.declareOkDuplicate p ev D hR hF hOK h hS.couple
+    · exact obl.declareErr p ev D hR hF hOK h hS.couple
+    · exact obl.flushErr p ev D hR hF hOK h hS.couple
+    · exact obl.refusalPoisoned p ev D hR hF hOK h hS.couple
+    · exact obl.refusalUnchanged p ev D hR hF hOK h hS.couple
+    · exact obl.rollbackOk p ev D hR hF hOK h hS.couple
+    · exact obl.inspection p ev D hR hF hOK h hS.couple
+    · exact obl.viewNaming p ev D hR hF hOK h hS.couple
+    · exact obl.memory p ev D hR hF hOK h hS.couple
 
 /-- One call preserves the semantic invariant, growing the diagram. -/
 theorem step_sem (obl : SemanticObligations fullInd b A C M)
@@ -174,7 +181,8 @@ theorem step_sem (obl : SemanticObligations fullInd b A C M)
     · exact cut (hsettled iid ij hq hj)
     · exact cut (inD (hFr fr hfr))
     · have hin := hsettled iid ij hq hj
-      exact ⟨hin, hD₁ _ hin, obl.query k p ev iid ij ps a1 a2 n res pa qa D₁ hin hR hF hj ho hC₁⟩
+      exact ⟨hin, hD₁ _ hin,
+        obl.query k p ev iid ij ps a1 a2 n res pa qa D₁ hin hR hF hj ho ⟨hD₁, hlive'⟩ hC₁⟩
   · obtain ⟨iid, ij, hij, ho⟩ := mem_current ho
     rw [← journal_snoc] at hij
     obtain ⟨hH, hFr⟩ := hlive' iid ij hij

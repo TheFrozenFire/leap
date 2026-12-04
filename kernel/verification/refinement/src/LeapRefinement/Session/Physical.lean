@@ -34,6 +34,10 @@ theorem step_phys {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligat
   | whnfUnder => exact step_whnf obl hR hI
   | inferUnder => exact step_infer obl hR hI
   | defEqUnder => exact step_defEq obl hR hI
+  | inspect => exact step_inspect obl hR hI
+  | viewOp => exact step_viewOp obl hR hI
+  | releaseMem => exact step_releaseMem obl hR hI
+  | takeRelease => exact step_takeRelease obl hR hI
 
 theorem mem_current {idx : Nat} {s : Journal} {o : Obs} (h : o ∈ current idx s) :
     ∃ iid ij, s.inputs iid = some ij ∧

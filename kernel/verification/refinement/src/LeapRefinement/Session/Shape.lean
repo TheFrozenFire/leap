@@ -17,20 +17,31 @@ open Aeneas Aeneas.Std
 
 namespace Leap.EndStatement
 
-/-- The call settled input `iid`'s queue in its opening flush. -/
-def SettlesQueue (iid : InputId) : CallEvent → Prop
-  | ⟨.flush i, _, .Ok (), _, _⟩ => i = iid
-  | ⟨.checkpoint i, _, .Ok _, _, _⟩ => i = iid
-  | ⟨.checkpoint i, _, .Err _, post, _⟩ => i = iid ∧ ∃ inp, post.inputs i = some inp ∧ drained inp
-  | ⟨.commitCp i _, _, .Ok (), _, _⟩ => i = iid
-  | ⟨.whnfUnder i _ _ _, _, .Ok _, _, _⟩ => i = iid
-  | ⟨.whnfUnder i _ _ _, _, .Err _, post, _⟩ => i = iid ∧ ∃ inp, post.inputs i = some inp ∧ drained inp
-  | ⟨.inferUnder i _ _ _, _, .Ok _, _, _⟩ => i = iid
-  | ⟨.inferUnder i _ _ _, _, .Err _, post, _⟩ => i = iid ∧ ∃ inp, post.inputs i = some inp ∧ drained inp
-  | ⟨.defEqUnder i _ _ _ _, _, .Ok _, _, _⟩ => i = iid
-  | ⟨.defEqUnder i _ _ _ _, _, .Err _, post, _⟩ =>
-    i = iid ∧ ∃ inp, post.inputs i = some inp ∧ drained inp
+/-- The input a call operates on, if any. -/
+def Call.input? : Call → Option InputId
+  | .newInput _ => none
+  | .strName i _ _ | .numName i _ _ | .level i _ | .node i _ | .declare i _ | .flush i
+  | .checkpoint i | .commitCp i _ | .rollbackCp i _ | .whnfUnder i _ _ _ | .inferUnder i _ _ _
+  | .defEqUnder i _ _ _ _ | .inspect i _ | .viewOp i _ | .releaseMem i | .takeRelease i => some i
+
+/-- The call's opening flush settled its input's queue: a successful flush, checkpoint, commit
+or query, or a refused checkpoint or query that left its input drained. -/
+def OpeningSettled : CallEvent → Prop
+  | ⟨.flush _, _, .Ok (), _, _⟩ => True
+  | ⟨.checkpoint _, _, .Ok _, _, _⟩ => True
+  | ⟨.checkpoint i, _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
+  | ⟨.commitCp _ _, _, .Ok (), _, _⟩ => True
+  | ⟨.whnfUnder _ _ _ _, _, .Ok _, _, _⟩ => True
+  | ⟨.whnfUnder i _ _ _, _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
+  | ⟨.inferUnder _ _ _ _, _, .Ok _, _, _⟩ => True
+  | ⟨.inferUnder i _ _ _, _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
+  | ⟨.defEqUnder _ _ _ _ _, _, .Ok _, _, _⟩ => True
+  | ⟨.defEqUnder i _ _ _ _, _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
   | _ => False
+
+/-- The call settled input `iid`'s queue in its opening flush. -/
+def SettlesQueue (iid : InputId) (ev : CallEvent) : Prop :=
+  ev.call.input? = some iid ∧ OpeningSettled ev
 
 /-- How one entry's cuts move in a call. -/
 def EntryMove (ev : CallEvent) (iid : InputId) (ij ij' : InputJournal) : Prop :=

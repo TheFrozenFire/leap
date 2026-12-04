@@ -40,7 +40,61 @@ abbrev KernelError := Kernel.error_ast.Error Kernel.error.Diagnostic
 
 /-! ### Concrete M1–M3 call alphabet (`Call`) and dependent ABI returns (`CallReturn`) -/
 
-/-- Exact M1–M3 call alphabet (`ideas/kernel-end-statement.md` §1.1 & §6). -/
+/-- Read-only inspections of one input (§1.1 M4): a row, a name key or text, a level or node
+cell, an arena count, or a view answer. -/
+inductive InspectOp where
+  | getDecl (n : U32)
+  | nameKey (n : U32)
+  | nameText (n : U32)
+  | nameCount
+  | getLevel (l : U32)
+  | getNode (e : U32)
+  | termCounts
+  | visibleConstant (n : U32)
+  | declared (n : U32)
+  | repeated (n : U32)
+  | viewGeneration
+
+/-- The ABI return of an inspection. -/
+abbrev InspectOp.Ret : InspectOp → Type
+  | .getDecl _ => core.result.Result Kernel.env.Decl KernelError
+  | .nameKey _ => Kernel.env.NameKey
+  | .nameText _ => Str
+  | .nameCount => Usize
+  | .getLevel _ => Kernel.level_ast.Univ
+  | .getNode _ => Kernel.expr_ast.Node
+  | .termCounts => Usize × Usize
+  | .visibleConstant _ => U32
+  | .declared _ => Bool
+  | .repeated _ => Bool
+  | .viewGeneration => U64
+
+/-- The extracted function an inspection calls. -/
+noncomputable def InspectOp.run (inp : Kernel.parse.Input) : (op : InspectOp) → Result op.Ret
+  | .getDecl n => Kernel.parse.Input.get_decl inp n
+  | .nameKey n => Kernel.parse.Input.name_key inp n
+  | .nameText n => Kernel.parse.Input.name_text inp n
+  | .nameCount => Kernel.parse.Input.name_count inp
+  | .getLevel l => Kernel.parse.Input.get_level inp l
+  | .getNode e => Kernel.parse.Input.get_node inp e
+  | .termCounts => Kernel.parse.Input.term_counts inp
+  | .visibleConstant n => Kernel.parse.views.Input.visible_constant inp n
+  | .declared n => Kernel.parse.views.Input.declared inp n
+  | .repeated n => Kernel.parse.views.Input.repeated inp n
+  | .viewGeneration => Kernel.parse.views.Input.view_generation inp
+
+/-- Naming calls of the current view (§1.1 M4): the name to declare a display name under, which
+may mint a copy, and the display name of a name. -/
+inductive ViewCallOp where
+  | declarationName (n : U32)
+  | displayName (n : U32)
+
+/-- The extracted function a naming call runs. -/
+noncomputable def ViewCallOp.run (inp : Kernel.parse.Input) : ViewCallOp → Result (U32 × Kernel.parse.Input)
+  | .declarationName n => Kernel.parse.views.Input.declaration_name inp n
+  | .displayName n => Kernel.parse.views.Input.display_name inp n
+
+/-- Exact M1–M3 call alphabet with the view-free M4 calls (`ideas/kernel-end-statement.md` §1.1 & §6). -/
 inductive Call where
   -- Tier 1 (M1): creation, builders, declaration submission, flush
   | newInput (threads : NonZeroUsize)
@@ -58,8 +112,13 @@ inductive Call where
   | whnfUnder (iid : InputId) (params : List U32) (e : U32) (n : Usize)
   | inferUnder (iid : InputId) (params : List U32) (e : U32) (n : Usize)
   | defEqUnder (iid : InputId) (params : List U32) (a b : U32) (n : Usize)
+  -- Tier 4 (M4): inspections, view naming, checking memory
+  | inspect (iid : InputId) (op : InspectOp)
+  | viewOp (iid : InputId) (op : ViewCallOp)
+  | releaseMem (iid : InputId)
+  | takeRelease (iid : InputId)
 
-/-- Dependent ABI return type of every normally returning M1–M3 call (§1.1). -/
+/-- Dependent ABI return type of every normally returning call (§1.1). -/
 abbrev CallReturn : Call → Type
   | .newInput _          => InputId
   | .strName _ _ _       => U32
@@ -74,6 +133,10 @@ abbrev CallReturn : Call → Type
   | .whnfUnder _ _ _ _   => core.result.Result U32 KernelError
   | .inferUnder _ _ _ _  => core.result.Result U32 KernelError
   | .defEqUnder _ _ _ _ _ => core.result.Result Bool KernelError
+  | .inspect _ op => op.Ret
+  | .viewOp _ _ => U32
+  | .releaseMem _ => core.result.Result Unit KernelError
+  | .takeRelease _ => Bool
 
 /-! ### Host state, host observations, call events, and finite prefixes (§1.1) -/
 
@@ -460,6 +523,26 @@ def StepGraph (st : HostState) (ev : CallEvent) : Prop :=
       pre.inputs iid = some inp ∧
       Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n = Result.ok (ret, inp') ∧
       FrameUpdateInput pre post iid inp'
+  | ⟨.inspect iid op, pre, ret, post, _⟩ =>
+    ∃ inp,
+      pre.inputs iid = some inp ∧
+      op.run inp = Result.ok ret ∧
+      FrameUpdateInput pre post iid inp
+  | ⟨.viewOp iid op, pre, ret, post, _⟩ =>
+    ∃ inp inp',
+      pre.inputs iid = some inp ∧
+      op.run inp = Result.ok (ret, inp') ∧
+      FrameUpdateInput pre post iid inp'
+  | ⟨.releaseMem iid, pre, ret, post, _⟩ =>
+    ∃ inp inp',
+      pre.inputs iid = some inp ∧
+      Kernel.parse.Input.release_checking_memory inp = Result.ok (ret, inp') ∧
+      FrameUpdateInput pre post iid inp'
+  | ⟨.takeRelease iid, pre, ret, post, _⟩ =>
+    ∃ inp inp',
+      pre.inputs iid = some inp ∧
+      Kernel.parse.Input.take_large_checking_release inp = Result.ok (ret, inp') ∧
+      FrameUpdateInput pre post iid inp'
 
 /-! ### Physical arena reading via extracted `Arena.try_get` and handle liveness (`Live`) -/
 
@@ -580,6 +663,23 @@ def LiveEvent (ev : CallEvent) : Prop :=
       params.length ≤ Usize.max ∧
       (∀ p ∈ params, p.val < sz.nameCount) ∧
       a.val < sz.nodeCount ∧ b.val < sz.nodeCount
+  | .inspect iid op =>
+    ∃ inp, ev.pre.inputs iid = some inp ∧
+      let sz := inputArenaSizes inp
+      match op with
+      | .getDecl n | .nameKey n | .nameText n | .visibleConstant n | .declared n | .repeated n =>
+        n.val < sz.nameCount
+      | .getLevel l => l.val < sz.levelCount
+      | .getNode e => e.val < sz.nodeCount
+      | .nameCount | .termCounts | .viewGeneration => True
+  | .viewOp iid op =>
+    ∃ inp, ev.pre.inputs iid = some inp ∧
+      match op with
+      | .declarationName n | .displayName n => n.val < (inputArenaSizes inp).nameCount
+  | .releaseMem iid =>
+    ∃ inp, ev.pre.inputs iid = some inp
+  | .takeRelease iid =>
+    ∃ inp, ev.pre.inputs iid = some inp
 
 /-- Prefix-wide liveness predicate `Live p` (§1.1). -/
 def Live (p : RustPrefix) : Prop :=
@@ -587,8 +687,9 @@ def Live (p : RustPrefix) : Prop :=
 
 /-! ### Milestone tiers (`tier`, `Allowed`, `UsesTransactions`, §6) -/
 
-/-- Milestone tier of each M1–M3 call (`ideas/kernel-end-statement.md` §6):
-1 for creation/builders/declare/flush (M1), 2 for transactions (M2), 3 for queries (M3). -/
+/-- Milestone tier of each call (`ideas/kernel-end-statement.md` §6):
+1 for creation/builders/declare/flush (M1), 2 for transactions (M2), 3 for queries (M3), 4 for the
+M4 calls. -/
 def tier : Call → Nat
   | .newInput _          => 1
   | .strName _ _ _       => 1
@@ -603,8 +704,12 @@ def tier : Call → Nat
   | .whnfUnder _ _ _ _   => 3
   | .inferUnder _ _ _ _  => 3
   | .defEqUnder _ _ _ _ _ => 3
+  | .inspect _ _         => 4
+  | .viewOp _ _          => 4
+  | .releaseMem _        => 4
+  | .takeRelease _       => 4
 
-/-- Milestone alphabet `Allowed m` (`m ∈ {1, 2, 3}`): all calls of tier `≤ m`. -/
+/-- Milestone alphabet `Allowed m`: all calls of tier `≤ m`. -/
 def Allowed (m : Nat) (c : Call) : Prop :=
   tier c ≤ m
 
@@ -702,6 +807,21 @@ def Call.entry : Call → AbiEntry
   | .whnfUnder _ _ _ _ => .whnfUnder
   | .inferUnder _ _ _ _ => .inferUnder
   | .defEqUnder _ _ _ _ _ => .isDefEqUnder
+  | .inspect _ (.getDecl _) => .getDecl
+  | .inspect _ (.nameKey _) => .nameKey
+  | .inspect _ (.nameText _) => .nameText
+  | .inspect _ .nameCount => .nameCount
+  | .inspect _ (.getLevel _) => .getLevel
+  | .inspect _ (.getNode _) => .getNode
+  | .inspect _ .termCounts => .termCounts
+  | .inspect _ (.visibleConstant _) => .visibleConstant
+  | .inspect _ (.declared _) => .declared
+  | .inspect _ (.repeated _) => .repeated
+  | .inspect _ .viewGeneration => .viewGeneration
+  | .viewOp _ (.declarationName _) => .declarationName
+  | .viewOp _ (.displayName _) => .displayName
+  | .releaseMem _ => .releaseCheckingMemory
+  | .takeRelease _ => .takeLargeCheckingRelease
 
 /-- `LeapAlphabet b`: the calls of an entry either consumer of `b` calls (§1.1). -/
 def LeapAlphabet (b : BuildIdentity) (c : Call) : Prop :=

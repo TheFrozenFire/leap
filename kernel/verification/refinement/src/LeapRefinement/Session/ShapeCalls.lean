@@ -54,22 +54,22 @@ theorem shape_builder {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId}
 theorem shape_strName (s : Journal) (idx : Nat) (iid : InputId) (pfx : U32) (str : String)
     (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.strName iid pfx str)) :
     ShapeAt s idx ⟨.strName iid pfx str, pre, ret, post, obs⟩ :=
-  shape_builder (iid := iid) (post := post) "builder call on missing InputId" rfl
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
 theorem shape_numName (s : Journal) (idx : Nat) (iid : InputId) (pfx : U32) (k : BigUint)
     (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.numName iid pfx k)) :
     ShapeAt s idx ⟨.numName iid pfx k, pre, ret, post, obs⟩ :=
-  shape_builder (iid := iid) (post := post) "builder call on missing InputId" rfl
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
 theorem shape_level (s : Journal) (idx : Nat) (iid : InputId) (u : Kernel.level_ast.Univ)
     (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.level iid u)) :
     ShapeAt s idx ⟨.level iid u, pre, ret, post, obs⟩ :=
-  shape_builder (iid := iid) (post := post) "builder call on missing InputId" rfl
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
 theorem shape_node (s : Journal) (idx : Nat) (iid : InputId) (e : Kernel.expr_ast.Node)
     (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.node iid e)) :
     ShapeAt s idx ⟨.node iid e, pre, ret, post, obs⟩ :=
-  shape_builder (iid := iid) (post := post) "builder call on missing InputId" rfl
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
 theorem shape_declare (s : Journal) (idx : Nat) (iid : InputId) (d : Kernel.declaration.Declaration)
     (pre : HostState) (ret : core.result.Result Unit KernelError) (post : HostState)
@@ -149,7 +149,7 @@ theorem shape_flush (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
   | Ok u =>
     cases u
     simp only [advanceAt, hs, hq]
-    have hsq : SettlesQueue iid ⟨.flush iid, pre, .Ok (), post, obs⟩ := rfl
+    have hsq : SettlesQueue iid ⟨.flush iid, pre, .Ok (), post, obs⟩ := ⟨rfl, trivial⟩
     exact ⟨entriesMove_setInput hs (.inr (.inl ⟨hsq, rfl, fun f hf => .inl hf⟩)),
       obs_one (obsMove_settled hs hsq)⟩
   | Err e =>
@@ -169,7 +169,7 @@ theorem shape_checkpoint (s : Journal) (idx : Nat) (iid : InputId) (pre : HostSt
   | some postInp =>
   cases ret with
   | Ok tid =>
-    have hsq : SettlesQueue iid ⟨.checkpoint iid, pre, .Ok tid, post, obs⟩ := rfl
+    have hsq : SettlesQueue iid ⟨.checkpoint iid, pre, .Ok tid, post, obs⟩ := ⟨rfl, trivial⟩
     cases ho : post.tokenOwnerIds tid with
     | none => simp only [advanceAt, hs, hq, ho]; exact ⟨entriesMove_self _ _, obs_disc _⟩
     | some oid =>
@@ -198,7 +198,7 @@ theorem shape_commit (s : Journal) (idx : Nat) (iid : InputId) (tid : TokenId) (
   cases ret with
   | Ok u =>
     cases u
-    have hsq : SettlesQueue iid ⟨.commitCp iid tid, pre, .Ok (), post, obs⟩ := rfl
+    have hsq : SettlesQueue iid ⟨.commitCp iid tid, pre, .Ok (), post, obs⟩ := ⟨rfl, trivial⟩
     cases hf : ij.frames with
     | nil => simp only [advanceAt, hs, hq, hf]; exact ⟨entriesMove_self _ _, obs_disc _⟩
     | cons fr rest =>
@@ -278,7 +278,7 @@ theorem shape_whnf (s : Journal) (idx : Nat) (iid : InputId) (params : List U32)
   cases ret with
   | Ok res =>
     simp only [advanceAt, hs, hp, hq]
-    exact shape_queryOk hs rfl ⟨_, _, _, _, _, _, _, _, rfl⟩
+    exact shape_queryOk hs ⟨rfl, trivial⟩ ⟨_, _, _, _, _, _, _, _, rfl⟩
   | Err err =>
     simp only [advanceAt, hs, hp, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
@@ -300,7 +300,7 @@ theorem shape_infer (s : Journal) (idx : Nat) (iid : InputId) (params : List U32
   cases ret with
   | Ok res =>
     simp only [advanceAt, hs, hp, hq]
-    exact shape_queryOk hs rfl ⟨_, _, _, _, _, _, _, _, rfl⟩
+    exact shape_queryOk hs ⟨rfl, trivial⟩ ⟨_, _, _, _, _, _, _, _, rfl⟩
   | Err err =>
     simp only [advanceAt, hs, hp, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
@@ -322,10 +322,30 @@ theorem shape_defEq (s : Journal) (idx : Nat) (iid : InputId) (params : List U32
   cases ret with
   | Ok res =>
     simp only [advanceAt, hs, hp, hq]
-    exact shape_queryOk hs rfl ⟨_, _, _, _, _, _, _, _, rfl⟩
+    exact shape_queryOk hs ⟨rfl, trivial⟩ ⟨_, _, _, _, _, _, _, _, rfl⟩
   | Err err =>
     simp only [advanceAt, hs, hp, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
+
+theorem shape_inspect (s : Journal) (idx : Nat) (iid : InputId) (op : InspectOp)
+    (pre : HostState) (ret : op.Ret) (post : HostState) (obs : HostObs (.inspect iid op)) :
+    ShapeAt s idx ⟨.inspect iid op, pre, ret, post, obs⟩ :=
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
+
+theorem shape_viewOp (s : Journal) (idx : Nat) (iid : InputId) (op : ViewCallOp)
+    (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.viewOp iid op)) :
+    ShapeAt s idx ⟨.viewOp iid op, pre, ret, post, obs⟩ :=
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
+
+theorem shape_releaseMem (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
+    (ret : core.result.Result Unit KernelError) (post : HostState) (obs : HostObs (.releaseMem iid)) :
+    ShapeAt s idx ⟨.releaseMem iid, pre, ret, post, obs⟩ :=
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
+
+theorem shape_takeRelease (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
+    (ret : Bool) (post : HostState) (obs : HostObs (.takeRelease iid)) :
+    ShapeAt s idx ⟨.takeRelease iid, pre, ret, post, obs⟩ :=
+  shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
 theorem shapeAt (s : Journal) (idx : Nat) (ev : CallEvent) : ShapeAt s idx ev := by
   rcases ev with ⟨c, pre, ret, post, obs⟩
@@ -343,5 +363,9 @@ theorem shapeAt (s : Journal) (idx : Nat) (ev : CallEvent) : ShapeAt s idx ev :=
   | whnfUnder => exact shape_whnf ..
   | inferUnder => exact shape_infer ..
   | defEqUnder => exact shape_defEq ..
+  | inspect => exact shape_inspect ..
+  | viewOp => exact shape_viewOp ..
+  | releaseMem => exact shape_releaseMem ..
+  | takeRelease => exact shape_takeRelease ..
 
 end Leap.EndStatement
