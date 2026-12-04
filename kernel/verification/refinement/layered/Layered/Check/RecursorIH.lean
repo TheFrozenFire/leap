@@ -17,7 +17,8 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree arenaCell UnivDenotes)
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree arenaCell UnivDenotes denoteCoord
+    listToFinFun)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -264,5 +265,73 @@ theorem bindRaw_rename_base {L : LogicalWorld} {n₁ n₂ : Nat} {Γ₁ : Metale
     exact .cons (hfr _ List.mem_cons_self) hxiNot hTyR hA' hpA' hbindR
 
 #print axioms bindRaw_rename_base
+
+/-- **A typed family application.** The head of a family applied to a list of its parameters and indices,
+when typed, is convertible at its type to the family at those arguments. -/
+theorem indHead_foldl_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    (args : List (Expr ζ ℓ n)) (hlen : args.length = ι.nparams + ι.nindices s) {T : Expr ζ ℓ n}
+    (h : E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed : T) :
+    E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
+      .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) : T := by
+  have happ : args.foldl .app (indHeadSpec E η s ls).term.wkClosed =
+      (indHeadSpec E η s ls).term.wkClosed.apps (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) :=
+    applyArgs_eq_apps _ args hlen
+  rw [happ] at h ⊢
+  have hsat := HeadSpec.term_saturate_defeq (indHeadSpec E η s ls) hE hΓ h
+  have hbody : (indHeadSpec E η s ls).body.subst
+      (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) =
+      .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) := by
+    simp [indHeadSpec, Expr.subst]
+  exact hbody ▸ hsat
+
+#print axioms indHead_foldl_defeq
+
+/-- **A family application's indices.** A reading of a family constant applied to arguments, convertible to the
+family `t` at indices `idx'`, reads its arguments past the parameters as terms convertible to `idx'`. -/
+theorem family_spine_indices {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    (hΓ : L.E[Γ] ⊢ ok) {φ : U32 → Option (Var n)} {e : U32} {r : RawTerm} {tF : Expr L.ζ L.ps.length n}
+    (hr : RawTermDenotes L.nodes e r)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ e tF)
+    (hp : ExprProjTeleOK L.E L.B L.nodes e tF)
+    {ι : IndSig} {η : Head L.ζ (.inductive ι)} {t : Fin ι.nsorts} {ls : Fin ι.nlevels → Level L.ps.length}
+    {ps' : Fin ι.nparams → Expr L.ζ L.ps.length n} {idx' : Fin (ι.nindices t) → Expr L.ζ L.ps.length n}
+    (hT : L.E[Γ] ⊢ tF ≡ .ind η t ls ps' idx' typ)
+    {nI : U32} {us : List U32} (hhead : (RawTerm.spine r).1 = .const nI us)
+    (hlen : (RawTerm.spine r).2.length = ι.nparams + ι.nindices t)
+    {occ : Occurrence} (hres : L.B.resolve nI = some occ) (hco : L.B.coord occ = some (.ind η t)) :
+    ∃ (argHs : List U32) (args' : List (Expr L.ζ L.ps.length n)) (hargs : args'.length = ι.nparams + ι.nindices t),
+      List.Forall₂ (RawTermDenotes L.nodes) argHs (RawTerm.spine r).2 ∧
+      List.Forall₂ (ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ) argHs args' ∧
+      List.Forall₂ (ExprProjTeleOK L.E L.B L.nodes) argHs args' ∧
+      ∀ i : Fin (ι.nindices t), ∃ T, L.E[Γ] ⊢ args'[ι.nparams + i.val]'(by omega) ≡ idx' i : T := by
+  obtain ⟨eH, h', argHs, args', heq, hrH, hdH, -, hfr, hfd, hfp⟩ := exprDenotes_spine_decomp r hr hd hp
+  rw [hhead] at hrH
+  cases hrH with
+  | const hc =>
+  have hinv : ∃ (lsL : List (Level L.ps.length)) (t₀ : Expr L.ζ L.ps.length 0),
+      denoteCoord L.E L.B (.ind η t) lsL = some t₀ ∧ h' = t₀.wkClosed := by
+    cases hdH with
+    | const hc' hres' hco' _ hdt =>
+      rw [hc] at hc'; cases hc'
+      rw [hres] at hres'; cases hres'
+      rw [hco] at hco'; cases hco'
+      exact ⟨_, _, hdt, rfl⟩
+    | _ => simp_all
+  obtain ⟨lsL, t₀, hden, rfl⟩ := hinv
+  simp only [denoteCoord, Option.map_eq_some_iff] at hden
+  obtain ⟨lsF, -, rfl⟩ := hden
+  have hargsLen : args'.length = ι.nparams + ι.nindices t := by
+    rw [← hfd.length_eq, hfr.length_eq, hlen]
+  obtain ⟨l, hl⟩ := hT.left
+  rw [heq] at hl
+  have hsat := indHead_foldl_defeq L.hE hΓ args' hargsLen hl
+  have hind : L.E[Γ] ⊢ .ind η t lsF (fun p => args'[p.val]'(by omega)) (fun i => args'[ι.nparams + i.val]'(by omega))
+      ≡ .ind η t ls ps' idx' typ :=
+    (TypeEq.ofDefEq hsat.symm).trans (heq ▸ hT)
+  obtain ⟨-, hidx⟩ := typeEq_ind_inj L.hE hΓ hind
+  exact ⟨argHs, args', hargsLen, hfr, hfd, hfp, hidx⟩
+
+#print axioms family_spine_indices
 
 end Layered.Check
