@@ -31,13 +31,22 @@ printf '%s\n' "${options[@]}" > "$out/options.txt"
 (cd .lake/build/lib/lean && find . -name '*.olean' | sed 's|^\./||; s|\.olean$||; s|/|.|g') | sort > "$out/modules.txt"
 tstack=$(grep -o -- '--tstack=[0-9]*' lakefile.* 2> /dev/null | head -1 || true)
 export here out tstack
-xargs -a "$out/modules.txt" -P "$(nproc)" -I{} bash -c '
-  m=$1 f=${1//.//}.lean
+: > "$out/failed.txt"
+# One module's rows: FAILED names the file its failure goes to.
+run() {
+  local m=$1 failed=$2 f=${1//.//}.lean
+  shift 2
   [ -f "$f" ] || f=$(find . -path ./.lake -prune -o -path "*/$f" -print -quit)
-  [ -n "$f" ] && [ -f "$f" ] || { echo "$m no source" >> "$out/failed.txt"; exit 0; }
-  timeout 3600 lake env lean $tstack --run "$here/stock-heartbeats.lean" "$f" "$m" "${@:2}" > "$out/rows/$m.jsonl" 2> "$out/rows/$m.err" ||
-    echo "$m exit $?" >> "$out/failed.txt"
-' _ {} "${options[@]}"
+  [ -n "$f" ] && [ -f "$f" ] || { echo "$m no source" >> "$failed"; return 0; }
+  timeout 3600 lake env lean $tstack --run "$here/stock-heartbeats.lean" "$f" "$m" "$@" > "$out/rows/$m.jsonl" 2> "$out/rows/$m.err" ||
+    echo "$m exit $?" >> "$failed"
+}
+export -f run
+# All modules on every core, then the ones the memory limit killed there (SIGKILL, exit 137) again one at a time.
+: > "$work/killed"
+xargs -a "$out/modules.txt" -P "$(nproc)" -I{} bash -c 'run "$@"' _ {} "$work/parallel" "${options[@]}"
+[ ! -f "$work/parallel" ] || { grep -v ' exit 137$' "$work/parallel" >> "$out/failed.txt" || true; grep ' exit 137$' "$work/parallel" | cut -d' ' -f1 > "$work/killed" || true; }
+while read -r m; do run "$m" "$out/failed.txt" "${options[@]}"; done < "$work/killed"
 python3 - "$out" <<'EOF'
 import json, sys
 from pathlib import Path
