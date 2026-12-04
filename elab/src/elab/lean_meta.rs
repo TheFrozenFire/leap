@@ -94,7 +94,6 @@ pub struct HostFns {
     run_command: u32,
     compile_command: u32,
     deriving_command: u32,
-    deriving_handlers_are_toolchain: u32,
     def_deriving_command: u32,
     simprocs_array: u32,
     simp_use_decls: u32,
@@ -105,11 +104,9 @@ pub struct HostFns {
     find_ir_decl: u32,
     ir_uses: u32,
     export_ir_entries: u32,
-    attribute_kind: u32,
     run_attribute: u32,
     run_erase_attribute: u32,
     new_records: u32,
-    record_extensions: u32,
     extra_mod_uses_name: u32,
     has_extra_mod_use: u32,
     extra_mod_uses_in: u32,
@@ -124,15 +121,12 @@ pub struct HostFns {
     pexts_ref: u32,
     run_module_inits: u32,
     keyed_decls: u32,
-    /// `Leap.cbvData`.
-    cbv_data: u32,
     exception_info: u32,
     messages: messages::Functions,
     scope_ops: u32,
     scoped_exts_ref: u32,
     parser_entries_command: u32,
     forwarded_parser_entries_command: u32,
-    attribute_application_time: u32,
     set_file: u32,
     original_kind: u32,
     io_error_to_string: u32,
@@ -1108,13 +1102,17 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
     taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))
 }
 
+/// The value of `IO` result `out`, or a trap with its error, which building `what` threw.
+fn io_value<C: Core, T>(rt: &mut Rt<MetaHost<C>>, out: Obj<lean_rt::view::IoResult<T>>, what: &str) -> lean_rt::interp::R<Obj<T>> {
+    out.into_result().or_else(|e| env::io_error_trap(rt, e.into_raw(), what))
+}
+
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
-        let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
-        dec(arr);
-        rt.host.record_exts = Some(names);
+        let out = lean_rt::calls::record_extensions(rt, lean_rt::typed::Erased)?;
+        let arr = io_value(rt, out, "the recorded extensions")?;
+        rt.host.record_exts = Some(arr.borrow().iter().map(lean_rt::name::to_string).collect());
     }
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
 }
@@ -1659,7 +1657,7 @@ impl<C: Core> Meta<C> {
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), deriving_handlers_are_toolchain: fun(&mut rt, "Leap.derivingHandlersAreToolchain"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), run_attribute: fun(&mut rt, "Leap.runAttribute"), run_erase_attribute: fun(&mut rt, "Leap.runEraseAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), run_attribute: fun(&mut rt, "Leap.runAttribute"), run_erase_attribute: fun(&mut rt, "Leap.runEraseAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), forwarded_parser_entries_command: fun(&mut rt, "Leap.forwardedParserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
             extra_mod_uses_name: fun(&mut rt, "Leap.extraModUsesName"),
@@ -4430,10 +4428,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(true) };
         let rt = &mut meta.rt;
         let r = (|| -> lean_rt::interp::R<bool> {
-            let cls = syntax::lean_name(&mut rt.host, class);
-            let out = rt.call(rt.host.fns.deriving_handlers_are_toolchain, &[cls as u64, bx(0) as u64])? as O;
-            let b = env::est_value(rt, out, "Leap.derivingHandlersAreToolchain")?;
-            Ok(unbx(b) != 0)
+            let cls = syntax::lean_name_owned(&mut rt.host, class);
+            let out = lean_rt::calls::deriving_handlers_are_toolchain(rt, cls.borrow(), lean_rt::typed::Erased)?;
+            Ok(io_value(rt, out, "Leap.derivingHandlersAreToolchain")?.borrow().obj_tag() != 0)
         })();
         drop(meta);
         r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("deriving handlers: {t}").into()))
@@ -5688,10 +5685,8 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let module = rt.elab().module;
             let env = env::environment(rt, module)?;
-            let out = rt.call(rt.host.fns.cbv_data, &[env.argument(rt, rt.host.fns.cbv_data, 0)])? as O;
-            let s = unsafe { str_ref(out) }.to_string();
-            dec(out);
-            Ok::<String, Trap>(s)
+            let out = lean_rt::calls::cbv_data(rt, env.into_obj())?;
+            Ok::<String, Trap>(out.borrow().as_str().to_owned())
         })();
         drop(meta);
         r.or_else(|Trap(t)| err(format!("meta layer: cbvData: {t}")))
@@ -6542,12 +6537,12 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let module = rt.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
-            let ln = syntax::lean_name(&mut rt.host, n);
-            let f = rt.host.fns.attribute_kind;
-            env::call_io(rt, f, &[env.argument(rt, f, 0), ln as u64, bx(0) as u64], "an attribute's kind")
+            let ln = syntax::lean_name_owned(&mut rt.host, n);
+            let out = lean_rt::calls::attribute_kind(rt, env.into_obj(), ln.borrow(), lean_rt::typed::Erased)?;
+            Ok(io_value(rt, out, "an attribute's kind")?.borrow().small().unwrap_or(0))
         });
         drop(meta);
-        let k = unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")));
+        let k = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}"));
         match k {
             1 => Some(AttrKind::Simp),
             2 => Some(AttrKind::Other),
@@ -6620,12 +6615,12 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let module = rt.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
-            let ln = syntax::lean_name(&mut rt.host, n);
-            rt.call(rt.host.fns.attribute_application_time, &[env.argument(rt, rt.host.fns.attribute_application_time, 0), ln as u64, bx(0) as u64])
-                .and_then(|out| env::est_value(rt, out as O, "an attribute's application time"))
+            let ln = syntax::lean_name_owned(&mut rt.host, n);
+            let out = lean_rt::calls::attribute_application_time(rt, env.into_obj(), ln, lean_rt::typed::Erased)?;
+            Ok(io_value(rt, out, "an attribute's application time")?.borrow().obj_tag())
         });
         drop(meta);
-        match unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeApplicationTime: {t}"))) {
+        match r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeApplicationTime: {t}")) {
             0 => AttrTime::AfterTypeChecking,
             1 => AttrTime::AfterCompilation,
             2 => AttrTime::BeforeElaboration,
