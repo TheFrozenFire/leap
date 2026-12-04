@@ -189,13 +189,25 @@ structure CutSem (h : Cut H) (W : TWorld) : Prop where
   reserved : ∀ c : Cells H, Reserved W (W.chk index h c)
   propProj : PropProjMotiveOKStable W.E W.pre
 
+/-- Every public role of a head is bound to an occurrence; the private seed block has no decoration. -/
+def RolesBound (W : TWorld) : (sig : Sig) → Head W.ζ sig → Prop
+  | .const kind nl, η => ∃ o, W.coord o = some (.const kind nl η)
+  | .inductive ι, η =>
+    if η.position = ((Head.here : Head punitSigs (.inductive PUnit.sig)).map W.pre.sigs).position then
+      W.indDecor η = none
+    else
+      (∃ d, W.indDecor η = some d) ∧ (∀ s : Fin ι.nsorts, ∃ o, W.coord o = some (.ind η s)) ∧
+      (∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)), ∃ o, W.coord o = some (.ctor η s c)) ∧
+      (∀ s : ι.SortIdx, ∃ o, W.coord o = some (.recr η s))
+  | .quot, η => ∃ o, W.coord o = some (.quotTy η)
+
 /-- What is left of the signed `CatalogueEq` once tables are computed: the exact domain of `coord` and a bound occurrence for every public role. -/
 structure CatOK (h : Cut H) (W : TWorld) : Prop where
   dom : ∀ o, (∃ rc, W.coord o = some rc) ↔ o ∈ h.safeOccs index
   roles : ∀ (sig : Sig) (η : Head W.ζ sig), RolesBound W sig η
 ```
 
-`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with `(W.atScope sc).coord` replaced by `W.coord`. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling: section 6 states what replaces it. `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
+`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling: section 6 states what replaces it. `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
 
 ## 2. Proposed interface: evidence per kind and what the arms return
 
@@ -289,7 +301,42 @@ def StepFlagged (W₀ W₁ : TWorld) : Prop :=
     HEq (Env.Prefix.refl (E := W₀.E)) ext ∧ BindingsExtendT W₀ W₁ ext []
 ```
 
-`StepQuotType` and `StepQuotMember` are the two quotient arms of the signed text (E/Realizes.lean:1547-1602) under the same three removals; `StepInd fullInd` is the inductive arm (:1603-1642), stated by the inductive milestone. `StepT fullInd h q W₀ W₁` dispatches on `q.submittedSafe` and `q.submitted` exactly as the signed definition does, with `False` at a safe `mutualDefs`. `TDiagram H` is the signed `Diagram` over `Cut H` and `TWorld` with `Le`, `extend`, `extend_le`, `extend_self` (`src/LeapRefinement/Session/Diagram.lean:20-63`, copied). `RealizesT fullInd D h hh` is the signed recursion (E/Realizes.lean:1681-1686) with `FreshSeedEq` reduced to its first four conjuncts and `∀ o, W.coord o = none`, `∀ η, W.indDecor η = none`.
+```lean
+def StepQuotType (h : Cut H) (q : RecordView H) (sig : SignatureView H) (W₀ W₁ : TWorld) : Prop :=
+  ∃ (hnd : sig.params.Nodup) (ηEq : Head W₀.ζ (.inductive Eq.sig)) (occEq : Placement)
+    (A₀ : Expr W₀.ζ sig.params.length 0) (u : Level sig.params.length)
+    (Hspec : HeadSpec (W₀.ζ.snoc .quot) sig.params.length),
+    (W₀.pub index h q.before).support `Eq = some occEq ∧
+    W₀.coord occEq = some (.ind ηEq ⟨0, by decide⟩) ∧ (W₀.E.get ηEq).block = Eq.block ∧
+    TypedRead W₀.E .all (W₀.pub index h q.before) q.before.node q.before.level sig.params hnd .nil
+      (fun _ => none) sig.ty A₀ (.sort u) ∧
+    quotHeadSpec (W₀.E.snoc (.quot ηEq)) .here .type
+      ((List.finRange sig.params.length).map Level.param) = some Hspec ∧
+    ∃ hζ : W₁.ζ = W₀.ζ.snoc .quot, HEq W₁.E (W₀.E.snoc (.quot ηEq)) ∧
+      ((W₀.E.snoc (.quot ηEq))[.nil] ⊢ A₀.map (Env.Prefix.step .refl).sigs ≡ Hspec.type typ) ∧
+      ((W₀.E.snoc (.quot ηEq))[.nil] ⊢ A₀.map (Env.Prefix.step .refl).sigs : .sort u) ∧
+      ∃ ext : W₀.E.as ⟶ W₁.E.as,
+        BindingsExtendT W₀ W₁ ext [(⟨q.epoch, q.eventIdx, 0⟩, .quotTy (hζ ▸ Head.here))]
+
+def quotRole (kq : KQuotKind) {ζ : Sigs} (η : Head ζ .quot) : RoleCoord (ζ := ζ) :=
+  match kq with | .type => .quotTy η | .mk => .quotMk η | .lift => .quotLift η | .ind => .quotInd η
+
+def StepQuotMember (h : Cut H) (q : RecordView H) (sig : SignatureView H) (kq : KQuotKind)
+    (W₀ W₁ : TWorld) : Prop :=
+  ∃ (hnd : sig.params.Nodup) (ηQ : Head W₀.ζ .quot) (occTy : Placement)
+    (A : Expr W₀.ζ sig.params.length 0) (u : Level sig.params.length) (Hspec : HeadSpec W₀.ζ sig.params.length),
+    (W₀.pub index h q.before).support `Quot = some occTy ∧ W₀.coord occTy = some (.quotTy ηQ) ∧
+    (kq ≠ .mk → ∃ occMk, (W₀.pub index h q.before).support `Quot.mk = some occMk ∧
+      W₀.coord occMk = some (.quotMk ηQ)) ∧
+    quotHeadSpec W₀.E ηQ kq ((List.finRange sig.params.length).map Level.param) = some Hspec ∧
+    TypedRead W₀.E .all (W₀.pub index h q.before) q.before.node q.before.level sig.params hnd .nil
+      (fun _ => none) sig.ty A (.sort u) ∧
+    (W₀.E[.nil] ⊢ A ≡ Hspec.type typ) ∧ W₁.ζ = W₀.ζ ∧ HEq W₁.E W₀.E ∧
+    ∃ ext : W₀.E.as ⟶ W₁.E.as,
+      BindingsExtendT W₀ W₁ ext [(⟨q.epoch, q.eventIdx, 0⟩, (quotRole kq ηQ).map ext.sigs)]
+```
+
+These are the two quotient arms of the signed text (E/Realizes.lean:1547-1602) under the same three removals. The step of a safe block is the signed inductive arm (:1603-1642) under them; the inductive milestone writes it out. `StepT fullInd h q W₀ W₁` dispatches on `q.submittedSafe` and `q.submitted` exactly as the signed definition does, with `False` at a safe `mutualDefs`. `TDiagram H` is the signed `Diagram` over `Cut H` and `TWorld` with `Le`, `extend`, `extend_le`, `extend_self` (`src/LeapRefinement/Session/Diagram.lean:20-63`, copied). `RealizesT fullInd D h hh` is the signed recursion (E/Realizes.lean:1681-1686) with `FreshSeedEq` reduced to its first four conjuncts and `∀ o, W.coord o = none`, `∀ η, W.indDecor η = none`.
 
 ```lean
 /-- The signed `AxiomLedger` over theory worlds. `Cut.safeAxioms` lists, for every row of kind `axiomRow` of a safe record, its placement, the predecessor cut it was introduced at, the row and its cells. -/
