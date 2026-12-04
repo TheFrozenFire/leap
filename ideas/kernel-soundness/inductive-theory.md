@@ -255,7 +255,20 @@ So `Perm.TeleMatch` (`Metalean/Checker/Value/PartialHead.lean:453-460`) holds be
 
 **G3 (the universal parts).** Each `TypedRead` above needs every other reading of the same tree, at its rule set, to be convertible to the chosen one. For the generated spine (binders, applications, bound variables, the recursor and minor heads) this is determinacy of the reading. For the subtrees taken from the source (field domains, IH domains, indices) it is L8 of section 10 at `stageCRules` and `stageR0Rules`, and `exprDenotes_unique_defeq_gen` at `.all`.
 
-**G4 (the computation equation).** In `publicRuleRedexCtx`, `rhsExpr.wkClosed.apps allVars ≡ publicRuleSaturatedRedex : publicRuleRedexRet` at `.all`. The left side β-reduces to the minor applied to the fields and IHs. The right side computes by `publicRule_iota_sound_primary` or `publicRule_iota_sound_aux` (`layered/Layered/Check/InductiveBridge.lean:9501, 9631`), whose premises are the typed redex, the typed minor adapters, the parameter, motive and field typings and `I.RecAllowed`; the result is the adapted minor at the positional fields and the core IHs, and the field renamings cancel. The IHs agree below their argument telescopes by saturating the target recursor's specification at the same prefix, indices and major. This is the only place where the new block's computation rule is used, and it is used in the completed world `E₀.snoc (.inductive I)`, which is well formed by section 7.
+**G4 (the computation equation).** In `Γ := publicRuleRedexCtx E₁ .here ls l decor idx c`, `rhsExpr.wkClosed.apps allVars ≡ publicRuleSaturatedRedex … : publicRuleRedexRet …` at `.all`, with `E₁ := E₀.snoc (.inductive I)` well formed by section 7. The left side β-reduces along its outer binders to the minor variable applied to the public field variables and the generated IHs. For the right side apply `publicRule_iota_sound_primary` (`layered/Layered/Check/InductiveBridge.lean:9501-9565`), or `publicRule_iota_sound_aux` (:9631ff) with the container's constructor at the entry's levels and parameters. Its premises, in its order:
+
+| Premise | From |
+| --- | --- |
+| `E₁[Γ] ⊢ ok` | the parameter, motive and minor binders of G1 and the public field telescope `srcFields{ls}` (section 8), weakened to `.all` |
+| `B.RecAllowed ls l` | 7.2 |
+| the saturated redex typed at `publicRuleRedexRet` | the recursor head specification applied to the prefix variables, the target indices and the constructor application: `recrDF` from the next five rows |
+| `ps'`, `ms'` typed | variables of `Γ` at the parameter and motive types of G1 |
+| `adaptMins t c₁` typed at `allCaseFnType` | the adapter is the λ over the positional case telescope of the public minor variable applied to the fields in written order and the IHs in public order; since `srcFields` is the positional telescope renamed by `ctorPerm` (`Perm.TeleMatch`), the public minor's type instantiated at these arguments is the core case type |
+| `fds`, `recFds` typed at the positional field types | the public field variables, whose types in `Γ` are the positional ones renamed |
+| `ps' ++ fds ⊣ (B.params ++ ordinaryTele){ls}` | the two rows above |
+| `B.iotaType … : .sort l` | the motive variable applied to the target indices and the constructor application, typed by `appDF` from the rows above |
+
+The lemma gives `publicRuleSaturatedRedex ≡ B.iotaRhs .here ls l ps' ms' adaptMins s c fds recFds`. `iotaRhs` is the adapter applied to the positional fields and the core IHs; β-reducing the adapter gives the minor variable applied to the public fields and the core IHs in public order, the two field renamings cancelling. It remains to compare, for each recursive position, the core IH (the λ over the positional `tele` of the target's recursor node at the positional indices and the field applied to the telescope) with the generated one (`λ x, r P M m i (f[j] x)` as read): the recursor constant's reading is the closed head term, which `HeadSpec.term_saturate_defeq` turns into the recursor node at the same prefix, indices and major; the binder domains and index arguments are readings in the completed world of the walk's clean trees for `Δ` and `κ`, and the positional `tele` and `indices` are their collapse images mapped, so they are convertible by the comparison of section 4 at `.all` (`exprDenotes_unique_defeq_gen`). λ and application congruence assemble the IH, and the two sides meet at the same minor application. This is the only place where the new block's computation rule is used.
 
 The oriented-rule clause (`OrientedRuleRhs` with its IH witnesses) is syntactic: it is the equality of the installed tree with `GenerateViews`' output, in the form the pending amendment of that clause fixes.
 
@@ -316,6 +329,6 @@ Map-stability: P1 is stated for the completed world of this step; along an envir
 
 - `GenericProjOK.level_unique` and `.congr` in the form L8 uses them (certificates of the predecessor, compared in the completed world, congruence at a stage), from the interface's statement of the selector certificate.
 - The exact statements, under the views, of the `exprDenotes_*` lemmas cited in S1 and of the renaming lemma used for `toPos`.
-- G1, G2 and G4 of section 9 to the level of named lemma statements over `recrHeadSpecWithPerm`, `publicRuleRedexPiType` and `publicRuleSaturatedRedex`, with the premises of the two `publicRule_iota_sound` lemmas matched one by one.
+- G1 and G2 of section 9 to the level of named lemma statements over `recrHeadSpecWithPerm` and `publicRuleRedexPiType`; the premise table of G4 repeated for `publicRule_iota_sound_aux`.
 - Section 11, hypothesis 6 against the final text of the restated projection-motive invariant, and hypothesis 1 for constructor rows against the final text of the corrected constructor-row clause; the canonical-block computations of hypothesis 5.
 - The evidence of section 6 as one Lean structure over the interface's views.
