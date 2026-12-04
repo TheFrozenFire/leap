@@ -241,13 +241,16 @@ fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<
 }
 
 /// The values a `DiscrTree` (its root map) has that `old` lacks.
-fn discr_added<'a, T>(old: Option<Ref<'a, DiscrTree<T>>>, new: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
+fn discr_added<'a, C: Core, T>(rt: &mut Rt<H<C>>, old: Option<Ref<'a, DiscrTree<T>>>, new: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) -> R<()> {
     let mut ch = Vec::new();
     let mut removed = false;
     phm_diff(old, new, &key_eq, &mut ch, &mut removed);
     for (_, t, ot) in ch {
+        let t = trie::lazy::resolved(rt, t)?;
+        let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?), None => None };
         trie_added(ot, t, out);
     }
+    Ok(())
 }
 
 /// The keys of a `Std.TreeSet`.
@@ -585,8 +588,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             }
         }
         let mut added = Vec::new();
-        discr_added(b.map(|b| b.pre()), t.pre(), &mut added);
-        discr_added(b.map(|b| b.post()), t.post(), &mut added);
+        discr_added(rt, b.map(|b| b.pre()), t.pre(), &mut added).map_err(|e| format!("{e:?}"))?;
+        discr_added(rt, b.map(|b| b.post()), t.post(), &mut added).map_err(|e| format!("{e:?}"))?;
         if !added.is_empty() && i > 0 {
             return unmapped("theorems added to a later simp set");
         }

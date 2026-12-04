@@ -8,6 +8,7 @@ use lean_rt::name::name_quick_cmp;
 use lean_rt::view::{Array, Nat, Opt, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
+pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
 
 const INSTANCE_INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addInstanceEntry.spec_0.spec_0";
@@ -16,6 +17,8 @@ const INSERT: &str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.i
 
 trait Value {
     type Lean;
+    /// Whether an import fold defers this trie's root subtrees ([`lazy`]).
+    const LAZY: bool = false;
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool>;
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean>;
 }
@@ -26,6 +29,7 @@ struct InstanceEntry;
 
 impl Value for SimpTheorem {
     type Lean = lean::MetaSimpTheorem;
+    const LAZY: bool = true;
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.proof(), b.proof(), false) }
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.theorems }
 }
@@ -179,6 +183,7 @@ fn create<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
 }
 
 fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>, i: usize, node: Obj<DiscrTrie<V::Lean>>) -> R<Obj<DiscrTrie<V::Lean>>> {
+    let node = if V::LAZY { lazy::resolved_owned(rt, node)? } else { node };
     let mut node = node.into_mut();
     if i >= keys.len() {
         let mut values = node.replace_vs(Obj::empty());

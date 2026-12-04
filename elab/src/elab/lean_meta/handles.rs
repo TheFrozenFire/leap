@@ -1060,7 +1060,7 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
     match k {
         K_EXPR | K_LEVEL => Ok(rt.host.hs.slot(d).tag as usize),
         // `ModuleData`'s and `TheoremVal`'s one constructor.
-        super::env::K_MODULE_DATA | super::env::K_THM_VAL => Ok(0),
+        super::env::K_MODULE_DATA | super::env::K_THM_VAL | super::simp::trie::lazy::K_LAZY_TRIE => Ok(0),
         _ => trap(format!("case on an external object of kind {k}")),
     }
 }
@@ -1095,6 +1095,9 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
         return Ok(field);
     }
     // An artifact image's `ModuleData`, its fields made on first projection.
+    if k == super::simp::trie::lazy::K_LAZY_TRIE {
+        return super::simp::trie::lazy::field(rt, o.raw(), i);
+    }
     if k == super::env::K_MODULE_DATA {
         return super::env::module_data_field(rt, o.raw(), i);
     }
