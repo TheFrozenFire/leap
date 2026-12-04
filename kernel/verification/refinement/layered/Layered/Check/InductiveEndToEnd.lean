@@ -329,7 +329,8 @@ satisfies `GadgetsSound`, via `RowReadsAsC` δ-unfolding + `unary_gadget_beta` /
 `binary_gadget_beta`. -/
 theorem gadgetsSound_of_rows {L : LogicalWorld}
     {t : term.Terms} {rows : U32 → Option env.Decl} {gad : inductive.Gadgets}
-    (hDS : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → RowReadsAsC L (declInfo d) occ)
+    (hDS : ∀ n d value hints occ, rows n = some d → d.kind = .Definition value hints → d.unsafe_ = false →
+      d.«partial» = false → L.B.resolve n = some occ → RowReadsAsC L (declInfo d) occ)
     (hOK : GadgetsOK t rows gad)
     (hndm : ∀ e nd, arenaCell t.scope.nodes e = some nd → L.nodes e = some nd)
     (hlvm : ∀ k u, arenaCell t.u.levels k = some u → L.srcLevels k = some u) :
@@ -341,7 +342,7 @@ theorem gadgetsSound_of_rows {L : LogicalWorld}
       hvalC, hsortC, hlvlC, hbodyC, -⟩ := hOK.1 n hn
     have hSafe : (declInfo d).Safe := ⟨huns, hpart⟩
     obtain ⟨rc, hnd', ty₀, u, hco, _, _, _, hdtTy, hdef, _, _, _, _⟩ :=
-      hDS n d occ hrow hres
+      hDS n d value hints occ hrow hkind huns hpart hres
     have hdk : (declInfo d).kind = .Definition value hints := by simp [declInfo, hkind]
     have hdps : (declInfo d).params = [p] := by simp [declInfo, hps]
     obtain ⟨v₀, hvD, _, hvTy, hdelta⟩ := hdef value hints hdk hSafe
@@ -379,7 +380,7 @@ theorem gadgetsSound_of_rows {L : LogicalWorld}
     obtain ⟨a, b, hlamC, hbndC⟩ := hbodyC rfl
     have hSafe : (declInfo d).Safe := ⟨huns, hpart⟩
     obtain ⟨rc, hnd', ty₀, u, hco, _, _, _, hdtTy, hdef, _, _, _, _⟩ :=
-      hDS n d occ hrow hres
+      hDS n d value hints occ hrow hkind huns hpart hres
     have hdk : (declInfo d).kind = .Definition value hints := by simp [declInfo, hkind]
     have hdps : (declInfo d).params = [p] := by simp [declInfo, hps]
     obtain ⟨v₀, hvD, _, hvTy, hdelta⟩ := hdef value hints hdk hSafe
@@ -445,7 +446,8 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
     (hnd : L.nodes = arenaCell t.scope.nodes)
     (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
     GadgetsSound L gad.unary.val gad.binary.val :=
-  gadgetsSound_of_rows (fun n d occ hrow hres => hL.declSound n (declInfo d) occ (hRowW n d occ hrow hres) hres)
+  gadgetsSound_of_rows (fun n d _ _ occ hrow _ _ _ hres =>
+    hL.declSound n (declInfo d) occ (hRowW n d occ hrow hres) hres)
     hOK (fun e nd h => by rw [hnd]; exact h) (fun k u h => by rw [hlv]; exact h)
 
 /-- Direct `GadgetsInv` → `GadgetsSound` corollary for `generate_inner_ok`'s cached `ck1.gadgets`
@@ -1323,8 +1325,10 @@ theorem ctorCert_to_ctorTele_and_pos {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
           hQsIdx j' (Nat.lt_trans hj' hj)
         have := congrArg UScalar.val heq
         omega
-      obtain ⟨_, _, _, _, Δ_rec, φF, efR', ufR, hWFr, _, _, _, hRfP, hDfP, hPfP, hTyR, hEqR⟩ :=
-        posWalk_to_recField hE hDefSound hWalkCk3 _ (freeMapOfList (states[k]'(by omega)).1 hLenK)
+      obtain ⟨_, _, _, _, Δ_rec, φF, efR', ufR, hWFr, _, _, _, hRfP, hDfP, hPfP, hTyR, hEqR, -⟩ :=
+        posWalk_to_recField hE hDefSound
+          (fun g hOK => gadgetsSound_of_rows hDefSound hOK (fun _ _ h => h) (fun _ _ h => h)) hWalkCk3 _
+          (freeMapOfList (states[k]'(by omega)).1 hLenK)
           (Metalean.Ctx.entry Δ_ctor (Nat.zero_le k) hk) u_k hmbOpen hΓk hOpenD hOpenP hAty hFreshP
       exact ⟨qsP, efP, raw', Δ_rec, φF, efR', ufR, hWFr, hRfP, hDfP, hPfP, hTyR, hEqR⟩
     · have hNilApp : (.nil : Metalean.Ctx ζ ps.length 0 0) ++ Δ_ctor = Δ_ctor := Tele.nil_append _
@@ -4129,7 +4133,7 @@ theorem inductive_generate_inner_to_metalean_rows
             have hG8 : ∀ g, ck8.gadgets = some g → GadgetsSound (recWorld hE₁ B₁ (arenaCell out.t.scope.nodes)
                 (arenaCell out.t.u.levels) recps.val hnd') g.unary.val g.binary.val := by
               intro g hg
-              refine gadgetsSound_of_rows (fun n0 d0 occ0 hr0 hres0 => ?_) (gadgetsOK_restrict (hgI8 g hg) hback)
+              refine gadgetsSound_of_rows (fun n0 d0 _ _ occ0 hr0 _ _ _ hres0 => ?_) (gadgetsOK_restrict (hgI8 g hg) hback)
                 (fun e nd h => hxN8O _ _ h) (fun k u h => hxL8O _ _ h)
               exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := recWorld hE₁ B₁ (arenaCell out.t.scope.nodes)
                 (arenaCell out.t.u.levels) recps.val hnd') (.step .refl) hext hxN1Out hxL1Out hdecInj
