@@ -190,9 +190,17 @@ structure PlacedRow (H : Type) where
 
 def RowView.Safe (r : RowView H) : Prop := r.unsafeFlag = false ∧ r.partialFlag = false
 
+inductive NameDenotes (index : H → Nat) (keys : Nat → Option (KeyView H)) :
+    H → Lean.Name → Prop where
+  | root {n} : keys (index n) = some .root → NameDenotes index keys n .anonymous
+  | str {n p s nm} : keys (index n) = some (.str p s) → NameDenotes index keys p nm →
+      NameDenotes index keys n (.str nm s)
+  | num {n p k nm} : keys (index n) = some (.num p k) → NameDenotes index keys p nm →
+      NameDenotes index keys n (.num nm k)
+
 /-- The name a key slot denotes in `c`, when its finite derivation exists. -/
 noncomputable def decodeName (c : Cells H) (s : H) : Option Lean.Name :=
-  open Classical in if h : ∃ nm, NameDenotes c.key (index s) nm then some h.choose else none
+  open Classical in if h : ∃ nm, NameDenotes index c.key s nm then some h.choose else none
 
 noncomputable def RecordView.placed (q : RecordView H) : List (PlacedRow H) :=
   q.rows.zipIdx.filterMap fun ((k, r), i) =>
@@ -227,7 +235,7 @@ noncomputable def Cut.safeAxioms : Cut H → List (AxiomRow H)
       else [])
 ```
 
-`NameDenotes` is the interface's finite derivation relation on key cells (E/Realizes.lean:25 context). `decodeName_eq_some : decodeName index c s = some nm ↔ NameDenotes c.key (index s) nm` holds because the relation is functional (root rule and one parent edge per cell). The lookups `atName`, `resolveAt`, `supportAt` of the interface are used on the plain list `h.named` (the interface's `Catalogue` without its two proof fields; the proofs are fields of `CutWF` below, so that definitions never depend on proofs).
+`NameDenotes` is the interface's finite derivation relation on key cells (E/Realizes.lean:25 context). `decodeName_eq_some : decodeName index c s = some nm ↔ NameDenotes index c.key s nm` holds because the relation is functional (root rule and one parent edge per cell). The lookups `atName`, `resolveAt`, `supportAt` of the interface are used on the plain list `h.named` (the interface's `Catalogue` without its two proof fields; the proofs are fields of `CutWF` below, so that definitions never depend on proofs).
 
 ### 1.2 Worlds and tables
 
@@ -286,7 +294,7 @@ def CellsLe (a b : Cells H) : Prop :=
 /-- What the installed rows of a safe constant or quotient record are, relative to its submitted signature. -/
 def SingleRowShape (q : RecordView H) (sig : SignatureView H) (kindOK : KindView H → Prop) : Prop :=
   ∃ r : RowView H, q.rows = [(sig.name, r)] ∧ r.name = sig.name ∧ r.params = sig.params ∧ r.ty = sig.ty ∧
-    r.Safe ∧ kindOK r.kind ∧ ∃ nm, NameDenotes q.before.key (index sig.name) nm
+    r.Safe ∧ kindOK r.kind ∧ ∃ nm, NameDenotes index q.before.key sig.name nm
 
 def RecordShape (q : RecordView H) : Prop :=
   match q.submittedSafe, q.submitted with
@@ -296,7 +304,7 @@ def RecordShape (q : RecordView H) : Prop :=
   | true, .theoremRow sig _ => SingleRowShape index q sig (· = .opaqueRow)
   | true, .opaqueRow sig _ false => SingleRowShape index q sig (· = .opaqueRow)
   | true, .quotient sig kind => SingleRowShape index q sig (· = .quotient (quotTag kind)) ∧
-      NameDenotes q.before.key (index sig.name) (quotName kind)
+      NameDenotes index q.before.key sig.name (quotName kind)
   | true, .block _ _ => ∀ p ∈ q.rows, p.2.Safe
   | true, _ => False
 
@@ -394,7 +402,7 @@ def ConstEvidence (h : Cut H) (q : RecordView H) (sig : SignatureView H) (val : 
 
 /-- The names a constant record may not take: the reserved inductive, constructor and quotient names. -/
 def ConstNameOK (q : RecordView H) (sig : SignatureView H) : Prop :=
-  ∀ nm, NameDenotes q.before.key (index sig.name) nm →
+  ∀ nm, NameDenotes index q.before.key sig.name nm →
     nm ∉ [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false, `Eq, `Quot, `Quot.mk, `Quot.lift, `Quot.ind]
 
 /-- Evidence for a quotient record: its submitted type is, cell for cell, the canonical signature of its kind, over the record's own universe parameters and the names of the primitives it mentions; and the primitives it builds on are safe rows of the predecessor cut. No world is mentioned. -/
@@ -406,9 +414,9 @@ def QuotEvidence (h : Cut H) (q : RecordView H) (sig : SignatureView H) (kq : KQ
      | .lift => ∃ pu pv, sig.params = [pu, pv] ∧ pu ≠ pv ∧
          q.before.level (index u) = some (.param pu) ∧ q.before.level (index v) = some (.param pv)
      | _ => ∃ pu, sig.params = [pu] ∧ q.before.level (index u) = some (.param pu)) ∧
-    (kq ≠ .type → NameDenotes q.before.key (index quot) `Quot) ∧
-    (kq = .ind → NameDenotes q.before.key (index mk) `Quot.mk) ∧
-    (kq = .lift → NameDenotes q.before.key (index eq) `Eq)) ∧
+    (kq ≠ .type → NameDenotes index q.before.key quot `Quot) ∧
+    (kq = .ind → NameDenotes index q.before.key mk `Quot.mk) ∧
+    (kq = .lift → NameDenotes index q.before.key eq `Eq)) ∧
   (∃ r ∈ h.rows index, r.name = `Eq ∧ r.safeRecord = true) ∧
   (kq ≠ .type → ∃ r ∈ h.rows index, r.name = `Quot ∧ r.safeRecord = true ∧ r.row.kind = .quotient "type") ∧
   ((kq = .lift ∨ kq = .ind) →

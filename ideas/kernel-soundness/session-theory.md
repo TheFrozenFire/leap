@@ -36,7 +36,7 @@ These are existing proofs whose statements mention only Metalean objects, tables
 
 **T2 (`atName_append`).** If `((rows ++ new).map (·.name)).Nodup` and `atName rows n = some o` then `atName (rows ++ new) n = some o`; and if `r ∈ new` then `atName (rows ++ new) r.name = some r.occurrence`. From T1 applied to both lists.
 
-**T3 (`nameDenotes_mono`).** `CellsLe a b → NameDenotes a.key i nm → NameDenotes b.key i nm`. Induction on the derivation; each rule's cell premise moves by the third conjunct of `CellsLe`. Hence `decodeName index a s = some nm → decodeName index b s = some nm`.
+**T3 (`nameDenotes_mono`).** `CellsLe a b → NameDenotes index a.key i nm → NameDenotes index b.key i nm`. Induction on the derivation; each rule's cell premise moves by the third conjunct of `CellsLe`. Hence `decodeName index a s = some nm → decodeName index b s = some nm`.
 
 **T4′ (`tableExt_cells`).** For one world and one cut, `CellsLe a b → TableExt (W.chk index h a) (W.chk index h b) .refl`, and the same for `pub`: T4's proof with `W₁ := W₀`, the same cut and no added pair (only T3 is used). This is the transport of a reading from the cells it was made in to any later cells; the refinement uses it to bring a row's reading to a check's cells.
 
