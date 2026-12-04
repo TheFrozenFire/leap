@@ -213,7 +213,7 @@ struct Free {
     /// The unused rest of the current chunk.
     next: *mut u8,
     end: *mut u8,
-    /// Lean's heartbeats: the small objects allocated, as `lean_alloc_small` counts them, and what the host adds.
+    /// Lean's heartbeats: the objects counted by kind ([`count_object`]), and what the host adds.
     beats: u64,
     /// Bytes in the small-object arena and the unused tails of its completed chunks.
     reserved: usize,
@@ -411,7 +411,7 @@ fn release_empty_chunks(f: &mut Free) -> usize {
 
 /// The calling thread's small-object free lists and heartbeat count, for code that allocates inline (native code):
 /// `heads[c]` lists the free cells of `8c` bytes, up to [`SMALL_BYTES`]. Inline allocation pops a cell and counts a
-/// heartbeat, as `alloc_ctor` does, and calls `alloc_ctor` when the list is empty.
+/// heartbeat, as `alloc_ctor` does (a constructor object is counted), and calls `alloc_ctor` when the list is empty.
 pub fn small_lists() -> (*mut *mut u8, *mut u64) {
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
@@ -421,6 +421,14 @@ pub fn small_lists() -> (*mut *mut u8, *mut u64) {
 
 /// The largest cell size of the small-object free lists.
 pub const SMALL_BYTES: usize = SMALL;
+
+/// One heartbeat for an object of a kind Lean's runtime makes with `lean_alloc_small_object` (constructor objects,
+/// thunks, tasks, promises, references, externals, big numbers), at any size. Closures, arrays, scalar arrays and
+/// strings (`lean_alloc_object`) are not counted.
+#[inline(always)]
+pub fn count_object() {
+    FREE.with(|f| unsafe { (*f.get()).beats += 1 })
+}
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
 pub fn heartbeats() -> u64 {
@@ -509,7 +517,6 @@ pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
     let c = (sz + 7) / 8;
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
-        f.beats += 1;
         let h = f.heads[c];
         if !h.is_null() {
             #[cfg(feature = "heap-check")]
@@ -521,12 +528,11 @@ pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
     })
 }
 
-/// Allocate a cache object with the same heartbeat accounting as ordinary object allocation.
+/// Allocate a cache object, counted as ordinary allocation of its kind is.
 unsafe fn permanent_alloc(sz: usize) -> O {
     if sz > SMALL { return unsafe { big_alloc(sz) }; }
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
-        f.beats += 1;
         let p = &mut f.permanent;
         let bytes = align8(sz);
         if p.end as usize - (p.next as usize) < bytes {
@@ -624,12 +630,14 @@ unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
 /// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
 pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
+    count_object();
     unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
 }
 
 /// A persistent constructor for process-lifetime, context-independent caches. Fields consume their values as in `alloc_ctor`.
 pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
+    count_object();
     unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
 }
 
@@ -832,6 +840,7 @@ pub const ESCAPED_CONTEXT: usize = usize::MAX;
 /// A one-field cell: `ST.Ref`, or a thunk or task (value, and for a thunk the closure computing it).
 /// The runtime's allocation appends a native context identity to Lean's cell layout.
 pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
+    count_object();
     unsafe {
         let o = raw_alloc(32);
         init(o, tag, CELL_CONTEXT_MARK, 32);
@@ -1064,6 +1073,7 @@ pub(crate) unsafe fn publish_thunk_value(o: O, value: O) {
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
 pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
+    count_object();
     unsafe {
         let o = raw_alloc(24);
         init(o, EXTERNAL, 0, 24);
@@ -1081,6 +1091,7 @@ use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
 pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
     let size = layout::EXTERNAL_FIELDS as usize + 8 * EXTERNAL_FIELD_COUNT;
+    count_object();
     unsafe {
         let o = raw_alloc(size);
         init(o, EXTERNAL, EXTERNAL_FIELDS, size as u16);
@@ -1146,6 +1157,7 @@ pub unsafe fn external_data(o: O) -> usize {
 
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
 pub fn alloc_mpz(v: BigInt) -> O {
+    count_object();
     unsafe {
         let o = raw_alloc(8 + std::mem::size_of::<BigInt>());
         init(o, MPZ, MPZ_OURS, 0);
@@ -2161,6 +2173,7 @@ pub unsafe fn release_fields(o: O) {
 
 /// A copy of a constructor object (fields shared, reference counts incremented).
 pub unsafe fn copy_ctor(o: O) -> O {
+    count_object();
     unsafe {
         let size = (*o).cs_sz;
         let r = raw_alloc(size as usize);
