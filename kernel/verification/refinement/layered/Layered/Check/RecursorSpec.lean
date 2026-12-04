@@ -779,4 +779,121 @@ theorem fieldPermSubst_wf {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive �
     simp only [Subst.precomp, Ren.comp, fieldPermSubst, Perm.toRen]
     split <;> rfl
 
+theorem wk_fieldPermSubst {n nf nr k : Nat} (p : Perm (nf + nr)) (e : Expr ζ ℓ n) :
+    ((e.wkN nf).wkN nr).subst (fun v => (fieldPermSubst (n := n) p v).wkN k) = (e.wkN (nf + nr)).wkN k := by
+  rw [Expr.wkN_eq_rename (e.wkN nf), Expr.wkN_eq_rename e, Expr.rename_rename, Expr.rename_subst,
+    Expr.wkN_eq_rename (e.wkN (nf + nr)), Expr.wkN_eq_rename e, Expr.rename_rename, ← Expr.subst_vars]
+  congr 1
+  funext v
+  simp only [Subst.precomp, Ren.comp]
+  rw [fieldPermSubst_lt _ _ (by simp [Ren.wkN])]
+  simp only [Expr.wkN_eq_rename, Expr.rename]
+  congr 1
+
+theorem var_fieldPermSubst {n nf nr k : Nat} (p : Perm (nf + nr)) (i : Fin (nf + nr)) :
+    (Expr.var ⟨n + i.val, by omega⟩ : Expr ζ ℓ (n + nf + nr)).subst
+        (fun v => (fieldPermSubst (n := n) p v).wkN k) =
+      .var ⟨n + (p.toLean i).val, by have := (p.toLean i).isLt; omega⟩ := by
+  simp only [Expr.subst]
+  unfold fieldPermSubst
+  rw [dite_eq_right_of_eq_false (eq_false (show ¬ (n + i.val < n) by omega))]
+  simp only [Expr.wkN_eq_rename, Expr.rename]
+  congr 1
+  apply Fin.ext
+  simp [Ren.wkN]
+
+/-- **The public minor type is a type.** In a context typing the parameters `ps` and motives `ms`, the public minor
+type of the primary constructor `(s₀, c)` is a type when the source-order field telescope is well formed and
+matches the canonical one along the constructor's permutation. -/
+theorem publicCaseType_isType {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (hB : InductiveWF E η)
+    {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n} (d : IndBlockDecor E η)
+    (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)) (hΓ : E[Γ] ⊢ ok)
+    (hps : ∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p)
+    (hms : ∀ t, E[Γ] ⊢ ms t : E.allMotiveType η ls ps l t)
+    (hsrc : E[(E.get η).block.params{ls} ++ (d.srcFields (.inl s₀) c){ls}] ⊢ ok)
+    (hmatch : (d.ctorPerm (.inl s₀) c).TeleMatch
+      ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      ((d.srcFields (.inl s₀) c){ls})) :
+    E[Γ] ⊢ publicCaseType E η ls ps ms d (.inl s₀) c typ := by
+  have hsrcW : TeleWF E (fun _ => True) (E.get η).block.params{ls} ((d.srcFields (.inl s₀) c){ls}) := by
+    have h := (CtxWF.teleWF hsrc).of_append
+    simpa using h.2
+  have hpsW : E[Γ] ⊢ ps ⊣ (E.get η).block.params{ls} := Inductive.paramSubstEq hps
+  have hPf := hsrcW.substitution hpsW
+  have hΓP := hPf.appendCtxWF hΓ
+  have hσ := fieldPermSubst_wf Γ ls ps d s₀ c hmatch hΓP
+  have hΓF := (hB.fieldTele s₀ c hΓ hps).appendCtxWF hΓ
+  have hIH : TeleWF E (fun _ => True)
+      (Γ ++ Ctx.substN ps (ι.allCtorArity (.inl s₀) c) ((d.srcFields (.inl s₀) c){ls}))
+      (Ctx.ofTypes fun k => (allIhType E η ls ps ms (.inl s₀) c (publicIhCoreIdx d (.inl s₀) c k)).subst
+        (fieldPermSubst (n := n) (d.ctorPerm (.inl s₀) c))) := by
+    apply TeleWF.ofTypes
+    intro k
+    have ⟨u, ht⟩ := hB.recField_ihType s₀ c (publicIhCoreIdx d (.inl s₀) c k) (by simp) hΓF
+      (InductiveWF.primaryFieldParams s₀ c · hps) (InductiveWF.primaryFieldMotive s₀ c · hms) (hB.primaryFieldTargetSubst s₀ c hps)
+      (hB.primaryFieldRecursive s₀ c _ hΓ hps)
+    exact ⟨u, trivial, ht.substitution hσ⟩
+  have hΓPI := hIH.appendCtxWF hΓP
+  have hpsF := fun p => InductiveWF.primaryFieldParams s₀ c p hps
+  have hmsF := InductiveWF.primaryFieldMotive s₀ c (.inl s₀) hms
+  have hfields := fun f => hB.primaryFieldOrdinary s₀ c f hps
+  have hrecFields := fun f => hB.primaryFieldRecursive s₀ c f hΓ hps
+  have his := fun i => hB.targetIndex_congr s₀ c i hpsF hfields
+  have htarget := Defeq.indDF hpsF his
+  have hordinary := fun f => hB.ordinaryFieldExpr_congr s₀ c f hpsF (fun g _ => hfields g)
+  have hrecursive := fun f => hB.recursiveFieldExpr_congr s₀ c f hpsF hfields
+  have hmaj := Defeq.ctorDF hpsF hfields hrecFields hordinary (fun f => (hrecursive f).choose_spec) htarget
+  have hX := (hB.motiveResult_congr (.inl s₀) hΓF hpsF hmsF his hmaj).substitution (SubstWF.wkN (Δ := Ctx.ofTypes
+    fun k => (allIhType E η ls ps ms (.inl s₀) c (publicIhCoreIdx d (.inl s₀) c k)).subst
+      (fieldPermSubst (n := n) (d.ctorPerm (.inl s₀) c))) hσ)
+  have hX' := (show E[_] ⊢ _ : Expr.sort l from hX)
+  rw [Tele.append_assoc] at hΓPI hX'
+  obtain ⟨l₁, hT⟩ := Ctx.pi_isType hΓPI hX'
+  refine ⟨l₁, ?_⟩
+  unfold publicCaseType publicCaseTele
+  simp only [publicFieldPerm_eq]
+  have hO : ∀ f : Fin (ι.ctors s₀ c).nfields,
+      ((ι.ctors s₀ c).fieldOrdinary f : Expr ζ ℓ (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)).subst
+        (fun v => (fieldPermSubst (n := n) (d.ctorPerm (.inl s₀) c) v).wkN (ι.allCtorNIhs (.inl s₀) c)) =
+      .var ⟨n + ((d.ctorPerm (.inl s₀) c).toLean ⟨f.val, by change f.val < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega⟩).val, by
+        have := ((d.ctorPerm (.inl s₀) c).toLean ⟨f.val, by change f.val < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega⟩).isLt
+        change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+        change _ < n + ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields) + (ι.ctors s₀ c).nrecFields
+        omega⟩ := by
+    intro f
+    have h := var_fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) (k := ι.allCtorNIhs (.inl s₀) c)
+      (nf := (ι.ctors s₀ c).nfields) (nr := (ι.ctors s₀ c).nrecFields)
+      (d.ctorPerm (.inl s₀) c) ⟨f.val, by omega⟩
+    simp only [CtorSig.fieldOrdinary]
+    convert h using 2
+    simp only [Expr.wkN_eq_rename, Expr.rename]
+    congr 1
+  have hR : ∀ r : Fin (ι.ctors s₀ c).nrecFields,
+      ((ι.ctors s₀ c).fieldRecursive r : Expr ζ ℓ (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)).subst
+        (fun v => (fieldPermSubst (n := n) (d.ctorPerm (.inl s₀) c) v).wkN (ι.allCtorNIhs (.inl s₀) c)) =
+      .var ⟨n + ((d.ctorPerm (.inl s₀) c).toLean ⟨(ι.ctors s₀ c).nfields + r.val, by
+          change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega⟩).val, by
+        have := ((d.ctorPerm (.inl s₀) c).toLean ⟨(ι.ctors s₀ c).nfields + r.val, by
+          change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega⟩).isLt
+        change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+        change _ < n + ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields) + (ι.ctors s₀ c).nrecFields
+        omega⟩ := by
+    intro r
+    have h := var_fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := n) (k := ι.allCtorNIhs (.inl s₀) c)
+      (nf := (ι.ctors s₀ c).nfields) (nr := (ι.ctors s₀ c).nrecFields)
+      (d.ctorPerm (.inl s₀) c) ⟨(ι.ctors s₀ c).nfields + r.val, by
+          omega⟩
+    simp only [CtorSig.fieldRecursive]
+    convert h using 3
+    apply Fin.ext
+    simp
+    omega
+  convert hT using 2
+  all_goals
+    rw [Inductive.motiveResult_subst]
+    simp only [Inductive.motiveResult, Ctor.targetIndex_subst, CtorSig.fieldParams, wk_fieldPermSubst, hO, hR,
+      Expr.subst]
+    rfl
+
 end Layered.Check
