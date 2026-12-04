@@ -174,4 +174,42 @@ theorem recrRowType_core {L : LogicalWorld} {gs : Option inductive.Gadgets}
 
 #print axioms recrRowType_core
 
+/-- **No minor premises.** A block without constructors has an empty minor premise group: its stack and telescope
+are unchanged and the public case binders are empty. -/
+theorem minors_nil {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive ι)} (dec : IndBlockDecor L.E η)
+    (hpsLen : L.ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    (hnc : Fin.sum ι.nctors = 0) (pqs : List (U32 × RawTerm))
+    (Mv : List (U32 × RawTerm)) :
+    ∀ (c2 : List U32) (_ : c2 = (Mv.map (·.1)).reverse ++ (pqs.map (·.1)).reverse)
+      (Δ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length))
+      (ΔM : Metalean.Ctx L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length) (0 + c2.length))
+      (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length) (hm2 : ι.motivesEnd = 0 + c2.length),
+      CtxEquiv L.E Δ1 (ctxRecast rfl hn ((L.E.get η).block.params{recLsGen dec hpsLen})) →
+      L.E[Δ1 ++ ΔM] ⊢ ok →
+      CtxEquiv L.E (Δ1 ++ ΔM) (ctxRecast rfl hm2 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
+        L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+        L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen))) →
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) List.nil .nil pqs
+        ((pqs.map (·.1)).reverse) Δ1 (varTele Δ1) →
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none)
+        ((pqs.map (·.1)).reverse) (varTele Δ1) Mv c2 ΔM (varTele (Δ1 ++ ΔM)) →
+      ∃ (c3 : List U32) (ΔMi : Metalean.Ctx L.ζ L.ps.length (0 + c2.length) (0 + c3.length))
+        (hm3 : ι.motivesEnd + Fin.sum ι.nctors = 0 + c3.length),
+        c3 = ((List.nil : List (U32 × RawTerm)).map (·.1)).reverse ++ c2 ∧
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c2
+          (varTele (Δ1 ++ ΔM)) List.nil c3 ΔMi (varTele ((Δ1 ++ ΔM) ++ ΔMi)) ∧
+        L.E[(Δ1 ++ ΔM) ++ ΔMi] ⊢ ok ∧
+        CtxEquiv L.E ((Δ1 ++ ΔM) ++ ΔMi) (ctxRecast rfl hm3 ((L.E.get η).block.params{recLsGen dec hpsLen} ++
+          L.E.primaryMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+          L.E.auxMotiveBinders η (recLsGen dec hpsLen) (recLGen dec hpsLen) ++
+          publicPrimaryCaseBinders L.E η (recLsGen dec hpsLen) dec)) := by
+  intro c2 _ Δ1 ΔM hn hm2 _ hok hctx _ _
+  have hm3 : ι.motivesEnd + Fin.sum ι.nctors = 0 + c2.length := by rw [hnc]; exact hm2
+  refine ⟨c2, .nil, hm3, by simp, .nil, hok, ?_⟩
+  unfold publicPrimaryCaseBinders
+  rw [ctxRecast_append_ofTypes_zero hnc _ _ hm2]
+  exact hctx
+
+#print axioms minors_nil
+
 end Layered.Check
