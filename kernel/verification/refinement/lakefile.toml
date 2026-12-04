@@ -1,6 +1,6 @@
 name = "leap_refinement"
 version = "0.1.0"
-defaultTargets = ["KernelModel", "Kernel", "LeapRefinement", "Layered"]
+defaultTargets = ["KernelModel", "Kernel", "LeapRefinement", "Layered", "ReleaseAudit"]
 packagesDir = "../metalean/.lake/packages"
 
 [leanOptions]
@@ -46,3 +46,7 @@ srcDir = "probe"
 [[lean_lib]]
 name = "Layered"
 srcDir = "layered"
+
+[[lean_lib]]
+name = "ReleaseAudit"
+srcDir = "audit"
