@@ -71,7 +71,7 @@ pub fn lines(m: &mut Meta, out: &str) {
     let mut count = 0;
     for n in names {
         let su = m.st.names.str(n, "_sunfold");
-        let f = m.st.names.str(n, "_f");
+        let f = m.st.names.str_scoped(n, "_f");
         let Some(v) = m.env.get(&m.st, su).and_then(|c| m.env.value(&m.st, c)) else { continue };
         // A mutual block appears once, under its first member.
         let group = structural_group(n, &mut |c| sunfolds.get(&c).copied(), &m.st);
@@ -91,7 +91,7 @@ pub fn lines(m: &mut Meta, out: &str) {
                     aux.push(d);
                 }
             }
-            let gf = m.st.names.str(g, "_f");
+            let gf = m.st.names.str_scoped(g, "_f");
             if m.env.contains(gf) {
                 aux.push(gf);
             }
@@ -425,7 +425,7 @@ impl<C: Core> Elab<C> {
         }
         let mut group = structural_group(target, &mut |c| sus.get(&c).copied(), self.m.st_ref());
         if group.len() > 1 {
-            let fs: Vec<Name> = group.iter().map(|&g| self.m.st().names.str(g, "_f")).collect();
+            let fs: Vec<Name> = group.iter().map(|&g| self.m.st().names.str_scoped(g, "_f")).collect();
             let fv = self.m.const_value(&f).ok_or_else(|| crate::meta::Ex::Error("target without value".into()))?;
             let order = self.used_among(fv, &fs);
             let mut keyed: Vec<(usize, Name)> = group.iter().zip(&fs).map(|(&g, gf)| (order.iter().position(|o| o == gf).unwrap_or(usize::MAX), g)).collect();
@@ -457,7 +457,7 @@ impl<C: Core> Elab<C> {
         let mut kept: Vec<Name> = Vec::new();
         // Stock's `_f` helper of structural recursion is the pre-definition's functional without
         // `abstractNestedProofs`: the proofs it mentions were abstracted before.
-        let f_name = self.m.st().names.str(target, "_f");
+        let f_name = self.m.st().names.str_scoped(target, "_f");
         if let Some(fv) = self.m.env_get(f_name).and_then(|k| self.m.const_value(k)) {
             let st = self.m.st_ref();
             let mut todo = vec![fv];
