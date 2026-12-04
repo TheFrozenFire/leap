@@ -86,6 +86,12 @@ impl MapKey for OriginKey {
     }
 }
 
+/// Whether a simp set's `lemmaNames` holds `origin`, as `PHashSet.contains` finds it.
+pub(in crate::elab::lean_meta) fn origin_in(names: Ref<lean::PersistentHashMap<lean::SimpOrigin, Any>>, origin: Ref<lean::SimpOrigin>) -> bool {
+    phm::phm_find(names, OriginKey::hash_key(origin), |k| Ok::<_, Infallible>(OriginKey::eq_key(k, origin)))
+        .unwrap_or_else(|never| match never {}).is_some()
+}
+
 /// Whether two discrimination keys are equal, as the root map compares them.
 pub(in crate::elab::lean_meta) fn same_key(a: Ref<lean::DiscrKey>, b: Ref<lean::DiscrKey>) -> bool { DiscrKeyKey::eq_key(a, b) }
 
