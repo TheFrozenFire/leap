@@ -87,6 +87,7 @@ import Layered.Check.RecursorRow
 import Layered.Check.RecursorMinor
 import Layered.Check.ShapePerm
 import Layered.Check.RecursorIH
+import Layered.Check.ShapeRead
 import Layered.Check.RecursorRowBind
 import Layered.Check.RecursorSpec
 import Layered.Check.Recursors
