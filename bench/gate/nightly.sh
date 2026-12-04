@@ -67,6 +67,9 @@ start() {
 }
 : > "$out/shards.txt"
 : > "$out/planned.txt"
+# The project builds' per-command heartbeats for the heartbeat report (bench/heartbeats/report.py), which remote-run
+# hands each shard.
+export LEAP_PROFILE_BUILD=1
 pids=()
 start mathlib-compstark bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/nightly-compstark.txt projects/CompStark
 start mathlib-aeneas bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean
@@ -77,10 +80,25 @@ while read -r name workspace targets; do
   printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
   start "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
 done < bench/gate/nightly-lake.txt
+# The heartbeat report's G3: duper's build again in one lane, whose rows must equal the default lanes'.
+start heartbeat-lanes env LEAP_COLD_LANES=1 bench/gate/shard-mathlib.sh "$out/heartbeat-lanes" bench/gate/nightly-duper.txt projects/Duper
 for pid in "${pids[@]}"; do wait "$pid" || true; done
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?
+# The heartbeat report (a report, not part of the verdict), and stock's rows for the projects that lack them for their
+# inputs, each made on a pool VM by a unit of its own from the main checkout, for the next nightly.
+python3 -B bench/heartbeats/report.py "$out" || echo "the heartbeat report failed" >&2
+while read -r name workspace targets key; do
+  [ -n "$name" ] || continue
+  dir=$S/hb-stock/$name/$key
+  mkdir -p "$dir"
+  cp "$targets" "$dir/targets.txt"
+  systemctl --user is-active -q "hb-stock-$name" ||
+    systemd-run --user --unit="hb-stock-$name" --collect -E PATH="$PATH" -E HOME="$HOME" --working-directory="$HOME/code/leap" \
+      bash -c 'env -u REMOTE_VM REMOTE_TYPE=xlarge bench/remote/remote-run bench/heartbeats/stock-rows.sh "$1" "$2/targets.txt" "$2" > "$2/job.log" 2>&1' \
+      _ "$workspace" "$dir"
+done < "$out/heartbeats/pending.txt"
 ended=$(date +%s)
 seconds=$(awk '{s += $3} END {print s + 0}' "$out/shards.txt")
 jq -nc --argjson started "$started" --argjson ended "$ended" --arg revision "$sha" \
