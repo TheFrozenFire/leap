@@ -896,4 +896,135 @@ theorem publicCaseType_isType {E : Env ζ} {ι : IndSig} {η : Head ζ (.inducti
       Expr.subst]
     rfl
 
+/-- **The public recursor telescope is well formed** when every primary constructor's source-order field telescope is
+well formed and matches the canonical one along its permutation, and the block is not nested. -/
+theorem publicRecrTele_wf {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (hB : InductiveWF E η)
+    (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (d : IndBlockDecor E η) (hnest : ι.nnested = 0)
+    (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
+      E[(E.get η).block.params{ls} ++ (d.srcFields (.inl s₀) c){ls}] ⊢ ok)
+    (hmatch : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (d.ctorPerm (.inl s₀) c).TeleMatch
+      ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      ((d.srcFields (.inl s₀) c){ls})) :
+    TeleWF E (fun _ => True) .nil (publicRecrTele E η s ls l d) := by
+  have hpsTele : TeleWF E (fun _ => True) .nil (E.get η).block.params{ls} := by
+    simpa using hB.params.instLevel (Q := fun _ => True) ls fun _ => trivial
+  have hΓparams : E[(E.get η).block.params{ls}] ⊢ ok := by
+    simpa using hpsTele.appendCtxWF .nil
+  have hparamVars (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls}] ⊢ Expr.var p :
+        (E.get η).block.paramType ls Expr.var p := by
+    simpa using hΓparams.var p
+  have hms₁ : TeleWF E (fun _ => True) (E.get η).block.params{ls}
+      (E.primaryMotiveBinders η ls l) := by
+    apply TeleWF.ofTypes
+    intro s₀
+    have ⟨v, ht⟩ := Ctx.pi_isType ((hB.allMotiveTele (.inl s₀) hΓparams hparamVars).appendCtxWF hΓparams)
+      (Defeq.sortDF (l := l))
+    exact ⟨v, trivial, ht⟩
+  have hΓms₁ := hms₁.appendCtxWF hΓparams
+  have hparamMs₁ (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l] ⊢
+        Expr.var (p.castAdd ι.nsorts) :
+        (E.get η).block.paramType ls (fun p => Expr.var (p.castAdd ι.nsorts)) p := by
+    simpa using (hparamVars p).wkN (Δ := E.primaryMotiveBinders η ls l)
+  have hms₂ : TeleWF E (fun _ => True)
+      ((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l)
+      (E.auxMotiveBinders η ls l) := by
+    apply TeleWF.ofTypes
+    intro a
+    have ⟨v, ht⟩ := Ctx.pi_isType ((hB.allMotiveTele (.inr a) hΓms₁ hparamMs₁).appendCtxWF hΓms₁)
+      (Defeq.sortDF (l := l))
+    exact ⟨v, trivial, ht⟩
+  have hΓmotives := hms₂.appendCtxWF hΓms₁
+  have hparamMotives (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l] ⊢
+        Expr.var ((p.castAdd ι.nsorts).castAdd ι.nnested) :
+        (E.get η).block.paramType ls
+          (fun p => Expr.var ((p.castAdd ι.nsorts).castAdd ι.nnested)) p := by
+    simpa using (hparamMs₁ p).wkN (Δ := E.auxMotiveBinders η ls l)
+  have hmotiveVars (t : ι.SortIdx) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l] ⊢
+        (match t with
+          | .inl s₀ => Expr.var ((s₀.natAdd ι.nparams).castAdd ι.nnested)
+          | .inr a => Expr.var (a.natAdd (ι.nparams + ι.nsorts))) :
+        E.allMotiveType η ls (fun p => Expr.var ((p.castAdd ι.nsorts).castAdd ι.nnested)) l t := by
+    cases t with
+    | inl s₀ =>
+      have hv := (hΓms₁.var (Fin.natAdd ι.nparams s₀)).wkN (Δ := E.auxMotiveBinders η ls l)
+      simpa [Env.primaryMotiveBinders] using hv
+    | inr a =>
+      have hv := hΓmotives.var (Fin.natAdd (ι.nparams + ι.nsorts) a)
+      simpa [Env.auxMotiveBinders] using hv
+  have hmins₁ : TeleWF E (fun _ => True)
+      ((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l)
+      (publicPrimaryCaseBinders E η ls d) := by
+    apply TeleWF.ofTypes
+    intro tag
+    obtain ⟨⟨s₀, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.nctors point = tag :=
+      ⟨_, Fin.encodeSigma_decodeSigma ..⟩
+    have ⟨v, ht⟩ := publicCaseType_isType hB d s₀ c hΓmotives (fun p => hparamMotives p) hmotiveVars
+      (hsrc s₀ c) (hmatch s₀ c)
+    rw [Fin.decodeSigma_encodeSigma]
+    exact ⟨v, trivial, ht⟩
+  have hΓcases₁ := hmins₁.appendCtxWF hΓmotives
+  have hparamCases₁ (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d] ⊢
+        Expr.var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors)) :
+        (E.get η).block.paramType ls
+          (fun p => Expr.var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))) p := by
+    simpa using (hparamMotives p).wkN (Δ := publicPrimaryCaseBinders E η ls d)
+  have hmotiveCases₁ (t : ι.SortIdx) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d] ⊢
+        (match t with
+          | .inl s₀ => Expr.var (((s₀.natAdd ι.nparams).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))
+          | .inr a => Expr.var ((a.natAdd (ι.nparams + ι.nsorts)).castAdd (Fin.sum ι.nctors))) :
+        E.allMotiveType η ls
+          (fun p => Expr.var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))) l t := by
+    have h := (hmotiveVars t).wkN (Δ := publicPrimaryCaseBinders E η ls d)
+    cases t <;> simpa using h
+  have hmins₂ : TeleWF E (fun _ => True)
+      ((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d)
+      (publicAuxCaseBinders E η ls d) := by
+    apply TeleWF.ofTypes
+    intro tag
+    obtain ⟨⟨a, c⟩, rfl⟩ : ∃ point, Fin.encodeSigma ι.auxNctors point = tag :=
+      ⟨_, Fin.encodeSigma_decodeSigma ..⟩
+    exact absurd a.isLt (by omega)
+  have hΓcases := hmins₂.appendCtxWF hΓcases₁
+  let ps : Fin ι.nparams → Expr ζ ℓ ι.casesEnd :=
+    fun p => .var (p.castLE (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega))
+  have hparamCases (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d] ⊢
+        ps p : (E.get η).block.paramType ls ps p := by
+    simpa [ps, Fin.castAdd, Fin.castLE] using (hparamCases₁ p).wkN (Δ := publicAuxCaseBinders E η ls d)
+  have his := hB.allIndexTele s hparamCases
+  have hΓindices := his.appendCtxWF hΓcases
+  have hparamIndices (p : Fin ι.nparams) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d ++
+          E.allIndexTele η ls s ps] ⊢ (ps p).wkN (ι.allNindices s) :
+        (E.get η).block.paramType ls (fun p => (ps p).wkN (ι.allNindices s)) p := by
+    simpa using (hparamCases p).wkN
+  have hindexVars (i : Fin (ι.allNindices s)) :
+      E[(E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++
+          E.auxMotiveBinders η ls l ++ publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d ++
+          E.allIndexTele η ls s ps] ⊢ Expr.var ⟨ι.casesEnd + i.val, by omega⟩ :
+        E.allIndexType η ls s (fun p => (ps p).wkN (ι.allNindices s))
+          (fun i => Expr.var ⟨ι.casesEnd + i.val, by omega⟩) i := by
+    have hv := hΓindices.var (Fin.natAdd ι.casesEnd i)
+    rw [Env.allIndexTele_get] at hv
+    simpa [Fin.natAdd] using hv
+  have hmaj := hB.sortType_congr s hparamIndices hindexVars
+  have h1 := hpsTele.append (by simpa using hms₁)
+  have h2 := h1.append (by simpa using hms₂)
+  have h3 := h2.append (by simpa using hmins₁)
+  have h4 := h3.append (by simpa using hmins₂)
+  have h5 := h4.append (by simpa using his)
+  exact .snoc h5 ⟨E.viewLevel η ls s, trivial, by simpa [ps] using hmaj⟩
+
+
 end Layered.Check
