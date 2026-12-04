@@ -19,6 +19,13 @@ trait Value {
     type Lean;
     /// Whether an import fold defers this trie's root subtrees ([`lazy`]).
     const LAZY: bool = false;
+    /// An import fold's subtree under a value's first key, `child` the one there before: a lazy subtree with the
+    /// value appended.
+    fn defer<C: Core>(_: &mut Rt<H<C>>, _: Option<Obj<DiscrTrie<Self::Lean>>>, _: Ref<Array<DiscrKey>>, _: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
+        unreachable!("a trie without lazy subtrees")
+    }
+    /// A root value as insertion takes it: a lazy subtree built.
+    fn resolve<C: Core>(_: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { Ok(node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool>;
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean>;
 }
@@ -30,6 +37,10 @@ struct InstanceEntry;
 impl Value for SimpTheorem {
     type Lean = lean::MetaSimpTheorem;
     const LAZY: bool = true;
+    fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Option<Obj<DiscrTrie<Self::Lean>>>, keys: Ref<Array<DiscrKey>>, value: Ref<Self::Lean>) -> R<Obj<DiscrTrie<Self::Lean>>> {
+        lazy::defer(rt, child, keys, value)
+    }
+    fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.proof(), b.proof(), false) }
     fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.theorems }
 }
@@ -183,7 +194,7 @@ fn create<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
 }
 
 fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>, i: usize, node: Obj<DiscrTrie<V::Lean>>) -> R<Obj<DiscrTrie<V::Lean>>> {
-    let node = if V::LAZY { lazy::resolved_owned(rt, node)? } else { node };
+    let node = V::resolve(rt, node)?;
     let mut node = node.into_mut();
     if i >= keys.len() {
         let mut values = node.replace_vs(Obj::empty());

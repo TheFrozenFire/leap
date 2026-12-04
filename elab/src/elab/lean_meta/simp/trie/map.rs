@@ -120,11 +120,7 @@ fn unary<K, V>(node: Ref<PhmNode<K, V>>) -> Option<(Ref<K>, Ref<V>)> {
 /// `createNodes` do.
 fn grow<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<lean::DiscrKey>>, value: Ref<V::Lean>, child: Option<Obj<DiscrTrie<V::Lean>>>) -> R<Obj<DiscrTrie<V::Lean>>> {
     if V::LAZY && rt.host.exts.lazy_tries.folding {
-        // SAFETY: the one lazy value type is the theorem trie's.
-        let (value, child) = unsafe { (value.cast::<lean::MetaSimpTheorem>(), child.map(|c| c.cast::<DiscrTrie<lean::MetaSimpTheorem>>())) };
-        let made = super::lazy::defer::<C>(rt, child, keys, value)?;
-        // SAFETY: as above.
-        return Ok(unsafe { made.cast() });
+        return V::defer(rt, child, keys, value);
     }
     match child {
         Some(child) => insert::<C, V>(rt, keys, value, 1, child),

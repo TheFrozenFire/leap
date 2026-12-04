@@ -1096,7 +1096,7 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     }
     // An artifact image's `ModuleData`, its fields made on first projection.
     if k == super::simp::trie::lazy::K_LAZY_TRIE {
-        return super::simp::trie::lazy::field(rt, o.raw(), i);
+        return super::simp::trie::lazy::field(rt, o, i).map(Ref::raw);
     }
     if k == super::env::K_MODULE_DATA {
         return super::env::module_data_field(rt, o.raw(), i);
