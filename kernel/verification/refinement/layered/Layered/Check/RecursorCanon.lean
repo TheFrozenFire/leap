@@ -195,4 +195,99 @@ theorem family_indices_canon {L : LogicalWorld} {W : World} {T : LocalTable} {Δ
 
 #print axioms family_indices_canon
 
+theorem extendFreeStack_reverse_getElem {k : Nat} (φ₀ : U32 → Option (Var k)) (xs : List U32) (hnd : xs.Nodup)
+    (i : Nat) (hi : i < xs.length) :
+    extendFreeStack φ₀ xs.reverse xs[i] = some ⟨k + i, by simp; omega⟩ := by
+  have hr : xs[i] = xs.reverse[xs.length - 1 - i]'(by simp; omega) := by
+    rw [List.getElem_reverse]; congr 1; omega
+  rw [hr, extendFreeStack_getElem φ₀ xs.reverse (List.nodup_reverse.mpr hnd) _ (by simp; omega)]
+  congr 1
+  apply Fin.ext
+  simp only [List.length_reverse]
+  omega
+
+/-- Locals opened in order, stacked in two runs, read as the consecutive variables. -/
+theorem extendFreeStack_two_runs (A B : List U32) (hnd : (A ++ B).Nodup) :
+    List.Forall₂ (fun x v => extendFreeStack (extendFreeStack (k := 0) (fun _ => none) A.reverse) B.reverse x = some v)
+      (A ++ B) (List.finRange (0 + A.reverse.length + B.reverse.length)) := by
+  rw [List.forall₂_iff_get]
+  refine ⟨by simp, fun i h1 h2 => ?_⟩
+  simp only [List.get_eq_getElem, List.getElem_finRange]
+  have hndA : A.Nodup := (List.nodup_append.mp hnd).1
+  have hndB : B.Nodup := (List.nodup_append.mp hnd).2.1
+  by_cases hi : i < A.length
+  · rw [List.getElem_append_left hi]
+    have hnot : A[i] ∉ B.reverse := by
+      rw [List.mem_reverse]
+      intro hm
+      exact (List.nodup_append.mp hnd).2.2 _ (List.getElem_mem hi) _ hm rfl
+    rw [extendFreeStack_not_mem _ _ _ hnot, extendFreeStack_reverse_getElem _ A hndA i hi]
+    simp only [Option.map_some]
+    congr 1
+    apply Fin.ext
+    simp
+  · rw [List.getElem_append_right (by omega)]
+    rw [extendFreeStack_reverse_getElem _ B hndB (i - A.length) (by simp at h1; omega)]
+    congr 1
+    apply Fin.ext
+    simp only [List.length_reverse, Fin.val_cast]
+    omega
+
+theorem maxBound_close_le (v : U32) : ∀ (r : RawTerm) (d : Nat), (r.close v d).maxBound ≤ max r.maxBound (d + 1)
+  | .bound _, _ => by simp [RawTerm.close, RawTerm.maxBound]
+  | .free w, d => by
+    unfold RawTerm.close
+    split <;> simp [RawTerm.maxBound]
+  | .sort _, _ | .const _ _, _ | .natLit _, _ | .strLit _, _ => by simp [RawTerm.close, RawTerm.maxBound]
+  | .app f a, d => by
+    have := maxBound_close_le v f d; have := maxBound_close_le v a d
+    simp only [RawTerm.close, RawTerm.maxBound]; omega
+  | .lam t b, d => by
+    have := maxBound_close_le v t d; have := maxBound_close_le v b (d + 1)
+    simp only [RawTerm.close, RawTerm.maxBound]; omega
+  | .pi t b, d => by
+    have := maxBound_close_le v t d; have := maxBound_close_le v b (d + 1)
+    simp only [RawTerm.close, RawTerm.maxBound]; omega
+  | .letE t x b, d => by
+    have := maxBound_close_le v t d; have := maxBound_close_le v x d; have := maxBound_close_le v b (d + 1)
+    simp only [RawTerm.close, RawTerm.maxBound]; omega
+  | .proj _ _ s, d => by
+    have := maxBound_close_le v s d
+    simp only [RawTerm.close, RawTerm.maxBound]; omega
+
+theorem maxBound_bindRaw (lam : Bool) :
+    ∀ (xs : List (U32 × RawTerm)) (b : RawTerm), (∀ q ∈ xs, q.2.maxBound = 0) → b.maxBound = 0 →
+      (bindRaw lam xs b).maxBound = 0
+  | [], _, _, hb => hb
+  | q :: xs, b, hq, hb => by
+    have ih := maxBound_bindRaw lam xs b (fun q' h => hq q' (List.mem_cons_of_mem _ h)) hb
+    have hc := maxBound_close_le q.1 (bindRaw lam xs b) 0
+    have hq0 := hq q List.mem_cons_self
+    change (binderRaw lam q.2 ((bindRaw lam xs b).close q.1 0)).maxBound = 0
+    cases lam <;> simp only [binderRaw, RawTerm.maxBound] <;> omega
+
+/-- **A major premise against the public one.** The family's head applied to the consecutive variables is
+convertible to the public major premise type over any context typing the latter. -/
+theorem major_canon_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ a : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    (hb : ι.nparams + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ ok) {T : Expr ζ ℓ a}
+    (hC : E[Γ] ⊢ exprRecast rfl hb (.ind η s ls (fun i => (Expr.var i).wkN (ι.nindices s))
+      fun index => .var ⟨ι.nparams + index.val, by omega⟩) : T) :
+    E[Γ] ⊢ ((List.finRange a).map Expr.var).foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
+      exprRecast rfl hb (.ind η s ls (fun i => (Expr.var i).wkN (ι.nindices s))
+        fun index => .var ⟨ι.nparams + index.val, by omega⟩) typ := by
+  subst hb
+  refine major_typeEq hE hΓ hC _ (by simp) (fun i => ?_)
+  simp only [List.getElem_map, List.getElem_finRange]
+  by_cases hi : i.val < ι.nparams
+  · rw [fin_append_apply_lt _ _ i hi, Expr.wkN_eq_rename]
+    rfl
+  · rw [fin_append_apply_ge _ _ i (by omega)]
+    congr 1
+    apply Fin.ext
+    simp only [Fin.val_cast]
+    omega
+
+#print axioms major_canon_typeEq
+
 end Layered.Check
