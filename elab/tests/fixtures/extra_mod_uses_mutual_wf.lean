@@ -26,7 +26,7 @@ private def mwLowerAll (stmts : List MwStmt) : List Nat :=
   termination_by sizeOf stmts
   decreasing_by
     all_goals simp_wf
-    all_goals (try (simp_all; omega))
+    all_goals first | omega | (simp_all; omega)
 
 private def mwLower (stmt : MwStmt) : List Nat :=
   match stmt with
@@ -36,7 +36,7 @@ private def mwLower (stmt : MwStmt) : List Nat :=
   termination_by sizeOf stmt
   decreasing_by
     all_goals simp_wf
-    all_goals (try (simp_all; omega))
+    all_goals first | omega | (simp_all; omega)
 
 end
 
@@ -48,5 +48,7 @@ private def mwUses (stmt : MwStmt) : Bool :=
   termination_by sizeOf stmt
   decreasing_by
     all_goals simp_wf
-    all_goals (try (have := List.sizeOf_lt_of_mem ‹_›; simp_all; omega))
-    all_goals (try (simp_all; omega))
+    all_goals first
+      | omega
+      | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_all; omega)
+      | (simp_all; omega)
