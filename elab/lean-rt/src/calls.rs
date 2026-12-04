@@ -1881,268 +1881,262 @@ pub fn do_elem_builtin_table<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<E
     rt.call_stub(311, (field0, ))
 }
 
-/// `Leap.sourceText : String`
-#[inline(always)]
-pub fn source_text<H: Host>(rt: &mut Rt<H>) -> R<Obj<Str>> {
-    rt.call_stub(312, ())
-}
-
 /// `Leap.resetFrontendLinters : Unit → IO Unit`
 #[inline(always)]
 pub fn reset_frontend_linters<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(313, (field0, field1, ))
+    rt.call_stub(312, (field0, field1, ))
 }
 
 /// `Leap.infoNode : Lean.Elab.Info → Array Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn info_node<H: Host>(rt: &mut Rt<H>, i: Obj<Any>, children: Ref<'_, Array<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(314, (i, children, ))
+    rt.call_stub(313, (i, children, ))
 }
 
 /// `Leap.infoContext : Lean.Elab.PartialContextInfo → Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn info_context<H: Host>(rt: &mut Rt<H>, c: Obj<Any>, t: Obj<Any>) -> R<Obj<Any>> {
-    rt.call_stub(315, (c, t, ))
+    rt.call_stub(314, (c, t, ))
 }
 
 /// `Leap.infoHole : Lean.MVarId → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn info_hole<H: Host>(rt: &mut Rt<H>, m: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(316, (m, ))
+    rt.call_stub(315, (m, ))
 }
 
 /// `Leap.termInfo : Lean.Name → Lean.Syntax → Lean.LocalContext → Option Lean.Expr → Lean.Expr → Nat → Lean.Elab.Info`
 #[inline(always)]
 pub fn term_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>, expr: Obj<Expr>, flags: Ref<'_, Nat>) -> R<Obj<Any>> {
-    rt.call_stub(317, (elaborator, stx, lctx, expected_type, expr, flags, ))
+    rt.call_stub(316, (elaborator, stx, lctx, expected_type, expr, flags, ))
 }
 
 /// `Leap.partialTermInfo : Lean.Name → Lean.Syntax → Lean.LocalContext → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn partial_term_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(318, (elaborator, stx, lctx, expected_type, ))
+    rt.call_stub(317, (elaborator, stx, lctx, expected_type, ))
 }
 
 /// `Leap.commandInfo : Lean.Name → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn command_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(319, (elaborator, stx, ))
+    rt.call_stub(318, (elaborator, stx, ))
 }
 
 /// `Leap.tacticInfo : Lean.Name → Lean.Syntax → Lean.MetavarContext → Array Lean.MVarId → Lean.MetavarContext → Array Lean.MVarId → Lean.Elab.Info`
 #[inline(always)]
 pub fn tactic_info<H: Host>(rt: &mut Rt<H>, elaborator: Obj<Name>, stx: Obj<Syntax>, mctx_before: Obj<MetavarContext>, goals_before: Obj<Array<Name>>, mctx_after: Obj<MetavarContext>, goals_after: Obj<Array<Name>>) -> R<Obj<Any>> {
-    rt.call_stub(320, (elaborator, stx, mctx_before, goals_before, mctx_after, goals_after, ))
+    rt.call_stub(319, (elaborator, stx, mctx_before, goals_before, mctx_after, goals_after, ))
 }
 
 /// `Leap.macroExpansionInfo : Lean.LocalContext → Lean.Syntax → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn macro_expansion_info<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, stx: Obj<Syntax>, output: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(321, (lctx, stx, output, ))
+    rt.call_stub(320, (lctx, stx, output, ))
 }
 
 /// `Leap.fieldInfo : Lean.Name → Lean.Name → Lean.LocalContext → Lean.Expr → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn field_info<H: Host>(rt: &mut Rt<H>, proj_name: Obj<Name>, field_name: Obj<Name>, lctx: Obj<LocalContext>, val: Obj<Expr>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(322, (proj_name, field_name, lctx, val, stx, ))
+    rt.call_stub(321, (proj_name, field_name, lctx, val, stx, ))
 }
 
 /// `Leap.fieldRedeclInfo : Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn field_redecl_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(323, (stx, ))
+    rt.call_stub(322, (stx, ))
 }
 
 /// `Leap.fieldCompletion : Lean.Syntax → Lean.Name → Lean.LocalContext → Lean.Name → Lean.Elab.Info`
 #[inline(always)]
 pub fn field_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, name: Obj<Name>, lctx: Obj<LocalContext>, struct_name: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(324, (stx, name, lctx, struct_name, ))
+    rt.call_stub(323, (stx, name, lctx, struct_name, ))
 }
 
 /// `Leap.dotCompletion : Lean.Syntax → Lean.Name → Lean.LocalContext → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn dot_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, name: Obj<Name>, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(325, (stx, name, lctx, expected_type, ))
+    rt.call_stub(324, (stx, name, lctx, expected_type, ))
 }
 
 /// `Leap.dotTermCompletion : Lean.Syntax → Lean.LocalContext → Lean.Expr → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn dot_term_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, lctx: Obj<LocalContext>, expr: Obj<Expr>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(326, (stx, lctx, expr, expected_type, ))
+    rt.call_stub(325, (stx, lctx, expr, expected_type, ))
 }
 
 /// `Leap.endSectionCompletion : Lean.Syntax → Option Lean.Name → Bool → Array String → Lean.Elab.Info`
 #[inline(always)]
 pub fn end_section_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, id: Obj<Opt<Name>>, dangling_dot: bool, scope_names: Obj<Array<Str>>) -> R<Obj<Any>> {
-    rt.call_stub(327, (stx, id, dangling_dot, scope_names, ))
+    rt.call_stub(326, (stx, id, dangling_dot, scope_names, ))
 }
 
 /// `Leap.idCompletion : Lean.Syntax → Lean.Name → Bool → Lean.LocalContext → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn id_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, id: Obj<Name>, dangling_dot: bool, lctx: Obj<LocalContext>, expected_type: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(328, (stx, id, dangling_dot, lctx, expected_type, ))
+    rt.call_stub(327, (stx, id, dangling_dot, lctx, expected_type, ))
 }
 
 /// `Leap.errorNameCompletion : Lean.Syntax → Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn error_name_completion<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, partial_id: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(329, (stx, partial_id, ))
+    rt.call_stub(328, (stx, partial_id, ))
 }
 
 /// `Leap.errorNameInfo : Lean.Syntax → Lean.Name → Lean.Elab.Info`
 #[inline(always)]
 pub fn error_name_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, name: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(330, (stx, name, ))
+    rt.call_stub(329, (stx, name, ))
 }
 
 /// `Leap.fvarAliasInfo : Lean.Name → Lean.FVarId → Lean.FVarId → Lean.Elab.Info`
 #[inline(always)]
 pub fn fvar_alias_info<H: Host>(rt: &mut Rt<H>, user_name: Obj<Name>, id: Obj<Name>, base_id: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(331, (user_name, id, base_id, ))
+    rt.call_stub(330, (user_name, id, base_id, ))
 }
 
 /// `Leap.bodyInfo : Lean.Syntax → Option Lean.Expr → Lean.Elab.Info`
 #[inline(always)]
 pub fn body_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, value: Obj<Opt<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(332, (stx, value, ))
+    rt.call_stub(331, (stx, value, ))
 }
 
 /// `Leap.asyncBodyInfo : Lean.Syntax → Lean.Elab.Info`
 #[inline(always)]
 pub fn async_body_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<Obj<Any>> {
-    rt.call_stub(333, (stx, ))
+    rt.call_stub(332, (stx, ))
 }
 
 /// `Leap.unusedSimpArgsInfo : Lean.Syntax → Array Bool → Lean.Elab.Info`
 #[inline(always)]
 pub fn unused_simp_args_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, mask: Obj<Array<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(334, (stx, mask, ))
+    rt.call_stub(333, (stx, mask, ))
 }
 
 /// `Leap.coeExpansionInfo : Lean.Syntax → Array Lean.Name → Lean.Elab.Info`
 #[inline(always)]
 pub fn coe_expansion_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, decls: Obj<Array<Name>>) -> R<Obj<Any>> {
-    rt.call_stub(335, (stx, decls, ))
+    rt.call_stub(334, (stx, decls, ))
 }
 
 /// `Leap.commandCtx : Lean.Environment → Lean.MetavarContext → Lean.Options → Lean.Name → List Lean.OpenDecl → Lean.Name → IO Lean.Elab.PartialContextInfo`
 #[inline(always)]
 pub fn info_command_ctx<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, mctx: Obj<MetavarContext>, options: Obj<Options>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, name_prefix: Obj<Name>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(336, (env, mctx, options, curr_namespace, open_decls, name_prefix, field6, ))
+    rt.call_stub(335, (env, mctx, options, curr_namespace, open_decls, name_prefix, field6, ))
 }
 
 /// `Leap.parentDeclCtx : Lean.Name → Lean.Elab.PartialContextInfo`
 #[inline(always)]
 pub fn info_parent_decl_ctx<H: Host>(rt: &mut Rt<H>, n: Obj<Name>) -> R<Obj<Any>> {
-    rt.call_stub(337, (n, ))
+    rt.call_stub(336, (n, ))
 }
 
 /// `Leap.autoImplicitCtx : Array Lean.Expr → Lean.Elab.PartialContextInfo`
 #[inline(always)]
 pub fn info_auto_implicit_ctx<H: Host>(rt: &mut Rt<H>, xs: Obj<Array<Expr>>) -> R<Obj<Any>> {
-    rt.call_stub(338, (xs, ))
+    rt.call_stub(337, (xs, ))
 }
 
 /// `Leap.elaboratorOf : Lean.Environment → Nat → Lean.Name → Lean.Name`
 #[inline(always)]
 pub fn elaborator_of<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, cat: Ref<'_, Nat>, kind: Ref<'_, Name>) -> R<Obj<Name>> {
-    rt.call_stub(339, (env, cat, kind, ))
+    rt.call_stub(338, (env, cat, kind, ))
 }
 
 /// `Leap.emptyMCtx : Unit → Lean.MetavarContext`
 #[inline(always)]
 pub fn info_empty_mctx<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>) -> R<Obj<MetavarContext>> {
-    rt.call_stub(340, (field0, ))
+    rt.call_stub(339, (field0, ))
 }
 
 /// `Leap.freezeInfoTree : Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn freeze_info_tree<H: Host>(rt: &mut Rt<H>, t: Obj<Any>) -> R<Obj<Any>> {
-    rt.call_stub(341, (t, ))
+    rt.call_stub(340, (t, ))
 }
 
 /// `Leap.freezeLCtxCore : Lean.LocalContext → Lean.LocalContext`
 #[inline(always)]
 pub fn freeze_lctx_core<H: Host>(rt: &mut Rt<H>, lctx: Ref<'_, LocalContext>) -> R<Obj<LocalContext>> {
-    rt.call_stub(342, (lctx, ))
+    rt.call_stub(341, (lctx, ))
 }
 
 /// `Leap.substituteInfoTrees : Array Lean.Elab.InfoTree → Array Lean.MVarId → Array Lean.Elab.InfoTree → Array Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn substitute_info_trees<H: Host>(rt: &mut Rt<H>, ts: Obj<Array<Any>>, ids: Ref<'_, Array<Name>>, vals: Ref<'_, Array<Any>>) -> R<Obj<Array<Any>>> {
-    rt.call_stub(343, (ts, ids, vals, ))
+    rt.call_stub(342, (ts, ids, vals, ))
 }
 
 /// `Leap.commandInfoTrees : Lean.Elab.Command.State → Array Lean.Elab.InfoTree`
 #[inline(always)]
 pub fn command_info_trees<H: Host>(rt: &mut Rt<H>, s: Ref<'_, CommandState>) -> R<Obj<Array<Any>>> {
-    rt.call_stub(344, (s, ))
+    rt.call_stub(343, (s, ))
 }
 
 /// `Leap.runLegacyDo : Leap.FrameSpec → Option Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_legacy_do<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, expected: Obj<Opt<Expr>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(345, (s, expected, field2, ))
+    rt.call_stub(344, (s, expected, field2, ))
 }
 
 /// `Leap.runDoControlInfo : Leap.FrameSpec → IO (Leap.Out Leap.DoControlResult)`
 #[inline(always)]
 pub fn run_do_control_info<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<LeapDoControlResult>>>> {
-    rt.call_stub(346, (s, field1, ))
+    rt.call_stub(345, (s, field1, ))
 }
 
 /// `Leap.runDoElem : Leap.FrameSpec → Lean.Elab.Do.Context → Leap.DoBuiltinTable → Lean.Name → Lean.Expr → Nat → Nat → Option (Lean.KeyedDeclsAttribute.AttributeEntry Lean.Elab.Do.DoElab) → Bool → Bool → Bool → IO (Leap.Out Leap.DoElemResult)`
 #[inline(always)]
 pub fn run_do_elem<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, builtins: Obj<SMap<Name, List<KeyedAttributeEntry<Any>>>>, result_name: Obj<Name>, result_type: Obj<Expr>, continuation: Obj<Nat>, index_: Obj<Nat>, selected: Obj<Opt<KeyedAttributeEntry<Any>>>, duplicable: bool, native_builtin: bool, catch_postpone: bool, field11: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<LeapDoElemResult>>>> {
-    rt.call_stub(347, (s, reader, builtins, result_name, result_type, continuation, index_, selected, duplicable, native_builtin, catch_postpone, field11, ))
+    rt.call_stub(346, (s, reader, builtins, result_name, result_type, continuation, index_, selected, duplicable, native_builtin, catch_postpone, field11, ))
 }
 
 /// `Leap.runDoMonadApp : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_monad_app<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, type_: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(348, (s, reader, type_, field3, ))
+    rt.call_stub(347, (s, reader, type_, field3, ))
 }
 
 /// `Leap.runDoPure : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_pure<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, type_: Obj<Expr>, value: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(349, (s, reader, type_, value, field4, ))
+    rt.call_stub(348, (s, reader, type_, value, field4, ))
 }
 
 /// `Leap.runDoBind : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Expr → Lean.Expr → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_bind<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, a: Obj<Expr>, b: Obj<Expr>, value: Obj<Expr>, cont: Obj<Expr>, field6: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(350, (s, reader, a, b, value, cont, field6, ))
+    rt.call_stub(349, (s, reader, a, b, value, cont, field6, ))
 }
 
 /// `Leap.doIsPure : Lean.Elab.Do.DoOpsRef → Lean.Expr → Option Lean.Expr`
 #[inline(always)]
 pub fn do_is_pure<H: Host>(rt: &mut Rt<H>, ops: Ref<'_, Any>, value: Obj<Expr>) -> R<Obj<Opt<Expr>>> {
-    rt.call_stub(351, (ops, value, ))
+    rt.call_stub(350, (ops, value, ))
 }
 
 /// `Leap.doElemOverridesBuiltin : Leap.DoBuiltinTable → Lean.Environment → Lean.SyntaxNodeKind → Bool`
 #[inline(always)]
 pub fn do_elem_overrides_builtin<H: Host>(rt: &mut Rt<H>, builtins: Ref<'_, SMap<Name, List<KeyedAttributeEntry<Any>>>>, env: Obj<Any>, kind: Ref<'_, Name>) -> R<bool> {
-    rt.call_stub(352, (builtins, env, kind, ))
+    rt.call_stub(351, (builtins, env, kind, ))
 }
 
 /// `Leap.nativeDoReader : Lean.Expr → Lean.Level → Lean.Level → Array Lean.Elab.Do.MutVar → Lean.Expr → Lean.Expr → Nat → Option Nat → Option Nat → Lean.Elab.Do.CodeLiveness → Option Lean.Elab.Do.DoOpsRef → Lean.Elab.Do.Context`
 #[inline(always)]
 pub fn native_do_reader<H: Host>(rt: &mut Rt<H>, m: Obj<Expr>, u: Obj<Level>, v: Obj<Level>, muts: Obj<Array<Any>>, block_type: Obj<Expr>, ret_type: Obj<Expr>, ret_id: Obj<Nat>, break_id: Obj<Opt<Nat>>, continue_id: Obj<Opt<Nat>>, liveness: u8, ops: Ref<'_, Opt<Any>>) -> R<Obj<Any>> {
-    rt.call_stub(353, (m, u, v, muts, block_type, ret_type, ret_id, break_id, continue_id, liveness, ops, ))
+    rt.call_stub(352, (m, u, v, muts, block_type, ret_type, ret_id, break_id, continue_id, liveness, ops, ))
 }
 
 /// `Leap.runDoAction : Leap.FrameSpec → Lean.Elab.Do.Context → Lean.Elab.Do.DoElabM Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_action<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, action: Obj<Any>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(354, (s, reader, action, field3, ))
+    rt.call_stub(353, (s, reader, action, field3, ))
 }
 
 /// `Leap.runDoReturn : Leap.FrameSpec → Lean.Elab.Do.Context → (Lean.Expr → Lean.Elab.Do.DoElabM Lean.Expr) → Lean.Expr → IO (Leap.Out Lean.Expr)`
 #[inline(always)]
 pub fn run_do_return<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, reader: Obj<Any>, action: Obj<Any>, value: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
-    rt.call_stub(355, (s, reader, action, value, field4, ))
+    rt.call_stub(354, (s, reader, action, value, field4, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -2459,7 +2453,6 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.simpLoopLinterEnabled", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.initRuntime", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.doElemBuiltinTable", Sig { params: &[<Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, SMap<Name, List<KeyedAttributeEntry<Any>>>>> as Param>::PASS }),
-    ("Leap.sourceText", Sig { params: &[], result: <Obj<Str> as Param>::PASS }),
     ("Leap.resetFrontendLinters", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.infoNode", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.infoContext", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
