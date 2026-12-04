@@ -130,7 +130,7 @@ pub(super) mod testing {
         let z = || Obj::scalar(0);
         let caches = Obj::<lean::CoreCache>::new(empty_map(), empty_map());
         let messages = lean_rt::calls::message_log_empty(rt).expect("Lean's empty message log");
-        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, z(), Obj::<Array<Any>>::array_of(std::iter::empty()));
+        let state = Obj::<lean::CoreState>::new(env, Obj::small(0), Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_uniq"), Obj::small(1)), Obj::<lean::DeclNameGenerator>::new(Obj::<lean::Name>::anonymous_impl(), Obj::small(1), Obj::list_of(std::iter::empty())), z(), caches, messages, lean_rt::calls::info_state_default(rt).expect("Lean's default info state"), Obj::<Array<Any>>::array_of(std::iter::empty()));
         rt.new_ref(state)
     }
 }
