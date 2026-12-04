@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# kernel-audit.sh tick | drain: the kernel proof's release audit, one run per pushed tip of origin/kernel-metatheory, in
+# push order, on the audit VM (remote/kernel-audit/vm, a kernel-role xlarge with the 30-minute idle stop).
+#
+# tick (watch-main.sh, every minute, after its fetch): a tip of origin/kernel-metatheory not seen before joins the queue
+# (remote/kernel-audit/queue: SHA and when it was seen), and the drain runs as the user unit kernel-audit when it is not
+# running. A queue whose oldest entry waits more than an hour sends one `behind` event an hour to the infra thread.
+# drain: the queued tips one at a time, each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
+# worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
+# OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
+# audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
+# takes that audit's result instead of running again (OUT/meta.json's reusedFrom). OUT/meta.json records the tip, the
+# previous audited tip, the input fingerprint, the VM, the start and end and the exit status (0 the audit passes, 1 it
+# fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`.
+# Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
+# also in the infra thread's (remote/kernel-audit/infra), which routes it to the worker whose commit caused it.
+# OUT's build outputs (OUT/build) go after 7 days, but the last 10 tips' (prune, in drain).
+set -uo pipefail
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+repo=$(cd "$REMOTE_DIR/../.." && pwd)
+A=$R/kernel-audit
+results=$HOME/code/leap-scratch/kernel-audit
+tree=$HOME/kp-wt/kernel-audit
+branch=origin/kernel-metatheory
+mkdir -p "$A" "$results"
+
+# event THREAD NAME JSON: an event to THREAD's job inbox, and a wake-up of the thread (lib.sh's job_wake).
+event() {
+  local inbox=$R/jobs/inbox/$1
+  mkdir -p "$inbox"
+  printf '%s\n' "$3" > "$inbox/.$2.json" && mv "$inbox/.$2.json" "$inbox/$2.json"
+  job_wake "$1" || true
+}
+
+tick() {
+  local tip seen oldest
+  tip=$(git -C "$repo" rev-parse --verify -q "$branch^{commit}") || return 0
+  seen=$(cat "$A/seen" 2>/dev/null || true)
+  if [ "$tip" != "$seen" ]; then
+    (flock 9; echo "$tip $(date +%s)" >> "$A/queue") 9>> "$A/queue.lock"
+    echo "$tip" > "$A/seen"
+  fi
+  if [ -s "$A/queue" ] && ! systemctl --user is-active -q kernel-audit; then
+    systemd-run --user --unit=kernel-audit --collect -E PATH="$PATH" -E HOME="$HOME" "$REMOTE_DIR/kernel-audit.sh" drain > /dev/null
+  fi
+  oldest=$(awk 'NR == 1 {print $2}' "$A/queue" 2>/dev/null)
+  if [ -n "$oldest" ] && [ $(( $(date +%s) - oldest )) -gt 3600 ] &&
+    [ -z "$(find "$A/behind" -mmin -60 2>/dev/null)" ]; then
+    touch "$A/behind"
+    event "$(cat "$A/infra")" "kernel-audit-behind-$(date +%s)" "$(jq -nc --argjson n "$(wc -l < "$A/queue")" \
+      --argjson since "$oldest" '{event: "kernel-audit behind", queued: $n, oldestQueuedAt: $since}')"
+  fi
+}
+
+# fingerprint SHA: the audit inputs' tree entries at SHA (inputs.txt's paths), hashed, or nothing without inputs.txt.
+fingerprint() {
+  local paths
+  paths=$(git -C "$repo" show "$1:kernel/verification/audit/inputs.txt" 2>/dev/null | grep -v '^#' | grep .) || return 0
+  { echo "$paths"; git -C "$repo" ls-tree -r "$1" -- $paths; } | sha256sum | cut -d' ' -f1
+}
+
+# record SHA EXIT: the tip's line in index.tsv and its end event(s).
+record() {
+  local sha=$1 exit=$2 json
+  json=$(cat "$results/$sha/meta.json")
+  printf '%s\t%s\t%s\t%s\n' "$sha" "$(date -u +%FT%TZ)" "$exit" "$(jq -r '.reusedFrom // ""' <<< "$json")" >> "$results/index.tsv"
+  ln -sfn "$sha" "$results/latest"
+  event "$(cat "$A/owner")" "kernel-audit-${sha:0:12}" "$json"
+  [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
+}
+
+audit() {
+  local sha=$1 vm out prev print reuse start status meta
+  vm=$(cat "$A/vm")
+  out=$results/$sha
+  prev=$(awk -F'\t' '$3 == "0" || $3 == "1" {p = $1} END {print p}' "$results/index.tsv" 2>/dev/null)
+  prev=${prev:+$results/$prev}
+  rm -rf "$out"
+  mkdir -p "$out"
+  meta=$(jq -nc --arg sha "$sha" --arg prev "${prev##*/}" --arg vm "$vm" --arg start "$(date -u +%FT%TZ)" \
+    '{sha: $sha, previous: $prev, vm: $vm, start: $start}')
+  if ! git -C "$repo" cat-file -e "$sha:kernel/verification/audit/run.sh" 2>/dev/null; then
+    jq -c '. + {exit: "no-runner"}' <<< "$meta" > "$out/meta.json"
+    record "$sha" no-runner
+    return
+  fi
+  print=$(fingerprint "$sha")
+  reuse=
+  if [ -n "$print" ]; then
+    reuse=$(for m in "$results"/*/meta.json; do jq -r --arg p "$print" 'select(.fingerprint == $p and (.exit == 0 or .exit == 1) and .reusedFrom == null) | .sha' "$m" 2>/dev/null; done | head -1)
+  fi
+  if [ -n "$reuse" ]; then
+    cp -al "$results/$reuse/." "$out/"
+    rm -f "$out/meta.json"
+    jq -c --arg p "$print" --arg r "$reuse" --argjson e "$(jq .exit "$results/$reuse/meta.json")" \
+      '. + {fingerprint: $p, reusedFrom: $r, exit: $e, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
+    record "$sha" "$(jq -r .exit "$out/meta.json")"
+    return
+  fi
+  git -C "$tree" checkout -q --detach -f "$sha"
+  # The previous audit's OUT, which the run diffs against, at the same path on the VM.
+  "$REMOTE_DIR/vm-wake" "$vm" > /dev/null
+  if [ -n "$prev" ]; then
+    vm_ssh "$vm" "mkdir -p '$prev'" && vm_rsync "$vm" -a --delete --exclude build "$prev/" "$vm:$prev/"
+  fi
+  start=$SECONDS
+  status=0
+  (cd "$tree" && REMOTE_VM=$vm "$REMOTE_DIR/remote-run" bash kernel/verification/audit/run.sh "$out" "$prev") \
+    > "$out/remote-run.log" 2>&1 || status=$?
+  jq -c --arg p "$print" --argjson e "$status" --argjson w "$((SECONDS - start))" \
+    '. + {fingerprint: $p, exit: $e, wallSeconds: $w, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
+  record "$sha" "$status"
+}
+
+# prune: the build outputs of tips audited more than 7 days ago, but the last 10.
+prune() {
+  local keep
+  keep=$(tail -10 "$results/index.tsv" 2>/dev/null | cut -f1)
+  find "$results" -mindepth 2 -maxdepth 2 -name build -type d -mtime +7 | while read -r d; do
+    grep -qxF "$(basename "$(dirname "$d")")" <<< "$keep" || rm -rf -- "$d"
+  done
+}
+
+drain() {
+  local sha
+  [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$branch"
+  while :; do
+    sha=$( (flock 9; awk 'NR == 1 {print $1}' "$A/queue"; sed -i 1d "$A/queue") 9>> "$A/queue.lock")
+    [ -n "$sha" ] || break
+    audit "$sha"
+  done
+  prune
+}
+
+case $1 in
+  tick) tick ;;
+  drain) drain ;;
+  *) echo "kernel-audit.sh tick | drain" >&2; exit 2 ;;
+esac
