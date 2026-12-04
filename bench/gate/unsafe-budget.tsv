@@ -53,7 +53,7 @@ elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
 elab/src/elab/lean_meta.rs	72	125
-elab/src/elab/lean_meta/boundary.rs	79	313
+elab/src/elab/lean_meta/boundary.rs	74	305
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	1	0
 elab/src/elab/lean_meta/do_handlers.rs	1	4
@@ -66,7 +66,7 @@ elab/src/elab/lean_meta/env/realize.rs	86	234
 elab/src/elab/lean_meta/env_tests.rs	46	87
 elab/src/elab/lean_meta/externs.rs	3	3
 elab/src/elab/lean_meta/frame.rs	3	7
-elab/src/elab/lean_meta/fun_ind.rs	0	4
+elab/src/elab/lean_meta/fun_ind.rs	0	3
 elab/src/elab/lean_meta/grind/congruence/tests.rs	4	16
 elab/src/elab/lean_meta/grind/maps/tests.rs	15	52
 elab/src/elab/lean_meta/grind/nodes/tests.rs	1	16

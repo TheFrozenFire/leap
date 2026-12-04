@@ -154,6 +154,10 @@ def tests(out, failures):
                 failures.append(('tests', test, f"{r.get('status')}: {first_line(r.get('reason'))}"))
 
 
+# Shards that measure rather than check (nightly.sh's): the memory milestone's leap builds and G3's one-lane build.
+MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
+
+
 def main():
     out = Path(sys.argv[1])
     failures = []
@@ -171,8 +175,11 @@ def main():
             n = sum(row[0] == name for row in shards)
             if n != 1:
                 failures.append((name, '', f'{n} result rows in shards.txt for a planned shard'))
+    # The measurement shards (the memory milestone's builds, the heartbeat report's one-lane build) are reported, not
+    # judged: one that did not finish is named in the verdict without failing it.
+    measured = [(name, status) for name, status, *_ in shards if name in MEASUREMENTS and status != '0']
     for name, status, *_ in shards:
-        if status != '0':
+        if status != '0' and name not in MEASUREMENTS:
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
         if name.startswith('mathlib'):
             cold(out, name, failures)
@@ -189,6 +196,7 @@ def main():
     (out / 'verdict.json').write_text(json.dumps(verdict, indent=1) + '\n')
     lines = [f"gate {'PASSES' if not failures else 'FAILS'} at {verdict['revision'][:12]}: {len(failures)} failures"]
     lines += [f'  {p} {i}: {f}' for p, i, f in failures]
+    lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))
     sys.exit(0 if not failures else 1)

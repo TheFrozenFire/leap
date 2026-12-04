@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
             _ => Vec::new(),
         };
         let exporting = !private(self, ty) && !ctors.iter().any(|&c| private(self, c));
-        let base = self.m.st().names.str(all[0], "_sizeOf");
+        let base = self.m.st().names.str_scoped(all[0], "_sizeOf");
         let mut fns = Vec::new();
         let mut rec_map = FxHashMap::default();
         let mut recs: Vec<Name> = all.iter().map(|&t| self.m.st().names.str(t, "rec")).collect();
@@ -92,17 +92,9 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `Name.appendIndexAfter`: `n_i`.
+    /// `Name.appendIndexAfter`: `n_i`, in the name before a hygienic name's macro scopes (`modifyBase`).
     pub(super) fn append_index_after(&mut self, n: Name, i: usize) -> Name {
-        let names = &mut self.m.st().names;
-        match names.part(n) {
-            crate::name::Part::Str(s) => {
-                let s = format!("{}_{i}", names.sym_str(s));
-                let p = names.prefix(n);
-                names.str(p, &s)
-            }
-            crate::name::Part::Num(_) => names.str(n, &format!("_{i}")),
-        }
+        self.m.st().names.append_after(n, &format!("_{i}"))
     }
 
     /// `isInductivePredicate`: a type family into `Prop`.
@@ -345,7 +337,7 @@ impl<C: Core> Elab<C> {
         let Some(k) = self.m.find(t).cloned() else { return err("unknown inductive type") };
         let Kind::Induct { nparams, .. } = k.kind else { return err("not an inductive type") };
         let np = nparams as usize;
-        let name = self.m.st().names.str(t, "_sizeOf_inst");
+        let name = self.m.st().names.str_scoped(t, "_sizeOf_inst");
         let saved = self.m.lctx();
         let res = (|| {
             let (xs, _) = self.m.forall_telescope_reducing(k.ty)?;
@@ -397,7 +389,7 @@ impl<C: Core> Elab<C> {
         let Kind::Ctor { nparams, .. } = ci.kind else { return err("not a constructor") };
         let Some(Kind::Induct { nparams: inp, .. }) = self.m.find(t).map(|k| k.kind.clone()) else { return err("not an inductive type") };
         let np = nparams as usize;
-        let name = self.m.st().names.str(c, "sizeOf_spec");
+        let name = self.m.st().names.str_scoped(c, "sizeOf_spec");
         // Lean builds the theorem `withExporting (isExporting := !isPrivateName ctorName)`, its value `withoutExporting`:
         // a public constructor's field types are reduced (`ignoreField`) in the module's exported view, where a
         // definition whose body is not exposed does not unfold. A private constructor's are in the command's view, the
@@ -436,7 +428,7 @@ impl<C: Core> Elab<C> {
         let app_ty = self.m.infer(ctor_app)?;
         let (_, targs) = self.m.st_ref().app_args(app_ty);
         let indices: Vec<Expr> = targs[inp..].to_vec();
-        let inst_name = self.m.st().names.str(t, "_sizeOf_inst");
+        let inst_name = self.m.st().names.str_scoped(t, "_sizeOf_inst");
         let mut inst = self.m.st().cnst(inst_name, &us);
         inst = self.m.st().apps(inst, &params);
         inst = self.m.st().apps(inst, &indices);
@@ -736,7 +728,7 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(ctor_app);
         let E::Const(c, _) = self.m.st_ref().get(f) else { return err("failed to apply 'sizeOf' spec, constructor expected") };
         let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.find(c).map(|k| k.kind.clone()) else { return err("failed to apply 'sizeOf' spec, constructor expected") };
-        let lemma = self.m.st().names.str(c, "sizeOf_spec");
+        let lemma = self.m.st().names.str_scoped(c, "sizeOf_spec");
         let Some(lt) = self.m.find(lemma).map(|k| k.ty) else { return err("unknown sizeOf spec theorem") };
         let s = self.m.lctx();
         let (xs, _) = self.m.forall_telescope_reducing(lt)?;
