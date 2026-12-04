@@ -163,7 +163,7 @@ fn match_core_in<C: Core>(
     let mut result = Obj::<Array<Any>>::empty_with_capacity(8);
     let star = Obj::<lean::DiscrKey>::star();
     if let Some(node) = root_find(root, star.borrow()) {
-        let node = super::simp::trie::lazy::resolved(rt, node)?;
+        let node = super::simp::trie::lazy::resolved_any(rt, node)?;
         result = result.extend_from(node.vs());
     }
     let f = fns(rt).key_args;
@@ -174,7 +174,7 @@ fn match_core_in<C: Core>(
     let (key, extra) = (pair.fst(), pair.snd());
     if !matches!(key.view(), DiscrKeyView::Star) {
         if let Some(node) = root_find(root, key) {
-            let node = super::simp::trie::lazy::resolved(rt, node)?;
+            let node = super::simp::trie::lazy::resolved_any(rt, node)?;
             let matched = match_loop_in(rt, extra.to_owned(), node, result, m)?;
             let Some(values) = matched.borrow().ok() else {
                 return Ok(matched.rethrow());
