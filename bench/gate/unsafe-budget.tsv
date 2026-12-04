@@ -53,7 +53,7 @@ elab/src/cli.rs	15	0
 elab/src/elab/do_elab/mod.rs	2	2
 elab/src/elab/info_tree.rs	0	4
 elab/src/elab/lean_meta.rs	152	341
-elab/src/elab/lean_meta/boundary.rs	97	383
+elab/src/elab/lean_meta/boundary.rs	93	369
 elab/src/elab/lean_meta/config.rs	3	2
 elab/src/elab/lean_meta/diagnostics.rs	6	20
 elab/src/elab/lean_meta/do_handlers.rs	10	43
