@@ -639,7 +639,8 @@ impl<C: Core> Elab<C> {
         // The functionals as `_f` helper definitions (abbreviations, reducible, with their body's height).
         let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         for (pred, fa) in preds.iter().zip(&mut f_args) {
-            let f_name = self.m.st().names.str(pred.name, "_f");
+            // Lean's `declName ++ `_f`: after the name's base, before its macro scopes.
+            let f_name = self.m.st().names.str_scoped(pred.name, "_f");
             let f_value = self.m.mk_lambda(xs, *fa)?;
             let f_value = self.erase_rec_app_syntax(f_value);
             let f_type = self.m.infer(f_value)?;

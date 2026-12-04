@@ -179,8 +179,7 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Synt
     {
         return (ds.clone(), us.clone());
     }
-    // SAFETY: `to_lean` gives syntax, owned.
-    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| unsafe { Obj::from_raw(syntax::to_lean(&mut rt.host, d)).cast() }).collect();
+    let ds: Vec<Obj<lean::Syntax>> = decls.iter().map(|d| super::boundary::lean_syntax(&mut rt.host, d)).collect();
     let us: Vec<_> = uids.iter().map(|&u| syntax::lean_name_owned(&mut rt.host, u)).collect();
     let arrays = (Obj::array_of(ds.into_iter()), Obj::array_of(us.into_iter()));
     rt.host.section_vars = Some(((decls, uids), arrays.clone()));
@@ -219,7 +218,7 @@ pub(super) const RUN_NAMES: usize = 1 << 32;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) -> R<()> {
-    super::advance_macro_scope(unsafe { ctor_get(*cell_val(state), 1) })
+    super::advance_macro_scope(super::boundary::lent_cell::<lean::CoreState>(state).get_owned().borrow().next_macro_scope())
 }
 
 pub(super) fn give_macro_scope<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
@@ -244,23 +243,23 @@ pub(super) fn finish<C: Core, T>(
         EstOutView::Error(v) => {
             let error = v.field0().to_owned();
             drop(r);
-            let message = unsafe { Obj::from_raw(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64])? as O) };
-            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().str()));
+            let message = calls::io_error_to_string(rt, error)?;
+            return lean_rt::interp::trap(format!("building frame runner failed: {}", message.borrow().as_str()));
         }
     };
     drop(r);
     let out_ref = out.borrow();
-    super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
+    super::advance_macro_scope(out_ref.next_macro_scope())?;
     finish_environment(rt, env0, out_ref.env().raw(), epoch0)?;
     state::sync(rt, out_ref.mctx().raw())?;
     let levels = super::postponed::decode(rt, out_ref.postponed())?;
     rt.elab().m.replace_postponed_levels(levels);
-    super::diagnostics::collect(rt, out_ref.diagnostics().raw())?;
+    super::diagnostics::collect(rt, out_ref.diagnostics())?;
     // The info trees the run recorded, the native elaborator's where it ran the code.
     let trees = super::info::lean_trees(out_ref.info_trees().raw());
     rt.elab().push_lean_info_trees(trees);
     // The traces the run added, the command's until it ends.
-    super::traces::retain_frame_traces(rt, out_ref.traces().raw())?;
+    super::traces::retain_frame_traces(rt, out_ref.traces())?;
     let exception = match out_ref.result().view() {
         ExceptView::Ok(_) => None,
         ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
@@ -291,36 +290,30 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
-    unsafe {
-        let f = rt.host.fns.exception_info;
-        let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
-        let info = Owned(super::env::est_value(rt, r, "an exception")?);
-        let k = super::nat::<u8>(ctor_get(info.0, 0), "exception kind out of range")?;
-        let text = || str_ref(ctor_get(info.0, 1)).to_string();
-        Ok(match k {
-            // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
-            0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(ex, 0)) })?;
-                let data = super::StructuredMessage::thrown(rt, Ref::from_raw(ctor_get(ex, 1)))?;
-                Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
-            }
-            1 => Ex::Postpone,
-            2 => Ex::Stuck,
-            3 => Ex::UnsupportedSyntax,
-            4 => Ex::Abort,
-            6 => Ex::AbortTactic,
-            7 => Ex::AbortTerm,
-            _ => {
-                let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
-                let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
-                if is_scalar(opt.0) {
-                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, Ref::from_raw(ex))?.into_raw()), name: text() })
-                } else {
-                    Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
-                }
-            }
-        })
-    }
+    // SAFETY: the exception Lean code passed, borrowed for the call.
+    let ex = unsafe { Ref::from_raw(ex) };
+    let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
+    let info = super::io_value(rt, out, "an exception")?;
+    let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
+    let text = || info.borrow().snd().as_str().to_string();
+    Ok(match k {
+        // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
+        0 | 8 => {
+            let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
+            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
+        }
+        1 => Ex::Postpone,
+        2 => Ex::Stuck,
+        3 => Ex::UnsupportedSyntax,
+        4 => Ex::Abort,
+        6 => Ex::AbortTactic,
+        7 => Ex::AbortTerm,
+        _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
+            None => Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
+            Some(n) => Ex::AutoBound(syntax::native_name_ref(&mut rt.host, n)),
+        },
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Lean's approximate proposition and proof classifiers, on immutable expression spines.
 use super::*;
-use super::super::metam::{MetaArgs, MetaFn, MetaOwnedFn, With};
+use super::super::metam::{MetaArgs, MetaFn, MetaOwnedFn, With, meta_call};
+use lean_rt::calls;
 use lean_rt::typed::Erased;
 use lean_rt::view::{Array, Bool, IoResult, Prod, StRef};
 use lean_rt::views::{ConstantInfoView, LBoolView, NameView, QuickResultView};
@@ -14,61 +15,17 @@ type Io<T> = Obj<IoResult<T>>;
 const GRIND: &str = "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind";
 const INFER: &str = "_private.Lean.Meta.InferType.0.Lean.Meta";
 
+/// `getConstInfo` as `classifyResultType` specializes it, which exists only in its IR.
 pub(super) struct Functions {
-    matcher_info: Fun<(Obj, Obj<lean::Name>), Obj<Opt<lean::MatcherInfo>>>,
-    lit_to_ctor: MetaFn<ExprArg, lean::Expr>,
-    offset: MetaFn<ExprArg, Offset>,
-    whnf: MetaOwnedFn<ExprArg, lean::Expr>,
-    nat_lit: Fun<(Obj<Nat>,), Obj<lean::Expr>>,
-    nat_add: Fun<(Obj<lean::Expr>, Obj<lean::Expr>), Obj<lean::Expr>>,
-    infer_const: MetaFn<(Obj<lean::Name>, Obj<List<lean::Level>>), lean::Expr>,
-    infer_fvar: MetaFn<(Obj<lean::FVarId>,), lean::Expr>,
-    fvar_type: MetaFn<(Obj<lean::FVarId>,), lean::Expr>,
-    infer_mvar: MetaFn<(Obj<lean::MVarId>,), lean::Expr>,
-    arrow_proof: MetaFn<(Obj<lean::Expr>, Ref<'static, Nat>), lean::LBool>,
-    arrow_prop: Arrow,
-    prop_quick: MetaFn<ExprArg, lean::LBool>,
-    proof_quick: MetaFn<ExprArg, lean::LBool>,
-    infer_type: MetaOwnedFn<ExprArg, lean::Expr>,
-    whnf_d: MetaFn<ExprArg, lean::Expr>,
-    is_prop: MetaFn<ExprArg, Bool>,
-    is_decidable: MetaFn<ExprArg, Opt<lean::Expr>>,
     const_info: MetaFn<(Obj<lean::Name>,), lean::ConstantInfo>,
-    const_type: Fun<(Ref<'static, lean::ConstantInfo>, Obj<List<lean::Level>>), Obj<lean::Expr>>,
 }
 
 impl Functions {
     pub(super) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Self {
-        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<C>>, name: &str) -> Fun<A, T> {
-            let id = super::super::fun(rt, name);
-            rt.typed_fn(id)
-        }
-        Self {
-            matcher_info: typed(rt, "Lean.Meta.getMatcherInfoCore?"),
-            lit_to_ctor: typed(rt, "Lean.Meta.litToCtor"),
-            offset: typed(rt, "Lean.Meta.isOffset?"),
-            whnf: typed(rt, "Lean.Meta.whnf"),
-            nat_lit: typed(rt, "Lean.mkNatLit"),
-            nat_add: typed(rt, "Lean.mkNatAdd"),
-            infer_const: typed(rt, &format!("{INFER}.inferConstType")),
-            infer_fvar: typed(rt, &format!("{INFER}.inferFVarType")),
-            fvar_type: typed(rt, "Lean.FVarId.getType"),
-            infer_mvar: typed(rt, &format!("{INFER}.inferMVarType")),
-            arrow_proof: typed(rt, &format!("{INFER}.isArrowProposition")),
-            arrow_prop: typed(rt, &format!("{INFER}.isArrowProp")),
-            prop_quick: typed(rt, "Lean.Meta.isPropQuick"),
-            proof_quick: typed(rt, "Lean.Meta.isProofQuick"),
-            infer_type: typed(rt, "Lean.Meta.inferType"),
-            whnf_d: typed(rt, "Lean.Meta.whnfD"),
-            is_prop: typed(rt, "Lean.Meta.isProp"),
-            is_decidable: typed(rt, &format!("{GRIND}.isDecidable")),
-            const_info: typed(rt, &format!("Lean.getConstInfo._at_.{GRIND}.classifyResultType.spec_0")),
-            const_type: typed(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"),
-        }
+        let id = super::super::fun(rt, &format!("Lean.getConstInfo._at_.{GRIND}.classifyResultType.spec_0"));
+        Self { const_info: rt.typed_fn(id) }
     }
 }
-
-fn helpers<C: Core>(rt: &Rt<H<C>>) -> &Functions { &fns(rt).classify }
 
 fn name_parts(name: Ref<lean::Name>) -> Option<(Option<&[u8]>, &[u8])> {
     let NameView::Str(leaf) = name.view() else { return None };
@@ -139,8 +96,7 @@ fn matcher<C: Core>(rt: &mut Rt<H<C>>, env: Obj, e: E) -> R<Option<Obj<Opt<lean:
     let (ExprView::Const(head), count) = head_arity::<C, false>(rt, e)? else { return Ok(None) };
     let name = head.decl_name(rt)?;
     if !matcher_name(name) { return Ok(None); }
-    let f = helpers(rt).matcher_info;
-    let result = rt.call_fn(f, (env, name.to_owned()))?;
+    let result = calls::get_matcher_info_core(rt, env, name.to_owned())?;
     let Some(info) = result.borrow().get() else { return Ok(None) };
     let enough = info.num_params().small().zip(info.num_discrs().small()).is_some_and(|(params, discrs)| {
         count.checked_sub(params).and_then(|n| n.checked_sub(1))
@@ -182,10 +138,8 @@ impl CtorResult for CtorApp {
     fn successor<C: Core>(rt: &mut Rt<H<C>>, base: E, k: Ref<Nat>, ctor: Obj<lean::ConstructorVal>) -> R<Obj<Self>> {
         let arg = if k.small() == Some(1) { base.to_owned() } else {
             let prev = match k.small() { Some(k) => Obj::small(k - 1), None => Obj::of_big(k.big() - 1) };
-            let literal = helpers(rt).nat_lit;
-            let add = helpers(rt).nat_add;
-            let prev = rt.call_fn(literal, (prev,))?;
-            rt.call_fn(add, (base.to_owned(), prev))?
+            let prev = calls::mk_nat_lit(rt, prev)?;
+            calls::mk_nat_add(rt, base.to_owned(), prev)?
         };
         Ok(Obj::pair(ctor, Obj::array_of(std::iter::once(arg))))
     }
@@ -197,30 +151,27 @@ fn constructor_result<C: Core, T: CtorResult>(rt: &mut Rt<H<C>>, e: E, state: Re
 }
 
 fn constructor_prime<C: Core, T: CtorResult>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Opt<T>>> {
-    let f = helpers(rt).offset;
-    let offset = rt.call_fn(f, (e.clone(),).meta(ctx))?;
+    let offset = meta_call!(rt, calls::is_offset, ctx, e.clone())?;
     let Some(offset_value) = offset.borrow().ok() else { return Ok(offset.rethrow()); };
     if let Some(offset) = offset_value.get() {
         let k = offset.snd();
         if k.small() == Some(0) { return Ok(io_ok(Obj::none())); }
-        let f = helpers(rt).const_info;
+        let f = fns(rt).classify.const_info;
         let info = rt.call_fn(f, (Obj::<lean::Name>::of_str("Nat.succ"),).meta(ctx))?;
         let Some(info_value) = info.borrow().ok() else { return Ok(info.rethrow()); };
         let ConstantInfoView::CtorInfo(info) = info_value.view() else { return Ok(io_ok(Obj::none())); };
         return Ok(io_ok(Obj::some(T::successor(rt, offset.fst(), k, info.val().to_owned())?)));
     }
     drop(offset);
-    let f = helpers(rt).lit_to_ctor;
-    let converted = rt.call_fn(f, (e.clone(),).meta(ctx))?;
+    let converted = meta_call!(rt, calls::lit_to_ctor, ctx, e.clone())?;
     let Some(value) = converted.borrow().ok() else { return Ok(converted.rethrow()); };
     if let Some((ctor, n)) = constructor(rt, value, ctx.core_state)? {
         return Ok(io_ok(Obj::some(T::applied(rt, value, ctor, n)?)));
     }
     drop(converted);
-    let whnf = helpers(rt).whnf;
-    let normalized = rt.call_fn(whnf, (e,).meta_owned(ctx))?;
+    let normalized = meta_call!(owned rt, calls::whnf, ctx, e)?;
     let Some(value) = normalized.borrow().ok() else { return Ok(io_ok(Obj::none())); };
-    let converted = rt.call_fn(f, (value.to_owned(),).meta(ctx))?;
+    let converted = meta_call!(rt, calls::lit_to_ctor, ctx, value.to_owned())?;
     let Some(value) = converted.borrow().ok() else { return Ok(converted.rethrow()); };
     constructor_result(rt, value, ctx.core_state)
 }
@@ -230,29 +181,24 @@ fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, atom: ExprView, n: usize,
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?.to_owned();
             let levels = v.us(rt)?.to_owned();
-            let f = helpers(rt).infer_const;
-            rt.call_fn(f, (name, levels).meta(ctx))?
+            meta_call!(rt, calls::infer_const_type, ctx, name, levels)?
         }
         ExprView::Fvar(v) => {
             let id = v.fvar_id(rt)?.to_owned();
-            let f = helpers(rt).infer_fvar;
-            rt.call_fn(f, (id,).meta(ctx))?
+            meta_call!(rt, calls::infer_fvar_type, ctx, id)?
         }
         ExprView::Mvar(v) => {
             let id = v.mvar_id(rt)?.to_owned();
-            let f = helpers(rt).infer_mvar;
-            rt.call_fn(f, (id,).meta(ctx))?
+            meta_call!(rt, calls::infer_mvar_type, ctx, id)?
         }
         _ => unreachable!("an atomic expression"),
     };
     let Some(ty_value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
     let n = Obj::small(n);
     if PROOF {
-        let f = helpers(rt).arrow_proof;
-        rt.call_fn(f, (ty_value.to_owned(), n.borrow()).meta(ctx))
+        meta_call!(rt, calls::is_arrow_proposition, ctx, ty_value.to_owned(), n.borrow())
     } else {
-        let f = helpers(rt).arrow_prop;
-        rt.call_fn(f, (ty_value.to_owned(), n).meta(ctx))
+        meta_call!(rt, calls::is_arrow_prop, ctx, ty_value.to_owned(), n)
     }
 }
 
@@ -386,9 +332,8 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>
                 return Ok(io_ok(check_prop(rt, binders[i])?));
             }
             _ if arity == 0 => {
-                let f = helpers(rt).prop_quick;
                 let e = if cursor.same(e.borrow()) { e } else { cursor.to_owned() };
-                return rt.call_fn(f, (e,).meta(ctx));
+                return meta_call!(rt, calls::is_prop_quick, ctx, e);
             }
             _ => return Ok(io_ok(Obj::<LBool>::undef())),
         }
@@ -396,41 +341,36 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>
 }
 
 fn is_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Bool>> {
-    let f = helpers(rt).prop_quick;
-    let quick = rt.call_fn(f, (e.clone(),).meta(ctx))?;
+    let quick = meta_call!(rt, calls::is_prop_quick, ctx, e.clone())?;
     let Some(answer) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     match answer.view() {
         LBoolView::False => return Ok(io_ok(Obj::bool_of(false))),
         LBoolView::True => return Ok(io_ok(Obj::bool_of(true))),
         LBoolView::Undef => {}
     }
-    let f = helpers(rt).infer_type;
-    let ty = rt.call_fn(f, (e,).meta_owned(ctx))?;
+    let ty = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
-    let f = helpers(rt).whnf_d;
-    let normalized = rt.call_fn(f, (value.to_owned(),).meta(ctx))?;
+    let normalized = meta_call!(rt, calls::whnf_d, ctx, value.to_owned())?;
     let Some(value) = normalized.borrow().ok() else { return Ok(normalized.rethrow()); };
     if !matches!(value.view(rt)?, ExprView::Sort(_)) { return Ok(io_ok(Obj::bool_of(false))); }
-    let f = helpers(rt).arrow_prop;
-    let answer = rt.call_fn(f, (value.to_owned(), Obj::small(0)).meta(ctx))?;
+    let answer = meta_call!(rt, calls::is_arrow_prop, ctx, value.to_owned(), Obj::small(0))?;
     let Some(value) = answer.borrow().ok() else { return Ok(answer.rethrow()); };
     Ok(io_ok(Obj::bool_of(matches!(value.view(), LBoolView::True))))
 }
 
 fn is_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Bool>> {
-    let f = helpers(rt).proof_quick;
-    let quick = rt.call_fn(f, (e.clone(),).meta(ctx))?;
+    let quick = meta_call!(rt, calls::is_proof_quick, ctx, e.clone())?;
     let Some(answer) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     match answer.view() {
         LBoolView::False => return Ok(io_ok(Obj::bool_of(false))),
         LBoolView::True => return Ok(io_ok(Obj::bool_of(true))),
         LBoolView::Undef => {}
     }
-    let f = helpers(rt).infer_type;
-    let ty = rt.call_fn(f, (e,).meta_owned(ctx))?;
+    let ty = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(value) = ty.borrow().ok() else { return Ok(ty.rethrow()); };
-    let f = helpers(rt).is_prop;
-    rt.call_fn(f, (value.to_owned(),).meta(ctx))
+    let prop = meta_call!(rt, calls::is_prop, ctx, value.to_owned())?;
+    let Some(answer) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
+    Ok(io_ok(Obj::bool_of(answer.obj_tag() != 0)))
 }
 
 fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: E, ctx: MetaArgs<'_>) -> R<Io<lean::QuickResult>> {
@@ -439,8 +379,7 @@ fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: E, ctx: MetaArgs<'_>) -> R<Io<lea
     if let ExprView::Const(head) = head && root_name(head.decl_name(rt)?, b"Decidable") {
         return Ok(io_ok(Obj::<QuickResult>::decidable()));
     }
-    let f = helpers(rt).prop_quick;
-    let prop = rt.call_fn(f, (ty.to_owned(),).meta(ctx))?;
+    let prop = meta_call!(rt, calls::is_prop_quick, ctx, ty.to_owned())?;
     let Some(value) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
     match value.view() {
         LBoolView::True => return Ok(io_ok(Obj::<QuickResult>::proof())),
@@ -450,7 +389,7 @@ fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: E, ctx: MetaArgs<'_>) -> R<Io<lea
     if matches!(ty.view(rt)?, ExprView::Sort(_) | ExprView::ForallE(_)) { return Ok(io_ok(Obj::<QuickResult>::no())); }
     let ExprView::Const(head) = head else { return Ok(io_ok(Obj::<QuickResult>::undef())); };
     let name = head.decl_name(rt)?.to_owned();
-    let f = helpers(rt).const_info;
+    let f = fns(rt).classify.const_info;
     let info = rt.call_fn(f, (name,).meta(ctx))?;
     let Some(value) = info.borrow().ok() else { return Ok(info.rethrow()); };
     Ok(io_ok(if matches!(value.view(), ConstantInfoView::InductInfo(_)) { Obj::<QuickResult>::no() } else { Obj::<QuickResult>::undef() }))
@@ -472,16 +411,14 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, mut e: E, ctx: MetaArgs<'_>) -> R<Io<
                     ExprView::Const(v) => {
                         let name = v.decl_name(rt)?.to_owned();
                         let levels = v.us(rt)?.to_owned();
-                        let f = helpers(rt).const_info;
+                        let f = fns(rt).classify.const_info;
                         let info = rt.call_fn(f, (name,).meta(ctx))?;
                         let Some(value) = info.borrow().ok() else { return Ok(info.rethrow()); };
-                        let f = helpers(rt).const_type;
-                        io_ok(rt.call_fn(f, (value, levels))?)
+                        io_ok(calls::instantiate_type_level_params(rt, value, levels)?)
                     }
                     ExprView::Fvar(v) => {
                         let name = v.fvar_id(rt)?.to_owned();
-                        let f = helpers(rt).fvar_type;
-                        rt.call_fn(f, (name,).meta(ctx))?
+                        meta_call!(rt, calls::fvar_get_type, ctx, name)?
                     }
                     _ => return Ok(io_ok(Obj::<QuickResult>::undef())),
                 };
@@ -515,16 +452,13 @@ fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>
     let Some(value) = quick.borrow().ok() else { return Ok(quick.rethrow()); };
     let kind = value.view();
     if matches!(kind, QuickResultView::No) { return Ok(io_ok(Obj::<Result>::no())); }
-    let f = helpers(rt).infer_type;
-    let typed = rt.call_fn(f, (e,).meta_owned(ctx))?;
+    let typed = meta_call!(owned rt, calls::infer_type, ctx, e)?;
     let Some(ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
     if matches!(kind, QuickResultView::Proof) { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
-    let f = helpers(rt).is_prop;
-    let prop = rt.call_fn(f, (ty.to_owned(),).meta(ctx))?;
+    let prop = meta_call!(rt, calls::is_prop, ctx, ty.to_owned())?;
     let Some(value) = prop.borrow().ok() else { return Ok(prop.rethrow()); };
-    if value.get() { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
-    let f = helpers(rt).is_decidable;
-    let decidable = rt.call_fn(f, (ty.to_owned(),).meta(ctx))?;
+    if value.obj_tag() != 0 { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
+    let decidable = meta_call!(rt, calls::grind_is_decidable, ctx, ty.to_owned())?;
     let Some(value) = decidable.borrow().ok() else { return Ok(decidable.rethrow()); };
     Ok(io_ok(value.get().map_or_else(Obj::<Result>::no, |p| Obj::<Result>::decidable(p.to_owned()))))
 }
@@ -550,8 +484,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     fn constructor_app[C: Core](rt: H<C>, e: Obj<lean::Expr>, mctx: Ref<lean::MetaContext>, ms: Ref<StRef<lean::MetaState>>, cctx: Ref<lean::CoreContext>, cs: Ref<StRef<lean::CoreState>>, w: Erased) -> Io<Opt<CtorApp>> {
-        let f = helpers(rt).lit_to_ctor;
-        let converted = rt.call_fn(f, (e, mctx, ms, cctx, cs, w))?;
+        let converted = calls::lit_to_ctor(rt, e, mctx, ms, cctx, cs, w)?;
         let Some(value) = converted.borrow().ok() else { return Ok(converted.rethrow()); };
         constructor_result(rt, value, cs)
     }
@@ -873,7 +806,7 @@ mod tests {
                 }
             };
 
-            let is_prop = helpers(rt).is_prop;
+            let is_prop: MetaFn<ExprArg, Bool> = f(rt, "Lean.Meta.isProp");
             let is_proof: MetaFn<ExprArg, Bool> = f(rt, "Lean.Meta.isProof");
             let proof: MetaFn<ExprArg, lean::ProofOrDecidableResult> = f(rt, &format!("{GRIND}.isProofOrDecidable"));
             let mut mark_terms = Vec::new();
@@ -901,7 +834,8 @@ mod tests {
                 let left = rt.new_ref(super::super::sharing::pointer_empty());
                 let right = rt.new_ref(super::super::sharing::pointer_empty());
                 let z = || Ref::scalar(0);
-                let args = |cache| (e.clone(), cache, z(), z(), z(), z(), z(), ctx.ctx, ctx.state, ctx.core_ctx, ctx.core_state, Erased);
+                let (grind_state, sym_state) = (rt.new_ref(Obj::scalar(0)), rt.new_ref(Obj::scalar(0)));
+                let args = |cache| (e.clone(), cache, z(), z(), grind_state.borrow(), z(), sym_state.borrow(), ctx.ctx, ctx.state, ctx.core_ctx, ctx.core_state, Erased);
                 let expected = super::super::testing::lean(rt, mark, &[], args(left.borrow())).unwrap();
                 let actual = rt.call_fn(mark, args(right.borrow())).unwrap();
                 assert!(eq(rt, expected.borrow().ok().unwrap(), actual.borrow().ok().unwrap(), true).unwrap());
@@ -917,12 +851,12 @@ mod tests {
                 assert!(actual.borrow().ok().unwrap().same(again.borrow().ok().unwrap()));
             }
 
-            let prop_quick = helpers(rt).prop_quick;
-            let proof_quick = helpers(rt).proof_quick;
+            let prop_quick: MetaFn<ExprArg, lean::LBool> = f(rt, "Lean.Meta.isPropQuick");
+            let proof_quick: MetaFn<ExprArg, lean::LBool> = f(rt, "Lean.Meta.isProofQuick");
             let prop_app: Arrow = f(rt, &format!("{INFER}.isPropQuickApp"));
             let proof_app: Arrow = f(rt, &format!("{INFER}.isProofQuickApp"));
-            let arrow_prop = helpers(rt).arrow_prop;
-            let arrow_proof = helpers(rt).arrow_proof;
+            let arrow_prop: Arrow = f(rt, &format!("{INFER}.isArrowProp"));
+            let arrow_proof: MetaFn<(Obj<lean::Expr>, Ref<'static, Nat>), lean::LBool> = f(rt, &format!("{INFER}.isArrowProposition"));
             let grind_quick: MetaFn<ExprArg, lean::QuickResult> = f(rt, &format!("{GRIND}.isProofOrDecidableQuick"));
             let ids = [prop_quick.id(), proof_quick.id(), prop_app.id(), proof_app.id(), arrow_prop.id(), arrow_proof.id(), grind_quick.id()];
             let arities = [Obj::small(0), Obj::small(1), Obj::small(2), Obj::small(3), Obj::small(usize::MAX >> 1), Obj::of_big(u64::MAX.into())];
@@ -948,7 +882,7 @@ mod tests {
                 compare_success(rt, whnf, &[], (app,).meta(ctx), equal_expr);
             }
             let mut literals = Vec::new();
-            let nat_lit = helpers(rt).nat_lit;
+            let nat_lit: Fun<(Obj<Nat>,), Obj<lean::Expr>> = f(rt, "Lean.mkNatLit");
             for value in [Obj::small(0), Obj::small(1), Obj::small(19), Obj::of_big(u64::MAX.into())] {
                 literals.push(rt.call_fn(nat_lit, (value,)).unwrap());
             }
@@ -966,8 +900,8 @@ mod tests {
             for e in literals.clone() {
                 literals.push(mk_mdata(rt, Obj::list_of(std::iter::empty()), e).unwrap());
             }
-            let lit = helpers(rt).lit_to_ctor;
-            let offset = helpers(rt).offset;
+            let lit: MetaFn<ExprArg, lean::Expr> = f(rt, "Lean.Meta.litToCtor");
+            let offset: MetaFn<ExprArg, Offset> = f(rt, "Lean.Meta.isOffset?");
             let core: MetaFn<(E<'static>,), Opt<lean::ConstructorVal>> = f(rt, "Lean.Meta.isConstructorAppCore?");
             let reduced: Fun<(E<'static>, Ref<'static, StRef<lean::CoreState>>, Erased), Io<Opt<lean::ConstructorVal>>> = f(rt, "Lean.Meta.isConstructorAppCore?._redArg");
             let app: MetaFn<ExprArg, Opt<CtorApp>> = f(rt, "Lean.Meta.constructorApp?");

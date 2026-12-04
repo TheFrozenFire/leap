@@ -199,8 +199,9 @@ vm_up() {
     { say "$id: no ssh to stop the slots' previous jobs"; for fd in "${held[@]}"; do exec {fd}>&-; done; return 1; }
   for fd in "${held[@]}"; do exec {fd}>&-; done
   # A shared VM's other slots may be setting it up too. A worker's own VM (REMOTE_VM) gets the job environment only: its
-  # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host.
-  if [ -n "${REMOTE_VM:-}" ]; then
+  # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host. A pool VM named
+  # by REMOTE_VM stays the pool's, whose setup trims its disk.
+  if [ -n "${REMOTE_VM:-}" ] && ! awk -v id="$id" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv"; then
     vm_prune_synced "$id" || return 1
     vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
@@ -503,7 +504,7 @@ IDLE_STOP=$R/idle-stop.txt
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
-# running, a 5-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
+# running, a 1-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
 # stopped one in minutes, which costs less than the idle time between leases: the pool's VMs leased 55 to 87% of their
 # hours, and the CI's shards took no longer cold), 30 on the others, whose workers also work on them over ssh; and
 # after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID)

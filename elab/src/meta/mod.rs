@@ -1077,6 +1077,8 @@ pub struct Heartbeats {
     /// Every heartbeat the engine's steps charged, never reset: what a computation cost is its growth, with the new
     /// term nodes.
     work: u64,
+    /// Every new term node `heartbeats` counted, never reset.
+    nodes: u64,
 }
 
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
@@ -3298,7 +3300,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0, nodes: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,
