@@ -1014,6 +1014,57 @@ theorem unannotates_spine_head {un bin : List (Option U32)} {r r' : RawTerm} (h 
 
 #print axioms unannotates_spine_head
 
+/-- Instantiating the outer block of loose indices after an inner block of closed arguments is instantiating
+both blocks at once. -/
+theorem substBlock_substBlock_closed {xa xb : List RawTerm} (hxa : ∀ x ∈ xa, x.maxBound = 0)
+    (hxb : ∀ x ∈ xb, x.maxBound = 0) : ∀ (r : RawTerm) (d : Nat),
+    (r.substBlock xa (d + xb.length)).substBlock xb d = r.substBlock (xa ++ xb) d
+  | .bound i, d => by
+    have hcl : ∀ (x : RawTerm) (c a : Nat), x.maxBound = 0 → x.shift c a = x := fun x c a hx =>
+      RawTerm.shift_of_maxBound_le (by omega)
+    have hlen : (xa ++ xb).length = xa.length + xb.length := by simp
+    by_cases hi : i < d
+    · simp [RawTerm.substBlock, hi, show i < d + xb.length by omega]
+    · by_cases hib : i < d + xb.length
+      · -- an inner index: replaced by `xb`
+        have hr : i - d < xb.length := by omega
+        have hr' : i - d < (xa ++ xb).length := by simp; omega
+        simp only [RawTerm.substBlock, hib, ↓reduceIte, hi, hr, ↓reduceDIte, hr']
+        rw [List.getElem_append_right (by simp only [List.length_append]; omega)]
+        have hk : (xa ++ xb).length - 1 - (i - d) - xa.length = xb.length - 1 - (i - d) := by omega
+        simp only [hk]
+      · by_cases hra : i - (d + xb.length) < xa.length
+        · have hx := hxa _ (List.getElem_mem (show xa.length - 1 - (i - (d + xb.length)) < xa.length by omega))
+          have hr' : i - d < (xa ++ xb).length := by simp; omega
+          simp only [RawTerm.substBlock, hib, ↓reduceIte, hra, ↓reduceDIte, hcl _ 0 (d + xb.length) hx, hi, hr']
+          rw [RawTerm.substBlock_of_maxBound_le (by omega), List.getElem_append_left (by simp only [List.length_append]; omega),
+            hcl _ 0 d (hxa _ (List.getElem_mem _))]
+          congr 1
+          omega
+        · simp only [RawTerm.substBlock, hib, ↓reduceIte, hra, ↓reduceDIte, List.length_append]
+          split_ifs
+          all_goals first | omega | (congr 1; omega)
+  | .free _, _ | .sort _, _ | .const _ _, _ | .natLit _, _ | .strLit _, _ => rfl
+  | .app f a, d => by
+    simp only [RawTerm.substBlock, substBlock_substBlock_closed hxa hxb f d, substBlock_substBlock_closed hxa hxb a d]
+  | .lam t b, d => by
+    have := substBlock_substBlock_closed hxa hxb b (d + 1)
+    rw [show d + 1 + xb.length = d + xb.length + 1 by omega] at this
+    simp only [RawTerm.substBlock, substBlock_substBlock_closed hxa hxb t d, this]
+  | .pi t b, d => by
+    have := substBlock_substBlock_closed hxa hxb b (d + 1)
+    rw [show d + 1 + xb.length = d + xb.length + 1 by omega] at this
+    simp only [RawTerm.substBlock, substBlock_substBlock_closed hxa hxb t d, this]
+  | .letE t v b, d => by
+    have := substBlock_substBlock_closed hxa hxb b (d + 1)
+    rw [show d + 1 + xb.length = d + xb.length + 1 by omega] at this
+    simp only [RawTerm.substBlock, substBlock_substBlock_closed hxa hxb t d, substBlock_substBlock_closed hxa hxb v d,
+      this]
+  | .proj n i s, d => by
+    simp only [RawTerm.substBlock, substBlock_substBlock_closed hxa hxb s d]
+
+#print axioms substBlock_substBlock_closed
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
