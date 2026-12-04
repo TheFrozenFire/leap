@@ -1247,11 +1247,11 @@ mod tests {
             let ty = rt.elab().m.st().persist(ty).unwrap();
             rt.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
-            let key = expr(&mut rt.host, key).into_raw();
+            let key_handle = expr(&mut rt.host, key);
+            let key = key_handle.borrow().raw();
             let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
             let reference = State(rt.call(bootstrap_child, &[bx(0) as u64]).unwrap() as O);
-            inc(key);
-            drop(lean_rt::prims::sys::swap_ref(rt, reference.0, unsafe { Obj::from_raw(key) }).unwrap());
+            drop(lean_rt::prims::sys::swap_ref(rt, reference.0, key_handle.clone().erase()).unwrap());
             // A nonpersistent child was written into a persistent reference during initialization.
             assert_ne!(unsafe { *cell_val(reference.0) }, key);
             assert_eq!(unsafe { lean_rt::obj::cell_context(reference.0) }, ESCAPED_CONTEXT);
