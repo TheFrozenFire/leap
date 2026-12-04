@@ -496,8 +496,7 @@ theorem inductive_add_export_metalean_sound
                     selfRec.names = recnames.slice ∧
                     selfRec.universes = recps.slice ∧
                     selfRec.k = kLike ∧
-                    selfRec.minors.val.length = ctors.val.length ∧
-                    RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                    RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
                       (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
                     List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
@@ -638,19 +637,14 @@ theorem inductive_add_export_metalean_sound
                         (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
                         B₁.indDecor (η.map (.step .refl)) = some dec₁ →
                         ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl)) →
-                      (∀ (s : Fin ι.nsorts) (occ : Occurrence),
-                        IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ) →
+                      IndRowsOblig B₁ dec recursive inds.val hnsorts ctors.val →
                       (∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
                         CtorRowBind B₁ dec
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                           (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
-                      (∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-                        B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s))) →
-                      (∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ) →
-                      FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val →
-                      (ctors.val ≠ [] → RecrCtorOblig B₁ dec out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
-                        i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val) →
+                      RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
+                        (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val →
                       (∀ n dRaw occ, rows n = some dRaw →
                         B₁.resolve n = some occ → L₀.B.resolve n = some occ) →
                       (∀ sp ∈ builtinSpellings, ¬ DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val) sp) →
@@ -775,9 +769,10 @@ theorem inductive_add_export_metalean_sound
     hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
     hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, ?_⟩
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hCerts, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45
+    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hCerts, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hCerts, hDeclOut, hkEq, hbt, hbf, ?_⟩
+    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hCerts, hDeclOut, hkEq, hbt, hbf, ?_⟩
+  have hMinLen := hCerts.minLen
   obtain ⟨dsSup, dsMeta, hSup, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxN4Out, hxL4Out, hnmOut, hckOut, hstOut,
     hEOut, hcert, hrulesAv, hav, hdcOut, hmkOut, hxN4, hxL4, hxN54, hxL54, hfresh, hDeclRec, hDNj, hdF, hclOut, hxNm4', hfr4, hVMV,
     hLitR⟩ := hClosed
@@ -795,8 +790,7 @@ theorem inductive_add_export_metalean_sound
       (h4.trans ((reserved_recursor_names_outer_eq hres').trans ((check_block_literals_outer_eq hlit').trans h7)))))
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch
     hSingleSub hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome
-    hDecOnlyProp hext hdecInj hIndRowBind hCtorRowBind hRecrCoord hIndResolve hFormerLit hRecCtorOblig hOldResolve hBuiltin
-    hResolveSafe hResolvesFoot
+    hDecOnlyProp hext hdecInj hIndRows hCtorRowBind hRecrRows hOldResolve hBuiltin hResolveSafe hResolvesFoot
     hSpellings hKnown hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
   -- the generated block: the logical step of the block with generated recursors
   have hi0m : i0 ∈ inds.val := List.mem_of_getElem? hi0
@@ -821,7 +815,7 @@ theorem inductive_add_export_metalean_sound
   have hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row) :=
     fun n row hr => hX1.decl n (declInfo row) (by rw [staticWorld_decl_eq_rows hE2, hr]; rfl)
   obtain ⟨hGS, hWF, hSS, hE₁, hL₁, st, hst⟩ := inductive_generate_inner_to_metalean_rows hEI hi0 hIndUnif0 hCtorUnif0
-    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hlv1 hClean1 hNoFree1 hgI1 hds1 hilsLen hcerts3 hinv3 hX3 hΔ3p (hΔ3u.trans hi0Safe) hrun1 hE_ck1 hlvls1
+    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hlv1 hClean1 hNoFree1 hgI1 hds1 hilsLen hCtorsFilt hcerts3 hinv3 hX3 hΔ3p (hΔ3u.trans hi0Safe) hrun1 hE_ck1 hlvls1
     (hNodup.sublist ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _))) hlw3 hlw5
     hxN13 hxL13 hxL35 hxN1Out hxL1Out hxN3Out hxL3Out hb5 hsu hMinLen hDeclOut (hCerts.mono hxN4Out hxL4Out) hkEq
     hbt hbf hMetaRows hxNOut hxLOut
@@ -841,8 +835,7 @@ theorem inductive_add_export_metalean_sound
     hL₀ hL₀nd hL₀src hnd0 hSubW1 hkm1 hL_ck1 hBlockFoot hRowW1
     I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
-    hIndRowBind hCtorRowBind hRecrCoord hIndResolve hFormerLit hRecCtorOblig hOldResolve hResolveSafe hResolvesFoot
-    hSpellings hKnown
+    hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot hSpellings hKnown
     hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
   -- the omitted recursors are fresh recursor names
   have hom : ∀ c ∈ omittedNames decls.val recs.val, c ∈ recnames.val := fun c hc => by

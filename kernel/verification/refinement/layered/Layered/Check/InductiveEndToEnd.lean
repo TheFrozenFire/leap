@@ -69,10 +69,11 @@ through `Layered.Check.InductiveBridge`, `Layered.Check.Stage1Bridge`, and
      `I : Inductive L₀.ζ ι` together with `WorldAgreesC` at `ck1`, `hFormerMatch` matching `I` to the
      Phase-1 telescopes, the freshness of the block's names (`BlockNamesFresh`), the source of the
      constructors' typing (`KnownSlotPath`: Phase 2, or `BlockDirectWF` for the blocks whose family names
-     fill a `Known` slot), `CtorsOrdMatch` binding the constructors to Phase 2, `IndRowBind`, `CtorRowBind`,
-     the recursor rows' binding-table coordinates, `FormersLiteral` (every family former's type is a literal Π
-     chain over the parameters and indices), `RecrCtorOblig` for blocks with constructors, `hSingleSub`, and
-     `BindingTable` extension/support side conditions. The recursor rows are read from the recursor declarations'
+     fill a `Known` slot), `CtorsOrdMatch` binding the constructors to Phase 2, `IndRowsOblig` (the families'
+     coordinates, and `IndRowBind` for blocks with constructors), `CtorRowBind`, `RecrRowsOblig` (the recursors'
+     coordinates, `FormersLiteral`: every family former's type is a literal Π chain over the parameters and indices,
+     and `RecrCtorOblig` for blocks with constructors), `hSingleSub`, and `BindingTable` extension/support side
+     conditions. The recursor rows are read from the recursor declarations'
      certificates (`RecDeclCerts`); a recursive constructor field must have an empty argument telescope.
 -/
 
@@ -1770,9 +1771,10 @@ theorem storeInv_of_meta_replace
 
 /-- The recursor declarations' certificates a block's recursor rows are read from: the parameter walk of the first
 former, each family's motive certificate and its `InfoIn` locals, the order of all the opened locals, the minor premise
-locals among them, the gadgets' invariant over the block's rows, the output arenas `NOut`/`LOut` the checker's arenas
-embed into, and the cells of the levels and of `Zero` there. -/
-def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck7 ck8 : check.Checker)
+locals among them, the number of minor premises, the gadgets' invariant over the block's rows, the output arenas
+`NOut`/`LOut` the checkers' arenas embed into, and the cells of the levels and of `Zero` there. -/
+def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck5 ck7 ck8 : check.Checker)
+    (selfRec : inductive.Recursors)
     (NOut : verified_arena.Arena expr_ast.Node) (LOut : verified_arena.Arena level_ast.Univ) (Δ : Ctx)
     (inds : List inductive.Ind) (ctors : List inductive.Ctor) (i0 : inductive.Ind) (levels : Slice U32) (elim : U32)
     (Pv Mv Miv : List (U32 × RawTerm)) (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
@@ -1789,25 +1791,46 @@ def RecDeclCerts (rows : U32 → Option env.Decl) (ds : List env.Decl) (ck7 ck8 
     (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
       (fun a b => a.1.val < b.1.val) ∧
     Miv.Sublist opens.flatten ∧ Miv.length = ctors.length ∧ Rs.length = ctors.length ∧
+    selfRec.minors.val.length = ctors.length ∧
     GadgetsInv ck8.en.t (ctors.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
         Function.update r c.d.name (some (ctorRow i0.params c)))
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
       ck8.gadgets ∧
+    ArenaExtends ck5.en.t.scope.nodes NOut ∧ ArenaExtends ck5.en.t.u.levels LOut ∧
     ArenaExtends ck8.en.t.scope.nodes NOut ∧ ArenaExtends ck8.en.t.u.levels LOut ∧
     ArenaExtends ck7.en.t.u.levels LOut ∧ arenaCell LOut 0 = some .Zero ∧
     List.Forall₂ (fun l p => arenaCell LOut l.val = some (.Param p)) levels.val i0.d.params.val
 
-theorem RecDeclCerts.mono {rows : U32 → Option env.Decl} {ds : List env.Decl} {ck7 ck8 : check.Checker}
-    {N N' : verified_arena.Arena expr_ast.Node} {Lv Lv' : verified_arena.Arena level_ast.Univ} {Δ : Ctx}
-    {inds : List inductive.Ind} {ctors : List inductive.Ctor} {i0 : inductive.Ind} {levels : Slice U32} {elim : U32}
-    {Pv Mv Miv : List (U32 × RawTerm)} {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
-    {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))}
-    (h : RecDeclCerts rows ds ck7 ck8 N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is)
+section RecDeclCertsLemmas
+variable {rows : U32 → Option env.Decl} {ds : List env.Decl} {ck5 ck7 ck8 : check.Checker}
+  {selfRec : inductive.Recursors} {N N' : verified_arena.Arena expr_ast.Node}
+  {Lv Lv' : verified_arena.Arena level_ast.Univ} {Δ : Ctx} {inds : List inductive.Ind} {ctors : List inductive.Ctor}
+  {i0 : inductive.Ind} {levels : Slice U32} {elim : U32} {Pv Mv Miv : List (U32 × RawTerm)}
+  {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
+  {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))}
+
+theorem RecDeclCerts.mono
+    (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is)
     (hN : ArenaExtends N N') (hL : ArenaExtends Lv Lv') :
-    RecDeclCerts rows ds ck7 ck8 N' Lv' Δ inds ctors i0 levels elim Pv Mv Miv Rs Is := by
-  obtain ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, hxN, hxL, hx7, hz, hc⟩ := h
-  exact ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, hxN.trans hN, hxL.trans hL,
-    hx7.trans hL, hL _ _ hz, hc.imp fun _ _ h => hL _ _ h⟩
+    RecDeclCerts rows ds ck5 ck7 ck8 selfRec N' Lv' Δ inds ctors i0 levels elim Pv Mv Miv Rs Is := by
+  obtain ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hxN5, hxL5, hxN, hxL, hx7,
+    hz, hc⟩ := h
+  exact ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, hxN5.trans hN,
+    hxL5.trans hL, hxN.trans hN, hxL.trans hL, hx7.trans hL, hL _ _ hz, hc.imp fun _ _ h => hL _ _ h⟩
+
+theorem RecDeclCerts.minLen
+    (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is) :
+    selfRec.minors.val.length = ctors.length := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h, -⟩ := h
+  exact h
+
+theorem RecDeclCerts.ck5Out
+    (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is) :
+    ArenaExtends ck5.en.t.scope.nodes N ∧ ArenaExtends ck5.en.t.u.levels Lv := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hxN5, hxL5, -⟩ := h
+  exact ⟨hxN5, hxL5⟩
+
+end RecDeclCertsLemmas
 
 /-- **Generation from the block front (`check_block_front` → `generate_inner` → `recursor_declarations_ok`):**
 from the facts `check_block_front` gives about a safe block's run, with generated recursors or not, the
@@ -1995,8 +2018,7 @@ theorem inductive_generate_inner_of_front
                 selfRec.names = recnames.slice ∧
                 selfRec.universes = recps.slice ∧
                 selfRec.k = kLike ∧
-                selfRec.minors.val.length = ctors.val.length ∧
-                RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
                   (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
                 List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                   (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
@@ -2195,9 +2217,9 @@ theorem inductive_generate_inner_of_front
     rw [hrow.1, hri.1]
     exact List.mem_map_of_mem (List.of_mem_zip hx).1
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Is.map (·.2.2), Miv, Rs, Is,
-    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu', hsk, hMinLen, ?_, hDeclOut', hkEq, hbt, hbf, ?_⟩
+    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu', hsk, ?_, hDeclOut', hkEq, hbt, hbf, ?_⟩
   · subst i0R
-    obtain ⟨-, hlw4, -, -, -, -, -, hxL54, hxN84, hxL84, hxL78, -⟩ := hOut4
+    obtain ⟨-, hlw4, -, -, -, -, hxN54, hxL54, hxN84, hxL84, hxL78, -⟩ := hOut4
     obtain ⟨e08, hPeel8⟩ := hPeel
     have hm : Miv.length = ctors.val.length := hMivLen
     have h1 : crs.length = (ms.zip (cas.zip opens)).length := hMinC.length_eq
@@ -2207,7 +2229,8 @@ theorem inductive_generate_inner_of_front
     have h5 : ctors.val.length = shapes.val.length := hlen7
     simp only [List.length_zip] at h1 h2 h4
     refine ⟨_, infos, e08, selfRec.params.val, opens, hPeel8, hPvLen, hVarP, hMC, hII, rfl, hqsM ▸ hpw,
-      miv_sublist_opens hMivVar hMinC (by simp only [List.length_zip]; omega), hm, by omega, hgI8, hxN84, hxL84,
+      miv_sublist_opens hMivVar hMinC (by simp only [List.length_zip]; omega), hm, by omega, hMinLen, hgI8, hxN54,
+      hxL54, hxN84, hxL84,
       hxL78.trans hxL84, hlw4.zeroAt0, ?_⟩
     rw [vec_deref_val]
     exact hlvC1.imp fun _ _ h => (((hxL13.trans hxL35).trans hxL54) _ _ h)
@@ -2397,8 +2420,7 @@ theorem inductive_add_typed_generate_inner
                 selfRec.names = recnames.slice ∧
                 selfRec.universes = recps.slice ∧
                 selfRec.k = kLike ∧
-                selfRec.minors.val.length = ctors.val.length ∧
-                RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
                   (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
                 List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                   (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
@@ -2426,9 +2448,8 @@ theorem inductive_add_typed_generate_inner
                     ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
                     ArenaExtends input.t.u.levels out.t.u.levels ∧
                     ArenaExtends input.env.names out.env.names ∧
-                    ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧
-                    ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
-                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
+                    ArenaExtends out4.t.u.levels out.t.u.levels ∧
                     out.checks = out4.checks ∧
                     (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
@@ -2477,9 +2498,8 @@ theorem inductive_add_typed_generate_inner
                     ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
                     ArenaExtends input.t.u.levels out.t.u.levels ∧
                     ArenaExtends input.env.names out.env.names ∧
-                    ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧
-                    ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
-                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
+                    ArenaExtends out4.t.u.levels out.t.u.levels ∧
                     out.checks = out4.checks ∧
                     (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
@@ -2518,7 +2538,7 @@ theorem inductive_add_typed_generate_inner
         have ho5 : input5.dep_graph.owner = input.dep_graph.owner := by rw [hinp5]; exact hd4.2.2.2
         exact ⟨hdcO, hrO.trans hr5, fun h0 => (congrArg parse.DepGraph.owner (hgO (hr5.trans h0))).trans ho5⟩
       exact ⟨dsMeta, hDep, hnest0 ▸ hMetaRows, hokOut, hlwOut, hinstOut, hntOut hnt4, hxN4.trans hxNOut,
-        hxL4.trans hxLOut, (by rw [hnmOut]; exact hxNm4), hxN54.trans hxNOut, hxL54.trans hxLOut, hxNOut, hxLOut, hckOut, hstOut,
+        hxL4.trans hxLOut, (by rw [hnmOut]; exact hxNm4), hxNOut, hxLOut, hckOut, hstOut,
         hEOut, hRsvOut⟩)
   exact ⟨inds, ctors, header, input1, input3, recnames, nst1, i0,
     hcb, hindsB, hctorsB, hnames, hnp, hinp1, hxN1, hxL1, hi0, hcI, hcC,
@@ -2737,6 +2757,34 @@ def RecrCtorOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive
       (decls[s.val]'hsD).kind = .Recursor np (inds[s.val]'(hnsorts ▸ s.isLt)).indices nm nmin rules kLike
         (inds[s.val]'(hnsorts ▸ s.isLt)).d.name →
       ∀ r ∈ rules.val, PrimaryRuleIotaOblig B₁ (arenaCell nodesOut) (arenaCell levelsOut) ps hnd s dec hpsLen r
+
+/-- The family rows' binding obligations: each family name resolves to its family's coordinate, and a block with
+constructors satisfies `IndRowBind`. -/
+def IndRowsOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
+    (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₁) (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here)
+    (recursive : Bool) (inds : List inductive.Ind) (hnsorts : ι.nsorts = inds.length) (ctors : List inductive.Ctor) :
+    Prop :=
+  (∀ (s : Fin ι.nsorts) (occ : Occurrence),
+    B₁.resolve (inds[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ → B₁.coord occ = some (.ind .here s)) ∧
+  (ctors ≠ [] → ∀ (s : Fin ι.nsorts) (occ : Occurrence),
+    IndRowBind B₁ dec recursive s (inds[s.val]'(hnsorts ▸ s.isLt)) occ)
+
+/-- The recursor rows' binding obligations: each recursor name resolves to its recursor's coordinate, each family name
+resolves, the family formers are literal (`FormersLiteral` over the arena `N1`), and a block with constructors
+satisfies `RecrCtorOblig`. -/
+def RecrRowsOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι} {pre₀ : punitEnv.as ⟶ E₀.as}
+    (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step)
+    (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here)
+    (N1 nodesOut : verified_arena.Arena expr_ast.Node) (levelsOut : verified_arena.Arena level_ast.Univ)
+    (ps : List U32) (Pv Mv Miv : List (U32 × RawTerm)) (np nm nmin : Usize) (kLike : Bool)
+    (inds : List inductive.Ind) (hnsorts : ι.nsorts = inds.length) (ctors : List inductive.Ctor)
+    (decls : List env.Decl) : Prop :=
+  (∀ (s : Fin ι.nsorts) (hsD : s.val < decls.length) (occ : Occurrence),
+    B₁.resolve (decls[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s))) ∧
+  (∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ) ∧
+  FormersLiteral N1 inds np.val ∧
+  (ctors ≠ [] → RecrCtorOblig B₁ dec nodesOut levelsOut ps Pv Mv Miv np nm nmin kLike inds hnsorts decls)
 
 /-- Prop-projection motive obligation for the newly admitted inductive block `.here`
 (for `worldAgrees_extend_step_lifted`'s `hPropSplit`). -/
@@ -3323,6 +3371,8 @@ theorem inductive_generate_inner_to_metalean_rows
     (hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets)
     (hds1 : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
     (hilsLen : ils.val.length = inds.val.length)
+    (hCtorsFilt : ∀ i ∈ inds.val.take ils.val.length,
+      i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name))
     (hcerts3 : List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
       ck0.en.context = synthetic.Context.LIVE ∧
       CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
@@ -3357,7 +3407,7 @@ theorem inductive_generate_inner_to_metalean_rows
       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
       (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
       decls.val (inds.val.zipIdx 0))
-    (hCerts : RecDeclCerts rows ds ck7 ck8 out.t.scope.nodes out.t.u.levels Δ7 inds.val ctors.val i0
+    (hCerts : RecDeclCerts rows ds ck5 ck7 ck8 selfRec out.t.scope.nodes out.t.u.levels Δ7 inds.val ctors.val i0
       (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is)
     (hkEq : kLike = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧
       ∃ c, ctors.val = [c] ∧ c.fields = 0#usize)
@@ -3466,19 +3516,14 @@ theorem inductive_generate_inner_to_metalean_rows
       (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
       B₁.indDecor (η.map (.step .refl)) = some dec₁ →
       ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
-    (hIndRowBind : ∀ (s : Fin ι.nsorts) (occ : Occurrence),
-      IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ)
+    (hIndRows : IndRowsOblig B₁ dec recursive inds.val hnsorts ctors.val)
     (hCtorRowBind : ∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
       CtorRowBind B₁ dec
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
         ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
         (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
-    (hRecrCoord : ∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-      B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s)))
-    (hIndResolve : ∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ)
-    (hFormerLit : FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val)
-    (hRecCtorOblig : ctors.val ≠ [] → RecrCtorOblig B₁ dec out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
-      i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val)
+    (hRecrRows : RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
+      i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val)
     (hOldResolve : ∀ n dRaw occ, rows n = some dRaw →
       B₁.resolve n = some occ → L₀.B.resolve n = some occ)
     (hResolveSafe : ∀ n occ, B₁.resolve n = some occ →
@@ -3582,6 +3627,26 @@ theorem inductive_generate_inner_to_metalean_rows
   let L_ck1 : LogicalWorld :=
     LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
       (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false
+  obtain ⟨hIndCoord, hIndCtorOblig⟩ := hIndRows
+  obtain ⟨hRecrCoord, hIndResolve, hFormerLit, hRecCtorOblig⟩ := hRecrRows
+  have hnc0 : ctors.val = [] → ∀ s₀ : Fin ι.nsorts, ι.nctors s₀ = 0 := fun hc s₀ =>
+    fin_sum_zero_apply _ (by rw [hTotalCtors, hc]; rfl) s₀
+  -- a family row's binding facts: the family's coordinate, and without constructors nothing else
+  have hIndRowBind : ∀ (s : Fin ι.nsorts) (occ : Occurrence),
+      IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ := by
+    intro s occ
+    by_cases hc : ctors.val = []
+    · dsimp only [IndRowBind]
+      intro hres
+      have hn := hnc0 hc
+      have hcs : (inds.val[s.val]'(hnsorts ▸ s.isLt)).ctors.val = [] := by
+        rw [hCtorsFilt _ (by rw [List.take_of_length_le (by omega)]; exact List.getElem_mem _), hc]; rfl
+      refine ⟨hIndCoord s occ hres, fun c => absurd c.isLt (by have := hn s; omega),
+        ⟨by simp [hcs, hn s], fun j hj => absurd hj (by simp [hcs])⟩,
+        fun _ s' c => absurd c.isLt (by have := hn s'; omega),
+        fun _ => ⟨fun s' c => absurd c.isLt (by have := hn s'; omega),
+          fun s' c => absurd c.isLt (by have := hn s'; omega)⟩⟩
+    · exact hIndCtorOblig hc s occ
   -- The ck1 check stays inside the footprint of the settled names. `S` masks its complement and the block's
   -- family names, except those filling a `Known` slot, which every masked world keeps.
   let F : U32 → Prop := CFootprint (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, L₀.B.resolve c = some occ)
@@ -3928,8 +3993,6 @@ theorem inductive_generate_inner_to_metalean_rows
               B₁.coord occ' = some (.ind .here t) := fun t => by
             obtain ⟨occ', h⟩ := hIndResolve t
             exact ⟨occ', h, (hIndRowBind t occ' h).1⟩
-          have hnc0 : ctors.val = [] → ∀ s₀ : Fin ι.nsorts, ι.nctors s₀ = 0 := fun hc s₀ =>
-            fin_sum_zero_apply _ (by rw [hTotalCtors, hc]; rfl) s₀
           have hAt : ∀ (ps' : List U32) (hps' : ps' = recps.val) (hnd' : ps'.Nodup)
               (hpsLen' : ps'.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)),
               RecrTypeFacts (recWorld hE₁ B₁ (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps' hnd') .here
@@ -3939,7 +4002,7 @@ theorem inductive_generate_inner_to_metalean_rows
             intro ps' hps' hnd' hpsLen'
             subst hps'
             obtain ⟨T8, infos8, e08, params8, opens8, hPeel8, hPvLen, hVarP8, hMC8, hII8, hMvEq, hpw8, hMivSub,
-              hMivLenC, hRsLen, hgI8, hxN8O, hxL8O, hxL7O, hZeroO, hlvO⟩ := hCerts
+              hMivLenC, hRsLen, -, hgI8, -, -, hxN8O, hxL8O, hxL7O, hZeroO, hlvO⟩ := hCerts
             subst hMvEq
             have hinfLen : infos8.length = ι.nsorts := hMC8.length_eq.symm.trans hnsorts.symm
             have hIsLen : Is.length = ι.nsorts := hII8.length_eq.symm.trans hinfLen
@@ -4188,6 +4251,8 @@ theorem inductive_generate_inner_to_metalean
     (hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets)
     (hds1 : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
     (hilsLen : ils.val.length = inds.val.length)
+    (hCtorsFilt : ∀ i ∈ inds.val.take ils.val.length,
+      i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name))
     (hcerts3 : List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck3.en.env ∧
       ck0.en.context = synthetic.Context.LIVE ∧
       CtorCert (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
@@ -4222,7 +4287,7 @@ theorem inductive_generate_inner_to_metalean
       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
       (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
       decls.val (inds.val.zipIdx 0))
-    (hCerts : RecDeclCerts rows ds ck7 ck8 out.t.scope.nodes out.t.u.levels Δ7 inds.val ctors.val i0
+    (hCerts : RecDeclCerts rows ds ck5 ck7 ck8 selfRec out.t.scope.nodes out.t.u.levels Δ7 inds.val ctors.val i0
       (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is)
     (hkEq : kLike = true ↔ inds.val.length = 1 ∧ universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧
       ∃ c, ctors.val = [c] ∧ c.fields = 0#usize)
@@ -4327,19 +4392,14 @@ theorem inductive_generate_inner_to_metalean
       (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
       B₁.indDecor (η.map (.step .refl)) = some dec₁ →
       ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl))
-    (hIndRowBind : ∀ (s : Fin ι.nsorts) (occ : Occurrence),
-      IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ)
+    (hIndRows : IndRowsOblig B₁ dec recursive inds.val hnsorts ctors.val)
     (hCtorRowBind : ∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
       CtorRowBind B₁ dec
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
         ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
         (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ)
-    (hRecrCoord : ∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-      B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s)))
-    (hIndResolve : ∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ)
-    (hFormerLit : FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val)
-    (hRecCtorOblig : ctors.val ≠ [] → RecrCtorOblig B₁ dec out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
-      i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val)
+    (hRecrRows : RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
+      i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val)
     (hOldResolve : ∀ n dRaw occ, rows n = some dRaw →
       B₁.resolve n = some occ → L₀.B.resolve n = some occ)
     (hResolveSafe : ∀ n occ, B₁.resolve n = some occ →
@@ -4478,8 +4538,7 @@ The exported defining equations and invariants of `inds`, `ctors`, `header`, `in
    `Entry.SetSupported L₀.E (.inductive I)`, `WorldAgreesC W₁ g₁ K₁ L₁`, and a coherent,
    set-supported `DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩`, given caller-supplied
    Phase-2/4 Metalean block data (including `I`, `WorldAgreesC` at `ck1`,
-   `hFormerMatch`, `CtorsOrdMatch`, `IndRowBind`, post-telescope `CtorRowBind`,
-   the recursor rows' coordinates, `FormersLiteral`, `RecrCtorOblig`, `hSingleSub`, and
+   `hFormerMatch`, `CtorsOrdMatch`, `IndRowsOblig`, post-telescope `CtorRowBind`, `RecrRowsOblig`, `hSingleSub`, and
    `BindingTable`/builtin/projection side conditions). -/
 theorem inductive_add_typed_metalean_sound
     (hF : NativeAuthorizedFrame) (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
@@ -4657,8 +4716,7 @@ theorem inductive_add_typed_metalean_sound
                 selfRec.names = recnames.slice ∧
                 selfRec.universes = recps.slice ∧
                 selfRec.k = kLike ∧
-                selfRec.minors.val.length = ctors.val.length ∧
-                RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
                   (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
                 List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                   (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
@@ -4686,9 +4744,8 @@ theorem inductive_add_typed_metalean_sound
                     ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧
                     ArenaExtends input.t.u.levels out.t.u.levels ∧
                     ArenaExtends input.env.names out.env.names ∧
-                    ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes ∧
-                    ArenaExtends ck5.en.t.u.levels out.t.u.levels ∧
-                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+                    ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧
+                    ArenaExtends out4.t.u.levels out.t.u.levels ∧
                     out.checks = out4.checks ∧
                     (∀ W', StoreInv W' Ghost.init out.checks out.env) ∧
                     EnvOK out.t out.env synthetic.Context.LIVE rowsFinal ∧
@@ -4779,19 +4836,14 @@ theorem inductive_add_typed_metalean_sound
                         (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
                         B₁.indDecor (η.map (.step .refl)) = some dec₁ →
                         ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl)) →
-                      (∀ (s : Fin ι.nsorts) (occ : Occurrence),
-                        IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ) →
+                      IndRowsOblig B₁ dec recursive inds.val hnsorts ctors.val →
                       (∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
                         CtorRowBind B₁ dec
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                           (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
-                      (∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-                        B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s))) →
-                      (∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ) →
-                      FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val →
-                      (ctors.val ≠ [] → RecrCtorOblig B₁ dec out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
-                        i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val) →
+                      RecrRowsOblig B₁ dec ck1.en.t.scope.nodes out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv i0.params
+                        (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val →
                       (∀ n dRaw occ, rows n = some dRaw →
                         B₁.resolve n = some occ → L₀.B.resolve n = some occ) →
                       (∀ n occ, B₁.resolve n = some occ →
@@ -4927,18 +4979,21 @@ theorem inductive_add_typed_metalean_sound
     hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
     hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Ip, ht7Lv, hNamesMap, hGenProv, ?_⟩
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hCerts, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45
+    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hCerts, hDeclOut, hkEq, hbt, hbf, hClosed⟩ := hPhase45
   refine ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hMinLen, hCerts, hDeclOut, hkEq, hbt, hbf, ?_⟩
+    hinv7, hX7, hck7t, hCk7Prov, hrd, hsn, hsu, hsk, hCerts, hDeclOut, hkEq, hbt, hbf, ?_⟩
   obtain ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
-    hxN5Out, hxL5Out, hxN4Out, hxL4Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
+    hxN4Out, hxL4Out, hckOut, hstOut, hEOut, hRsvOut⟩ := hClosed
   refine ⟨dsMeta, hDep, hMetaRows, hokOut, hlwOut, hinstOut, hntOut, hxNOut, hxLOut, hxNmOut,
-    hxN5Out, hxL5Out, hxN4Out, hxL4Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
+    hxN4Out, hxL4Out, hckOut, hstOut, hEOut, hRsvOut, hKOut, ?_⟩
+  have hMinLen := hCerts.minLen
+  have hxN5Out : ArenaExtends ck5.en.t.scope.nodes out.t.scope.nodes := hCerts.ck5Out.1.trans hxN4Out
+  have hxL5Out : ArenaExtends ck5.en.t.u.levels out.t.u.levels := hCerts.ck5Out.2.trans hxL4Out
   intro g₁ g_ck1 K₁ hnd0 hkm1 hL_ck1 hBlockFoot
     ι I h0 hnsorts hnparams hnlevels hnindices hTotalCtors hEmptyCtors hKLikeMatch hSingleSub
     hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
-    hIndRowBind hCtorRowBind hRecrCoord hIndResolve hFormerLit hRecCtorOblig hOldResolve hResolveSafe hResolvesFoot
+    hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot
     hSpellings hKnown
     hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
   have hxN3Out : ArenaExtends ck3.en.t.scope.nodes out.t.scope.nodes := hxN35.trans hxN5Out
@@ -4950,7 +5005,7 @@ theorem inductive_add_typed_metalean_sound
   have hRowW1 : ∀ n row, rows n = some row → (engineWorld ck1.en).decl n = some (declInfo row) :=
     fun n row hr => hX1.decl n (declInfo row) (staticWorld_decl_of_row hE2 hr)
   exact inductive_generate_inner_to_metalean hEI hi0 hIndUnif0 hCtorUnif0
-    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hlv1 hClean1 hNoFree1 hgI1 hds1 hilsLen hcerts3 hinv3 hX3 hΔ3p (hΔ3u.trans hi0Safe) hrun1 hE_ck1 hlvls1
+    hΔ1p (hΔ1u.trans hi0Safe) hinv1 hlv1 hClean1 hNoFree1 hgI1 hds1 hilsLen hCtorsFilt hcerts3 hinv3 hX3 hΔ3p (hΔ3u.trans hi0Safe) hrun1 hE_ck1 hlvls1
     (hNodup.sublist ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _))) hlw3 hlw5
     hxN13 hxL13 hxL35 hxN1Out hxL1Out hxN3Out hxL3Out hb5 hsu hMinLen hDeclOut (hCerts.mono hxN4Out hxL4Out) hkEq
     hbt hbf
@@ -4958,7 +5013,7 @@ theorem inductive_add_typed_metalean_sound
     I h0 hnsorts hnparams hnlevels hnindices
     hTotalCtors hEmptyCtors hKLikeMatch hSingleSub hFormerMatch hFootFresh hKnownPath hAuthBack hCtorFoot hCtorClosed hLitFresh hCtorMatch
     ps₁ hnodup₁ u₁ p₁ B₁ dec hdecSome hDecOnlyProp hext hdecInj
-    hIndRowBind hCtorRowBind hRecrCoord hIndResolve hFormerLit hRecCtorOblig hOldResolve hResolveSafe hResolvesFoot
+    hIndRows hCtorRowBind hRecrRows hOldResolve hResolveSafe hResolvesFoot
     hSpellings hKnown
     hCtorNew hNatNew hNatZeroNew hNatSuccNew hBoolNew hStrNew hNativeSplit hReflect hPropNew
 

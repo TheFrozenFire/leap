@@ -8044,8 +8044,7 @@ theorem inductive_declare_entry_sound
                    selfRec.names = recnames.slice ∧
                    selfRec.universes = recps.slice ∧
                    selfRec.k = kLike ∧
-                   selfRec.minors.val.length = ctors.val.length ∧
-                   RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                   RecDeclCerts rows ds ck5 ck7 ck8 selfRec out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
                      (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
                    List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                      (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
@@ -8073,9 +8072,8 @@ theorem inductive_declare_entry_sound
                        ArenaExtends inp.t.scope.nodes inp1.t.scope.nodes ∧
                        ArenaExtends inp.t.u.levels inp1.t.u.levels ∧
                        ArenaExtends inp.env.names inp1.env.names ∧
-                       ArenaExtends ck5.en.t.scope.nodes inp1.t.scope.nodes ∧
-                       ArenaExtends ck5.en.t.u.levels inp1.t.u.levels ∧
-                       ArenaExtends out4.t.scope.nodes inp1.t.scope.nodes ∧ ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
+                       ArenaExtends out4.t.scope.nodes inp1.t.scope.nodes ∧
+                       ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
                        inp1.checks = out4.checks ∧
                        (∀ W', StoreInv W' Ghost.init inp1.checks inp1.env) ∧
                        EnvOK inp1.t inp1.env synthetic.Context.LIVE rowsFinal ∧
@@ -8166,19 +8164,14 @@ theorem inductive_declare_entry_sound
                            (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
                            B₁.indDecor (η.map (.step .refl)) = some dec₁ →
                            ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl)) →
-                         (∀ (s : Fin ι.nsorts) (occ : Occurrence),
-                           IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ) →
+                         IndRowsOblig B₁ dec recursive inds.val hnsorts ctors.val →
                          (∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
                            CtorRowBind B₁ dec
                              (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                              ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                              (arenaCell inp1.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) →
-                         (∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-                           B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s))) →
-                         (∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ) →
-                         FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val →
-                         (ctors.val ≠ [] → RecrCtorOblig B₁ dec inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv
-                           i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val) →
+                         RecrRowsOblig B₁ dec ck1.en.t.scope.nodes inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv i0.params
+                           (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val →
                          (∀ n dRaw occ, rows n = some dRaw →
                            B₁.resolve n = some occ → L₀.B.resolve n = some occ) →
                          (∀ n occ, B₁.resolve n = some occ →
@@ -10161,19 +10154,14 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                     (dec₁ : IndBlockDecor (L₀.E.snoc (.inductive I)) (η.map (.step .refl))),
                     B₁.indDecor (η.map (.step .refl)) = some dec₁ →
                     ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map (.step .refl)) ∧
-                  (∀ (s : Fin ι.nsorts) (occ : Occurrence),
-                    IndRowBind B₁ dec recursive s (inds.val[s.val]'(hnsorts ▸ s.isLt)) occ) ∧
+                  IndRowsOblig B₁ dec recursive inds.val hnsorts ctors.val ∧
                   (∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
                     CtorRowBind B₁ dec
                       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)
                       ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                       (arenaCell inp1.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) ∧
-                  (∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-                    B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s))) ∧
-                  (∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ) ∧
-                  FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val ∧
-                  (ctors.val ≠ [] → RecrCtorOblig B₁ dec inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv
-                    i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val) ∧
+                  RecrRowsOblig B₁ dec ck1.en.t.scope.nodes inp1.t.scope.nodes inp1.t.u.levels recps.val Pv Mv Miv i0.params
+                    (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts ctors.val decls.val ∧
                   (∀ n dRaw occ, rows n = some dRaw → B₁.resolve n = some occ → L₀.B.resolve n = some occ) ∧
                   (∀ n occ, B₁.resolve n = some occ →
                     ∃ d, (staticWorld inp1.t inp1.env synthetic.Context.LIVE knLive1).decl n = some d ∧ d.Safe) ∧
@@ -11658,16 +11646,16 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hInv1 hWExt1 hECk1 hLvl1 hLvls1 hRun1 hPlen1 hDs1 hIlsLen1 hInv3 hWExt3 hInv5 hWExt5 ht7Sc ht7Ip ht7Lv
         hNamesMap hGenProv
       obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
-        hInv7, hWExt7, hCk7T, hCk7Prov, hRecDecl, hSrNames, hSrUniv, hSrK, hSrMinLen, _, hDeclOut, hkEq, hbt, hbf,
+        hInv7, hWExt7, hCk7T, hCk7Prov, hRecDecl, hSrNames, hSrUniv, hSrK, hCerts7, hDeclOut, hkEq, hbt, hbf,
         dsMeta, _, hMetaRow,
-        hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, _, _, _, _, hELive1, _, _, hFinal⟩ :=
+        hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, _, _, hELive1, _, _, hFinal⟩ :=
         hMeta7
       have hAdmit4 := hAdmit3 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is dsMeta
-        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hSrMinLen hDeclOut hkEq hbt hbf hMetaRow
+        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hCerts7.minLen hDeclOut hkEq hbt hbf hMetaRow
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
         hSum, h00, h01, h02, h03, h04, hKnP, h04a, h04b, h04c, h04d, h05, h10, h11, h12, h13, h14, h15,
-        h15a, h15b, h15c, h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := hAdmit4
+        h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := hAdmit4
       have hWACk1 : WorldAgreesC (engineWorld ck1.en) g_ck1 (fun c => ∃ occ, T₀.B.resolve c = some occ)
           (LogicalWorld.mk T₀.ζ T₀.E hE₀ T₀.pre T₀.B
             (arenaCell ck1.en.t.scope.nodes) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false) := by
@@ -11715,7 +11703,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         hFinal (g₁ := gLive1) (g_ck1 := g_ck1) (K₁ := KLive1) hnd0
           hGkmCk1 hWACk1 hBlockFootCk1
           I h0 hnsorts hnparams hnlevels hnindices hSum h00 h01 h02 h03 h04 hKnP h04a h04b h04c h04d h05
-          ps₁ hnodup₁ u₁ p₁ B₁ dec h10 h11 hext h12 h13 h14 h15 h15a h15b h15c h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28 h29
+          ps₁ hnodup₁ u₁ p₁ B₁ dec h10 h11 hext h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 h24 h25 h26 h27 h28 h29
       have hWALive1' : WorldAgreesC (staticWorld inp'.t inp'.env synthetic.Context.LIVE knLive1)
           gLive1 KLive1 (T₁.toLogicalWorld inp' hE₁) := by
         dsimp only [T₁, M1Target.toLogicalWorld]
