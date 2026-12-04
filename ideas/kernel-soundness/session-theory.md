@@ -50,7 +50,7 @@ These are existing proofs whose statements mention only Metalean objects, tables
 
 ### 4.2 Extending a world
 
-**T7 (`TWorld.snoc`).** For `W₀ : TWorld`, `entry : Entry W₀.ζ sig`, `occ : Placement`, `rc : RoleCoord (ζ := W₀.ζ.snoc sig)` with `hidx : rc.entryIndex = W₀.ζ.length`, and `dec : ∀ {ι}, sig = .inductive ι → …` (unused in this milestone: `none` at the new head), define
+**T7 (`TWorld.snoc`).** For `W₀ : TWorld`, `entry : Entry W₀.ζ sig`, `occ : Placement`, `rc : RoleCoord (ζ := W₀.ζ.snoc sig)` with `hidx : rc.entryIndex = W₀.ζ.length`, define the world with one more entry, whose new head has no decoration (a decorated inductive head is the inductive milestone's builder, after `extendBindingSnocInd`, FR:758):
 
 ```lean
 def TWorld.snoc (W₀ : TWorld) (entry : Entry W₀.ζ sig) (occ : Placement)
