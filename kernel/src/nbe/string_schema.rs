@@ -257,7 +257,7 @@ mod tests {
         for canonical in [true, false] {
             let mut i = input();
             if !canonical {
-                // Keep the constructor's type available for checked inference.
+                // The constructor application still typechecks at this signature.
                 let name = i.env.name("String.ofList");
                 let mut decl = i.env.get(name).unwrap().clone();
                 decl.kind = Kind::Opaque;
@@ -269,12 +269,13 @@ mod tests {
                 t, &i.env, &crate::synthetic::Context::LIVE, Default::default(), vec![],
             );
             let value = ck.en.eval_term(literal).unwrap();
-            assert!(ck.en.checked_type(value).is_ok());
-            if canonical {
-                assert!(ck.en.value_type(value).is_ok());
-            } else {
-                assert!(matches!(ck.en.value_type(value), Err(crate::nbe::Failure::Error(e))
-                    if e.to_string() == "string literal requires the canonical String package"));
+            for result in [ck.en.checked_type(value), ck.en.value_type(value)] {
+                if canonical {
+                    assert!(result.is_ok());
+                } else {
+                    assert!(matches!(result, Err(crate::nbe::Failure::Error(e))
+                        if e.to_string() == "string literal requires the canonical String package"));
+                }
             }
         }
     }

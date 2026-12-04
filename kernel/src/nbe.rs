@@ -438,7 +438,6 @@ pub struct Store {
     infer: Table<(V, u32)>,
     types: FxHashMap<V, V>,
     checked: Table<V>,
-    string_types: FxHashMap<(Expr, u32), V>,
     props: FxHashMap<V, bool>,
     /// Closedness of immutable value graphs, computed only when queried.
     closed: Vec<Option<bool>>,
@@ -504,7 +503,6 @@ impl Default for Store {
             infer: Default::default(),
             types: Default::default(),
             checked: Default::default(),
-            string_types: Default::default(),
             props: Default::default(),
             closed: Default::default(),
             equal: Default::default(),
@@ -573,7 +571,6 @@ impl Store {
             infer,
             types,
             checked,
-            string_types,
             props,
             closed,
             equal,
@@ -631,7 +628,6 @@ impl Store {
         infer.clear();
         types.clear();
         checked.clear();
-        string_types.clear();
         props.clear();
         closed.clear();
         equal[0].clear();
@@ -2937,9 +2933,8 @@ impl<'a> Engine<'a> {
         ))
     }
 
-    /// The list of characters of a string literal, built from the tail; with
-    /// `check`, each prefix is type-checked as it is built.
-    fn string_list(&mut self, s: V, check: bool) -> Result<V> {
+    /// The list of characters of a string literal, built from the tail.
+    fn string_list(&mut self, s: V) -> Result<V> {
         let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_list of a non-string")
         };
@@ -2952,18 +2947,12 @@ impl<'a> Engine<'a> {
         let cons = self.named(cons, &[0]);
         let of_nat = self.named(of_nat, &[]);
         let mut list = self.apply(nil, char_ty)?;
-        if check {
-            self.checked_type(list)?;
-        }
         let cons = self.apply(cons, char_ty)?;
         for c in text.chars().rev() {
             let code = self.nat(BigUint::from(c as u32));
             let ch = self.apply(of_nat, code)?;
             let partial = self.apply(cons, ch)?;
             list = self.apply(partial, list)?;
-            if check {
-                self.checked_type(list)?;
-            }
         }
         Ok(list)
     }
@@ -2974,7 +2963,7 @@ impl<'a> Engine<'a> {
         if !self.string_expansion_supported() {
             return Ok(None);
         }
-        let list = self.string_list(s, false)?;
+        let list = self.string_list(s)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         self.apply(of_list, list).map(Some)
@@ -2993,42 +2982,13 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The canonical package gives every literal type `String`. With other
-    /// signatures, checking mode verifies the literal's constructor form.
-    fn string_type(&mut self, s: V, check: bool) -> Result<V> {
-        let supported = self.string_expansion_supported();
-        if !supported && !check {
+    /// The type of a string literal in the canonical package.
+    fn string_type(&mut self) -> Result<V> {
+        if !self.string_expansion_supported() {
             return Err("string literal requires the canonical String package".into());
         }
-        let string_name = self.view().known(self.known.string, "String")?;
-        let string = self.named(string_name, &[]);
-        if supported {
-            return Ok(string);
-        }
-        let d = self.view().decl(string_name)?;
-        if d.unsafe_ || d.partial || !d.params.is_empty() {
-            return Err("invalid 'String' declaration".into());
-        }
-        let Val::Str(e) = self.view().val(s) else {
-            unreachable!("string_type of a non-string")
-        };
-        if self.s.string_types.contains_key(&(e, self.scope)) {
-            return Ok(string);
-        }
-        // Check from the tail outward, so each step finds its tail's type cached.
-        let list = self.string_list(s, true)?;
-        let (.., of_list) = self.string_parts()?;
-        let of_list = self.named(of_list, &[]);
-        let constructor = self.apply(of_list, list)?;
-        let actual = self.checked_type(constructor)?;
-        if !self.conv_types(actual, string)? {
-            return Err(self.diagnostic(DiagnosticKind::ExprTypeMismatch {
-                expr: constructor,
-                expected_type: string,
-            }));
-        }
-        self.s.string_types.insert((e, self.scope), string);
-        Ok(string)
+        let name = self.view().known(self.known.string, "String")?;
+        Ok(self.named(name, &[]))
     }
 
     /// A natural number as a constructor application, for iota reduction.
@@ -4000,7 +3960,7 @@ impl<'a> Engine<'a> {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Val::Str(_) => self.string_type(v, false),
+            Val::Str(_) => self.string_type(),
             Val::Pi(..) | Val::LamType(..) => {
                 let l = self.type_level(v)?;
                 Ok(self.sort(l))
@@ -4123,7 +4083,7 @@ impl<'a> Engine<'a> {
                 en.value_type(v)
             }
             Val::Nat(_) => en.value_type(v),
-            Val::Str(_) => en.string_type(v, true),
+            Val::Str(_) => en.string_type(),
             Val::Lam(dom, env, body) => {
                 let dt = en.infer(true, env, dom)?;
                 en.source_sort_level(dt, env, dom)?;
@@ -4424,10 +4384,7 @@ impl<'a> Engine<'a> {
                 let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
-            Node::Str(_) => {
-                let s = self.literal(e);
-                self.string_type(s, check)
-            }
+            Node::Str(_) => self.string_type(),
             _ => {
                 self.heartbeat()?;
                 let meta = self.view().meta(e);
@@ -7302,11 +7259,11 @@ mod tests {
                     vec![],
                     eng_unsafe,
                 );
-                let v = ck.en.eval_term(lit).unwrap();
-                assert!(
-                    ck.en.string_type(v, true).is_err(),
-                    "case={case} eng_unsafe={eng_unsafe}"
-                );
+                for check in [false, true] {
+                    let err = ck.en.infer_term(check, lit).unwrap_err();
+                    assert_eq!(err.to_string(), "string literal requires the canonical String package",
+                        "case={case} eng_unsafe={eng_unsafe} check={check}");
+                }
             }
         }
     }
