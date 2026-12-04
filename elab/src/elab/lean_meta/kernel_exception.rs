@@ -458,7 +458,7 @@ mod tests {
                 locals: Vec::new(), bound: 0, provisional: Vec::new(), exception: Exception::Other("a kernel error".into()) };
             for _ in 0..3 {
                 // SAFETY: the command's context and state reference the test holds.
-                let (cctx, csref) = unsafe { (Ref::from_raw(ctx).cast(), Ref::from_raw(reference.0).cast()) };
+                let (cctx, csref) = unsafe { (pair.ref_handle().field(0).cast(), reference.ref_handle().cast()) };
                 let out = log(rt, Obj::<lean_rt::views::Syntax>::missing().borrow(), cctx, csref, &report).unwrap();
                 assert_eq!(out.borrow().tag(), 0);
                 assert_eq!(unsafe { ref_count(reference.0) }, 1, "logging must borrow the command reference");
