@@ -58,7 +58,7 @@ with (out / "premises.txt.gz").open("wb") as stream:
     with gzip.GzipFile(fileobj=stream, mode="wb", mtime=0) as compressed:
         compressed.write("".join(current).encode())
 with tempfile.NamedTemporaryFile() as before, (out / "premises.diff").open("wb") as diff:
-    if prev and (prev / "premises.txt.gz").is_file():
+    if prev:
         with gzip.open(prev / "premises.txt.gz", "rb") as previous:
             shutil.copyfileobj(previous, before)
         before.flush()

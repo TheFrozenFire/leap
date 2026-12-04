@@ -6,7 +6,10 @@ set -uo pipefail
 mkdir -p "$1" || exit 2
 out=$(realpath "$1") || exit 2
 previous=$2
-if [[ -n $previous ]]; then previous=$(realpath "$previous") || exit 2; fi
+if [[ -n $previous ]]; then
+  previous=$(realpath -e "$previous") || exit 2
+  [[ $out != "$previous" ]] || exit 2
+fi
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root/kernel/verification/refinement" || exit 2
 mkdir -p "$out/build" || exit 2
@@ -16,6 +19,12 @@ fail() {
   echo "$1" | tee "$out/verdict"
   exit "$2"
 }
+# A retry may find an incomplete earlier run at the same SHA on the VM.
+rm -f -- "$out"/{contracts.tsv,contracts.diff,review.diff,types.txt,premises.txt.gz,premises.diff,verdict} || exit 2
+if [[ -n $previous ]]; then
+  [[ -s $previous/contracts.tsv && -s $previous/premises.txt.gz ]] &&
+    gzip -t -- "$previous/premises.txt.gz" || fail "Incomplete previous audit inventories" 2
+fi
 bash ../aeneas/extract-refinement.sh --setup-only >"$out/build/setup.log" 2>&1 ||
   fail "Could not prepare the pinned Aeneas backend" 2
 lake build LeapRefinement Layered ReleaseAudit >"$log" 2>&1
@@ -29,7 +38,7 @@ elif grep -Fq 'contract manifest changed; compare audit/contracts/expected.tsv' 
 fi
 if [[ -f $out/contracts.tsv ]]; then
   against=/dev/null
-  if [[ -n $previous && -f $previous/contracts.tsv ]]; then against="$previous/contracts.tsv"; fi
+  if [[ -n $previous ]]; then against="$previous/contracts.tsv"; fi
   diff -u --label "${previous:+${previous##*/}/}contracts.tsv" --label "${out##*/}/contracts.tsv" \
     "$against" "$out/contracts.tsv" >"$out/contracts.diff"
   [[ $? -le 1 ]] || exit 2
