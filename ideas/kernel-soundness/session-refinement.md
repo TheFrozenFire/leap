@@ -308,6 +308,66 @@ In the validated worker path, save the private fork checkpoint before validation
 
 Replace `batchWorkerInv_step.hValEq` (EPS:3109–3110) at its use on the actual private worker before its check. From identical node, meta and universe cells, transport each row reading by induction on its cell derivation and use the fresh structural invariants for the returned terms. The worker's engine reads its frozen nodes and metadata. The retained store therefore refers to the same fork cells when the store is returned under budget. Use the actual checker return's cell frame at this point too. On the verifier image `87d700b16a`, a native miss during the check can itself rewind terms (`check.rs:45–54`, `native.rs:195–203`). The proof at the old pin of literal record equality cannot be applied to that retry. Remove the name exclusion from both flush contracts only with these composite cell frames. A refused validation returns before the worker starts the typed check and supplies no accepted certificate. Its diagnostic and store follow the failed-join invariant.
 
+## Native verdict maps
+
+On the verifier image `87d700b16a` no engine calls `native::authorized`. An engine reads its store's verdict map (`nbe.rs:3383-3386`) and stops when the map has no entry; the owner of the check then calls `authorized` on the terms it took back and runs the check again (`check.rs:17-56`, `parse/query.rs:57-69`), and the package checks record every verdict before they start (`record_check_verdicts`, `parse.rs:1921-1927`, called at `inductive.rs:572` and `quotient.rs:21`). A verdict is computed once and kept: in the worker's store across jobs, in the pool across batches, and under a different context when the five result heads agree (`Store::for_context`, `nbe.rs:703-713`; `pooled_verdicts`, `parse.rs:1898-1913`). So the physical witness is a past successful run carried to the present state.
+
+```lean
+def HeadsKept (evs : env.Environment) (ctxs : synthetic.Context) (evt : env.Environment) (ctxt : synthetic.Context) : Prop :=
+  ∀ text ∈ reservedTexts, ∀ m, synthetic.resolve evs ctxs text = ok (some m) → synthetic.resolve evt ctxt text = ok (some m)
+
+def SafeDeclsKept (evs evt : env.Environment) : Prop :=
+  ∀ m d, lookupDeclInMap evs.decls m = ok (some d) → d.unsafe_ = false → d.partial = false →
+    lookupDeclInMap evt.decls m = ok (some d)
+
+inductive NativeMatch : term.Terms → env.Environment → synthetic.Context → U32 → Prop
+  | run {t t' ev ctx rows k vs vs' n} :
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t → EnvOK t ev ctx rows →
+      nbe.Known.new ev ctx = ok k → KnownOK ev ctx k →
+      (∀ m, vs.get m = some true → NativeMatch t ev ctx m) →
+      native.verify t ev ctx vs n = ok (true, t', vs') → NativeMatch t ev ctx n
+  | grow {ts tt evs evt ctxs ctxt n} :
+      ArenaExtends ts.scope.nodes tt.scope.nodes → ArenaExtends ts.u.levels tt.u.levels →
+      IndexExtends evs.name_keys evt.name_keys → IndexExtends evs.names evt.names →
+      HeadsKept evs ctxs evt ctxt → SafeDeclsKept evs evt →
+      NativeMatch ts evs ctxs n → NativeMatch tt evt ctxt n
+  | shrink {ts tt ev ctx rows n} :
+      StoreOK tt.u.levels tt.scope → LevelArenaWF tt.u.levels → EnvOK tt ev ctx rows →
+      ArenaExtends tt.scope.nodes ts.scope.nodes → ArenaExtends tt.u.levels ts.u.levels →
+      NativeMatch ts ev ctx n → NativeMatch tt ev ctx n
+
+def VerdictsOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (vs) : Prop :=
+  ∀ m, vs.get m = some true → NativeMatch t ev ctx m
+
+def NativeOK (W : World) (R : Rd) : Prop :=
+  ∀ (n : U32) (yes : Bool), (n, yes) ∈ R.s.native.contents.entries → yes = true →
+    ∀ op, W.natOp n = some op → W.authorized n
+```
+
+`reservedTexts` is the five-name list of `layered/Layered/Check/EnvOK.lean:62-63`, in the order of `Context::heads` (`synthetic.rs:79-82`). `NativeMatch` keeps its place in `engineWorld.authorized` (`layered/Layered/Check/EngineWorld.lean:64-65`), so the `nativeSound` field of `WorldAgreesC` and `NativeAt` above keep their statements. `VerdictsOK` is unguarded because `verify` caches dependencies it finds by normalized spelling (`native.rs:165, 181-187`), which may have no engine-facing operation name; the engine's `NativeOK` is guarded because the engine tests the display name before it reads the map.
+
+**Contract of `authorized`.** From `StoreOK`, `LevelArenaWF`, `InstOK t`, `EnvOK t ev ctx rows`, `nbe.Known.new ev ctx = ok k`, `KnownOK ev ctx k`, `VerdictsOK t ev ctx vs` and `native.authorized t ev ctx vs n = ok (b, t', vs')`: (i) `t'` has the node, meta and level cells and lengths of `t`; (ii) `VerdictsOK t' ev ctx vs'`; (iii) `b = true → NativeMatch t' ev ctx n`. By the fixpoint induction of `authorized` and `verify`: a hit returns the entry and the same map; a miss returning `true` is `run` at the entry state followed by `grow` along (i); nested calls are the induction hypothesis. `record` iterates it.
+
+**Existing lemmas.** `NativeMatch.mono_ctx`, `mono` (`layered/Layered/Check/NativeMatches.lean:416-436`), `nativeMatch_of_safe_decls` (`layered/Layered/Check/M4Views.lean:363-372`) and both directions of `authorizedAgrees` (`layered/Layered/Check/Transaction.lean:839-848`) are `grow`; `NativeMatch.of_extends` (NativeMatches.lean:495-499) is `shrink`; `NativeAuthorizedFrame` (`layered/Layered/Check/TermStep.lean:30-34`) is `shrink` one way and `grow` the other. Their statements stand.
+
+**An engine run.** The owner holds `VerdictsOK en.t en.env en.context store.native` when it builds the engine, which gives the guarded `NativeOK (engineWorld en) R`. The run's postcondition states `en'.s.native = en.s.native` on either verdict (the read at `nbe.rs:3386` is the engine's only access), and `VerdictsOK` moves to the returned terms by `grow`. `NativeOK.mono_world` needs `natOp` reflected at its call site, or the target is built from the transported `VerdictsOK`.
+
+**Clause of the reachable invariant.** Write `HeadsAt ev ctx hs` for: every head `hs` records is resolved alike by `ctx` in `ev`.
+
+```lean
+def HeadsAt (ev : env.Environment) (ctx : synthetic.Context) (hs : List (Option U32)) : Prop :=
+  ∀ i text m, reservedTexts[i]? = some text → hs[i]? = some (some m) → synthetic.resolve ev ctx text = ok (some m)
+
+def HolderOK (t : term.Terms) (ev : env.Environment) (hs : List (Option U32)) (vs) : Prop :=
+  ∀ ctx, HeadsAt ev ctx hs → VerdictsOK t ev ctx vs
+```
+
+On a nonfailed input: `HolderOK inp.t inp.env s.verdict_heads s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_heads s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; `VerdictsOK inp.t inp.env Context.LIVE inp.checks.native`; and `inp.base_verdicts` holds no entry (an input of this milestone is never thawed). A failed input carries no verdict clause; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
+
+Preservation, every case by `grow`. Builders extend the term and name cells. A successful `declare` adds rows and interns names, so safe rows and resolved heads persist; under `LIVE` the name map only grows. Dispatch moves a pooled store to a worker at cells and rows equal to the input's. In a worker, `for_context` keeps a map only when the heads agree, which is `HeadsAt` for the new context; the contract's (ii) covers each retry; when a job ends its terms have the fork's cells (previous section). A joined store returns at the dispatch cells, which the input's terms extend, and at a snapshot whose safe rows the input still holds. An insertion into a map under context `ctx₀` whose heads are the store's recorded ones gives the holder form: for any `ctx` with `HeadsAt`, `HeadsKept ev ctx₀ ev ctx` holds because `KnownOK` makes the recorded heads the resolutions of `ctx₀`. Release keeps each store's map and heads (`nbe.rs:654-664`). Rollback and a failed call drop the clause.
+
+**Undischarged, owned by the extraction and host milestone.** Conclusion (i) needs that `Verifier::op` only appends above the checkpoint `verify` rewinds to (`native.rs:194-203`); it is a named statement there. That `NativeMatch` implies the native equations is `NativeAt`, by induction on `NativeMatch`: the reading of the safe rows passes backwards through `grow` and `shrink`, and at `run` engine soundness on the run's footprint gives the schema equations. This milestone uses both only through `NativeAt` and the cell frame of the previous section.
+
 ## Outstanding proof checks before signature
 
 The complete reachable-invariant preservation argument, checker readiness for all safe constants including the four reserved axioms, quotient evidence, the source of the query judgments, and relocation of the full signed predicates are still under review. The dependency on the diagnostic equations includes a separate in-house proof about the imported error. The paper does not authorize implementation.
