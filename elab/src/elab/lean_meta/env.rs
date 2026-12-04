@@ -7,6 +7,7 @@ use super::{MetaHost, owned};
 use super::handles::expr;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
+use crate::meta::Resolved;
 use crate::env::{Const, Hints, Kind};
 use crate::modules::Exported;
 use crate::name::Name;
@@ -2163,39 +2164,45 @@ fn constant_info_in<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Optio
 }
 
 fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Option<O> {
-    // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
-    let find: fn(&C, Name) -> Option<&Const> = if KERNEL { C::find_kernel } else { C::find };
-    let (imported, version) = {
-        let m = &h.elab_held().m;
-        let c = find(m, n)?;
-        let imported = m.env().get_indexed(m.st_ref(), n).and_then(|(i, original)| {
-            (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
-                && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
-                .then_some((i, matches!(c.kind, Kind::Axiom)))
-        });
-        (imported, ConstVersion::of(c))
-    };
-    if let Some((i, _)) = imported && let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
-        return Some(c.0);
-    }
-    let cached = match imported {
-        Some(key) => h.exts.imported_consts.get(&key).copied(),
-        None => h.exts.consts.get(&n.0).filter(|(v, _)| *v == version).map(|&(_, o)| o),
-    };
-    if let Some(o) = cached {
-        return Some(o);
-    }
-    let c = find(&h.elab_held().m, n)?.clone();
-    let o = encode_constant_info(h, &c);
-    // A native constant's index identifies its immutable version. Auxiliary constants may contain handles
-    // of the current declaration; their cache is released before those handles are invalidated.
-    match imported {
-        Some(key) => { h.exts.imported_consts.insert(key, o); }
-        None => {
-            if let Some((_, stale)) = h.exts.consts.insert(n.0, (version, o)) { dec(stale); }
+    // The engine's lookup decides visibility (the hidden target) on every access; the caches only keep objects. An
+    // auxiliary declaration's version is its kind and terms.
+    let resolve: fn(&C, Name) -> Option<Resolved<'_>> = if KERNEL { C::resolve_kernel } else { C::resolve };
+    // The runtime stays held while the lookup reads the engine and the caches through shared borrows.
+    h.elab_held();
+    let aux = match resolve(&h.elab_ref().m, n)? {
+        Resolved::Indexed { i, axiom } => {
+            if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
+                return Some(c.0);
+            }
+            return Some(indexed_info(h, i, axiom));
         }
-    }
+        Resolved::Aux(c) => {
+            let version = ConstVersion::of(c);
+            if let Some(&(_, o)) = h.exts.consts.get(&n.0).filter(|(v, _)| *v == version) {
+                return Some(o);
+            }
+            (version, c.clone())
+        }
+    };
+    let (version, c) = aux;
+    let o = encode_constant_info(h, &c);
+    // Auxiliary constants may contain handles of the current declaration; their cache is released before those
+    // handles are invalidated.
+    if let Some((_, stale)) = h.exts.consts.insert(n.0, (version, o)) { dec(stale); }
     Some(o)
+}
+
+/// The `ConstantInfo` of the `i`-th constant, or of its axiom form, borrowed from the cache that every reader of that
+/// version and form shares (`find?`, `moduleData.constants`): an index and form identify an immutable version.
+fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> O {
+    if let Some(&o) = h.exts.imported_consts.get(&(i, axiom)) {
+        return o;
+    }
+    h.elab_held();
+    let c = h.elab_ref().m.materialize(Resolved::Indexed { i, axiom }).clone();
+    let o = encode_constant_info(h, &c);
+    h.exts.imported_consts.insert((i, axiom), o);
+    o
 }
 
 /// External objects standing for a lazy imported `TheoremVal` whose proof (`field 1`) decodes on first projection.
@@ -4445,10 +4452,14 @@ fn part_constant_names<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<
 
 /// `ModuleData.constants` of module `m`'s part of level `private`, in the order of its names `names` (borrowed). Owned.
 fn part_constant_infos<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool, names: O) -> O {
-    let constants: FxHashMap<Name, Const> = rt.elab().m.module_part_constants(m, private).into_iter().map(|c| (c.name, c)).collect();
+    let forms: FxHashMap<Name, (usize, bool)> = {
+        let e = &rt.elab().m;
+        e.module_part_forms(m, private).into_iter().map(|(i, axiom)| (e.env().name_at(i), (i, axiom))).collect()
+    };
     let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
         let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
-        encode_constant_info(&mut rt.host, &constants[&n])
+        let (i, axiom) = forms[&n];
+        State::retain(indexed_info(&mut rt.host, i, axiom)).into_object()
     }).collect();
     lean_rt::prims::array::mk_array(&objects)
 }
@@ -6187,9 +6198,18 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         let name = lean_rt::name::name_string(ext_name);
         // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
         // an extension and activating namespaces never populate this list.
-        let i = ext_idx(unsafe { ctor_get(p, 0) });
+        let ext = unsafe { ctor_get(p, 0) };
+        let i = ext_idx(ext);
         if !rt.host.exts.carried.contains(&i) && !by_extension.contains_key(&name) && scoped_descr(rt, i)?.is_some() {
             continue;
+        }
+        if name == SPECIALIZATION_CACHE && !by_extension.contains_key(&name) {
+            // Lean's specialization cache exports only its list of local entries, which starts empty.
+            // Leave the imported map unbuilt when the current environment has no local state.
+            let exts = env_exts(env)?;
+            if !lean_states(exts) && !may_have_local_ext_state(rt, ext, exts_version(exts)?)? {
+                continue;
+            }
         }
         let parts = if name == EXPORTED_AXIOMS {
             let es = exported_axioms(rt, env, p, consts, is_module)?;
@@ -6276,6 +6296,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
 /// Lean's (private) extension of the axioms each declaration depends on, which importers' `collectAxioms` reads for
 /// imported declarations instead of their bodies.
 const EXPORTED_AXIOMS: &str = "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt";
+const SPECIALIZATION_CACHE: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
 
 /// The entries `exportedAxiomsExt` (`ext`, borrowed) exports for the current module (the same at every level), which
 /// its `exportEntriesFnEx` computes from the environment: each of the module's constants in the exported view with
@@ -8372,7 +8393,7 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts
     for (k, f) in inits.into_iter().enumerate() {
         if unbx(unsafe { array_get(runs.0, k) }) == 0 { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
-            return Ok(Err(e));
+            return Ok(Err(e.into_raw()));
         }
     }
     Ok(Ok(()))
