@@ -543,3 +543,8 @@ fn let_rec_do_block_uses_parameters() {
 fn a_mutual_block_under_copied_names_refers_to_its_members_by_their_copies() {
     check_project(&[("CompPoly", include_str!("../fixtures/nested_structural_unsafe_rec.lean"))]);
 }
+
+#[test]
+fn hygienic_structure_helpers_are_named_before_the_macro_scopes() {
+    check_project(&[("Aeneas", include_str!("../fixtures/hygienic_structure_names.lean"))]);
+}

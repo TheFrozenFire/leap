@@ -447,7 +447,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(Some(state));
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
-    super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
+    super::boundary::decl_ngen_from_core(&mut rt.host, super::boundary::lent_cell(state))?;
     super::frame::take_macro_scope(state)?;
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
@@ -484,7 +484,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
-    let ngen = super::boundary::decl_ngen_to_core(rt, state);
+    let ngen = super::boundary::decl_ngen_to_core(rt, super::boundary::lent_cell(state));
     let scope = ngen.and_then(|()| super::frame::give_macro_scope(rt, state));
     rt.host.core_state.set(outer);
     messages?;
