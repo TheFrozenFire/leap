@@ -6198,9 +6198,18 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         let name = lean_rt::name::name_string(ext_name);
         // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
         // an extension and activating namespaces never populate this list.
-        let i = ext_idx(unsafe { ctor_get(p, 0) });
+        let ext = unsafe { ctor_get(p, 0) };
+        let i = ext_idx(ext);
         if !rt.host.exts.carried.contains(&i) && !by_extension.contains_key(&name) && scoped_descr(rt, i)?.is_some() {
             continue;
+        }
+        if name == SPECIALIZATION_CACHE && !by_extension.contains_key(&name) {
+            // Lean's specialization cache exports only its list of local entries, which starts empty.
+            // Leave the imported map unbuilt when the current environment has no local state.
+            let exts = env_exts(env)?;
+            if !lean_states(exts) && !may_have_local_ext_state(rt, ext, exts_version(exts)?)? {
+                continue;
+            }
         }
         let parts = if name == EXPORTED_AXIOMS {
             let es = exported_axioms(rt, env, p, consts, is_module)?;
@@ -6287,6 +6296,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
 /// Lean's (private) extension of the axioms each declaration depends on, which importers' `collectAxioms` reads for
 /// imported declarations instead of their bodies.
 const EXPORTED_AXIOMS: &str = "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt";
+const SPECIALIZATION_CACHE: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
 
 /// The entries `exportedAxiomsExt` (`ext`, borrowed) exports for the current module (the same at every level), which
 /// its `exportEntriesFnEx` computes from the environment: each of the module's constants in the exported view with
@@ -8383,7 +8393,7 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts
     for (k, f) in inits.into_iter().enumerate() {
         if unbx(unsafe { array_get(runs.0, k) }) == 0 { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
-            return Ok(Err(e));
+            return Ok(Err(e.into_raw()));
         }
     }
     Ok(Ok(()))
