@@ -1080,6 +1080,30 @@ theorem peelRaw_bindRaw (B : RawTerm) : ∀ (xs : List (U32 × RawTerm)) (cs : L
 
 #print axioms peelRaw_bindRaw
 
+/-- No head contraction applies to a term headed by a constant without a definition row. -/
+theorem exposeStep_const_none {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {rows : U32 → Option env.Decl} {r r' : RawTerm} {n : U32} {us : List U32}
+    (hhead : (RawTerm.spine r).1 = .const n us)
+    (hrow : ∀ d, rows n = some d → ∀ value hints, d.kind ≠ .Definition value hints) :
+    ¬ ExposeStep nodes levels rows r r' := by
+  rintro (⟨ty, b, a, rest, hs, -⟩ | ⟨ty, v, b, hs, -⟩ | ⟨n', us', d, value, hints, -, -, -, hs, hd, hk, -⟩)
+  · rw [hs] at hhead; cases hhead
+  · rw [hs] at hhead; cases hhead
+  · rw [hs] at hhead
+    cases hhead
+    exact hrow d hd value hints hk
+
+/-- A positivity walk opening no locals over a term headed by a constant without a definition row stays put. -/
+theorem posSteps_const_nil {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {rows : U32 → Option env.Decl} {Avoid Indep : RawTerm → Prop} {r r' : RawTerm} {n : U32} {us : List U32}
+    (h : PosSteps nodes levels rows Avoid Indep r List.nil r') (hhead : (RawTerm.spine r).1 = .const n us)
+    (hrow : ∀ d, rows n = some d → ∀ value hints, d.kind ≠ .Definition value hints) : r' = r := by
+  cases h with
+  | refl => rfl
+  | expose hs _ => exact absurd hs (exposeStep_const_none hhead hrow)
+
+#print axioms posSteps_const_nil
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
