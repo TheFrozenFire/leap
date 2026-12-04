@@ -1942,10 +1942,7 @@ impl<H: Host> Rt<H> {
         for f in std::mem::take(&mut self.init_order) {
             match self.run_init(f) {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => {
-                    failed.push(format!("{}: {}", self.name_of(f), Self::io_error_text(e)));
-                    dec(e);
-                }
+                Ok(Err(e)) => failed.push(format!("{}: {}", self.name_of(f), Self::io_error_text(e.borrow()))),
                 Err(Trap(t)) => {
                     self.trapped_frames.clear();
                     failed.push(format!("{}: {t}", self.name_of(f)));
@@ -1962,7 +1959,7 @@ impl<H: Host> Rt<H> {
 
     /// Run the initializer of `f`, a declaration whose module's initialization waited for an import: its value is its
     /// `[init]` initializer's from now on ([`Rt::uninitialized`]).
-    pub fn run_pending_init(&mut self, f: u32) -> R<Result<(), O>> {
+    pub fn run_pending_init(&mut self, f: u32) -> R<Result<(), Obj>> {
         if let Some(init) = self.uninitialized.remove(&f) {
             self.inits.insert(f, init);
         }
@@ -1971,7 +1968,7 @@ impl<H: Host> Rt<H> {
 
     /// Run initializer `f` of the image order (`init_order`'s entries): a declaration's initializer, whose value the
     /// declaration then holds, or an `IO Unit` one. `Err`: the `IO.Error` it threw, owned.
-    pub fn run_init(&mut self, f: u32) -> R<Result<(), O>> {
+    pub fn run_init(&mut self, f: u32) -> R<Result<(), Obj>> {
         if self.inits.contains_key(&f) {
             return Ok(self.initialized_constant(f)?.map(|v| {
                 // The constant table keeps its own lifetime; initialization returns an owned token.
@@ -1981,29 +1978,19 @@ impl<H: Host> Rt<H> {
         self.initializing += 1;
         let r = self.call(f, &[bx(0) as u64]);
         self.initializing -= 1;
-        let v = r? as O;
-        // `EST.Out.ok ()` or `EST.Out.error e`.
-        unsafe {
-            if tag(v) == 0 {
-                dec(v);
-                return Ok(Ok(()));
-            }
-            let e = ctor_get(v, 0);
-            inc(e);
-            dec(v);
-            Ok(Err(e))
+        // SAFETY: the initializer's owned result, `EST.Out.ok ()` or `EST.Out.error e`.
+        let out: Obj = unsafe { Obj::from_raw(r? as O) };
+        if out.borrow().obj_tag() == 0 {
+            return Ok(Ok(()));
         }
+        Ok(Err(out.borrow().field(0).to_owned()))
     }
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
     pub(crate) fn constant(&mut self, f: u32) -> R<u64> {
         match self.initialized_constant(f)? {
             Ok(v) => Ok(v),
-            Err(e) => {
-                let msg = Self::io_error_text(e);
-                dec(e);
-                trap(format!("initializer of {} failed: {msg}", self.name_of(f)))
-            }
+            Err(e) => trap(format!("initializer of {} failed: {}", self.name_of(f), Self::io_error_text(e.borrow()))),
         }
     }
 
@@ -2020,7 +2007,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// [`Rt::constant`], with the `IO.Error` its initializer threw, owned, as `Err`.
-    fn initialized_constant(&mut self, f: u32) -> R<Result<u64, O>> {
+    fn initialized_constant(&mut self, f: u32) -> R<Result<u64, Obj>> {
         match self.entry[f as usize] {
             Entry::Const(v) => return Ok(Ok(v)),
             Entry::ConstShared(v) => { inc(v as O); return Ok(Ok(v)); }
@@ -2033,27 +2020,17 @@ impl<H: Host> Rt<H> {
             self.initializing += 1;
             let r = self.call(init, &[bx(0) as u64]);
             self.initializing -= 1;
-            let r = r? as O;
-            // `EST.Out.ok a` or `EST.Out.error e`.
-            unsafe {
-                if tag(r) != 0 {
-                    let e = ctor_get(r, 0);
-                    inc(e);
-                    dec(r);
-                    return Ok(Err(e));
-                }
-                let a = ctor_get(r, 0);
-                inc(a);
-                dec(r);
-                // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
-                // initialization unboxes it.
-                let ret = &self.fns[f as usize].head.as_ref().unwrap().ret;
-                if ret.is_obj() { a as u64 } else {
-                    let v = unbox_scalar(ret, a);
-                    dec(a);
-                    v
-                }
+            // SAFETY: the initializer's owned result, `EST.Out.ok a` or `EST.Out.error e`.
+            let out: Obj = unsafe { Obj::from_raw(r? as O) };
+            let (a, failed) = (out.borrow().field(0).to_owned(), out.borrow().obj_tag() != 0);
+            drop(out);
+            if failed {
+                return Ok(Err(a));
             }
+            // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
+            // initialization unboxes it.
+            let ret = &self.fns[f as usize].head.as_ref().unwrap().ret;
+            if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar(ret, a.borrow().raw()) }
         } else if let Some(n) = self.fns[f as usize].native && !self.trace {
             self.call_native(n, &[])?
         } else {
@@ -2081,13 +2058,11 @@ impl<H: Host> Rt<H> {
     }
 
     /// The message of `IO.Error` `e` (borrowed) whose first field is a string, as `userError`'s; empty otherwise.
-    fn io_error_text(e: O) -> String {
-        unsafe {
-            if !is_scalar(e) && ctor_num_objs(e) > 0 && !is_scalar(ctor_get(e, 0)) && tag(ctor_get(e, 0)) == STRING {
-                str_ref(ctor_get(e, 0)).to_string()
-            } else {
-                String::new()
-            }
+    fn io_error_text(e: Ref<'_>) -> String {
+        if !e.is_scalar() && e.num_objs() > 0 && e.field(0).object_kind() == ObjKind::String {
+            e.field(0).str().to_string()
+        } else {
+            String::new()
         }
     }
 
@@ -4610,14 +4585,12 @@ mod tests {
             (f, e)
         };
         let (action, e) = throwing(&mut rt, "throwing_action");
-        assert_eq!(rt.run_init(action).unwrap(), Err(e));
-        dec(e);
+        assert_eq!(rt.run_init(action).unwrap().unwrap_err().borrow().addr(), e as usize);
         let (initializer, e) = throwing(&mut rt, "throwing_initializer");
         let constant = ir(&mut rt, "thrown_constant", 0, vec![Op::Unreachable], vec![]);
         rt.fns[constant as usize].head.as_mut().unwrap().ret = Ty::Object;
         rt.inits.insert(constant, initializer);
-        assert_eq!(rt.run_init(constant).unwrap(), Err(e));
-        dec(e);
+        assert_eq!(rt.run_init(constant).unwrap().unwrap_err().borrow().addr(), e as usize);
         assert!(!matches!(rt.entry[constant as usize], Entry::Const(_) | Entry::ConstShared(_)));
         assert!(rt.frames.is_empty());
         assert_eq!(rt.stack.top, 0);

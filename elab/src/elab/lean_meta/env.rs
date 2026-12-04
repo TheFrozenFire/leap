@@ -8361,7 +8361,7 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts
     for (k, f) in inits.into_iter().enumerate() {
         if unbx(unsafe { array_get(runs.0, k) }) == 0 { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
-            return Ok(Err(e));
+            return Ok(Err(e.into_raw()));
         }
     }
     Ok(Ok(()))
