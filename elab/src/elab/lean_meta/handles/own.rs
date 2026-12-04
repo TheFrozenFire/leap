@@ -812,7 +812,6 @@ mod tests {
                 rt.host.hs.end_declaration();
                 assert_eq!(tag(value), tags::MVAR as u8);
                 dec(second);
-                dec(first);
                 dec(graph);
             }
             rt.host.set_test_elab(std::ptr::null_mut());
