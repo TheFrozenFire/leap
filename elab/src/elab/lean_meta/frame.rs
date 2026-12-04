@@ -256,7 +256,7 @@ pub(super) fn finish<C: Core, T>(
     rt.elab().m.replace_postponed_levels(levels);
     super::diagnostics::collect(rt, out_ref.diagnostics())?;
     // The info trees the run recorded, the native elaborator's where it ran the code.
-    let trees = super::info::lean_trees(out_ref.info_trees().raw());
+    let trees = super::info::lean_trees(out_ref.info_trees());
     rt.elab().push_lean_info_trees(trees);
     // The traces the run added, the command's until it ends.
     super::traces::retain_frame_traces(rt, out_ref.traces())?;
