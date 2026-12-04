@@ -1857,7 +1857,7 @@ def verified_exclusive.arc_exclusive_mut
   ok (t, back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::MapUndo<K, V>,), K> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}<'_0, '_1, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 603:46-603:61 -/
+    Source: 'src/storage.rs', lines 604:46-604:61 -/
 def
   storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1869,7 +1869,7 @@ def
   corecloneCloneInst.clone c
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::MapUndo<K, V>,), K> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}<'_0, '_1, K, V>}]
-    Source: 'src/storage.rs', lines 603:46-603:61 -/
+    Source: 'src/storage.rs', lines 604:46-604:61 -/
 @[reducible]
 def storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
   {K : Type _} (V : Type _) (corehashHashInst : core.hash.Hash K)
@@ -1882,7 +1882,7 @@ def storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
 }
 
 /-- [leap_kernel::storage::slot]:
-    Source: 'src/storage.rs', lines 303:0-305:1
+    Source: 'src/storage.rs', lines 304:0-306:1
     Visibility: public -/
 def storage.slot (hash : Std.U32) (len : Std.Usize) : Result Std.Usize := do
   let i ← lift (UScalar.cast .U64 hash)
@@ -1910,7 +1910,7 @@ def storage.Base.get
   | some _ => ok o
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}::index]:
-    Source: 'src/storage.rs', lines 248:4-250:5
+    Source: 'src/storage.rs', lines 249:4-251:5
     Visibility: public -/
 def storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   {T : Type _} (self : storage.Base T) (i : Std.Usize) : Result T := do
@@ -1918,7 +1918,7 @@ def storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   core.option.Option.expect o (toStr "base index out of bounds")
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]: loop 0:
-    Source: 'src/storage.rs', lines 571:8-587:5 -/
+    Source: 'src/storage.rs', lines 572:8-588:5 -/
 @[rust_loop]
 def storage.Map.get_base_loop
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1976,7 +1976,7 @@ def storage.Map.get_base_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]:
-    Source: 'src/storage.rs', lines 550:4-587:5 -/
+    Source: 'src/storage.rs', lines 551:4-588:5 -/
 def storage.Map.get_base
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -2067,7 +2067,7 @@ def rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher :
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get]:
-    Source: 'src/storage.rs', lines 537:4-548:5
+    Source: 'src/storage.rs', lines 538:4-549:5
     Visibility: public -/
 def storage.Map.get
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
@@ -2102,7 +2102,7 @@ def storage.Map.get
   | some _ => ok o
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::contains_key]:
-    Source: 'src/storage.rs', lines 588:4-593:5
+    Source: 'src/storage.rs', lines 589:4-594:5
     Visibility: public -/
 def storage.Map.contains_key
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
@@ -2119,7 +2119,7 @@ def storage.Map.contains_key
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert]:
-    Source: 'src/storage.rs', lines 595:4-609:5
+    Source: 'src/storage.rs', lines 596:4-610:5
     Visibility: public -/
 def storage.Map.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -2284,7 +2284,7 @@ def term.level_record
   | level_ast.Univ.IMax a b => ok (Array.make 3#usize [ 4#u32, a, b ])
 
 /-- [leap_kernel::storage::mix]:
-    Source: 'src/storage.rs', lines 261:0-268:1
+    Source: 'src/storage.rs', lines 262:0-269:1
     Visibility: public -/
 def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
   let h1 ← lift (h ^^^ word)
@@ -2297,7 +2297,7 @@ def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
   ok (core.num.U64.wrapping_mul h5 10723151780598845931#u64)
 
 /-- [leap_kernel::storage::words_hash]: loop 0:
-    Source: 'src/storage.rs', lines 271:4-273:5
+    Source: 'src/storage.rs', lines 272:4-274:5
     Visibility: public -/
 @[rust_loop]
 def storage.words_hash_loop
@@ -2312,7 +2312,7 @@ def storage.words_hash_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::words_hash]:
-    Source: 'src/storage.rs', lines 269:0-275:1
+    Source: 'src/storage.rs', lines 270:0-276:1
     Visibility: public -/
 def storage.words_hash (words : Slice Std.U32) : Result Std.U32 := do
   let iter ←
@@ -2332,7 +2332,7 @@ def level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
   storage.words_hash s
 
 /-- [leap_kernel::storage::StableHash::dense_id]:
-    Source: 'src/storage.rs', lines 257:4-259:5
+    Source: 'src/storage.rs', lines 258:4-260:5
     Visibility: public -/
 @[trait_default]
 def storage.StableHash.dense_id.default
@@ -3282,7 +3282,7 @@ def verified_interner.Interner.get_local
     (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst self.tail key
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::dense_id]:
-    Source: 'src/storage.rs', lines 285:4-287:5
+    Source: 'src/storage.rs', lines 286:4-288:5
     Visibility: public -/
 def U32.Insts.Leap_kernelStorageStableHash.dense_id
   (self : Std.U32) : Result (Option Std.Usize) := do
@@ -3290,7 +3290,7 @@ def U32.Insts.Leap_kernelStorageStableHash.dense_id
   ok (some i)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}::stable_hash]:
-    Source: 'src/storage.rs', lines 277:4-279:5
+    Source: 'src/storage.rs', lines 278:4-280:5
     Visibility: public -/
 def U64.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Std.U64) : Result Std.U32 := do
@@ -3299,7 +3299,7 @@ def U64.Insts.Leap_kernelStorageStableHash.stable_hash
   ok (UScalar.cast .U32 i1)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::stable_hash]:
-    Source: 'src/storage.rs', lines 282:4-284:5
+    Source: 'src/storage.rs', lines 283:4-285:5
     Visibility: public -/
 def U32.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Std.U32) : Result Std.U32 := do
@@ -3307,7 +3307,7 @@ def U32.Insts.Leap_kernelStorageStableHash.stable_hash
   U64.Insts.Leap_kernelStorageStableHash.stable_hash i
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}]
-    Source: 'src/storage.rs', lines 281:0-288:1 -/
+    Source: 'src/storage.rs', lines 282:0-289:1 -/
 @[reducible]
 def U32.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U32 := {
   stable_hash := U32.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -5434,7 +5434,7 @@ def term.Terms.reserve
   ok { self with scope := { self.scope with nodes := a, «meta» := a1 } }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::remove]:
-    Source: 'src/storage.rs', lines 610:4-630:5
+    Source: 'src/storage.rs', lines 611:4-631:5
     Visibility: public -/
 def storage.Map.remove
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -5553,7 +5553,7 @@ def verified_interner.Interner.remove
         ok (true, { self with base := a, tail := hm })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::split_off]:
-    Source: 'src/storage.rs', lines 217:4-224:5
+    Source: 'src/storage.rs', lines 218:4-225:5
     Visibility: public -/
 def storage.Base.split_off
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
@@ -5573,7 +5573,7 @@ def storage.Base.split_off
       { self with len := n, flat := (some { flat1 with tail := v }) })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::can_rewind]:
-    Source: 'src/storage.rs', lines 204:4-209:5
+    Source: 'src/storage.rs', lines 205:4-210:5
     Visibility: public -/
 def storage.Base.can_rewind
   {T : Type _} (self : storage.Base T) (n : Std.Usize) : Result Bool := do
@@ -5769,7 +5769,7 @@ def verified_cache.Cache.retain_below
   ok { data := retained1 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::truncate]:
-    Source: 'src/storage.rs', lines 210:4-216:5
+    Source: 'src/storage.rs', lines 211:4-217:5
     Visibility: public -/
 def storage.Base.truncate
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
@@ -8028,7 +8028,7 @@ def parse.IndexMap.insert
   | Sum.inr im => ok im
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::len]:
-    Source: 'src/storage.rs', lines 514:4-516:5
+    Source: 'src/storage.rs', lines 515:4-517:5
     Visibility: public -/
 def storage.Map.impl.len
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -8191,7 +8191,7 @@ def ingest.Exact.new (bytes : Slice Std.U8) : Result ingest.Exact := do
   ok { bytes, «at» := 0#usize }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::overlay_entry]:
-    Source: 'src/storage.rs', lines 464:4-469:5 -/
+    Source: 'src/storage.rs', lines 465:4-470:5 -/
 def storage.Map.overlay_entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8217,7 +8217,7 @@ def storage.Map.overlay_entry
     ok (storage.Entry.Occupied t, back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::local_entry]:
-    Source: 'src/storage.rs', lines 457:4-462:5 -/
+    Source: 'src/storage.rs', lines 458:4-463:5 -/
 def storage.Map.local_entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8247,7 +8247,7 @@ def storage.Map.local_entry
     ok (storage.Entry.Vacant (storage.VacantEntry.Local entry), back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::entry]:
-    Source: 'src/storage.rs', lines 449:4-455:5 -/
+    Source: 'src/storage.rs', lines 450:4-456:5 -/
 def storage.Map.entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8271,7 +8271,7 @@ def storage.Map.entry
       corecloneCloneInst corecloneCloneInst1 self key
 
 /-- [leap_kernel::storage::{leap_kernel::storage::VacantEntry<'_0, K, V>}::insert]:
-    Source: 'src/storage.rs', lines 440:4-445:5
+    Source: 'src/storage.rs', lines 441:4-446:5
     Visibility: public -/
 def storage.VacantEntry.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -8293,7 +8293,7 @@ def storage.VacantEntry.insert
     ok (storage.VacantEntry.Overlay map1 key)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::VacantEntry<'_0, K, V>}::with_key]:
-    Source: 'src/storage.rs', lines 431:4-439:5
+    Source: 'src/storage.rs', lines 432:4-440:5
     Visibility: public -/
 def storage.VacantEntry.with_key
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -8326,7 +8326,7 @@ def storage.VacantEntry.with_key
     ok ((t, self), back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]: loop 0:
-    Source: 'src/storage.rs', lines 292:8-294:9
+    Source: 'src/storage.rs', lines 293:8-295:9
     Visibility: public -/
 @[rust_loop]
 def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
@@ -8341,7 +8341,7 @@ def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]:
-    Source: 'src/storage.rs', lines 290:4-296:5
+    Source: 'src/storage.rs', lines 291:4-297:5
     Visibility: public -/
 def Str.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Str) : Result Std.U32 := do
@@ -8353,7 +8353,7 @@ def Str.Insts.Leap_kernelStorageStableHash.stable_hash
   ok (UScalar.cast .U32 i)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}::stable_hash]:
-    Source: 'src/storage.rs', lines 299:4-301:5
+    Source: 'src/storage.rs', lines 300:4-302:5
     Visibility: public -/
 def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : alloc.sync.Arc Str) : Result Std.U32 := do
@@ -8361,7 +8361,7 @@ def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
   Str.Insts.Leap_kernelStorageStableHash.stable_hash s
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}]
-    Source: 'src/storage.rs', lines 298:0-302:1 -/
+    Source: 'src/storage.rs', lines 299:0-303:1 -/
 @[reducible]
 def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
   (alloc.sync.Arc Str) := {
@@ -8696,7 +8696,7 @@ def env.push_big_decimal
   | some small => env.push_decimal text small
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::MapUndo<K, V>}::clone]:
-    Source: 'src/storage.rs', lines 345:9-345:14
+    Source: 'src/storage.rs', lines 346:9-346:14
     Visibility: public -/
 def storage.MapUndo.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -8713,7 +8713,7 @@ def storage.MapUndo.Insts.CoreCloneClone.clone
   ok { len := i, entries := v, checkpoints := v1 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::MapUndo<K, V>}]
-    Source: 'src/storage.rs', lines 345:9-345:14 -/
+    Source: 'src/storage.rs', lines 346:9-346:14 -/
 @[reducible]
 def storage.MapUndo.Insts.CoreCloneClone {K : Type _} {V : Type _}
   (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
@@ -8723,7 +8723,7 @@ def storage.MapUndo.Insts.CoreCloneClone {K : Type _} {V : Type _}
 }
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Map<K, V>}::clone]:
-    Source: 'src/storage.rs', lines 363:4-371:5
+    Source: 'src/storage.rs', lines 364:4-372:5
     Visibility: public -/
 def storage.Map.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -8749,7 +8749,7 @@ def storage.Map.Insts.CoreCloneClone.clone
   ok { self with flat := o, «local» := hm, removed := hs, undo := o1 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 362:0-372:1 -/
+    Source: 'src/storage.rs', lines 363:0-373:1 -/
 @[reducible]
 def storage.Map.Insts.CoreCloneClone {K : Type _} {V : Type _}
   (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
@@ -9672,7 +9672,7 @@ def parse.Input.fast_native_reference_line
   | none => ok (none, self)
 
 /-- [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}::default]:
-    Source: 'src/storage.rs', lines 352:4-360:5
+    Source: 'src/storage.rs', lines 353:4-361:5
     Visibility: public -/
 def storage.Map.Insts.CoreDefaultDefault.default
   (K : Type _) (V : Type _) : Result (storage.Map K V) := do
@@ -10562,7 +10562,7 @@ def nbe.Store.Insts.CoreDefaultDefault.default : Result nbe.Store := do
     }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 351:0-361:1 -/
+    Source: 'src/storage.rs', lines 352:0-362:1 -/
 @[reducible]
 def storage.Map.Insts.CoreDefaultDefault (K : Type _) (V : Type _) :
   core.default.Default (storage.Map K V) := {
@@ -14232,7 +14232,7 @@ def nbe.View.nat_value
   | _ => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}]
-    Source: 'src/storage.rs', lines 289:0-297:1 -/
+    Source: 'src/storage.rs', lines 290:0-298:1 -/
 @[reducible]
 def Str.Insts.Leap_kernelStorageStableHash : storage.StableHash Str := {
   stable_hash := Str.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -29130,7 +29130,7 @@ def error.LocalContext.Insts.CoreDefaultDefault.default
   ok { locals := v, bound := v }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::reserve]:
-    Source: 'src/storage.rs', lines 517:4-519:5
+    Source: 'src/storage.rs', lines 518:4-520:5
     Visibility: public -/
 def storage.Map.reserve
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -65314,7 +65314,7 @@ def parse.DepGraph.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::local_entries]:
-    Source: 'src/storage.rs', lines 524:4-527:5 -/
+    Source: 'src/storage.rs', lines 525:4-528:5 -/
 def storage.Map.local_entries
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -65326,7 +65326,7 @@ def storage.Map.local_entries
   std.collections.hash.map.HashMap.iter self.local
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::is_local_only]:
-    Source: 'src/storage.rs', lines 520:4-522:5
+    Source: 'src/storage.rs', lines 521:4-523:5
     Visibility: public -/
 def storage.Map.is_local_only
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -85490,7 +85490,7 @@ def declaration.QuotientKind.as_str
   | declaration.QuotientKind.Induction => ok (toStr "ind")
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}::index]:
-    Source: 'src/storage.rs', lines 669:4-671:5
+    Source: 'src/storage.rs', lines 670:4-672:5
     Visibility: public -/
 def storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
   {K : Type _} {Q : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -94090,21 +94090,21 @@ def parse.artifact.decls.BlockReader.declaration
   | core.result.Result.Err e => ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::push]:
-    Source: 'src/storage.rs', lines 185:4-191:5
+    Source: 'src/storage.rs', lines 185:4-192:5
     Visibility: public -/
 def storage.Base.push
   {T : Type _} (self : storage.Base T) (value : T) :
   Result (storage.Base T)
   := do
+  let o ← lift (Usize.checked_add self.len 1#usize)
+  let len ← core.option.Option.expect o (toStr "base length overflow")
   match self.flat with
   | none =>
     let v ← alloc.vec.Vec.push self.values value
-    let i ← lift (Std.Usize.wrapping_add self.len 1#usize)
-    ok { values := v, len := i, flat := none }
+    ok { values := v, len, flat := none }
   | some flat1 =>
     let v ← alloc.vec.Vec.push flat1.tail value
-    let i ← lift (Std.Usize.wrapping_add self.len 1#usize)
-    ok { self with len := i, flat := (some { flat1 with tail := v }) }
+    ok { self with len, flat := (some { flat1 with tail := v }) }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::register]:
     Source: 'src/parse/views.rs', lines 426:4-457:5 -/
@@ -96122,7 +96122,7 @@ def parse.views.ModuleViews.select_partial_axioms
     (toStr "an entered module")
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::pop]:
-    Source: 'src/storage.rs', lines 193:4-203:5
+    Source: 'src/storage.rs', lines 194:4-204:5
     Visibility: public -/
 def storage.Base.pop
   {T : Type _} (self : storage.Base T) :
@@ -96644,7 +96644,7 @@ def parse.IndexMap.rollback
   else ok { dense := v2, sparse := hm, undo := none }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::rollback]: loop 0:
-    Source: 'src/storage.rs', lines 648:8-656:9 -/
+    Source: 'src/storage.rs', lines 649:8-657:9 -/
 @[rust_loop]
 def storage.Map.rollback_loop
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -96706,7 +96706,7 @@ def storage.Map.rollback_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::rollback]:
-    Source: 'src/storage.rs', lines 644:4-661:5 -/
+    Source: 'src/storage.rs', lines 645:4-662:5 -/
 def storage.Map.rollback
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -97226,7 +97226,7 @@ def parse.IndexMap.begin (self : parse.IndexMap) : Result parse.IndexMap := do
     ok { self with undo := (some { undo with dense := i2, checkpoints := v }) }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::begin]:
-    Source: 'src/storage.rs', lines 631:4-637:5 -/
+    Source: 'src/storage.rs', lines 632:4-638:5 -/
 def storage.Map.begin
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -97633,7 +97633,7 @@ def parse.views.Input.restore_partial_definitions
   else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::commit]:
-    Source: 'src/storage.rs', lines 638:4-643:5 -/
+    Source: 'src/storage.rs', lines 639:4-644:5 -/
 def storage.Map.commit
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -99576,7 +99576,7 @@ def env.MapLedger.Insts.CoreDefaultDefault : core.default.Default env.MapLedger
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}::pages_mut]:
-    Source: 'src/storage.rs', lines 413:4-418:5 -/
+    Source: 'src/storage.rs', lines 414:4-419:5 -/
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
   {C : Type _} {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
   Clause0_Record) (self : alloc.sync.Arc C) :
@@ -99595,7 +99595,7 @@ def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
     ok (o1, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}::pages_mut]:
-    Source: 'src/storage.rs', lines 386:4-391:5 -/
+    Source: 'src/storage.rs', lines 387:4-392:5 -/
 def storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut
   {T : Type _} (self : storage.Base T) :
   Result ((Option (storage.packed.Pages T)) × (Option (storage.packed.Pages T)
@@ -99613,7 +99613,7 @@ def storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut
     ok (o, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}::pages]:
-    Source: 'src/storage.rs', lines 383:4-385:5 -/
+    Source: 'src/storage.rs', lines 384:4-386:5 -/
 def storage.Base.Insts.Leap_kernelStoragePageCache.pages
   {T : Type _} (self : storage.Base T) :
   Result (Option (storage.packed.Pages T))
@@ -99624,7 +99624,7 @@ def storage.Base.Insts.Leap_kernelStoragePageCache.pages
   | none => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 381:0-392:1 -/
+    Source: 'src/storage.rs', lines 382:0-393:1 -/
 @[reducible]
 def storage.Base.Insts.Leap_kernelStoragePageCache (T : Type _) :
   storage.PageCache (storage.Base T) T := {
@@ -99647,7 +99647,7 @@ def verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut
   ok (o, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}::pages]:
-    Source: 'src/storage.rs', lines 410:4-412:5 -/
+    Source: 'src/storage.rs', lines 411:4-413:5 -/
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages
   {C : Type _} {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
   Clause0_Record) (self : alloc.sync.Arc C) :
@@ -99675,7 +99675,7 @@ def verified_arena.Arena.Insts.Leap_kernelStoragePageCache (T : Type _) :
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}]
-    Source: 'src/storage.rs', lines 408:0-419:1 -/
+    Source: 'src/storage.rs', lines 409:0-420:1 -/
 @[reducible]
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache {C : Type _}
   {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
@@ -99686,7 +99686,7 @@ def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache {C : Type _}
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}::pages_mut]:
-    Source: 'src/storage.rs', lines 399:4-405:5 -/
+    Source: 'src/storage.rs', lines 400:4-406:5 -/
 def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
   {K : Type _} {V : Type _} (self : storage.Map K V) :
   Result ((Option (storage.packed.Pages (K × V))) × (Option
@@ -99715,7 +99715,7 @@ def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
       ok (o1, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}::pages]:
-    Source: 'src/storage.rs', lines 396:4-398:5 -/
+    Source: 'src/storage.rs', lines 397:4-399:5 -/
 def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages
   {K : Type _} {V : Type _} (self : storage.Map K V) :
   Result (Option (storage.packed.Pages (K × V)))
@@ -99728,7 +99728,7 @@ def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages
   | none => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 394:0-406:1 -/
+    Source: 'src/storage.rs', lines 395:0-407:1 -/
 @[reducible]
 def storage.Map.Insts.Leap_kernelStoragePageCachePair (K : Type _) (V : Type _)
   : storage.PageCache (storage.Map K V) (K × V) := {
@@ -99887,7 +99887,7 @@ def storage.Base.share.closure.Insts.CoreOpsFunctionFnMutTupleShared0ChunkChunk
 }
 
 /-- Trait implementation: [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<T>,), leap_kernel::storage::packed::Pages<T>> for for<'_0_1> leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::share<'_0_1, T>}]
-    Source: 'src/storage/packed.rs', lines 65:4-67:5 -/
+    Source: 'src/storage/packed.rs', lines 69:4-71:5 -/
 @[reducible]
 def
   storage.packed.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages
@@ -104059,7 +104059,7 @@ def parse.Input.node
   | Sum.inr p => ok p
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 530:43-534:13 -/
+    Source: 'src/storage.rs', lines 531:43-535:13 -/
 def
   storage.Map.capacity.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcFlatMapUsize.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -104081,7 +104081,7 @@ def
     ok (Slice.len s1)
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 530:43-534:13 -/
+    Source: 'src/storage.rs', lines 531:43-535:13 -/
 @[reducible]
 def
   storage.Map.capacity.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcFlatMapUsize
@@ -104095,7 +104095,7 @@ def
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity]:
-    Source: 'src/storage.rs', lines 528:4-535:5
+    Source: 'src/storage.rs', lines 529:4-536:5
     Visibility: public -/
 def storage.Map.capacity
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -107099,7 +107099,7 @@ def storage.Base.renew_pages
       ok { self with flat := (some { f with pages := (some pages1) }) }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnMut<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}::call_mut]:
-    Source: 'src/storage.rs', lines 226:28-226:40 -/
+    Source: 'src/storage.rs', lines 227:28-227:40 -/
 def
   storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T.call_mut
   {T : Type _} (c : storage.Base.iter.closure T) (tupled_args : Std.Usize) :
@@ -107109,7 +107109,7 @@ def
   ok (t, c)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnOnce<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}::call_once]:
-    Source: 'src/storage.rs', lines 226:28-226:40 -/
+    Source: 'src/storage.rs', lines 227:28-227:40 -/
 def
   storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T.call_once
   {T : Type _} (c : storage.Base.iter.closure T) (i : Std.Usize) :
@@ -107121,7 +107121,7 @@ def
   ok t
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnOnce<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}]
-    Source: 'src/storage.rs', lines 226:28-226:40 -/
+    Source: 'src/storage.rs', lines 227:28-227:40 -/
 @[reducible]
 def storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T (T
   : Type _) : core.ops.function.FnOnce (storage.Base.iter.closure T) Std.Usize
@@ -107131,7 +107131,7 @@ def storage.Base.iter.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeShared0T (T
 }
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{impl core::ops::function::FnMut<(usize,), &'_0 T> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter::{closure}<'_0, '_1, T>}]
-    Source: 'src/storage.rs', lines 226:28-226:40 -/
+    Source: 'src/storage.rs', lines 227:28-227:40 -/
 @[reducible]
 def storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T (T :
   Type _) : core.ops.function.FnMut (storage.Base.iter.closure T) Std.Usize T
@@ -107143,7 +107143,7 @@ def storage.Base.iter.closure.Insts.CoreOpsFunctionFnMutTupleUsizeShared0T (T :
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::iter]:
-    Source: 'src/storage.rs', lines 225:4-227:5
+    Source: 'src/storage.rs', lines 226:4-228:5
     Visibility: public -/
 def storage.Base.iter
   {T : Type _} (self : storage.Base T) :
@@ -107157,7 +107157,7 @@ def storage.Base.iter
     { start := 0#usize, «end» := i } self
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 245:0-251:1 -/
+    Source: 'src/storage.rs', lines 246:0-252:1 -/
 @[reducible]
 def storage.Base.Insts.CoreOpsIndexIndexUsizeT (T : Type _) :
   core.ops.index.Index (storage.Base T) Std.Usize T := {
@@ -107165,7 +107165,7 @@ def storage.Base.Insts.CoreOpsIndexIndexUsizeT (T : Type _) :
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}]
-    Source: 'src/storage.rs', lines 276:0-280:1 -/
+    Source: 'src/storage.rs', lines 277:0-281:1 -/
 @[reducible]
 def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
   stable_hash := U64.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -107173,7 +107173,7 @@ def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
 }
 
 /-- [leap_kernel::storage::table]: loop 1:
-    Source: 'src/storage.rs', lines 320:8-322:9
+    Source: 'src/storage.rs', lines 321:8-323:9
     Visibility: public -/
 @[rust_loop]
 def storage.table_loop0_loop0
@@ -107192,7 +107192,7 @@ def storage.table_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::storage::table]: loop 0:
-    Source: 'src/storage.rs', lines 314:4-324:5
+    Source: 'src/storage.rs', lines 315:4-325:5
     Visibility: public -/
 @[rust_loop]
 def storage.table_loop0
@@ -107228,7 +107228,7 @@ def storage.table_loop0
 partial_fixpoint
 
 /-- [leap_kernel::storage::table]:
-    Source: 'src/storage.rs', lines 306:0-326:1
+    Source: 'src/storage.rs', lines 307:0-327:1
     Visibility: public -/
 def storage.table
   (hashes : Slice Std.U32) : Result (alloc.vec.Vec Std.U64) := do
@@ -107248,7 +107248,7 @@ def storage.table
   storage.table_loop0 iter cap slots
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}::clone]:
-    Source: 'src/storage.rs', lines 328:9-328:14
+    Source: 'src/storage.rs', lines 329:9-329:14
     Visibility: public -/
 def storage.Lookup.Insts.CoreCloneClone.clone
   (self : storage.Lookup) : Result storage.Lookup := do
@@ -107264,14 +107264,14 @@ def storage.Lookup.Insts.CoreCloneClone.clone
     ok (storage.Lookup.MappedHash hs)
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}]
-    Source: 'src/storage.rs', lines 328:9-328:14 -/
+    Source: 'src/storage.rs', lines 329:9-329:14 -/
 @[reducible]
 def storage.Lookup.Insts.CoreCloneClone : core.clone.Clone storage.Lookup := {
   clone := storage.Lookup.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 477:88-477:109 -/
+    Source: 'src/storage.rs', lines 478:88-478:109 -/
 def
   storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -107283,7 +107283,7 @@ def
   storage.packed.Pages.bytes tupled_args
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::packed::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 477:88-477:109 -/
+    Source: 'src/storage.rs', lines 478:88-478:109 -/
 @[reducible]
 def
   storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
@@ -107297,7 +107297,7 @@ def
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes]:
-    Source: 'src/storage.rs', lines 474:4-481:5 -/
+    Source: 'src/storage.rs', lines 475:4-482:5 -/
 def storage.Map.shared_page_bytes
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -107320,7 +107320,7 @@ def storage.Map.shared_page_bytes
       storage.Base.shared_page_bytes fm.entries
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::renew_pages]:
-    Source: 'src/storage.rs', lines 484:4-494:5 -/
+    Source: 'src/storage.rs', lines 485:4-495:5 -/
 def storage.Map.renew_pages
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -107347,7 +107347,7 @@ def storage.Map.renew_pages
     else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_lookup]:
-    Source: 'src/storage.rs', lines 504:4-513:5 -/
+    Source: 'src/storage.rs', lines 505:4-514:5 -/
 def storage.Map.from_lookup
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -107365,7 +107365,7 @@ def storage.Map.from_lookup
   ok { flat := (some a), «local» := hm, removed := hs, len, undo := none }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_flat]:
-    Source: 'src/storage.rs', lines 495:4-497:5
+    Source: 'src/storage.rs', lines 496:4-498:5
     Visibility: public -/
 def storage.Map.from_flat
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -107378,7 +107378,7 @@ def storage.Map.from_flat
     (storage.Lookup.Hash slots)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_dense]:
-    Source: 'src/storage.rs', lines 498:4-500:5
+    Source: 'src/storage.rs', lines 499:4-501:5
     Visibility: public -/
 def storage.Map.from_dense
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -107391,7 +107391,7 @@ def storage.Map.from_dense
     (storage.Lookup.Dense index)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_hash]:
-    Source: 'src/storage.rs', lines 501:4-503:5 -/
+    Source: 'src/storage.rs', lines 502:4-504:5 -/
 def storage.Map.from_mapped_hash
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -107402,7 +107402,7 @@ def storage.Map.from_mapped_hash
     (storage.Lookup.MappedHash slots)
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 664:0-672:1 -/
+    Source: 'src/storage.rs', lines 665:0-673:1 -/
 @[reducible]
 def storage.Map.Insts.CoreOpsIndexIndexShared0QV {K : Type _} {Q : Type _} (V :
   Type _) (corehashHashInst : core.hash.Hash K) (corecmpEqInst : core.cmp.Eq K)
@@ -107416,7 +107416,7 @@ def storage.Map.Insts.CoreOpsIndexIndexShared0QV {K : Type _} {Q : Type _} (V :
 }
 
 /-- [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}::from_iter]: loop 0:
-    Source: 'src/storage.rs', lines 676:8-678:9
+    Source: 'src/storage.rs', lines 677:8-679:9
     Visibility: public -/
 @[rust_loop]
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter_loop
@@ -107445,7 +107445,7 @@ def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}::from_iter]:
-    Source: 'src/storage.rs', lines 674:4-680:5
+    Source: 'src/storage.rs', lines 675:4-681:5
     Visibility: public -/
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter
   {K : Type _} {V : Type _} {I : Type _} {Clause4_IntoIter : Type _}
@@ -107466,7 +107466,7 @@ def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter
     coreitertraitscollectIntoIteratorIPairClause4_IntoIterInst iter map
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 673:0-681:1 -/
+    Source: 'src/storage.rs', lines 674:0-682:1 -/
 @[reducible]
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair {K : Type _} (V :
   Type _) (corehashHashInst : core.hash.Hash K) (corecmpEqInst : core.cmp.Eq K)
