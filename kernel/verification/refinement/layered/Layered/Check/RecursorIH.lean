@@ -393,4 +393,78 @@ theorem shape_reopen_read_base {L : LogicalWorld} {gs : Option inductive.Gadgets
 
 #print axioms shape_reopen_read_base
 
+/-- A binder list read over a variable frame ends at the frame extended by its telescope. -/
+theorem BindRawDenotes.final_eq {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
+    {m m' : Nat} {clos clos' : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {xs : List (U32 × RawTerm)} {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
+    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    (h : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ') :
+    ∀ (Γ : Metalean.Ctx ζ ps.length 0 (k + clos.length)), m = k + clos.length → HEq Ξ (varTele Γ) →
+      HEq Ξ' (varTele (Γ ++ Δ)) := by
+  induction h with
+  | nil => intro Γ _ hΞ; exact hΞ
+  | @cons m₀ _ _ Ξ _ _ _ A _ _ Δ_rest _ _ _ _ _ _ _ ih =>
+    intro Γ hm hΞ
+    subst hm
+    have hΓ : Ξ = varTele Γ := eq_of_heq hΞ
+    subst hΓ
+    have h1 := ih (Γ.snoc A) (by simp only [List.length_cons]; omega) HEq.rfl
+    have hassoc : Γ ++ ((Tele.nil.snoc A) ++ Δ_rest) = (Γ.snoc A) ++ Δ_rest := by
+      rw [← Tele.append_assoc]; rfl
+    rw [hassoc]; exact h1
+
+/-- Context extension cancels on the left. -/
+theorem ctx_append_cancel_left {ζ : Sigs} {ℓ n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n) {m : Nat}
+    (Δ₁ : Metalean.Ctx ζ ℓ n m) : ∀ {Δ₂ : Metalean.Ctx ζ ℓ n m}, Γ ++ Δ₁ = Γ ++ Δ₂ → Δ₁ = Δ₂ := by
+  induction Δ₁ with
+  | nil =>
+    intro Δ₂ _
+    cases Δ₂ with
+    | nil => rfl
+    | snoc Δ₂ _ => exact absurd (Tele.le Δ₂) (by omega)
+  | snoc Δ₁ A ih =>
+    intro Δ₂ h
+    cases Δ₂ with
+    | nil => exact absurd (Tele.le Δ₁) (by omega)
+    | snoc Δ₂ B =>
+      have h' : (Γ ++ Δ₁).snoc A = (Γ ++ Δ₂).snoc B := h
+      injection h' with _ h1 h2
+      rw [ih h1, h2]
+
+/-- **A reopened shape's arguments in a minor premise's frame.** Arguments bound over a frame `Δq` (the reopening
+locals read through the base map) as a telescope convertible over `Δq` to `Xq` bind over any frame `Γm` that `Δq`
+renames into along a typed `ρ`, as a telescope convertible over `Γm` to `Xq` substituted along `ρ`. -/
+theorem args_into_frame {L : LogicalWorld} {M K : Nat} {Δq : Metalean.Ctx L.ζ L.ps.length 0 M}
+    {φq : U32 → Option (Var M)} {args : List (U32 × RawTerm)}
+    {ΔA Xq : Metalean.Ctx L.ζ L.ps.length M (M + ((args.map (·.1)).reverse).length)}
+    (hbind : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φq List.nil (varTele Δq) args
+      ((args.map (·.1)).reverse) ΔA (varTele (Δq ++ ΔA)))
+    (hokA : L.E[Δq ++ ΔA] ⊢ ok) (hctx : CtxEquiv L.E (Δq ++ ΔA) (Δq ++ Xq))
+    (hmbq : ∀ q ∈ args, q.2.maxBound = 0)
+    {Γm : Metalean.Ctx L.ζ L.ps.length 0 K} (hΓm : L.E[Γm] ⊢ ok) (ρ : Ren M K)
+    (hρ : L.E[Γm] ⊢ (fun v => Expr.var (ρ v) : Subst L.ζ L.ps.length M K) ⊣ Δq)
+    {φm : U32 → Option (Var K)} (hφ : ∀ fv v, φq fv = some v → φm fv = some (ρ v))
+    (hfr : ∀ q ∈ args, φm q.1 = none) :
+    BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φm List.nil (varTele Γm) args
+      ((args.map (·.1)).reverse) (Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA)
+      (varTele (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA)) ∧
+    L.E[Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA] ⊢ ok ∧
+    CtxEquiv L.E (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA)
+      (Γm ++ Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length Xq) := by
+  obtain ⟨Δ', hb⟩ := bindRaw_rename_base (Γ₁ := Δq) (Γ₂ := Γm) ρ hρ hφ args List.nil ((args.map (·.1)).reverse)
+    .nil ΔA (varTele (Δq ++ ΔA)) hbind (by simpa using hokA) List.nodup_nil hmbq hfr
+  rw [Tele.nil_append] at hb
+  have hfin := eq_of_heq (BindRawDenotes.final_eq hb Γm rfl HEq.rfl)
+  have hΔ' : Δ' = Ctx.substN (fun v => Expr.var (ρ v)) ((args.map (·.1)).reverse).length ΔA := by
+    have h2 := congrArg LocalTele.toCtx hfin
+    rw [varTele_toCtx, varTele_toCtx] at h2
+    exact ctx_append_cancel_left Γm _ h2.symm
+  subst hΔ'
+  exact ⟨hb, (TeleWF.substitution hρ (teleWF_of_ok hokA)).appendCtxWF hΓm, ctxEquiv_substN hρ hΓm hctx hokA⟩
+
+#print axioms args_into_frame
+
 end Layered.Check
