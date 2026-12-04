@@ -156,13 +156,9 @@ structure CutReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Inpu
   closed : RowsClosed (v (H.appendSubmitted Q))
   /-- Every row's own cells are cells of the input. -/
   cells : ∀ r ∈ (v (H.appendSubmitted Q)).rows index, CellsLe r.cells (av (captureArenas inp))
-  /-- A row with a string literal was installed over the canonical string package. -/
-  strings : ∀ pre q tail, Q = pre ++ q :: tail → ∀ kr ∈ (qv q).rows, kr.2.hasStr index (qv q).after →
-    StringSchema index (v (H.appendSubmitted pre)) (qv q).after
-  stringsH : StringsSettled (v H)
 ```
 
-`CutWF` is inductive along the cut, so `wf` gives `CutWF` at `v ((H.appendSubmitted pre).snoc q)` for every decomposition `Q = pre ++ q :: tail` by inversion. `StringsSettled h` is the statement of `strings` for every record of a cut, by recursion on the cut: `StringsSettled (.fresh _) := True`, `StringsSettled (.snoc h q) := StringsSettled h ∧ ∀ kr ∈ q.rows, kr.2.hasStr index q.after → StringSchema index h q.after`. Its source is `check_string_literals` at the row's `declare` (`parse.rs:1920-1945`), which reads the package in the live context, that is, over the settled and queued rows before the record. For a block's rows it is an input from the inductive milestone, like their closure.
+`CutWF` is inductive along the cut, so `wf` gives `CutWF` at `v ((H.appendSubmitted pre).snoc q)` for every decomposition `Q = pre ++ q :: tail` by inversion.
 
 **Open frames.** The frames are listed newest first, as `ij.frames`.
 
@@ -193,8 +189,6 @@ structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFr
   names : s.cp.names.val = arenaLen s.inpC.env.names
   agrees : EnvAgrees s.inpC.env s.e0
   memoLen : s.cp.dependencies.val = s.inpC.dependencies.len.val
-  strFlag : s.cp.string_package = s.inpC.string_package ∧
-    (s.inpC.string_package = true → StringSchema index (v s.fr.cut) (av (captureArenas s.inpC)))
 
 /-- Unmarking the nodes logged since the frame's checkpoint gives the dependency memo the frame saved. -/
 def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
@@ -204,7 +198,7 @@ def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
       !(inp.dependency_undo.val.drop s.cp.dependency_undo.val).any (fun e => e.val == j))
 ```
 
-The saved input is identified by its allocating event, so the frame survives the drop of its token. `terms`, `names`, `agrees` and the prefix chain below are the hypotheses `hcp`, `hn`, `hag0`, `hpN`, `hpM`, `hpL` of `input_rollback_world` (`layered/Layered/Check/Transaction.lean:989-1004`). `DepUndoOK` is what makes the rollback's memo loop (`parse/transaction.rs:575-581`) restore the saved memo, and with it `DepClosed` of the saved input: a mark set inside a transaction is logged (`mark_dependency`, `parse.rs:1883-1887`), a mark that was already set is not, and no call of this milestone clears the memo: `clear_dependencies` (`parse.rs:1889-1893`) is called by a commit that closes a module, by a base-module classification and on entering a module (`parse/transaction.rs:545`, `parse/views.rs:605, 670`). The package flag is set only after `canonical_string_package` succeeds on the rows the input's spellings name (`parse.rs:1908-1917`) and is restored from the checkpoint on rollback (`parse/transaction.rs:585`). `memoFlag` is `layered/Layered/Check/NodeMemo.lean:21`.
+The saved input is identified by its allocating event, so the frame survives the drop of its token. `terms`, `names`, `agrees` and the prefix chain below are the hypotheses `hcp`, `hn`, `hag0`, `hpN`, `hpM`, `hpL` of `input_rollback_world` (`layered/Layered/Check/Transaction.lean:989-1004`). `DepUndoOK` is what makes the rollback's memo loop (`parse/transaction.rs:575-581`) restore the saved memo, and with it `DepClosed` of the saved input: a mark set inside a transaction is logged (`mark_dependency`, `parse.rs:1883-1887`), a mark that was already set is not, and no call of this milestone clears the memo: `clear_dependencies` (`parse.rs:1889-1893`) is called by a commit that closes a module, by a base-module classification and on entering a module (`parse/transaction.rs:545`, `parse/views.rs:605, 670`). `memoFlag` is `layered/Layered/Check/NodeMemo.lean:21`.
 
 **The queue of a ready input.** A record queues a checker job when it is a safe axiom, definition, theorem or opaque declaration.
 
@@ -329,9 +323,6 @@ structure InputReady (ij : InputJournal) (inp : parse.Input) (d : ReachData) : P
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
       VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native
   base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
-  /-- The cached package flag is true only over the canonical string package. -/
-  strFlag : inp.string_package = true →
-      StringSchema index (v (ij.H.appendSubmitted ij.Q)) (av (captureArenas inp))
 
 structure InputReach (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
   core : InputCore inp d.rows d.frames.length
@@ -352,10 +343,10 @@ structure SessionReach (p : RustPrefix) : Prop where
 Notes on the fields.
 - `InputReady` has no `EnvOK` at the cached `inp.context`: after a rollback the cached context can resolve a spelling to a name the rollback removed, and it is replaced at the next capture (`parse/transaction.rs:594-599`, `parse/views.rs:804-818`). `M1InputCoupled` (EPS:8305-8336) states `EnvOK` and `KnownOK` at `inp.context`; the layered entry-point lemmas that take it are used through their factored forms of the per-call cases above, with `JobOf.env` and `JobOf.known` at the context a job stores.
 - `JobOf.spell` is the stored-context fact behind `Ready.spellName` and `Ready.spellAll` on the kernel's spellings. At a `declare` it comes from `Input::context` returning either a context built from `Input::spelling` at that state or the cached one under `CachedContextOK`, read before the job's row is inserted (`parse.rs:1363-1364`); `Input::spelling` requires a declared row (`parse/views.rs:797-801`), and on a ready input the declared rows are the rows of the cut and the queue. `CachedContextOK` is kept because an insertion of a row named by a kernel spelling changes `synthetic_installs`.
-- A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); it carries no queue, certificate, verdict or string clause. Its debris rows are constrained by `EnvRows` only.
+- A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); it carries no queue, certificate or verdict clause. Its debris rows are constrained by `EnvRows` only.
 - `quotKindOf` is the map from the pure quotient kind of a submitted declaration to `KQuotKind`. `BlockReceipt` is the inductive milestone's receipt for a safe block record; this milestone takes it as a parameter of the statement.
 - `pool` and `checks` are written for the verifier image. `StorePoolEntryOK` (EPS:4152-4165) is used as it is there: its fresh-store alternative and the first conjunct of `checks` must then take `NativeOK` as a hypothesis as shown, because a released store and the package store keep their verdict maps (`nbe.rs:654-670`). At the earlier pin, where no map is kept, both reduce to the statements of `M1InputCoupled`.
-- The string clause feeds a check as follows. A string value an engine holds was read from a literal below a term slot of the declaration or query being checked, below a term slot of a row in the check's footprint, or from a value cached in its store by an earlier check of the same kinds. For a row of the footprint, `CutReach.strings` gives the schema at the row's record and `StringSchema` is monotone along the cut and the cells; for the roots, `check_string_literals` at the `declare` or the query's guard gives it at the check. So whenever a literal is in play the schema holds at the check's cut and cells, which is the premise `Derives.stringIO` takes.
+- The invariant carries no string clause: an engine that types a string literal takes the schema from its own test (`string_expansion_supported`), in both modes, so neither the parser's cached package flag nor the origin of a string value is part of the proof.
 
 ## Physical inspections, view names and memory
 
@@ -570,10 +561,6 @@ def RowView.mentions (c : Cells H) (r : RowView H) (s : H) : Prop :=
 /-- Every node slot below the row's term slots is occupied in `c`. -/
 def RowView.treeIn (c : Cells H) (r : RowView H) : Prop :=
   ∀ root ∈ r.termRoots, ∀ e, Below index c root e → ∃ nd, c.node (index e) = some nd
-
-/-- A string literal lies below one of the row's term slots. -/
-def RowView.hasStr (c : Cells H) (r : RowView H) : Prop :=
-  ∃ root ∈ r.termRoots, ∃ e text, Below index c root e ∧ c.node (index e) = some (.strLit text)
 
 /-- Every row's terms lie in its own cells and mention only names of rows of the cut. -/
 def RowsClosed (h : Cut H) : Prop :=
