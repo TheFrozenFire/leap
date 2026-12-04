@@ -2,16 +2,6 @@
 use super::*;
 use lean_rt::view::Array;
 
-/// Lean's `max` and `imax` level builders the substitution calls (`updateMax!` and `updateIMax!`).
-pub(super) struct Updates {
-    /// `mkLevelMax'`, for changed children.
-    pub(super) max: Fun<(Obj<lean::Level>, Obj<lean::Level>), Obj<lean::Level>>,
-    /// `simpLevelMax'`, for unchanged ones (with the original level).
-    pub(super) simp_max: Fun<(Ref<'static, lean::Level>, Ref<'static, lean::Level>, Ref<'static, lean::Level>), Obj<lean::Level>>,
-    pub(super) imax: Fun<(Obj<lean::Level>, Obj<lean::Level>), Obj<lean::Level>>,
-    pub(super) simp_imax: Fun<(Obj<lean::Level>, Obj<lean::Level>, Ref<'static, lean::Level>), Obj<lean::Level>>,
-}
-
 pub(in crate::elab::lean_meta) fn instantiate_frozen_level<C: Core>(
     rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, u: Ref<lean::Level>,
 ) -> R<Obj<lean::Level>> {
@@ -173,12 +163,11 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
         let a = self.level(rt, old_a)?;
         let b = self.level(rt, old_b)?;
         let unchanged = a.borrow().same(old_a) && b.borrow().same(old_b);
-        let f = &fns(rt).level_updates;
         match (imax, unchanged) {
-            (false, false) => { let f = f.max; rt.call_fn(f, (a, b)) }
-            (false, true) => { let f = f.simp_max; rt.call_fn(f, (a.borrow(), b.borrow(), u)) }
-            (true, false) => { let f = f.imax; rt.call_fn(f, (a, b)) }
-            (true, true) => { let f = f.simp_imax; rt.call_fn(f, (a, b, u)) }
+            (false, false) => lean_rt::calls::mk_level_max(rt, a, b),
+            (false, true) => lean_rt::calls::simp_level_max(rt, a.borrow(), b.borrow(), u),
+            (true, false) => lean_rt::calls::mk_level_imax(rt, a, b),
+            (true, true) => lean_rt::calls::simp_level_imax(rt, a, b, u),
         }
     }
 

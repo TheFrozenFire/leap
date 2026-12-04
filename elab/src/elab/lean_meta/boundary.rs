@@ -2132,7 +2132,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let s_ref = csref.raw();
     let stx = super::parser::decode_stx(&mut rt.host, syntax.raw())?;
     let suppress = cctx.suppress_elab_errors();
-    super::advance_macro_scope(csref.get_owned().borrow().next_macro_scope().raw())?;
+    csref.with_value(rt, |st| super::advance_macro_scope(st.next_macro_scope()))?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
     let outer = rt.host.sync.suspend();
@@ -2167,10 +2167,6 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
     if forward_depth > 0 {
         rt.host.forwarded_parser_entries.extend(entries);
-    } else {
-        for e in entries {
-            dec(e);
-        }
     }
     // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
@@ -2289,23 +2285,14 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
         super::env::bind_record_layer_at(rt, layer, epoch);
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
-        let entries = rt.host.forwarded_parser_entries.clone();
-        for &e in &entries {
-            inc(e);
-        }
-        let arr = lean_rt::prims::array::mk_array(&entries);
-        let f = rt.host.fns.forwarded_parser_entries_command;
+        let arr = Obj::array_of(rt.host.forwarded_parser_entries.iter().cloned());
         // Lean's parser attribute hooks (the formatter's and parenthesizer's compilers) run MetaM code from an empty
         // metavariable context: it extends a base of its own, as in the frame of a Lean command the engine runs.
         drop(super::state::record_base(rt)?);
-        let out = rt.call_borrowing(f, &[arr as u64, syntax.raw() as u64, cctx.raw() as u64, s_ref as u64, bx(0) as u64]);
+        let out = lean_rt::calls::forwarded_parser_entries_command(rt, arr.borrow(), syntax, cctx, csref, Erased);
         super::state::restore_base(rt);
         rt.host.sync.clear();
-        dec(arr);
-        let out = out? as O;
-        let failed = unsafe { tag(out) } != 0;
-        dec(out);
-        if failed {
+        if out?.borrow().tag() != 0 {
             return trap("Leap.parserEntriesCommand failed in Lean code's command state");
         }
     }
@@ -2321,7 +2308,6 @@ fn elaborate_forwarded<C: Core>(
             let small = |n: Ref<'_, Nat>| n.small().map_or_else(|| trap("index out of range"), |v| Ok(v as u64));
             let context = lean_rt::calls::command_declaration_context(rt, cctx)?;
             let reference = super::syntax::of_lean(&mut rt.host, context.borrow().fst().erase())?;
-            let state = csref.raw();
             let reader = context.borrow().snd();
             let scope = small(reader.fst())?;
             let current = small(reader.snd())?;
@@ -2335,7 +2321,7 @@ fn elaborate_forwarded<C: Core>(
             let result = set_decl_ngen(&mut rt.host, csref.get_owned().borrow().aux_decl_n_gen()).and_then(|()| {
                 let outer = std::mem::replace(&mut rt.elab().command_scope, scope);
                 let outer_depth = rt.elab().m.replace_recursion_depth(depth);
-                let result = super::traces::with_command_traces(rt, state, |rt| {
+                let result = super::traces::with_command_traces(rt, csref, |rt| {
                     rt.elab().elab_nested_declaration(stx, &reference)
                 });
                 rt.elab().m.replace_recursion_depth(outer_depth);
@@ -2589,7 +2575,7 @@ fn synthesize_of<C: Core>(
     let out = lean_rt::calls::take_pending(rt, t.tctx, t.tsref, t.m.ctx, t.m.sref, t.m.cctx, t.m.csref, Erased)?;
     let pending = match out.borrow().view() {
         lean::EstOutView::Error(e) => return Ok(Obj::<IoResult<Any>>::error(e.field0().to_owned())),
-        lean::EstOutView::Ok(v) => v.field0().raw(),
+        lean::EstOutView::Ok(v) => v.field0(),
     };
     let old = t.enter(rt)?;
     let outer_ignore = enter_ignore_tc_failures(rt, t.tctx);

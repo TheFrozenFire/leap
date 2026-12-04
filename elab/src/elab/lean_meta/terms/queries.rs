@@ -218,8 +218,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
         (ExprView::Mdata(a), ExprView::Mdata(b)) => {
             if !a.expr(rt)?.same(b.expr(rt)?) { return Ok(false); }
             let (p, q) = (a.data(rt)?, b.data(rt)?);
-            let f = fns(rt).kvmap_eqv;
-            return rt.call_fn(f, (p, q));
+            return lean_rt::calls::kvmap_eqv(rt, p, q);
         }
         _ => false,
     })
@@ -314,7 +313,6 @@ lean_rt::prim! {
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
 fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::CoreState>>) -> R<bool> {
     let env = state.get(rt).env().to_owned();
-    let (status, projection) = (fns(rt).reducibility_status, fns(rt).projection_info);
     let mut constants = FxHashMap::default();
     let mut seen = FxHashSet::default();
     let mut todo = vec![root];
@@ -327,10 +325,10 @@ fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::Cor
             let candidate = match constants.get(&key) {
                 Some(&value) => value,
                 None => {
-                    let mut candidate = rt.call_fn(status, (env.clone(), name.to_owned()))? == 0;
+                    let mut candidate = lean_rt::calls::get_reducibility_status_core(rt, env.clone(), name.to_owned())? == 0;
                     if candidate && is_grind_internal(name) { candidate = false; }
                     if candidate {
-                        candidate = rt.call_fn(projection, (env.clone(), name.to_owned()))?.borrow().get().is_none();
+                        candidate = lean_rt::calls::get_projection_fn_info(rt, env.clone(), name.to_owned())?.borrow().get().is_none();
                     }
                     constants.insert(key, candidate);
                     candidate
