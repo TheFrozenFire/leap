@@ -411,7 +411,7 @@ impl StructuredMessage {
         // A wrapped tactic error may be discarded before either reader runs.
         let action = pending.action.prepare(rt)?;
         let out = state::isolated(rt, |rt| pending.force(rt, &action))?;
-        let (data, trees) = (env::State(out.ref_handle().field(0).to_owned().into_raw()), info::lean_trees(out.ref_handle().field(1).raw()));
+        let (data, trees) = (env::State(out.ref_handle().field(0).to_owned().into_raw()), info::lean_trees(out.ref_handle().field(1).downcast().map_err(lean_rt::interp::Trap)?));
         rt.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
         Ok(data)
