@@ -246,12 +246,17 @@ impl MapPool {
 }
 
 const TCACHE_BITS: u32 = 16;
+/// The bits of a new traversal cache, which grows fourfold up to [`TCACHE_BITS`] once one traversal took more entries
+/// than it has slots, so that a pool of caches for small traversals keeps to a few pages.
+const TCACHE_MIN_BITS: u32 = 10;
 
 /// A direct-mapped memo from a term and a caller-supplied key to a term. The key identifies the binder offset
 /// during a traversal or the receiving context during free-variable translation. A generation invalidates old
 /// entries, and a collision replaces the old entry.
 pub struct TCache {
-    slots: Box<[(u64, u32, u32); 1 << TCACHE_BITS]>,
+    slots: Box<[(u64, u32, u32)]>,
+    shift: u32,
+    puts: usize,
     generation: u32,
     /// Level lists already substituted in this traversal (universe instantiation).
     pub lists: Vec<(u32, u32)>,
@@ -259,10 +264,11 @@ pub struct TCache {
 
 impl TCache {
     fn new() -> Box<TCache> {
-        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice().try_into().unwrap(), generation: 0, lists: Vec::new() })
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_MIN_BITS].into_boxed_slice(), shift: 64 - TCACHE_MIN_BITS, puts: 0, generation: 0, lists: Vec::new() })
     }
     fn begin(&mut self) {
         self.lists.clear();
+        self.puts = 0;
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.slots.fill((0, 0, 0));
@@ -270,19 +276,28 @@ impl TCache {
         }
     }
     #[inline]
-    fn slot(key: u64) -> usize {
-        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - TCACHE_BITS)) as usize
+    fn slot(&self, key: u64) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift) as usize
     }
     #[inline]
     pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
         let key = (e.0 as u64) | (off as u64) << 32;
-        let (k, v, g) = self.slots[Self::slot(key)];
+        let (k, v, g) = self.slots[self.slot(key)];
         (g == self.generation && k == key).then_some(Expr(v))
     }
     #[inline]
     pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
+        self.puts += 1;
+        if self.puts > self.slots.len() && self.shift > 64 - TCACHE_BITS {
+            // Entries of the current traversal are dropped: a cache only.
+            let bits = (64 - self.shift + 2).min(TCACHE_BITS);
+            self.slots = vec![(0, 0, 0); 1 << bits].into_boxed_slice();
+            self.shift = 64 - bits;
+            self.puts = 0;
+        }
         let key = (e.0 as u64) | (off as u64) << 32;
-        self.slots[Self::slot(key)] = (key, r.0, self.generation);
+        let slot = self.slot(key);
+        self.slots[slot] = (key, r.0, self.generation);
     }
 }
 
