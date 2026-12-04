@@ -785,6 +785,25 @@ theorem motive_read {L : LogicalWorld} {K0 : Nat} {φC : U32 → Option (Var K0)
 
 #print axioms motive_read
 
+/-- **A major premise's type.** The family constant at its level list applied to the parameter and index
+locals reads, when the constant resolves to the family and its levels read as `ls`, as the family's head applied to
+the locals' variables. -/
+theorem major_read {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
+    {φ : U32 → Option (Var n)} {cname : U32} {us : List U32} {occ : Occurrence} {rc : RoleCoord (ζ := L.ζ)}
+    {ls : List (Level L.ps.length)} {t : Expr L.ζ L.ps.length 0}
+    (hres : L.B.resolve cname = some occ) (hco : L.B.coord occ = some rc)
+    (hus : List.Forall₂ (UnivDenotes L.srcLevels L.ps L.hnodup) us ls)
+    (hden : denoteCoord L.E L.B rc ls = some t)
+    {xs : List U32} {vs : List (Var n)} (hxv : List.Forall₂ (fun x v => φ x = some v) xs vs)
+    {e : U32} (he : RawTermDenotes L.nodes e ((xs.map RawTerm.free).foldl .app (.const cname us))) :
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e ((vs.map Expr.var).foldl .app t.wkClosed) ∧
+    ExprProjTeleOK L.E L.B L.nodes e ((vs.map Expr.var).foldl .app t.wkClosed) :=
+  exprDenotes_freeSpine hxv (fun hh hr => by
+    cases hr with
+    | const hc => exact ⟨.const hc hres hco hus hden, .const hc⟩) e he
+
+#print axioms major_read
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
