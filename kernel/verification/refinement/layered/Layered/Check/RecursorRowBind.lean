@@ -353,4 +353,76 @@ theorem levelsOK_of_exprDenotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {p
 
 #print axioms levelsOK_of_exprDenotes
 
+theorem cast_map_instL {ζ₀ ζ₁ : Sigs} {ℓa ℓb ℓ : Nat} (h : ℓa = ℓb) (X : Expr ζ₀ ℓa 0) (pre : ζ₀ ⟶ ζ₁)
+    (σ : Param ℓb → Level ℓ) :
+    ((h ▸ X : Expr ζ₀ ℓb 0).map pre){σ} = (X.map pre){fun j => σ (Fin.cast h j)} := by
+  subst h; rfl
+
+/-- The block's former type `Π params, Π indices, Sort level`, in the extended environment at levels `τ`. -/
+theorem former_type_map_instL {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} (I : Inductive ζ₀ ι) (s : Fin ι.nsorts)
+    {ℓ : Nat} (τ : Fin ι.nlevels → Level ℓ) :
+    (((I.params ++ I.indices s).pi (.sort I.level)).map (.step .refl : ζ₀ ⟶ ζ₀.snoc (.inductive ι))){τ} =
+      (((E₀.snoc (.inductive I)).get .here).block.params{τ} ++
+        (((E₀.snoc (.inductive I)).get .here).block.indices s){τ}).pi
+        (.sort (((E₀.snoc (.inductive I)).get .here).block.level{τ})) := by
+  simp only [Env.get, Entry.map, Inductive.map, Entry.block]
+  rw [Metalean.Ctx.map_pi, Metalean.Ctx.pi_instL, Metalean.Ctx.map_append, Metalean.Ctx.instL_append]
+  rfl
+
+/-- **A family former in the extended world at the recursor's levels.** A former's reading at the block's levels in
+the world before admission reads, in the extended world over the output arenas and the recursor's universe
+parameters, as a type convertible to `Π params, Π indices, Sort level` at the recursor's levels. -/
+theorem formerFacts_L1 {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {pre₀ : punitEnv.as ⟶ E₀.as} {B₀ : BindingTable E₀ pre₀}
+    {B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step} (hext : BindingTableExtends B₀ B₁ (.step .refl))
+    (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here)
+    {N1 NOut : Nat → Option expr_ast.Node} {Lv1 LvOut : Nat → Option level_ast.Univ}
+    (hndm : ∀ e nd, N1 e = some nd → NOut e = some nd) (hlvm : ∀ l u, Lv1 l = some u → LvOut l = some u)
+    {ps0 ps1 : List U32} (hnd0 : ps0.Nodup) (hnd1 : ps1.Nodup) (hnl : ι.nlevels = ps0.length)
+    (hcase : (dec.onlyProp = true ∧ ps1 = ps0) ∨ (dec.onlyProp = false ∧ ∃ n0, ps1 = n0 :: ps0))
+    (hpsLen : ps1.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    (s : Fin ι.nsorts) {ty : U32} {raw : RawTerm} (hraw : RawTermDenotes NOut ty raw)
+    {ty' : Expr ζ₀ ps0.length 0}
+    (hd0 : ExprDenotes E₀ .all B₀ N1 Lv1 ps0 hnd0 .nil (fun _ => none) ty ty')
+    (hpt0 : ExprProjTeleOK E₀ B₀ N1 ty ty')
+    (hFull0 : E₀[.nil] ⊢ (hnl ▸ ((I.params ++ I.indices s).pi (.sort I.level)) : Expr ζ₀ ps0.length 0) ≡ ty' typ) :
+    ∃ T : Expr (ζ₀.snoc (.inductive ι)) ps1.length 0,
+      ExprDenotes (E₀.snoc (.inductive I)) .all B₁ NOut LvOut ps1 hnd1 .nil (fun _ => none) ty T ∧
+      ExprProjTeleOK (E₀.snoc (.inductive I)) B₁ NOut ty T ∧
+      (E₀.snoc (.inductive I))[.nil] ⊢ T ≡
+        ((((E₀.snoc (.inductive I)).get .here).block.params{recLsGen dec hpsLen} ++
+          (((E₀.snoc (.inductive I)).get .here).block.indices s){recLsGen dec hpsLen}).pi
+          (.sort (((E₀.snoc (.inductive I)).get .here).block.level{recLsGen dec hpsLen}))) typ := by
+  have hd1 := exprDenotes_map_env hext hndm hlvm hd0
+  have hpt1 := exprProjTeleOK_map_env hext hndm hpt0
+  have hF1 : (E₀.snoc (.inductive I))[.nil] ⊢
+      (hnl ▸ ((I.params ++ I.indices s).pi (.sort I.level)) : Expr ζ₀ ps0.length 0).map (.step .refl) ≡
+        ty'.map (.step .refl) typ :=
+    TypeEqR.map (.step .refl) (fun _ _ h => h) hFull0
+  rcases hcase with ⟨hop, hps⟩ | ⟨hop, n0, hps⟩
+  all_goals subst ps1
+  · refine ⟨ty'.map (.step .refl), hd1, hpt1, ?_⟩
+    have hc := cast_map_instL hnl ((I.params ++ I.indices s).pi (.sort I.level)) (.step .refl : ζ₀ ⟶ ζ₀.snoc (.inductive ι))
+      (Level.param : Param ps0.length → Level ps0.length)
+    rw [Expr.instL_param] at hc
+    have hτ : (fun j : Fin ι.nlevels => (Level.param (Fin.cast hnl j) : Level ps0.length)) = recLsGen dec hpsLen := by
+      funext j; simp [recLsGen, hop]; rfl
+    rw [hτ, former_type_map_instL] at hc
+    rw [← hc]
+    exact hF1.symm
+  · have hlok := levelsOK_of_exprDenotes hd1 hraw
+    have hd2 := exprDenotes_levelShift hnd0 hnd1 hd1 hraw hlok
+    refine ⟨_, hd2, exprProjTeleOK_instL hpt1 _, ?_⟩
+    have hinst := TypeEqR.instLevel (fun j : Param ps0.length => (Level.param j.succ : Level (n0 :: ps0).length)) hF1
+    have hc := cast_map_instL hnl ((I.params ++ I.indices s).pi (.sort I.level)) (.step .refl : ζ₀ ⟶ ζ₀.snoc (.inductive ι))
+      (fun j : Param ps0.length => (Level.param j.succ : Level (n0 :: ps0).length))
+    have hτ : (fun j : Fin ι.nlevels => (Level.param (Fin.cast hnl j).succ : Level (n0 :: ps0).length)) =
+        recLsGen dec hpsLen := by
+      funext j; simp [recLsGen, hop]; rfl
+    rw [hτ, former_type_map_instL] at hc
+    rw [hc] at hinst
+    exact hinst.symm
+
+#print axioms formerFacts_L1
+
 end Layered.Check
