@@ -15,6 +15,7 @@ def ModuleReturns (b : BuildIdentity) : Prop :=
     ∀ (J : Selection p) (plans : Plans p J)
       (roots : RootAssignment (unionLeaves J plans)),
       RootPremises (unionLeaves J plans) roots →
+      DependencyBytesBound J plans roots →
         ∃ D : WorldFamily p J plans roots, FamilyOK D
 ```
 
@@ -138,6 +139,32 @@ def resolveRef {α : Type} (self : TableKind → Nat → Option α)
 
 At a self name, level or term operand the permitted local lookup prefix depends on the field. For example, a compound level's level child uses only the levels already decoded, and a constant uses the complete directory and previously decoded levels. A term payload uses the complete term table subject to its per-field local-block bound. On a dependency row always use the selected installed table and its captured bounds. Relating `resolveRef` on source addresses to `resolveRef` on receiver handles requires a commuting square for each successful lookup and equality of the domains for each table.
 
+The reference decoder uses the following record and function. `NameRec`, `LevelRec`, `TermRec`, `DirBlock` and `PayloadRec` are the tagged alternatives in the grammar. Their reference operands are two on-wire words. `readField` for one alternative consumes its tag then exactly the fields of the indicated line. It fails on an unknown tag. `readMany n f` iterates a field reader exactly `n` times, returning its ordered results and the final suffix; zero iterations consume nothing. `readVec w f` first reads `readCount w`, then calls `readMany`. The two count readers internal to a directory block and the arity of each payload list follow the same grammar.
+
+~~~lean
+structure SectionRecords where
+  manifest : Manifest
+  names : List NameRec
+  levels : List LevelRec
+  directory : List DirBlock
+  terms : List TermRec
+  payload : List PayloadRec
+
+def decodeSection (bs : WireBytes) : Option SectionRecords := do
+  let (hd, rest) ← readManifestPrefix bs
+  let (sparse, rest) ← readVec 36 readDependency rest
+  let (names, rest) ← readVec 1 readName rest
+  let (levels, rest) ← readVec 1 readLevel rest
+  let (directory, rest) ← readVec 37 (readDirBlock hd.tag) rest
+  let (terms, rest) ← readVec 1 readTerm rest
+  let m := (directory.map (fun d => d.members.length)).sum
+  let (payload, rest) ← readMany m readPayload rest
+  guard rest.isEmpty
+  return ⟨{ hd with sparse := sparse }, names, levels, directory, terms, payload⟩
+~~~
+
+`hd` has the prefix fields and an initially empty sparse list. The self-reference, arity, owner, closedness and universe guards on installed rows belong to `ReceiverAt`. They can depend on the input's earlier registry. Only tag, field-width, bounded read, prefix-header and local grammar guards belong in this independent byte function.
+
 ## The section cases of the session theorem
 
 For a fixed prefix retain the following intermediate judgments. They index the construction of the physical evidence in the table above. A “returned bind” means an equation for the extracted function including its returned state, inner result and outputs. A parse or encoding failure contributes only its actual suffix of effects.
@@ -157,6 +184,39 @@ Distinguish two relations on the endpoints of such an identification. `SameSecti
 Construct the diagram with the selection, plans and outside assignment fixed. For a common encoded type or transparent body designate one reading on its home support and transport that reading along the required identifications. At an independent local safe theorem step, still use the actual submitted value's check at that local predecessor. Its type reading is convertible to the designated reading of the same signature, so retype the value and choose the designated type for `Entry.opaque`. A theorem fingerprint identifies an encoded field; it does not identify a submitted proof term. For an inductive with matching public bytes the field equality supplies stored signatures, rules, flags, and retained identity at matched roles. The common decoration and the local submission's written/expanded witnesses require the inductive correspondence theorem at that very choice. Its private expansion and scoped lookups are additional proof obligations.
 
 When a connected set of these comparisons includes outside assignments, the roots are fixed parameters of the theorem. Their maps on any commonly forced address must satisfy the exact entry equation. Consider two receivers with earlier outside acquisitions of A, followed by imports of C built over one local A with the same bytes. Both dependency squares use the one entry chosen for the writer's A. A common choice in this diagram exists only if both fixed outside entries can map to it on the prescribed heads. The exact force of `SharedDependenciesAgree` on such local addresses, as well as coverage of the required source-side inductive judgments at a leaf, must be settled when instantiating the end-statement's root clause.
+
+### Dependency byte binding in a selection
+
+Keep the two installation events when comparing a dependency. A registry index belongs to one input and one surviving installation. Its manifest identity permits a cross-input comparison. It does not carry the bytes of another installation.
+
+~~~lean
+def Eligible (w : Product p) (a : Acq p) : Prop :=
+  w.event < a.event ∧ w.bytes = a.bytes ∧
+  w.format = a.format ∧ w.checkingIdentity = a.checkingIdentity ∧
+  w.depAddresses = a.depAddresses
+
+inductive InstallSource (p : RustPrefix) where
+  | committed (w : Product p)
+  | acquired (a : Acq p)
+  | outside (leaf : Acq p) (path : List Nat)
+
+def recordedBytes : InstallSource p → Option WireBytes
+  | .committed w => some w.bytes
+  | .acquired a => some a.bytes
+  | .outside .. => none
+
+def Residual (l r : InstallSource p) : Prop :=
+  ¬ ∃ bs, recordedBytes l = some bs ∧ recordedBytes r = some bs
+
+def DependencyBytesBound (J : Selection p) (plans : Plans p J)
+    (roots : RootAssignment (unionLeaves J plans)) : Prop :=
+  ∀ l r, ComparedDependency plans roots l r → Residual l r →
+    ∃ bs, RepresentsBytes roots l bs ∧ RepresentsBytes roots r bs
+~~~
+
+`depAddresses` is the structural list of qualified dependency identities and references required by the plan test. Keep repeated direct references in order. `ComparedDependency` starts with each local source-to-receiver comparison forced by a selected node. For each direct edge, pair its installation in the source history (or source assignment) with the actual entry at that edge in the receiver registry. Include that pair and recurse on its ordered direct edges. Include the pairs forced by the paths from all selected nodes for the same acquisition. Sparse operands select a member of this direct closure by qualified address. A repeated path takes the same coordinate, and the finite construction terminates by dependency height. There is no comparison of unrelated products sharing an arbitrary digest. For a committed or acquired source `RepresentsBytes R s b` is `recordedBytes s = some b`; at an outside dependency it is equality to the immutable bytes represented by the leaf at that dependency path, with the path's checked section identity. This is the scope of the end statement's digest-to-byte condition.
+
+If both recorded buffers agree, take their common value. If both are present and differ, the residual premise at that pair is false by injectivity of `some`. If one is outside the prefix, the local binding premise supplies the common bytes there. Determinism of `decodeSection` now gives equality of the field records at each paired installation. Recurse on precisely these pairs before using `PlacedDelta.rows` at a dependency address. All-writer selections whose compared installations have equal recorded bytes discharge this premise even if the hasher is an uninterpreted function. A comparison of the two parent byte strings still cannot discharge it at a different pair of installations. The physical scan and default plan use no digest-binding assumption.
 
 ## Cuts and replayed rows
 
@@ -283,6 +343,99 @@ structure HomeBlock (h : ModuleCut Nat) (q : RecordView Nat) where
 ~~~
 
 `BlockSyntaxM` is the inductive interface's `BlockSyntax` over the module record, predecessor and its stage captures. `CheckedBlockC` is its dependent telescope beginning with the one former witness, using the theory's certified reading where stage transport requires it. This is a refinement output. It includes the earlier field witnesses as parameters to later fields, including when a second writer builds the same section independently.
+
+The graph definitions use the following common record. Its data come from one recorded read site, before restricting the world to any selected cut. The qualified case assigns projected source cells to an address space as above. `ScopeRow` contains the key, occurrence, effective and underlying row and its stage availability.
+
+~~~lean
+inductive CapKey where
+  | physical (k : Lean.Name)
+  | qualified (a : RowAddress)
+
+structure Capture (H : Type) where
+  cells : Cells H
+  operandKey : H → Option CapKey
+  designated : Lean.Name → Option CapKey
+  row : CapKey → Option (ScopeRow H)
+  visible : CapKey → Bool
+  permits : Placement → Bool
+
+def decodeOperand (c : Capture H) := c.operandKey
+def selectSpelling (c : Capture H) := c.designated
+def available (c : Capture H) (k : CapKey) (o : Placement) :=
+  ∃ r, c.row k = some r ∧ r.occurrence = o ∧ c.visible k ∧ c.permits o
+
+def capAt (h : ModuleCut H) (r : PlacedRow H) (site : ReadSite) : Capture H :=
+  let c := cap r site
+  { c with row := fun k => (c.row k).filter (fun v => inScopeAt h site v.occurrence) }
+
+def RetainedAt (h : ModuleCut H) (r : PlacedRow H) (site : ReadSite) :=
+  r ∈ installedOrSubmittedAt h site ∧ site ∈ sitesOf r
+
+def SupportsKept (h : ModuleCut H) (r : PlacedRow H) (site : ReadSite) :=
+  let c := cap r site
+  (∀ n ∈ declOperands r site, ∀ o, resolveAt c n = some o → inScopeAt h site o) ∧
+  (∀ k ∈ usedSpellings r site, ∀ o, supportAt c k = some o → inScopeAt h site o)
+~~~
+
+`inScopeAt` includes the cut's retained occurrences plus exactly the permitted provisional roles at that stage. In physical cells `operandKey n` maps the decoded structural key of slot n to `.physical`; `designated` selects the exact installed spelling if its route and visibility allow it. Root quotient prerequisites follow the explicit `prerequisite` calls separately. In a source slice `operandKey` on a declaration handle uses `boundAddress`, and `designated` uses that source's prescribed bindings. `declOperands` is the union of the declaration operands of the row kind and retained metadata at the site, and the constant-name and projection-owner operands reachable from its term roots. Declaration names being introduced are distinguished from predecessor references. `usedSpellings` is the union of the literal-rule supports in those trees and the spelling premises actually used by the stage rule. Interpretation of either graph uses only these finite reads; `capture_keep` also requires the same capture before row restriction on both sides.
+
+In the dispatch below `C` packages the before/after, field and stage captures of the same submitted record. The superscript M on a session relation means the substitution of tables specified in “Scoped lookup and the home step”. Each safe-constant branch uses the exact kind, optional value and theorem tag of the session branch. The shape premise rules out a safe mutual definition.
+
+~~~lean
+def StepM (full : Bool) (h : ModuleCut Nat) (q : RecordView Nat)
+    (V W : TWorld) : Prop :=
+  match q.submittedSafe, q.submitted with
+  | _, .mutualDefs _ .safe => False
+  | false, _ => StepFlagged V W
+  | true, .axiomRow s false => StepConstM h q s none false .axiom V W
+  | true, .definition d .safe => StepConstM h q d.sig (some d.value) false .def V W
+  | true, .theoremRow s v => StepConstM h q s (some v) true .opaque V W
+  | true, .opaqueRow s v false => StepConstM h q s (some v) false .opaque V W
+  | true, .quotient s .type => StepQuotTypeM h q s (captureQuot q) V W
+  | true, .quotient s k => StepQuotMemberM h q s (quotKind k) (captureQuot q) V W
+  | true, .block np ts => StepBlockC full h q np ts V W
+  | true, _ => False
+
+def HomeEvidence (h : ModuleCut Nat) (q : RecordView Nat) : Prop :=
+  PhysicalShapeAt h q ∧
+  match q.submittedSafe, q.submitted with
+  | _, .mutualDefs _ .safe => False
+  | false, _ => True
+  | true, .axiomRow s false => ConstNameOKM q s ∧ ConstEvidenceM h q s none false
+  | true, .definition d .safe => ConstNameOKM q d.sig ∧ ConstEvidenceM h q d.sig (some d.value) false
+  | true, .theoremRow s v => ConstNameOKM q s ∧ ConstEvidenceM h q s (some v) true
+  | true, .opaqueRow s v false => ConstNameOKM q s ∧ ConstEvidenceM h q s (some v) false
+  | true, .quotient s k => QuotEvidenceAt h q s k (captureQuot q)
+  | true, .block .. => Nonempty (HomeBlock h q)
+  | true, _ => False
+~~~
+
+`Vacant` in the pure theory is separate from the captured syntactic evidence in this dispatch. At a local safe block, `BlockSyntaxM` and `CheckedBlockC` are the dependent telescopes of the inductive interface under the following substitutions.
+
+~~~text
+BlockSyntaxM(h,q,np,ts) = BlockSyntax(id,h,q,np,ts)
+  [capture for each structural read; occurrence-form discovery of theory N6]
+CheckedBlockC(h,q,W,syntax) = CheckedBlock(id,h,q,W,syntax)
+  [captured predecessor/stage tables;
+   ExprDenotesC/TypedReadC on the certified stage reads of StepBlockC]
+~~~
+
+Retain the syntax's universe vector and ordered former, constructor, discovery and recursor data, the shared former witness, entry and constructor witnesses, dimensions, support, rule and elimination witnesses at their existing indices. A scoped substitution changes the table and reading at an existing field. It supplies no certificate for any earlier projector by definition. Those certificates are additional outputs from the inductive proof.
+
+For `Qc h` the captures of the quotient rows in the selected history define the group predicate by its graph. In a capture `c`, `eqRole c W η` means that the recorded former is bound to the first sort of `η`, the constructor to its first constructor there, and `(W.E.get η).block = Eq.block`.
+
+~~~lean
+def QuotGroups (h : ModuleCut H) (W : TWorld) : Prop :=
+  ∀ c ∈ Qc h, ∃ ηQ ηEq,
+    eqRole c W ηEq ∧ (W.E.get ηQ).eqHead = ηEq ∧
+    W.coord c.row = some (quotRole c.kind ηQ) ∧
+    (match c.kind with
+     | .type => c.family = none ∧ c.mk = none
+     | .mk => (∃ o, c.family = some o ∧ W.coord o = some (.quotTy ηQ)) ∧ c.mk = none
+     | .lift | .ind =>
+       (∃ o, c.family = some o ∧ W.coord o = some (.quotTy ηQ)) ∧
+       (∃ o, c.mk = some o ∧ W.coord o = some (.quotMk ηQ)))
+~~~
 
 ## Call and return types
 
