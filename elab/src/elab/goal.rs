@@ -142,7 +142,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `collectForwardDeps`: `xs` and the later variables of the current context that depend
     /// on them, in context order, or `xs` first when `preserve_order`.
     pub(super) fn collect_forward_deps(&mut self, xs: &[u32], preserve_order: bool) -> Vec<u32> {
-        let all = self.m.ctx_fvars(self.m.lctx());
+        let lctx = self.m.lctx();
+        let all = self.m.ctx_fvars(lctx);
+        // A term may name a variable by another of its declarations (an alias): use the context's.
+        let xs: Vec<u32> = xs.iter().map(|&x| self.m.local_fvar(lctx, x).unwrap_or(x)).collect();
+        let xs = &xs[..];
         let mut out: Vec<u32> = if preserve_order { xs.to_vec() } else { Vec::new() };
         let Some(start) = all.iter().position(|x| xs.contains(x)) else { return out };
         for &y in &all[start..] {
@@ -362,6 +366,7 @@ impl<C: Core> Elab<C> {
         let raw = self.m.mdecl(g).ty;
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
+        let x = self.m.local_fvar(lctx, x).unwrap_or(x);
         for y in self.m.ctx_fvars(lctx) {
             if y != x && self.decl_depends_on(y, x) {
                 let (ye, xe) = (self.m.st().fvar(y), self.m.st().fvar(x));

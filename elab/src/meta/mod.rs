@@ -2688,14 +2688,17 @@ impl Meta {
     }
     /// A context with the given fvars removed.
     pub fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
-        let Some(first) = xs.iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
+        // The context's declarations of `xs`: a variable an alias names is its root's, which is older than the alias.
+        let aliased = !self.st.fvar_alias.is_empty();
+        let roots: Vec<u32> = if aliased { xs.iter().map(|&x| self.st.fvar_root(x)).collect() } else { Vec::new() };
+        let Some(first) = (if aliased { &roots[..] } else { xs }).iter().map(|&x| self.fvars[x as usize].home.0).min() else { return c; };
         let mut n = c;
         let mut suffix = Vec::new();
         let mut changed = false;
         // A prefix older than every erased variable cannot contain any of them.
         while n.0 != 0 && n.0 >= first {
             let node = self.ctx_nodes[n.0 as usize];
-            if xs.contains(&node.fvar) { changed = true; }
+            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } { changed = true; }
             else { suffix.push((node.fvar, node.name)); }
             n = node.prev;
         }
