@@ -156,3 +156,5 @@ Lean.KeyedDeclsAttribute.OLeanEntry as KeyedOLeanEntry
 Lean.SMap
 Lean.ScopedEnvExtension
 Lean.PersistentEnvExtension
+Lean.Meta.TransparencyMode
+Lean.Meta.Occurrences

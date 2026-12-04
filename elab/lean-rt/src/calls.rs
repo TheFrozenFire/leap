@@ -1143,6 +1143,204 @@ pub fn term_elab_attribute<H: Host>(rt: &mut Rt<H>) -> R<Obj<KeyedDeclsAttribute
     rt.call_stub(188, ())
 }
 
+/// `Leap.checkTermDeprecation : Leap.FrameSpec → Lean.Name → Option (Prod Nat (Option Nat)) → Bool → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn check_term_deprecation<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, name: Obj<Name>, component: Obj<Opt<Prod<Nat, Opt<Nat>>>>, allow_suggestion: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(189, (s, name, component, allow_suggestion, field4, ))
+}
+
+/// `Leap.reportNativeDiagnostics : Leap.FrameSpec → Leap.NativeDiagnostics → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn report_native_diagnostics<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, events: Obj<Any>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(190, (s, events, field2, ))
+}
+
+/// `Leap.nativeKernelMessage : Leap.FrameSpec → Lean.Environment → Lean.LocalContext → Nat → Array Lean.Name → Array Lean.Expr → String → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn native_kernel_message<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, env: Obj<Any>, lctx: Obj<LocalContext>, kind: Obj<Nat>, names: Obj<Array<Name>>, exprs: Obj<Array<Expr>>, msg: Obj<Str>, field7: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(191, (s, env, lctx, kind, names, exprs, msg, field7, ))
+}
+
+/// `Leap.structureTrace : Leap.FrameSpec → Lean.Name → Array Leap.StructureTracePart → Option Leap.NativeTraceNode → IO (Leap.Out Lean.TraceElem)`
+#[inline(always)]
+pub fn structure_trace<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cls: Obj<Name>, parts: Obj<Array<Any>>, node: Obj<Opt<Any>>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(192, (s, cls, parts, node, field4, ))
+}
+
+/// `Leap.flushNativeTraces : Leap.FrameSpec → Array Lean.TraceElem → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn flush_native_traces<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, entries: Obj<Array<Any>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(193, (s, entries, field2, ))
+}
+
+/// `Leap.matchingReflLemmas : Leap.FrameSpec → Lean.Expr → IO (Leap.Out (Array Lean.Name))`
+#[inline(always)]
+pub fn matching_refl_lemmas<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, rel: Obj<Expr>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Array<Name>>>>> {
+    rt.call_stub(194, (s, rel, field2, ))
+}
+
+/// `Leap.deprecatedArgsOf : Leap.FrameSpec → Lean.Name → IO (Leap.Out (Array (Prod Lean.Name (Option Lean.Name))))`
+#[inline(always)]
+pub fn deprecated_args_of<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, decl_name: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Name>>>>>>> {
+    rt.call_stub(195, (s, decl_name, field2, ))
+}
+
+/// `Leap.deprecatedSyntaxEntries : Leap.FrameSpec → IO (Leap.Out (Array (Prod Lean.Name (Option String))))`
+#[inline(always)]
+pub fn deprecated_syntax_entries<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Str>>>>>>> {
+    rt.call_stub(196, (s, field1, ))
+}
+
+/// `Leap.queryEqns : Leap.FrameSpec → Lean.Name → IO (Leap.Out (Option (Array Lean.Name)))`
+#[inline(always)]
+pub fn query_eqns<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, decl: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Opt<Array<Name>>>>>> {
+    rt.call_stub(197, (s, decl, field2, ))
+}
+
+/// `Leap.elabSimpConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Lean.Elab.Tactic.SimpKind → Bool → IO (Leap.Out (Prod Lean.Meta.Simp.Config Lean.Options))`
+#[inline(always)]
+pub fn elab_simp_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, kind: u8, recover: bool, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<MetaSimpConfig, Options>>>>> {
+    rt.call_stub(198, (s, cfg, goals, kind, recover, field5, ))
+}
+
+/// `Leap.macroTraces : Leap.FrameSpec → List (Prod Lean.Name String) → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn macro_traces<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, msgs: Obj<List<Prod<Name, Str>>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(199, (s, msgs, field2, ))
+}
+
+/// `Leap.inductiveUniverseWarning : Leap.FrameSpec → Array Lean.Level → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn inductive_universe_warning<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, levels: Obj<Array<Level>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(200, (s, levels, field2, ))
+}
+
+/// `Leap.nativeExponentWarning : Leap.FrameSpec → Nat → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn native_exponent_warning<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, n: Obj<Nat>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(201, (s, n, field2, ))
+}
+
+/// `Leap.nativeStructuredMessage : Leap.FrameSpec → Nat → Option Lean.Name → Lean.MessageData → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn native_structured_message<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, severity: Obj<Nat>, linter: Obj<Opt<Name>>, data: Obj<MessageData>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(202, (s, severity, linter, data, field4, ))
+}
+
+/// `Leap.nativeTacticSuggestion : Leap.FrameSpec → Lean.Syntax → Lean.TSyntax (List.cons `tactic List.nil) → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn native_tactic_suggestion<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, original: Obj<Syntax>, replacement: Obj<Syntax>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(203, (s, original, replacement, field3, ))
+}
+
+/// `Leap.nativeTermSuggestion : Leap.FrameSpec → Lean.Syntax → Lean.Expr → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn native_term_suggestion<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, original: Obj<Syntax>, replacement: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(204, (s, original, replacement, field3, ))
+}
+
+/// `Leap.searchLibraryForTerm : Leap.FrameSpec → Lean.MVarId → IO (Leap.Out (Option Bool))`
+#[inline(always)]
+pub fn search_library_for_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, goal: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Opt<Any>>>>> {
+    rt.call_stub(205, (s, goal, field2, ))
+}
+
+/// `Leap.reportTerminationMeasure : Leap.FrameSpec → Lean.Syntax → Option Lean.Syntax → Lean.Expr → Lean.Expr → Option Nat → Nat → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn report_termination_measure<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, pre_def_ref: Obj<Syntax>, by_q: Obj<Opt<Syntax>>, value: Obj<Expr>, fn_: Obj<Expr>, rec_arg: Obj<Opt<Nat>>, extra_params: Obj<Nat>, field7: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(206, (s, pre_def_ref, by_q, value, fn_, rec_arg, extra_params, field7, ))
+}
+
+/// `Leap.decideConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Bool (Prod Bool Bool)))`
+#[inline(always)]
+pub fn decide_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Any>>>>>> {
+    rt.call_stub(207, (s, cfg, goals, recover, field4, ))
+}
+
+/// `Leap.nativeDecideConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Bool (Prod Bool Bool)))`
+#[inline(always)]
+pub fn native_decide_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Any>>>>>> {
+    rt.call_stub(208, (s, cfg, goals, recover, field4, ))
+}
+
+/// `Leap.omegaConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Bool (Prod Bool (Prod Bool Bool))))`
+#[inline(always)]
+pub fn omega_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Prod<Any, Any>>>>>>> {
+    rt.call_stub(209, (s, cfg, goals, recover, field4, ))
+}
+
+/// `Leap.rewriteConfig : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out (Prod Lean.Meta.TransparencyMode (Prod Bool Lean.Meta.Occurrences)))`
+#[inline(always)]
+pub fn rewrite_config<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<MetaTransparencyMode, Prod<Any, MetaOccurrences>>>>>> {
+    rt.call_stub(210, (s, cfg, goals, recover, field4, ))
+}
+
+/// `Leap.constructorFirst : Leap.FrameSpec → Lean.Syntax → List Lean.MVarId → Bool → IO (Leap.Out Bool)`
+#[inline(always)]
+pub fn constructor_first<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, cfg: Obj<Syntax>, goals: Obj<List<Name>>, recover: bool, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(211, (s, cfg, goals, recover, field4, ))
+}
+
+/// `Leap.nativeDecideProof : Leap.FrameSpec → Lean.Name → Lean.Expr → Lean.Expr → IO (Leap.Out Lean.Expr)`
+#[inline(always)]
+pub fn native_decide_proof<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, tactic_name: Obj<Name>, target: Obj<Expr>, dec: Obj<Expr>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Expr>>>> {
+    rt.call_stub(212, (s, tactic_name, target, dec, field4, ))
+}
+
+/// `Leap.warnNativeSimpLoop : Leap.FrameSpec → Lean.Meta.Origin → Array Lean.Meta.Origin → String → Bool → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn warn_native_simp_loop<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, origin: Obj<SimpOrigin>, others: Obj<Array<SimpOrigin>>, exception: Obj<Str>, force: bool, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(213, (s, origin, others, exception, force, field5, ))
+}
+
+/// `Leap.reportSimpDiag : Leap.FrameSpec → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Meta.Origin Nat) → Array (Prod Lean.Name Nat) → Array (Prod Lean.Meta.Origin (Prod (Array Lean.Meta.DiscrTree.Key) Lean.Expr)) → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn report_simp_diag<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, used_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, tried_counts: Ref<'_, Array<Prod<SimpOrigin, Nat>>>, congr_counts: Ref<'_, Array<Prod<Name, Nat>>>, bad_keys: Ref<'_, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>>, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(214, (s, used_counts, tried_counts, congr_counts, bad_keys, field5, ))
+}
+
+/// `Leap.logUnassignedMVar : Leap.FrameSpec → String → Lean.MVarId → Option Lean.Expr → Option Leap.NativeMsg → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn log_unassigned_m_var<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, lead: Obj<Str>, goal: Obj<Name>, app: Obj<Opt<Expr>>, extra: Obj<Opt<Any>>, field5: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(215, (s, lead, goal, app, extra, field5, ))
+}
+
+/// `Leap.logUnassignedLevels : Leap.FrameSpec → Option Leap.NativeMsg → Lean.Expr → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn log_unassigned_levels<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, msg: Obj<Opt<Any>>, e: Obj<Expr>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(216, (s, msg, e, field3, ))
+}
+
+/// `Leap.throwStuckMatch : Leap.FrameSpec → Lean.Meta.Match.Problem → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn throw_stuck_match<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, p: Obj<MatchProblem>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(217, (s, p, field2, ))
+}
+
+/// `Leap.hintTerm : Leap.FrameSpec → Lean.Expr → IO (Leap.Out String)`
+#[inline(always)]
+pub fn hint_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, value: Obj<Expr>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
+    rt.call_stub(218, (s, value, field2, ))
+}
+
+/// `Leap.diagnosticTerm : Leap.FrameSpec → Lean.Expr → IO (Leap.Out String)`
+#[inline(always)]
+pub fn diagnostic_term<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, value: Obj<Expr>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
+    rt.call_stub(219, (s, value, field2, ))
+}
+
+/// `Leap.instanceDiagnostic : Leap.FrameSpec → Leap.InstanceDiagnostic → IO (Leap.Out String)`
+#[inline(always)]
+pub fn instance_diagnostic<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, problem: Obj<Any>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
+    rt.call_stub(220, (s, problem, field2, ))
+}
+
+/// `Leap.diagnosticGoalsMessage : Leap.FrameSpec → List Lean.MVarId → IO (Leap.Out String)`
+#[inline(always)]
+pub fn diagnostic_goals_message<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, goals: Obj<List<Name>>, field2: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Str>>>> {
+    rt.call_stub(221, (s, goals, field2, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -1334,4 +1532,37 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Elab.Tactic.tacticElabAttribute", Sig { params: &[], result: <Obj<KeyedDeclsAttribute<Any>> as Param>::PASS }),
     ("Lean.Elab.Command.commandElabAttribute", Sig { params: &[], result: <Obj<KeyedDeclsAttribute<Any>> as Param>::PASS }),
     ("Lean.Elab.Term.termElabAttribute", Sig { params: &[], result: <Obj<KeyedDeclsAttribute<Any>> as Param>::PASS }),
+    ("Leap.checkTermDeprecation", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Opt<Prod<Nat, Opt<Nat>>>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.reportNativeDiagnostics", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.nativeKernelMessage", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.structureTrace", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Obj<Opt<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.flushNativeTraces", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.matchingReflLemmas", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Name>>>> as Param>::PASS }),
+    ("Leap.deprecatedArgsOf", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Name>>>>>> as Param>::PASS }),
+    ("Leap.deprecatedSyntaxEntries", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Str>>>>>> as Param>::PASS }),
+    ("Leap.queryEqns", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Opt<Array<Name>>>>> as Param>::PASS }),
+    ("Leap.elabSimpConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <u8 as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<MetaSimpConfig, Options>>>> as Param>::PASS }),
+    ("Leap.macroTraces", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<List<Prod<Name, Str>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.inductiveUniverseWarning", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<Level>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.nativeExponentWarning", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.nativeStructuredMessage", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Opt<Name>> as Param>::PASS, <Obj<MessageData> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.nativeTacticSuggestion", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.nativeTermSuggestion", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.searchLibraryForTerm", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Opt<Any>>>> as Param>::PASS }),
+    ("Leap.reportTerminationMeasure", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Opt<Syntax>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.decideConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Any>>>>> as Param>::PASS }),
+    ("Leap.nativeDecideConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Any>>>>> as Param>::PASS }),
+    ("Leap.omegaConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<Any, Prod<Any, Prod<Any, Any>>>>>> as Param>::PASS }),
+    ("Leap.rewriteConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<MetaTransparencyMode, Prod<Any, MetaOccurrences>>>>> as Param>::PASS }),
+    ("Leap.constructorFirst", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.nativeDecideProof", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
+    ("Leap.warnNativeSimpLoop", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<SimpOrigin> as Param>::PASS, <Obj<Array<SimpOrigin>> as Param>::PASS, <Obj<Str> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.reportSimpDiag", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Nat>>> as Param>::PASS, <Ref<'static, Array<Prod<SimpOrigin, Prod<Array<DiscrKey>, Expr>>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.logUnassignedMVar", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Opt<Expr>> as Param>::PASS, <Obj<Opt<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.logUnassignedLevels", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Opt<Any>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.throwStuckMatch", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<MatchProblem> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.hintTerm", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Str>>> as Param>::PASS }),
+    ("Leap.diagnosticTerm", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Str>>> as Param>::PASS }),
+    ("Leap.instanceDiagnostic", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Str>>> as Param>::PASS }),
+    ("Leap.diagnosticGoalsMessage", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Str>>> as Param>::PASS }),
 ];

@@ -32,9 +32,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
             let problem = lean_problem(rt, problem)?;
-            let id = fun(rt, "Leap.throwStuckMatch");
-            let f: Fun<(Obj<FrameSpec>, Obj<MatchProblem>, Erased), Obj> = rt.typed_fn(id);
-            rt.call_fn(f, (spec.to_owned(), problem, Erased))
+            lean_rt::calls::throw_stuck_match(rt, spec, problem, Erased)
         });
         result.map(|_| ())
     }

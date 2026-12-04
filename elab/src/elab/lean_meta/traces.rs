@@ -360,11 +360,9 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, ctx, &roots, |rt, spec| {
             let parts = parts.iter().map(|p| p.object(rt).map(env::State)).collect::<lean_rt::interp::R<Vec<_>>>()?;
-            let parts = parts.into_iter().map(env::State::into_object).collect::<Vec<_>>();
-            let parts = env::State(lean_rt::prims::array::mk_array(&parts));
-            let f = fun(rt, "Leap.structureTrace");
-            let name = env::State(syntax::lean_name(&mut rt.host, name));
-            let node = env::State(node.map_or(bx(0), |n| unsafe {
+            let parts = Obj::array_of(parts.into_iter().map(env::State::into_obj));
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let node = node.map_or_else(Obj::none, |n| unsafe {
                 let obj = alloc_ctor(0, 4, 1);
                 ctor_set(obj, 0, n.value.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
                 ctor_set(obj, 1, lean_rt::prims::num::mk_nat(n.start.into()));
@@ -372,12 +370,13 @@ impl<C: Core> Elab<C> {
                 let children = n.children.into_iter().map(env::State::into_object).collect::<Vec<_>>();
                 ctor_set(obj, 3, lean_rt::prims::array::mk_array(&children));
                 *ctor_scalar(obj, 4, 0) = u8::from(n.failed);
-                env::some(obj)
-            }));
-            rt.call_borrowing(f, &[spec.raw() as u64, name.0 as u64, parts.0 as u64, node.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                // SAFETY: a `NativeTraceNode`, owned.
+                Obj::some(Obj::from_raw(obj))
+            });
+            lean_rt::calls::structure_trace(rt, spec, name, parts, node, lean_rt::typed::Erased)
         }).and_then(|value| {
             let mut captured = rt.elab().traces.0.take().unwrap_or_default();
-            let copied = captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })
+            let copied = captured.objects.copy(rt, value.borrow())
                 .map(|copy| captured.entries.push(env::State(copy.into_raw())));
             rt.elab().traces.0 = Some(captured);
             copied.map_err(crate::meta::Ex::trap)
@@ -405,10 +404,8 @@ impl<C: Core> Elab<C> {
         let mut meta = Meta::enter(self).expect("the layer that captured the traces");
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
-            let entries = traces.entries.into_iter().map(env::State::into_object).collect::<Vec<_>>();
-            let entries = env::State(lean_rt::prims::array::mk_array(&entries));
-            let f = fun(rt, "Leap.flushNativeTraces");
-            rt.call_borrowing(f, &[spec.raw() as u64, entries.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            let entries = Obj::array_of(traces.entries.into_iter().map(env::State::into_obj));
+            lean_rt::calls::flush_native_traces(rt, spec, entries, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)

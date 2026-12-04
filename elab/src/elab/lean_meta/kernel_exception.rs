@@ -380,15 +380,13 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
         let lctx_native = rt.elab().m.lctx();
         let out = (|| -> crate::meta::R<()> {
             let env_root = env::checked_environment(rt).map_err(crate::meta::Ex::trap)?;
-            let lctx = env::State(state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?.into_raw());
-            let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
-            let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-            let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
-            let msg = env::State(mk_string(&r.msg));
-            let kind = r.kind;
+            let lctx = state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?;
+            let exprs: Vec<_> = r.exprs.iter().map(|&x| handles::term(&mut rt.host, x)).collect();
+            let names: Vec<_> = r.name.into_iter().map(|n| syntax::lean_name_owned(&mut rt.host, n)).collect();
+            let (exprs, names) = (Obj::array_of(exprs.into_iter()), Obj::array_of(names.into_iter()));
+            let (msg, kind) = (Obj::string_of(&r.msg), Obj::<lean_rt::view::Nat>::small(r.kind));
             super::messages::run_frame(rt, reference, lctx_native, &r.exprs, |rt, spec| {
-                let f = super::fun(rt, "Leap.nativeKernelMessage");
-                rt.call_borrowing(f, &[spec.raw() as u64, env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                lean_rt::calls::native_kernel_message(rt, spec, env_root.into_obj(), lctx, kind, names, exprs, msg, lean_rt::typed::Erased)
             }).map(drop)
         })();
         release(rt, r);

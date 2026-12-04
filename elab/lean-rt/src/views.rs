@@ -23842,6 +23842,234 @@ impl<T0, T1, T2> Obj<PersistentEnvExtension<T0, T1, T2>> {
     pub fn into_mut(self) -> PersistentEnvExtensionMut<T0, T1, T2> { PersistentEnvExtensionMut(self.unshared_obj()) }
 }
 
+/// `Lean.Meta.TransparencyMode`
+pub enum MetaTransparencyMode {}
+
+impl Shape for MetaTransparencyMode {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Scalar(1) => Ok(()),
+            Ctor::Scalar(2) => Ok(()),
+            Ctor::Scalar(3) => Ok(()),
+            Ctor::Scalar(4) => Ok(()),
+            Ctor::Scalar(5) => Ok(()),
+            c => Err(format!("a Lean.Meta.TransparencyMode: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Meta.TransparencyMode` by its constructor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MetaTransparencyModeView {
+    All,
+    Default,
+    Reducible,
+    Instances,
+    None,
+    Implicit,
+}
+
+impl<'a> Ref<'a, MetaTransparencyMode> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MetaTransparencyModeView {
+        match self.obj_tag() {
+            0 => MetaTransparencyModeView::All,
+            1 => MetaTransparencyModeView::Default,
+            2 => MetaTransparencyModeView::Reducible,
+            3 => MetaTransparencyModeView::Instances,
+            4 => MetaTransparencyModeView::None,
+            5 => MetaTransparencyModeView::Implicit,
+            t => unreachable!("a Lean.Meta.TransparencyMode of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MetaTransparencyMode> {
+    /// `Lean.Meta.TransparencyMode.all`
+    pub fn all() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.Meta.TransparencyMode.default`
+    pub fn default() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.Meta.TransparencyMode.reducible`
+    pub fn reducible() -> Self {
+        unsafe { Obj::scalar(2).cast() }
+    }
+    /// `Lean.Meta.TransparencyMode.instances`
+    pub fn instances() -> Self {
+        unsafe { Obj::scalar(3).cast() }
+    }
+    /// `Lean.Meta.TransparencyMode.none`
+    pub fn none_() -> Self {
+        unsafe { Obj::scalar(4).cast() }
+    }
+    /// `Lean.Meta.TransparencyMode.implicit`
+    pub fn implicit() -> Self {
+        unsafe { Obj::scalar(5).cast() }
+    }
+}
+
+/// `Lean.Meta.Occurrences`
+pub enum MetaOccurrences {}
+
+impl Shape for MetaOccurrences {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Heap { tag: 1, objs: 1, size } if size >= 16 => { todo.push::<List<Nat>>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 2, objs: 1, size } if size >= 16 => { todo.push::<List<Nat>>(o, 0); Ok(()) }
+            c => Err(format!("a Lean.Meta.Occurrences: {c}")),
+        }
+    }
+}
+
+/// A `Lean.Meta.Occurrences` by its constructor.
+pub enum MetaOccurrencesView<'a> {
+    All,
+    Pos(MetaOccurrencesPos<'a>),
+    Neg(MetaOccurrencesNeg<'a>),
+}
+
+impl<'a> Clone for MetaOccurrencesView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaOccurrencesView<'a> {}
+
+/// A `Lean.Meta.Occurrences.pos`.
+pub struct MetaOccurrencesPos<'a>(Ref<'a, MetaOccurrences>);
+
+impl<'a> Clone for MetaOccurrencesPos<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaOccurrencesPos<'a> {}
+
+impl<'a> MetaOccurrencesPos<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaOccurrences> { self.0 }
+    /// `idxs : List Nat`
+    #[inline(always)]
+    pub fn idxs(self) -> Ref<'a, List<Nat>> { unsafe { self.0.obj_field(1, 1, 0) } }
+}
+
+/// A `Lean.Meta.Occurrences.neg`.
+pub struct MetaOccurrencesNeg<'a>(Ref<'a, MetaOccurrences>);
+
+impl<'a> Clone for MetaOccurrencesNeg<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for MetaOccurrencesNeg<'a> {}
+
+impl<'a> MetaOccurrencesNeg<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, MetaOccurrences> { self.0 }
+    /// `idxs : List Nat`
+    #[inline(always)]
+    pub fn idxs(self) -> Ref<'a, List<Nat>> { unsafe { self.0.obj_field(2, 1, 0) } }
+}
+
+impl<'a> Ref<'a, MetaOccurrences> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> MetaOccurrencesView<'a> {
+        match self.obj_tag() {
+            0 => MetaOccurrencesView::All,
+            1 => MetaOccurrencesView::Pos(MetaOccurrencesPos(self)),
+            2 => MetaOccurrencesView::Neg(MetaOccurrencesNeg(self)),
+            t => unreachable!("a Lean.Meta.Occurrences of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<MetaOccurrences> {
+    /// `Lean.Meta.Occurrences.all`
+    pub fn all() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.Meta.Occurrences.pos`
+    pub fn pos(idxs: Obj<List<Nat>>) -> Self {
+        let mut o = Obj::ctor::<1>(1, [idxs.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.Meta.Occurrences.neg`
+    pub fn neg(idxs: Obj<List<Nat>>) -> Self {
+        let mut o = Obj::ctor::<1>(2, [idxs.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.Occurrences`, owned and exclusive, by its constructor.
+pub enum MetaOccurrencesMut {
+    All,
+    Pos(MetaOccurrencesPosMut),
+    Neg(MetaOccurrencesNegMut),
+}
+
+/// A `Lean.Meta.Occurrences.pos`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaOccurrencesPosMut(Obj<MetaOccurrences>);
+
+impl MetaOccurrencesPosMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaOccurrences> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaOccurrences> { self.0 }
+    /// `idxs : List Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_idxs(&mut self, v: Obj<List<Nat>>) -> Obj<List<Nat>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `idxs : List Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_idxs(&mut self, f: impl FnOnce(Obj<List<Nat>>) -> Obj<List<Nat>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `idxs : List Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_idxs<E>(mut self, f: impl FnOnce(Obj<List<Nat>>) -> Result<Obj<List<Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_idxs(&mut self, v: Obj<List<Nat>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.Meta.Occurrences.neg`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct MetaOccurrencesNegMut(Obj<MetaOccurrences>);
+
+impl MetaOccurrencesNegMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, MetaOccurrences> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<MetaOccurrences> { self.0 }
+    /// `idxs : List Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_idxs(&mut self, v: Obj<List<Nat>>) -> Obj<List<Nat>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `idxs : List Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_idxs(&mut self, f: impl FnOnce(Obj<List<Nat>>) -> Obj<List<Nat>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `idxs : List Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_idxs<E>(mut self, f: impl FnOnce(Obj<List<Nat>>) -> Result<Obj<List<Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_idxs(&mut self, v: Obj<List<Nat>>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+impl Obj<MetaOccurrences> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> MetaOccurrencesMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); MetaOccurrencesMut::All }
+            1 => MetaOccurrencesMut::Pos(MetaOccurrencesPosMut(self.unshared_obj())),
+            2 => MetaOccurrencesMut::Neg(MetaOccurrencesNegMut(self.unshared_obj())),
+            t => unreachable!("a Lean.Meta.Occurrences of constructor index {t}"),
+        }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -24170,4 +24398,13 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.SMap.mk", cidx: 0, size: 2, usize: 0, ssize: 1 },
     Layout { name: "Lean.ScopedEnvExtension.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.PersistentEnvExtension.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.TransparencyMode.all", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.TransparencyMode.default", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.TransparencyMode.reducible", cidx: 2, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.TransparencyMode.instances", cidx: 3, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.TransparencyMode.none", cidx: 4, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.TransparencyMode.implicit", cidx: 5, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Occurrences.all", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Occurrences.pos", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.Occurrences.neg", cidx: 2, size: 1, usize: 0, ssize: 0 },
 ];

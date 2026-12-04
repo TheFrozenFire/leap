@@ -91,18 +91,20 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = (|| -> R<()> {
             let env = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
+            let native_name = name;
             let name = syntax::lean_name(&mut rt.host, name);
             let lookup = fun(rt, "Leap.isDeprecatedDecl");
             if rt.call_borrowing(lookup, &[env.0 as u64, name as u64]).map_err(crate::meta::Ex::trap)? == 0 { return Ok(()); }
-            let none = || Obj::scalar(0);
-            let component = component.map_or_else(none, |component| {
-                let fields = component.fields.map_or_else(none, |n| Obj::ctor(1, [Obj::scalar(n)], 0));
-                let pair = Obj::ctor(0, [Obj::scalar(component.index), fields], 0);
-                Obj::ctor(1, [pair], 0)
-            });
+            let component = match component {
+                None => Obj::none(),
+                Some(component) => {
+                    let fields = component.fields.map_or_else(Obj::none, |n| Obj::some(Obj::<lean_rt::view::Nat>::small(n)));
+                    Obj::some(Obj::pair(Obj::<lean_rt::view::Nat>::small(component.index), fields))
+                }
+            };
             messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
-                let check = fun(rt, "Leap.checkTermDeprecation");
-                rt.call_borrowing(check, &[spec.raw() as u64, name as u64, component.borrow().raw() as u64, allow_suggestion as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+                let name = syntax::lean_name_owned(&mut rt.host, native_name);
+                lean_rt::calls::check_term_deprecation(rt, spec, name, component, allow_suggestion, lean_rt::typed::Erased)
             }).map(drop)
         })();
         drop(meta);
@@ -118,8 +120,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let events = encode(rt, reduction)?;
-            let f = fun(rt, "Leap.reportNativeDiagnostics");
-            rt.call_borrowing(f, &[spec.raw() as u64, events.borrow().raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
+            lean_rt::calls::report_native_diagnostics(rt, spec, events, lean_rt::typed::Erased)
         });
         drop(meta);
         result.map(drop)

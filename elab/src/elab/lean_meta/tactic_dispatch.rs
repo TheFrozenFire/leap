@@ -205,12 +205,9 @@ impl<C: Core> Elab<C> {
         };
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &[rel], |rt, spec| {
-            let f = fun(rt, "Leap.matchingReflLemmas");
-            let expr = env::State(handles::expr(&mut rt.host, rel).into_raw());
-            rt.call_borrowing(f, &[spec.raw() as u64, expr.0 as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-        }).map(|out| unsafe {
-            (0..array_size(out.0)).map(|i| syntax::native_name(&mut rt.host, array_get(out.0, i))).collect()
-        });
+            let expr = handles::term(&mut rt.host, rel);
+            lean_rt::calls::matching_refl_lemmas(rt, spec, expr, lean_rt::typed::Erased)
+        }).map(|out| out.borrow().iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect());
         drop(meta);
         result
     }
@@ -232,17 +229,12 @@ impl<C: Core> Elab<C> {
         }
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
-            let f = fun(rt, "Leap.deprecatedArgsOf");
-            let d = syntax::lean_name(&mut rt.host, decl);
-            rt.call_borrowing(f, &[spec.raw() as u64, d as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-        }).map(|out| unsafe {
-            (0..array_size(out.0)).map(|i| {
-                let pair = array_get(out.0, i);
-                let new = ctor_get(pair, 1);
-                let new = (!is_scalar(new)).then(|| syntax::native_name(&mut rt.host, ctor_get(new, 0)));
-                (syntax::native_name(&mut rt.host, ctor_get(pair, 0)), new)
-            }).collect::<Vec<_>>()
-        });
+            let d = syntax::lean_name_owned(&mut rt.host, decl);
+            lean_rt::calls::deprecated_args_of(rt, spec, d, lean_rt::typed::Erased)
+        }).map(|out| out.borrow().iter().map(|pair| {
+            let new = pair.snd().get().map(|n| syntax::native_name_ref(&mut rt.host, n));
+            (syntax::native_name_ref(&mut rt.host, pair.fst()), new)
+        }).collect::<Vec<_>>());
         let entries = result?;
         meta.rt.host.deprecated_args.insert(decl, entries.clone());
         Ok(entries)
@@ -262,18 +254,11 @@ impl<C: Core> Elab<C> {
         let (reference, lctx) = (self.get_ref().clone(), self.m.lctx());
         let Some(mut meta) = Meta::enter(self) else { return Ok(Default::default()) };
         let rt = &mut meta.rt;
-        let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
-            let f = fun(rt, "Leap.deprecatedSyntaxEntries");
-            rt.call_borrowing(f, &[spec.raw() as u64, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
-        })?;
-        Ok(unsafe {
-            (0..array_size(out.0)).map(|i| {
-                let pair = array_get(out.0, i);
-                let text = ctor_get(pair, 1);
-                let text = (!is_scalar(text)).then(|| Rc::from(str_ref(ctor_get(text, 0))));
-                (syntax::native_name(&mut rt.host, ctor_get(pair, 0)), text)
-            }).collect()
-        })
+        let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::deprecated_syntax_entries(rt, spec, lean_rt::typed::Erased))?;
+        Ok(out.borrow().iter().map(|pair| {
+            let text = pair.snd().get().map(|t| Rc::from(t.as_str()));
+            (syntax::native_name_ref(&mut rt.host, pair.fst()), text)
+        }).collect())
     }
 
     /// The module's `deprecated_syntax` entries change.
