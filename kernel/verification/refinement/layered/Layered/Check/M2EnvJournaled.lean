@@ -463,6 +463,7 @@ theorem input_install_safe_journaled
                        first | exact InputInstallCoreEq.refl _ | assumption)
                 have hCore20 : InputInstallCoreEq self2 inp := hCore2.trans hCore1
                 simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
+                obtain ⟨_, -, h⟩ := bind_eq_ok h
                 obtain ⟨dg, _, h⟩ := bind_eq_ok h
                 simp only [alloc.sync.Arc.new] at h
                 obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
@@ -527,7 +528,6 @@ theorem input_install_safe_journaled
                   cases hds : self3.defer_submit with
                   | true =>
                     rw [hds] at h; simp only [↓reduceIte] at h
-                    obtain ⟨_, _, h⟩ := bind_eq_ok h
                     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                     exact hj4
                   | false =>
@@ -539,12 +539,10 @@ theorem input_install_safe_journaled
                       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                       | Ok u3 =>
                         cases u3
-                        obtain ⟨_, _, h⟩ := bind_eq_ok h
                         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                         exact (submit_journaled hPool hArcGetMut hMapErrOk
                           (hT3 ▸ hok) (hT3 ▸ hlw) (hT3 ▸ hinst) hnt4 hE4 hj4 hsub).1
-                    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-                      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                       exact hj4
 
 private theorem display_journaled (inp : parse.Input) :

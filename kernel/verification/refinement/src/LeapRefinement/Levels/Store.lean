@@ -33,13 +33,13 @@ theorem LevelArenaWF.zero_denotes {a : Kernel.verified_arena.Arena Kernel.level_
 
 /-- Pushing onto an in-memory arena extends all old cells and writes `value` at `arenaLen a`. -/
 theorem level_arena_push_spec {α : Type} {a a' : Kernel.verified_arena.Arena α} {value : α}
-    (hw : InMemoryArenaWF a) (hbound : arenaLen a ≤ Usize.max)
+    (hw : InMemoryArenaWF a) (hbound : arenaLen a < Usize.max)
     (h : Kernel.verified_arena.Arena.push a value = ok a') :
     InMemoryArenaWF a' ∧
     ArenaExtends a a' ∧
     arenaCell a' (arenaLen a) = some value ∧
     (∀ i x, arenaCell a' i = some x → i = arenaLen a ∧ x = value ∨ arenaCell a i = some x) := by
-  obtain ⟨hw', hext, _, hnew, hother⟩ := arena_push_spec hw (by omega) h
+  obtain ⟨hw', hext, _, hnew, hother⟩ := arena_push_spec hw hbound h
   refine ⟨hw', hext, hnew, fun i x hx => ?_⟩
   by_cases heq : i = arenaLen a
   · subst heq
@@ -98,7 +98,7 @@ theorem intern_spec {source source' : Kernel.verified_arena.Arena Kernel.level_a
     arenaCell source' idx.val = some node := by
   unfold Kernel.verified_level_store.intern at h
   obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-  have hlen' := arena_len_spec hlen
+  have hlen' := arena_len_spec hw.mem hlen
   obtain ⟨bf, hbf, h⟩ := bind_eq_ok h
   cases bf with
   | false => simp at h
@@ -142,10 +142,13 @@ theorem intern_spec {source source' : Kernel.verified_arena.Arena Kernel.level_a
           obtain ⟨source1, hpush, h⟩ := bind_eq_ok h
           obtain ⟨hints1, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          have hbound : arenaLen source ≤ Usize.max := by
-            have := len.hBounds
+          have hbound : arenaLen source < Usize.max := by
             rw [← hlen']
-            scalar_tac
+            have hmax : core.num.Usize.MAX.val = Usize.max := by simp [core.num.Usize.MAX]
+            have hle : len.val ≤ Usize.max := by scalar_tac
+            have hne : len.val ≠ Usize.max := fun heq =>
+              hneMax (UScalar.eq_of_val_eq (heq.trans hmax.symm))
+            omega
           obtain ⟨hw1, hext, hnew, hcases⟩ := level_arena_push_spec hw.mem hbound hpush
           have hidxVal : (UScalar.cast .U32 len).val = arenaLen source := by
             have hle : len.val ≤ U32.max := by

@@ -140,15 +140,8 @@ theorem zip_slice_next {α β : Type} {z z' : core.iter.adapters.zip.Zip (core.s
 
 theorem vec_index_from {v : alloc.vec.Vec U32} {a : Usize} {sl : Slice U32}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) v { start := a } = ok sl) :
-    sl.val = v.val.drop a.val := by
-  unfold alloc.vec.Vec.index at h
-  dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice] at h
-  unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index at h
-  split at h
-  · cases Result.ok_injective h
-    simp [Slice.drop, Slice.from_val]
-    rfl
-  · simp at h
+    sl.val = v.val.drop a.val ∧ a.val ≤ v.val.length :=
+  Layered.Nbe.Physical.slice_range_from_val (s := v.slice) h
 
 theorem length_lt_of_pairwise_pos {qs : List (U32 × RawTerm)} (hp : qs.Pairwise (fun a b => a.1.val < b.1.val))
     (hpos : ∀ q ∈ qs, 0 < q.1.val) : qs.length < 2 ^ 32 := by
@@ -318,10 +311,6 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       obtain ⟨values, family⟩ := val
       try simp only [Aeneas.Std.uncurry_apply_pair] at hs8
       obtain ⟨i3, hi3, hs8⟩ := bind_eq_ok hs8
-      have hi3v : i3.val = opened.val.length + nargs.val := by
-        have := UScalar.add_equiv (alloc.vec.Vec.len opened) nargs
-        rw [hi3] at this
-        simpa [alloc.vec.Vec.len] using this.2.1
       obtain ⟨s9, hs9, hs8⟩ := bind_eq_ok hs8
       split at hs9
       · obtain ⟨e2, -, hs9⟩ := bind_eq_ok hs9
@@ -331,10 +320,14 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         cases Result.ok_injective hs6
         cases Result.ok_injective h
       rename_i hlenv
+      obtain ⟨s10, hs10, hs9⟩ := bind_eq_ok hs9
+      obtain ⟨hs10Drop, hle⟩ := vec_index_from hs10
       have hlenv' : values.val.length = opened.val.length + nargs.val := by
         simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlenv
-        have := congrArg UScalar.val hlenv
-        simpa [alloc.vec.Vec.len, hi3v] using this
+        have hactual : values.val.length = i3.val := congrArg UScalar.val hlenv
+        rw [← Result.ok_injective hi3] at hactual
+        exact hactual.trans (Leap.Refinement.Models.usize_wrapping_add_val_of_le _ _
+          (hactual ▸ hle))
       unfold check.Checker.telescope at htel
       obtain ⟨G1, n, ws, xq, rbM, rbF, hq1, hm1, hgT, hstT, -, hn, hws, hvsv, hrun, hfresh, hpeel, hfp, -, hr1⟩ :=
         rec_field_tele_loop_ok hF opened (opened.val.length - 0) c opened _ shape1 _ htel rfl values family ckT rfl
@@ -353,9 +346,8 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       rw [List.take_of_length_le (by omega)] at hfp hr1
       have hwsl : ws.length = nargs.val := by
         rw [hvsv] at hlenv'; simp at hlenv'; omega
-      obtain ⟨s10, hs10, hs9⟩ := bind_eq_ok hs9
       have hs10v : s10.val = ws := by
-        rw [vec_index_from hs10, hvsv]; simp [alloc.vec.Vec.len]
+        rw [hs10Drop, hvsv]; simp [alloc.vec.Vec.len]
       obtain ⟨xs, hxs, hs9⟩ := bind_eq_ok hs9
       have hxsv : xs.val = ws := by
         have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 s10 (fun _ _ => rfl)

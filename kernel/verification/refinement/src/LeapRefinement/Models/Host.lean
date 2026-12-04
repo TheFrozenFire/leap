@@ -491,19 +491,8 @@ theorem thenTupleliteralclosure_eq_extracted (b : Bool) (c : ingest.Exact.litera
 theorem jsonNext_eq_extracted (self : json.Elements) :
     StdModel.jsonNext self =
       json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next self := by
-  unfold StdModel.jsonNext json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
-    json.Value.at
-  split
-  · rfl
-  · cases hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32)
-        self.array.doc.links self.next using Result.cases with
-    | ret idx =>
-      cases hadd : self.next + 1#usize using Result.cases with
-      | ret nxt => simp
-      | vis i k => simp
-      | div => simp
-    | vis i k => simp
-    | div => simp
+  simp only [StdModel.jsonNext, json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next,
+    json.Value.at, lift, bind_ok]
 
 /-! ### Capacity-independence of both `HashMap.capacity` callers -/
 
@@ -667,12 +656,21 @@ theorem hashMap_insert_exists {K V S A H : Type _}
     have hk : p.1 = k := find_key _ _ _ hf
     simp [hk, withContents, hput_len]
 
-/-- Direct `ok` existence form of `Usize` subtraction by `1` when `0 < x.val`. -/
-theorem usize_sub_one_ok (x : Usize) (hpos : 0 < x.val) :
-    ∃ x', x - 1#usize = ok x' ∧ x'.val = x.val - 1 := by
-  have hspec := UScalar.sub_spec (x := x) (y := 1#usize) (by simp; omega)
-  obtain ⟨x', hx', hval, _⟩ := spec_exists hspec
-  exact ⟨x', hx', by simpa using hval⟩
+/-- The value of a wrapping subtraction when the subtrahend fits. -/
+theorem uscalar_wrapping_sub_val {ty : UScalarTy} (x y : UScalar ty) (h : y.val ≤ x.val) :
+    (UScalar.wrapping_sub x y).val = x.val - y.val := by
+  have hx : x.val < UScalar.size ty := by
+    rw [UScalar.size_def]
+    exact x.hBounds
+  rw [UScalar.wrapping_sub_val_eq,
+    show x.val + (UScalar.size ty - y.val) = x.val - y.val + UScalar.size ty by omega,
+    Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+
+/-- Decrementing a positive `usize` stays in range. -/
+theorem usize_wrapping_pred_val (x : Usize) (hpos : 0 < x.val) :
+    (Usize.wrapping_sub x 1#usize).val = x.val - 1 := by
+  have hOne : (1#usize).val ≤ x.val := by simpa using Nat.succ_le_of_lt hpos
+  exact (uscalar_wrapping_sub_val x 1#usize hOne).trans (by simp)
 
 /-- Helper: `retain_below_loop` filters any nodup list of entries into `retained` so that the
 final lookup at every key `k` depends only on the key-value set, not the iteration order. -/
@@ -707,7 +705,8 @@ theorem cache_retain_below_loop_spec
     have hrem_pos : remaining > 0#usize := by
       change (0#usize).val < remaining.val
       simp [hrem]
-    obtain ⟨rem', hrem_sub, hrem'_val⟩ := usize_sub_one_ok remaining (by simp [hrem])
+    let rem' := Usize.wrapping_sub remaining 1#usize
+    have hrem'_val : rem'.val = remaining.val - 1 := usize_wrapping_pred_val remaining (by simp [hrem])
     have hrem'_len : rem'.val = tl.length := by simp [hrem] at hrem'_val; omega
     have hkey_none : retained.contents.lookup key = none :=
       hdisj (key, val) (by simp)
@@ -781,14 +780,13 @@ theorem cache_retain_below_loop_spec
                 retained key val
             ok retained2
           else ok retained)
-          let remaining1 ← remaining - 1#usize
-          ok (Sum.inr (c, length, retained1, remaining1, std.collections.hash.map.Iter.mk tl)))
+          ok (Sum.inr (c, length, retained1, rem', std.collections.hash.map.Iter.mk tl)))
         match s with
         | Sum.inl _ => ok retained
         | Sum.inr t =>
           let (c1, i, hm, i1, i2) := t
           verified_cache.Cache.retain_below_loop c1 i hm i1 i2) = ok out
-      rw [hret1_eq, bind_ok, hrem_sub, bind_ok, bind_ok]
+      rw [hret1_eq, bind_ok, bind_ok]
       exact hout_eq
     · intro k
       rw [hout_lu k]
@@ -943,7 +941,8 @@ theorem interner_freeze_loop_order_indep
     have hrem_pos : remaining > 0#usize := by
       change (0#usize).val < remaining.val
       simp [hrem]
-    obtain ⟨rem', hrem_sub, hrem'_val⟩ := usize_sub_one_ok remaining (by simp [hrem])
+    let rem' := Usize.wrapping_sub remaining 1#usize
+    have hrem'_val : rem'.val = remaining.val - 1 := usize_wrapping_pred_val remaining (by simp [hrem])
     have hrem'_len : rem'.val = tl.length := by simp [hrem] at hrem'_val; omega
     have hsize : base.local.contents.entries.length + 1 ≤ Usize.max := by
       simp at hbound; omega
@@ -964,19 +963,18 @@ theorem interner_freeze_loop_order_indep
     · rw [verified_interner.Interner.freeze_loop]
       simp only [hrem_pos, ↓reduceIte,
         std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-        bind_ok, hClV]
+        bind_ok, lift, hClV]
       change (do
         let s : _root_.Sum Unit _ ← (do
           let base1' ←
             storage.Map.insert hH hE hSH hCopy.cloneInst base key val
-          let remaining1 ← remaining - 1#usize
-          ok (Sum.inr (hm, b, leases, base1', remaining1, std.collections.hash.map.Iter.mk tl)))
+          ok (Sum.inr (hm, b, leases, base1', rem', std.collections.hash.map.Iter.mk tl)))
         match s with
         | Sum.inl _ => ok base
         | Sum.inr t =>
           let (hm1, b1, i, m, i1, i2) := t
           verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm1 b1 i m i1 i2) = ok base'
-      rw [hins_map, bind_ok, hrem_sub, bind_ok, bind_ok]
+      rw [hins_map, bind_ok, bind_ok]
       exact hloop
     · intro k
       rw [hlu' k]
@@ -994,5 +992,58 @@ theorem interner_freeze_loop_order_indep
         cases tl.find? (fun p => decide (p.1 = k)) with
         | some q => rfl
         | none => simpa [base1] using hother k (Ne.symm hk)
+
+/-- The value of a wrapping sum whose natural result fits in `u32`. -/
+theorem u32_wrapping_add_val (a b : U32) (fit : a.val + b.val < 2 ^ 32) :
+    (a.wrapping_add b).val = a.val + b.val := by
+  have size : UScalar.size .U32 = 2 ^ 32 := by simp [U32.size, U32.numBits]
+  rw [U32.wrapping_add_val_eq, size]
+  exact Nat.mod_eq_of_lt fit
+
+/-- The value of a wrapping sum whose natural result fits in `usize`. -/
+theorem usize_wrapping_add_val (i j : Usize) (h : i.val + j.val ≤ Usize.max) :
+    (Usize.wrapping_add i j).val = i.val + j.val := by
+  have hsize : UScalar.size .Usize = Usize.max + 1 := by
+    rw [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  rw [Usize.wrapping_add_val_eq, hsize, Nat.mod_eq_of_lt (by omega)]
+
+/-- Incrementing a valid index in a Rust slice or vector stays in range. -/
+theorem usize_wrapping_succ_val (i : Usize) {len : Nat}
+    (hi : i.val < len) (hlen : len ≤ Usize.max) :
+    (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
+  have hone : (1#usize).val = 1 := by simp
+  simpa only [hone] using usize_wrapping_add_val i 1#usize (by rw [hone]; omega)
+
+/-- A forward range end computed by adding a length has no wrap if it is at least the start. -/
+theorem usize_wrapping_add_val_of_le (start len : Usize)
+    (ordered : start.val ≤ (start.wrapping_add len).val) :
+    (start.wrapping_add len).val = start.val + len.val := by
+  have size : UScalar.size .Usize = Usize.max + 1 := by
+    rw [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have := Nat.two_pow_pos Usize.numBits
+    omega
+  have lenBound : len.val ≤ Usize.max := by scalar_tac
+  rw [Usize.wrapping_add_val_eq, size] at ordered
+  exact usize_wrapping_add_val start len (by
+    by_contra tooLarge
+    have decreased : (start.val + len.val) % (Usize.max + 1) ≤ start.val + len.val - (Usize.max + 1) := by
+      rw [Nat.mod_eq_sub_mod (by omega : Usize.max + 1 ≤ start.val + len.val)]
+      exact Nat.mod_le _ _
+    omega)
+
+/-- On success, expecting the result of a checked sum yields its natural value. -/
+theorem uscalar_checked_add_expect_val {ty : UScalarTy} {x y z : UScalar ty} {msg : Str}
+    (h : core.option.Option.expect (core.num.checked_add_UScalar x y) msg = ok z) :
+    z.val = x.val + y.val := by
+  cases sum : core.num.checked_add_UScalar x y with
+  | none => simp [sum, core.option.Option.expect] at h
+  | some value =>
+    simp only [sum, core.option.Option.expect] at h
+    cases Result.ok_injective h
+    have spec := core.num.checked_add_UScalar_bv_spec x y
+    rw [sum] at spec
+    exact spec.2.1
 
 end Leap.Refinement.Models

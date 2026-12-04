@@ -63,22 +63,6 @@ private theorem EnginePost.withD_self {W G Δ G1} {en e1 : nbe.Engine}
     cases e1; simp_all
   rw [heq]; exact h1
 
-private theorem u32_add1_val_be {d d1 : U32} (h : (d + 1#u32 : Result U32) = ok d1) :
-    d1.val = d.val + 1 := by
-  have h1 : UScalar.add d 1#u32 = ok d1 := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at h1
-  split at h1
-  · cases Result.ok_injective h1; rfl
-  · simp at h1
-
-private theorem usize_add_val_be {a b c : Usize} (h : (a + b : Result Usize) = ok c) :
-    c.val = a.val + b.val := by
-  have h1 : UScalar.add a b = ok c := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at h1
-  split at h1
-  · cases Result.ok_injective h1; rfl
-  · simp at h1
-
 private theorem usize_cast_u32_val_be (x : U32) : (UScalar.cast .Usize x).val = x.val := by
   change (BitVec.setWidth System.Platform.numBits x.bv).toNat = x.bv.toNat
   rw [BitVec.toNat_setWidth]
@@ -436,7 +420,12 @@ theorem conv_pis_loop_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨i3, hi3, he6v2⟩ := bind_eq_ok he6v2
                     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective he6v2)
                     have hi3Val : i3.val = en.d.val + 1 := by
-                      rw [u32_add1_val_be hi3, hp5.sameD, hp14.sameD]
+                      rw [← Result.ok_injective hi3]
+                      change (e8.d.wrapping_add 1#u32).val = _
+                      rw [hp5.sameD,
+                        Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr),
+                        hp14.sameD]
+                      simp
                     have hv3R' : ReadsVal (EngineRd { e8 with d := i3 }) v3 (.rigidVar en.d.val dx) := by
                       simpa [withD_rd, hp14.sameD] using hv3R
                     have hle : en.d.val ≤ i3.val := by omega
@@ -813,7 +802,12 @@ theorem conv_lambdas_loop_step {W : World} {fs : Proof.Core.Functions}
                 have hp15 := hp14.trans hp5
                 obtain ⟨i3, hi3, h2⟩ := bind_eq_ok h2
                 have hi3Val : i3.val = en.d.val + 1 := by
-                  rw [u32_add1_val_be hi3, hp15.sameD]
+                  rw [← Result.ok_injective hi3]
+                  change (e5.d.wrapping_add 1#u32).val = _
+                  rw [hp5.sameD,
+                    Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr),
+                    hp14.sameD]
+                  simp
                 let e5d : nbe.Engine := { e5 with d := i3 }
                 have hinv5d : Inv W G5 Δ e5d := Inv.withD hp5.inv i3
                 have hvR5d : ReadsVal (EngineRd e5d) v (.lam d1 σ1 b1) := hvR.mono hp15.ext
@@ -1489,13 +1483,20 @@ theorem conv_structure_eta_loop_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨i1, hi1, hs6⟩ := bind_eq_ok hs6
         obtain ⟨i2, hi2, hs6⟩ := bind_eq_ok hs6
         obtain ⟨fieldV, hfieldIdx, hs6⟩ := bind_eq_ok hs6
-        have hi2Val : i2.val = start.val + params.val + iter.start.val := by
-          rw [usize_add_val_be hi2, usize_add_val_be hi1]
-        have hIdx1 : e1'.s.spine_args.val[i2.val]? = some fieldV := vec_index_usize_be hfieldIdx
         have hIdx0 : en.s.spine_args.val[start.val + params.val + iter.start.val]? =
             yVs[params.val + iter.start.val]? := hYArgs iter.start.val hStartLt
         have hltY : params.val + iter.start.val < yargs.length := by omega
         have hltYVs : params.val + iter.start.val < yVs.length := by rw [hforY.length_eq]; exact hltY
+        have endFit : start.val + params.val + iter.start.val ≤ Usize.max := by
+          have entry := hIdx0.trans (List.getElem?_eq_getElem hltYVs)
+          exact (Nat.le_of_lt (List.getElem?_eq_some_iff.mp entry).1).trans en.s.spine_args.slice.property
+        have hi1Val : i1.val = start.val + params.val := by
+          rw [← Result.ok_injective hi1]
+          exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+        have hi2Val : i2.val = start.val + params.val + iter.start.val := by
+          rw [← Result.ok_injective hi2,
+            Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rwa [hi1Val]), hi1Val]
+        have hIdx1 : e1'.s.spine_args.val[i2.val]? = some fieldV := vec_index_usize_be hfieldIdx
         obtain ⟨a, haGet⟩ : ∃ a, yargs[params.val + iter.start.val]? = some a :=
           ⟨yargs[params.val + iter.start.val]'hltY, List.getElem?_eq_getElem hltY⟩
         obtain ⟨fv0, hfv0Get⟩ : ∃ fv0, yVs[params.val + iter.start.val]? = some fv0 :=
@@ -1671,7 +1672,7 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
                   have hiLenVal : iLen.val = yVs.length := view_spine_len_spec hvw hyH hiLen
                   have hi1Val : i1.val = iLen.val := by
                     simp only [lift] at hi1; cases Result.ok_injective hi1; exact usize_cast_u32_val_be iLen
-                  have hi2Val : i2.val = params.val + fields.val := usize_add_val_be hi2
+                  have hi2Val : i2.val = params.val + fields.val := add_arity_val hi2
                   have hYargsLen : yargs.length = params.val + fields.val := by
                     rw [← hforY.length_eq, ← hiLenVal, ← hi1Val, hEqU, hi2Val]
                   have hF32 : fields.val ≤ 2 ^ 32 := by

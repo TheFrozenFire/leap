@@ -1,5 +1,6 @@
 import Layered.Check.Unwind
 import Kernel
+import LeapRefinement.Models.Host
 
 /-!
 # Iterators
@@ -151,15 +152,16 @@ theorem any_false {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {
       · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
 
 /-- `position` with a predicate that keeps its state `p0`, and answers `true` only on elements
-satisfying `Q`, finds an index `k` (offset by `start`) of a remaining element satisfying `Q`. -/
+satisfying `Q`, finds an index `k` of such an element when the offset and remaining length fit in `usize`. -/
 theorem position_some {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
     (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
     (hq : ∀ x b p', pred.call_mut p0 x = ok (b, p') → p' = p0 ∧ (b = true → Q x)) :
     ∀ (self : I) (p : P) (start : Usize) (k : Usize) (r : I),
       StdModel.positionLoop it pred self p start = ok (some k, r) → p = p0 →
+      start.val + (rest self).length ≤ Usize.max →
       ∃ x, start.val ≤ k.val ∧ (rest self)[k.val - start.val]? = some x ∧ Q x := by
   partial_induct StdModel.positionLoop
-  intro loop ih self p start k r h hp
+  intro loop ih self p start k r h hp hfit
   subst hp
   beta_reduce at h
   obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
@@ -185,15 +187,12 @@ theorem position_some {I P T : Type} {it : core.iter.traits.iterator.Iterator I 
       exact ⟨y, le_refl _, by simp, hQ rfl⟩
     | false =>
       simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-      have hs1' : s1.val = start.val + 1 := by
-        have hadd : UScalar.add start 1#usize = ok s1 := hs1
-        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-        split at hadd
-        · cases Result.ok_injective hadd; rfl
-        · simp at hadd
-      obtain ⟨x, hle, hx, hQx⟩ := ih _ _ _ _ _ h rfl
-      rw [hrest, hs1'] at *
+      rw [hr, List.length_cons] at hfit
+      have hinc := Leap.Refinement.Models.usize_wrapping_succ_val start
+        (len := start.val + (ys.length + 1)) (by omega) hfit
+      obtain ⟨x, hle, hx, hQx⟩ := ih _ _ _ _ _ h rfl (by rw [hrest, hinc]; omega)
+      rw [hrest, hinc] at hx
+      rw [hinc] at hle
       refine ⟨x, by omega, ?_, hQx⟩
       have : k.val - start.val = (k.val - (start.val + 1)) + 1 := by omega
       rw [this]

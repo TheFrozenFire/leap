@@ -20,7 +20,7 @@ primitives called by Batch D (`SpineType`, `CheckedType`, `ProjectionType`, `Inf
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
-  Leap.EndStatement Leap.Refinement.Terms
+  Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -89,7 +89,9 @@ theorem Inv.setChecked {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := { hinv.clearable with checked := hinv.clearable.checked.insert ht' }
+      clearable := { hinv.clearable with
+        checked := hinv.clearable.checked.insert
+          (table_key_pair_live hkVal (.inl (val_read_lt_max hinv.clearable ha))) ht' }
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setChecked (fun _ _ hk => table_insert_has ht' hk) hkVal ha hτ hsc hu hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -124,7 +126,11 @@ theorem Inv.setInfer {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := { hinv.clearable with infer := hinv.clearable.infer.insert ht' }
+      clearable := { hinv.clearable with
+        infer := by
+          obtain ⟨_, found, _, _⟩ := hroot.node
+          exact hinv.clearable.infer.insert
+            (table_key_pair_live hkVal (.inl (env_slot_lt_max hinv.clearable found))) ht' }
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setInfer (fun _ _ hk => table_insert_has ht' hk) hkVal hroot hτ hsc hu hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -189,7 +195,9 @@ theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := { hinv.clearable with const_infer := hinv.clearable.const_infer.insert ht' }
+      clearable := { hinv.clearable with
+        const_infer := hinv.clearable.const_infer.insert
+          (table_key_pair_live hkVal (.inr (hinv.world.nodeBound hnode))) ht' }
       localEvalClearable := hinv.localEvalClearable
       cache := hCache
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -274,7 +282,10 @@ theorem Inv.setLocalInfer {W G Δ} {en : nbe.Engine}
       spinesPos := hinv.spinesPos
       extra :=
         { hinv.extra with
-          localInferClearable := hinv.extra.localInferClearable.insert ht'
+          localInferClearable := by
+            obtain ⟨_, found, _, _⟩ := hroot.node
+            exact hinv.extra.localInferClearable.insert
+              (table_key_pair_live hkVal (.inl (env_slot_lt_max hinv.clearable found))) ht'
           localInfer := fun k0 v0 hk0 => by
             rcases table_insert_has ht' hk0 with ⟨rfl, rfl⟩ | hold
             · exact ⟨root, e, σ, τ, hkVal, hroot, hτ, hsc, hu, hev⟩
@@ -1102,11 +1113,10 @@ private theorem peel_apps_loop0_spec {W : World} {self : nbe.View}
         have hne16 : n.val ≠ 16 := fun h16 => hfull (UScalar.eq_of_val_eq (h16.trans hsp16.symm))
         omega
       have hn2Val : n2.val = n.val + 1 := by
-        have hadd : UScalar.add n 1#usize = ok n2 := hn2
-        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-        split at hadd
-        · cases Result.ok_injective hadd; rfl
-        · simp at hadd
+        rw [← Result.ok_injective hn2]
+        apply usize_wrapping_succ_val n hnLt
+        rcases System.Platform.numBits_eq with hbits | hbits <;>
+          simp [Usize.max, Usize.numBits, hbits]
       have ha1Val : a1.val = buf.val.set n.val a := by
         have hsp := Array.update_spec buf n a (by simp [Array.length, hblen]; omega)
         rw [hupd, WP.spec_ok] at hsp

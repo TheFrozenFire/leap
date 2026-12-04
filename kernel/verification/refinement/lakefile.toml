@@ -33,7 +33,7 @@ leanOptions = { autoImplicit = false, weak.linter.mathlibStandardSet = false }
 [[lean_lib]]
 name = "Kernel"
 srcDir = "generated"
-leanOptions = { autoImplicit = true, weak.linter.mathlibStandardSet = false }
+leanOptions = { autoImplicit = true, weak.linter.mathlibStandardSet = false, weak.linter.style.nameCheck = false }
 
 [[lean_lib]]
 name = "LeapRefinement"

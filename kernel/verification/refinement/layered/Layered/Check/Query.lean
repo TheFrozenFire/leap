@@ -270,12 +270,6 @@ inductive OpenSteps (q : Usize) :
         Result.ok (.Let ty v b) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
 
-theorem usize_add_one_val {x y : Usize} (h : x + 1#usize = Result.ok y) : y.val = x.val + 1 := by
-  have hs := UScalar.add_equiv x 1#usize
-  rw [h] at hs
-  simp only [Result.match.ok] at hs
-  simpa using hs.2.1
-
 /-- The binder loop of `open` (`parse/query.rs:60-80`) peels the binders from position `i` to `n`. -/
 theorem open_loop0_loop0_ok (n q : Usize) :
     ∀ (c : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
@@ -286,6 +280,8 @@ theorem open_loop0_loop0_ok (n q : Usize) :
   subst hout
   by_cases hlt : i < n
   · have hlt' : i.val < n.val := hlt
+    have hi2 : (i.wrapping_add 1#usize).val = i.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_succ_val i hlt' (by scalar_tac)
     simp only [hlt, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
     obtain ⟨n1, hn1, h1⟩ := bind_eq_ok h
     obtain ⟨s1, hs1, h2⟩ := bind_eq_ok h1
@@ -300,22 +296,18 @@ theorem open_loop0_loop0_ok (n q : Usize) :
         obtain ⟨⟨x, ck⟩, hloc, hin2⟩ := bind_eq_ok hin1
         obtain ⟨ls2, hpush, hin3⟩ := bind_eq_ok hin2
         cases Result.ok_injective hin3
-        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
         rw [hk]
         refine .lamFirst hq hn1 hty hloc hpush ?_
-        have := usize_add_one_val hi2
-        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
-        rwa [this] at h'
+        have h' := ih _ _ _ _ _ h2 (by omega) _ _ _ rfl
+        rwa [hi2] at h'
       · simp only [hq, ↓reduceIte] at hs1
         obtain ⟨_, hx, h3⟩ := bind_eq_ok hs1
         cases Result.ok_injective hx
         cases Result.ok_injective h3
-        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
         rw [hk]
         refine .lamLater hq hn1 ?_
-        have := usize_add_one_val hi2
-        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
-        rwa [this] at h'
+        have h' := ih _ _ _ _ _ h2 (by omega) _ _ _ rfl
+        rwa [hi2] at h'
     | Let ty v b =>
       by_cases hq : q = 0#usize
       · simp only [hq, ↓reduceIte] at hs1
@@ -326,22 +318,18 @@ theorem open_loop0_loop0_ok (n q : Usize) :
         obtain ⟨⟨x, ck⟩, hloc, hin3⟩ := bind_eq_ok hin2
         obtain ⟨ls2, hpush, hin4⟩ := bind_eq_ok hin3
         cases Result.ok_injective hin4
-        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
         rw [hk]
         refine .letFirst hq hn1 hty hv1 hloc hpush ?_
-        have := usize_add_one_val hi2
-        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
-        rwa [this] at h'
+        have h' := ih _ _ _ _ _ h2 (by omega) _ _ _ rfl
+        rwa [hi2] at h'
       · simp only [hq, ↓reduceIte] at hs1
         obtain ⟨_, hx, h3⟩ := bind_eq_ok hs1
         cases Result.ok_injective hx
         cases Result.ok_injective h3
-        obtain ⟨i2, hi2, h6⟩ := bind_eq_ok h2
         rw [hk]
         refine .letLater hq hn1 ?_
-        have := usize_add_one_val hi2
-        have h' := ih _ _ _ _ _ h6 (by omega) _ _ _ rfl
-        rwa [this] at h'
+        have h' := ih _ _ _ _ _ h2 (by omega) _ _ _ rfl
+        rwa [hi2] at h'
     | _ =>
       iterate 6 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
       cases Result.ok_injective hs1

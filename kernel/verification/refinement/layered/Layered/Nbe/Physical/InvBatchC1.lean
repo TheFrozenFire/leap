@@ -18,7 +18,7 @@ primitives called by Batch C1 (`Locals`, `StringsNats`, `DeltaArith`):
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -514,24 +514,14 @@ private theorem push_closed_frame_spec {vw : nbe.View} {start : U32} {mask : U64
     (h : nbe.View.push_closed_frame vw start mask todo = ok todo') :
     ∃ added, todo'.val = todo.val ++ added ∧
       (∀ x d, (x, d) ∈ added → d = false) ∧
-      ∀ (j : Nat) (v : nbe.V), j < bitsBelow mask.val 64 →
-        vw.s.frame_values.val[start.val + j]? = some v → (v, false) ∈ added := by
+      (start.val < DENSE_FRAME_MASK.val → ∀ (j : Nat) (v : nbe.V), j < bitsBelow mask.val 64 →
+        vw.s.frame_values.val[start.val + j]? = some v → (v, false) ∈ added) := by
   unfold nbe.View.push_closed_frame at h
   simp only [lift, bind_ok] at h
   obtain ⟨cnt, hcnt, h⟩ := bind_eq_ok h
-  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
   obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   have hcntVal := u64_count_ones_eq_bitsBelow_c1 hcnt
-  have hi1Val : i1.val = start.val + cnt.val := by
-    have hadd : UScalar.add (UScalar.cast .Usize start) (UScalar.cast .Usize cnt) = ok i1 := hi1
-    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-    split at hadd
-    · cases Result.ok_injective hadd
-      simp only [UScalar.ofNatCore_val_eq, cast_u32_usize_val]
-    · simp at hadd
-  obtain ⟨_, _, hslVal⟩ := vec_index_range_spec hsl
-  rw [cast_u32_usize_val, hi1Val] at hslVal
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   have hloop := push_closed_frame_loop_spec h
@@ -539,7 +529,20 @@ private theorem push_closed_frame_spec {vw : nbe.View} {start : U32} {mask : U64
   · intro x d hm
     simp only [List.mem_map, Prod.mk.injEq] at hm
     obtain ⟨_, _, _, rfl⟩ := hm; rfl
-  · intro j v hj hget
+  · intro hstart j v hj hget
+    have hcntLe : cnt.val ≤ 64 := by
+      rw [hcntVal]
+      simpa only [bitsBelow, List.length_range] using
+        List.length_filter_le (mask.val.testBit ·) (List.range 64)
+    have hsum : start.val + cnt.val ≤ Usize.max := by
+      have half : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+      rw [half] at hstart
+      rcases System.Platform.numBits_eq with hbits | hbits <;>
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits, hbits] <;> omega
+    have hfit : (UScalar.cast .Usize start).val + (UScalar.cast .Usize cnt).val ≤ Usize.max := by
+      simpa only [cast_u32_usize_val] using hsum
+    obtain ⟨_, _, hslVal⟩ := vec_index_range_spec hsl
+    rw [usize_wrapping_add_val _ _ hfit, cast_u32_usize_val, cast_u32_usize_val] at hslVal
     have hjc : j < cnt.val := hcntVal ▸ hj
     have hmemSl : v ∈ sl.val := by
       rw [hslVal]
@@ -564,7 +567,6 @@ private theorem push_env_values_loop0_extends {self : nbe.View} {t : term.Terms}
     · obtain ⟨b, _, h⟩ := bind_eq_ok h
       split at h
       · obtain ⟨df, _, h⟩ := bind_eq_ok h
-        obtain ⟨i5, _, h⟩ := bind_eq_ok h
         obtain ⟨s1, _, h⟩ := bind_eq_ok h
         obtain ⟨iter, _, h⟩ := bind_eq_ok h
         refine ⟨_, push_env_values_loop0_loop0_spec h, fun x d hm => ?_⟩
@@ -650,7 +652,7 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
         simp only [List.getElem?_cons_succ] at hx
         obtain ⟨v, hv, hmem⟩ := hcov i x hx
         exact ⟨v, hv, List.mem_cons_of_mem _ hmem⟩
-  | @dense env0 node f vs vals he hne hdense hge _ hvlen hlen hvals hreads _ =>
+  | @dense env0 node f vs vals he hne hdense hge _ hvlen hlen hvals hreads hfit =>
     intro todo todo' h
     rw [nbe.View.push_env_values_loop0.eq_def] at h
     simp only [lift, bind_ok] at h
@@ -683,7 +685,6 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
       obtain ⟨df, hdf, h⟩ := bind_eq_ok h
       have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
       subst hdfEq
-      obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
       obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
       obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
       unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
@@ -692,16 +693,15 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
       have hstartVal : (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK)).val =
           en.frame_start.val - DENSE_FRAME_MASK.val := by
         rw [cast_u32_usize_val, dense_word_clear_mask hge]
-      have hi5Val : i5.val = (en.frame_start.val - DENSE_FRAME_MASK.val) + en.len.val := by
-        have hadd : UScalar.add (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK))
-            (UScalar.cast .Usize en.len) = ok i5 := hi5
-        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-        split at hadd
-        · cases Result.ok_injective hadd
-          simp only [UScalar.ofNatCore_val_eq, hstartVal, cast_u32_usize_val]
-        · simp at hadd
+      have hsum : (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK)).val +
+          (UScalar.cast .Usize en.len).val ≤ Usize.max := by
+        rw [hstartVal, cast_u32_usize_val]
+        have half : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+        rw [half] at hfit ⊢
+        rcases System.Platform.numBits_eq with hbits | hbits <;>
+          simp only [Usize.max, UScalarTy.numBits, Usize.numBits, hbits] <;> omega
       obtain ⟨_, _, hs1Val⟩ := vec_index_range_spec hs1
-      rw [hstartVal, hi5Val] at hs1Val
+      rw [usize_wrapping_add_val _ _ hsum, hstartVal, cast_u32_usize_val] at hs1Val
       refine ⟨(s1.val.drop 0).map (·, false), hloop, ?_, ?_⟩
       · intro x d hm
         simp only [List.mem_map, Prod.mk.injEq] at hm
@@ -799,7 +799,7 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
           have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
           have hgetS : s.frame_values.val[en.frame_start.val + bitsBelow en.presence.val i]? = some v := by
             rw [hfv, hfrStart, hfrMask]; exact hfvI
-          have hmem1 := hcov1 (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
+          have hmem1 := hcov1 (sparse_word_lt_mask hne hdense) (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
           exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
     · simp only [hpos, ↓reduceIte] at h
       cases Result.ok_injective h
@@ -873,7 +873,7 @@ private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
           have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
           have hgetS : s.frame_values.val[en.frame_start.val + bitsBelow en.presence.val i]? = some v := by
             rw [hfv, hfrStart, hfrMask]; exact hfvI
-          have hmem1 := hcov1 (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
+          have hmem1 := hcov1 (sparse_word_lt_mask hne hdense) (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
           exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
       · rw [List.getElem?_append_right (Nat.le_of_not_lt hi)] at ha
         obtain ⟨v, hv, hmem2⟩ := hcov2 (i - cells.length) a ha
@@ -912,15 +912,9 @@ private theorem push_spine_args_spec {R₀ : Rd} {vw : nbe.View} {sp : U32}
   have hgetN := vec_index_usize_eq_c1 hnode
   rw [hsp, cast_u32_usize_val] at hgetN
   obtain ⟨iEnd, hiEnd, hsl⟩ := bind_eq_ok hsl
-  have hiEndVal : iEnd.val = node.start.val + node.len.val := by
-    have hadd : UScalar.add node.start node.len = ok iEnd := hiEnd
-    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-    split at hadd
-    · cases Result.ok_injective hadd
-      simp only [UScalar.ofNatCore_val_eq]
-    · simp at hadd
+  have hiEndVal := spine_end_val hiEnd
   obtain ⟨_, _, hslVal⟩ := vec_index_range_spec hsl
-  rw [cast_u32_usize_val, cast_u32_usize_val, hiEndVal, hsa] at hslVal
+  rw [cast_u32_usize_val, hiEndVal, hsa] at hslVal
   refine ⟨(sl.val.drop 0).map (·, false), hloop, ?_, ?_⟩
   · intro x d hm
     simp only [List.mem_map, Prod.mk.injEq] at hm
@@ -1725,49 +1719,6 @@ theorem Inv.of_string_parts {W G Δ} {en en' : nbe.Engine}
               hkn ▸ hinv.world.knownDecl v1 en.known.char_of_nat _ cn hv1 (by simp) hr3,
               hkn ▸ hinv.world.knownDecl v1 en.known.string_of_list _ ol hv1 (by simp) hr4⟩
 
-private theorem list_engine_eq {en en' : nbe.Engine} {levels : Slice U32} {l : nbe.List}
-    (h : nbe.Engine.list en levels = ok (l, en')) :
-    en' = { en with s := { en.s with
-      lists := en'.s.lists, list1 := en'.s.list1, list2 := en'.s.list2, list_ids := en'.s.list_ids } } := by
-  unfold nbe.Engine.list at h
-  dsimp only at h
-  split at h
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-  · split at h
-    · obtain ⟨a, _, h⟩ := bind_eq_ok h
-      simp only [lift, bind_ok] at h
-      obtain ⟨o, _, h⟩ := bind_eq_ok h
-      cases o with
-      | some _ => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-      | none =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-    · split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨o, _, h⟩ := bind_eq_ok h
-        cases o with
-        | some _ => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-        | none =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-      · obtain ⟨o, _, h⟩ := bind_eq_ok h
-        cases o with
-        | some _ => obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-        | none =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-
 theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe.List} {us : List Lvl}
     (hinv : Inv W G Δ en)
     (hr : List.Forall₂ (EngineRd en).LvlReads levels.val us)
@@ -2101,16 +2052,15 @@ private theorem shift_one_loop_spec :
       obtain ⟨z, hz, hzv⟩ := UScalar.div_spec (x := i1) (y := 2#u32) (by decide)
       rw [hlow] at hz; cases Result.ok_injective hz; exact hzv
     have hi2Val : i2.val = index.val + 1 := by
-      have hadd : UScalar.add index 1#usize = ok i2 := hi2
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; rfl
-      · simp at hadd
+      rw [← Result.ok_injective hi2]
+      exact usize_wrapping_succ_val index hlt digits.property
     have hcarryVal : carry.val = 2147483648 * (num_bigint.biguint.BigUint.digitsValue (digits.val.drop (index.val + 1)) % 2) := by
       split at hcarry
       · rename_i hlt2U
         have hlt2 : index.val + 1 < digits.val.length := by
           simpa [Slice.len, UScalar.lt_equiv, hi2Val] using hlt2U
+        rw [Result.ok_injective hi2] at hcarry
+        simp only [lift, bind_ok] at hcarry
         obtain ⟨d2, hd2, hcarry⟩ := bind_eq_ok hcarry
         obtain ⟨rem, hrem, hcarry⟩ := bind_eq_ok hcarry
         have hd2Eq : d2 = digits.val[index.val + 1]'hlt2 := by
@@ -2141,15 +2091,19 @@ private theorem shift_one_loop_spec :
         rw [List.drop_eq_nil_of_le hge2]
         rfl
     have hi4Val : i4.val = low.val + carry.val := by
-      have hadd : UScalar.add low carry = ok i4 := hi4
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; rfl
-      · simp at hadd
+      rw [← Result.ok_injective hi4]
+      apply u32_wrapping_add_val
+      have hbound : i1.val < 2 ^ 32 := i1.hBounds
+      rw [hlowVal, hcarryVal]
+      have hmod := Nat.mod_lt (num_bigint.biguint.BigUint.digitsValue
+        (digits.val.drop (index.val + 1))) (by decide : 0 < 2)
+      omega
     have hsVal : s.val = digits.val.set index.val i4 := by
       have hsp := Slice.update_spec digits index i4 hlt
       rw [hs, WP.spec_ok] at hsp
       simpa [Slice.set_val_eq] using congrArg Slice.val hsp
+    simp only [lift, bind_ok] at h
+    rw [Result.ok_injective hi2] at h
     obtain ⟨hlen', htake', hdrop'⟩ := ih h
     have hdropS : s.val.drop (index.val + 1) = digits.val.drop (index.val + 1) := by
       rw [hsVal, List.drop_set_of_lt (by omega)]
@@ -2194,11 +2148,11 @@ private theorem shift_bits_loop_spec {bits : U32} :
     obtain ⟨digits1, hd1, h⟩ := bind_eq_ok h
     obtain ⟨count1, hc1, h⟩ := bind_eq_ok h
     have hc1Val : count1.val = count.val + 1 := by
-      have hadd : UScalar.add count 1#u32 = ok count1 := hc1
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; rfl
-      · simp at hadd
+      rw [← Result.ok_injective hc1]
+      apply u32_wrapping_add_val
+      have hbound : bits.val < 2 ^ 32 := bits.hBounds
+      change count.val + 1 < 2 ^ 32
+      omega
     have hd1Val : num_bigint.biguint.BigUint.digitsValue digits1.val =
         num_bigint.biguint.BigUint.digitsValue digits.val / 2 := by
       have h0 := (shift_one_loop_spec hd1).2.2

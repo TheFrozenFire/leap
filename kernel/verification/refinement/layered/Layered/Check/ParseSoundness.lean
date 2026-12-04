@@ -218,7 +218,7 @@ private theorem arena_default_wf' {α : Type} {a : verified_arena.Arena α}
 
 /-- Exact cell characterization of `term.Universes.default`: slot `0` holds `Univ::Zero` and all
 other slots are `none`. -/
-private theorem universes_default_cells {u : term.Universes}
+theorem universes_default_cells {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = Result.ok u) :
     ∀ k : Nat, Leap.EndStatement.arenaCell u.levels k = inputNewSrcLevels k := by
   unfold term.Universes.Insts.CoreDefaultDefault.default at h
@@ -237,10 +237,7 @@ private theorem universes_default_cells {u : term.Universes}
     simp at hi1
   | some idx =>
     unfold verified_level_store.intern at hint
-    obtain ⟨length, hlen, hint⟩ := bind_eq_ok hint
-    have hlenVal : length.val = 0 := by
-      have hsp := arena_len_spec hlen
-      dsimp only at hsp; omega
+    obtain ⟨length, -, hint⟩ := bind_eq_ok hint
     obtain ⟨b, hb, hint⟩ := bind_eq_ok hint
     cases b with
     | false =>
@@ -272,7 +269,7 @@ private theorem universes_default_cells {u : term.Universes}
         · obtain ⟨a2, hpush, hint⟩ := bind_eq_ok hint
           obtain ⟨m2, _, hint⟩ := bind_eq_ok hint
           obtain ⟨_, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hint)
-          have hbound : Leap.EndStatement.arenaLen a ≤ Usize.max := by rw [hlenA]; omega
+          have hbound : Leap.EndStatement.arenaLen a < Usize.max := by rw [hlenA]; scalar_tac
           obtain ⟨_, _, hzero, hother⟩ := level_arena_push_spec hwA hbound hpush
           intro k
           by_cases hk : k = 0
@@ -339,7 +336,7 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
   obtain ⟨dg, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨s, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-  simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew
+  simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
   obtain ⟨hm, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨hm1, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨mv, _, hnew⟩ := bind_eq_ok hnew
@@ -920,13 +917,10 @@ private theorem vec_push_val' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
   · cases Result.ok_injective h; simp
   · simp at h
 
-private theorem usize_add_one_val {x y : Usize} (h : x + 1#usize = Result.ok y) :
-    y.val = x.val + 1 := by
-  have h' : UScalar.add x 1#usize = Result.ok y := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at h'
-  split at h'
-  · cases Result.ok_injective h'; rfl
-  · simp at h'
+private theorem usize_wrapping_succ_le (x : Usize) :
+    (x.wrapping_add 1#usize).val ≤ x.val + 1 := by
+  rw [Usize.wrapping_add_val_eq]
+  exact Nat.mod_le _ _
 
 /-- `parse::cover` (`parse.rs:2373-2378`) extends the covered interval list by `position` only:
 every index `p` inside any interval `r ∈ covered'` either equals `position` or was already inside
@@ -945,8 +939,7 @@ theorem cover_spec {covered covered' : alloc.vec.Vec (Usize × Usize)} {position
   · rename_i hrev
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hlast)
     dsimp only at h
-    obtain ⟨i, hi, h⟩ := bind_eq_ok h
-    have hival : i.val = position.val + 1 := usize_add_one_val hi
+    have hsucc := usize_wrapping_succ_le position
     have hpush := vec_push_val' h
     have hcov_nil : covered.val = [] := by
       have h1 : covered.slice.val = [] := by
@@ -971,8 +964,7 @@ theorem cover_spec {covered covered' : alloc.vec.Vec (Usize × Usize)} {position
     by_cases heq : en = position
     · subst heq
       simp only [↓reduceIte] at h
-      obtain ⟨end1, hend1, h⟩ := bind_eq_ok h
-      have hend1_val : end1.val = en.val + 1 := usize_add_one_val hend1
+      have hsucc := usize_wrapping_succ_le en
       cases Result.ok_injective h
       intro r p hr hlo hhi
       have hval : ∀ {α : Type} (l : List α) (hl : l.length ≤ Usize.max),
@@ -987,8 +979,7 @@ theorem cover_spec {covered covered' : alloc.vec.Vec (Usize × Usize)} {position
         · exact .inr ⟨(st, en), by rw [hcov_eq]; exact List.mem_append_right _ (.head _),
             hlo, by dsimp only; omega⟩
     · simp only [heq, ↓reduceIte] at h
-      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-      have hi1_val : i1.val = position.val + 1 := usize_add_one_val hi1
+      have hsucc := usize_wrapping_succ_le position
       have hpush := vec_push_val' h
       intro r p hr hlo hhi
       rw [hpush] at hr
@@ -2098,11 +2089,9 @@ theorem recheck_run_loop_ok (state : parse.RecheckState) (before : Usize) (base 
       rcases cont with ⟨t2, s2, pb1, progress1⟩
       obtain ⟨next_idx, hadd, h⟩ := bind_eq_ok h
       have hnext_val : next_idx.val = orig_idx.val + 1 := by
-        have hadd' : UScalar.add orig_idx 1#usize = Result.ok next_idx := hadd
-        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd'
-        split at hadd'
-        · cases Result.ok_injective hadd'; rfl
-        · simp at hadd'
+        rw [← Result.ok_injective hadd]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val orig_idx
+          (show orig_idx.val < before.val from hlt) (by scalar_tac)
       have hStep2 : pb1 = pb ∧ I t2 s2 := by
         cases b with
         | true =>

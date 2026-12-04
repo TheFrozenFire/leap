@@ -12,6 +12,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms
+open Leap.Refinement.Models
 
 namespace Layered.Terms
 
@@ -165,12 +166,9 @@ theorem parameters_loop_closed (source : verified_arena.Arena level_ast.Univ) (p
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
     split at h
     · rename_i hbt
-      obtain ⟨index1, hidx1, h⟩ := bind_eq_ok h
-      have hv1 : index1.val = index.val + 1 := by
-        have := UScalar.add_equiv index 1#usize
-        rw [hidx1] at this
-        exact this.2.1
-      have ih' := ih index1 h
+      simp only [lift, bind_ok] at h
+      have hv1 := usize_wrapping_succ_val index hlt' levels.property
+      have ih' := ih (index.wrapping_add 1#usize) h
       have hget := slice_index_eq hi1
       intro l hl
       rw [List.drop_eq_getElem_cons hlt'] at hl
@@ -246,11 +244,7 @@ theorem levels_before_loop_lt (length : Usize) (levels : Slice U32) :
         have : ¬ (UScalar.cast .Usize i2).val ≥ length.val := hge
         rw [cast_usize_val] at this
         omega
-      obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
-      have hv4 : i4.val = i.val + 1 := by
-        have := UScalar.add_equiv i 1#usize
-        rw [hi4] at this
-        exact this.2.1
+      have hv4 := usize_wrapping_succ_val i hlt' levels.property
       have hget := slice_index_eq hi2
       intro l hl
       rw [List.drop_eq_getElem_cons hlt'] at hl
@@ -258,7 +252,7 @@ theorem levels_before_loop_lt (length : Usize) (levels : Slice U32) :
       · rw [List.getElem?_eq_getElem hlt'] at hget
         cases Option.some.inj hget
         exact hi2lt
-      · exact ih i4 h l (by rw [hv4]; exact hl)
+      · exact ih (i.wrapping_add 1#usize) h l (by rw [hv4]; exact hl)
   · rename_i hge
     cases Result.ok_injective h
     intro l hl

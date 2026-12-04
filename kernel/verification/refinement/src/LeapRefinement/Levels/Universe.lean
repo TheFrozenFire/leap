@@ -514,17 +514,15 @@ theorem lookup_loop_spec (ps args : Slice U32) (n : U32)
       obtain ⟨hai, hae⟩ := List.getElem?_eq_some_iff.mp ha'
       rw [List.drop_eq_getElem_cons hi, hpe, List.drop_eq_getElem_cons hai, hae, selected]
       simp_all
-    · obtain ⟨j, hj, h⟩ := bind_eq_ok h
-      have hs := UScalar.add_equiv i 1#usize
-      rw [hj] at hs
-      simp only [Result.match.ok] at hs
-      have hi := ih j out h
+    · simp only [lift, bind_ok] at h
+      have hi := ih _ out h
       obtain ⟨hpi, hpe⟩ := List.getElem?_eq_some_iff.mp hp'
+      have hs := Models.usize_wrapping_succ_val i hpi (Slice.length_ineq ps)
       have hai : i.val < args.val.length := by omega
       rw [List.drop_eq_getElem_cons hpi, hpe, List.drop_eq_getElem_cons hai, selected]
       split
       · simp_all
-      · simpa [hs.2.1] using hi
+      · simpa [hs] using hi
   · cases Result.ok_injective h
     have hi : ps.val.length ≤ i.val := by scalar_tac
     have hi' : args.val.length ≤ i.val := by omega
@@ -570,13 +568,11 @@ theorem identity_loop_spec (params args : Slice U32)
           have hpId' := slice_index_val hpId
           split at hs
           · simp at hs
-          · simp only [Aeneas.Std.bind_assoc, bind_ok] at hs
-            obtain ⟨next, hnext, hs⟩ := bind_eq_ok hs
+          · simp only [bind_ok] at hs
             cases Result.ok_injective hs
-            have hadd := UScalar.add_equiv i 1#usize
-            rw [hnext] at hadd
-            simp only [Result.match.ok] at hadd
-            have hrest := ih j h
+            have hadd := Models.usize_wrapping_succ_val i
+              (List.getElem?_eq_some_iff.mp hpId').1 (Slice.length_ineq params)
+            have hrest := ih (Usize.wrapping_add i 1#usize) h
             intro k hk hik
             by_cases hki : k = i.val
             · subst k
@@ -589,7 +585,7 @@ theorem identity_loop_spec (params args : Slice U32)
                 exact UScalar.eq_of_val_eq (by simpa using hnotne)
               rw [haeq, hpeq, ← hne]
               exact hu'
-            · exact hrest k hk (by scalar_tac)
+            · exact hrest k hk (by omega)
         | Zero | Succ _ | Max _ _ | IMax _ _ => simp at hs
   · intro k hk hik
     have hge : params.val.length ≤ i.val := by scalar_tac

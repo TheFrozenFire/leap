@@ -569,7 +569,15 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
       unequal0 := hcpUneq ▸ hinv0.clearable.unequal0
       unequal1 := hcpUneq ▸ hinv0.clearable.unequal1
       incongruent0 := hcpIncong ▸ hinv0.clearable.incongruent0
-      incongruent1 := hcpIncong ▸ hinv0.clearable.incongruent1 }
+      incongruent1 := hcpIncong ▸ hinv0.clearable.incongruent1
+      valsBound := by simpa [alloc.vec.Vec.set_val_eq] using hinv0.clearable.valsBound
+      envsBound := hinv0.clearable.envsBound
+      listsBound := hcl1.listsBound
+      substsBound := hsubsEq.symm ▸ hinv0.clearable.substsBound
+      initialized := by
+        rw [hspEq]
+        intro hs
+        simpa [alloc.vec.Vec.set_val_eq] using hinv0.clearable.initialized hs }
   -- Prove `CacheOK W G1 (EngineRd en2)`!
   have hCache2 : CacheOK W G1 (EngineRd
       { en1' with

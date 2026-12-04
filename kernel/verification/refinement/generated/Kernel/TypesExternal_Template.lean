@@ -69,7 +69,7 @@ axiom core.cell.Cell (T : Type _) : Type
 axiom core.io.error.Error : Type
 
 /-- [leap_kernel::storage::packed::HashSlots]
-    Source: 'src/storage/packed.rs', lines 182:0-182:34 -/
+    Source: 'src/storage/packed.rs', lines 186:0-186:34 -/
 axiom storage.packed.HashSlots : Type
 
 /-- [leap_kernel::storage::packed::Pages]
@@ -101,7 +101,7 @@ axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
   Type _) : Type
 
 /-- [leap_kernel::flat::Image]
-    Source: 'src/flat.rs', lines 60:0-63:1
+    Source: 'src/flat.rs', lines 62:0-65:1
     Visibility: public -/
 axiom flat.Image : Type
 
@@ -122,7 +122,7 @@ axiom limits.CancelToken : Type
 axiom parse.checkers.Handle (T : Type _) : Type
 
 /-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 195:0-204:1 -/
+    Source: 'src/storage/packed.rs', lines 199:0-208:1 -/
 axiom storage.packed.MappedArtifactRows : Type
 
 /-- [core::num::nonzero::NonZero]

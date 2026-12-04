@@ -138,24 +138,22 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
     conv_rhs => rw [storage.Map.get_base_loop]
     by_cases hpos : remaining > 0#usize
     · have hpos' : 0 < remaining.val := by simpa using hpos
-      obtain ⟨r1, hr1, hr1v⟩ := Leap.Refinement.Models.usize_sub_one_ok remaining hpos'
+      let r1 := Usize.wrapping_sub remaining 1#usize
+      have hr1v : r1.val = remaining.val - 1 :=
+        Leap.Refinement.Models.usize_wrapping_pred_val remaining hpos'
       have IH : ∀ s', storage.Map.get_base_loop H E B m1 key val slots hash s' r1 =
           storage.Map.get_base_loop H E B m2 key val slots hash s' r1 :=
         fun s' => ih r1.val (by omega) s' r1 rfl m1 m2
-      simp only [hpos, ↓reduceIte, hr1, bind_ok]
+      simp only [hpos, ↓reduceIte, lift, bind_ok]
       congr 1; funext entry
       by_cases he : entry = 0#u64
       · simp [he]
       · simp only [he, ↓reduceIte, Aeneas.Std.bind_assoc]
-        congr 1; funext i
-        congr 1; funext i1
         congr 1; funext s2
         cases s2 with
         | inl _ =>
-          simp only [Aeneas.Std.bind_assoc, lift, bind_ok]
-          congr 1; funext x
-          congr 1; funext x1
-          exact IH _
+          simpa only [bind_ok, Aeneas.Std.uncurry_apply_pair] using
+            IH (s.wrapping_add 1#usize &&& (Slice.len slots).wrapping_sub 1#usize)
         | inr o => simp
     · simp only [hpos, ↓reduceIte]
 

@@ -459,8 +459,7 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
           have hp1Eq : p1 = (r, en') := Sum.inr.inj (Result.ok_injective hs)
           subst hp1Eq
           split at hs1
-          · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+          · obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
             cases s2 with
             | inl _ => cases Result.ok_injective hs1
             | inr p2 =>
@@ -468,8 +467,6 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
               subst hp2Eq
               split at hs2
               · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
                 split at hs2
                 · obtain ⟨⟨res, self1⟩, hsc, hs2⟩ := bind_eq_ok hs2
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective hs2))

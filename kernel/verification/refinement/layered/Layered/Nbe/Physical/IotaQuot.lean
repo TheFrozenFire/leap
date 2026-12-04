@@ -85,26 +85,6 @@ private theorem joinList_allows_and_usable {Δ : Ctx} {H : nbe.V → LocalOrigin
     rw [hc0] at hJoinA hΔ'
     exact hΔ'.trans (hctx.symm.trans hJoinA).symm
 
-private theorem usize_add_val_iq {a b c : Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
-  have hadd : UScalar.add a b = ok c := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
-
-private theorem usize_sub_val_iq {a b c : Usize} (h : a - b = ok c) :
-    c.val = a.val - b.val ∧ b.val ≤ a.val := by
-  have hsub : UScalar.sub a b = ok c := h
-  unfold UScalar.sub at hsub
-  split at hsub
-  · simp at hsub
-  · rename_i hnot
-    cases Result.ok_injective hsub
-    refine ⟨?_, by omega⟩
-    change (BitVec.ofNat UScalarTy.Usize.numBits (a.val - b.val)).toNat = a.val - b.val
-    rw [BitVec.toNat_ofNat]
-    exact Nat.mod_eq_of_lt (lt_of_le_of_lt (Nat.sub_le _ _) a.hBounds)
-
 private theorem forall₂_take_iq {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
     (h : List.Forall₂ R xs ys) (n : Nat) :
     List.Forall₂ R (xs.take n) (ys.take n) := by
@@ -231,7 +211,7 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
     {rules : alloc.vec.Vec env.Rule} {k : Bool} {induct c : U32}
     {cus : List Lvl} {rule : env.Rule} {cparent : U32} {cparams fields : Usize}
     {m0 m1 m2 m3 : CVal} {σ₀ : CEnv} {rhsV : nbe.V} {rhs : CVal}
-    {i2 major_index : Usize}
+    {major_index : Usize}
     {r : core.result.Result (Option nbe.V) nbe.Failure}
     (hp08 : EnginePost W G Δ en en8 G8)
     (hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
@@ -245,7 +225,6 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
     (hdi : W.decl n = some di)
     (hdiKind : di.kind = .Recursor params indices motives minors rules k induct)
     (hlenUs : di.params.length = us.length)
-    (hi2Val : i2.val = params.val + motives.val)
     (hmajVal : major_index.val = params.val + motives.val + minors.val + indices.val)
     (hm0At : args[params.val + motives.val + minors.val + indices.val]? = some m0)
     (hm0Mem : m0 ∈ args)
@@ -274,14 +253,15 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
         let v7 ← nbe.Engine.view en8
         let args ← nbe.View.args v7 sp
         let ctor_args ← nbe.View.args v7 csp
-        let i10 ← i2 + minors
-        let s8 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V) args { «end» := i10 }
+        let paramsMotives ← lift (Usize.wrapping_add params motives)
+        let prefixLen ← lift (Usize.wrapping_add paramsMotives minors)
+        let s8 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V) args { «end» := prefixLen }
         let applied1 ← smallvec.SmallVec.extend_from_slice (ArrayT16.Insts.SmallvecArray nbe.V) nbe.V.Insts.CoreMarkerCopy applied s8
         let i11 := Slice.len ctor_args
-        let i12 ← i11 - rule.nfields
+        let i12 ← lift (Usize.wrapping_sub i11 rule.nfields)
         let s9 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) ctor_args { start := i12 }
         let applied2 ← smallvec.SmallVec.extend_from_slice (ArrayT16.Insts.SmallvecArray nbe.V) nbe.V.Insts.CoreMarkerCopy applied1 s9
-        let i13 ← major_index + 1#usize
+        let i13 ← lift (Usize.wrapping_add major_index 1#usize)
         let s10 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args { start := i13 }
         let applied3 ← smallvec.SmallVec.extend_from_slice (ArrayT16.Insts.SmallvecArray nbe.V) nbe.V.Insts.CoreMarkerCopy applied2 s10
         let s11 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref (ArrayT16.Insts.SmallvecArray nbe.V) applied3
@@ -295,7 +275,16 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
   obtain ⟨vw, hvw, htail⟩ := bind_eq_ok htail
   obtain ⟨slArgs, hslArgs, htail⟩ := bind_eq_ok htail
   obtain ⟨slCtor, hslCtor, htail⟩ := bind_eq_ok htail
-  obtain ⟨i10, hi10, htail⟩ := bind_eq_ok htail
+  obtain ⟨paramsMotives, hp, htail⟩ := bind_eq_ok htail
+  obtain ⟨prefixLen, hpLen, htail⟩ := bind_eq_ok htail
+  have bound : params.val + motives.val + minors.val + indices.val ≤ Usize.max := by
+    rw [← hmajVal]
+    scalar_tac
+  have hpVal : paramsMotives.val = params.val + motives.val := by
+    rw [← Result.ok_injective hp]
+    exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+  have hprefixLen : prefixLen.val = params.val + motives.val + minors.val := by
+    rw [← Result.ok_injective hpLen, Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega), hpVal]
   obtain ⟨s8, hs8, htail⟩ := bind_eq_ok htail
   obtain ⟨app1, happ1, htail⟩ := bind_eq_ok htail
   obtain ⟨i12, hi12, htail⟩ := bind_eq_ok htail
@@ -310,16 +299,21 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htail)
   have hslArgsVal : slArgs.val = vs := view_args_spec hvw hspH8 hslArgs
   have hslCtorVal : slCtor.val = cVs := view_args_spec hvw hcspH8 hslCtor
-  have hi10Val : i10.val = params.val + motives.val + minors.val := by
-    have := usize_add_val_iq hi10; omega
   have hi12Val : i12.val = cargs.length - rule.nfields.val := by
-    have ⟨hs, _⟩ := usize_sub_val_iq hi12
     have hlenSl : (Slice.len slCtor).val = cargs.length := by
       change slCtor.val.length = cargs.length
       rw [hslCtorVal, hforC8.length_eq]
-    omega
+    rw [← Result.ok_injective hi12]
+    have hle : rule.nfields.val ≤ (Slice.len slCtor).val := by
+      rw [hlenSl, hcargsLen, hfieldsEq]
+      exact Nat.le_add_left _ _
+    exact (Leap.Refinement.Models.uscalar_wrapping_sub_val _ _ hle).trans (by rw [hlenSl])
   have hi13Val : i13.val = params.val + motives.val + minors.val + indices.val + 1 := by
-    have := usize_add_val_iq hi13; change i13.val = major_index.val + 1 at this; omega
+    have hmajLt : major_index.val < slArgs.val.length := by
+      rw [hslArgsVal, hforVs0.length_eq, hmajVal]
+      exact (List.getElem?_eq_some_iff.mp hm0At).1
+    rw [← Result.ok_injective hi13]
+    rw [Leap.Refinement.Models.usize_wrapping_succ_val _ hmajLt slArgs.property, hmajVal]
   obtain ⟨hs8Val, _⟩ := slice_range_to_val hs8
   obtain ⟨hs9Val, _⟩ := slice_range_from_val hs9
   obtain ⟨hs10Val, _⟩ := slice_range_from_val hs10
@@ -330,7 +324,7 @@ private theorem iota_apply_tail {W : World} {fs : Proof.Core.Functions}
     rw [smallvec_deref_val hs11, smallvec_extend_from_slice_val happ3,
       smallvec_extend_from_slice_val happ2, smallvec_extend_from_slice_val happ1,
       smallvec_new_val happ0, List.nil_append, hs8Val, hs9Val, hs10Val,
-      hslArgsVal, hslCtorVal, hi10Val, hi12Val, hi13Val]
+      hslArgsVal, hslCtorVal, hprefixLen, hi12Val, hi13Val]
   let appliedVals : List CVal :=
     args.take (params.val + motives.val + minors.val) ++
     cargs.drop (cargs.length - rule.nfields.val) ++
@@ -434,11 +428,11 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
         obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
         obtain ⟨major_index, hmajIdx, h⟩ := bind_eq_ok h
-        have hi2Val : i2.val = params.val + motives.val := usize_add_val_iq hi2
+        have hi2Val : i2.val = params.val + motives.val := add_arity_val hi2
         have hi3Val : i3.val = params.val + motives.val + minors.val := by
-          have := usize_add_val_iq hi3; omega
+          have := add_arity_val hi3; omega
         have hmajVal : major_index.val = params.val + motives.val + minors.val + indices.val := by
-          have := usize_add_val_iq hmajIdx; omega
+          have := add_arity_val hmajIdx; omega
         obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
         have hi4Val : i4.val = vs.length := view_spine_len_spec hvw hspH hi4
         obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
@@ -786,7 +780,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                       obtain ⟨i8, hi8, h⟩ := bind_eq_ok h
                                       cases Result.ok_injective hi8
                                       obtain ⟨i9, hi9, h⟩ := bind_eq_ok h
-                                      have hi9Val : i9.val = cparams.val + fields.val := usize_add_val_iq hi9
+                                      have hi9Val : i9.val = cparams.val + fields.val := add_arity_val hi9
                                       by_cases hneLenC : (UScalar.cast .Usize i7 != i9) = true
                                       · rw [ite_eq_left hneLenC] at h
                                         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1085,7 +1079,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                             exact iota_apply_tail ih hp08 hforVs0
                                               (hspH.mono hp08.ext) (hcVs.mono hp48.ext)
                                               (hforC.imp (fun _ _ hr => hr.mono hp48.ext))
-                                              hargsB hcargsSc hvsA hcVsU8 hdi hdiKind hlenUs hi2Val hmajVal
+                                              hargsB hcargsSc hvsA hcVsU8 hdi hdiKind hlenUs hmajVal
                                               hm0At hm0Mem hIotaK8 hIotaEta8 hWhnf8 hIotaLit8 hFind
                                               hcd hcdKind hfieldsEq hcargsLen hIotaCheckEv'
                                               hroot0 hrhsR hrhsCl hrhsO hrhsEv h
@@ -1154,7 +1148,7 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                                                 exact iota_apply_tail ih hp011 hforVs0
                                                   (hspH.mono hp011.ext) (hcVs.mono hp411.ext)
                                                   (hforC.imp (fun _ _ hr => hr.mono hp411.ext))
-                                                  hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hi2Val hmajVal
+                                                  hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hmajVal
                                                   hm0At hm0Mem
                                                   (hIotaK8.mono_locals hp811.ghost.locals)
                                                   (hIotaEta8.mono_locals hp811.ghost.locals)
@@ -1691,7 +1685,9 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                               slice_index_eq_list (idx := 3#usize) hs5Val hlt3Vs hfV
                             subst repV
                             have hi5Val : i5.val = quotMajor c + 1 := by
-                              have := usize_add_val_iq hi5; change i5.val = major_index.val + 1 at this; omega
+                              rw [← Result.ok_injective hi5]
+                              have hlt : major_index.val < s6.val.length := hs6Val.symm ▸ hmajLtVs
+                              rw [Leap.Refinement.Models.usize_wrapping_succ_val _ hlt s6.property, hmajVal]
                             obtain ⟨hs7Val, _⟩ := slice_range_from_val hs7
                             have hs8Val : s8.val = vRep :: vs.drop (quotMajor c + 1) := by
                               rw [smallvec_deref_val hs8, smallvec_extend_from_slice_val happ2,

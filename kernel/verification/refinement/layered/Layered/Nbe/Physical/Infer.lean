@@ -621,10 +621,9 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
         simp only [UScalar.ofNatCore_val_eq]
         omega
       have hi1Val : i1.val = args_len.val - 1 := by
-        have hsp := UScalar.sub_spec (x := args_len) (y := 1#usize)
-          (by simp only [UScalar.ofNatCore_val_eq]; omega)
-        rw [hi1, WP.spec_ok] at hsp
-        simpa using hsp.1
+        rw [← Result.ok_injective hi1]
+        exact Leap.Refinement.Models.uscalar_wrapping_sub_val args_len 1#usize
+          (by change 1 ≤ args_len.val; omega)
       have hargGet : args.val[i1.val]? = some arg := slice_index_usize_eq_inf harg
       have htakeRev : (args.val.take args_len.val).reverse = arg :: (args.val.take i1.val).reverse := by
         have hEq : args_len.val = i1.val + 1 := by omega
@@ -748,6 +747,7 @@ theorem infer_compound_loop0_step {W : World} {fs : Proof.Core.Functions}
                   (fun _ => rfl) (by revert hΔ'; cases evalOrigin W Δ G.handles env1 e <;> intro hΔ' <;> exact hΔ')).mono_locals hExt2
               exact .appIOUses hndNext hhead .whnfRefl trivial hargEv hinst
             · exact .appIOAvoids hndNext hhead .whnfRefl trivial havoid hinst
+          rw [Result.ok_injective hi1] at hcall
           have hrec := hc.infer_compound_loop0 hp3.inv (hrep.mono hp13.ext) hrepH1
             (hp13.sameD ▸ hσBel) (fun k hk => CEnv.Below.push (hσHBel k hk) (hscAv k hk))
             hEnv3Allow (hEnv3Eq.symm ▸ hH1Us) (by omega) hchainNext hhfBody hargsTakeSub hbridgeNext hcall

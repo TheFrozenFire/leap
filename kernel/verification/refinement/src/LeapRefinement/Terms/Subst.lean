@@ -157,11 +157,11 @@ theorem binder_bound_spec (domain body : U64) :
       by_contra hlt
       have hb0 : body.val = 0 := by omega
       exact h0 (UScalar.eq_of_val_eq hb0)
-    obtain ⟨bsub, hsub, hsubVal⟩ := Models.spec_exists (UScalar.sub_spec (x := body) (y := 1#u64) (by scalar_tac))
+    let bsub := U64.wrapping_sub body 1#u64
     obtain ⟨r, hr, hv⟩ := scope_join_spec domain bsub
-    refine ⟨r, by simp [h0, hsub, hr], ?_⟩
-    have hsubVal' : bsub.val = body.val - 1 := by scalar_tac
-    omega
+    have hsub : bsub.val = body.val - 1 := by
+      exact (Models.uscalar_wrapping_sub_val body 1#u64 (by simpa using hpos)).trans (by simp)
+    exact ⟨r, by simpa [h0, lift, bind_ok, bsub] using hr, by rw [hv, hsub]⟩
 
 theorem let_bound_spec (domain value body : U64) :
     ∃ r, verified_scope.let_bound domain value body = ok r ∧
@@ -178,9 +178,12 @@ theorem variable_bound_spec (index : U32) :
     rw [UScalar.cast_val_eq]
     have h : index.val < 2 ^ 32 := index.hBounds
     exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
-  obtain ⟨r, hadd, hrVal⟩ := Models.spec_exists
-    (UScalar.add_spec (x := UScalar.cast .U64 index) (y := 1#u64) (by scalar_tac))
-  refine ⟨r, by simp [lift, hadd], by scalar_tac⟩
+  refine ⟨U64.wrapping_add (UScalar.cast .U64 index) 1#u64, by simp only [lift, bind_ok], ?_⟩
+  rw [U64.wrapping_add_val_eq, hcast, show (1#u64).val = 1 by simp,
+    Nat.mod_eq_of_lt]
+  have hi : index.val < 2 ^ 32 := index.hBounds
+  rw [UScalar.size_def, UScalarTy.U64_numBits_eq]
+  omega
 
 private theorem u32_checked_add_val {x y z : U32} (h : U32.checked_add x y = some z) :
     z.val = x.val + y.val := by
@@ -218,24 +221,34 @@ theorem substitution_index_spec (index depth count : U32) (replace : Bool) (out 
   · have hge : depth.val ≤ index.val := by
       have : ¬ index.val < depth.val := hlt
       omega
-    obtain ⟨rel, hsub1, hrelVal⟩ := Models.spec_exists (UScalar.sub_spec (x := index) (y := depth) (by scalar_tac))
-    simp only [hlt, ↓reduceIte, hsub1, bind_ok] at h
+    let rel := U32.wrapping_sub index depth
+    have hrelVal : rel.val = index.val - depth.val := Models.uscalar_wrapping_sub_val index depth hge
+    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
+    change (if rel < count then ok (true, U32.wrapping_sub (U32.wrapping_sub count 1#u32) rel)
+      else ok (false, U32.wrapping_sub index count)) = ok (replace, out) at h
     by_cases hrc : rel < count
     · have hrcNat : index.val - depth.val < count.val := by
         have : rel.val < count.val := hrc
         omega
-      obtain ⟨cm1, hsub2, hcm1Val⟩ := Models.spec_exists (UScalar.sub_spec (x := count) (y := 1#u32) (by scalar_tac))
-      obtain ⟨res, hsub3, hresVal⟩ := Models.spec_exists (UScalar.sub_spec (x := cm1) (y := rel) (by scalar_tac))
-      simp only [hrc, ↓reduceIte, hsub2, bind_ok, hsub3] at h
+      let cm1 := U32.wrapping_sub count 1#u32
+      have hcm1Val : cm1.val = count.val - 1 := by
+        have hpos : (1#u32).val ≤ count.val := by
+          have : rel.val < count.val := hrc
+          simp; omega
+        exact (Models.uscalar_wrapping_sub_val count 1#u32 hpos).trans (by simp)
+      have hresVal := Models.uscalar_wrapping_sub_val cm1 rel (by omega)
+      simp only [hrc, ↓reduceIte] at h
       cases Result.ok_injective h
-      refine ⟨fun h1 => by omega, fun _ _ => ⟨rfl, by scalar_tac⟩, fun _ h2 => by omega⟩
+      refine ⟨fun h1 => by omega, fun _ _ => ⟨rfl, ?_⟩, fun _ h2 => by omega⟩
+      change (UScalar.wrapping_sub cm1 rel).val = _
+      rw [hresVal, hcm1Val, hrelVal]
     · have hrcNat : count.val ≤ index.val - depth.val := by
         have : ¬ rel.val < count.val := hrc
         omega
-      obtain ⟨res, hsub4, hresVal⟩ := Models.spec_exists (UScalar.sub_spec (x := index) (y := count) (by scalar_tac))
-      simp only [hrc, ↓reduceIte, hsub4, bind_ok] at h
+      have hresVal := Models.uscalar_wrapping_sub_val index count (by omega)
+      simp only [hrc, ↓reduceIte] at h
       cases Result.ok_injective h
-      refine ⟨fun h1 => by omega, fun _ h1 => by omega, fun _ _ => ⟨rfl, by omega⟩⟩
+      exact ⟨fun h1 => by omega, fun _ h1 => by omega, fun _ _ => ⟨rfl, hresVal⟩⟩
 
 /-! ### Generic `scope_store.Store` contract & `verified_scope_engine` soundness -/
 

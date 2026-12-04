@@ -9,7 +9,7 @@ import Layered.Check.Local
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
@@ -52,6 +52,22 @@ private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x 
     rw [hg] at h
     cases Result.ok_injective h
     rfl
+
+private theorem free_index_lt {L : verified_arena.Arena level_ast.Univ}
+    {s : scope_backend.Storage} {e v : U32}
+    (h : TermStoreOK L s) (hcell : arenaCell s.nodes e.val = some (.Free v)) :
+    v.val < 2 ^ 32 - 1 := by
+  have hidx := arenaCell_some_lt h.nodesWF hcell
+  have hmeta : e.val < (s.«meta».base.values.val ++ s.«meta».tail.val).length := by
+    rw [List.length_append, ← h.metasWF.baseLen]
+    change e.val < arenaLen s.«meta»
+    rwa [h.len]
+  let m := (s.«meta».base.values.val ++ s.«meta».tail.val)[e.val]'hmeta
+  have exactFree := h.free e m (.free v)
+    (by rw [arenaCell_eq_append h.metasWF, List.getElem?_eq_getElem hmeta]) (.free hcell)
+  change m.free.val = v.val + 1 at exactFree
+  have bound : m.free.val ≤ 2 ^ 32 - 1 := U32.le_max m.free
+  omega
 
 /-- `bind`'s general loop (`check.rs:289-300`): abstracts each variable in turn, last first. -/
 theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : synthetic.Context)
@@ -219,15 +235,10 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
       split at hty1
       · rename_i hgt
         have hgt' : lo.val < i5.val := hgt
-        obtain ⟨i7, hi7, hty1⟩ := bind_eq_ok hty1
         obtain ⟨⟨ty2, t4⟩, har, hty1⟩ := bind_eq_ok hty1
         cases Result.ok_injective hty1
-        have hv7 : i7.val = i5.val - 1 := by
-          have h1v : (1#u32).val = 1 := rfl
-          have := UScalar.sub_equiv i5 1#u32
-          rw [hi7] at this
-          obtain ⟨_, h2, _⟩ := this
-          omega
+        have hv7 : (i5.wrapping_sub 1#u32).val = i5.val - 1 :=
+          uscalar_wrapping_sub_val i5 1#u32 (show 1 ≤ i5.val by omega)
         obtain ⟨a1, a2, a3, a4⟩ := abstract_range_ok hok har
         refine ⟨a1, a2, a3, ?_⟩
         have := a4 _ hty0
@@ -312,17 +323,17 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
     obtain ⟨i11, hi11, h⟩ := bind_eq_ok h
     obtain ⟨i12, hi12, h⟩ := bind_eq_ok h
     have hv9 : i9.val = i5.val - 1 := by
-      have h1v : (1#usize).val = 1 := rfl
-      have := UScalar.sub_equiv i5 1#usize
-      rw [hi9] at this
-      obtain ⟨_, h2, _⟩ := this
-      omega
+      simp only [lift] at hi9
+      rw [← Result.ok_injective hi9]
+      exact usize_wrapping_pred_val i5 (by omega)
     have e8 := checker_free_ok hok (hvar i5 i7 hlt' hi7) hi8
     have e11 := checker_free_ok hok (hvar i9 i10 (by omega) hi10) hi11
     have hv12 : i12.val = i11.val + 1 := by
-      have := UScalar.add_equiv i11 1#u32
-      rw [hi12] at this
-      exact this.2.1
+      have hroom := free_index_lt hok.terms (hvar i9 i10 (by omega) hi10)
+      rw [← e11] at hroom
+      simp only [lift] at hi12
+      rw [← Result.ok_injective hi12]
+      exact u32_wrapping_add_val _ _ (by change i11.val + 1 < 2 ^ 32; omega)
     split at h
     · cases Result.ok_injective h
     · rename_i hne
@@ -334,9 +345,9 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
         rw [← this, ← hv12, heq]
       · obtain ⟨i13, hi13, h⟩ := bind_eq_ok h
         have hv13 : i13.val = i5.val + 1 := by
-          have := UScalar.add_equiv i5 1#usize
-          rw [hi13] at this
-          exact this.2.1
+          simp only [lift] at hi13
+          rw [← Result.ok_injective hi13]
+          exact usize_wrapping_succ_val i5 hlt vars.property
         exact ih i13 h (by omega) j hj (by omega)
   · rename_i hge
     have : ¬ i5.val < xs.length := by rw [← hlen]; exact hge
@@ -421,14 +432,17 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
             subst elo ehi
             obtain ⟨⟨body1, t⟩, har, hs1⟩ := bind_eq_ok hs1
             obtain ⟨hok1, hx1, hu1, hr1⟩ := abstract_range_ok hok har
-            obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
             have hcast : (UScalar.cast .U32 (Slice.len vars)).val = xs.length := by
               rw [cast_usize_u32_val' (by simp; omega)]
               simp [hlen]
+            have hlast' := hcons (xs.length - 1) (by omega)
+            have lastRoom := free_index_lt hok.terms hcl
+            let i3 := (xs[0]'hpos).1.wrapping_add (UScalar.cast .U32 (Slice.len vars))
             have hv3 : i3.val = (xs[0]'hpos).1.val + xs.length := by
-              have := UScalar.add_equiv (xs[0]'hpos).1 (UScalar.cast .U32 (Slice.len vars))
-              rw [hi3] at this
-              rw [this.2.1, hcast]
+              dsimp only [i3]
+              rw [u32_wrapping_add_val, hcast]
+              rw [hcast]
+              omega
             obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1
             simp only [core.iter.traits.iterator.Iterator.rev.trait_default,
               core.iter.traits.iterator.Iterator.rev.default] at hiter
@@ -439,7 +453,6 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
               obtain ⟨ty, val, _, hloc, hty⟩ := hvar j hj
               rw [hcons j hj] at hloc
               exact ⟨hcons j hj, ty, val, hloc, hty.mono hx1⟩
-            have hlast' := hcons (xs.length - 1) (by omega)
             have hrb1 := hr1 rb hrb
             rw [hlast', show (xs[0]'hpos).1.val + (xs.length - 1) + 1 = i3.val by omega] at hrb1
             obtain ⟨hok2, hx2, hu2, hr2⟩ := bind_loop0_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl0' rfl

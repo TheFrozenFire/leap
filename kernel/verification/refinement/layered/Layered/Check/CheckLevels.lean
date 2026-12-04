@@ -149,9 +149,8 @@ theorem check_levels_args_ok {ck : check.Checker} {t : term.Terms} {s : nbe.Stor
       subst hb
       obtain ⟨i8, hi8, h⟩ := bind_eq_ok h
       have hi8v : i8.val = i6.val + 1 := by
-        have := UScalar.add_equiv i6 1#usize
-        rw [hi8] at this
-        exact this.2.1
+        rw [← Result.ok_injective hi8]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val i6 (List.getElem?_eq_some_iff.mp hlv).1 ls.property
       obtain ⟨rfl, hrest⟩ := ih i8 t4 h
       refine ⟨rfl, fun j hj hle => ?_⟩
       rcases Nat.eq_or_lt_of_le hle with heq | hgt

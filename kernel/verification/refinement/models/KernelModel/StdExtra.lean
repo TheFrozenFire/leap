@@ -177,7 +177,7 @@ def countLoop {I T : Type _} (it : Iterator I T) (self : I) (acc : Usize) : Resu
   match item with
   | none => .ok acc
   | some _ =>
-    let acc ← acc + 1#usize
+    let acc := Usize.wrapping_add acc 1#usize
     countLoop it self acc
 partial_fixpoint
 

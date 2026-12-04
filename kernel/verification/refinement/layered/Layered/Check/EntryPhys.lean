@@ -28,7 +28,7 @@ def flushInput (self2 : parse.Input) : parse.Input :=
             name_to_job := (alloc.vec.Vec.new Std.U32)
             stamp := (alloc.vec.Vec.new Std.U32) }
       dep_todo := (alloc.vec.Vec.new Std.U32)
-      expr_param_ok := (alloc.vec.Vec.new Std.U8)
+      expr_param_ok := { len := 0#usize, pages := alloc.vec.Vec.new _ }
       param_todo := (alloc.vec.Vec.new Std.U32)
       param_marked := (alloc.vec.Vec.new (Std.U32 × Std.U8)) }
 
@@ -37,7 +37,7 @@ job and no checked dependency. -/
 def readRecording (inp : parse.Input) : Result Bool :=
   if core.option.Option.is_none inp.transaction then do
     let b2 ← alloc.vec.Vec.is_empty alloc.alloc.Global inp.jobs
-    if b2 then alloc.vec.Vec.is_empty alloc.alloc.Global inp.dependencies else Result.ok false
+    if b2 then node_memo.NodeMemo.is_empty core.marker.CopyBool Bool.Insts.CoreDefaultDefault inp.dependencies else Result.ok false
   else Result.ok false
 
 /-- The capacity a read with a size hint reserves before its lines (`parse.rs:574-581`). -/
@@ -254,18 +254,19 @@ theorem PhysCore.readDep {inp : parse.Input} {b : Bool} (h : PhysCore inp) (hb :
   cases b with
   | false => exact DepClosed.tables (b := inp) ⟨rfl, rfl, rfl, hrec.symm, rfl, rfl⟩ hdc
   | true =>
-    have hdeps : inp.dependencies.val = [] := by
+    have hdeps : inp.dependencies.len = 0#usize := by
       unfold readRecording at hb
       split at hb
       · obtain ⟨b2, hb2, hb⟩ := bind_eq_ok hb
         cases b2
         · cases Result.ok_injective hb
-        · simp only [↓reduceIte, alloc.vec.Vec.is_empty] at hb
-          simpa using Result.ok_injective hb
+        · simp only [↓reduceIte, node_memo.NodeMemo.is_empty] at hb
+          exact of_decide_eq_true (Result.ok_injective hb)
       · cases Result.ok_injective hb
+    simp only [DepClosed, hrec, Bool.false_eq_true, ↓reduceIte] at hdc
     unfold DepClosed
     simp only [↓reduceIte]
-    refine ⟨⟨fun u x hm => ?_, fun u hm => ?_⟩, hdeps⟩ <;>
+    refine ⟨⟨fun u x hm => ?_, fun u hm => ?_⟩, fun j => hdc.tail j (by simp [hdeps])⟩ <;>
     · obtain ⟨o, ho, -⟩ := hm
       simp [hown] at ho
 
@@ -279,7 +280,8 @@ theorem physCore_flushInput {s : parse.Input} (hT : IngestTablesOK s) (hdc : Dep
   unfold DepClosed at hdc ⊢
   simp only [flushInput, Bool.false_eq_true, ↓reduceIte]
   split at hdc
-  · exact ⟨fun u x hm => by simp [MarkedB, hdc.2] at hm, fun u hm => by simp [MarkedB, hdc.2] at hm⟩
+  · exact ⟨fun u _ hm => by simp [MarkedB, hdc.2 u.val] at hm,
+      fun u hm => by simp [MarkedB, hdc.2 u.val] at hm, fun j _ => hdc.2 j⟩
   · exact hdc.congr fun n => declared_congr rfl rfl
 
 #print axioms physCore_flushInput
@@ -429,7 +431,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
           · rw [hdefM] at hdefFalse; rw [hdefT] at hdefFalse; cases hdefFalse
           · rw [hjbM] at hgeBatch; simp at hgeBatch; omega
       obtain ⟨⟨hdc', -⟩, hmk, hrec', hown'⟩ := install_depClosed hbv hok hlw hinst hE.table hP.2.2.2 hNoSubmit
-        (fun h => by rw [hP.2.1] at h; cases h) hok.terms.nodesWF (ArenaExtends.refl _) hty0.decodes
+        hok.terms.nodesWF (ArenaExtends.refl _) hty0.decodes
         (fun v hv => (hval0 v hv).decodes) hinstC
       have ht' : inp'.t = inp.t := by rw [hinp'Eq]; exact htM
       have hn' : inp'.env.names = inp.env.names := by rw [hinp'Eq]; exact henN
@@ -603,7 +605,8 @@ theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.n
   obtain ⟨im, him, hnew⟩ := bind_eq_ok hnew
   obtain ⟨im1, him1, hnew⟩ := bind_eq_ok hnew
   obtain ⟨dg, hdg, hnew⟩ := bind_eq_ok hnew
-  iterate 8 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
+  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
+  repeat obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   have hlv : arenaCell t.u.levels (0#u32).val = some .Zero := (terms_new_invariants ht).2.2.2.2 0
   have hsingle : ∀ {P : U32 → Prop}, P 0#u32 → IndexMapOK P im := by
@@ -634,7 +637,8 @@ theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.n
   refine ⟨⟨⟨hsingle ⟨_, hnt.2.2.2.1⟩, hsingle ⟨_, hlv⟩, indexMap_default_ok him1⟩, rfl, hown, ?_⟩, rfl⟩
   unfold DepClosed
   simp only [Bool.false_eq_true, ↓reduceIte]
-  exact ⟨fun u x hm => by simp [MarkedB, alloc.vec.Vec.new] at hm, fun u hm => by simp [MarkedB, alloc.vec.Vec.new] at hm⟩
+  exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,
+    fun u hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm, fun _ _ => rfl⟩
 
 #print axioms input_new_entryPhys
 

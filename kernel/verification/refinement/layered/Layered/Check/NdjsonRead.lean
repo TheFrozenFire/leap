@@ -402,7 +402,7 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl}
     (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
     (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
-    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true)
     (hSafe : d.unsafe_ = false ∧ d.«partial» = false)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen inp.env.names)
@@ -411,7 +411,7 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
-  obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs)
+  obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer)
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
   obtain ⟨_, _, _, d1, inpMid, lim, hn1, _, hty1, hk1, _, _, htM, _, _, _, _, hvwM, _, _, hdefM, _, _, hnkM, _,
     hntM, hliveM, _, hknM, _, hEM, _, hfin⟩ := input_install_safe_ok hok hnt hE hlive hkn hloc hSafe hKind hNamed h
@@ -442,7 +442,7 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
     {value : Option U32} {thm fp : Bool} {rows : U32 → Option env.Decl}
     (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
     (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
-    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true)
     (hu : d.unsafe_ = true ∨ d.«partial» = true)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen inp.env.names)
@@ -451,7 +451,7 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
-  obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs)
+  obtain ⟨⟨hdc', hmk⟩, hmaps, -, -⟩ := install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer)
     hok.terms.nodesWF (ArenaExtends.refl _) hty hval h
   obtain ⟨-, inp1, d1, hcore, heq, hn1, -, hty1, hk1, -, -, hv, hE', hnm, hmap, hkeys, hint⟩ :=
     install_uninterpreted_ok hok hE hu hNamed hKind h
@@ -572,7 +572,7 @@ theorem ReadPhys.declaration (hbv : BuiltinsValidateFrame) {inp inp' : parse.Inp
     {value : Option U32} {thm : Bool} {rows : U32 → Option env.Decl}
     (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
     (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
-    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen inp.env.names)
     (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
@@ -581,10 +581,10 @@ theorem ReadPhys.declaration (hbv : BuiltinsValidateFrame) {inp inp' : parse.Inp
     InstallPost inp inp' rows d := by
   unfold parse.Input.declaration at h
   by_cases hs : d.unsafe_ = false ∧ d.«partial» = false
-  · exact ReadPhys.install_safe hbv hp hlive hkn hloc hdc hdefer hjobs hs hKind hNamed hty hval h
+  · exact ReadPhys.install_safe hbv hp hlive hkn hloc hdc hdefer hs hKind hNamed hty hval h
   · have hu : d.unsafe_ = true ∨ d.«partial» = true := by
       cases hu : d.unsafe_ <;> cases hpa : d.«partial» <;> simp_all
-    exact ReadPhys.install_unsafe hbv hp hlive hkn hloc hdc hdefer hjobs hu hKind hNamed hty hval h
+    exact ReadPhys.install_unsafe hbv hp hlive hkn hloc hdc hdefer hu hKind hNamed hty hval h
 
 #print axioms ReadPhys.declaration
 
@@ -687,14 +687,14 @@ and installed as uninterpreted rows. -/
 theorem constantArm_post (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} {v : json.Value}
     {rows : U32 → Option env.Decl} (hp : ReadPhys inp rows) (hlive : inp.context.live = false)
     (hkn : KnownOK inp.env inp.context inp.context.known) (hloc : NoLocalViews inp)
-    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hdc : DepClosed inp) (hdefer : inp.defer_submit = true)
     (hcq : CliqueOK inp) (h : ConstantArm inp inp' v) : ArmPost inp inp' ∧ CliqueOK inp' := by
   have hp0 := hp
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp0
   have hV := hloc.visible
   rcases h with ⟨d, value, thm, hcd, hdecl⟩ | ⟨d, all, safety, hb, ⟨wa, x, hints, hk, hx⟩, hcm⟩
   · obtain ⟨hty, hnamed, hKind, hval⟩ := ConstDecl.facts hT hV hnt hcd
-    have hpost := ReadPhys.declaration hbv hp hlive hkn hloc hdc hdefer hjobs hKind hnamed hty.decodes
+    have hpost := ReadPhys.declaration hbv hp hlive hkn hloc hdc hdefer hKind hnamed hty.decodes
       (fun x hx => (hval x hx).decodes) hdecl
     refine ⟨hpost.armPost hp hty.decodes (fun val hints hk => ?_) (fun np ni nm nmin rules k ind hk => ?_), ?_⟩
     · rcases hKind with hA | ⟨x, hints', hD, hvx⟩ | hO

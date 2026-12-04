@@ -114,7 +114,8 @@ theorem find_hinted_found {s : scope_backend.Storage} {hash : U64} {ib : Bool}
   exact find_hinted_loop0_found _ _ _ _ _ hwf _ _ h id rfl
 
 theorem next_index_some {len : Usize} {v : U32}
-    (h : scope_backend.next_index len = ok (some v)) : v.val = len.val := by
+    (h : scope_backend.next_index len = ok (some v)) :
+    v.val = len.val ∧ len.val < Usize.max ∧ len.val < U32.max := by
   unfold scope_backend.next_index at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec len
@@ -130,13 +131,24 @@ theorem next_index_some {len : Usize} {v : U32}
     unfold core.result.Result.ok at ho
     cases Result.ok_injective ho
     unfold core.option.Option.filter at h
-    obtain ⟨keep, _, h⟩ := bind_eq_ok h
+    obtain ⟨keep, hk, h⟩ := bind_eq_ok h
+    simp only [scope_backend.next_index.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once] at hk
+    cases Result.ok_injective hk
     split at h
-    · cases Result.ok_injective h
+    · rename_i hne
+      cases Result.ok_injective h
       by_cases hle : len.val ≤ U32.max
       · obtain ⟨x', hx', hval⟩ := hsp.1 hle
         cases hx'
-        exact hval
+        have hmax : core.num.U32.MAX.val = U32.max := by
+          simp [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits]
+        have hv : v.val ≠ U32.max := by
+          intro heq
+          have he : v = core.num.U32.MAX := UScalar.eq_of_val_eq (heq.trans hmax.symm)
+          simp [he] at hne
+        have hcast : (UScalar.cast .Usize core.num.U32.MAX).val ≤ Usize.max := by scalar_tac
+        rw [U32.cast_Usize_val_eq, hmax] at hcast
+        exact ⟨hval, by omega, by omega⟩
       · cases hsp.2 (by omega)
     · cases Result.ok_injective h
 
@@ -153,17 +165,13 @@ private theorem push_both {s : scope_backend.Storage} {node : expr_ast.Node}
     {m : scope_backend.Meta} {a : verified_arena.Arena expr_ast.Node}
     {a1 : verified_arena.Arena scope_backend.Meta} {len : Usize}
     (hwf : StorageWF s) (hlen : verified_arena.Arena.len s.nodes = ok len)
+    (hroom : len.val < Usize.max)
     (ha : verified_arena.Arena.push s.nodes node = ok a)
     (ha1 : verified_arena.Arena.push s.«meta» m = ok a1) :
     InMemoryArenaWF a ∧ InMemoryArenaWF a1 ∧ arenaLen a1 = arenaLen a ∧ ArenaExtends s.nodes a ∧
       arenaCell a len.val = some node ∧ ArenaExtends s.«meta» a1 ∧ arenaLen a = len.val + 1 := by
-  have hl := arena_len_spec hlen
-  have hb : arenaLen s.nodes + 1 ≤ Usize.max + 1 := by
-    have := len.hBounds
-    simp only [UScalarTy.numBits] at this
-    have hm : Usize.max + 1 = 2 ^ System.Platform.numBits := by
-      simp [Usize.max, Usize.numBits]
-    omega
+  have hl := arena_len_spec hwf.nodes hlen
+  have hb : arenaLen s.nodes < Usize.max := hl ▸ hroom
   obtain ⟨hw, hx, hl', hc, _⟩ := arena_push_spec hwf.nodes hb ha
   obtain ⟨hw1, hx1, hl1', _, _⟩ := arena_push_spec hwf.metaWF (by rw [hwf.len]; exact hb) ha1
   exact ⟨hw, hw1, by rw [hl1', hl', hwf.len], hx, by rw [hl]; exact hc, hx1, by rw [hl', hl]⟩
@@ -223,12 +231,13 @@ theorem free_variable_spec {s s' : scope_backend.Storage} {var i : U32}
         obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
         obtain ⟨c, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen ha ha1
-        have hlv := arena_len_spec hlen
+        obtain ⟨hidx, hroom, _⟩ := next_index_some ho2
+        obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen hroom ha ha1
+        have hlv := arena_len_spec hwf.nodes hlen
         refine ⟨⟨hw, hw1, hl⟩, hx, ?_, hxm, fun k h1 h2 => ?_⟩
-        · rw [next_index_some ho2]; exact hc
+        · rw [hidx]; exact hc
         · change k < arenaLen a at h2
-          rw [next_index_some ho2]; omega
+          rw [hidx]; omega
     · cases Result.ok_injective h
 
 /-- `Storage::node` (`scope_backend.rs`): a returned index holds a node structurally equal to the
@@ -279,18 +288,19 @@ theorem storage_node_spec {s s' : scope_backend.Storage} {node : expr_ast.Node} 
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen ha ha1
-            have hlv := arena_len_spec hlen
+            obtain ⟨hidx, hroom, _⟩ := next_index_some ho
+            obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen hroom ha ha1
+            have hlv := arena_len_spec hwf.nodes hlen
             have hnew : ∀ k, arenaLen s.nodes ≤ k → k < arenaLen a → k = val.val := fun k h1 h2 => by
-              rw [next_index_some ho]; omega
+              rw [hidx]; omega
             have hcell : arenaCell a i.val = some node := by
               split at h
               · obtain ⟨_, _, h⟩ := bind_eq_ok h
                 obtain ⟨_, _, h⟩ := bind_eq_ok h
                 cases Result.ok_injective h
-                rw [next_index_some ho]; exact hc
+                rw [hidx]; exact hc
               · cases Result.ok_injective h
-                rw [next_index_some ho]; exact hc
+                rw [hidx]; exact hc
             split at h
             · obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨_, _, h⟩ := bind_eq_ok h

@@ -1595,8 +1595,6 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
                             simp only [lift, bind_ok] at hcall
                             obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
                             obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
-                            obtain ⟨i5, _, hcall⟩ := bind_eq_ok hcall
-                            obtain ⟨i6, _, hcall⟩ := bind_eq_ok hcall
                             split at hcall
                             · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                               obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall

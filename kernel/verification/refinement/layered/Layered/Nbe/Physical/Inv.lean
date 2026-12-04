@@ -160,6 +160,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   srcLevels : SourceLevelsMatch W en.t
   node : ∀ (vw : nbe.View) (e : U32) (n : expr_ast.Node),
     nbe.Engine.view en = ok vw → nbe.View.node vw e = ok n → W.node e = some n
+  nodeBound : ∀ {e n}, W.node e = some n → e.val < U32.max
   decl : ∀ (vw : nbe.View) (n : U32) (d : env.Decl),
     nbe.Engine.view en = ok vw → nbe.View.decl vw n = ok (.Ok d) →
     ∃ di, W.decl n = some di ∧ di.params = d.params.val ∧ di.ty = d.ty ∧
@@ -275,6 +276,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     exact hw.node _ e n hvw0 (by
       rw [view_node_eq_of_fields (hnv.trans hnodes).symm (htv.trans ht).symm]
       exact hnd)
+  nodeBound := hw.nodeBound
   decl vw n d hvw hd := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.known) := rfl
@@ -1609,6 +1611,7 @@ theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
     (ht' : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       en.s.consts k v = ok t')
     (hkVal : k.val = sub.val * 2 ^ 32 + e.val)
+    (he : e.val < U32.max)
     (hsub : (EngineRd en).SubstReads sub f)
     (hv : ReadsVal (EngineRd en) v a)
     (hcl : Closed a)
@@ -1617,11 +1620,12 @@ theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with consts := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with consts := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  have live := table_key_pair_live hkVal (.inr he)
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := { hinv.clearable with consts := hinv.clearable.consts.insert ht' }
+      clearable := { hinv.clearable with consts := hinv.clearable.consts.insert live ht' }
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setConsts (fun _ _ hk => table_insert_has ht' hk) hkVal hsub hv hcl ho hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -1644,6 +1648,7 @@ theorem Inv.setConstSubstLists {W G Δ} {en : nbe.Engine}
     (ht' : table.Table.insert nbe.List.Insts.CoreMarkerCopy nbe.List.Insts.CoreDefaultDefault
       en.s.const_subst_lists k ls = ok t')
     (hkVal : k.val = sub.val * 2 ^ 32 + e.val)
+    (hActive : sub ≠ nbe.NONE)
     (hsub : (EngineRd en).SubstReads sub f)
     (hnode : W.node e = some (.Const n us))
     (hargs : W.args us = some usL)
@@ -1651,11 +1656,12 @@ theorem Inv.setConstSubstLists {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with const_subst_lists := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with const_subst_lists := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  have live := table_key_pair_live hkVal (.inl (subst_index_lt_max hActive))
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := { hinv.clearable with const_subst_lists := hinv.clearable.const_subst_lists.insert ht' }
+      clearable := { hinv.clearable with const_subst_lists := hinv.clearable.const_subst_lists.insert live ht' }
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setConstSubstLists (fun _ _ hk => table_insert_has ht' hk) hkVal hsub hnode hargs hls
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -1686,11 +1692,12 @@ theorem Inv.setEval {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with eval := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with eval := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  have live := table_key_pair_live hkVal (.inl (env_slot_lt_max hinv.clearable henv.node.choose_spec.1))
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := { hinv.clearable with eval := hinv.clearable.eval.insert ht' }
+      clearable := { hinv.clearable with eval := hinv.clearable.eval.insert live ht' }
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setEval (fun _ _ hk => table_insert_has ht' hk) hkVal henv hv hsc hu hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -1724,7 +1731,8 @@ theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable
-      localEvalClearable := hinv.localEvalClearable.insert ht'
+      localEvalClearable := hinv.localEvalClearable.insert
+        (table_key_pair_live hkVal (.inl (env_slot_lt_max hinv.clearable hroot.node.choose_spec.1))) ht'
       cache := hinv.cache
       valsRead := hinv.valsRead
       envsRead := hinv.envsRead
@@ -1771,7 +1779,7 @@ theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := by cases hinv.clearable; constructor <;> assumption
+      clearable := hinv.clearable.set_val
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setWhnf hget hneu ha hb hsc hu hev
       valsRead := fun u sl hgetU => by
@@ -1822,7 +1830,7 @@ theorem Inv.setRed {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
-      clearable := by cases hinv.clearable; constructor <;> assumption
+      clearable := hinv.clearable.set_val
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setRed hget hr
       valsRead := fun u sl hgetU => by
@@ -2048,7 +2056,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
     ∃ G' c, EnginePost W G Δ en en' G' ∧ W.ClassFits n c ∧
       ReadsVal (EngineRd en') v (.neutral (.const n us c) []) ∧ G'.handles.val v = .independent := by
   obtain ⟨⟨c, hslot, hcCls⟩, hx, hcl', hheads', _, _, _, _⟩ :=
-    constant_spec hinv.clearable hinv.cache.heads h
+    constant_spec hinv.clearable hinv.cache.heads (list_read_lt_max hinv.clearable hl) h
   obtain ⟨heq, hheadsHas, hcases⟩ := constant_engine_eq h
   have hcW : c = W.cls n := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
@@ -2620,100 +2628,6 @@ theorem Inv.of_never_zero {W G Δ} {en en' : nbe.Engine} {n : U32}
     (fun d np ni ctors rec refl nst all resLvl idx h1 h2 =>
       hinv.world.indResLevel n d np ni ctors rec refl nst all resLvl idx h1 h2) h
 
-private theorem extend_envs_none {en en' : nbe.Engine} {parent e' : nbe.EnvId} {val : nbe.V}
-    (hno : en.s.envs.val[nbe.NONE.val]? = none)
-    (hnewAtOnly : ∀ e0 nd, (EngineRd en').envAt e0 = some nd → e0 = e' ∨ (EngineRd en).envAt e0 = some nd)
-    (h : nbe.Engine.extend en parent val = ok (e', en')) :
-    en'.s.envs.val[nbe.NONE.val]? = none := by
-  unfold nbe.Engine.extend at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨p, _⟩, _, h⟩ := bind_eq_ok h
-  cases p with
-  | Found e0 =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hno
-  | Vacant _ =>
-    simp only [lift, bind_ok] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    have hlt : i3.val < nbe.NONE.val := by
-      unfold nbe.id at hi3
-      obtain ⟨r, _, hi3⟩ := bind_eq_ok hi3
-      cases r with
-      | Err _ => simp at hi3
-      | Ok i0 =>
-        obtain ⟨i1, hi1, hi3⟩ := bind_eq_ok hi3
-        rw [nbe_stuck_eq] at hi1; cases Result.ok_injective hi1
-        unfold massert at hi3
-        split at hi3
-        · rename_i hlt0
-          simp only [bind_ok] at hi3
-          cases Result.ok_injective hi3
-          have h1 : i3.val < STUCK_VAL.val := hlt0
-          have h2 : STUCK_VAL.val < nbe.NONE.val := by unfold STUCK_VAL nbe.NONE; decide
-          omega
-        · simp at hi3
-    have he'Eq : e' = i3 := by
-      split at h
-      · obtain ⟨s, hs, h⟩ := bind_eq_ok h
-        cases s with
-        | inr p0 =>
-          have hp0 := Result.ok_injective h
-          have heq : e' = p0.1 := congrArg Prod.fst hp0.symm
-          rw [heq]
-          split at hs
-          · cases Result.ok_injective hs
-          · obtain ⟨b, _, hs⟩ := bind_eq_ok hs
-            split at hs
-            · cases Result.ok_injective hs
-            · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              have := Sum.inr.inj (Result.ok_injective hs)
-              exact (congrArg Prod.fst this).symm
-        | inl _ =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          split at h
-          · obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            split at h
-            · obtain ⟨_, _, h⟩ := bind_eq_ok h
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              exact (Prod.mk.inj (Result.ok_injective h)).1.symm
-            · obtain ⟨_, _, h⟩ := bind_eq_ok h
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              exact (Prod.mk.inj (Result.ok_injective h)).1.symm
-          · obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            exact (Prod.mk.inj (Result.ok_injective h)).1.symm
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        exact (Prod.mk.inj (Result.ok_injective h)).1.symm
-    cases hg : en'.s.envs.val[nbe.NONE.val]? with
-    | none => rfl
-    | some nd0 =>
-      have hAt : (EngineRd en').envAt nbe.NONE = some (Rd.EnvCore.ofNode nd0) := by
-        simp [Rd.envAt, hg]
-      rcases hnewAtOnly nbe.NONE _ hAt with hEq | h0
-      · rw [he'Eq] at hEq; rw [← hEq] at hlt; exact absurd hlt (Nat.lt_irrefl _)
-      · simp [Rd.envAt, hno] at h0
-
 theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {val : nbe.V}
     {σ : CEnv} {a : CVal}
     (hinv : Inv W G Δ en) (hp : EnvRep (EngineRd en) parent σ) (hv : ReadsVal (EngineRd en) val a)
@@ -2722,10 +2636,28 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
     ∃ G', EnginePost W G Δ en en' G' ∧
       EnvRep (EngineRd en') e' (σ.push a) ∧
       UsableBy ((G.handles.env parent).join (G.handles.val val)) (G'.handles.env e') := by
-  obtain ⟨hx, hready', hch', hext', hrep', heq, hcases⟩ :=
-    extend_spec hinv.clearable.extended hinv.cache.envChain hinv.cache.extended hp hv h
+  obtain ⟨hx, hready', envBound, hch', hext', hrep', heq, hcases⟩ :=
+    extend_spec hinv.clearable.extended hinv.clearable.envsBound hinv.cache.envChain
+      hinv.cache.extended hp hv h
+  have hno : en'.s.envs.val[nbe.NONE.val]? = none :=
+    List.getElem?_eq_none (by
+      have noneVal : nbe.NONE.val = U32.max := by
+        simp [nbe.NONE, core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
+      rwa [noneVal])
   have hcl' : StoreClearable en'.s := by
-    have h1 := hinv.clearable; rw [heq]; cases h1; constructor <;> assumption
+    have envsNonempty : en'.s.envs.val ≠ [] := by
+      intro empty
+      obtain ⟨node, read, _, _⟩ := hrep'.node
+      simp [Rd.envAt, empty] at read
+    have sameSpines : en'.s.spines = en.s.spines := by rw [heq]
+    have init : en'.s.spines.val ≠ [] → en'.s.vals.val ≠ [] ∧ en'.s.envs.val ≠ [] := by
+      intro hs
+      refine ⟨?_, envsNonempty⟩
+      have sameVals : en'.s.vals = en.s.vals := by rw [heq]
+      rw [sameVals]
+      exact (hinv.clearable.initialized (sameSpines ▸ hs)).1
+    rw [heq] at ⊢ hready' envBound init
+    exact { hinv.clearable with extended := hready', envsBound := envBound, initialized := init }
   rcases hcases with ⟨hwasIn, hsub, he'Envs, _, nd0, hnd0, hpar0, hval0⟩ |
       ⟨hfresh, hidx, hnewAtOnly, hprunedNew, hnewCell, nd1, hnd1, hpar1, hval1⟩
   · -- Cache hit in `en.s.extended`: `G' = G`!
@@ -2863,7 +2795,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
           · exact ⟨σ.push a, hrep'⟩
           · obtain ⟨σ0, hσ0⟩ := hinv.envsRead.1 e0 nd h0
             exact ⟨σ0, hσ0.mono hx⟩,
-          extend_envs_none hinv.envsRead.2 hnewAtOnly h⟩
+          hno⟩
         envOrigin := fun e0 σ0 j v hrep0 hcell0 => by
           obtain ⟨nd, hnd', _, _⟩ := hrep0.node
           rcases hnewAtOnly e0 nd hnd' with rfl | h0

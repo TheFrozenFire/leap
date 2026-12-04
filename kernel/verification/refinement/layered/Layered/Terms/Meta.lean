@@ -25,6 +25,7 @@ structure ArenasOK (L : verified_arena.Arena level_ast.Univ) (nodes : verified_a
   nodesWF : InMemoryArenaWF nodes
   metasWF : InMemoryArenaWF metas
   len : arenaLen metas = arenaLen nodes
+  nodesBound : arenaLen nodes ≤ U32.max
   decodes : ∀ e : U32, e.val < arenaLen nodes → ∃ raw, RawTermDenotes (arenaCell nodes) e raw
   exact : ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
     RawTermDenotes (arenaCell nodes) e raw → MetaExact m raw
@@ -424,6 +425,8 @@ theorem push_ok {L : verified_arena.Arena level_ast.Univ}
     {metas metas' : verified_arena.Arena scope_backend.Meta} {node : expr_ast.Node}
     {m : scope_backend.Meta} {len : Usize} (hok : ArenasOK L nodes metas)
     (hlen : verified_arena.Arena.len nodes = ok len)
+    (hroom : len.val < Usize.max)
+    (hfit : len.val < U32.max)
     (hcb : NodeChildrenBefore node len.val)
     (hin : NodeLevelsOK (fun l => l.val < arenaLen L) node)
     (hm : ∀ raw, RawOfNode (arenaCell nodes) node raw → MetaExact m raw ∧
@@ -431,13 +434,8 @@ theorem push_ok {L : verified_arena.Arena level_ast.Univ}
     (hn : verified_arena.Arena.push nodes node = ok nodes')
     (hmeta : verified_arena.Arena.push metas m = ok metas') :
     ArenasOK L nodes' metas' ∧ ArenaExtends nodes nodes' ∧ arenaCell nodes' len.val = some node := by
-  have hl := arena_len_spec hlen
-  have hb : arenaLen nodes + 1 ≤ Usize.max + 1 := by
-    have := len.hBounds
-    simp only [UScalarTy.numBits] at this
-    have hm' : Usize.max + 1 = 2 ^ System.Platform.numBits := by
-      simp [Usize.max, Usize.numBits]
-    omega
+  have hl := arena_len_spec hok.nodesWF hlen
+  have hb : arenaLen nodes < Usize.max := hl ▸ hroom
   obtain ⟨hw, hx, hl', hc, hother⟩ := arena_push_spec hok.nodesWF hb hn
   obtain ⟨hw1, _, hl1', hc1, hother1⟩ := arena_push_spec hok.metasWF (by rw [hok.len]; exact hb) hmeta
   rw [← hl] at hc hother
@@ -445,7 +443,7 @@ theorem push_ok {L : verified_arena.Arena level_ast.Univ}
   have hdec0 : ∀ e : U32, e.val < len.val → ∃ raw, RawTermDenotes (arenaCell nodes) e raw :=
     fun e he => hok.decodes e (by rw [← hl]; exact he)
   have hcell : arenaCell nodes' len.val = some node := hc
-  refine ⟨⟨hok.levelsWF, hw, hw1, by rw [hl1', hl', hok.len], ?_, ?_, ?_, ?_⟩, hx, hcell⟩
+  refine ⟨⟨hok.levelsWF, hw, hw1, by rw [hl1', hl', hok.len], by omega, ?_, ?_, ?_, ?_⟩, hx, hcell⟩
   · intro e he
     by_cases heq : e.val = len.val
     · obtain ⟨raw, hraw⟩ := rawOfNode_exists hcb hdec0
@@ -528,7 +526,7 @@ theorem free_variable_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope
     split at h
     · rename_i val hval
       obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-      obtain ⟨o2, _, h⟩ := bind_eq_ok h
+      obtain ⟨o2, ho2, h⟩ := bind_eq_ok h
       cases o2 with
       | none => cases Result.ok_injective h
       | some val1 =>
@@ -552,7 +550,8 @@ theorem free_variable_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope
           rw [hval] at this
           obtain ⟨_, hv, _⟩ := this
           exact hv
-        obtain ⟨hok', _, _⟩ := push_ok (node := .Free var) hok hlen trivial trivial hfree ha ha1
+        obtain ⟨hok', _, _⟩ := push_ok (node := .Free var) hok hlen (next_index_some ho2).2.1 (next_index_some ho2).2.2
+          trivial trivial hfree ha ha1
         exact ⟨hok', hx⟩
     · cases Result.ok_injective h
 
@@ -588,7 +587,7 @@ theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
         rw [hs', hp]
         exact ⟨hok, ArenaExtends.refl _⟩
       | inl _ =>
-        obtain ⟨o, _, h⟩ := bind_eq_ok h
+        obtain ⟨o, ho, h⟩ := bind_eq_ok h
         cases o with
         | none => cases Result.ok_injective h
         | some val =>
@@ -598,7 +597,8 @@ theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            obtain ⟨hok', _, _⟩ := push_ok hok hlen hcb hin (fun raw hr => ⟨meta_of_exact hok ho1 hr, meta_of_poly hok hleaf ho1 hr⟩) ha ha1
+            obtain ⟨hok', _, _⟩ := push_ok hok hlen (next_index_some ho).2.1 (next_index_some ho).2.2 hcb hin
+              (fun raw hr => ⟨meta_of_exact hok ho1 hr, meta_of_poly hok hleaf ho1 hr⟩) ha ha1
             split at h
             · obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -632,7 +632,7 @@ theorem terms_node_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32} {r : 
     · rename_i hbt
       obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
       have hin := levels_before_true (hbt ▸ hb)
-      rw [arena_len_spec hlen] at hin
+      rw [arena_len_spec hok.levelsWF hlen] at hin
       exact (storage_node_ok hok (fun hf => parameters_false hok.levelsWF (hf ▸ hleaf)) hin hc).1
     · cases Result.ok_injective hc
 

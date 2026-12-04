@@ -101,13 +101,6 @@ namespace Layered.Check
 
 /-! ### 1. `parse.Input.new` Entry-Point Soundness -/
 
-private theorem usize_sub_eq_ok {x y z : Usize} (h : x - y = Result.ok z) :
-    y.val ≤ x.val ∧ z.val = x.val - y.val := by
-  have hs := UScalar.sub_equiv x y
-  rw [h] at hs
-  simp only [Result.match.ok] at hs
-  exact ⟨hs.1, by omega⟩
-
 theorem levelArenaWF_of_cells_eq {a a' : verified_arena.Arena level_ast.Univ}
     (hlw : LevelArenaWF a) (hwf' : InMemoryArenaWF a')
     (hcells : ∀ k, arenaCell a' k = arenaCell a k) :
@@ -137,6 +130,7 @@ theorem arenasOK_of_cells_eq
       nodesWF := hwn'
       metasWF := hwm'
       len := by rw [hlm', hln']; exact h.len
+      nodesBound := hln'.symm ▸ h.nodesBound
       decodes := fun e he => by rw [hfnN]; exact h.decodes e (hln' ▸ he)
       exact := fun e m raw hm hr => by
         rw [hcm'] at hm; rw [hfnN] at hr; exact h.exact e m raw hm hr
@@ -453,64 +447,7 @@ theorem terms_new_invariants {t : term.Terms}
     cases Result.ok_injective hvp0
     rfl
   have hlw : LevelArenaWF u.levels := universes_default_wf hu
-  have huCells : ∀ k, arenaCell u.levels k = inputNewSrcLevels k := by
-    intro k
-    cases k with
-    | zero => exact hlw.zeroAt0
-    | succ k' =>
-      simp only [inputNewSrcLevels]
-      unfold term.Universes.Insts.CoreDefaultDefault.default at hu
-      obtain ⟨al, hal, hu⟩ := bind_eq_ok hu
-      obtain ⟨im, _, hu⟩ := bind_eq_ok hu
-      obtain ⟨⟨_, u1⟩, hlv, hu⟩ := bind_eq_ok hu
-      cases Result.ok_injective hu
-      obtain ⟨hwf0, hlen0, hnone0⟩ := arena_default_wf_local hal
-      unfold term.Universes.level at hlv
-      obtain ⟨⟨i0, al1, im1⟩, hlv1, hlv⟩ := bind_eq_ok hlv
-      obtain ⟨i1, hi1, hlv⟩ := bind_eq_ok hlv
-      cases (Prod.mk.inj (Result.ok_injective hlv)).2
-      cases hi0 : i0 with
-      | none =>
-        rw [hi0] at hi1
-        simp [core.option.Option.expect, ofOption] at hi1
-      | some idx0 =>
-        rw [hi0] at hlv1
-        unfold verified_level_store.intern at hlv1
-        obtain ⟨len0, hlenVal, hlv1⟩ := bind_eq_ok hlv1
-        have hlen0Val : len0.val = 0 := (arena_len_spec hlenVal).trans hlen0
-        obtain ⟨bfits, _, hlv1⟩ := bind_eq_ok hlv1
-        split at hlv1
-        · obtain ⟨o, _, hlv1⟩ := bind_eq_ok hlv1
-          obtain ⟨s, hs, hlv1⟩ := bind_eq_ok hlv1
-          have hsInl : s = Sum.inl () := by
-            cases o with
-            | none => exact (Result.ok_injective hs).symm
-            | some idx =>
-              simp only [lift, bind_ok] at hs
-              obtain ⟨o1, ho1, hs⟩ := bind_eq_ok hs
-              have ho1None : o1 = none := by
-                have htg := arena_try_get ho1 hwf0
-                rw [hnone0] at htg; exact htg
-              rw [ho1None] at hs
-              obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-              cases Result.ok_injective hs1
-              exact (Result.ok_injective hs).symm
-          simp only [hsInl] at hlv1
-          split at hlv1
-          · cases (Prod.mk.inj (Result.ok_injective hlv1)).1
-          · simp only [lift, bind_ok] at hlv1
-            split at hlv1
-            · cases (Prod.mk.inj (Result.ok_injective hlv1)).1
-            · obtain ⟨al2, hal2, hlv1⟩ := bind_eq_ok hlv1
-              obtain ⟨_, _, hlv1⟩ := bind_eq_ok hlv1
-              have hinj := Result.ok_injective hlv1
-              simp only [Prod.mk.injEq] at hinj
-              obtain ⟨_, rfl, _⟩ := hinj
-              have hbd : arenaLen al + 1 ≤ Usize.max + 1 := by rw [hlen0]; omega
-              obtain ⟨_, _, _, _, hpushGt⟩ := arena_push_spec hwf0 hbd hal2
-              rw [hpushGt (k' + 1) (by omega)]
-              exact hnone0 (k' + 1)
-        · cases (Prod.mk.inj (Result.ok_injective hlv1)).1
+  have huCells := universes_default_cells hu
   unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at hst
   obtain ⟨an, han, hst⟩ := bind_eq_ok hst
   obtain ⟨am, ham, hst⟩ := bind_eq_ok hst
@@ -534,6 +471,7 @@ theorem terms_new_invariants {t : term.Terms}
       nodesWF := hwn
       metasWF := hwm
       len := by simp [sc0, hln, hlm]
+      nodesBound := by simp [sc0, hln]
       decodes := fun e he => by simp [sc0, hln] at he
       exact := fun e m _ hm _ => by simp [sc0, hnm] at hm
       poly := fun e m _ hm _ _ => by simp [sc0, hnm] at hm
@@ -615,8 +553,8 @@ private theorem env_new_invariants {e : env.Environment} {t : term.Terms}
   rw [← he0Eq] at ha1 ha2 hmInt hm2
   obtain ⟨hwn0, hln0, _⟩ := arena_default_wf_local han
   obtain ⟨hwk0, hlk0, hnoneK0⟩ := arena_default_wf_local hank
-  obtain ⟨hwn1, _, hln1, hpushN0, _⟩ := arena_push_spec hwn0 (by rw [hln0]; omega) ha1
-  obtain ⟨hwk1, _, hlk1, hpushK0, hpushKGt⟩ := arena_push_spec hwk0 (by rw [hlk0]; omega) ha2
+  obtain ⟨hwn1, _, hln1, hpushN0, _⟩ := arena_push_spec hwn0 (by rw [hln0]; scalar_tac) ha1
+  obtain ⟨hwk1, _, hlk1, hpushK0, hpushKGt⟩ := arena_push_spec hwk0 (by rw [hlk0]; scalar_tac) ha2
   rw [hln0] at hpushN0 hln1
   rw [hlk0] at hpushK0 hpushKGt hlk1
   let eFinal : env.Environment := { e0 with
@@ -769,7 +707,7 @@ theorem input_new_entry_sound
   obtain ⟨dg, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨s, hs, hnew⟩ := bind_eq_ok hnew
   obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
-  simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew
+  simp only [lift, alloc.sync.Arc.new, node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
   obtain ⟨hm, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨hm1, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨mv, hmv, hnew⟩ := bind_eq_ok hnew
@@ -1316,11 +1254,9 @@ theorem arena_truncate_private_at_base {α : Type} {a a' : verified_arena.Arena 
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     unfold storage.Base.impl.len at hi1
     cases Result.ok_injective hi1
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    have hi2Zero : i2.val = 0 := by
-      have hsub := (usize_sub_eq_ok hi2).2
-      simp only [alloc.sync.Arc.deref] at hn
-      omega
+    have hi2Zero : (n.wrapping_sub a.base.len).val = 0 := by
+      change n.val = a.base.len.val at hn
+      exact (Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hn.ge).trans (by omega)
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
     have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
@@ -1349,11 +1285,9 @@ theorem arena_drain_from_private_at_base {α : Type} {a a' : verified_arena.Aren
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     unfold storage.Base.impl.len at hi1
     cases Result.ok_injective hi1
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    have hi2Zero : i2.val = 0 := by
-      have hsub := (usize_sub_eq_ok hi2).2
-      simp only [alloc.sync.Arc.deref] at hn
-      omega
+    have hi2Zero : (n.wrapping_sub a.base.len).val = 0 := by
+      change n.val = a.base.len.val at hn
+      exact (Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hn.ge).trans (by omega)
     obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
     have hinj := Result.ok_injective h
     simp only [Prod.mk.injEq] at hinj
@@ -1593,8 +1527,8 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
     obtain ⟨i1, hi1, hckpt⟩ := bind_eq_ok hckpt
     obtain ⟨i2, hi2, hckpt⟩ := bind_eq_ok hckpt
     cases Result.ok_injective hckpt
-    have h1 := arena_len_spec hi1
-    have h2 := arena_len_spec hi2
+    have h1 := arena_len_spec hok0.terms.nodesWF hi1
+    have h2 := arena_len_spec hlw0.mem hi2
     simp only [arenaLen, htail0.1, htail0.2.2, List.length_nil, Nat.add_zero] at h1 h2
     simp only [alloc.sync.Arc.deref]
     exact ⟨h1, h2⟩
@@ -2147,7 +2081,7 @@ invariants (`dense`, `metaAbsent`, `metaClass`, `metaNonrec`, `metaPresent`). -/
 private theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → Option env.Decl}
     {cc : alloc.sync.Arc env.CheckingCache}
     (hE : EnvRows ev rows) (hNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names)
-    (_hNWF : InMemoryArenaWF ev.names)
+    (hNWF : InMemoryArenaWF ev.names)
     (h : env.Environment.checking_tables ev = Result.ok cc) :
     (∀ ds, (alloc.sync.Arc.deref cc).dense_decls = some ds →
       ∀ n : U32, (ds.val[n.val]?).join = rows n) ∧
@@ -2180,7 +2114,7 @@ private theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → O
       | none => rfl
       | some _ => rw [hf] at hbEq; cases hbEq
     obtain ⟨n_names, hn_names, hpair⟩ := bind_eq_ok hpair
-    have hnLen : n_names.val = arenaLen ev.names := arena_len_spec hn_names
+    have hnLen : n_names.val = arenaLen ev.names := arena_len_spec hNWF hn_names
     obtain ⟨dense0, hdense0, hpair⟩ := bind_eq_ok hpair
     obtain ⟨dm0, hdm0, hpair⟩ := bind_eq_ok hpair
     obtain ⟨meta0, hmeta0, hpair⟩ := bind_eq_ok hpair
@@ -4911,8 +4845,7 @@ private theorem env_insert_arc_tables {ev ev' : env.Environment} {d : alloc.sync
           obtain ⟨h1, h2, h3, h4⟩ := env_decls_mut_tables hdm m2
           exact ⟨h1.trans hn, h2.trans hm, h3.trans hk, h4.trans hi⟩
       split at h
-      · obtain ⟨i, _, h⟩ := bind_eq_ok h
-        obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
+      · obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact hput hpu rfl rfl rfl rfl
       · obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
@@ -5203,9 +5136,8 @@ theorem views_context_ok {self self' : parse.Input} {ctx : alloc.sync.Arc synthe
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨hcl, hcgen, hck, hEc, hResCell, hEag, hAnd⟩ := hCtxNewEnv i1 c hc
       have hlt : self.generations.val < i1.val := by
-        have ha := UScalar.add_equiv self.generations 1#u64
-        have h1 : (1#u64).val = 1 := rfl
-        rw [hi1] at ha; simp only [Result.match.ok] at ha; omega
+        have hv := uscalar_checked_add_expect_val hi1
+        simpa only [show (1#u64).val = 1 from rfl, hv] using Nat.lt_succ_self self.generations.val
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcl,
         Or.inr ⟨hlt, hcgen, hResCell, hEag, hAnd⟩, hck, hKnownNew _ _ hcl, hEc⟩
     · simp only [alloc.sync.Arc.deref] at h
@@ -5221,9 +5153,8 @@ theorem views_context_ok {self self' : parse.Input} {ctx : alloc.sync.Arc synthe
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨hcl, hcgen, hck, hEc, hResCell, hEag, hAnd⟩ := hCtxNewEnv i1 c1 hc1
         have hlt : self.generations.val < i1.val := by
-          have ha := UScalar.add_equiv self.generations 1#u64
-          have h1 : (1#u64).val = 1 := rfl
-          rw [hi1] at ha; simp only [Result.match.ok] at ha; omega
+          have hv := uscalar_checked_add_expect_val hi1
+          simpa only [show (1#u64).val = 1 from rfl, hv] using Nat.lt_succ_self self.generations.val
         exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcl,
           Or.inr ⟨hlt, hcgen, hResCell, hEag, hAnd⟩, hck, hKnownNew _ _ hcl, hEc⟩
 
@@ -5347,6 +5278,7 @@ theorem input_install_views_frame
                       exact ⟨hCore20.2.2.2.2.2.2.2.2.1, hCore20.2.2.2.2.2.2.2.2.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.1⟩
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
+                  obtain ⟨_, -, h⟩ := bind_eq_ok h
                   obtain ⟨dg, _, h⟩ := bind_eq_ok h
                   simp only [alloc.sync.Arc.new] at h
                   obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
@@ -5361,7 +5293,6 @@ theorem input_install_views_frame
                     cases hds : self3.defer_submit with
                     | true =>
                       rw [hds] at h; simp only [↓reduceIte] at h
-                      obtain ⟨_, _, h⟩ := bind_eq_ok h
                       have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                       rw [← hinp']
                       exact ⟨hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1,
@@ -5375,15 +5306,13 @@ theorem input_install_views_frame
                         cases r3 with
                         | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                         | Ok _ =>
-                          obtain ⟨_, _, h⟩ := bind_eq_ok h
                           have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                           rw [← hinp']
                           obtain ⟨_, _, hv4, ht4, htf4, _⟩ := submit_ok hMapErr1 hsub
                           exact ⟨hv4.trans (hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1),
                             ht4.trans (hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1),
                             htf4.trans (hF3.2.2.trans hCore20.2.2.2.2.2.2.2.2.2.2.1)⟩
-                      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-                        have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
+                      · have hinp' := (Prod.mk.inj (Result.ok_injective h)).2
                         rw [← hinp']
                         exact ⟨hF3.1.trans hCore20.2.2.2.2.2.2.2.2.1,
                           hF3.2.1.trans hCore20.2.2.2.2.2.2.2.2.2.1,
@@ -5621,6 +5550,7 @@ theorem input_install_safe_ok
                        clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
                 have hCore20 : InputInstallCoreEq self2 inp := hCore2.trans hCore1
                 simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at hAfter1
+                obtain ⟨_, -, hAfter1⟩ := bind_eq_ok hAfter1
                 obtain ⟨dg, _, hAfter1⟩ := bind_eq_ok hAfter1
                 simp only [alloc.sync.Arc.new] at hAfter1
                 obtain ⟨⟨ctx3, self3⟩, hctx3, hAfter1⟩ := bind_eq_ok hAfter1
@@ -5732,7 +5662,6 @@ theorem input_install_safe_ok
                   cases hds : self3.defer_submit with
                   | true =>
                     rw [hds] at hAfter1; simp only [↓reduceIte] at hAfter1
-                    obtain ⟨i1, _, hAfter1⟩ := bind_eq_ok hAfter1
                     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
                     exact Or.inl rfl
                   | false =>
@@ -5745,15 +5674,13 @@ theorem input_install_safe_ok
                       | Err _ => cases (Prod.mk.inj (Result.ok_injective hAfter1)).1
                       | Ok u3 =>
                         cases u3
-                        obtain ⟨i3, _, hAfter1⟩ := bind_eq_ok hAfter1
                         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
                         have hlenGe : parse.BATCH.val ≤ inpMid.jobs.val.length := by
                           simpa [inpMid, alloc.vec.Vec.len] using hge
                         have hsub' : parse.Input.submit inpMid sb = Result.ok (.Ok (), self4) := by
                           simpa [inpMid, hds] using hsub
                         exact Or.inr ⟨rfl, hlenGe, sb, self4, hsub', rfl⟩
-                    · obtain ⟨i2, _, hAfter1⟩ := bind_eq_ok hAfter1
-                      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
+                    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
                       exact Or.inl rfl
 
 /-- The dependency tables of two inputs agree. -/
@@ -11819,6 +11746,7 @@ theorem input_new_coupled_init
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨c0, hc0, hnew⟩ := bind_eq_ok hnew
       obtain ⟨c, hc, hnew⟩ := bind_eq_ok hnew
+      simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
       obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
@@ -11918,7 +11846,7 @@ private theorem input_new_nameGet_empty
   unfold parse.Input.new at hnew
   obtain ⟨t, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨ev, hev, hnew⟩ := bind_eq_ok hnew
-  iterate 11 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  iterate 14 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   exact (env_new_invariants (t := t) hev).2.2
 

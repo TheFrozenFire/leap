@@ -25,6 +25,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
   Leap.Refinement.Levels Leap.Refinement.Terms
+open Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -84,8 +85,7 @@ theorem universes_default_wf {u : term.Universes}
     unfold verified_level_store.intern at hint
     obtain ⟨length, hlen, hint⟩ := bind_eq_ok hint
     have hlenVal : length.val = 0 := by
-      have hsp := arena_len_spec hlen
-      dsimp only at hsp
+      have hsp := arena_len_spec hwA hlen
       omega
     obtain ⟨b, hb, hint⟩ := bind_eq_ok hint
     cases b with
@@ -124,7 +124,7 @@ theorem universes_default_wf {u : term.Universes}
         · obtain ⟨a2, hpush, hint⟩ := bind_eq_ok hint
           obtain ⟨m2, _, hint⟩ := bind_eq_ok hint
           obtain ⟨_, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hint)
-          have hbound : arenaLen a ≤ Usize.max := by rw [hlenA]; omega
+          have hbound : arenaLen a < Usize.max := by rw [hlenA]; scalar_tac
           obtain ⟨hw2, _, hzero, hother⟩ := level_arena_push_spec hwA hbound hpush
           refine ⟨hw2, ?_, by simpa [hlenA] using hzero⟩
           intro i nd hnd
@@ -695,6 +695,7 @@ theorem store_new_local_context_inv {W : World} {G : Ghost} {s s' : nbe.Store}
     StoreInv W G s' env ∧ s'.context.val = s.context.val + 1 ∧ s'.generation = s.generation := by
   obtain ⟨hcl', hinsts', hctx', _, _, _, _⟩ := store_new_local_context_spec hinv.clearable h
   unfold nbe.Store.new_local_context at h
+  simp only [lift, bind_ok] at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨l, hl, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -1004,10 +1005,12 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
         cases Result.ok_injective hlen; rfl
       obtain ⟨hi1Val, hi1Lt⟩ := nbe_id_lt_stuck hi1
       have hnextVal : next.val = s.scopes.contents.entries.length + 1 := by
-        have hsp := UScalar.add_equiv i1 1#u32
-        rw [hnext] at hsp
-        have h := hsp.2.1
-        change next.val = i1.val + 1 at h
+        have h := u32_wrapping_add_val i1 1#u32 (by
+          change i1.val + 1 < 2 ^ 32
+          omega)
+        rw [← Result.ok_injective hnext]
+        change (i1.wrapping_add 1#u32).val = _
+        change (i1.wrapping_add 1#u32).val = i1.val + 1 at h
         omega
       have hnextNe0 : next ≠ 0#u32 := fun hc => by
         have : next.val = 0 := congrArg (fun x => x.val) hc

@@ -152,7 +152,11 @@ theorem same_indices_loop_eq (a b : Slice U32) :
     · cases Result.ok_injective h; cases hr
     · rename_i hxy
       obtain ⟨i', hi', h⟩ := bind_eq_ok h
-      have hi'v := usize_add_one hi'
+      simp only [lift] at hi'
+      have hi'v : i'.val = i.val + 1 := by
+        rw [← Result.ok_injective hi']
+        exact Leap.Refinement.Models.usize_wrapping_succ_val i
+          (show i.val < a.val.length from hlt) a.property
       by_cases hji : j = i.val
       · subst hji
         rw [Leap.Refinement.Levels.slice_index_val hx, Leap.Refinement.Levels.slice_index_val hy,
@@ -254,16 +258,11 @@ theorem storage_many_ok {s s' : scope_backend.Storage} {e : U32} {values : alloc
   · simp only [h1, ↓reduceIte] at h
     have hl : t.looseBound = 1 := by
       rw [← hex.sbound (hmax _ (by rw [h1]; decide)), h1]; rfl
-    obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
     obtain ⟨value, hvalue, h⟩ := bind_eq_ok h
     have hvx := Layered.Nbe.vec_index hvalue
     have hpos : 0 < values.val.length := List.length_pos_of_ne_nil hvne
-    obtain ⟨z, hz, hzv⟩ := Leap.Refinement.Models.spec_exists
-      (UScalar.sub_spec (x := alloc.vec.Vec.len values) (y := 1#usize)
-        (by rw [alloc.vec.Vec.len_val]; simp; omega))
-    rw [hz] at hi5
-    cases Result.ok_injective hi5
-    rw [hzv.1, alloc.vec.Vec.len_val] at hvx
+    rw [Leap.Refinement.Models.usize_wrapping_pred_val _ (by simpa using hpos),
+      alloc.vec.Vec.len_val] at hvx
     have hvl : values.val.getLast hvne = value := by
       rw [List.getLast_eq_getElem]
       obtain ⟨_, hget⟩ := List.getElem?_eq_some_iff.mp hvx

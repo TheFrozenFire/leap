@@ -75,11 +75,12 @@ theorem read_inner_ok {T0 : Type} {inst : alloc.io.read.Read T0} {inp out : pars
         obtain ⟨⟨t, im, im1, im2⟩, hst, hri⟩ := bind_eq_ok hri
         have hst' : (t, im, im1, im2) = (self2.t, self2.names, self2.levels, self2.exprs) := by
           split at hst
-          · iterate 37 obtain ⟨_, -, hst⟩ := bind_eq_ok hst
-            exact (Result.ok_injective hst).symm
+          · unwind hst
+            all_goals exact (Result.ok_injective hst).symm
           · exact (Result.ok_injective hst).symm
         obtain ⟨rfl, rfl, rfl, rfl⟩ : t = self2.t ∧ im = self2.names ∧ im1 = self2.levels ∧ im2 = self2.exprs := by
           simpa using hst'
+        simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hri
         cases drop
         · simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hri
           exact ⟨inp₁, doc, b1, (lines, i1, d1), (n2, self2, d2), c₂, _, hres, hdoc, hb1, hl, hc0, rfl, hri⟩
