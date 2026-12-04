@@ -179,4 +179,95 @@ theorem recBody_read {L : LogicalWorld} {iq : List (U32 × RawTerm) × (U32 × R
 
 #print axioms recBody_read
 
+/-- Locals stacked above a base stack read their base locals at the same variables. -/
+theorem extendFreeStack_append_lift {k : Nat} (φ₀ : U32 → Option (Var k)) (S c : List U32) {fv : U32}
+    (hfv : fv ∉ S) :
+    extendFreeStack φ₀ (S ++ c) fv = (extendFreeStack φ₀ c fv).map fun v => ⟨v.val, by simp; omega⟩ := by
+  rw [← extendFreeStack_append_cast φ₀ c S (by simp; omega) fv, extendFreeStack_not_mem _ S fv hfv,
+    Option.map_map]
+  rfl
+
+/-- A telescope whose entries are the expressions `As` over a base, each weakened past the entries before it. -/
+inductive EmbTele {ζ : Sigs} {ℓ n : Nat} : List (Expr ζ ℓ n) → {m : Nat} → Metalean.Ctx ζ ℓ n m → Prop where
+  | nil : EmbTele [] (m := n) .nil
+  | snoc {As : List (Expr ζ ℓ n)} {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m} {A : Expr ζ ℓ n} :
+      EmbTele As Δ → EmbTele (As ++ [A]) (Δ.snoc (A.rename (midRen (Tele.le Δ) 0)))
+
+theorem subst_emb_eq_rename {ζ : Sigs} {ℓ n m : Nat} (h : n ≤ m) (A : Expr ζ ℓ n) :
+    A.subst (fun v : Var n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ m)) = A.rename (midRen h 0) := by
+  rw [← Expr.subst_vars]
+  congr 1
+  funext v
+  unfold midRen
+  split
+  · rfl
+  · rename_i hv; exact absurd v.isLt (by omega)
+
+/-- **Binders read over a base.** Binders whose types read over a base `Γ1` (its locals stacked as `c1`) read,
+stacked on the base, as those readings each weakened past the binders before it. The motives read over the
+parameters and the minor premises over the parameters and motives this way. -/
+theorem baseBinders_read {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)} :
+    ∀ (Ms : List (U32 × RawTerm)) (As : List (Expr L.ζ L.ps.length (0 + c1.length))),
+      List.Forall₂ (fun q A => ∃ ty, RawTermDenotes L.nodes ty q.2 ∧
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ1)
+          (extendFreeStack (k := 0) (fun _ => none) c1) ty A ∧
+        ExprProjTeleOK L.E L.B L.nodes ty A ∧ q.2.maxBound = 0 ∧ L.E[Γ1] ⊢ A typ) Ms As →
+      ∀ (S : List U32) (Apre : List (Expr L.ζ L.ps.length (0 + c1.length)))
+        (Δpre : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + (S ++ c1).length)),
+        EmbTele Apre Δpre → L.E[Γ1 ++ Δpre] ⊢ ok →
+        (S ++ Ms.map (·.1)).Nodup → (∀ x ∈ S ++ Ms.map (·.1), x ∉ c1) →
+        ∃ (clos' : List U32) (Δ : Metalean.Ctx L.ζ L.ps.length (0 + (S ++ c1).length) (0 + clos'.length)),
+          clos' = (Ms.map (·.1)).reverse ++ S ++ c1 ∧
+          BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) (S ++ c1)
+            (varTele (Γ1 ++ Δpre)) Ms clos' Δ (varTele ((Γ1 ++ Δpre) ++ Δ)) ∧
+          EmbTele (Apre ++ As) (Δpre ++ Δ) ∧ L.E[(Γ1 ++ Δpre) ++ Δ] ⊢ ok
+  | [], [], .nil, S, Apre, Δpre, _, hok, _, _ => ⟨S ++ c1, .nil, by simp, .nil, by simpa using ‹EmbTele Apre Δpre›, hok⟩
+  | q :: Ms, A :: As, .cons ⟨ty, hR, hD, hP, hmb, hA⟩ hrest, S, Apre, Δpre, hE, hok, hnd, hdisj => by
+    have hnd' : (q.1 :: (S ++ Ms.map (·.1))).Nodup := List.nodup_middle.mp (by simpa using hnd)
+    have hxS : q.1 ∉ S := fun hm => (List.nodup_cons.mp hnd').1 (List.mem_append_left _ hm)
+    have hxc : q.1 ∉ c1 := hdisj _ (by simp)
+    have hφ : ∀ fv v, extendFreeStack (k := 0) (fun _ => none) c1 fv = some v →
+        extendFreeStack (k := 0) (fun _ => none) (S ++ c1) fv = some (midRen (Tele.le Δpre) 0 v) := by
+      intro fv v hv
+      have hfc : fv ∈ c1 := mem_of_extendFreeStack_none hv
+      have hfS : fv ∉ S := fun hm => hdisj fv (List.mem_append_left _ hm) hfc
+      rw [extendFreeStack_append_lift _ S c1 hfS, hv]
+      simp only [Option.map_some]
+      congr 1
+      unfold midRen
+      split
+      · rfl
+      · rename_i hlt; exact absurd v.isLt (by omega)
+    obtain ⟨u, hu⟩ := hA
+    obtain ⟨hA', hpA'⟩ := exprDenotes_weaken_mid (X := Δpre) (Δ := .nil) (k := 0) hok .nil
+      (ctxWF_append_left hok) hD hP hR hmb ⟨_, hu⟩ hφ
+    have hAty : L.E[Γ1 ++ Δpre] ⊢ A.rename (midRen (Tele.le Δpre) 0) typ := by
+      rw [← subst_emb_eq_rename]
+      exact IsType.substitution ⟨u, hu⟩ (substWF_append_weaken Γ1 Δpre hok)
+    have hok' : L.E[Γ1 ++ Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))] ⊢ ok := .snoc hok hAty
+    obtain ⟨clos', Δr, hclos', hbind, hemb, hokr⟩ := baseBinders_read Ms As hrest (q.1 :: S) (Apre ++ [A])
+      (Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))) (.snoc hE) hok'
+      hnd'
+      (fun x hx => by
+        rcases List.mem_append.mp hx with hx | hx
+        · rcases List.mem_cons.mp hx with rfl | hx
+          · exact hxc
+          · exact hdisj x (List.mem_append_left _ hx)
+        · exact hdisj x (by simp [hx]))
+    have hassoc : (Γ1 ++ Δpre) ++ Tele.append (Tele.nil.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr =
+        Tele.append (Γ1 ++ Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr :=
+      (Tele.append_assoc (Γ1 ++ Δpre) (Tele.nil.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr).symm
+    refine ⟨clos', Tele.append (Tele.nil.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr, by rw [hclos']; simp,
+      ?_, ?_, ?_⟩
+    · rw [hassoc]
+      exact .cons rfl (by simp [hxS, hxc]) hR hA' hpA' hbind
+    · have h1 : Apre ++ A :: As = (Apre ++ [A]) ++ As := by simp
+      have h2 : Δpre ++ Tele.append (Tele.nil.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr =
+          Tele.append (Δpre.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr :=
+        (Tele.append_assoc Δpre (Tele.nil.snoc (A.rename (midRen (Tele.le Δpre) 0))) Δr).symm
+      rw [h1, h2]; exact hemb
+    · rw [hassoc]; exact hokr
+
+#print axioms baseBinders_read
+
 end Layered.Check
