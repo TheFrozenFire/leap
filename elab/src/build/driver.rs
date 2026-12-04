@@ -1771,6 +1771,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
+        // Profiling checks the command's declarations before the next command elaborates, so that the kernel worker's
+        // instructions for them are the command's.
+        if profiling && let Some(kernel) = &mut e.m.kernel {
+            let b0 = crate::instr::background();
+            if let Err(reason) = kernel.finish() {
+                return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+            }
+            eprintln!("command kernel: {m}:{cmd_line}:{k} instructions {}", crate::instr::background() - b0);
+        }
         // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
         // logged kernel error fails it.
         match kernel_refusals(e, &mut consts) {
