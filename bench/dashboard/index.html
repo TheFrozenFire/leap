@@ -182,7 +182,8 @@ function lineChart(parent, rows, series, opt = {}) {
     : niceTicks(lo, hi, 4);
   lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
   const sc = opt.log ? Math.log : v => v;
-  let t0 = rows[0].t, t1 = rows[rows.length - 1].t;
+  // opt.span: the time axis's [start, end], for charts that share one.
+  let [t0, t1] = opt.span || [rows[0].t, rows[rows.length - 1].t];
   if (t1 - t0 < DAY) { t0 -= DAY / 2; t1 += DAY / 2; }
   const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (sc(hi) - sc(v)) / (sc(hi) - sc(lo) || 1) * (H - m.t - m.b);
   // Steps: a dashed line each, and its label in a band above the plot, in the first of three rows where it clears the
@@ -599,7 +600,7 @@ function render() {
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
   // All of Mathlib (the milestone's cold 8-lane runs) beside each project's full build (per validation), leap's over
   // stock's on one scale for both measures, by commit time.
-  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak; one scale for both, below 1 is leaner.', true);
+  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak; one scale and one time axis for both, below 1 is leaner.', true);
   const memoryGrid = el('div', { class: 'grid' }, c);
   const gib = v => v ? `${fmt(v, 2)} GiB` : '–';
   const MEM = [{ key: 'mathlib', name: 'All of Mathlib', color: '--s4' }, ...PS];
@@ -623,9 +624,11 @@ function render() {
     return rows;
   };
   const memAll = { anon: memRows('anon'), pss: memRows('pss') };
-  const memMax = Math.max(1, ...Object.values(memAll).flatMap(rows => rows.filter(r => inRange(r.t)).flatMap(r => Object.values(r.values))));
+  const memShown = Object.values(memAll).flatMap(rows => rows.filter(r => inRange(r.t)));
+  const memMax = Math.max(1, ...memShown.flatMap(r => Object.values(r.values)));
+  const memSpan = memShown.length ? [Math.min(...memShown.map(r => r.t)), Math.max(...memShown.map(r => r.t))] : undefined;
   for (const [measure, name] of [['anon', 'Peak RAM (cgroup anon)'], ['pss', 'Total Pss at the peak']]) {
-    lineChart(card(memoryGrid, name), memAll[measure], MEM, { ...ratio, max: memMax, end: r => !r.method || r.method === 'milestone', label: `${name}, leap ÷ stock`, steps: stepsOf('memory', PS.map(s => s.key)) });
+    lineChart(card(memoryGrid, name), memAll[measure], MEM, { ...ratio, max: memMax, span: memSpan, end: r => !r.method || r.method === 'milestone', label: `${name}, leap ÷ stock`, steps: stepsOf('memory', PS.map(s => s.key)) });
   }
   c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak RAM (the build cgroup\'s peak anonymous memory) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k) => r.guards[k] && r.guards[k].peakAnon && r.guards[k].stockPeakAnon ? r.guards[k].peakAnon / r.guards[k].stockPeakAnon : null;
