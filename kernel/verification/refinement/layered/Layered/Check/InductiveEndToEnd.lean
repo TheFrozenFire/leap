@@ -4,6 +4,7 @@ import Layered.Check.CtorWorld
 import Layered.Check.InductiveBridge
 import Layered.Check.ParseSoundness
 import Layered.Check.ValidateAllDeps
+import Layered.Check.RecursorRowBind
 
 /-!
 # End-to-End Non-Nested Inductive Soundness (`InductiveEndToEnd`)
@@ -322,23 +323,21 @@ private theorem binary_gadget_inst {L : LogicalWorld} {ps : List U32} {p value s
 any `Gadgets` structure satisfying `Unannotate.GadgetsOK` inside an agreeing `LogicalWorld`
 satisfies `GadgetsSound`, via `RowReadsAsC` δ-unfolding + `unary_gadget_beta` /
 `binary_gadget_beta`. -/
-theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
+theorem gadgetsSound_of_rows {L : LogicalWorld}
     {t : term.Terms} {rows : U32 → Option env.Decl} {gad : inductive.Gadgets}
-    (hL : WorldAgreesC W g K L)
+    (hDS : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → RowReadsAsC L (declInfo d) occ)
     (hOK : GadgetsOK t rows gad)
-    (hRowW : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → W.decl n = some (declInfo d))
-    (hnd : L.nodes = arenaCell t.scope.nodes)
-    (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
+    (hndm : ∀ e nd, arenaCell t.scope.nodes e = some nd → L.nodes e = some nd)
+    (hlvm : ∀ k u, arenaCell t.u.levels k = some u → L.srcLevels k = some u) :
     GadgetsSound L gad.unary.val gad.binary.val := by
   refine ⟨?_, ?_⟩
   · -- Unary gadgets (`outParam`, `semiOutParam`)
     intro n hn occ hres
     obtain ⟨d, value, hints, sort, body, l, p, hrow, hkind, huns, hpart, hps,
       hvalC, hsortC, hlvlC, hbodyC, -⟩ := hOK.1 n hn
-    have hWd : W.decl n = some (declInfo d) := hRowW n d occ hrow hres
     have hSafe : (declInfo d).Safe := ⟨huns, hpart⟩
     obtain ⟨rc, hnd', ty₀, u, hco, _, _, _, hdtTy, hdef, _, _, _, _⟩ :=
-      hL.declSound n (declInfo d) occ hWd hres
+      hDS n d occ hrow hres
     have hdk : (declInfo d).kind = .Definition value hints := by simp [declInfo, hkind]
     have hdps : (declInfo d).params = [p] := by simp [declInfo, hps]
     obtain ⟨v₀, hvD, _, hvTy, hdelta⟩ := hdef value hints hdk hSafe
@@ -351,8 +350,8 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
       simp only [List.length_singleton] at h1
       omega
     have hDelta := hdelta ls hlsLen t₀ hdt
-    have hvEq := unary_gadget_inst hdps (hnd ▸ hvalC) (hnd ▸ hsortC)
-      ((hlv l.val).trans hlvlC) (hnd ▸ hbodyC rfl) hvD hlsLen
+    have hvEq := unary_gadget_inst hdps (hndm _ _ hvalC) (hndm _ _ hsortC)
+      (hlvm _ _ hlvlC) (hndm _ _ (hbodyC rfl)) hvD hlsLen
     rw [hvEq] at hDelta
     have hsort0 : L.E[.nil] ⊢ .sort (ls[0]'(by omega)) : .sort (.succ (ls[0]'(by omega))) := .sortDF
     have hsort1 : L.E[(.nil : Metalean.Ctx L.ζ ℓ 0 0).snoc (.sort (ls[0]'(by omega)))] ⊢
@@ -374,10 +373,9 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
     obtain ⟨d, value, hints, sort, body, l, p, hrow, hkind, huns, hpart, hps,
       hvalC, hsortC, hlvlC, -, hbodyC⟩ := hOK.2 n hn
     obtain ⟨a, b, hlamC, hbndC⟩ := hbodyC rfl
-    have hWd : W.decl n = some (declInfo d) := hRowW n d occ hrow hres
     have hSafe : (declInfo d).Safe := ⟨huns, hpart⟩
     obtain ⟨rc, hnd', ty₀, u, hco, _, _, _, hdtTy, hdef, _, _, _, _⟩ :=
-      hL.declSound n (declInfo d) occ hWd hres
+      hDS n d occ hrow hres
     have hdk : (declInfo d).kind = .Definition value hints := by simp [declInfo, hkind]
     have hdps : (declInfo d).params = [p] := by simp [declInfo, hps]
     obtain ⟨v₀, hvD, _, hvTy, hdelta⟩ := hdef value hints hdk hSafe
@@ -390,8 +388,8 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
       simp only [List.length_singleton] at h1
       omega
     have hDelta := hdelta ls hlsLen t₀ hdt
-    obtain ⟨B, hvEq⟩ := binary_gadget_inst hdps (hnd ▸ hvalC) (hnd ▸ hsortC)
-      ((hlv l.val).trans hlvlC) (hnd ▸ hlamC) (hnd ▸ hbndC) hvD hlsLen
+    obtain ⟨B, hvEq⟩ := binary_gadget_inst hdps (hndm _ _ hvalC) (hndm _ _ hsortC)
+      (hlvm _ _ hlvlC) (hndm _ _ hlamC) (hndm _ _ hbndC) hvD hlsLen
     rw [hvEq] at hDelta
     have hsort0 : L.E[.nil] ⊢ .sort (ls[0]'(by omega)) : .sort (.succ (ls[0]'(by omega))) := .sortDF
     have hsort1 : L.E[(.nil : Metalean.Ctx L.ζ ℓ 0 0).snoc (.sort (ls[0]'(by omega)))] ⊢
@@ -422,6 +420,17 @@ theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Pro
         .forallE (.sort (ls[0]'(by omega))) (.forallE B (.sort (ls[0]'(by omega)))) typ :=
       Defeq.uniqTy L.hE .nil hDelta.right hOuterLam
     exact binary_gadget_beta L.hE hΓ (TypeEq.conv hTyEq hDelta) happ2
+
+theorem gadgetsSound_of_gadgetsOK {W : World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
+    {t : term.Terms} {rows : U32 → Option env.Decl} {gad : inductive.Gadgets}
+    (hL : WorldAgreesC W g K L)
+    (hOK : GadgetsOK t rows gad)
+    (hRowW : ∀ n d occ, rows n = some d → L.B.resolve n = some occ → W.decl n = some (declInfo d))
+    (hnd : L.nodes = arenaCell t.scope.nodes)
+    (hlv : ∀ k, L.srcLevels k = arenaCell t.u.levels k) :
+    GadgetsSound L gad.unary.val gad.binary.val :=
+  gadgetsSound_of_rows (fun n d occ hrow hres => hL.declSound n (declInfo d) occ (hRowW n d occ hrow hres) hres)
+    hOK (fun e nd h => by rw [hnd]; exact h) (fun k u h => by rw [hlv]; exact h)
 
 /-- Direct `GadgetsInv` → `GadgetsSound` corollary for `generate_inner_ok`'s cached `ck1.gadgets`
 (wiring `GadgetsInv ck1.en.t rows ck1.gadgets` directly into `FormerCert`'s pinned `g`). -/
