@@ -2,9 +2,9 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration. The stored verdict key is the full `nbe.Known` at each holder.
+2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration. The stored verdict key is the full `nbe.Known` at each holder. The owner map is read through `OwnerMap.lookup_entry`.
 
-Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
+Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`, and for the owner lookup `b7646a65be`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
 
@@ -134,7 +134,7 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   ownerBase : inp.views.owners.base = none
   ownerEntries : inp.views.owners.local.contents.entries = []
   ownerLen : storage.packed.OwnerMap.len inp.views.owners = ok 0#usize
-  ownerGet : ∀ n, storage.packed.OwnerMap.get inp.views.owners n = ok none
+  ownerGet : ∀ n, storage.packed.OwnerMap.lookup_entry inp.views.owners n = ok none
   ownerUndo : match inp.views.owners.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
