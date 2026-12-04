@@ -423,7 +423,7 @@ def QueryEvidence (h : Cut H) (obs : QueryView H) : Prop :=
 
 ### 2.2 The step relation and what an arm returns
 
-The pure step relation is the signed `StepDeclCore` (E/Realizes.lean:1414-1643) with three kinds of conjunct removed, because the bridge adds them back from facts that are not about Metalean: the installed-row shape (`rows.rows = …`, `SafeDecl d`, `d.kind = …`, `InstalledSigMatches`, `ExprTreeEq`, `ExactFreshRows`, `rows.removed = []`), the two `ScopeResolveEq` conjuncts (tables are computed), and the `NameKeyDenotes` of a quotient's submitted name (it is `RecordShape`).
+The pure step relation is the signed `StepDeclCore` (E/Realizes.lean:1414-1643) with three kinds of conjunct removed, because the bridge adds them back from facts that are not about Metalean: the installed-row shape (`rows.rows = …`, `SafeDecl d`, `d.kind = …`, `InstalledSigMatches`, `ExprTreeEq`, `ExactFreshRows`, `rows.removed = []`), the `exactRoles` field in both generated and positional correspondence structures (recover it from the declaration’s own signed fresh-row receipt), the two `ScopeResolveEq` conjuncts (tables are computed), and the `NameKeyDenotes` of a quotient's submitted name (it is `RecordShape`).
 
 ```lean
 def BindingsExtendT (W₀ W₁ : TWorld) (ext : W₀.E.as ⟶ W₁.E.as)
@@ -583,6 +583,12 @@ structure TDiagram (H : Type) where
   closed : ∀ h, inDom h → match h with | .fresh _ => True | .snoc h' _ => inDom h'
   world : (h : Cut H) → inDom h → TWorld
 
+def quotKind : Metalean.Export.QuotKind → KQuotKind
+  | .type => .type
+  | .ctor => .mk
+  | .lift => .lift
+  | .ind => .ind
+
 /-- The step of one record, by kind, as the signed definition dispatches. -/
 def StepT (fullInd : Bool) (h : Cut H) (q : RecordView H) (W₀ W₁ : TWorld) : Prop :=
   match q.submittedSafe, q.submitted with
@@ -606,7 +612,7 @@ def RealizesT (fullInd : Bool) (D : TDiagram H) : (h : Cut H) → D.inDom h → 
     RealizesT fullInd D h hh' ∧ StepT index fullInd h q (D.world h hh') (D.world (.snoc h q) hh)
 ```
 
-`quotKind` maps the three member kinds of `Metalean.Export.QuotKind` to `.mk`, `.lift`, `.ind`. `StepBlock` is the pure inductive arm, written out by the inductive milestone; this milestone uses it only through `BlockArm`. `Le`, `extend`, `extend_le`, `extend_self` on `TDiagram` are those of `src/LeapRefinement/Session/Diagram.lean:20-63`.
+The type receipt uses `QuotEvidence … .type` and dispatches to `StepQuotType`. Each member receipt uses the corresponding `quotKind` and dispatches to `StepQuotMember`. `StepBlock` is the pure inductive arm, written out by the inductive milestone; this milestone uses it only through `BlockArm`. `Le`, `extend`, `extend_le`, `extend_self` on `TDiagram` are those of `src/LeapRefinement/Session/Diagram.lean:20-63`.
 
 `QueryView H` has the fields of the signed query observation: `kind : QueryKind`, `params : List H`, `arg1 : H`, `arg2 : Option H`, `n : Nat`, `result` (an expression slot or a flag), `before after : Cells H`. `QueryPostT index h W obs` is the body of the signed `QueryPost` (E/Statement.lean:215-262) under exactly these substitutions: `BPre := W.pub index h obs.before`, `BPost := W.pub index h obs.after`, `preArenas.nodes`, `preArenas.levels` become `obs.before.node`, `obs.before.level` and the `postArenas` ones `obs.after.node`, `obs.after.level`; `SafeScopedExpr`, `PeelTeleDenotes`, `ReturnedDomainsMatch`, `peelWrittenBinders`, `peelWrittenPis`, `peelWrittenLams` are their pure counterparts under the views (E/Statement.lean:69-212).
 
@@ -614,6 +620,4 @@ def RealizesT (fullInd : Bool) (D : TDiagram H) : (h : Cut H) → D.inDom h → 
 
 The proof source at `835d327e5a` requires a property of stages with a safe zero-universe definition named `String.ofList`. In `layered/Layered/Nbe/Motives.lean:906–910`, any denotation of this name entails a denotation of `String` and a function type with that codomain. A fresh input admits the ordinary closed definition `String.ofList : Sort 1 := Sort 0` before any declaration of `String`. The name prefix is interned, but has no declaration row. The former name has a coordinate and denotes the definition head; the latter has no placement in the catalogue. The two support equations therefore give a direct contradiction to that invariant.
 
-At Rust `55f09f3508`, `kernel/src/builtins.rs:68–74` passes unreserved declarations, and `kernel/src/parse.rs:1361–1369` queues this ordinary safe definition. The source test at `kernel/src/parse/query.rs:141–157` checks the same type and body under an ordinary name. The relevant zero-argument denotation and support composition are in `src/LeapRefinement/EndStatement/Syntax.lean:487–492,518–521`. The consumer of the false implication is `layered/Layered/Nbe/Sound/StringNativeRules.lean:990–1053`. Physical checking distinguishes the schema-checked path, checked fallback and unchecked type query at `kernel/src/nbe.rs:2973–2981,3003–3032,4004`. The refinement supplies canonical-package evidence at uses that require string-literal typing. Declarations use their literal checks. For queries the extraction worker owns the canonical-package guard and its extraction. The theory proves the conditional implication from canonical signatures to typing of the actual literal expansion. No condition on the declaration of an arbitrary name with no literal use is needed. This finding concerns a proof premise. The example itself is a well-typed definition.
-
-The exact projected per-kind Lean statements, their query counterparts and the unconditional return-prefix theorem still need joint review. This draft carries no signature or authorization to resume proof work.
+At Rust `55f09f3508`, `kernel/src/builtins.rs:68–74` passes unreserved declarations, and `kernel/src/parse.rs:1361–1369` queues this ordinary safe definition. The source test at `kernel/src/parse/query.rs:141–157` checks the same type and body under an ordinary name. The relevant zero-argument denotation and support composition are in `src/LeapRefinement/EndStatement/Syntax.lean:487–492,518–521`. At the engine boundary both successful string typing judgments require `W.StringTypeSchema e`. A successful canonical-package test and the concrete value’s string node supply it. The physical query guard runs before the first checker attempt. The constructor-form reduction of a string still uses the expansion machinery. The engine proof below the bridge derives the literal’s type from the ten schema rows, with the four remaining reserved-builtin clauses. The false fifth clause is removed. Ordinary declarations may use either name before the canonical package exists.

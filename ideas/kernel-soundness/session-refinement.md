@@ -1,16 +1,16 @@
 # Session theorem refinement for M1–M3 and local M4
 
-**Unsigned working paper.** Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508`. The query string guard, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
+**Unsigned working paper.** Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
 
-The signed endpoint for this milestone is the following predicate, specialized to the calls actually in scope. It retains the order of quantifiers in `src/LeapRefinement/EndStatement/Statement.lean:789–792`. A single diagram can witness every selection of a prefix. Construction of a prefix realizing either closed transcript is owned by the extraction and host milestone.
+The signed endpoint for this milestone is the following predicate, specialized to the calls actually in scope. It retains the order of quantifiers in `src/LeapRefinement/EndStatement/Statement.lean:789–792`. The construction uses a single diagram for every selection of a prefix. At `fullInd := true` this is the signed `FamilyOK` endpoint. Construction of a prefix realizing either closed transcript is owned by the extraction and host milestone.
 
 ```lean
-def SessionReturns (b : BuildIdentity) (A : Call → Prop) : Prop :=
+def SessionReturns (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop) : Prop :=
   ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
-    ∀ J : Selection p, ∃ D : WorldFamily p J, FamilyOK D
+    ∀ J : Selection p, ∃ D : WorldFamily p J, FamilyOKCore fullInd D
 ```
 
 Use the seven tier-one calls, the three tier-two calls, the three tier-three calls, and `inspect`, `viewOp`, `releaseMem`, `takeRelease` from `src/LeapRefinement/EndStatement/Calls.lean:690–713`. Quantifying over subalphabets is valid by restricting membership at each call. If future constructors enter tier four, use the explicit four constructor families for this statement. The two inputs to the last composition are the proved physical structure and the proved semantic structure. Use `kernel_physical`, `session_semantic`, and the one diagram's `SemInv.familyOK` for each `J`, as in the final proof of `src/LeapRefinement/Session/Semantic.lean`. The inductive and native results are dependencies at their specified interfaces.
@@ -84,7 +84,7 @@ A fixed spelling has only nonempty ordinary components and no quote delimiters o
 
 ### The invariant as a structure
 
-The induction of this section proves `∀ p, Reachable b A p → SessionReach p`. `SessionReach` adds to the skeleton's `SessionInv` (`src/LeapRefinement/Session/Invariant.lean:94-97`), which already ties the journal's poison bit, arenas, key list, catalogue and frames to the host state (`InputCoupled`, :60-69; `FrameOK`, :48-58). Four captures of counts and cells occur and are kept apart: the live input's (`captureArenas inp`, the journal's `ij.arenas`); each record's own (`q.captured.preArenas` before its `declare`, `q.rows.postArenas` after it, the cells its rows are read in); each open frame's saved input (`fr.capturedArenas`); and the dispatch snapshot of a pending batch (the frozen terms and the snapshot environment's name cells). `v`, `qv` are the projections of histories and records, `av` the projection of captured arenas to `Cells U32`.
+The induction of this section proves `∀ p, Reachable b A p → SessionReach fullInd p`. `SessionReach` adds to the skeleton's `SessionInv` (`src/LeapRefinement/Session/Invariant.lean:94-97`), which already ties the journal's poison bit, arenas, key list, catalogue and frames to the host state (`InputCoupled`, :60-69; `FrameOK`, :48-58). Four captures of counts and cells occur and are kept apart: the live input's (`captureArenas inp`, the journal's `ij.arenas`); each record's own (`q.captured.preArenas` before its `declare`, `q.rows.postArenas` after it, the cells its rows are read in); each open frame's saved input (`fr.capturedArenas`); and the dispatch snapshot of a pending batch (the frozen terms and the snapshot environment's name cells). `v`, `qv` are the projections of histories and records, `av` the projection of captured arenas to `Cells U32`.
 
 **Cells and names of one input.**
 
@@ -127,11 +127,16 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   minted : mapLenU32 inp.views.minted = ok 0#usize ∧ ∀ n, lookupU32Key inp.views.minted n = ok none
   copies : MapIdle inp.views.copies k
   copyOf : MapIdle inp.views.copy_of k
-  owner : MapIdle inp.views.owner k
-  declRows : MapIdle inp.views.declaration_rows k
+  ownerBase : inp.views.owners.base = none
+  ownerEntries : inp.views.owners.local.contents.entries = []
+  ownerLen : storage.packed.OwnerMap.len inp.views.owners = ok 0#usize
+  ownerGet : ∀ n, storage.packed.OwnerMap.get inp.views.owners n = ok none
+  ownerUndo : match inp.views.owners.undo with
+    | none => k = 0
+    | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
 ```
 
-`mapLenU32`, `lookupU32Key`, `Journaled`, `mapSnap` are `layered/Layered/Check/M4Framing.lean:3346`, `src/LeapRefinement/EndStatement/Statement.lean:268`, `layered/Layered/Check/MapJournal.lean:448, 440`. On the image with the mapped owner table the last two fields are one, about `inp.views.owners : storage.packed.OwnerMap`: `owners.base = none`, `OwnerMap.get owners n = ok none` for every `n`, `OwnerMap.len owners = ok 0#usize`, and its undo journal is absent when `k = 0` and otherwise holds `k` checkpoints and no entry. It is not equality with the default value, because `OwnerMap::begin` allocates the journal.
+`mapLenU32`, `lookupU32Key`, `Journaled`, `mapSnap` are `layered/Layered/Check/M4Framing.lean:3346`, `src/LeapRefinement/EndStatement/Statement.lean:268`, `layered/Layered/Check/MapJournal.lean:448, 440`. At B5’s mapped owner table (edfe2089ac, storage/packed.rs:271–320,340–378), the stored `len` is zero throughout: default initializes it, and `begin` pushes the pair of current undo length and stored length. Popping the last checkpoint drops the undo journal. Public `len` reads the empty local map in this state.
 
 ```lean
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
@@ -153,12 +158,12 @@ structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Na
 ```lean
 structure CutReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) : Prop where
   wf : CutWF index (v (H.appendSubmitted Q))
-  closed : RowsClosed (v (H.appendSubmitted Q))
+  closed : ∀ pre tail, Q = pre ++ tail → RowsClosed index (v (H.appendSubmitted pre))
   /-- Every row's own cells are cells of the input. -/
   cells : ∀ r ∈ (v (H.appendSubmitted Q)).rows index, CellsLe r.cells (av (captureArenas inp))
 ```
 
-`CutWF` is inductive along the cut, so `wf` gives `CutWF` at `v ((H.appendSubmitted pre).snoc q)` for every decomposition `Q = pre ++ q :: tail` by inversion.
+`CutWF` is inductive along the cut, so `wf` gives `CutWF` at `v ((H.appendSubmitted pre).snoc q)` for every decomposition `Q = pre ++ q :: tail` by inversion. For `closed` keep each predecessor independently. On append, split the prefix at the old length. Any shorter prefix inherits its proof, and the whole new prefix gets the old rows by inclusion and the new rows by their dependency walks or block receipt. On partial or complete settlement reassociate list append. Checkpoint saves the proof at the settled cut, and rollback takes precisely this saved proof.
 
 **Open frames.** The frames are listed newest first, as `ij.frames`.
 
@@ -185,6 +190,7 @@ structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFr
   idle : s.inpC.jobs.val = [] ∧ s.inpC.pending.val = [] ∧ s.inpC.pending_batch = none ∧
     s.inpC.transaction_failed = false ∧ s.inpC.env.checking_cache = none
   phys : EntryPhys s.inpC ∧ s.inpC.defer_submit = false
+  owner : s.inpC.transaction = some s.cp.owner
   terms : term.Terms.checkpoint s.inpC.t = ok s.cp.terms
   names : s.cp.names.val = arenaLen s.inpC.env.names
   agrees : EnvAgrees s.inpC.env s.e0
@@ -232,33 +238,58 @@ structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input)
   dead : s.job.context.live = false ∧ s.job.context.generation.val ≤ inp.generations.val
   known : KnownOK inp.env s.job.context s.job.context.known
   env : EnvOK inp.t inp.env s.job.context rows
+  dependencies : ∀ e ∈ s.job.decl.ty :: s.job.value.toList, ∀ n,
+    ConstReach s.q.captured.preArenas.nodes e n →
+      ∃ r ∈ (v (H.appendSubmitted (Q.take s.idx))).rows index,
+        decodeName index (av s.q.captured.preArenas) n = some r.name
   /-- The stored context resolves a kernel spelling exactly to the row of that name installed before the job's row. -/
   spell : ∀ text, SpellingText text → ∀ n,
     synthetic.resolve inp.env s.job.context text = ok (some n) ↔
       arenaCell inp.env.names n.val = some text ∧
       ∃ r ∈ (v (H.appendSubmitted (Q.take s.idx))).rows index, decodeName index (av s.q.captured.preArenas) n = some r.name
 
+def captureCheck (t : term.Terms) (ev : env.Environment) : CapturedArenas :=
+  ⟨arenaLen ev.name_keys, arenaLen t.u.levels, arenaLen t.scope.nodes,
+    arenaCell ev.name_keys, arenaCell t.u.levels, arenaCell t.scope.nodes⟩
+
 structure JoinedJob extends JobSlot where
+  t : term.Terms
+  ev : env.Environment
   Wp : Layered.Nbe.World
   g : GenContextC
   capture : CapturedArenas
 
 structure JoinedOK (H : HistoryCut) (Q : List SubmittedRecord) (j : JoinedJob) : Prop where
+  world : j.Wp = staticWorld j.t j.ev j.job.context j.job.context.known
+  captured : j.capture = captureCheck j.t j.ev
+  wf : StoreOK j.t.u.levels j.t.scope ∧ LevelArenaWF j.t.u.levels ∧ InstOK j.t
+  env : ∃ rows, EnvOK j.t j.ev j.job.context rows
+  known : KnownOK j.ev j.job.context j.job.context.known
+  validated : ∃ t₀ t₁, builtins.validate t₀ j.ev j.job.context j.job.decl = ok (.Ok (), t₁)
+  name : ConstNameOK index (qv j.q) (viewPhysicalSignature j.job.decl)
   cert : DeclDerivesCert j.Wp j.job.decl j.job.value j.job.theorem
   ready : Ready (v (H.appendSubmitted (Q.take j.idx))) j.capture j.Wp j.g
     (DeclInputNames j.Wp j.job.decl j.job.value)
 
+```
+
+Here `viewPhysicalSignature d := ⟨d.name, d.params.val, d.ty⟩`, in the field order of `SignatureView`. In `dependencies`, retain the result of `dep_ok` on each submitted root before insertion; it includes the body of a theorem or opaque job even when the row hides the body. `JoinedOK.validated` is taken from the same worker's returned validation bind. Project `name` then, using `validate_kind_of_name` and the equality of the dispatch and capture name cells. The physical typing certificate alone has no name-exclusion conclusion.
+
+```lean
 /-- The returned dispatch that created the pending batch, kept as the call itself. -/
 structure DispatchGhost where
   pre post : parse.Input
   budget : Usize
   pb : parse.PendingBatch
 
-structure BatchReach (inp : parse.Input) (rows : U32 → Option env.Decl) (b : DispatchGhost) (mid : List JobSlot) : Prop where
+structure BatchReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) (b : DispatchGhost) (mid : List JobSlot) : Prop where
   call : parse.Input.submit_jobs b.pre b.budget = ok (.Ok (), b.post)
   batch : b.post.pending_batch = some b.pb ∧ inp.pending_batch = some b.pb ∧ inp.pending = b.post.pending
   jobs : b.pb.jobs.val = mid.map (·.job)
-  preCore : ∃ rows₀ k₀, InputCore b.pre rows₀ k₀
+  entry : ∃ rows₀ k₀, InputCore b.pre rows₀ k₀ ∧
+    (∀ s ∈ mid, JobOf H Q b.pre rows₀ s) ∧
+    (∀ st ∈ b.pre.stores.val, StorePoolEntryOK b.pre rows₀ st) ∧
+    (∀ st ∈ inp.stores.val, StorePoolEntryOK b.pre rows₀ st)
   /-- Since the dispatch the input only grew. -/
   terms : TermsPrefix b.post.t inp.t
   names : NamesPrefix b.post.env inp.env
@@ -269,9 +300,9 @@ structure BatchReach (inp : parse.Input) (rows : U32 → Option env.Decl) (b : D
   poolAtBatch : ∀ s ∈ inp.stores.val, HolderOK b.post.t b.pb.env s.verdict_heads s.native
 ```
 
-`poolAtBatch` is needed because a failed join rechecks a job with a store popped from the owner's pool, under the batch's environment and not the owner's present one (`87d700b16a:kernel/src/parse.rs:1847-1862`); `HolderOK` at the present environment does not go back across rows installed since the dispatch. A pooled store is either one the dispatch left in the pool, for which the clause is `verdicts`, or one a worker of this batch returned, for which the join appends the clause from the worker's contract at the fork's cells. No entry is justified by running the verifier again.
+`poolAtBatch` is needed because a failed join rechecks a job with a store popped from the owner's pool, under the batch's environment and not the owner's present one (`87d700b16a:kernel/src/parse.rs:1847-1862`); `HolderOK` at the present environment does not go back across rows installed since the dispatch. A pooled store is either one the dispatch left in the pool, for which the clause is `verdicts`, or one a worker of this batch returned, for which the join appends the clause from the worker's contract at the fork's cells. A failed input can use the same historical witness at a later rollback. Newly appended physical jobs that were never dispatched are discarded by that rollback.
 
-`DeclDerivesCert` is `layered/Layered/Check/FootprintRustBridge.lean:49`; `Ready` and `HolderOK` are defined below. Everything `submit_jobs_ok` (`layered/Layered/Check/EntryPointsSoundness.lean:2766-2833`) concludes about the snapshot, the frozen base and each worker's entry follows from `call` and `preCore`, so the invariant keeps the call and not a copy of those conclusions.
+`DeclDerivesCert` is `layered/Layered/Check/FootprintRustBridge.lean:49`; `Ready` and `HolderOK` are defined below. The structure specializes the stores at the dispatch input. Everything `submit_jobs_ok` (`layered/Layered/Check/EntryPointsSoundness.lean:2766-2833`) concludes about the snapshot, the frozen base and each worker's entry follows from `call`, `entry`, and the default-store lemma. In `submit_jobs_ok` specialize `Pstore` to the conjunction of ordinary pool validity and verdict provenance at the dispatch input. The bare default has empty values, signatures and verdicts and satisfies the fresh alternative by `storeInv_of_post_init`. If dispatch uses a seeded store, `base` gives the empty seed at this alphabet. Transport the resulting stores from input to fork with the returned snapshot equations. The last conjunct of `entry` retains ordinary validity for the owner's untouched pool at the old input throughout a pending batch. Join-loop stores appended by workers are interpreted at the batch snapshot before moving them to the growing owner. For an older store with generation `some g`, the generation/context agreement for the captured jobs follows from the job list at dispatch and the second alternative of `StorePoolEntryOK`.
 
 ```lean
 structure ReachData where
@@ -287,13 +318,14 @@ def jobRecords (Q : List SubmittedRecord) : List (Nat × SubmittedRecord) :=
 
 /-- The cached context, when no refresh is due, resolves the kernel spellings as the input does now (`Input::context`, `parse/views.rs:804-818`). -/
 def CachedContextOK (inp : parse.Input) : Prop :=
+  KnownOK inp.env inp.context inp.context.known ∧
   inp.context.live = false ∧ inp.context.generation.val ≤ inp.generations.val ∧
   (inp.context_reset = false →
    inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
    ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = ok o →
      synthetic.resolve inp.env inp.context text = ok o)
 
-structure InputReady (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
+structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
   cut : CutReach ij.H ij.Q inp
   live : EnvOK inp.t inp.env synthetic.Context.LIVE d.rows
   phys : EntryPhys inp
@@ -306,7 +338,7 @@ structure InputReady (ij : InputJournal) (inp : parse.Input) (d : ReachData) : P
   waiting : inp.jobs.val = d.last.map (·.job)
   batch : match d.batch with
     | none => inp.pending_batch = none ∧ inp.pending.val = [] ∧ d.mid = []
-    | some b => BatchReach inp d.rows b d.mid
+    | some b => BatchReach ij.H ij.Q inp b d.mid
   /-- Contexts of one generation are one context, among the unjoined jobs and the cached context. -/
   gens : ∀ s ∈ d.mid ++ d.last, ∀ s' ∈ d.mid ++ d.last,
       s.job.context.generation = s'.job.context.generation → s.job.context = s'.job.context
@@ -314,35 +346,46 @@ structure InputReady (ij : InputJournal) (inp : parse.Input) (d : ReachData) : P
       s.job.context.generation = inp.context.generation → s.job.context = inp.context
   /-- Inline receipts, each at its own record. -/
   quot : ∀ pre q tail sig kq, ij.Q = pre ++ q :: tail → (qv q).submitted = .quotient sig kq →
-      QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKindOf kq)
+      QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKind kq)
   block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
-      (qv q).submittedSafe = true → BlockReceipt (v (ij.H.appendSubmitted pre)) (qv q)
+      (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
   pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_heads s.native
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
       VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native
   base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
 
-structure InputReach (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
+/-- Even on poison, a later owned rollback may join this physical batch and import its error. -/
+def FinishReady (inp : parse.Input) : Prop :=
+  (inp.pending_batch = none ∧ inp.pending.val = []) ∨
+    ∃ (H₀ : HistoryCut) (Q₀ : List SubmittedRecord) (mid₀ : List JobSlot) (b : DispatchGhost),
+      BatchReach H₀ Q₀ inp b mid₀
+
+structure InputReach (fullInd : Bool) (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
   core : InputCore inp d.rows d.frames.length
+  finish : FinishReady inp
   frames : d.frames.map (·.fr) = ij.frames
   frame : ∀ i s, d.frames[i]? = some s → FrameReach p ij.iid (d.frames.length - 1 - i) s
+  transaction : inp.transaction = d.frames.head?.map (fun s => s.cp.owner)
+  parents : ∀ i s, d.frames[i]? = some s →
+    s.cp.parent = d.frames[i+1]?.map (fun older => older.cp.owner)
   journaled : EnvJournaled inp.env (d.frames.reverse.map (·.e0))
   chain : (d.frames.reverse.map (·.inpC.t) ++ [inp.t]).Pairwise TermsPrefix
   depUndo : ∀ s ∈ d.frames, DepUndoOK inp s
-  ready : inp.transaction_failed = false → InputReady ij inp d
+  ready : inp.transaction_failed = false → InputReady fullInd ij inp d
   failed : inp.transaction_failed = true → d.joined = [] ∧ d.mid = [] ∧ d.last = [] ∧ d.batch = none
 
-structure SessionReach (p : RustPrefix) : Prop where
+structure SessionReach (fullInd : Bool) (p : RustPrefix) : Prop where
   inv : SessionInv p
   input : ∀ iid ij inp, (journal p).inputs iid = some ij → (endState p).inputs iid = some inp →
-    ∃ d, InputReach p ij inp d
+    ∃ d, InputReach fullInd p ij inp d
 ```
 
 Notes on the fields.
 - `InputReady` has no `EnvOK` at the cached `inp.context`: after a rollback the cached context can resolve a spelling to a name the rollback removed, and it is replaced at the next capture (`parse/transaction.rs:594-599`, `parse/views.rs:804-818`). `M1InputCoupled` (EPS:8305-8336) states `EnvOK` and `KnownOK` at `inp.context`; the layered entry-point lemmas that take it are used through their factored forms of the per-call cases above, with `JobOf.env` and `JobOf.known` at the context a job stores.
+- `CachedContextOK` retains intrinsic `KnownOK` even while the cache is dirty. For a dead context, every resolution in `KnownOK` is an array lookup in that context (synthetic.rs:97–106). A rollback therefore preserves these equalities even if a stored handle is no longer live. At reuse, the cache-source equation restores the physical spelling facts. At refresh, use `knownOK_of_context_new`. Apply its equalities when constructing `Ready.known` for the job’s observer.
 - `JobOf.spell` is the stored-context fact behind `Ready.spellName` and `Ready.spellAll` on the kernel's spellings. At a `declare` it comes from `Input::context` returning either a context built from `Input::spelling` at that state or the cached one under `CachedContextOK`, read before the job's row is inserted (`parse.rs:1363-1364`); `Input::spelling` requires a declared row (`parse/views.rs:797-801`), and on a ready input the declared rows are the rows of the cut and the queue. `CachedContextOK` is kept because an insertion of a row named by a kernel spelling changes `synthetic_installs`.
-- A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); it carries no queue, certificate or verdict clause. Its debris rows are constrained by `EnvRows` only.
-- `quotKindOf` is the map from the pure quotient kind of a submitted declaration to `KQuotKind`. `BlockReceipt` is the inductive milestone's receipt for a safe block record; this milestone takes it as a parameter of the statement.
+- A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); its logical queue segments can be discarded. It keeps `finish` for the *physical* handles that a rollback may still wait on. If a failed declaration left a dispatch outstanding, take the previous or just-created batch’s historical `H₀,Q₀`, with its dispatch-time jobs and store facts. A builder on poison lifts only the owner prefix/rows/cells of this witness. If a failing automatic submit finished or retired the batch, take the idle alternative; the jobs still in `inp.jobs` need no certificate because rollback only clears them. There is no join of a physical handle without its snapshot. The saved frame’s proof supplies the restored input after rollback.
+- `quot` includes the type record: its evidence is `QuotEvidence … .type`. A member uses its own `quotKind`. The pure semantic dispatch selects the separate type arm. The safe block field stores the inductive milestone’s `BlockArm` at this precise record and predecessor.
 - `pool` and `checks` are written for the verifier image. `StorePoolEntryOK` (EPS:4152-4165) is used as it is there: its fresh-store alternative and the first conjunct of `checks` must then take `NativeOK` as a hypothesis as shown, because a released store and the package store keep their verdict maps (`nbe.rs:654-670`). At the earlier pin, where no map is kept, both reduce to the statements of `M1InputCoupled`.
 - The invariant carries no string clause: an engine that types a string literal takes the schema from its own test (`string_expansion_supported`), in both modes, so neither the parser's cached package flag nor the origin of a string value is part of the proof.
 
@@ -356,7 +399,7 @@ For an input with `EnvRows inp.env rows`, `NameTablesOK inp.env`, in-memory term
 * For `visibleConstant` use `visible_constant_empty_local` at line 3345 and the empty lookup to construct the second disjunct of `RoutesTo`. For `declared` use `declared_spec` at line 3379, rewrite its routed name by the empty-local lemma, and substitute `EnvRows.map` for `rows`. Its visibility conjunct follows from `moduleViews_visible_none` at line 3413 (Rust `parse/views.rs:222–225`). In reverse, inversion of `RoutesTo` excludes its first disjunct using the empty lookup and identifies the key in the second. For `repeated`, both maps answer `none`. Unfold the two `contains_key` calls through their option lookup and `isSome`; the return is false and both alternatives of the specification contradict the empty lookups. For `viewGeneration`, `view_generation_spec` is definitional. The Rust reads for these four operations are in `parse/views.rs:683–687,821–823,849–851,861–862`.
 * For `declarationName`, substitute `inp.views.current = none` in the extracted return. The result is `inp' = inp ∧ ret = n`. The direct lemma is `declaration_name_no_view` in `75d7010c5a:src/LeapRefinement/Session/Queries.lean:280`; the Rust return precedes every write at `parse/views.rs:697–710`. Supply `RoutesTo` from the empty local lookup when bridging to the earlier boundary.
 * For `displayName`, the length-zero guards return `n` with the input intact at `parse/views.rs:826–830`. To establish `DisplayOf inp keys n n`, induct on the numeric slot with the assertion for every live slot of smaller index. `arenaCell_of_lt` yields its key. At root apply `DisplayOf.root`; at a string or numeral apply `strSame` or `numSame` with the induction hypothesis for the proper parent. The two empty lookups give `NotCopy` at each node. The extra structural invariant for this induction is `keys i = some (.Str p s) → p.val < i` and its numeral counterpart. It holds at allocation with a single root. Structural decoding is injective on occupied slots: invert the two name derivations at a common decoded name, apply the parent induction hypothesis in the string and numeral branches, and recover the same key. UTF-8 success determines the original bytes and the big unsigned type has one natural-valued field. The key-to-slot direction of `NameTablesOK` at `InternName.lean:92` now forces equal slots by functionality of `internGet`. This argument also applies to the frozen worker name cells when their lookups equal the dispatch capture. On an occupied interned key use preservation of its old cell. On a fresh key use liveness of its parent and the fact the new index equals the old length (`env.rs:470–476,507–517`, `InternName.lean:259–272`). The invariant must include names constructed internally by packages. A rollback to a prefix preserves the inequalities on exactly the retained cells.
-* For `releaseMemErr`, unfold `transaction_ready` and the jobs/pending guard; each refusal returns the pre-state. For `takeRelease`, unfold the generated one-field update. Both proofs are in `75d7010c5a:src/LeapRefinement/Session/Queries.lean:248–277`. For `releaseMemOk`, invert those same tests. On `55f09f3508` the update clears `stores` and preserves `checks`. For the trim bind apply `trim_decoded_pages_unpacked` with `ArcGetMutLaw` and all nine components of `InputUnpacked`, each independent of the stores update (`M4Framing.lean:4046–4055,4076–4079`; Rust `parse.rs:2028–2040`). On `87d700b16a`, invert the same guards and induct on the index in `parse.rs:1878–1888`. At index i the vector has its original length, the first i slots contain the results of `release_values` on their original stores, and the remaining slots still equal their originals. One indexed update establishes the invariant at i + 1. In `nbe.rs:654–664` the released store keeps its verdict map, relevance signatures, generation and verdict heads. The trim argument on the unpacked input is the same. In both images this gives `drained`, equal poison, declaration map and accessible handles; the new image can have a nonempty pool on return.
+* For `releaseMemErr`, unfold `transaction_ready` and the jobs/pending guard; each refusal returns the pre-state. For `takeRelease`, unfold the generated one-field update. Both proofs are in `75d7010c5a:src/LeapRefinement/Session/Queries.lean:248–277`. For `releaseMemOk`, invert those same tests. On `55f09f3508` the update clears `stores` and preserves `checks`. For the trim bind apply `trim_decoded_pages_unpacked` with `ArcGetMutLaw` and all nine components of `InputUnpacked`, each independent of the stores update (`M4Framing.lean:4046–4055,4076–4079`; Rust `parse.rs:2028–2040`). On `87d700b16a`, invert the same guards and induct on the index in `parse.rs:1878–1888`. At index i the vector has its original length, the first i slots contain the results of `release_values` on their original stores, and the remaining slots still equal their originals. One indexed update establishes the invariant at i + 1. In `nbe.rs:654–664` the released store keeps its verdict map, relevance signatures, generation and verdict heads. At the retained generation use `store_release_values_inv` (OuterNbe:313–341) with the actual prior `StoreInv`: `signaturesOK_reset` transfers both bitmask judgments and `storeInv_of_post_init` reconstructs the other fields with the initial ghost. Transfer the guarded native implication by the verdict-map equality and keep the five result heads. A package reset instead sets signatures to default and keeps only verdict data. The trim argument on the unpacked input is the same. In both images this gives `drained`, equal poison, declaration map and accessible handles; the verifier image can have a nonempty pool on return. Use the reviewed shared release postcondition. The pending empty-pool conjunct at 75d7010c5a, Obligations:69 and Statement:592, fails for this image; the pointwise release loop above gives the internal store invariant and the public drained/map/cell conclusions.
 
 ## Queue history and the checker input
 
@@ -381,6 +424,8 @@ On an error, the bind preserves outer Aeneas failure or divergence. On an outer 
 
 The importer transports expression and level indices but copies constant names, projection owners and universe parameter names verbatim (`error.rs:480–486,509–532`). Its physical preservation lemma therefore takes the actual captured worker syntax, with each such reachable name live in the parent name arena. In ordinary worker execution `WorkerState.env` is borrowed from the dispatch snapshot; it cannot intern a private name. On a lost worker the generated panic diagnostic has no private syntax to import. For an error selected after a recheck, use the environment of that recheck. An arbitrary fabricated error and unrelated parent name table would not establish this lemma. For the extracted import body invert its return at `generated/Kernel/Funs.lean:100183–100209`. With no captured storage it returns the original terms. With captured storage it starts the importer with the original terms and empty source-to-target tables, imports the exception, then imports each provisional signature's type. The Rust loops are at `error.rs:366–385,461–489,491–537`. In a returned execution the expression and universe loops visit children before constructing parents. Maintain that each index in the importer caches designates an occupied target cell, and every prior target node, meta and level arena is a prefix of the current one. On an already memoized entry the target is identical. A not-ready entry pushes work without changing the target. A ready universe rewrites child arguments to the cached target indices and calls the level builder. A ready constant translates each universe by the level loop, then calls `Terms.constant`. Every other expression rewrites its recursive children and calls `Terms.node`. Apply the corresponding physical builder preservation lemmas to the rewritten node, and insert its actually returned index in the cache. Use induction on the finite returned loop derivation for these invariants; no termination claim for arbitrary input is needed. Fold the same invariant through exception fields, both local-context vectors and provisional types. A worker-private and a caller slot with equal numeric value may contain different nodes; the source test in `error.rs:560–610` exercises precisely this case.
 
+For every outer return of the diagnostic importer in `settle_batch`, if the owner input satisfies `InputCore inp rows k` and the selected diagnostic’s captured roots satisfy the preceding source-name and child validity facts, conclude `InputCore {inp with t := t'} rows k ∧ TermsPrefix inp.t t' ∧ MapSame inp {inp with t := t'}`. For fingerprints use pointwise preservation of occupied nodes, levels and keys and their children. Unpacked storage uses the builders’ in-memory tails. This lemma applies to the actual imported terms, including a re-interned suffix. Other updates of the settle loop are framed separately. In particular `finish` preserves `transaction`, the environment journals, checkpoint payloads, views’ journal marks and `dependency_undo` on both returned verdicts; they are outside the writes of the join/release/import loop. Compose its three arena prefixes with those saved for every frame.
+
 Busy rollback ignores the Rust verdict of `finish` and needs preservation on either Rust result before it clears jobs and freezes and rewinds (`parse/transaction.rs:561–574`). Its physical proof has to use the exact saved snapshot, the proper-prefix relation on *all three* arena value lists, and the undo journals at the consumed frame. These are separate hypotheses in `layered/Layered/Check/Transaction.lean:989–1004`; its existing theorem explicitly assumes no pending batch. Commit and rollback against the wrong token perform their ownership test before any of these writes (`parse/transaction.rs:518–535,561–563`).
 
 ## Builders and the two returned representations of a constant node
@@ -403,13 +448,13 @@ A true `identical_redeclaration` gives the exact signature name, parameter list 
 
 ## Quotient receipts
 
-In the typed quotient branch of declaration.rs:297–301 the signature conversion copies the name, parameters and type directly and rejects repeated parameters (declaration.rs:167–189). In quotient.rs:19–112 every check borrows the same declaration and the final insertion moves it verbatim. Finish the successful receipt with its original flags, empty identity and singleton delta by map extensionality at the inserted key and at every other key. The absence of removals is forced by MapDeltaMatches. The duplicate path runs before this branch and contributes no settlement record.
+For `.type` specialize the common receipt below with `kq := KQuotKind.type`; its non-type and member-order implications are vacuous, and the Eq-row requirement remains. In the typed quotient branch of declaration.rs:297–301 the signature conversion copies the name, parameters and type directly and rejects repeated parameters (declaration.rs:167–189). In quotient.rs:19–112 every check borrows the same declaration and the final insertion moves it verbatim. Finish the successful receipt with its original flags, empty identity and singleton delta by map extensionality at the inserted key and at every other key. The absence of removals is forced by MapDeltaMatches. The duplicate path runs before this branch and contributes no settlement record.
 
 For the type tree, use the result `RawTermDenotes (arenaCell inp.t.scope.nodes) decl.ty (quotSigRaw …)` at EntryPointsSoundness.lean:7541. Project constructors of the returned derivation; the four possible targets contain only bound variables, sorts, constants, applications and products. In each target the first sort mentions level u, and in the lift case the third domain mentions level v. A node in the original arena cannot refer to a subsequently appended level: take its original level cell using the stored sort's level bound, and use the forward level-arena extension to identify that cell with the parameter cell in the checker at lines 7539–7540. Slot zero is the occupied zero universe. The required quotient and constructor rows follow at lines 7542–7545. The Eq row and its constructor are checked for safety at quotient.rs:87–88. Recover the structural names for the prerequisites from their fixed unescaped spelling and the name-table interning equation. The resulting evidence uses the original call’s cells even if the package checker grew a separate working arena.
 
 ## Queries at the two arena captures
 
-Fix the settled cut and its world. Use `Ready` and its agreement lemma at the checker state specified by the appropriate query theorem. After the opening flush the physical catalogue is exactly the cut, so any physically present safe row in a query footprint already occurs in that cut, even when a query opens new terms for locals. In the true conversion case with positive binder count the theorem uses the engine immediately after opening the operands, `ck1.en`, and returns `inp'.t = ck1.en.t`. For positive weak-head and inference results the final bound checker is `ck'.en`. The two argument handles of conversion are interpreted with the same first-operand telescope (parse/query.rs:56–86).
+Fix the settled cut and its world. Use `Ready` and its agreement lemma at the checker state specified by the appropriate query theorem. After the opening flush the physical catalogue is exactly the cut, so any physically present safe row in a query footprint already occurs in that cut, even when a query opens new terms for locals. Apply the following equations to the final returning retry. Earlier passes can open operands in the terms and extend the arenas. In the true conversion case with positive binder count the theorem uses the engine immediately after opening the operands, `ck1.en`, and returns `inp'.t = ck1.en.t`. For positive weak-head and inference results the final bound checker is `ck'.en`. The two argument handles of conversion are interpreted with the same first-operand telescope (parse/query.rs:56–86).
 
 Given a signed reading of an expression, derive its projection companion by induction on that reading. At bound, free, sort, constant, natural and string nodes use the corresponding constructor on the same cell. At application, lambda, product and let use the constructor on the child induction hypotheses. At a projection reuse its exact owner, coordinate, decoration, constructor uniqueness and field index, take the subject induction hypothesis, and use the second conjunct of `TelescopeProjOK` from EndStatement/Syntax.lean:584–594,662–675. Unfold `SrcFieldMentioned` (line 574) and `SrcFieldUsed` (Nbe/Motives.lean:361–366); they give the same witness k, bounds and mentions equation. This supplies `PropProjTelescopeOK` (lines 372–380) with the actual permutation, as required by `ExprProjTeleOK.proj`. Induct on `PeelTeleDenotes` to obtain `PeelTeleReads` at the checker cells. At nil use nil; at snocVar transport the domain reading, at snocLet transport both domain and value, and supply their projection companions by the preceding argument (Check/Query.lean:912–928).
 
@@ -470,7 +515,7 @@ theorem agrees_of_ready {h : Cut U32} {W : TWorld} (hwf : CutWF index h) (hE : E
     WorldAgreesC Wp g K (Lc W hE h a ps hnd u p)
 ```
 
-`NativeAt` is exactly the `nativeSound` field of `WorldAgreesC` (MO:913–926) for `Wp` and this logical world; the extraction milestone proves it from `hS.rows` and `hR`. Proof, one field of `WorldAgreesC` (MO:862-960) at a time. Write `B := W.chk index h c`. Two facts are used throughout.
+`NativeAt` is exactly the `nativeSound` field of `WorldAgreesC` (MO:913–926) for `Wp` and this logical world; the native milestone instantiates it using the actual checker components and their authorization receipts, as specified under composition below. Proof, one field of `WorldAgreesC` (MO:862-960) at a time. Write `B := W.chk index h c`. Two facts are used throughout.
 
 *(a) A resolved slot is a safe row of the cut.* If `B.resolve n = some occ` then, unfolding `onCoordinates` and `resolveAt`, `decodeName index c n = some nm`, `atName (h.named) nm = some occ` and `W.coord occ` is defined. By the theory plan's T1 (names are `Nodup` by `hwf`) there is `r ∈ h.rows` with `r.name = nm`, `r.occ = occ`; by `hC.dom`, `occ ∈ h.safeOccs`, and since placements are `Nodup`, `r.safeRecord = true`. By `hR.rowAt`, `Wp.decl n = some d` with `viewRow d = r.row.toInfo`, and `d.Safe` because rows of safe records are safe.
 
@@ -521,8 +566,9 @@ Destructure the certificate as `Δ, τ, u, noLocals, safe, params, infer, whnf, 
 
 ### Strings
 
-`StringAt` is the fifth clause of `reservedBuiltins` in its conditional form: if the physical string schema holds of `Wp` (the predicate the changed `Derives.stringIO` takes as premise), then for every `ofL` with `litC … `String.ofList [] = some ofL` there are `strT`, `A` with `litC … `String [] = some strT` and `ofL : A → strT`. For a returning schema test use `matches_schema_ok` (`Check/StringSchema.lean:446–477`) with node and level in-memory well-formedness. It supplies ten safe rows and raw cells for all seven checked signatures. Build the closed readings from `RawUnivDenotes.zero` and `.succ`. At the singleton parameter use `.param` at position zero, then `.succ` for a domain. The corresponding Metalean levels evaluate to 0, 1, ν(0), and ν(0)+1. The raw List argument lists are singleton or empty as stated, and the bound indices of nil and cons are 0, 1 and 2. At an abstract `Wp.StringTypeSchema` premise that gives only evaluated levels, first obtain each row type reading from `CutSem.rows` at the check cells and invert it at the indicated sort or constant. This supplies raw readability within the row's parameters. Combine the two readings by `UnivDenotes_lvlDenotes` (Nbe/Sound/MetaleanHelpers.lean:577) and `LvlDenotes.unique` as in Nbe/Sound/BuiltinAndConvRules.lean:273–287,303–322. Evaluating a level to a closed value alone cannot supply a raw reading under an empty parameter list. Apply the theory plan's `string_canon`: the schema's ten slots are fixed spellings, so by `known`, `spellName` and `footIn` their safe physical rows are rows of `h`, with the same row views by `rowAt` and the same cells (the check reads `c`); that is the pure schema of the cut at `c`.
+Use the target `Engine::string_type` equation that refuses an unsupported schema in either mode. The declaration and query guards remain admission checks. At the physical step use the invariant at the actual test call, then `Inv.of_string_expansion_supported` to compose its engine postcondition. On true, invert the input’s `Read` at `.str e`, apply `ValsStrOK` to get its literal cell, and instantiate the test’s schema implication there (StringsNats:533–542). If the target Rust helper takes no value or grade, keep the read witness and grade at its three callers, for `value_type`, `checked_type` and inference on `Node::Str`. An unsupported return contributes the engine frame and the error branch. A successful return supplies the same known name, named value and `W.StringTypeSchema e` to the IO or full constructor. Recheck cache hits using the same schema-invariant transport as the adjacent full-schema rule. Constructor expansion used for reduction continues to build the character list.
 
+Give `Derives.stringIO` the schema premise of `stringFullSchema`. Remove the `Derives.stringFull` constructor for the constructor-checking fallback and its branch in the soundness induction (DerivesSound:55–59). Keep the inference and value motives: `sound_inferStr` needs the typing conclusion before its grade split, including in an unsafe scope (InferAndVTypeRules:626–639). For IO take `hf := sound_stringFullSchema hkm hknown hnamed hschema` and return `⟨hf.1, hf.2.1, fun h => nomatch h⟩`. The two footprints are definitionally equal by `Form.inputNames`; the last hypothesis equates different grades. For full use `hf` directly. Its proof decodes the signatures from the ten safe rows using `declSound`; its reserved typing fact is the Nat component (BuiltinAndConvRules:572–640). Delete the fifth conjunct of `reservedBuiltins`. Adjust the producers in ParseSoundness:2295,2394,2509,2619,2726 and EPS:1096, and the footprint restriction/consistency transports (FootprintConsistent:2559–2562). Carry the IO schema by the existing full-schema proof in each judgment induction, including world extension, rescoping, arena restriction, strengthening and the stage bridge. Eliminate the fallback cases and its typing cache from the physical store contracts in step with the extraction. This supplies engine soundness for both query and declaration consumers without a string premise on `agrees_of_ready`.
 
 ## Dependency closure behind `footIn`
 
@@ -593,7 +639,7 @@ A constant job has kind `Axiom`, `Definition` or `Opaque`, so its name's text is
 
 ## The four reserved axioms and the worker's retained store
 
-The composite in `fcebad51ec:parse.rs:2822–2837` takes the (node count, level count) before calling `builtins::validate`. It compares the lengths again on both verdicts and rewinds exactly when the pair changed. On success use `builtins_validate_priv_ext` (BuiltinsValidateFrame:1522) on the returned validation. In the equal-count branch use cell extension, equal original and final counts, and the in-memory bounds in both directions. An occupied cell with an index below the old length was already occupied there. Above that length both lookups are empty. The metadata count follows the node count from the paired-arena invariant. In the unequal-count branch apply `terms_rewind_private_at_base` (EPS:1504–1526) to the same shared bases, the original private flags and empty tails, the saved checkpoint and the grown store. Both branches give equal cells and lengths and fresh `StoreOK`, `LevelArenaWF`, `InstOK`. The latter theorem works when the checkpoint is at the base: maintain this at every worker-job entry by the worker cell frame; a query has a different verifier checkpoint and needs the arbitrary-suffix frame. An error from the first kind/safety/arity check precedes construction. For later refusals in `expected_type`, stop the same builder induction at the first failed lookup; a mismatch after `same_structure` has the completed builder's frame. Both yield the private extension on the refused validation and the same count or rewind argument. The diagnostics here carry messages and existing environment names. No refused signature supplies a job certificate.
+The composite in `fcebad51ec:parse.rs:2822–2837` takes the (node count, level count) before calling `builtins::validate`. It compares the lengths again on both verdicts and rewinds exactly when the pair changed. On success use `builtins_validate_priv_ext` (BuiltinsValidateFrame:1522) on the returned validation. In the equal-count branch use cell extension, equal original and final counts, and the in-memory bounds in both directions. An occupied cell with an index below the old length was already occupied there. Above that length both lookups are empty. The metadata count follows the node count from the paired-arena invariant. In the unequal-count branch apply `terms_rewind_private_at_base` (EPS:1504–1526) to the same shared bases, the original private flags and empty tails, the saved checkpoint and the grown store. Both branches give equal cells and lengths and fresh `StoreOK`, `LevelArenaWF`, `InstOK`. The rewind theorem, in addition to the cell equalities, must return private flags and original shared bases on the worker, so that equal lengths imply empty tails at the next job. The latter theorem works when the checkpoint is at the base: maintain this at every worker-job entry by the worker cell frame; a query has a different verifier checkpoint and needs the arbitrary-suffix frame. An error from the first kind/safety/arity check precedes construction. For later refusals in `expected_type`, stop the same builder induction at the first failed lookup; a mismatch after `same_structure` has the completed builder's frame. Both yield the private extension on the refused validation and the same count or rewind argument. The diagnostics here carry messages and existing environment names. No refused signature supplies a job certificate.
 
 Replace `batchWorkerInv_step.hValEq` (EPS:3109–3110) at its use on the actual private worker before its check. From identical node, meta and universe cells, transport each row reading by induction on its cell derivation and use the fresh structural invariants for the returned terms. The worker's engine reads its frozen nodes and metadata. The retained store therefore refers to the same fork cells when the store is returned under budget. Use the actual checker return's cell frame at this point too. On the verifier image `87d700b16a`, a native miss during the check can itself rewind terms (`check.rs:45–54`, `native.rs:195–203`). The proof at the old pin of literal record equality cannot be applied to that retry. Remove the name exclusion from both flush contracts only with these composite cell frames. A refused validation returns before the worker starts the typed check and supplies no accepted certificate. Its diagnostic and store follow the failed-join invariant.
 
@@ -651,9 +697,9 @@ def HolderOK (t : term.Terms) (ev : env.Environment) (hs : List (Option U32)) (v
   ∀ ctx, HeadsAt ev ctx hs → VerdictsOK t ev ctx vs
 ```
 
-On a nonfailed input: `HolderOK inp.t inp.env s.verdict_heads s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_heads s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; `VerdictsOK inp.t inp.env Context.LIVE inp.checks.native`; and `inp.base_verdicts` holds no entry (an input of this milestone is never thawed). A failed input carries no verdict clause; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
+On a nonfailed input: `HolderOK inp.t inp.env s.verdict_heads s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_heads s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; `VerdictsOK inp.t inp.env Context.LIVE inp.checks.native`; and `inp.base_verdicts` holds no entry (an input of this milestone is never thawed). A failed input keeps dispatch-time verdicts through `FinishReady` for handles it may still join; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
 
-Preservation, use the constructors of `NativeMatch` at the states specified below. Builders extend the term and name cells. A successful `declare` adds rows and interns names, so safe rows and resolved heads persist; under `LIVE` the name map only grows. Dispatch moves a pooled store to a worker at cells and rows equal to the input's. In a worker, `for_context` keeps a map only when the heads agree, which is `HeadsAt` for the new context; the contract's (ii) covers each retry; when a job ends its terms have the fork's cells (previous section). A joined store returns at the dispatch cells, which the input's terms extend, and at a snapshot whose safe rows the input still holds. An insertion into a map under context `ctx₀` whose heads are the store's recorded ones gives the holder form: for any `ctx` with `HeadsAt`, `HeadsKept ev ctx₀ ev ctx` holds because `KnownOK` makes the recorded heads the resolutions of `ctx₀`. Release keeps each store's map and heads (`nbe.rs:654-664`). Rollback and a failed call drop the clause.
+Preservation, use the constructors of `NativeMatch` at the states specified below. Builders extend the term and name cells. A successful `declare` adds rows and interns names, so safe rows and resolved heads persist; under `LIVE` the name map only grows. Dispatch moves a pooled store to a worker at cells and rows equal to the input's. In a worker, `for_context` keeps a map only when the heads agree, which is `HeadsAt` for the new context; the contract's (ii) covers each retry; when a job ends its terms have the fork's cells (previous section). A joined store returns at the dispatch cells, which the input's terms extend, and at a snapshot whose safe rows the input still holds. An insertion into a map under context `ctx₀` whose heads are the store's recorded ones gives the holder form: for any `ctx` with `HeadsAt`, `HeadsKept ev ctx₀ ev ctx` holds because `KnownOK` makes the recorded heads the resolutions of `ctx₀`. Release keeps each store's map and heads (`nbe.rs:654-664`). Rollback clears the stores. A failed call can forget current-owner verdicts while retaining the dispatch receipts in `FinishReady`.
 
 For transport to a different environment, fix an arbitrary target context witnessing `HeadsAt`. Build a source non-live context with the recorded five options in the corresponding positions of the 25-entry array and none elsewhere. The five successful position lookups in `synthetic::resolve` are independent of the source environment. The old holder property at this source context gives a receipt at the old cells. The target's `HeadsAt` supplies exactly the positive resolutions in `HeadsKept`; use it together with the actual name, term, level and safe-row extensions in `NativeMatch.grow`. For the live package store use the inclusion of old name-map bindings: `env.rs:516–519` inserts a display only if absent. For a new name this preserves every previously successful LIVE resolution, including across arbitrary display collisions. The rollback branch drops both stores before names can be reused. `record_check_verdicts` is called before `reserve_names` or provisional row installation in the typed block, and before quotient insertion (87d700b16a, inductive.rs:518–579, quotient.rs:19–22). Its entry therefore has the preceding physical catalogue. Modified provisional worlds used later by inductive checking require their own frames in milestone 2.
 
@@ -661,6 +707,76 @@ A pending batch also retains the pool entries that were *left* on the owner at d
 
 **Undischarged, owned by the extraction and host milestone.** Conclusion (i) needs that `Verifier::op` only appends above the checkpoint `verify` rewinds to (`native.rs:194-203`); it is a named statement there. That `NativeMatch` implies the native equations is `NativeAt`, by induction on `NativeMatch`: the reading of the safe rows passes backwards through `grow` and `shrink`, and at `run` engine soundness on the run's footprint gives the schema equations. This milestone uses both only through `NativeAt` and the cell frame of the previous section.
 
-## Outstanding proof checks before signature
+## Dependencies and composition
 
-The complete reachable-invariant preservation argument, checker readiness for all safe constants including the four reserved axioms, quotient evidence, the source of the query judgments, and relocation of the full signed predicates are still under review. The dependency on the diagnostic equations includes a separate in-house proof about the imported error. The paper does not authorize implementation.
+The theorem uses the actual checked image. The query-root guard before the retry loop, the engine’s schema-only string typing, the worker’s signature validation/rewind, the stateful Nat verifier, the B5 owner map and the checkpoint-after-flush seam must each occur in its transitive extraction. The concrete `mapErrDiag` link must prove both displayed equations in “Returned worker diagnostics”, including propagation of Aeneas failure/divergence. These are dependencies on definitions and theorems imported from the image. No additional universal host law for `map_err` or map cloning is needed. When the old native initializer is excluded, check the absence of that exact external site and its initializer from the image and the closure under audit. The §5 links for other live sites remain subject to their own checks.
+
+**Worker and allocator inputs from milestone 4.** For the two concurrent operations use the following returned-call types from Statement:1102–1114. The extraction and host proof instantiates them at the actual run/wait and panic-catching sites.
+
+```lean
+def ReturnedWorkers : Prop :=
+  (∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
+    (f : F) (h : _root_.parse.checkers.Handle T) (res : T),
+    _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
+    _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
+    ∃ b, inst.call_once f () = Result.ok (res, b)) ∧
+  (∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
+    (s : S) (o o' : O) (f : F) (r : R),
+    _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
+    inst.call_once f (s, o) = Result.ok (r, o'))
+
+def OwnersAt (st : HostState) : Prop :=
+  ∀ iid tid inp cp, st.inputs iid = some inp → st.tokens tid = some cp →
+    (OwnsActiveCheckpoint st iid tid ↔ inp.transaction = some cp.owner)
+
+def ReturnedOwners (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  UsesTransactions A → ∀ p ev, Reachable b A (p ++ [ev]) → OwnersAt ev.pre
+```
+
+Derive `ReturnedOwners` from the process-wide draw correspondence. Maintain an association from each successful checkpoint event’s ghost owner to the actual `u64` it drew, injective across inputs. Relate a live token to its creating event’s raw checkpoint, including parent, via the allocation update. Relate each input’s active ghost stack through the association to its raw transaction and saved parent chain. Initial stacks are empty. A successful draw followed by returned checkpoint extends one stack and relates the new token. An exhausted draw returns no token; a successful draw followed by a later refusal burns that value and leaves the ghost success counter in place. Dropping inputs or tokens restricts possession without permitting owner reuse. On a correct commit pop the stack and retain the borrowed token; on rollback pop only on success and consume the passed token on either verdict. An unrelated input keeps its stack even if its token was the one consumed. The allocator correspondence must cover every draw at this process, including successful draws never materialized as tokens. This proof never identifies the event number with a raw counter value. Apply the result after the host’s between-boundary drops. A prefix relation that models the atomic draw as a repeatable, stateless optional constant cannot supply this theorem; milestone 4 must link the actual seam to the stateful host graph.
+
+**Verifier inputs from milestone 4.** Write `VerifierFrame` for the universally quantified operational contract of `authorized` in “Native verdict maps”, with the following explicit structural part of (i). For every actual returning call at the stated entry invariants, the output satisfies `StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t'`; its node, meta and level value lists are equal to those of the input. On a private fork also retain the three base values and private flags. The lists and base lengths then give the three empty worker tails when the entry was at the base. Prove the structural part through nested authorizations and the verifier’s *actual* rewind to its entry checkpoint, also on a parser with a nonempty tail. This is stronger than preserving old occupied cells and is used by the next checker attempt. All cache hit, miss and `record` conclusions in that section use this same contract.
+
+For the other input, define `NativeAt h W hE a Wp` by quantifying over the parameters, nodup proof and flags of `Lc W hE h a ps hnd u p`, and copying only the type of the field `nativeSound` from Motives:913–926, with this `L` and `Wp`. Thus the equation is closed and required whenever the named definition is authorized, both coordinates resolve, and `NativeResult` returns the stated result. Define the concrete producer by the following telescope.
+
+```lean
+def NativeChecks : Prop :=
+  ∀ (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (kn : nbe.Known)
+    (rows : U32 → Option env.Decl) (h : Cut U32) (W : TWorld) (hE : EnvWF W.E)
+    (g : GenContextC) (K : U32 → Prop),
+    StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
+    EnvOK t ev ctx rows → KnownOK ev ctx kn →
+    CutWF index h → RowsClosed index h → CatOK index h W → CutSem index h W →
+    Ready h (captureCheck t ev) (staticWorld t ev ctx kn) g K →
+    NativeAt h W hE (captureCheck t ev) (staticWorld t ev ctx kn)
+```
+
+Unfold authorization in this concrete static world to recover `NativeMatch t ev ctx n`. The native theorem must relate that receipt’s operation, its schema reads and the five result heads to this world and the resolved row of this cut. Its proof uses the native-free verifier’s typed comparisons. A cache entry by itself carries no such equation. For a joined certificate rewrite by `JoinedOK.world` and `captured`, then use its `wf`, `env`, `known` and `ready` at the strict predecessor. At a returned query use the equality of the actual checker world with its static components, proved at creation and preserved by its term-write frames and overlays. Do this at the last attempt’s cells. The local theorem for a package must provide its own agreement at provisional rows; only its entry has the predecessor’s physical catalogue.
+
+**Block input from milestone 2.** Restrict the input to an actual fresh call to `add_typed` (the `.Inductive block` branch after the identical test in declaration.rs). It is convenient to put the physical conclusion at the surrounding `declare` event so the observed delta and record’s event index are fixed. Use the following proposition `BlockCalls fullInd b A`, quantified over the last event and pre-state. Here `sub`, `delta`, `q` are exactly the structures constructed at Journal:274–294, and `h := v (ij.H.appendSubmitted ij.Q)`. Take `Reachable b A (p ++ [ev])`, `ev.call = .declare iid (.Inductive blk)` (by dependent case split), the two input lookups, `(journal p).inputs iid = some ij`, its physical `InputCoupled`, the predecessor’s `InputReach fullInd p ij inp d`, and the actual extracted call equation for this branch. Quantify over all of these witnesses. On either Rust verdict supply the following local package frames; they are separate from the semantics of settling a block.
+
+- There exists `rows'` with `InputCore inp' rows' d.frames.length`, `TermsPrefix inp.t inp'.t`, `NamesPrefix inp.env inp'.env`, and `MapKeeps inp inp'`. For live frames return `EnvJournaled inp'.env (d.frames.reverse.map (·.e0))` and `∀ s ∈ d.frames, DepUndoOK inp' s`. Preserve the input’s transaction, the pending batch and pending handles, waiting jobs, stores in the owner pool and the base verdicts. Transfer the owner-pool receipts and the histories of older jobs using its actual row and term extensions. Keep the saved snapshot for busy inputs. The checker used by the package is reset in the returned `finish_package`. Its verdicts have the live owner’s provenance from `record` before reservation and from the engine’s read-only use thereafter. On refusal `transaction_result` poisons the input. Earlier rows persist even if new provisional rows remain.
+- On a fresh success return `ExactFreshRows (captureArenas inp) (preInputFingerprint inp) (.Inductive blk) delta`, absence of every installed key in the entry map, and `CutWF index (h.snoc (qv q)) ∧ RowsClosed index (h.snoc (qv q))` under the predecessor’s corresponding cut facts. The fresh layout includes generated recursors and nested auxiliaries as in Realizes:299ff. Closure for types and rule right-hand sides uses their actual final validation. Closure for metadata establishes each parent, constructor, former and rule-owner name’s membership in the final layout or the predecessor. Supply `EnvOK inp'.t inp'.env synthetic.Context.LIVE rows'`, `EntryPhys inp'`, `CachedContextOK inp'`, and the post-call package-store fields of `InputReady`. Transport old contexts’ `EnvOK` by the unchanged dead resolutions and names, the safe validated reserved rows, and closure of the final row trees. No intermediate checker is given reserved safety of unvalidated formers. A successful flagged block returns the same physical conclusions.
+- On a fresh success with `(qv q).submittedSafe = true`, also return `BlockArm index fullInd h (qv q)`. The checker inside this call produced that arm. Its result quantifies over each eligible predecessor diagram. The common adapter retains it on the queue until settlement. The flagged arm instead uses `CutWF`. The outer successful duplicate branch is already covered by the structural comparator and records no block arm.
+
+This interface uses a local block frame and a single semantic arm. It supplies neither the induction hypothesis for an entire session nor the other four settlement arms. In particular, closure of earlier block rows is available at later constant checks through the stored strict-prefix proofs.
+
+**Assembly.** Define `SessionCall c` as `tier c ≤ 3 ∨ Local c`, where `Local` matches `.inspect _ _`, `.viewOp _ _`, `.releaseMem _`, `.takeRelease _` with `True` and all other constructors with `False`. Use the following statement for the intermediate theorem.
+
+```lean
+theorem session_returns {b : BuildIdentity} {A : Call → Prop} (fullInd : Bool)
+    (calls : ∀ c, A c → SessionCall c) (host : ExtractionAndHostPremises b)
+    (workers : ReturnedWorkers) (owners : ReturnedOwners b A)
+    (vf : VerifierFrame) (native : NativeChecks) (blocks : BlockCalls fullInd b A) :
+    SessionReturns fullInd b A
+```
+
+First invert each snoc of a reachable prefix using the physical induction. Factor the skeleton’s one-call proof through the last call’s returned physical conclusions so that the predecessor’s `SessionInv` and these conclusions construct the next `SessionInv` in the same induction. The six local M4 conclusions use the physical inspection, naming and memory arguments; use the two named worker laws to derive the dispatch and join frames as above. The transaction proof uses `owners` only in its token cases. Once the induction is available, project the one-call conclusions with their original binder order to build `pobl : PhysicalObligations b A`. Use that same induction’s constant certificates, inline receipts and query returns in the signed diagram adapter to build `sobl : SemanticObligations fullInd b A C M` for the displayed coupling. Neither structure is a caller premise. Conclude with the following term at the final existential.
+
+```lean
+  intro p hA he hl
+  obtain ⟨D, hD⟩ := session_semantic pobl sobl p ⟨hA, he, hl⟩
+  exact ⟨kernel_physical pobl p hA he hl, fun J => ⟨hD.family J, hD.familyOK J⟩⟩
+```
+
+For the full signed alphabet of this milestone instantiate `fullInd := true`; `false` gives the positional variant. At milestone 4 instantiate the returned-worker, allocator and native lemmas at the linked build and apply the checked host-to-graph theorem. Supply both returning transcripts of `M1Witnesses b` separately. The signed conjunction is then `⟨witnesses, returns⟩` at this alphabet. Coverage of the complete consumer inventory, including calls beyond this alphabet, belongs to its own milestone.
