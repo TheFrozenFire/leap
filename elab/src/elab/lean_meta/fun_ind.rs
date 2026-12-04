@@ -39,7 +39,7 @@ fn get_fun_induct_in<C: Core>(
         (true, false) => "fun_cases",
         (true, true) => "fun_cases_unfolding",
     };
-    let (principle, added, replays, success) = super::boundary::for_core_state(rt, csref.raw(), |rt| {
+    let (principle, added, replays, success) = super::boundary::for_core_state(rt, csref, |rt| {
         let e = rt.elab();
         let principle = e.m.st().names.str(native_name, suffix);
         let consts = e.effects.consts.len();
