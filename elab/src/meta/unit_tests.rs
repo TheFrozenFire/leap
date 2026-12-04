@@ -1,0 +1,226 @@
+//! G4 of ideas/heartbeats.md: each family of native work counts units that grow with the size of an input on which
+//! Lean code would allocate nothing, and a hit, a miss and an early exit count what the family's primitive inspects.
+
+use super::*;
+use crate::env::{Const, Env, Hints, Kind, Store};
+use crate::expr::BI;
+use crate::units::{Path, by_path};
+
+/// A meta context whose environment declares `Nat : Type`.
+fn meta() -> Meta {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+    let one = m.st.lv.one();
+    let ty = m.st.sort(one);
+    m.env.push(Const { name: m.k.nat, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+    m
+}
+
+/// The units `path` counted since `before` (a [`by_path`] reading).
+fn since(before: [u64; crate::units::PATHS.len()], path: Path) -> u64 {
+    by_path()[path as usize] - before[path as usize]
+}
+
+/// `f c (f c (… (f c x)))`, `n` applications deep, around `x`, with `f : Nat → Nat → Nat` declared.
+fn spine(m: &mut Meta, n: u32, x: Expr) -> Expr {
+    let f = m.n("f");
+    if m.env.get(&m.st, f).is_none() {
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let nat_nat = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat_nat);
+        m.env.push(Const { name: f, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+    }
+    let f = m.st.cnst(f, &[]);
+    let c = m.st.nat_lit(7);
+    (0..n).fold(x, |e, _| m.st.apps(f, &[c, e]))
+}
+
+#[test]
+fn store_counts_a_lookup_and_one_more_for_a_new_node() {
+    let mut m = meta();
+    let f = m.st.nat_lit(1);
+    let a = m.st.nat_lit(2);
+    let before = by_path();
+    let e = m.st.app(f, a);
+    assert_eq!(since(before, Path::Store), 2, "a miss: the lookup and the node made");
+    let before = by_path();
+    assert_eq!(m.st.app(f, a), e);
+    assert_eq!(since(before, Path::Store), 1, "a hit: the lookup");
+}
+
+#[test]
+fn store_units_grow_with_the_nodes_made() {
+    let mut m = meta();
+    let x = m.st.nat_lit(0);
+    let count = |m: &mut Meta, n: u32| {
+        let before = by_path();
+        spine(m, n, x);
+        since(before, Path::Store)
+    };
+    let small = count(&mut m, 100);
+    let mut m = meta();
+    let large = count(&mut m, 200);
+    assert!(small >= 200 && large >= 2 * small - 20, "{small} {large}");
+}
+
+#[test]
+fn traversal_units_grow_with_the_nodes_visited_and_exit_early_without_loose_variables() {
+    let mut m = meta();
+    let v = m.st.nat_lit(5);
+    for n in [50, 100] {
+        let bvar = m.st.bvar(0);
+        let open = spine(&mut m, n, bvar);
+        let before = by_path();
+        m.st.instantiate1(open, v);
+        // Every node above the variable is probed; the variable is substituted without a probe.
+        assert!(since(before, Path::Traverse) >= n as u64 - 1, "{n}: {}", since(before, Path::Traverse));
+    }
+    let closed = spine(&mut m, 100, v);
+    let before = by_path();
+    assert_eq!(m.st.instantiate1(closed, v), closed);
+    assert_eq!(since(before, Path::Traverse), 0, "no loose variable: no visit");
+}
+
+#[test]
+fn traversal_visits_a_shared_subterm_once_and_counts_the_hit() {
+    let mut m = meta();
+    let v = m.st.nat_lit(5);
+    let bvar = m.st.bvar(0);
+    let open = spine(&mut m, 100, bvar);
+    let before = by_path();
+    m.st.instantiate_rev(open, &[v, v]);
+    let once = since(before, Path::Traverse);
+    let f = m.n("g");
+    let g = m.st.cnst(f, &[]);
+    let twice = m.st.apps(g, &[open, open]);
+    let before = by_path();
+    m.st.instantiate_rev(twice, &[v, v]);
+    let shared = since(before, Path::Traverse);
+    assert!(shared > once && shared <= once + 3, "{once} {shared}");
+}
+
+/// `d0 := 0` and `d(i+1) := d(i)`, reducible.
+fn definition_chain(m: &mut Meta, n: u32) -> Expr {
+    let nat = m.st.cnst(m.k.nat, &[]);
+    let mut value = m.st.nat_lit(0);
+    for i in 0..=n {
+        let name = m.n(&format!("d{i}"));
+        m.env.push(Const {
+            name, ty: nat, lparams: vec![], unsafe_: false,
+            kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
+        });
+        value = m.st.cnst(name, &[]);
+    }
+    value
+}
+
+#[test]
+fn whnf_units_grow_with_the_unfoldings_and_a_cache_hit_counts_its_probe() {
+    for n in [20, 40] {
+        let mut m = meta();
+        let top = definition_chain(&mut m, n);
+        let before = by_path();
+        let r = m.whnf(top).unwrap();
+        assert_eq!(r, m.st.nat_lit(0));
+        assert!(since(before, Path::Whnf) >= n as u64, "{n}: {}", since(before, Path::Whnf));
+        let before = by_path();
+        assert_eq!(m.whnf(top).unwrap(), r);
+        assert_eq!(since(before, Path::Whnf), 1, "a hit: the cache probe");
+    }
+    let mut m = meta();
+    let literal = m.st.nat_lit(3);
+    let before = by_path();
+    m.whnf(literal).unwrap();
+    assert_eq!(since(before, Path::Whnf), 0, "a literal is in whnf without a step");
+}
+
+/// `fun (x1 : Nat) … (xn : Nat) => x1`, its binders named after `prefix`.
+fn lambdas(m: &mut Meta, n: u32, prefix: &str) -> Expr {
+    let nat = m.st.cnst(m.k.nat, &[]);
+    let mut e = m.st.bvar(n - 1);
+    for i in 0..n {
+        let x = m.n(&format!("{prefix}{i}"));
+        e = m.st.lam(x, BI::Default, nat, e);
+    }
+    e
+}
+
+#[test]
+fn unification_units_grow_with_the_pairs_and_identical_terms_exit_early() {
+    for n in [20, 40] {
+        let mut m = meta();
+        // Equal only once `d1` unfolds to `0`, at the bottom of the spine: a pair at each level on the way down.
+        let unfolds = definition_chain(&mut m, 1);
+        let a = spine(&mut m, n, unfolds);
+        let zero = m.st.nat_lit(0);
+        let b = spine(&mut m, n, zero);
+        let before = by_path();
+        assert!(m.is_def_eq(a, b).unwrap());
+        assert!(since(before, Path::Defeq) >= n as u64, "{n}: {}", since(before, Path::Defeq));
+        let before = by_path();
+        assert!(m.is_def_eq(a, a).unwrap());
+        assert_eq!(since(before, Path::Defeq), 0, "the same term: no pair");
+    }
+}
+
+#[test]
+fn inference_units_grow_with_the_binders_visited() {
+    for n in [20, 40] {
+        let mut m = meta();
+        let e = lambdas(&mut m, n, "x");
+        let before = by_path();
+        m.infer(e).unwrap();
+        assert!(since(before, Path::Infer) >= n as u64, "{n}: {}", since(before, Path::Infer));
+    }
+}
+
+#[test]
+fn discrimination_tree_units_grow_with_the_key_and_count_a_miss() {
+    for n in [20, 40] {
+        let mut m = meta();
+        let x = m.st.nat_lit(1);
+        let e = spine(&mut m, n, x);
+        let path = m.dt_path(e).unwrap();
+        let mut trie = super::discr::Trie::new();
+        trie.insert(&path, 0);
+        trie.prepare_reads();
+        let before = by_path();
+        assert_eq!(m.dt_get_match(&trie, e).unwrap(), vec![0]);
+        assert!(since(before, Path::Discr) >= n as u64, "{n}: {}", since(before, Path::Discr));
+        let other = m.st.nat_lit(2);
+        let before = by_path();
+        assert!(m.dt_get_match(&trie, other).unwrap().is_empty());
+        assert!(since(before, Path::Discr) >= 1, "a miss probes the root");
+    }
+}
+
+/// Classes `C0 … Cn : Prop` and local instances `h0 : C0` and `h(k) : [C(k-1)] → C(k)`: the query `Cn` resolves
+/// through all of them.
+fn instance_chain(m: &mut Meta, n: u32) -> Expr {
+    let prop = m.st.prop();
+    let mut previous = None;
+    for k in 0..=n {
+        let class = m.n(&format!("C{k}"));
+        m.env.push(Const { name: class, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, crate::info::ClassInfo::default());
+        let class_expr = m.st.cnst(class, &[]);
+        let ty = match previous {
+            None => class_expr,
+            Some(p) => m.st.pi(Name::ANON, BI::Inst, p, class_expr),
+        };
+        let h = m.n(&format!("h{k}"));
+        m.push_local(h, ty, None, BI::Inst, false);
+        previous = Some(class_expr);
+    }
+    previous.unwrap()
+}
+
+#[test]
+fn typeclass_units_grow_with_the_instances_the_search_resolves_through() {
+    for n in [10, 20] {
+        let mut m = meta();
+        let goal = instance_chain(&mut m, n);
+        let before = by_path();
+        assert!(m.synth_instance(goal).unwrap().is_some());
+        assert!(since(before, Path::Synth) >= n as u64, "{n}: {}", since(before, Path::Synth));
+    }
+}

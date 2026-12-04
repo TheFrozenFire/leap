@@ -954,6 +954,7 @@ impl Meta {
         let snap = Snap::default();
         self.new_subgoal(&mut s, snap, key, mvar, Waiter::Root)?;
         loop {
+            crate::units::unit(crate::units::Path::Synth);
             // `checkSystem`: the typeclass budget, checked between steps.
             if self.over_synth_budget() {
                 return Err(self.limit_error("typeclass"));
