@@ -997,6 +997,23 @@ theorem Unannotates.trans {un bin : List (Option U32)} {a b c : RawTerm} (h₁ :
 
 #print axioms Unannotates.trans
 
+/-- Stripping gadget annotations leaves a term headed by a constant that is no gadget unchanged. -/
+theorem unannotates_spine_head {un bin : List (Option U32)} {r r' : RawTerm} (h : Unannotates un bin r r')
+    {n : U32} {us : List U32} (hhead : (RawTerm.spine r).1 = .const n us) (hun : some n ∉ un)
+    (hbin : some n ∉ bin) : r' = r := by
+  cases h with
+  | refl => rfl
+  | unary hm _ =>
+    simp [RawTerm.spine] at hhead
+    obtain ⟨rfl, -⟩ := hhead
+    exact absurd hm hun
+  | binary hm _ =>
+    simp [RawTerm.spine] at hhead
+    obtain ⟨rfl, -⟩ := hhead
+    exact absurd hm hbin
+
+#print axioms unannotates_spine_head
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
