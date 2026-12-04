@@ -751,6 +751,40 @@ theorem BindRawDenotes.snoc {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
 
 #print axioms BindRawDenotes.snoc
 
+theorem closeStack_sort (l : U32) : ∀ (cs : List U32) (d : Nat), closeStack (.sort l) cs d = .sort l
+  | [], _ => rfl
+  | _ :: cs, d => closeStack_sort l cs (d + 1)
+
+/-- **A motive's type.** A motive local's type, the Π over a family's index locals and its major premise into
+the elimination sort, reads over a context `Γ` (its locals read through `φC`) as the Π over the index readings
+`Δ_I` and the major premise's reading into the sort. -/
+theorem motive_read {L : LogicalWorld} {K0 : Nat} {φC : U32 → Option (Var K0)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 K0} {qsI : List (U32 × RawTerm)} {clos₁ : List U32}
+    {Δ_I : Metalean.Ctx L.ζ L.ps.length K0 (K0 + clos₁.length)}
+    (hI : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φC List.nil (varTele Γ) qsI clos₁ Δ_I
+      (varTele (Γ ++ Δ_I)))
+    {xM : U32} {rM : RawTerm} {tyM : U32} {Amaj : Expr L.ζ L.ps.length (K0 + clos₁.length)}
+    (hxMφ : φC xM = none) (hxMnot : xM ∉ clos₁) (hMR : RawTermDenotes L.nodes tyM rM)
+    (hMD : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ_I))
+      (extendFreeStack φC clos₁) tyM Amaj)
+    (hMP : ExprProjTeleOK L.E L.B L.nodes tyM Amaj)
+    {elim : U32} {u : Level L.ps.length} (hu : UnivDenotes L.srcLevels L.ps L.hnodup elim u)
+    {aM : U32} (haM : RawTermDenotes L.nodes aM (motiveRaw qsI xM rM elim)) :
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φC aM
+      ((Δ_I ++ (Tele.nil.snoc Amaj)).pi (.sort u)) ∧
+    ExprProjTeleOK L.E L.B L.nodes aM ((Δ_I ++ (Tele.nil.snoc Amaj)).pi (.sort u)) := by
+  have hall := hI.snoc hxMφ hxMnot hMR hMD hMP
+  have h := exprDenotes_bindRaw_stack false hall (fun _ h => by cases h) List.nodup_nil
+    (rb := .sort elim) (b' := .sort u) (fun {eb} heb => by
+      rw [closeStack_sort] at heb
+      cases heb with
+      | sort hc => exact ⟨.sort hc hu, .sort hc⟩)
+    (by rw [motiveRaw, ← bindRaw_append] at haM; exact haM)
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  exact h
+
+#print axioms motive_read
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
