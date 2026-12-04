@@ -14,7 +14,8 @@ open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
-    denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes listToFinFun)
+    denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes listToFinFun
+    publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders recrHeadSpecWithPerm)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -753,5 +754,38 @@ theorem recrBody_eq_bodyC {ζ : Sigs} {ℓ : Nat} {ι : IndSig} (s : Fin ι.nsor
   congr 2
 
 #print axioms recrBody_eq_bodyC
+
+theorem fin_sum_eq_zero {n : Nat} (f : Fin n → Nat) (hn : n = 0) : Fin.sum f = 0 := by
+  subst hn; rfl
+
+theorem ctxRecast_append_ofTypes_zero {ζ : Sigs} {ℓ a m K : Nat} (hK : K = 0) (A : Metalean.Ctx ζ ℓ 0 a)
+    (Bs : Fin K → Expr ζ ℓ a) (h : a = m) (h' : a + K = m) :
+    ctxRecast rfl h' (A ++ Metalean.Ctx.ofTypes Bs) = ctxRecast rfl h A := by
+  subst hK h; rfl
+
+/-- The public recursor telescope of a primary family: the cases' prefix, the family's indices over the parameter
+variables, and the major premise. -/
+theorem publicRecrTele_inl_eq {ζ : Sigs} (E : Env ζ) {ℓ : Nat} {ι : IndSig} (η : Head ζ (.inductive ι))
+    (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) (d : IndBlockDecor E η) :
+    publicRecrTele E η (.inl s) ls l d =
+      (((E.get η).block.params{ls} ++ E.primaryMotiveBinders η ls l ++ E.auxMotiveBinders η ls l ++
+          publicPrimaryCaseBinders E η ls d ++ publicAuxCaseBinders E η ls d) ++
+        Metalean.Ctx.substN (fun v : Var ι.nparams => (Expr.var ⟨v.val, by
+          simp only [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩ : Expr ζ ℓ ι.casesEnd)) (ι.nindices s)
+          (((E.get η).block.indices s){ls})).snoc
+        (majC η s ls ι.casesEnd (by simp only [IndSig.casesEnd, IndSig.motivesEnd]; omega)) := by
+  unfold publicRecrTele
+  dsimp only
+  rw [allIndexTele_inl_eq (E := E) η ls s (by simp only [IndSig.casesEnd, IndSig.motivesEnd]; omega)
+    (fun param => Expr.var (Fin.castLE (by simp only [IndSig.casesEnd, IndSig.motivesEnd]; omega) param))
+    (fun p => rfl)]
+  congr 1
+  simp only [Inductive.sortType, majC]
+  congr 1
+  funext p
+  rw [Expr.wkN_eq_rename]
+  rfl
+
+#print axioms publicRecrTele_inl_eq
 
 end Layered.Check
