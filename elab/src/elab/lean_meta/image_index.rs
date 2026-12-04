@@ -320,9 +320,10 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
             .collect();
         // Scan `ModuleData.entries` in parallel without `MADV_WILLNEED` over full `Section::Entries` payloads:
         // scanning only reads top-level extension names and array pointers, so parallel random-advised faults avoid
-        // pulling >1 GB of untouched extension payloads off disk while preserving I/O concurrency.
-        const CHUNK: usize = 256;
-        const SLICE: usize = 32;
+        // pulling >1 GB of untouched extension payloads off disk while higher I/O queue depth keeps cold scans fast.
+        const CHUNK: usize = 512;
+        const SLICE: usize = 8;
+        const IO_WORKERS: usize = 32;
         let mut chunk_start = prefix_len;
         while chunk_start < images.modules().len() {
             let chunk_end = (chunk_start + CHUNK).min(images.modules().len());
@@ -333,38 +334,63 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
             let im: &Images = &*images;
             let eb = &entry_bounds;
             let ib = &ir_bounds;
-            let results: Vec<Result<(Directory, Directory), lean_rt::region::Error>> =
-                crate::build::par::map(&slices, |range| {
-                    let mut sub_dir = Directory::default();
-                    let scanned = im.scan_entries_range(range.clone())?;
-                    for (name, rows) in &scanned {
-                        let locations = sub_dir.entry(name.clone()).or_default();
-                        for &(i, arrays) in rows {
-                            for (side, array) in arrays.into_iter().enumerate() {
-                                if array.is_null() { continue; }
-                                locations.push(
-                                    Location::from_bounds(i, side == 1, &eb[i].0, eb[i].1.as_ref(), array as usize)
-                                        .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?,
-                                );
-                            }
-                        }
-                    }
-                    let mut sub_ir_dir = Directory::default();
-                    let ir_scanned = im.scan_ir_entries_range(range.clone())?;
-                    for (name, rows) in &ir_scanned {
-                        let locations = sub_ir_dir.entry(name.clone()).or_default();
-                        for &(i, arrays) in rows {
-                            let array = arrays[0];
-                            if array.is_null() { continue; }
-                            locations.push(
-                                Location::from_ir_bounds(i, ib[i].0, ib[i].1, array as usize)
-                                    .ok_or_else(|| lean_rt::region::Error::Format(format!("IR extension {name} outside its compacted image")))?,
-                            );
-                        }
-                    }
-                    Ok((sub_dir, sub_ir_dir))
+            let next_slice = std::sync::atomic::AtomicUsize::new(0);
+            let workers = IO_WORKERS.min(slices.len()).max(1);
+            let mut ordered: Vec<Option<Result<(Directory, Directory), lean_rt::region::Error>>> =
+                (0..slices.len()).map(|_| None).collect();
+            let per_worker: Vec<Vec<(usize, Result<(Directory, Directory), lean_rt::region::Error>)>> =
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = (0..workers)
+                        .map(|_| {
+                            scope.spawn(|| {
+                                let mut out = Vec::new();
+                                loop {
+                                    let idx = next_slice.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    let Some(range) = slices.get(idx) else { break };
+                                    let item = (|| -> Result<(Directory, Directory), lean_rt::region::Error> {
+                                        let mut sub_dir = Directory::default();
+                                        let scanned = im.scan_entries_range(range.clone())?;
+                                        for (name, rows) in &scanned {
+                                            let locations = sub_dir.entry(name.clone()).or_default();
+                                            for &(i, arrays) in rows {
+                                                for (side, array) in arrays.into_iter().enumerate() {
+                                                    if array.is_null() { continue; }
+                                                    locations.push(
+                                                        Location::from_bounds(i, side == 1, &eb[i].0, eb[i].1.as_ref(), array as usize)
+                                                            .ok_or_else(|| lean_rt::region::Error::Format(format!("extension {name} outside its compacted image")))?,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        let mut sub_ir_dir = Directory::default();
+                                        let ir_scanned = im.scan_ir_entries_range(range.clone())?;
+                                        for (name, rows) in &ir_scanned {
+                                            let locations = sub_ir_dir.entry(name.clone()).or_default();
+                                            for &(i, arrays) in rows {
+                                                let array = arrays[0];
+                                                if array.is_null() { continue; }
+                                                locations.push(
+                                                    Location::from_ir_bounds(i, ib[i].0, ib[i].1, array as usize)
+                                                        .ok_or_else(|| lean_rt::region::Error::Format(format!("IR extension {name} outside its compacted image")))?,
+                                                );
+                                            }
+                                        }
+                                        Ok((sub_dir, sub_ir_dir))
+                                    })();
+                                    out.push((idx, item));
+                                }
+                                out
+                            })
+                        })
+                        .collect();
+                    handles.into_iter().map(|h| h.join().expect("image index scan worker")).collect()
                 });
-            for res in results {
+            for batch in per_worker {
+                for (idx, item) in batch {
+                    ordered[idx] = Some(item);
+                }
+            }
+            for res in ordered.into_iter().flatten() {
                 let (sub_dir, sub_ir_dir) = res?;
                 for (name, locs) in sub_dir {
                     directory.entry(name).or_default().extend(locs);
