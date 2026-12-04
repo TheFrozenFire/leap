@@ -597,6 +597,12 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
           ((fqs.map fun q => RawTerm.free q.1).foldl .app
             ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const c.d.name levels.val))))) ∧
       (∃ hs, OpenedRun ck'.en.t.scope.nodes ck'.en.locals hs (w.map Prod.snd)) ∧
+      (∃ hr, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
+      (∃ hb, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) hb
+        (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop
+            params.val.length).foldl .app (.free mq.1))
+          ((fqs.map fun q => RawTerm.free q.1).foldl .app
+            ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const c.d.name levels.val))))) ∧
       (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val) ∧
       ∀ q ∈ minorOpened fqs w zq, ck.en.locals.val.length ≤ q.1.val := by
   unfold inductive.minor_premise at h
@@ -711,7 +717,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
     obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
   refine ⟨G', rbP, fqs, rbF, w, zq, idx.val, ind, mq, h04.trans hq', hm', hgR,
     fun g hg => hstR g (hst1 g hg), hpeel, ⟨hP, hhP.mono hT.xN⟩, hrun.grow hT.xN hT.locals, hfresh, hfp.gadgets_mono hstR, hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS (varOK_args hps1), hw, ?_, hz,
-    by rw [hzq]; simp, by simpa using hhs, ?_, ?_⟩
+    by rw [hzq]; simp, by simpa using hhs, ⟨_, hret.mono hT.xN⟩, ⟨_, hrA.mono hq'.xN⟩, ?_, ?_⟩
   · rw [hrecs]
     simpa [alloc.vec.Vec.new] using hnew
   · rw [minorOpened, List.append_assoc, List.pairwise_append]
@@ -749,6 +755,12 @@ def MinorCert (nodes : verified_arena.Arena expr_ast.Node) (locals : alloc.vec.V
         ((fqs.map fun q => RawTerm.free q.1).foldl .app
           ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const cr.1.d.name levels))))) ∧
     (∃ hs, OpenedRun nodes locals hs (w.map Prod.snd)) ∧
+    (∃ hr, RawTermDenotes (arenaCell nodes) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
+    (∃ hb, RawTermDenotes (arenaCell nodes) hb
+      (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop np).foldl .app
+          (.free mq.1))
+        ((fqs.map fun q => RawTerm.free q.1).foldl .app
+          ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const cr.1.d.name levels))))) ∧
     (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ minorOpened fqs w zq, n0 ≤ q.1.val) ∧
     op = minorOpened fqs w zq
 
@@ -760,9 +772,9 @@ theorem MinorCert.mono {a b : verified_arena.Arena expr_ast.Node} {locals locals
     (h : MinorCert a locals gs n0 np inds levels pqs mqs cr minor args op) (hx : ArenaExtends a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) (hgs : ∀ g, gs = some g → gs' = some g) :
     MinorCert b locals' gs' n0' np inds levels pqs mqs cr minor args op := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP⟩, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, ⟨hs, hhs⟩, h13, h14, h15⟩ := h
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP⟩, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, ⟨hs, hhs⟩, ⟨hr, hhr⟩, ⟨hb, hhb⟩, h13, h14, h15⟩ := h
   exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP.mono hx⟩, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4.gadgets_mono hgs,
-    h5, h6, h7, h8, h8', MinorWalk.gadgets_mono hgs h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, ⟨hs, hhs.grow hx hl⟩, h13, fun q hq => le_trans hn (h14 q hq), h15⟩
+    h5, h6, h7, h8, h8', MinorWalk.gadgets_mono hgs h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, ⟨hs, hhs.grow hx hl⟩, ⟨hr, hhr.mono hx⟩, ⟨hb, hhb.mono hx⟩, h13, fun q hq => le_trans hn (h14 q hq), h15⟩
 
 theorem minorOpened_le_last {fqs : List (U32 × RawTerm)} {w : List (RecRaw × (U32 × RawTerm))} {zq : U32 × RawTerm}
     (h : (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val)) :
@@ -843,7 +855,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     obtain ⟨minors1, hm1v, h⟩ := bind_eq_ok h
     obtain ⟨args1, ha1v, h⟩ := bind_eq_ok h
     obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hm1, hgI1, hst1, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
-      hw, hrecs, hz, hzq, hhs, hord, hfr⟩ := minor_premise_ok hF hmp hinv ho hmeta hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
+      hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr⟩ := minor_premise_ok hF hmp hinv ho hmeta hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
     have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
     obtain ⟨G', newM, newA, hq', hm', hgR, hstR, hms, has, hlMA, opens, hlo, hcerts, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
       ih iter1 ck1 minors1 args1 _ h ms cas ck' rfl G1 Δ hq1.inv hq1.outer hm1 hne1 hgI1 pqs
@@ -859,7 +871,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
       .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (ArenaExtends.refl _) ⟨[], by simp⟩ hl01 fun _ h => h), ?_, ?_,
       zq :: Mq, .cons (hz.grow hq'.xN hq'.locals) hMq, List.Pairwise.cons (fun q hq => ?_) hMqo, fun q hq => ?_⟩
     · exact MinorCert.mono ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS,
-        htk, hw, hrecs, hz, hzq, hhs, hord, hfr, rfl⟩ hq'.xN hq'.locals (le_refl _) hstR
+        htk, hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr, rfl⟩ hq'.xN hq'.locals (le_refl _) hstR
     · rw [List.flatten_cons, List.pairwise_append]
       refine ⟨hord, hopw, fun a ha b hb => ?_⟩
       have h1 := minorOpened_le_last hord a ha
