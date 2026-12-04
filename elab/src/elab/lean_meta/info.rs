@@ -56,7 +56,6 @@ pub struct Fns {
     freeze_tree: u32,
     freeze_lctx_core: u32,
     substitute: u32,
-    pub reset_frontend_linters: u32,
     command_trees: u32,
 }
 
@@ -94,7 +93,6 @@ impl Fns {
             freeze_tree: f("Leap.freezeInfoTree"),
             freeze_lctx_core: f("Leap.freezeLCtxCore"),
             substitute: f("Leap.substituteInfoTrees"),
-            reset_frontend_linters: f("Leap.resetFrontendLinters"),
             command_trees: f("Leap.commandInfoTrees"),
         }
     }

@@ -665,7 +665,7 @@ impl Input {
             self.views.direct_imports.extend_from_slice(imports);
         }
         if self.has_partial_axioms() {
-            self.clear_checking_stores();
+            self.clear_checking_stores_for_mask();
         }
         self.clear_dependencies();
         Ok(())
@@ -676,7 +676,7 @@ impl Input {
     pub(super) fn restore_partial_definitions(&mut self) {
         if self.has_partial_axioms() {
             self.views.restore_partial_definitions(&mut self.env);
-            self.clear_checking_stores();
+            self.clear_checking_stores_for_mask();
         }
     }
     /// The current view's declaration of display name `n`: the visible copy, else `n`.
