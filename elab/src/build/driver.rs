@@ -1302,9 +1302,9 @@ fn find_base_kernel_image(
     let root = super::cache::cache_root(source);
     let suffix = format!("-image-{abi}");
     let mut best: Option<(std::path::PathBuf, usize, Option<std::fs::File>)> = None;
-    let mut consider = |path: std::path::PathBuf, n: usize, lease: Option<std::fs::File>| {
+    let consider = |best: &mut Option<(std::path::PathBuf, usize, Option<std::fs::File>)>, path: std::path::PathBuf, n: usize, lease: Option<std::fs::File>| {
         if n > 0 && n < total && path.is_file() && best.as_ref().is_none_or(|(_, bn, _)| n > *bn) {
-            best = Some((path, n, lease));
+            *best = Some((path, n, lease));
         }
     };
     if let Some(layers) = set.layers {
@@ -1319,14 +1319,14 @@ fn find_base_kernel_image(
                 )),
             );
             if let Some((dir, lease)) = super::cache::try_lease_existing(&root, &layer_key) {
-                consider(dir.join("kernel.image"), layer_len, Some(lease));
+                consider(&mut best, dir.join("kernel.image"), layer_len, Some(lease));
             }
             if layer_len == layers.toolchain
                 && let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN")
             {
                 let tc_dir = std::path::PathBuf::from(tc).join("snapshots").join(&layer_key);
                 if super::cache::snapshot_complete(&tc_dir, &layer_key) {
-                    consider(tc_dir.join("kernel.image"), layer_len, None);
+                    consider(&mut best, tc_dir.join("kernel.image"), layer_len, None);
                 }
             }
         }
@@ -1352,7 +1352,7 @@ fn find_base_kernel_image(
             if let Ok(bytes) = std::fs::read(&sections_path)
                 && bytes.as_slice() == &expected_sections[..byte_len]
             {
-                consider(dir.join("kernel.image"), n, Some(lease));
+                consider(&mut best, dir.join("kernel.image"), n, Some(lease));
             }
         }
     }
