@@ -89,9 +89,37 @@ No separate transport restores private families inside a family-axiom world. Met
 
 If a raw tree is read in a family-axiom world and resolves no family slot and no recursive local, then its reading maps under the instantiation to a reading of the same raw tree through the target table. Induction on the reading: a constant resolves to a predecessor head, on which the instantiation composed with weakening is the identity; a projection carries its hidden subject typing and decoration test, which are witnesses and map along the instantiation; literals and bound variables are unchanged. Coherence of readings then identifies the result with any other reading of the tree in the target. No statement is made about a denoted expression being syntactically independent of the families.
 
-## 5. Per-index judgments
+## 5. Per-index judgments and the collapse of a constructor context
 
-A terminal family application under the binders the walk peeled is typed in a family-axiom world, which is well formed. Its arguments are obtained at their telescope entries by `app_inv` and `const_inv` (MT/Inversion.lean:497, 82), Π-injectivity under `EnvWF` and a well-formed context (`TypeEq.forallE_inj`, `Metalean/Metatheory/Injectivity.lean:24-32`) and `PiApps.teleFin` (`layered/Layered/Check/RigidTele.lean:604-611`, a pure statement ported with `PiApps`), which gives each argument at its entry substituted at the earlier ones. Injectivity is used only in the two family-axiom worlds, never in the extension by `I`. The collapse then yields `IdxWF` in the predecessor for target indices; recursive indices and auxiliary data go through the stage transport.
+### 5.1 Per-index judgments
+
+A terminal family application under the binders the walk peeled is typed in a family-axiom world, which is well formed. Its arguments are obtained at their telescope entries by `app_inv` and `const_inv` (MT/Inversion.lean:497, 82), Π-injectivity under `EnvWF` and a well-formed context (`TypeEq.forallE_inj`, `Metalean/Metatheory/Injectivity.lean:24-32`) and `PiApps.teleFin` (`layered/Layered/Check/RigidTele.lean:604-611`, a pure statement ported with `PiApps`), which gives each argument at its entry substituted at the earlier ones. Injectivity is used only in the two family-axiom worlds, never in the extension by `I`.
+
+### 5.2 Collapse of a constructor context
+
+Fix a constructor of an expanded member, `X := axEnv E₀ A` the expanded world in telescope form (`A j := (params ++ indices j).pi (.sort level)`, reached by instance 1), and `T` the collapse (instance 2). Let `Φ` be the telescope of its written fields as the run opened them, over `params↑ := params.map (famAxPrefix ζ₀ ℓ₀ k)`: `Φ g` is the reading of the type of the `g`-th field's local. For each field the walk and the evidence give one of:
+- an ordinary exit with a clean tree, whose reading is `O g`, and `X[params↑ ++ Φ[0:g]] ⊢ Φ g ≡ O g : .sort (u g)`;
+- a recursive exit with argument telescope `Δ g`, target `t g` and indices `κ g`, with `X[params↑ ++ Φ[0:g]] ⊢ Φ g ≡ (Δ g).pi (F (t g) P (κ g)) : .sort (u g)` and `TeleWF X _ (params↑ ++ Φ[0:g]) (Δ g)`.
+
+Clean means: no family slot is resolved in the tree and no local of an earlier recursive field occurs in it. By section 4 a clean tree read in `X` at `params↑ ++ Φ[0:m]` has a predecessor reading over the parameters and the ordinary fields among the first `m`; write `e°` for it. The positional context is `Γ° m := params ++ (O g)°` over the ordinary `g < m`, in written order.
+
+Define by recursion on `m` the substitution `σ m` from `Γ° m` into `axInstCtx T (params↑ ++ Φ[0:m])`: a parameter goes to itself, an ordinary field to its variable in `Γ° m`, and a recursive field `g` to `(Δ' g).lam PUnit.unit.{level}`, where `Δ' g := (axInstCtx T (Δ g)).subst (σ g)`.
+
+**C1.** `E₀[Γ° m] ⊢ σ m ⊣ axInstCtx T (params↑ ++ Φ[0:m])`.
+
+**C2.** If `X[params↑ ++ Φ[0:m]] ⊢ e₁ ≡ e₂ : t` then `E₀[Γ° m] ⊢ (axInst T e₁).subst (σ m) ≡ (axInst T e₂).subst (σ m) : (axInst T t).subst (σ m)`.
+
+**C3.** If `e` is the reading of a clean tree at `params↑ ++ Φ[0:m]` then `(axInst T e).subst (σ m) = e°`.
+
+*Proof.* C2 at `m` is `axInst_sound` followed by `DefeqR.substitution` (MT/Substitution.lean:187) with C1 at `m`. C3 is section 4 for the head part and, for the variables, the definition of `σ m` on parameters and ordinary fields; a recursive field's variable does not occur. C1 is by induction on `m`; the step adds field `g = m`.
+- Ordinary. The new variable has type `(O g)°` weakened. The required type is `(axInst T (Φ g)).subst (σ g)` weakened. C2 at `g` applied to the evidence conversion, with C3 on its right side, gives `E₀[Γ° g] ⊢ (axInst T (Φ g)).subst (σ g) ≡ (O g)° : .sort (u g)`, and `defeqDF` concludes.
+- Recursive. C2 at `g` applied to the evidence conversion gives `(axInst T (Φ g)).subst (σ g) ≡ (Δ' g).pi (((params ++ indices (t g)).lam PUnit.{level}).wkClosed.apps _) : .sort (u g)`. The body β-reduces to `PUnit.{level}` by `ctx_lam_wkClosed_apps_beta_R` (LF:2364), whose substitution premise is the per-index judgments of 5.1 mapped by C2, and the reduction is carried under `Δ' g` by the Π congruence over a telescope (LF:2888, `typeEqNoRec_pi_congr`, restated for an arbitrary rule set). `TeleWF E₀ _ (Γ° g) (Δ' g)` is the evidence telescope mapped by C2 entry by entry, so `ctx_lam_typed_R` (LF:790) types `(Δ' g).lam PUnit.unit.{level}` at `(Δ' g).pi PUnit.{level}`, and `defeqDF` moves it to the required type. ∎
+
+Consequences, each a positional component of section 7 obtained in the predecessor:
+- for an ordinary field `f`: `E₀[Γ° f] ⊢ (O f)° : .sort (u f)`, from the run's `X[params↑ ++ Φ[0:f]] ⊢ Φ f : .sort (u f)`, the evidence conversion and C2, C3;
+- for a recursive field: `TeleWF E₀ _ (Γ° g) (Δ g)°`, since each domain of `Δ g` is clean (the walk refuses a family occurrence in a domain and a dependence on an earlier recursive field, `kernel/src/inductive.rs:263-267`), and each index `(κ g i)°` at its entry of the target's index telescope, which is a predecessor telescope, from 5.1 and C2, C3 (the indices are clean by `ind_app`, :224-229, and :275);
+- for the result: each target index at its entry of its family's index telescope over `Γ°` of all fields (clean by :224-229 and :1361-1366).
+All of these are then weakened to the full ordinary telescope where the positional component asks it (`Defeq.wkN`, MT/Telescope.lean:246).
 
 ## 6. The evidence
 
