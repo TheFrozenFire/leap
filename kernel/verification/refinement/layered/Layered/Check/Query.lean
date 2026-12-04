@@ -863,50 +863,6 @@ theorem exprDenotes_maxBound {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
       simpa only [RawTerm.maxBound] using ihs hrs
     | _ => simp_all
 
-/-- Substituting free variables for the block of bound variables at `d` leaves no loose bound
-variable at or above `d`. -/
-theorem maxBound_substBlock_free (xs : List U32) :
-    ∀ (rb : RawTerm) (d : Nat), rb.maxBound ≤ d + xs.length →
-      (rb.substBlock (xs.map .free) d).maxBound ≤ d
-  | .bound i, d, h => by
-    simp only [RawTerm.maxBound] at h
-    by_cases hi : i < d
-    · simp [RawTerm.substBlock, hi, RawTerm.maxBound]
-    · have hr : i - d < (xs.map RawTerm.free).length := by simp; omega
-      simp only [RawTerm.substBlock, hi, ↓reduceIte, hr, ↓reduceDIte, List.getElem_map, RawTerm.shift,
-        RawTerm.maxBound]
-      omega
-  | .free _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
-  | .sort _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
-  | .const _ _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
-  | .natLit _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
-  | .strLit _, _, _ => by simp [RawTerm.substBlock, RawTerm.maxBound]
-  | .app f a, d, h => by
-    simp only [RawTerm.maxBound] at h
-    have h1 := maxBound_substBlock_free xs f d (by omega)
-    have h2 := maxBound_substBlock_free xs a d (by omega)
-    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
-  | .lam t b, d, h => by
-    simp only [RawTerm.maxBound] at h
-    have h1 := maxBound_substBlock_free xs t d (by omega)
-    have h2 := maxBound_substBlock_free xs b (d + 1) (by omega)
-    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
-  | .pi t b, d, h => by
-    simp only [RawTerm.maxBound] at h
-    have h1 := maxBound_substBlock_free xs t d (by omega)
-    have h2 := maxBound_substBlock_free xs b (d + 1) (by omega)
-    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
-  | .letE t v b, d, h => by
-    simp only [RawTerm.maxBound] at h
-    have h1 := maxBound_substBlock_free xs t d (by omega)
-    have h2 := maxBound_substBlock_free xs v d (by omega)
-    have h3 := maxBound_substBlock_free xs b (d + 1) (by omega)
-    simp only [RawTerm.substBlock, RawTerm.maxBound]; omega
-  | .proj _ _ s, d, h => by
-    simp only [RawTerm.maxBound] at h
-    have h1 := maxBound_substBlock_free xs s d h
-    simpa only [RawTerm.substBlock, RawTerm.maxBound] using h1
-
 theorem OpenedBinders.length {nodes : Nat → Option expr_ast.Node} :
     ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
       {zs : List (U32 × Option U32)},
