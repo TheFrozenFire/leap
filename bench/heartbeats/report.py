@@ -2,7 +2,7 @@
 """report.py OUT: the nightly's heartbeat report (ideas/heartbeats.md's G2 and G3), a report rather than a gate, from the
 nightly OUT's project shards (OUT/mathlib-NAME, whose cold leap build ran under LEAP_PROFILE_BUILD: build/heartbeats.tsv,
 leap-rows.py's) against stock's rows of the same project (stock-rows.sh's, cached under
-~/code/leap-scratch/hb-stock/NAME/KEY, KEY the stock side's inputs: key()). Run in the nightly's tree, after its shards.
+~/code/leap-scratch/hb-stock/NAME/KEY, KEY stock_key.py's). Run in the nightly's tree, after its shards.
 
 Writes OUT/heartbeats/NAME.tsv per project, the joined rows (module, k, leap's line, stock's line, leap's and stock's
 heartbeats and ends), OUT/heartbeats/report.md, and OUT/heartbeats/pending.txt: the projects whose stock rows for their
@@ -11,16 +11,16 @@ project: the rows where leap counts more than stock and both ended `ok`, by exce
 side has and the other lacks, per module; and the modules whose commands' lines differ between the sides (a parse
 divergence, not joined). G3: the rows whose heartbeats differ between the duper shard (the default lanes) and the
 heartbeat-lanes shard (the same build in one lane)."""
-import hashlib
-import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stock_key import key  # noqa: E402
+
 out = Path(sys.argv[1])
 S = Path.home() / 'code/leap-scratch'
 STOCK = S / 'hb-stock'
-here = Path(__file__).resolve().parent
 TIMEOUTS = ('timeout', 'tc-timeout')
 
 
@@ -29,20 +29,6 @@ def projects():
     rows = [('compstark', 'projects/CompStark'), ('aeneas', 'aeneas-lib/backends/lean'), ('clean', 'projects/Clean')]
     rows += [tuple(l.split()[:2]) for l in Path('bench/gate/nightly-lake.txt').read_text().splitlines() if l.strip()]
     return [(name, ws, Path(f'bench/gate/nightly-{name}.txt')) for name, ws in rows]
-
-
-def key(ws, targets):
-    """The stock rows' inputs: the workspace's commit, manifest and toolchain, the targets, the options and the script."""
-    w = S / ws
-    head = subprocess.run(['git', '-C', str(w), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
-    options = subprocess.run([sys.executable, '-B', str(here / 'options.py'), str(w)], capture_output=True, text=True,
-                             check=True).stdout
-    h = hashlib.sha256()
-    for part in (head, (w / 'lake-manifest.json').read_bytes(), (w / 'lean-toolchain').read_bytes(), targets.read_bytes(),
-                 options, (here / 'stock-heartbeats.lean').read_bytes(), (here / 'stock-rows.sh').read_bytes()):
-        h.update(part if isinstance(part, bytes) else part.encode())
-        h.update(b'\0')
-    return h.hexdigest()[:16]
 
 
 def leap_rows(path):
