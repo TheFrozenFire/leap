@@ -3295,7 +3295,7 @@ private theorem arena_len_mod {α : Type} {a : verified_arena.Arena α} {k : Usi
   simp only [Usize.wrapping_add_val_eq, UScalar.size_UScalarTyUsize, Usize.size,
     alloc.vec.Vec.len_val, alloc.vec.Vec.length, arenaLen]
 
-/-- The returned name count is the physical arena length modulo the machine word size. -/
+/-- The returned name count is the physical arena length modulo `2 ^ Usize.numBits`. -/
 theorem name_count_spec {inp : parse.Input} {k : Usize}
     (h : parse.Input.name_count inp = Result.ok k) :
     k.val = arenaLen inp.env.names % (2 ^ Usize.numBits) := by
@@ -3321,7 +3321,7 @@ theorem get_node_spec {inp : parse.Input} {e : U32} {nd : expr_ast.Node}
   simp only [lift, bind_ok] at h
   exact arena_index_cell hwf h
 
-/-- The node and level counts are the respective physical arena lengths modulo the machine word size. -/
+/-- The node and level counts are the respective physical arena lengths modulo `2 ^ Usize.numBits`. -/
 theorem term_counts_spec {inp : parse.Input} {nn nl : Usize}
     (h : parse.Input.term_counts inp = Result.ok (nn, nl)) :
     nn.val = arenaLen inp.t.scope.nodes % (2 ^ Usize.numBits) ∧
