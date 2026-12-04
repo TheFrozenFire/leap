@@ -1999,28 +1999,26 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
             throw_action(rt, text, &crate::meta::Msg::Text)?
         }
     };
-    let f = super::fun(rt, "Leap.nativeHintSuggestion");
     let mut suggestions = Vec::with_capacity(hint.suggestions.len());
     for suggestion in &hint.suggestions {
-        let replacement = State(match &suggestion.replacement {
-            SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
-            SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
-                super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
-            ]),
-        });
-        let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
-            super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
-        }));
-        let preview = State(suggestion.preview.as_ref().map_or(bx(0), |s| super::env::some(super::syntax::to_lean(&mut rt.host, s))));
-        let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-        let label = State(suggestion.constant_label.map_or(bx(0), |n| super::env::some(super::syntax::lean_name(&mut rt.host, n))));
-        let pre_info = State(suggestion.pre_info.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-        suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, preview.0 as u64, title.0 as u64,
-            label.0 as u64, u64::from(suggestion.without_diff), pre_info.0 as u64])? as O));
+        let h = &mut rt.host;
+        // `TryThis.SuggestionText`: `tsyntax` of a syntax category's term, or `string`.
+        let replacement = match &suggestion.replacement {
+            SuggestionReplacement::Text(text) => Obj::ctor(1, [Obj::string_of(text).erase()], 0),
+            SuggestionReplacement::Syntax(cat, stx) =>
+                Obj::ctor(0, [super::syntax::lean_name_owned(h, *cat).erase(), super::syntax::to_lean_owned(h, stx).erase()], 0),
+        };
+        let span = suggestion.span.as_ref().map_or_else(Obj::none, |r| Obj::some(Obj::pair(Obj::<lean_rt::view::Nat>::small(r.start as usize), Obj::<lean_rt::view::Nat>::small(r.end as usize))));
+        let preview = suggestion.preview.as_ref().map_or_else(Obj::none, |s| Obj::some(super::syntax::to_lean_owned(h, s)));
+        let title = suggestion.title.as_ref().map_or_else(Obj::none, |t| Obj::some(Obj::string_of(t)));
+        let label = suggestion.constant_label.map_or_else(Obj::none, |n| Obj::some(super::syntax::lean_name_owned(h, n)));
+        let pre_info = suggestion.pre_info.as_ref().map_or_else(Obj::none, |t| Obj::some(Obj::string_of(t)));
+        suggestions.push(lean_rt::calls::native_hint_suggestion(rt, replacement, span, preview, title, label,
+            suggestion.without_diff, pre_info)?);
     }
-    let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
-    let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
-        State(native_msg(rt, &hint.text)?.into_raw()), State(lean_rt::prims::array::mk_array(&edits))];
+    let reference = super::syntax::to_lean_owned(&mut rt.host, &hint.reference).erase();
+    let mut args = vec![k, State(reference.into_raw()), State(native_msg(rt, &hint.text)?.into_raw()),
+        State(Obj::array_of(suggestions.into_iter()).into_raw())];
     meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 
@@ -2076,15 +2074,10 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     let f = super::fun(rt, name);
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("MetaM function arity");
-    let nargs = arity - 5;
-    let erased = nargs.checked_sub(fixed.len()).expect("MetaM function arguments");
-    unsafe {
-        let c = alloc_closure(f as usize, arity as u16, nargs as u16);
-        for (i, o) in std::iter::repeat_n(bx(0), erased).chain(fixed.drain(..).map(super::env::State::into_object)).enumerate() {
-            *closure_args(c).add(i) = o;
-        }
-        Ok(super::env::State(c))
-    }
+    // The function's arguments before its five `MetaM` ones: its erased ones, then those `fixed` gives.
+    let erased = (arity - 5).checked_sub(fixed.len()).expect("MetaM function arguments");
+    let args = std::iter::repeat_with(|| Obj::scalar(0)).take(erased).chain(fixed.drain(..).map(super::env::State::into_obj)).collect();
+    Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
 }
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
