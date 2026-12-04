@@ -198,3 +198,78 @@ In each stack induction keep the pending post-visit entry underneath its childre
 Apply `reader_row_fields` on each reference. Split its local and sparse cases before looking up the operand. At a generated directory member the parent index is smaller, so the member induction gives its physical parent; the display-prefix comparison then determines its suffix. At a compound term, the earlier-child hypotheses justify each union of needs and the structural reading of the constructed node. The payload loop inserts in forward order after successful parsing of the whole block. On the rechecking path use the resulting environment fields rather than a hypothetical direct insertion. At end-of-input take `end` and the actual final literal check.
 
 For `writer_at_return`, invert the public success through root/owner preflight, block-vector move and inner close. Instantiate the encoder lemma at the input returned from that close. The packed-table construction uses that input's arena extents and its committed displays. Substitute those field equations in the actual registry insertion. The outer close preserves its new row by the journal lemma. This fills the five witness fields of the writer plus its record value. For `receiver_at_return`, start at the successful hash comparison and manifest return, apply opening, and compose the five reader invariants above. The resulting directory and installed delta fix the local placement, and previous installations give each dependency lookup. Close the inner mark, form packed tables and close the publication mark as for the writer. Both proofs are physical inductions. Dependency byte binding enters only when two installation records in different histories are compared for semantic replay.
+
+### Successful bind telescopes and their projections
+
+Here `⇓` retains *all* mutable outputs of its call. A semantically irrelevant deterministic intermediate, such as a newly allocated registry string, is bound once where used. The return's input is fixed by the event. Views and argument slices in these telescopes are at the corresponding bind. Use the wrapper's actual hasher for `hash`. The two records below are dependent tuples of the values introduced on their right and proofs of the listed equations; they can be projected even when the item sequence is empty.
+
+~~~text
+WriterBinds(p,w,blocks) =
+  Σ imp taken empty u1 rows addresses packed registry,
+    inputAt(w).ensure_publishes() ⇓ () ∧ owns(inputAt(w),w.token.module) ∧
+    w.module.toolchain = w.token.toolchain ∧
+    artifact_commit_imports(inputAt(w),w.module) ⇓ imp ∧
+    take(inputAt(w).views.installed_blocks) ⇓ (taken,empty) ∧
+    projectBlocks(taken) = blocks ∧
+    commit_artifact_checkpoint(inputAt(w)[installed_blocks := empty],w.token.module) ⇓ ((),u1) ∧
+    encode(u1,w.module,w.tag,imp,taken,hasher) ⇓ (w.section,rows,addresses) ∧
+    InstalledRows.from_owned(u1,rows,addresses) ⇓ packed ∧
+    insertInstalled(u1.views.artifacts,w.module.index,
+      (w.module.name,w.section.hash,w.module.toolchain,w.tag,imp.direct,packed)) ⇓ registry ∧
+    commit_artifact_checkpoint(u1[artifacts := registry],w.token.publication) ⇓ ((),w.post)
+
+ReaderBinds(p,a) =
+  Σ imp r0 pair u1 rows addresses u2 u3 packed registry,
+    hash(a.argBytes) = a.expected ∧ resolve_imports(a.module,inputAt(a)) ⇓ imp ∧
+    manifest.read(start(a.argBytes),a.module,imp.modules) ⇓ (a.returnedTag,r0) ∧
+    open_module_artifact(inputAt(a),a.module,imp) ⇓ (pair,u1) ∧
+    ReplayBinds(u1,r0,a.module,a.returnedTag,rows,addresses,u2) ∧
+    commit_artifact_checkpoint(u2,pair.module) ⇓ ((),u3) ∧
+    InstalledRows.from_owned(u3,rows,addresses) ⇓ packed ∧
+    insertInstalled(u3.views.artifacts,a.module.index,
+      (a.module.name,a.expected,a.module.toolchain,a.returnedTag,imp.direct,packed)) ⇓ registry ∧
+    commit_artifact_checkpoint(u3[artifacts := registry],pair.publication) ⇓ ((),a.post)
+
+ReplayBinds(u1,r0,m,tag,out,addresses,u2) =
+  Σ refs deps r1 r2 r3 r4 r5 v2 v3 v4 v5 tables dirRows dir needs lits,
+    manifest.read_references(r0,u1,m) ⇓ (refs,r1) ∧ deps = map installedRows refs ∧
+    read_tables(u1,r1,deps,emptyRows) ⇓ (v2,r2,tables) ∧
+    read_directory(v2,r2,deps,tables,tag) ⇓ (dir,v3,r3,dirRows) ∧
+    read_terms(v3,r3,deps,dirRows,dir.blocks,dir.arities) ⇓ ((needs,lits),v4,r4,out) ∧
+    read_blocks(v4,r4,deps,out,dir,needs) ⇓ ((),v5,r5) ∧
+    r5.end() ⇓ () ∧ terminalLiteralCheck(v5,lits) ⇓ () ∧ u2 = v5 ∧ addresses = dir.addresses
+~~~
+
+`terminalLiteralCheck` executes the string support check if the aggregate string flag is set, otherwise the Nat support check if the Nat flag is set, otherwise returns success. The test only borrows its input. `insertInstalled` abbreviates constructing the native-name string, record and map insertion at the named index. In the actual outer framing carry its successful name and map results, and compare the final registry by lookup.
+
+~~~text
+WriterFields(wb,r) =
+  r.manifest = manifestFrom(wb.module,wb.tag,wb.imports,wb.encoder.imported) ∧
+  Forall₂(nameFieldAt wb) r.names wb.rows.names ∧
+  Forall₂(levelFieldAndParamBitAt wb) r.levels (zip wb.rows.levels wb.rows.level_parameters) ∧
+  Forall₂(termFieldAt wb) r.terms wb.rows.terms ∧
+  Forall₂(directoryBlockAt wb) r.directory wb.blocks ∧
+  Forall₂(payloadAtCommittedKey wb) r.payload (flatten wb.blocks) ∧
+  memberAddresses(r) = wb.addresses
+
+InstalledTablesAt(u,m,rows,as) =
+  ∃ ent, lookup(u.views.artifacts,m) = some ent ∧
+    (∀ t i, ent.rows.get(t,i) = boundedArenaLookup(u,rows,t,i)) ∧
+    (∀ i, ent.rows.level(i) = boundedLevelPair(u,rows,i)) ∧
+    (∀ i, ent.rows.address(i) = as[i]?) ∧
+    declDisplayWords(ent.rows) = map (committed_display_name u) rows.declarations
+
+ReplayDirectoryAt(rb,r,bs) =
+  map groupAndSize bs = map groupAndSize r.directory ∧
+  Forall₂(directoryMemberAt rb) (flattenMembers bs) (indexedMembers r.directory)
+InstalledDeltaAt(rb,bs) =
+  ∀ key, underlyingLookup(rb.post,key) =
+    (installedByKey bs key).orElse (fun _ => underlyingLookup(rb.pre,key))
+PhysicalSectionPlacement(a,rb,bs) =
+  dom(φ rb) = localDeclAddresses(rb.directory) ∪ installedClosureDeclAddresses(a) ∧
+  (∀ localAddress, φ rb localAddress = occurrenceAtReservedMember(bs,localAddress)) ∧
+  (∀ dependencyAddress, φ rb dependencyAddress = registryOccurrence(rb.pre,dependencyAddress)) ∧
+  InjOnSome(φ rb) ∧ OperandSquares(rb)
+~~~
+
+`wb.encoder` refers to the final main encoder inside its `encode` witness; `rb.directory` is the directory inside its `ReplayBinds` witness. Refine both telescopes by retaining the witness of the corresponding loop induction at that bind. `boundedArenaLookup` uses each table's exact bound and the packed ID checks at construction. On these successful paths the source IDs are valid. The local payload predicates compare individual kind tags, universe arguments, retained identities and ordered references by the two encoder modes' maps. `directoryMemberAt` uses flattened declaration index, unflattened block/member, actual reserved key, display, parent and supplied address. `OperandSquares` is the equality of each successful source qualified lookup followed by its receiver handle with the same wire row resolved against the actual installed tables, for structural names, declaration references, levels and terms separately. Self-reference squares use the correct table prefix. These equalities imply none of the logical typing or positive verdicts for an outside leaf.
