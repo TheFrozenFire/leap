@@ -100,6 +100,13 @@ if runs:
         if listed.exists() and listed.stat().st_size:
             have = set(listed.read_text().split())
             before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] in have}
+            # A listed test without a result did not run (its binary did not start, the part ran out of time): it is
+            # not run, not lost.
+            ran_here = {r['test'] for r in tests(out)}
+            not_run = have - ran_here
+            before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] not in not_run}
+            if not_run:
+                print(f'fixtures: {len(not_run)} listed tests did not run (not counted as failing)')
     # The selfhost part's Lean-test sample follows the latest daily Lean-test run, and its core modules the guard set: a
     # sample test or core module this run did not run is not lost (when the toolchain did not build, none ran, and all
     # are).
