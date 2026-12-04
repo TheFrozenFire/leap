@@ -7,7 +7,7 @@ count, set or read heartbeats, and charge instructions to a thread's totals:
 
   charge        an engine step's charge (`self.charge(N)`, `charge_recomputed(e)`)
   add           `add_heartbeats(N)`, the runtime's counter raised by N
-  beats         `beats += N` in the runtime's allocator (a heartbeat per small allocation)
+  beats         `beats += N` in the runtime (a heartbeat per object of a counted kind)
   native        the inline allocation's heartbeat in emitted native code (a fingerprint of its emitter's lines)
   set           `set_heartbeats(N)`
   read          `heartbeats()`
