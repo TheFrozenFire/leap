@@ -2251,6 +2251,11 @@ impl Workspace {
                 let more = if modules.len() > 1 { format!(", {} more", modules.len() - 1) } else { String::new() };
                 log_line(cfg, &format!("  {}× {reason} ({}{more})", modules.len(), modules[0]));
             }
+            if let Some(rest) = refused.get(5..).filter(|rest| !rest.is_empty()) {
+                let files: usize = rest.iter().map(|(_, modules)| modules.len()).sum();
+                let (reasons, noun) = (rest.len(), if files == 1 { "file" } else { "files" });
+                log_line(cfg, &format!("  … and {reasons} more reason{} ({files} {noun})", if reasons == 1 { "" } else { "s" }));
+            }
         }
         if failed.is_empty() && link_exes {
             for target in &plan.targets {
