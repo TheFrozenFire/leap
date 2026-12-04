@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ab.sh P ROUNDS BASE_TREE: P's full build in 8 lanes, BASE_TREE's measured binary against this checkout's, alternating;
+# ab.sh P ROUNDS BASE_TREE: P's full build in 8 lanes, BASE_TREE's measured binary against this checkout's, alternating
+# (each round's first side swapping from round to round);
 # a line per build: wall, peak Pss (peak.py), modules built and compatible, span (span.py).
 set -euo pipefail
 p=$1 rounds=$2 base=$3
@@ -35,4 +36,8 @@ PY
 first=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
 LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$tree/elab/lean-meta/.lake/build/lib/lean" LEAP_BUILD_LANES=1 \
   "$tree/elab/target/measure/leap-elab" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$work/warm" "$first" > /dev/null 2>&1
-for _ in $(seq "$rounds"); do run base "$base"; run candidate "$tree"; done
+# The two sides swap order each round (base first in odd rounds, candidate first in even ones), so that a drift over the
+# run (the VM's neighbours, its caches) falls on both alike.
+for r in $(seq "$rounds"); do
+  if [ $((r % 2)) = 1 ]; then run base "$base"; run candidate "$tree"; else run candidate "$tree"; run base "$base"; fi
+done
