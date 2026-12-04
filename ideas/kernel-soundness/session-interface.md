@@ -667,7 +667,7 @@ def StringSchema (h : Cut H) (c : Cells H) : Prop :=
         SchemaListType index c sList b3 p 2)
 ```
 
-`StringSchema` is `World.StringTypeSchema` (`layered/Layered/Nbe/Judgments.lean:110-170`) without its literal-node conjunct, with the physical rows at the ten known slots replaced by the cut's safe rows at the ten names, `W.node` by `c.node`, and each condition on an evaluated level (`W.level l = some …`) by the reading of the level cell and its value under every valuation. The refinement derives it from the physical predicate at a check by `Ready` (`known`, `spellName`, `footIn`, `rowAt`, `levelEval`). The theory's `string_canon` (theory paper, section 6) consumes it.
+`StringSchema` is `World.StringTypeSchema` (`layered/Layered/Nbe/Judgments.lean:110-170`) without its literal-node conjunct, with the physical rows at the ten known slots replaced by the cut's safe rows at the ten names, `W.node` by `c.node`, and each condition on an evaluated level (`W.level l = some …`) by the reading of the level cell and its value under every valuation. The refinement transfers the named rows and slots with `Ready.known`, `spellName`, `footIn` and `rowAt`. For each sort or constant-level argument it constructs the parameter-scoped universe derivation from the raw cells established by `matches_schema_ok` (Layered/Check/StringSchema.lean:446–477) and evaluates that derivation under the quantified valuation. An evaluated-level equation alone does not provide a parameter-scoped derivation. The theory's `string_canon` (theory paper, section 6) consumes it.
 
 ## Literal checking at the refinement boundary
 
