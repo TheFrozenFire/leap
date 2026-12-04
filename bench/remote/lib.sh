@@ -504,7 +504,7 @@ IDLE_STOP=$R/idle-stop.txt
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
-# running, a 5-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
+# running, a 1-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
 # stopped one in minutes, which costs less than the idle time between leases: the pool's VMs leased 55 to 87% of their
 # hours, and the CI's shards took no longer cold), 30 on the others, whose workers also work on them over ssh; and
 # after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID)

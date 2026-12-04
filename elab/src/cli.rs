@@ -152,6 +152,17 @@ driver's configured arguments followed by ARG...",
     );
 }
 
+fn print_lake_update_help() {
+    println!(
+        "\
+Usage: lake update [OPTIONS] [PACKAGE...]
+
+Update the root package's dependencies (all, or the PACKAGEs and what they require) as Lake does: resolve them, fetch
+them, write lake-manifest.json and run the packages' post-update hooks. When Mathlib is among them, get leap's cache of
+the dependencies instead of the stock .olean files Mathlib's hook gets."
+    );
+}
+
 fn print_lean_help() {
     println!(
         "\
@@ -597,6 +608,13 @@ impl CliOptions {
     }
 }
 
+/// A copy of `from` at `to`, writable by its owner whatever `from`'s mode (Lake rewrites a configuration's trace in
+/// place, and stock's builds leave theirs read-only): whether it was made.
+fn copy_writable(from: &Path, to: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::copy(from, to).is_ok() && std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o644)).is_ok()
+}
+
 fn has_lakefile(dir: &Path) -> bool {
     dir.join("lakefile.lean").is_file() || dir.join("lakefile.toml").is_file()
 }
@@ -823,7 +841,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
     let cmd = args[i].as_str();
     i += 1;
 
-    if as_lake && !matches!(cmd, "build" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "clean" | "env" | "help") {
+    if as_lake && !matches!(cmd, "build" | "update" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "clean" | "env" | "help") {
         // Matches vscode-lean4's `lake.ts` SubCommandNotFound check.
         eprintln!("error: unknown command '{cmd}'");
         return 1;
@@ -862,6 +880,31 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let failed = ws.build_with_exes(&plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
+        }
+        // Lake's `lake update`; `leap update` updates leap.
+        "update" if as_lake => {
+            let (packages, rest) = match opts.parse_all(args, &mut i) {
+                Ok(parsed) => parsed,
+                Err(e) => fail_usage(&e),
+            };
+            if opts.wants_help {
+                print_lake_update_help();
+                return 0;
+            }
+            if !rest.is_empty() {
+                fail(&format!("unexpected arguments: {}", rest.join(" ")));
+            }
+            let ws = workspace_at(&opts.workspace_dir().0);
+            let code = ws.update(&packages, BuildCfg::new(LogStream::Build, &opts));
+            if code != 0 { return code; }
+            // Mathlib's post-update hook gets stock's .olean files (`lake exe cache get`), which leap does not read: the
+            // update runs without it (`MATHLIB_NO_CACHE_ON_UPDATE`), and leap gets its own cache of the dependencies, as
+            // `lake exe cache get` does here. Dependencies the leap cache has no build of are built from source by the
+            // first `leap build`, which `cache_get` says: the update has succeeded either way.
+            if ws.has_package("mathlib") && std::env::var("MATHLIB_NO_CACHE_ON_UPDATE").as_deref() != Ok("1") {
+                ws.cache_get(BuildCfg::new(LogStream::Build, &opts));
+            }
+            0
         }
         "update" | "self-update" => run_self_update(&args[i..], &opts),
         "exe" | "exec" => {
@@ -2083,10 +2126,7 @@ impl Workspace {
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
-        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
-            log_progress(cfg, "Preparing workspace resolver (one-time)...");
-        }
-        let resolver = resolver(&self.base, &[]);
+        let resolver = self.prepared_resolver(cfg);
         // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
@@ -2109,8 +2149,11 @@ impl Workspace {
         args.extend(targets.iter().cloned());
         // A run that changed the workspace (Lake cloned or updated a dependency) is not cached: the run after it, which
         // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
+        let githash = resolver_githash(&resolver);
+        self.seed_lake_configs(&githash);
         for again in [false, true] {
             let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+            if code == 0 { self.store_lake_configs(&githash); }
             if code != 0 {
                 let text = String::from_utf8_lossy(&output);
                 if text.contains("unknown target `") {
@@ -2726,6 +2769,111 @@ impl Workspace {
             }
         }
         Got::Missing
+    }
+
+    /// The workspace's packages configured by a `lakefile.lean`, by the name Lake's configuration trace gives each (the
+    /// root's `[anonymous]`, a dependency's its manifest name), with the file: the root's, and the manifest's packages'
+    /// in its packages directory (or, of a path dependency, at its directory).
+    fn lean_configs(&self) -> Vec<(String, PathBuf)> {
+        let mut configs = vec![(String::from("[anonymous]"), self.dir.join("lakefile.lean"))];
+        let manifest = std::fs::read_to_string(self.dir.join("lake-manifest.json")).ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).unwrap_or_default();
+        let packages = self.dir.join(manifest["packagesDir"].as_str().unwrap_or(".lake/packages"));
+        for p in manifest["packages"].as_array().into_iter().flatten() {
+            let (Some(name), Some(config)) = (p["name"].as_str(), p["configFile"].as_str()) else { continue };
+            let dir = match p["dir"].as_str() { Some(dir) => self.dir.join(dir), None => packages.join(name) };
+            configs.push((name.to_string(), dir.join(config)));
+        }
+        configs.retain(|(_, file)| file.extension().is_some_and(|e| e == "lean") && file.is_file());
+        configs
+    }
+
+    /// Where the user cache keeps leap's elaborated configuration of the package `name` whose `lakefile.lean` is `file`
+    /// ([`Workspace::store_lake_configs`]), by the two.
+    fn lake_config_entry(name: &str, file: &Path) -> Option<PathBuf> {
+        let bytes = std::fs::read(file).ok()?;
+        let key = blake3::Hasher::new().update(name.as_bytes()).update(&[0]).update(&bytes).finalize();
+        Some(crate::elab::lean_meta::cache_dir().join("lake-config").join(&key.to_hex()[..32]))
+    }
+
+    /// The configuration trace in the file `file` as Lake writes it: its package index, name and Lean githash.
+    fn lake_config_trace(file: &Path) -> Option<(u64, String, String)> {
+        let trace: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        Some((trace["idx"].as_u64()?, trace["name"].as_str()?.to_string(), trace["leanHash"].as_str()?.to_string()))
+    }
+
+    /// Leap's elaborations of the workspace's `lakefile.lean`s, made by the resolver (`.lake/config/IDX`, their traces'
+    /// githash `githash`), kept in the user cache for any workspace with the same package and file
+    /// ([`Workspace::seed_lake_configs`]). Elaborating one takes the resolver seconds.
+    fn store_lake_configs(&self, githash: &str) {
+        let configs = self.lean_configs();
+        let Ok(dirs) = std::fs::read_dir(self.dir.join(".lake/config")) else { return };
+        for dir in dirs.flatten().map(|d| d.path()) {
+            let (olean, trace) = (dir.join("lakefile.olean"), dir.join("lakefile.olean.trace"));
+            let Some((_, name, hash)) = Self::lake_config_trace(&trace) else { continue };
+            if hash != githash || !olean.is_file() { continue; }
+            let Some(entry) = configs.iter().find(|(n, _)| *n == name).and_then(|(n, file)| Self::lake_config_entry(n, file)) else { continue };
+            if std::fs::read(entry.join("lakefile.olean.trace")).ok() == std::fs::read(&trace).ok() { continue; }
+            // Written beside its place and renamed into it, so that an entry exists only whole.
+            let staging = entry.with_extension(format!("tmp{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&staging);
+            let written = std::fs::create_dir_all(&staging).is_ok()
+                && copy_writable(&olean, &staging.join("lakefile.olean")) && copy_writable(&trace, &staging.join("lakefile.olean.trace"));
+            let _ = std::fs::remove_dir_all(&entry);
+            if !(written && std::fs::rename(&staging, &entry).is_ok()) { let _ = std::fs::remove_dir_all(&staging); }
+        }
+    }
+
+    /// The user cache's elaborations of the workspace's `lakefile.lean`s ([`Workspace::store_lake_configs`]) put where
+    /// Lake looks for them (`.lake/config/IDX`, IDX the package index of the entry's trace), unless that place has one
+    /// of leap's already (its trace's githash `githash`). Lake takes one only when its trace is the one Lake expects of
+    /// the package (index, name, Lean githash, file hash, options) and elaborates the file otherwise, as it does
+    /// without one. Copies, not links: Lake rewrites a trace in place.
+    fn seed_lake_configs(&self, githash: &str) {
+        for (name, file) in self.lean_configs() {
+            let Some(entry) = Self::lake_config_entry(&name, &file) else { continue };
+            let Some((idx, _, _)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
+            let dir = self.dir.join(".lake/config").join(idx.to_string());
+            if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
+            if std::fs::create_dir_all(&dir).is_err() { continue; }
+            for f in ["lakefile.olean", "lakefile.olean.trace"] {
+                let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
+                if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The workspace resolver's program set ([`resolver`]), saying so when it is prepared for the first time.
+    fn prepared_resolver(&self, cfg: BuildCfg) -> PathBuf {
+        if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+            log_progress(cfg, "Preparing workspace resolver (one-time)...");
+        }
+        resolver(&self.base, &[])
+    }
+
+    /// `lake update PACKAGE…` (all of the root's dependencies when `packages` is empty), run by Lake in the resolver
+    /// (LakeOptions' `update`) without Mathlib's post-update hook (`MATHLIB_NO_CACHE_ON_UPDATE`): the exit status, Lake's
+    /// output printed once it has run.
+    fn update(&self, packages: &[String], cfg: BuildCfg) -> i32 {
+        log_progress(cfg, "Updating the workspace's dependencies...");
+        let leap = std::env::current_exe().expect("this executable");
+        let (sysroot, search) = self.prepare_lake_sysroot(&leap);
+        let args: Vec<String> = ["update".to_string(), sysroot.display().to_string()].into_iter().chain(packages.iter().cloned()).collect();
+        let (code, _, output) = run_main(&self.prepared_resolver(cfg), "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("MATHLIB_NO_CACHE_ON_UPDATE", "1".into())]);
+        clear_any_transient();
+        std::io::Write::write_all(&mut std::io::stderr(), format_resolver_output(&output).as_bytes()).expect("print Lake's output");
+        code
+    }
+
+    /// Whether the workspace's manifest has a package named `name`.
+    fn has_package(&self, name: &str) -> bool {
+        let manifest = std::fs::read_to_string(self.dir.join("lake-manifest.json")).ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        manifest.is_some_and(|m| m["packages"].as_array().is_some_and(|ps| ps.iter().any(|p| p["name"] == name)))
     }
 
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
