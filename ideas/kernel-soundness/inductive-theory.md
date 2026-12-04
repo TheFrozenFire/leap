@@ -456,6 +456,17 @@ def EliminationEv := onlyProp = false →
 
 It is the negation of `eliminates_only_into_prop` (`kernel/src/inductive.rs`, the function before `recursor_declarations`: not positive, and then more than one member, more than one constructor, or one constructor with an unfixed data field). In 7.2, `Fixed c g` gives `(targetIndices i).isVar` at the positional variable of `g`: the index tree is the field's local, its reading is the field's variable, `g` is ordinary because a returned index is independent of the recursive fields, and `σ` sends an ordinary field's variable to its positional variable.
 
-## 13. Still to be written
+## 13. Lemmas restated under the views, and what the plan depends on
 
-- The four reading lemmas cited in S1 restated under the views (their layered statements are over arena functions and `RawTerm`; the pure copies are over `Cells H` and `BlockRaw H`).
+The layered lemmas this plan cites about readings are stated over arena functions and `RawTerm`. As in the session theory (its table of restated lemmas), each is restated over `H`, `Cells H` and `BlockRaw H` and proved by the same induction, the only edits being the view constructors in pattern matches:
+
+| Lemma | Source | Used in |
+| --- | --- | --- |
+| `exprDenotes_rename` | `layered/Layered/Check/SuppliedRecs.lean:127-141` | S1, level copy |
+| `exprDenotes_peel` | `layered/Layered/Check/RecursorBridge.lean:358` | S1, literal Π prefix; section 12, `ty_shape` |
+| `exprDenotes_substOne_raw_aux` | IB:6291 (private there) | S1, `openPis` |
+| `exprDenotes_bindRaw_closed` | IB:4816 | S1, closing the block parameters |
+| `exprDenotes_rawTerm_eq` | IB:410 | S1, one reading per raw tree |
+| `exprDenotes_unique_defeq_gen` | `layered/Layered/Nbe/Sound/SpinesAndCheckRules.lean:241-452` | S2, sections 8, 9, 11 at `.all`; template of L8 |
+
+The plan depends on the inductive interface for: the Lean definitions of `ReplaceBody`, `SpecializeMember` and `GenerateViews`, to which S1, S2 and G1 to G4 refer by name; the top-level evidence structure that collects section 12's structures with the syntactic fields; and the properties of the chosen readings listed in section 12. It takes the discovery relation with its level function and occurrence guards, the oriented-rule clause with its IH witnesses, and the positional variant in the form the signed statement fixes them.
