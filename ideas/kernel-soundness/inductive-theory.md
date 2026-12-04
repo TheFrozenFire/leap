@@ -361,12 +361,12 @@ structure EntryEv (fe : FormerEv E₀ ℓ₀ k) (a : Fin r) where
   us : Fin J.nlevels → Level ℓ₀
   d : Fin J.nparams → Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np
   d_typed : ∀ q, X₀[fe.params↑] ⊢ d q :
-    ((E₀.get η).block.paramType us (fun q' => (d q').unmap) q)↑
+    (X₀.get (η.map (famAxPrefix ζ₀ ℓ₀ p))).block.paramType us d q
   nidx_eq : J.nindices sort = fe.nidx (natAdd p a)
   level_eq : (E₀.get η).block.level{us} = fe.level
 ```
 
-Here `↑` maps a predecessor expression into the family-axiom world along its prefix, and `paramType` is taken in `X₀` at the mapped block; the interface states `d_typed` in that form, which is what `check_occurrences` establishes after 5.1.
+Here `↑` maps a predecessor expression or telescope into the family-axiom world along its prefix. `paramType` is taken in `X₀` at the container's mapped head, whose block is the predecessor's block mapped (`axEnvAux_get_base`); `d_typed` is what `check_occurrences` establishes after the inversion of 5.1.
 
 ```lean
 /-- The exit of one written field in the prefix context `Γ`. -/
