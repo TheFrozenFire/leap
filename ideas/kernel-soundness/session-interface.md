@@ -370,7 +370,7 @@ structure CatOK (h : Cut H) (W : TWorld) : Prop where
   roles : ∀ (sig : Sig) (η : Head W.ζ sig), RolesBound W sig η
 ```
 
-`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling: `StringSchema` in section 3 and the theory paper's `string_canon` replace it. `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
+`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling and has no replacement: it is deleted from `WorldAgreesC` (theory paper, section 6). `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
 
 ## 2. Evidence supplied to each settlement arm
 
@@ -609,65 +609,6 @@ def RealizesT (fullInd : Bool) (D : TDiagram H) : (h : Cut H) → D.inDom h → 
 `quotKind` maps the three member kinds of `Metalean.Export.QuotKind` to `.mk`, `.lift`, `.ind`. `StepBlock` is the pure inductive arm, written out by the inductive milestone; this milestone uses it only through `BlockArm`. `Le`, `extend`, `extend_le`, `extend_self` on `TDiagram` are those of `src/LeapRefinement/Session/Diagram.lean:20-63`.
 
 `QueryView H` has the fields of the signed query observation: `kind : QueryKind`, `params : List H`, `arg1 : H`, `arg2 : Option H`, `n : Nat`, `result` (an expression slot or a flag), `before after : Cells H`. `QueryPostT index h W obs` is the body of the signed `QueryPost` (E/Statement.lean:215-262) under exactly these substitutions: `BPre := W.pub index h obs.before`, `BPost := W.pub index h obs.after`, `preArenas.nodes`, `preArenas.levels` become `obs.before.node`, `obs.before.level` and the `postArenas` ones `obs.after.node`, `obs.after.level`; `SafeScopedExpr`, `PeelTeleDenotes`, `ReturnedDomainsMatch`, `peelWrittenBinders`, `peelWrittenPis`, `peelWrittenLams` are their pure counterparts under the views (E/Statement.lean:69-212).
-
-```lean
-/-- The safe row of a safe record named `nm`, if the cut has one. -/
-noncomputable def Cut.safeRow (h : Cut H) (nm : Lean.Name) : Option (PlacedRow H) :=
-  (h.rows index).find? fun r => r.name == nm && r.safeRecord
-
-/-- A parameterless row whose type cell is `Sort 1`. -/
-def SchemaTypeOne (c : Cells H) (r : RowView H) : Prop :=
-  r.params = [] ∧ ∃ l (u : Level 0), c.node (index r.ty) = some (.sort l) ∧
-    UnivDenotes c.level [] .nil l u ∧ ∀ ν, u.eval ν = 1
-
-/-- The cell at `e` is `Sort (p + 1)` for the one universe parameter `p`. -/
-def SchemaDomain (c : Cells H) (e p : H) : Prop :=
-  ∃ l (u : Level 1), c.node (index e) = some (.sort l) ∧
-    UnivDenotes c.level [p] (List.nodup_singleton p) l u ∧ ∀ ν, u.eval ν = ν 0 + 1
-
-/-- The cell at `e` is `List.{p} (bound i)` for the slot `list` naming `List`. -/
-def SchemaListType (c : Cells H) (list e p : H) (i : Nat) : Prop :=
-  ∃ f a l (u : Level 1), c.node (index e) = some (.app f a) ∧ c.node (index f) = some (.const list [l]) ∧
-    UnivDenotes c.level [p] (List.nodup_singleton p) l u ∧ (∀ ν, u.eval ν = ν 0) ∧
-    c.node (index a) = some (.bound i)
-
-/-- The ten rows the string literal expansion uses are safe rows of the cut with the canonical signatures, read in `c`. -/
-def StringSchema (h : Cut H) (c : Cells H) : Prop :=
-  ∃ rStr rOfList rChar rOfNat rList rNil rCons rNat rZero rSucc : PlacedRow H,
-    h.safeRow index `String = some rStr ∧ h.safeRow index `String.ofList = some rOfList ∧
-    h.safeRow index `Char = some rChar ∧ h.safeRow index `Char.ofNat = some rOfNat ∧
-    h.safeRow index `List = some rList ∧ h.safeRow index `List.nil = some rNil ∧
-    h.safeRow index `List.cons = some rCons ∧ h.safeRow index `Nat = some rNat ∧
-    h.safeRow index `Nat.zero = some rZero ∧ h.safeRow index `Nat.succ = some rSucc ∧
-    ∃ sStr sChar sList sNat : H,
-      decodeName index c sStr = some `String ∧ decodeName index c sChar = some `Char ∧
-      decodeName index c sList = some `List ∧ decodeName index c sNat = some `Nat ∧
-      -- 1, 3: `String : Type`, `Char : Type`
-      SchemaTypeOne index c rStr.row ∧ SchemaTypeOne index c rChar.row ∧
-      -- 2: `String.ofList : List.{0} Char → String`
-      (rOfList.row.params = [] ∧ ∃ a b f ch l (u : Level 0),
-        c.node (index rOfList.row.ty) = some (.pi a b) ∧ c.node (index a) = some (.app f ch) ∧
-        c.node (index f) = some (.const sList [l]) ∧ UnivDenotes c.level [] .nil l u ∧ (∀ ν, u.eval ν = 0) ∧
-        c.node (index ch) = some (.const sChar []) ∧ c.node (index b) = some (.const sStr [])) ∧
-      -- 4: `Char.ofNat : Nat → Char`
-      (rOfNat.row.params = [] ∧ ∃ a b,
-        c.node (index rOfNat.row.ty) = some (.pi a b) ∧
-        c.node (index a) = some (.const sNat []) ∧ c.node (index b) = some (.const sChar [])) ∧
-      -- 5: `List.{p} : Type p → Type p`
-      (∃ p a b, rList.row.params = [p] ∧ c.node (index rList.row.ty) = some (.pi a b) ∧
-        SchemaDomain index c a p ∧ SchemaDomain index c b p) ∧
-      -- 6: `List.nil.{p} : (α : Type p) → List.{p} α`
-      (∃ p a b, rNil.row.params = [p] ∧ c.node (index rNil.row.ty) = some (.pi a b) ∧
-        SchemaDomain index c a p ∧ SchemaListType index c sList b p 0) ∧
-      -- 7: `List.cons.{p} : (α : Type p) → α → List.{p} α → List.{p} α`
-      (∃ p a1 b1 a2 b2 a3 b3, rCons.row.params = [p] ∧
-        c.node (index rCons.row.ty) = some (.pi a1 b1) ∧ SchemaDomain index c a1 p ∧
-        c.node (index b1) = some (.pi a2 b2) ∧ c.node (index a2) = some (.bound 0) ∧
-        c.node (index b2) = some (.pi a3 b3) ∧ SchemaListType index c sList a3 p 1 ∧
-        SchemaListType index c sList b3 p 2)
-```
-
-`StringSchema` is `World.StringTypeSchema` (`layered/Layered/Nbe/Judgments.lean:110-170`) without its literal-node conjunct, with the physical rows at the ten known slots replaced by the cut's safe rows at the ten names, `W.node` by `c.node`, and each condition on an evaluated level (`W.level l = some …`) by the reading of the level cell and its value under every valuation. The refinement transfers the named rows and slots with `Ready.known`, `spellName`, `footIn` and `rowAt`. For each sort or constant-level argument it constructs the parameter-scoped universe derivation from the raw cells established by `matches_schema_ok` (Layered/Check/StringSchema.lean:446–477) and evaluates that derivation under the quantified valuation. An evaluated-level equation alone does not provide a parameter-scoped derivation. The theory's `string_canon` (theory paper, section 6) consumes it.
 
 ## Literal checking at the refinement boundary
 

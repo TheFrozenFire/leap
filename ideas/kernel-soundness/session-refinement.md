@@ -466,7 +466,6 @@ theorem agrees_of_ready {h : Cut U32} {W : TWorld} (hwf : CutWF index h) (hE : E
     {a : CapturedArenas} {Wp : Layered.Nbe.World} {g : GenContextC} {K : U32 → Prop}
     (hR : Ready h a Wp g K)
     (hNat : NativeAt h W hE a Wp)          -- the extraction milestone's native clause
-    (hStr : StringAt h W hE a Wp)          -- the conditional string clause, section "Strings"
     (ps : List U32) (hnd : ps.Nodup) (u p : Bool) :
     WorldAgreesC Wp g K (Lc W hE h a ps hnd u p)
 ```
@@ -484,11 +483,11 @@ theorem agrees_of_ready {h : Cut U32} {W : TWorld} (hwf : CutWF index h) (hE : E
 - `knownMatch`: `hR.known`.
 - `nodesAgree`, `nodesAgreeInv`, `srcLevelsAgree`, `levelsAgree`: `hR.nodeEq`, `hR.srcLevel`, `hR.levelEval`.
 - `ctorCoordKind`: (a) gives the row `r` with `r.occ = occ`; `hS.ctorKind` gives `r.row.kind = .ctor …`; `viewRow d = r.row.toInfo` gives `d.kind = .Constructor …`.
-- `reservedBuiltins`, first four clauses (MO:890-905): each hypothesis `g.resolve sp = some n`, `Wp.decl n = some d`, `d.Safe` gives `B.support sp = some occ` by the safe case of `spellingsAgree` just proved; the matching clause of `hS.reserved c` is the conclusion verbatim. Fifth clause: `hStr`.
+- `reservedBuiltins`, its four clauses (MO:890-905): each hypothesis `g.resolve sp = some n`, `Wp.decl n = some d`, `d.Safe` gives `B.support sp = some occ` by the safe case of `spellingsAgree` just proved; the matching clause of `hS.reserved c` is the conclusion verbatim. The clause about `String.ofList` is deleted (theory plan, section 6).
 - `nativeSound`: `hNat`.
 - `propProjMotiveOK`: `PropProjMotiveOKStable.to_propProjMotiveOK` (`layered/Layered/Check/FootprintRestrict.lean:429`) from `hS.propProj`.
 
-No field uses anything about `Wp` beyond `hR`, `hNat`, `hStr`. In particular no field needs the physical world to contain only rows of the cut: later rows are unreachable from `K` and unresolved by `B`.
+No field uses anything about `Wp` beyond `hR` and `hNat`. In particular no field needs the physical world to contain only rows of the cut: later rows are unreachable from `K` and unresolved by `B`.
 
 ### What each check supplies
 
