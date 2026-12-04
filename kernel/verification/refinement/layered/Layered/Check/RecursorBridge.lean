@@ -1178,6 +1178,30 @@ theorem ih_read {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : Bindi
 
 #print axioms ih_read
 
+/-- **A Π over opened locals.** A term binding locals over a body reads, over `Γ` (its free locals read through
+`φC`), as the locals' telescope `Δ` over the body's reading, given the locals' binder list and the body read with the
+locals free. -/
+theorem bindRaw_read {L : LogicalWorld} {K0 : Nat} {φC : U32 → Option (Var K0)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 K0} {xs : List (U32 × RawTerm)} {clos' : List U32}
+    {Δ : Metalean.Ctx L.ζ L.ps.length K0 (K0 + clos'.length)}
+    (hbind : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φC List.nil (varTele Γ) xs clos' Δ
+      (varTele (Γ ++ Δ)))
+    (hfr : ∀ x ∈ clos', φC x = none) (hnd : clos'.Nodup)
+    {hb : U32} {body : RawTerm} {b' : Expr L.ζ L.ps.length (K0 + clos'.length)}
+    (hbR : RawTermDenotes L.nodes hb body)
+    (hbD : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) (extendFreeStack φC clos')
+      hb b')
+    (hbP : ExprProjTeleOK L.E L.B L.nodes hb b')
+    {a : U32} (ha : RawTermDenotes L.nodes a (bindRaw false xs body)) :
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φC a (Δ.pi b') ∧
+    ExprProjTeleOK L.E L.B L.nodes a (Δ.pi b') := by
+  have h := exprDenotes_bindRaw_stack false hbind (fun _ h => by cases h) List.nodup_nil
+    (rb := body) (b' := b') (fun heb => exprDenotes_closeStack hfr hnd hbD hbP hbR heb) ha
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  exact h
+
+#print axioms bindRaw_read
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
