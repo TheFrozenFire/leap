@@ -150,3 +150,9 @@ Leap.PendingOut as PendingOut
 Lean.Elab.Term.TacticMVarKind as TacticMVarKind
 Lean.Elab.PartialFixpoint.EqnInfo as PartialFixpointEqnInfo
 Lean.Elab.PartialFixpointType
+Lean.KeyedDeclsAttribute
+Lean.KeyedDeclsAttribute.AttributeEntry as KeyedAttributeEntry
+Lean.KeyedDeclsAttribute.OLeanEntry as KeyedOLeanEntry
+Lean.SMap
+Lean.ScopedEnvExtension
+Lean.PersistentEnvExtension

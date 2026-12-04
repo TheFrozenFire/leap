@@ -1141,32 +1141,17 @@ fn records_of(module: &str, from: usize) -> im::Vector<std::rc::Rc<Logged>> {
 /// its `[builtin_init]` initializers put in its `tableRef`, an `SMap` (a `Std.HashMap` stage, then a
 /// `PersistentHashMap`) from syntax kind to a list of `AttributeEntry { key, declName; value }`: the syntax kind and
 /// the declaration.
-fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(NameKey, u32)> {
-    let Some(f) = rt.find_str(attr) else { return Vec::new() };
-    let Ok(a) = rt.call(f, &[]) else { return Vec::new() };
+fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: Obj<lean_rt::views::KeyedDeclsAttribute<Any>>) -> Vec<(NameKey, u32)> {
+    let table = attr.borrow().table_ref().get_owned();
+    let table = table.borrow();
+    let mut kvs = simp::hashmap_entries(table.field1());
+    phm::phm_all(table.field2(), &mut kvs);
     let mut out = Vec::new();
-    unsafe {
-        let table = env::State::reference_value(ctor_get(a as O, 1));
-        let mut kvs = Vec::new();
-        // `Std.HashMap` (its `Raw`: size, buckets of `AssocList`s, `cons k v tail` with tag 1).
-        let bs = ctor_get(ctor_get(table.0, 0), 1);
-        for i in 0..array_size(bs) {
-            let mut c = array_get(bs, i);
-            while !is_scalar(c) {
-                kvs.push((ctor_get(c, 0), ctor_get(c, 1)));
-                c = ctor_get(c, 2);
-            }
-        }
-        let mut entries = Vec::new();
-        phm::phm_all::<Any, Any>(Ref::from_raw(ctor_get(table.0, 1)).cast(), &mut entries);
-        kvs.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
-        for (k, mut l) in kvs {
-            let key = NameKey(k);
-            while !is_scalar(l) {
-                let decl = ctor_get(ctor_get(ctor_get(l, 0), 0), 1);
-                out.push((key, rt.fun_id(decl)));
-                l = ctor_get(l, 1);
-            }
+    for (k, l) in kvs {
+        // The table's names are the attribute's, which its `[builtin_init]` keeps for the run.
+        let key = NameKey(k.raw());
+        for e in l.iter() {
+            out.push((key, rt.fun_id(e.to_o_lean_entry().decl_name().raw())));
         }
     }
     out
@@ -1880,18 +1865,18 @@ impl<C: Core> Meta<C> {
         }
         log_meta("resolve_and_inits");
         if file_build() {
-            let f = fun(&mut rt, "Lean.Elab.macroAttribute");
-            let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
-            // KeyedDeclsAttribute.ext.ext.toEnvExtension.
-            rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
+            let attr = lean_rt::calls::macro_attribute(&mut rt).expect("the macro attribute");
+            rt.host.macro_extension = Some(env::State(attr.borrow().ext().ext().to_env_extension().to_owned().into_raw()));
         }
         let f = fun(&mut rt, "Leap.doElemBuiltinTable");
         let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
         rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
             .expect("builtin do elaborators")));
-        for (attr, table) in [("Lean.Elab.macroAttribute", Table::Macros), ("Lean.Elab.Tactic.tacticElabAttribute", Table::Tactics),
-            ("Lean.Elab.Command.commandElabAttribute", Table::Commands), ("Lean.Elab.Term.termElabAttribute", Table::Terms)]
-        {
+        let attrs: [(fn(&mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean_rt::views::KeyedDeclsAttribute<Any>>>, Table); 4] = [
+            (lean_rt::calls::macro_attribute, Table::Macros), (lean_rt::calls::tactic_elab_attribute, Table::Tactics),
+            (lean_rt::calls::command_elab_attribute, Table::Commands), (lean_rt::calls::term_elab_attribute, Table::Terms)];
+        for (attr, table) in attrs {
+            let attr = attr(&mut rt).expect("a builtin elaborator attribute");
             let es = builtin_entries(&mut rt, attr);
             let t = match table {
                 Table::Macros => &mut rt.host.macros,

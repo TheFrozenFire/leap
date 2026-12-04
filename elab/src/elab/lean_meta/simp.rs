@@ -260,7 +260,7 @@ fn tree_keys<'a, K, V>(t: Ref<'a, lean::TreeImpl<K, V>>, out: &mut Vec<Ref<'a, K
 }
 
 /// The entries of a `Std.HashMap`.
-fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> Vec<(Ref<'a, K>, Ref<'a, V>)> {
+pub(super) fn hashmap_entries<'a, K, V>(m: Ref<'a, lean::HashMapRaw<K, V>>) -> Vec<(Ref<'a, K>, Ref<'a, V>)> {
     let mut v = Vec::new();
     for mut l in m.buckets().iter() {
         while let lean::AssocListView::Cons(x) = l.view() {
