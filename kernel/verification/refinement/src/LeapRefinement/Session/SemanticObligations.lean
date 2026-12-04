@@ -62,13 +62,6 @@ def StepFacts (p : RustPrefix) (ev : CallEvent) : Prop :=
 
 /-! ### Which call owes what -/
 
-/-- The input a call operates on, if any. -/
-def Call.input? : Call → Option InputId
-  | .newInput _ => none
-  | .strName i _ _ | .numName i _ _ | .level i _ | .node i _ | .declare i _ | .flush i
-  | .checkpoint i | .commitCp i _ | .rollbackCp i _ | .whnfUnder i _ _ _ | .inferUnder i _ _ _
-  | .defEqUnder i _ _ _ _ => some i
-
 /-- A new input. -/
 def IsNewInput (_p : RustPrefix) (ev : CallEvent) : Prop :=
   ∃ th, ev.call = .newInput th
@@ -120,6 +113,18 @@ def IsRefusalUnchanged (_p : RustPrefix) (ev : CallEvent) : Prop :=
     ¬ OwnsActiveCheckpoint pre iid tid) ∨
   (∃ iid tid pre e post obs, ev = ⟨.rollbackCp iid tid, pre, .Err e, post, obs⟩)
 
+/-- An inspection. -/
+def IsInspection (_p : RustPrefix) (ev : CallEvent) : Prop :=
+  ∃ i op, ev.call = .inspect i op
+
+/-- A view naming call. -/
+def IsViewNaming (_p : RustPrefix) (ev : CallEvent) : Prop :=
+  ∃ i op, ev.call = .viewOp i op
+
+/-- A checking-memory call. -/
+def IsMemory (_p : RustPrefix) (ev : CallEvent) : Prop :=
+  (∃ i, ev.call = .releaseMem i) ∨ ∃ i, ev.call = .takeRelease i
+
 /-- A successful `rollback`. -/
 def IsRollbackOk (_p : RustPrefix) (ev : CallEvent) : Prop :=
   ∃ iid tid pre post obs, ev = ⟨.rollbackCp iid tid, pre, .Ok (), post, obs⟩
@@ -132,13 +137,20 @@ noncomputable def seedDiagram : Diagram where
   closed h hh := by obtain ⟨i, rfl⟩ := hh; trivial
   world _ _ := freshWorld
 
+/-- What the composition knows about the diagram at a boundary of prefix `p`: it realizes every
+cut it has, and holds every live settled cut and frame of the journal. -/
+def DiagramOK (fullInd : Bool) (p : RustPrefix) (D : Diagram) : Prop :=
+  (∀ h (hh : D.inDom h), CutOKCore fullInd D h hh) ∧
+  ∀ iid ij, (journal p).inputs iid = some ij → D.inDom ij.H ∧ ∀ fr ∈ ij.frames, D.inDom fr.cut
+
 /-! ### Field shapes -/
 
 /-- A call of kind `P` that settles no queue preserves the coupling with the diagram unchanged. -/
-def CouplingStep (b : BuildIdentity) (A : Call → Prop) (C : RustPrefix → Diagram → Prop)
-    (P : RustPrefix → CallEvent → Prop) : Prop :=
+def CouplingStep (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop)
+    (C : RustPrefix → Diagram → Prop) (P : RustPrefix → CallEvent → Prop) : Prop :=
   ∀ (p : RustPrefix) (ev : CallEvent) (D : Diagram),
-    Reachable b A (p ++ [ev]) → StepFacts p ev → P p ev → C p D → C (p ++ [ev]) D
+    Reachable b A (p ++ [ev]) → StepFacts p ev → DiagramOK fullInd p D → P p ev → C p D →
+      C (p ++ [ev]) D
 
 /-- One queued submission of kind `k` settles: from the cursor before it, a world at the cut
 after it realizes that cut, and the cursor advances over the extended diagram. -/
@@ -148,7 +160,8 @@ def SettleStep (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop)
   ∀ (p : RustPrefix) (ev : CallEvent) (iid : InputId) (ij : InputJournal)
     (pre rest : List SubmittedRecord) (q : SubmittedRecord) (D : Diagram)
     (hh : D.inDom (ij.H.appendSubmitted pre)),
-    Reachable b A (p ++ [ev]) → StepFacts p ev → (journal p).inputs iid = some ij →
+    Reachable b A (p ++ [ev]) → StepFacts p ev → DiagramOK fullInd p D →
+    (journal p).inputs iid = some ij →
     ij.Q = pre ++ q :: rest → SettlesQueue iid ev → recordKind q = k → M p ev iid pre D →
     ∃ W, CutOKCore fullInd (D.extend (.snoc (ij.H.appendSubmitted pre) q) W hh)
         (.snoc (ij.H.appendSubmitted pre) q) (D.extend_self _ _ _) ∧
@@ -156,15 +169,15 @@ def SettleStep (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop)
 
 /-- A successful query of kind `kind` meets its postcondition in the world of its settled cut,
 given the coupling after the call. -/
-def QueryStep (b : BuildIdentity) (A : Call → Prop) (C : RustPrefix → Diagram → Prop)
-    (kind : QueryKind) : Prop :=
+def QueryStep (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop)
+    (C : RustPrefix → Diagram → Prop) (kind : QueryKind) : Prop :=
   ∀ (p : RustPrefix) (ev : CallEvent) (iid : InputId) (ij : InputJournal) (params : List U32)
     (a1 : U32) (a2 : Option U32) (n : Usize) (res : QueryResultVal) (pa qa : CapturedArenas)
     (D : Diagram) (hh : D.inDom (ij.H.appendSubmitted ij.Q)),
     Reachable b A (p ++ [ev]) → StepFacts p ev → (journal p).inputs iid = some ij →
     Obs.queryObs p.length iid (ij.H.appendSubmitted ij.Q) kind params a1 a2 n res pa qa ∈
       (advance (journal p) ev).2 →
-    C (p ++ [ev]) D →
+    DiagramOK fullInd (p ++ [ev]) D → C (p ++ [ev]) D →
     QueryPost (D.world _ hh) iid p.length kind params a1 a2 n res pa qa
 
 /-- Open semantic obligations over a producer-chosen coupling `C` and settlement cursor `M`. -/
@@ -173,21 +186,24 @@ structure SemanticObligations (fullInd : Bool) (b : BuildIdentity) (A : Call →
     (M : RustPrefix → CallEvent → InputId → List SubmittedRecord → Diagram → Prop) : Prop where
   /-- The empty session is coupled to the seed diagram. -/
   init : C ([] : RustPrefix) seedDiagram
-  newInput : CouplingStep b A C IsNewInput
-  builder : CouplingStep b A C IsBuilder
-  declareOkFresh : CouplingStep b A C IsDeclareOkFresh
-  declareOkDuplicate : CouplingStep b A C IsDeclareOkDuplicate
-  declareErr : CouplingStep b A C IsDeclareErr
-  flushErr : CouplingStep b A C IsFlushErr
-  refusalPoisoned : CouplingStep b A C IsRefusalPoisoned
-  refusalUnchanged : CouplingStep b A C IsRefusalUnchanged
+  newInput : CouplingStep fullInd b A C IsNewInput
+  builder : CouplingStep fullInd b A C IsBuilder
+  declareOkFresh : CouplingStep fullInd b A C IsDeclareOkFresh
+  declareOkDuplicate : CouplingStep fullInd b A C IsDeclareOkDuplicate
+  declareErr : CouplingStep fullInd b A C IsDeclareErr
+  flushErr : CouplingStep fullInd b A C IsFlushErr
+  refusalPoisoned : CouplingStep fullInd b A C IsRefusalPoisoned
+  refusalUnchanged : CouplingStep fullInd b A C IsRefusalUnchanged
   /-- A successful rollback re-couples the input to its saved frame's world. -/
-  rollbackOk : CouplingStep b A C IsRollbackOk
+  rollbackOk : CouplingStep fullInd b A C IsRollbackOk
+  inspection : CouplingStep fullInd b A C IsInspection
+  viewNaming : CouplingStep fullInd b A C IsViewNaming
+  memory : CouplingStep fullInd b A C IsMemory
   /-- A call whose opening flush settles input `iid`'s queue opens the cursor before its first
   submission. -/
   openSettle : ∀ (p : RustPrefix) (ev : CallEvent) (iid : InputId) (ij : InputJournal) (D : Diagram),
-    Reachable b A (p ++ [ev]) → StepFacts p ev → (journal p).inputs iid = some ij →
-    SettlesQueue iid ev → C p D → M p ev iid List.nil D
+    Reachable b A (p ++ [ev]) → StepFacts p ev → DiagramOK fullInd p D →
+    (journal p).inputs iid = some ij → SettlesQueue iid ev → C p D → M p ev iid List.nil D
   settleConstant : SettleStep fullInd b A M .constant
   settleQuotient : SettleStep fullInd b A M .quotient
   settleInductive : SettleStep fullInd b A M .inductive
@@ -195,11 +211,11 @@ structure SemanticObligations (fullInd : Bool) (b : BuildIdentity) (A : Call →
   settleFlagged : SettleStep fullInd b A M .flagged
   /-- The cursor past the whole queue gives the coupling after the call. -/
   closeSettle : ∀ (p : RustPrefix) (ev : CallEvent) (iid : InputId) (ij : InputJournal) (D : Diagram),
-    Reachable b A (p ++ [ev]) → StepFacts p ev → (journal p).inputs iid = some ij →
-    SettlesQueue iid ev → M p ev iid ij.Q D → C (p ++ [ev]) D
-  queryWhnf : QueryStep b A C .whnf
-  queryInfer : QueryStep b A C .infer
-  queryDefEq : QueryStep b A C .defEq
+    Reachable b A (p ++ [ev]) → StepFacts p ev → DiagramOK fullInd p D →
+    (journal p).inputs iid = some ij → SettlesQueue iid ev → M p ev iid ij.Q D → C (p ++ [ev]) D
+  queryWhnf : QueryStep fullInd b A C .whnf
+  queryInfer : QueryStep fullInd b A C .infer
+  queryDefEq : QueryStep fullInd b A C .defEq
 
 theorem SemanticObligations.settle {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop}
     {C : RustPrefix → Diagram → Prop}
@@ -215,7 +231,7 @@ theorem SemanticObligations.settle {fullInd : Bool} {b : BuildIdentity} {A : Cal
 theorem SemanticObligations.query {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop}
     {C : RustPrefix → Diagram → Prop}
     {M : RustPrefix → CallEvent → InputId → List SubmittedRecord → Diagram → Prop}
-    (obl : SemanticObligations fullInd b A C M) (kind : QueryKind) : QueryStep b A C kind := by
+    (obl : SemanticObligations fullInd b A C M) (kind : QueryKind) : QueryStep fullInd b A C kind := by
   cases kind
   · exact obl.queryWhnf
   · exact obl.queryInfer
@@ -241,6 +257,10 @@ theorem StepGraph.input_live {st : HostState} {ev : CallEvent} {iid : InputId}
   · obtain ⟨-, inp, -, -, h, -⟩ := h; exact ⟨inp, h⟩
   · obtain ⟨-, inp, -, -, h, -⟩ := h; exact ⟨inp, h⟩
   · obtain ⟨-, inp, -, -, h, -⟩ := h; exact ⟨inp, h⟩
+  · obtain ⟨-, inp, h, -⟩ := h; exact ⟨inp, h⟩
+  · obtain ⟨-, inp, -, h, -⟩ := h; exact ⟨inp, h⟩
+  · obtain ⟨-, inp, -, h, -⟩ := h; exact ⟨inp, h⟩
+  · obtain ⟨-, inp, -, h, -⟩ := h; exact ⟨inp, h⟩
 
 /-- The input of a returned call has a journal entry before it. -/
 theorem journal_entry_of_step {p : RustPrefix} {ev : CallEvent} {iid : InputId}
@@ -257,14 +277,13 @@ theorem journal_entry_of_step {p : RustPrefix} {ev : CallEvent} {iid : InputId}
   · cases hij
   · exact ⟨ij, hij⟩
 
-/-- A call that settles no queue of a live input falls under exactly the coupling step of its
-kind. -/
+/-- A call that settles no queue of a live input falls under one of the coupling-step kinds. -/
 theorem nonSettling_kind {p : RustPrefix} {ev : CallEvent} (hI : SessionInv p)
     (h : StepGraph (endState p) ev)
     (hn : ¬ ∃ iid ij, SettlesQueue iid ev ∧ (journal p).inputs iid = some ij) :
     IsNewInput p ev ∨ IsBuilder p ev ∨ IsDeclareOkFresh p ev ∨ IsDeclareOkDuplicate p ev ∨
       IsDeclareErr p ev ∨ IsFlushErr p ev ∨ IsRefusalPoisoned p ev ∨ IsRefusalUnchanged p ev ∨
-      IsRollbackOk p ev := by
+      IsRollbackOk p ev ∨ IsInspection p ev ∨ IsViewNaming p ev ∨ IsMemory p ev := by
   have settles : ∀ {iid}, ev.call.input? = some iid → SettlesQueue iid ev → False := by
     intro iid hi hq
     obtain ⟨ij, hij⟩ := journal_entry_of_step hI h hi
@@ -287,46 +306,50 @@ theorem nonSettling_kind {p : RustPrefix} {ev : CallEvent} (hI : SessionInv p)
     | Err e => exact .inr (.inr (.inr (.inr (.inl ⟨i, d, pre, e, post, obs, rfl⟩))))
   | flush i =>
     cases ret with
-    | Ok u => cases u; exact (settles (iid := i) rfl rfl).elim
+    | Ok u => cases u; exact (settles (iid := i) rfl ⟨rfl, trivial⟩).elim
     | Err e => exact .inr (.inr (.inr (.inr (.inr (.inl ⟨i, pre, e, post, obs, rfl⟩)))))
   | checkpoint i =>
     cases ret with
-    | Ok t => exact (settles (iid := i) rfl rfl).elim
+    | Ok t => exact (settles (iid := i) rfl ⟨rfl, trivial⟩).elim
     | Err e =>
       by_cases hd : ∃ inp, post.inputs i = some inp ∧ drained inp
       · exact (settles (iid := i) rfl ⟨rfl, hd⟩).elim
       · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (.inl ⟨i, pre, e, post, obs, rfl, hd⟩)))))))
   | commitCp i t =>
     cases ret with
-    | Ok u => cases u; exact (settles (iid := i) rfl rfl).elim
+    | Ok u => cases u; exact (settles (iid := i) rfl ⟨rfl, trivial⟩).elim
     | Err e =>
       by_cases ho : OwnsActiveCheckpoint pre i t
       · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (.inr (.inl ⟨i, t, pre, e, post, obs, rfl, ho⟩))))))))
       · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (.inl ⟨i, t, pre, e, post, obs, rfl, ho⟩))))))))
   | rollbackCp i t =>
     cases ret with
-    | Ok u => cases u; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨i, t, pre, post, obs, rfl⟩)))))))
+    | Ok u => cases u; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, t, pre, post, obs, rfl⟩))))))))
     | Err e => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (.inr ⟨i, t, pre, e, post, obs, rfl⟩))))))))
   | whnfUnder i ps x n =>
     cases ret with
-    | Ok r => exact (settles (iid := i) rfl rfl).elim
+    | Ok r => exact (settles (iid := i) rfl ⟨rfl, trivial⟩).elim
     | Err e =>
       by_cases hd : ∃ inp, post.inputs i = some inp ∧ drained inp
       · exact (settles (iid := i) rfl ⟨rfl, hd⟩).elim
       · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (.inr (.inr (.inl ⟨i, ps, x, n, pre, e, post, obs, rfl, hd⟩)))))))))
   | inferUnder i ps x n =>
     cases ret with
-    | Ok r => exact (settles (iid := i) rfl rfl).elim
+    | Ok r => exact (settles (iid := i) rfl ⟨rfl, trivial⟩).elim
     | Err e =>
       by_cases hd : ∃ inp, post.inputs i = some inp ∧ drained inp
       · exact (settles (iid := i) rfl ⟨rfl, hd⟩).elim
       · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (.inr (.inr (.inr (.inl ⟨i, ps, x, n, pre, e, post, obs, rfl, hd⟩))))))))))
   | defEqUnder i ps x y n =>
     cases ret with
-    | Ok r => exact (settles (iid := i) rfl rfl).elim
+    | Ok r => exact (settles (iid := i) rfl ⟨rfl, trivial⟩).elim
     | Err e =>
       by_cases hd : ∃ inp, post.inputs i = some inp ∧ drained inp
       · exact (settles (iid := i) rfl ⟨rfl, hd⟩).elim
       · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (.inr (.inr (.inr (.inr ⟨i, ps, x, y, n, pre, e, post, obs, rfl, hd⟩))))))))))
+  | inspect i op => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, op, rfl⟩)))))))))
+  | viewOp i op => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, op, rfl⟩))))))))))
+  | releaseMem i => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, rfl⟩)))))))))))
+  | takeRelease i => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨i, rfl⟩)))))))))))
 
 end Leap.EndStatement

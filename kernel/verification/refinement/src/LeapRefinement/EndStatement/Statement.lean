@@ -262,6 +262,66 @@ def QueryPost (W : World) (epoch eventIdx : Nat)
         | .defEq, .flag false => True
         | _, _ => False
 
+/-! ### Physical equations of the M4 inspections and view naming (§1.3) -/
+
+/-- Physical lookup of key `n` in a `U32`-keyed storage map through the extracted lookup. -/
+noncomputable def lookupU32Key {V : Type} (m : Kernel.storage.Map U32 V) (n : U32) :
+    Result (Option V) :=
+  Kernel.storage.Map.get
+    Kernel.U32.Insts.CoreHashHash
+    core.cmp.EqU32
+    Kernel.U32.Insts.Leap_kernelStorageStableHash
+    Kernel.U32.Insts.CoreHashHash
+    core.cmp.EqU32
+    Kernel.U32.Insts.Leap_kernelStorageStableHash
+    (Kernel.core.borrow.Borrow.Blanket U32)
+    m n
+
+/-- The current view routes display name `n` to `c`: its view-local copy, else `n` itself. -/
+def RoutesTo (inp : Kernel.parse.Input) (n c : U32) : Prop :=
+  lookupU32Key inp.views.«local» n = Result.ok (some c) ∨
+  (lookupU32Key inp.views.«local» n = Result.ok none ∧ c = n)
+
+/-- `n` is neither a recorded nor a minted copy in `inp`'s views. -/
+def NotCopy (inp : Kernel.parse.Input) (n : U32) : Prop :=
+  lookupU32Key inp.views.copy_of n = Result.ok none ∧ lookupU32Key inp.views.minted n = Result.ok none
+
+/-- `r` is the display name of `n` (`parse/views.rs:826-848`): a copy's original, also inside the
+names derived from a copy, read in the views of `inp` with the names keyed by `keys` after the
+call. -/
+inductive DisplayOf (inp : Kernel.parse.Input) (keys : Nat → Option Kernel.env.NameKey) :
+    U32 → U32 → Prop where
+  | copy {n d} : lookupU32Key inp.views.copy_of n = Result.ok (some d) → DisplayOf inp keys n d
+  | minted {n d} : lookupU32Key inp.views.copy_of n = Result.ok none →
+      lookupU32Key inp.views.minted n = Result.ok (some d) → DisplayOf inp keys n d
+  | root {n} : NotCopy inp n → keys n.val = some .Root → DisplayOf inp keys n n
+  | strSame {n p s} : NotCopy inp n → keys n.val = some (.Str p s) → DisplayOf inp keys p p →
+      DisplayOf inp keys n n
+  | strNew {n p s p' r} : NotCopy inp n → keys n.val = some (.Str p s) → DisplayOf inp keys p p' →
+      p' ≠ p → keys r.val = some (.Str p' s) → DisplayOf inp keys n r
+  | numSame {n p k} : NotCopy inp n → keys n.val = some (.Num p k) → DisplayOf inp keys p p →
+      DisplayOf inp keys n n
+  | numNew {n p k p' r} : NotCopy inp n → keys n.val = some (.Num p k) → DisplayOf inp keys p p' →
+      p' ≠ p → keys r.val = some (.Num p' k) → DisplayOf inp keys n r
+
+/-- The value an inspection returns, read from the input's physical cells and maps. -/
+def InspectSpec (inp : Kernel.parse.Input) : (op : InspectOp) → op.Ret → Prop
+  | .getDecl n, .Ok d => lookupDeclInMap inp.env.decls n = Result.ok (some d)
+  | .getDecl n, .Err _ => lookupDeclInMap inp.env.decls n = Result.ok none
+  | .nameKey n, k => arenaCell inp.env.name_keys n.val = some k
+  | .nameText n, t => arenaCell inp.env.names n.val = some t
+  | .nameCount, c => c.val = arenaLen inp.env.names
+  | .getLevel l, u => arenaCell inp.t.u.levels l.val = some u
+  | .getNode e, x => arenaCell inp.t.scope.nodes e.val = some x
+  | .termCounts, c => c.1.val = arenaLen inp.t.scope.nodes ∧ c.2.val = arenaLen inp.t.u.levels
+  | .visibleConstant n, c => RoutesTo inp n c
+  | .declared n, r => r = true ↔ ∃ c d, RoutesTo inp n c ∧
+      lookupDeclInMap inp.env.decls c = Result.ok (some d) ∧
+      Kernel.parse.views.ModuleViews.visible inp.views c = Result.ok true
+  | .repeated n, r => r = true ↔ (∃ v, lookupU32Key inp.views.copies n = Result.ok (some v)) ∨
+      ∃ c, lookupU32Key inp.views.«local» n = Result.ok (some c)
+  | .viewGeneration, g => g = inp.views.generation
+
 /-! ### §4.1 Unconditional physical accounting `PhysicalAt` and semantic `ExactAt` (Block 6) -/
 
 /-- Exact bidirectional row-level equality `map(inp) ≐ entries` (`ideas/kernel-end-statement.md`
@@ -518,6 +578,20 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
       ∃ inp, post.inputs iid = some inp ∧ drained inp
     | ⟨.defEqUnder iid _ _ _ _, _, .Err _, post, _⟩ =>
       ∃ inp, post.inputs iid = some inp
+    | ⟨.inspect iid op, _, ret, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ InspectSpec inp op ret
+    | ⟨.viewOp iid (.declarationName n), _, ret, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ RoutesTo inp n ret
+    | ⟨.viewOp iid (.displayName n), pre, ret, post, _⟩ =>
+      ∃ inp0 inp, pre.inputs iid = some inp0 ∧ post.inputs iid = some inp ∧
+        DisplayOf inp0 (arenaCell inp.env.name_keys) n ret
+    | ⟨.releaseMem iid, _, .Ok (), post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ drained inp
+    | ⟨.releaseMem iid, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp
+    | ⟨.takeRelease iid, pre, ret, post, _⟩ =>
+      ∃ inp0 inp, pre.inputs iid = some inp0 ∧ post.inputs iid = some inp ∧
+        ret = inp0.large_checking_release ∧ inp.large_checking_release = false
   | .currentState idx iid H _ failed arenas installedKeys =>
     ∃ ev inp,
       p[idx]? = some ev ∧
@@ -1114,10 +1188,10 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
 def KernelEntryPointsSoundInterimStmt (b : BuildIdentity) (A : Call → Prop) : Prop :=
   (host : ExtractionAndHostPremises b) → (ops : InHouseShellOps b A) → KernelSound b A
 
-/-- Exact statement type of `kernel_entry_points_sound` (§4.2) over the consumer alphabet of `b`,
-read on the calls the transcription models. -/
+/-- Exact statement type of `kernel_entry_points_sound` (§4.2) over the consumer alphabet of `b`:
+every entry the two inventories name is modeled by a call, and the build is sound on them. -/
 def KernelEntryPointsSoundStmt (b : BuildIdentity) : Prop :=
-  (host : ExtractionAndHostPremises b) → KernelSound b (LeapAlphabet b)
+  (host : ExtractionAndHostPremises b) → InventoryModeled b ∧ KernelSound b (LeapAlphabet b)
 
 /-- Exact statement type of `kernel_consistent` (`ideas/kernel-end-statement.md` §7 lines 489–495):
 applies to any selected required cut `h` of `D` whose retained axioms all carry a predecessor-model

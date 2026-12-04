@@ -7101,6 +7101,38 @@ theorem exposeStep_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
 
 /-! ### 3b. Constructor & Positivity Telescope Bridges (`PosWalk` / `CtorTele` → `TeleWF`) -/
 
+/-- The subterm a gadget stripping keeps has a handle under any handle of the stripped term. -/
+theorem unannotates_handle {un bin : List (Option U32)} {nodes : Nat → Option expr_ast.Node} {r r' : RawTerm}
+    (hU : Unannotates un bin r r') : ∀ {h : U32}, RawTermDenotes nodes h r → ∃ h', RawTermDenotes nodes h' r' := by
+  induction hU with
+  | refl => exact fun hr => ⟨_, hr⟩
+  | unary _ _ ih =>
+    intro h hr
+    cases hr with
+    | app _ _ ha => exact ih ha
+  | binary _ _ ih =>
+    intro h hr
+    cases hr with
+    | app _ hf _ =>
+      cases hf with
+      | app _ _ hx => exact ih hx
+
+/-- Locals whose types read, one after another, as the entries of a target telescope `X` over `P`: each local's type
+reads over `P` extended by the entries before it, its earlier locals read as their variables, as a type convertible
+to the next entry. -/
+inductive LocalsRead (L : LogicalWorld) :
+    {n : Nat} → (U32 → Option (Var n)) → Metalean.Ctx L.ζ L.ps.length 0 n → List (U32 × RawTerm) →
+    {m : Nat} → Metalean.Ctx L.ζ L.ps.length n m → Prop where
+  | nil {n : Nat} {φ : U32 → Option (Var n)} {P : Metalean.Ctx L.ζ L.ps.length 0 n} : LocalsRead L φ P List.nil .nil
+  | cons {n : Nat} {φ : U32 → Option (Var n)} {P : Metalean.Ctx L.ζ L.ps.length 0 n} {q : U32 × RawTerm}
+      {rest : List (U32 × RawTerm)} {A : Expr L.ζ L.ps.length n} {m : Nat}
+      {X' : Metalean.Ctx L.ζ L.ps.length (n + 1) m}
+      (hty : ∃ (h : U32) (A' : Expr L.ζ L.ps.length n), RawTermDenotes L.nodes h q.2 ∧
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele P) φ h A' ∧
+        ExprProjTeleOK L.E L.B L.nodes h A' ∧ L.E[P] ⊢ A' ≡ A typ)
+      (hfr : φ q.1 = none) (hrest : LocalsRead L (extendFree φ q.1) (P.snoc A) rest X') :
+      LocalsRead L φ P (q :: rest) ((Tele.nil.snoc A) ++ X')
+
 /-- **Positivity-walk bridge (`Positive.PosWalk` → `Metalean.TeleWF` + `TypeEq` + `Avoid`/`Indep`):**
 walks an accepted `Positive.PosWalk` derivation from a well-typed constructor field type `e'` in
 `E[Γ]` (with `raw.maxBound = 0`), contracting heads via `exposeStep_defeq` (β, ζ, δ) and peeling
@@ -7117,6 +7149,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
       d.unsafe_ = false → d.«partial» = false → B.resolve n = some occ →
       RowReadsAsC (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels)
         ps hnodup false false) (declInfo d) occ)
+    (hGS : ∀ g, GadgetsOK t rows g → GadgetsSound (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false) g.unary.val g.binary.val)
     {e ef : U32} {raw raw' : RawTerm} {qs : List (U32 × RawTerm)}
     (hps : PosWalk t rows Avoid Indep e raw qs ef raw') :
     ∀ {n : Nat} (Γ : Metalean.Ctx ζ ps.length 0 n) (φ : U32 → Option (Var n))
@@ -7146,7 +7179,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
           RawTermDenotes (arenaCell t.scope.nodes) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
           Avoid (rAs[k]'(by omega)) ∧
           Indep (rAs[k]'(by omega)) ∧
-          (∃ unary binary, Unannotates unary binary (rAs[k]'(by omega)) (qs[k]'hk).2) ∧
+          (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val (rAs[k]'(by omega)) (qs[k]'hk).2) ∧
           ∃ (φ_k : U32 → Option (Var (n + k))),
             (∀ (j : Nat) (hj : j < k), φ_k (qs[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
             (∀ (fv : U32),
@@ -7160,7 +7193,8 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
         ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
         ExprProjTeleOK E B (arenaCell t.scope.nodes) ef ef' ∧
         (E[Γ ++ Δ_rec] ⊢ ef' : .sort uf) ∧
-        (E[Γ] ⊢ e' ≡ Δ_rec.pi ef' typ) := by
+        (E[Γ] ⊢ e' ≡ Δ_rec.pi ef' typ) ∧
+        LocalsRead (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false) φ Γ qs Δ_rec := by
   induction hps with
   | refl hR =>
     intro n Γ φ e' u _ _ hD hP hTy _
@@ -7168,22 +7202,22 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
       fun _ hk => absurd hk (Nat.not_lt_zero _),
       fun _ _ => rfl,
       fun _ hk => absurd hk (Nat.not_lt_zero _),
-      hR, hD, hP, hTy, TypeEq.ofDefEq hTy⟩
+      hR, hD, hP, hTy, TypeEq.ofDefEq hTy, .nil⟩
   | expose hR1 hR2 hexp _ ih =>
     intro n Γ φ e' u hmb hΓ hD hP hTy hfresh
     obtain ⟨e2', u2, hmb2, hD2, hP2, hTy2, hEq12⟩ :=
       exposeStep_defeq hE hDefSound hR1 hR2 hmb hexp Γ φ e' u hΓ hD hP hTy
-    obtain ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF, ef', uf, hWF, hMap, hOut, hBind, hRf, hDf, hPf, hTyf, hEq2⟩ :=
+    obtain ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF, ef', uf, hWF, hMap, hOut, hBind, hRf, hDf, hPf, hTyf, hEq2, hLR⟩ :=
       ih Γ φ e2' u2 hmb2 hΓ hD2 hP2 hTy2 hfresh
-    exact ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF, ef', uf, hWF, hMap, hOut, hBind, hRf, hDf, hPf, hTyf, hEq12.trans hEq2⟩
+    exact ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF, ef', uf, hWF, hMap, hOut, hBind, hRf, hDf, hPf, hTyf, hEq12.trans hEq2,
+      hLR⟩
   | @peel e a b e_open ef rA rA1 rB rEnd xi qs' hc hRA hRB hRopen hAv hInd hg _ ih =>
     intro n Γ φ e' u hmb hΓ hD hP hTy hfresh
     simp only [RawTerm.maxBound, Nat.max_eq_zero_iff] at hmb
     have hmbB : rB.maxBound ≤ 1 := by omega
     have hmbOpen : (rB.substOne (.free xi) 0).maxBound = 0 :=
       rawTerm_substOne_zero_maxBound rfl hmbB
-    have hUn : ∃ unary binary, Unannotates unary binary rA rA1 := by
-      obtain ⟨g, _, hUn'⟩ := hg; exact ⟨g.unary.val, g.binary.val, hUn'⟩
+    have hUn : ∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val rA rA1 := hg
     cases hD with
     | @pi _ _ _ _ _ _ _ A B' hc' hAD hBD =>
       rw [hc] at hc'; cases hc'
@@ -7214,9 +7248,18 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
             simpa only [List.getElem_cons_succ] using hj'⟩
           simp [extendFree, hne0, liftFree, hφk]
         obtain ⟨doms', hdoms', rAs', hrAs', Δ_rest, φF, ef', uf, hWFrest, hMapRest, hOutRest, hBindRest,
-            hRf, hDf, hPf, hTyf, hEqRest⟩ :=
+            hRf, hDf, hPf, hTyf, hEqRest, hLRrest⟩ :=
           ih (Γ.snoc A) (extendFree φ xi) B' uB hmbOpen hΓA
             (by simpa [varTele] using hOpenD) hOpenP hB hfreshRest
+        have hHead : ∃ (h : U32) (A' : Expr ζ ps.length n), RawTermDenotes (arenaCell t.scope.nodes) h rA1 ∧
+            ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Γ) φ h A' ∧
+            ExprProjTeleOK E B (arenaCell t.scope.nodes) h A' ∧ E[Γ] ⊢ A' ≡ A typ := by
+          obtain ⟨g, hOK, hU⟩ := hUn
+          obtain ⟨h', hh'⟩ := unannotates_handle hU hRA
+          obtain ⟨A', hA'D, hA'P, hAA'⟩ := unannotates_defeq (L := (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false)) (hGS g hOK) hΓ
+            (Ξ := varTele Γ) (φ := φ) (sub := Subst.id) hU hRA hh' hAD hAP (by rw [Expr.subst_id]; exact hA)
+          rw [Expr.subst_id, Expr.subst_id] at hAA'
+          exact ⟨h', A', hh', hA'D, hA'P, (TypeEq.ofDefEq hAA').symm⟩
         let Δ_pre : Metalean.Ctx ζ ps.length n (n + 1 + qs'.length) :=
           ((.nil : Metalean.Ctx ζ ps.length n n).snoc A) ++ Δ_rest
         have hWFpre : TeleWF E (fun _ => True) Γ Δ_pre := teleWF_cons trivial hA hWFrest
@@ -7256,7 +7299,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
               ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
             Avoid ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
             Indep ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
-            (∃ unary binary, Unannotates unary binary
+            (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val
               ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
             ∃ (φ_k : U32 → Option (Var (n + k))),
               (∀ (j : Nat) (hj : j < k),
@@ -7363,7 +7406,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
                 RawTermDenotes (arenaCell t.scope.nodes) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
                 Avoid (rAs[k]'(by omega)) ∧
                 Indep (rAs[k]'(by omega)) ∧
-                (∃ unary binary, Unannotates unary binary (rAs[k]'(by omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
+                (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val (rAs[k]'(by omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
                 ∃ (φ_k : U32 → Option (Var (n + k))),
                   (∀ (j : Nat) (hj : j < k),
                     φ_k (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 = some ⟨n + j, by omega⟩) ∧
@@ -7378,13 +7421,15 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
               ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
               ExprProjTeleOK E B (arenaCell t.scope.nodes) ef ef' ∧
               (E[Γ ++ Δ_rec] ⊢ ef' : .sort uf) ∧
-              (E[Γ] ⊢ .forallE A B' ≡ Δ_rec.pi ef' typ) := by
+              (E[Γ] ⊢ .forallE A B' ≡ Δ_rec.pi ef' typ) ∧
+              LocalsRead (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false) φ Γ ((xi, rA1) :: qs') Δ_rec := by
           intro m hm hmlen; subst hm
           exact ⟨a :: doms', by simp [hdoms'], rA :: rAs', by simp [hrAs'], Δ_pre, φF, ef', uf,
-            hWFpre, hMapPre, hOutPre, hBindPre, hRf, hAppPre ▸ hDf, hPf, hAppPre ▸ hTyf, hPiPre⟩
-        obtain ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF', ef'', uf', h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ :=
+            hWFpre, hMapPre, hOutPre, hBindPre, hRf, hAppPre ▸ hDf, hPf, hAppPre ▸ hTyf, hPiPre,
+            .cons hHead hxiFresh hLRrest⟩
+        obtain ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF', ef'', uf', h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ :=
           hCast (n + ((xi, rA1) :: qs').length) (by simp; omega) rfl
-        refine ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF', ef'', uf', h3, h4, ?_, h6, h7, h8, h9, h10, h11⟩
+        refine ⟨doms, hdoms, rAs, hrAs, Δ_rec, φF', ef'', uf', h3, h4, ?_, h6, h7, h8, h9, h10, h11, h12⟩
         intro fv hnot
         simpa using h5 fv hnot
       | const hcp | natLit hcp | strLit hcp => rw [hc] at hcp; cases hcp

@@ -60,7 +60,7 @@ def ArenasKeep (inp inp' : Kernel.parse.Input) : Prop :=
   (∀ i u, (captureArenas inp).levels i = some u → (captureArenas inp').levels i = some u) ∧
   (∀ i k, (captureArenas inp).keys i = some k → (captureArenas inp').keys i = some k)
 
-/-- Open physical obligations for the M1–M3 alphabet `A`, one per call family and return. -/
+/-- Open physical obligations for the alphabet `A`, one per call family and return. -/
 structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop where
   /-- `Input::new` returns a drained input with an empty declaration map. -/
   newInput : ∀ (p : RustPrefix) threads pre (ret : InputId) post obs inp,
@@ -199,5 +199,45 @@ structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop whe
     pre.inputs iid = some inp →
     Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) x y n = Result.ok (.Err err, inp') →
     SettledPost inp inp' ∨ PoisonedPost inp inp'
+  /-- An inspection returns the value its physical cells and maps hold. -/
+  inspect : ∀ (p : RustPrefix) iid op pre ret post obs inp,
+    Reachable b A (p ++ [⟨.inspect iid op, pre, ret, post, obs⟩]) →
+    pre.inputs iid = some inp →
+    op.run inp = Result.ok ret →
+    InspectSpec inp op ret
+  /-- `declaration_name` returns the name the view routes the display name to afterwards, and
+  touches neither poison nor rows. -/
+  declarationName : ∀ (p : RustPrefix) iid n pre ret post obs inp inp',
+    Reachable b A (p ++ [⟨.viewOp iid (.declarationName n), pre, ret, post, obs⟩]) →
+    pre.inputs iid = some inp →
+    ViewCallOp.run inp (.declarationName n) = Result.ok (ret, inp') →
+    RoutesTo inp' n ret ∧ inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
+  /-- `display_name` returns the display name, and touches neither poison nor rows. -/
+  displayName : ∀ (p : RustPrefix) iid n pre ret post obs inp inp',
+    Reachable b A (p ++ [⟨.viewOp iid (.displayName n), pre, ret, post, obs⟩]) →
+    pre.inputs iid = some inp →
+    ViewCallOp.run inp (.displayName n) = Result.ok (ret, inp') →
+    DisplayOf inp (arenaCell inp'.env.name_keys) n ret ∧
+      inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
+  /-- A successful memory release leaves its input drained, with poison and rows unchanged. -/
+  releaseMemOk : ∀ (p : RustPrefix) iid pre post obs inp inp',
+    Reachable b A (p ++ [⟨.releaseMem iid, pre, .Ok (), post, obs⟩]) →
+    pre.inputs iid = some inp →
+    Kernel.parse.Input.release_checking_memory inp = Result.ok (.Ok (), inp') →
+    drained inp' ∧ inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
+  /-- A refused memory release leaves poison and rows unchanged. -/
+  releaseMemErr : ∀ (p : RustPrefix) iid pre e post obs inp inp',
+    Reachable b A (p ++ [⟨.releaseMem iid, pre, .Err e, post, obs⟩]) →
+    pre.inputs iid = some inp →
+    Kernel.parse.Input.release_checking_memory inp = Result.ok (.Err e, inp') →
+    inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
+  /-- `take_large_checking_release` returns and clears the release flag, with poison and rows
+  unchanged. -/
+  takeRelease : ∀ (p : RustPrefix) iid pre ret post obs inp inp',
+    Reachable b A (p ++ [⟨.takeRelease iid, pre, ret, post, obs⟩]) →
+    pre.inputs iid = some inp →
+    Kernel.parse.Input.take_large_checking_release inp = Result.ok (ret, inp') →
+    ret = inp.large_checking_release ∧ inp'.large_checking_release = false ∧
+      inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
 
 end Leap.EndStatement

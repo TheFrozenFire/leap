@@ -225,4 +225,91 @@ theorem step_defEq {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObliga
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 
+theorem step_inspect {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : InputId} {op : InspectOp} {pre post : HostState} {ret : op.Ret}
+    {obs : HostObs (.inspect iid op)}
+    (hR : Reachable b A (p ++ [⟨.inspect iid op, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.inspect iid op, pre, ret, post, obs⟩ := by
+  obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
+  obtain ⟨hF, inp, hpre, hcall, hU⟩ := hstep
+  obtain ⟨hHpre, hCpre⟩ := hI.frame hF
+  obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
+  have hpost : post.inputs iid = some inp := by rw [hU.1]; simp
+  have hspec := obl.inspect p iid op pre ret post obs inp hR hpre hcall
+  have hadv := advance_eq (journal p) ⟨.inspect iid op, pre, ret, post, obs⟩
+  rw [journal_nextEvent] at hadv
+  simp only [advanceAt, hij, hpost] at hadv
+  refine ⟨SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
+      (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ rfl (MapSame.refl _))),
+    ⟨snoc_getElem_length p _, inp, hpost, hspec⟩, by rw [hadv]; simp⟩
+
+theorem step_viewOp {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : InputId} {op : ViewCallOp} {pre post : HostState} {ret : U32}
+    {obs : HostObs (.viewOp iid op)}
+    (hR : Reachable b A (p ++ [⟨.viewOp iid op, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.viewOp iid op, pre, ret, post, obs⟩ := by
+  obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
+  obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
+  obtain ⟨hHpre, hCpre⟩ := hI.frame hF
+  obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
+  have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
+  have hadv := advance_eq (journal p) ⟨.viewOp iid op, pre, ret, post, obs⟩
+  rw [journal_nextEvent] at hadv
+  simp only [advanceAt, hij, hpost] at hadv
+  have hinv : ∀ (hf : inp'.transaction_failed = inp.transaction_failed) (hs : MapSame inp inp'),
+      SessionInv (p ++ [⟨.viewOp iid op, pre, ret, post, obs⟩]) := fun hf hs =>
+    SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
+      (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hs))
+  cases op with
+  | declarationName n =>
+    obtain ⟨hr, hf, hs⟩ := obl.declarationName p iid n pre ret post obs inp inp' hR hpre hcall
+    exact ⟨hinv hf hs, ⟨snoc_getElem_length p _, inp', hpost, hr⟩, by rw [hadv]; simp⟩
+  | displayName n =>
+    obtain ⟨hr, hf, hs⟩ := obl.displayName p iid n pre ret post obs inp inp' hR hpre hcall
+    exact ⟨hinv hf hs, ⟨snoc_getElem_length p _, inp, inp', hpre, hpost, hr⟩, by rw [hadv]; simp⟩
+
+theorem step_releaseMem {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : InputId} {pre post : HostState}
+    {ret : core.result.Result Unit KernelError} {obs : HostObs (.releaseMem iid)}
+    (hR : Reachable b A (p ++ [⟨.releaseMem iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.releaseMem iid, pre, ret, post, obs⟩ := by
+  obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
+  obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
+  obtain ⟨hHpre, hCpre⟩ := hI.frame hF
+  obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
+  have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
+  have hadv := advance_eq (journal p) ⟨.releaseMem iid, pre, ret, post, obs⟩
+  rw [journal_nextEvent] at hadv
+  simp only [advanceAt, hij, hpost] at hadv
+  have hinv : ∀ (hf : inp'.transaction_failed = inp.transaction_failed) (hs : MapSame inp inp'),
+      SessionInv (p ++ [⟨.releaseMem iid, pre, ret, post, obs⟩]) := fun hf hs =>
+    SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
+      (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hs))
+  cases ret with
+  | Ok u =>
+    cases u
+    obtain ⟨hd, hf, hs⟩ := obl.releaseMemOk p iid pre post obs inp inp' hR hpre hcall
+    exact ⟨hinv hf hs, ⟨snoc_getElem_length p _, inp', hpost, hd⟩, by rw [hadv]; simp⟩
+  | Err e =>
+    obtain ⟨hf, hs⟩ := obl.releaseMemErr p iid pre e post obs inp inp' hR hpre hcall
+    exact ⟨hinv hf hs, ⟨snoc_getElem_length p _, inp', hpost⟩, by rw [hadv]; simp⟩
+
+theorem step_takeRelease {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : InputId} {pre post : HostState} {ret : Bool}
+    {obs : HostObs (.takeRelease iid)}
+    (hR : Reachable b A (p ++ [⟨.takeRelease iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.takeRelease iid, pre, ret, post, obs⟩ := by
+  obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
+  obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
+  obtain ⟨hHpre, hCpre⟩ := hI.frame hF
+  obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
+  have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
+  have hadv := advance_eq (journal p) ⟨.takeRelease iid, pre, ret, post, obs⟩
+  rw [journal_nextEvent] at hadv
+  simp only [advanceAt, hij, hpost] at hadv
+  obtain ⟨hr, hl, hf, hs⟩ := obl.takeRelease p iid pre ret post obs inp inp' hR hpre hcall
+  exact ⟨SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
+      (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hs)),
+    ⟨snoc_getElem_length p _, inp, inp', hpre, hpost, hr, hl⟩, by rw [hadv]; simp⟩
+
 end Leap.EndStatement
