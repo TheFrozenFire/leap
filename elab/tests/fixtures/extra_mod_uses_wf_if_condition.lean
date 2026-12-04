@@ -18,3 +18,15 @@ private def wfIfLower (stmts : List Nat) : List Nat :=
   decreasing_by
     all_goals simp_wf
     all_goals (try (simp_all; omega))
+
+/-! The same call in `do` notation, a nested action under the `if` (as `lowerStmts` is written). -/
+private def wfIfLowerM (stmts : List Nat) : StateM Nat (List Nat) := do
+  match stmts with
+  | [] => pure []
+  | s :: rest =>
+      if rest.any (fun r => !(wfIfLabels r).isEmpty) then pure (s :: (← wfIfLowerM rest))
+      else pure [s]
+  termination_by sizeOf stmts
+  decreasing_by
+    all_goals simp_wf
+    all_goals (try (simp_all; omega))
