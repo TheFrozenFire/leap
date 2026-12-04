@@ -135,6 +135,8 @@ Consequences, each a positional component of section 7 obtained in the predecess
 - for the result: each target index at its entry of its family's index telescope over `Γ°` of all fields (clean by :224-229 and :1361-1366).
 All of these are then weakened to the full ordinary telescope where the positional component asks it (`Defeq.wkN`, MT/Telescope.lean:246).
 
+In terms of the evidence of section 12, the context entry `Φ g` is the type of the field's local, and the two displayed conversions are the exit conversion of the written domain `Φw g` composed with `ann_conv`.
+
 C1 to C3 are stated for the prefix `Φ[0:m]`. They hold with the same proof for any sub-telescope of the written fields that contains, with each member, the fields its written annotation needs, when the evidence judgments are given in that sub-telescope; section 11 uses this form.
 
 ## 6. The evidence
@@ -254,7 +256,7 @@ For an auxiliary member X is the container's exchange, carried as in 7.3.
 
 `GeneratedRecCorresp` (E/Realizes.lean:1231-1337, under the views, without `exactRoles`, which the bridge adds). The counts, the owner clauses, `kFlag` and the positionwise constructor labels are read off `GenerateViews` and the installed rows' equality with its output (6.5); `kFlag` uses that `I.level` is pointwise zero exactly when the run's level test succeeded. The typed clauses are four statements about the trees `GenerateViews` builds, each proved by following the construction of the tree. The statements of G1, G2 and G4 are the corresponding conjuncts of the signed structure verbatim (the signature conjunct at :1283-1290, and for each rule the two `TypedRead` conjuncts and the final equation at :1322-1337), so no statement is left to choose; the inductive interface's section on the two rule judgments gives the order of construction, and the lemmas are the following.
 
-**G1 (recursor signature at the constructor stage).** For each member the generated type `Π P M m X z, M X z` has a reading `R_ty` in the stage world through the completed table at `stageCRules`, typed at a sort, with `TypeEqR … stageCRules .nil R_ty (recrHeadSpecWithPerm … decor).type`, and the same conversion at `.all`. The parameter, index and major binders are the former readings of section 8 instantiated at the recursor's universes. The generator's field binders carry the written domains, so a minor's type as read is the Π over the written field readings and one IH binder per recursive position in public order, ending in the motive at the target indices and the constructor applied to the fields. It is typed at `stageCRules`: the field telescope by the constructor evidence moved by instance 3, the constructor application by `ctorDF` (allowed at the new head) from the field variables at the positional types, which `toPos` of X (section 8) supplies, and each IH binder from the recursive exit's conversion. The conversion to the minor of `recrHeadSpecWithPerm` is, binder by binder, the conversion of the written reading to the entry of `srcFields` (the two are readings of the same written domain, so this is coherence of readings, L8) and, for an IH binder, the β-reduced recursive shape. For an auxiliary member the constructor is the container's at the entry's levels and parameters.
+**G1 (recursor signature at the constructor stage).** For each member the generated type `Π P M m X z, M X z` has a reading `R_ty` in the stage world through the completed table at `stageCRules`, typed at a sort, with `TypeEqR … stageCRules .nil R_ty (recrHeadSpecWithPerm … decor).type`, and the same conversion at `.all`. The parameter, index and major binders are the former readings of section 8 instantiated at the recursor's universes. The generator's field binders carry the written domains, so a minor's type as read is the Π over the written field readings and one IH binder per recursive position in public order, ending in the motive at the target indices and the constructor applied to the fields. It is typed at `stageCRules`: the field telescope by the constructor evidence moved by instance 3, the constructor application by `ctorDF` (allowed at the new head) from the field variables at the positional types, which `toPos` of X (section 8) supplies, and each IH binder from the recursive exit's conversion. The conversion to the minor of `recrHeadSpecWithPerm` is, binder by binder, the conversion of the generator's field binder to the entry of `srcFields` (the binder is the local's type `Wu g` and `srcFields g` is the written domain `W g`, so this is `ann_conv` of `PubCtorEv`, with coherence of readings, L8, between the restored tree's reading and the chosen one) and, for an IH binder, the β-reduced recursive shape. For an auxiliary member the constructor is the container's at the entry's levels and parameters.
 
 **G2 (each rule at its redex type without the new computation rule).** The rule tree `λ P M m f, m[globalMinor] f ih…` with `ih(j) = λ x, r P M m i (f[j] x)` has a reading `rhsExpr` through the completed table, typed at `publicRuleRedexPiType` at `stageR0Rules`. Its field binders are the written readings and the Π it is checked against has `srcFields`; `lamDF` and the conversions of G1 reconcile them. The recursor constant inside an IH is read as the closed recursor term, typed by `recrDF` (the only rule at the new head that `stageR0Rules` adds) from G1's premises and `I.RecAllowed` (7.2). Each IH is typed under its argument binders: the field variable applied to them is retyped along the recursive exit's conversion to `tele.pi (sortType …)`, so the major, the target indices and the forwarded prefix type the recursor application at `M i (f x)`. The minor variable applied to the fields in written order and the IHs in public order has the type `publicRuleRedexPiType` asks.
 
@@ -402,9 +404,11 @@ structure CtorEv (fe : FormerEv E₀ ℓ₀ k) (j : Fin k) where
   uTy : Level ℓ₀
   ty_typed : X[.nil] ⊢ ty : .sort uTy
   ty_conv : X[.nil] ⊢ ty ≡ (fe.params↑ ++ Φ).pi ((F j Level.param).apps (P ++ is)) : .sort uTy
-  dom_typed : ∀ g, X[fe.params↑ ++ Φ↾g] ⊢ Φ g : .sort (u g)
+  Φw : (g : Fin nf) → Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ (fe.np + g)
+  dom_typed : ∀ g, X[fe.params↑ ++ Φ↾g] ⊢ Φw g : .sort (u g)
+  ann_conv : ∀ g, X[fe.params↑ ++ Φ↾g] ⊢ Φw g ≡ Φ g : .sort (u g)
   bound : ∀ g, fe.level = .zero ∨ u g ≤ fe.level
-  exit : ∀ g, ExitEv fe (fe.params↑ ++ Φ↾g) (Φ g) (u g)
+  exit : ∀ g, ExitEv fe (fe.params↑ ++ Φ↾g) (Φw g) (u g)
 
 /-- 6.2: one original constructor of a primary member `s`, with the chosen written field readings. -/
 structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
@@ -418,8 +422,13 @@ structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
   ty_shape : ty = (cparams ++ W).pi ((F s Level.param).apps (P ++ isW))
   uP : Fin fe.np → Level ℓ₀
   cparams_conv : ∀ q, X₀[fe.params↑↾q] ⊢ cparams q ≡ fe.params↑ q : .sort (uP q)
-  W_wf : TeleWF X₀ (fun _ => True) fe.params↑ W
+  Wu : Ctx (famAxSigs ζ₀ ℓ₀ p) ℓ₀ fe.np (fe.np + nf)
+  uW : Fin nf → Level ℓ₀
+  W_typed : ∀ g, X₀[fe.params↑ ++ Wu↾g] ⊢ W g : .sort (uW g)
+  ann_conv : ∀ g, X₀[fe.params↑ ++ Wu↾g] ⊢ W g ≡ Wu g : .sort (uW g)
 ```
+
+Each written field has two domains, because `check_ctor` infers the sort of the written domain and runs the walk on it, and then gives the field's local the domain with its outer binder gadgets removed (`kernel/src/inductive.rs:1327-1343`): `Φw g` and `W g` are the readings of the written domain, `Φ g` and `Wu g` those of the local's type, which is what later fields see in their context and what the generator's field binders carry. `ann_conv` is the conversion of `Unannotates` (each strip is δ and β at a gadget's canonical definition). `TeleWF X₀ _ fe.params↑ W` and `TeleWF X₀ _ fe.params↑ Wu` follow by induction along the telescope with `ann_conv` as the context conversion, and likewise for `Φ` in `X`. In `ty_conv` the telescope is `Φ`; the literal binders of `ty` are the `Φw g`, and the conversion includes `ann_conv` at each binder.
 
 `ty_shape` is an equality because `ty`, `cparams`, `W` and `isW` are the chosen readings of one tree and of its literal subtrees. `cparams_conv` is the per-binder check of a constructor's parameter domain against the shared one at the shared prefix (`check_ctor`, `kernel/src/inductive.rs:1304-1326`); `CtxEquiv X₀ cparams fe.params↑` follows by induction on `q`. Derived for `CtorEv`, not given: the return application `(F j Level.param).apps (P ++ is)` is typed in `X[fe.params↑ ++ Φ]`, from `ty_typed` and `ty_conv` by regularity and `forallE_inv` along the telescope, and its sort is `fe.level` by `const_inv`, `app_inv` and uniqueness of types; this is where 5.1 starts. The interface adds, as properties of the chosen readings and of the trees: each `O`, each entry of `Δ`, each `κ i` and each `is i` is the reading of a clean tree (section 4); a field's exit kind, `arity` and `t` are those of its `FieldWalk`; for a nonempty registry the trees of `PubCtorEv.ty` and of the primary `CtorEv.ty` are related by `ReplaceBody`; an auxiliary member's former and constructor trees are `SpecializeMember` outputs followed by `ReplaceBody`.
 
@@ -432,11 +441,11 @@ structure SupportEv (fe : FormerEv E₀ ℓ₀ k) (c : CtorEv fe (castAdd r s)) 
   dom  : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ (fe.np + (L g).length)   -- expanded world
   domW : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ (fe.np + (L g).length)   -- public world
   uW : Level ℓ₀
-  dom_ren  : dom.rename (thin g (L g).length) = c.Φ g
+  dom_ren  : dom.rename (thin g (L g).length) = c.Φw g
   domW_ren : domW.rename (thin g (L g).length) = pc.W g
 ```
 
-Given `sv : ∀ g, SupportEv fe c pc g`, the two support telescopes of `g` are defined from the members' own items: `ΦS g` has at position `i` the expression `(sv (L g)[i]).dom.rename (inc g i)`, and `WS g` likewise from `domW`. By `dom_ren` and the equation for `inc`, renaming the entry at `i` by `thin g i` gives the full entry `c.Φ (L g)[i]`, and the same for `W`; these are the interface's statement that the full-context entries are weakenings of the chosen representatives. The judgments, stated after the telescopes:
+Given `sv : ∀ g, SupportEv fe c pc g`, the two support telescopes of `g` are defined from the members' own items: `ΦS g` has at position `i` the expression `(sv (L g)[i]).dom.rename (inc g i)`, and `WS g` likewise from `domW`. These are telescopes of written domains; the judgments below are stated over them, the refinement having converted each member's local type back to its written domain by `ann_conv` in the member's own support. By `dom_ren` and the equation for `inc`, renaming the entry at `i` by `thin g i` gives the full entry `c.Φw (L g)[i]`, and the same for `W`; these are the interface's statement that the full-context entries are weakenings of the chosen representatives. The judgments, stated after the telescopes:
 
 ```lean
 structure SupportTyped (sv : ∀ g, SupportEv fe c pc g) (g : Fin c.nf) where
@@ -447,7 +456,7 @@ structure SupportTyped (sv : ∀ g, SupportEv fe c pc g) (g : Fin c.nf) where
     binders of a recursive exit) = c.exit g
 ```
 
-`exit_ren` identifies, constructor by constructor of `ExitEv`, the clean presentation, the argument telescope, the target and the indices with those of the full context, and transports the two judgments by renaming. `c.dom_typed g` is `dom_typed` renamed. P1 (section 11) runs C1 to C3 on `ΦS g`; the retained conversion of the session interface's constructor clause is the per-field conversion of X (section 8) between `WS g` and the positional domain, from `exit` and, for a nonempty registry, S2 between `(sv g).dom` and `(sv g).domW` at the two telescopes.
+`exit_ren` identifies, constructor by constructor of `ExitEv`, the clean presentation, the argument telescope, the target and the indices with those of the full context, and transports the two judgments by renaming. `c.dom_typed g` is `dom_typed` renamed and moved along the context conversion from the written domains to the locals' types. P1 (section 11) runs C1 to C3 on `ΦS g`; the retained conversion of the session interface's constructor clause is the per-field conversion of X (section 8) between `WS g` and the positional domain, from `exit` and, for a nonempty registry, S2 between `(sv g).dom` and `(sv g).domW` at the two telescopes.
 
 Elimination is the interface's `EliminationEv`, stated on the flattened constructor vector `C` of the expanded group with `Fixed c g := BlockRaw.free (fieldId c g) ∈ retIndices c` and `fieldLevel c g`, which is `c.u g` of the `CtorEv` of that constructor:
 
