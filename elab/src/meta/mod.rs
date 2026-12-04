@@ -1077,6 +1077,8 @@ pub struct Heartbeats {
     /// Every heartbeat the engine's steps charged, never reset: what a computation cost is its growth, with the new
     /// term nodes.
     work: u64,
+    /// Every new term node `heartbeats` counted, never reset.
+    nodes: u64,
 }
 
 /// The heartbeats a unification step (`isExprDefEqAuxImpl`) charges, and a `whnf` past its easy cases: Lean's
@@ -2063,6 +2065,57 @@ impl Meta {
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         self.find_in::<false>(n)
+    }
+
+    /// Whether `find(n)` would return `Some(_)`, preserving `found` and `searched_hidden` tracking without decoding
+    /// lazy constants from `Section::Constants`.
+    pub fn contains(&self, n: Name) -> bool {
+        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            if let Some(entry) = self.branch_aux(n) {
+                return self.find_aux(entry).is_some();
+            }
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
+            return seen.map(|i| i as usize).is_some_and(|i| !self.is_kernel_only(i));
+        }
+        if !self.aux.is_empty()
+            && let Some(entry) = self.aux.entry(n)
+        {
+            return self.find_aux(entry).is_some();
+        }
+        if self.is_hidden(n) {
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
+            return false;
+        }
+        let Some(i) = self.env.index_of(n) else { return false };
+        if self.is_kernel_only(i) {
+            return false;
+        }
+        let visible = if self.exported_lookup {
+            self.modules.as_ref().expect("a module's exported view")
+                .contains_public(i, self.visible_constants.as_ref())
+        } else {
+            match &self.visible_constants {
+                None => true,
+                Some(v) => self.modules.as_ref().expect("modules").seen_form(v, i).is_some(),
+            }
+        };
+        if !visible {
+            return false;
+        }
+        let slot = &self.recent_finds[(n.0 & 255) as usize];
+        if slot.get() != n {
+            slot.set(n);
+            let mut found = self.found.borrow_mut();
+            let mut x = n;
+            while x != Name::ANON && found.names.insert(x) {
+                x = self.st.names.prefix(x);
+            }
+        }
+        true
     }
 
     pub(crate) fn find_kernel(&self, n: Name) -> Option<&crate::env::Const> {
@@ -3247,7 +3300,7 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0 },
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len(), charged: 0, work: 0, nodes: 0 },
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,

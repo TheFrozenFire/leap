@@ -1545,9 +1545,12 @@ impl<C: Core> Elab<C> {
         {
             return Ok(SRes::same(v));
         }
-        let st = self.m.infer(s)?;
+        // The motive is built and checked outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
+        let (on, set) = self.caller_zeta(ctx);
+        let zeta = self.m.enter_zeta_delta(on, set);
+        let st = self.m.infer(s);
         let saved = self.m.lctx();
-        let motive = (|| {
+        let motive = st.and_then(|st| {
             let xn = self.m.n("s");
             let x = self.m.push_local(xn, st, None, BI::Default, false);
             let p = self.m.st().mk(E::Proj(sn, i, x));
@@ -1558,10 +1561,11 @@ impl<C: Core> Elab<C> {
             }
             let eq = self.mk_eq(e, p)?;
             let motive = self.m.mk_lambda(&[x], eq)?;
-            Ok(self.m.is_type_correct(motive).then_some(motive))
-        })();
+            Ok(self.m.is_type_correct(motive).then_some((st, motive)))
+        });
         self.m.set_lctx(saved);
-        let Some(motive) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
+        self.m.exit_zeta_delta(zeta);
+        let Some((st, motive)) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
         let r = self.simp(ctx, s)?;
         let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
         let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
@@ -2695,7 +2699,7 @@ impl<C: Core> Elab<C> {
                     let (origin, inv, proof, perm, rfl, erased) = {
                         let s = self.m.simp_set(set).expect("the set");
                         let t = s.thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, s.erased(t.origin, t.inv))
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, self.with_simp_scope(|scope| s.erased(t.origin, t.inv, scope)))
                     };
                     let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, false, LocalProof::Const(proof));
@@ -4307,17 +4311,18 @@ impl<C: Core> Elab<C> {
     /// starts from `eq_self` and `iff_self`) and the arguments: lemmas (`←` reversed), definitions to
     /// unfold, simp sets, hypotheses (`*`), erasures (`-x`).
     pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, kind: super::simp_args::SimpKind, goals: &[u32]) -> R<SimpCtx> {
-        Ok(self.mk_simp_context(config, only, args, kind, goals)?.ctx)
+        let simp = self.m.n("simp");
+        Ok(self.mk_simp_context(config, only, args, kind, simp, goals)?.ctx)
     }
 
-    /// Lean's `mkSimpContext`: the base simp set (`@[simp]` unless `only`, which starts from `eq_self` and `iff_self`)
+    /// Lean's `mkSimpContext`: the base simp set (`set` unless `only`, which starts from `eq_self` and `iff_self`)
     /// with the scope's erasures, the arguments (`elabSimpArgs`; `simp_all` erases hypotheses and ignores `*`), and the
     /// Lean simprocs of the call.
-    fn mk_simp_context(&mut self, config: &Syntax, only: bool, args: &Syntax, kind: super::simp_args::SimpKind, goals: &[u32])
-        -> R<super::simp_args::MkSimpContextResult> {
+    pub(super) fn mk_simp_context(&mut self, config: &Syntax, only: bool, args: &Syntax, kind: super::simp_args::SimpKind,
+        set: Name, goals: &[u32]) -> R<super::simp_args::MkSimpContextResult> {
         use super::simp_args::SimpKind;
         let (cfg, user_config) = self.elab_simp_config(config, goals, kind)?;
-        let base = (!only).then(|| self.m.n("simp"));
+        let base = (!only).then_some(set);
         let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.base = base;
         ctx.only_base = only;
@@ -4630,10 +4635,11 @@ impl<C: Core> Elab<C> {
         Ok((e, self.m.st().lv.list(&ps)))
     }
 
-    /// The unassigned metavariables of `e` as the binders of `fun xs => e`, each after those its type
-    /// mentions; `e` itself when there are none.
+    /// Lean's `abstractMVars`: the unassigned metavariables of `e` as the binders of `fun xs => e`, each after
+    /// those its type mentions; `e` itself when there are none.
     pub(super) fn abstract_expr_mvars(&mut self, e: Expr) -> R<Expr> {
-        let ms = self.mvars_no_delayed_pub(e);
+        let e = self.m.instantiate_mvars(e);
+        let ms = self.occurring_mvars(e);
         if ms.is_empty() {
             return Ok(e);
         }
@@ -4649,7 +4655,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             if !ready {
                 todo.push((m, true));
-                for d in self.mvars_no_delayed_pub(ty).into_iter().rev() {
+                for d in self.occurring_mvars(ty).into_iter().rev() {
                     if !map.contains_key(&d) {
                         todo.push((d, false));
                     }
@@ -4668,6 +4674,32 @@ impl<C: Core> Elab<C> {
         let r = self.m.mk_lambda(&xs, body);
         self.m.set_lctx(saved);
         r
+    }
+
+    /// The metavariables occurring in the instantiated `e`, left to right. A delayed-assigned one whose pending
+    /// value is not complete occurs as itself: `AbstractMVars` abstracts it rather than what it waits for.
+    fn occurring_mvars(&mut self, e: Expr) -> Vec<u32> {
+        let e = self.m.instantiate_mvars(e);
+        let st = self.m.st_ref();
+        let (mut out, mut seen, mut todo) = (Vec::new(), FxHashSet::default(), vec![e]);
+        while let Some(x) = todo.pop() {
+            if !st.has_mvar(x) || !seen.insert(x) {
+                continue;
+            }
+            match st.get(x) {
+                E::MVar(m) => {
+                    if !out.contains(&m) {
+                        out.push(m);
+                    }
+                }
+                E::App(f, a) => todo.extend([a, f]),
+                E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// `withParent`: `f` with `e` as the term whose parts simp visits.
@@ -4939,7 +4971,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_simp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
+        let simp = self.m.n("simp");
+        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, simp, goals)?;
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp? instead of simp");
         }
@@ -5210,7 +5243,8 @@ impl<C: Core> Elab<C> {
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `simp_all` does not support the `discharger` option");
         }
-        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::SimpAll, goals)?;
+        let simp = self.m.n("simp");
+        let super::simp_args::MkSimpContextResult { mut ctx, args } = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::SimpAll, simp, goals)?;
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp_all? instead of simp_all");
         }

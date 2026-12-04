@@ -232,10 +232,10 @@ fn build_with(
         }
         _ => preloaded.unwrap_or_else(|| inputs.layout()),
     };
-    // When running a program (`--run-main` over `Inputs::Plan`), split `set` into its already-cached
-    // base dependency prefix (`toolchain` or shared dependency set) and the small suffix of program
-    // modules built over that base. Reusing the base snapshot, kernel image, and parser caches and
-    // restoring the suffix from its artifacts avoids rebuilding a full snapshot per executable or edit.
+    // When running a program (`--run-main` over `Inputs::Plan`), split `set` at its base layer
+    // (`deps::Layers::base`: the dependency set the workspace's own modules were built over) into that already-cached
+    // prefix and the small suffix of program modules built over it. Reusing the base snapshot, kernel image, and
+    // parser caches and restoring the suffix from its artifacts avoids rebuilding a full snapshot per executable or edit.
     let mut program_extra: Vec<(super::deps::Module, bool)> = Vec::new();
     let program_extra_store = set.dir.join("artifacts");
     if run_main.is_some()
@@ -244,19 +244,15 @@ fn build_with(
         && parser_bootstrap.is_none()
         && !toolchain
         && kernel_worker.is_ok()
-        && let Some(split) = super::deps::find_base_split(
-            set.modules.iter().map(|m| (m.header.module.as_str(), m.hash, m.header.base)),
-            None,
-        )
+        && let Some(split) = set.layers.map(|l| l.base)
         && split > 0
         && split < set.modules.len()
     {
-        let base_key = super::deps::DependencySet::key_of(set.modules[..split].iter().map(|m| &m.hash));
-        if set.modules[split..]
-            .iter()
-            .all(|m| m.header.base == base_key && m.header.origin == crate::artifact::Origin::Built)
-        {
+        let prefix: FxHashMap<&str, crate::artifact::Hash> = set.modules[..split].iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+        if set.modules[split..].iter().all(|m| m.built_over(&prefix)) {
             let suffix = set.modules.split_off(split);
+            // The prefix is the base layer over the toolchain's.
+            set.layers = set.layers.map(|l| super::deps::Layers { toolchain: l.toolchain, base: split });
             for (idx, m) in suffix.into_iter().enumerate() {
                 let a = m.open();
                 let data: super::deps::SetModuleData = crate::json::from_slice_deep(
@@ -333,11 +329,12 @@ fn build_with(
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
     startup_phase("dependency snapshot", &mut phase);
-    // The dependencies' environment is their dependency set's.
-    let base = set.key();
+    // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
+    // dependency set holds.
+    let base = set.toolchain_key();
     let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout, partial_axioms);
+    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
@@ -544,6 +541,8 @@ fn build_with(
         let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
+        // A lanes build's zygote reads its dependencies' parser entries once, for every lane it forks to share.
+        if lanes.is_some() { cx.ps.compile_modules(&mut src, &cx.export); }
     }
     if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, cx.ps);
@@ -1010,6 +1009,9 @@ fn build_with(
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
     std::fs::write(out.join("externs.json"), format!("{externs}\n")).expect("write externs.json");
     let teardown = crate::instr::count_with_workers();
+    if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
+        super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
+    }
     if recovery::in_lane() || !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
         // and free the loaded environment.
@@ -1101,12 +1103,17 @@ impl InstructionParts {
 }
 
 /// Command boundaries on perf's monotonic clock, with the build thread's instruction counters there: without the
-/// import work the meta layer does on first use (`instr::count`), and with it (`instr::raw`).
-fn profile_command(module: &str, line: usize, entering: bool) {
+/// import work the meta layer does on first use (`instr::count`), and with it (`instr::raw`), and the heartbeat count
+/// (`IO.getNumHeartbeats`) the command's budgets are measured against, with its engine parts, and the meta layer's
+/// instructions in interpreted Lean code and in the native callbacks it makes.
+fn profile_command(module: &str, line: usize, entering: bool, m: &mut crate::meta::Meta) {
+    let heartbeats = m.heartbeats();
+    let (nodes, charged) = m.heartbeat_sources();
+    let [meta_native, meta_ir] = meta_instructions();
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {}", clock.tv_sec, clock.tv_nsec,
-        if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
+    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {} heartbeats {heartbeats} nodes {nodes} charged {charged} meta_ir {meta_ir} meta_native {meta_native}", clock.tv_sec,
+        clock.tv_nsec, if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
 }
 
 /// Hold the published dependency snapshot for the duration of the build.
@@ -1272,6 +1279,91 @@ pub(crate) fn deps_snapshot_with_progress(
     lease
 }
 
+const KERNEL_SECTIONS_FILE: &str = "sections.bin";
+
+/// Encode `(index: u32 LE, hash: [u8; 32])` for every module in replay order so later sets can detect prefix kernel images.
+fn encode_kernel_sections(placed: &[crate::kernel::worker::SectionAt]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(placed.len() * 36);
+    for (k, at) in placed.iter().enumerate() {
+        out.extend_from_slice(&(k as u32).to_le_bytes());
+        out.extend_from_slice(&at.hash);
+    }
+    out
+}
+
+/// Find the longest already-published prefix `kernel.image` covering `set.modules[..n]` (`0 < n < total`) in `source`'s
+/// snapshot cache or `$LEAP_TOOLCHAIN/snapshots`. Holds a non-blocking shared lease on a cache entry while the caller
+/// extends it so concurrent pruning cannot remove the base image.
+fn find_base_kernel_image(
+    set: &super::deps::DependencySet,
+    source: &Path,
+    abi: &str,
+    expected_sections: &[u8],
+) -> Option<(std::path::PathBuf, usize, Option<std::fs::File>)> {
+    let total = set.modules.len();
+    if total <= 1 {
+        return None;
+    }
+    let root = super::cache::cache_root(source);
+    let suffix = format!("-image-{abi}");
+    let mut best: Option<(std::path::PathBuf, usize, Option<std::fs::File>)> = None;
+    let consider = |best: &mut Option<(std::path::PathBuf, usize, Option<std::fs::File>)>, path: std::path::PathBuf, n: usize, lease: Option<std::fs::File>| {
+        if n > 0 && n < total && path.is_file() && best.as_ref().is_none_or(|(_, bn, _)| n > *bn) {
+            *best = Some((path, n, lease));
+        }
+    };
+    if let Some(layers) = set.layers {
+        for layer_len in [layers.base, layers.toolchain] {
+            if layer_len == 0 || layer_len >= total {
+                continue;
+            }
+            let layer_key = format!(
+                "{}{suffix}",
+                crate::artifact::hex(&super::deps::DependencySet::key_of(
+                    set.modules[..layer_len].iter().map(|m| &m.hash),
+                )),
+            );
+            if let Some((dir, lease)) = super::cache::try_lease_existing(&root, &layer_key) {
+                consider(&mut best, dir.join("kernel.image"), layer_len, Some(lease));
+            }
+            if layer_len == layers.toolchain
+                && let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN")
+            {
+                let tc_dir = std::path::PathBuf::from(tc).join("snapshots").join(&layer_key);
+                if super::cache::snapshot_complete(&tc_dir, &layer_key) {
+                    consider(&mut best, tc_dir.join("kernel.image"), layer_len, None);
+                }
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(key) = name.to_str() else { continue };
+            if !key.ends_with(&suffix) {
+                continue;
+            }
+            let Some((dir, lease)) = super::cache::try_lease_existing(&root, key) else { continue };
+            let sections_path = dir.join(KERNEL_SECTIONS_FILE);
+            let Ok(meta) = std::fs::metadata(&sections_path) else { continue };
+            let byte_len = meta.len() as usize;
+            if byte_len == 0 || byte_len % 36 != 0 {
+                continue;
+            }
+            let n = byte_len / 36;
+            if n >= total || best.as_ref().is_some_and(|(_, bn, _)| n <= *bn) {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&sections_path)
+                && bytes.as_slice() == &expected_sections[..byte_len]
+            {
+                consider(&mut best, dir.join("kernel.image"), n, Some(lease));
+            }
+        }
+    }
+    best
+}
+
 /// The dependencies' kernel image: the replay of their dependency set's kernel sections in order, which
 /// [`install_dependencies`] maps. The image is kept in the build cache for this kernel, keyed by the sections' hashes in
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
@@ -1291,10 +1383,22 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
     lease.prepare_snapshot(|staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
         let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k, modules), at.clone())).collect();
+        let section_bytes = encode_kernel_sections(&placed);
+        let base = find_base_kernel_image(set, source, &abi, &section_bytes);
+        if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+            let prefix = base.as_ref().map_or(0, |(_, n, _)| *n);
+            eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed.len() - prefix, placed.len());
+        }
         let mut kernel = crate::kernel::worker::BuildKernel::start()
             .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-        kernel.write_bootstrap_image(&staging.join("kernel.image"), sections)
-            .unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
+        kernel.write_bootstrap_image(
+            &staging.join("kernel.image"),
+            sections,
+            base.as_ref().map(|(p, n, _)| (p.clone(), *n)),
+        ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
+        drop(base);
+        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
+            .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
     }).expect("prepare the dependencies' kernel image");
     lease.published();
     DependencyImage { lease, sections: placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect() }
@@ -1381,8 +1485,8 @@ pub(super) struct Cx {
     pub(super) artifacts: super::artifacts::Artifacts,
 }
 
-/// Module `k`'s key in the user's cache over the set of key `base`: its source, its Lake settings `settings` and its
-/// imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
+/// Module `k`'s key in the user's cache over the toolchain's set of key `base`: its source, its Lake settings `settings`
+/// and its imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
 pub(super) fn cache_key(layout: &Layout, base: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
     settings: &str, mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
 {
@@ -1538,7 +1642,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
-            if profiling { profile_command(m, cmd_line, true); }
+            if profiling { profile_command(m, cmd_line, true, &mut e.m); }
             let meta0 = meta_instructions();
             let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
@@ -1559,7 +1663,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             } else { r };
             stages.elaborated(i0, meta0, workers0);
             // The last handler's command ends after its linters and the snapshot tasks its messages wait for.
-            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, false); }
+            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, false, &mut e.m); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
             if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
@@ -1583,7 +1687,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let linted = e.lean_meta_frontend_linters(&top_ref);
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
-                if profiling { profile_command(m, cmd_line, false); }
+                if profiling { profile_command(m, cmd_line, false, &mut e.m); }
                 if let Err(x) = linted {
                     let reason = message(e, x);
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
@@ -2266,14 +2370,16 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let const_refs: Vec<&crate::env::Const> = consts.iter().collect();
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, const_refs.iter().copied(), &v);
     let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
+    let cold_entries_immutable = regions.as_ref().and_then(|r| r.cold_entries.as_ref().map(|c| !c.has_mutable_cells));
+    let cold_entries_exts = regions.as_ref().map(|r| r.cold_entries_exts.clone());
     let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone() };
+        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section)?;
     if regions.is_some() {
-        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, ir_immutable, ir_exts, ir_decls)?;
+        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
     }
     cx.export.add(m.to_string(), parse);
     Ok(())
@@ -2582,14 +2688,16 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
     let partial_axioms = super::artifacts::Artifacts::partial_axioms_json(&cx.e.m.st, consts.iter().copied(), visibility);
     let entries_immutable = regions.as_ref().map(|r| !r.entries.has_mutable_cells);
+    let cold_entries_immutable = regions.as_ref().and_then(|r| r.cold_entries.as_ref().map(|c| !c.has_mutable_cells));
+    let cold_entries_exts = regions.as_ref().map(|r| r.cold_entries_exts.clone());
     let ir_immutable = regions.as_ref().map(|r| !r.ir.has_mutable_cells);
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone() };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone() };
     let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel)?;
     if regions.is_some() {
-        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, ir_immutable, ir_exts, ir_decls)?;
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
     }
     Ok(())
 }
@@ -2607,6 +2715,9 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, &records_bytes[..]), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(regions) = regions {
         sections.push((Section::Entries, &regions.entries.bytes));
+        if let Some(cold) = &regions.cold_entries {
+            sections.push((Section::ColdEntries, &cold.bytes));
+        }
         sections.push((Section::Ir, &regions.ir.bytes));
     }
     let hash = crate::artifact::store(&cx.artifacts.dir, &header, &cx.artifacts.manifest(k), &sections).map_err(|e| format!("storing the artifact: {e}"))?;

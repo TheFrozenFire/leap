@@ -1258,3 +1258,12 @@ fn a_failed_transaction_enters_no_module() {
     b.input.rollback(checkpoint).unwrap();
     module(&mut b.input, 1, &[], |_| Ok(())).unwrap();
 }
+
+#[test]
+#[should_panic(expected = "spelling context generation overflow")]
+fn spelling_context_generations_do_not_wrap() {
+    let mut b = base();
+    b.input.generations = u64::MAX;
+    b.input.context_reset = true;
+    b.input.context();
+}

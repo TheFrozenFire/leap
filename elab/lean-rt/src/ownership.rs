@@ -473,7 +473,7 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
         }
         let head = self.fns[f as usize].head.take().unwrap();
         let mut res = Res(self, Vec::new());
-        let code = unsafe { decode_code(&head, &mut res) };
+        let code = decode_code(&head, &mut res);
         let decoded = std::mem::take(&mut res.1);
         // Back in its slot before the host resolves callees, which may run Lean code that calls `f`.
         self.fns[f as usize].head = Some(head);

@@ -809,7 +809,7 @@ impl Input {
                 names[i] = self.spelling(text);
             }
             if self.context_reset || !self.context.resolves_as(&names) {
-                self.generations += 1;
+                self.generations = self.generations.checked_add(1).expect("spelling context generation overflow");
                 self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
             }
             self.context_source = source;

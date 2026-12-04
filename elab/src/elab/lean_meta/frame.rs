@@ -2,7 +2,7 @@
 //! (`Leap.FrameSpec`, from which Lean makes its Core, Meta, Term and Command contexts and states), and one account of
 //! what the run leaves (`Leap.Out`).
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{handles, state, syntax, MetaHost};
+use super::{state, syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::hygiene::QuotationScope;
 use crate::expr::Expr;
@@ -164,14 +164,8 @@ pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>, names: &[crate::name::Na
     Obj::list_of(names.into_iter().rev())
 }
 
-pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crate::name::Name> {
-    let mut names = Vec::new();
-    while !is_scalar(list) {
-        unsafe {
-            names.push(syntax::native_name(&mut rt.host, ctor_get(list, 0)));
-            list = ctor_get(list, 1);
-        }
-    }
+pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, list: Ref<'_, List<lean::Name>>) -> Vec<crate::name::Name> {
+    let mut names: Vec<_> = list.iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect();
     names.reverse();
     names
 }
@@ -297,36 +291,30 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
 /// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex> {
     use crate::meta::Ex;
-    unsafe {
-        let f = rt.host.fns.exception_info;
-        let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
-        let info = Owned(super::env::est_value(rt, r, "an exception")?);
-        let k = super::nat::<u8>(ctor_get(info.0, 0), "exception kind out of range")?;
-        let text = || str_ref(ctor_get(info.0, 1)).to_string();
-        Ok(match k {
-            // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
-            0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(ctor_get(ex, 0)) })?;
-                let data = super::StructuredMessage::thrown(rt, Ref::from_raw(ctor_get(ex, 1)))?;
-                Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
-            }
-            1 => Ex::Postpone,
-            2 => Ex::Stuck,
-            3 => Ex::UnsupportedSyntax,
-            4 => Ex::Abort,
-            6 => Ex::AbortTactic,
-            7 => Ex::AbortTerm,
-            _ => {
-                let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
-                let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
-                if is_scalar(opt.0) {
-                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, Ref::from_raw(ex))?.into_raw()), name: text() })
-                } else {
-                    Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
-                }
-            }
-        })
-    }
+    // SAFETY: the exception Lean code passed, borrowed for the call.
+    let ex = unsafe { Ref::from_raw(ex) };
+    let out = calls::exception_info(rt, ex.to_owned(), Erased)?;
+    let info = super::io_value(rt, out, "an exception")?;
+    let Some(k) = info.borrow().fst().small() else { return lean_rt::interp::trap("exception kind out of range") };
+    let text = || info.borrow().snd().as_str().to_string();
+    Ok(match k {
+        // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
+        0 | 8 => {
+            let reference = syntax::of_lean(&mut rt.host, ex.field(0))?;
+            let data = super::StructuredMessage::thrown(rt, ex.field(1))?;
+            Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
+        }
+        1 => Ex::Postpone,
+        2 => Ex::Stuck,
+        3 => Ex::UnsupportedSyntax,
+        4 => Ex::Abort,
+        6 => Ex::AbortTactic,
+        7 => Ex::AbortTerm,
+        _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
+            None => Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?.into_raw()), name: text() }),
+            Some(n) => Ex::AutoBound(syntax::native_name_ref(&mut rt.host, n)),
+        },
+    })
 }
 
 #[cfg(test)]

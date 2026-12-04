@@ -503,10 +503,11 @@ IDLE_STOP=$R/idle-stop.txt
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
-# running, a 5-minute load of at most 1). How long: 2 minutes on a gate VM (the CI's: a lease resumes a stopped one
-# in minutes, which the CI's time absorbs at less cost than gate VMs kept warm between CIs), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
-# head's results, and on the others, whose workers also work on them over ssh; and after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
-# slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
+# running, a 5-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
+# stopped one in minutes, which costs less than the idle time between leases: the pool's VMs leased 55 to 87% of their
+# hours, and the CI's shards took no longer cold), 30 on the others, whose workers also work on them over ssh; and
+# after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID)
+# with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
 stop_idle() {
   local id lock last event fd fds status quiet
@@ -515,11 +516,13 @@ stop_idle() {
     [ ! -e "$R/stopped/$id" ] || continue
     read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
     case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
-      gate) quiet=120 ;;
-      '' | validate) quiet=1800 ;;
-      *) quiet=600 ;;
+      '') quiet=1800 ;;
+      *) quiet=120 ;;
     esac
     [ "$event" != resume ] || quiet=1800
+    # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
+    # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
+    [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
@@ -1117,9 +1120,11 @@ shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 
-# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins) and
-# that were published more than a day ago: a bisection's probe of a commit of the last day reads the generation that
-# commit read (shared_generation_for).
+# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins),
+# but for those of the last day that end an era: a bisection's probe of a commit of the last day reads a generation of
+# its formats (shared_generation_for), and the formats change only with a landing's publication (generations.log's
+# `land` lines), so of each era of the last day before the current one its last generation stays, the one before a
+# landing's.
 shared_gc() {
   local fd f pid cur keep d n pending
   mkdir -p "$R/pins" "$GENERATIONS"
@@ -1141,10 +1146,13 @@ shared_gc() {
     # A pin goes when its process unpins, which may be between the two lines.
     if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f" 2> /dev/null || true) "; else rm -f "$f"; fi
   done
+  # The generations of the last day whose successor a landing published.
+  for n in $(awk -F'\t' '$3 ~ /^land / {print $1 - 1}' "$R/generations.log" 2> /dev/null); do
+    [ -d "$GENERATIONS/$n" ] && [ -n "$(find "$GENERATIONS/$n" -maxdepth 0 -mmin -1440)" ] && keep+="$n "
+  done
   for d in "$GENERATIONS"/*; do
     n=${d##*/}
-    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] &&
-      [ -z "$(find "$d" -maxdepth 0 -mmin -1440)" ] || continue
+    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] || continue
     mv "$d" "$(mktemp -d "$GENERATIONS/.trash.XXXXXX")/"
   done
   exec {fd}>&-
@@ -1160,6 +1168,16 @@ shared_gc() {
 # shared_publish CMD: publish the working copy's shared part as the next generation (see above), made by CMD.
 shared_publish() { shared_prepare && shared_commit "$1"; }
 
+# shared_discard: remove the prepared next generation (GENERATIONS/N.tmp, N the current one's successor), if any: its
+# directories made writable first, since some were copied read-only from an older generation (cp -al).
+shared_discard() {
+  local t
+  t=$GENERATIONS/$(( $(shared_generation) + 1 )).tmp
+  [ -e "$t" ] || return 0
+  find "$t" -type d -exec chmod u+w {} + 2> /dev/null
+  rm -rf "$t"
+}
+
 # shared_prepare: the working copy's shared part as the next generation's directory, GENERATIONS/N.tmp (its files that
 # differ from the current generation's in GENERATIONS/N.copied), not yet published: shared_commit publishes it. A
 # landing prepares before its push, so that only the rename and the pointer follow the push.
@@ -1168,7 +1186,7 @@ shared_prepare() {
   mkdir -p "$GENERATIONS"
   cur=$(shared_generation)
   new=$(( cur + 1 ))
-  rm -rf "$GENERATIONS/$new.tmp"
+  shared_discard
   copied=$GENERATIONS/$new.copied
   # The files that differ from the previous generation's (for the log below).
   [ ! -d "$GENERATIONS/$cur" ] || (cd "$HOME/code/leap-scratch" && rsync -anH --out-format='%n' \
@@ -1179,14 +1197,14 @@ shared_prepare() {
   # change every generation holding it, fails instead.
   # Each step is checked: callers run it as a condition, where set -e does not apply.
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
-    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/") || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/") || { shared_discard; return 1; }
   # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
   # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
   local d root
   for d in "$GENERATIONS/$cur"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
-    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/" || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/" || { shared_discard; return 1; }
   done
   # So does a directory two levels down that the working copy has and this filter does not name (another branch's
   # filter's /projects/NAME/***); one the working copy no longer has goes.
@@ -1196,16 +1214,16 @@ shared_prepare() {
     d=${d%/}
     rel=${d#"$GENERATIONS/$cur/"}
     if [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$HOME/code/leap-scratch/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ]; then
-      cp -al "$d" "$GENERATIONS/$new.tmp/$rel" || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+      cp -al "$d" "$GENERATIONS/$new.tmp/$rel" || { shared_discard; return 1; }
     fi
   done
   for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
     [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
     say "the working copy has no $root, which shared.filter names; generation $new is not published"
-    rm -rf "$GENERATIONS/$new.tmp" "$copied"
+    shared_discard; rm -f "$copied"
     return 1
   done
-  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { rm -rf "$GENERATIONS/$new.tmp"; return 1; }
+  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { shared_discard; return 1; }
 }
 
 # shared_commit CMD: publish the generation shared_prepare made (GENERATIONS/N.tmp, N the current one's successor) as

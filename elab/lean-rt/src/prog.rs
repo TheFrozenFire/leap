@@ -783,19 +783,8 @@ impl Fl<'_> {
             }
             Expr::Box(sty, y) => Op::Box { x, y: *y, sc: sc(sty) },
             Expr::Unbox(y) => Op::Unbox { x, y: *y, sc: sc(ty) },
-            Expr::Lit(Lit::Str(s)) => Op::Val { x, v: *s as u64 },
-            Expr::Lit(Lit::Num(n)) => Op::Val {
-                x,
-                v: if ty.is_obj() {
-                    *n as u64
-                } else if is_scalar(*n) {
-                    unbx(*n) as u64
-                } else {
-                    let v = unsafe { mpz_value(*n) };
-                    let (_, digits) = v.to_u64_digits();
-                    digits.first().copied().unwrap_or(0)
-                },
-            },
+            Expr::Lit(Lit::Str(s)) => Op::Val { x, v: s.addr() as u64 },
+            Expr::Lit(Lit::Num(n)) => Op::Val { x, v: if ty.is_obj() { n.addr() as u64 } else { n.to_u64_wrapping() } },
             Expr::IsShared(y) => Op::IsShared { x, y: *y },
         };
         self.op(o);

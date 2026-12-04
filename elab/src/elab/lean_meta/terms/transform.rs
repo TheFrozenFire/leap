@@ -97,8 +97,7 @@ mod tests {
             let index = bvar.de_bruijn_index(rt)?.to_machine().expect("fixture bound variable index");
             STEPS.with_borrow_mut(|log| log.push((index, cctx.borrow().curr_rec_depth().to_machine().expect("fixture recursion depth"))));
             if index % 5 == 0 {
-                let error: Fun<(Obj,), Obj> = rt.typed_fn(rt.host.fns.mk_abort_tactic_exception);
-                return Ok(Obj::<IoResult<_>>::error(rt.call_fn(error, (Obj::scalar(0),))?));
+                return Ok(Obj::<IoResult<_>>::error(lean_rt::calls::mk_abort_tactic_exception(rt, Obj::scalar(0))?));
             }
             Ok(Obj::<IoResult<_>>::ok(Obj::<lean::TransformStep>::done(e)))
         }

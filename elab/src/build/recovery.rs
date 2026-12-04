@@ -439,11 +439,16 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     };
     let mut held_back = false;
     let mut next_sample = std::time::Instant::now();
+    let (census, mut installs) = (super::census::file(), 0usize);
     loop {
         // Between processes: install what the lanes published, then fork a lane for each ready module the memory admits.
         zygote.drain();
         zygote.emit_progress();
         zygote.install();
+        if let Some(path) = &census {
+            if installs % 1000 == 0 { zygote.census(path, installs); }
+            installs += 1;
+        }
         // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
         while zygote.publish_cached() {
             zygote.emit_progress();

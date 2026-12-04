@@ -20,6 +20,7 @@ use lean_rt::name::{NameKey, name_string};
 use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
+use lean_rt::views::IrDecl;
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
@@ -1589,28 +1590,25 @@ impl Fun<'_> {
                 }
             }
             Expr::Lit(Lit::Str(s)) => {
-                let j = match self.image_offset(*s) {
+                let j = match self.image_offset(s.addr()) {
                     Some(off) => self.lits.get(2, off.to_string()),
-                    None => self.lits.get(0, unsafe { str_ref(*s) }.to_string()),
+                    None => self.lits.get(0, s.as_str().to_string()),
                 };
                 self.lit(j)
             }
             Expr::Lit(Lit::Num(n)) => {
                 if ty.is_obj() {
-                    if is_scalar(*n) {
-                        (*n as u64).to_string()
+                    if n.is_scalar() {
+                        (n.addr() as u64).to_string()
                     } else {
-                        let j = match self.image_offset(*n) {
+                        let j = match self.image_offset(n.addr()) {
                             Some(off) => self.lits.get(2, off.to_string()),
-                            None => self.lits.get(1, unsafe { mpz_value(*n) }.to_string()),
+                            None => self.lits.get(1, n.big().to_string()),
                         };
                         self.lit(j)
                     }
-                } else if is_scalar(*n) {
-                    (unbx(*n) as u64).to_string()
                 } else {
-                    let (_, digits) = unsafe { mpz_value(*n) }.to_u64_digits();
-                    digits.first().copied().unwrap_or(0).to_string()
+                    n.to_u64_wrapping().to_string()
                 }
             }
             Expr::IsShared(y) => {
@@ -1628,8 +1626,7 @@ impl Fun<'_> {
 
     /// The offset of a literal object in the module's IR image: the interpreter uses the image's object, and so does
     /// native code, so that what Lean code builds from it is the same, down to what writing it out shares.
-    fn image_offset(&self, o: O) -> Option<usize> {
-        let a = o as usize;
+    fn image_offset(&self, a: usize) -> Option<usize> {
         (self.image.0 <= a && a < self.image.0 + self.image.1).then(|| a - self.image.0)
     }
 
@@ -1833,12 +1830,12 @@ pub struct Layout {
 /// from their IR (not in `indirect`), of a name declared once in the library. A function gets native code only from
 /// its module's image, and the library is loaded only with all its modules' images, so a caller's code is installed
 /// only with its callee's.
-pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<String>) -> FxHashMap<String, usize> {
+pub fn exported(modules: &[(Vec<Ref<'_, IrDecl>>, (usize, usize))], indirect: &FxHashSet<String>) -> FxHashMap<String, usize> {
     let mut declared: FxHashMap<String, (usize, usize)> = FxHashMap::default();
     for (decls, image) in modules {
         for &d in decls {
-            if (d as usize).checked_sub(image.0).is_none_or(|o| o >= image.1) { continue; }
-            let head = unsafe { decode_head(d) };
+            if d.addr().checked_sub(image.0).is_none_or(|o| o >= image.1) { continue; }
+            let head = decode_head(d);
             if head.ext.is_some() { continue; }
             declared.entry(name_string(head.name())).or_insert((0, head.params.len())).0 += 1;
         }
@@ -1846,18 +1843,18 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], symbol: &str, layout: &Layout) -> String {
+pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
     // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
     let mut slots = Slots::default();
     let mut codes = Vec::new();
     for (i, &d) in decls.iter().enumerate() {
-        let head = unsafe { decode_head(d) };
+        let head = decode_head(d);
         if head.ext.is_some() {
             continue;
         }
-        let code = unsafe { decode_code(&head, &mut slots) };
+        let code = decode_code(&head, &mut slots);
         let me = slots.fun(head.name());
         codes.push((head, code, me, i));
     }
@@ -1888,7 +1885,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     // Calls of the module's own functions that the runtime runs from their IR are direct, so that LLVM can inline
     // them: a function gets native code only from its module's image, so a caller's code is installed only with its
     // callee's. A name the module declares twice stays a call through the table.
-    let in_image = |d: O| matches!(source, Source::Declarations) || (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
+    let in_image = |d: Ref<'_, IrDecl>| matches!(source, Source::Declarations) || d.addr().checked_sub(image.0).is_some_and(|o| o < image.1);
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
@@ -1941,7 +1938,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         // Native code is installed for functions of the module's image only, or by name for a module compiled from its
         // declarations.
         let off = match source {
-            Source::Image(..) => match (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
+            Source::Image(..) => match decls[*decl].addr().checked_sub(image.0).filter(|&o| o < image.1) { Some(o) => o, None => continue },
             Source::Declarations => 0,
         };
         let fi = funs.len();
@@ -2118,9 +2115,9 @@ pub fn emit_index(symbols: &[String]) -> String {
 /// `decls`: a function of the symbol's name and the C type of each of its parameters (scalars as their fixed-width
 /// integers or floating-point types, all else `lean_object *`), as stock's `EmitC` defines it, that calls the declaration
 /// with them on the runtime whose call into C runs (`lean_rt::capi::leap_call_export`).
-pub fn emit_exports(decls: &[O], exports: &[(O, String)]) -> Result<String, String> {
+pub fn emit_exports(decls: &[Ref<'_, IrDecl>], exports: &[(O, String)]) -> Result<String, String> {
     let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
-        let h = unsafe { decode_head(d) };
+        let h = decode_head(d);
         (NameKey(h.name()), h)
     }).collect();
     let c_ty = |t: Ty| match t {

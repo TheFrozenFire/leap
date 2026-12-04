@@ -14,11 +14,11 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         ts::<overrides::ExprAbstract, _>("lean_expr_abstract", Opaque, boundary::abstract_::<C>),
         ts::<overrides::ExprAbstractRange, _>("lean_expr_abstract_range", Opaque, boundary::abstract_range::<C>),
         ts::<overrides::ExprData, _>("lean_expr_data", Definition, boundary::e_data::<C>),
-        t("lean_expr_dbg_to_string", "Lean.Expr.dbgToString", Opaque, boundary::dbg_to_string::<C>()),
+        ts::<overrides::ExprDbgToString, _>("lean_expr_dbg_to_string", Opaque, boundary::dbg_to_string::<C>),
         ts::<overrides::ExprEqual, _>("lean_expr_equal", Opaque, boundary::equal::<C>),
         ts::<overrides::ExprEqv, _>("lean_expr_eqv", Opaque, boundary::eqv::<C>),
-        t("lean_find_ext_expr", "Lean.Expr.findExtImpl?", Opaque, boundary::find_ext::<C>()),
-        t("lean_find_expr", "Lean.Expr.findImpl?", Opaque, boundary::find::<C>()),
+        ts::<overrides::ExprFindExtImpl, _>("lean_find_ext_expr", Opaque, boundary::find_ext::<C>),
+        ts::<overrides::ExprFindImpl, _>("lean_find_expr", Opaque, boundary::find::<C>),
         ts::<overrides::ExprHasLooseBVar, _>("lean_expr_has_loose_bvar", Opaque, boundary::has_loose_bvar::<C>),
         ts::<overrides::ExprInstantiate, _>("lean_expr_instantiate", Opaque, boundary::instantiate::<C>),
         ts::<overrides::ExprInstantiate1, _>("lean_expr_instantiate1", Opaque, boundary::instantiate1::<C>),
@@ -28,10 +28,10 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         ts::<overrides::ExprLiftLooseBVars, _>("lean_expr_lift_loose_bvars", Opaque, boundary::lift_loose::<C>),
         ts::<overrides::ExprLowerLooseBVars, _>("lean_expr_lower_loose_bvars", Opaque, boundary::lower_loose::<C>),
         ts::<overrides::ExprLt, _>("lean_expr_lt", Opaque, boundary::expr_lt::<C>),
-        t("lean_expr_mk_app_data", "Lean.Expr.mkAppData", Opaque, boundary::mk_app_data::<C>()),
-        t("lean_expr_mk_data", "Lean.Expr.mkData", Opaque, boundary::mk_data::<C>()),
+        ts::<overrides::ExprMkAppData, _>("lean_expr_mk_app_data", Opaque, boundary::mk_app_data::<C>),
+        ts::<overrides::ExprMkData, _>("lean_expr_mk_data", Opaque, boundary::mk_data::<C>),
         ts::<overrides::ExprQuickLt, _>("lean_expr_quick_lt", Opaque, boundary::expr_quick_lt::<C>),
-        t("lean_replace_expr", "Lean.Expr.replaceImpl", Opaque, boundary::replace::<C>()),
+        ts::<overrides::ExprReplaceImpl, _>("lean_replace_expr", Opaque, boundary::replace::<C>),
         t("lean_kernel_check", "Lean.Kernel.check", Opaque, env::kernel_check::<C>()),
         t("lean_kernel_whnf", "Lean.Kernel.whnf", Opaque, env::kernel_whnf::<C>()),
         t("lean_kernel_is_def_eq", "Lean.Kernel.isDefEq", Opaque, env::kernel_is_def_eq::<C>()),
@@ -41,14 +41,14 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_add_decl_without_checking", "Lean.Kernel.Environment.addDeclWithoutChecking", Opaque, env::kernel_add_decl_without_checking::<C>()),
         ts::<overrides::LevelBeq, _>("lean_level_eq", Opaque, boundary::level_beq::<C>),
         t("lean_mk_cases_on", "Lean.mkCasesOnImp", Opaque, env::mk_cases_on_imp::<C>()),
-        t("lean_level_mk_data", "Lean.Level.mkData", Opaque, boundary::level_mk_data::<C>()),
-        t("lean_infer_type", "Lean.Meta.inferType", Opaque, boundary::infer_type::<C>()),
-        t("lean_is_expr_def_eq", "Lean.Meta.isExprDefEqAux", Opaque, boundary::is_def_eq::<C>()),
-        t("lean_is_level_def_eq", "Lean.Meta.isLevelDefEqAux", Opaque, boundary::is_level_def_eq::<C>()),
-        t("lean_synth_pending", "Lean.Meta.synthPending", Opaque, boundary::synth_pending::<C>()),
-        t("lean_whnf", "Lean.Meta.whnf", Opaque, boundary::whnf::<C>()),
-        t("lean_instantiate_expr_mvars", "Lean.instantiateExprMVarsImp", Opaque, boundary::instantiate_mvars::<C>()),
-        t("lean_instantiate_level_mvars", "Lean.instantiateLevelMVarsImp", Opaque, boundary::instantiate_lmvars::<C>()),
+        ts::<overrides::LevelMkData, _>("lean_level_mk_data", Opaque, boundary::level_mk_data::<C>),
+        ts::<overrides::MetaInferType, _>("lean_infer_type", Opaque, boundary::infer_type::<C>),
+        ts::<overrides::MetaIsExprDefEqAux, _>("lean_is_expr_def_eq", Opaque, boundary::is_def_eq::<C>),
+        ts::<overrides::MetaIsLevelDefEqAux, _>("lean_is_level_def_eq", Opaque, boundary::is_level_def_eq::<C>),
+        ts::<overrides::MetaSynthPending, _>("lean_synth_pending", Opaque, boundary::synth_pending::<C>),
+        ts::<overrides::MetaWhnf, _>("lean_whnf", Opaque, boundary::whnf::<C>),
+        ts::<overrides::InstantiateExprMVarsImp, _>("lean_instantiate_expr_mvars", Opaque, boundary::instantiate_mvars::<C>),
+        ts::<overrides::InstantiateLevelMVarsImp, _>("lean_instantiate_level_mvars", Opaque, boundary::instantiate_lmvars::<C>),
         t("lean_eval_check_meta", "_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", Opaque, env::eval_check_meta::<C>()),
         t("lean_eval_const", "_private.Lean.Environment.0.Lean.Environment.evalConstCore", Opaque, env::eval_const::<C>()),
         t("lean_eval_main", "_private.Lean.Shell.0.Lean.runMain", Opaque, env::run_main::<C>()),
@@ -108,9 +108,9 @@ mod tests {
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
         let mut heads = FxHashMap::default();
         for i in 0..im.modules().len() {
-            if let Some(ds) = Images::entries(im.modules()[i].ir.root, "Lean.IR.declMapExt") {
-                for k in 0..unsafe { array_size(ds) } {
-                    let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
+            if let Some(ds) = Images::ir_decls(&im.modules()[i]) {
+                for d in ds.iter() {
+                    let h = lean_rt::ir::decode_head(d);
                     let name = name_string(h.name());
                     if let Some(syms) = &h.ext {
                         externs.insert(name.clone(), syms.clone());

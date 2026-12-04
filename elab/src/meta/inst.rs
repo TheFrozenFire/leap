@@ -352,10 +352,10 @@ impl Meta {
         match self.st.get(e) {
             E::MVar(m) => {
                 if !out.contains(&m) {
-                    // Delayed-assigned metavariables stand for their pending one.
+                    // Delayed-assigned metavariables stand for their pending one, instantiated (`collectMVars`).
                     if let Some(d) = self.dassign.get(&m) {
-                        let p = d.pending;
-                        let pm = self.st.mvar(p);
+                        let pm = self.st.mvar(d.pending);
+                        let pm = self.instantiate_mvars(pm);
                         self.collect_mvars_go(pm, out, seen);
                     }
                     out.push(m);

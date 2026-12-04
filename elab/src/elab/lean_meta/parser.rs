@@ -21,7 +21,7 @@ use crate::parse::tokens::TokenTable;
 use lean_rt::interp::{Host, R, Rt, Trap, trap};
 use lean_rt::obj::*;
 use lean_rt::prims::array::mk_array;
-use lean_rt::view::{Array, List, Str};
+use lean_rt::view::{Array, List, Nat, Opt, Prod, Str};
 use lean_rt::views::{self as lean, FirstTokensView};
 use std::rc::Rc;
 
@@ -174,7 +174,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
     // SAFETY: `obj` is the persistent `Parser` just made.
     let parts = lean_rt::calls::parser_info_parts(rt, unsafe { Ref::from_raw(obj) }.to_owned()).map_err(msg)?;
     let parts = parts.borrow();
-    let names = |l: Ref<'_, List<Str>>| l.iter().map(|t| Rc::from(t.as_str())).collect::<Vec<Rc<str>>>();
+    let names = |l: Ref<'_, List<Str>>| l.iter().map(|t| crate::parse::tokens::TokenStr::new(t.as_str())).collect::<Vec<_>>();
     let first = match parts.fst().view() {
         FirstTokensView::Epsilon => First::Epsilon,
         FirstTokensView::Unknown => First::Unknown,
@@ -193,7 +193,7 @@ pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32, info: Option<&PInfo>) ->
     let mut m = meta(e)?;
     let rt = &mut m.rt;
     let parts = info.map_or_else(Obj::none, |info| {
-        let strings = |tokens: &[Rc<str>]| Obj::<List<Str>>::list_of(tokens.iter().map(|t| Obj::string_of(t)));
+        let strings = |tokens: &[crate::parse::tokens::TokenStr]| Obj::<List<Str>>::list_of(tokens.iter().map(|t| Obj::string_of(t)));
         let first = match &info.first {
             First::Epsilon => Obj::<lean::FirstTokens>::epsilon(),
             First::Unknown => Obj::<lean::FirstTokens>::unknown(),
@@ -299,34 +299,42 @@ fn encode_state<C: Core>(rt: &mut Rt<H<C>>, inp: O, st: &St) -> R<O> {
     call(rt, fs.state, &[inp as u64, stack as u64, bx(st.lhs_prec as usize) as u64, bx(st.pos as usize) as u64, err as u64, mk_array(&recovered) as u64])
 }
 
+/// `SyntaxStack { raw, drop }`.
+type Stack = Prod<Array<lean::Syntax>, Nat>;
+/// `Leap.parserStateParts`: the stack, `lhsPrec`, `pos`, `errorMsg` and `recoveredErrors` (position, stack, error).
+type StateParts = Prod<Stack, Prod<Nat, Prod<Nat, Prod<Opt<Any>, Array<Prod<Nat, Prod<Stack, Any>>>>>>>;
+/// `Leap.parserContextParts`: the input, file name, cacheable context and token table.
+type ContextParts = Prod<Str, Prod<Str, Prod<Any, Any>>>;
+/// `Leap.cacheableContextParts`: `prec`, `quotDepth`, `suppressInsideQuot`, `savedPos?` and `forbiddenTk?`'s strings.
+type CacheableParts = Prod<Nat, Prod<Nat, Prod<Any, Prod<Opt<Nat>, Array<Str>>>>>;
+
+/// A stack's syntax and how many of it is dropped.
+fn decode_stack<C: Core>(h: &mut H<C>, s: Ref<'_, Stack>) -> R<(Vec<Stx>, usize)> {
+    Ok((s.fst().iter().map(|x| stx_of(h, x)).collect::<R<_>>()?, small(s.snd())?))
+}
+
 /// Read `ParserState` `s` (consumed) into `st`: its stack, precedence, position and errors.
 fn decode_state<C: Core>(rt: &mut Rt<H<C>>, s: O, st: &mut St) -> R<()> {
     let fs = rt.host.parsing_fns;
-    let parts = State(call(rt, fs.state_parts, &[s as u64])?);
-    unsafe {
-        let (stack, rest) = (ctor_get(parts.0, 0), ctor_get(parts.0, 1));
-        let (lhs, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (pos, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (err, recovered) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let raw = ctor_get(stack, 0);
-        st.stack = (0..array_size(raw)).map(|i| decode_stx(&mut rt.host, array_get(raw, i))).collect::<R<_>>()?;
-        st.drop = nat(ctor_get(stack, 1))?;
-        st.lhs_prec = nat(lhs)?;
-        st.pos = nat(pos)?;
-        st.err = if is_scalar(err) { None } else { Some(decode_error(&mut rt.host, ctor_get(err, 0))?) };
-        st.recovered = (0..array_size(recovered))
-            .map(|i| {
-                let r = array_get(recovered, i);
-                let (stack, e) = (ctor_get(ctor_get(r, 1), 0), ctor_get(ctor_get(r, 1), 1));
-                // The stack's `lastTrailing`, which is all `mkErrorMessage` reads of it.
-                let mut at = St::new(0, 0);
-                let raw = ctor_get(stack, 0);
-                at.stack = (0..array_size(raw)).map(|i| decode_stx(&mut rt.host, array_get(raw, i))).collect::<R<_>>()?;
-                at.drop = nat(ctor_get(stack, 1))?;
-                Ok((nat(ctor_get(r, 0))?, at.last_trailing(), decode_error(&mut rt.host, e)?))
-            })
-            .collect::<R<_>>()?;
-    }
+    // SAFETY: `Leap.parserStateParts`'s owned result.
+    let parts: Obj<StateParts> = unsafe { Obj::from_raw(call(rt, fs.state_parts, &[s as u64])?).cast() };
+    let p = parts.borrow();
+    let (stack, rest) = (p.fst(), p.snd());
+    let (lhs, rest) = (rest.fst(), rest.snd());
+    let (pos, rest) = (rest.fst(), rest.snd());
+    let (err, recovered) = (rest.fst(), rest.snd());
+    (st.stack, st.drop) = decode_stack(&mut rt.host, stack)?;
+    st.lhs_prec = small(lhs)?;
+    st.pos = small(pos)?;
+    st.err = err.get().map(|e| decode_error(&mut rt.host, e)).transpose()?;
+    st.recovered = recovered.iter()
+        .map(|r| {
+            // The stack's `lastTrailing`, which is all `mkErrorMessage` reads of it.
+            let mut at = St::new(0, 0);
+            (at.stack, at.drop) = decode_stack(&mut rt.host, r.snd().fst())?;
+            Ok((small(r.fst())?, at.last_trailing(), decode_error(&mut rt.host, r.snd().snd())?))
+        })
+        .collect::<R<_>>()?;
     Ok(())
 }
 
@@ -338,30 +346,25 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return trap("a native parser outside of a parsing call");
     };
     inc(a[1] as O);
-    let parts = State(call(rt, fs.context_parts, &[a[1]])?);
-    let (input, file, cc, tokens) = unsafe {
-        let rest = ctor_get(parts.0, 1);
-        let rest2 = ctor_get(rest, 1);
-        (str_ref(ctor_get(parts.0, 0)).to_string(), str_ref(ctor_get(rest, 0)).to_string(), ctor_get(rest2, 0), ctor_get(rest2, 1))
-    };
-    let Some((_, ctx)) = rt.host.parsing.ctxs.iter().rev().find(|(trie, _)| trie.0 == tokens) else {
+    // SAFETY: `Leap.parserContextParts`'s owned result.
+    let parts: Obj<ContextParts> = unsafe { Obj::from_raw(call(rt, fs.context_parts, &[a[1]])?).cast() };
+    let p = parts.borrow();
+    let (input, file) = (p.fst().as_str().to_string(), p.snd().fst().as_str().to_string());
+    let (cc, tokens) = (p.snd().snd().fst(), p.snd().snd().snd());
+    let Some((_, ctx)) = rt.host.parsing.ctxs.iter().rev().find(|(trie, _)| trie.0 as usize == tokens.addr()) else {
         return trap("a native parser called with an unknown token table");
     };
     let mut ctx = ctx.clone();
-    inc(cc);
-    let ccp = State(call(rt, fs.cacheable_parts, &[cc as u64])?);
-    unsafe {
-        let r1 = ctor_get(ccp.0, 1);
-        let r2 = ctor_get(r1, 1);
-        let r3 = ctor_get(r2, 1);
-        ctx.prec = nat(ctor_get(ccp.0, 0))?;
-        ctx.quot_depth = nat(ctor_get(r1, 0))?;
-        ctx.suppress_inside_quot = unbx(ctor_get(r2, 0)) != 0;
-        let sp = ctor_get(r3, 0);
-        ctx.saved_pos = if is_scalar(sp) { None } else { Some(nat(ctor_get(sp, 0))?) };
-        let f = ctor_get(r3, 1);
-        ctx.forbidden = Rc::new((0..array_size(f)).map(|i| Rc::from(str_ref(array_get(f, i)))).collect());
-    }
+    // SAFETY: `Leap.cacheableContextParts`'s owned result.
+    let ccp: Obj<CacheableParts> = unsafe { Obj::from_raw(call(rt, fs.cacheable_parts, &[cc.to_owned().into_raw() as u64])?).cast() };
+    let (r0, r1) = (ccp.borrow(), ccp.borrow().snd());
+    let (r2, r3) = (r1.snd(), r1.snd().snd());
+    ctx.prec = small(r0.fst())?;
+    ctx.quot_depth = small(r1.fst())?;
+    ctx.suppress_inside_quot = r2.fst().unbox() != 0;
+    ctx.saved_pos = r3.fst().get().map(small).transpose()?;
+    ctx.forbidden = Rc::new(r3.snd().iter().map(|t| Rc::from(t.as_str())).collect());
+    drop(parts);
     let mut st = St::new(input.len(), 0);
     inc(a[2] as O);
     decode_state(rt, a[2] as O, &mut st)?;
@@ -377,6 +380,9 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn nat<T: TryFrom<u64>>(o: O) -> R<T> {
     super::nat(o, "parser position or count out of range")
 }
+fn small<T: TryFrom<u64>>(n: Ref<'_, Nat>) -> R<T> {
+    n.to_machine().ok_or_else(|| Trap("parser position or count out of range".into()))
+}
 fn pair(a: O, b: O) -> O {
     unsafe {
         let o = alloc_ctor(0, 2, 0);
@@ -384,17 +390,6 @@ fn pair(a: O, b: O) -> O {
         ctor_set(o, 1, b);
         o
     }
-}
-/// The strings of a `List String` (borrowed).
-fn strings(mut l: O) -> Vec<Rc<str>> {
-    let mut v = Vec::new();
-    unsafe {
-        while !is_scalar(l) {
-            v.push(Rc::from(str_ref(ctor_get(l, 0))));
-            l = ctor_get(l, 1);
-        }
-    }
-    v
 }
 fn string_list(xs: &[Rc<str>]) -> O {
     xs.iter().rev().fold(bx(0), |l, s| pair_tag(1, mk_string(s), l))
@@ -424,8 +419,11 @@ fn error<C: Core>(h: &mut H<C>, inp: O, e: &Error) -> O {
         o
     }
 }
-fn decode_error<C: Core>(h: &mut H<C>, o: O) -> R<Error> {
-    unsafe { Ok(Error { unexpected_tk: decode_stx(h, ctor_get(o, 0))?, unexpected: Rc::from(str_ref(ctor_get(o, 1))), expected: strings(ctor_get(o, 2)) }) }
+/// `Parser.Error { unexpectedTk, unexpected, expected }` `o`.
+fn decode_error<C: Core>(h: &mut H<C>, o: Ref<'_>) -> R<Error> {
+    let unexpected_tk = stx_of(h, o.field(0).downcast().map_err(Trap)?)?;
+    let expected = o.field(2).downcast::<List<Str>>().map_err(Trap)?.iter().map(|t| Rc::from(t.as_str())).collect();
+    Ok(Error { unexpected_tk, unexpected: Rc::from(o.field(1).str()), expected })
 }
 
 /// `Substring.Raw` of input `inp` (borrowed) from `a` to `b`.
@@ -528,40 +526,30 @@ pub(super) fn encode_preresolved<C: Core>(h: &mut H<C>, pre: &[crate::syntax::Pr
     }
 }
 pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
-    if is_scalar(o) {
-        return Ok(Stx::Missing);
-    }
-    unsafe {
-        let info = super::syntax::info_of_lean(ctor_get(o, 0))?;
-        Ok(match tag(o) {
-            1 => {
-                let args = ctor_get(o, 2);
-                let xs: Vec<Stx> = (0..array_size(args)).map(|i| decode_stx(h, array_get(args, i))).collect::<R<_>>()?;
-                Stx::Node(info, native_name(h, ctor_get(o, 1)), xs.into())
-            }
-            2 => Stx::Atom(info, Rc::from(str_ref(ctor_get(o, 1)))),
-            3 => {
-                let raw = ctor_get(o, 1);
-                let mut pre = Vec::new();
-                let mut l = ctor_get(o, 3);
-                while !is_scalar(l) {
-                    let x = ctor_get(l, 0);
-                    pre.push(if tag(x) == 0 {
-                        crate::syntax::Pre::Namespace(native_name(h, ctor_get(x, 0)))
-                    } else {
-                        let mut fs = Vec::new();
-                        let mut fl = ctor_get(x, 1);
-                        while !is_scalar(fl) {
-                            fs.push(Rc::from(str_ref(ctor_get(fl, 0))));
-                            fl = ctor_get(fl, 1);
-                        }
-                        crate::syntax::Pre::Decl(native_name(h, ctor_get(x, 0)), fs)
-                    });
-                    l = ctor_get(l, 1);
-                }
-                Stx::Ident(info, (nat(ctor_get(raw, 1))?, nat(ctor_get(raw, 2))?), native_name(h, ctor_get(o, 2)), pre)
-            }
-            t => return trap(format!("syntax with tag {t}")),
-        })
-    }
+    // SAFETY: the caller lends a `Syntax`.
+    stx_of(h, unsafe { Ref::from_raw(o).cast() })
+}
+fn stx_of<C: Core>(h: &mut H<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
+    use super::syntax::info_of;
+    use lean::{PreresolvedView, SyntaxView};
+    Ok(match s.view() {
+        SyntaxView::Missing => Stx::Missing,
+        SyntaxView::Node(n) => {
+            let info = info_of(n.info())?;
+            let xs = n.args().iter().map(|x| stx_of(h, x)).collect::<R<Vec<_>>>()?;
+            Stx::Node(info, native_name_ref(h, n.kind()), xs.into())
+        }
+        SyntaxView::Atom(a) => Stx::Atom(info_of(a.info())?, Rc::from(a.val().as_str())),
+        SyntaxView::Ident(x) => {
+            let info = info_of(x.info())?;
+            let pre = x.preresolved().iter().map(|p| match p.view() {
+                PreresolvedView::Namespace(ns) => crate::syntax::Pre::Namespace(native_name_ref(h, ns.ns())),
+                PreresolvedView::Decl(d) => crate::syntax::Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| Rc::from(f.as_str())).collect()),
+            }).collect();
+            // `Substring { str, startPos, stopPos }`.
+            let raw = x.raw_val();
+            let pos = |i| raw.field(i).downcast::<lean_rt::view::Nat>().map_err(Trap)?.to_machine().ok_or_else(|| Trap("parser position or count out of range".into()));
+            Stx::Ident(info, (pos(1)?, pos(2)?), native_name_ref(h, x.val()), pre)
+        }
+    })
 }

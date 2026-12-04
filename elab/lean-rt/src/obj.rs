@@ -213,7 +213,7 @@ struct Free {
     /// The unused rest of the current chunk.
     next: *mut u8,
     end: *mut u8,
-    /// Lean's heartbeats: the small objects allocated, as `lean_alloc_small` counts them, and what the host adds.
+    /// Lean's heartbeats: the objects counted by kind ([`count_object`]), and what the host adds.
     beats: u64,
     /// Bytes in the small-object arena and the unused tails of its completed chunks.
     reserved: usize,
@@ -252,6 +252,68 @@ pub fn after_fork() {
         // Inherited chunks belong to another owner: this thread neither counts nor releases them.
         f.owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         f.permanent = Permanent::new();
+    })
+}
+
+/// A small object's shape in the structure census: its tag; for a constructor, its object fields, its scalar bytes and
+/// the kinds of its first two fields ([`field_kind`]).
+pub type CensusShape = (u8, u16, u16, u16, u16);
+
+/// The kind of a field in a [`CensusShape`]: 0 a boxed scalar, 1 null, else 2 plus the object's tag, plus 0x100 when
+/// it is persistent (an image's or a region's).
+fn field_kind(x: Ref<'_>) -> u16 {
+    if x.is_scalar() { return 0; }
+    if x.addr() == 0 { return 1; }
+    (if x.is_persistent() { 0x100 } else { 0 }) | (x.obj_tag() as u16 + 2)
+}
+
+/// The structure census (`LEAP_STRUCTURE_CENSUS`, census builds only): this thread's live small objects in the chunks
+/// it owns, by shape, each with its count and bytes; and the bytes of its free cells. Each cell of a chunk's used part
+/// is on a free list or a live object, so the walk steps from cell to cell by [`Ref::cell_size`].
+pub fn census_small_objects() -> (rustc_hash::FxHashMap<CensusShape, (usize, usize)>, usize) {
+    // SAFETY: on the thread that owns them and between its allocations, the free lists, the chunks and their headers
+    // are this allocator's own, as `small_object_memory` reads them; a cell of a chunk's used part not on a free list
+    // is a live object, which `Ref::from_raw` borrows for the walk.
+    FREE.with(|f| unsafe {
+        let f = &*f.get();
+        let mut free: rustc_hash::FxHashMap<usize, usize> = Default::default();
+        for (class, &head) in f.heads.iter().enumerate() {
+            let mut cell = head;
+            while !cell.is_null() {
+                free.insert(cell as usize, class * 8);
+                cell = *(cell as *const *mut u8);
+            }
+        }
+        let (mut shapes, mut free_bytes) = (rustc_hash::FxHashMap::default(), 0usize);
+        for &chunk in &f.chunks {
+            let start = chunk as usize + CHUNK_HEADER;
+            let end = if chunk as usize + f.chunk_size == f.end as usize { f.next as usize } else { start + (*chunk).used };
+            let mut p = start;
+            while p < end {
+                let size = match free.get(&p) {
+                    Some(&size) => { free_bytes += size; size }
+                    None => {
+                        let r = Ref::from_raw(p as O);
+                        let size = r.cell_size();
+                        let shape = match r.object_kind() {
+                            ObjKind::Ctor(t) => {
+                                let n = r.num_objs();
+                                let kind = |i: usize| if i < n { field_kind(r.field(i)) } else { 0 };
+                                (t, n as u16, size.saturating_sub(8 + 8 * n) as u16, kind(0), kind(1))
+                            }
+                            _ => (r.obj_tag() as u8, 0, 0, 0, 0),
+                        };
+                        let e = shapes.entry(shape).or_insert((0usize, 0usize));
+                        e.0 += 1;
+                        e.1 += size;
+                        size
+                    }
+                };
+                if size == 0 { break; }
+                p += size;
+            }
+        }
+        (shapes, free_bytes)
     })
 }
 
@@ -349,7 +411,7 @@ fn release_empty_chunks(f: &mut Free) -> usize {
 
 /// The calling thread's small-object free lists and heartbeat count, for code that allocates inline (native code):
 /// `heads[c]` lists the free cells of `8c` bytes, up to [`SMALL_BYTES`]. Inline allocation pops a cell and counts a
-/// heartbeat, as `alloc_ctor` does, and calls `alloc_ctor` when the list is empty.
+/// heartbeat, as `alloc_ctor` does (a constructor object is counted), and calls `alloc_ctor` when the list is empty.
 pub fn small_lists() -> (*mut *mut u8, *mut u64) {
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
@@ -360,11 +422,20 @@ pub fn small_lists() -> (*mut *mut u8, *mut u64) {
 /// The largest cell size of the small-object free lists.
 pub const SMALL_BYTES: usize = SMALL;
 
+/// One heartbeat for an object of a kind Lean's runtime makes with `lean_alloc_small_object` (constructor objects,
+/// thunks, tasks, promises, references, externals, big numbers), at any size. Closures, arrays, scalar arrays and
+/// strings (`lean_alloc_object`) are not counted.
+#[inline(always)]
+pub fn count_object() {
+    add_heartbeats(1)
+}
+
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
 pub fn heartbeats() -> u64 {
     FREE.with(|f| unsafe { (*f.get()).beats })
 }
 /// Count `n` more heartbeats: the host's allocations Lean's would make.
+#[inline(always)]
 pub fn add_heartbeats(n: u64) {
     FREE.with(|f| unsafe { (*f.get()).beats += n })
 }
@@ -447,7 +518,6 @@ pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
     let c = (sz + 7) / 8;
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
-        f.beats += 1;
         let h = f.heads[c];
         if !h.is_null() {
             #[cfg(feature = "heap-check")]
@@ -459,12 +529,11 @@ pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
     })
 }
 
-/// Allocate a cache object with the same heartbeat accounting as ordinary object allocation.
+/// Allocate a cache object, counted as ordinary allocation of its kind is.
 unsafe fn permanent_alloc(sz: usize) -> O {
     if sz > SMALL { return unsafe { big_alloc(sz) }; }
     FREE.with(|f| unsafe {
         let f = &mut *f.get();
-        f.beats += 1;
         let p = &mut f.permanent;
         let bytes = align8(sz);
         if p.end as usize - (p.next as usize) < bytes {
@@ -562,12 +631,14 @@ unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
 /// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
 pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
+    count_object();
     unsafe { let o = raw_alloc(sz); init_ctor(o, tag, num_objs, sz); o }
 }
 
 /// A persistent constructor for process-lifetime, context-independent caches. Fields consume their values as in `alloc_ctor`.
 pub unsafe fn alloc_cached_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
+    count_object();
     unsafe { let o = permanent_alloc(sz); init_ctor(o, tag, num_objs, sz); (*o).rc = 0; o }
 }
 
@@ -770,6 +841,7 @@ pub const ESCAPED_CONTEXT: usize = usize::MAX;
 /// A one-field cell: `ST.Ref`, or a thunk or task (value, and for a thunk the closure computing it).
 /// The runtime's allocation appends a native context identity to Lean's cell layout.
 pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
+    count_object();
     unsafe {
         let o = raw_alloc(32);
         init(o, tag, CELL_CONTEXT_MARK, 32);
@@ -1002,6 +1074,7 @@ pub(crate) unsafe fn publish_thunk_value(o: O, value: O) {
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
 pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
+    count_object();
     unsafe {
         let o = raw_alloc(24);
         init(o, EXTERNAL, 0, 24);
@@ -1019,6 +1092,7 @@ use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
 pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
     let size = layout::EXTERNAL_FIELDS as usize + 8 * EXTERNAL_FIELD_COUNT;
+    count_object();
     unsafe {
         let o = raw_alloc(size);
         init(o, EXTERNAL, EXTERNAL_FIELDS, size as u16);
@@ -1084,6 +1158,7 @@ pub unsafe fn external_data(o: O) -> usize {
 
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
 pub fn alloc_mpz(v: BigInt) -> O {
+    count_object();
     unsafe {
         let o = raw_alloc(8 + std::mem::size_of::<BigInt>());
         init(o, MPZ, MPZ_OURS, 0);
@@ -1623,6 +1698,14 @@ impl<'a, T> Ref<'a, T> {
             t => unknown_tag(t),
         }
     }
+    /// The bytes the allocator gave the object (its cell): the allocation size from its header, so an array's or a
+    /// string's capacity, not its length, rounded to the allocator's 8-byte classes; 0 for a boxed scalar.
+    #[inline]
+    pub fn cell_size(self) -> usize {
+        if is_scalar(self.0) { return 0; }
+        // SAFETY: a non-scalar `Ref` is a live object, whose header and capacity fields its allocation wrote.
+        align8(unsafe { byte_size(self.0) })
+    }
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
     #[inline(always)]
     pub fn obj_tag(self) -> usize {
@@ -1747,13 +1830,71 @@ pub fn mark_mt(o: O) { mark_mt_inner(o, true); }
 /// A task's action may run on another thread, but its references are not published as results.
 pub fn mark_mt_task_action(o: O) { mark_mt_inner(o, false); }
 
+/// Address ranges `[begin, end)` of mapped compacted regions (`.olean`/`.ir`/`Section::Entries`/`Section::Ir`).
+/// Every object inside a compacted region has `rc == 0` and is never a `Task` or `Promise`, so `mark_persistent`
+/// and `mark_mt` can skip them without dereferencing their headers (avoiding major page faults on unfaulted pages).
+static IMMUTABLE_RANGES: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::new(Vec::new());
+static IMMUTABLE_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
+static IMMUTABLE_MAX: AtomicUsize = AtomicUsize::new(0);
+
+/// Register a mapped compacted region `[begin, begin + size)` as persistent/immutable.
+pub fn register_immutable_range(begin: usize, size: usize) {
+    if size == 0 { return; }
+    let end = begin.saturating_add(size);
+    let mut ranges = IMMUTABLE_RANGES.write().expect("immutable ranges lock");
+    let pos = ranges.partition_point(|r| r.0 < begin);
+    ranges.insert(pos, (begin, end));
+    let _ = IMMUTABLE_MIN.fetch_min(begin, Ordering::Release);
+    let _ = IMMUTABLE_MAX.fetch_max(end, Ordering::Release);
+}
+
+/// Remove a previously registered compacted region range (used by tests that explicitly `munmap` regions).
+pub fn unregister_immutable_range(begin: usize, size: usize) {
+    if size == 0 { return; }
+    let end = begin.saturating_add(size);
+    let mut ranges = IMMUTABLE_RANGES.write().expect("immutable ranges lock");
+    if let Some(pos) = ranges.iter().position(|&r| r == (begin, end)) {
+        ranges.remove(pos);
+    }
+    if ranges.is_empty() {
+        IMMUTABLE_MIN.store(usize::MAX, Ordering::Release);
+        IMMUTABLE_MAX.store(0, Ordering::Release);
+    }
+}
+
+#[inline(always)]
+fn range_contains(ranges: &[(usize, usize)], min: usize, max: usize, addr: usize) -> bool {
+    if addr < min || addr >= max {
+        return false;
+    }
+    let idx = ranges.partition_point(|r| r.0 <= addr);
+    idx > 0 && addr < ranges[idx - 1].1
+}
+
+#[inline]
+fn is_in_immutable_range(addr: usize) -> bool {
+    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+    if max == 0 || addr >= max || addr < IMMUTABLE_MIN.load(Ordering::Acquire) {
+        return false;
+    }
+    let ranges = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
+    let idx = ranges.partition_point(|r| r.0 <= addr);
+    idx > 0 && addr < ranges[idx - 1].1
+}
+
 fn mark_mt_inner(o: O, observe_tasks: bool) {
-    if is_scalar(o) || o.is_null() { return; }
+    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) { return; }
     if unsafe { ref_count(o) <= 0 && !matches!(tag(o), TASK | PROMISE) } { return; }
+    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
+    let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
     let mut todo = vec![o];
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     while let Some(o) = todo.pop() {
         if is_scalar(o) || o.is_null() {
+            continue;
+        }
+        if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
             continue;
         }
         unsafe {
@@ -1807,13 +1948,19 @@ pub unsafe fn is_shared(o: O) -> bool {
 /// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
-    if is_scalar(o) || o.is_null() || unsafe { ref_count(o) == 0 } { return; }
+    if is_scalar(o) || o.is_null() || is_in_immutable_range(o as usize) || unsafe { ref_count(o) == 0 } { return; }
+    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+    let min = IMMUTABLE_MIN.load(Ordering::Acquire);
+    let ranges = (max != 0).then(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
     let mut todo = vec![o];
     let mut seen_tasks = rustc_hash::FxHashSet::default();
     let mut seen_promises = rustc_hash::FxHashSet::default();
     while let Some(o) = todo.pop() {
         // A thunk not forced yet holds a null value.
         if is_scalar(o) || o.is_null() {
+            continue;
+        }
+        if let Some(ranges) = ranges.as_deref() && range_contains(ranges, min, max, o as usize) {
             continue;
         }
         unsafe {
@@ -2027,6 +2174,7 @@ pub unsafe fn release_fields(o: O) {
 
 /// A copy of a constructor object (fields shared, reference counts incremented).
 pub unsafe fn copy_ctor(o: O) -> O {
+    count_object();
     unsafe {
         let size = (*o).cs_sz;
         let r = raw_alloc(size as usize);
@@ -2058,6 +2206,29 @@ pub unsafe fn copy_array(o: O, cap: usize) -> O {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Ref::cell_size` is the bytes the allocator took for the object: for each kind, what this thread's live
+    /// small-object bytes grew by when it was allocated.
+    #[test]
+    fn cell_size_is_what_the_allocator_took() {
+        fn check(kind: &str, make: impl FnOnce() -> Obj) {
+            let before = small_object_memory().1;
+            let o = make();
+            let took = small_object_memory().1 - before;
+            assert_eq!(o.borrow().cell_size(), took, "{kind}");
+        }
+        check("constructor", || Obj::ctor_of(1, [Obj::scalar(1), Obj::scalar(2)].into_iter(), 5));
+        check("array", || Obj::array([Obj::scalar(1), Obj::scalar(2), Obj::scalar(3)].into_iter()));
+        check("string", || Obj::string("cell size"));
+        check("closure", || Obj::closure(0, 3));
+        // SAFETY: each allocation is a fresh object with scalar fields, which the `Obj` owns.
+        unsafe {
+            check("scalar array", || Obj::from_raw(alloc_sarray(1, 0, 10)));
+            check("ref", || Obj::from_raw(alloc_cell(REF, bx(0), bx(0))));
+            check("thunk", || Obj::from_raw(alloc_cell(THUNK, bx(0), bx(0))));
+            check("big number", || Obj::from_raw(alloc_mpz(BigInt::from(1u128 << 100))));
+        }
+    }
 
     #[test]
     fn unshared_releases_the_consumed_reference_and_owns_the_copied_fields() {
@@ -2608,5 +2779,17 @@ mod tests {
         assert_eq!(array.array_replace(1, Obj::scalar(5)).borrow().unbox(), 2);
         assert_eq!(array.borrow().array_get(1).unbox(), 5);
         assert!(panics(&mut || { array.array_set(2, Obj::scalar(0)); }));
+    }
+
+    #[test]
+    fn mark_persistent_and_mt_skip_registered_immutable_ranges_without_deref() {
+        let base = 0x5f5f_0000_0000usize;
+        register_immutable_range(base, 4096);
+        let unmapped: O = std::ptr::without_provenance_mut(base + 0x100);
+        // Must short-circuit via range table without dereferencing `unmapped`.
+        mark_persistent(unmapped);
+        mark_mt(unmapped);
+        unregister_immutable_range(base, 4096);
+        assert!(!is_in_immutable_range(base + 0x100));
     }
 }

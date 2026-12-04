@@ -515,14 +515,29 @@ struct UnfoldEntry {
     erase: bool,
 }
 
-/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded in order as
+/// Where a simp set's scoped entries are in force: the namespaces whose scoped entries are active (Lean's
+/// `ScopedEnvExtension.activateScoped`, by `open` and `namespace`) and the module being elaborated.
+pub struct SimpScope<'a> {
+    pub active: &'a dyn Fn(Name) -> bool,
+    pub current: Option<u32>,
+}
+
+/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded as
 /// `addSimpTheorem` (whose `eraseFwdIfBwd` erases the converse when it is a lemma) and `eraseCore` do: bit `inv` is
 /// whether that direction is a lemma, bit `2 + inv` whether it is erased. (`eraseCore`'s `toUnfold` and
-/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.)
-fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
+/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.) An add
+/// scoped to a namespace (`scope_of`) is in force only where the namespace is active. Lean's state takes an imported
+/// module's scoped entries when the namespace is opened, after every imported global entry, so the fold takes the
+/// imported global events in order, then the imported scoped ones in force, then the current module's.
+fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry, scope_of: &dyn Fn(&DirEvent) -> Option<Name>, scope: &SimpScope) -> u8 {
     let mut s = 0u8;
-    for e in events {
-        if !sees.sees_entry(e.module, origin) {
+    let current = |e: &DirEvent| Some(e.module) == scope.current;
+    let in_force = |e: &DirEvent| sees.sees_entry(e.module, origin) && scope_of(e).is_none_or(|ns| (scope.active)(ns));
+    let imported_global = events.iter().filter(|e| !current(e) && (e.flags & ERASE != 0 || scope_of(e).is_none()));
+    let imported_scoped = events.iter().filter(|e| !current(e) && e.flags & ERASE == 0 && scope_of(e).is_some());
+    let own = events.iter().filter(|e| current(e));
+    for e in imported_global.chain(imported_scoped).chain(own) {
+        if !in_force(e) {
             continue;
         }
         let d = (e.flags & INV != 0) as u8;
@@ -905,16 +920,30 @@ impl<'a> SimpSetView<'a> {
         });
         flat.chain(added)
     }
-    /// Lean's `isLemma`: whether `lemmaNames` holds declaration `origin` in direction `inv`.
-    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+    /// Lean's `isLemma` where `scope` holds: whether `lemmaNames` holds declaration `origin` in direction `inv`.
+    pub fn has_lemma(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
         match self.events_of(origin) {
-            Some(ev) => fold_events(ev, origin, self.sees) & (1 << inv as u8) != 0,
-            None => self.records_of(origin).any(|i| self.thm(i).inv == inv && self.visible(i)),
+            Some(ev) => self.fold(ev, origin, scope) & (1 << inv as u8) != 0,
+            None => self.records_of(origin).any(|i| {
+                let t = self.thm(i);
+                t.inv == inv && self.visible(i) && t.scope.is_none_or(|ns| (scope.active)(ns))
+            }),
         }
     }
-    /// Whether `erased` holds declaration `origin` in direction `inv`.
-    pub fn erased(&self, origin: Name, inv: bool) -> bool {
-        self.events_of(origin).is_some_and(|ev| fold_events(ev, origin, self.sees) & (4 << inv as u8) != 0)
+    /// Whether `erased` holds declaration `origin` in direction `inv` where `scope` holds.
+    pub fn erased(&self, origin: Name, inv: bool, scope: &SimpScope) -> bool {
+        self.events_of(origin).is_some_and(|ev| self.fold(ev, origin, scope) & (4 << inv as u8) != 0)
+    }
+    /// [`fold_events`] of declaration `origin`'s events, an add taking the scope of its theorem records (same module
+    /// and direction; global when any of them is).
+    fn fold(&self, events: &[DirEvent], origin: Name, scope: &SimpScope) -> u8 {
+        let scope_of = |e: &DirEvent| {
+            let inv = e.flags & INV != 0;
+            let mut scopes = self.records_of(origin).map(|i| self.thm(i)).filter(|t| t.module == e.module && t.inv == inv).map(|t| t.scope);
+            let first = scopes.next().flatten()?;
+            scopes.all(|s| s.is_some()).then_some(first)
+        };
+        fold_events(events, origin, self.sees, &scope_of, scope)
     }
     /// The declarations and directions erasures of the run erased (`attribute [-simp]`, which only the module that
     /// makes it sees).
@@ -974,10 +1003,10 @@ impl<'a> SimpSetView<'a> {
     /// Lean's `SimpTheorems.erase` of declaration `decl` (`attribute [-simp] decl`): the declarations and directions
     /// `eraseCore` erases, its own or failing those its converse's, with the equation lemmas of a definition; none if
     /// there is nothing to erase.
-    pub fn erase_origins(&self, decl: Name) -> Option<Vec<(Name, bool)>> {
-        let o = if self.has_lemma(decl, false) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
+    pub fn erase_origins(&self, decl: Name, scope: &SimpScope) -> Option<Vec<(Name, bool)>> {
+        let o = if self.has_lemma(decl, false, scope) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
             (decl, false)
-        } else if self.has_lemma(decl, true) {
+        } else if self.has_lemma(decl, true, scope) {
             (decl, true)
         } else {
             return None;
@@ -1471,7 +1500,9 @@ impl SimpSets {
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // SAFETY: `simp.bin` and zygote restaged simp files are written via atomic rename and never mutated in place.
-        let mmap = std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display())));
+        let mmap = unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mmap = std::sync::Arc::new(mmap);
         // SAFETY: `mmap` lives inside the returned `SimpSets::backing` and is never mutated; `SimpSets::get` only
         // hands out references tied to `&self`, never `'static`.
         let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
@@ -1654,8 +1685,11 @@ pub struct Info {
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
-    /// Discrimination tree keys of `instances`, as exported.
-    inst_keys: crate::shared::AppendVec<Vec<crate::meta::discr::Key>>,
+    /// Total instance records loaded or added (matches `instances.len()` outside local-only appends).
+    instance_records: usize,
+    /// Discrimination tree keys for scoped instances and live-module registrations (unscoped imported
+    /// instances are already in `inst_trie` and never re-activated via `inst_keys`).
+    inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
@@ -1692,18 +1726,18 @@ pub struct Info {
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
+    pub aux_recursors: crate::shared::LayeredSet<Name>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
-    pub no_confusion: crate::shared::Shared<FxHashSet<Name>>,
-    pub elab_as_elim: crate::shared::Shared<FxHashSet<Name>>,
-    pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
+    pub no_confusion: crate::shared::LayeredSet<Name>,
+    pub elab_as_elim: crate::shared::LayeredSet<Name>,
+    pub elab_without_expected_type: crate::shared::LayeredSet<Name>,
     pub coes: SharedMap<Name, CoeInfo>,
-    pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
+    pub coe_decls: crate::shared::LayeredSet<Name>,
     /// Lean's `aliasExtension`: each alias's targets with their modules, the latest loaded first; `Meta::alias_targets`
     /// orders them as the current module's import adds them.
     pub aliases: SharedMap<Name, Vec<(Name, u32)>>,
-    pub protected: crate::shared::Shared<FxHashSet<Name>>,
+    pub protected: crate::shared::LayeredSet<Name>,
     pub namespaces: crate::name::NameSet,
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
     pub recursive: crate::name::NameSet,
@@ -1741,17 +1775,17 @@ pub struct Info {
     /// environment export drops; one per theorem in `preprocess` order.
     pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
-    pub defeq: crate::shared::Shared<FxHashSet<Name>>,
+    pub defeq: crate::shared::LayeredSet<Name>,
     /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
     /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
-    pub backward_defeq: crate::shared::Shared<FxHashSet<Name>>,
+    pub backward_defeq: crate::shared::LayeredSet<Name>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
-    pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
-    pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
+    pub wf_rec: crate::shared::LayeredSet<Name>,
+    pub partial_fixpoint: crate::shared::LayeredSet<Name>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
     /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
@@ -1993,11 +2027,11 @@ impl Views {
             }
         }
         // The scope appends local candidates after the registrations that carry import keys.
-        for i in self.instances..info.inst_keys.len() {
+        for i in self.instances..info.instance_records {
             self.sources.entry(info.instances[i].module).or_default().1.push(i);
         }
         self.added = info.added.len();
-        self.instances = info.inst_keys.len();
+        self.instances = info.instance_records;
     }
 }
 
@@ -2079,12 +2113,23 @@ impl Info {
         self.aux_parent_projections.freeze_for_lane();
         self.projections.freeze_for_lane();
         self.matchers.freeze_for_lane();
+        self.inst_keys.freeze_for_lane();
         self.sparse_cases_on.freeze_for_lane();
         self.congr_kinds.freeze_for_lane();
         self.structural_rec.freeze_for_lane();
         self.no_index_keys.freeze_for_lane();
         self.extra_mod_uses.freeze_for_lane();
         self.indirect_mod_uses.freeze_for_lane();
+        self.aux_recursors.freeze_for_lane();
+        self.no_confusion.freeze_for_lane();
+        self.elab_as_elim.freeze_for_lane();
+        self.elab_without_expected_type.freeze_for_lane();
+        self.coe_decls.freeze_for_lane();
+        self.protected.freeze_for_lane();
+        self.defeq.freeze_for_lane();
+        self.backward_defeq.freeze_for_lane();
+        self.wf_rec.freeze_for_lane();
+        self.partial_fixpoint.freeze_for_lane();
     }
 
     /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).
@@ -2120,6 +2165,9 @@ impl Info {
     pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
         self.inst_trie.restage(path)
     }
+
+    /// The structure census's entries modules added, and the bytes of one.
+    pub fn census_added(&self) -> (usize, usize) { (self.added.len(), std::mem::size_of::<(u32, Added)>()) }
 
     /// Diagnostic summary of in-memory `Info` structure sizes (for `LEAP_ZYGOTE_MEM_STATS`).
     pub fn mem_stats(&self) -> String {
@@ -2172,7 +2220,7 @@ impl Info {
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         self.view = Some(visible.identity());
         self.entry_rank = EntryRank { current: modules.current, rank: modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into() };
-        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.inst_keys.len() {
+        if self.in_lane && self.views.added == self.added.len() && self.views.instances == self.instance_records {
             self.module_view_in_lane(names, modules, visible);
             return;
         }
@@ -2596,5 +2644,33 @@ mod tests {
         branch.clear();
         assert_eq!(branch.get(&n), None);
         assert_eq!(base.lookup(n), Red::Reducible);
+    }
+
+    #[test]
+    fn imported_unscoped_instances_omit_inst_keys_while_scoped_and_live_keep_them() {
+        let mut names = Names::new();
+        let cls = names.of("Class");
+        let unscoped = names.of("instUnscoped");
+        let scoped = names.of("instScoped");
+        let live = names.of("instLive");
+        let ns = names.of("MyScope");
+        let mut info = Info::default();
+        let rec = |name, scope| crate::record::Record::Instance {
+            name,
+            class: Some(cls),
+            priority: 1000,
+            synth_order: vec![],
+            scope,
+            keys: vec!["const:Class:0".into()],
+        };
+        info.apply_record(&mut names, &rec(unscoped, None), 1, None, false);
+        info.apply_record(&mut names, &rec(scoped, Some(ns)), 1, None, false);
+        assert_eq!(info.instance_record_count(), 2);
+        assert!(info.inst_keys.get(&0).is_none());
+        assert_eq!(info.inst_keys(1).len(), 1);
+        info.layer_for_lane();
+        assert!(info.add_record(&mut names, &rec(live, None), 2));
+        assert_eq!(info.instance_record_count(), 3);
+        assert_eq!(info.inst_keys(2).len(), 1);
     }
 }

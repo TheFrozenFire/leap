@@ -811,13 +811,13 @@ fn old_hint_key(nk: u32, old_nodes: u32, node_count: u32, old_names: u32, name_c
 /// avoiding a multi-hundred-MiB in-memory `Vec<u32>` during restage.
 fn stream_hint_table<W: Write + Seek>(
     out: &mut flat::Writer<W>,
-    total_keys: usize,
+    total_keys: u32,
     mut bucket_len: impl FnMut(u32) -> u32,
 ) -> io::Result<u32> {
     const CHUNK: usize = 16_384;
     let mut buf = Vec::with_capacity(CHUNK);
     let mut offset = 0u32;
-    for nk in 0..total_keys as u32 {
+    for nk in 0..total_keys {
         buf.push(offset);
         if buf.len() == CHUNK {
             out.u32s(HINT_TABLE, &buf)?;
@@ -1045,7 +1045,12 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
     // Every hinted node, the base's and the input's own, under its key in the image written here.
     {
         let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(total_names));
-        let total_keys = crate::hint_index::keys(node_count, name_count);
+        // A key for every node, every name and the other leaves: `HINT_TABLE` has an offset for each.
+        let total_keys = node_count
+            .checked_add(name_count)
+            .expect("hint index exhausted")
+            .checked_add(1)
+            .expect("hint index exhausted");
         if let Some(img) = base_img {
             let old_nodes = narrow(img.records(NODES));
             let old_names = narrow(img.records(NAMES));
@@ -1068,7 +1073,7 @@ fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), 
             new_entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
             let mut written_hints = 0u32;
             let mut ni = 0usize;
-            for nk in 0..total_keys as u32 {
+            for nk in 0..total_keys {
                 let old_bucket = match old_hint_key(nk, old_nodes, node_count, old_names, name_count) {
                     Some(ok) => {
                         let lo = old_dir[ok as usize] as usize;

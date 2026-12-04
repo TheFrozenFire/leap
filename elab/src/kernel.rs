@@ -248,6 +248,17 @@ impl ToKernel {
         self.get(st, e).expect("converted")
     }
 
+    /// A mutual block's definitions: every member's signature first, so that the names the module's view declares
+    /// them under (their copies, when other modules declare their names) are what the members' values name each
+    /// other by.
+    fn mutual_definitions(&mut self, st: &Store, k: &mut Input, members: &[&Const]) -> Vec<MutualDefinition> {
+        let signatures: Vec<Signature> = members.iter().map(|m| self.signature(st, k, m)).collect();
+        members.iter().zip(signatures).map(|(m, signature)| {
+            let Kind::Def { value, hints, .. } = &m.kind else { unreachable!("a mutual definition") };
+            MutualDefinition { signature, value: self.expr(st, k, *value), hints: kernel_hints(hints) }
+        }).collect()
+    }
+
     fn signature(&mut self, st: &Store, k: &mut Input, c: &Const) -> Signature {
         // The name the module's view declares it under: its own copy when other modules declare one of its name.
         let name = self.name(st, k, self.rename.get(&c.name).copied().unwrap_or(c.name));
@@ -281,10 +292,7 @@ impl ToKernel {
         self.declare(st, k, prefix)?;
         let first = block.first().ok_or("invalid empty mutual definition")?;
         let safety = if first.unsafe_ { Safety::Unsafe } else { Safety::Partial };
-        let defs = block.iter().map(|c| {
-            let Kind::Def { value, hints, .. } = &c.kind else { unreachable!("a mutual definition") };
-            MutualDefinition { signature: self.signature(st, k, c), value: self.expr(st, k, *value), hints: kernel_hints(hints) }
-        }).collect();
+        let defs = self.mutual_definitions(st, k, block);
         k.declare(Declaration::MutualDefinitions { defs, safety }).map_err(|e| {
             self.report = Some(self.report_of(st, k, &e));
             e.to_string()
@@ -320,12 +328,11 @@ impl ToKernel {
                         Vec::new()
                     };
                     if !clique.is_empty() || *partial {
-                        let mut defs = Vec::new();
-                        for m in std::iter::once(*c).chain(clique.iter().copied()) {
+                        let members: Vec<&Const> = std::iter::once(*c).chain(clique.iter().copied()).collect();
+                        for m in &members {
                             done.insert(m.name);
-                            let Kind::Def { value, hints, .. } = &m.kind else { unreachable!("a clique of definitions") };
-                            defs.push(MutualDefinition { signature: self.signature(st, k, m), value: self.expr(st, k, *value), hints: kernel_hints(hints) });
                         }
+                        let defs = self.mutual_definitions(st, k, &members);
                         Declaration::MutualDefinitions { defs, safety: if *partial { Safety::Partial } else { Safety::Unsafe } }
                     } else {
                         let signature = self.signature(st, k, c);
@@ -891,6 +898,7 @@ impl Kernel {
             let file = std::fs::File::open(leap_kernel::snapshot::path(path))?;
             // Snapshot writers replace the file by rename, keeping this mapping's inode immutable.
             let map = unsafe { memmap2::Mmap::map(&file)? };
+            map.advise(memmap2::Advice::Random)?;
             leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
         };
         // Builds that start together (lanes, parallel tests) make a missing base once: the first under the lock, the
