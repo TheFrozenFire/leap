@@ -3,6 +3,7 @@
 -- Raw Aeneas template is preserved separately in `FunsExternal_Template.lean`.
 module
 public import Aeneas
+public import KernelModel.Packed
 public import Kernel.Types
 public import KernelModel.BigUint
 public import KernelModel.Std
@@ -23,7 +24,7 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 open Kernel
 
-/-! ### Remaining external declarations (111 of 492 template functions) -/
+/-! ### Remaining external declarations -/
 
 /-- [core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked]:
     Source: '/rustc/library/core/src/alloc/layout.rs', lines 156:4-156:96
@@ -930,35 +931,6 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc
   :
   mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Std.Usize →
     Result (MutRawPtr Std.U8)
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::declaration]:
-    Source: 'src/storage/packed.rs', lines 171:4-173:5 -/
-axiom storage.packed.MappedArtifactRows.declaration
-  : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::term]:
-    Source: 'src/storage/packed.rs', lines 166:4-169:5 -/
-axiom storage.packed.MappedArtifactRows.term
-  : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::level]:
-    Source: 'src/storage/packed.rs', lines 157:4-164:5 -/
-axiom storage.packed.MappedArtifactRows.level
-  :
-  storage.packed.MappedArtifactRows → Std.Usize → Result (Option (Std.U32 ×
-    Bool))
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::name]:
-    Source: 'src/storage/packed.rs', lines 152:4-155:5 -/
-axiom storage.packed.MappedArtifactRows.name
-  : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::address]:
-    Source: 'src/storage/packed.rs', lines 175:4-180:5 -/
-axiom storage.packed.MappedArtifactRows.address
-  :
-  storage.packed.MappedArtifactRows → Std.Usize → Result (Option ((Array Std.U8
-    32#usize) × Std.U32))
 
 /-- [leap_kernel::parse::transaction::next_checkpoint]:
     Source: 'src/parse/transaction.rs', lines 11:0-14:1 -/

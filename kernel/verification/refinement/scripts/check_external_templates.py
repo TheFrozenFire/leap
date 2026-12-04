@@ -223,6 +223,31 @@ def emit_lean_signature_check(
     out_path.write_text("\n".join(lines) + "\n")
 
 
+def linked_declarations():
+    type_impl = parse_defined_names(
+        [
+            MODELS / "BigUintTypes.lean",
+            MODELS / "StdTypes.lean",
+            MODELS / "CollectionsTypes.lean",
+            MODELS / "PackedTypes.lean",
+            GEN / "TypesExternal.lean",
+        ]
+    )
+    fun_impl = parse_defined_names(
+        [
+            MODELS / "FxHash.lean",
+            MODELS / "BigUint.lean",
+            MODELS / "Std.lean",
+            MODELS / "Collections.lean",
+            MODELS / "HashExternal.lean",
+            MODELS / "StdExtra.lean",
+            MODELS / "Packed.lean",
+            GEN / "FunsExternal.lean",
+        ]
+    )
+    return type_impl, fun_impl
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -238,25 +263,7 @@ def main() -> int:
     type_tmpl = [n for n, _ in type_decls]
     fun_tmpl = [n for n, _ in fun_decls]
 
-    type_impl = parse_defined_names(
-        [
-            MODELS / "BigUintTypes.lean",
-            MODELS / "StdTypes.lean",
-            MODELS / "CollectionsTypes.lean",
-            GEN / "TypesExternal.lean",
-        ]
-    )
-    fun_impl = parse_defined_names(
-        [
-            MODELS / "FxHash.lean",
-            MODELS / "BigUint.lean",
-            MODELS / "Std.lean",
-            MODELS / "Collections.lean",
-            MODELS / "HashExternal.lean",
-            MODELS / "StdExtra.lean",
-            GEN / "FunsExternal.lean",
-        ]
-    )
+    type_impl, fun_impl = linked_declarations()
 
     missing_types = [t for t in type_tmpl if t not in type_impl]
     missing_funs = [f for f in fun_tmpl if f not in fun_impl]

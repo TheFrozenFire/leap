@@ -232,25 +232,7 @@ def main() -> int:
     type_tmpl = cet.parse_template_axioms(GEN / "TypesExternal_Template.lean")
     fun_tmpl = cet.parse_template_axioms(GEN / "FunsExternal_Template.lean")
     fun_monos = cet.parse_template_closure_monos(GEN / "FunsExternal_Template.lean")
-    type_impl = cet.parse_defined_names(
-        [
-            MODELS / "BigUintTypes.lean",
-            MODELS / "StdTypes.lean",
-            MODELS / "CollectionsTypes.lean",
-            GEN / "TypesExternal.lean",
-        ]
-    )
-    fun_impl = cet.parse_defined_names(
-        [
-            MODELS / "FxHash.lean",
-            MODELS / "BigUint.lean",
-            MODELS / "Std.lean",
-            MODELS / "Collections.lean",
-            MODELS / "HashExternal.lean",
-            MODELS / "StdExtra.lean",
-            GEN / "FunsExternal.lean",
-        ]
-    )
+    type_impl, fun_impl = cet.linked_declarations()
     model_internals = parse_model_internal_axioms_and_opaques()
 
     use_counts: dict[str, int] = {}
