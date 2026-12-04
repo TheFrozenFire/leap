@@ -1,0 +1,63 @@
+# Discharge table of the session theorem's open fields
+
+Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Semantic.lean`). Lemma references are to `layered/Layered/Check/` unless a path is given; EPS is `EntryPointsSoundness.lean`. "PhysInv" is the reachable physical invariant of `ideas/kernel-soundness/session-coupling.md` (draft on `session-theorem-wip`); "C" and "M" are the concrete coupling and cursor of that page. Owners: W4 session, W1 inductive, W2 M4, W3 extraction. Order is the column `#`; equal numbers can run in parallel.
+
+## Owed immediate proofs (not open fields in the agreed list)
+
+| Field in the tree | Producing proof | Missing | Owner | # |
+| --- | --- | --- | --- | --- |
+| `declarationName` | outside a view `view_declaration_name` returns `(n, self)` (`generated/Kernel/Funs.lean`, `parse.views.Input.view_declaration_name`); proved as `declaration_name_no_view` on `session-theorem-wip` | that no reachable input has an active view, from PhysInv | W4 | 1 |
+| `releaseMemErr` | both refusals return the input unchanged; proved as `release_checking_memory_err` on `session-theorem-wip` | — | W4 | 0 |
+| `takeRelease` | `take_large_checking_release` is a one-field update; proved as `take_large_checking_release_eq` on `session-theorem-wip` | — | W4 | 0 |
+| `inspect` | `get_decl_spec`, `name_key_spec`, `name_text_spec`, `name_count_spec`, `get_level_spec`, `get_node_spec`, `term_counts_spec`, `visible_constant_spec`, `declared_spec`, `view_generation_spec` (`M4Framing.lean:3243-3379`) | PhysInv clauses: `EnvRows` with dense-cache agreement (`env.rs:628-638`), `InMemoryArenaWF`, arena bounds below `2^64` for the exact counts; a `repeated` lemma | W4 | 1 |
+| `displayName` | `display_name_coupled` (`M4Framing.lean:6346`) | PhysInv: no installed or minted copies on a view-free input; induction on the valid name-key prefix to `DisplayOf n n` | W4 | 1 |
+| `releaseMemOk` | `release_checking_memory_coupled` (`M4Framing.lean:4237`) with §5 `arcCowLaw` for `ArcGetMutLaw` | PhysInv: `InputUnpacked`; handle and row preservation read off that lemma | W4 | 1 |
+
+## Physical fields (20)
+
+| Field | Producing proof | Missing | Owner | # |
+| --- | --- | --- | --- | --- |
+| `newInput` | `input_new_coupled_init` (EPS:11735) | drained and empty-map facts stated off its coupling | W4 | 1 |
+| `strName`, `numName` | `str_name`/`num_name` builder arms of `M1EntryStep` (EPS:9347), `InternName.lean` | the stored-cell equation and `MapSame` under PhysInv | W4 | 1 |
+| `level`, `node` | builder arms of `M1EntryStep`, `worldAgreesC_of_builder_step` (EPS:1002) | the stored-cell equation under PhysInv | W4 | 1 |
+| `declareOk`, constants | `declare_ok_dispatch` (EPS:7496), `env_insert_rows` (`EnvInsert.lean:94`), `install_uninterpreted_ok` (`InstallUninterpreted.lean:136`), `coupled_install_safe` (`NdjsonCouple.lean`) | MapErrOkLaw (W3, linking `map_err`); `BuiltinsValidateFrame`; the automatic submit at `BATCH` (lemmas assume `hNoSub`); reading the delta from `MapDeltaMatches`; theorem fingerprint `fingerprint_of` against `SpecFpExpr` | W4, W3 for MapErrOk | 2 |
+| `declareOk`, quotient | `quotient_declare_outer_tables` (EPS:5775), `quotient_package_entry_sound` | delta layout of the quotient rows | W4 | 2 |
+| `declareOk`, inductive | `inductive_declare_entry_sound` (EPS:7775), `declare_checked_inductives_ok` (`GenerateInner.lean:775`) | the §3.2 role layout of `ExactFreshRows` (formers, constructors, primary and auxiliary recursors) from the installed rows | W1 | 3 |
+| `declareOk`, mutual and flagged | `mutual_definition_block_ok` (`InstallUninterpreted.lean:520`), `install_uninterpreted_ok` | — beyond PhysInv | W4 | 2 |
+| `declareOk`, duplicate | `declare_ok_dispatch` (identical arm, `inp' = inp`) | a comparator lemma for `identical.rs` giving `PhysDuplicate` | W4 | 2 |
+| `declareErr` | `transaction_result` sets the poison | row-keeping on every partial-install `Err` path (constants, quotient, mutual; inductive with W1) | W4, W1 | 2 |
+| `flushOk` | `flush_ok` (EPS:3822) | MapErrOkLaw | W4, W3 | 2 |
+| `flushErr` | `transaction_result` | row-keeping of `submit`/`finish` on error (direct, not the `InHouseShellOps` laws) | W4 | 2 |
+| `checkpointOk` | `Transaction.lean` checkpoint lemmas, `flush_idle` (`Transaction.lean:382`) | non-idle opening flush | W4 | 2 |
+| `checkpointErr` | as above | the refusals after a successful flush (identity exhaustion, `begin_transaction`) | W4 | 2 |
+| `commitOk`, `commitErrOwned` | `Transaction.lean` commit lemmas, `nested_transaction_trace` (`Transaction.lean:1142`) | the owned refusal is the flush's | W4 | 2 |
+| `rollbackOk` | `input_rollback_world` (`Transaction.lean:989`) | the busy case (`finish` before rewinding); PhysInv's per-frame snapshot agreement (`EnvJournaled`) with the checkpoint event | W4 | 2 |
+| `whnfOk`, `inferOk`, `defEqOk` | `whnf_under_sound` (`QueryRead.lean:574`), `infer_under_sound` (`QueryRead.lean:775`), `is_def_eq_under_sound` (`Query.lean:1251`) | drained, `MapSame` and `ArenasKeep` read off them | W4 | 2 |
+| `whnfErr`, `inferErr`, `defEqErr` | the queries' opening flush | the split into drained-after-flush and poisoned | W4 | 2 |
+
+## Semantic fields (23)
+
+| Field | Producing proof | Missing | Owner | # |
+| --- | --- | --- | --- | --- |
+| `init` | — | the definition of C | W4 | 4 |
+| `newInput` | `input_new_coupled_init` (EPS:11735), `cutOK_fresh` (`Fresh.lean`) | C | W4 | 5 |
+| `builder` | builder arms of `M1EntryStep`, `worldAgreesC_of_builder_step` | C; `hAuthEq`/`hStoreAuth` derived from PhysInv (`nativeAuthorizedFrame`, `NativeAuthorization.lean:44`) | W4 | 5 |
+| `declareOkFresh` | `coupled_install_safe`, `coupled_install_unsafe` (`NdjsonCouple.lean`) | C's queued certificate (blueprint open question 1); the `RowPremises` (`hResolvesFoot`, `hSpellings`, `hKnown`, `hReservedStep`) derived, not supplied; `hNatStep` | W4, native-Nat worker for `hNatStep` | 6 |
+| `declareOkDuplicate` | identical arm of `M1EntryStep` | C | W4 | 5 |
+| `declareErr`, `flushErr`, `refusalPoisoned` | — | C on a poisoned input (settled cut and frames only) with PhysInv tolerating debris rows | W4 | 5 |
+| `refusalUnchanged` | input unchanged by the graph | C stable under the prefix advancing | W4 | 5 |
+| `rollbackOk` | `input_rollback_world` | C's saved targets | W4 | 6 |
+| `inspection`, `viewNaming`, `memory` | `display_name_coupled` (6346), `declaration_name_coupled` (6852), `take_large_checking_release_coupled` (3423), `release_checking_memory_coupled` (4237) in `M4Framing.lean` | C | W4 | 5 |
+| `openSettle`, `closeSettle` | `FlushBatchAdmit.run` (EPS:9129), `flush_batch_stepF` (EPS:10825) | M; the automatic-submit batch's certificates | W4 | 7 |
+| `settleConstant` | `FlushBatchAdmit` axiom/definition/opaque/theorem arms (EPS:8770) | the axiom arm without `hAxOK`; the bridge from a target to a diagram world (`CatalogueEq`, `AxiomLedger`); `hNatStep` | W4 | 7 |
+| `settleQuotient` | `declareQuotType` arm of `M1EntryStep`, `quotient_package_entry_sound` | `hPropProj`/`hHeadTy`/`hCkBridge` derived; the bridge | W4 | 8 |
+| `settleFlagged` | `coupled_install_unsafe`; flagged arm of `StepDeclCore` | the bridge (zero logical entries) | W4 | 7 |
+| `settleInductive` | `InductiveEndToEnd.lean`, `RecursorIH.lean`, `CheckBlock.lean` | the recursor bridge for `ctors ≠ []`; restriction (B); literal-Π families | W1 | 9 |
+| `settleNestedInductive` | `CheckBlockNested.lean`, `NestedRestore.lean` | the nested frames (`NestedPassFrame`, `NestedPrefixFrame`, `RestoredFrame`) | W1 | 10 |
+| `queryWhnf`, `queryInfer`, `queryDefEq` | the M3 per-call lemmas above | the bridge at C's target | W4 | 8 |
+
+## Closed transcripts
+
+| Field | Producing proof | Missing | Owner | # |
+| --- | --- | --- | --- | --- |
+| `M1Witnesses b` | `probe/Probe/Assembly.lean` (conditional) | both transcripts through the real builders, comparator, validator and settlement on the build-indexed graph | W3 | 11 |
