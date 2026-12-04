@@ -968,10 +968,6 @@ impl<H: Host> Rt<H> {
         self.entry.shrink_to_fit();
     }
 
-    pub fn fork_capacities(&self) -> String {
-        format!("entry {}/{} added {}/{} by_name {}/{}", self.entry.len(), self.entry.capacity(), self.fns.added.len(), self.fns.added.capacity(), self.by_name.len(), self.by_name.capacity())
-    }
-
     /// Share the immutable import directory with a runtime loaded from the same images.
     pub fn shared_functions(&self) -> SharedFunctions<H> { self.fns.share_imported() }
 
