@@ -145,6 +145,33 @@ Enrich the pure FIFO expression step with the rewritten output tree. Call the gr
 - On a miss, visit application children left to right, binder domain then body, or let type, value then body; increment the local depth only in the binder body. At a projection visit its subject and copy the owner and field. Other leaves copy through. Each successor traversal receives the registry and queue returned by the preceding child. Rebuild the node from the returned children. Prove by induction that forgetting `out` recovers the approved discovery relation on its public input.
 - For each complete constructor return `bindRaw false P out` as its expanded type, paired with the original submitted type or its named `SpecializeMember` source. Preserve the ordinal even for constructors with zero fields. Shared parameter annotations on this reclosure come from the first former. The submitted constructor's own parameter domains have a separate conversion at the shared locals. In the zero-auxiliary branch generation uses the original constructors, so this conversion is required even if replacement found no hits.
 
+Write `D cb e σ τ` for the chosen version of `DiscoverExprStep containers primaryNames np cb e σ.1 σ.2 τ.1 τ.2`, with `σ, τ : List DiscoverAuxEntry × List DiscoverWorkItem`. Use the following indexed enrichment of its constructors. Fix an injective `priv : Nat → Lean.Name` on allocated ordinals, disjoint there from all source and visible predecessor names, and the block universe trees `lsB`. The output syntax uses those names. Define `hit cb a tail := (List.ofFn (fun j : Fin np => RawExpr.bound (cb + (np - 1 - j.val))) ++ tail).foldl .app (.const (priv a) lsB)`. Here cb counts binders below the outer parameter prefix in the **closed** body. Opening the prefix sends those bound occurrences to the free IDs of P as in the hit equation above.
+
+```lean
+inductive ReplaceBody : Nat → RawExpr → State → RawExpr → State → Prop where
+  | existing : ExistingPrem cb e σ headLevels args ci ds →
+      (a : Fin σ.1.length) → σ.1[a].key = ⟨ci.occ, ci.sortIdx, headLevels, ds⟩ →
+      ReplaceBody cb e σ (hit cb a.val (args.drop ci.nparams)) σ
+  | allocate : AllocPrem cb e σ headLevels args ci ds entries →
+      ci.sortIdx < entries.length →
+      ReplaceBody cb e σ (hit cb (σ.1.length + ci.sortIdx) (args.drop ci.nparams))
+        (σ.1 ++ entries, σ.2 ++ entries.map (·.specializedCtorBodies))
+  | app : MissAppPrem cb f a σ → ReplaceBody cb f σ f' τ → ReplaceBody cb a τ a' υ →
+      ReplaceBody cb (.app f a) σ (.app f' a') υ
+  | pi : ReplaceBody cb A σ A' τ → ReplaceBody (cb+1) B τ B' υ →
+      ReplaceBody cb (.pi A B) σ (.pi A' B') υ
+  | lam : ReplaceBody cb A σ A' τ → ReplaceBody (cb+1) B τ B' υ →
+      ReplaceBody cb (.lam A B) σ (.lam A' B') υ
+  | letE : ReplaceBody cb A σ A' τ → ReplaceBody cb v τ v' υ → ReplaceBody (cb+1) B υ B' ω →
+      ReplaceBody cb (.letE A v B) σ (.letE A' v' B') ω
+  | proj : ReplaceBody cb x σ x' τ → ReplaceBody cb (.proj n i x) σ (.proj n i x') τ
+  | leaf : LeafPrem e → ReplaceBody cb e σ e σ
+
+theorem ReplaceBody.forget : ReplaceBody cb e σ out τ → D cb e σ τ
+```
+
+`ExistingPrem` is the conjunction of the first six premises of `D.hitExisting` up through successful parameter abstraction, existentially binding the head name. `AllocPrem` is the conjunction of every premise of `D.hitAlloc`, retaining the newly specialized arrays, with that same head name existentially bound. `MissAppPrem` and `LeafPrem` are the first premises of `D.missApp` and `D.missLeaf`. These premises use the same public occurrence guard and copy equation as D. The choice on discovery affects these premises on both sides of `forget`. In `existing` use the selected entry as the membership witness. In `allocate` retain the whole new group. In each miss case use the corresponding D constructor on the induction hypotheses in order. Extend to constructors by the nil/cons constructors of `DiscoverCtorsStep` with an output list of equal length, and to queue runs by `DiscoverQueueRun.step` with one such list per popped item. The result retains an output at every primary and auxiliary constructor ordinal. Uniqueness of the selected existing ordinal uses unique full specialization keys in the reachable registry, established on allocation from the fresh-key test, the simultaneous sibling group and the predecessor's distinct sibling coordinates.
+
 For comparing a restored constructor *body* with the source, the induction on `ReplaceBody` substitutes each private family's public template at the restored parameter arguments and reapplies the trailing spine. At a hit the block parameters are precisely the locals in `P`; the template substitution recovers `ds`. At a miss use the induction on the children and commutation of substitution with binder opening. This comparison concerns bodies below the shared parameter prefix. For generated recursor types and rules use the actual `restore_binders` equation: open exactly the first `P.length` Πs or λs, restore the body, and close with the recorded parameter domains. A private constructor uses its own old constructor name and the *container's* universe vector; a private recursor uses its numbered public name and the *recursor's* supplied universe vector.
 
 ## Inference at a stage
@@ -197,6 +224,66 @@ abbrev GeneratedPackage (H : Type) := List (GeneratedMember H)
 
 `GenerateViews` is the graph of the following term construction on the opened binder lists. It is indexed by the primary count and registry, the two universe vectors (block and recursor), ordered family and constructor names, per-member index binders, each constructor's return indices, and its fields and walk exits. Its output is a `GeneratedPackage H` ordered by `Sum.elim Fin.val (fun a => p + a.val)` on `Member p r`. Use a fresh local ID when a binder enters a telescope. Results after binding are invariant under a simultaneous renaming of those local IDs. The input equation for opening a recursive shape substitutes the generator's parameter and prior-field locals into the closed shape from the positive walk. The fresh argument binders are taken from the reopened shape, in order. This equation is needed when the checking and generation engines use different local IDs.
 
+The generator is a function on the binders returned by reopening those shapes. Use the records below, with the fresh IDs of generator locals in all domains, indices and targets. Every constructor `c` in a member’s list belongs to that member; `c.minorId` denotes its own global minor. Using that ID directly avoids any default for an out-of-range global index.
+
+```lean
+structure GenIH (H : Type) (k nf : Nat) where
+  field : Fin nf
+  target : Fin k
+  args : List (OpenBinder H)
+  indices : List (BlockRaw H)
+  ihId : H
+
+structure GenCtor (H : Type) (k : Nat) where
+  name : H
+  fields : List (OpenBinder H)
+  resultIndices : List (BlockRaw H)
+  ihs : List (GenIH H k fields.length)
+  minorId : H
+
+structure GenSort (H : Type) (k : Nat) where
+  family : H
+  recName : H
+  indices : List (OpenBinder H)
+  majorId : H
+  motiveId : H
+  ctors : List (GenCtor H k)
+
+def vars (bs : List (OpenBinder H)) : List (BlockRaw H) := bs.map (fun b => .free b.1)
+
+def GenerateViews [DecidableEq H] (P : List (OpenBinder H)) (sorts : Fin k → GenSort H k)
+    (blockLevels recLevels recNames : List H) (elim : H) (kFlag : Bool) : GeneratedPackage H :=
+  let ids := List.ofFn (fun j : Fin k => j)
+  let major := fun j =>
+    ((sorts j).majorId, apps (.const (sorts j).family blockLevels) (vars P ++ vars (sorts j).indices))
+  let M := ids.map fun j =>
+    ((sorts j).motiveId, bindRaw false ((sorts j).indices ++ [major j]) (.sort elim))
+  let fx := fun (c : GenCtor H k) (h : GenIH H k c.fields.length) =>
+    apps (.free c.fields[h.field].1) (vars h.args)
+  let minor := fun j (c : GenCtor H k) =>
+    let cv := apps (.const c.name blockLevels) (vars P ++ vars c.fields)
+    let target := apps (.free (sorts j).motiveId) (c.resultIndices ++ [cv])
+    let hs := c.ihs.map fun h =>
+      (h.ihId, bindRaw false h.args (apps (.free (sorts h.target).motiveId) (h.indices ++ [fx c h])))
+    (c.minorId, bindRaw false (c.fields ++ hs) target)
+  let m := ids.flatMap fun j => (sorts j).ctors.map (minor j)
+  let pre := P ++ M ++ m
+  let rule := fun (c : GenCtor H k) =>
+    let hs := c.ihs.map fun h =>
+      bindRaw true h.args (apps (.const (sorts h.target).recName recLevels)
+        (vars pre ++ h.indices ++ [fx c h]))
+    (c.name, c.fields.length, bindRaw true (pre ++ c.fields) (apps (.free c.minorId) (vars c.fields ++ hs)))
+  ids.map fun j =>
+    let s := sorts j
+    { name := s.recName, universes := recNames, owner := s.family, nparams := P.length,
+      nindices := s.indices.length, nmotives := k, nminors := m.length, k := kFlag,
+      type := bindRaw false (pre ++ s.indices ++ [major j])
+        (apps (.free s.motiveId) (vars s.indices ++ [.free s.majorId])),
+      rules := s.ctors.map rule }
+```
+
+`recNames` in this function are universe parameter names. `recLevels` are their corresponding level terms; recursor declaration names are the separate `GenSort.recName`. Each field vector comes from `ctor_fields` on that constructor with its generator parameter locals. Its entries are the unannotated **written** domains. Each element of `ihs` is selected by increasing written position from the nonempty shapes. Its reopened argument domains are unannotated, its target and index suffix come from the reopened terminal family spine. Freshness is required for the retained IDs across all simultaneous bindings; the output is closed.
+
 In the following equations a list in application position denotes left-associated application; a binder list in Π or λ position denotes `Bind.bindRaw` over the ordered pairs of local ID and annotation. For member `j`, write `Xj` for its index binders and let `zj` have annotation `Fj.{blockLevels} P Xj`. The motive binder `Mj` has annotation `Π Xj zj, Sort elim`. For constructor `c` of `j` with written fields `f` and return indices `is`, its minor binder has annotation `Π f ihBinders, Mj is (c.{blockLevels} P f)`. Take one IH binder at each selected field, with annotation `Π x, Mtarget indices (f[k] x)` in that field's argument context. Member `j`'s recursor has type `Π P M m Xj zj, Mj Xj zj`. Its metadata counts the lengths of those same lists; its universe names are the block's names prefixed by the fresh elimination parameter exactly when large elimination is selected. In the generated group `k` is the result of the singleton, zero-level, single nullary constructor test. Restoration maps this metadata's names, recursor type, rule labels and RHS trees by the same registry. Compare the public output with the installed rows by tree decoding in the return cells, including the actual rule order.
 
 For one rule write `P` for the parameter locals, `M` for the complete ordered list of motive locals, `m` for all minor locals and `f` for the written fields of this constructor. For a selected field at position `j`, let `x` be its argument locals, `i` its target indices at those locals, and `r` the recursor at its target. The two term constructors below use the universe vector of the generated recursor, left-associated application, and abstraction over each named list in its displayed order.
@@ -207,6 +294,66 @@ rhs   = λ P M m f, m[globalMinor] f (ih(j₀)) … (ih(jₖ₋₁))
 ```
 
 In the first equation an empty `x` leaves the field itself as the major. In the second equation an empty list of recursive fields appends no induction hypotheses. `globalMinor` counts constructors of preceding primary and auxiliary members and then the preceding constructors of this member. It indexes the same minor in the generated type and in every rule. Close free locals simultaneously in each telescope. Under the IH's argument lambdas a public field at position `j` is read at de Bruijn offset `x.length + f.length - 1 - j`; the argument at position `k` is read at offset `x.length - 1 - k`. Apply restoration to the labels, types, domains, index arguments and recursive calls of private recursors. The equations relate actual cells to the output of this construction before conversion. They permit a separate theory proof of the rule's typed equality to the saturated redex.
+
+### Comparing the installed package
+
+Use `restoreExpr : BlockRaw H → Option (BlockRaw H)` with three finite maps from the registry. A private former maps to the saved public container applied at its stored levels and parameter arguments. A private constructor maps to the original constructor applied at the same levels and arguments as its parent. A private recursor maps to its numbered public recursor name. On a maximal constant spine, the recursor case replaces the head with this name at the spine’s own levels, restores every argument, and folds the application. In the former or constructor case require at least np arguments. Bind the stored template over P with λ, restore the np actual arguments, and substitute them successively into those np lambdas. Fold the restored surplus arguments onto that result. On any other head rebuild one node, applying `restoreExpr` to its term children in order; a projection keeps its owner and field. Recursion on the input tree size suffices: calls on a spine use strict subterms and the instantiated template is returned without another recursive call. Templates come from the public input and specialize only the shared parameter locals.
+
+For a type or RHS, `restoreBinders P e` tests whether e starts with λ, opens exactly np successive Π or λ bodies at `vars P`, calls `restoreExpr` on the body and closes with `bindRaw` at that initial binder kind. For np = 0 this is simply restoration of the whole tree. Define `RestoreViews` by traversing the generated package in order: apply `restoreBinders` to the type and every rule RHS, replace the recursor name by its public name, the owner by the public container name on a private member, and any private rule label by its original constructor label. Retain the universe names, counts, flags and field arities. Use the identity map on the whole package when the registry is empty: no restored binder pass runs on that branch. `InstalledPackage q G` means that for each element G[j] the row at offset `p + indTotalCtors block + j` has that name, universe vector, recursor kind (owner, counts, k and ordered rule vector), a false unsafe bit and a false partial bit. Compare its type and each ordered RHS by `TreeAt index q.after`; compare each rule label and field count by equality. Require the exact row count including the prefix of formers and public constructors.
+
+### The evidence passed to the arm
+
+At each stage use the session table from the predecessor extended at the participating former slots only: a public or expanded new family gets its axiom coordinate, previous coordinates and decorations map along the axiom extension, other slots have no new coordinate. The private family slots have fresh temporary placements. These tables refer only to predecessor and family-axiom environments. Write `Located C := Σ e : H, {t : BlockRaw H // TreeAt index C e t}`. Terms created during generation are located in q.after, including the private terms of a restored map. For a submitted or prior tree require its original decoding in q.before or in its own row cells, respectively, and transport that decoding to q.after by cell extension.
+
+Use the following dependent structure. Its constants and field predicates are specified below. In the structure `p = types.length`, `r = syntax.registry.length`, `k = p+r`, and `ℓ = syntax.universes.length`. Array notation `s,c,g` ranges over the corresponding finite indices, never over arbitrary natural indices.
+
+```lean
+structure BlockEvidence (index : H → Nat) (h : Cut H) (q : RecordView H) where
+  np : Nat
+  types : List (SubmittedFormer H)
+  submission : q.submitted = .block np types
+  nonempty : types ≠ []
+  syntax : BlockSyntax index h q np types
+  checked : ∀ (W : TWorld), EnvWF W.E → CatOK index h W → CutSem index h W →
+    Nonempty (CheckedBlock index h q W syntax)
+
+structure CheckedBlock (index : H → Nat) (h : Cut H) (q : RecordView H)
+    (W : TWorld) (syntax : BlockSyntax index h q np types) where
+  catalogue : PriorContainerCatalogue h (W.pub index h q.before) q.before syntax.containers
+  fe : FormerEv W.E ℓ k
+  np_eq : fe.np = np
+  entry : (a : Fin r) → EntryEv fe a
+  ctor : ∀ j c, CtorEv fe j
+  pubCtor : ∀ s c, PubCtorEv fe s
+  support : ∀ s c, Qualifies fe s c → ∀ g, SupportEv fe (ctor (.inl s) c) (pubCtor s c) g
+  supported : ∀ s c hq g, SupportTyped (support s c hq) g
+  reads : ChosenReadings index W syntax fe entry ctor pubCtor
+  restrictedReads : SupportReadings index W syntax fe ctor pubCtor support supported
+  elimination : EliminationEv syntax.onlyProp fe ctor
+
+theorem blockArm_of_evidence (ev : BlockEvidence index h q) : BlockArm index true h q
+```
+
+Here `.inl s` in finite indexing abbreviates the primary inclusion in Fin k, and `.inr a` is the secondary inclusion. `Qualifies` is `fe.level = .zero ∧ nctors s = 1 ∧ fe.nidx (.inl s) = 0`. Use the theory’s §12 structures with their dependent parameters explicit; in particular each `CtorEv.nf` equals its syntax vector’s field count and each `fe.nidx j` equals the count for the corresponding former. Transport g and the indices along these equalities before forming `SupportEv`. The table and finite bounds in the three dependent structures are fixed by these fields:
+
+| `BlockSyntax` field | Type or defining relation |
+|---|---|
+| `universes, blockLevels, recUniverses, recLevels, elim, onlyProp, kFlag` | Ordered name/level vectors, elimination handle and booleans. Universes are the common signature vector, distinct by structural name; each parameter level reads that name. `recUniverses` is the block vector with its fresh elimination name prefixed exactly for unrestricted elimination. `elim` is zero or this first parameter. `kFlag` is the test of one expanded sort, result level zero, one constructor and zero fields. |
+| `containers, registry, queueRun` | Prior catalogue by public name, ordered entries, and the enriched FIFO derivation above. At its input reg = [] and each seed work item is the list of the member’s submitted constructor bodies after peeling exactly np literal Πs. Its final queue is empty. Keep the concrete injective private slot/name assignment, the specialization of each container former and constructor, and the saved public parameter-prefix application at each allocated entry. |
+| `former, pubRoot, expandedRoot, P, fields, ret, walks` | Located former types for all k members; public and expanded constructor roots in family-major order. Each expanded constructor is its FIFO output reclosed at P, or the original root on empty registry. Open its literal telescope as in `check_ctor`; store each field’s ID, written domain and unannotation, and the terminal member spine at the shared levels and parameter variables. `walks j c g` carries a `FieldWalk` at that opened domain, a valid exit and its binder freshness. Its recursive shape is the closure of the terminal spine over parameters, preceding fields and argument binders. Every result index avoids the active members and all recursive fields. |
+| `genP, genSorts, generated, restored, installed` | Generator locals and per-member `GenSort`s in expanded order. Reopening the stored shape at genP and the preceding generated fields gives exactly the selected field target, argument domains and indices. The family telescope opens at genP by the successful former WHNF steps, the fields by literal Π opening and unannotation. `generated = GenerateViews …`, the successful restoration yields `restored`, and `InstalledPackage q restored` holds. |
+| `header, metadata, reserved` | Names in q.rows are the ordered formers, constructors and restored recursors. The prefix rows have the submitted name, universe list and type handle, the exact former or constructor kind from `install_inductive_metadata` and `declare_constructors`, and false safety and partial bits. For every primary record store its ordered constructor-name list, parent, index arity, common parameter count, mutual list, result and index level handles, recursive and reflexive bits, and registry length. A false recursive bit implies empty registry and no recursive exit. At a reserved spelling record the exact kind and signature comparisons specified in “Constructor support and reserved names”. |
+
+`ChosenReadings` is the conjunction over the following projections, each at the **named** representative in `CheckedBlock`. Use `ExprDenotes` with K = .all in the stated well-formed environment, at the ordered universe parameters, and the local telescope of the opened binders. On a free ID the free map returns the variable at its designated position. On a closed root take the empty context and free map. Require the bound and level witnesses of §12 and the listed equality between the syntax and semantic dimensions. For any projection in these derivations include the `TelescopeProjOK` certificates at the older owner and its mapped decoration in the predecessor, at the chosen universe assignments and selector levels; R2 obtains these by the collapse of family axioms. The hidden receiver typing may use current parameters and local variables. The generic certificates are independent of that receiver.
+
+| World | Located expressions and their required readings |
+|---|---|
+| W.E | `former j ↦ fe.A j`; opened parameter and index domains ↦ the successive entries of fe.params and fe.indices after the reported WHNF and annotation conversions; result and per-index sort levels ↦ the checked levels. |
+| Public family axioms | `pubRoot s c ↦ (pubCtor s c).ty`, written parameter/field domains ↦ its cparams and W, return indices ↦ its isW. For entry a the key’s container occurrence resolves to the older head and sort of `entry a`; its universe arguments read as us and its parameter arguments at P as d. Locate the whole saved application at the same terms with the typing occ_typed. |
+| Expanded family axioms | `expandedRoot j c ↦ (ctor j c).ty`, written field domains ↦ entries of Φ, result indices ↦ is. For an ordinary exit the reclosed terminal and argument domains read as O. For a recursive exit the domains at successive binder depths read as Δ, target ordinal agrees with t, and each index reads as κ at the full argument prefix. Carry the original and unannotated domain readings and their conversions at each peeled Π. |
+| Supported prefixes | `SupportReadings` requires the same located domains, walk and return components for the field exit at the two restricted prefixes wherever that field's support item is defined. The return components here are the indices of its recursive exit. It further requires the renamed representatives to be the full readings at the same positions, and identifies the raw field-dependency sets by the opened free-ID tests. |
+
+To prove `blockArm_of_evidence`, introduce the arbitrary D, hh, old cut hypotheses and fresh-cut condition of `BlockArm`. Specialize `ev.checked` to `D.world h hh` using exactly the old environment well-formedness, catalogue and coupling. Apply S1–S3, the constructor collapse, the typed exchange and G1–G4 of the theory to these data. Its successor construction at this occurrence produces `ArmGoal`. The positional variant uses the same witness under the positional statement decision.
 
 ## From a generated tree to the two rule judgments
 
