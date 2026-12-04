@@ -88,4 +88,67 @@ theorem motive_base_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n np a n
 
 #print axioms motive_base_typeEq
 
+/-- **A major premise's type.** The family's head applied to arguments listing the parameters and indices of a typed
+family is convertible to the family at them. -/
+theorem major_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {is : Fin (ι.nindices s) → Expr ζ ℓ n} {T : Expr ζ ℓ n}
+    (hind : E[Γ] ⊢ .ind η s ls ps is : T) (args : List (Expr ζ ℓ n)) (hlen : args.length = ι.nparams + ι.nindices s)
+    (hget : ∀ i : Fin (ι.nparams + ι.nindices s), args[i.val]'(by omega) = Fin.append ps is i) :
+    E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed ≡ .ind η s ls ps is typ := by
+  have h := indHead_apps_typeEq hE hΓ hind
+  have happ : args.foldl .app (indHeadSpec E η s ls).term.wkClosed =
+      (indHeadSpec E η s ls).term.wkClosed.apps (Fin.append ps is) := by
+    rw [show args.foldl .app (indHeadSpec E η s ls).term.wkClosed =
+      applyArgs (indHeadSpec E η s ls).term.wkClosed args from rfl, applyArgs_eq_apps _ args hlen]
+    congr 1
+    funext i
+    exact hget i
+  rw [happ]
+  exact h
+
+#print axioms major_typeEq
+
+theorem subst_emb_eq_wkN {ζ : Sigs} {ℓ n k : Nat} (B : Expr ζ ℓ n) :
+    B.subst (fun v : Var n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ (n + k))) = B.wkN k := by
+  rw [Expr.wkN_eq_rename, ← Expr.subst_vars]
+  rfl
+
+/-- **Stacked binders against `Ctx.ofTypes`.** Binders read over `Γ` and stacked on it, each weakened past the ones
+before (`EmbTele`), are entrywise convertible to the telescope of the types `Bs` over a context `P` convertible to
+`Γ`, when each reading is convertible to its type over `Γ`. -/
+theorem embTele_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ P : Metalean.Ctx ζ ℓ 0 n}
+    (hΓP : CtxEquiv E Γ P) :
+    ∀ {As : List (Expr ζ ℓ n)} {m : Nat} {Δ : Metalean.Ctx ζ ℓ n m}, EmbTele As Δ →
+      ∀ {K : Nat} (Bs : Fin K → Expr ζ ℓ n) (hK : As.length = K) (hm : n + K = m),
+        E[P ++ Metalean.Ctx.ofTypes Bs] ⊢ ok →
+        (∀ t : Fin K, E[Γ] ⊢ As[t.val]'(by omega) ≡ Bs t typ) →
+        CtxEquiv E (Γ ++ Δ) (ctxRecast rfl hm (P ++ Metalean.Ctx.ofTypes Bs))
+  | _, _, _, .nil, K, Bs, hK, hm, _, _ => by
+    subst hK
+    exact hΓP
+  | _, _, _, @EmbTele.snoc _ _ _ As m Δ A hemb, K, Bs, hK, hm, hok, hAB => by
+    obtain ⟨K', rfl⟩ : ∃ K', K = K' + 1 := ⟨K - 1, by simp at hK; omega⟩
+    have hK' : As.length = K' := by simp at hK; omega
+    have hm' : n + K' = m := by omega
+    subst hm'
+    have hokP : E[P ++ Metalean.Ctx.ofTypes (fun i : Fin K' => Bs i.castSucc)] ⊢ ok := by
+      cases hok with
+      | snoc h _ => exact h
+    have ih := embTele_ctxEquiv hΓP hemb (fun i : Fin K' => Bs i.castSucc) hK' rfl hokP
+      (fun t => by
+        have := hAB t.castSucc
+        simp only [Fin.val_castSucc] at this
+        rwa [List.getElem_append_left] at this)
+    have hokΓΔ : E[Γ ++ Δ] ⊢ ok := ctxEquiv_wf_left ih hokP
+    have hlast := hAB (Fin.last K')
+    simp only [Fin.val_last] at hlast
+    rw [List.getElem_append_right (by omega)] at hlast
+    simp only [hK', Nat.sub_self, List.getElem_cons_zero] at hlast
+    have hsub := TypeEq.substitution (substWF_append_weaken Γ Δ hokΓΔ) hlast
+    rw [subst_emb_eq_rename (Tele.le Δ), subst_emb_eq_wkN] at hsub
+    exact .snoc ih hsub
+
+#print axioms embTele_ctxEquiv
+
 end Layered.Check
