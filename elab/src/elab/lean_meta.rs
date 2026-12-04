@@ -3852,9 +3852,9 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let imports = arr(&imports);
     mark_persistent(imports);
     let wrap_entries = |reg: lean_rt::region::Region, entries: O| {
-        let empty = [arr(&[]), arr(&[]), arr(&[])];
+        let empty = lean_rt::obj::empty_array_literal();
         // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
-        let data = env::mk(0, &[imports, empty[0], empty[1], empty[2], entries], 1);
+        let data = env::mk(0, &[imports, empty, empty, empty, entries], 1);
         unsafe { *ctor_scalar(data, 5, 0) = d.is_module as u8 };
         mark_persistent(data);
         lean_rt::region::Region { root: data, ..reg }
