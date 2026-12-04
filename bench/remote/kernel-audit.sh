@@ -2,9 +2,12 @@
 # kernel-audit.sh tick | drain: the kernel proof's release audit, one run per pushed tip of origin/kernel-metatheory, in
 # push order, on the audit VM (remote/kernel-audit/vm, a kernel-role xlarge with the 30-minute idle stop).
 #
-# tick (watch-main.sh, every minute, after its fetch): a tip of origin/kernel-metatheory not seen before joins the queue
-# (remote/kernel-audit/queue: SHA and when it was seen), and the drain runs as the user unit kernel-audit when it is not
-# running. A queue whose oldest entry waits more than an hour sends one `behind` event an hour to the infra thread.
+# tick (watch-main.sh, every minute, after its fetch): each push to kernel-metatheory since the last one taken (GitHub's
+# repository activity, its pushes' ids, before and after; remote/kernel-audit/cursor the last push's id and after) joins
+# the queue in push order (remote/kernel-audit/queue: SHA and when it was queued), and the drain runs as the user unit
+# kernel-audit when it is not running. A push whose `before` is not the last one's `after` (a force push, or pushes the
+# activity no longer lists) sends a `gap` event to the infra thread; so does a queue whose oldest entry waits more than an
+# hour (`behind`, at most one an hour).
 # drain: the queued tips one at a time, each `kernel/verification/audit/run.sh OUT PREV` at that commit, from the
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
 # OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
@@ -33,13 +36,27 @@ event() {
 }
 
 tick() {
-  local tip seen oldest
-  tip=$(git -C "$repo" rev-parse --verify -q "$branch^{commit}") || return 0
-  seen=$(cat "$A/seen" 2>/dev/null || true)
-  if [ "$tip" != "$seen" ]; then
-    (flock 9; echo "$tip $(date +%s)" >> "$A/queue") 9>> "$A/queue.lock"
-    echo "$tip" > "$A/seen"
+  local pushes id before after last_id last_after oldest
+  # The branch's pushes, oldest first, from GitHub's activity of the last 100 pushes; none this minute when it does not
+  # answer.
+  pushes=$(gh api "repos/zksecurity/leap/activity?ref=refs/heads/kernel-metatheory&activity_type=push&per_page=100" \
+    --jq 'sort_by(.id) | .[] | "\(.id) \(.before) \(.after)"' 2> /dev/null) || pushes=
+  read -r last_id last_after < "$A/cursor"
+  if [ -n "$pushes" ] && [ "$(head -1 <<< "$pushes" | cut -d' ' -f1)" -gt "$last_id" ]; then
+    event "$(cat "$A/infra")" "kernel-audit-gap-$(date +%s)" "$(jq -nc --arg after "$last_after" \
+      '{event: "kernel-audit gap", reason: "more than 100 pushes since the last one taken", lastTaken: $after}')"
   fi
+  while read -r id before after; do
+    [ -n "$id" ] && [ "$id" -gt "$last_id" ] || continue
+    if [ "$before" != "$last_after" ]; then
+      event "$(cat "$A/infra")" "kernel-audit-gap-$id" "$(jq -nc --arg b "$before" --arg a "$after" --arg l "$last_after" \
+        '{event: "kernel-audit gap", reason: "a push does not follow the last one taken", before: $b, after: $a, lastTaken: $l}')"
+    fi
+    git -C "$repo" cat-file -e "$after^{commit}" 2> /dev/null || git -C "$repo" fetch -q origin "$after"
+    (flock 9; echo "$after $(date +%s)" >> "$A/queue") 9>> "$A/queue.lock"
+    last_id=$id last_after=$after
+    echo "$last_id $last_after" > "$A/cursor"
+  done <<< "$pushes"
   if [ -s "$A/queue" ] && ! systemctl --user is-active -q kernel-audit; then
     systemd-run --user --unit=kernel-audit --collect -E PATH="$PATH" -E HOME="$HOME" "$REMOTE_DIR/kernel-audit.sh" drain > /dev/null
   fi
