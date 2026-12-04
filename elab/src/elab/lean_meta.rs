@@ -3198,6 +3198,17 @@ impl StockOlean {
     }
 }
 
+/// Whether the current module's environment marks `n` `@[extern]` (Lean's `isExtern`): its compiled code is the
+/// attribute's, not what its value compiles to.
+pub fn is_extern<C: Core>(e: &mut Elab<C>, n: crate::name::Name) -> Result<bool, String> {
+    let module = e.module;
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    let rt = &mut meta.rt;
+    let env = env::environment(rt, module).map_err(|t| t.0)?;
+    let name = syntax::lean_name_owned(&mut rt.host, n);
+    lean_rt::calls::is_extern(rt, env.into_obj(), name).map_err(|t| t.0)
+}
+
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
 /// import whose compiled code it is; none when no import has it.
 pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<crate::name::Name>, String> {

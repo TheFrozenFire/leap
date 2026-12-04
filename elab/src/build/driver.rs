@@ -2274,6 +2274,11 @@ fn same_auxiliaries(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, th
                 crate::env::Kind::Opaque { value, .. } => (ours.ty, value, true),
                 _ => unreachable!("a verdict of `stock_differs` refuses a declaration that is no definition"),
             };
+            // An `@[extern]` definition's compiled code is the attribute's: its value says nothing of it.
+            if code && !opaque && crate::elab::lean_meta::is_extern(&mut cx.e, decl)? {
+                return Err(refused("not evidence of its compiled code: an `@[extern]` definition", &cx.e.m.st.names));
+            }
+            let meta = &mut cx.e.m;
             if opaque {
                 let rec = meta.st.names.str(decl, "_unsafe_rec");
                 match cx.stock_auxiliaries[&(definer, rec)] {
