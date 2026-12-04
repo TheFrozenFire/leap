@@ -251,11 +251,12 @@ theorem base_push_get_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usi
     (hget : storage.Base.get b i = Result.ok (some v)) :
     storage.Base.get b' i = Result.ok (some v) := by
   unfold storage.Base.push at hpush
+  simp only [lift, bind_ok] at hpush
+  obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
   cases hf : b.flat with
   | none =>
     rw [hf] at hpush
     obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
     cases Result.ok_injective hpush
     have hv1Eq := vec_push_val_eq_m4 hv1
     unfold storage.Base.get at hget ⊢
@@ -270,7 +271,6 @@ theorem base_push_get_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usi
   | some fl =>
     rw [hf] at hpush
     obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
     cases Result.ok_injective hpush
     have hv1Eq := vec_push_val_eq_m4 hv1
     unfold storage.Base.get at hget ⊢
@@ -356,17 +356,15 @@ theorem base_push_extends_and_index {T : Type} {b b' : storage.Base T} {x : T}
     BaseExtends b b' ∧
     storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b' b.len = Result.ok x := by
   unfold storage.Base.push at hpush
+  simp only [lift, bind_ok] at hpush
+  obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
   cases hf : b.flat with
   | none =>
     rw [hf] at hpush
     obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
     cases Result.ok_injective hpush
     have hv1Val := vec_push_val_eq_m4 hv1
-    have hlenVal : len1.val = b.len.val + 1 := by
-      have ha := UScalar.add_equiv b.len 1#usize
-      have h1 : (1#usize).val = 1 := rfl
-      rw [hlen1] at ha; simp only [Result.match.ok] at ha; omega
+    have hlenVal : len1.val = b.len.val + 1 := uscalar_checked_add_expect_val hlen1
     have hwf0 : b.len.val = b.values.val.length := by simpa [BaseLenWF, hf] using hwf
     have hwf' : BaseLenWF { values := v1, len := len1, flat := none } := by
       simp [BaseLenWF, hlenVal, hv1Val, hwf0]
@@ -379,13 +377,9 @@ theorem base_push_extends_and_index {T : Type} {b b' : storage.Base T} {x : T}
   | some fl =>
     rw [hf] at hpush
     obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
     cases Result.ok_injective hpush
     have hv1Val := vec_push_val_eq_m4 hv1
-    have hlenVal : len1.val = b.len.val + 1 := by
-      have ha := UScalar.add_equiv b.len 1#usize
-      have h1 : (1#usize).val = 1 := rfl
-      rw [hlen1] at ha; simp only [Result.match.ok] at ha; omega
+    have hlenVal : len1.val = b.len.val + 1 := uscalar_checked_add_expect_val hlen1
     have hwf0 : b.values.val = [] ∧ b.len.val = fl.sealed_len.val + fl.tail.val.length := by
       simpa [BaseLenWF, hf] using hwf
     have hwf' : BaseLenWF { b with len := len1, flat := some { fl with tail := v1 } } := by
@@ -405,22 +399,14 @@ theorem base_push_extends_and_index {T : Type} {b b' : storage.Base T} {x : T}
     dsimp only
     have hge : b.len ≥ fl.sealed_len := by scalar_tac
     simp only [hge, ↓reduceIte, bind_ok]
-    have hsub : ∃ idx, b.len - fl.sealed_len = Result.ok idx ∧ idx.val = b.len.val - fl.sealed_len.val := by
-      change ∃ idx, UScalar.sub b.len fl.sealed_len = Result.ok idx ∧ idx.val = b.len.val - fl.sealed_len.val
-      unfold UScalar.sub
-      have hge' : ¬ b.len.val < fl.sealed_len.val := by omega
-      simp only [hge', ↓reduceIte]
-      refine ⟨_, rfl, ?_⟩
-      change (BitVec.ofNat UScalarTy.Usize.numBits (b.len.val - fl.sealed_len.val)).toNat = _
-      rw [BitVec.toNat_ofNat]
-      exact Nat.mod_eq_of_lt (by have := b.len.hBounds; omega)
-    obtain ⟨idx, hsub, hidxVal⟩ := hsub
-    rw [hsub, bind_ok]
+    simp only [lift, bind_ok]
+    have hidxVal : (b.len.wrapping_sub fl.sealed_len).val = b.len.val - fl.sealed_len.val :=
+      uscalar_wrapping_sub_val b.len fl.sealed_len hge
     unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
     dsimp only [alloc.vec.Vec.deref]
-    have hget : v1.val[idx.val]? = some x := by
+    have hget : v1.val[(b.len.wrapping_sub fl.sealed_len).val]? = some x := by
       rw [hidxVal, hwf0.2, Nat.add_sub_cancel_left, hv1Val]; simp
-    simp [hget, core.option.Option.expect]
+    simp only [bind_ok, Slice.getElem?_Usize_eq, Slice.from_val, hget, core.option.Option.expect, ofOption]
 
 theorem base_truncate_restore {T : Type} {b₀ b b' : storage.Base T}
     (hext : BaseExtends b₀ b)
@@ -493,11 +479,12 @@ theorem base_push_pop_eq {T : Type} {b b1 b2 : storage.Base T} {x : T} {o : Opti
     (hpop : storage.Base.pop b1 = Result.ok (o, b2)) :
     b2 = b := by
   unfold storage.Base.push at hpush
+  simp only [lift, bind_ok] at hpush
+  obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
   cases hf : b.flat with
   | none =>
     rw [hf] at hpush
     obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
     cases Result.ok_injective hpush
     unfold storage.Base.pop at hpop
     dsimp only at hpop
@@ -509,12 +496,16 @@ theorem base_push_pop_eq {T : Type} {b b1 b2 : storage.Base T} {x : T} {o : Opti
     simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_some] at hpop
     obtain ⟨len2, hlen2, hpop⟩ := bind_eq_ok hpop
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-    have hle : len2 = b.len := usize_add1_sub1 hlen1 hlen2
+    have hLen1 : len1.val = b.len.val + 1 := uscalar_checked_add_expect_val hlen1
+    have hLen2 : len1.wrapping_sub 1#usize = len2 := Result.ok_injective hlen2
+    have hle : len2 = b.len := by
+      apply UScalar.eq_of_val_eq
+      rw [← hLen2, usize_wrapping_pred_val _ (by omega), hLen1]
+      omega
     subst hle; cases b; simp only at hf; subst hf; rfl
   | some fl =>
     rw [hf] at hpush
     obtain ⟨v1, hv1, hpush⟩ := bind_eq_ok hpush
-    obtain ⟨len1, hlen1, hpush⟩ := bind_eq_ok hpush
     cases Result.ok_injective hpush
     unfold storage.Base.pop at hpop
     dsimp only at hpop
@@ -531,7 +522,12 @@ theorem base_push_pop_eq {T : Type} {b b1 b2 : storage.Base T} {x : T} {o : Opti
     simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_some] at hpop
     obtain ⟨len2, hlen2, hpop⟩ := bind_eq_ok hpop
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hpop)
-    have hle : len2 = b.len := usize_add1_sub1 hlen1 hlen2
+    have hLen1 : len1.val = b.len.val + 1 := uscalar_checked_add_expect_val hlen1
+    have hLen2 : len1.wrapping_sub 1#usize = len2 := Result.ok_injective hlen2
+    have hle : len2 = b.len := by
+      apply UScalar.eq_of_val_eq
+      rw [← hLen2, usize_wrapping_pred_val _ (by omega), hLen1]
+      omega
     subst hle; cases b; simp only at hf; subst hf; rfl
 
 /-- Pure logical target data paired with a Rust `parse.Input` across M4 operations.
@@ -2449,27 +2445,15 @@ theorem spelling_total_of_mapsTotal {inp : parse.Input} {ctx₀ : synthetic.Cont
                   parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
                   parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
                 dsimp only
-                have hrem : ∃ r, ow % 64#u32 = Result.ok r ∧ r.val < 64 := by
-                  change ∃ r, UScalar.rem ow 64#u32 = Result.ok r ∧ r.val < 64
+                have hrem : ∃ r, ow % 64#u32 = Result.ok r := by
+                  change ∃ r, UScalar.rem ow 64#u32 = Result.ok r
                   unfold UScalar.rem
                   have h64 : (64#u32).val = 64 := rfl
                   split
-                  · refine ⟨_, rfl, ?_⟩
-                    have hmod : (BitVec.umod ow.bv (64#u32).bv).toNat = ow.val % (64#u32).val :=
-                      BitVec.toNat_umod
-                    change (BitVec.umod ow.bv (64#u32).bv).toNat < 64
-                    rw [hmod, h64]; exact Nat.mod_lt _ (by omega)
+                  · exact ⟨_, rfl⟩
                   · rename_i h0; simp [h64] at h0
-                obtain ⟨r, hr, hrlt⟩ := hrem
-                rw [hr, bind_ok]
-                have hshl : ∃ w, 1#u64 <<< r = Result.ok w := by
-                  change ∃ w, UScalar.shiftLeft 1#u64 r.val = Result.ok w
-                  unfold UScalar.shiftLeft
-                  have hlt : r.val < UScalarTy.U64.numBits := hrlt
-                  simp only [hlt, ↓reduceIte]
-                  exact ⟨_, rfl⟩
-                obtain ⟨w, hw⟩ := hshl
-                rw [hw, bind_ok]
+                obtain ⟨r, hr⟩ := hrem
+                simp only [hr, lift, bind_ok]
                 unfold Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand
                 simp only [bind_ok]
                 exact ⟨_, rfl⟩
@@ -3056,8 +3040,7 @@ theorem input_new_m4_coupled
     obtain ⟨s, _, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨c, hc, hnew0⟩ := bind_eq_ok hnew0
     simp only [lift, alloc.sync.Arc.new, bind_ok] at hnew0
-    obtain ⟨hm, _, hnew0⟩ := bind_eq_ok hnew0
-    obtain ⟨hm1, _, hnew0⟩ := bind_eq_ok hnew0
+    iterate 5 obtain ⟨_, _, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨mv, hmv, hnew0⟩ := bind_eq_ok hnew0
     obtain ⟨f, hf, hnew0⟩ := bind_eq_ok hnew0
     have hInpEq := Result.ok_injective hnew0
@@ -3303,13 +3286,22 @@ theorem name_text_spec {inp : parse.Input} {n : U32} {s : Str}
   cases Result.ok_injective h
   exact arena_index_cell hwf hidx
 
-/-- `parse.Input.name_count` is pure and returns `arenaLen inp.env.names`. -/
+private theorem arena_len_mod {α : Type} {a : verified_arena.Arena α} {k : Usize}
+    (h : verified_arena.Arena.len a = Result.ok k) :
+    k.val = arenaLen a % (2 ^ Usize.numBits) := by
+  unfold verified_arena.Arena.len at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok, storage.Base.impl.len] at h
+  cases Result.ok_injective h
+  simp only [Usize.wrapping_add_val_eq, UScalar.size_UScalarTyUsize, Usize.size,
+    alloc.vec.Vec.len_val, alloc.vec.Vec.length, arenaLen]
+
+/-- The returned name count is the physical arena length modulo the machine word size. -/
 theorem name_count_spec {inp : parse.Input} {k : Usize}
     (h : parse.Input.name_count inp = Result.ok k) :
-    k.val = arenaLen inp.env.names := by
+    k.val = arenaLen inp.env.names % (2 ^ Usize.numBits) := by
   unfold parse.Input.name_count env.Environment.impl.names at h
   simp only [bind_ok] at h
-  exact Leap.Refinement.Terms.arena_len_spec h
+  exact arena_len_mod h
 
 /-- `parse.Input.get_level` is pure and returns the exact cell in `inp.t.u.levels`. -/
 theorem get_level_spec {inp : parse.Input} {l : U32} {u : level_ast.Univ}
@@ -3329,11 +3321,17 @@ theorem get_node_spec {inp : parse.Input} {e : U32} {nd : expr_ast.Node}
   simp only [lift, bind_ok] at h
   exact arena_index_cell hwf h
 
-/-- `parse.Input.term_counts` is pure and returns `(arenaLen nodes, arenaLen levels)`. -/
+/-- The node and level counts are the respective physical arena lengths modulo the machine word size. -/
 theorem term_counts_spec {inp : parse.Input} {nn nl : Usize}
     (h : parse.Input.term_counts inp = Result.ok (nn, nl)) :
-    nn.val = arenaLen inp.t.scope.nodes ∧ nl.val = arenaLen inp.t.u.levels :=
-  terms_checkpoint_spec h
+    nn.val = arenaLen inp.t.scope.nodes % (2 ^ Usize.numBits) ∧
+    nl.val = arenaLen inp.t.u.levels % (2 ^ Usize.numBits) := by
+  unfold parse.Input.term_counts term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
+  simp only [bind_ok] at h
+  obtain ⟨_, hn, h⟩ := bind_eq_ok h
+  obtain ⟨_, hl, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨arena_len_mod hn, arena_len_mod hl⟩
 
 /-- `parse.Input.impl.count` is pure and returns `inp.count`. -/
 theorem count_spec (inp : parse.Input) :
@@ -3556,51 +3554,21 @@ private theorem map_get_base_loop_pages_agree {K V Q : Type}
     conv_rhs => rw [storage.Map.get_base_loop]
     by_cases hpos : remaining > 0#usize
     · have hpos' : 0 < remaining.val := by simpa using hpos
-      obtain ⟨r1, hr1, hr1v⟩ := Leap.Refinement.Models.usize_sub_one_ok remaining hpos'
+      let r1 := remaining.wrapping_sub 1#usize
+      have hr1v : r1.val = remaining.val - 1 := usize_wrapping_pred_val _ hpos'
       have IH : ∀ s', storage.Map.get_base_loop hK eQ bKQ m' key fl' slots hash s' r1 =
           storage.Map.get_base_loop hK eQ bKQ m key fl slots hash s' r1 :=
         fun s' => ih r1.val (by omega) s' r1 rfl
-      simp only [hpos, ↓reduceIte, hr1, bind_ok]
+      simp only [hpos, ↓reduceIte, lift, bind_ok]
       congr 1; funext entry
       by_cases he : entry = 0#u64
       · simp [he]
-      · simp only [he, ↓reduceIte, Aeneas.Std.bind_assoc]
-        congr 1; funext i
-        congr 1; funext i1
-        have hs2Eq :
-            (if i1 = hash then do
-                let i2 ← lift (UScalar.cast .U32 entry)
-                let o ← lift (U32.checked_sub i2 1#u32)
-                let id ← core.option.Option.expect o (toStr "invalid flat slot")
-                let fm ← lift (alloc.sync.Arc.deref fl')
-                let i3 ← lift (UScalar.cast .Usize id)
-                let (k, v) ← storage.Base.Insts.CoreOpsIndexIndexUsizeT.index fm.entries i3
-                let t ← bKQ.borrow k
-                let b ← core.cmp.impls.PartialEqShared.eq eQ.partialEqInst t key
-                if b then Result.ok (Sum.inr (some v)) else Result.ok (Sum.inl ())
-              else Result.ok (Sum.inl ())) =
-            (if i1 = hash then do
-                let i2 ← lift (UScalar.cast .U32 entry)
-                let o ← lift (U32.checked_sub i2 1#u32)
-                let id ← core.option.Option.expect o (toStr "invalid flat slot")
-                let fm ← lift (alloc.sync.Arc.deref fl)
-                let i3 ← lift (UScalar.cast .Usize id)
-                let (k, v) ← storage.Base.Insts.CoreOpsIndexIndexUsizeT.index fm.entries i3
-                let t ← bKQ.borrow k
-                let b ← core.cmp.impls.PartialEqShared.eq eQ.partialEqInst t key
-                if b then Result.ok (Sum.inr (some v)) else Result.ok (Sum.inl ())
-              else Result.ok (Sum.inl ())) := by
-          by_cases h1 : i1 = hash
-          · simp only [h1, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok, hBase.index_eq]
-          · simp only [h1, ↓reduceIte]
-        rw [hs2Eq]
+      · simp only [he, ↓reduceIte, alloc.sync.Arc.deref, hBase.index_eq, Aeneas.Std.bind_assoc]
         congr 1; funext s2
         cases s2 with
         | inl _ =>
-          simp only [Aeneas.Std.bind_assoc, lift, bind_ok]
-          congr 1; funext x
-          congr 1; funext x1
-          exact IH _
+          simp only [bind_ok]
+          exact IH (s.wrapping_add 1#usize &&& slots.len.wrapping_sub 1#usize)
         | inr _ => rfl
     · simp only [hpos, ↓reduceIte]
 
@@ -4657,9 +4625,10 @@ private theorem fingerprints_constant_expr_loop_sound {args : Slice U32} {inp : 
         rw [List.getElem?_eq_getElem hltNat] at hget
         exact Option.some.inj hget
     have hidx1Val : idx1.val = idx.val + 1 := by
-      have ha := UScalar.add_equiv idx 1#usize
-      rw [hidx1] at ha; simp only [Result.match.ok] at ha
-      have h1v : (1#usize).val = 1 := rfl; omega
+      cases Result.ok_injective hidx1
+      exact usize_wrapping_succ_val idx hltNat (by
+        change (Slice.len args).val ≤ Usize.max
+        scalar_tac)
     have hdrop : args.val.drop idx.val = u :: args.val.drop idx1.val := by
       rw [hidx1Val, ← huEq]
       exact List.drop_eq_getElem_cons hltNat
@@ -5157,7 +5126,6 @@ private theorem add_module_loop_frame {imports : Slice U32} {mv : parse.views.Mo
       simp only [lift, bind_ok] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
       exact ih _ _ _ res h
   · cases Result.ok_injective h
     exact ⟨(fun _ _ he => by cases he), fun _ _ _ he => (Prod.mk.inj (Sum.inr.inj he)).1.symm⟩
@@ -5223,13 +5191,7 @@ theorem add_module_views_frame {mv mv' : parse.views.ModuleViews} {module : U32}
             obtain ⟨_, _, hr1⟩ := bind_eq_ok hr1
             cases Result.ok_injective hr1
         simp only [lift, bind_ok] at h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨s, hs, h1⟩ := bind_eq_ok h
         have hloop := add_module_loop_frame _ _ _ s hs
         cases s with
@@ -5314,9 +5276,8 @@ private theorem base_modules_undo_frame
     obtain ⟨mv1, hrm, h⟩ := bind_eq_ok h
     obtain ⟨h1, h2, h3, h4, h4c, h5, h6, h7, h8, hrmM, ⟨_, hpopC⟩, ⟨_, hpopI⟩⟩ := remove_last_module_views_frame hrm
     have hkEq : k.val = k1.val + 1 := by
-      have ha := UScalar.sub_equiv k 1#usize
-      rw [hk1] at ha; simp only [Result.match.ok] at ha
-      have h1v : (1#usize).val = 1 := rfl
+      cases Result.ok_injective hk1
+      rw [usize_wrapping_pred_val k (by scalar_tac)]
       have hpos : 0 < k.val := by scalar_tac
       omega
     have hpc1 : BasePushed c₀ k1.val mv1.closures := (hkEq ▸ hpc).pop_one hpopC
@@ -5368,7 +5329,8 @@ private theorem base_modules_loop_frame (modules : Slice (String × alloc.vec.Ve
   intro loop ih inp k res hpc hpi hmod h
   dsimp only at h
   split at h
-  · obtain ⟨⟨nm, imps⟩, _, h⟩ := bind_eq_ok h
+  · rename_i hlt
+    obtain ⟨⟨nm, imps⟩, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     obtain ⟨s, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, mv1⟩, hadd, h⟩ := bind_eq_ok h
@@ -5376,11 +5338,10 @@ private theorem base_modules_loop_frame (modules : Slice (String × alloc.vec.Ve
     cases r with
     | Ok ord =>
       obtain ⟨_, hModNone, hModGet, ⟨cl, hpushC⟩, ⟨id, hpushI⟩⟩ := hOkPush ord rfl
-      obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
-      have hk1v : k1.val = k.val + 1 := by
-        have ha := UScalar.add_equiv k 1#usize
-        rw [hk1] at ha; simp only [Result.match.ok] at ha
-        have h1v : (1#usize).val = 1 := rfl; omega
+      let k1 := k.wrapping_add 1#usize
+      have hk1v : k1.val = k.val + 1 :=
+        usize_wrapping_succ_val k (show k.val < (Slice.len modules).val from hlt)
+          (by scalar_tac)
       have hpc1 : BasePushed c₀ k1.val mv1.closures := hk1v ▸ BasePushed.succ hpc hpushC
       have hpi1 : BasePushed id₀ k1.val mv1.identities := hk1v ▸ BasePushed.succ hpi hpushI
       have hmod1 : ∀ q v, mapGetU32 m₀ q = Result.ok (some v) →
@@ -6034,6 +5995,7 @@ private theorem viewRoutingCoherent_mint {inp inp' : parse.Input} {rows : U32 �
     {n copy : U32}
     (hVrc : ViewRoutingCoherent inp rows)
     (hng : NamesGrow inp.env inp'.env)
+    (hBound : arenaLen inp'.env.names ≤ Usize.max)
     (hcurNe : inp.views.current ≠ none)
     (hcur : inp'.views.current = inp.views.current)
     (how : inp'.views.owner = inp.views.owner)
@@ -6069,7 +6031,7 @@ private theorem viewRoutingCoherent_mint {inp inp' : parse.Input} {rows : U32 �
   refine ⟨fun h0 => (hcurNe (hcur.symm.trans h0)).elim, fun cur hcur' => ⟨?_, ?_⟩,
     ⟨(map_insert_flat hinsLoc).trans hVrc.2.2.1,
      fun text => by
-       rcases hng.2 text with heq | ⟨m, hm, _⟩
+       rcases hng.2 hBound text with heq | ⟨m, hm, _⟩
        · rw [heq]; exact hVrc.2.2.2.1 text
        · exact ⟨some m, hm⟩,
      by rw [how]; exact hVrc.2.2.2.2.1,
@@ -6120,7 +6082,7 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
     (hgen : inp'.generations = inp.generations) (htf : inp'.transaction_failed = inp.transaction_failed)
     (hcur : inp'.views.current = inp.views.current)
     (hpdef : inp'.views.partial_definitions = inp.views.partial_definitions)
-    (hVrcStep : ∀ rows ctx, EnvOK inp.t inp.env ctx rows →
+    (hVrcStep : ∀ rows ctx, NameTablesOK inp.env → EnvOK inp.t inp.env ctx rows →
       ViewRoutingCoherent inp rows → ViewRoutingCoherent inp' rows)
     (hdr : inp'.views.declaration_rows = inp.views.declaration_rows)
     (how : inp'.views.owner = inp.views.owner)
@@ -6148,7 +6110,7 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
   obtain ⟨hnt', hxNm, hxKeys⟩ := hntStep hnt
   have hE1 : EnvOK inp'.t inp'.env ctx rows := by
     rw [ht]; exact hEnvStep inp.t ctx rows hE
-  have hVrc' : ViewRoutingCoherent inp' rows := hVrcStep rows ctx hE hVrc
+  have hVrc' : ViewRoutingCoherent inp' rows := hVrcStep rows ctx hnt hE hVrc
   have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht]; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht]; exact ArenaExtends.refl _
   have hknOK' : KnownOK inp'.env ctx ctx.known := fun slot text hsm => by
@@ -6409,7 +6371,7 @@ theorem display_name_coupled {inp inp' : parse.Input} {n m : U32} {T : M4Target}
   have hLift := fun (hC : M4InputCoupled inp T) =>
     m4_coupled_of_name_intern hC hst (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-      (fun _ _ _ hVrc => by
+      (fun _ _ hnt _ hVrc => by
         refine ⟨fun h0 => by rw [heq]; exact hVrc.1 (by rw [heq] at h0; exact h0),
           fun cur hcur => by
             have hcur0 : inp.views.current = some cur := by rw [heq] at hcur; exact hcur
@@ -6428,7 +6390,7 @@ theorem display_name_coupled {inp inp' : parse.Input} {n m : U32} {T : M4Target}
                   copies, by rw [heq]; exact hcp, hcm⟩,
           ⟨by rw [heq]; exact hVrc.2.2.1,
            fun text => by
-             rcases hst.2.1.2 text with heqG | ⟨m0, hm0, _⟩
+             rcases hst.2.1.2 ((hst.2.2.1 hnt).1.1.bounded) text with heqG | ⟨m0, hm0, _⟩
              · rw [heqG]; exact hVrc.2.2.2.1 text
              · exact ⟨some m0, hm0⟩,
            by rw [heq]; exact hVrc.2.2.2.2.1,
@@ -6835,7 +6797,6 @@ theorem view_declaration_name_coupled {inp inp' : parse.Input} {n m : U32} {prot
               dsimp only at heq3 hst3 htk3 hmn3
               obtain ⟨mMint, hinsM, h1⟩ := bind_eq_ok h1
               obtain ⟨mLoc, hinsL, h1⟩ := bind_eq_ok h1
-              obtain ⟨_, _, h1⟩ := bind_eq_ok h1
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
               exact ⟨by rw [heq3, heq1], envNameInternStep_trans hst2 hst3,
                 by rw [heq3, heq1], by rw [heq3, heq1], by rw [heq3, heq1],
@@ -6847,14 +6808,14 @@ theorem view_declaration_name_coupled {inp inp' : parse.Input} {n m : U32} {prot
                   by rw [heq3, heq1] at hinsM; exact hinsM,
                   by rw [heq3, heq1] at hinsL; exact hinsL⟩⟩
   obtain ⟨heq, hst, hcur, hpdef, how, hclo, hmod, hcop, hcopOf, hba, hdr, hid, hnone, hMintOrSame⟩ := hStep
-  have hVrcStep : ∀ rows ctx, EnvOK inp.t inp.env ctx rows →
+  have hVrcStep : ∀ rows ctx, NameTablesOK inp.env → EnvOK inp.t inp.env ctx rows →
       ViewRoutingCoherent inp rows → ViewRoutingCoherent inp' rows := by
-    intro rows ctx hE hVrc
+    intro rows ctx hnt hE hVrc
     rcases hMintOrSame with hSame | ⟨hcurNe, hlocNone, hmintNone, htk, hinsM, hinsL⟩
     · refine ⟨fun h0 => by rw [hSame]; exact hVrc.1 (hcur ▸ h0), fun cur hcur' => ?_,
         ⟨by rw [hSame]; exact hVrc.2.2.1,
          fun text => by
-           rcases hst.2.1.2 text with heqG | ⟨m0, hm0, _⟩
+           rcases hst.2.1.2 ((hst.2.2.1 hnt).1.1.bounded) text with heqG | ⟨m0, hm0, _⟩
            · rw [heqG]; exact hVrc.2.2.2.1 text
            · exact ⟨some m0, hm0⟩,
          by rw [hSame]; exact hVrc.2.2.2.2.1,
@@ -6875,7 +6836,7 @@ theorem view_declaration_name_coupled {inp inp' : parse.Input} {n m : U32} {prot
         · exact .inr ⟨hne, by rw [hSame]; exact how0, by rw [hSame]; exact hco0,
             copies, by rw [hSame]; exact hcp, hcm⟩
     · have hE' : EnvOK inp.t inp'.env ctx rows := hst.2.2.2.1 inp.t ctx rows hE
-      exact viewRoutingCoherent_mint hVrc hst.2.1 hcurNe hcur how hclo hcop hcopOf hlocNone hmintNone
+      exact viewRoutingCoherent_mint hVrc hst.2.1 ((hst.2.2.1 hnt).1.1.bounded) hcurNe hcur how hclo hcop hcopOf hlocNone hmintNone
         (env_taken_false_rows_none hE' htk) hinsM hinsL
   have hLift := fun (hC : M4InputCoupled inp T) =>
     m4_coupled_of_name_intern hC hst (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
