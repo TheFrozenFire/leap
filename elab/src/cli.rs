@@ -608,6 +608,13 @@ impl CliOptions {
     }
 }
 
+/// A copy of `from` at `to`, writable by its owner whatever `from`'s mode (Lake rewrites a configuration's trace in
+/// place, and stock's builds leave theirs read-only): whether it was made.
+fn copy_writable(from: &Path, to: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::copy(from, to).is_ok() && std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o644)).is_ok()
+}
+
 fn has_lakefile(dir: &Path) -> bool {
     dir.join("lakefile.lean").is_file() || dir.join("lakefile.toml").is_file()
 }
@@ -2142,8 +2149,11 @@ impl Workspace {
         args.extend(targets.iter().cloned());
         // A run that changed the workspace (Lake cloned or updated a dependency) is not cached: the run after it, which
         // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
+        let githash = resolver_githash(&resolver);
+        self.seed_lake_configs(&githash);
         for again in [false, true] {
             let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+            if code == 0 { self.store_lake_configs(&githash); }
             if code != 0 {
                 let text = String::from_utf8_lossy(&output);
                 if text.contains("unknown target `") {
@@ -2759,6 +2769,81 @@ impl Workspace {
             }
         }
         Got::Missing
+    }
+
+    /// The workspace's packages configured by a `lakefile.lean`, by the name Lake's configuration trace gives each (the
+    /// root's `[anonymous]`, a dependency's its manifest name), with the file: the root's, and the manifest's packages'
+    /// in its packages directory (or, of a path dependency, at its directory).
+    fn lean_configs(&self) -> Vec<(String, PathBuf)> {
+        let mut configs = vec![(String::from("[anonymous]"), self.dir.join("lakefile.lean"))];
+        let manifest = std::fs::read_to_string(self.dir.join("lake-manifest.json")).ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).unwrap_or_default();
+        let packages = self.dir.join(manifest["packagesDir"].as_str().unwrap_or(".lake/packages"));
+        for p in manifest["packages"].as_array().into_iter().flatten() {
+            let (Some(name), Some(config)) = (p["name"].as_str(), p["configFile"].as_str()) else { continue };
+            let dir = match p["dir"].as_str() { Some(dir) => self.dir.join(dir), None => packages.join(name) };
+            configs.push((name.to_string(), dir.join(config)));
+        }
+        configs.retain(|(_, file)| file.extension().is_some_and(|e| e == "lean") && file.is_file());
+        configs
+    }
+
+    /// Where the user cache keeps leap's elaborated configuration of the package `name` whose `lakefile.lean` is `file`
+    /// ([`Workspace::store_lake_configs`]), by the two.
+    fn lake_config_entry(name: &str, file: &Path) -> Option<PathBuf> {
+        let bytes = std::fs::read(file).ok()?;
+        let key = blake3::Hasher::new().update(name.as_bytes()).update(&[0]).update(&bytes).finalize();
+        Some(crate::elab::lean_meta::cache_dir().join("lake-config").join(&key.to_hex()[..32]))
+    }
+
+    /// The configuration trace in the file `file` as Lake writes it: its package index, name and Lean githash.
+    fn lake_config_trace(file: &Path) -> Option<(u64, String, String)> {
+        let trace: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        Some((trace["idx"].as_u64()?, trace["name"].as_str()?.to_string(), trace["leanHash"].as_str()?.to_string()))
+    }
+
+    /// Leap's elaborations of the workspace's `lakefile.lean`s, made by the resolver (`.lake/config/IDX`, their traces'
+    /// githash `githash`), kept in the user cache for any workspace with the same package and file
+    /// ([`Workspace::seed_lake_configs`]). Elaborating one takes the resolver seconds.
+    fn store_lake_configs(&self, githash: &str) {
+        let configs = self.lean_configs();
+        let Ok(dirs) = std::fs::read_dir(self.dir.join(".lake/config")) else { return };
+        for dir in dirs.flatten().map(|d| d.path()) {
+            let (olean, trace) = (dir.join("lakefile.olean"), dir.join("lakefile.olean.trace"));
+            let Some((_, name, hash)) = Self::lake_config_trace(&trace) else { continue };
+            if hash != githash || !olean.is_file() { continue; }
+            let Some(entry) = configs.iter().find(|(n, _)| *n == name).and_then(|(n, file)| Self::lake_config_entry(n, file)) else { continue };
+            if std::fs::read(entry.join("lakefile.olean.trace")).ok() == std::fs::read(&trace).ok() { continue; }
+            // Written beside its place and renamed into it, so that an entry exists only whole.
+            let staging = entry.with_extension(format!("tmp{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&staging);
+            let written = std::fs::create_dir_all(&staging).is_ok()
+                && copy_writable(&olean, &staging.join("lakefile.olean")) && copy_writable(&trace, &staging.join("lakefile.olean.trace"));
+            let _ = std::fs::remove_dir_all(&entry);
+            if !(written && std::fs::rename(&staging, &entry).is_ok()) { let _ = std::fs::remove_dir_all(&staging); }
+        }
+    }
+
+    /// The user cache's elaborations of the workspace's `lakefile.lean`s ([`Workspace::store_lake_configs`]) put where
+    /// Lake looks for them (`.lake/config/IDX`, IDX the package index of the entry's trace), unless that place has one
+    /// of leap's already (its trace's githash `githash`). Lake takes one only when its trace is the one Lake expects of
+    /// the package (index, name, Lean githash, file hash, options) and elaborates the file otherwise, as it does
+    /// without one. Copies, not links: Lake rewrites a trace in place.
+    fn seed_lake_configs(&self, githash: &str) {
+        for (name, file) in self.lean_configs() {
+            let Some(entry) = Self::lake_config_entry(&name, &file) else { continue };
+            let Some((idx, _, _)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
+            let dir = self.dir.join(".lake/config").join(idx.to_string());
+            if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
+            if std::fs::create_dir_all(&dir).is_err() { continue; }
+            for f in ["lakefile.olean", "lakefile.olean.trace"] {
+                let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
+                if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
+                    let _ = std::fs::remove_file(&staging);
+                    break;
+                }
+            }
+        }
     }
 
     /// The workspace resolver's program set ([`resolver`]), saying so when it is prepared for the first time.
