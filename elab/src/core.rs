@@ -81,6 +81,12 @@ pub trait Core: 'static {
     /// The same lookup in the kernel's environment, including kernel-only installations.
     fn find_kernel(&self, n: Name) -> Option<&Const>;
     fn contains_kernel(&self, n: Name) -> bool { self.find_kernel(n).is_some() }
+    /// See `Meta::resolve`.
+    fn resolve(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
+    /// See `Meta::resolve_kernel`.
+    fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>>;
+    /// See `Meta::materialize`.
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const;
     /// Whether installation `i` is kernel-only in the current module.
     fn is_kernel_only(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
@@ -670,11 +676,12 @@ pub trait Core: 'static {
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
     /// The names of module `module`'s constants as its `.olean` part of level `private` holds them, without decoding
-    /// any constant ([`crate::modules::Modules::has_part_constant`]).
+    /// any constant ([`crate::modules::Modules::part_form`]).
     fn module_part_constant_names(&self, module: Name, private: bool) -> Vec<Name>;
-    /// Module `module`'s constants as its `.olean` part of level `private` holds them, whatever the current module sees
-    /// ([`crate::modules::Modules::part_constant`]).
-    fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const>;
+    /// Module `module`'s constants as its `.olean` part of level `private` holds them, whatever the current module sees,
+    /// without decoding any: each one's index and whether the part holds its axiom form
+    /// ([`crate::modules::Modules::part_form`]).
+    fn module_part_forms(&self, module: Name, private: bool) -> Vec<(usize, bool)>;
     /// Whether `module` uses the module system (`isModule`), without cloning its imports list.
     fn module_is_module(&self, module: Name) -> Option<bool>;
 }
@@ -798,6 +805,15 @@ impl Core for Meta {
     }
     fn contains_kernel(&self, n: Name) -> bool {
         Meta::contains_kernel(self, n)
+    }
+    fn resolve(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
+        Meta::resolve(self, n)
+    }
+    fn resolve_kernel(&self, n: Name) -> Option<crate::meta::Resolved<'_>> {
+        Meta::resolve_kernel(self, n)
+    }
+    fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const {
+        Meta::materialize(self, r)
     }
     fn is_kernel_only(&self, i: usize) -> bool {
         Meta::is_kernel_only(self, i)
@@ -1938,17 +1954,17 @@ impl Core for Meta {
         let Some(m) = modules.index(module) else { return Vec::new() };
         let limit = self.env.len().min(self.environment_limit);
         modules.held_constants(m)
-            .filter(|&i| i < limit && modules.has_part_constant(m, i, private))
+            .filter(|&i| i < limit && modules.part_form(m, i, private).is_some())
             .map(|i| self.env.name_at(i))
             .collect()
     }
-    fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const> {
+    fn module_part_forms(&self, module: Name, private: bool) -> Vec<(usize, bool)> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
         let limit = self.env.len().min(self.environment_limit);
         modules.held_constants(m)
             .filter(|&i| i < limit)
-            .filter_map(|i| modules.part_constant(m, i, self.env.at(&self.st, i), private).cloned())
+            .filter_map(|i| Some((i, modules.part_form(m, i, private)?)))
             .collect()
     }
     fn module_is_module(&self, module: Name) -> Option<bool> {
