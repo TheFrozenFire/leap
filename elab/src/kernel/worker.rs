@@ -2265,7 +2265,10 @@ fn write_bootstrap_image(
         Some((base_path, prefix_len)) if prefix_len > 0 && prefix_len < sections.len() => {
             let prefix_order: Vec<(u32, crate::artifact::Hash)> =
                 sections[..prefix_len].iter().map(|(m, at)| (m.index, at.hash)).collect();
-            match load_bootstrap_image(base_path, &prefix_order) {
+            // Extending a prefix image streams its sections sequentially into the new image, so map it with
+            // `Advice::Sequential` rather than `Advice::Random` (which would turn copying a 700 MiB base into
+            // ~180k synchronous 4 KiB page faults).
+            match load_bootstrap_image_with(base_path, &prefix_order, memmap2::Advice::Sequential) {
                 Ok(input) => (Kernel { input, to: super::ToKernel::new() }, prefix_len),
                 Err(_) => (Kernel::empty(std::num::NonZeroUsize::MIN), 0),
             }
@@ -2322,7 +2325,15 @@ fn write_bootstrap_image(
 
 /// The dependencies' kernel image at `path`, mapped.
 fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
-    leap_kernel::snapshot::load_bootstrap_mapped(map_image(path)?, sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+    load_bootstrap_image_with(path, sections, memmap2::Advice::Random)
+}
+
+fn load_bootstrap_image_with(
+    path: &std::path::Path,
+    sections: &[(u32, crate::artifact::Hash)],
+    advice: memmap2::Advice,
+) -> Result<leap_kernel::parse::Input, String> {
+    leap_kernel::snapshot::load_bootstrap_mapped(map_image_with(path, advice)?, sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -2333,12 +2344,16 @@ fn load_root_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Ha
 }
 
 fn map_image(path: &std::path::Path) -> Result<std::sync::Arc<memmap2::Mmap>, String> {
+    // Checks read the image's records scattered over it: readahead around each fault would leave most of the image
+    // resident in every worker.
+    map_image_with(path, memmap2::Advice::Random)
+}
+
+fn map_image_with(path: &std::path::Path, advice: memmap2::Advice) -> Result<std::sync::Arc<memmap2::Mmap>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     // SAFETY: cache entries are replaced only by rename, never written in place.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
-    // Checks read the image's records scattered over it: readahead around each fault would leave most of the image
-    // resident in every worker.
-    map.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
+    map.advise(advice).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(std::sync::Arc::new(map))
 }
 
