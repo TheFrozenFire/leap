@@ -381,7 +381,7 @@ impl StructuredMessage {
             file: deferred.file.clone(),
             environment,
             options: env::State(options.into_raw()),
-            traces: env::State(trace_classes()),
+            traces: env::State(trace_classes().into_raw()),
             namespace,
             opens,
             reference,

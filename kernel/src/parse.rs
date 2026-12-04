@@ -2706,9 +2706,19 @@ fn check_job(
     check_validated(t, env, store, job)
 }
 
+/// The expected signature is temporary. Its nodes and levels must not become the base of a cached worker result.
+fn validate_worker_signature(t: &mut Terms, env: &Environment, context: &crate::synthetic::Context, decl: &Decl) -> Result<()> {
+    let base = t.checkpoint();
+    let result = crate::builtins::validate(t, env, context, decl);
+    if t.checkpoint() != base {
+        t.rewind(base);
+    }
+    result
+}
+
 /// The job's check, its spellings resolved in its context.
 fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = crate::builtins::validate(&mut t, env, &job.context, &job.decl) {
+    if let Err(e) = validate_worker_signature(&mut t, env, &job.context, &job.decl) {
         return (t, store, Err(e));
     }
     crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
@@ -2841,6 +2851,26 @@ mod tests {
     /// `job` with value `value`.
     fn variant(job: &Job, value: Option<Expr>) -> Job {
         Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, context: std::sync::Arc::clone(&job.context) }
+    }
+
+    #[test]
+    fn validating_a_reserved_axiom_preserves_the_worker_term_arenas() {
+        let mut input = input_with(1);
+        input.read(include_bytes!("../tests/reserved/prelude.ndjson").as_slice(), None).unwrap();
+        let context = input.context();
+        let prop = input.t.node(Node::Sort(0));
+        let mut decl = input.env.get(input.env.name_map()["propext"]).unwrap().clone();
+        input.t.freeze();
+        let (mut worker, lease) = input.t.fork_leased();
+        let base = worker.checkpoint();
+        validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap();
+        assert_eq!(worker.checkpoint(), base);
+        decl.ty = prop;
+        let err = validate_worker_signature(&mut worker, &input.env, &context, &decl).unwrap_err();
+        assert!(err.to_string().contains("reserved declaration signature mismatch: propext"), "{err}");
+        assert_eq!(worker.checkpoint(), base);
+        drop(worker);
+        input.t.retire(lease);
     }
 
     /// The queued job of declaration `name`.
@@ -4270,7 +4300,20 @@ mod tests {
             let list = input.t.app(nil, char_);
             let of_list = input.t.constant(input.env.name("String.ofList"), &[]);
             let expansion = input.t.app(of_list, list);
-            let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
+            let literal = input.node(Node::Str(std::sync::Arc::new(String::new())));
+            let string = input.t.constant(input.env.name("String"), &[]);
+            let prop = input.node(Node::Sort(0));
+            let closed = input.node(Node::Let(string, literal, prop));
+            // Opening the binder or reducing the unused let would discard the literal.
+            for error in [
+                input.whnf_under(vec![], closed, 1).unwrap_err(),
+                input.infer_under(vec![], literal, 0).unwrap_err(),
+                input.is_def_eq_under(vec![], closed, prop, 0).unwrap_err(),
+                input.is_def_eq_under(vec![], prop, closed, 0).unwrap_err(),
+            ] {
+                assert!(error.to_string().contains("string literal requires the canonical String package"), "{error}");
+            }
+            assert_eq!(input.whnf_under(vec![], prop, 0).unwrap(), prop);
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );

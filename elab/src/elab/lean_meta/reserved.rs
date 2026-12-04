@@ -26,14 +26,13 @@ impl<C: Core> crate::elab::Elab<C> {
 }
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
-pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean_rt::views::CoreContext>, csref: Ref<'_, lean_rt::view::StRef<lean_rt::views::CoreState>>, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
     // `realizeConst` reports the realization's messages at the caller's reference (`setAllDiagRanges` at `getRef`).
-    let core_reference = super::fun(rt, "Leap.coreReference");
-    let reference = super::env::State(rt.call_borrowing(core_reference, &[ctx as u64])? as O);
-    let reference = super::syntax::of_lean(&mut rt.host, reference.ref_handle())?;
+    let reference = lean_rt::calls::core_reference(rt, ctx)?;
+    let reference = super::syntax::of_lean(&mut rt.host, reference.borrow().erase())?;
     // Marked in the caller's environment, after what it went back from left (`with_core`).
     let mut marks = (0, 0, 0);
-    let r = super::options::with_core(rt, ctx, state, |e| {
+    let r = super::options::with_core(rt, ctx, csref, |e| {
         marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
@@ -55,10 +54,10 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
         added
     };
-    super::env::added_constants(rt, &added, state);
+    super::env::added_constants(rt, &added, csref.raw());
     // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
     let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
-    super::env::replayed_constants(rt, &replays, state);
+    super::env::replayed_constants(rt, &replays, csref.raw());
     Ok(r)
 }
 
@@ -83,7 +82,8 @@ fn some_name<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Option<Name>) -> O {
 // environment left made is replayed into it, as `realizeConst` replays its memo.
 fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
-    let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
+    let (cctx, csref) = (super::boundary::lent_core_context(a[1] as O), super::boundary::lent_cell(a[2] as O));
+    let core_env = super::boundary::state_env(csref);
     if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, core_env, name) {
         super::layers::prepare_caller(rt, a[2] as O)?;
         super::env::replayed_constants(rt, &made, a[2] as O);
@@ -98,7 +98,7 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
     if !native || super::env::hidden(rt, core_env, parent) {
         return rt.fallback(a);
     }
-    match realize(rt, a[1] as O, a[2] as O, |e| e.realize_reserved(name))? {
+    match realize(rt, cctx, csref, |e| e.realize_reserved(name))? {
         Ok(()) => {
             publish_congr_kinds(rt, a[2] as O, name)?;
             Ok(io_ok(bx(0)) as u64)
@@ -125,12 +125,12 @@ fn unfold_query<C: Core>(
     query: impl FnOnce(&mut crate::elab::Elab<C>, Name) -> crate::meta::R<Option<Name>>,
 ) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
-    let state = a[core_arg + 1] as O;
-    let core_env = unsafe { ctor_get(*cell_val(state), 0) };
+    let (cctx, csref) = (super::boundary::lent_core_context(a[core_arg] as O), super::boundary::lent_cell(a[core_arg + 1] as O));
+    let core_env = super::boundary::state_env(csref);
     if rt.elab().m.find(name).is_none() || super::env::hidden(rt, core_env, name) {
         return rt.fallback(a);
     }
-    match realize(rt, a[core_arg] as O, state, |e| query(e, name))? {
+    match realize(rt, cctx, csref, |e| query(e, name))? {
         Ok(r) => Ok(io_ok(some_name(rt, r)) as u64),
         Err(x) => super::boundary::ex_error(rt, x),
     }
@@ -150,12 +150,12 @@ fn generate_eqns_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         return rt.fallback(a);
     }
     let name = native_name(&mut rt.host, a[0] as O);
-    let state = a[4] as O;
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let (cctx, csref) = (super::boundary::lent_core_context(a[3] as O), super::boundary::lent_cell(a[4] as O));
+    let env = super::boundary::state_env(csref);
     if !super::env::engine_environment(env) || super::env::hidden(rt, env, name) {
         return rt.fallback(a);
     }
-    match realize(rt, a[3] as O, state, |e| e.generate_eqns(name))? {
+    match realize(rt, cctx, csref, |e| e.generate_eqns(name))? {
         Ok(Some(names)) => {
             let names: Vec<_> = names.into_iter().map(|name| lean_name(&mut rt.host, name)).collect();
             let names = lean_rt::prims::array::mk_array(&names);
@@ -173,12 +173,12 @@ fn get_eqns_for_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         return rt.fallback(a);
     }
     let name = native_name(&mut rt.host, a[0] as O);
-    let state = a[4] as O;
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let (cctx, csref) = (super::boundary::lent_core_context(a[3] as O), super::boundary::lent_cell(a[4] as O));
+    let env = super::boundary::state_env(csref);
     if !super::env::engine_environment(env) || super::env::hidden(rt, env, name) {
         return rt.fallback(a);
     }
-    match realize(rt, a[3] as O, state, |e| e.eqns_for(name))? {
+    match realize(rt, cctx, csref, |e| e.eqns_for(name))? {
         Ok(Some(names)) => {
             let names: Vec<_> = names.into_iter().map(|name| lean_name(&mut rt.host, name)).collect();
             let names = lean_rt::prims::array::mk_array(&names);
@@ -193,7 +193,7 @@ fn get_eqns_for_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
 /// registered equation theorem `thmName` is (`eqnsExt`'s `mapInv`, the engine's registry), in an environment the
 /// engine's `getEqnsFor?` serves; Lean's own reading otherwise.
 fn is_eqn_thm_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64], cs: usize, opt: bool) -> R<u64> {
-    let env = unsafe { ctor_get(*cell_val(a[cs] as O), 0) };
+    let env = super::boundary::state_env(super::boundary::lent_cell(a[cs] as O));
     if !super::file_build() || !super::env::engine_environment(env) {
         return rt.fallback(a);
     }
