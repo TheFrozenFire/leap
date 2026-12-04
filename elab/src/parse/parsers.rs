@@ -475,45 +475,20 @@ impl Parsers {
     }
 
     /// Read the parser declarations of a forked process's [`Parsers::report`] that are not read yet: those `src`'s
-    /// environment holds, in the scope of the categories the process had. Also pre-caches `module`'s compiled parser
-    /// entries when all of them read, so forked lanes inherit them read-only. A declaration this process cannot read
+    /// environment holds, in the scope of the categories the process had. A declaration this process cannot read
     /// stays unread, as a forked process reads it in its own scope; the failures of reading it are not this
     /// process's to keep. The declarations read.
-    pub fn read_reported(&mut self, src: &mut Src, export: &Export, module: &str, report: &str) -> usize {
+    pub fn read_reported(&mut self, src: &mut Src, report: &str) -> usize {
         let report: serde_json::Value = serde_json::from_str(report).expect("a parser report");
         let name = |names: &mut Names, parts: &serde_json::Value| parts.as_array().expect("a name's parts").iter()
             .fold(Name::ANON, |n, p| match p.as_u64() { Some(k) => names.num(n, k), None => names.str(n, p.as_str().expect("a name part")) });
-        let mut cats: FxHashSet<Name> = report["cats"].as_array().expect("a report's categories").iter().map(|c| name(src.names_mut(), c)).collect();
+        let cats: FxHashSet<Name> = report["cats"].as_array().expect("a report's categories").iter().map(|c| name(src.names_mut(), c)).collect();
         let decls: Vec<Name> = report["decls"].as_array().expect("a report's declarations").iter().map(|d| name(src.names_mut(), d)).collect();
         let failures = self.failures.len();
         let before = self.decls.len();
         for decl in decls {
             if self.decls.contains_key(&decl) { continue; }
             let _ = self.parser_of_decl(src, &cats, decl);
-        }
-        if !self.modules.contains_key(module)
-            && let Some(em) = export.modules.get(module)
-            && !em.entries.is_empty()
-        {
-            let mut complete = true;
-            let mut out = Vec::with_capacity(em.entries.len());
-            for (ns, e) in &em.entries {
-                match self.read(src, &cats, e) {
-                    Ok(x) => {
-                        if let Scoped::Category(c, _) = &x {
-                            cats.insert(*c);
-                        }
-                        out.push((*ns, x));
-                    }
-                    Err(_) => {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
-            if complete {
-                self.modules.insert(module.to_string(), Rc::new(out));
-            }
         }
         self.failures.truncate(failures);
         self.decls.len() - before
@@ -1085,6 +1060,46 @@ impl Parsers {
         complete
     }
 
+    /// Read module `m`'s entries in this process, a lanes build's zygote, so that the processes it forks next share them
+    /// instead of each reading them: in the scope of the categories every importer of `m` has when it reads them (the
+    /// builtin ones and those of the modules `m` imports publicly, transitively, [`Export::public_closure`]), and kept
+    /// only when all of them read. An importer's own read then gives the same: with more categories in scope a read
+    /// fails less and makes the same parsers. One that does not all read here is left to the importers, which read it
+    /// with their own categories ([`Failures::Keep`]).
+    pub fn compile_module(&mut self, src: &mut Src, export: &Export, m: &str) {
+        assert!(!self.lane_mode, "a lane's parser entries are its own");
+        let Some(em) = export.modules.get(m) else { return };
+        if em.entries.is_empty() || self.modules.contains_key(m) { return; }
+        let mut cats: FxHashSet<Name> = self.builtin.cats.keys().copied().collect();
+        for n in export.public_closure(m) {
+            cats.extend(export.modules.get(n).into_iter().flat_map(|im| &im.entries).filter_map(|(ns, e)| match e {
+                Entry::Category { cat, .. } if ns.is_none() => Some(*cat),
+                _ => None,
+            }));
+        }
+        let failures = self.failures.len();
+        let mut out = Vec::with_capacity(em.entries.len());
+        let complete = em.entries.iter().all(|(ns, e)| match self.read(src, &cats, e) {
+            Ok(x) => {
+                if let Scoped::Category(c, _) = &x { cats.insert(*c); }
+                out.push((*ns, x));
+                true
+            }
+            Err(_) => false,
+        });
+        self.failures.truncate(failures);
+        if complete { self.modules.insert(m.to_string(), Rc::new(out)); }
+    }
+
+    /// Read the parser entries of every module of `export` ([`Parsers::compile_module`]), a lanes build's zygote's
+    /// dependencies at its start, its graph then shrunk to what it holds, as [`Parsers::warm`] leaves it.
+    pub fn compile_modules(&mut self, src: &mut Src, export: &Export) {
+        let mut modules: Vec<&String> = export.modules.keys().collect();
+        modules.sort_unstable();
+        for m in modules { self.compile_module(src, export, m); }
+        self.g.shrink_to_fit();
+    }
+
     /// A module's entries, with the namespace each scoped one is scoped to, read once, and whether all of them read:
     /// with [`Failures::Retry`], a module not all of whose entries read is read again the next time.
     fn module_entries(&mut self, src: &mut Src, export: &Export, scope: &Scope, m: &str, failures: Failures) -> (Rc<Vec<(Option<Name>, Scoped)>>, bool) {
@@ -1278,7 +1293,7 @@ mod tests {
         for order in [&["A", "B", "C", "D"][..], &["A", "B", "E"], &["A"], &["A", "B"], &["A", "B", "C", "D"]] {
             let layer = parsers.extend_scope(&mut src, &export, root, order);
             let tokens: Vec<_> = parsers.checkpoint(layer).scoped[&ns].iter().map(|entry| match entry {
-                Scoped::Token(token) => token.as_ref(),
+                Scoped::Token(token) => token.as_str(),
                 _ => unreachable!(),
             }).collect();
             assert_eq!(tokens, order);
