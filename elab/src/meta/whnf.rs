@@ -1600,10 +1600,17 @@ impl Meta {
         let n = self.st.ex.local_len();
         if n > self.hb.counted {
             lean_rt::obj::add_heartbeats((n - self.hb.counted) as u64);
+            self.hb.nodes += (n - self.hb.counted) as u64;
         }
         self.hb.counted = n;
         lean_rt::obj::add_heartbeats(std::mem::take(&mut self.hb.charged));
         lean_rt::obj::heartbeats()
+    }
+
+    /// Of `heartbeats`, the parts that are the engine's: its new term nodes and its step charges, each counted since
+    /// the build began (the rest is the meta layer's small allocations).
+    pub fn heartbeat_sources(&self) -> (u64, u64) {
+        (self.hb.nodes, self.hb.work)
     }
 
     /// A command's budget starts (`Core.Context.initHeartbeats`, also `withCurrHeartbeats`).

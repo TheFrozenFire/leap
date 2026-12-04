@@ -183,11 +183,12 @@ impl<T> Base<T> {
         else { values.append(tail); }
     }
     pub fn push(&mut self, value: T) {
+        let len = self.len.checked_add(1).expect("base length overflow");
         match &mut self.flat {
             Some(flat) => flat.tail.push(value),
             None => self.values.push(value),
         }
-        self.len += 1;
+        self.len = len;
     }
     /// Take the last value back, which must not be sealed.
     pub fn pop(&mut self) -> Option<T> {
@@ -700,6 +701,23 @@ mod tests {
         assert!(tail.is_empty());
         assert_eq!(base.contiguous(), &[1, 2, 3]);
         assert_eq!(base.capacity(), capacity);
+    }
+
+    #[test]
+    #[should_panic(expected = "base length overflow")]
+    fn push_rejects_exhausted_base_length() {
+        let mut base = Base {
+            values: Vec::new(),
+            len: usize::MAX,
+            flat: Some(Flat {
+                prefix_len: usize::MAX,
+                chunks: Vec::new(),
+                sealed_len: usize::MAX,
+                tail: Vec::new(),
+                pages: None,
+            }),
+        };
+        base.push(1u32);
     }
 
     #[test]
