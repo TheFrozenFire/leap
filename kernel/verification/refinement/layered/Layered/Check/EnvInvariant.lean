@@ -29,6 +29,32 @@ def codeClass (c : U8) : nbe.Class :=
   | 7#uscalar => .QuotMk
   | _ => .Opaque
 
+def declSafe (d : env.Decl) : Prop := d.unsafe_ = false ∧ d.«partial» = false
+
+def plainKind : env.Kind → Prop
+  | .Axiom | .Opaque | .Definition _ _ => True
+  | _ => False
+
+/-- Transport keeps safe declarations exactly. For flagged declarations it preserves the type
+and retains the kind and nonpartial flag of each nonplain, nonpartial source. -/
+def RowKept (d d' : env.Decl) : Prop :=
+  (declSafe d → d' = d) ∧
+  (¬ declSafe d → ¬ declSafe d' ∧ d'.ty = d.ty ∧
+    (¬ plainKind d.kind → d.«partial» = false → d'.kind = d.kind ∧ d'.«partial» = false))
+
+theorem RowKept.refl (d : env.Decl) : RowKept d d :=
+  ⟨fun _ => rfl, fun h => ⟨h, rfl, fun _ hp => ⟨rfl, hp⟩⟩⟩
+
+def RowsKept (evs evt : env.Environment) : Prop :=
+  ∀ m d, lookupDeclInMap evs.decls m = Result.ok (some d) →
+    ∃ d', lookupDeclInMap evt.decls m = Result.ok (some d') ∧ RowKept d d'
+
+theorem RowsKept.safe {evs evt : env.Environment} (h : RowsKept evs evt) {m : U32} {d : env.Decl}
+    (hd : lookupDeclInMap evs.decls m = Result.ok (some d)) (hs : declSafe d) :
+    lookupDeclInMap evt.decls m = Result.ok (some d) := by
+  obtain ⟨d', hd', hk⟩ := h m d hd
+  rwa [hk.1 hs] at hd'
+
 /-- A non-recursive inductive of one constructor and no indices (`nbe.rs:1363-1368`). -/
 def NonrecRow : Option env.Decl → Prop
   | some d => ∃ np ctors refl nst all res idx,

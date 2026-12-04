@@ -11,11 +11,8 @@ Implements Step 3 of `ideas/m4-entry-points-and-footprint.md` Part I:
    - `replace_view_declaration_envOK`: updates `rows` at `d.name` to `some d`, clears `checking_cache`,
      preserves `EnvOK`, `NameTablesOK`, domain of `decls`, and every safe row
      (`unsafe_ = false ∧ partial = false`).
-   - `nativeMatch_of_safe_decls`: because `native.matches` rejects any declaration with
-     `unsafe_ = true ∨ partial = true`, replacing non-safe rows preserves `NativeMatch` in BOTH
-     directions (`↔`).
-   - `worldAgreesC_of_safe_decls_eq`: preserves `WorldAgreesC` across any non-safe row
-     replacement when all safe rows are already resolved (e.g. `jobs = []`).
+   - `nativeMatch_of_safe_decls` transports authorization along `RowsKept`.
+   - `worldAgreesC_of_safe_decls_eq` uses that transport from the resulting environment back to the original.
 2. **Partial-axiom masking & restoration (`select_partial_axioms`, `restore_partial_definitions`):**
    - `select_partial_axioms_empty`: exact identity (`r = .Ok () ∧ mv' = mv ∧ ev' = ev`) when
      `axioms.val = []`.
@@ -358,16 +355,14 @@ private theorem matches_loop_frame_safe {t : term.Terms} {evs evt : env.Environm
       bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte, Bool.false_eq_true]
     exact hih
 
-/-- `NativeMatch` depends only on SAFE (`unsafe_ = false ∧ partial = false`) declarations
-in `ev.decls`, so replacing non-safe rows preserves `NativeMatch` in both directions. -/
+/-- Transport native authorization through a view change that preserves declaration rows. -/
 theorem nativeMatch_of_safe_decls {t : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context}
     {n : U32}
     (hK : IndexExtends evs.name_keys evt.name_keys)
     (hM : IndexExtends evs.names evt.names)
     (hres : ∀ text m, synthetic.resolve evs ctx text = Result.ok (some m) →
       synthetic.resolve evt ctx text = Result.ok (some m))
-    (hdecl : ∀ m d, lookupDeclInMap evs.decls m = Result.ok (some d) →
-      d.unsafe_ = false → d.«partial» = false → lookupDeclInMap evt.decls m = Result.ok (some d))
+    (hdecl : RowsKept evs evt)
     (h : NativeMatch t evs ctx n) :
     NativeMatch t evt ctx n := by
   obtain ⟨i, r, hi, hr, hm⟩ := h
@@ -395,7 +390,8 @@ theorem nativeMatch_of_safe_decls {t : term.Terms} {evs evt : env.Environment} {
   simp only [hmb, bind_ok]
   obtain ⟨s, hs, hm⟩ := bind_eq_ok hm
   rcases s with ⟨⟩ | ⟨⟩
-  · have hl := matches_loop_frame_safe hK hres hdecl _ _ _ _ _ _ _ _ _ hs rfl rfl rfl
+  · have hl := matches_loop_frame_safe hK hres
+      (fun _ _ hd hu hp => hdecl.safe hd ⟨hu, hp⟩) _ _ _ _ _ _ _ _ _ hs rfl rfl rfl
     unfold matchesLoopReplay at hl
     simp only [hl, bind_ok]
   · simp at hm
@@ -487,8 +483,24 @@ private theorem worldAgreesC_of_safe_world {W W' : World} {g : GenContextC} {K :
           (hNatResBack op x y r hnr) hres hco
       propProjMotiveOK := hWA.propProjMotiveOK }
 
-/-- Replacing any non-safe rows in `ev` preserves `WorldAgreesC` when every safe row
-already resolves in `L.B.resolve` (for instance whenever `inp.jobs.val = []`). -/
+private theorem rowsKept_of_changes {evs evt : env.Environment} {rs rt : U32 → Option env.Decl}
+    (hs : EnvRows evs rs) (ht : EnvRows evt rt)
+    (changed : ∀ m d, rs m = some d → rs m ≠ rt m → ∃ d', rt m = some d' ∧ RowKept d d') :
+    RowsKept evs evt := by
+  intro m d hd
+  rw [hs.map m] at hd
+  have hr := Result.ok_injective hd
+  by_cases he : rs m = rt m
+  · exact ⟨d, by rw [ht.map m, ← he, hr], RowKept.refl d⟩
+  · obtain ⟨d', hd', hk⟩ := changed m d hr he
+    exact ⟨d', by rw [ht.map m, hd'], hk⟩
+
+private theorem rowKept_mask {orig masked : env.Decl} (hp : orig.«partial» = true)
+    (hk : masked.kind = .Axiom) (hu : masked.unsafe_ = true) (ht : masked.ty = orig.ty) :
+    RowKept orig masked ∧ RowKept masked orig := by
+  simp [RowKept, declSafe, hp, hk, hu, ht, plainKind]
+
+/-- World agreement after a view change uses backward transport of native authorization. -/
 theorem worldAgreesC_of_safe_decls_eq {t : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
     {rows rows' : U32 → Option env.Decl}
@@ -497,7 +509,7 @@ theorem worldAgreesC_of_safe_decls_eq {t : term.Terms} {ev ev' : env.Environment
     (hNm : ev'.names = ev.names)
     (hKeys : ev'.name_keys = ev.name_keys)
     (hMap : ev'.name_map = ev.name_map)
-    (hSafeBack : ∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false → rows m = some d)
+    (hKept : RowsKept ev' ev)
     (hSafeFwd : ∀ m d, rows m = some d → d.unsafe_ = false → d.«partial» = false → rows' m = some d)
     (hAllSafeRes : ∀ m d, rows' m = some d → d.unsafe_ = false → d.«partial» = false →
       ∃ occ, L.B.resolve m = some occ)
@@ -511,8 +523,9 @@ theorem worldAgreesC_of_safe_decls_eq {t : term.Terms} {ev ev' : env.Environment
     | none => rw [hr] at hd; cases hd
     | some d0 =>
       rw [hr] at hd; cases Option.some.inj hd
-      have h0 := hSafeBack m d0 hr hsafe.1 hsafe.2
-      rw [staticWorld_decl_eq_rows hE, h0]; rfl
+      have hb := hKept.safe ((hE'.table.map m).trans (congrArg Result.ok hr)) ⟨hsafe.1, hsafe.2⟩
+      rw [hE.table.map m] at hb
+      rw [staticWorld_decl_eq_rows hE, Result.ok_injective hb]; rfl
   · intro m d hd hsafe
     rw [staticWorld_decl_eq_rows hE] at hd
     cases hr : rows m with
@@ -535,10 +548,7 @@ theorem worldAgreesC_of_safe_decls_eq {t : term.Terms} {ev ev' : env.Environment
     refine nativeMatch_of_safe_decls (by rw [hKeys]; exact IndexExtends.refl _)
       (by rw [hNm]; exact IndexExtends.refl _)
       (fun text k hr => (resolve_congr (fun _ => by unfold nameGet; rw [hMap]) ctx text).symm.trans hr)
-      (fun k d hd hu hp => ?_) hnm
-    have hr' : rows' k = some d := by
-      have := hE'.table.map k; rw [hd] at this; exact (Result.ok_injective this).symm
-    rw [hE.table.map k, hSafeBack k d hr' hu hp]
+      hKept hnm
   · intro m
     unfold staticWorld env.Environment.impl.names; dsimp only; rw [hNm]
 
@@ -1161,9 +1171,7 @@ private theorem staticWorld_eq_of_rows_eq {t : term.Terms} {ev ev' : env.Environ
       exact nativeMatch_of_safe_decls (by rw [hK]; exact IndexExtends.refl _)
         (by rw [hNm]; exact IndexExtends.refl _)
         (fun text k hr => (resolve_congr (fun _ => by unfold nameGet; rw [hMap]) ctx text).symm.trans hr)
-        (fun k d hd _ _ => by
-          have h1' := hE'.table.map k; rw [hd] at h1'
-          rw [hE.table.map k, ← Result.ok_injective h1']) hnm
+        (rowsKept_of_changes hE'.table hE.table (fun _ _ _ hne => (hne rfl).elim)) hnm
     · intro h
       dsimp only [staticWorld] at h ⊢
       obtain ⟨hnat, hnm⟩ := h
@@ -1171,9 +1179,7 @@ private theorem staticWorld_eq_of_rows_eq {t : term.Terms} {ev ev' : env.Environ
       exact nativeMatch_of_safe_decls (by rw [hK]; exact IndexExtends.refl _)
         (by rw [hNm]; exact IndexExtends.refl _)
         (fun text k hr => (resolve_congr (fun _ => by unfold nameGet; rw [hMap]) ctx text).trans hr)
-        (fun k d hd _ _ => by
-          have h0' := hE.table.map k; rw [hd] at h0'
-          rw [hE'.table.map k, ← Result.ok_injective h0']) hnm
+        (rowsKept_of_changes hE.table hE'.table (fun _ _ _ hne => (hne rfl).elim)) hnm
   have hDeclEq : (staticWorld t ev' ctx kn).decl = (staticWorld t ev ctx kn).decl := by
     funext m
     rw [staticWorld_decl_eq_rows hE', staticWorld_decl_eq_rows hE]
@@ -1365,7 +1371,7 @@ theorem input_restore_partial_definitions_coupled (hArc : ArcGetMutLaw)
   | true =>
     obtain ⟨⟨mv1, ev1⟩, hrest, h⟩ := bind_eq_ok h
     obtain ⟨hClrEq, hStEmpty, hChk1⟩ := clear_checking_stores_frame h
-    obtain ⟨rows', hmv1Eq, hpdEmpty, hNm, hK, hMap, hInt, hE', hnt', hJ', hDom, hSB, hSF, _, hSet⟩ :=
+    obtain ⟨rows', hmv1Eq, hpdEmpty, hNm, hK, hMap, hInt, hE', hnt', hJ', hDom, hSB, hSF, hOther, hSet⟩ :=
       restore_partial_definitions_sound hArc hE
         (fun orig horig => by
           obtain ⟨hp, hr, _, m0, hm0, hm0n, _, _, _, hm0u, _, _⟩ := hPmc.2.2 orig horig
@@ -1469,7 +1475,16 @@ theorem input_restore_partial_definitions_coupled (hArc : ArcGetMutLaw)
     have hL : T.toLogicalWorld inp' hE₀ = T.toLogicalWorld inp hE₀ := by
       unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hInpEq]
     rw [hL, hInpEq]; dsimp only
-    exact worldAgreesC_of_safe_decls_eq hE hE' hNm hK hMap hSB hSF hAllSafeRes hWA
+    apply worldAgreesC_of_safe_decls_eq hE hE' hNm hK hMap _ hSF hAllSafeRes hWA
+    apply rowsKept_of_changes hE'.table hE.table
+    intro m d hd hne
+    by_cases hmem : ∃ orig ∈ inp.views.partial_definitions.val, orig.name = m
+    · obtain ⟨orig, horig, rfl⟩ := hmem
+      have he := Option.some.inj (hd.symm.trans (hSet hPmc.2.1 orig horig))
+      subst d
+      obtain ⟨hp, _, _, masked, hm, _, _, ht, hk, hu, _⟩ := hPmc.2.2 orig horig
+      exact ⟨masked, hm, (rowKept_mask hp hk hu ht).1⟩
+    · exact (hne (hOther m (fun orig ho he => hmem ⟨orig, ho, he⟩))).elim
 
 /-! ### 3. Active-View Copy Selection (`select`, `select_all`) & Entry (`enter_module_view`, `enter_module`, `enter_root_view`) -/
 
@@ -2329,7 +2344,14 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
                     have hL : T.toLogicalWorld s2 hE₀ = T.toLogicalWorld inp hE₀ := by
                       unfold M4Target.toLogicalWorld M1Target.toLogicalWorld; rw [hs2Eq, hs1Eq]
                     rw [hL, hs2Eq, hs1Eq]; dsimp only
-                    exact worldAgreesC_of_safe_decls_eq hE hE1 hNm1 hK1 hMap1 hSB1 hSF1 hAllSafeRes hWA⟩
+                    apply worldAgreesC_of_safe_decls_eq hE hE1 hNm1 hK1 hMap1 _ hSF1 hAllSafeRes hWA
+                    apply rowsKept_of_changes hE1.table hE.table
+                    intro m d hd hne
+                    obtain ⟨orig, horig, rfl⟩ := hDiff1 m hne
+                    obtain ⟨hp, _, ho, _, masked, hm, _, _, ht, hk, hu, _⟩ := hAdded1 orig horig
+                    have he := Option.some.inj (hd.symm.trans hm)
+                    subst d
+                    exact ⟨orig, ho, (rowKept_mask hp hk hu ht).2⟩⟩
             | Err e =>
               obtain ⟨⟨mv3, ev2⟩, hrest, h1⟩ := bind_eq_ok h1
               obtain ⟨mv4, hrem, h1⟩ := bind_eq_ok h1
