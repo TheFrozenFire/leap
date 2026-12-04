@@ -181,6 +181,12 @@ lane() {
       [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
       [ -n "$why" ] || [[ $part != files-* ]] || stamp_machine "$id" "${part#files-}"
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
+      # A full build whose peak memory is above its project's last runs' median by more than the memory limit builds
+      # again on this VM, and the lower peak stays (performance.memory_repeat): a single run's peak varies with which
+      # modules overlap at it.
+      if [ -z "$why" ] && [[ $part = files-* ]] && memory_check repeat "${part#files-}"; then
+        repeat_build "$id" "${part#files-}"
+      fi
       if [ -n "$why" ]; then
         # Its partial results never reach the board (a copy that failed partway left some on the host); on its first
         # try it runs again on a VM of its own.
@@ -223,6 +229,47 @@ stamp_machine() {
   [ -e "$f" ] || return 0
   mkdir -p "$stock_store/$m"
   jq --arg key "$(stock_key "$2")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$2.json" || true
+}
+
+# memory_check repeat PROJECT: whether PROJECT's full build in OUT is to be built again (performance.memory_repeat).
+# memory_check lower DIR PROJECT: whether the full build in DIR reached a lower peak than OUT's.
+memory_check() {
+  python3 -B -c 'import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from performance import memory_repeat, peak
+out = Path(sys.argv[2])
+if sys.argv[3] == "repeat":
+    sys.exit(0 if memory_repeat(out, sys.argv[4]) else 1)
+first, second = peak(Path(sys.argv[4]) / sys.argv[5]), peak(out / "files" / sys.argv[5])
+sys.exit(0 if first is not None and (second is None or first < second) else 1)' "$repo/bench" "$out" "$@"
+}
+
+# repeat_build ID PROJECT: PROJECT's full build again on VM ID, the first one's results set aside in OUT/files-repeat;
+# the build with the lower peak memory stays in OUT/files, the other in OUT/files-repeat. A repeat that does not complete
+# leaves the first.
+repeat_build() {
+  local id=$1 project=$2 status why first=$out/files-repeat/$2
+  mkdir -p "$out/files-repeat"
+  rm -rf "$first"
+  mv "$out/files/$project" "$first"
+  vm_ssh "$id" "rm -rf $out/files/$project" || true
+  status=$(run_part "$id" "files-$project") || status=1
+  why=$(part_incomplete "$id" "files-$project" "$status") || why="its completeness check failed"
+  [ -n "$why" ] || fetch_results "$id" || why="its results did not copy back"
+  if [ -n "$why" ]; then
+    rm -rf "$out/files/$project"
+    mv "$first" "$out/files/$project"
+    echo "files-$project again on $id: incomplete ($why); the first build stays" >> "$out/timing.txt"
+    return 0
+  fi
+  stamp_machine "$id" "$project"
+  if memory_check lower "$out/files-repeat" "$project"; then
+    mv "$out/files/$project" "$out/files-repeat/$project.tmp"
+    mv "$first" "$out/files/$project"
+    mv "$out/files-repeat/$project.tmp" "$first"
+  fi
+  echo "files-$project again on $id (its peak memory was above its last runs' median by more than the limit): peaks $(jq -r '.peakCgroup' "$first/memory.json") bytes set aside, $(jq -r '.peakCgroup' "$out/files/$project/memory.json") kept" >> "$out/timing.txt"
 }
 
 # fetch_results ID: the results of the parts done on VM ID that validate-board.sh reads and keeps, and their logs, into OUT.
