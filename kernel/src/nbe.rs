@@ -17,6 +17,7 @@
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
 use crate::table::{Lossy, Probe, Table, pack};
+use crate::native::Op;
 use crate::{
     env::*,
     error::{Error, KernelException, LocalContext, LocalDeclaration, Presentation},
@@ -453,6 +454,8 @@ pub struct Store {
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
+    /// The result heads its native verdicts were checked with (`synthetic::Context::heads`).
+    verdict_heads: [Option<Name>; 5],
 }
 
 impl Default for Store {
@@ -515,6 +518,7 @@ impl Default for Store {
             native: Default::default(),
             signatures: Default::default(),
             generation: None,
+            verdict_heads: [None; 5],
         };
         store.init();
         store
@@ -584,6 +588,7 @@ impl Store {
             native: _,
             signatures: _,
             generation: _,
+            verdict_heads: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -653,8 +658,33 @@ impl Store {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
             generation: self.generation,
+            verdict_heads: self.verdict_heads,
             ..Self::default()
         };
+    }
+
+    /// This store afresh, keeping its native verdicts, which depend only on declarations installed before them: for a
+    /// store that serves the checks of the next package.
+    pub(crate) fn reset_keeping_verdicts(&mut self) {
+        *self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
+    }
+
+    /// A fresh store holding `verdicts`, checked with the result heads `heads`.
+    pub(crate) fn with_verdicts(heads: [Option<Name>; 5], verdicts: FxHashMap<Name, bool>) -> Self {
+        Self { native: verdicts, verdict_heads: heads, ..Self::default() }
+    }
+    /// The result heads its native verdicts were checked with.
+    pub(crate) fn verdict_heads(&self) -> [Option<Name>; 5] {
+        self.verdict_heads
+    }
+    /// The native verdicts it holds.
+    pub(crate) fn recorded_verdicts(&self) -> &FxHashMap<Name, bool> {
+        &self.native
+    }
+
+    /// The native verdicts, by operation (`native::authorized`).
+    pub(crate) fn verdicts(&mut self) -> &mut FxHashMap<Name, bool> {
+        &mut self.native
     }
 
     /// The operations it holds a native authorisation decision for.
@@ -666,13 +696,20 @@ impl Store {
     pub(crate) fn generation(&self) -> Option<u64> {
         self.generation
     }
-    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
-    /// generation's jobs.
-    pub(crate) fn for_context(mut self, generation: u64) -> Self {
-        if self.generation.is_some_and(|g| g != generation) {
-            self = Self::default();
+    /// This store for a job of `context`: a fresh store unless its values are of that context generation's jobs. A
+    /// fresh store keeps the native verdicts when `context` resolves the result heads alike: a verdict depends only on
+    /// the operations' definitions, which a later generation keeps (only a rollback, which drops every store, removes
+    /// declarations, and a mask swaps only partial definitions, which no check unfolds), and on those heads.
+    pub(crate) fn for_context(mut self, context: &crate::synthetic::Context) -> Self {
+        let heads = context.heads();
+        if self.generation.is_some_and(|g| g != context.generation) {
+            self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
         }
-        self.generation = Some(generation);
+        if self.verdict_heads != heads {
+            self.native.clear();
+        }
+        self.generation = Some(context.generation);
+        self.verdict_heads = heads;
         self
     }
 
@@ -770,20 +807,20 @@ pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 /// Names the engine treats specially, resolved once per engine or snapshot.
 #[derive(Clone, Copy)]
 pub(crate) struct Known {
-    nat: Option<Name>,
-    nat_zero: Option<Name>,
-    nat_succ: Option<Name>,
-    string: Option<Name>,
-    string_of_list: Option<Name>,
-    char_: Option<Name>,
-    char_of_nat: Option<Name>,
-    list: Option<Name>,
-    list_nil: Option<Name>,
-    list_cons: Option<Name>,
-    bool_true: Option<Name>,
-    bool_false: Option<Name>,
-    eager_reduce: Option<Name>,
-    and: Option<Name>,
+    pub(crate) nat: Option<Name>,
+    pub(crate) nat_zero: Option<Name>,
+    pub(crate) nat_succ: Option<Name>,
+    pub(crate) string: Option<Name>,
+    pub(crate) string_of_list: Option<Name>,
+    pub(crate) char_: Option<Name>,
+    pub(crate) char_of_nat: Option<Name>,
+    pub(crate) list: Option<Name>,
+    pub(crate) list_nil: Option<Name>,
+    pub(crate) list_cons: Option<Name>,
+    pub(crate) bool_true: Option<Name>,
+    pub(crate) bool_false: Option<Name>,
+    pub(crate) eager_reduce: Option<Name>,
+    pub(crate) and: Option<Name>,
 }
 
 impl Known {
@@ -840,49 +877,22 @@ pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3],
     )
 }
 
+/// When an engine computes binary Nat operations natively. The verdicts are its store's (`Store::verdicts`), which
+/// only the engine's owner records: an engine never checks equation schemas itself, so the engine that checks them
+/// is not part of the evaluation it authorizes.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum NatOp {
-    Add,
-    Sub,
-    Mul,
-    Pow,
-    Div,
-    Mod,
-    Gcd,
-    Beq,
-    Ble,
-    Land,
-    Lor,
-    Xor,
-    ShiftLeft,
-    ShiftRight,
-}
-
-fn nat_op(name: &str) -> Option<NatOp> {
-    if !name.as_bytes().starts_with(b"Nat.") {
-        return None;
-    }
-    Some(match &name["Nat.".len()..] {
-        "add" => NatOp::Add,
-        "sub" => NatOp::Sub,
-        "mul" => NatOp::Mul,
-        "pow" => NatOp::Pow,
-        "div" => NatOp::Div,
-        "mod" => NatOp::Mod,
-        "gcd" => NatOp::Gcd,
-        "beq" => NatOp::Beq,
-        "ble" => NatOp::Ble,
-        "land" => NatOp::Land,
-        "lor" => NatOp::Lor,
-        "xor" => NatOp::Xor,
-        "shiftLeft" => NatOp::ShiftLeft,
-        "shiftRight" => NatOp::ShiftRight,
-        _ => return None,
-    })
+pub(crate) enum Native {
+    /// Never: the engine checking equation schemas (`native`).
+    Off,
+    /// For the operations the store has a positive verdict for: the checks of inductive types and quotients, whose
+    /// owner records the verdicts first (`native::record`).
+    Recorded,
+    /// As `Recorded`, and an operation without a verdict stops the check, recording it as wanted.
+    OnDemand,
 }
 
 pub(crate) fn named_reduction(name: &str) -> bool {
-    name == EAGER_REDUCE_NAME || nat_op(name).is_some()
+    name == EAGER_REDUCE_NAME || Op::of(name).is_some()
 }
 
 /// Lean's default bound, in bytes, on the numerals its kernel computes by
@@ -938,6 +948,10 @@ pub struct Engine<'a> {
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
+    /// When binary Nat operations compute natively.
+    native: Native,
+    /// The operation whose missing verdict stopped this check ([`Native::OnDemand`]).
+    wanted: Option<Name>,
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
@@ -1487,6 +1501,8 @@ impl<'a> Engine<'a> {
             known,
             string_expansion_supported: None,
             eager: false,
+            native: Native::Recorded,
+            wanted: None,
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
@@ -1497,6 +1513,34 @@ impl<'a> Engine<'a> {
             probe: None,
             aborted: false,
         }
+    }
+
+    /// An engine owning the term storage `t` with a fresh store, checking closed terms without universe parameters
+    /// and with binary Nat operations never computing natively, within `heartbeats` and nesting depth `depth`: the
+    /// engine that checks the schemas authorizing native arithmetic (`native`).
+    pub(crate) fn without_native(
+        t: Terms,
+        env: &'a Environment,
+        context: &'a crate::synthetic::Context,
+        heartbeats: u64,
+        depth: u32,
+    ) -> Self {
+        let mut en = Self::new(t, None, None, env, context, Store::default(), Vec::new(), false, false);
+        en.native = Native::Off;
+        en.budget = crate::limits::Budget::fixed(heartbeats);
+        en.depth_limit = depth;
+        en
+    }
+
+    /// Make a missing native verdict stop the check ([`Native::OnDemand`]).
+    pub(crate) fn native_on_demand(&mut self) {
+        self.native = Native::OnDemand;
+    }
+
+    /// The operation whose missing verdict stopped the check, which its owner authorizes (`native::authorized`)
+    /// before checking again.
+    pub(crate) fn wanted(&self) -> Option<Name> {
+        self.wanted
     }
 
     pub(crate) fn limit_recursion(&mut self, max_rec_depth: u32) {
@@ -3225,7 +3269,7 @@ impl<'a> Engine<'a> {
             && self.s.vals[v.0 as usize].red == NONE
             && !self.eager
             && self.view().spine_len(sp) == 2
-            && nat_op(self.view().name(n)).is_some()
+            && Op::of(self.view().name(n)).is_some()
         {
             let (a0, a1) = {
                 let args = self.view().args(sp);
@@ -3327,27 +3371,29 @@ impl<'a> Engine<'a> {
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
-    /// operation's whole defining package is the pinned reference, whenever
-    /// both arguments reduce to numerals (as in Lean's weak head
+    /// store records that the operation's definition satisfies its equation
+    /// schemas (`native::authorized`),
+    /// whenever both arguments reduce to numerals (as in Lean's weak head
     /// normalization; conversion's lazy delta step restricts it, see
     /// `delta_step`).
     fn native_arithmetic(&mut self, n: Name, sp: u32, whnf: bool) -> Result<Option<V>> {
-        if self.view().spine_len(sp) != 2 {
+        if self.native == Native::Off || self.view().spine_len(sp) != 2 {
             return Ok(None);
         }
-        let Some(op) = nat_op(self.view().name(n)) else {
+        let Some(op) = Op::of(self.view().name(n)) else {
             return Ok(None);
         };
-        let authorized = match self.s.native.get(&n) {
-            Some(&yes) => yes,
+        match self.s.native.get(&n) {
+            Some(&true) => {}
+            Some(&false) => return Ok(None),
             None => {
-                let yes = crate::native::authorized(&self.t, self.env, self.context, n);
-                self.s.native.insert(n, yes);
-                yes
+                if self.native == Native::OnDemand {
+                    self.wanted = Some(n);
+                    self.budget.stop();
+                    self.heartbeat()?;
+                }
+                return Ok(None);
             }
-        };
-        if !authorized {
-            return Ok(None);
         }
         let (arg0, arg1) = {
             let args = self.view().args(sp);
@@ -3360,7 +3406,7 @@ impl<'a> Engine<'a> {
         let Some(b) = self.as_nat(arg1)? else {
             return Ok(None);
         };
-        let left = if op == NatOp::Add && b.is_one() && whnf && self.probe.is_none()
+        let left = if op == Op::Add && b.is_one() && whnf && self.probe.is_none()
             && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
         {
             self.increment_operand(arg0, n, arg1)?
@@ -3371,8 +3417,8 @@ impl<'a> Engine<'a> {
             return Ok(None);
         };
         let result = match op {
-            NatOp::Beq | NatOp::Ble => {
-                let yes = if op == NatOp::Beq { a == b } else { a <= b };
+            Op::Beq | Op::Ble => {
+                let yes = if op == Op::Beq { a == b } else { a <= b };
                 let k = if yes {
                     self.view().known(self.known.bool_true, "Bool.true")?
                 } else {
@@ -3380,34 +3426,34 @@ impl<'a> Engine<'a> {
                 };
                 return Ok(Some(self.named(k, &[])));
             }
-            NatOp::Add => a + b,
-            NatOp::Sub => {
+            Op::Add => a + b,
+            Op::Sub => {
                 if a >= b {
                     a - b
                 } else {
                     BigUint::zero()
                 }
             }
-            NatOp::Mul => a * b,
-            NatOp::Div => {
+            Op::Mul => a * b,
+            Op::Div => {
                 if b.is_zero() {
                     BigUint::zero()
                 } else {
                     a / b
                 }
             }
-            NatOp::Mod => {
+            Op::Mod => {
                 if b.is_zero() {
                     a
                 } else {
                     a % b
                 }
             }
-            NatOp::Gcd => a.gcd(&b),
-            NatOp::Land => a & b,
-            NatOp::Lor => a | b,
-            NatOp::Xor => a ^ b,
-            NatOp::Pow => {
+            Op::Gcd => a.gcd(&b),
+            Op::Land => a & b,
+            Op::Lor => a | b,
+            Op::Xor => a ^ b,
+            Op::Pow => {
                 let e = native_count(&b, "Nat.pow")?;
                 // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
                 if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
@@ -3418,7 +3464,7 @@ impl<'a> Engine<'a> {
                 }
                 a.pow(e)
             }
-            NatOp::ShiftLeft => {
+            Op::ShiftLeft => {
                 if a.is_zero() {
                     a
                 } else {
@@ -3432,7 +3478,7 @@ impl<'a> Engine<'a> {
                     a << e
                 }
             }
-            NatOp::ShiftRight => crate::native::shift_right(a, &b),
+            Op::ShiftRight => crate::native::shift_right(a, &b),
         };
         Ok(Some(self.nat(result)))
     }
@@ -5237,7 +5283,7 @@ impl<'a> Engine<'a> {
         }
         let sig = match self.declared_signature(n) {
             Ok(sig) => sig,
-            Err(error) if self.aborted => return Err(error),
+            Err(error) if self.aborted || self.budget.spent() => return Err(error),
             Err(_) => Signature::default(),
         };
         let sig = Signature {
@@ -5871,13 +5917,14 @@ mod tests {
     #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
-        input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
+        input.read(include_bytes!("../tests/nat-init-4.35.0.ndjson").as_slice(), None).unwrap();
         let mut engine = Engine::new(
             std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
             let name = input.env.name_map()[name];
+            assert!(crate::native::authorized(&mut engine.t, &input.env, &crate::synthetic::Context::LIVE, &mut engine.s.native, name));
             let function = engine.named(name, &[]);
             let left = engine.neutral_apply(function, zero);
             let application = engine.neutral_apply(left, zero);

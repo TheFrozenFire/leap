@@ -5,32 +5,11 @@ use crate::expr::Expr;
 use crate::meta::{Postponed, PostponedOrigin};
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::{Obj, Ref};
-use lean_rt::typed::Fun;
 use lean_rt::view::{Array, Opt, StRef};
 use lean_rt::views as lean;
 use std::borrow::Cow;
 use std::rc::Rc;
 
-/// Lean functions used to convert postponed entries, validated once when the image loads.
-#[derive(Clone, Copy)]
-pub(super) struct Functions {
-    to_array: Fun<(Ref<'static, lean::PersistentArray<lean::PostponedEntry>>,), Obj<Array<lean::PostponedEntry>>>,
-    core_reference: Fun<(Ref<'static, lean::CoreContext>,), Obj<lean::Syntax>>,
-    from_array: Fun<(Ref<'static, Array<lean::PostponedEntry>>,), Obj<lean::PersistentArray<lean::PostponedEntry>>>,
-}
-
-impl Functions {
-    pub(super) fn resolve<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Self {
-        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<MetaHost<C>>, name: &str) -> Fun<A, T> {
-            rt.typed_fn(rt.find_str(name).unwrap_or_else(|| panic!("meta layer: no function {name}")))
-        }
-        Self {
-            to_array: typed(rt, "Leap.postponedToArray"),
-            core_reference: typed(rt, "Leap.coreReference"),
-            from_array: typed(rt, "Leap.postponedFromArray"),
-        }
-    }
-}
 
 pub(super) fn extend_roots(m: &mut impl Core, roots: &mut Cow<'_, [Expr]>) {
     for entry in m.postponed_levels().to_vec() {
@@ -100,7 +79,7 @@ pub(super) fn read_state<C: Core>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef
         let entries = saved.postponed();
         (entries.size().small() != Some(0)).then(|| entries.to_owned())
     }) else { return Ok(Vec::new()) };
-    let entries = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").to_array, (entries.borrow(),))?;
+    let entries = lean_rt::calls::postponed_to_array(rt, entries.borrow())?;
     decode(rt, entries.borrow())
 }
 
@@ -112,12 +91,12 @@ pub(super) fn write_state<C: Core>(
         return Ok(());
     }
     let reference = if entries.iter().any(|entry| matches!(entry.origin.as_ref(), PostponedOrigin::Native { .. })) {
-        Some(rt.call_fn(rt.host.fns.postponed.expect("postponed functions").core_reference, (core_ctx,))?)
+        Some(lean_rt::calls::core_reference(rt, core_ctx)?)
     } else {
         None
     };
     let entries = encode(rt, entries, reference.as_ref().map(|reference| (reference.borrow(), meta_ctx.def_eq_ctx())))?;
-    let value = rt.call_fn(rt.host.fns.postponed.expect("postponed functions").from_array, (entries.borrow(),))?;
+    let value = lean_rt::calls::postponed_from_array(rt, entries.borrow())?;
     state.modify(rt, |old| {
         let mut updated = old.into_mut();
         updated.set_postponed(value);

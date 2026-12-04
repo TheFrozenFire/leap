@@ -8694,7 +8694,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bo
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
         return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
-    if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
+    if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, a[3] as O)? {
         return super::boundary::ex_error(rt, e);
     }
     drop(rt.elab().m.take_kernel_report());
@@ -9070,7 +9070,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, state)? {
+        if let Err(e) = super::boundary::commit_command_aux_words(rt, a[2] as O, state)? {
             return super::boundary::ex_error(rt, e);
         }
         let force = a[1] & 1 != 0;
