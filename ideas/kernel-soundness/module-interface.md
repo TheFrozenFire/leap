@@ -216,7 +216,7 @@ def DependencyBytesBound (J : Selection p) (plans : Plans p J)
 
 `depAddresses` is the structural list of qualified dependency identities and references required by the plan test. Keep repeated direct references in order. `ComparedDependency` starts with each local source-to-receiver comparison forced by a selected node. For each direct edge, pair its installation in the source history (or source assignment) with the actual entry at that edge in the receiver registry. Include that pair and recurse on its ordered direct edges. Include the pairs forced by the paths from all selected nodes for the same acquisition. Sparse operands select a member of this direct closure by qualified address. A repeated path takes the same coordinate, and the finite construction terminates by dependency height. There is no comparison of unrelated products sharing an arbitrary digest. For a committed or acquired source `RepresentsBytes R s b` is `recordedBytes s = some b`; at an outside dependency it is equality to the immutable bytes represented by the leaf at that dependency path, with the path's checked section identity. This is the scope of the end statement's digest-to-byte condition.
 
-If both recorded buffers agree, take their common value. If both are present and differ, the residual premise at that pair is false by injectivity of `some`. If one is outside the prefix, the local binding premise supplies the common bytes there. Determinism of `decodeSection` now gives equality of the field records at each paired installation. Recurse on precisely these pairs before using `PlacedDelta.rows` at a dependency address. All-writer selections whose compared installations have equal recorded bytes discharge this premise even if the hasher is an uninterpreted function. A comparison of the two parent byte strings still cannot discharge it at a different pair of installations. The physical scan and default plan use no digest-binding assumption.
+If both recorded buffers agree, take their common value. If both are present and differ under one digest, `Residual l r` holds and the conclusion requiring a common buffer is false by injectivity of `some`. Thus `DependencyBytesBound` is false for each selection comparing that pair. The semantic implication for such a selection is vacuous; the prefix still owes every physical conclusion. If one is outside the prefix, the local binding premise supplies the common bytes there. Determinism of `decodeSection` now gives equality of the field records at each paired installation. Recurse on precisely these pairs before using `PlacedDelta.rows` at a dependency address. All-writer selections whose compared installations have equal recorded bytes discharge this premise even if the hasher is an uninterpreted function. A comparison of the two parent byte strings still cannot discharge it at a different pair of installations. The physical scan and default plan use no digest-binding assumption.
 
 ## Cuts and replayed rows
 
@@ -478,12 +478,13 @@ Add to the host journal the native index/name bijection per input, the installed
 
 For an event `e`, set `openingSettlement e := opens e ∧ (ok e.ret ∨ drained e.post)` for begin and import. The predicates are evaluated at the observed input and the actual module and byte arguments. `opens` is the preflight relation of §1.2 with the manifest-prefix parser above. On this settlement advance `H := promote H Q` and empty `Q` even if a later bind restores both temporary marks. On successful begin save outer then inner marks. On successful commit finalize the actual module suffix, pop both owned marks, record the installed registry row and emit the immutable product. On successful import append the imported-history node even for zero rows, record registry and byte acquisition, and retain the prior history as its predecessor. On errors read the surviving marks and owner IDs, applying the corresponding restoration in their actual order. A preflight refusal on an already drained receiver emits no opening settlement. The session fold continues to emit the boundary, current states and surviving saved-frame observations on each branch.
 
-The graph below uses the module alphabet as a dependent sum. `Call` in the session summand is the signed session alphabet, including its inspections, naming, release and flag retrieval. A newly allocated host ID is the event index. The wrappers `allocate`, `readAt`, `mutateAt`, `makePair` and `movePair` apply the indicated fixed function to the actual arguments, require its recorded outer normal return, and compare the ABI projection and post-state. `readAt` preserves the receiver. `mutateAt` takes the returned mutable receiver even on an inner error. `makePair` stores a newly returned token and gives its ID only on success. `movePair` consumes the named caller handle on either verdict. All five apply the same host pre-call drops and frame other surviving inputs, handles and immutable products.
+The graph below restricts the end-statement call type to two summands. `Call` in the session summand is the signed session alphabet, including its inspections, naming, release and flag retrieval. A newly allocated host ID is the event index. The wrappers `allocate`, `readAt`, `mutateAt`, `makePair` and `movePair` apply the indicated fixed function to the actual arguments, require its recorded outer normal return, and compare the ABI projection and post-state. `readAt` preserves the receiver. `mutateAt` takes the returned mutable receiver even on an inner error. `makePair` stores a newly returned token and gives its ID only on success. `movePair` consumes the named caller handle on either verdict. All five apply the same host pre-call drops and frame other surviving inputs, handles and immutable products.
 
 ~~~lean
-inductive ModuleEventCall where
+inductive EndCall where
   | session (c : Call)
   | moduleOp {α : Type} (op : ModuleOp α)
+  | later (c : LaterOp)  -- image and host operations outside this restriction
 
 def ModuleCall : EndCall → Prop
   | .session _ | .moduleOp _ => True
@@ -505,6 +506,7 @@ def moduleGraph (b : BuildIdentity) (st : HostState) (ev : Event) : Prop :=
   | .moduleOp (.rollbackArtifact i tok) => movePair st ev i tok Input.rollback_module_artifact ()
   | .moduleOp (.importArtifact i m bs hash) =>
       mutateAt st ev i Input.import_module_artifact (m,bs,hash)
+  | .later _ => False
 ~~~
 
 In the module case of `scan` apply this transition after host drops. Use `J` for the working journal, `H,Q` for its settled and pending parts at the receiver. `survivors` follows the actually surviving owners in post-state in stack order. For an owned mark removed on a restoration it takes that mark's saved cut; for a retained opening settlement it first records the promoted predecessor. It never uses an unreturned internal verdict to certify a discarded job. The output list of extras below is augmented with boundary and current/saved observations by the enclosing scan.
@@ -529,6 +531,24 @@ advance(J, e) = match e.call, e.ret with
     K.publish(e,product), [productObs(e,product)]
   commitArtifact .., Err _ | rollbackArtifact .., _ => survivors(J.consumePair(e),e), []
 ~~~
+
+The journal equations below use record-update notation. An input field update abbreviates `J.setInput i` applied to the updated receiver record; `handles` and `products` belong to the host journal. The surrounding scan advances the event index once. On every return it refreshes `arenas` and `failed` from the receiver. Write `reg(z)` for the native bijection, module indices, closures, base boundary and installed sections of state `z`, `view(z)` for its active module, root view, routes, mints, mask and generation, and `owners(z)` for its owner/row map. A saved frame contains the session cut, settled catalogue, arenas and saved view data at its mark. In the equations a stack is written oldest first.
+
+~~~text
+promoteWithObservation(J,H,Q) = let h := H.appendSubmitted Q; (J[H := h, Q := [], installedKeys := settleInstalledKeys J.installedKeys], [settledState(e.index,i,h,openingArenas e)])
+saveTwo(K,e,pair) = K[frames := K.frames ++ [savedAt(publicationMark e,K), savedAt(moduleMark e,K)], handles[pair] := (i,publicationOwner e,moduleOwner e,e.toolchain), registry := reg(e.post), view := view(e.post), owners := owners(e.post)]
+imported(K,e,tag,bs,delta) = K[H := .imported K.H (acquisition e tag bs delta), Q := [], installedKeys := catalogueAfterReplay(K.installedKeys,delta), registry := reg(e.post), owners := owners(e.post), view := view(e.post)]
+consumePair(J,e) = J[handles := J.handles.erase(e.argToken)]
+survivors(K,e) = (restoreRemoved(K,e))[frames := survivingFramesInStackOrder(K,e.post), registry := reg(e.post), owners := owners(e.post), view := view(e.post)]
+promoteAndCloseModule(J,e) = (consumePair(J,e))[H := J.H.appendSubmitted J.Q, Q := [], installedKeys := settleInstalledKeys J.installedKeys, frames := J.frames.dropLast]
+installRegistryAndClosePublication(K,e) = K[registry := reg(e.post), owners := owners(e.post), view := view(e.post), frames := K.frames.dropLast]
+publish(K,e,product) = K[products[e.index] := (product,producingCutAtInnerClose e)]
+observeRegistry(J,z,r) = J[registry := reg(z), view := view(z)]
+observeOwners(J,z,r) = J[owners := owners(z), view := view(z)]
+observeView(J,z,r) = J[view := view(z), registry := reg(z), owners := owners(z)]
+~~~
+
+Both opening frames capture the state before entry into the new view. An import's private pair has already closed by the public success return, so `imported` preserves the predecessor's frame stack. `catalogueAfterReplay` extends the settled catalogue with the key, occurrence and installed payload of each member in the actual replay delta. `restoreRemoved` folds the restoration cases of the session journal from the top of the stack outward. At a rolled-back mark replace `H,Q,installedKeys` by its saved cut, the empty queue and its saved entries; a mark closed by commit retains its promoted suffix. Identify removed marks by owner and the close or restore case of the compound graph. On owner mismatch the unchanged stack retains its working cut and queue. A temporary opening mark created and rolled back within an event restores the promoted predecessor in `K`. If a failed opening flush leaves a poisoned receiver, use the session's failed-flush case on its working suffix. These updates never remove product observations from an earlier event.
 
 The install in `J.imported` includes the acquisition coordinate, ordered plan, disposition of both temporary marks and updated registry. A successful commit also consumes its pair. The observation attached to a successful import is the import boundary and the current node `.imported`, including for an empty section. For view-only updates these projections compare the registry, owners, capture, masks, returns and generation to the display and selection equations in the refinement. They leave the declaration histories and marks at their graph-determined values.
 
@@ -705,6 +725,14 @@ def unionLeaves (J : Selection p) (plans : Plans p J) :=
 `semanticCuts` takes the writer slice for a product, the saved cut for a frame, the settled base for a pending receipt and the retained history for a selected input. A boundary without semantic content contributes the empty list. A selection of zero acquisitions has an empty root assignment. In the following record `sourcePrefix` ranges over the dependency slice and successive local block prefixes. `atRow` also supplies the predecessor/staged table for any required source field. The independent wire record type is shared by the decoder and the format projection.
 
 ~~~lean
+structure PrefixFamily (top : TWorld) (blocks : List (List RowAddress)) where
+  atPrefix : Fin (blocks.length + 1) → TWorld
+  last : atPrefix (Fin.last blocks.length) = top
+  extension : ∀ j : Fin blocks.length,
+    (atPrefix j.castSucc).E.as ⟶ (atPrefix j.succ).E.as
+  addedRoles : ∀ j : Fin blocks.length,
+    List (Placement × RoleCoord (ζ := (atPrefix j.succ).ζ))
+
 structure SectionSource where
   world : TWorld
   cells : Cells Nat
@@ -714,14 +742,30 @@ structure SectionSource where
   atRow : RowAddress → Option (SourceRow Nat)
   localBlocks : List (List RowAddress)
   dependencies : List SectionId
-  prefixes : PrefixFamily localBlocks
+  prefixes : PrefixFamily world localBlocks
   ledger : List (AxiomAt world)
   formatFields : SectionRecords
 
 abbrev SourceWorld (_a : Acq p) := SectionSource
+abbrev SectionSource.delta (S : SectionSource) := S.localBlocks
+abbrev SectionSource.atPrefix (S : SectionSource) := S.prefixes.atPrefix
+abbrev SectionSource.extension (S : SectionSource) := S.prefixes.extension
+abbrev SectionSource.addedRoles (S : SectionSource) := S.prefixes.addedRoles
 
 def SectionSource.role (S : SectionSource) (a : RowAddress) :=
   (S.sourcePlacement a).bind S.world.coord
+
+-- For a safe source row; rc is its role in the completed catalogue.
+def EncodedPublicStepFields (pred stages : SourceScopes) (r : SourceRow Nat) (rc : RoleCoordAtTop) : Prop :=
+  signatureAtSource pred stages r rc ∧
+  match r.installed.kind with
+  | .axiom => axiomBinding r rc
+  | .definition value hints => defValueAt pred r rc value ∧ hints = r.wireHints
+  | .opaque => opaqueBinding r rc ∧ retainedIdentityAt pred r rc
+  | .quot k => quotientSignatureAt pred r rc k
+  | .inductive .. => formerFieldsAt stages r rc
+  | .constructor .. => constructorFieldsAt stages r rc
+  | .recursor .. => recursorFieldsAt stages r rc
 
 def SourceRealizesRow (S : SectionSource) (a : RowAddress) : Prop :=
   ∃ r o rc, S.atRow a = some r ∧ S.sourcePlacement a = some o ∧
@@ -740,13 +784,38 @@ def SharedDependenciesAgree (R : RootAssignment L) : Prop :=
     OperationsAgreeUnderPlacement (R i) (R j) addr
 ~~~
 
+For `signatureAtSource` use the §§2–3 typed reading of the written type at the row's source site and its equality at the role's instantiated type, transporting to the final catalogue by the intervening prefix arrows. The axiom and opaque clauses select the corresponding entry with that type. `defValueAt` reads and types the transparent value at the written type and identifies it with the entry's value. `retainedIdentityAt` compares the actual identity variant and its payload; a retained body supplies its reading at the written type, a theorem fingerprint fixes the recorded identity bytes while the signed signature clause supplies its proposition-valued type. An erased body supplies its public binding. `quotientSignatureAt` uses the captured primitive and its family/Eq operations. For the last three cases take the fields of the signed former, constructor and recursor correspondences at the respective written and completed stages, restricted to retained operands: former arity, parameter/index counts, constructor and sibling vectors, nested count, flags and levels; constructor owner, telescope, counts and flags; recursor owner, telescope and counts, K flag, rule constructor, field count and typed oriented right-hand side for every rule in order. Retained identity metadata uses its own encoded fields. These are row judgments on a single source. The encoded-field predicate has no clause for a checker's predecessor selector certificate or equality between two source worlds.
+
+Define `sourcePrefix S j` by starting with the cut of its ordered dependency items, then pushing the first `j.val` local items. At a leaf form both lists as virtual replay items over `S.cells` by the qualified address enumeration in “Cells and bindings”: one block per group, rows in directory order, with the supplied source placements, effective rows, captures and flags. The dependency list visits the direct closure in postorder, once per shared installation. The same construction at a writer uses the actual retained items of the producing slice in their order of production. Its qualified slots refer back to those original occurrences. In particular it need not reorder two independently produced dependencies into manifest order. For each selected source the diagram restriction has the equations
+
+~~~text
+sourcePrefix(S,0) = dependencyCut(S)
+sourcePrefix(S,j.succ) = push(sourcePrefix(S,j.castSucc), localItem(S,j))
+D.world(sourcePrefix(S,j)) = S.atPrefix j
+D.world(sourcePrefix(S,last)) = S.world
+~~~
+
+`extension j` and `addedRoles j` name the source's candidate arrow and roles at that block. Their step and binding laws are obligations of the leaf implication or the writer construction; storing the candidates proves neither. All dependency items and their predecessor cuts also belong to the selected source diagram. Use the prefix families of their own section projections with the forced dependency placements when a dependency is shared. At zero local blocks the dependency world is the top world.
+
+The open leaf implication requires `Inv` on these cuts and a retained `StepR` for every block, with `StepBlockC` certificates at an inductive. Field and pool equalities, safe/flagged classification, final role coverage and the final two-way ledger are projections of the signed premises. The proof must obtain their prefix versions and compose the bindings along the designated source arrows. The encoded row correspondences give the written signatures, public operations and retained value/rule readings. The constructor conversions in their support-restricted subtelescopes, map-stability of the Prop projection motive and selector certificates in the predecessor for staged readings still need derivations. Finally the origin diagram requires literal entry agreement after renaming wherever the selection forces two sources to coincide. The shared-dependency predicate supplies its stated agreement only on common dependency coordinates. Any field obtained by projecting a source prefix refers to that actual prefix of the assigned world. Arbitrary intermediate worlds could make the implication false even for one safe axiom. If the root data give only the final world, the prefix decomposition must be constructed from its entries, or its existence justified by the signed hypotheses. The certified stages, restricted conversions, projection motives and forced overlap equations remain proof obligations.
+
 `SourceRow` records the projected signature, retained payload, kind and safety plus the originating captured bindings. `EncodedPublicStepFields` requires the signed §§2–3 source realizations of the public fields retained at that row's predecessor and stage. It never asserts that an unencoded theorem proof can be read from the section. `LedgerEq` requires a bijection by source placement/head, including the read type and levels in both directions. `SharedDependencyAt` uses only coordinates of a dependency common to the indicated roots. Extending this to all forced root/local coincidences or replacing agreement up to typed equality by literal equality of chosen entries is the outstanding root question.
 
 ~~~text
 writerProjection(D,w,c) =
-  (D restricted to w.producingSlice with dependency nodes c,
-   ordered dependency and local row maps from w, captured source bindings,
-   projected pools and retained payload, restricted axiom ledger)
+  let cuts[j] := the retained cut of w.producingSlice through local block count j, with the dependency installations selected by c
+  { world := D.world cuts[last], cells := cellsAtWriter w,
+    localDomain := declarationAddresses(w.sectionId,w.directory),
+    depDomain := union of the declaration domains of w's actual direct closure,
+    sourcePlacement := lookup in w's directory and dependency registry at the producing event,
+    atRow := lookup of the captured row, its sites and retained payload at that source placement,
+    localBlocks := w.directory.blocks.map (ordered qualified member addresses),
+    dependencies := w.manifest.direct.map (qualify with w.toolchain),
+    prefixes := { atPrefix := fun j => D.world cuts[j], last := rfl,
+                  extension := fun j => (D.stepAt cuts[j.succ]).extension,
+                  addedRoles := fun j => (D.stepAt cuts[j.succ]).addedRoles },
+    ledger := the safe axiom occurrences of cuts[last] at their roles and types in D.world cuts[last],
+    formatFields := projectEncoderInputs(w.manifest,w.pools,w.directory,w.payloads) }
 nodeSource(D,external a h) = D.roots[a]
 nodeSource(D,writer a w h c) = writerProjection(D,w,c)
 MatchesAcquisition(n,a) =
@@ -764,8 +833,8 @@ StepSquare(m,n,exts,extt) =
 AboveSeedExtendsByPlacedDelta(V,W,d) =
   HEq W.aboveSeed (V.aboveSeed ≫ composeInBlockOrder d.receiverExtensions)
 LedgerExtensionAt(e,V,W,S,ρ) =
-  LedgerEq W.ledger
-    (alongReceiverPrefix V.ledger ++ placeLocalAxioms(e,S,ρ))
+  LedgerEq (ledgerAt e.postCut W)
+    (alongReceiverPrefix (ledgerAt e.predecessor V) ++ placeLocalAxioms(e,S,ρ))
 CatalogueAndLedgerAtWriter(D,S,w) =
   CatalogueEqOn S.world (S.depDomain ∪ S.localDomain) S.sourcePlacement S.atRow ∧
   LedgerEq S.ledger (orderedSafeAxioms S) ∧
