@@ -299,14 +299,16 @@ theorem all_true_frame {I P T : Type} {it : core.iter.traits.iterator.Iterator I
       simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
       exact ih self1 _ r h rfl
 
-/-- `Match` retargeted to the term store `t` and the environment `ev`. -/
-def retarget (m : native.Match) (t : term.Terms) (ev : env.Environment) : native.Match :=
-  { m with actual := t, env := ev }
+/-- `Match` retargeted to the term store `t`, the environment `ev`, and optionally the context `c`. -/
+def retarget (m : native.Match) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context := m.context) : native.Match :=
+  { m with actual := t, env := ev, context := c }
 
 /-- `Match::name` answers `true` again over an environment whose name keys extend. -/
 theorem match_name_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environment}
+    {c' : synthetic.Context}
     (hK : IndexExtends m.env.name_keys ev'.name_keys) {a b : U32} {r : Bool}
-    (h : native.Match.name m a b = ok r) : native.Match.name (retarget m t' ev') a b = ok r := by
+    (h : native.Match.name m a b = ok r) : native.Match.name (retarget m t' ev' c') a b = ok r := by
   unfold native.Match.name at h ⊢
   have := same_name_modulo_copy_frame hK a b r h
   unfold smcReplay at this
@@ -314,9 +316,10 @@ theorem match_name_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environ
 
 /-- `Match::names` answers `true` again over an environment whose name keys extend. -/
 theorem match_names_frame {m : native.Match} {t' : term.Terms} {ev' : env.Environment}
+    {c' : synthetic.Context}
     (hK : IndexExtends m.env.name_keys ev'.name_keys) {a b : Slice U32} {m1 : native.Match}
     (h : native.Match.names m a b = ok (true, m1)) :
-    m1 = m ∧ native.Match.names (retarget m t' ev') a b = ok (true, retarget m t' ev') := by
+    m1 = m ∧ native.Match.names (retarget m t' ev' c') a b = ok (true, retarget m t' ev' c') := by
   unfold native.Match.names at h ⊢
   dsimp only at h ⊢
   split at h
@@ -330,7 +333,7 @@ theorem match_names_frame {m : native.Match} {t' : term.Terms} {ev' : env.Enviro
     refine ⟨rfl, ?_⟩
     rw [hi2, bind_ok, hz, bind_ok]
     unfold core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.all at hall ⊢
-    have hall' := all_true_frame (c := m) (c' := retarget m t' ev')
+    have hall' := all_true_frame (c := m) (c' := retarget m t' ev' c')
       (fun x b c1 hx1 => by
         simp only [native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut] at hx1
         obtain ⟨b2, -, hx1⟩ := bind_eq_ok hx1
@@ -340,7 +343,7 @@ theorem match_names_frame {m : native.Match} {t' : term.Terms} {ev' : env.Enviro
         simp only [Aeneas.Std.uncurry_apply_pair, native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut] at hx1 ⊢
         obtain ⟨b2, hb2, hx1⟩ := bind_eq_ok hx1
         cases (Prod.mk.inj (Result.ok_injective hx1)).1
-        rw [match_name_frame hK hb2, bind_ok])
+        rw [match_name_frame (c' := c') hK hb2, bind_ok])
       z m z1 hall rfl
     unfold allReplay at hall'
     rw [hall']
@@ -364,13 +367,14 @@ def LevelsAgree (Q : U32 → Prop) (ts tt : term.Terms) : Prop :=
 
 /-- `Match::level` answers the same on a term store whose level arena agrees on the compared handles,
 over an environment whose name keys extend. -/
-theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {Q : U32 → Prop}
+theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {Q : U32 → Prop}
     (hQ : LevelsAgree Q ts tt)
     (hK : IndexExtends evs.name_keys evt.name_keys) :
     ∀ (self : native.Match) (a b : U32) (r : Bool × native.Match),
       native.Match.level self a b = ok r → self.actual = ts → self.env = evs → self.context = ctx → Q a →
       r.2.actual = ts ∧ r.2.env = evs ∧ r.2.context = ctx ∧
-        levelReplay (retarget self tt evt) a b = ok (r.1, retarget r.2 tt evt) := by
+        levelReplay (retarget self tt evt ctxt) a b = ok (r.1, retarget r.2 tt evt ctxt) := by
   partial_induct native.Match.level
   intro level ih self a b r h hact henv hctx hQa
   unfold levelReplay
@@ -394,7 +398,8 @@ theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx 
     rw [hu1, bind_ok]
     have hrec : ∀ (m : native.Match) (x y : U32) (q : Bool × native.Match),
         level m x y = ok q → m.actual = ts → m.env = evs → m.context = ctx → Q x → q.2.actual = ts ∧ q.2.env = evs ∧ q.2.context = ctx ∧
-          native.Match.level { m with actual := tt, env := evt } x y = ok (q.1, { q.2 with actual := tt, env := evt }) :=
+          native.Match.level { m with actual := tt, env := evt, context := ctxt } x y =
+            ok (q.1, { q.2 with actual := tt, env := evt, context := ctxt }) :=
       fun m x y q hq hm he hc hx => ih m x y q hq hm he hc hx
     obtain ⟨s, hs', h⟩ := bind_eq_ok h
     cases u <;> cases u1 <;> simp only [bind_ok] at hs' ⊢
@@ -410,7 +415,7 @@ theorem level_agree_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx 
       simp only [hi2, ho, hi3, ho1, bind_ok, Aeneas.Std.uncurry_apply_pair] at hs' ⊢
       cases o <;> cases o1 <;> simp only [bind_ok] at hs' ⊢
       · obtain ⟨b2, hb2, hs'⟩ := bind_eq_ok hs'
-        have hb2' := match_name_frame (m := { self with levels := hs }) (t' := tt) (ev' := evt)
+        have hb2' := match_name_frame (m := { self with levels := hs }) (t' := tt) (ev' := evt) (c' := ctxt)
           (by rw [henv]; exact hK) hb2
         simp only [retarget] at hb2'
         rw [hb2', bind_ok]
@@ -454,15 +459,16 @@ noncomputable def exprLoopReplay := native.Match.expr_loop
 
 /-- The universe-argument loop of `Match::expr` matches again on a store agreeing on the compared levels:
 its state carries no handle of the store. -/
-theorem expr_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {Q : U32 → Prop}
+theorem expr_loop_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {Q : U32 → Prop}
     (hQ : LevelsAgree Q ts tt)
-    (hK : IndexExtends evs.name_keys evt.name_keys) {actual : Std.U32} {expected : Std.U32} {a : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {b : Std.U32} {vs : expr_ast.universe_args.UniverseArgs} {s : scope_backend.Storage} {s1 : scope_backend.Storage} {s2 : Slice Std.U32} {s3 : Slice Std.U32} {t : term.Terms} {e : env.Environment} {c : synthetic.Context} {t1 : term.Terms} {e1 : env.Environment} {im : parse.IndexMap} {im1 : parse.IndexMap} {im2 : parse.IndexMap} {i : Std.Usize} {nz : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner} {v : alloc.vec.Vec parse.Job} {b1 : Bool} {b2 : Bool} {dg : parse.DepGraph} {v1 : alloc.vec.Vec parse.Dispatched} {o : Option parse.PendingBatch} {b3 : Bool} {v2 : alloc.vec.Vec nbe.Store} {s4 : nbe.Store} {a1 : alloc.sync.Arc synthetic.Context} {t2 : (Std.U64 × (Option Std.U32) × Std.U64)} {b4 : Bool} {i1 : Std.U64} {v3 : alloc.vec.Vec Bool} {v4 : alloc.vec.Vec Std.U32} {hm : std.collections.hash.map.HashMap Std.U32 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v5 : alloc.vec.Vec Std.U64} {v6 : alloc.vec.Vec Std.U64} {hm1 : std.collections.hash.map.HashMap Std.U64 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v7 : alloc.vec.Vec Std.U8} {v8 : alloc.vec.Vec Std.U32} {v9 : alloc.vec.Vec (Std.U32 × Std.U8)} {o1 : Option Std.U64} {v10 : alloc.vec.Vec Std.Usize} {b5 : Bool} {b6 : Bool} {o2 : Option parse.Clique} {mv : parse.views.ModuleViews} {f : declaration.identical.Fingerprints} {b7 : Bool} {o3 : Option Std.U32} {hm2 : std.collections.hash.map.HashMap Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global} {hm3 : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global} {s' : scope_backend.Storage} {t' : term.Terms} {e' : env.Environment} :
+    (hK : IndexExtends evs.name_keys evt.name_keys) {actual : Std.U32} {expected : Std.U32} {a : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {b : Std.U32} {vs : expr_ast.universe_args.UniverseArgs} {s : scope_backend.Storage} {s1 : scope_backend.Storage} {s2 : Slice Std.U32} {s3 : Slice Std.U32} {t : term.Terms} {e : env.Environment} {c : synthetic.Context} {t1 : term.Terms} {e1 : env.Environment} {im : parse.IndexMap} {im1 : parse.IndexMap} {im2 : parse.IndexMap} {i : Std.Usize} {nz : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner} {v : alloc.vec.Vec parse.Job} {b1 : Bool} {b2 : Bool} {dg : parse.DepGraph} {v1 : alloc.vec.Vec parse.Dispatched} {o : Option parse.PendingBatch} {b3 : Bool} {v2 : alloc.vec.Vec nbe.Store} {s4 : nbe.Store} {a1 : alloc.sync.Arc synthetic.Context} {t2 : (Std.U64 × (Option Std.U32) × Std.U64)} {b4 : Bool} {i1 : Std.U64} {v3 : alloc.vec.Vec Bool} {v4 : alloc.vec.Vec Std.U32} {hm : std.collections.hash.map.HashMap Std.U32 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v5 : alloc.vec.Vec Std.U64} {v6 : alloc.vec.Vec Std.U64} {hm1 : std.collections.hash.map.HashMap Std.U64 Std.U8 rustc_hash.FxBuildHasher alloc.alloc.Global} {v7 : alloc.vec.Vec Std.U8} {v8 : alloc.vec.Vec Std.U32} {v9 : alloc.vec.Vec (Std.U32 × Std.U8)} {o1 : Option Std.U64} {v10 : alloc.vec.Vec Std.Usize} {b5 : Bool} {b6 : Bool} {o2 : Option parse.Clique} {mv : parse.views.ModuleViews} {f : declaration.identical.Fingerprints} {b7 : Bool} {o3 : Option Std.U32} {hm2 : std.collections.hash.map.HashMap Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global} {hm3 : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global} {s' : scope_backend.Storage} {t' : term.Terms} {e' : env.Environment} {c' : synthetic.Context} :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter U32))
       (self m1 : native.Match),
       native.Match.expr_loop iter self actual expected a us b vs s s1 s2 s3 t e c t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl m1) →
       self.actual = ts → self.env = evs → self.context = ctx → (∀ x ∈ sliceRest iter.fst, Q x) →
       m1.actual = ts ∧ m1.env = evs ∧ m1.context = ctx ∧
-        exprLoopReplay iter (retarget self tt evt) actual expected a us b vs s' s1 s2 s3 t' e' c t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl (retarget m1 tt evt)) := by
+        exprLoopReplay iter (retarget self tt evt ctxt) actual expected a us b vs s' s1 s2 s3 t' e' c' t1 e1 im im1 im2 i nz v b1 b2 dg v1 o b3 v2 s4 a1 t2 b4 i1 v3 v4 hm v5 v6 hm1 v7 v8 v9 o1 v10 b5 b6 o2 mv f b7 o3 hm2 hm3 = ok (Sum.inl (retarget m1 tt evt ctxt)) := by
   partial_induct native.Match.expr_loop
   intro loop ih iter self m1 h hact henv hctx hQi
   unfold exprLoopReplay
@@ -476,7 +482,7 @@ theorem expr_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
     exact ⟨hact, henv, hctx, rfl⟩
   · dsimp only at h ⊢
     obtain ⟨⟨b8, self1⟩, hl, h⟩ := bind_eq_ok h
-    obtain ⟨hact1, henv1, hctx1, hrep⟩ := level_agree_frame hQ hK self u v11 (b8, self1) hl hact henv hctx
+    obtain ⟨hact1, henv1, hctx1, hrep⟩ := level_agree_frame (ctxt := ctxt) hQ hK self u v11 (b8, self1) hl hact henv hctx
       (hQi u (by rw [hfst]; exact List.mem_cons_self))
     unfold levelReplay at hrep
     simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -503,19 +509,21 @@ noncomputable def exprReplay := native.Match.expr
 
 /-- `Match::expr` accepts again on a term store agreeing on the compared handles, over an environment whose
 name keys extend and which resolves every spelling the first one resolves to the same name. -/
-theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {P Q : U32 → Prop}
+theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {P Q : U32 → Prop}
     (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
     (hK : IndexExtends evs.name_keys evt.name_keys)
-    (hres : ∀ text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctx text = ok (some n)) :
+    (hres : ∀ text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctxt text = ok (some n)) :
     ∀ (self : native.Match) (a b : U32) (r : Bool × native.Match),
       native.Match.expr self a b = ok r → r.1 = true → self.actual = ts → self.env = evs → self.context = ctx → P a →
       r.2.actual = ts ∧ r.2.env = evs ∧ r.2.context = ctx ∧
-        exprReplay (retarget self tt evt) a b = ok (true, retarget r.2 tt evt) := by
+        exprReplay (retarget self tt evt ctxt) a b = ok (true, retarget r.2 tt evt ctxt) := by
   partial_induct native.Match.expr
   intro expr ih self a b r h htrue hact henv hctx hPa
   have hrec : ∀ (m : native.Match) (x y : U32) (q : Bool × native.Match),
       expr m x y = ok q → q.1 = true → m.actual = ts → m.env = evs → m.context = ctx → P x → q.2.actual = ts ∧ q.2.env = evs ∧ q.2.context = ctx ∧
-        native.Match.expr { m with actual := tt, env := evt } x y = ok (true, { q.2 with actual := tt, env := evt }) :=
+        native.Match.expr { m with actual := tt, env := evt, context := ctxt } x y =
+          ok (true, { q.2 with actual := tt, env := evt, context := ctxt }) :=
     fun m x y q hq ht hm he hc hx => ih m x y q hq ht hm he hc hx
   unfold exprReplay
   rw [native.Match.expr.eq_def]
@@ -577,7 +585,7 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
       obtain rfl := hans _ _ rfl
       simp only at htrue
       subst htrue
-      obtain ⟨hact1, henv1, hctx1, hrep⟩ := level_agree_frame hQ hK _ _ _ _ hl hact henv hctx hlv
+      obtain ⟨hact1, henv1, hctx1, hrep⟩ := level_agree_frame (ctxt := ctxt) hQ hK _ _ _ _ hl hact henv hctx hlv
       unfold levelReplay at hrep
       simp only [retarget] at hrep
       refine ⟨hact1, henv1, hctx1, ?_⟩
@@ -638,7 +646,7 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
       simp only [hv, bind_ok]
       obtain ⟨b2, hb2, hs2⟩ := bind_eq_ok hs2
       have hb2' := match_name_frame (m := { self with dependencies := v, expressions := hs }) (t' := tt)
-        (ev' := evt) (by rw [henv]; exact hK) hb2
+        (ev' := evt) (c' := ctxt) (by rw [henv]; exact hK) hb2
       simp only [retarget] at hb2'
       simp only [hb2', bind_ok]
       cases b2 with
@@ -687,7 +695,7 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
           exact (hfalse _ rfl).elim
         | some actual1 =>
           rw [henv, hctx] at ho1
-          simp only [hctx, hres _ _ ho1, bind_ok]
+          simp only [hres _ _ ho1, bind_ok]
           simp only at hs2 ⊢
           obtain ⟨v, hv, hs2⟩ := bind_eq_ok hs2
           simp only [hv, bind_ok]
@@ -697,7 +705,7 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
           simp only at htrue
           subst htrue
           refine ⟨hact, henv, hctx, ?_⟩
-          simp only [hb2, hctx, bind_ok]
+          simp only [hb2, bind_ok]
     | Const x us =>
       cases n1 <;> simp only at hs2 ⊢
       all_goals try (cases Result.ok_injective hs2; exact (hfalse _ rfl).elim)
@@ -705,7 +713,7 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
       simp only [hv, bind_ok]
       obtain ⟨b2, hb2, hs2⟩ := bind_eq_ok hs2
       have hb2' := match_name_frame (m := { self with dependencies := v, expressions := hs }) (t' := tt)
-        (ev' := evt) (by rw [henv]; exact hK) hb2
+        (ev' := evt) (c' := ctxt) (by rw [henv]; exact hK) hb2
       simp only [retarget] at hb2'
       simp only [hb2', bind_ok]
       cases b2 with
@@ -748,7 +756,7 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
               simp only [sliceRest, List.drop_zero]
               rw [universe_args_slice hs3]
               exact hlv
-            obtain ⟨a1, e1, c1, r1⟩ := expr_loop_frame hQ hK (s' := tt.scope) (t' := tt) (e' := evt)
+            obtain ⟨a1, e1, c1, r1⟩ := expr_loop_frame (ctxt := ctxt) hQ hK (s' := tt.scope) (t' := tt) (e' := evt) (c' := ctxt)
               z _ m hs5 hact henv hctx hQi
             unfold exprLoopReplay at r1
             simp only [retarget] at r1
@@ -761,21 +769,22 @@ theorem expr_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
 noncomputable def kindLoopReplay := native.Match.kind_loop
 
 /-- The rule loop of `Match::kind` accepts again on a store agreeing on the compared handles. -/
-theorem kind_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {P Q : U32 → Prop}
+theorem kind_loop_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {P Q : U32 → Prop}
     (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
     (hK : IndexExtends evs.name_keys evt.name_keys)
-    (hres : ∀ text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctx text = ok (some n))
+    (hres : ∀ text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctxt text = ok (some n))
     {a b : env.Kind} {ap ai am an : Usize} {ar : alloc.vec.Vec env.Rule} {ak : Bool} {i : U32}
     {bp bi bm bn : Usize} {br : alloc.vec.Vec env.Rule} {bk : Bool} {i1 : U32} {s : Slice env.Rule}
     {t : term.Terms} {e : env.Environment} {c : synthetic.Context} {r : native.Reference}
-    {t' : term.Terms} {e' : env.Environment} :
+    {t' : term.Terms} {e' : env.Environment} {c' : synthetic.Context} :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule))
       (self m1 : native.Match),
       native.Match.kind_loop iter self a b ap ai am an ar ak i bp bi bm bn br bk i1 s t e c r = ok (Sum.inl m1) →
       self.actual = ts → self.env = evs → self.context = ctx → (∀ x ∈ sliceRest iter.fst, P x.rhs) →
       m1.actual = ts ∧ m1.env = evs ∧ m1.context = ctx ∧
-        kindLoopReplay iter (retarget self tt evt) a b ap ai am an ar ak i bp bi bm bn br bk i1 s t' e' c r =
-          ok (Sum.inl (retarget m1 tt evt)) := by
+        kindLoopReplay iter (retarget self tt evt ctxt) a b ap ai am an ar ak i bp bi bm bn br bk i1 s t' e' c' r =
+          ok (Sum.inl (retarget m1 tt evt ctxt)) := by
   partial_induct native.Match.kind_loop
   intro loop ih iter self m1 h hact henv hctx hPi
   unfold kindLoopReplay
@@ -789,7 +798,7 @@ theorem kind_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
     exact ⟨hact, henv, hctx, rfl⟩
   · dsimp only at h ⊢
     obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-    have hb2' := match_name_frame (m := self) (t' := tt) (ev' := evt) (by rw [henv]; exact hK) hb2
+    have hb2' := match_name_frame (m := self) (t' := tt) (ev' := evt) (c' := ctxt) (by rw [henv]; exact hK) hb2
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     cases b2 with
     | false =>
@@ -825,15 +834,17 @@ theorem kind_loop_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
 #print axioms kind_loop_frame
 
 /-- `Match::kind` accepts again on a term store agreeing on the compared handles of the kind. -/
-theorem kind_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : synthetic.Context} {P Q : U32 → Prop}
+theorem kind_true_frame {ts tt : term.Terms} {evs evt : env.Environment}
+    {ctx ctxt : synthetic.Context} {P Q : U32 → Prop}
     (hP : NodesAgree P Q ts tt) (hQ : LevelsAgree Q ts tt)
     (hK : IndexExtends evs.name_keys evt.name_keys)
-    (hres : ∀ text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctx text = ok (some n))
+    (hres : ∀ text n, synthetic.resolve evs ctx text = ok (some n) → synthetic.resolve evt ctxt text = ok (some n))
     {m m1 : native.Match} {k k' : env.Kind}
     (h : native.Match.kind m k k' = ok (true, m1)) (hact : m.actual = ts) (henv : m.env = evs) (hctx : m.context = ctx)
     (hdef : ∀ v hints, k = .Definition v hints → P v)
     (hrec : ∀ np ni nm nmin rules kk ind, k = .Recursor np ni nm nmin rules kk ind → ∀ r ∈ rules.val, P r.rhs) :
-    m1.actual = ts ∧ m1.env = evs ∧ m1.context = ctx ∧ native.Match.kind (retarget m tt evt) k k' = ok (true, retarget m1 tt evt) := by
+    m1.actual = ts ∧ m1.env = evs ∧ m1.context = ctx ∧
+      native.Match.kind (retarget m tt evt ctxt) k k' = ok (true, retarget m1 tt evt ctxt) := by
   have hK0 : IndexExtends m.env.name_keys evt.name_keys := by rw [henv]; exact hK
   unfold native.Match.kind at h ⊢
   cases k <;> cases k' <;> simp only at h ⊢
@@ -878,13 +889,13 @@ theorem kind_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
     | true =>
     simp only [↓reduceIte] at hn2
     clear h
-    obtain ⟨rfl, hn1'⟩ := match_names_frame (t' := tt) hK0 hn1
-    obtain ⟨rfl, hn2'⟩ := match_names_frame (t' := tt) hK0 hn2
+    obtain ⟨rfl, hn1'⟩ := match_names_frame (t' := tt) (c' := ctxt) hK0 hn1
+    obtain ⟨rfl, hn2'⟩ := match_names_frame (t' := tt) (c' := ctxt) hK0 hn2
     refine ⟨hact, henv, hctx, ?_⟩
     simp only [hn1', hn2', bind_ok, Aeneas.Std.uncurry_apply_pair, ↓reduceIte]
   · -- Constructor
     obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-    have hb2' := match_name_frame (t' := tt) hK0 hb2
+    have hb2' := match_name_frame (t' := tt) (c' := ctxt) hK0 hb2
     simp only [hb2', bind_ok]
     cases b2 with
     | false =>
@@ -933,7 +944,7 @@ theorem kind_true_frame {ts tt : term.Terms} {evs evt : env.Environment} {ctx : 
       dsimp only
       rw [slice_iter_rest hi4]
       exact hrec _ _ _ _ _ _ _ rfl
-    obtain ⟨a2, e2, c2, r2⟩ := kind_loop_frame hP hQ hK hres (t' := tt) (e' := evt)
+    obtain ⟨a2, e2, c2, r2⟩ := kind_loop_frame hP hQ hK hres (t' := tt) (e' := evt) (c' := ctxt)
       iter m _ hs1 hact henv hctx hPi
     unfold kindLoopReplay at r2
     refine ⟨a2, e2, c2, ?_⟩
