@@ -203,12 +203,9 @@ The refinement keeps a theory diagram next to the signed one and instantiates th
 
 ## 6. String literals
 
-The coupling carries no string clause. The pure statement is:
+The coupling carries no string clause. With `StringSchema` of the interface (section 3), the pure statement is:
 
 ```lean
-/-- The rows named by the ten string-schema spellings are safe rows of the cut whose type cells, read in `c`, have the canonical shapes. -/
-def StringSchema (h : Cut H) (c : Cells H) : Prop := …   -- `World.StringTypeSchema` (layered/Layered/Nbe/Judgments.lean:125-170) without its literal-node conjunct, with `W.decl`, `W.known` replaced by the rows of `h` at their names and `W.node` by `c.node`
-
 theorem string_canon (hwf : CutWF index h) (hS : CutSem index h W) (hE : EnvWF W.E) (hC : CatOK index h W)
     (c : Cells H) (hle : ∀ r ∈ h.rows index, CellsLe r.cells c) (hsch : StringSchema index h c) :
     ∀ ofL : Expr W.ζ 0 0, litC W.E (W.chk index h c) `String.ofList [] = some ofL →

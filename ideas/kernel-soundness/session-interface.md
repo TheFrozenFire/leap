@@ -370,7 +370,7 @@ structure CatOK (h : Cut H) (W : TWorld) : Prop where
   roles : ∀ (sig : Sig) (η : Head W.ζ sig), RolesBound W sig η
 ```
 
-`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling: section 6 states what replaces it. `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
+`RowReads` is `RowReadsAsC` (MO:720-812) under the views. `RolesBound` is the last conjunct of the signed `CatalogueEq` (E/Realizes.lean:1754-1770) with the scope-indexed tables replaced by the world's own maps. `PropProjMotiveOKStable` is FR:420-427, already a statement about an environment and its seed prefix only. The `reserved` clauses are those of `WorldAgreesC.reservedBuiltins` (MO:890-905) with `g.resolve sp = some n` and the row's safety replaced by `support sp = some occ`; the refinement recovers the original form from `spellingsAgree`. The `String.ofList` clause is not part of the coupling: `StringSchema` in section 3 and the theory paper's `string_canon` replace it. `CutSem` constrains only worlds this theory builds; no theorem here takes an arbitrary realization as input.
 
 ## 2. Evidence supplied to each settlement arm
 
@@ -397,9 +397,6 @@ def ConstNameOK (q : RecordView H) (sig : SignatureView H) : Prop :=
   ∀ nm, NameDenotes q.before.key (index sig.name) nm →
     nm ∉ [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false, `Eq, `Quot, `Quot.mk, `Quot.lift, `Quot.ind]
 
-/-- The canonical signature of a quotient primitive as a cell tree: `quotSigRaw` of `layered/Layered/Check/Quotient.lean:19-49` over slots, with the zero level's slot `z` explicit. -/
-def quotSigRaw (kind : KQuotKind) (quot mk eq u v z : H) : RawT H := …
-
 /-- Evidence for a quotient record: its submitted type is, cell for cell, the canonical signature of its kind, over the record's own universe parameters and the names of the primitives it mentions; and the primitives it builds on are safe rows of the predecessor cut. No world is mentioned. -/
 def QuotEvidence (h : Cut H) (q : RecordView H) (sig : SignatureView H) (kq : KQuotKind) : Prop :=
   (∃ quot mk eq u v z : H,
@@ -422,7 +419,7 @@ def QueryEvidence (h : Cut H) (obs : QueryView H) : Prop :=
   ∀ (W : TWorld) (hE : EnvWF W.E), CatOK index h W → CutSem index h W → QueryPostT index h W obs
 ```
 
-`RawT H` is the fragment of the layered `RawTerm` with constructors `bound`, `sort`, `const`, `app`, `pi`, and `RawAt index c e r` says the cell tree at slot `e` is `r` (`RawTermDenotes`, `src/LeapRefinement/Terms/Arena.lean:483-520`, restricted to those constructors). `QuotEvidence` is what `quotient_package_entry_sound` proves of the run (`layered/Layered/Check/EntryPointsSoundness.lean:7520-7560`: the signature, the two level cells, the arity, the three prerequisite rows); the existing step lemmas take the conversion to the primitive's type as a caller premise (`hHeadTy`, `layered/Layered/Check/ParseSoundness.lean:2572-2576` and every caller up to `M1EntryStep.declareQuotType`), so that conversion is proved here, in section 4.5. `QueryView` collects the fields of the signed query observation under the views and `QueryPostT` is the signed `QueryPost` (E/Statement.lean:215-262) with `W.atScope scPre` and `W.atScope scPost` replaced by `W.pub index h obs.before` and `W.pub index h obs.after`. A flagged record needs no evidence beyond `RecordShape`.
+`RawT H` is the fragment of the layered `RawTerm` with constructors `bound`, `sort`, `const`, `app`, `pi`, and `RawAt index c e r` says the cell tree at slot `e` is `r` (`RawTermDenotes`, `src/LeapRefinement/Terms/Arena.lean:483-520`, restricted to those constructors). `QuotEvidence` is what `quotient_package_entry_sound` proves of the run (`layered/Layered/Check/EntryPointsSoundness.lean:7520-7560`: the signature, the two level cells, the arity, the three prerequisite rows); the existing step lemmas take the conversion to the primitive's type as a caller premise (`hHeadTy`, `layered/Layered/Check/ParseSoundness.lean:2572-2576` and every caller up to `M1EntryStep.declareQuotType`), so that conversion is proved in the theory paper, section 4.5. `QueryView` collects the fields of the signed query observation under the views and `QueryPostT` is the signed `QueryPost` (E/Statement.lean:215-262) with `W.atScope scPre` and `W.atScope scPost` replaced by `W.pub index h obs.before` and `W.pub index h obs.after`. A flagged record needs no evidence beyond `RecordShape`.
 
 ### 2.2 The step relation and what an arm returns
 
@@ -532,6 +529,145 @@ def BlockArm (fullInd : Bool) (h : Cut H) (q : RecordView H) : Prop :=
 ```
 
 `BlockArm` quantifies over every coupled diagram, so its producer chooses no world. How the inductive milestone splits it into its own evidence and theory is that milestone's interface; this milestone needs nothing finer. It must also establish the `Reserved` clauses when a reserved block settles, which `ArmGoal`'s `CutSem` conjunct already demands.
+
+## 3. Definitions written out
+
+The statements above name these definitions; they are fixed here.
+
+```lean
+/-- The fragment of cell trees the canonical quotient signatures use. -/
+inductive RawT (H : Type) where
+  | bound (i : Nat)
+  | sort (l : H)
+  | const (n : H) (us : List H)
+  | app (f a : RawT H)
+  | pi (a b : RawT H)
+
+/-- The cell tree at slot `e` of `c` is `r`. -/
+inductive RawAt (c : Cells H) : H → RawT H → Prop where
+  | bound {e i} : c.node (index e) = some (.bound i) → RawAt c e (.bound i)
+  | sort {e l} : c.node (index e) = some (.sort l) → RawAt c e (.sort l)
+  | const {e n us} : c.node (index e) = some (.const n us) → RawAt c e (.const n us)
+  | app {e f a rf ra} : c.node (index e) = some (.app f a) → RawAt c f rf → RawAt c a ra →
+      RawAt c e (.app rf ra)
+  | pi {e a b ra rb} : c.node (index e) = some (.pi a b) → RawAt c a ra → RawAt c b rb →
+      RawAt c e (.pi ra rb)
+
+/-- `α → α → Prop` below `α`; `z` is the zero level's slot. -/
+def quotRelRaw (z : H) : RawT H := .pi (.bound 0) (.pi (.bound 1) (.sort z))
+
+def quotSigRaw (kind : KQuotKind) (quot mk eq u v z : H) : RawT H :=
+  let Q (a r : RawT H) : RawT H := .app (.app (.const quot [u]) a) r
+  match kind with
+  | .type => .pi (.sort u) (.pi (quotRelRaw z) (.sort u))
+  | .mk => .pi (.sort u) (.pi (quotRelRaw z) (.pi (.bound 1) (Q (.bound 2) (.bound 1))))
+  | .lift =>
+    .pi (.sort u) (.pi (quotRelRaw z) (.pi (.sort v) (.pi (.pi (.bound 2) (.bound 1))
+      (.pi (.pi (.bound 3) (.pi (.bound 4) (.pi (.app (.app (.bound 4) (.bound 1)) (.bound 0))
+        (.app (.app (.app (.const eq [v]) (.bound 4)) (.app (.bound 3) (.bound 2)))
+          (.app (.bound 3) (.bound 1))))))
+        (.pi (Q (.bound 4) (.bound 3)) (.bound 3))))))
+  | .ind =>
+    .pi (.sort u) (.pi (quotRelRaw z) (.pi (.pi (Q (.bound 1) (.bound 0)) (.sort z))
+      (.pi (.pi (.bound 2) (.app (.bound 1)
+          (.app (.app (.app (.const mk [u]) (.bound 3)) (.bound 2)) (.bound 0))))
+        (.pi (Q (.bound 3) (.bound 2)) (.app (.bound 2) (.bound 0))))))
+```
+
+These are `quotRelRaw`, `quotTypeRaw`, `quotCtorRaw`, `quotLiftRaw`, `quotIndRaw` of `layered/Layered/Check/Quotient.lean:19-44`, constructor for constructor, with the literal level slot `0#u32` replaced by `z`.
+
+```lean
+/-- The signed `Diagram` over pure cuts and worlds. -/
+structure TDiagram (H : Type) where
+  inDom : Cut H → Prop
+  closed : ∀ h, inDom h → match h with | .fresh _ => True | .snoc h' _ => inDom h'
+  world : (h : Cut H) → inDom h → TWorld
+
+/-- The step of one record, by kind, as the signed definition dispatches. -/
+def StepT (fullInd : Bool) (h : Cut H) (q : RecordView H) (W₀ W₁ : TWorld) : Prop :=
+  match q.submittedSafe, q.submitted with
+  | false, _ => StepFlagged W₀ W₁
+  | true, .axiomRow sig false => StepConst index h q sig none false .axiom W₀ W₁
+  | true, .definition d .safe => StepConst index h q d.sig (some d.value) false .def W₀ W₁
+  | true, .theoremRow sig v => StepConst index h q sig (some v) true .opaque W₀ W₁
+  | true, .opaqueRow sig v false => StepConst index h q sig (some v) false .opaque W₀ W₁
+  | true, .quotient sig .type => StepQuotType index h q sig W₀ W₁
+  | true, .quotient sig k => StepQuotMember index h q sig (quotKind k) W₀ W₁
+  | true, .block params types => StepBlock index fullInd h q params types W₀ W₁
+  | true, _ => False
+
+def RealizesT (fullInd : Bool) (D : TDiagram H) : (h : Cut H) → D.inDom h → Prop
+  | .fresh _, hh =>
+    let W := D.world _ hh
+    W.ζseed = punitSigs ∧ W.ζ = punitSigs ∧ HEq W.seedEnv punitEnv ∧ HEq W.E punitEnv ∧
+      (∀ o, W.coord o = none) ∧ ∀ {ι} (η : Head W.ζ (.inductive ι)), W.indDecor η = none
+  | .snoc h q, hh =>
+    have hh' : D.inDom h := D.closed (.snoc h q) hh
+    RealizesT fullInd D h hh' ∧ StepT index fullInd h q (D.world h hh') (D.world (.snoc h q) hh)
+```
+
+`quotKind` maps the three member kinds of `Metalean.Export.QuotKind` to `.mk`, `.lift`, `.ind`. `StepBlock` is the pure inductive arm, written out by the inductive milestone; this milestone uses it only through `BlockArm`. `Le`, `extend`, `extend_le`, `extend_self` on `TDiagram` are those of `src/LeapRefinement/Session/Diagram.lean:20-63`.
+
+`QueryView H` has the fields of the signed query observation: `kind : QueryKind`, `params : List H`, `arg1 : H`, `arg2 : Option H`, `n : Nat`, `result` (an expression slot or a flag), `before after : Cells H`. `QueryPostT index h W obs` is the body of the signed `QueryPost` (E/Statement.lean:215-262) under exactly these substitutions: `BPre := W.pub index h obs.before`, `BPost := W.pub index h obs.after`, `preArenas.nodes`, `preArenas.levels` become `obs.before.node`, `obs.before.level` and the `postArenas` ones `obs.after.node`, `obs.after.level`; `SafeScopedExpr`, `PeelTeleDenotes`, `ReturnedDomainsMatch`, `peelWrittenBinders`, `peelWrittenPis`, `peelWrittenLams` are their pure counterparts under the views (E/Statement.lean:69-212).
+
+```lean
+/-- The safe row of a safe record named `nm`, if the cut has one. -/
+noncomputable def Cut.safeRow (h : Cut H) (nm : Lean.Name) : Option (PlacedRow H) :=
+  (h.rows index).find? fun r => r.name == nm && r.safeRecord
+
+/-- A parameterless row whose type cell is `Sort 1`. -/
+def SchemaTypeOne (c : Cells H) (r : RowView H) : Prop :=
+  r.params = [] ∧ ∃ l (u : Level 0), c.node (index r.ty) = some (.sort l) ∧
+    UnivDenotes c.level [] .nil l u ∧ ∀ ν, u.eval ν = 1
+
+/-- The cell at `e` is `Sort (p + 1)` for the one universe parameter `p`. -/
+def SchemaDomain (c : Cells H) (e p : H) : Prop :=
+  ∃ l (u : Level 1), c.node (index e) = some (.sort l) ∧
+    UnivDenotes c.level [p] (List.nodup_singleton p) l u ∧ ∀ ν, u.eval ν = ν 0 + 1
+
+/-- The cell at `e` is `List.{p} (bound i)` for the slot `list` naming `List`. -/
+def SchemaListType (c : Cells H) (list e p : H) (i : Nat) : Prop :=
+  ∃ f a l (u : Level 1), c.node (index e) = some (.app f a) ∧ c.node (index f) = some (.const list [l]) ∧
+    UnivDenotes c.level [p] (List.nodup_singleton p) l u ∧ (∀ ν, u.eval ν = ν 0) ∧
+    c.node (index a) = some (.bound i)
+
+/-- The ten rows the string literal expansion uses are safe rows of the cut with the canonical signatures, read in `c`. -/
+def StringSchema (h : Cut H) (c : Cells H) : Prop :=
+  ∃ rStr rOfList rChar rOfNat rList rNil rCons rNat rZero rSucc : PlacedRow H,
+    h.safeRow index `String = some rStr ∧ h.safeRow index `String.ofList = some rOfList ∧
+    h.safeRow index `Char = some rChar ∧ h.safeRow index `Char.ofNat = some rOfNat ∧
+    h.safeRow index `List = some rList ∧ h.safeRow index `List.nil = some rNil ∧
+    h.safeRow index `List.cons = some rCons ∧ h.safeRow index `Nat = some rNat ∧
+    h.safeRow index `Nat.zero = some rZero ∧ h.safeRow index `Nat.succ = some rSucc ∧
+    ∃ sStr sChar sList sNat : H,
+      decodeName index c sStr = some `String ∧ decodeName index c sChar = some `Char ∧
+      decodeName index c sList = some `List ∧ decodeName index c sNat = some `Nat ∧
+      -- 1, 3: `String : Type`, `Char : Type`
+      SchemaTypeOne index c rStr.row ∧ SchemaTypeOne index c rChar.row ∧
+      -- 2: `String.ofList : List.{0} Char → String`
+      (rOfList.row.params = [] ∧ ∃ a b f ch l (u : Level 0),
+        c.node (index rOfList.row.ty) = some (.pi a b) ∧ c.node (index a) = some (.app f ch) ∧
+        c.node (index f) = some (.const sList [l]) ∧ UnivDenotes c.level [] .nil l u ∧ (∀ ν, u.eval ν = 0) ∧
+        c.node (index ch) = some (.const sChar []) ∧ c.node (index b) = some (.const sStr [])) ∧
+      -- 4: `Char.ofNat : Nat → Char`
+      (rOfNat.row.params = [] ∧ ∃ a b,
+        c.node (index rOfNat.row.ty) = some (.pi a b) ∧
+        c.node (index a) = some (.const sNat []) ∧ c.node (index b) = some (.const sChar [])) ∧
+      -- 5: `List.{p} : Type p → Type p`
+      (∃ p a b, rList.row.params = [p] ∧ c.node (index rList.row.ty) = some (.pi a b) ∧
+        SchemaDomain index c a p ∧ SchemaDomain index c b p) ∧
+      -- 6: `List.nil.{p} : (α : Type p) → List.{p} α`
+      (∃ p a b, rNil.row.params = [p] ∧ c.node (index rNil.row.ty) = some (.pi a b) ∧
+        SchemaDomain index c a p ∧ SchemaListType index c sList b p 0) ∧
+      -- 7: `List.cons.{p} : (α : Type p) → α → List.{p} α → List.{p} α`
+      (∃ p a1 b1 a2 b2 a3 b3, rCons.row.params = [p] ∧
+        c.node (index rCons.row.ty) = some (.pi a1 b1) ∧ SchemaDomain index c a1 p ∧
+        c.node (index b1) = some (.pi a2 b2) ∧ c.node (index a2) = some (.bound 0) ∧
+        c.node (index b2) = some (.pi a3 b3) ∧ SchemaListType index c sList a3 p 1 ∧
+        SchemaListType index c sList b3 p 2)
+```
+
+`StringSchema` is `World.StringTypeSchema` (`layered/Layered/Nbe/Judgments.lean:110-170`) without its literal-node conjunct, with the physical rows at the ten known slots replaced by the cut's safe rows at the ten names, `W.node` by `c.node`, and each condition on an evaluated level (`W.level l = some …`) by the reading of the level cell and its value under every valuation. The refinement derives it from the physical predicate at a check by `Ready` (`known`, `spellName`, `footIn`, `rowAt`, `levelEval`). The theory's `string_canon` (theory paper, section 6) consumes it.
 
 ## Literal checking at the refinement boundary
 
