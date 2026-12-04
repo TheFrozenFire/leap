@@ -54,9 +54,6 @@ pub struct Fns {
     elaborator_of: u32,
     empty_mctx: u32,
     freeze_tree: u32,
-    freeze_lctx_core: u32,
-    substitute: u32,
-    command_trees: u32,
 }
 
 impl Fns {
@@ -91,9 +88,6 @@ impl Fns {
             elaborator_of: f("Leap.elaboratorOf"),
             empty_mctx: f("Leap.emptyMCtx"),
             freeze_tree: f("Leap.freezeInfoTree"),
-            freeze_lctx_core: f("Leap.freezeLCtxCore"),
-            substitute: f("Leap.substituteInfoTrees"),
-            command_trees: f("Leap.commandInfoTrees"),
         }
     }
 }
@@ -1398,9 +1392,9 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
 /// boundary's work, which counts no heartbeats, the engine's terms it makes neither.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let beats = rt.elab().m.heartbeats();
-    let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
-    let mctx = unsafe { copy_ctor(empty) };
-    dec(empty);
+    let empty = lean_rt::calls::info_empty_mctx(rt, Obj::scalar(0))?;
+    let mctx = unsafe { copy_ctor(empty.borrow().raw()) };
+    drop(empty);
     let r = convert_with(rt, ts, holes, mctx, false);
     rt.elab().m.heartbeats();
     lean_rt::obj::set_heartbeats(beats);
@@ -1460,16 +1454,11 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
         vals.push(tree(rt, t)?);
     }
     if !ids.is_empty() {
-        let (ts, ids, vals) = (lean_rt::prims::array::mk_array(&out), lean_rt::prims::array::mk_array(&ids), lean_rt::prims::array::mk_array(&vals));
-        let a = call(rt, rt.host.info_fns.substitute, &[ts as u64, ids as u64, vals as u64])?;
-        out = unsafe {
-            (0..array_size(a)).map(|i| {
-                let t = array_get(a, i);
-                inc(t);
-                t
-            }).collect()
-        };
-        dec(a);
+        let ts = Obj::array_of(out.into_iter().map(made::<Any>));
+        let ids = Obj::array_of(ids.into_iter().map(made::<lean_rt::views::Name>));
+        let vals = Obj::array_of(vals.into_iter().map(made::<Any>));
+        let a = lean_rt::calls::substitute_info_trees(rt, ts, ids.borrow(), vals.borrow())?;
+        out = a.borrow().iter().map(|t| t.to_owned().into_raw()).collect();
     }
     Ok(out.into_iter().map(LeanTree).collect())
 }
@@ -1482,84 +1471,79 @@ pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tre
 }
 
 /// The trees of a Lean `Array InfoTree` (borrowed).
-pub(super) fn lean_trees(a: O) -> Vec<LeanTree> {
-    unsafe {
-        (0..array_size(a)).map(|i| {
-            let t = array_get(a, i);
-            inc(t);
-            LeanTree(t)
-        }).collect()
-    }
+pub(super) fn lean_trees(a: Ref<'_, lean_rt::view::Array<Any>>) -> Vec<LeanTree> {
+    a.iter().map(|t| LeanTree(t.to_owned().into_raw())).collect()
 }
 
-fn freeze_expr_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if rt.host.info_conv.is_none() {
-        inc(a[0] as O);
-        return Ok(a[0]);
-    }
-    with_conv(rt, |c, rt| c.lean_expr(rt, a[0] as O)).map(|o| o as u64)
+/// An object of Lean type `T` the conversion made, owned.
+fn made<T>(o: O) -> Obj<T> {
+    // SAFETY: the conversion's builders give their objects owned, of the type their callers name.
+    unsafe { Obj::from_raw(o).cast() }
 }
 
-fn freeze_var_in<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn freeze_expr_in<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
     if rt.host.info_conv.is_none() {
-        inc(a[0] as O);
-        return Ok(a[0]);
+        return Ok(e.to_owned());
     }
-    with_conv(rt, |c, rt| Ok(c.lean_var_id(rt, a[0] as O, MVAR) as u64))
+    with_conv(rt, |c, rt| c.lean_expr(rt, e.raw())).map(made)
+}
+
+fn freeze_var_in<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, x: Ref) -> R<Obj> {
+    if rt.host.info_conv.is_none() {
+        return Ok(x.to_owned());
+    }
+    with_conv(rt, |c, rt| Ok(made(c.lean_var_id(rt, x.raw(), MVAR))))
 }
 
 /// The context a frozen tree's `m` stands for: a context a conversion made, itself; any other (Lean code's own, or one
 /// Lean code made from a frozen context, which can declare and assign more since), the conversion's.
-fn frozen_mctx_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let m = a[0] as O;
+fn frozen_mctx_in<C: Core>(rt: &mut Rt<H<C>>, m: Ref) -> R<Obj> {
     let Some(c) = rt.host.info_conv.as_ref() else {
-        inc(m);
-        return Ok(a[0]);
+        return Ok(m.to_owned());
     };
+    let m = m.raw();
     let o = match rt.host.frozen_mctxs.owned.get(&(m as usize)) {
         Some(ContextStorage::Frozen) => m,
         Some(ContextStorage::Tactic(projection)) => {
             if let Some(&frozen) = c.lean.get(&(m as usize)) {
                 inc(frozen);
-                return Ok(frozen as u64);
+                return Ok(made(frozen));
             }
             let projection = projection.clone();
             return with_conv(rt, |cv, rt| {
                 let frozen = cv.projected_context(rt, projection)?;
                 cv.remember(m, frozen);
                 rt.host.frozen_mctxs.insert(frozen, ContextStorage::Frozen);
-                Ok(frozen as u64)
+                Ok(made(frozen))
             });
         }
         None => c.mctx,
     };
     inc(o);
-    Ok(o as u64)
+    Ok(made(o))
 }
 
-fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let l = a[0] as O;
+fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, l: Ref) -> R<Obj> {
     let Some(c) = &rt.host.info_conv else {
-        inc(l);
-        return Ok(l as u64);
+        return Ok(l.to_owned());
     };
-    if let Some(&r) = c.lean.get(&(l as usize)) {
+    if let Some(&r) = c.lean.get(&l.addr()) {
         inc(r);
-        return Ok(r as u64);
+        return Ok(made(r));
     }
-    inc(l);
-    let r = call(rt, rt.host.info_fns.freeze_lctx_core, &[l as u64])?;
+    let lctx = l.downcast::<lean_rt::views::LocalContext>().map_err(lean_rt::interp::Trap)?;
+    let r = lean_rt::calls::freeze_lctx_core(rt, lctx)?.erase();
     with_conv(rt, |c, _| {
-        c.remember(l, r);
+        c.remember(l.raw(), r.borrow().raw());
         Ok(())
     })?;
-    Ok(r as u64)
+    Ok(r)
 }
 
 lean_rt::prim! {
     /// `Leap.freezeExpr (e : @&)`.
     fn freeze_expr[C: Core](rt: H<C>, e: Ref) -> Obj {
-        super::owned(freeze_expr_in(rt, &[e.raw() as u64]))
+        freeze_expr_in(rt, e)
     }
 }
 
@@ -1577,14 +1561,14 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Leap.freezeFVarId (x : @&)` and `Leap.freezeMVarId (m : @&)`.
     fn freeze_var[const MVAR: bool, C: Core](rt: H<C>, x: Ref) -> Obj {
-        super::owned(freeze_var_in::<MVAR, C>(rt, &[x.raw() as u64]))
+        freeze_var_in::<MVAR, C>(rt, x)
     }
 }
 
 lean_rt::prim! {
     /// `Leap.frozenMCtx (m : @&)`.
     fn frozen_mctx[C: Core](rt: H<C>, m: Ref) -> Obj {
-        super::owned(frozen_mctx_in(rt, &[m.raw() as u64]))
+        frozen_mctx_in(rt, m)
     }
 }
 
@@ -1601,23 +1585,17 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Leap.freezeLCtx (lctx : @&)`.
     fn freeze_lctx[C: Core](rt: H<C>, lctx: Ref) -> Obj {
-        super::owned(freeze_lctx_in(rt, &[lctx.raw() as u64]))
+        freeze_lctx_in(rt, lctx)
     }
 }
 
 /// Whether `k` is a synthetic `_leap_fvar.<i>` key carrying an unreachable local-bearing
 /// assignment in `eAssignment` for the unused-variables linter (without a `decls` entry).
-pub(super) fn is_fvar_only_mvar(k: O) -> bool {
-    unsafe {
-        if lean_rt::obj::is_scalar(k) || lean_rt::obj::tag(k) != 2 {
-            return false;
-        }
-        let p = ctor_get(k, 0);
-        if lean_rt::obj::is_scalar(p) || lean_rt::obj::tag(p) != 1 {
-            return false;
-        }
-        lean_rt::obj::is_scalar(ctor_get(p, 0)) && Ref::from_raw(ctor_get(p, 1)).str() == "_leap_fvar"
-    }
+pub(super) fn is_fvar_only_mvar(k: Ref<'_, lean_rt::views::Name>) -> bool {
+    use lean_rt::views::NameView;
+    let NameView::Num(n) = k.view() else { return false };
+    let NameView::Str(p) = n.pre().view() else { return false };
+    matches!(p.pre().view(), NameView::Anonymous) && p.str().as_str() == "_leap_fvar"
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -1638,11 +1616,9 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
     if ts.is_empty() && filled.is_empty() {
         return Ok(());
     }
-    let enabled = unsafe {
-        let core = Ref::from_raw(*cell_val(s_ref)).cast::<lean_rt::views::CoreState>();
-        // `InfoState.enabled`, after the assignment, lazy assignment, and tree fields.
-        *ctor_scalar(core.info_state().raw(), 3, 0) != 0
-    };
+    // `InfoState.enabled`, after the assignment, lazy assignment, and tree fields.
+    let enabled = super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref)
+        .with_value(rt, |core| core.info_state().scalar_field::<u8>(3, 0) != 0);
     if !enabled {
         return Ok(());
     }
@@ -1661,17 +1637,11 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
 /// hold the trees the native elaborator gave it live, frozen (`Leap.freezeInfoTree`) before a command the code has
 /// the native elaborator elaborate ends the declaration their terms are of.
 pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()> {
-    let st = unsafe { *cell_val(s_ref) };
-    inc(st);
-    let a = call(rt, rt.host.info_fns.command_trees, &[st as u64])?;
-    let ts: Vec<Tree> = unsafe {
-        (0..array_size(a)).map(|i| {
-            let t = array_get(a, i);
-            inc(t);
-            Tree::Lean(LeanTree(t))
-        }).collect()
-    };
-    dec(a);
+    let cell = super::boundary::lent_cell::<lean_rt::views::CommandState>(s_ref);
+    let trees = cell.with_value(rt, |st| st.to_owned());
+    let a = lean_rt::calls::command_info_trees(rt, trees.borrow())?;
+    drop(trees);
+    let ts: Vec<Tree> = a.borrow().iter().map(|t| Tree::Lean(LeanTree(t.to_owned().into_raw()))).collect();
     if ts.is_empty() {
         return Ok(());
     }

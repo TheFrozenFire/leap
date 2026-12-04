@@ -2275,7 +2275,7 @@ impl<C: Core> Meta<C> {
             }
         }
         // The info trees the command recorded, the native elaborator's where it ran the code.
-        let trees = info::lean_trees(trees.raw());
+        let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
         drop(rt, env1)?;
         let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
