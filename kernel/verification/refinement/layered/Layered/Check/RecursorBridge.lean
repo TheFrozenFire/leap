@@ -804,6 +804,79 @@ theorem major_read {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.leng
 
 #print axioms major_read
 
+/-- The subterm a gadget stripping keeps has a handle under any handle of the stripped term. -/
+theorem unannotates_handle {un bin : List (Option U32)} {nodes : Nat → Option expr_ast.Node} {r r' : RawTerm}
+    (hU : Unannotates un bin r r') : ∀ {h : U32}, RawTermDenotes nodes h r → ∃ h', RawTermDenotes nodes h' r' := by
+  induction hU with
+  | refl => exact fun hr => ⟨_, hr⟩
+  | unary _ _ ih =>
+    intro h hr
+    cases hr with
+    | app _ _ ha => exact ih ha
+  | binary _ _ ih =>
+    intro h hr
+    cases hr with
+    | app _ hf _ =>
+      cases hf with
+      | app _ _ hx => exact ih hx
+
+private theorem substBlock_free_not_app {xs : List U32} {d : Nat} {i : Nat} {f a : RawTerm}
+    (h : (RawTerm.bound i).substBlock (xs.map RawTerm.free) d = .app f a) : False := by
+  simp only [RawTerm.substBlock] at h
+  split at h
+  · cases h
+  · split at h
+    · simp [RawTerm.shift] at h
+    · cases h
+
+/-- Stripping gadget annotations off a term instantiated at free locals strips them off the term itself. -/
+theorem unannotates_substBlock_inv {un bin : List (Option U32)} {xs : List U32} {d : Nat} {R q : RawTerm}
+    (hU : Unannotates un bin R q) :
+    ∀ {r : RawTerm}, r.substBlock (xs.map RawTerm.free) d = R →
+      ∃ r', Unannotates un bin r r' ∧ q = r'.substBlock (xs.map RawTerm.free) d := by
+  induction hU with
+  | refl => exact fun hr => ⟨_, .refl, hr.symm⟩
+  | @unary n us a r' hn _ ih =>
+    intro r hr
+    cases r with
+    | bound i => exact (substBlock_free_not_app hr).elim
+    | app f a0 =>
+      simp only [RawTerm.substBlock, RawTerm.app.injEq] at hr
+      obtain ⟨hf, ha⟩ := hr
+      cases f with
+      | bound i => simp only [RawTerm.substBlock] at hf; split at hf <;> [cases hf; (split at hf <;> simp [RawTerm.shift] at hf)]
+      | const n' us' =>
+        simp only [RawTerm.substBlock, RawTerm.const.injEq] at hf
+        obtain ⟨rfl, rfl⟩ := hf
+        obtain ⟨r'', hU'', heq⟩ := ih ha
+        exact ⟨r'', .unary hn hU'', heq⟩
+      | _ => simp [RawTerm.substBlock] at hf
+    | _ => simp [RawTerm.substBlock] at hr
+  | @binary n us x y r' hn _ ih =>
+    intro r hr
+    cases r with
+    | bound i => exact (substBlock_free_not_app hr).elim
+    | app f y0 =>
+      simp only [RawTerm.substBlock, RawTerm.app.injEq] at hr
+      obtain ⟨hf, -⟩ := hr
+      cases f with
+      | bound i => exact (substBlock_free_not_app hf).elim
+      | app g x0 =>
+        simp only [RawTerm.substBlock, RawTerm.app.injEq] at hf
+        obtain ⟨hg, hx⟩ := hf
+        cases g with
+        | bound i => simp only [RawTerm.substBlock] at hg; split at hg <;> [cases hg; (split at hg <;> simp [RawTerm.shift] at hg)]
+        | const n' us' =>
+          simp only [RawTerm.substBlock, RawTerm.const.injEq] at hg
+          obtain ⟨rfl, rfl⟩ := hg
+          obtain ⟨r'', hU'', heq⟩ := ih hx
+          exact ⟨r'', .binary hn hU'', heq⟩
+        | _ => simp [RawTerm.substBlock] at hg
+      | _ => simp [RawTerm.substBlock] at hf
+    | _ => simp [RawTerm.substBlock] at hr
+
+#print axioms unannotates_substBlock_inv
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
