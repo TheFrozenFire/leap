@@ -1898,7 +1898,7 @@ impl Input {
     pub(crate) fn pooled_verdicts(&self, heads: [Option<Name>; 5]) -> rustc_hash::FxHashMap<Name, bool> {
         let mut verdicts = rustc_hash::FxHashMap::default();
         if self.base_verdicts.0 == heads {
-            verdicts.clone_from(&self.base_verdicts.1);
+            verdicts = self.base_verdicts.1.clone();
         }
         let mut i = 0;
         while i < self.stores.len() {
