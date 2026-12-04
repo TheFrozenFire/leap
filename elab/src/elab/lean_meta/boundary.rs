@@ -829,10 +829,6 @@ pub(super) fn check_system_of<C: Core>(rt: &mut Rt<H<C>>, module: Ref<'_, lean_r
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
 }
 
-#[cfg(test)]
-fn local_decl(context: O, id: O) -> R<Option<O>> {
-    Ok(super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(context, 0)).cast() }, unsafe { Ref::from_raw(id).cast() }).map(Ref::raw))
-}
 
 /// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` with the term state reference `tsref`: Lean's body
 /// (`lean`), whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the engine's pending list too,
@@ -3713,13 +3709,6 @@ mod expression_tests {
     use lean_rt::interp::Own;
     use lean_rt::typed::arg;
 
-    /// `FVarId.getType` on the words `[fvarId, ctx, sref, cctx, csref, world]` (borrowed).
-    fn fvar_type_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-        // SAFETY: the query's arguments, borrowed for the call.
-        let (id, ctx) = unsafe { (Ref::from_raw(a[0] as O).cast(), Ref::from_raw(a[1] as O).cast()) };
-        fvar_type_of(rt, id, ctx, unsafe { Ref::from_raw(a[3] as O).cast() }, lent_cell(a[4] as O)).map(|o| o.into_raw() as u64)
-    }
-
     /// `getProjectionFnInfo?` on the words `[env, projName]` (borrowed).
     fn projection_info_words<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // SAFETY: the query's arguments, borrowed for the call.
@@ -3806,6 +3795,7 @@ mod expression_tests {
     fn fixed_transparency_queries_match_lean_and_preserve_the_callers_mode() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
@@ -3813,54 +3803,40 @@ mod expression_tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let st_init = super::super::fun(rt, "Lean.Meta.instInhabitedState");
-            let context = rt.call(ctx_init, &[]).unwrap() as O;
-            let state = rt.call(st_init, &[]).unwrap() as O;
-            let initial = state::initial(rt, &[]).unwrap();
-            let state = unsafe { let s = copy_ctor(state); dec(ctor_get(s, 0)); ctor_set(s, 0, initial.into_raw()); s };
-            let reference = unsafe { alloc_cell(REF, state, bx(0)) };
+            let ctx_init: lean_rt::typed::Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(ctx_init);
+            let context = rt.call_fn(ctx_init, ()).unwrap();
+            let reference = testing::meta_state(rt, &[]);
             let prop = elab.m.st.prop();
             let bound = elab.m.st.bvar(0);
             let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, prop, bound);
             let beta = elab.m.st.app(identity, prop);
             // `whnf` reads the Core state's environment and the Core context's limits.
-            let core_ctx = super::super::metam::testing::core_context(rt, 1000);
+            let core_ctx = testing::core_context(rt, 1000);
             let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
-            let core_state = super::super::metam::testing::core_state(rt, env);
-            for mode in 0..6 {
-                let keyed = unsafe { ctor_get(context, MCTX_CONFIG) };
-                let set = rt.host.fns.config_set_transparency;
-                let keyed = rt.call_borrowing(set, &[mode, keyed as u64]).unwrap() as O;
-                let ctx = unsafe { let c = copy_ctor(context); dec(ctor_get(c, MCTX_CONFIG)); ctor_set(c, MCTX_CONFIG, keyed); c };
-                fn fixed<const MODE: u8>(rt: &mut Rt<H<Native>>, a: &[u64]) -> R<u64> {
-                    // SAFETY: `whnf`'s arguments, borrowed for the call.
-                    let (e, m) = unsafe { (Ref::from_raw(a[0] as O).cast(), MetaRefs::of_words(&a[1..5])) };
-                    whnf_fixed_of::<Native, MODE>(rt, e, m).map(|o| o.into_raw() as u64)
-                }
-                for (name, handler) in [("Lean.Meta.whnfD", fixed::<1> as Prim<H<Native>>),
-                    ("Lean.Meta.whnfR", fixed::<2>), ("Lean.Meta.whnfI", fixed::<3>)] {
-                    let f = super::super::fun(rt, name);
-                    for term in [prop, identity, beta] {
-                        let term = expr(&mut rt.host, term).into_raw();
-                        let args = [term as u64, ctx as u64, reference as u64, core_ctx.borrow().raw() as u64, core_state.borrow().raw() as u64, 0];
-                        for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) {
-                            if p.ty.is_obj() && !p.borrow { inc(o as O); }
+            let core_state = testing::core_state(rt, env);
+            for mode in 0..6u8 {
+                let keyed = lean_rt::calls::config_set_transparency(rt, mode, context.borrow().keyed_config().to_owned()).unwrap();
+                let mut ctx = context.clone().into_mut();
+                ctx.set_keyed_config(keyed.clone());
+                let ctx = ctx.into_obj();
+                macro_rules! check {
+                    ($sig:ty, $mode:literal) => {
+                        for term in [prop, identity, beta] {
+                            let term = lean_expr(&mut rt.host, term);
+                            let expected = rt.call_ir_sig::<$sig>((term.clone(), ctx.borrow(), reference.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                            let actual = whnf_fixed_of::<Native, $mode>(rt, term.borrow(), MetaRefs::of(&ctx, &reference, &core_ctx, &core_state)).unwrap();
+                            let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("whnf threw") };
+                            assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
+                            assert_eq!(keyed.borrow().config().transparency(), mode);
+                            assert_eq!(ctx.borrow().keyed_config().addr(), keyed.borrow().addr());
+                            assert_eq!(elab.m.transparency(), Transparency::Default);
                         }
-                        let expected = rt.call_ir(f, &args).unwrap() as O;
-                        let actual = handler(rt, &args).unwrap() as O;
-                        unsafe {
-                            assert_eq!(tag(expected), 0); assert_eq!(tag(actual), 0);
-                            assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)).cast() }, unsafe { Ref::from_raw(ctor_get(actual, 0)).cast() }, false).unwrap());
-                            assert_eq!(*ctor_scalar(ctor_get(keyed, 0), 0, 9) as u64, mode);
-                            assert_eq!(ctor_get(ctx, MCTX_CONFIG), keyed);
-                        }
-                        assert_eq!(elab.m.transparency(), Transparency::Default);
-                        dec(expected); dec(actual); dec(term);
-                    }
+                    };
                 }
-                dec(ctx);
+                check!(lean_rt::overrides::MetaWhnfD, 1);
+                check!(lean_rt::overrides::MetaWhnfR, 2);
+                check!(lean_rt::overrides::MetaWhnfI, 3);
             }
-            dec(context); dec(reference);
             rt.host.sync.end_declaration();
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
@@ -4022,6 +3998,7 @@ mod expression_tests {
     fn local_queries_match_lean_for_variables_and_opaque_lets() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
+            use super::super::metam::testing;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
@@ -4036,46 +4013,36 @@ mod expression_tests {
             layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let ctx_init = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
-            let empty_ctx = rt.call(ctx_init, &[]).unwrap() as O;
-            let context = unsafe { copy_ctor(empty_ctx) };
-            dec(empty_ctx);
+            let ctx_init: lean_rt::typed::Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(ctx_init);
             let lctx = state::lean_lctx(rt, elab.m.lctx()).unwrap();
-            unsafe { dec(ctor_get(context, MCTX_LCTX)); ctor_set(context, MCTX_LCTX, lctx.clone().into_raw()); }
-            let get_type = super::super::fun(rt, "Lean.FVarId.getType");
-            let reduced = super::super::fun(rt, "Lean.FVarId.getType._redArg");
-            for f in [get_type, reduced] { rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir; rt.fns[f as usize].host = false; }
-            let options = rt.call(rt.host.fns.options_empty, &[]).unwrap() as O;
-            let core_ctx = unsafe {
-                let cold = alloc_ctor(0, 12, 0);
-                for i in 0..12 { ctor_set(cold, i, bx(0)); }
-                ctor_set(cold, 2, options);
-                let ctx = alloc_ctor(0, 3, 2);
-                ctor_set(ctx, 0, cold); ctor_set(ctx, 1, bx(0)); ctor_set(ctx, 2, bx(0));
-                *ctor_scalar(ctx, 3, 0) = 0; *ctor_scalar(ctx, 3, 1) = 0;
-                ctx
-            };
-            for e in locals {
-                let e = expr(&mut rt.host, e).into_raw();
-                let app = rt.call_borrowing(rt.host.hs.expr_ctor[5], &[e as u64, e as u64]).unwrap() as O;
-                let ExprView::Fvar(var) = unsafe { Ref::from_raw(e).cast::<lean::Expr>() }.view(rt).unwrap() else { unreachable!("the local") };
-                let id = var.fvar_id(rt).unwrap().raw();
-                let Some(decl) = local_decl(lctx.borrow().raw(), id).unwrap() else { panic!("local lookup"); };
-                assert_eq!(unsafe { ctor_get(decl, 1) }, id);
-                for (f, input, handler) in [(get_type, id, fvar_type_words::<Native> as Prim<H<Native>>)] {
-                    let args = [input as u64, context as u64, bx(0) as u64, core_ctx as u64, bx(0) as u64, 0];
-                    for (p, &o) in rt.fns[f as usize].head.as_ref().unwrap().params.iter().zip(&args) { if p.ty.is_obj() && !p.borrow { inc(o as O); } }
-                    let expected = rt.call_ir(f, &args).unwrap() as O;
-                    let actual = handler(rt, &args).unwrap() as O;
-                    unsafe {
-                        assert_eq!(tag(expected), 0);
-                        assert_eq!(tag(actual), 0);
-                        assert!(terms::eq(rt, unsafe { Ref::from_raw(ctor_get(expected, 0)).cast() }, unsafe { Ref::from_raw(ctor_get(actual, 0)).cast() }, false).unwrap());
-                    }
-                    dec(expected); dec(actual);
-                }
-                dec(app); dec(e);
+            let mut context = rt.call_fn(ctx_init, ()).unwrap().into_mut();
+            context.set_lctx(lctx.clone());
+            let context = context.into_obj();
+            // Lean's own code throughout: the getter and its reduced-arity variant it calls.
+            for name in ["Lean.FVarId.getType", "Lean.FVarId.getType._redArg"] {
+                let f = super::super::fun(rt, name);
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                rt.fns[f as usize].host = false;
             }
-            dec(core_ctx); dec(context);
+            let core_ctx = testing::core_context(rt, 0);
+            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+            let core_state = testing::core_state(rt, env);
+            let meta_state = testing::meta_state(rt, &[]);
+            for e in locals {
+                let e = lean_expr(&mut rt.host, e);
+                let ExprView::Fvar(var) = e.borrow().view(rt).unwrap() else { unreachable!("the local") };
+                let id = var.fvar_id(rt).unwrap();
+                let decl = super::super::phm::id_value(lctx.borrow().fvar_id_to_decl(), id).expect("local lookup");
+                let decl_id = match decl.view() {
+                    lean::LocalDeclView::Cdecl(d) => d.fvar_id(),
+                    lean::LocalDeclView::Ldecl(d) => d.fvar_id(),
+                };
+                assert_eq!(decl_id.addr(), id.addr());
+                let expected = rt.call_ir_sig::<lean_rt::overrides::FVarIdGetType>((id.to_owned(), context.borrow(), meta_state.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
+                let actual = fvar_type_of(rt, id, context.borrow(), core_ctx.borrow(), core_state.borrow()).unwrap();
+                let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("FVarId.getType threw") };
+                assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
+            }
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
