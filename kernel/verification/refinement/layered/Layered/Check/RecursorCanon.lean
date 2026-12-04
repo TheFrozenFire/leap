@@ -714,4 +714,44 @@ theorem tail_canon {L : LogicalWorld} {ι : IndSig} {η : Head L.ζ (.inductive 
 
 #print axioms tail_canon
 
+/-! ### The public recursor telescope in the chain's form -/
+
+theorem substN_var_id {ζ : Sigs} {ℓ n : Nat} :
+    ∀ (k : Nat) (Δ : Metalean.Ctx ζ ℓ n (n + k)), Metalean.Ctx.substN (Expr.var) k Δ = Δ
+  | 0, Δ => by
+    cases Δ with
+    | nil => rfl
+    | snoc D _ => have := D.le; simp only [Nat.add_eq, Nat.add_zero] at *; omega
+  | k + 1, .snoc D A => by
+    have ih := substN_var_id k D
+    simp only [Metalean.Ctx.substN, ih]
+    congr 1
+    rw [show (Expr.var : Subst ζ ℓ n n) = Subst.id from rfl, Subst.liftN_id, Expr.subst_id]
+
+/-- The recursor's own index telescope at the cases' end is the family's indices over the parameter variables. -/
+theorem allIndexTele_inl_eq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig} (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (s : Fin ι.nsorts) {ce : Nat} (hle : ι.nparams ≤ ce)
+    (ps : Fin ι.nparams → Expr ζ ℓ ce) (hps : ∀ p, ps p = .var ⟨p.val, by omega⟩) :
+    E.allIndexTele η ls (.inl s) ps = Metalean.Ctx.substN (fun v : Var ι.nparams => (Expr.var ⟨v.val, by omega⟩ :
+      Expr ζ ℓ ce)) (ι.nindices s) (((E.get η).block.indices s){ls}) := by
+  change ((E.get η).block.indices s){ls}.substN ps (ι.nindices s) = _
+  congr 1
+  funext p
+  exact hps p
+
+theorem indexTele_var_eq {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {ι : IndSig} (η : Head ζ (.inductive ι))
+    (ls : Fin ι.nlevels → Level ℓ) (s : Fin ι.nsorts) :
+    (E.get η).block.indexTele ls s Expr.var = ((E.get η).block.indices s){ls} :=
+  substN_var_id _ _
+
+/-- The public recursor body is `bodyC`. -/
+theorem recrBody_eq_bodyC {ζ : Sigs} {ℓ : Nat} {ι : IndSig} (s : Fin ι.nsorts) :
+    (ι.recrBody (.inl s) : Expr ζ ℓ (ι.recrEnd (.inl s))) = bodyC s ι.casesEnd (by
+      simp only [IndSig.casesEnd, IndSig.motivesEnd]; omega) := by
+  unfold IndSig.recrBody bodyC Inductive.motiveResult
+  simp only [IndSig.RecrBinder.resolve]
+  congr 2
+
+#print axioms recrBody_eq_bodyC
+
 end Layered.Check
