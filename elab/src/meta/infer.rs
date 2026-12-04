@@ -196,6 +196,7 @@ impl Meta {
             let mut xs: Vec<Expr> = Vec::new();
             let mut body = e;
             while let E::Pi(x, bi, d, b) = self.st.get(body) {
+                crate::units::unit(crate::units::Path::Infer);
                 let d = self.st.instantiate_rev(d, &xs);
                 let l = self.get_level(d)?;
                 lvls.push(l);
@@ -226,6 +227,7 @@ impl Meta {
             loop {
                 match self.st.get(body) {
                     E::Lam(x, bi, d, b) => {
+                        crate::units::unit(crate::units::Path::Infer);
                         let d = self.st.instantiate_rev(d, &xs);
                         let h = self.push_local_raw(x, d, None, bi);
                         ids.push(self.fvar_id(h));

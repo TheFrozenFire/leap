@@ -34,6 +34,8 @@ pub mod layers;
 pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
+#[cfg(test)]
+mod unit_tests;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};

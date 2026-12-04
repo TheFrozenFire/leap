@@ -1339,6 +1339,7 @@ impl Meta {
         // is charged again on a hit here.
         let recomputed = self.st.ex.has_fvar(e) || self.st.has_mvar(e);
         if use_cache {
+            crate::units::unit(crate::units::Path::Whnf);
             let cached = match diagnostic {
                 Some(key) => self.caches.diagnostic_whnf.get(&key),
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
