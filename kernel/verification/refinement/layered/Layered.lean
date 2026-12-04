@@ -111,6 +111,7 @@ import Layered.Nbe.Sound.NatOpEquations
 import Layered.Nbe.Sound.WorldAgreesWitness
 import Layered.Terms.Import
 import ReleaseAudit.Claims
+import ReleaseAudit.Coverage
 
 /-!
 # Layered Verification Root Target
