@@ -20,10 +20,11 @@
 #
 # Beside the tarball, OUT gets the record of the binaries' build: cargo-build.log, cargo's verbose output (its command and
 # every crate's rustc invocation, the environment cargo sets for each), and build.json: the cargo command, the Rust
-# toolchain (`rustc -vV`, `cargo -V`), the target and profile, the build settings the environment sets (named ones: the
-# toolchain, a `RUSTC_WRAPPER` cargo runs every rustc invocation under, codegen flags, profile and target overrides, the
-# C toolchain; no other variable, which may hold credentials), and each binary's SHA-256, GNU build-id and rustc
-# version. The build starts from no `target/measure`, so that the log has every crate's invocation.
+# toolchain (`rustc -vV`, `cargo -V`, its installed rustup components), the target and profile, the build settings the
+# environment sets (named ones: the toolchain, a `RUSTC_WRAPPER` cargo runs every rustc invocation under, codegen flags,
+# profile and target overrides, the C toolchain; no other variable, which may hold credentials), and each binary's
+# SHA-256, GNU build-id and rustc version. The build starts from no `target/measure`, so that the log has every crate's
+# invocation.
 #
 # Needs SRC's Rust toolchain with the llvm-tools component and elan's stock toolchain of the version, on a Linux x86_64
 # machine.
@@ -128,13 +129,17 @@ Path(out).write_text(json.dumps({
 META
 
 # The build's record: the binaries as the tarball has them, and what made them.
-(cd "$repo/elab" && rustc -vV > "$stage/rustc-vV" && cargo -V > "$stage/cargo-V")
+(cd "$repo/elab" && rustc -vV > "$stage/rustc-vV" && cargo -V > "$stage/cargo-V" &&
+  rustup component list --installed > "$stage/rustup-components")
 env "${build_env[@]}" python3 - "$stage/build.json" "$repo/elab" "$root/bin" "$stage" "${cargo_args[@]}" <<'RECORD'
 import hashlib, json, os, re, subprocess, sys, tomllib
 from pathlib import Path
 out, elab, bin_, stage, *cargo_args = sys.argv[1:]
 rustc = dict(l.split(': ', 1) for l in Path(stage, 'rustc-vV').read_text().splitlines()[1:] if ': ' in l)
 rustc['version'] = Path(stage, 'rustc-vV').read_text().splitlines()[0]
+# The toolchain's installed components: one present or not changes what the build embeds (rust-src, the paths of the
+# standard library's sources in debug info).
+rustc['components'] = Path(stage, 'rustup-components').read_text().split()
 profiles = tomllib.loads(Path(elab, 'Cargo.toml').read_text())['profile']
 # `measure` and what it inherits from Cargo.toml (`release`; cargo's own defaults beneath are the toolchain's).
 profile = {'measure': profiles['measure'], 'release': profiles.get('release', {})}
