@@ -5,7 +5,7 @@
 use super::eval::V;
 use super::lex::{Kind, LexError, Lexer, Tok};
 use super::stx::{Info, Stx};
-use super::tokens::TokenTable;
+use super::tokens::{TokenStr, TokenTable};
 use crate::name::{Name, Names, Part};
 use crate::shared::Shared;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -208,8 +208,8 @@ pub enum Arg<'s> {
 pub enum First {
     Epsilon,
     Unknown,
-    Tokens(Vec<Rc<str>>),
-    Opt(Vec<Rc<str>>),
+    Tokens(Vec<TokenStr>),
+    Opt(Vec<TokenStr>),
 }
 
 impl First {
@@ -250,12 +250,12 @@ fn cat<T>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PInfo {
     pub first: First,
-    pub tokens: Vec<Rc<str>>,
+    pub tokens: Vec<TokenStr>,
     pub kinds: Vec<Name>,
 }
 
 impl PInfo {
-    pub fn new(first: First, tokens: Vec<Rc<str>>) -> PInfo {
+    pub fn new(first: First, tokens: Vec<TokenStr>) -> PInfo {
         PInfo { first, tokens, kinds: Vec::new() }
     }
     fn eps() -> PInfo {
@@ -625,13 +625,15 @@ impl Graph {
             P::Error(_) | P::CheckPrec(_) | P::CheckLhsPrec(_) | P::SetLhsPrec(_) | P::CheckWsBefore(_) | P::CheckNoWsBefore(_) | P::CheckLinebreakBefore(_) | P::CheckColGe(_) | P::Skip => PInfo::eps(),
             // `nodeInfo hygieneInfoKind epsilonInfo`.
             P::HygieneInfoNoAntiquot(k) => PInfo::eps().node(k),
-            P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![s.clone()]), vec![s]),
+            P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![TokenStr::new(&s)]), vec![TokenStr::new(&s)]),
             P::NonReservedSymbolNoAntiquot(s, include_ident) => {
+                let s = TokenStr::new(&s);
                 PInfo::new(First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), Vec::new())
             }
             P::UnicodeSymbolNoAntiquot(pair) => {
                 let (s, a) = *pair;
-                PInfo::new(First::Tokens(vec![s.clone(), a.clone()]), vec![s, a])
+                let (s, a) = (TokenStr::new(&s), TokenStr::new(&a));
+                PInfo::new(First::Tokens(vec![s, a]), vec![s, a])
             }
             P::Lit(lit) => PInfo::atomic(&lit.key),
             P::HexnumNoAntiquot => PInfo::atomic("hexnum"),
@@ -715,7 +717,7 @@ mod info_cache {
             let unread = graph.add(P::Alias(wrapped));
             let info = graph.info(node);
             assert!(Rc::ptr_eq(&info, &graph.info(wrapped)));
-            assert_eq!(info.tokens.as_slice(), &[Rc::<str>::from("token")]);
+            assert_eq!(info.tokens.as_slice(), &[TokenStr::new("token")]);
             assert_eq!(info.kinds, vec![Name(7)]);
             let inner = graph.info(token);
             assert!(!Rc::ptr_eq(&inner, &info));
@@ -747,7 +749,7 @@ mod info_cache {
             graph.symbol_insert(lane_tok, Written { sym: "lane".into(), ascii: None, preserve: false });
             assert_eq!(graph.nodes.len(), base_nodes_len);
             assert_eq!(graph.infos.len(), base_infos_len);
-            assert_eq!(graph.info(lane_tok).tokens.as_slice(), &[Rc::<str>::from("lane")]);
+            assert_eq!(graph.info(lane_tok).tokens.as_slice(), &[TokenStr::new("lane")]);
             assert_eq!(graph.symbol_get(base_tok).unwrap().sym.as_ref(), "base");
             assert_eq!(graph.symbol_get(lane_tok).unwrap().sym.as_ref(), "lane");
 
@@ -755,7 +757,7 @@ mod info_cache {
             assert_eq!(graph.unsupported_decl_holes(Name(42)), vec![base_hole]);
             graph.set(base_hole, P::Alias(lane_tok));
             assert!(graph.unsupported_decl_holes(Name(42)).is_empty());
-            assert_eq!(graph.info(base_hole).tokens.as_slice(), &[Rc::<str>::from("lane")]);
+            assert_eq!(graph.info(base_hole).tokens.as_slice(), &[TokenStr::new("lane")]);
             assert!(matches!(graph.nodes[base_hole as usize], P::Unsupported(Name(42))));
             assert_eq!(graph.symbols.len(), 1);
             assert_eq!(graph.decl_nodes.len(), 1);
@@ -776,9 +778,9 @@ pub enum Behavior {
 #[derive(Clone, Default)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tables {
-    pub leading_table: im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>,
+    pub leading_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
     pub leading_parsers: Vec<(Pid, u32)>,
-    pub trailing_table: im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>,
+    pub trailing_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
 }
 
@@ -811,7 +813,7 @@ pub struct Scope {
 #[derive(Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Scoped {
-    Token(Rc<str>),
+    Token(TokenStr),
     Kind(Name),
     Category(Name, Shared<Category>),
     Parser { cat: Name, decl: Name, leading: bool, p: Pid, prio: u32, first: First },
@@ -858,7 +860,7 @@ impl Category {
         let (table, list) = if leading { (&mut t.leading_table, &mut t.leading_parsers) } else { (&mut t.trailing_table, &mut t.trailing_parsers) };
         match first {
             First::Tokens(tks) | First::Opt(tks) => {
-                let mut seen: Vec<&Rc<str>> = Vec::new();
+                let mut seen: Vec<&TokenStr> = Vec::new();
                 for tk in tks {
                     if !seen.contains(&tk) {
                         seen.push(tk);
@@ -2140,7 +2142,7 @@ impl<'a> Engine<'a> {
     }
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
-    fn indexed(&mut self, map: &im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
+    fn indexed(&mut self, map: &im::HashMap<TokenStr, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
         let tk = if s.tk_cache.start == s.pos {
             s.tk_cache.token.clone()
         } else {

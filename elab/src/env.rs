@@ -1010,6 +1010,9 @@ impl Env {
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
     pub fn layer_for_lane(&mut self) {
+        for m in &self.mapped {
+            if let Some(memo) = m.memo.borrow_mut().as_mut() { memo.freeze_for_lane(); }
+        }
         self.lane_decoded = Some(LaneSlotCache::new());
         self.lane_wf = Some(LaneCache::new());
         self.lane_structural = Some(LaneCache::new());
@@ -2408,6 +2411,12 @@ mod structural_source_tests {
         assert_eq!(env2.len(), 2);
         assert_eq!(env2.lparam_count(a_name), Some(1));
         assert_eq!(env2.lparam_count(thm_name), Some(0));
+        // `Meta::contains` checks constant presence without decoding lazy `Section::Constants` payloads.
+        let m2 = crate::meta::Meta::new(st2, env2, crate::info::Info::default());
+        assert!(m2.contains(a_name));
+        assert!(m2.env.imported.get_if_decoded(0).is_none(), "Meta::contains must not decode lazy constants");
+        assert!(!m2.contains(wf_name));
+        let (st2, env2) = (m2.st, m2.env);
         // Theorem decodes without materializing its proof; `thm_value` materializes it on demand.
         let c_thm = env2.get(&st2, thm_name).unwrap();
         assert!(c_thm.value_if_ready().is_none(), "lazy theorem proof must stay unmaterialized until read");
