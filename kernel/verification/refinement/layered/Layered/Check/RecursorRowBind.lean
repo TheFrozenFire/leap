@@ -646,4 +646,53 @@ theorem hndAll_of_pairwise (Pv Miv : List (U32 × RawTerm))
 
 #print axioms hndAll_of_pairwise
 
+/-- The minor premise locals are the last locals each minor premise opens. -/
+theorem miv_sublist_opens {N : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {gs : Option inductive.Gadgets} {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32}
+    {pqs mqs : List (U32 × RawTerm)} :
+    ∀ {ms : List U32} {Miv : List (U32 × RawTerm)} {cas : List CtorArgsT}
+      {opens : List (List (U32 × RawTerm))} {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))},
+      List.Forall₂ (VarOK N locals) ms Miv →
+      List.Forall₂ (fun cr x => MinorCert N locals gs n0 np inds levels pqs mqs cr x.1 x.2.1 x.2.2) crs
+        (ms.zip (cas.zip opens)) →
+      (ms.zip (cas.zip opens)).length = ms.length →
+      Miv.Sublist opens.flatten
+  | [], [], _, _, _, .nil, _, _ => List.nil_sublist _
+  | m :: ms, z :: Miv, cas, opens, crs, .cons hz hrest, hmc, hlen => by
+    cases cas with
+    | nil => simp at hlen
+    | cons c cas =>
+      cases opens with
+      | nil => simp at hlen
+      | cons o opens =>
+        simp only [List.zip_cons_cons] at hmc
+        cases hmc with
+        | cons hcr hmc' =>
+          obtain ⟨_, fqs, _, w, zq, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hvar, -, -, -, -, -, -, hop⟩ := hcr
+          have hzq : z = zq := VarOK.functional hz (by simpa using hvar)
+          simp only [List.flatten_cons]
+          refine List.Sublist.append (l₁ := [z]) ?_ (miv_sublist_opens hrest hmc' (by simpa using hlen))
+          have hop' : o = minorOpened fqs w zq := hop
+          rw [hop', hzq]
+          simp [minorOpened]
+
+#print axioms miv_sublist_opens
+
+/-- The recursor declarations' certificates a block's recursor rows are read from: the parameter walk of the first
+former, each family's motive certificate and its `InfoIn` locals, the order of all the opened locals, the minor premise
+locals among them, and the gadgets' invariant. -/
+def RecDeclCerts (rows : U32 → Option env.Decl) (ck8 : check.Checker) (Δ : Ctx) (inds : List inductive.Ind)
+    (i0 : inductive.Ind) (levels : Slice U32) (elim : U32) (Pv Miv : List (U32 × RawTerm))
+    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) : Prop :=
+  ∃ (T : LocalTable) (infos : List inductive.Info) (e0 : U32) (params : List U32)
+    (opens : List (List (U32 × RawTerm))),
+    PiPeel (engineWorld ck8.en) T Δ (arenaCell ck8.en.t.scope.nodes) ck8.gadgets i0.d.ty Pv e0 ∧
+    List.Forall₂ (VarOK ck8.en.t.scope.nodes ck8.en.locals) params Pv ∧
+    List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck8.en) T Δ ck8.en ck8.gadgets n Pv levels elim i info)
+      inds infos ∧
+    List.Forall₂ (InfoIn ck8.en.t.scope.nodes ck8.en.locals) infos Is ∧
+    (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
+      (fun a b => a.1.val < b.1.val) ∧
+    Miv.Sublist opens.flatten ∧ GadgetsInv ck8.en.t rows ck8.gadgets
+
 end Layered.Check
