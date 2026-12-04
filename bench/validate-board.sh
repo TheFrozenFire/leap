@@ -6,7 +6,7 @@
 # in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check, interp or fixture item followed by
 # its report, indented; an rc-check, rc-check-interp or heap-check report is new unless the previous run reported on that
 # project too, a fixture test that fails is new when the previous run did not run it, and one this revision no longer has
-# is gone, not lost) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
+# is gone, not lost; a test bench/fixtures-known.txt records as a known failure is named, not counted) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions), each verification part's corpus.jsonl
 # (the lines the gate's indices name, which passes.py reads again later) and each project's file-build
@@ -140,11 +140,25 @@ if runs:
             note = f' against the median of its last {MEMORY_HISTORY} runs' + note
         if regression(change):
             performance[change.item] = change.report() + note
-    failing = (before - items) | performance.keys()
+    # Fixture tests recorded as known failures (bench/fixtures-known.txt: a test, its owner, why) are not newly failing
+    # while they fail: the board names them with their owners, and a known one that passes again, so its line goes.
+    known = {}
+    for line in (Path(repo) / 'bench' / 'fixtures-known.txt').read_text().splitlines():
+        if line.strip() and not line.startswith('#'):
+            test, owner, *why = line.split(maxsplit=2)
+            known[f'fixture {test}'] = f'{owner}{": " + why[0] if why else ""}'
+    results = {f'fixture {json.loads(l)["test"]}': json.loads(l)['pass']
+               for l in (out / 'fixtures' / 'results.jsonl').read_text().splitlines()} \
+        if 'fixtures' not in missing and (out / 'fixtures' / 'results.jsonl').exists() else {}
+    failing = ((before - items) | performance.keys()) - known.keys()
     (out / 'newly-failing.txt').write_text(''.join(
         f'{p}\n    {performance[p]}\n' if p in performance else f'{p}\n{report(p)}' for p in sorted(failing)
     ))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
+    for item, who in sorted(known.items()):
+        if item in results:
+            print(f'  known failing, {who}: {item}' if not results[item] else
+                  f'  known failure passes now (remove it from bench/fixtures-known.txt): {item}')
     # A newly failing item can be the shared data's when the two runs read different generations of it
     # (OUT/generation-changed.txt; the bisection checks it at both revisions).
     def generation(p):
