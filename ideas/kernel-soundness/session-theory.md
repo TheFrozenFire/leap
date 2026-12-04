@@ -342,7 +342,7 @@ These are existing proofs whose statements mention only Metalean objects, tables
 | `rowReads_new_axiom`, `_new_opaque`, `_new_def`, `_new_quot` | IB:9070, 9105, 9141, 9198 | the new row of an arm |
 | `roleCoord_entryIndex_lt`, `roleCoord_entryIndex_map`, `roleCoord_map_step_inj`, `head_position_lt` | FR:534-556 | `coordInj`, `seedPriv` of an extended world |
 | `propProjStable_punit`, `propProjStable_snoc_nonInd` | FR:434, 455 with `envMap_step` FR:448 | `CutSem.propProj` at the seed and across non-inductive steps |
-| `litC_map`, `litN_map` and `reserved_lift` | the proofs inside `reservedBuiltins_lift_step`, IB:8553-8639 | `CutSem.reserved` across a step |
+| `litC_map`, `litN_map`, `denoteCoord_map` and `reserved_lift` | `litC_map_env`, `litN_map_env`, `denoteCoord_map_env` (IB, before :8205) and the first branch of each case of `reservedBuiltins_lift_step`, IB:8553-8635 | `CutSem.reserved` across a step |
 | `TDiagram.Le` lemmas, `RealizesT.mono`, `CatOK` and `LedgerT` monotonicity | `src/LeapRefinement/Session/Diagram.lean:20-110` | old cuts in the extended diagram |
 
 `reserved_lift` is stated on tables: `TableExt B₀ B₁ ext → Reserved W₀ B₀ → (new head is not bound to a reserved spelling) → Reserved W₁ B₁`; its proof is the `.inl` branch of each case of `reservedBuiltins_lift_step` (the literal maps along `ext` by `litC_map`, typing by `Defeq.map`).
