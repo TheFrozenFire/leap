@@ -123,26 +123,72 @@ All of these are then weakened to the full ordinary telescope where the position
 
 ## 6. The evidence
 
-Syntactic data, independent of any world: the ordered universe parameters; the counts of the block; the discovery run and its registry; for each expanded constructor field the positive walk on cells with its exposures; the equality of each installed recursor type and rule right-hand side with the output of the generator on the views. Then, for every coupled `W₀`:
-- in the predecessor, typed readings of the shared parameter domains and of each former's type, with the conversion of each former's type to its telescope ending in the common sort, and the conversions between parameter domains of different members;
-- in the public family-axiom world, a typed reading of each original constructor's type and of each saved occurrence;
-- in the expanded family-axiom world, a typed reading of each expanded constructor's type, the typing of each field domain at the run's context with its sort and the bound `L ≡ 0 ∨ b ≤ L`, and the typed conversions of the walk's exposures at each field.
+The evidence is syntactic data over the interface's views, and typed items stated for every coupled `W₀` in the three worlds of section 2. Names of the syntactic data (`Member p r`, `BlockRaw H`, `OpenBinder H`, `FieldWalk`, `FieldExit`, `DiscoverAuxEntry`, `AuxSpecKey`, `GeneratedPackage`, `GenerateViews`) are the inductive interface's. `p` is the number of primary families, `r` the registry, `k := p + r.length`, `X₀ := axEnv E₀ As` the public and `X := axEnv E₀ (Fin.append As Bs)` the expanded world, both with written axiom types.
 
-The Lean structure for this, over the interface's views, is the next section to be written; it follows the interface's indexing by family, constructor and written field.
+### 6.1 Formers (predecessor)
 
-## 7. What exists and what the plan adds
+- The common universe parameters, and typed readings `As s : .sort (uA s)` of each written former type in `E₀[.nil]`.
+- The common parameter telescope `params` with `TeleWF E₀ _ .nil params`, per former its index telescope `indices s` with `TeleWF E₀ _ params (indices s)`, the common level `level`, and `E₀[.nil] ⊢ As s ≡ (params ++ indices s).pi (.sort level) : .sort (uA s)`. These are the checks of the former phase with the WHNF steps that found the binders, as conversions.
 
-The layered library already holds the consumer and most of the substitution machinery; their statements are pure Metalean and move into the theory library.
-- `inductiveBlockWF_of_famAx` (`layered/Layered/Check/InductiveSoundness.lean:748-942`) proves `InductiveBlockWF E₀ I` for ordinary and nested blocks from: the predecessor facts `hp`, `hi`, `hauxIdx`, `hauxIdxEq`, `hlevelEq`, `hord`, `hrecTele`, `htgt`, `hauxRel`; the primary family-axiom facts `hauxParams`; and the extended family-axiom facts `hrecIdx`, `hauxIhTele`, `hauxIhIdx`, `hauxIhConv`, each given as a judgment in the family-axiom environment together with an equality or family-only conversion of its image to the positional component. This theorem is the target of the plan: sections 3 to 5 produce its hypotheses.
-- `FamMap`, `FamTarget`, `substFamAxM`, `substFamAxCtxM` and their commutation lemmas with renaming, application, substitution and level instantiation (`layered/Layered/Check/FamAxBridge.lean:243-320, 360-720`) are the instantiation of family axioms by typed terms, for targets in `E₀.snoc (.inductive I)` at the family-only rule set, with `famMapPrimary` and `famMapExtended` as the two instances. The metatheorem of section 3 is their generalization to arbitrary axiom types, target environment and rule set, so that the congruence of axiom types and the collapse into the predecessor are instances of the same development.
-- `stage1_strengthen_infer_sort_sound` and its companions (InductiveSoundness.lean:488-700) strengthen an engine certificate of a term that is clean as written to the predecessor world and a smaller local table. The plan does not use them: a constituent that is clean only after head exposure was never inferred by the engine, the collapse is needed for it, and the collapse then covers the written-clean case as well, without the premises those lemmas carry about known slots and local tables.
+### 6.2 Public constructors and occurrences (public family-axiom world)
 
-What the plan adds to these: the generalized instantiation; the collapse instance with `PUnit`; the reading lemma of section 4; the per-index derivation of section 5; the construction of `ι`, `I` and the decoration from the interface's syntactic data; both signed correspondences; and the successor world with its catalogue, ledger and coupling.
+- For each original constructor a typed reading `Cty s c` of its written type in `X₀[.nil]`.
+- For each registry entry `a` and each parameter `q` of its container: a typed reading `d a q` of the abstracted parameter tree at `params↑`, with `X₀[params↑] ⊢ d a q : τ a q`, and the conversion in the same context of `τ a q` to the container's parameter type at the entry's levels and the earlier `d a _`. This is the full inference of the saved occurrence (`check_occurrences`, `kernel/src/inductive.rs:2345-2365`), split by 5.1.
+
+### 6.3 Auxiliary formers (predecessor)
+
+For each registry entry `a` with container block `J` at head `η a`, sort `s' a`, levels `us a`: the telescope `auxIndices a` is defined, not given, as the container's index telescope at `us a` and at the parameters `d a _`, when those are family-free, and in general through the collapse; the evidence item is the equality of the container's result level at `us a` with `level` (`check_container_levels`, :2600-2627, giving `hlevelEq` since levels are a quotient). The reading `Bs a` of the auxiliary former's cells is identified with the specialization of the container former's reading by the specialization lemma of section 7.2, and its conversion to `(params ++ auxIndices a).pi (.sort level)` follows from the container row's `CutSem.rows` conversion, mapped and instantiated. **Open in this draft:** `auxIndices a` must be a predecessor telescope (`inductiveBlockWF_of_famAx` takes it over `ζ₀`), while the container's index telescope at parameters that mention the block's families is not family-free as written. Whether the collapse of that telescope is the right `auxIndices a`, with `hauxIdxEq` proved by the family-only β-steps, is to be settled with the interface before this subsection is final.
+
+### 6.4 Expanded constructors (expanded family-axiom world)
+
+For each expanded member and constructor, with `Φ` its opened field telescope:
+- a typed reading of the expanded constructor type in `X[.nil]`, and its conversion to `(params↑ ++ Φ).pi (F j P is)`;
+- per field `g`: `X[params↑ ++ Φ[0:g]] ⊢ Φ g : .sort (u g)` and the bound `level = 0 ∨ u g ≤ level` (:1327-1328);
+- per field `g` its `FieldWalk` with `FieldExit`, and the typed items of 5.2: the conversion of `Φ g` to the clean presentation or to `(Δ g).pi (F (t g) P (κ g))`, at `.sort (u g)`, and `TeleWF X _ (params↑ ++ Φ[0:g]) (Δ g)` on a recursive exit;
+- the return application `F j P is` typed at `.sort level` in `X[params↑ ++ Φ]`;
+- for a primary member, the comparison with the public constructor: the raw replacement relation of the signed discovery between the original and the expanded constructor trees, which is syntactic data.
+
+### 6.5 Elimination and generation
+
+The elimination choice with its per-field disjunction (fixed target index or propositional field) on the raw trees of the single constructor in the singleton case; and the equality of each installed recursor type and rule right-hand side with the output of `GenerateViews`, which is syntactic data.
+
+## 7. Construction of the block and the hypotheses of the target theorem
+
+The target is `inductiveBlockWF_of_famAx` (`layered/Layered/Check/InductiveSoundness.lean:748-942`), a pure Metalean theorem moved into the theory library together with `FamMap`, `FamTarget`, `famTargetPrimary`, `famTargetExtended` and their lemmas (LF). It proves `InductiveBlockWF E₀ I` for ordinary and nested blocks. Engine-level strengthening (`stage1_strengthen_infer_sort_sound` and companions, InductiveSoundness.lean:488-700) is not used: a constituent that is clean only after head exposure was never inferred by the engine, the collapse is needed for it, and the collapse then covers the written-clean case as well.
+
+### 7.1 The block
+
+`ι` is read off the syntactic data: universe count, parameter count, `p` sorts with their index counts, per constructor the numbers of ordinary and recursive exits with each recursive exit's argument count and target, and `r.length` nested sorts with the container's counts. The ordinary and recursive positions of a constructor are the stable partition of its written fields by exit; `decor.ctorPerm` is that partition and `decor.srcFields` the written telescope read in the stage world.
+
+`I.params := params`, `I.indices := indices`, `I.level := level` (6.1). For a primary constructor: `ordinary f := ⟨(O f)°, u f⟩`, `recursive g := ⟨(Δ g)°, fun i => ((κ g i)°).map (.step .refl), _⟩`, `targetIndices i := (is i)°`, all from 5.2; the `NoSelfCtorRecr` side conditions hold because these expressions are images of predecessor expressions. For an auxiliary sort: `head := η a`, `sort := s' a`, `levels := us a`, and `params q := primMap (d a q)`, where `primMap` is the primary stage map of instance 3 written without reference to `I`:
+
+```lean
+def primTerm (params) (indices) (s : Fin p) (ls : Fin ℓ₀ → Level ℓ) : Expr (ζ₀.snoc (.inductive ι)) ℓ 0 :=
+  (((params ++ indices s){ls}).map (.step .refl)).lam
+    (.ind .here s ls (fun q => .var ⟨q.val, _⟩) (fun i => .var ⟨ι.nparams + i.val, _⟩))
+theorem famIndTerm_eq_primTerm : famIndTerm E₀ I s ls = primTerm I.params I.indices s ls
+```
+
+The second is by unfolding `indHeadSpec` (`Metalean/Checker/Value/PartialHead.lean:707-714`), whose telescope is `I.argTele s`. This breaks the apparent circle: `substFamAx E₀ I` depends on `I` only through `I.params` and `I.indices`, which are fixed before the auxiliary parameters are defined. The auxiliary constructors' `ihTele` and `ihIndices` are the images under the extended stage map of the argument telescopes and indices of the recursive exits of the expanded auxiliary constructor, placed in the container's positional field order.
+
+### 7.2 The hypotheses
+
+| Hypothesis | From |
+| --- | --- |
+| `hp`, `hi` | 6.1 |
+| `hord`, `hrecTele`, `htgt` | the three consequences of 5.2; `FieldWF` at `u f` |
+| `hrecIdx` | 5.2 with both equality disjuncts: `idxFam := ((κ g i)°).map (famAxPrefix ζ₀ ℓ₀ k)`, `tyFam` the mapped index type; `substFamAxM_of_prefix` (LF:655) gives the two equalities and `DefeqR.map` along the prefix of `X` gives the judgment. The indices are family-free, so nothing of the family world is used |
+| `hlevelEq`, `hauxRel` | 6.3; `hauxRel` is `l ≤ imax l l` after rewriting by `hlevelEq` |
+| `hauxIdx`, `hauxIdxEq` | 6.3, open as stated there |
+| `hauxParams` | 6.2 after instance 1, with the first equality disjunct by the definition of `params q` and the second disjunct from the conversion of 6.2 through `famAx_to_typeEqNoRec` (LF:2340) |
+| `hauxIhTele`, `hauxIhIdx`, `hauxIhConv` | 6.4 for the auxiliary member after instance 1, with `Γ_fam` the expanded constructor's fields in the container's positional order. The `CtxEquivNoRec` with `allFieldTele .here … (.inr a) c` needs: the specialization lemma (the cells of an auxiliary constructor are the container constructor's stored type at `us a` and `d a _`, `add_auxiliary_ctor`, read as the instantiation of the container constructor's reading); the container row's `CutSem.rows` conversion of its stored type to its positional telescope under its decoration; and the replacement relation of 6.4. **Not yet written out.** |
+
+Elimination: `I.RecAllowed` is proved by the case split of `recAllowed_of_generate_phase3` (`layered/Layered/Check/InductiveEndToEnd.lean:587-630`) restated over the evidence of 6.5. A block with more than one expanded member, in particular every nested block, has `Level.one ≤ I.level` whenever large elimination was chosen. In the singleton one-constructor case each ordinary field is propositional, giving level `.zero` (levels are a quotient, `Metalean/Level/Quot/Basic.lean:47`), or is literally a target index, giving `(targetIndices i).isVar` because `targetIndices` is the reading of the raw index tree and a raw field local reads as its variable; a recursive field cannot be a target index (`independent` on the returned indices, `kernel/src/inductive.rs:1358-1367`), so it is propositional, and since its type is `(Δ).pi (F P κ)` at level `imax … level`, uniqueness of sorts in the well-formed `X` (`Metalean/Metatheory/Unique.lean`) gives `level = .zero`.
 
 ## 8. Still to be written
 
-- The exact statement of the instantiation metatheorem and the rule-by-rule stability check.
-- The construction of `ι`, `I` and the decoration from the evidence, including the field permutation and the auxiliary sorts from the registry.
-- Each hypothesis of `inductiveBlockWF_of_famAx` from sections 3 to 5, with `hauxRel` and the case of a common level that can be zero.
-- `SubmittedIndCorresp` (with `FamilyStageTable`, `AuxDiscoverySpec`, `TypedFieldExchange`) and `GeneratedRecCorresp`.
+- Section 4 against the exact projection clause of the session interface's typed reading.
+- 6.3 and the three auxiliary hypotheses of 7.2: the specialization lemma, the container row's conversion, the positional order of an auxiliary constructor's fields, and the choice of `auxIndices`.
+- `SubmittedIndCorresp` (with `FamilyStageTable`, `AuxDiscoverySpec`, `TypedFieldExchange`) and `GeneratedRecCorresp`, from 6.2, 6.4 and 6.5 through instance 3.
 - The successor world with a decorated head (after `extendBindingSnocInd`, FR:758), `CatOK`, `LedgerT`, and `CutSem` at the new cut: the new rows' readings, constructor kinds, the `Reserved` clauses when the block is `Nat`, `Bool` or `Eq`, and `propProj` across an inductive step.
+- The evidence of section 6 as one Lean structure over the interface's views.
