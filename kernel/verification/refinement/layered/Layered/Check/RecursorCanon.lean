@@ -376,4 +376,58 @@ theorem familyMotive_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀
 
 #print axioms familyMotive_read
 
+theorem ofTypes_recast {ζ : Sigs} {ℓ n n' K : Nat} (hn : n = n') (Bs : Fin K → Expr ζ ℓ n) :
+    Metalean.Ctx.ofTypes (fun t => exprRecast rfl hn (Bs t)) = teleRecast hn (by omega) (Metalean.Ctx.ofTypes Bs) := by
+  subst hn; rfl
+
+theorem ctxRecast_ctxRecast {ζ : Sigs} {ℓ n n' n'' : Nat} (h : n = n') (h' : n' = n'') (Γ : Metalean.Ctx ζ ℓ 0 n) :
+    ctxRecast rfl h' (ctxRecast rfl h Γ) = ctxRecast rfl (h.trans h') Γ := by
+  subst h h'; rfl
+
+/-- **A stacked group against `Ctx.ofTypes`.** Binders read one by one over a base `Γ1` (convertible to `Pc`),
+each convertible there to its public type `Bs t`, read stacked on the base, entrywise convertible to the
+telescope of the public types. -/
+theorem stackedGroup_canon {L : LogicalWorld} {c1 : List U32} {Γ1 : Metalean.Ctx L.ζ L.ps.length 0 (0 + c1.length)}
+    {np K : Nat} (hn : np = 0 + c1.length) {Pc : Metalean.Ctx L.ζ L.ps.length 0 np}
+    (hΓP : CtxEquiv L.E Γ1 (ctxRecast rfl hn Pc)) (hΓ1 : L.E[Γ1] ⊢ ok) (Bs : Fin K → Expr L.ζ L.ps.length np)
+    (hcanon : L.E[Pc ++ Metalean.Ctx.ofTypes Bs] ⊢ ok) (Ms : List (U32 × RawTerm)) (hK : Ms.length = K)
+    (hread : ∀ t : Fin K, ∃ (ty : U32) (A : Expr L.ζ L.ps.length (0 + c1.length)),
+      RawTermDenotes L.nodes ty (Ms[t.val]'(by omega)).2 ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ1)
+        (extendFreeStack (k := 0) (fun _ => none) c1) ty A ∧
+      ExprProjTeleOK L.E L.B L.nodes ty A ∧ (Ms[t.val]'(by omega)).2.maxBound = 0 ∧
+      L.E[Γ1] ⊢ A ≡ exprRecast rfl hn (Bs t) typ)
+    (hnd : (Ms.map (·.1)).Nodup) (hdisj : ∀ x ∈ Ms.map (·.1), x ∉ c1) :
+    ∃ (c2 : List U32) (Δ : Metalean.Ctx L.ζ L.ps.length (0 + c1.length) (0 + c2.length))
+      (hm : np + K = 0 + c2.length),
+      c2 = (Ms.map (·.1)).reverse ++ c1 ∧
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none) c1 (varTele Γ1) Ms c2
+        Δ (varTele (Γ1 ++ Δ)) ∧
+      L.E[Γ1 ++ Δ] ⊢ ok ∧ CtxEquiv L.E (Γ1 ++ Δ) (ctxRecast rfl hm (Pc ++ Metalean.Ctx.ofTypes Bs)) := by
+  choose tyf Af hR hD hP hmb hTE using hread
+  have hfor : List.Forall₂ (fun q A => ∃ ty, RawTermDenotes L.nodes ty q.2 ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ1)
+        (extendFreeStack (k := 0) (fun _ => none) c1) ty A ∧
+      ExprProjTeleOK L.E L.B L.nodes ty A ∧ q.2.maxBound = 0 ∧ L.E[Γ1] ⊢ A typ) Ms (List.ofFn Af) := by
+    rw [List.forall₂_iff_get]
+    refine ⟨by simp [hK], fun i h1 h2 => ?_⟩
+    simp only [List.get_eq_getElem, List.getElem_ofFn]
+    have hi : i < K := by omega
+    exact ⟨tyf ⟨i, hi⟩, hR ⟨i, hi⟩, hD ⟨i, hi⟩, hP ⟨i, hi⟩, hmb ⟨i, hi⟩, (hTE ⟨i, hi⟩).left⟩
+  obtain ⟨c2, Δ, hc2, hbind, hemb, hok⟩ := baseBinders_read (Γ1 := Γ1) Ms (List.ofFn Af) hfor List.nil List.nil
+    .nil .nil hΓ1 (by simpa using hnd) (by simpa using hdisj)
+  rw [Tele.nil_append] at hemb
+  have hlenc : c2.length = Ms.length + c1.length := by rw [hc2]; simp
+  have hm : np + K = 0 + c2.length := by omega
+  have hokC : L.E[ctxRecast rfl hn Pc ++ Metalean.Ctx.ofTypes (fun t => exprRecast rfl hn (Bs t))] ⊢ ok := by
+    rw [ofTypes_recast hn, ← ctxRecast_append hn (by omega)]
+    exact ctxWF_recast _ hcanon
+  have heq := embTele_ctxEquiv hΓP hemb (fun t => exprRecast rfl hn (Bs t)) (by simp) (by omega) hokC
+    (fun t => by simpa using hTE t)
+  refine ⟨c2, Δ, hm, by simpa using hc2, hbind, hok, ?_⟩
+  rw [ofTypes_recast hn, ← ctxRecast_append hn (by omega), ctxRecast_ctxRecast] at heq
+  exact heq
+
+#print axioms stackedGroup_canon
+
 end Layered.Check
