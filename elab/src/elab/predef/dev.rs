@@ -659,7 +659,8 @@ impl<C: Core> Elab<C> {
         }
         let h = self.m.st_ref().app_fn(b);
         let hn = self.m.st_ref().const_name(h)?;
-        match self.m.st_ref().names.last_str(hn) {
+        let names = &self.m.st_ref().names;
+        match names.last_str(names.erase_macro_scopes(hn)) {
             Some("_unary" | "_mutual") => Some(hn),
             _ => Some(c),
         }
@@ -978,7 +979,7 @@ fn wf_head(m: &Meta, c: Name) -> Option<Name> {
     }
     let h = m.st.app_fn(b);
     let hn = m.st.const_name(h)?;
-    match m.st.names.last_str(hn) {
+    match m.st.names.last_str(m.st.names.erase_macro_scopes(hn)) {
         Some("_unary" | "_mutual") => Some(hn),
         _ => Some(c),
     }
