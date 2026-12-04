@@ -5,6 +5,7 @@
 # for the targets TARGETS lists (one per line: modules or Lake targets), then each of its root package's built modules
 # elaborated again by stock-heartbeats.lean with the root package's options (options.py). OUT/rows.tsv: module, k, line,
 # kind, heartbeats, end (stock-heartbeats.lean's rows); OUT/failed.txt: the modules whose run failed, with the reason.
+# TARGETS lies on the host: its directory goes to the VM as the job's input (remote-run's REMOTE_INPUT).
 set -euo pipefail
 shared=$HOME/code/leap-scratch
 src=$shared/$1 targets=$(realpath "$2") out=$(realpath -m "$3")
