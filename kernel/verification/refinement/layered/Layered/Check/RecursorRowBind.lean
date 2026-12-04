@@ -425,4 +425,43 @@ theorem formerFacts_L1 {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Indu
 
 #print axioms formerFacts_L1
 
+/-- The block's level parameters read, over the recursor's universe parameters, as the recursor's own levels. -/
+theorem levels_univDenotes {ι : IndSig} {LvOut : Nat → Option level_ast.Univ} {ps0 ps1 : List U32}
+    (hnd1 : ps1.Nodup) (hnl : ι.nlevels = ps0.length) {ζ : Sigs} {E : Env ζ} {η : Head ζ (.inductive ι)}
+    (dec : IndBlockDecor E η)
+    (hcase : (dec.onlyProp = true ∧ ps1 = ps0) ∨ (dec.onlyProp = false ∧ ∃ n0, ps1 = n0 :: ps0))
+    (hpsLen : ps1.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
+    {levs : List U32} (hlv : List.Forall₂ (fun l p => LvOut l.val = some (.Param p)) levs ps0) :
+    List.Forall₂ (UnivDenotes LvOut ps1 hnd1) levs (List.ofFn (recLsGen dec hpsLen)) ∧
+      listToFinFun (List.ofFn (recLsGen dec hpsLen)) ι.nlevels = some (recLsGen dec hpsLen) := by
+  have hlenL : levs.length = ι.nlevels := by rw [hlv.length_eq, hnl]
+  refine ⟨?_, by simp [listToFinFun]⟩
+  rw [List.forall₂_iff_get]
+  refine ⟨by simp [hlenL], fun j h1 h2 => ?_⟩
+  simp only [List.get_eq_getElem, List.getElem_ofFn]
+  have hc := (List.forall₂_iff_get.mp hlv).2 j h1 (by omega)
+  simp only [List.get_eq_getElem] at hc
+  rcases hcase with ⟨hop, rfl⟩ | ⟨hop, n0, rfl⟩
+  · refine ⟨_, .param (i := ⟨j, by omega⟩) hc rfl, ?_⟩
+    simp [recLsGen, hop]; rfl
+  · refine ⟨_, .param (i := ⟨j + 1, by simp; omega⟩) hc (by simp), ?_⟩
+    simp [recLsGen, hop]; rfl
+
+#print axioms levels_univDenotes
+
+/-- The elimination level reads as the recursor's own elimination level. -/
+theorem elim_univDenotes {LvOut : Nat → Option level_ast.Univ} {ps0 ps1 : List U32} (hnd1 : ps1.Nodup)
+    {ι : IndSig} {ζ : Sigs} {E : Env ζ} {η : Head ζ (.inductive ι)} (dec : IndBlockDecor E η)
+    (hpsLen : ps1.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)) {elim : U32}
+    (helim : (dec.onlyProp = true ∧ LvOut elim.val = some .Zero) ∨
+      (dec.onlyProp = false ∧ ∃ n0, LvOut elim.val = some (.Param n0) ∧ ps1 = n0 :: ps0)) :
+    UnivDenotes LvOut ps1 hnd1 elim (recLGen dec hpsLen) := by
+  rcases helim with ⟨hop, hz⟩ | ⟨hop, n0, hp, rfl⟩
+  · refine ⟨_, .zero hz, ?_⟩
+    simp [recLGen, hop]; rfl
+  · refine ⟨_, .param (i := ⟨0, by simp⟩) hp rfl, ?_⟩
+    simp [recLGen, hop]; rfl
+
+#print axioms elim_univDenotes
+
 end Layered.Check
