@@ -188,12 +188,23 @@ structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFr
   live : EnvOK s.inpC.t s.inpC.env synthetic.Context.LIVE s.rowsC
   idle : s.inpC.jobs.val = [] ∧ s.inpC.pending.val = [] ∧ s.inpC.pending_batch = none ∧
     s.inpC.transaction_failed = false ∧ s.inpC.env.checking_cache = none
+  phys : EntryPhys s.inpC ∧ s.inpC.defer_submit = false
   terms : term.Terms.checkpoint s.inpC.t = ok s.cp.terms
   names : s.cp.names.val = arenaLen s.inpC.env.names
   agrees : EnvAgrees s.inpC.env s.e0
+  memoLen : s.cp.dependencies.val = s.inpC.dependencies.len.val
+  strFlag : s.cp.string_package = s.inpC.string_package ∧
+    (s.inpC.string_package = true → StringSchema index (v s.fr.cut) (av (captureArenas s.inpC)))
+
+/-- Unmarking the nodes logged since the frame's checkpoint gives the dependency memo the frame saved. -/
+def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
+  s.cp.dependency_undo.val ≤ inp.dependency_undo.val.length ∧
+  ∀ j : Nat, memoFlag s.inpC.dependencies j =
+    (memoFlag inp.dependencies j &&
+      !(inp.dependency_undo.val.drop s.cp.dependency_undo.val).any (fun e => e.val == j))
 ```
 
-The saved input is identified by its allocating event, so the frame survives the drop of its token. `terms`, `names`, `agrees` and the prefix chain below are the hypotheses `hcp`, `hn`, `hag0`, `hpN`, `hpM`, `hpL` of `input_rollback_world` (`layered/Layered/Check/Transaction.lean:989-1004`).
+The saved input is identified by its allocating event, so the frame survives the drop of its token. `terms`, `names`, `agrees` and the prefix chain below are the hypotheses `hcp`, `hn`, `hag0`, `hpN`, `hpM`, `hpL` of `input_rollback_world` (`layered/Layered/Check/Transaction.lean:989-1004`). `DepUndoOK` is what makes the rollback's memo loop (`parse/transaction.rs:575-581`) restore the saved memo, and with it `DepClosed` of the saved input: a mark set inside a transaction is logged (`mark_dependency`, `parse.rs:1883-1887`), a mark that was already set is not, and no call of this milestone clears the memo (`clear_dependencies` runs on a change of visible names by a view, `parse.rs:1889-1893`). `memoFlag` is `layered/Layered/Check/NodeMemo.lean:21`.
 
 **The queue of a ready input.** A record queues a checker job when it is a safe axiom, definition, theorem or opaque declaration.
 
@@ -219,7 +230,7 @@ def SpellingText (text : Str) : Prop := ∃ i, synthetic.SPELLINGS.val[i]? = som
 
 structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input)
     (rows : U32 → Option env.Decl) (s : JobSlot) : Prop where
-  at : Q[s.idx]? = some s.q
+  slot : Q[s.idx]? = some s.q
   isJob : s.q.isJob = true
   row : s.q.rows.rows = [(s.job.decl.name, s.job.decl)] ∧ rows s.job.decl.name = some s.job.decl
   safe : s.job.decl.unsafe_ = false ∧ s.job.decl.«partial» = false
@@ -317,7 +328,10 @@ structure InputReady (ij : InputJournal) (inp : parse.Input) (d : ReachData) : P
   pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_heads s.native
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
       VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native
-  base : inp.base_verdicts.2 has no entry
+  base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
+  /-- The cached package flag is true only over the canonical string package. -/
+  strFlag : inp.string_package = true →
+      StringSchema index (v (ij.H.appendSubmitted ij.Q)) (av (captureArenas inp))
 
 structure InputReach (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
   core : InputCore inp d.rows d.frames.length
@@ -325,6 +339,7 @@ structure InputReach (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d
   frame : ∀ i s, d.frames[i]? = some s → FrameReach p ij.iid (d.frames.length - 1 - i) s
   journaled : EnvJournaled inp.env (d.frames.reverse.map (·.e0))
   chain : (d.frames.reverse.map (·.inpC.t) ++ [inp.t]).Pairwise TermsPrefix
+  depUndo : ∀ s ∈ d.frames, DepUndoOK inp s
   ready : inp.transaction_failed = false → InputReady ij inp d
   failed : inp.transaction_failed = true → d.joined = [] ∧ d.mid = [] ∧ d.last = [] ∧ d.batch = none
 
