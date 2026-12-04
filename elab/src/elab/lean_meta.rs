@@ -4186,53 +4186,30 @@ pub fn end_declaration<C: Core>() {
     }
 }
 
+/// `Leap.compileDeclarations`' arguments: the `@[inline]`-family marks (declaration, kind, whether an attribute set it), the
+/// `implemented_by` pairs, and the groups to compile (their declarations, error mode, reference, and the declaration
+/// a realization compiles them for).
+type CompileArguments = (
+    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::view::Prod<lean_rt::view::Nat, Any>>>>,
+    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::Name>>>,
+    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::view::Array<lean_rt::views::Name>, lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::views::Syntax, lean_rt::view::Opt<lean_rt::views::Name>>>>>>,
+);
+
 fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::CompileGroup],
     inlines: &[(Name, u8, bool)], impls: &[(Name, Name)],
-) -> [O; 3] {
-    let arr: Vec<O> = groups.iter().map(|group| {
-        let g: Vec<O> = group.names.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
-        let g = lean_rt::prims::array::mk_array(&g);
-        let reference = syntax::to_lean(&mut rt.host, &group.reference);
-        let realized_for = match group.realized_for {
-            None => bx(0),
-            Some(n) => unsafe {
-                let some = alloc_ctor(1, 1, 0);
-                ctor_set(some, 0, syntax::lean_name(&mut rt.host, n));
-                some
-            },
-        };
-        unsafe {
-            let last = alloc_ctor(0, 2, 0);
-            ctor_set(last, 0, reference);
-            ctor_set(last, 1, realized_for);
-            let rest = alloc_ctor(0, 2, 0);
-            ctor_set(rest, 0, bx(group.errors as usize));
-            ctor_set(rest, 1, last);
-            let triple = alloc_ctor(0, 2, 0);
-            ctor_set(triple, 0, g);
-            ctor_set(triple, 1, rest);
-            triple
-        }
+) -> CompileArguments {
+    let h = &mut rt.host;
+    let groups: Vec<_> = groups.iter().map(|group| {
+        let names: Vec<_> = group.names.iter().map(|&n| syntax::lean_name_owned(h, n)).collect();
+        let reference = boundary::lean_syntax(h, &group.reference);
+        let realized_for = group.realized_for.map_or_else(Obj::none, |n| Obj::some(syntax::lean_name_owned(h, n)));
+        Obj::pair(Obj::array_of(names.into_iter()), Obj::pair(Obj::scalar(group.errors as usize), Obj::pair(reference, realized_for)))
     }).collect();
-    let arr = lean_rt::prims::array::mk_array(&arr);
-    let inlines: Vec<O> = inlines.iter().map(|&(n, k, attr)| unsafe {
-        let rest = alloc_ctor(0, 2, 0);
-        ctor_set(rest, 0, bx(k as usize));
-        ctor_set(rest, 1, bx(attr as usize));
-        let pair = alloc_ctor(0, 2, 0);
-        ctor_set(pair, 0, syntax::lean_name(&mut rt.host, n));
-        ctor_set(pair, 1, rest);
-        pair
+    let inlines: Vec<_> = inlines.iter().map(|&(n, k, attr)| {
+        Obj::pair(syntax::lean_name_owned(h, n), Obj::pair(Obj::<lean_rt::view::Nat>::small(k as usize), Obj::scalar(attr as usize)))
     }).collect();
-    let inlines = lean_rt::prims::array::mk_array(&inlines);
-    let impls: Vec<O> = impls.iter().map(|&(n, i)| unsafe {
-        let pair = alloc_ctor(0, 2, 0);
-        ctor_set(pair, 0, syntax::lean_name(&mut rt.host, n));
-        ctor_set(pair, 1, syntax::lean_name(&mut rt.host, i));
-        pair
-    }).collect();
-    let impls = lean_rt::prims::array::mk_array(&impls);
-    [inlines, impls, arr]
+    let impls: Vec<_> = impls.iter().map(|&(n, i)| Obj::pair(syntax::lean_name_owned(h, n), syntax::lean_name_owned(h, i))).collect();
+    (Obj::array_of(inlines.into_iter()), Obj::array_of(impls.into_iter()), Obj::array_of(groups.into_iter()))
 }
 
 
@@ -4441,14 +4418,13 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let Some(mut meta) = Meta::enter(self) else { return err("compileDecls without the meta layer") };
-        let [inlines, impls, arr] = compile_arguments(&mut meta.rt, groups, inlines, impls);
+        let (inlines, impls, arr) = compile_arguments(&mut meta.rt, groups, inlines, impls);
         let f = if recovering {
             fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
         } else {
             meta.rt.host.fns.compile_command
         };
-        // SAFETY: `compile_arguments` gives its arrays owned.
-        let fixed = [inlines, impls, arr].into_iter().map(|o| unsafe { Obj::from_raw(o) }).collect();
+        let fixed = vec![inlines.erase(), impls.erase(), arr.erase()];
         let cmd = partial(&meta.rt, f, fixed);
         let r = meta.run_lean_command(bx(0), |rt, spec| lean_rt::calls::run_command(rt, spec, cmd, Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased));
         drop(meta);
