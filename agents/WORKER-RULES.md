@@ -83,3 +83,7 @@ Mathlib roots, by the root module's area: the Mathlib worker takes Algebra, Ring
 ## Unsafe Rust
 
 `land` refuses a landing that gives any Rust file under `elab/` more `unsafe` sites, or more raw-object idioms (`inc(`, `dec(`, `as O`, `.raw()`, `from_raw(`, `ctor_get(`), than its budget in `bench/gate/unsafe-budget.tsv` (main's; a new file's budget is 0; comments don't count), naming the file. Write new code against the typed layer (`Obj`, `Ref`, generated views, `prim!`) instead. Lowering a count is welcome: land lowers that file's budget in a commit of its own, and a file at 0 leaves the table (give it `#![forbid(unsafe_code)]`). Only the orchestrator raises a budget; ask it for an exception. Moving code to a new file counts against the new file's budget of 0, so a split needs the orchestrator too. `python3 bench/gate/unsafe-budget.py check origin/main` shows where you stand before landing.
+
+## Heartbeats
+
+`land` refuses a landing whose heartbeat sites (every place leap charges, adds, sets or reads heartbeats, and their amounts) differ from `bench/gate/heartbeats.tsv`, naming each site added, removed or changed. Changing the table needs a `# reason:` line naming `ideas/heartbeats.md` and the orchestrator's OK; ask before you write the change. Only the heartbeat metric's owner (the Mathlib worker) changes how leap counts.
