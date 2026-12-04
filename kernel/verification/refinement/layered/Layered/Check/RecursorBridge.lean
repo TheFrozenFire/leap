@@ -430,4 +430,41 @@ theorem exprDenotes_freeSpine {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.
 
 #print axioms exprDenotes_freeSpine
 
+/-- The arguments of a typed inductive family form a substitution into its argument telescope. -/
+theorem ind_args_substWF {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {is : Fin (ι.nindices s) → Expr ζ ℓ n} {t : Expr ζ ℓ n}
+    (h : E[Γ] ⊢ .ind η s ls ps is : t) :
+    E[Γ] ⊢ Fin.append ps is ⊣ ((E.get η).block.argTele s){ls} := by
+  obtain ⟨ps₁, is₁, hps, his, -⟩ := DefeqR.ind_inv h
+  have hB := hE.inductiveWF η
+  have hps₂ : ∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p := fun p => hB.paramType_conv p hps
+  have his₂ : ∀ i, E[Γ] ⊢ is i : (E.get η).block.indexType ls s ps is i := fun i => hB.indexType_conv i hps his
+  unfold Inductive.argTele
+  exact hB.indexSubstEq hps₂ his₂
+
+/-- An inductive family's head applied to its arguments is convertible to the family at those arguments. -/
+theorem indHead_apps_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {is : Fin (ι.nindices s) → Expr ζ ℓ n} {t : Expr ζ ℓ n}
+    (h : E[Γ] ⊢ .ind η s ls ps is : t) :
+    E[Γ] ⊢ (indHeadSpec E η s ls).term.wkClosed.apps (Fin.append ps is) ≡ .ind η s ls ps is typ := by
+  obtain ⟨hTele, hBody⟩ := indHeadSpec_wf (η := η) (s := s) (ls := ls) hE
+  have hxs := ind_args_substWF hE h
+  have hsub : (indHeadSpec E η s ls).body.subst (Fin.append ps is) = .ind η s ls ps is := by
+    have h1 : ∀ p : Fin ι.nparams, Fin.append ps is ⟨p.val, by omega⟩ = ps p := fun p => Fin.append_left ps is p
+    have h2 : ∀ i : Fin (ι.nindices s), Fin.append ps is ⟨ι.nparams + i.val, by omega⟩ = is i :=
+      fun i => Fin.append_right ps is i
+    simp [indHeadSpec, Expr.subst, h1, h2]
+  obtain ⟨_, _, -, -, hsort⟩ := DefeqR.ind_inv h
+  have hind := hsort.conv h
+  have key : ∀ X : Expr ζ ℓ n, X = (indHeadSpec E η s ls).body.subst (Fin.append ps is) →
+      E[Γ] ⊢ X : .sort ((E.get η).block.level{ls}) →
+      E[Γ] ⊢ (indHeadSpec E η s ls).term.wkClosed.apps (Fin.append ps is) ≡ X typ := by
+    rintro X rfl hX
+    exact (TypeEq.ofDefEq (HeadSpec.body_defeq_apps _ hE hΓ hTele hBody hxs hX)).symm
+  exact key _ hsub.symm hind
+
+#print axioms indHead_apps_typeEq
+
 end Layered.Check
