@@ -1202,6 +1202,29 @@ theorem bindRaw_read {L : LogicalWorld} {K0 : Nat} {φC : U32 → Option (Var K0
 
 #print axioms bindRaw_read
 
+/-- Π types over relative telescopes on a common base are convertible when the extended contexts are entrywise
+convertible and the bodies are. -/
+theorem relPi_congr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n} {m : Nat}
+    (Δ₁ Δ₂ : Metalean.Ctx ζ ℓ n m) {B₁ B₂ : Expr ζ ℓ m}
+    (hEq : CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂)) (hok : E[Γ ++ Δ₁] ⊢ ok) (h : E[Γ ++ Δ₁] ⊢ B₁ ≡ B₂ typ) :
+    E[Γ] ⊢ Δ₁.pi B₁ ≡ Δ₂.pi B₂ typ := by
+  induction Δ₁ with
+  | nil =>
+    cases Δ₂ with
+    | nil => exact h
+    | snoc Δ₂' _ => have := Δ₂'.le; omega
+  | snoc Δ₁ A₁ ih =>
+    cases Δ₂ with
+    | nil => have := Δ₁.le; omega
+    | snoc Δ₂ A₂ =>
+      cases hEq with
+      | snoc hpre hA =>
+        cases hok with
+        | snoc hok0 _ =>
+          exact ih Δ₂ hpre hok0 (TypeEq.forallE_congr' hE hok0 hA h)
+
+#print axioms relPi_congr
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
