@@ -499,4 +499,71 @@ theorem ownIndices_canon {L : LogicalWorld} {c1 S3 : List U32} {Γ1 : Metalean.C
 
 #print axioms ownIndices_canon
 
+/-- The public major premise type of a recursor whose parameters and indices sit at `0..np` and `ce..ce + ni`. -/
+def majC {ζ : Sigs} {ℓ : Nat} {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
+    (ls : Fin ι.nlevels → Level ℓ) (ce : Nat) (hle : ι.nparams ≤ ce) : Expr ζ ℓ (ce + ι.nindices s) :=
+  .ind η s ls (fun p => .var ⟨p.val, by omega⟩) fun i => .var ⟨ce + i.val, by omega⟩
+
+/-- The public recursor body: the motive of `s` (at `np + s`) applied to the indices and the major premise. -/
+def bodyC {ζ : Sigs} {ℓ : Nat} {ι : IndSig} (s : Fin ι.nsorts) (ce : Nat) (hle : ι.nparams + ι.nsorts ≤ ce) :
+    Expr ζ ℓ (ce + ι.nindices s + 1) :=
+  .app ((Expr.var ⟨ι.nparams + s.val, by omega⟩).apps fun i : Fin (ι.nindices s) => .var ⟨ce + i.val, by omega⟩)
+    (.var ⟨ce + ι.nindices s, by omega⟩)
+
+theorem major_tail_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ : Nat} {ι : IndSig}
+    {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ} {ce a : Nat}
+    (hle : ι.nparams ≤ ce) (hb : ce + ι.nindices s = a) {Γ : Metalean.Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ ok)
+    {T : Expr ζ ℓ a} (hC : E[Γ] ⊢ exprRecast rfl hb (majC η s ls ce hle) : T) (vs : List (Var a))
+    (hvs : vs.map Fin.val = (List.range ι.nparams) ++ (List.range (ι.nindices s)).map (ce + ·)) :
+    E[Γ] ⊢ (vs.map Expr.var).foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
+      exprRecast rfl hb (majC η s ls ce hle) typ := by
+  subst hb
+  have hlen : vs.length = ι.nparams + ι.nindices s := by
+    have := congrArg List.length hvs; simpa using this
+  refine major_typeEq hE hΓ hC _ (by simp [hlen]) (fun i => ?_)
+  simp only [List.getElem_map]
+  have hv := congrArg (fun l => l[i.val]?) hvs
+  simp only [List.getElem?_map] at hv
+  rw [List.getElem?_eq_getElem (by omega)] at hv
+  by_cases hi : i.val < ι.nparams
+  · rw [fin_append_apply_lt _ _ i hi]
+    rw [List.getElem?_append_left (by simp; omega)] at hv
+    simp only [Option.map_some, List.getElem?_range hi, Option.some.injEq] at hv
+    congr 1; exact Fin.ext hv
+  · rw [fin_append_apply_ge _ _ i (by omega)]
+    rw [List.getElem?_append_right (by simp; omega)] at hv
+    simp only [List.length_range, List.getElem?_map, List.getElem?_range (show i.val - ι.nparams < ι.nindices s by omega),
+      Option.map_some, Option.some.injEq] at hv
+    congr 1; exact Fin.ext hv
+
+#print axioms major_tail_typeEq
+
+theorem body_tail_eq {ζ : Sigs} {ℓ : Nat} {ι : IndSig} {s : Fin ι.nsorts} {ce a : Nat}
+    (hle : ι.nparams + ι.nsorts ≤ ce) (hb : ce + ι.nindices s + 1 = a) (vs : List (Var a)) {vM vMaj : Var a}
+    (hvs : vs.map Fin.val = (List.range (ι.nindices s)).map (ce + ·)) (hM : vM.val = ι.nparams + s.val)
+    (hMaj : vMaj.val = ce + ι.nindices s) :
+    (.app ((vs.map Expr.var).foldl .app (.var vM)) (.var vMaj) : Expr ζ ℓ a) = exprRecast rfl hb (bodyC s ce hle) := by
+  subst hb
+  have hlen : vs.length = ι.nindices s := by
+    have := congrArg List.length hvs; simpa using this
+  unfold bodyC
+  obtain ⟨vM, hvM⟩ := vM
+  obtain ⟨vMaj, hvMaj⟩ := vMaj
+  simp only at hM hMaj
+  subst hM hMaj
+  rw [show (vs.map Expr.var).foldl .app (Expr.var ⟨ι.nparams + s.val, _⟩) =
+    applyArgs (Expr.var ⟨ι.nparams + s.val, by omega⟩) (vs.map Expr.var) from rfl,
+    applyArgs_eq_apps (k := ι.nindices s) _ _ (by simp [hlen])]
+  congr 2
+  funext i
+  simp only [List.getElem_map]
+  congr 1
+  apply Fin.ext
+  have hv := congrArg (fun l => l[i.val]?) hvs
+  simp only [List.getElem?_map, List.getElem?_range (show i.val < ι.nindices s from i.isLt), Option.map_some] at hv
+  rw [List.getElem?_eq_getElem (by omega)] at hv
+  simpa using hv
+
+#print axioms body_tail_eq
+
 end Layered.Check
