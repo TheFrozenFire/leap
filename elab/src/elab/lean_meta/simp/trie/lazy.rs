@@ -111,7 +111,7 @@ pub(in crate::elab::lean_meta) fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Optio
     let entry = (persist(keys.to_owned()), persist(value.to_owned()));
     let lazy = &mut rt.host.exts.lazy_tries;
     let open = lazy.folding;
-    Ok(match (child, lazy_index) {
+    let made = match (child, lazy_index) {
         (Some(c), Some(k)) => {
             let t = &mut lazy.tries[k];
             let pending = continued(&t.pending, t.len);
@@ -130,7 +130,11 @@ pub(in crate::elab::lean_meta) fn defer<C: Core>(rt: &mut Rt<H<C>>, child: Optio
             let pending = Rc::new(RefCell::new(Pending { entries: vec![entry], built: Vec::new() }));
             lazy.make(Lazy { base: child.map(persist), pending, len: 1, open, built: None, eager })
         }
-    })
+    };
+    if !open && checking(rt) {
+        check(rt, index(made.borrow()).into_iter().collect())?;
+    }
+    Ok(made)
 }
 
 fn checking<C: Core>(rt: &mut Rt<H<C>>) -> bool {
@@ -153,8 +157,13 @@ pub(in crate::elab::lean_meta) fn seal<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     for &k in &sealed {
         rt.host.exts.lazy_tries.tries[k].open = false;
     }
-    if !checking(rt) { return Ok(()); }
-    for k in sealed {
+    if checking(rt) { check(rt, sealed)?; }
+    Ok(())
+}
+
+/// Check mode: build each of the objects `ks` beside it and compare the subtree with the eager one.
+fn check<C: Core>(rt: &mut Rt<H<C>>, ks: Vec<usize>) -> R<()> {
+    for k in ks {
         let t = &rt.host.exts.lazy_tries.tries[k];
         let (len, eager) = (t.len, t.eager.clone().expect("check mode's eager subtree"));
         let probe = Lazy { base: t.base.clone(), pending: t.pending.clone(), len, open: false, built: None, eager: None };
