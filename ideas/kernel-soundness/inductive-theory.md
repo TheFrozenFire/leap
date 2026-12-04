@@ -415,23 +415,45 @@ structure PubCtorEv (fe : FormerEv E₀ ℓ₀ k) (s : Fin p) where
 
 `ty_shape` is an equality because `ty`, `cparams`, `W` and `isW` are the chosen readings of one tree and of its literal subtrees. `cparams_conv` is the per-binder check of a constructor's parameter domain against the shared one at the shared prefix (`check_ctor`, `kernel/src/inductive.rs:1304-1326`); `CtxEquiv X₀ cparams fe.params↑` follows by induction on `q`. Derived for `CtorEv`, not given: the return application `(F j Level.param).apps (P ++ is)` is typed in `X[fe.params↑ ++ Φ]`, from `ty_typed` and `ty_conv` by regularity and `forallE_inv` along the telescope, and its sort is `fe.level` by `const_inv`, `app_inv` and uniqueness of types; this is where 5.1 starts. The interface adds, as properties of the chosen readings and of the trees: each `O`, each entry of `Δ`, each `κ i` and each `is i` is the reading of a clean tree (section 4); a field's exit kind, `arity` and `t` are those of its `FieldWalk`; for a nonempty registry the trees of `PubCtorEv.ty` and of the primary `CtorEv.ty` are related by `ReplaceBody`; an auxiliary member's former and constructor trees are `SpecializeMember` outputs followed by `ReplaceBody`.
 
+For a qualifying member the support-restricted items use the interface's indices: `S g` (the strict transitive support of the public written domain of `g` in field-introduction order), `L g` its increasing list in `Fin g.val`, and `thin g a : Fin (np + a) → Fin (np + g.val)` for `a ≤ (L g).length`, which fixes the parameters and sends `np + i` to `np + (L g)[i]`. Since `S h ⊆ S g` for `h ∈ S g`, there is for each `i` an inclusion `inc g i : Fin (np + (L (L g)[i]).length) → Fin (np + i)` of the support of the `i`-th member into the members before it, with `thin g i ∘ inc g i = thin (L g)[i] _`.
+
 ```lean
-/-- Section 11, P1: support-restricted items for a qualifying member, per written field `g`. -/
-structure SupportEv (fe : FormerEv E₀ ℓ₀ k) (c : CtorEv fe j) (g : Fin c.nf) where
-  S : Finset (Fin g)                       -- closed under the written annotations of its members
-  ΦS : (the sub-telescope of c.Φ↾g on S, over fe.params↑)
-  dom_typed : X[fe.params↑ ++ ΦS] ⊢ (c.Φ g restricted to S) : .sort (c.u g)
-  exit : ExitEv fe (fe.params↑ ++ ΦS) (c.Φ g restricted to S) (c.u g)
-  members : ∀ h ∈ S, (the same two items for h in the sub-telescope on S below h)
+/-- Per written field `g` of the constructor: its two domains in their own support. -/
+structure SupportEv (fe : FormerEv E₀ ℓ₀ k) (c : CtorEv fe (castAdd r s)) (pc : PubCtorEv fe s)
+    (g : Fin c.nf) where
+  dom  : Expr (famAxSigs ζ₀ ℓ₀ k) ℓ₀ (fe.np + (L g).length)   -- expanded world
+  domW : Expr (famAxSigs ζ₀ ℓ₀ p) ℓ₀ (fe.np + (L g).length)   -- public world
+  uW : Level ℓ₀
+  dom_ren  : dom.rename (thin g (L g).length) = c.Φ g
+  domW_ren : domW.rename (thin g (L g).length) = pc.W g
 ```
 
-The interface fixes the dependent indexing of `ΦS` (a thinning of the prefix) and states that weakening these items along the thinning gives `c.dom_typed g` and `c.exit g`; `S` contains the earlier fields occurring raw in `g`'s domain and, with each member, those occurring raw in its annotation.
+Given `sv : ∀ g, SupportEv fe c pc g`, the two support telescopes of `g` are defined from the members' own items: `ΦS g` has at position `i` the expression `(sv (L g)[i]).dom.rename (inc g i)`, and `WS g` likewise from `domW`. By `dom_ren` and the equation for `inc`, renaming the entry at `i` by `thin g i` gives the full entry `c.Φ (L g)[i]`, and the same for `W`; these are the interface's statement that the full-context entries are weakenings of the chosen representatives. The judgments, stated after the telescopes:
 
-Elimination (6.5) is carried as a proposition about the block of 7.1 once it is defined, since its clauses speak of the positional fields: `onlyProp = false → (1 < k → Level.one ≤ fe.level) ∧ (k = 1 → Level.one ≤ fe.level ∨ nctors = 0 ∨ (nctors = 1 ∧ ∀ g, the tree of g is a returned index of the constructor ∨ c.u g = .zero))`. The first disjunct of the last clause is syntactic and is the interface's.
+```lean
+structure SupportTyped (sv : ∀ g, SupportEv fe c pc g) (g : Fin c.nf) where
+  dom_typed  : X[fe.params↑ ++ ΦS g] ⊢ (sv g).dom : .sort (c.u g)
+  domW_typed : X₀[fe.params↑ ++ WS g] ⊢ (sv g).domW : .sort (sv g).uW
+  exit : ExitEv fe (fe.params↑ ++ ΦS g) (sv g).dom (c.u g)
+  exit_ren : (exit renamed along `thin g (L g).length`, extended by the identity on the argument
+    binders of a recursive exit) = c.exit g
+```
+
+`exit_ren` identifies, constructor by constructor of `ExitEv`, the clean presentation, the argument telescope, the target and the indices with those of the full context, and transports the two judgments by renaming. `c.dom_typed g` is `dom_typed` renamed. P1 (section 11) runs C1 to C3 on `ΦS g`; the retained conversion of the session interface's constructor clause is the per-field conversion of X (section 8) between `WS g` and the positional domain, from `exit` and, for a nonempty registry, S2 between `(sv g).dom` and `(sv g).domW` at the two telescopes.
+
+Elimination is the interface's `EliminationEv`, stated on the flattened constructor vector `C` of the expanded group with `Fixed c g := BlockRaw.free (fieldId c g) ∈ retIndices c` and `fieldLevel c g`, which is `c.u g` of the `CtorEv` of that constructor:
+
+```lean
+def EliminationEv := onlyProp = false →
+  (1 < k → Level.one ≤ fe.level) ∧
+  (k = 1 → Level.one ≤ fe.level ∨ C = [] ∨
+    ∃ c, C = [c] ∧ ∀ g, Fixed c g ∨ fieldLevel c g = .zero)
+```
+
+It is the negation of `eliminates_only_into_prop` (`kernel/src/inductive.rs`, the function before `recursor_declarations`: not positive, and then more than one member, more than one constructor, or one constructor with an unfixed data field). In 7.2, `Fixed c g` gives `(targetIndices i).isVar` at the positional variable of `g`: the index tree is the field's local, its reading is the field's variable, `g` is ordinary because a returned index is independent of the recursive fields, and `σ` sends an ordinary field's variable to its positional variable.
 
 ## 13. Still to be written
 
 - `GenericProjOK.level_unique` and `.congr` in the form L8 uses them (certificates of the predecessor, compared in the completed world, congruence at a stage), from the interface's statement of the selector certificate.
 - The four reading lemmas cited in S1 restated under the views (their layered statements are over arena functions and `RawTerm`; the pure copies are over `Cells H` and `BlockRaw H`).
 - G1 and G2 of section 9 to the level of named lemma statements over `recrHeadSpecWithPerm` and `publicRuleRedexPiType`; the premise table of G4 repeated for `publicRule_iota_sound_aux`.
-- Section 12's `SupportEv` with its thinning made exact, and the elimination clause as a Lean proposition, once the interface fixes the syntactic fields.
