@@ -3171,6 +3171,30 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls }, StockImages { olean, parts: n }))
 }
 
+/// The `.olean` image of a module of stock's build, kept for the process as [`stock_module`]'s are: names and terms
+/// converted from its objects are cached by their addresses.
+#[derive(Clone, Copy)]
+pub struct StockOlean {
+    image: &'static lean_rt::verified::Image,
+    parts: usize,
+}
+
+impl StockOlean {
+    /// The image of the module whose files are `files`.
+    pub fn read(files: &StockFiles) -> Result<StockOlean, String> {
+        let paths: Vec<(&std::path::Path, u64)> = files.olean.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+        let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?.into_immortal();
+        Ok(StockOlean { image, parts: files.olean.len() })
+    }
+
+    /// Its constants named `names`, of its private part, which has them all ([`stock::constants_named`]).
+    pub fn constants<C: Core>(&self, e: &mut Elab<C>, names: &[crate::name::Name]) -> Result<Vec<Option<crate::env::Const>>, String> {
+        let root = self.image.module_data(self.parts - 1).map_err(|e| format!("part {}: {e}", self.parts - 1))?;
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        stock::constants_named(&mut meta.rt.host, root, names)
+    }
+}
+
 /// Where the current module's imports define function `f`, which its compiled code may call ([`env::ir_definer`]): the
 /// import whose compiled code it is; none when no import has it.
 pub fn ir_definer<C: Core>(e: &mut Elab<C>, f: crate::name::Name) -> Result<Option<crate::name::Name>, String> {
@@ -3190,7 +3214,10 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::n
 /// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
 /// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
 /// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
-/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused.
+/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused. The one host code on
+/// that path is the `Name.append` override `irVia` reaches (`terms::constructors`' `name_append_hygienic`), which reads
+/// the names structurally and keeps nothing of them: a host override added to that path must keep to the same, and the
+/// debug build's check below fails the process when one does not.
 pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
     -> Result<Vec<Option<(String, Option<String>)>>, String>
 {
