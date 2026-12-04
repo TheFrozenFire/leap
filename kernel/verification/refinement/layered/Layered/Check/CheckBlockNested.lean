@@ -206,7 +206,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     fun v hx => by rw [vec_deref_val] at hx; exact hx
   -- the auxiliary run
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, ck5, _, _, _, t7,
-    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, _, ht7Lv,
+    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ht7Sc, _, ht7Lv,
     _, _, hPhase45⟩ :=
     generate_inner_ok hF hauth hccr hNR (by rw [ht0]; exact hokR) (by rw [ht0]; exact hlwR)
       (by rw [ht0]; exact hinstR) hE0 hK0 hW0 hst0 hnt0

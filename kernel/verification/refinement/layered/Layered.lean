@@ -18,6 +18,7 @@ import Layered.Check.Declarations
 import Layered.Check.DropRecs
 import Layered.Check.EntryPhys
 import Layered.Check.EntryPointsSoundness
+import Layered.Check.EmptyWitness
 import Layered.Check.EnvGrow
 import Layered.Check.EnvOps
 import Layered.Check.EnvTransaction

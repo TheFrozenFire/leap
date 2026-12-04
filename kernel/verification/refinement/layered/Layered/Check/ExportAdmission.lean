@@ -541,6 +541,7 @@ theorem inductive_add_export_generate_inner
                 Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧
                 WorldExtends (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) (engineWorld ck1.en) ∧
                 EnvOK ck1.en.t ck1.en.env ck1.en.context rows ∧
+                (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) ∧
                 Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
                 LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
                 List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
