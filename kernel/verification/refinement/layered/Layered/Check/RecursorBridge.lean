@@ -407,4 +407,27 @@ theorem family_tail_read {L : LogicalWorld} {k m : Nat} (hm : 0 + k = m) {ty : U
 
 #print axioms family_tail_read
 
+/-- A head applied to free locals reads as the head's reading applied to the locals' variables. -/
+theorem exprDenotes_freeSpine {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
+    {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} :
+    ∀ {xs : List U32} {vs : List (Var n)}, List.Forall₂ (fun x v => φ x = some v) xs vs →
+    ∀ {h : RawTerm} {h' : Expr ζ ps.length n},
+      (∀ hh, RawTermDenotes nodes hh h →
+        ExprDenotes E .all B nodes levels ps hnodup Ξ φ hh h' ∧ ExprProjTeleOK E B nodes hh h') →
+      ∀ e, RawTermDenotes nodes e ((xs.map RawTerm.free).foldl .app h) →
+        ExprDenotes E .all B nodes levels ps hnodup Ξ φ e ((vs.map Expr.var).foldl .app h') ∧
+        ExprProjTeleOK E B nodes e ((vs.map Expr.var).foldl .app h')
+  | _, _, .nil, _, _, hhead, e, he => hhead e he
+  | _, _, .cons hxv hrest, h, h', hhead, e, he =>
+    exprDenotes_freeSpine hrest (h := .app h (.free _)) (h' := .app h' (.var _)) (fun hh hr => by
+      cases hr with
+      | app hc hf ha =>
+        cases ha with
+        | free hca =>
+          obtain ⟨hdf, hpf⟩ := hhead _ hf
+          exact ⟨.app hc hdf (.free hca hxv), .app hc hpf (.free hca)⟩) e he
+
+#print axioms exprDenotes_freeSpine
+
 end Layered.Check
