@@ -1773,6 +1773,36 @@ pub fn ematch_match_arg<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, p_ar
     rt.call_stub(293, (c, p_arg, e_arg, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
 }
 
+/// `Lean.LocalContext.get! : Lean.LocalContext → Lean.FVarId → Lean.LocalDecl`
+#[inline(always)]
+pub fn local_context_get<H: Host>(rt: &mut Rt<H>, lctx: Obj<LocalContext>, fvar_id: Obj<Name>) -> R<Obj<LocalDecl>> {
+    rt.call_stub(294, (lctx, fvar_id, ))
+}
+
+/// `Lean.Meta.Grind.Goal.getENode : Lean.Meta.Grind.Goal → Lean.Expr → Lean.Meta.MetaM Lean.Meta.Grind.ENode`
+#[inline(always)]
+pub fn grind_goal_get_enode<H: Host>(rt: &mut Rt<H>, goal: Ref<'_, GrindGoal>, e: Obj<Expr>, a: Ref<'_, MetaContext>, a3: Ref<'_, StRef<MetaState>>, a4: Ref<'_, CoreContext>, a5: Ref<'_, StRef<CoreState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, GrindENode>>> {
+    rt.call_stub(295, (goal, e, a, a3, a4, a5, field6, ))
+}
+
+/// `Leap.runCbvSimproc : Leap.FrameSpec → Lean.Name → Lean.Expr → Nat → IO (Leap.Out (Prod (Option (Prod Lean.Expr Lean.Expr)) (Prod Bool Bool)))`
+#[inline(always)]
+pub fn run_cbv_simproc<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, decl_name: Obj<Name>, e: Obj<Expr>, max_steps: Obj<Nat>, field4: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Prod<Opt<Prod<Expr, Expr>>, Prod<Any, Any>>>>>> {
+    rt.call_stub(296, (s, decl_name, e, max_steps, field4, ))
+}
+
+/// `Leap.mkScope : String → Lean.Options → Lean.Name → List Lean.OpenDecl → List Lean.Name → Array Lean.Syntax → Array Lean.Name → List Lean.Name → List Lean.Name → Bool → Bool → Bool → Bool → Lean.Elab.Command.Scope`
+#[inline(always)]
+pub fn mk_scope<H: Host>(rt: &mut Rt<H>, header: Obj<Str>, opts: Obj<Options>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, level_names: Obj<List<Name>>, var_decls: Obj<Array<Syntax>>, var_u_ids: Obj<Array<Name>>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, is_noncomputable: bool, is_public: bool, is_meta: bool, expose: bool) -> R<Obj<CommandScope>> {
+    rt.call_stub(297, (header, opts, curr_namespace, open_decls, level_names, var_decls, var_u_ids, included_vars, omitted_vars, is_noncomputable, is_public, is_meta, expose, ))
+}
+
+/// `Leap.scopeParts : Lean.Options → Lean.Elab.Command.Scope → IO Leap.ScopeParts`
+#[inline(always)]
+pub fn scope_parts<H: Host>(rt: &mut Rt<H>, base: Obj<Options>, s: Obj<CommandScope>, field2: Erased) -> R<Obj<EstOut<Any, Any, ScopeParts>>> {
+    rt.call_stub(298, (base, s, field2, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2069,4 +2099,9 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?", Sig { params: &[<Obj<GrindEMatchChoice> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>> as Param>::PASS }),
     ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern", Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", Sig { params: &[<Obj<GrindEMatchChoice> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>> as Param>::PASS }),
+    ("Lean.LocalContext.get!", Sig { params: &[<Obj<LocalContext> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<LocalDecl> as Param>::PASS }),
+    ("Lean.Meta.Grind.Goal.getENode", Sig { params: &[<Ref<'static, GrindGoal> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, GrindENode>> as Param>::PASS }),
+    ("Leap.runCbvSimproc", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<Opt<Prod<Expr, Expr>>, Prod<Any, Any>>>>> as Param>::PASS }),
+    ("Leap.mkScope", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<OpenDecl>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<CommandScope> as Param>::PASS }),
+    ("Leap.scopeParts", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<CommandScope> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ScopeParts>> as Param>::PASS }),
 ];

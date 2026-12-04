@@ -33,8 +33,7 @@ lean_rt::prim! {
     /// `GoalM`'s reduced argument form: parent, child, goal reference, world.
     fn register_parent[C: Core](rt: H<C>, parent: Obj<lean::Expr>, child: Obj<lean::Expr>, goal_ref: Ref<StRef<lean::GrindGoal>>, _w: Erased) -> Obj<IoResult<Any>> {
         let goal = goal_ref.get(rt).to_owned();
-        let root_fn: Fun<(Ref<lean::GrindGoal>, Ref<lean::Expr>), Obj<Opt<lean::Expr>>> = rt.typed_fn(rt.host.fns.grind_root);
-        let found = rt.call_fn(root_fn, (goal.borrow(), child.borrow()))?;
+        let found = lean_rt::calls::grind_root(rt, goal.borrow(), child.borrow())?;
         let root = found.borrow().get().unwrap_or(child.borrow()).to_owned();
         let map = goal.borrow().to_goal_state().parents();
         let hash = (root.borrow().addr() >> 3) as u64;

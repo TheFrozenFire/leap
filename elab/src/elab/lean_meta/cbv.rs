@@ -5,9 +5,8 @@ use crate::expr::Expr;
 use crate::meta::R;
 use crate::name::Name;
 use lean_rt::obj::Obj;
-use lean_rt::typed::{Erased, Fun};
+use lean_rt::typed::Erased;
 use lean_rt::view::Nat;
-use lean_rt::views::{Expr as LeanExpr, FrameSpec, Name as LeanName};
 
 impl<C: Core> Elab<C> {
     /// The cbv simproc `name` (Lean code) on `e`, in a `SimpM` of `cbvCore` with `max_steps`
@@ -16,12 +15,10 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn lean_cbv_simproc(&mut self, name: Name, e: Expr, max_steps: u64) -> R<(Option<(Expr, Expr)>, bool, bool)> {
         let reference = self.get_ref().clone();
         self.run_lean_frame(&reference, &[e], |rt, spec| {
-            let id = super::fun(rt, "Leap.runCbvSimproc");
-            let f: Fun<(Obj<FrameSpec>, Obj<LeanName>, Obj<LeanExpr>, Obj<Nat>, Erased), Obj> = rt.typed_fn(id);
             let n = syntax::lean_name_owned(&mut rt.host, name);
             let e = handles::term(&mut rt.host, e);
             let steps = Obj::<Nat>::of_u64(max_steps);
-            rt.call_fn(f, (spec.to_owned(), n, e, steps, Erased))
+            lean_rt::calls::run_cbv_simproc(rt, spec.to_owned(), n, e, steps, Erased).map(Obj::erase)
         }, |rt, value| {
             let (step, rest) = (value.field(0), value.field(1));
             let done = rest.field(0).unbox() != 0;

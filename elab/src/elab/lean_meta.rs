@@ -124,7 +124,6 @@ pub struct HostFns {
     realization_state: [u32; 4],
     never_extract_attr: u32,
     has_tag: u32,
-    grind_root: u32,
 }
 
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
@@ -1789,8 +1788,6 @@ impl<C: Core> Meta<C> {
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
-           
-            grind_root: fun(&mut rt, "Lean.Meta.Grind.Goal.getRoot?"),
         };
         // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
         rt.resolve_calls().unwrap_or_else(|e| panic!("meta layer: {e}"));

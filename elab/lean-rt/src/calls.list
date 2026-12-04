@@ -292,3 +292,8 @@ _private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource as em
 _private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign? as ematch_assign
 _private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern as ematch_match_ground_pattern
 _private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg? as ematch_match_arg
+Lean.LocalContext.get! as local_context_get
+Lean.Meta.Grind.Goal.getENode as grind_goal_get_enode
+Leap.runCbvSimproc as run_cbv_simproc
+Leap.mkScope as mk_scope
+Leap.scopeParts as scope_parts
