@@ -633,6 +633,8 @@ theorem inductive_add_export_generate_inner
                     selfRec.universes = recps.slice ∧
                     selfRec.k = kLike ∧
                     selfRec.minors.val.length = ctors.val.length ∧
+                    RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                      (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is ∧
                     List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
                       (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)

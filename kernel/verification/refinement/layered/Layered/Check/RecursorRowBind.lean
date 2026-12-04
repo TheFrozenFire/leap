@@ -4,8 +4,7 @@ import Layered.Check.RecursorMinor
 /-!
 # Recursor Rows Read From the Recursor Declarations
 
-`RecrRowBind` for a generated recursor row follows from the recursor declarations' certificates: the row's type
-reads over the recursor's universe parameters as a type convertible to the public recursor head at the generic
+A generated recursor row's type follows from the recursor declarations' certificates: it reads over the recursor's universe parameters as a type convertible to the public recursor head at the generic
 levels (`recrRow_build`), and every level instance follows by instantiating the levels.
 
 Coverage restrictions (checked by the audit alongside the constructor restrictions of `CtorsOrdMatch`):
@@ -678,21 +677,43 @@ theorem miv_sublist_opens {N : verified_arena.Arena expr_ast.Node} {locals : all
 
 #print axioms miv_sublist_opens
 
-/-- The recursor declarations' certificates a block's recursor rows are read from: the parameter walk of the first
-former, each family's motive certificate and its `InfoIn` locals, the order of all the opened locals, the minor premise
-locals among them, and the gadgets' invariant. -/
-def RecDeclCerts (rows : U32 → Option env.Decl) (ck8 : check.Checker) (Δ : Ctx) (inds : List inductive.Ind)
-    (i0 : inductive.Ind) (levels : Slice U32) (elim : U32) (Pv Miv : List (U32 × RawTerm))
-    (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) : Prop :=
-  ∃ (T : LocalTable) (infos : List inductive.Info) (e0 : U32) (params : List U32)
-    (opens : List (List (U32 × RawTerm))),
-    PiPeel (engineWorld ck8.en) T Δ (arenaCell ck8.en.t.scope.nodes) ck8.gadgets i0.d.ty Pv e0 ∧
-    List.Forall₂ (VarOK ck8.en.t.scope.nodes ck8.en.locals) params Pv ∧
-    List.Forall₂ (fun i info => ∃ n, MotiveCert (engineWorld ck8.en) T Δ ck8.en ck8.gadgets n Pv levels elim i info)
-      inds infos ∧
-    List.Forall₂ (InfoIn ck8.en.t.scope.nodes ck8.en.locals) infos Is ∧
-    (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
-      (fun a b => a.1.val < b.1.val) ∧
-    Miv.Sublist opens.flatten ∧ GadgetsInv ck8.en.t rows ck8.gadgets
+/-- A family's own locals come after the parameters, among the locals the recursor declarations open in order. -/
+theorem family_sublist_flatMap (iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)) :
+    ∀ (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))), iq ∈ Is →
+      (iq.1 ++ [iq.2.1]).Sublist (Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]))
+  | [], h => absurd h List.not_mem_nil
+  | x :: xs, h => by
+    rw [List.flatMap_cons]
+    rcases List.mem_cons.mp h with rfl | h
+    · exact (List.Sublist.append (List.Sublist.refl _) (by simp)).trans (List.sublist_append_left _ _)
+    · exact (family_sublist_flatMap iq xs h).trans (List.sublist_append_right _ _)
+
+theorem pairwise_family (Pv : List (U32 × RawTerm))
+    {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))} {opens : List (List (U32 × RawTerm))}
+    (hpw : (Pv ++ Is.flatMap (fun iq => iq.1 ++ [iq.2.1, iq.2.2]) ++ opens.flatten).Pairwise
+      (fun a b => a.1.val < b.1.val))
+    {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} (hiq : iq ∈ Is) :
+    (Pv ++ iq.1 ++ [iq.2.1]).Pairwise (fun a b => a.1.val < b.1.val) := by
+  refine hpw.sublist ?_
+  rw [List.append_assoc Pv]
+  exact (List.Sublist.append (List.Sublist.refl Pv) (family_sublist_flatMap iq Is hiq)).trans
+    (List.sublist_append_left _ _)
+
+theorem forall₂_at {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 →
+      ∀ (k : Nat) (h1 : k < l1.length) (h2 : k < l2.length), R (l1[k]'h1) (l2[k]'h2)
+  | _, _, .nil, _, h1, _ => absurd h1 (Nat.not_lt_zero _)
+  | _, _, .cons hr _, 0, _, _ => hr
+  | _, _, .cons _ hrest, k + 1, h1, h2 =>
+    forall₂_at hrest k (Nat.lt_of_succ_lt_succ h1) (Nat.lt_of_succ_lt_succ h2)
+
+theorem fin_sum_zero_apply : ∀ {n : Nat} (f : Fin n → Nat), Fin.sum f = 0 → ∀ i, f i = 0
+  | 0, _, _, i => i.elim0
+  | n + 1, f, h, i => by
+    unfold Fin.sum at h
+    rw [Fin.foldr_succ] at h
+    have h0 : f 0 = 0 := by omega
+    have hr : Fin.sum (fun j : Fin n => f j.succ) = 0 := by unfold Fin.sum; beta_reduce; omega
+    exact Fin.cases (motive := fun i => f i = 0) h0 (fun j => fin_sum_zero_apply _ hr j) i
 
 end Layered.Check

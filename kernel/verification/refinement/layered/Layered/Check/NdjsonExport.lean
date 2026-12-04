@@ -174,6 +174,8 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                     selfRec.universes = recps.slice →
                     selfRec.k = kLike →
                     selfRec.minors.val.length = ctors.val.length →
+                    RecDeclCerts rows ds ck7 ck8 out4.t.scope.nodes out4.t.u.levels Δ7 inds.val ctors.val i0
+                      (alloc.vec.Vec.deref levels) elim Pv Mv Miv Rs Is →
                     List.Forall₂ (DeclOut selfRec inds.val ck8.en.t.scope.nodes Pv Mv Miv
                       (Pv.map fun q => RawTerm.free q.1) (Mv.map fun q => RawTerm.free q.1)
                       (Miv.map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len inds.slice) kLike)
@@ -344,9 +346,11 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                           ck3 G3 Δ3 inds.slice (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) ul
                           (arenaCell out.t.scope.nodes) i0.d.params.val hnd0 hnlevels (ctors.val[j]'hj) occ) ∧
                       (∀ (s : Fin ι.nsorts) (hsD : s.val < decls.val.length) (occ : Occurrence),
-                        RecrRowBind B₁ dec (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels)
-                          i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike s
-                          (inds.val[s.val]'(hnsorts ▸ s.isLt)) (decls.val[s.val]'hsD) occ) ∧
+                        B₁.resolve (decls.val[s.val]'hsD).name = some occ → B₁.coord occ = some (.recr .here (.inl s))) ∧
+                      (∀ s : Fin ι.nsorts, ∃ occ, B₁.resolve (inds.val[s.val]'(hnsorts ▸ s.isLt)).d.name = some occ) ∧
+                      FormersLiteral ck1.en.t.scope.nodes inds.val i0.params.val ∧
+                      (ctors.val ≠ [] → RecrCtorOblig B₁ dec out.t.scope.nodes out.t.u.levels recps.val Pv Mv Miv
+                        i0.params (Slice.len inds.slice) (Slice.len selfRec.minors) kLike inds.val hnsorts decls.val) ∧
                       (∀ n dRaw occ, rows n = some dRaw →
                         B₁.resolve n = some occ → L₀.B.resolve n = some occ) ∧
                       (∀ sp ∈ builtinSpellings, ¬ DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val) sp) ∧
@@ -491,11 +495,11 @@ theorem inductive_add_export_step
   have A3 := A2 inp2 out4 decls recursive reflexive nested res ils c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16
   obtain ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15, d16, d17, d18, d19, d20, d21, d22, d23, d24, d25, d26, d27, d28, d29, d30, d31, d32, d33, d34, d35, d36, d37, d38, d39, d40, H4⟩ := H3
   have A4 := A3 ck1 G1 Δ1 ul params pqs names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31 d32 d33 d34 d35 d36 d37 d38 d39 d40
-  obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, H5⟩ := H4
-  have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
+  obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, H5⟩ := H4
+  have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14
   obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, HFIN⟩ := H5
   obtain ⟨hnoOm, g_ck1, hnd0, hGkm, hFoot, hBlockFoot, hSpell, hRes, hNat, h0, hnsorts, hnparams, hnlevels, hnindices,
-    o1, o2, o3, o4, o5, o6, o6k, o6a, o6b, o6c, o6d, o7, dec, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
+    o1, o2, o3, o4, o5, o6, o6k, o6a, o6b, o6c, o6d, o7, dec, q1, q2, q3, q4, q5, q6, q7, q7a, q7b, q7c, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22⟩ := A5 dsSup dsMeta f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29
   have hDeclEqCk1 : ∀ n, (engineWorld ck1.en).decl n =
       (staticWorld input.t input.env synthetic.Context.LIVE kn).decl n := fun n => by
     have hEW := engineWorld_eq_staticWorld (en := ck1.en) rfl rfl rfl rfl
@@ -542,7 +546,7 @@ theorem inductive_add_export_step
       hRes hNat
     exact worldAgreesC_congr_u32 hW' hN' hS'
   obtain ⟨-, hWF, hSS, hE₁, hWA₁, st, hst⟩ := HFIN (g₁ := g₁) (g_ck1 := g_ck1) (K₁ := K₁) hnd0 hGkm hWACk1 hBlockFoot I h0 hnsorts
-    hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o6k o6a o6b o6c o6d o7 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
+    hnparams hnlevels hnindices o1 o2 o3 o4 o5 o6 o6k o6a o6b o6c o6d o7 ps₁ hnodup₁ u₁ p₁ B₁ dec q1 q2 q3 q4 q5 q6 q7 q7a q7b q7c q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22
   have hdn : (LogicalWorld.mk (L₀.ζ.snoc (.inductive ι)) (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
       (arenaCell out.t.scope.nodes) (arenaCell out.t.u.levels) ps₁ hnodup₁ u₁ p₁).drop (· ∈ omittedNames decls.val recs.val)
       (DroppedSpelling g₁ (· ∈ omittedNames decls.val recs.val)) =
