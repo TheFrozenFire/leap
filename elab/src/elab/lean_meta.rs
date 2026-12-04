@@ -3226,8 +3226,8 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
 /// converted from its objects are cached by their addresses.
 #[derive(Clone, Copy)]
 pub struct StockOlean {
-    image: &'static lean_rt::verified::Image,
-    parts: usize,
+    /// Its private part, which has all of its constants, checked to be `ModuleData` once read.
+    root: lean_rt::obj::Ref<'static, lean_rt::views::ModuleData>,
 }
 
 impl StockOlean {
@@ -3235,14 +3235,15 @@ impl StockOlean {
     pub fn read(files: &StockFiles) -> Result<StockOlean, String> {
         let paths: Vec<(&std::path::Path, u64)> = files.olean.iter().map(|(p, h)| (p.as_path(), *h)).collect();
         let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?.into_immortal();
-        Ok(StockOlean { image, parts: files.olean.len() })
+        let last = files.olean.len() - 1;
+        let root = image.module_data(last).map_err(|e| format!("part {last}: {e}"))?;
+        Ok(StockOlean { root })
     }
 
-    /// Its constants named `names`, of its private part, which has them all ([`stock::constants_named`]).
+    /// Its constants named `names` ([`stock::constants_named`]).
     pub fn constants<C: Core>(&self, e: &mut Elab<C>, names: &[crate::name::Name]) -> Result<Vec<Option<crate::env::Const>>, String> {
-        let root = self.image.module_data(self.parts - 1).map_err(|e| format!("part {}: {e}", self.parts - 1))?;
         let mut meta = Meta::enter(e).ok_or("no meta layer")?;
-        stock::constants_named(&mut meta.rt.host, root, names)
+        stock::constants_named(&mut meta.rt.host, self.root, names)
     }
 }
 
