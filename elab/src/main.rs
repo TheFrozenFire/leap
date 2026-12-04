@@ -33,6 +33,7 @@ mod run;
 mod stack;
 mod syntax;
 mod term;
+mod units;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

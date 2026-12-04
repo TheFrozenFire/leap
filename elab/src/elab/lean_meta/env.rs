@@ -5587,12 +5587,12 @@ pub(super) fn checked_environment<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
 }
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
-/// neither the module's instructions nor the command's heartbeats.
+/// neither the module's instructions nor the command's count.
 pub(in crate::elab::lean_meta) fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, work: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let beats = lean_rt::obj::heartbeats();
+    let mark = rt.elab().m.import_work_begin();
     let (r, d) = crate::instr::excluding(|| work(rt));
     rt.host.exts.excluded += d;
-    lean_rt::obj::set_heartbeats(beats);
+    rt.elab().m.import_work_end(mark);
     r
 }
 

@@ -726,12 +726,11 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
     input
         .import_module_artifact(&module, &writer.bytes, section_hash(&writer.bytes))
         .unwrap();
-    let InstalledRows::Owned { rows, .. } = &input.views.artifacts[&module.index].rows else {
-        panic!("replay should own its tables");
-    };
-    assert_eq!(rows.levels.len(), levels);
-    assert_eq!(rows.terms.len(), 1);
-    assert!(!input.t.meta[rows.terms[0] as usize].polymorphic);
+    let rows = &input.views.artifacts[&module.index].rows;
+    assert!(rows.is_owned(), "replay should own its tables");
+    assert_eq!(rows.table_len(Table::Levels), levels);
+    assert_eq!(rows.table_len(Table::Terms), 1);
+    assert!(!input.t.meta[rows.get(Table::Terms, 0).unwrap() as usize].polymorphic);
 }
 
 #[test]
@@ -989,16 +988,16 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     .unwrap();
     let replayed_rows = &replay.views.artifacts[&first.index].rows;
     let mapped_rows = &mapped.views.artifacts[&first.index].rows;
-    assert!(matches!(mapped_rows, InstalledRows::Mapped(_)));
-    let InstalledRows::Owned { rows, .. } = replayed_rows else {
-        panic!("replay should own its tables");
-    };
+    assert!(mapped_rows.is_mapped());
+    assert!(replayed_rows.is_owned(), "replay should own its tables");
     for table in [Table::Names, Table::Levels, Table::Terms, Table::Declarations] {
-        for (index, &id) in rows.table(table).iter().enumerate() {
+        let len = replayed_rows.table_len(table);
+        for index in 0..len {
+            let id = replayed_rows.get(table, index).unwrap();
             let row = Row { slot: 0, index: index as u32 };
             assert_eq!(arena::resolve(row, &Rows::default(), &[mapped_rows], table).unwrap(), id);
         }
-        assert!(mapped_rows.get(table, rows.table(table).len()).is_none());
+        assert!(mapped_rows.get(table, len).is_none());
     }
     assert_eq!(mapped_rows.level(0), replayed_rows.level(0));
     assert_eq!(mapped_rows.address(0), replayed_rows.address(0));
@@ -1030,12 +1029,27 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     );
     for provenance in [3, u8::MAX] {
         let backing = file.backing(|bytes| {
-            let magic = b"leap-stock-bootstrap";
+            let magic = b"leap-stock-bootstrp2";
             let start = bytes
                 .windows(magic.len())
                 .position(|window| window == magic)
                 .unwrap();
             bytes[start + magic.len() + 32 + 4 + 4 + 32] = provenance;
+        });
+        assert!(load_bootstrap_mapped(backing, &sections, TOOLCHAIN, NonZeroUsize::MIN).is_err());
+    }
+    // Corrupting the mmap'd declaration owner table is rejected on load.
+    {
+        let backing = file.backing(|bytes| {
+            let magic = b"leap-stock-bootstrp2";
+            let start = bytes
+                .windows(magic.len())
+                .position(|window| window == magic)
+                .unwrap();
+            let after_ids = start + magic.len() + 32 + 4 + sections.len() * 37;
+            let aligned = (after_ids + 3) & !3;
+            // Flip the first declaration's ordinal word (right after decl_count u32).
+            bytes[aligned + 4] ^= 1;
         });
         assert!(load_bootstrap_mapped(backing, &sections, TOOLCHAIN, NonZeroUsize::MIN).is_err());
     }
@@ -1214,7 +1228,7 @@ fn mapped_dependency_image_retains_mixed_section_provenance() {
         assert_eq!(installed.hash, section.hash);
         assert_eq!(installed.provenance, provenance);
         assert_eq!(installed.direct, replay.views.artifacts[&module.index].direct);
-        assert!(matches!(&installed.rows, InstalledRows::Mapped(_)));
+        assert!(installed.rows.is_mapped());
     }
 }
 
@@ -1431,13 +1445,13 @@ fn a_restaged_replay_is_the_replay() {
         if let Some(file) = files.get(i) {
             write_bootstrap(&restaged, &file.0, &sections, TOOLCHAIN).unwrap();
             restaged = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
-            assert!(matches!(restaged.views.artifacts[&module.index].rows, InstalledRows::Mapped(_)));
+            assert!(restaged.views.artifacts[&module.index].rows.is_mapped());
             for later in &named[i + 1..] {
                 restaged.name_native_module(later.index, later.name).unwrap();
             }
         }
     }
-    assert!(matches!(restaged.views.artifacts[&holder.index].rows, InstalledRows::Owned { .. }));
+    assert!(restaged.views.artifacts[&holder.index].rows.is_owned());
     assert_eq!(restaged.count, installed);
     // The replay's contents, its theorem's identity included, are the restaged input's, before and after the check.
     assert!(replay.env.decls().iter().any(|(_, d)| d.identity.is_some()));
@@ -1564,7 +1578,7 @@ fn a_restaged_replay_keeps_a_route_to_a_minted_copy() {
 /// lacks or leaving out one it has, and a registry whose module holds fewer declaration rows than the image owns to it.
 #[test]
 fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
-    use crate::flat::{BOOTSTRAP, Data, Image};
+    use crate::flat::{BOOTSTRAP, DECL_INDEX, DECLS, Data, Image};
     use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
     let mut producer = input();
     let foundation_module = module(1, "Foundation", &[]);
@@ -1593,6 +1607,42 @@ fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
     let count = registry.end - 2 * 44 - 4;
     let short = file.backing(|bytes| bytes[count..count + 4].copy_from_slice(&1u32.to_le_bytes()));
     assert!(load(short, &sections).is_err(), "a registry holding fewer rows than the image owns to the module");
+
+    let previous_magic = b"leap-stock-bootstrap";
+    let previous = file.backing(|bytes| {
+        bytes[registry.start..registry.start + previous_magic.len()].copy_from_slice(previous_magic);
+    });
+    let error = load(previous, &sections).err().expect("a previous registry format");
+    assert_eq!(error.to_string(), "kernel bootstrap image format or toolchain mismatch");
+
+    let Data::Loaded(_, index) = &image.sections[DECL_INDEX - 1] else { panic!("a loaded declaration index") };
+    let slots = image.u32s(DECL_INDEX);
+    let unowned = slots.iter().position(|&slot| slot == 0).unwrap();
+    let owned = slots.iter().copied().find(|&slot| slot != 0).unwrap();
+    let offset = index.start + 4 * unowned;
+    for slot in [owned, u32::MAX] {
+        let extra = file.backing(|bytes| bytes[offset..offset + 4].copy_from_slice(&slot.to_le_bytes()));
+        let error = load(extra, &sections).err().expect("an index slot without a declaration");
+        assert_eq!(error.to_string(), "kernel bootstrap image declaration index mismatch");
+    }
+
+    let Data::Loaded(_, decls) = &image.sections[DECLS - 1] else { panic!("loaded declarations") };
+    let declaration_words = image.u32s(DECLS);
+    let names = [declaration_words[0] as usize, declaration_words[8] as usize];
+    let after_identities = registry.start + previous_magic.len() + 32 + 4 + sections.len() * (4 + 32 + 1);
+    let owner_start = after_identities.next_multiple_of(4) + 4;
+    let unsorted = file.backing(|bytes| {
+        for (start, width) in [(decls.start, 32), (owner_start, 8)] {
+            let (first, second) = bytes[start..start + 2 * width].split_at_mut(width);
+            first.swap_with_slice(second);
+        }
+        for (name, slot) in names.into_iter().zip([2u32, 1]) {
+            let offset = index.start + 4 * name;
+            bytes[offset..offset + 4].copy_from_slice(&slot.to_le_bytes());
+        }
+    });
+    let error = load(unsorted, &sections).err().expect("declarations out of name order");
+    assert_eq!(error.to_string(), "kernel bootstrap image declaration index mismatch");
 }
 
 /// A bootstrap image of `Foundation` and `Dependent` replayed, with its kernel ABI fingerprint zeroed (the header's word
@@ -1614,7 +1664,7 @@ fn a_bootstrap_image_has_its_golden_digest() {
     write_bootstrap(&replay, &file.0, &[(1, f.hash), (2, d.hash)], TOOLCHAIN).unwrap();
     let mut bytes = std::fs::read(&file.0).unwrap();
     bytes[40..48].fill(0);
-    assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "5652e119d9e3707f182c4ad0dfccf8239780f5082a7c8dcef86e6b9a28fedf16");
+    assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "5d04abfca2ec82053e3adbbd76baf816711ba808d9c5ee2db2227dedcf0ef3eb");
 }
 
 /// The writer's layout check refuses an input with a module view entered, whatever else holds.

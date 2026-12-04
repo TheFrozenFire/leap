@@ -222,6 +222,7 @@ pub trait MatchTree {
 }
 
 fn match_edge(trie: &(impl TrieRead + ?Sized), node: u32, key: Key) -> Option<u32> {
+    crate::units::unit(crate::units::Path::Discr);
     if key == Key::Star { trie.star(node) } else { trie.child(node, key) }
 }
 
@@ -1388,6 +1389,7 @@ impl Meta {
         Ok(r)
     }
     fn dt_key_args_mode_go(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
+        crate::units::unit(crate::units::Path::Discr);
         let e = self.dt_reduce(e, root)?;
         if !root && let Some(k) = self.numeral_key(e) {
             return Ok((k, Vec::new()));
