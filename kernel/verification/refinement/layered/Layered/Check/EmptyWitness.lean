@@ -4,9 +4,13 @@ import Layered.Check.FootprintRestrict
 /-!
 # An Empty Inductive Through the Typed Inductive Admission
 
-`Empty : Type`, one family without parameters, indices or constructors, admitted by the typed
-`declare` entry point: its admission obligations (`M1EntryStep.declareInductive`'s `hIndAdmit`) hold over every
-run of `inductive.add_typed` on the block, so the step is a `M1EntryStep`.
+A conditional step lemma: declaring `Empty : Type` (one family, no parameters, indices or constructors) through the
+typed `declare` entry point is a `M1EntryStep.declareInductive` step. Its admission obligations (`hIndAdmit`) are
+discharged over every run of `inductive.add_typed` on the block, and so are its binding-table extension and its
+two context bridges. The lemma is conditional: it takes the five inductive frame propositions, the predecessor's
+coupling and agreement for a target over `punitEnv`, the successful `declare` equation and its duplicate check,
+the `Known` tables before and after, and conditions on the predecessor state (listed at
+`m1_step_declare_empty`). Nothing here constructs that state from `Input.new`.
 -/
 
 set_option autoImplicit false
@@ -124,13 +128,15 @@ def decEmpty {ζ : Sigs} {E : Env ζ} : IndBlockDecor (E.snoc (.inductive (empty
     | .inr a, _ => Fin.elim0 a
   onlyProp := false
 
-/-- The new rows of `Empty`'s block: the family and its recursor. -/
-def emptyRows (nE nRec : U32) (dE dR : DeclInfo) (occE occRec : Occurrence) :
+/-- The new rows of `Empty`'s block: the family and its recursor, by name, occurrence and role (the binding
+table reads no other component of a row descriptor). -/
+def emptyRows (nE nRec : U32) (occE occRec : Occurrence) :
     List (U32 × DeclInfo × Occurrence × IndBlockRole False.sig) :=
-  [(nE, dE, occE, .ind ⟨0, by decide⟩), (nRec, dR, occRec, .recr (.inl ⟨0, by decide⟩))]
+  [(nE, ⟨[], 0#u32, .Axiom, false, false⟩, occE, .ind ⟨0, by decide⟩),
+    (nRec, ⟨[], 0#u32, .Axiom, false, false⟩, occRec, .recr (.inl ⟨0, by decide⟩))]
 
-theorem lookupNewOcc_emptyRows {nE nRec : U32} {dE dR : DeclInfo} {occE occRec : Occurrence} (n : U32) :
-    lookupNewOcc (emptyRows nE nRec dE dR occE occRec) n =
+theorem lookupNewOcc_emptyRows {nE nRec : U32} {occE occRec : Occurrence} (n : U32) :
+    lookupNewOcc (emptyRows nE nRec occE occRec) n =
       if n = nE then some occE else if n = nRec then some occRec else none := by
   unfold lookupNewOcc emptyRows
   by_cases h1 : n = nE
@@ -139,9 +145,9 @@ theorem lookupNewOcc_emptyRows {nE nRec : U32} {dE dR : DeclInfo} {occE occRec :
     · subst h2; simp [h1, Ne.symm h1]
     · simp [h1, h2, Ne.symm h1, Ne.symm h2]
 
-theorem lookupNewRole_emptyRows {nE nRec : U32} {dE dR : DeclInfo} {occE occRec : Occurrence}
+theorem lookupNewRole_emptyRows {nE nRec : U32} {occE occRec : Occurrence}
     (hne : occE ≠ occRec) (o : Occurrence) :
-    lookupNewRole (emptyRows nE nRec dE dR occE occRec) o =
+    lookupNewRole (emptyRows nE nRec occE occRec) o =
       if o = occE then some (.ind ⟨0, by decide⟩) else if o = occRec then some (.recr (.inl ⟨0, by decide⟩))
       else none := by
   unfold lookupNewRole emptyRows
@@ -151,10 +157,10 @@ theorem lookupNewRole_emptyRows {nE nRec : U32} {dE dR : DeclInfo} {occE occRec 
     · subst h2; simp [h1, Ne.symm h1]
     · simp [h1, h2, Ne.symm h1, Ne.symm h2]
 
-theorem emptyRows_roleInj {nE nRec : U32} {dE dR : DeclInfo} {occE occRec : Occurrence} (hne : occE ≠ occRec) :
-    ∀ o₁ o₂ r, lookupNewRole (emptyRows nE nRec dE dR occE occRec) o₁ = some r →
-      lookupNewRole (emptyRows nE nRec dE dR occE occRec) o₂ = some r → o₁ = o₂ := by
-  have key : ∀ o r, lookupNewRole (emptyRows nE nRec dE dR occE occRec) o = some r →
+theorem emptyRows_roleInj {nE nRec : U32} {occE occRec : Occurrence} (hne : occE ≠ occRec) :
+    ∀ o₁ o₂ r, lookupNewRole (emptyRows nE nRec occE occRec) o₁ = some r →
+      lookupNewRole (emptyRows nE nRec occE occRec) o₂ = some r → o₁ = o₂ := by
+  have key : ∀ o r, lookupNewRole (emptyRows nE nRec occE occRec) o = some r →
       (o = occE ∧ r = .ind ⟨0, by decide⟩) ∨ (o = occRec ∧ r = .recr (.inl ⟨0, by decide⟩)) := by
     intro o r h
     rw [lookupNewRole_emptyRows hne] at h
@@ -335,16 +341,24 @@ theorem empty_block_shape {inp : parse.Input} {block : declaration.InductiveBloc
       List.mem_map] at hNodup
     exact hNodup.1 (.inl (hx.trans hy.symm))
 
-/-- **`Empty : Type` through the typed `declare` entry point.** From a coupled input over a target without
-spellings or known names, whose rows define nothing, declaring the block `Empty : Type` (one type, no parameters,
-indices or constructors, recursor name `Empty.rec` already interned) is a `M1EntryStep` to the target extended by
-`Empty`'s block, binding `Empty` and its recursor at fresh occurrences. -/
+/-- **`Empty : Type` through the typed `declare` entry point (conditional step lemma).** Declaring the block
+`Empty : Type` is a `M1EntryStep` to the target extended by `Empty`'s block, binding `Empty` and its recursor at the
+fresh occurrences `occE`, `occRec`. Premises:
+- the five inductive frames `NestedPassFrame`, `RecursorNamesAuthFrame`, `BuiltinsValidateFrame`,
+  `ComputationRulesFrame`, `AuthorizedNatReserved`;
+- the predecessor's coupling `M1InputCoupled` and agreement `WorldAgreesC` for the target over `punitEnv` with
+  `emptyGen`, the empty key set and a binding table `B₀` without support;
+- the `declare` equation `hRust`, its duplicate check `hFresh`, and the `Known` tables of the input and the output;
+- the block: one type, no parameters, indices or constructors, safe, its type a `Sort (succ zero)` cell;
+- the predecessor state: no stores and no queued jobs, no known name interned, no definition row, no name of a
+  native operation, no row mentioning `Empty`'s name, `Empty.rec` already interned (`hRecNm`), and the two new
+  occurrences distinct and unused by `B₀`. -/
 theorem m1_step_declare_empty
     (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved)
     {inp inp' : parse.Input} {block : declaration.InductiveBlock} {tyb : declaration.Inductive}
     {B₀ : BindingTable Metalean.Checker.Value.punitEnv Env.Prefix.refl}
-    {knLive0 knLive1 : nbe.Known} {nRec l0 l1 : U32} {occE occRec : Occurrence} (dE dR : DeclInfo)
+    {knLive0 knLive1 : nbe.Known} {nRec l0 l1 : U32} {occE occRec : Occurrence}
     (hE₀ : EnvWF Metalean.Checker.Value.punitEnv)
     (hC₀ : M1InputCoupled inp ⟨emptyGen, fun _ => False, Metalean.Checker.Value.punitSigs, Metalean.Checker.Value.punitEnv,
         Env.Prefix.refl, B₀, [], .nil, false, false⟩)
@@ -354,7 +368,6 @@ theorem m1_step_declare_empty
     (hKI : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok knLive0)
     (hKOut : nbe.Known.new inp'.env synthetic.Context.LIVE = Result.ok knLive1)
     (hNoKnown : ∀ K ∈ knownTexts, nameGet inp.env (toStr K) = Result.ok none)
-    (hNoKnown' : ∀ K ∈ knownTexts, nameGet inp'.env (toStr K) = Result.ok none)
     (hNoDef : ∀ n, ¬ (staticWorld inp.t inp.env inp.context inp.context.known).ClassIs n .Definition)
     (hNoNatOp : ∀ n op, (staticWorld inp.t inp.env inp.context inp.context.known).natOp n ≠ some op)
     (hB₀Supp : ∀ sp, B₀.support sp = none)
@@ -377,7 +390,7 @@ theorem m1_step_declare_empty
         Env.Prefix.refl.step,
         extendBindingSnocInd B₀ emptyBlockI decEmpty emptyGen
           (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
-          (emptyRows tyb.signature.name nRec dE dR occE occRec) (emptyRows_roleInj hOccNe),
+          (emptyRows tyb.signature.name nRec occE occRec) (emptyRows_roleInj hOccNe),
         [], .nil, false, false⟩)) := by
   have hSafeBlock : (∀ t ∈ block.types.val, t.unsafe_ = false) ∧
       (∀ t ∈ block.types.val, ∀ cb ∈ t.constructors.val, cb.unsafe_ = false) := by
@@ -440,16 +453,16 @@ theorem m1_step_declare_empty
     hGkmOf rfl (hKnownNoneOfEnv inp.env knLive0 hNoKnown hKI)
   have hres1 : ∀ n, (extendBindingSnocInd B₀ emptyBlockI decEmpty emptyGen
       (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
-      (emptyRows tyb.signature.name nRec dE dR occE occRec) (emptyRows_roleInj hOccNe)).resolve n =
+      (emptyRows tyb.signature.name nRec occE occRec) (emptyRows_roleInj hOccNe)).resolve n =
       if n = tyb.signature.name then some occE else if n = nRec then some occRec else B₀.resolve n := by
     intro n
-    change (match lookupNewOcc (emptyRows tyb.signature.name nRec dE dR occE occRec) n with
+    change (match lookupNewOcc (emptyRows tyb.signature.name nRec occE occRec) n with
       | some o => some o | none => B₀.resolve n) = _
     rw [lookupNewOcc_emptyRows]
     split_ifs <;> rfl
   have hcoord1 : ∀ o, (extendBindingSnocInd B₀ emptyBlockI decEmpty emptyGen
       (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
-      (emptyRows tyb.signature.name nRec dE dR occE occRec) (emptyRows_roleInj hOccNe)).coord o =
+      (emptyRows tyb.signature.name nRec occE occRec) (emptyRows_roleInj hOccNe)).coord o =
       if o = occE then some (.ind .here ⟨0, by decide⟩) else if o = occRec then some (.recr .here (.inl ⟨0, by decide⟩))
       else (B₀.coord o).map (RoleCoord.map (.step .refl)) := by
     intro o
@@ -582,7 +595,7 @@ theorem m1_step_declare_empty
       names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7 hInv1 hWExt1 hECk1 ⟨hck1env, hck3map⟩ hLvl1 hLvls1 hRun1 hPlen1 hDs1 hIlsLen1
       hck3 hWExt3 hInv5 hWExt5 ht7Sc ht7Ip ht7Lv hNamesMap hGenProv ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv
       Rs Is dsMeta hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hCerts hDeclOut hkEq hbt hbf
-      ⟨hMetaRow, hELive⟩
+      ⟨hMetaRow, hELive, hKnFinal⟩
     obtain ⟨⟨hi0Name, hi0Ps, hi0Ty, hi0Kind, hi0Uns, hi0Part, -, -, -, -⟩, hi0Np, hi0Idx⟩ := hi0From
     have henv1 : input1.env = inp.env := by rw [hInp1Eq]
     obtain ⟨input1', -, h1'env, -, hrr⟩ := hrrn
@@ -863,8 +876,12 @@ theorem m1_step_declare_empty
         rw [staticWorld_decl_eq_rows hE, ← hrowsEq] at hd
         exact ⟨d, by rw [hDeclFinal]; simp only [h1, h2, ↓reduceIte]; exact hd, hsafe⟩
     · -- no known name after the block
-      exact hGkmOf rfl (hKnownNoneOfEnv inp1.env knLive1 (by rw [← hevEq]; exact hNoKnown')
-        (by rw [← hevEq]; exact hKOut))
+      have hk1 : knLive1 = knLive0 := by
+        have h := (show nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok knLive1 by
+          rw [← hevEq]; exact hKOut).symm.trans (hKnFinal.trans hKI)
+        exact Result.ok_injective h
+      subst hk1
+      exact hGkmOf rfl (hKnownNoneOfEnv inp.env knLive1 hNoKnown hKI)
     · -- a constructor coordinate is an old one
       intro n d occ ι' η sSort c hd h hco hnot
       rw [hres1] at h

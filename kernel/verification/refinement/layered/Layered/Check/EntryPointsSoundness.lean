@@ -8002,7 +8002,8 @@ theorem inductive_declare_entry_sound
                        ArenaExtends inp.env.names inp1.env.names ∧
                        ArenaExtends out4.t.scope.nodes inp1.t.scope.nodes ∧
                        ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
-                       inp1.checks = out4.checks ∧
+                       (inp1.checks = out4.checks ∧
+                         nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
                        (∀ W', StoreInv W' Ghost.init inp1.checks inp1.env) ∧
                        EnvOK inp1.t inp1.env synthetic.Context.LIVE rowsFinal ∧
                        (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
@@ -9982,7 +9983,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
                         (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
                             Function.update r c.d.name (some (ctorRow i0.params c)))
                           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
-                            rows))))) →
+                            rows)))) ∧
+                  nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) →
                 let rows4 := decls.val.foldl
                   (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                   (ctors.val.foldl
@@ -11592,10 +11594,10 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
       obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
         hInv7, hWExt7, hCk7T, hCk7Prov, hRecDecl, hSrNames, hSrUniv, hSrK, hCerts7, hDeclOut, hkEq, hbt, hbf,
         dsMeta, _, hMetaRow,
-        hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, _, _, hELive1, _, _, hFinal⟩ :=
+        hok1, hlw1, hinst1, hnt1, hxN1, hxL1, hxNm1, _, _, ⟨_, hKnFinal⟩, _, hELive1, _, _, hFinal⟩ :=
         hMeta7
       have hAdmit4 := hAdmit3 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is dsMeta
-        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hCerts7 hDeclOut hkEq hbt hbf ⟨hMetaRow, hELive1⟩
+        hInv7 hWExt7 hCk7T hCk7Prov hRecDecl hSrNames hSrUniv hSrK hCerts7 hDeclOut hkEq hbt hbf ⟨hMetaRow, hELive1, hKnFinal⟩
       obtain ⟨hCovNew, hSubRows, g_ck1, hnd0, h0, hnsorts, hnparams, hnlevels, hnindices, dec,
         hGkmCk1, hFootCk1, hBlockFootCk1, hSpellCk1, hResCk1, hNatCk1,
         hSum, h00, h01, h02, h03, h04, hKnP, h04a, h04b, h04c, h04d, h05, h10, h11, h12, h13, h14, h15,

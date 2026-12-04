@@ -223,7 +223,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
         ((hauxR n (hmem _ (List.mem_of_getElem? hni))).2 text (by rw [← hn0]; exact hc)))
       hgi
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hOut⟩ := hPhase45
-  obtain ⟨hokA, hlwA, hinstA, hresA, hxNA, hxLA, -, -, -, -, -, hxNmA, hntA, -, hrowsA, -, -⟩ := hOut
+  obtain ⟨hokA, hlwA, hinstA, hresA, hxNA, hxLA, -, -, -, -, -, hxNmA, hntA, -, -, hrowsA, -, -⟩ := hOut
   rw [ht0] at hxNA hxLA
   rw [hn0] at hxNmA
   -- the container levels and the restoration
