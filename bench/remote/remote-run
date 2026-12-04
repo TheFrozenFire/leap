@@ -277,6 +277,9 @@ if [ "$role" != kernel ]; then
   echo "$generation" > "$R/reading/$id.${LEASE_SLOT:-0}"
   exec {setup}>&-
   say "shared data generation $generation"
+fi
+# A kernel job runs its own Lake builds; its compile check (REMOTE_BUILD=check, land's) builds here too.
+if [ "$role" != kernel ] || [ "${REMOTE_BUILD:-release}" = check ]; then
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
   # VM like the job below (its own session, its log and exit status in the build directory B), and followed through
   # dropped connections by follow.py; its log comes here when it fails.
