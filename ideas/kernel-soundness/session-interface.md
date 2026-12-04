@@ -298,6 +298,7 @@ def SingleRowShape (q : RecordView H) (sig : SignatureView H) (kindOK : KindView
 
 def RecordShape (q : RecordView H) : Prop :=
   match q.submittedSafe, q.submitted with
+  | _, .mutualDefs _ .safe => False
   | false, _ => ∀ p ∈ q.rows, ¬ p.2.Safe
   | true, .axiomRow sig false => SingleRowShape index q sig (· = .axiomRow)
   | true, .definition d .safe => SingleRowShape index q d.sig (fun k => ∃ hints, k = .definition d.value hints)
@@ -431,7 +432,7 @@ def QueryEvidence (h : Cut H) (obs : QueryView H) : Prop :=
 
 ### 2.2 The step relation and what an arm returns
 
-The pure step relation is the signed `StepDeclCore` (E/Realizes.lean:1414-1643) with three kinds of conjunct removed, because the bridge adds them back from facts that are not about Metalean: the installed-row shape (`rows.rows = …`, `SafeDecl d`, `d.kind = …`, `InstalledSigMatches`, `ExprTreeEq`, `ExactFreshRows`, `rows.removed = []`), the `exactRoles` field in both generated and positional correspondence structures (recover it from the declaration’s own signed fresh-row receipt), the two `ScopeResolveEq` conjuncts (tables are computed), and the `NameKeyDenotes` of a quotient's submitted name (it is `RecordShape`).
+The pure step relation is the signed `StepDeclCore` (E/Realizes.lean:1414-1643) with the following conjuncts removed, because the bridge adds them back from facts that are not about Metalean: the installed-row shape (`rows.rows = …`, `SafeDecl d`, `d.kind = …`, `InstalledSigMatches`, `ExprTreeEq`, `ExactFreshRows`, `rows.removed = []`), the `exactRoles` field in both generated and positional correspondence structures (recover it from the declaration’s own signed fresh-row receipt), the two `ScopeResolveEq` conjuncts (tables are computed), and the `NameKeyDenotes` of a quotient's submitted name (it is `RecordShape`).
 
 ```lean
 def BindingsExtendT (W₀ W₁ : TWorld) (ext : W₀.E.as ⟶ W₁.E.as)
@@ -504,7 +505,35 @@ def StepQuotMember (h : Cut H) (q : RecordView H) (sig : SignatureView H) (kq : 
       BindingsExtendT W₀ W₁ ext [(⟨q.epoch, q.eventIdx, 0⟩, (quotRole kq ηQ).map ext.sigs)]
 ```
 
-These are the two quotient arms of the signed text (E/Realizes.lean:1547-1602) under the same three removals. The step of a safe block is the signed inductive arm (:1603-1642) under them; the inductive milestone writes it out. `StepT fullInd h q W₀ W₁` dispatches on `q.submittedSafe` and `q.submitted` exactly as the signed definition does, with `False` at a safe `mutualDefs`. `TDiagram H` is the signed `Diagram` over `Cut H` and `TWorld` with `Le`, `extend`, `extend_le`, `extend_self` (`src/LeapRefinement/Session/Diagram.lean:20-63`, copied). `RealizesT fullInd D h hh` is the signed recursion (E/Realizes.lean:1681-1686) with `FreshSeedEq` reduced to its first four conjuncts and `∀ o, W.coord o = none`, `∀ η, W.indDecor η = none`.
+These are the two quotient arms of the signed text (E/Realizes.lean:1547-1602) under these removals. Milestone 1 owns the following pure definition of the signed inductive arm and all the pure correspondence predicates in it. Milestone 2 supplies evidence that a fresh block satisfies this definition. `StepT fullInd h q W₀ W₁` dispatches on `q.submittedSafe` and `q.submitted` exactly as the signed definition does, with `False` at a safe `mutualDefs`. `TDiagram H` is the signed `Diagram` over `Cut H` and `TWorld` with `Le`, `extend`, `extend_le`, `extend_self` (`src/LeapRefinement/Session/Diagram.lean:20-63`, copied). `RealizesT fullInd D h hh` is the signed recursion (E/Realizes.lean:1681-1686) with `FreshSeedEq` reduced to its first four conjuncts and `∀ o, W.coord o = none`, `∀ η, W.indDecor η = none`.
+
+The pure copies of `FamilyStageTable`, `AuxDiscoverySpec`, `OrientedRuleRhs`, `SubmittedIndCorresp`, `GeneratedRecCorresp` and `PositionalIndCorresp` take the fields of the signed definitions in E/Realizes.lean:519–554,1024–1129,1149–1413 in their existing order. Replace the single block argument by `(params : Nat) (types : List (SubmittedFormer H))`, and the final installation delta argument by `(installed : List (H × RowView H)) (after : Cells H)`. Read the parameter count and family vector directly from the first two arguments, and row lookups and post-call cells directly from the last two. Substitute `Cut`, `Placement`, `Cells`, the pure reading judgments and the projected raw-tree discovery predicates for their signed counterparts. Drop only the field `exactRoles` from the generated and positional structures. The other fields, including auxiliary discovery order, telescope order, rule body orientation, finite index bounds and positional rule typings, retain the signed quantifiers. The refinement paper gives both directions of these transports and the physical premise that restores `exactRoles`.
+
+```lean
+noncomputable def StepBlock (fullInd : Bool) (h : Cut H) (q : RecordView H)
+    (params : Nat) (types : List (SubmittedFormer H)) (W₀ W₁ : TWorld) : Prop :=
+  let occ (i : Nat) : Placement := ⟨q.epoch, q.eventIdx, i⟩
+  let count (ts : List (SubmittedFormer H)) := ts.foldl (fun k t => k + t.constructors.length) 0
+  let m := types.length
+  let total := count types
+  ∃ (ι : IndSig) (I : Inductive W₀.ζ ι) (hζ : W₁.ζ = W₀.ζ.snoc (.inductive ι))
+    (_ : HEq W₁.E (W₀.E.snoc (.inductive I)))
+    (decor : IndBlockDecor (W₀.E.snoc (.inductive I)) .here) (ext : W₀.E.as ⟶ W₁.E.as),
+    InductiveBlockWF W₀.E I ∧ HEq (Env.Prefix.step (E₁ := W₀.E) (entry := .inductive I) .refl) ext ∧
+    let η : Head W₁.ζ (.inductive ι) := hζ ▸ Head.here
+    let formers := (List.finRange ι.nsorts).map fun s => (occ s.val, RoleCoord.ind η s)
+    let ctors := (List.finRange ι.nsorts).flatMap fun s =>
+      (List.finRange (ι.nctors s)).map fun c => (occ (m + count (types.take s.val) + c.val), RoleCoord.ctor η s c)
+    let primary := (List.finRange ι.nsorts).map fun s => (occ (m + total + s.val), RoleCoord.recr η (.inl s))
+    let aux := (List.finRange ι.nnested).map fun a => (occ (m + total + m + a.val), RoleCoord.recr η (.inr a))
+    BindingsExtendT W₀ W₁ ext (formers ++ ctors ++ primary ++ aux) ∧
+    ∃ B : BindingTable H (W₀.E.snoc (.inductive I)) (Env.Prefix.trans W₀.pre (Env.Prefix.step .refl)),
+      HEq (W₁.pub index (h.snoc q) q.after) B ∧ B.indDecor .here = some decor ∧
+      (if fullInd then
+        SubmittedIndCorresp index h W₀.E (W₀.pub index h q.before) I decor q.epoch q.eventIdx params types q.before ∧
+        GeneratedRecCorresp index W₀.E I B decor params types q.before q.rows q.after
+       else PositionalIndCorresp index W₀.E I B params types q.before q.rows q.after)
+```
 
 ```lean
 /-- The signed `AxiomLedger` over theory worlds. `Cut.safeAxioms` lists, for every row of kind `axiomRow` of a safe record, its placement, the predecessor cut it was introduced at, the row and its cells. -/
@@ -600,6 +629,7 @@ def quotKind : Metalean.Export.QuotKind → KQuotKind
 /-- The step of one record, by kind, as the signed definition dispatches. -/
 def StepT (fullInd : Bool) (h : Cut H) (q : RecordView H) (W₀ W₁ : TWorld) : Prop :=
   match q.submittedSafe, q.submitted with
+  | _, .mutualDefs _ .safe => False
   | false, _ => StepFlagged W₀ W₁
   | true, .axiomRow sig false => StepConst index h q sig none false .axiom W₀ W₁
   | true, .definition d .safe => StepConst index h q d.sig (some d.value) false .def W₀ W₁
@@ -620,7 +650,7 @@ def RealizesT (fullInd : Bool) (D : TDiagram H) : (h : Cut H) → D.inDom h → 
     RealizesT fullInd D h hh' ∧ StepT index fullInd h q (D.world h hh') (D.world (.snoc h q) hh)
 ```
 
-The type receipt uses `QuotEvidence … .type` and dispatches to `StepQuotType`. Each member receipt uses the corresponding `quotKind` and dispatches to `StepQuotMember`. `StepBlock` is the pure inductive arm, written out by the inductive milestone; this milestone uses it only through `BlockArm`. `Le`, `extend`, `extend_le`, `extend_self` on `TDiagram` are those of `src/LeapRefinement/Session/Diagram.lean:20-63`.
+The type receipt uses `QuotEvidence … .type` and dispatches to `StepQuotType`. Each member receipt uses the corresponding `quotKind` and dispatches to `StepQuotMember`. Milestone 1 proves the bridge for `StepBlock` as defined in section 2. Milestone 2 proves `BlockArm` against it. Both dispatches refuse a fresh safe mutual before inspecting the safety flag. A successful identical duplicate appends no record. `Le`, `extend`, `extend_le`, `extend_self` on `TDiagram` are those of `src/LeapRefinement/Session/Diagram.lean:20-63`.
 
 `QueryView H` has the fields of the signed query observation: `kind : QueryKind`, `params : List H`, `arg1 : H`, `arg2 : Option H`, `n : Nat`, `result` (an expression slot or a flag), `before after : Cells H`. `QueryPostT index h W obs` is the body of the signed `QueryPost` (E/Statement.lean:215-262) under exactly these substitutions: `BPre := W.pub index h obs.before`, `BPost := W.pub index h obs.after`, `preArenas.nodes`, `preArenas.levels` become `obs.before.node`, `obs.before.level` and the `postArenas` ones `obs.after.node`, `obs.after.level`; `SafeScopedExpr`, `PeelTeleDenotes`, `ReturnedDomainsMatch`, `peelWrittenBinders`, `peelWrittenPis`, `peelWrittenLams` are their pure counterparts under the views (E/Statement.lean:69-212).
 
