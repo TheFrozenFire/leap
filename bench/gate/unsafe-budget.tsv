@@ -1,7 +1,7 @@
 elab/lean-native/src/emit.rs	0	6
 elab/lean-rt/src/bin/lean-rt.rs	2	5
 elab/lean-rt/src/capi.rs	92	4
-elab/lean-rt/src/containers.rs	49	49
+elab/lean-rt/src/containers.rs	55	50
 elab/lean-rt/src/images.rs	21	15
 elab/lean-rt/src/interp.rs	262	304
 elab/lean-rt/src/ir.rs	22	25
@@ -95,6 +95,7 @@ elab/src/elab/lean_meta/proof_runtime.rs	1	14
 elab/src/elab/lean_meta/records.rs	8	13
 elab/src/elab/lean_meta/reserved.rs	6	63
 elab/src/elab/lean_meta/simp.rs	56	157
+elab/src/elab/lean_meta/simp/trie/lazy.rs	1	0
 elab/src/elab/lean_meta/simp/trie/map/tests.rs	11	106
 elab/src/elab/lean_meta/simp/trie/tests.rs	14	51
 elab/src/elab/lean_meta/state.rs	21	49

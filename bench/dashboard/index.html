@@ -75,6 +75,18 @@ td.agent { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflo
 td.n, th.n { white-space: nowrap; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 a { color: var(--ink); }
+.strip { display: block; margin-top: 12px; background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 10px 16px; font-size: 13px; color: var(--ink-2); text-decoration: none; }
+.strip b { color: var(--ink); font-weight: 600; }
+.strip.loud { border-color: var(--s2); color: var(--ink); background: color-mix(in srgb, var(--s2) 12%, var(--surface)); }
+.strip.loud b { color: var(--s2); }
+.facts { display: grid; gap: 4px 16px; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); font-size: 12.5px; color: var(--ink-2); margin-top: 8px; }
+.facts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .kpis { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { padding: 10px 12px 8px; }
+  .kpi .v { font-size: 22px; }
+  .kpi .l { font-size: 11.5px; }
+}
 </style>
 </head>
 <body>
@@ -84,20 +96,24 @@ a { color: var(--ink); }
     <div class="filters" role="group" aria-label="Time range" id="range"></div>
   </header>
   <div class="kpis" id="kpis"></div>
+  <a class="strip" id="coverage-strip" href="#coverage"></a>
 
-  <h2 id="coverage">Coverage</h2>
-  <div class="grid" id="coverage-grid"></div>
+  <h2 id="milestone">Memory milestone: all of Mathlib against stock</h2>
+  <div class="grid" id="milestone-grid"></div>
 
   <h2 id="speed">Speed against stock</h2>
   <div class="grid" id="speed-grid"></div>
 
-  <h2 id="memory">Memory against stock</h2>
+  <h2 id="memory">Project memory against stock</h2>
   <div class="grid" id="memory-grid"></div>
 
-  <h2 id="kernel">Kernel</h2>
-  <div class="grid" id="kernel-grid"></div>
+  <h2 id="heartbeats">Heartbeats against stock</h2>
+  <div class="grid" id="heartbeats-grid"></div>
 
-  <h2 id="agents">Agents</h2>
+  <h2 id="coverage">Coverage</h2>
+  <div class="grid" id="coverage-grid"></div>
+
+  <h2 id="process">Landings and agents</h2>
   <div class="grid" id="agents-grid"></div>
 
   <h2 id="spend">Boat spend</h2>
@@ -325,24 +341,84 @@ function series() {
     : r.projects[k] && { ours: r.projects[k].oursWall, stock: r.projects[k].stockWall }; return w && w.ours && w.stock ? w.stock / w.ours : null; };
   const wallNote = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].wall && r.files[k].wall.machine) || '' : 'daily run';
   const memOf = (r, k) => r.files[k] && r.files[k].peakAnon && r.files[k].stockPeakAnon && r.files[k].peakAnon / r.files[k].stockPeakAnon;
+  // The memory milestone (bench/memory-milestone/run.sh): leap's cold all-Mathlib build against stock's on the same VM type.
+  const ms = (DATA.milestone || []).filter(r => r.leap.exit === 0 && r.stock).map(r => ({ ...at(r), r,
+    anon: r.leap.peakCgroup / r.stock.peakCgroup, pss: r.leap.peakPss / r.stock.peakPss, wall: r.leap.wallSeconds / r.stock.wallSeconds }));
+  const mk = k => ms.map(p => ({ ...p, v: p[k] }));
+  // The heartbeat report (bench/heartbeats/report.py): leap's heartbeats over stock's, all joined commands of all projects.
+  const hb = (DATA.heartbeats || []).map(r => {
+    const ps = Object.values(r.projects || {});
+    const leap = ps.reduce((a, x) => a + x.leap, 0), stock = ps.reduce((a, x) => a + x.stock, 0);
+    return stock ? { ...at(r), r, v: leap / stock, over: ps.reduce((a, x) => a + x.over, 0), commands: ps.reduce((a, x) => a + x.commands, 0) } : null;
+  }).filter(Boolean);
   return { e2e, projects, core, mathlib, span: ratio(DATA.validate, spanOf), wall: ratio(wallRows, wallOf), memory: ratio(DATA.validate, memOf),
-    spanOf, wallOf, wallNote, memOf, wallRows };
+    spanOf, wallOf, wallNote, memOf, wallRows, milestone: ms, msAnon: mk('anon'), msPss: mk('pss'), msWall: mk('wall'), hb };
 }
 
 function render() {
   const S = series();
   const kpis = document.getElementById('kpis'); kpis.replaceChildren();
-  const count = p => fmt(p.v), total = p => fmt(p.n);
-  kpi(kpis, { label: 'Aeneas end to end, whole import closure', points: S.e2e, value: count, of: total, change: fmt, href: '#coverage' });
-  kpi(kpis, { label: 'Projects, modules compatible', points: S.projects, value: count, of: total, change: fmt, href: '#coverage' });
-  kpi(kpis, { label: 'Lean core (Init, Std, Lean), modules compatible', points: S.core, value: count, of: total, change: fmt, href: '#coverage' });
-  kpi(kpis, { label: 'Mathlib, modules compatible', points: S.mathlib, value: count, of: total, change: fmt, href: '#coverage' });
-  kpi(kpis, { label: 'Speed vs stock, 8-core span', points: S.span, value: p => times(p.v), change: v => fmt(v, 2) + '×', href: '#speed' });
-  kpi(kpis, { label: 'Speed vs stock, wall time', points: S.wall, value: p => times(p.v), change: v => fmt(v, 2) + '×', href: '#speed' });
-  kpi(kpis, { label: 'Peak RAM vs stock', points: S.memory, value: p => times(p.v), change: v => fmt(v, 2) + '×', href: '#memory' });
+  const ratioKpi = (label, points, href) => kpi(kpis, { label, points, value: p => times(p.v), change: v => fmt(v, 2) + '×', href });
+  ratioKpi('All of Mathlib, peak RAM (cgroup anon), leap ÷ stock', S.msAnon, '#milestone');
+  ratioKpi('All of Mathlib, total Pss at the peak, leap ÷ stock', S.msPss, '#milestone');
+  ratioKpi('All of Mathlib, wall time, leap ÷ stock', S.msWall, '#milestone');
+  ratioKpi('Projects, speed vs stock (8-core span)', S.span, '#speed');
+  ratioKpi('Projects, speed vs stock (wall time)', S.wall, '#speed');
+  ratioKpi('Projects, peak RAM, leap ÷ stock', S.memory, '#memory');
+  ratioKpi('Heartbeats, leap ÷ stock (all joined commands)', S.hb, '#heartbeats');
 
-  // Coverage.
-  const cov = document.getElementById('coverage-grid'); cov.replaceChildren();
+  // Coverage in one line: quiet while everything is at 100%, loud when anything drops.
+  const strip = document.getElementById('coverage-strip'); strip.replaceChildren();
+  const lastOf = xs => xs[xs.length - 1];
+  // The Lean test suite (the tests stock passes that pass on leap) is not at 100%: it turns the strip loud when it drops.
+  const tests = (DATA.tests || []).map(r => Object.values(r.dirs).reduce((a, d) => [a[0] + d.pass[0], a[1] + d.pass[1]], [0, 0]));
+  const [lt, pt] = [tests[tests.length - 1], tests[tests.length - 2]];
+  const covItems = [['Projects', lastOf(S.projects)], ['Lean core', lastOf(S.core)], ['Mathlib', lastOf(S.mathlib)],
+    ['Aeneas closure', lastOf(S.e2e)]].filter(([, p]) => p);
+  const short_ = covItems.filter(([, p]) => p.v < p.n).map(([k, p]) => `${k} ${fmt(p.v)}/${fmt(p.n)}`);
+  if (lt && pt && lt[0] < pt[0]) short_.push(`Lean tests ${fmt(lt[0])}/${fmt(lt[1])}, ${fmt(pt[0] - lt[0])} fewer than the run before`);
+  strip.className = 'strip' + (short_.length ? ' loud' : '');
+  el('b', {}, strip, short_.length ? 'Coverage dropped: ' : 'Coverage: all 100% ');
+  strip.append(short_.length ? short_.join(' · ') : '— ' + covItems.map(([k, p]) => `${k} ${fmt(p.n)}`).join(' · ') +
+    (lt ? ` · Lean tests ${fmt(lt[0])}/${fmt(lt[1])}` : ''));
+
+  // The memory milestone.
+  const msg = document.getElementById('milestone-grid'); msg.replaceChildren();
+  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it; below 1 is leaner or faster. A nightly run of main, against stock\'s measured once per Mathlib pin and toolchain.', true);
+  const MS = [{ key: 'anon', name: 'peak RAM (cgroup anon)', color: '--s1' }, { key: 'pss', name: 'total Pss at the peak', color: '--s2' }, { key: 'wall', name: 'wall time', color: '--s3' }];
+  const gibOf = b => fmt(b / 2 ** 30, 2) + ' GiB';
+  lineChart(c, S.milestone.map(p => ({ ...p, values: { anon: p.anon, pss: p.pss, wall: p.wall },
+    note: { anon: `${gibOf(p.r.leap.peakCgroup)} vs ${gibOf(p.r.stock.peakCgroup)}`, pss: `${gibOf(p.r.leap.peakPss)} vs ${gibOf(p.r.stock.peakPss)}`,
+      wall: `${fmt(p.r.leap.wallSeconds)} s vs ${fmt(p.r.stock.wallSeconds)} s` } })), MS, { value: times, min: 0, ref: { value: 1, label: 'stock' } });
+  const lm = lastOf(S.milestone);
+  if (lm) {
+    const f = el('div', { class: 'facts' }, c), fact = (k, v) => { const d = el('div', {}, f, k + ' '); el('b', {}, d, v); };
+    fact('Latest', `${fmtDate(lm.t)}, ${short(lm.r)}`);
+    fact('Leap peak RAM', gibOf(lm.r.leap.peakCgroup));
+    fact('Stock peak RAM', `${gibOf(lm.r.stock.peakCgroup)} (median of ${lm.r.stock.runs})`);
+    fact('Leap Pss at peak', gibOf(lm.r.leap.peakPss));
+    fact('Stock Pss at peak', gibOf(lm.r.stock.peakPss));
+    fact('Wall, leap / stock', `${fmt(lm.r.leap.wallSeconds)} s / ${fmt(lm.r.stock.wallSeconds)} s`);
+    if (lm.r.leap.peakCgroupPrivate != null) fact('Peak RAM parts', `${gibOf(lm.r.leap.peakCgroupPrivate)} private, ${gibOf(lm.r.leap.peakCgroupShmem)} shmem, ${gibOf(lm.r.leap.peakCgroupMapped)} mapped`);
+  }
+
+  // Heartbeats: the nightly's per-command report against stock (G2 of ideas/heartbeats.md), and its determinism check (G3).
+  const hbg = document.getElementById('heartbeats-grid'); hbg.replaceChildren();
+  c = card(hbg, 'Heartbeats, leap ÷ stock', 'The nightly\'s heartbeat report: leap\'s heartbeats over stock\'s, summed over every command both sides completed, and the commands where leap counts more than stock (the debt list). A report, not a gate, until the metric work is done.', true);
+  if (S.hb.length) {
+    lineChart(c, S.hb.map(p => ({ ...p, values: { v: p.v }, note: { v: `${fmt(p.over)} of ${fmt(p.commands)} commands over stock` } })),
+      [{ key: 'v', name: 'leap ÷ stock', color: '--s1' }], { value: times, min: 0, ref: { value: 1, label: 'stock' } });
+    const lh = lastOf(S.hb), f = el('div', { class: 'facts' }, c), fact = (k, v) => { const d = el('div', {}, f, k + ' '); el('b', {}, d, v); };
+    for (const [name, x] of Object.entries(lh.r.projects)) fact(name, `${fmt(x.over)} over stock of ${fmt(x.commands)}`);
+    if (lh.r.g3) fact('One lane vs eight (G3)', `${fmt(lh.r.g3.differ)} of ${fmt(lh.r.g3.commands)} commands differ`);
+  } else {
+    el('div', { class: 'empty' }, c, 'The nightly heartbeat report has not run yet; its first numbers appear here.');
+  }
+
+  // Coverage, collapsed: the strip above says whether anything dropped.
+  const covGrid = document.getElementById('coverage-grid'); covGrid.replaceChildren();
+  more(covGrid, 'Coverage charts: projects, Lean core, Mathlib, Aeneas closure, Lean tests, self-hosting, boards', covBox => {
+  const cov = el('div', { class: 'grid' }, covBox);
   let c = card(cov, 'Aeneas end to end', 'Share of the modules of Aeneas\'s whole import closure (Aeneas and every package below it) that are ours and compatible with stock, along with everything they import.', true);
   const es = [{ key: 'all', name: 'whole closure', color: '--s1' }, { key: 'aeneas', name: 'Aeneas', color: '--s2' }];
   lineChart(c, DATA.e2e.map(r => ({ ...at(r), values: { all: share([sum(r, 'e2e'), sum(r, 'total')]), aeneas: r.packages.aeneas && share([r.packages.aeneas.e2e, r.packages.aeneas.total]) },
@@ -450,6 +526,7 @@ function render() {
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(bs.map(s => [s.key, share(pick(r, s.key))])),
     note: Object.fromEntries(bs.map(s => [s.key, (pick(r, s.key) || []).join('/')])) })), bs, { value: pct, tick: v => v + '%', max: 100 });
   });
+  });
 
   // Speed.
   const sp = document.getElementById('speed-grid'); sp.replaceChildren();
@@ -518,14 +595,10 @@ function render() {
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS,
     { ...ratio, steps: stepsOf('guardMemory', PS.map(s => s.key)) });
 
-  // Kernel: the proof of leap-kernel (the kernel-proof branch, one point per commit it pointed at) and its speed.
-  const kg = document.getElementById('kernel-grid'); kg.replaceChildren();
-  const K = DATA.kernel || [];
-  c = card(kg, 'Kernel proof, open premises', 'What the proof of leap-kernel still assumes; lower is progress.');
-  lineChart(c, K.filter(r => r.openPremises != null).map(r => ({ ...at(r), values: { v: r.openPremises } })), [{ key: 'v', name: 'open premises', color: '--s1' }], { min: 0 });
-  c = card(kg, 'Kernel proof, Lean lines (thousands)', 'The Lean proof, and the generated Lean translation of the kernel it proves.');
-  lineChart(c, K.map(r => ({ ...at(r), values: { proof: r.proofLines / 1000, generated: r.generatedLines / 1000 } })),
-    [{ key: 'proof', name: 'proof', color: '--s1' }, { key: 'generated', name: 'generated', color: '--s2' }], { min: 0, value: v => `${fmt(v)}k` });
+  // The kernel's speed: its check against stock's, and the Kernel Arena.
+  more(sp, 'Kernel: check speed and the Kernel Arena', kbox => {
+  const kg = el('div', { class: 'grid' }, kbox);
+  let c;
   c = card(kg, 'Kernel check, stock ÷ leap', 'Instructions of stock\'s kernel replaying each module\'s constants over leap-kernel\'s check of them; higher is faster.');
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? k.stock / k.ours : null]; })),
     note: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? `${k.modules} modules` : '']; })) })), PS, ratio);
@@ -556,59 +629,42 @@ function render() {
   }
   c = card(kg, 'Kernel Arena, Mathlib: stock ÷ checker', 'Stock\'s instructions on the arena leaderboard over each checker\'s; higher is faster.');
   lineChart(c, arenaRows, AC, ratio);
+  });
 
-  // Agents: model time over wall time, the share of time agents spend generating or writing, per team and hour.
+  // Landings and agents: one line, the details collapsed.
   const ag = document.getElementById('agents-grid'); ag.replaceChildren();
-  const H = DATA.agents || [];
-  const teams = [{ key: 'leap', name: 'Leap', color: '--s1' }, { key: 'kernel', name: 'Leap kernel', color: '--s2' }];
+  const H = DATA.agents || [], V = DATA.velocity || { landings: [], regressions: [] };
   const secs = s => Object.values(s.seconds).reduce((a, x) => a + x, 0);
-  const teamShare = (sessions, team) => { const t = sessions.filter(s => s.team === team); const w = t.reduce((a, s) => a + secs(s), 0);
-    return w ? 100 * t.reduce((a, s) => a + s.seconds.model, 0) / w : null; };
-  c = card(ag, 'Model time ÷ wall time', 'Each team\'s agents together, per hour.');
-  lineChart(c, H.map(r => ({ t: Date.parse(r.run), label: `${new Date(r.run).getHours()}:00`, values: Object.fromEntries(teams.map(s => [s.key, teamShare(r.sessions, s.key)])),
-    note: Object.fromEntries(teams.map(s => [s.key, `${r.sessions.filter(x => x.team === s.key).length} agents`])) })), teams, { min: 0, value: pct, tick: v => v + '%' });
-  if (H.length) {
-    c = card(ag, 'Per agent', 'Model time ÷ wall time in the latest hour and today, and today\'s wall time.');
-    const latest = H[H.length - 1], midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    const day = new Map();
-    for (const r of H.filter(r => Date.parse(r.run) >= midnight.getTime())) for (const s of r.sessions) {
-      const d = day.get(s.id) || { session: s.session, team: s.team, model: 0, wall: 0 };
-      d.model += s.seconds.model; d.wall += secs(s); day.set(s.id, d);
-    }
-    const now = new Map(latest.sessions.map(s => [s.id, s]));
-    const t = el('table', {}, el('div', { class: 'scroll' }, c)), hr = el('tr', {}, el('thead', {}, t));
-    for (const [x, n] of [['agent', 0], ['latest hour', 1], ['today', 1], ['wall h today', 1]]) el('th', n ? { class: 'n' } : {}, hr, x);
-    const body = el('tbody', {}, t);
-    for (const team of teams) {
-      el('th', { colspan: 4, style: 'padding-top:10px' }, el('tr', {}, body), team.name);
-      for (const [id, d] of [...day].filter(([, d]) => d.team === team.key).sort((a, b) => b[1].wall - a[1].wall)) {
-      const tr = el('tr', {}, body), s = now.get(id);
-      el('td', { class: 'agent', title: d.session }, tr, d.session);
-      el('td', { class: 'n' }, tr, s ? pct(100 * s.seconds.model / secs(s)) : '');
-      el('td', { class: 'n' }, tr, pct(100 * d.model / d.wall)); el('td', { class: 'n' }, tr, fmt(d.wall / 3600, 1));
-      }
-    }
+  const lh = H[H.length - 1], ll = (V.landings || []).slice(-1)[0], lg = (V.gates || []).slice(-1)[0];
+  const open = V.regressions.filter(r => !r.fixed);
+  c = card(ag, 'Today', '', true);
+  const f = el('div', { class: 'facts' }, c), fact = (k, v) => { const d = el('div', {}, f, k + ' '); el('b', {}, d, v); };
+  if (lh) {
+    const all = lh.sessions, wall = all.reduce((a, s) => a + secs(s), 0), model = all.reduce((a, s) => a + s.seconds.model, 0);
+    fact('Agents in the last hour', `${all.length}, model time ${pct(wall ? 100 * model / wall : null)} of wall`);
   }
-
-  // Velocity (velocity.py): how long a landing takes, and how long main carries a regression a bisection pinned.
-  const V = DATA.velocity || { landings: [], regressions: [] };
+  if (ll) fact('Landings', `${ll.landings} on ${ll.day}, median ${fmt(ll.median / 60)} min`);
+  if (lg) fact('CI runs', `${lg.runs} on ${lg.day}, median ${fmt(lg.median / 60)} min, slot wait ${fmt(lg.wait / 60)} min`);
+  fact('Open regressions', fmt(open.length));
+  more(ag, 'Landing, CI and regression times', vbox => {
+  const vg = el('div', { class: 'grid' }, vbox);
   const minutes = v => fmt(v, 0) + ' min';
-  c = card(ag, 'Landing wall time', 'bench/remote/land from start to push, per UTC day: the median and the 90th percentile.');
+  let c = card(vg, 'Landing wall time', 'bench/remote/land from start to push, per UTC day: the median and the 90th percentile.');
   lineChart(c, V.landings.map(r => ({ t: Date.parse(r.time), title: r.day + ' UTC', values: { median: r.median / 60, p90: r.p90 / 60 },
     note: { median: `${r.landings} landings` } })), [{ key: 'median', name: 'Median', color: '--s1' }, { key: 'p90', name: '90th percentile', color: '--s2' }],
     { min: 0, value: minutes, tick: v => fmt(v) + ' min', label: 'Landing wall time per day' });
-  c = card(ag, 'CI wall time', 'The landing gate (bench/gate/gate.sh) per UTC day, from its slot to its verdict, and the wait for a slot; the limit is 30 minutes.');
+  c = card(vg, 'CI wall time', 'The landing gate (bench/gate/gate.sh) per UTC day, from its slot to its verdict, and the wait for a slot; the limit is 30 minutes.');
   lineChart(c, (V.gates || []).map(r => ({ t: Date.parse(r.time), title: r.day + ' UTC', values: { median: r.median / 60, p90: r.p90 / 60, wait: r.wait / 60, waitMax: r.waitMax / 60 },
     note: { median: `${r.passed}/${r.runs} passed, ${r.warm} started warm, ${r.cold} cold, ${r.covered}/${r.causes} causes covered` } })),
     [{ key: 'median', name: 'Median', color: '--s1' }, { key: 'p90', name: '90th percentile', color: '--s2' }, { key: 'wait', name: 'Slot wait', color: '--s3' }, { key: 'waitMax', name: 'Longest slot wait', color: '--s4' }],
     { min: 0, ref: { value: 30, label: '30 min' }, value: minutes, tick: v => fmt(v) + ' min', label: 'CI wall time per day' });
-  const open = V.regressions.filter(r => !r.fixed);
-  c = card(ag, 'Regressions, culprit push to fix push', `Each commit the closure check or a validation bisection pinned a regression on, by its push: hours until the push of the first run's revision that passes its items again; open ones by their age. ${open.length} open.`);
+  c = card(vg, 'Regressions, culprit push to fix push', `Each commit the closure check or a validation bisection pinned a regression on, by its push: hours until the push of the first run's revision that passes its items again; open ones by their age. ${open.length} open.`);
   lineChart(c, V.regressions.map(r => {
     const t = Date.parse(r.pushed), hours = ((r.fixed ? Date.parse(r.fixed) : Date.now()) - t) / 36e5;
     return { t, title: `${r.commit.slice(0, 9)} ${r.subject} (${r.lane}, ${r.items} items)`, values: r.fixed ? { fixed: hours } : { open: hours }, note: {} };
   }), [{ key: 'fixed', name: 'Fixed', color: '--s1', points: true }, { key: 'open', name: 'Open', color: '--s2', points: true }],
     { min: 0, value: v => fmt(v, 1) + ' h', tick: v => fmt(v) + ' h', label: 'Hours from a culprit\'s push to its fix\'s' });
+  });
 
   const spend = document.getElementById('spend-grid'); spend.replaceChildren();
   c = card(spend, 'Daily spend', 'UTC days. Total includes other and unattributed charges.', true);

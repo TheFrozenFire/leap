@@ -1219,3 +1219,131 @@ fn spelling_context_generations_do_not_wrap() {
     b.input.context_reset = true;
     b.input.context();
 }
+
+/// Jobs that reach the builtin `Nat` only through their spelling context, built past the installation walk with
+/// `context` as their own: `two_probe : Nat := 2`, and `succ_probe : Eq.{1} Nat (Nat.succ 3) 4 := Eq.refl.{1} Nat 4`,
+/// which holds only by the literal's `Nat.succ` reduction. Build them before any checkpoint a later rollback rewinds.
+fn builtin_nat_jobs(input: &mut Input) -> impl Fn(&Arc<crate::synthetic::Context>) -> [crate::parse::Job; 2] + use<> {
+    let names = |input: &Input, s: &str| input.env.name_map()[s];
+    let (nat, succ, eq, refl) = (names(input, "Nat"), names(input, "Nat.succ"), names(input, "Eq"), names(input, "Eq.refl"));
+    let natt = input.t.constant(nat, &[]);
+    let [two, three, four] = [2u32, 3, 4].map(|k| input.t.node(Node::Nat(Arc::new(k.into()))));
+    let succf = input.t.constant(succ, &[]);
+    let lhs = input.t.app(succf, three);
+    let one = input.t.succ(0);
+    let eqf = input.t.constant(eq, &[one]);
+    let ty = input.t.apps(eqf, &[natt, lhs, four]);
+    let reflf = input.t.constant(refl, &[one]);
+    let proof = input.t.apps(reflf, &[natt, four]);
+    let decls = [("two_probe", natt, two), ("succ_probe", ty, proof)].map(|(text, ty, value)| {
+        let name = input.env.name(text);
+        let kind = crate::env::Kind::Definition { value, hints: crate::env::Hints::Abbrev };
+        (Arc::new(crate::env::Decl { name, params: vec![], ty, kind, unsafe_: false, partial: false, identity: None }), value)
+    });
+    move |context| {
+        decls.clone().map(|(decl, value)| crate::parse::Job {
+            decl, value: Some(value), theorem: false, limits: crate::limits::Limits::declaring(), context: Arc::clone(context),
+        })
+    }
+}
+
+/// The spelling context of a probe axiom declared in the current view, as its queued check captured it.
+fn probe_context(input: &mut Input, text: &str) -> Arc<crate::synthetic::Context> {
+    let probe = input.env.name(text);
+    let prop = input.t.node(Node::Sort(0));
+    input.declare(Declaration::Axiom { signature: Signature { name: probe, params: vec![], ty: prop }, unsafe_: false }).unwrap();
+    let context = Arc::clone(&queued_job(input, probe, None).context);
+    input.flush().unwrap();
+    context
+}
+
+/// Check the `builtin_nat_jobs` of each context of `cases` (whether its view sees `Nat`'s owner), the seeing views'
+/// first, each job with the store the previous one left: a seeing view's jobs are accepted, a hiding view's are
+/// refused as reading an unknown `Nat`, and its context resolves none of `owned`'s spellings.
+fn check_builtin_nat_jobs(
+    mut input: Input, jobs: impl Fn(&Arc<crate::synthetic::Context>) -> [crate::parse::Job; 2],
+    mut cases: Vec<(Arc<crate::synthetic::Context>, bool)>, owned: &[&str],
+) {
+    cases.sort_by_key(|(_, sees)| !sees);
+    let nat = input.env.name_map()["Nat"];
+    input.t.freeze();
+    let (env, env_lease) = input.env.snapshot_for_checking();
+    let (base, lease) = input.t.fork_leased();
+    let mut store = crate::nbe::Store::default();
+    for (i, (context, sees)) in cases.iter().enumerate() {
+        for text in owned {
+            assert_eq!(context.get(text).is_some(), *sees, "case {i}: {text}");
+        }
+        for job in jobs(context) {
+            let (_, warm, r) = crate::parse::check_job(base.fork(), &env, store, &job);
+            store = warm;
+            let expected = if *sees { Ok(()) } else { Err(env.unknown_constant(nat).to_string()) };
+            assert_eq!(r.map_err(|e| e.to_string()), expected, "case {i}: {}", env.names()[job.decl.name as usize]);
+        }
+    }
+    drop(base);
+    input.t.retire(lease);
+    drop(env);
+    input.env.retire_snapshot(env_lease);
+}
+
+/// Native module views entered with `begin_module_artifact` over a prelude module: a view that does not import it
+/// resolves no spelling to the prelude's declarations, so a numeral and the literal `Nat.succ` reduction are refused,
+/// whatever context was cached before: one resolved outside any view, one from an earlier view that imports the
+/// prelude, and one from a rolled-back importing view whose ordinal the hiding view takes over.
+#[test]
+fn a_module_artifact_view_without_the_builtins_owner_resolves_none_of_its_spellings() {
+    use crate::parse::artifact::{Import, Module, Provenance};
+    const TOOLCHAIN: crate::parse::artifact::Digest = [17; 32];
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prelude = Module { index: 1, name: "Prelude", toolchain: TOOLCHAIN, imports: &[], partial_axioms: &[] };
+    input.name_native_module(1, "Prelude").unwrap();
+    let cp = input.begin_module_artifact(&prelude).unwrap();
+    input.read_trusted_fragment(include_bytes!("../../tests/reserved/prelude.ndjson")).unwrap();
+    let section = input.commit_module_artifact(cp, &prelude, Provenance::StockBootstrap).unwrap();
+    let imports = [Import { module: 1, hash: section.hash }];
+    let owned: Vec<&str> = crate::synthetic::SPELLINGS.iter().copied().filter(|s| input.env.name_map().contains_key(*s)).collect();
+    assert!(owned.contains(&"Nat") && owned.contains(&"Eq"));
+    let jobs = builtin_nat_jobs(&mut input);
+    let mut cases = Vec::new();
+    let nat = input.env.name_map()["Nat"];
+    assert_eq!(input.context().get("Nat"), Some(nat));
+    let mut enter = |input: &mut Input, index: u32, sees: bool, commit: bool| {
+        let name = format!("Module{index}");
+        input.name_native_module(index, &name).unwrap();
+        let module = Module { index, name: &name, toolchain: TOOLCHAIN, imports: if sees { &imports } else { &[] }, partial_axioms: &[] };
+        let cp = input.begin_module_artifact(&module).unwrap();
+        cases.push((probe_context(input, &format!("probe{index}")), sees));
+        if commit {
+            input.commit_module_artifact(cp, &module, Provenance::Source).unwrap();
+        } else {
+            input.rollback_module_artifact(cp).unwrap();
+        }
+    };
+    enter(&mut input, 3, false, false);
+    enter(&mut input, 2, true, true);
+    enter(&mut input, 6, false, true);
+    let ordinal = input.views.closures.len();
+    enter(&mut input, 4, true, false);
+    assert_eq!(input.views.closures.len(), ordinal);
+    enter(&mut input, 5, false, false);
+    check_builtin_nat_jobs(input, jobs, cases, &owned);
+}
+
+/// An import root's view (`enter_root_view`) whose imports omit the base module owning `Nat`, `Nat.zero`,
+/// `Nat.succ`, `Iff` and `Eq` resolves none of them, though the input's context resolved them before the view was
+/// entered; a root importing that base module resolves them.
+#[test]
+fn a_root_view_without_the_builtins_owner_resolves_none_of_its_spellings() {
+    let owned = ["Nat", "Nat.zero", "Nat.succ", "Iff", "Eq"];
+    for (imports, sees) in [(&[1][..], false), (&[0, 1][..], true)] {
+        let mut root = prelude_owned_by_base_module_zero().into_root();
+        let jobs = builtin_nat_jobs(&mut root);
+        let nat = root.env.name_map()["Nat"];
+        assert_eq!(root.context().get("Nat"), Some(nat));
+        root.checkpoint().unwrap();
+        root.enter_root_view(10, "_leap_import_root_1", imports, &[]).unwrap();
+        let context = probe_context(&mut root, "probe");
+        check_builtin_nat_jobs(root, jobs, vec![(context, sees)], &owned);
+    }
+}
