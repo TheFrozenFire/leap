@@ -117,7 +117,6 @@ pub struct HostFns {
     io_error_to_string: u32,
     /// `ConfigWithKey.setTransparency`.
     config_set_transparency: u32,
-    log_kernel_exception: u32,
     /// `Leap.compileDeclsInPlace`, which `Lean.compileDecls` runs.
     compile_decls_in_place: u32,
     /// `Leap.realizationState` and `Leap.endRealizationState`, around a realization Lean code runs.
@@ -1219,27 +1218,22 @@ impl std::fmt::Debug for InternalException {
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<NameKey, Vec<Entry>> {
+    use lean_rt::views::{KeyedOLeanEntry, ScopedEntry, ScopedEntryView};
     let mut t: FxHashMap<NameKey, Vec<Entry>> = FxHashMap::default();
-    for &(i, [public, private]) in im.extension_entries(ext).unwrap_or_else(|e| panic!("{e}")) {
-        let mut exported = rustc_hash::FxHashSet::default();
-        if !public.is_null() {
-            let es = public;
-            for k in 0..unsafe { array_size(es) } {
-                let e = unsafe { array_get(es, k) };
-                let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
-                exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
-            }
-        }
-        if !private.is_null() {
-            let es = private;
-            for k in 0..unsafe { array_size(es) } {
-                let e = unsafe { array_get(es, k) };
-                let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
-                let (key, decl) = unsafe { (ctor_get(a, 0), ctor_get(a, 1)) };
-                let f = rt.fun_id(decl);
-                let x = exported.contains(&(NameKey(key), NameKey(decl)));
-                t.entry(NameKey(key)).or_default().push((f, ns, i, x));
-            }
+    let key = |e: Ref<'_, KeyedOLeanEntry>| (NameKey(e.key().raw()), NameKey(e.decl_name().raw()));
+    for (i, [public, private]) in im.extension_entries_as::<ScopedEntry<KeyedOLeanEntry>>(ext).unwrap_or_else(|e| panic!("{e}")) {
+        let exported: rustc_hash::FxHashSet<_> = public.iter().flat_map(|es| es.iter()).map(|e| key(match e.view() {
+            ScopedEntryView::Global(g) => g.field0(),
+            ScopedEntryView::Scoped(s) => s.field1(),
+        })).collect();
+        for e in private.iter().flat_map(|es| es.iter()) {
+            let (ns, a) = match e.view() {
+                ScopedEntryView::Global(g) => (None, g.field0()),
+                ScopedEntryView::Scoped(s) => (Some(s.field0().to_string()), s.field1()),
+            };
+            let f = rt.fun_id_of(a.decl_name());
+            let x = exported.contains(&key(a));
+            t.entry(NameKey(a.key().raw())).or_default().push((f, ns, i, x));
         }
     }
     t
@@ -1792,7 +1786,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             simp_use_decls: fun(&mut rt, "Leap.simpUseDecls"),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
@@ -2370,7 +2364,7 @@ impl<C: Core> Meta<C> {
                 ex => Err(ex),
             }
         };
-        let out = goals_of(&mut rt.host, gs.field(0).raw()).map_err(tr)?;
+        let out = gs.field(0).downcast().map_err(Trap).and_then(|goals| goals_of(&mut rt.host, goals)).map_err(tr)?;
         if rt.trace_frames {
             let e = rt.elab();
             let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
@@ -2452,19 +2446,10 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: Ref<'
 }
 
 /// The trace classes `LEAP_TRACE_META_CLASSES` names (`Meta.Tactic.simp.rewrite,...`), to enable in a Lean run.
-fn trace_classes() -> O {
-    let mut traces = bx(0);
-    if let Ok(cs) = std::env::var("LEAP_TRACE_META_CLASSES") {
-        for c in cs.split(',').rev() {
-            unsafe {
-                let cell = alloc_ctor(1, 2, 0);
-                ctor_set(cell, 0, mk_name(c));
-                ctor_set(cell, 1, traces);
-                traces = cell;
-            }
-        }
-    }
-    traces
+fn trace_classes() -> Obj<lean_rt::view::List<lean_rt::views::Name>> {
+    let classes = std::env::var("LEAP_TRACE_META_CLASSES").unwrap_or_default();
+    let names: Vec<_> = classes.split(',').filter(|c| !c.is_empty()).map(Obj::<lean_rt::views::Name>::of_str).collect();
+    Obj::list_of(names.into_iter())
 }
 
 /// Native goals as a Lean `List MVarId`.
@@ -2474,17 +2459,11 @@ pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> Obj<lean_rt::v
 }
 
 /// A Lean `List MVarId` (borrowed) as native goals.
-pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Goals> {
-    let mut v = Vec::new();
-    while !is_scalar(l) {
-        let n = unsafe { ctor_get(l, 0) };
-        match h.hs.mvar_bindings().get(&NameKey(n)) {
-            Some(&m) => v.push(m),
-            None => return lean_rt::interp::trap(format!("unknown goal {}", name_string(n))),
-        }
-        l = unsafe { ctor_get(l, 1) };
-    }
-    Ok(v)
+pub fn goals_of<C: Core>(h: &mut MetaHost<C>, goals: Ref<'_, lean_rt::view::List<lean_rt::views::MVarId>>) -> lean_rt::interp::R<Goals> {
+    goals.iter().map(|n| match h.hs.mvar_bindings().get(&NameKey(n.raw())) {
+        Some(&m) => Ok(m),
+        None => lean_rt::interp::trap(format!("unknown goal {}", n.to_string())),
+    }).collect()
 }
 
 /// Elaborate the following declarations as declarations of a module, as `Meta::enter_module` does on the engine's
