@@ -1155,6 +1155,29 @@ theorem shape_reopen {gs : Option inductive.Gadgets} {raf rfam rsh rbM rbF : Raw
 
 #print axioms shape_reopen
 
+/-- **An induction hypothesis's type** (argument-free recursive field): the motive applied to the field's index
+arguments, applied to the field, reads as the motive's variable applied to the indices' readings and the field's
+variable. -/
+theorem ih_read {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
+    {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {mq fq : U32} {vM vF : Var n} (hM : φ mq = some vM) (hF : φ fq = some vF)
+    {idx : List RawTerm} {Idx : List (Expr ζ ps.length n)}
+    (hidx : List.Forall₂ (fun r a' => ∀ u, RawTermDenotes nodes u r →
+      ExprDenotes E .all B nodes levels ps hnodup Ξ φ u a' ∧ ExprProjTeleOK E B nodes u a') idx Idx) :
+    ∀ e, RawTermDenotes nodes e (.app (idx.foldl .app (.free mq)) (.free fq)) →
+      ExprDenotes E .all B nodes levels ps hnodup Ξ φ e (.app (Idx.foldl .app (.var vM)) (.var vF)) ∧
+      ExprProjTeleOK E B nodes e (.app (Idx.foldl .app (.var vM)) (.var vF)) := by
+  intro e he
+  cases he with
+  | app hc hf ha =>
+    obtain ⟨hdf, hpf⟩ := exprDenotes_foldl_app_of_raw hidx (hR := .free mq) (h' := .var vM)
+      (fun u hu => by cases hu with | free hcu => exact ⟨.free hcu hM, .free hcu⟩) hf
+    cases ha with
+    | free hca => exact ⟨.app hc hdf (.free hca hF), .app hc hpf (.free hca)⟩
+
+#print axioms ih_read
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
