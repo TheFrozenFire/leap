@@ -447,4 +447,253 @@ theorem publicFieldPerm_eq {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive 
              omega⟩) =
       fieldPermSubst (n := n') (d.ctorPerm (.inl s₀) c) := rfl
 
+theorem fin_append_apply_lt {a b : Nat} {α : Type*} (f : Fin a → α) (g : Fin b → α) (v : Fin (a + b))
+    (h : v.val < a) : Fin.append f g v = f ⟨v.val, h⟩ :=
+  Fin.append_left f g ⟨v.val, h⟩
+
+theorem fin_append_apply_ge {a b : Nat} {α : Type*} (f : Fin a → α) (g : Fin b → α) (v : Fin (a + b))
+    (h : a ≤ v.val) : Fin.append f g v = g ⟨v.val - a, by omega⟩ := by
+  obtain ⟨v, hv⟩ := v
+  simp only at h
+  obtain ⟨i, rfl⟩ : ∃ i, v = a + i := ⟨v - a, by omega⟩
+  have := Fin.append_right f g ⟨i, by omega⟩
+  simp only [Nat.add_sub_cancel_left]
+  exact this
+
+/-- A canonical field slot read through the field permutation and then at the canonical field variables in source
+order is that canonical field variable. -/
+theorem fieldPermSubst_read {n N nf nr : Nat} (p : Perm (nf + nr)) (hN : n + (nf + nr) ≤ N) (i : Fin (nf + nr)) :
+    (fieldPermSubst (ζ := ζ) (ℓ := ℓ) (n := N) p ⟨N + i.val, by omega⟩).subst
+        (Fin.append Subst.id fun j : Fin (nf + nr) => (Expr.var ⟨n + (p.toMeta j).val, by omega⟩ : Expr ζ ℓ N)) =
+      .var ⟨n + i.val, by omega⟩ := by
+  unfold fieldPermSubst
+  rw [dite_eq_right_of_eq_false (eq_false (show ¬ (N + i.val < N) by omega))]
+  simp only [Expr.subst]
+  rw [fin_append_apply_ge _ _ _ (by simp)]
+  congr 1
+  apply Fin.ext
+  have h : (⟨N + (p.toLean ⟨N + i.val - N, by omega⟩).val - N, by omega⟩ : Fin (nf + nr)) =
+      p.toLean i := Fin.ext (by simp)
+  simp only [h, p.right_inv]
+
+/-- A public field variable of a minor premise's return type, read at the canonical field variables in source order
+and then at any inductive hypotheses, is its canonical field variable. -/
+theorem publicField_read {n N a k : Nat} (p : Perm a) (hN : n + a ≤ N) (ys : Fin k → Expr ζ ℓ N) (i : Fin a) :
+    Expr.subst (Fin.append Subst.id ys)
+        (Subst.liftN (Fin.append Subst.id fun j : Fin a => (Expr.var ⟨n + (p.toMeta j).val, by omega⟩ : Expr ζ ℓ N)) k
+          ⟨N + (p.toLean i).val, by omega⟩) =
+      .var ⟨n + i.val, by omega⟩ := by
+  rw [subst_liftN_apply_lt _ _ (by simp), fin_append_apply_ge _ _ _ (by simp)]
+  simp only [Expr.wkN_eq_rename, Expr.rename, Expr.subst]
+  rw [fin_append_apply_lt _ _ _ (by simp [Ren.wkN]; omega)]
+  simp only [Subst.id]
+  congr 1
+  apply Fin.ext
+  simp [Ren.wkN, p.right_inv]
+
+/-- The weakening of a context's variables into a primary minor premise's case context. -/
+def caseWk (n nf nr : Nat) : Subst ζ ℓ n (n + nf + nr + nr) := fun v => .var ⟨v.val, by omega⟩
+
+/-- **A public minor premise adapts to the canonical one.** In a context typing the parameters `ps` and motives
+`ms`, a term `mn` of the public minor type of the primary constructor `(s₀, c)` (fields in source order),
+weakened into the canonical case context and applied to the canonical field variables in source order and to
+the inductive hypotheses in public order, has the canonical minor premise's result type. -/
+theorem publicMinor_adapt_typed {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)} (hB : InductiveWF E η)
+    {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
+    {ps : Fin ι.nparams → Expr ζ ℓ n} {ms : ι.SortIdx → Expr ζ ℓ n} (d : IndBlockDecor E η)
+    (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)) (hΓ : E[Γ] ⊢ ok)
+    (hps : ∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p)
+    (hms : ∀ t, E[Γ] ⊢ ms t : E.allMotiveType η ls ps l t)
+    (hmatch : (d.ctorPerm (.inl s₀) c).TeleMatch
+      ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))
+      ((d.srcFields (.inl s₀) c){ls}))
+    {mn : Expr ζ ℓ n} (hm : E[Γ] ⊢ mn : publicCaseType E η ls ps ms d (.inl s₀) c) :
+    E[Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c] ⊢
+      ((mn.subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields)).apps
+          (fun j : Fin (ι.allCtorArity (.inl s₀) c) =>
+            (.var ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta j).val, by
+              have := ((d.ctorPerm (.inl s₀) c).toMeta j).isLt
+              change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩ : Expr ζ ℓ (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+                (ι.ctors s₀ c).nrecFields)))).apps
+        (fun k : Fin (ι.allCtorNIhs (.inl s₀) c) =>
+          .var ⟨n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+            (publicIhCoreIdx d (.inl s₀) c k).val, by
+              have := (publicIhCoreIdx d (.inl s₀) c k).isLt
+              change _ < (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩) :
+      E.allCaseType η ls ps ms (.inl s₀) c := by
+  have hC := hB.allCaseTele (.inl s₀) c hΓ hps hms
+  have hG := hC.appendCtxWF hΓ
+  have hw : E[Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c] ⊢
+      (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields) ⊣ Γ :=
+    substWF_append_weaken Γ (E.allCaseTele η ls ps ms (.inl s₀) c) hG
+  have hmw := hm.substitution hw
+  rw [publicCaseType_subst_inl] at hmw
+  unfold publicCaseType publicCaseTele at hmw
+  simp only [publicFieldPerm_eq] at hmw
+  rw [ctx_pi_append'] at hmw
+  have hmatch' := teleMatch_substN (d.ctorPerm (.inl s₀) c) ps hmatch
+  have hxs1 : ∀ j : Fin (ι.allCtorArity (.inl s₀) c),
+      E[Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c] ⊢
+        (Expr.var ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta j).val, by
+              have := ((d.ctorPerm (.inl s₀) c).toMeta j).isLt
+              change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩) :
+        ((Ctx.substN (fun i => (ps i).subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields)) (ι.allCtorArity (.inl s₀) c)
+            ((d.srcFields (.inl s₀) c){ls})).entry (Nat.le_add_right _ _) (Nat.add_lt_add_left j.isLt _)).subst
+          (Fin.append Subst.id fun previous : Fin j.val =>
+            (Expr.var ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta (previous.castLE j.isLt.le)).val, by
+              have := ((d.ctorPerm (.inl s₀) c).toMeta (previous.castLE j.isLt.le)).isLt
+              change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩)) := by
+    intro j
+    have hv := hG.var ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta j).val, by
+      have := ((d.ctorPerm (.inl s₀) c).toMeta j).isLt
+      change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+      change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+      omega⟩
+    have key := teleMatch_entry_at_canonical (d.ctorPerm (.inl s₀) c) hmatch'
+      (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c) (by
+        change n + ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields) ≤
+          n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+        omega)
+      (fun o => caseTele_field_get_entry E η Γ ls ps ms s₀ c o) j
+    rw [← key] at hv
+    convert hv using 1
+    have hcomp : Ctx.substN (fun i => (ps i).subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields)) (ι.allCtorArity (.inl s₀) c) ((d.srcFields (.inl s₀) c){ls}) =
+        Ctx.substN ((caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields)) (ι.allCtorArity (.inl s₀) c)
+          (Ctx.substN ps (ι.allCtorArity (.inl s₀) c) ((d.srcFields (.inl s₀) c){ls})) := by
+      let _ := Subst.category ζ ℓ
+      exact (Ctx.substFunctor (ι.allCtorArity (.inl s₀) c)).map_comp_apply (X := ι.nparams) ps _ _
+    rw [hcomp, Ctx.entry_substN (hb' := Nat.le_add_right _ _) (hp' := by omega), Expr.subst_subst,
+      Subst.liftN_comp_append, Subst.comp_id]
+    rfl
+  have hstep1 := pi_apps_typed hG hmw hxs1
+  rw [Ctx.pi_subst, Ctx.ofTypes_substN] at hstep1
+  have hts : ∀ k : Fin (ι.allCtorNIhs (.inl s₀) c),
+      ((allIhType E η ls (fun i => (ps i).subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields)) (fun t => (ms t).subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields)) (.inl s₀) c (publicIhCoreIdx d (.inl s₀) c k)).subst
+          (fieldPermSubst (d.ctorPerm (.inl s₀) c))).subst
+        (Fin.append Subst.id fun p => Expr.var ⟨n + ((d.ctorPerm (.inl s₀) c).toMeta p).val, by
+              have := ((d.ctorPerm (.inl s₀) c).toMeta p).isLt
+              change _ < (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩) =
+      (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+            (publicIhCoreIdx d (.inl s₀) c k).val, by
+              have := (publicIhCoreIdx d (.inl s₀) c k).isLt
+              change _ < (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩ := by
+    intro k
+    have hget : (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + (ι.ctors s₀ c).nfields +
+          (ι.ctors s₀ c).nrecFields + (publicIhCoreIdx d (.inl s₀) c k).val, by
+              have := (publicIhCoreIdx d (.inl s₀) c k).isLt
+              change _ < (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩ =
+        (((E.get η).block.ctors s₀ c).ihType η ls ps ms (publicIhCoreIdx d (.inl s₀) c k)).wkN
+          (ι.ctors s₀ c).nrecFields := by
+      simp only [Env.allCaseTele_inl, Inductive.caseTele]
+      rw [← Tele.append_assoc]
+      have hidx : (⟨n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+            (publicIhCoreIdx d (.inl s₀) c k).val, by
+              have := (publicIhCoreIdx d (.inl s₀) c k).isLt
+              change _ < (ι.ctors s₀ c).nrecFields at this
+              omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields)) =
+          Fin.natAdd (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields) (publicIhCoreIdx d (.inl s₀) c k) :=
+        Fin.ext rfl
+      rw [hidx]
+      exact Ctx.get_append_ofTypes _ _ _
+    rw [hget]
+    have hih := ((E.get η).block.ctors s₀ c).ihType_subst η ls ps ms (publicIhCoreIdx d (.inl s₀) c k)
+      ((caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields))
+    change ((((E.get η).block.ctors s₀ c).ihType η ls _ _ _).subst _).subst _ = _
+    rw [← hih, Expr.subst_subst, Expr.subst_subst, Expr.wkN_eq_subst]
+    congr 1
+    funext v
+    simp only [Subst.comp, CtorSig.liftFieldSubst, subst_liftN_eq, caseWk]
+    have hN : n + ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields) ≤
+        n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields := by omega
+    have hvlt : v.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields := v.isLt
+    by_cases hv : v.val < n
+    · simp only [hv, show v.val < n + (ι.ctors s₀ c).nfields by omega, ↓reduceDIte, Expr.rename, Expr.subst,
+        Subst.comp]
+      rw [fieldPermSubst_lt _ _ (by simp; omega)]
+      simp only [Expr.subst]
+      rw [fin_append_apply_lt _ _ _ (by simp; omega)]
+      rfl
+    · have hr := fieldPermSubst_read (ζ := ζ) (ℓ := ℓ) (nf := (ι.ctors s₀ c).nfields)
+        (nr := (ι.ctors s₀ c).nrecFields) (d.ctorPerm (.inl s₀) c) hN ⟨v.val - n, by omega⟩
+      by_cases hf : v.val < n + (ι.ctors s₀ c).nfields
+      · simp only [hv, hf, ↓reduceDIte, Expr.rename, Expr.subst]
+        convert hr using 2; apply Fin.ext; simp [Ren.wkN]; omega
+      · simp only [hf, ↓reduceDIte, Expr.subst]
+        convert hr using 2 <;> (apply Fin.ext; simp [Ren.wkN]; omega)
+  simp only [hts] at hstep1
+  have hys : ∀ k : Fin (ι.allCtorNIhs (.inl s₀) c),
+      E[Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c] ⊢
+        (Expr.var ⟨n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+            (publicIhCoreIdx d (.inl s₀) c k).val, by
+              have := (publicIhCoreIdx d (.inl s₀) c k).isLt
+              change _ < (ι.ctors s₀ c).nrecFields at this
+              change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+              omega⟩) :
+        ((Ctx.ofTypes fun k : Fin (ι.allCtorNIhs (.inl s₀) c) =>
+            (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + (ι.ctors s₀ c).nfields +
+              (ι.ctors s₀ c).nrecFields + (publicIhCoreIdx d (.inl s₀) c k).val, by
+                have := (publicIhCoreIdx d (.inl s₀) c k).isLt
+                change _ < (ι.ctors s₀ c).nrecFields at this
+                change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+                omega⟩).entry (Nat.le_add_right _ _) (Nat.add_lt_add_left k.isLt _)).subst
+          (Fin.append Subst.id fun previous : Fin k.val =>
+            (Expr.var ⟨n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
+              (publicIhCoreIdx d (.inl s₀) c (previous.castLE k.isLt.le)).val, by
+                have := (publicIhCoreIdx d (.inl s₀) c (previous.castLE k.isLt.le)).isLt
+                change _ < (ι.ctors s₀ c).nrecFields at this
+                change _ < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+                omega⟩)) := by
+    intro k
+    rw [Ctx.entry_ofTypes, Expr.wkN_subst_append, Expr.subst_id]
+    exact hG.var _
+  have hstep2 := pi_apps_typed hG hstep1 hys
+  convert hstep2 using 1
+  simp only [Env.allCaseType_inl, Inductive.caseType, Inductive.motiveResult, Expr.subst, Expr.subst_apps,
+    Env.allTargetIndex_subst, Expr.wkN_subst_append, Expr.subst_id, Expr.wkN_subst]
+  have hN : n + ι.allCtorArity (.inl s₀) c ≤
+      n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields := by
+    change n + ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields) ≤ _
+    omega
+  simp only [publicField_read (d.ctorPerm (.inl s₀) c) hN]
+  have hW : ∀ e : Expr ζ ℓ n, ((e.wkN (ι.ctors s₀ c).nfields).wkN (ι.ctors s₀ c).nrecFields).wkN
+      (ι.ctors s₀ c).nrecFields = e.subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields) := by
+    intro e
+    rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename, Expr.rename_rename,
+      ← Expr.subst_vars]
+    rfl
+  have hP : (CtorSig.caseParams (ι.ctors s₀ c) ps : Fin ι.nparams → Expr ζ ℓ
+      (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields)) =
+      fun q => (ps q).subst (caseWk n (ι.ctors s₀ c).nfields (ι.ctors s₀ c).nrecFields) := funext fun q => hW (ps q)
+  have hO : (CtorSig.caseOrdinary (ι.ctors s₀ c) : Fin (ι.ctors s₀ c).nfields → Expr ζ ℓ
+      (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields)) =
+      fun f => Expr.var ⟨n + f.val, by omega⟩ := by
+    funext f
+    simp only [CtorSig.caseOrdinary, CtorSig.fieldOrdinary, Expr.wkN_eq_rename, Expr.rename]
+    rfl
+  have hR : (CtorSig.caseRecursive (ι.ctors s₀ c) : Fin (ι.ctors s₀ c).nrecFields → Expr ζ ℓ
+      (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields)) =
+      fun r => Expr.var ⟨n + ((ι.ctors s₀ c).nfields + r.val), by omega⟩ := by
+    funext r
+    simp only [CtorSig.caseRecursive, CtorSig.fieldRecursive, Expr.wkN_eq_rename, Expr.rename]
+    congr 1
+    apply Fin.ext
+    simp only [Ren.wkN, Fin.val_castAdd, Fin.val_natAdd]
+    omega
+  rw [hW, hP, hO, hR]
+  rfl
+
 end Layered.Check
