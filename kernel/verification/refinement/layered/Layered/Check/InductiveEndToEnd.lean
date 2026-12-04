@@ -2742,8 +2742,7 @@ def FormersLiteral (N : verified_arena.Arena expr_ast.Node) (inds : List inducti
     ∀ j < np + i.indices.val, ∃ a b, rawPiPeel R j = some (.pi a b)
 
 /-- The constructor-dependent obligations of a block's recursor rows, over the recursor's universe parameters `ps`:
-the minor premises' source fields are well formed and match the public constructor fields, the minor premise
-group reads as the public cases, and each recursor rule satisfies the primary ι-rule obligation. -/
+the minor premise group reads as the public cases, and each recursor rule satisfies the primary ι-rule obligation. -/
 def RecrCtorOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι} {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step)
     (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here)
@@ -2752,13 +2751,6 @@ def RecrCtorOblig {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive
     (inds : List inductive.Ind) (hnsorts : ι.nsorts = inds.length) (decls : List env.Decl) : Prop :=
   let E₁ := E₀.snoc (.inductive I)
   ∀ (hnd : ps.Nodup) (hpsLen : ps.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)),
-    (∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
-      Metalean.CtxWF E₁ ((E₁.get .here).block.params{recLsGen dec hpsLen} ++
-        (dec.srcFields (.inl s₀) c){recLsGen dec hpsLen})) ∧
-    (∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)), (dec.ctorPerm (.inl s₀) c).TeleMatch
-      ((((E₁.get .here).block.ctors s₀ c).fieldTele (E₁.get .here).block .here (recLsGen dec hpsLen) .var).castEnd
-        (Nat.add_assoc ..))
-      ((dec.srcFields (.inl s₀) c){recLsGen dec hpsLen})) ∧
     (∀ hE₁ : EnvWF E₁,
       MinorsOblig (recWorld hE₁ B₁ (arenaCell nodesOut) (arenaCell levelsOut) ps hnd) .here dec hpsLen Pv Mv Miv) ∧
     ∀ (s : Fin ι.nsorts) (hsD : s.val < decls.length) (rules : alloc.vec.Vec env.Rule),
@@ -3849,6 +3841,79 @@ theorem inductive_generate_inner_to_metalean_rows
   have hLvEval3 : LvlEval (arenaCell ck3.en.t.u.levels) res ul := LvlEval.mono hxL13 hlv1
   have hLvEval5 : LvlEval (arenaCell ck5.en.t.u.levels) res ul := LvlEval.mono hxL35 hLvEval3
   have hLvEvalOut : LvlEval (arenaCell out.t.u.levels) res ul := LvlEval.mono hxL1Out hlv1
+  have hDefSoundC : ∀ n d value hints occ',
+      (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d →
+      d.kind = .Definition value hints → d.unsafe_ = false → d.«partial» = false →
+      B₁.resolve n = some occ' →
+      RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+        (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
+        i0.d.params.val hnd0 false false) (declInfo d) occ' := by
+    intro n0 d0 val0 hints0 occ0 hrC hkd _ _ hres0
+    have hrOld : rows n0 = some d0 := by
+      rcases foldl_update_mem_or (·.name) (fun x => x) ds rows n0 d0 hrC with ⟨di, hdi, -, rfl⟩ | ⟨hr0, -⟩
+      · obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hdi
+        have hir' := hds1.get (i := j') (by have := hds1.length_eq; omega) hj'
+        simp only [List.get_eq_getElem] at hir'
+        obtain ⟨_, _, _, hdiEq⟩ := hir'
+        rw [hdiEq] at hkd; cases hkd
+      · exact hr0
+    have hresOld := hOldResolve n0 d0 occ0 hrOld hres0
+    have hdecl1 := hRowW1 n0 d0 hrOld
+    have hR1 := hL_ck1.declSound n0 (declInfo d0) occ0 hdecl1 hresOld
+    exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
+      (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false)
+      (.step .refl) hext hxN13 hxL13 hdecInj hR1
+  -- each constructor's coordinate, and its source fields' well-formedness and match with the public fields at
+  -- every level instance
+  have hCtorTele : ∀ (j : Nat) (hj : j < ctors.val.length) (occ : Occurrence),
+      B₁.resolve (ctors.val[j]'hj).d.name = some occ →
+      ∃ (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort)), B₁.coord occ = some (.ctor .here sSort c) ∧
+        ∀ {ℓ : Nat} (lsI : Fin ι.nlevels → Level ℓ),
+          Metalean.CtxWF (L₀.E.snoc (.inductive I))
+            (((L₀.E.snoc (.inductive I)).get .here).block.params{lsI} ++ (dec.srcFields (.inl sSort) c){lsI}) ∧
+          (dec.ctorPerm (.inl sSort) c).TeleMatch
+            (((((L₀.E.snoc (.inductive I)).get .here).block.ctors sSort c).fieldTele
+              ((L₀.E.snoc (.inductive I)).get .here).block .here lsI .var).castEnd (Nat.add_assoc ..))
+            ((dec.srcFields (.inl sSort) c){lsI}) := by
+    intro j hj occ hres
+    obtain ⟨ty₀, u, htyD3, htyP3, htyTy, hPostTele⟩ := hCtorRowBind j hj occ hres
+    have hcj := hcerts3.get (i := j) hj (by have := hcerts3.length_eq; omega)
+    simp only [List.get_eq_getElem] at hcj
+    obtain ⟨ck0, _, _, hcertJ⟩ := hcj
+    obtain ⟨i0_c, xs, _, _, bodyF, doms, hdoms, states, hst, Δ_ctor, ef', uf,
+      hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
+      ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
+    obtain ⟨sSort, c, _, hco, -, -, -, hDecTy, -⟩ :=
+      hPostTele i0_c xs bodyF doms hdoms states hst Δ_ctor ef' uf hi0_c hle hsub hWF hBind hDf hPf hTyf hEq
+    refine ⟨sSort, c, hco, fun {ℓ} lsI => ?_⟩
+    have hlsI : (fun i : Fin ι.nlevels => (List.ofFn lsI)[i.val]'(by have := i.isLt; simp)) = lsI :=
+      funext fun i => by simp
+    obtain ⟨hOK, hTM, -⟩ := hDecTy (List.ofFn lsI) (by simp; omega)
+    exact hlsI ▸ ⟨hOK, hTM⟩
+  -- the same for every logical constructor, through the physical constructor its family's row names
+  have hSrcFields : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)) {ℓ : Nat} (lsI : Fin ι.nlevels → Level ℓ),
+      Metalean.CtxWF (L₀.E.snoc (.inductive I))
+        (((L₀.E.snoc (.inductive I)).get .here).block.params{lsI} ++ (dec.srcFields (.inl s₀) c){lsI}) ∧
+      (dec.ctorPerm (.inl s₀) c).TeleMatch
+        (((((L₀.E.snoc (.inductive I)).get .here).block.ctors s₀ c).fieldTele
+          ((L₀.E.snoc (.inductive I)).get .here).block .here lsI .var).castEnd (Nat.add_assoc ..))
+        ((dec.srcFields (.inl s₀) c){lsI}) := by
+    intro s₀ c ℓ lsI
+    obtain ⟨occI, hresI0⟩ := hIndResolve s₀
+    obtain ⟨-, -, ⟨hct, hctC⟩, -⟩ := hIndRowBind s₀ occI hresI0
+    have hcl : c.val < (inds.val[s₀.val]'(hnsorts ▸ s₀.isLt)).ctors.val.length := by rw [hct]; exact c.isLt
+    obtain ⟨occC, hresC, hcoC⟩ := hctC c.val hcl
+    have hF := hCtorsFilt (inds.val[s₀.val]'(hnsorts ▸ s₀.isLt))
+      (by rw [List.take_of_length_le (by omega)]; exact List.getElem_mem _)
+    have hmem : ((inds.val[s₀.val]'(hnsorts ▸ s₀.isLt)).ctors.val[c.val]'hcl) ∈
+        (ctors.val.filter fun ct => decide (ct.induct = (inds.val[s₀.val]'(hnsorts ▸ s₀.isLt)).d.name)).map
+          (·.d.name) := hF ▸ List.getElem_mem _
+    obtain ⟨ct, hctm, hctn⟩ := List.mem_map.mp hmem
+    obtain ⟨jj, hjj, hjjEq⟩ := List.getElem_of_mem (List.mem_filter.mp hctm).1
+    obtain ⟨sS, cc, hco, hall⟩ := hCtorTele jj hjj occC (by rw [hjjEq, hctn]; exact hresC)
+    rw [hcoC] at hco
+    cases hco
+    exact hall lsI
   have hL₁ : WorldAgreesC W₁ g₁ K₁ L₁ := by
     refine worldAgrees_extend_step_lifted hL₀ (.step .refl) hext
       (fun e nd hnd => by rw [hL₀nd] at hnd; exact hxNOut e nd hnd)
@@ -4080,23 +4145,14 @@ theorem inductive_generate_inner_to_metalean_rows
               by_cases hc : ctors.val = []
               · rw [hc] at hMivLenC
                 exact .inl ⟨by rw [hTotalCtors, hc]; rfl, List.eq_nil_of_length_eq_zero hMivLenC⟩
-              · exact .inr ((hRecCtorOblig hc hnd' hpsLen').2.2.1 hE₁)
+              · exact .inr ((hRecCtorOblig hc hnd' hpsLen').1 hE₁)
             have hi0L : 0 < inds.val.length := by omega
             have hi0E : inds.val[0]'hi0L = i0 := by
               rw [List.getElem?_eq_getElem hi0L] at hi0; exact Option.some.inj hi0
             refine ⟨recrRowBind_parts hE₁ hext dec h0 s (N1 := arenaCell ck1.en.t.scope.nodes)
               (Lv1 := arenaCell ck1.en.t.u.levels) (LvOut := arenaCell out.t.u.levels) (NA := out.t.scope.nodes)
               hxN1Out hxL1Out hnd0 hnd' hnlevels hcase hpsLen' hG8 hAllowG
-              (by
-                intro s₀ c
-                by_cases hc : ctors.val = []
-                · exact absurd c.isLt (by have := hnc0 hc s₀; omega)
-                · exact (hRecCtorOblig hc hnd' hpsLen').1 s₀ c)
-              (by
-                intro s₀ c
-                by_cases hc : ctors.val = []
-                · exact absurd c.isLt (by have := hnc0 hc s₀; omega)
-                · exact (hRecCtorOblig hc hnd' hpsLen').2.1 s₀ c)
+              (fun s₀ c => (hSrcFields s₀ c _).1) (fun s₀ c => (hSrcFields s₀ c _).2)
               inds.val hnsorts.symm (fun t => (hnindices t).symm) hFam0 Pv (hPvLen.trans hnparams.symm) hLit hresI
               hxN8O infos8 hinfLen Is hIsLen
               (fun t => forall₂_at hMC8 t.val (by omega) (by omega))
@@ -4110,7 +4166,7 @@ theorem inductive_generate_inner_to_metalean_rows
               obtain rfl : Rs = [] := List.eq_nil_of_length_eq_zero hRsLen
               have hr0 : rules.val = [] := by simpa using hRuleOut.length_eq
               rw [hr0] at hr; cases hr
-            · exact (hRecCtorOblig hc hnd' hpsLen').2.2.2 s hj rules hDrKind
+            · exact (hRecCtorOblig hc hnd' hpsLen').2 s hj rules hDrKind
           obtain ⟨⟨ty₀, u, htyD, htyP, htyTy, hRecSpecTy⟩, hRulesIota⟩ := hAt _ hDrPsEq hndR hpsLen
           obtain ⟨occInd, hIndRes, hIndCo⟩ := hresI s
           exact rowReadsAsC_new_recursor_primary_iota (s := s) (dec := dec)
@@ -4126,28 +4182,6 @@ theorem inductive_generate_inner_to_metalean_rows
             have hcj := hcerts3.get (i := j) hj (by omega)
             simp only [List.get_eq_getElem] at hcj
             obtain ⟨ck0, _, _, hcertJ⟩ := hcj
-            have hDefSoundC : ∀ n d value hints occ',
-                (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d →
-                d.kind = .Definition value hints → d.unsafe_ = false → d.«partial» = false →
-                B₁.resolve n = some occ' →
-                RowReadsAsC (LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                  (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels)
-                  i0.d.params.val hnd0 false false) (declInfo d) occ' := by
-              intro n0 d0 val0 hints0 occ0 hrC hkd _ _ hres0
-              have hrOld : rows n0 = some d0 := by
-                rcases foldl_update_mem_or (·.name) (fun x => x) ds rows n0 d0 hrC with ⟨di, hdi, -, rfl⟩ | ⟨hr0, -⟩
-                · obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hdi
-                  have hir' := hds1.get (i := j') (by have := hds1.length_eq; omega) hj'
-                  simp only [List.get_eq_getElem] at hir'
-                  obtain ⟨_, _, _, hdiEq⟩ := hir'
-                  rw [hdiEq] at hkd; cases hkd
-                · exact hr0
-              have hresOld := hOldResolve n0 d0 occ0 hrOld hres0
-              have hdecl1 := hRowW1 n0 d0 hrOld
-              have hR1 := hL_ck1.declSound n0 (declInfo d0) occ0 hdecl1 hresOld
-              exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := LogicalWorld.mk _ (L₀.E.snoc (.inductive I)) hE₁ L₀.pre.step B₁
-                (arenaCell ck3.en.t.scope.nodes) (arenaCell ck3.en.t.u.levels) i0.d.params.val hnd0 false false)
-                (.step .refl) hext hxN13 hxL13 hdecInj hR1
             obtain ⟨i0_c, xs, _, _, bodyF, doms, hdoms, states, hst, Δ_ctor, ef', uf,
               hi0_c, hle, hsub, hWF, hBind, hDf, hPf, hTyf, hEq⟩ :=
               ctorCert_to_ctorTele_and_pos hE₁ hDefSoundC hcertJ htyD3 htyP3 htyTy
