@@ -302,7 +302,7 @@ theorem MinorCert.ruleIn {self : inductive.Recursors} {N : verified_arena.Arena 
     {args : CtorArgsT} {op : List (U32 × RawTerm)} (h : MinorCert N L gs n0 np inds levels pqs mqs cr minor args op)
     (hn0 : 0 < n0)
     (hnames : inds.length ≤ self.names.val.length) : ∃ y, RuleIn self N L (cr.1, args) y := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, -, -, hrun, hfr, -, -, -, -, -, -, hw, hrec, -, -, -, hfrO, -⟩ := h
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, -, -, hrun, hfr, -, -, -, -, -, -, hw, hrec, -, -, -, -, hfrO, -⟩ := h
   refine ⟨(cr.1, fqs.map (fun q => RawTerm.free q.1), fqs, (w.map Prod.fst).map (recDec self.names.val)), rfl,
     varOK_args hrun.1, hrun.1, ?_, ?_⟩
   · rw [hrun.1.length_eq]

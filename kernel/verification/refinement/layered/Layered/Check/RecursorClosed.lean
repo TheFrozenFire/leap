@@ -255,7 +255,7 @@ theorem MinorCert.scoped {N : verified_arena.Arena expr_ast.Node} {L : alloc.vec
       (∀ x ∈ w, x.1.1 ∈ fqs ∧ TeleScoped (addQs (addQs (fun _ => False) pqs) fqs) x.1.2.2.2 ∧
         ∀ y ∈ x.1.2.2.1, ∀ i, FreeIn i y → addQs (addQs (addQs (fun _ => False) pqs) fqs) x.1.2.2.2 i.val) ∧
       ∀ i, FreeIn i zq.2 → addQs (addQs (fun _ => False) pqs) mqs i.val := by
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, -, h2, -, h4, -, h6, -, -, -, h9, h10, h11, h12, -, -, -⟩ := h
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, -, h2, -, h4, -, h6, -, -, -, h9, h10, h11, h12, -, -, -, -⟩ := h
   have hr0 : ∀ i, FreeIn i (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) →
       addQs (fun _ => False) pqs i.val := fun i hi => by
     rcases freeIn_substBlock hi with h | ⟨a, ha, h⟩
