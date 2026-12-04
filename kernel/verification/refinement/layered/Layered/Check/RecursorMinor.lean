@@ -175,4 +175,18 @@ theorem minor_fields_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
 
 #print axioms minor_fields_read
 
+/-- Convertible family types of the same family have convertible indices. -/
+theorem typeEq_ind_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls ls' : Fin ι.nlevels → Level ℓ}
+    {ps₁ ps₂ : Fin ι.nparams → Expr ζ ℓ n} {is₁ is₂ : Fin (ι.nindices s) → Expr ζ ℓ n}
+    (h : E[Γ] ⊢ .ind η s ls ps₁ is₁ ≡ .ind η s ls' ps₂ is₂ typ) :
+    ls = ls' ∧ ∀ i, ∃ t : Expr ζ ℓ n, E[Γ] ⊢ is₁ i ≡ is₂ i : t := by
+  obtain ⟨l, hd⟩ := h.sort_uniq hE hΓ
+  obtain ⟨_, _, -, -, hsort⟩ := DefeqR.ind_inv hd.left
+  have hd' := Defeq.retype hE hΓ hd (hsort.conv hd.left)
+  obtain ⟨hls, -, his⟩ := Defeq.ind_inj hE hΓ hd'
+  exact ⟨hls, his⟩
+
+#print axioms typeEq_ind_inj
+
 end Layered.Check
