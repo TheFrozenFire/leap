@@ -206,6 +206,35 @@ theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {l1 : List �
     · exact ⟨_, hr⟩
     · exact ih hb
 
+theorem pairwise_lt_length_le {l : List Nat} {N : Nat} (h : l.Pairwise (· < ·)) (hb : ∀ a ∈ l, a < N) :
+    l.length ≤ N := by
+  have hk : ∀ k (hk : k < l.length), k ≤ l[k] := by
+    intro k
+    induction k with
+    | zero => intro _; exact Nat.zero_le _
+    | succ k ih =>
+      intro hk
+      have h1 := List.pairwise_iff_getElem.mp h k (k + 1) (by omega) hk (by omega)
+      have h2 := ih (by omega)
+      omega
+  cases hl : l.length with
+  | zero => exact Nat.zero_le _
+  | succ n =>
+    have h1 := hk n (by omega)
+    have h2 := hb (l[n]'(by omega)) (List.getElem_mem (by omega : n < l.length))
+    omega
+
+theorem OpenedRun.length_le {nodes : verified_arena.Arena expr_ast.Node}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {vs : List U32} {qs : List (U32 × RawTerm)}
+    (h : OpenedRun nodes locals vs qs) : vs.length ≤ locals.val.length := by
+  have bound := pairwise_lt_length_le (l := qs.map fun q => q.1.val) (N := locals.val.length)
+    (List.pairwise_map.mpr h.2) (by
+      intro i hi
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hi
+      obtain ⟨_, hv⟩ := forall₂_mem_right h.1 hq
+      exact hv.lt_len)
+  simpa only [h.1.length_eq, List.length_map] using bound
+
 theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
     (h : List.Forall₂ R l1 l2) {a : α} (ha : a ∈ l1) : ∃ b, R a b := by
   induction h with
@@ -464,10 +493,10 @@ theorem TeleStepsClean.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b :
         · exact hnm c (.inl (cTermNames_back hxW hn hc' he2))
         · exact hnm c (.inr (cTermNames_back hxW hn hc' hr3))
 
-theorem usize_sub_val {a b c : Usize} (h : a - b = ok c) (hle : b.val ≤ a.val) : c.val = a.val - b.val := by
-  have hsp := UScalar.sub_spec (x := a) (y := b) hle
-  rw [h, WP.spec_ok] at hsp
-  exact hsp.1
+theorem usize_sub_val {a b c : Usize} (h : lift (a.wrapping_sub b) = ok c) (hle : b.val ≤ a.val) :
+    c.val = a.val - b.val := by
+  rw [← Result.ok_injective h]
+  exact Leap.Refinement.Models.uscalar_wrapping_sub_val a b hle
 
 theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
     {a b : verified_arena.Arena expr_ast.Node} {e ef : U32} {xs : List (U32 × U32)}
@@ -614,7 +643,7 @@ theorem former_tele_loop_ok :
           alloc.vec.Vec U32)),
       inductive.type_former_telescope_loop ck ty np first params ty1 count il = ok out →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
-        ck.en.«meta».val = [] → ty1.val < arenaLen ck.en.t.scope.nodes →
+        ck.en.«meta».val = [] → ty1.val < arenaLen ck.en.t.scope.nodes → count.val ≤ ck.en.locals.val.length →
         ∀ pqs, OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs →
         (first = false → ValueFree ck.en.locals pqs) →
         (first = true → count.val ≤ np.val → params.val.length = count.val) →
@@ -652,7 +681,7 @@ theorem former_tele_loop_ok :
                   F ty1 xs tyF
         | .inr q => ∃ e, q.1 = .Err e := by
   partial_induct inductive.type_former_telescope_loop
-  intro loop ih ck ty np first params ty1 count il out h0 G Δ hinv ho hmeta hty1 pqs hparams hnone0 hlen0 hil hgI
+  intro loop ih ck ty np first params ty1 count il out h0 G Δ hinv ho hmeta hty1 hcount pqs hparams hnone0 hlen0 hil hgI
   obtain ⟨s, hs, hA⟩ := bind_eq_ok h0
   obtain ⟨i, hi, hB⟩ := bind_eq_ok hA
   obtain ⟨n, hn, hC⟩ := bind_eq_ok hB
@@ -957,8 +986,23 @@ theorem former_tele_loop_ok :
         obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw⟩ := checker_whnf_ok hF hq2.inv hq2.outer hty2 hwh
         have hgad2 : ck2.gadgets = ck1.gadgets := (congrArg check.Checker.gadgets hck2).trans rfl
         have hq13 := (hq1.trans hq2).trans hq3
+        have hroom : count.val < ck1.en.locals.val.length := by
+          rcases hnew1 with ⟨_, added, _, _, _, _, heq, _⟩ | ⟨_, _, hget⟩
+          · rw [heq, List.length_append, List.length_append, List.length_singleton]
+            omega
+          · obtain ⟨extra, heq⟩ := hq1.locals
+            have hlt := (List.getElem?_eq_some_iff.mp hget).1.trans_le hparams.length_le
+            rw [heq, List.length_append]
+            omega
+        have hc1v : count1.val = count.val + 1 := by
+          rw [← Result.ok_injective hc1]
+          exact Leap.Refinement.Models.usize_wrapping_succ_val count hroom (alloc.vec.Vec.len_ineq _)
+        have hcount2 : count1.val ≤ ck2.en.locals.val.length := by
+          obtain ⟨extra, heq⟩ := (hq2.trans hq3).locals
+          rw [heq, List.length_append, hc1v]
+          omega
         have hrec := ih ck2 ty np first params1 val count1 il1 out hJ G2 Δ hq3.inv hq3.outer
-          (by rw [hq13.meta]; exact hmeta) hlt2 pqs1 (hp1.grow (hq2.trans hq3).xN (hq2.trans hq3).locals)
+          (by rw [hq13.meta]; exact hmeta) hlt2 hcount2 pqs1 (hp1.grow (hq2.trans hq3).xN (hq2.trans hq3).locals)
           (fun hf => by
             have hpq : pqs1 = pqs := forall₂_varOK_functional hp1.1
               (by rw [hkeep1 (.inl hf)]; exact (hparams.grow hq1.xN hq1.locals).1)
@@ -967,11 +1011,8 @@ theorem former_tele_loop_ok :
               obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
               exact hv.lt_len)
           (fun hf hle => by
-            have hc1v' : count1.val = count.val + 1 := by
-              have := usize_add_val hc1
-              simpa using this
             rw [hpush1 hf (by omega), List.length_append, hlen0 hf (by omega)]
-            simp [hc1v'])
+            simp [hc1v])
           (fun m hm => by obtain ⟨u, hu⟩ := hil1 m hm; exact ⟨u, (hq2.trans hq3).lvl hu⟩)
           (by rw [hgad2]; exact hgI1.mono (hq2.trans hq3).xN (hq2.trans hq3).xL)
         cases out with
@@ -981,9 +1022,6 @@ theorem former_tele_loop_ok :
           obtain ⟨G3, xs, hq4, hts, hcnt, hlv, hpF, hkeepF, hlenF, hpreF, hgIF, hmonoF, hbfs, hpols, qs', hqs', hpw', hfr',
             hnone', hsc'⟩ := hrec
           have hall := hq13.trans hq4
-          have hc1v : count1.val = count.val + 1 := by
-            have := usize_add_val hc1
-            simpa using this
           have hpre1 : params.val <+: params1.val := by
             by_cases hlt : count.val < np.val
             · cases first with
@@ -1276,7 +1314,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
     obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
     have hrec := former_tele_loop_ok hF ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
-      (by rw [hq1.meta]; exact hmeta) hlt pqs (hparams.grow hq1.xN hq1.locals)
+      (by rw [hq1.meta]; exact hmeta) hlt (Nat.zero_le _) pqs (hparams.grow hq1.xN hq1.locals)
       (fun hf => (hnone0 hf).grow hq1.locals fun q hq => by
         obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
         exact hv.lt_len)

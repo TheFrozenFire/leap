@@ -73,8 +73,7 @@ theorem bind_loop0_scope (self : check.Checker) (e : env.Environment) (c : synth
     obtain ⟨⟨t3, ty1⟩, hty1, h⟩ := bind_eq_ok h
     have h3 : ScopeOnly t t3 := by
       split at hty1
-      · obtain ⟨_, _, hty1⟩ := bind_eq_ok hty1
-        obtain ⟨⟨ty2, t4⟩, har, hty1⟩ := bind_eq_ok hty1
+      · obtain ⟨⟨ty2, t4⟩, har, hty1⟩ := bind_eq_ok hty1
         cases Result.ok_injective hty1
         exact abstract_range_scope har
       · cases Result.ok_injective hty1; exact ScopeOnly.refl t
@@ -107,7 +106,6 @@ theorem checker_bind_scope {ck ck' : check.Checker} {vars : Slice U32} {body r :
             obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
             obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
             obtain ⟨⟨body1, t⟩, har, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
             obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
             obtain ⟨⟨t1, body2⟩, hl0, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1

@@ -102,6 +102,7 @@ theorem release_frame {inp inp' : parse.Input} (h : parse.Input.release_ingest_t
       inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
       inp'.jobs = inp.jobs := by
   unfold parse.Input.release_ingest_tables at h
+  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at h
   obtain ⟨im, -, h⟩ := bind_eq_ok h
   obtain ⟨hm, -, h⟩ := bind_eq_ok h
   obtain ⟨hm1, -, h⟩ := bind_eq_ok h

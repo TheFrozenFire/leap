@@ -5,9 +5,7 @@
 # Modes:
 #   --mode=whole  Zero-sorry whole-crate translation of leap-kernel (no --start-from),
 #                 keeping parse shell, budget, admission routines, and checkpoint IDs transparent.
-#   --mode=run3   (default) Legacy full-crate translation matching the probe's RUN3 flags:
-#                 old origin/kernel-proof flags plus --opaque=leap_kernel::limits and
-#                 --opaque=leap_kernel::parse::PendingBatch.
+#   --mode=run3   (default) Full-crate translation with the RUN3 opacity settings.
 #   --mode=slice  Zero-sorry thin slice (Q3_SLICE_CLEAN) rooted at Input::{declare,flush,owns_checkpoint}
 #                 with submit/finish/owns_checkpoint transparent (requires patches/01 + patches/02
 #                 applied to a disposable kernel/src checkout).
@@ -129,7 +127,7 @@ fi
 
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
-  --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=yes \
+  --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=no \
   --exclude=leap_kernel::parse::artifact::io \
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \

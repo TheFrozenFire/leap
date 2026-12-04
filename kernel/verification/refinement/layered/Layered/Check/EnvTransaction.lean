@@ -61,12 +61,6 @@ theorem arena_freeze_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_are
   refine ⟨hwf', List.ext_getElem? fun i => ?_⟩
   rw [← arenaCell_eq_vals hwf', ← arenaCell_eq_vals hwf, hcell]
 
-private theorem usize_sub_ok {x y z : Usize} (h : x - y = ok z) : y.val ≤ x.val ∧ z.val = x.val - y.val := by
-  have hs := UScalar.sub_equiv x y
-  rw [h] at hs
-  simp only [Result.match.ok] at hs
-  exact ⟨hs.1, by omega⟩
-
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
 theorem arena_truncate_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
@@ -79,15 +73,15 @@ theorem arena_truncate_vals {α : Type} (hArc : ArcGetMutLaw) {a a' : verified_a
   split at h
   · rename_i hge
     have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    have hsub := usize_sub_ok hi2
+    have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
+      Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
     simp only [alloc.vec.Vec.truncate, bind_ok] at h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     refine ⟨⟨hwf.unpacked, hb, ?_⟩, ?_⟩
     · simp only [arenaLen, alloc.vec.Vec.from_val, List.length_take] at hbd ⊢
       omega
     · simp only [arenaVals, alloc.vec.Vec.from_val]
-      rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub.2, hb]
+      rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub, hb]
   · rename_i hlt
     have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
     split at h
@@ -222,7 +216,7 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
   obtain ⟨hjn', hsn, hfn'⟩ := journaled_begin _ _ _ hjn hmn
   obtain ⟨hji', hsi, hfi'⟩ := journaled_begin _ _ _ hji hmi
   have hlen : n.val = arenaLen ev.names := by
-    rw [arena_len_spec hi, ← arenaVals_length hwfA, hvA, arenaVals_length hwfN]
+    rw [arena_len_spec hwfA hi, ← arenaVals_length hwfA, hvA, arenaVals_length hwfN]
   have hvN' : arenaVals ev'.names = arenaVals ev.names := by rw [hN, hvA]
   have hvK' : arenaVals ev'.name_keys = arenaVals ev.name_keys := by rw [hK, hvA1]
   unfold EnvJournaled EnvAgrees
@@ -446,14 +440,10 @@ theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
         obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
         cases Result.ok_injective hpu
         exact hmut _ m1 m2 back hdm hd hn hm hk hint hins
-    split at hi
-    · obtain ⟨i, _, hi⟩ := bind_eq_ok hi
+    split at hi <;> {
       obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact hput hpu rfl rfl rfl rfl rfl
-    · obtain ⟨ev1, hpu, hi⟩ := bind_eq_ok hi
-      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact hput hpu rfl rfl rfl rfl rfl
+      exact hput hpu rfl rfl rfl rfl rfl }
   · simp only [↓reduceIte] at hi
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
@@ -606,24 +596,22 @@ theorem intern_name_journaled {ev ev' : env.Environment} {key : env.NameKey} {n 
         cases Result.ok_injective hs
     | inl t =>
       obtain ⟨key2, pre, part⟩ := t
-      have fin : ∀ (entry2 : storage.VacantEntry env.NameKey U32) (a : verified_arena.Arena env.NameKey)
-          (a2 : verified_arena.Arena (alloc.sync.Arc Str)) (m1 : storage.Map (alloc.sync.Arc Str) U32)
-          (nmb : storage.Map (alloc.sync.Arc Str) U32 → env.Environment)
-          (m2 : storage.Map (alloc.sync.Arc Str) U32) (v1 v2 : alloc.sync.Arc Str),
-          storage.VacantEntry.insert env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
-            env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone entry1 n0 =
-            Result.ok entry2 →
-          verified_arena.Arena.push ev.name_keys key2 = Result.ok a →
-          verified_arena.Arena.push ev.names v1 = Result.ok a2 →
-          env.Environment.name_map_mut
-            { ev with names := a2, name_keys := a, name_intern := back (.Vacant (wkb entry2)), checking_cache := none }
-            = Result.ok (m1, nmb) →
-          storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) m1 v2 n0 = Result.ok m2 →
-          EnvJournaled (nmb m2) snaps := by
-        intro entry2 a a2 m1 nmb m2 v1 v2 hins ha ha2 hnm hmins
-        obtain ⟨hji2, hfi2⟩ := hins_j n0 entry2 hins
+      simp only [lift, bind_ok, alloc.sync.Arc.clone] at h
+      obtain ⟨display, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨hji2, hfi2⟩ := hins_j n0 entry2 hins
+      split at h
+      · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨hjd, hfd, hjn, hfn, hji2, fun e he => (hfi e he).trans hfi2.symm,
+          pairwise_snoc_extend hpw ⟨⟨[display], (arena_push_vals ha2).symm⟩,
+            ⟨[key2], (arena_push_vals ha).symm⟩⟩⟩
+      · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨hm1, hb2⟩ := name_map_mut_eq hnm
         obtain ⟨hmap, hnames, hkeys, hint⟩ := hb2 m2
         have hdec := name_map_mut_decls hnm m2
@@ -634,28 +622,9 @@ theorem intern_name_journaled {ev ev' : env.Environment} {key : env.NameKey} {n 
         refine ⟨hjd, hfd, hjn', fun e he => (hfn e he).trans hfn'.symm, hji2,
           fun e he => (hfi e he).trans hfi2.symm, pairwise_snoc_extend hpw ⟨?_, ?_⟩⟩
         · rw [hnames]
-          exact ⟨[v1], (arena_push_vals ha2).symm⟩
+          exact ⟨[display], (arena_push_vals ha2).symm⟩
         · rw [hkeys]
           exact ⟨[key2], (arena_push_vals ha).symm⟩
-      change (if pre = 0#u32 then _ else _) = Result.ok (n, ev') at h
-      split at h
-      · obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
-        obtain ⟨a, ha, h⟩ := bind_eq_ok h
-        obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-        obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
-        obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
-        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact fin entry2 a a2 m1 nmb m2 _ _ hins ha ha2 hnm hmins
-      · iterate 15 obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
-        obtain ⟨a, ha, h⟩ := bind_eq_ok h
-        obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-        obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
-        obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
-        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact fin entry2 a a2 m1 nmb m2 _ _ hins ha ha2 hnm hmins
 
 theorem str_name_journaled {ev ev' : env.Environment} {pre n : U32} {part : Str}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)

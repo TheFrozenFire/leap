@@ -171,7 +171,7 @@ def iterPosition (f : core.ops.function.FnMut F T Bool) : F → List T → Resul
       let (p, rest) ← iterPosition f c xs
       match p with
       | none => ok (none, rest)
-      | some n => do let n ← n + 1#usize; ok (some n, rest)
+      | some n => ok (some (Usize.wrapping_add n 1#usize), rest)
 
 end KernelModel
 

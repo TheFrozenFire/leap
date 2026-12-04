@@ -47,7 +47,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hfl : parse.Input.fast_line s.2.1 line = Result.ok (none, i2)) (hA : AuthPremises s.2.1 i2)
       (hfd : parse.Input.fast_declaration i2 line = Result.ok (some (d, value, thm, len')))
       (hdecl : parse.Input.declaration i2 d (some value) thm = Result.ok (.Ok (), s'.2.1))
-      (hjobs : i2.jobs.val.length < 2 ^ 32 - 1) (hP : RowPremises i2 s'.2.1 T g₁) :
+      (hP : RowPremises i2 s'.2.1 T g₁) :
       ReadStep inst k s T line s' { T with g := g₁ }
   /-- A name, universe or expression record. -/
   | term {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 : parse.Input} {r : ingest.Record}
@@ -70,7 +70,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hrec : parse.Input.record { i2 with env := e } v = Result.ok (.Ok (), mid))
       (hcd : ConstDecl { i2 with env := e } w d value)
       (hdecl : parse.Input.declaration { i2 with env := e } d value thm = Result.ok (.Ok (), mid))
-      (hjobs : i2.jobs.val.length < 2 ^ 32 - 1) (hP : RowPremises { i2 with env := e } mid T g₁) :
+      (hP : RowPremises { i2 with env := e } mid T g₁) :
       ReadStep inst k s T line s' { T with g := g₁ }
 
   /-- The quotient type `Quot`, with the premises of the typed `declareQuotType`. -/
@@ -399,7 +399,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hbd : BaseDeclOf { i2 with env := e } d) (hk : d.kind = .Definition x hints)
       (hx : parse.Input.expr { i2 with env := e } wa = Result.ok (.Ok x))
       (hcm : parse.Input.clique_member { i2 with env := e } d all safety = Result.ok (.Ok (), mid))
-      (hmid : mid.clique = none) (hjobs : i2.jobs.val.length < 2 ^ 32 - 1)
+      (hmid : mid.clique = none)
       (hP : RowPremises { i2 with env := e } mid T g₁) :
       ReadStep inst k s T line s' { T with g := g₁ }
 
@@ -562,7 +562,7 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       rcases general_line_accepted hgl with ⟨-, heq⟩ | ⟨hf, -⟩
       · exact readStep_inert (g₁ := T.g) (by rw [heq]; exact hI)
       · cases hf
-    | @fastDecl n len len' b0 b1 b2 i2 d value thm g₁ _ _ hfl hA hfd hdecl hjobs hP =>
+    | @fastDecl n len len' b0 b1 b2 i2 d value thm g₁ _ _ hfl hA hfd hdecl hP =>
       have hI2 := readInv_fast_line hI hfl hA
       have hI20 := hI2
       obtain ⟨⟨rows, -, -, -, hnt, -, -, -, -, -, hloc, -⟩, -, hT, -, -, hclq⟩ := hI20
@@ -570,7 +570,7 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       obtain ⟨key, hkey⟩ := hnm
       have hNamed : d.name.val < arenaLen i2.env.names := by
         rw [hnt.2.2.1]; exact arenaCell_some_lt hnt.2.1 hkey
-      exact readStep_inert (readInv_declaration hbv hI2 hjobs
+      exact readStep_inert (readInv_declaration hbv hI2
         (by rcases hk with ⟨hk, -⟩ | ⟨hints, hk, -⟩
             · exact .inr (.inr hk)
             · exact .inr (.inl ⟨_, hints, hk, rfl⟩))
@@ -590,10 +590,10 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
         · cases h
         · cases h
         · rcases hr with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hro
-    | const _ _ hfl hA hc hlog hrec hcd hdecl hjobs hP =>
+    | const _ _ hfl hA hc hlog hrec hcd hdecl hP =>
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
-      exact readStep_inert (readInv_const_record hbv hArc hI2 hjobs hci hlog hrec hcd hdecl hP)
+      exact readStep_inert (readInv_const_record hbv hArc hI2 hci hlog hrec hcd hdecl hP)
 
     | quotType _ _ hfl hA hc hlog hinp hrec hroot hq hfp hinto hbd hqd hsEq hStoreAuth ηeq hEqBlock hndNew occNew ty₀
         htyD htyP gCk hCkBridge g₁ K₁ ps₁ hnodup₁ u₁ p₁ B₁ hext hdecInj hcoNew hBResNew hDeclNew hResolveSafe
@@ -634,10 +634,10 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
       exact readStep_inert (g₁ := T.g) (readInv_clique_collect hArc hI2 hci hlog hrec hbd hk hx hcm hmid)
-    | cliqueComplete _ _ hfl hA hc hlog hrec hbd hk hx hcm hmid hjobs hP =>
+    | cliqueComplete _ _ hfl hA hc hlog hrec hbd hk hx hcm hmid hP =>
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
-      exact readStep_inert (readInv_clique_complete hbv hArc hI2 hjobs hci hlog hrec hbd hk hx hcm hmid hP)
+      exact readStep_inert (readInv_clique_complete hbv hArc hI2 hci hlog hrec hbd hk hx hcm hmid hP)
 
     | exportInd hNP hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
         KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono hCovNew hAdmit =>

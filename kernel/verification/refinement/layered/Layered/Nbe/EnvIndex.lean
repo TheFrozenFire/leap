@@ -1,5 +1,5 @@
-import Kernel.Funs
-import LeapRefinement.Fixpoint
+import Layered.Nbe.TableHas
+import LeapRefinement.Models.Host
 
 /-!
 # Open-Addressing Environment Index (`EnvIndex`)
@@ -11,7 +11,7 @@ zero `ConLeche` dependency.
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 namespace Layered.Nbe
 
@@ -58,7 +58,6 @@ theorem env_index_probe_loop_spec {T : Type} (predicate : core.ops.function.Fn T
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at hs1
         cases Result.ok_injective hs1
-        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
         exact ih _ _ _ _ _ _ _ _ called
       | true =>
@@ -69,7 +68,6 @@ theorem env_index_probe_loop_spec {T : Type} (predicate : core.ops.function.Fn T
         exact ⟨rfl, ⟨word, List.mem_of_getElem? (indexed_word indexed), vacant, rfl⟩, compared⟩
     · simp only [tagged, ↓reduceIte] at hs1
       cases Result.ok_injective hs1
-      obtain ⟨_, _, hs⟩ := bind_eq_ok hs
       cases Result.ok_injective hs
       exact ih _ _ _ _ _ _ _ _ called
 
@@ -79,6 +77,8 @@ structure EnvIndexReady (index : nbe.env_index.EnvIndex) : Prop where
   width : ∃ bits, index.id_mask.val = 2 ^ bits - 1
   empty : index.len = 0#usize → ∀ word ∈ index.slots.val, word = 0#u32
   minimum : index.slots.val ≠ [] → 16777215 ≤ index.id_mask.val
+  count : index.len.val = index.slots.val.countP (· != 0#u32)
+  nonzero : ∀ word ∈ index.slots.val, word ≠ 0#u32 → word &&& index.id_mask ≠ 0#u32
 
 private theorem write_member {slots : alloc.vec.Vec U32} {position old back value word}
     (write : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) slots position =
@@ -90,11 +90,27 @@ private theorem write_member {slots : alloc.vec.Vec U32} {position old back valu
   rw [alloc.vec.Vec.set_val_eq] at member
   exact (List.mem_or_eq_of_mem_set member).symm
 
+private theorem env_find_empty_slot {index : nbe.env_index.EnvIndex} {mask : Usize} :
+    ∀ start slot, nbe.env_index.EnvIndex.grow_loop0_loop0 index mask start = ok slot →
+      index.slots.val[slot.val]? = some 0#u32 := by
+  partial_induct nbe.env_index.EnvIndex.grow_loop0_loop0
+  intro loop ih start slot h
+  dsimp only at h
+  obtain ⟨word, read, h⟩ := bind_eq_ok h
+  simp only [bne_iff_ne] at h
+  split at h
+  · simp only [lift, bind_ok] at h
+    exact ih _ _ h
+  · rename_i empty
+    cases Result.ok_injective h
+    simpa [not_not.mp empty] using vec_index read
+
 /-- Growing copies occupied words from either the old iterator or the new vector. -/
 private theorem env_index_grow_loop_spec {T : Type} (hashOf : core.ops.function.Fn T nbe.EnvId U32) (candidate : T) (mask : Usize) :
     ∀ iter (index : nbe.env_index.EnvIndex) after,
       nbe.env_index.EnvIndex.grow_loop0 hashOf iter index candidate mask = ok after →
       after.len = index.len ∧ after.id_mask = index.id_mask ∧
+        after.slots.val.countP (· != 0#u32) = index.slots.val.countP (· != 0#u32) + iter.val.countP (· != 0#u32) ∧
         ∀ word ∈ after.slots.val, word ≠ 0#u32 → word ∈ iter.val ∨ word ∈ index.slots.val := by
   partial_induct nbe.env_index.EnvIndex.grow_loop0
   intro rec ih iter index after called
@@ -102,10 +118,11 @@ private theorem env_index_grow_loop_spec {T : Type} (hashOf : core.ops.function.
   obtain ⟨⟨item, next⟩, advanced, called⟩ := bind_eq_ok called
   unfold alloc.vec.into_iter.IteratorIntoIter.next at advanced
   split at advanced
-  · cases Result.ok_injective advanced
+  · rename_i empty
+    cases Result.ok_injective advanced
     change ok index = ok after at called
     cases Result.ok_injective called
-    exact ⟨rfl, rfl, fun _ member _ => .inr member⟩
+    exact ⟨rfl, rfl, by rw [empty]; rfl, fun _ member _ => .inr member⟩
   · rename_i first rest remaining
     cases Result.ok_injective advanced
     let tail : alloc.vec.into_iter.IntoIter U32 := alloc.vec.Vec.from rest (by
@@ -124,17 +141,31 @@ private theorem env_index_grow_loop_spec {T : Type} (hashOf : core.ops.function.
       else rec tail index) = ok after at called
     by_cases vacant : first = 0#u32
     · simp only [bne_iff_ne, ite_eq_right (not_not_intro vacant)] at called
-      obtain ⟨length, bits, slots⟩ := ih _ _ _ called
-      refine ⟨length, bits, fun word member occupied => ?_⟩
+      obtain ⟨length, bits, count, slots⟩ := ih _ _ _ called
+      have tailVal : tail.val = rest := alloc.vec.Vec.from_val _ _
+      rw [tailVal] at count
+      refine ⟨length, bits, by simpa [remaining, vacant] using count, fun word member occupied => ?_⟩
       rcases slots word member occupied with copied | retained
       · exact .inl (by rw [remaining]; exact List.mem_cons_of_mem _ (by simpa only [tail, alloc.vec.Vec.from_val] using copied))
       · exact .inr retained
     · simp only [bne_iff_ne, ite_eq_left vacant, lift, bind_ok] at called
       obtain ⟨_, _, called⟩ := bind_eq_ok called
-      obtain ⟨_, _, called⟩ := bind_eq_ok called
-      obtain ⟨⟨_, back⟩, write, called⟩ := bind_eq_ok called
-      obtain ⟨length, bits, slots⟩ := ih _ _ _ called
-      refine ⟨length, bits, fun word member occupied => ?_⟩
+      obtain ⟨slot, found, called⟩ := bind_eq_ok called
+      obtain ⟨⟨old, back⟩, write, called⟩ := bind_eq_ok called
+      have oldZero : old = 0#u32 := Option.some.inj
+        ((vec_index_mut_val write).1.symm.trans (env_find_empty_slot _ _ found))
+      have add := vec_index_mut_countP (· != 0#u32) (y := first) write
+      simp [oldZero, vacant] at add
+      obtain ⟨length, bits, count, slots⟩ := ih _ _ _ called
+      have tailVal : tail.val = rest := alloc.vec.Vec.from_val _ _
+      change after.slots.val.countP (· != 0#u32) = (back first).val.countP (· != 0#u32) +
+        tail.val.countP (· != 0#u32) at count
+      rw [add, tailVal] at count
+      refine ⟨length, bits, ?_, fun word member occupied => ?_⟩
+      · rw [remaining]
+        rw [List.countP_cons_of_pos (p := (· != (0#u32 : U32))) (by simpa only [bne_iff_ne] using vacant)]
+        rw [count]
+        exact (Nat.add_right_comm _ _ _).trans (Nat.add_assoc _ _ _)
       rcases slots word member occupied with copied | retained
       · exact .inl (by rw [remaining]; exact List.mem_cons_of_mem _ (by simpa only [tail, alloc.vec.Vec.from_val] using copied))
       · rcases write_member write retained with same | old
@@ -186,13 +217,12 @@ theorem env_index_grow_spec {T : Type} (hashOf : core.ops.function.Fn T nbe.EnvI
     (called : nbe.env_index.EnvIndex.grow hashOf index candidate = ok after) :
     EnvIndexReady after ∧ ∀ handle, EnvIndexHas after handle → EnvIndexHas index handle := by
   unfold nbe.env_index.EnvIndex.grow at called
-  obtain ⟨_, _, called⟩ := bind_eq_ok called
   simp only [lift, bind_ok, core.mem.replace, alloc.vec.IntoIteratorVec.into_iter] at called
   obtain ⟨slots, allocated, called⟩ := bind_eq_ok called
-  iterate 3 obtain ⟨_, _, called⟩ := bind_eq_ok called
+  obtain ⟨_, _, called⟩ := bind_eq_ok called
   obtain ⟨_, iterating, called⟩ := bind_eq_ok called
   cases Result.ok_injective iterating
-  obtain ⟨length, bits, members⟩ := env_index_grow_loop_spec hashOf candidate _ _ _ _ called
+  obtain ⟨length, bits, count, members⟩ := env_index_grow_loop_spec hashOf candidate _ _ _ _ called
   have filled {size} (call : alloc.vec.from_elem core.clone.CloneU32 0#u32 size = ok slots) :
       slots.val = List.replicate size.val 0#u32 := by
     have empty := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 size rfl
@@ -207,13 +237,20 @@ theorem env_index_grow_spec {T : Type} (hashOf : core.ops.function.Fn T nbe.EnvI
   have retained : ∀ word ∈ index.slots.val, word ≠ 0#u32 → after.id_mask = index.id_mask := by
     intro word member occupied
     exact bits.trans (or_of_low_bits ready.width (ready.minimum (by intro empty; simp [empty] at member)))
-  refine ⟨⟨bits.symm ▸ grow_mask_width ready.width, ?_, ?_⟩, ?_⟩
+  refine ⟨⟨bits.symm ▸ grow_mask_width ready.width, ?_, ?_, ?_, ?_⟩, ?_⟩
   · intro zero word member
     by_contra occupied
     exact occupied (ready.empty (length.symm.trans zero) word (copied word member occupied))
   · intro _
     rw [bits, UScalar.val_or]
     exact Nat.right_le_or
+  · rw [length, ready.count, count]
+    change _ = slots.val.countP (· != 0#u32) + _
+    simp [empty, List.countP_replicate]
+  · intro word member occupied
+    have old := copied word member occupied
+    rw [retained word old occupied]
+    exact ready.nonzero word old occupied
   · rintro handle ⟨word, member, occupied, decoded⟩
     have member := copied word member occupied
     exact ⟨word, member, occupied, (retained word member occupied) ▸ decoded⟩
@@ -314,8 +351,8 @@ private theorem widen_loop_spec (keep : U32) :
       simp only [absent, Option.map_none]
     · cases iter.slice.val[j]? <;> simp [taken]
 
-private theorem widen_mask {id mask : U32} (nonzero : id ≠ 0#u32)
-    (called : (core.num.U32.MAX >>> core.num.U32.leading_zeros id) = ok mask) :
+private theorem widen_mask {id : U32} (nonzero : id ≠ 0#u32) :
+    let mask := U32.wrapping_shr core.num.U32.MAX (core.num.U32.leading_zeros id)
     (∃ bits, mask.val = 2 ^ bits - 1) ∧ id.val ≤ mask.val := by
   have idNonzero : id.val ≠ 0 := fun zero => nonzero (UScalar.eq_of_val_eq zero)
   have logBound : Nat.log 2 id.val < 32 := Nat.log_lt_of_lt_pow idNonzero id.bv.isLt
@@ -326,29 +363,31 @@ private theorem widen_mask {id mask : U32} (nonzero : id ≠ 0#u32)
     change (BitVec.ofNat 32 (if id.bv = 0#32 then 32 else 32 - Nat.log 2 id.val - 1)).toNat = _
     rw [ite_eq_right different, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (by omega)
-  change UScalar.shiftRight core.num.U32.MAX (core.num.U32.leading_zeros id).val = ok mask at called
-  unfold UScalar.shiftRight at called
-  split at called
-  · cases Result.ok_injective called
-    let bits := Nat.log 2 id.val + 1
-    have atBit :
-        ∀ j, (core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val).getLsbD j =
-          (2 ^ bits - 1).testBit j := by
-      intro j
-      change ((BitVec.allOnes 32) >>> (core.num.U32.leading_zeros id).val).getLsbD j = _
-      rw [BitVec.getLsbD_ushiftRight, BitVec.getLsbD_allOnes, Nat.testBit_two_pow_sub_one, zeros]
-      congr 1
-      apply propext
-      change 32 - Nat.log 2 id.val - 1 + j < 32 ↔ j < Nat.log 2 id.val + 1
-      omega
-    have maskValue : (core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val).toNat =
-        2 ^ bits - 1 := Nat.eq_of_testBit_eq atBit
-    have covers := Nat.lt_pow_succ_log_self (by decide : 1 < 2) id.val
-    refine ⟨⟨bits, maskValue⟩, ?_⟩
-    change id.val ≤ (core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val).toNat
-    rw [maskValue]
-    exact Nat.le_sub_one_of_lt covers
-  · simp at called
+  dsimp only
+  have shift : (U32.wrapping_shr core.num.U32.MAX (core.num.U32.leading_zeros id)).bv =
+      core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val := by
+    rw [U32.wrapping_shr_bv_eq, Nat.mod_eq_of_lt (by omega)]
+    rfl
+  change (∃ bits, (U32.wrapping_shr core.num.U32.MAX (core.num.U32.leading_zeros id)).bv.toNat =
+    2 ^ bits - 1) ∧ id.val ≤ (U32.wrapping_shr core.num.U32.MAX (core.num.U32.leading_zeros id)).bv.toNat
+  rw [shift]
+  let bits := Nat.log 2 id.val + 1
+  have atBit :
+      ∀ j, (core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val).getLsbD j =
+        (2 ^ bits - 1).testBit j := by
+    intro j
+    change ((BitVec.allOnes 32) >>> (core.num.U32.leading_zeros id).val).getLsbD j = _
+    rw [BitVec.getLsbD_ushiftRight, BitVec.getLsbD_allOnes, Nat.testBit_two_pow_sub_one, zeros]
+    congr 1
+    apply propext
+    change 32 - Nat.log 2 id.val - 1 + j < 32 ↔ j < Nat.log 2 id.val + 1
+    omega
+  have maskValue : (core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val).toNat =
+      2 ^ bits - 1 := Nat.eq_of_testBit_eq atBit
+  have covers := Nat.lt_pow_succ_log_self (by decide : 1 < 2) id.val
+  refine ⟨⟨bits, maskValue⟩, ?_⟩
+  rw [maskValue]
+  exact Nat.le_sub_one_of_lt covers
 
 private theorem widened_decode {word before after : U32}
     (width : ∃ bits, after.val = 2 ^ bits - 1) (bound : before.val ≤ after.val) :
@@ -368,14 +407,13 @@ private theorem widened_decode {word before after : U32}
   cases before.bv[i] <;> cases after.bv[i] <;> cases word.bv[i] <;> decide
 
 private theorem widen_spec {index after id}
-    (_width : ∃ bits, index.id_mask.val = 2 ^ bits - 1)
-    (larger : index.id_mask.val < id.val)
+    (ready : EnvIndexReady index) (larger : index.id_mask.val < id.val)
     (called : nbe.env_index.EnvIndex.widen index id = ok after) :
-    after.len = index.len ∧ (∃ bits, after.id_mask.val = 2 ^ bits - 1) ∧
-      id.val ≤ after.id_mask.val ∧ ∀ handle, EnvIndexHas after handle → EnvIndexHas index handle := by
+    EnvIndexReady after ∧ id.val ≤ after.id_mask.val ∧
+      (∀ j : Nat, index.slots.val[j]? = some 0#u32 → after.slots.val[j]? = some 0#u32) ∧
+      ∀ handle, EnvIndexHas after handle → EnvIndexHas index handle := by
   unfold nbe.env_index.EnvIndex.widen at called
   simp only [lift, bind_ok] at called
-  obtain ⟨mask, shifted, called⟩ := bind_eq_ok called
   obtain ⟨⟨iter, rebuild⟩, prepared, called⟩ := bind_eq_ok called
   obtain ⟨output, widened, called⟩ := bind_eq_ok called
   have prepared' : iter.slice.val = index.slots.val ∧ iter.i = 0 ∧
@@ -387,69 +425,121 @@ private theorem widen_spec {index after id}
   obtain ⟨updated, returned, slots⟩ := widen_loop_spec _ _ _ _ widened
   rw [returned] at called
   cases Result.ok_injective called
+  let mask := U32.wrapping_shr core.num.U32.MAX (core.num.U32.leading_zeros id)
+  let narrow := fun word : U32 => word &&& ~~~(mask ^^^ index.id_mask)
+  have words : (rebuild updated).val = index.slots.val.map narrow := by
+    apply List.ext_getElem?
+    intro j
+    rw [prepared'.2.2, slots j, prepared'.1, prepared'.2.1, List.getElem?_map]
+    simp only [Nat.zero_le, ↓reduceIte]
+    rfl
   have nonzero : id ≠ 0#u32 := by intro zero; subst id; exact Nat.not_lt_zero _ larger
-  obtain ⟨wide, fit⟩ := widen_mask nonzero shifted
-  refine ⟨rfl, wide, fit, ?_⟩
-  rintro handle ⟨word, member, occupied, decoded⟩
-  obtain ⟨j, indexed⟩ := List.getElem?_of_mem member
-  change (rebuild updated).val[j]? = some word at indexed
-  rw [prepared'.2.2, slots j, prepared'.1, prepared'.2.1] at indexed
-  simp only [Nat.zero_le, ↓reduceIte] at indexed
-  obtain ⟨source, previous, same⟩ := Option.map_eq_some_iff.mp indexed
-  subst word
-  refine ⟨source, List.mem_of_getElem? previous, ?_, ?_⟩
-  · intro empty
-    subst source
-    apply occupied
+  obtain ⟨width, fit⟩ := widen_mask nonzero
+  have decode (word : U32) : narrow word &&& mask = word &&& index.id_mask :=
+    widened_decode width (Nat.le_trans (Nat.le_of_lt larger) fit)
+  have mask_zero (keep : U32) : (0#u32 : U32) &&& keep = 0#u32 := by
     apply UScalar.eq_of_val_eq
     rw [UScalar.val_and]
-    change 0 &&& _ = 0
     exact Nat.zero_and _
-  · exact (widened_decode wide (Nat.le_trans (Nat.le_of_lt larger) fit)).symm.trans decoded
+  have narrow_zero : narrow 0#u32 = 0#u32 := mask_zero _
+  have sameEmpty (word : U32) (member : word ∈ index.slots.val) : narrow word = 0#u32 ↔ word = 0#u32 := by
+    refine ⟨fun empty => ?_, fun zero => zero ▸ narrow_zero⟩
+    by_contra occupied
+    have different := ready.nonzero word member occupied
+    rw [← decode, empty, mask_zero] at different
+    exact different rfl
+  refine ⟨⟨width, ?_, ?_, ?_, ?_⟩, fit, ?_, ?_⟩
+  · intro zero word member
+    rw [words] at member
+    obtain ⟨source, original, rfl⟩ := List.mem_map.mp member
+    rw [ready.empty zero source original, narrow_zero]
+  · intro populated
+    have old : index.slots.val ≠ [] := by intro empty; apply populated; simp [words, empty]
+    exact Nat.le_trans (ready.minimum old) (Nat.le_trans (Nat.le_of_lt larger) fit)
+  · change index.len.val = (rebuild updated).val.countP (· != 0#u32)
+    rw [ready.count, words, List.countP_map]
+    apply List.countP_congr
+    intro word member
+    simp only [Function.comp_apply, bne_iff_ne]
+    exact (not_congr (sameEmpty word member)).symm
+  · intro word member occupied
+    change word &&& mask ≠ 0#u32
+    rw [words] at member
+    obtain ⟨source, original, rfl⟩ := List.mem_map.mp member
+    rw [decode]
+    exact ready.nonzero source original (mt (sameEmpty source original).mpr occupied)
+  · intro j vacant
+    change (rebuild updated).val[j]? = some 0#u32
+    rw [words, List.getElem?_map, vacant, Option.map_some, narrow_zero]
+  · rintro handle ⟨word, member, occupied, decoded⟩
+    rw [words] at member
+    obtain ⟨source, original, rfl⟩ := List.mem_map.mp member
+    exact ⟨source, original, mt (sameEmpty source original).mpr occupied, (decode source).symm.trans decoded⟩
 
 private theorem inserted_spec {index after : nbe.env_index.EnvIndex}
-    {position hash id old back count}
-    (width : ∃ bits, index.id_mask.val = 2 ^ bits - 1)
-    (minimum : 16777215 ≤ index.id_mask.val)
-    (fits : id.val ≤ index.id_mask.val)
+    {position : Usize} {hash id : U32} {back : U32 → alloc.vec.Vec U32}
+    (ready : EnvIndexReady index) (minimum : 16777215 ≤ index.id_mask.val)
+    (fits : id.val ≤ index.id_mask.val) (nonzero : id ≠ 0#u32)
     (write : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) index.slots position =
-      ok (old, back))
-    (length : index.len + 1#usize = ok count)
-    (returned : { index with slots := back (id ||| (hash &&& ~~~index.id_mask)), len := count } = after) :
+      ok (0#u32, back))
+    (returned : { index with
+      slots := back (id ||| (hash &&& ~~~index.id_mask))
+      len := index.len.wrapping_add 1#usize } = after) :
     EnvIndexReady after ∧ ∀ handle, EnvIndexHas after handle → EnvIndexHas index handle ∨ handle = id := by
   subst after
-  refine ⟨⟨width, ?_, fun _ => minimum⟩, ?_⟩
-  · intro zero
-    have lengthSpec := UScalar.add_equiv index.len 1#usize
-    rw [length] at lengthSpec
-    have value := lengthSpec.2.1
-    change count.val = index.len.val + 1 at value
-    change count = 0#usize at zero
-    rw [zero] at value
-    change 0 = index.len.val + 1 at value
+  let payload := id ||| (hash &&& ~~~index.id_mask)
+  have separated : payload &&& index.id_mask = id := by
+    have low : (id.bv : BitVec 32) &&& (index.id_mask.bv : BitVec 32) = id.bv :=
+      congrArg UScalar.bv (and_low_bits ready.width fits)
+    apply UScalar.eq_of_val_eq
+    change ((((id.bv : BitVec 32) ||| ((hash.bv : BitVec 32) &&& ~~~(index.id_mask.bv : BitVec 32))) &&&
+      (index.id_mask.bv : BitVec 32)).toNat) = id.bv.toNat
+    congr 1
+    apply BitVec.eq_of_getElem_eq
+    intro i hi
+    have bit := BitVec.eq_of_getElem_eq_iff.mp low i hi
+    simp only [BitVec.getElem_and] at bit
+    simp only [BitVec.getElem_and, BitVec.getElem_or, BitVec.getElem_not]
+    revert bit
+    cases id.bv[i] <;> cases index.id_mask.bv[i] <;> cases hash.bv[i] <;> decide
+  have live : payload ≠ 0#u32 := by
+    intro zero
+    rw [zero] at separated
+    apply nonzero
+    rw [← separated]
+    apply UScalar.eq_of_val_eq
+    rw [UScalar.val_and]
+    exact Nat.zero_and _
+  have count : (back payload).val.countP (· != 0#u32) = index.slots.val.countP (· != 0#u32) + 1 := by
+    rw [vec_index_mut_countP _ write]
+    simp [live]
+  have cap : (back payload).val.countP (· != 0#u32) ≤ Usize.max :=
+    List.countP_le_length.trans (back payload).property
+  have bound : index.len.val < Usize.max := by
+    have current := ready.count
     omega
+  have length := usize_wrapping_succ_val index.len bound (Nat.le_refl _)
+  refine ⟨⟨ready.width, ?_, fun _ => minimum, ?_, ?_⟩, ?_⟩
+  · intro zero
+    change index.len.wrapping_add 1#usize = 0#usize at zero
+    rw [zero] at length
+    change 0 = index.len.val + 1 at length
+    omega
+  · change (index.len.wrapping_add 1#usize).val = (back payload).val.countP (· != 0#u32)
+    rw [length, count, ready.count]
+  · intro word member occupied
+    rcases vec_index_mut_mem write _ _ member with rfl | previous
+    · rw [separated]
+      exact nonzero
+    · exact ready.nonzero word previous occupied
   · rintro handle ⟨word, member, occupied, decoded⟩
-    rcases write_member write member with rfl | previous
-    · have low : (id.bv : BitVec 32) &&& index.id_mask.bv = id.bv :=
-        congrArg UScalar.bv (and_low_bits width fits)
-      have separated : (id ||| (hash &&& ~~~index.id_mask)) &&& index.id_mask = id := by
-        apply UScalar.eq_of_val_eq
-        change ((((id.bv : BitVec 32) ||| (hash.bv &&& ~~~index.id_mask.bv)) &&&
-          index.id_mask.bv).toNat) = id.bv.toNat
-        congr 1
-        apply BitVec.eq_of_getElem_eq
-        intro i hi
-        have bit := BitVec.eq_of_getElem_eq_iff.mp low i hi
-        simp only [BitVec.getElem_and] at bit
-        simp only [BitVec.getElem_and, BitVec.getElem_or, BitVec.getElem_not]
-        revert bit
-        cases id.bv[i] <;> cases index.id_mask.bv[i] <;> cases hash.bv[i] <;> decide
-      exact .inr (decoded.symm.trans separated)
+    rcases vec_index_mut_mem write _ _ member with rfl | previous
+    · exact .inr (decoded.symm.trans separated)
     · exact .inl ⟨word, previous, occupied, decoded⟩
 
 /-- A slot write retains existing handle membership or supplies the newly inserted handle. -/
 theorem env_index_insert_spec {index after position hash id}
-    (ready : EnvIndexReady index) (vacant : index.slots.val[position.val]? = some 0#u32)
+    (ready : EnvIndexReady index) (vacant : index.slots.val[position.val]? = some 0#u32) (nonzero : id ≠ 0#u32)
     (called : nbe.env_index.EnvIndex.insert_at index position hash id = ok after) :
     EnvIndexReady after ∧ ∀ handle, EnvIndexHas after handle → EnvIndexHas index handle ∨ handle = id := by
   have nonempty : index.slots.val ≠ [] := by intro empty; simp [empty] at vacant
@@ -459,19 +549,20 @@ theorem env_index_insert_spec {index after position hash id}
   · rename_i larger
     simp only [lift, bind_ok] at called
     obtain ⟨wide, widened, called⟩ := bind_eq_ok called
-    obtain ⟨⟨_, _⟩, write, called⟩ := bind_eq_ok called
-    obtain ⟨_, length, called⟩ := bind_eq_ok called
+    obtain ⟨⟨old, _⟩, write, called⟩ := bind_eq_ok called
     have large : index.id_mask.val < id.val := larger
-    obtain ⟨_, width, fits, retained⟩ := widen_spec ready.width large widened
+    obtain ⟨wideReady, fits, keepsVacant, retained⟩ := widen_spec ready large widened
+    have oldZero := Option.some.inj ((vec_index_mut_val write).1.symm.trans (keepsVacant _ vacant))
+    subst old
     have minWide := Nat.le_trans (Nat.le_trans minimum (Nat.le_of_lt large)) fits
-    obtain ⟨consistent, entries⟩ := inserted_spec width minWide fits write length (Result.ok_injective called)
+    obtain ⟨consistent, entries⟩ := inserted_spec wideReady minWide fits nonzero write (Result.ok_injective called)
     exact ⟨consistent, fun handle hit => (entries handle hit).imp (retained handle) (fun same => same)⟩
   · rename_i within
     simp only [lift, bind_ok] at called
-    obtain ⟨⟨_, _⟩, write, called⟩ := bind_eq_ok called
-    obtain ⟨_, length, called⟩ := bind_eq_ok called
-    exact inserted_spec ready.width minimum (Nat.le_of_not_gt within) write length
-      (Result.ok_injective called)
+    obtain ⟨⟨old, _⟩, write, called⟩ := bind_eq_ok called
+    have oldZero := Option.some.inj ((vec_index_mut_val write).1.symm.trans vacant)
+    subst old
+    exact inserted_spec ready minimum (Nat.le_of_not_gt within) nonzero write (Result.ok_injective called)
 
 theorem env_index_default_empty {index}
     (called : nbe.env_index.EnvIndex.Insts.CoreDefaultDefault.default = ok index) :
@@ -479,7 +570,7 @@ theorem env_index_default_empty {index}
   unfold nbe.env_index.EnvIndex.Insts.CoreDefaultDefault.default at called
   simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at called
   cases Result.ok_injective called
-  exact ⟨⟨⟨0, rfl⟩, by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new]⟩,
+  exact ⟨⟨⟨0, rfl⟩, by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new], rfl, by simp [alloc.vec.Vec.new]⟩,
     by simp [EnvIndexHas, alloc.vec.Vec.new]⟩
 
 theorem env_index_clear_empty {index after} (ready : EnvIndexReady index)
@@ -494,11 +585,19 @@ theorem env_index_clear_empty {index after} (ready : EnvIndexReady index)
     rw [filled, WP.spec_ok] at blank
     have empty : ∀ word ∈ slots.val, word = 0#u32 := fun _ member =>
       (List.mem_replicate.mp (blank.2 ▸ member)).2
-    exact ⟨⟨initial_mask, fun _ => empty, fun _ => by change 16777215 ≤ 16777215; exact Nat.le_refl _⟩,
+    refine ⟨⟨initial_mask, fun _ => empty, fun _ => by exact Nat.le_refl _, ?_, ?_⟩,
       fun _ ⟨w, member, occupied, _⟩ => occupied (empty w member)⟩
+    · change 0 = slots.val.countP (· != 0#u32)
+      symm
+      apply List.countP_eq_zero.mpr
+      intro w hw
+      simp [empty w hw]
+    · exact fun word member occupied => (occupied (empty word member)).elim
   · rename_i positive
     cases Result.ok_injective called
     have zero : index.len = 0#usize := by scalar_tac
     exact ⟨ready, fun _ ⟨word, member, occupied, _⟩ => occupied (ready.empty zero word member)⟩
+
+#print axioms env_index_insert_spec
 
 end Layered.Nbe

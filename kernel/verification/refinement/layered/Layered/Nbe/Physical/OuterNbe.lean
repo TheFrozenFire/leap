@@ -438,14 +438,6 @@ private theorem vec_push_val' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
   · cases Result.ok_injective h; simp
   · simp at h
 
-private theorem u32_add1_val {d d1 : U32} (h : (d + 1#u32 : Result U32) = ok d1) :
-    d1.val = d.val + 1 := by
-  have h1 : UScalar.add d 1#u32 = ok d1 := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at h1
-  split at h1
-  · cases Result.ok_injective h1; rfl
-  · simp at h1
-
 /-- Deferred domain checks `(dv, denv, b)` of `check_value`: `dv` reads a value and `denv` an
 environment, both below depth `d` and usable in `Δ`. -/
 def PendingOK (G : Ghost) (Δ : Ctx) (R : Rd) (d : Nat) (l : List (nbe.V × nbe.EnvId × U32)) : Prop :=
@@ -813,7 +805,11 @@ private theorem check_value_loop {W : World}
           have hdvk : dv.Below e3.d.val := hvalSc _ hσk
           obtain ⟨G4, hp4, hxR, hGx⟩ := Inv.of_fresh hp3.inv hvalR hfr
           have hpA := hp23.trans hp4
-          have hi5v : i5.val = e3.d.val + 1 := by rw [u32_add1_val hi5, hp4.sameD]
+          have hi5v : i5.val = e3.d.val + 1 := by
+            rw [← Result.ok_injective hi5]
+            change (e4.d.wrapping_add 1#u32).val = _
+            rw [hp4.sameD]
+            exact Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr)
           have hxA : (G4.handles.val x).Allows Δ := by rw [hGx]; exact hvalA
           have heiA4 : (G4.handles.env ei).Allows Δ := by rw [hpA.ghost.envOrigin hrep]; exact hei
           obtain ⟨G5, hp5, hrep5, hGe5⟩ := Inv.of_extend (Inv.withD hp4.inv i5)
@@ -1384,7 +1380,11 @@ private theorem tele_inner_loop {W : World}
             obtain ⟨G4, hp4, hxR, hGx⟩ := Inv.of_fresh hp3.inv hdR hfr
             have hpA := hp13.trans hp4
             have hk : self3.d.val = self.d.val := by rw [hp13.sameD]
-            have hi2v : i2.val = self3.d.val + 1 := by rw [u32_add1_val hi2, hp4.sameD]
+            have hi2v : i2.val = self3.d.val + 1 := by
+              rw [← Result.ok_injective hi2]
+              change (self4.d.wrapping_add 1#u32).val = _
+              rw [hp4.sameD]
+              exact Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr)
             have hdomR3 : (evalOrigin W Δ G3.handles env1 dom).Refines o := by
               rw [evalOrigin_post hp13 hrep]; exact hdomR
             have hdA3 : (evalOrigin W Δ G3.handles env1 dom).Allows Δ :=

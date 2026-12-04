@@ -127,12 +127,10 @@ private theorem from_slice_loop_val (values : Slice U32) :
     obtain ⟨x, hx, h⟩ := bind_eq_ok h
     obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
     obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    simp only [lift] at hi3
     have hi3v : i3.val = i.val + 1 := by
-      have hadd : UScalar.add i 1#usize = ok i3 := hi3
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; rfl
-      · simp at hadd
+      rw [← Result.ok_injective hi3]
+      exact Leap.Refinement.Models.usize_wrapping_succ_val i hlt' (Slice.length_ineq values)
     have hxv : x = values.val[i.val] := by
       have := Slice.index_usize_spec values i hlt'
       rw [hx, WP.spec_ok] at this

@@ -200,6 +200,7 @@ inductive Reads (R : Rd) : (k : RKind) → k.Handle → k.Code → Prop
         denseFrameValue R.s node.frame_start i = some (vs[i]'hi)) →
       (∀ (i : Nat) (hi : i < vs.length),
         Reads R .val (vs[i]'hi) (vals[i]'(hlen ▸ hi))) →
+      node.frame_start.val - DENSE_FRAME_MASK.val + node.len.val < DENSE_FRAME_MASK.val →
       Reads R .env env (.mk f (vals.map some))
   | frame {env node fr f cells} : R.envAt env = some node →
       node.frame_start ≠ nbe.NONE →

@@ -94,15 +94,12 @@ theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32
         cases Result.ok_injective hs
     | inl t =>
       obtain ⟨key2, pre, part⟩ := t
-      change (if pre = 0#u32 then _ else _) = ok (n, ev') at h
+      simp only [lift, bind_ok] at h
+      iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
       split at h
-      · iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, _, h⟩ := bind_eq_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨(name_map_mut_kept hnm m2).1, .inr (name_map_mut_kept hnm m2).2⟩
-      · iterate 19 obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨rfl, .inr rfl⟩
+      · obtain ⟨⟨_, _⟩, hnm, h⟩ := bind_eq_ok h
         obtain ⟨m2, _, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨(name_map_mut_kept hnm m2).1, .inr (name_map_mut_kept hnm m2).2⟩

@@ -1,6 +1,7 @@
-import Layered.Check.NdjsonBuilders
+import Layered.Check.MapJournal
 import Layered.Check.HasOcc
 import Layered.Check.Unwind
+import Layered.Check.NodeMemo
 
 /-!
 # Install-Time Dependency Checks (`parse.rs:1631-1825`)
@@ -225,6 +226,31 @@ theorem checked_unowned_ne {v : U32} (h : parse.CHECKED_UNOWNED = ok v) : v ≠ 
   have := UScalar.sub_equiv core.num.U32.MAX 2#u32
   rw [h] at this
   simp at this
+
+/-- The queued index is below the reserved owner markers. -/
+theorem next_job_index_not_max {inp : parse.Input} {job : U32}
+    (h : parse.Input.next_job_index inp = ok job) : job ≠ core.num.U32.MAX := by
+  unfold parse.Input.next_job_index at h
+  obtain ⟨limit, _, h⟩ := bind_eq_ok h
+  simp only [lift, bind_ok] at h
+  obtain ⟨_, guard, h⟩ := bind_eq_ok h
+  have fits : inp.jobs.val.length < limit.val := by
+    unfold massert at guard
+    split at guard
+    · rename_i ordered
+      change (alloc.vec.Vec.len inp.jobs).val < (UScalar.cast .Usize limit).val at ordered
+      rwa [alloc.vec.Vec.len_val, U32.cast_Usize_val_eq] at ordered
+    · simp at guard
+  cases Result.ok_injective h
+  have value : (UScalar.cast .U32 (alloc.vec.Vec.len inp.jobs)).val = inp.jobs.val.length := by
+    rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq, alloc.vec.Vec.len_val, alloc.vec.Vec.length]
+    have bound := U32.le_max limit
+    exact Nat.mod_eq_of_lt (by omega)
+  intro reserved
+  rw [reserved] at value
+  have maxValue : (core.num.U32.MAX : U32).val = 2 ^ 32 - 1 := rfl
+  have bound := U32.le_max limit
+  omega
 
 #print axioms owner_set
 
@@ -834,20 +860,21 @@ theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
 /-! ### Without job recording -/
 
 /-- A node the plain dependency walk has reached. -/
-def MarkedB (deps : alloc.vec.Vec Bool) (u : U32) : Prop := deps.val[u.val]? = some true
+def MarkedB (deps : node_memo.NodeMemo Bool) (u : U32) : Prop := memoFlag deps u.val = true
 
 /-- Every reached node is pending in the worklist, or is a node of the arena that names only declared
 constants and has all its children reached. -/
-def ClosedB (inp : parse.Input) (nodes : Nat → Option expr_ast.Node) (deps : alloc.vec.Vec Bool)
-    (todo : List U32) : Prop :=
-  (∀ u x, MarkedB deps u → nodes u.val = some x →
-    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, Declared inp n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)) ∧
-  ∀ u, MarkedB deps u → u ∈ todo ∨ ∃ x, nodes u.val = some x
+structure ClosedB (declared : U32 → Prop) (nodes : Nat → Option expr_ast.Node) (deps : node_memo.NodeMemo Bool)
+    (todo : List U32) : Prop where
+  closed : ∀ u x, MarkedB deps u → nodes u.val = some x →
+    u ∈ todo ∨ ((∀ n ∈ nodeConsts x, declared n) ∧ ∀ c ∈ nodeChildren x, MarkedB deps c)
+  present : ∀ u, MarkedB deps u → u ∈ todo ∨ ∃ x, nodes u.val = some x
+  tail : MemoTailClear deps
 
 /-- With nothing pending, a reached node names only declared constants at and below it. -/
-theorem ClosedB.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : alloc.vec.Vec Bool}
-    (h : ClosedB inp nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
-    MarkedB deps u → Declared inp n := by
+theorem ClosedB.reach {declared : U32 → Prop} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
+    (h : ClosedB declared nodes deps []) {u n : U32} (hr : ConstReach nodes u n) :
+    MarkedB deps u → declared n := by
   induction hr with
   | here hx hn =>
     intro hm
@@ -864,85 +891,65 @@ theorem ClosedB.reach {inp : parse.Input} {nodes : Nat → Option expr_ast.Node}
 
 /-- A marking step keeps every reached node reached and pushes each newly reached node onto the
 worklist. -/
-def MarkStep (deps : alloc.vec.Vec Bool) (todo : List U32) (deps' : alloc.vec.Vec Bool) (todo' : List U32) :
+def MarkStep (deps : node_memo.NodeMemo Bool) (todo : List U32) (deps' : node_memo.NodeMemo Bool) (todo' : List U32) :
     Prop :=
   (∀ u, MarkedB deps u → MarkedB deps' u) ∧ (∀ u, MarkedB deps' u → MarkedB deps u ∨ u ∈ todo') ∧
-    ∀ u ∈ todo, u ∈ todo'
+    (∀ u ∈ todo, u ∈ todo') ∧ (MemoTailClear deps → MemoTailClear deps')
 
-theorem MarkStep.refl (deps : alloc.vec.Vec Bool) (todo : List U32) : MarkStep deps todo deps todo :=
-  ⟨fun _ h => h, fun _ h => .inl h, fun _ h => h⟩
+theorem MarkStep.refl (deps : node_memo.NodeMemo Bool) (todo : List U32) : MarkStep deps todo deps todo :=
+  ⟨fun _ h => h, fun _ h => .inl h, fun _ h => h, id⟩
 
-theorem MarkStep.trans {d1 d2 d3 : alloc.vec.Vec Bool} {t1 t2 t3 : List U32} (h1 : MarkStep d1 t1 d2 t2)
+theorem MarkStep.trans {d1 d2 d3 : node_memo.NodeMemo Bool} {t1 t2 t3 : List U32} (h1 : MarkStep d1 t1 d2 t2)
     (h2 : MarkStep d2 t2 d3 t3) : MarkStep d1 t1 d3 t3 :=
-  ⟨fun u h => h2.1 u (h1.1 u h), fun u h => (h2.2.1 u h).elim (fun h => (h1.2.1 u h).imp id (h2.2.2 u)) .inr,
-    fun u h => h2.2.2 u (h1.2.2 u h)⟩
+  ⟨fun u h => h2.1 u (h1.1 u h), fun u h => (h2.2.1 u h).elim (fun h => (h1.2.1 u h).imp id (h2.2.2.1 u)) .inr,
+    fun u h => h2.2.2.1 u (h1.2.2.1 u h), h2.2.2.2 ∘ h1.2.2.2⟩
 
 /-- Setting a node's flag in the plain walk's table reaches it and keeps every other reached node. -/
-theorem bool_mark {deps : alloc.vec.Vec Bool} {c : U32} {b1 : Bool} {back : Bool → alloc.vec.Vec Bool}
-    (hm : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) deps (UScalar.cast .Usize c) =
-      ok (b1, back)) :
-    deps.val[c.val]? = some b1 ∧ ∀ u, MarkedB (back true) u ↔ u = c ∨ MarkedB deps u := by
-  rw [alloc.vec.Vec.index_mut_slice_index] at hm
-  unfold alloc.vec.Vec.index_mut_usize at hm
-  obtain ⟨x0, hx0, hm⟩ := bind_eq_ok hm
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hm)
-  have hget : deps.val[(UScalar.cast .Usize c : Usize).val]? = some x0 := by
-    unfold alloc.vec.Vec.index_usize at hx0
-    cases hg : deps.val[(UScalar.cast .Usize c : Usize).val]? with
-    | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at hx0; exact absurd hx0 (by simp)
-    | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at hx0; cases Result.ok_injective hx0; rfl
-  rw [U32.cast_Usize_val_eq] at hget
-  have hlen : c.val < deps.val.length := (List.getElem?_eq_some_iff.mp hget).1
-  refine ⟨hget, fun u => ?_⟩
+theorem bool_mark {deps after : node_memo.NodeMemo Bool} {c : U32} {old : Bool}
+    (hm : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault
+      deps (UScalar.cast .Usize c) true = ok (old, after)) :
+    memoFlag deps c.val = old ∧ ∀ u, MarkedB after u ↔ u = c ∨ MarkedB deps u := by
+  obtain ⟨hOld, _, hMark⟩ := memo_replace_flag hm
+  rw [U32.cast_Usize_val_eq] at hOld hMark
+  refine ⟨hOld.symm, fun u => ?_⟩
   unfold MarkedB
-  rw [alloc.vec.Vec.set_val_eq, U32.cast_Usize_val_eq]
+  rw [hMark]
   by_cases hu : u = c
-  · subst hu
-    simp [List.getElem?_set_self hlen]
+  · subst u; simp
   · have hne : u.val ≠ c.val := fun he => hu (UScalar.eq_of_val_eq he)
-    rw [List.getElem?_set_ne (Ne.symm hne)]
-    simp [hu]
+    simp [hne, hu]
 
 /-- Marking the child `c` (`parse.rs:1700-1712`): set its flag, record it for undo in a transaction,
 and push it onto the worklist when it was not reached before; then continue with `K`. -/
-theorem mark_tail {α : Type} {deps : alloc.vec.Vec Bool} {c : U32} {b1 : Bool} {back : Bool → alloc.vec.Vec Bool}
-    (hm : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) deps (UScalar.cast .Usize c) =
-      ok (b1, back))
+theorem mark_tail {α : Type} {deps after : node_memo.NodeMemo Bool} {c : U32} {b1 : Bool}
+    (hm : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault
+      deps (UScalar.cast .Usize c) true = ok (b1, after))
     {tr : Bool} {undo : alloc.vec.Vec Usize} {todo : alloc.vec.Vec U32}
-    {K : alloc.vec.Vec Bool → alloc.vec.Vec Usize → alloc.vec.Vec U32 → Result α} {r : α}
-    (h : (if b1 then K (back true) undo todo else do
-        let (v2, v3) ← if tr then do
+    {K : node_memo.NodeMemo Bool → alloc.vec.Vec Usize → alloc.vec.Vec U32 → Result α} {r : α}
+    (h : (if b1 then K after undo todo else do
+        let v3 ← if tr then do
             let i2 ← lift (UScalar.cast .Usize c)
-            let v4 ← alloc.vec.Vec.push undo i2
-            ok (back true, v4)
-          else ok (back true, undo)
+            alloc.vec.Vec.push undo i2
+          else ok undo
         let todo4 ← alloc.vec.Vec.push todo c
-        K v2 v3 todo4) = ok r) :
+        K after v3 todo4) = ok r) :
     ∃ v v1 todo', MarkStep deps todo.val v todo'.val ∧ (∀ u ∈ todo'.val, u ∈ todo.val ∨ u = c) ∧
       MarkedB v c ∧ K v v1 todo' = ok r := by
   obtain ⟨hget, hmk⟩ := bool_mark hm
-  have hmono : ∀ u, MarkedB deps u → MarkedB (back true) u := fun u hu => (hmk u).mpr (.inr hu)
+  have hmono : ∀ u, MarkedB deps u → MarkedB after u := fun u hu => (hmk u).mpr (.inr hu)
   cases b1 with
   | true =>
     simp only [↓reduceIte] at h
-    refine ⟨_, undo, todo, ⟨hmono, fun u hu => .inl ?_, fun _ h => h⟩, fun _ h => .inl h, (hmk c).mpr (.inl rfl), h⟩
+    refine ⟨_, undo, todo, ⟨hmono, fun u hu => .inl ?_, fun _ h => h, memo_replace_tail hm⟩,
+      fun _ h => .inl h, (hmk c).mpr (.inl rfl), h⟩
     rcases (hmk u).mp hu with rfl | hu
     · exact hget
     · exact hu
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨⟨v2, v3⟩, hv, h⟩ := bind_eq_ok h
+    obtain ⟨v3, _, h⟩ := bind_eq_ok h
     obtain ⟨todo4, hp, h⟩ := bind_eq_ok h
-    have hv2 : v2 = back true := by
-      cases tr
-      · simp only [Bool.false_eq_true, ↓reduceIte] at hv
-        exact (Prod.mk.inj (Result.ok_injective hv)).1.symm
-      · simp only [↓reduceIte] at hv
-        obtain ⟨_, -, hv⟩ := bind_eq_ok hv
-        obtain ⟨_, -, hv⟩ := bind_eq_ok hv
-        exact (Prod.mk.inj (Result.ok_injective hv)).1.symm
-    subst hv2
-    refine ⟨_, v3, todo4, ⟨hmono, fun u hu => ?_, fun u hu => by rw [push_val hp]; simp [hu]⟩,
+    refine ⟨_, v3, todo4, ⟨hmono, fun u hu => ?_, fun u hu => by rw [push_val hp]; simp [hu], memo_replace_tail hm⟩,
       fun u hu => by rw [push_val hp] at hu; simpa using hu, (hmk c).mpr (.inl rfl), h⟩
     rcases (hmk u).mp hu with rfl | hu
     · exact .inr (by rw [push_val hp]; simp)
@@ -951,17 +958,17 @@ theorem mark_tail {α : Type} {deps : alloc.vec.Vec Bool} {c : U32} {b1 : Bool} 
 /-- One step of the plain walk keeps `ClosedB`: the popped node's constants are declared and its
 children are reached. -/
 theorem closedB_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node}
-    {deps deps' : alloc.vec.Vec Bool} {todo1 todo' : List U32} {e : U32} {x : expr_ast.Node}
-    (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (hcb : ClosedB inp nodes deps (todo1 ++ [e]))
+    {deps deps' : node_memo.NodeMemo Bool} {todo1 todo' : List U32} {e : U32} {x : expr_ast.Node}
+    (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (hcb : ClosedB (Declared inp) nodes deps (todo1 ++ [e]))
     (hx : nodes e.val = some x) (hms : MarkStep deps todo1 deps' todo')
     (hcon : ∀ n ∈ nodeConsts x, Declared inp n) (hch : ∀ c ∈ nodeChildren x, MarkedB deps' c) :
-    ClosedB inp' nodes deps' todo' := by
-  refine ⟨fun u y hm hy => ?_, fun u hm => ?_⟩
+    ClosedB (Declared inp') nodes deps' todo' := by
+  refine ⟨fun u y hm hy => ?_, fun u hm => ?_, hms.2.2.2 hcb.tail⟩
   swap
   · rcases hms.2.1 u hm with hm0 | ht
     · rcases hcb.2 u hm0 with hin | hc
       · rcases List.mem_append.mp hin with hin | hin
-        · exact .inl (hms.2.2 u hin)
+        · exact .inl (hms.2.2.1 u hin)
         · simp only [List.mem_singleton] at hin
           subst hin
           exact .inr ⟨x, hx⟩
@@ -970,7 +977,7 @@ theorem closedB_step {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.N
   rcases hms.2.1 u hm with hm0 | ht
   · rcases hcb.1 u y hm0 hy with hin | ⟨h1, h2⟩
     · rcases List.mem_append.mp hin with hin | hin
-      · exact .inl (hms.2.2 u hin)
+      · exact .inl (hms.2.2.1 u hin)
       · simp only [List.mem_singleton] at hin
         subst hin
         rw [hx] at hy
@@ -988,10 +995,10 @@ theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = ok out → out.1 = .Ok () →
       InMemoryArenaWF self.t.scope.nodes →
-      ∀ G : List U32, ClosedB self (arenaCell self.t.scope.nodes) self.dependencies todo.val →
+      ∀ G : List U32, ClosedB (Declared self) (arenaCell self.t.scope.nodes) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-        out.2.1.recording_deps = self.recording_deps ∧ ClosedB out.2.1 (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
+        out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
   partial_induct parse.Input.check_dependencies_loop_loop
@@ -1026,7 +1033,7 @@ theorem depB_loop_ok :
         (∀ u ∈ todo'.val, u ∈ todo1.val ∨ u ∈ nodeChildren nd) →
         (∀ n ∈ nodeConsts nd, Declared self n) → (∀ c ∈ nodeChildren nd, MarkedB self'.dependencies c) →
         out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
-          out.2.1.recording_deps = self.recording_deps ∧ ClosedB out.2.1 (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
+          out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (arenaCell self.t.scope.nodes) out.2.1.dependencies [] ∧
           (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
           MarksBound (arenaCell self.t.scope.nodes) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies)
             (todo1.val ++ [e]) := by
@@ -1167,8 +1174,9 @@ theorem depB_loop_ok :
 theorem mark_dependency_ok {self self1 : parse.Input} {e : U32} {b : Bool}
     (h : parse.Input.mark_dependency self e = ok (b, self1)) :
     self1.t = self.t ∧ self1.env = self.env ∧ self1.views = self.views ∧
-      self1.recording_deps = self.recording_deps ∧ self.dependencies.val[e.val]? = some b ∧
-      ∀ u, MarkedB self1.dependencies u ↔ u = e ∨ MarkedB self.dependencies u := by
+      self1.recording_deps = self.recording_deps ∧ memoFlag self.dependencies e.val = b ∧
+      (∀ u, MarkedB self1.dependencies u ↔ u = e ∨ MarkedB self.dependencies u) ∧
+      (MemoTailClear self.dependencies → MemoTailClear self1.dependencies) := by
   unfold parse.Input.mark_dependency at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   simp only [lift] at hi
@@ -1177,48 +1185,24 @@ theorem mark_dependency_ok {self self1 : parse.Input} {e : U32} {b : Bool}
   obtain ⟨hget, hmk⟩ := bool_mark hm
   cases b1 with
   | true =>
-    simp only [core.mem.replace] at h
+    dsimp only at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, rfl, rfl, rfl, hget, hmk⟩
+    exact ⟨rfl, rfl, rfl, rfl, hget, hmk, memo_replace_tail hm⟩
   | false =>
-    simp only [core.mem.replace] at h
+    dsimp only at h
     split at h
     · obtain ⟨_, -, h⟩ := bind_eq_ok h
       obtain ⟨_, -, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, rfl, rfl, rfl, hget, hmk⟩
+      exact ⟨rfl, rfl, rfl, rfl, hget, hmk, memo_replace_tail hm⟩
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, rfl, rfl, rfl, hget, hmk⟩
+      exact ⟨rfl, rfl, rfl, rfl, hget, hmk, memo_replace_tail hm⟩
 
-/-- Growing the plain walk's table with unreached entries keeps which nodes are reached. -/
-theorem markedB_resize {v v' : alloc.vec.Vec Bool} {n : Usize} (hn : v.val.length ≤ n.val)
-    (h : alloc.vec.Vec.resize core.clone.CloneBool v n false = ok v') (u : U32) :
-    MarkedB v' u ↔ MarkedB v u := by
-  have hsp := alloc.vec.Vec.resize_spec core.clone.CloneBool v n false rfl
-  rw [h, WP.spec_ok] at hsp
-  unfold MarkedB
-  rw [hsp]
-  unfold List.resize
-  simp only [Nat.zero_le, ↓reduceIte]
-  constructor
-  · intro ho
-    rcases Nat.lt_or_ge u.val (List.take n.val v.val).length with hu | hu
-    · rw [List.getElem?_append_left hu, List.getElem?_take] at ho
-      split at ho
-      · exact ho
-      · cases ho
-    · rw [List.getElem?_append_right hu, List.getElem?_replicate] at ho
-      split at ho <;> cases ho
-  · intro ho
-    have hu : u.val < v.val.length := (List.getElem?_eq_some_iff.mp ho).1
-    rw [List.getElem?_append_left (by simp; omega), List.getElem?_take,
-      ite_eq_left_iff.mpr (fun hh => absurd (by omega) hh)]
-    exact ho
-
-theorem ClosedB.congr {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : alloc.vec.Vec Bool}
-    {todo : List U32} (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (h : ClosedB inp nodes deps todo) :
-    ClosedB inp' nodes deps todo :=
-  ⟨fun u x hm hx => (h.1 u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩, h.2⟩
+theorem ClosedB.congr {inp inp' : parse.Input} {nodes : Nat → Option expr_ast.Node} {deps : node_memo.NodeMemo Bool}
+    {todo : List U32} (hdecl : ∀ n, Declared inp' n ↔ Declared inp n) (h : ClosedB (Declared inp) nodes deps todo) :
+    ClosedB (Declared inp') nodes deps todo :=
+  ⟨fun u x hm hx => (h.closed u x hm hx).imp id fun ⟨h1, h2⟩ => ⟨fun n hn => (hdecl n).mpr (h1 n hn), h2⟩,
+    h.present, h.tail⟩
 
 theorem string_literal_support_deps {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -1296,8 +1280,8 @@ theorem check_dependencies_dep_graph {self self' : parse.Input} {e : U32}
 plain table otherwise. -/
 def DepClosed (inp : parse.Input) : Prop :=
   if inp.recording_deps then
-    LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner [] ∧ inp.dependencies.val = []
-  else ClosedB inp (arenaCell inp.t.scope.nodes) inp.dependencies []
+    LocalClosed inp (arenaCell inp.t.scope.nodes) inp.dep_graph.owner [] ∧ ∀ j, memoFlag inp.dependencies j = false
+  else ClosedB (Declared inp) (arenaCell inp.t.scope.nodes) inp.dependencies []
 
 /-- A node the dependency table in use marks. -/
 def DepMarked (inp : parse.Input) (u : U32) : Prop :=
@@ -1332,16 +1316,12 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
     cases Result.ok_injective hsc
     obtain ⟨nn, -, h⟩ := bind_eq_ok h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
-    have hmv : ∀ u, MarkedB v u ↔ MarkedB self.dependencies u := by
-      split at hv
-      · rename_i hlt
-        have hle : self.dependencies.val.length ≤ nn.val := by
-          have h1 : (alloc.vec.Vec.len self.dependencies).val < nn.val := hlt
-          exact Nat.le_of_lt (by simpa [alloc.vec.Vec.len] using h1)
-        exact markedB_resize hle hv
-      · cases Result.ok_injective hv; exact fun _ => Iff.rfl
+    have hmv (u : U32) : MarkedB v u ↔ MarkedB self.dependencies u := by
+      unfold MarkedB
+      rw [memo_cover_flag hv]
     obtain ⟨⟨b, self1⟩, hmd, h⟩ := bind_eq_ok h
-    obtain ⟨m1, m2, m3, m4, hget, hmk⟩ := mark_dependency_ok hmd
+    obtain ⟨m1, m2, m3, m4, hget, hmk, hmarkTail⟩ := mark_dependency_ok hmd
+    have htail := hmarkTail (memo_cover_tail hv hdc.tail)
     have hmk' : ∀ u, MarkedB self1.dependencies u ↔ u = root ∨ MarkedB self.dependencies u :=
       fun u => (hmk u).trans (or_congr Iff.rfl (hmv u))
     cases b with
@@ -1354,7 +1334,7 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
         · exact .inr (hr _ (List.mem_singleton_self _))
         · exact .inl hm⟩
       simp only [m4, m1, Bool.false_eq_true, ↓reduceIte]
-      refine ⟨fun u x hm hx => ?_, fun u hm => hdc.2 u (((hmk' u).mp hm).elim (fun he => he ▸ hmr) id)⟩
+      refine ⟨fun u x hm hx => ?_, fun u hm => hdc.present u (((hmk' u).mp hm).elim (fun he => he ▸ hmr) id), htail⟩
       have hm0 : MarkedB self.dependencies u := ((hmk' u).mp hm).elim (fun he => he ▸ hmr) id
       rcases hdc.1 u x hm0 hx with hin | ⟨c1, c2⟩
       · cases hin
@@ -1369,9 +1349,9 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
       have htp' : todo2.val = [root] := by rw [push_val htp, htc']; rfl
       obtain ⟨⟨result, self2, todo3⟩, hl, h⟩ := bind_eq_ok h
       obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hcb0 : ClosedB ({ self1 with dep_todo := v1 } : parse.Input) (arenaCell self.t.scope.nodes)
+      have hcb0 : ClosedB (Declared { self1 with dep_todo := v1 }) (arenaCell self.t.scope.nodes)
           self1.dependencies [root] := by
-        refine ⟨fun u x hm hx => ?_, fun u hm => ?_⟩
+        refine ⟨fun u x hm hx => ?_, fun u hm => ?_, htail⟩
         swap
         · rcases (hmk' u).mp hm with rfl | hm0
           · exact .inl (List.mem_singleton_self _)
@@ -1386,14 +1366,16 @@ theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : InMemoryArenaWF se
               fun c hc => (hmk' c).mpr (.inr (c2 c hc))⟩
       have hT : ({ self1 with dep_todo := v1 } : parse.Input).t = self.t := m1
       obtain ⟨l1, l2, l3, l0, l4, l5, l6⟩ := depB_loop_ok todo2 _ _ hl hres (by rw [hT]; exact hwf) [root]
-        (by rw [hT, htp']; exact hcb0)
+        (by rw [← m1] at hcb0; simpa only [htp'] using hcb0)
         (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact (hmk' _).mpr (.inl rfl))
       rw [hT] at l1 l4 l6
       refine ⟨l1, l2.trans m2, l3.trans m3, l0.trans m4, ?_, fun n hr => ?_, fun P hcl hr u hu => ?_⟩
       · have hr2 : self2.recording_deps = false := l0.trans m4
-        simp only [hr2, Bool.false_eq_true, ↓reduceIte]
+        rw [ite_eq_right (by change ¬ self2.recording_deps = true; simp [hr2])]
+        apply ClosedB.congr (inp := self2) (inp' := { self2 with dep_todo := todo3 }) (fun n => declared_congr rfl rfl)
+        change ClosedB (Declared self2) (arenaCell self2.t.scope.nodes) self2.dependencies []
         rw [l1]
-        exact l4.congr (fun n => declared_congr rfl rfl)
+        exact l4
       · exact (declared_congr (l3.trans m3) (l2.trans m2)).mp
           (ClosedB.reach l4 hr (l5 root (List.mem_singleton_self _)))
       · have hr2 : self2.recording_deps = false := l0.trans m4

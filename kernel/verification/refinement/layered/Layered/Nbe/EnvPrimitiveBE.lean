@@ -16,7 +16,7 @@ physical-gate evaluator functions (`eval_leaf`, `eval_memo`, `apply`, `project`,
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 namespace Layered.Nbe
 
@@ -481,6 +481,45 @@ private theorem dense_word_or_props {start : U32} (hlt : start.val + 1 < DENSE_F
   refine ⟨hne, ?_, by omega, by omega⟩
   simp [isDenseFrameWord, hne, handNe]
 
+theorem dense_word_ge_mask {fs : U32} (h : isDenseFrameWord fs = true) :
+    DENSE_FRAME_MASK.val ≤ fs.val := by
+  unfold isDenseFrameWord at h
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+  have hne : (fs &&& DENSE_FRAME_MASK).val ≠ 0 := fun hz => h.2 (UScalar.eq_of_val_eq hz)
+  have htb : (fs &&& DENSE_FRAME_MASK).val.testBit 31 = true := by
+    by_contra hf
+    apply hne; apply Nat.eq_of_testBit_eq; intro k
+    rw [Nat.zero_testBit]
+    by_cases hk : k = 31
+    · subst hk; exact Bool.eq_false_iff.mpr hf
+    · change (fs.val &&& (2147483648 : Nat)).testBit k = false
+      rw [Nat.testBit_and]
+      have hdm : (2147483648 : Nat).testBit k = false := by
+        rw [show (2147483648 : Nat) = 2 ^ 31 by decide, Nat.testBit_two_pow, decide_eq_false (Ne.symm hk)]
+      rw [hdm, Bool.and_false]
+  change (fs.val &&& (2147483648 : Nat)).testBit 31 = true at htb
+  rw [Nat.testBit_and, Bool.and_eq_true] at htb
+  have h1 := htb.1
+  rw [Nat.testBit, Nat.shiftRight_eq_div_pow] at h1
+  have hdiv : (fs.val / 2 ^ 31) % 2 = 1 := by simpa [Nat.and_one_is_mod] using h1
+  by_contra hlt
+  have h0 : fs.val / 2 ^ 31 = 0 := Nat.div_eq_of_lt (Nat.lt_of_not_ge hlt)
+  rw [h0] at hdiv; simp at hdiv
+
+theorem sparse_word_lt_mask {fs : U32} (live : fs ≠ nbe.NONE)
+    (sparse : isDenseFrameWord fs = false) : fs.val < DENSE_FRAME_MASK.val := by
+  have zero : fs &&& DENSE_FRAME_MASK = 0#u32 := by
+    by_contra nonzero
+    simp [isDenseFrameWord, live, nonzero] at sparse
+  have bit := congrArg (fun x : U32 => x.val.testBit 31) zero
+  change (fs.val &&& (2 ^ 31)).testBit 31 = false at bit
+  rw [Nat.testBit_and, Nat.testBit_two_pow, decide_eq_true rfl, Bool.and_true] at bit
+  rw [Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.and_comm, Nat.and_one_is_mod] at bit
+  have fit : fs.val < 2 ^ 32 := fs.hBounds
+  change fs.val < 2 ^ 31
+  simp at bit
+  omega
+
 theorem dense_word_clear_mask {fs : U32} (hge : DENSE_FRAME_MASK.val ≤ fs.val) :
     (fs &&& ~~~DENSE_FRAME_MASK).val = fs.val - DENSE_FRAME_MASK.val := by
   have hmask : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
@@ -692,10 +731,12 @@ private theorem extend_index_match {envs parent value handle}
 
 /-- Helper for the three `cons`-pushing exit paths of `nbe.Engine.extend`. -/
 private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.EnvId}
-    {value : nbe.V} {p1 : nbe.EnvNode} {bn : Rd.EnvCore} {σ : CEnv} {a : CVal}
+    {value : nbe.V} {len : U32} {p1 : nbe.EnvNode} {bn : Rd.EnvCore} {σ : CEnv} {a : CVal}
     {ei : nbe.env_index.EnvIndex} {slot : Usize} {hash : U32} {r : nbe.EnvId}
     (hp1Get : e.s.envs.val[parent.val]? = some p1)
     (hi3Val : i3.val = e.s.envs.val.length)
+    (hi3Bound : i3.val < U32.max)
+    (lenVal : len.val = p1.len.val + 1)
     (hbnGet : (EngineRd e).envAt base_id = some bn)
     (hbaseChoice : (base_id = parent ∧ (p1.len = 0#u32 ∨ p1.frame_start ≠ nbe.NONE)) ∨
       (p1.frame_start = nbe.NONE ∧ p1.len ≠ 0#u32 ∧ base_id = p1.base ∧
@@ -708,15 +749,15 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     (henv : EnvRep (EngineRd e) parent σ)
     (ha : ReadsVal (EngineRd e) value a)
     (h : (do
-      let i4 ← p1.len + 1#u32
-      let i5 ← p1.presence <<< 1#i32
+      let i5 := UScalar.wrapping_shl_IScalar p1.presence 1#i32
       let envs ← alloc.vec.Vec.push e.s.envs
-        { p1 with parent := parent, value := value, len := i4, frame_start := nbe.NONE,
+        { p1 with parent := parent, value := value, len := len, frame_start := nbe.NONE,
                   base := base_id, presence := i5 ||| 1#u64, pruned := nbe.ROOT, pruned_before := nbe.ROOT }
       let ei1 ← nbe.env_index.EnvIndex.insert_at ei slot hash i3
       ok (i3, { e with s := { e.s with envs := envs, extended := ei1 } })) = ok (r, e')) :
     StoreExtends (EngineRd e) (EngineRd e') ∧
     EnvIndexReady e'.s.extended ∧
+    e'.s.envs.val.length ≤ U32.max ∧
     EnvChainOK (EngineRd e') ∧
     ExtendedOK (EngineRd e') ∧
     EnvRep (EngineRd e') r (σ.push a) ∧
@@ -736,16 +777,18 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
       (∀ j v, EnvHasCell (EngineRd e') r j v →
         (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v) ∧
       ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value)) := by
-  obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
-  have hi4Val : i4.val = p1.len.val + 1 := by
-    have := UScalar.add_equiv p1.len 1#u32
-    rw [hi4] at this; exact this.2.1
-  obtain ⟨i5, _, h⟩ := bind_eq_ok h
+  let i5 := UScalar.wrapping_shl_IScalar p1.presence 1#i32
   obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
   have henvs1Val : envs1.val = e.s.envs.val ++ [_] := vec_push_val henvs1
   obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  obtain ⟨hready1, hentries⟩ := env_index_insert_spec hready hvac hei1
+  have live : i3 ≠ 0#u32 := by
+    intro eq
+    have present := (List.getElem?_eq_some_iff.mp hp1Get).1
+    rw [eq] at hi3Val
+    change 0 = e.s.envs.val.length at hi3Val
+    omega
+  obtain ⟨hready1, hentries⟩ := env_index_insert_spec hready hvac live hei1
   have henvsExt : ∀ e0 x, (EngineRd e).envAt e0 = some x →
       (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }).envAt e0 = some x := by
     intro e0 x hx
@@ -759,7 +802,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     ⟨fun _ _ h => h, fun _ _ h => h, henvsExt, fun _ _ h => h, fun _ _ h => h,
      fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
   have hnewAt : (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }).envAt i3 =
-      some ⟨parent, value, i4, p1.subst, nbe.NONE, base_id, i5 ||| 1#u64⟩ := by
+      some ⟨parent, value, len, p1.subst, nbe.NONE, base_id, i5 ||| 1#u64⟩ := by
     simp only [Rd.envAt]
     rw [henvs1Val, hi3Val, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
     rfl
@@ -775,7 +818,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     obtain ⟨g, cells⟩ := σ'
     simp only [CEnv.cells] at hplen
     change p1.len.val = cells.length at hplen
-    exact .cons (hx'.envs _ _ hnewAt) rfl (by change i4.val = cells.length + 1; omega) hsub ha' hσ'
+    exact .cons (hx'.envs _ _ hnewAt) rfl (by change len.val = cells.length + 1; omega) hsub ha' hσ'
   have hch1 : EnvChainOK (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }) := by
     intro e0 nd he0 hf0 hl0
     simp only [Rd.envAt, Option.map_eq_some_iff] at he0
@@ -796,16 +839,16 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
       subst hraw
       refine ⟨bn, henvsExt _ _ hbnGet, ?_, ?_, ?_⟩
       · rcases hbaseChoice with ⟨rfl, _⟩ | ⟨_, _, _, hltp, _⟩
-        · rw [hp1At] at hbnGet; cases hbnGet; change p1.len.val < i4.val; omega
-        · change bn.len.val < i4.val; omega
+        · rw [hp1At] at hbnGet; cases hbnGet; change p1.len.val < len.val; omega
+        · change bn.len.val < len.val; omega
       · rcases hbaseChoice with ⟨rfl, hbr⟩ | ⟨_, _, _, _, hbr⟩
         · rw [hp1At] at hbnGet; cases hbnGet; exact hbr
         · exact hbr
       · rcases hbaseChoice with ⟨rfl, _⟩ | ⟨hpf, _, rfl, hltp, _⟩
         · rw [hp1At] at hbnGet; cases hbnGet
-          exact .inl ⟨rfl, by change p1.len.val + 1 = i4.val; omega⟩
+          exact .inl ⟨rfl, by change p1.len.val + 1 = len.val; omega⟩
         · exact .inr ⟨Rd.EnvCore.ofNode p1, henvsExt _ _ hp1At, hpf, hltp,
-            by change p1.len.val + 1 = i4.val; omega, rfl⟩
+            by change p1.len.val + 1 = len.val; omega, rfl⟩
   have hext1 : ExtendedOK (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }) := by
     intro e0 he0
     rcases hentries e0 he0 with hold | rfl
@@ -838,7 +881,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     | dense he0 hf _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
     | frame he0 hf _ _ _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
     | chain he0 hf _ _ _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
-  exact ⟨hstExt, hready1, hch1, hext1, hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), rfl,
+  refine ⟨hstExt, hready1, ?_, hch1, hext1, hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), rfl,
     .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
       fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
       hnewAtOnly,
@@ -854,6 +897,8 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
           rw [h0] at hraw; simp only [List.getElem?_cons_zero, Option.some.injEq] at hraw
           subst hraw; exact .inr ⟨rfl, rfl, .inl rfl⟩,
       hnewCell, _, hnewAt, rfl, rfl⟩⟩
+  rw [henvs1Val, List.length_append, List.length_singleton, ← hi3Val]
+  exact Nat.succ_le_of_lt hi3Bound
 
 /-- `nbe.Engine.extend` interns `(parent, value)` into `s.envs`, creating either
 a `cons` node or a dense-collapsed frame, while preserving `StoreExtends`,
@@ -861,6 +906,7 @@ a `cons` node or a dense-collapsed frame, while preserving `StoreExtends`,
 theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     {σ : CEnv} {a : CVal}
     (hready : EnvIndexReady e.s.extended)
+    (envBound : e.s.envs.val.length ≤ U32.max)
     (hch : EnvChainOK (EngineRd e))
     (hext0 : ExtendedOK (EngineRd e))
     (henv : EnvRep (EngineRd e) parent σ)
@@ -868,6 +914,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     (h : nbe.Engine.extend e parent value = ok (r, e')) :
     StoreExtends (EngineRd e) (EngineRd e') ∧
     EnvIndexReady e'.s.extended ∧
+    e'.s.envs.val.length ≤ U32.max ∧
     EnvChainOK (EngineRd e') ∧
     ExtendedOK (EngineRd e') ∧
     EnvRep (EngineRd e') r (σ.push a) ∧
@@ -905,7 +952,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     have hvalNd : nd.value = value := by rw [hndEq]; exact hvalEq
     have hrep := hpush (EngineRd { e with s := { e.s with extended := ei } }) hstExt σ a
       (hparNd ▸ henv.mono hstExt) (hvalNd ▸ ha.mono hstExt)
-    exact ⟨hstExt, hready1, hch.mono_same_envs rfl, hext0.mono hstExt hsub, hrep, rfl,
+    exact ⟨hstExt, hready1, envBound, hch.mono_same_envs rfl, hext0.mono hstExt hsub, hrep, rfl,
       .inl ⟨hsub foundId hres.1, hsub, rfl, rfl, nd, hnd, hparNd, hvalNd⟩⟩
   | Vacant slot =>
     simp only [lift, bind_ok] at h
@@ -919,6 +966,9 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
       rw [alloc.vec.Vec.getElem?_Nat_eq, cast_u32_usize_val] at hp1Get
       have hp1At : (EngineRd e).envAt parent = some (Rd.EnvCore.ofNode p1) := by
         simp [Rd.envAt, hp1Get]
+      obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+      have lenVal : len.val = p1.len.val + 1 :=
+        Leap.Refinement.Models.uscalar_checked_add_expect_val hlen
       obtain ⟨base_id, hbaseDef, h⟩ := bind_eq_ok h
       obtain ⟨base_node, hbnCall, h⟩ := bind_eq_ok h
       rw [alloc.vec.Vec.index_slice_index] at hbnCall
@@ -946,18 +996,25 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
               exact .inr ⟨hpf, hpl, hbeq, hlt0, hbf0⟩
           · simp only [bne_iff_ne, ne_eq, hpf, not_false_eq_true, ↓reduceIte] at hbaseDef
             exact .inl ⟨(Result.ok_injective hbaseDef).symm, .inr hpf⟩
-        obtain ⟨run, hrun, h⟩ := bind_eq_ok h
-        have hrunVal : run.val = p1.len.val - base_node.len.val := by
-          change UScalar.sub p1.len base_node.len = ok run at hrun
-          unfold UScalar.sub at hrun
-          split at hrun
-          · simp at hrun
-          · cases Result.ok_injective hrun
-            have hb : p1.len.val < 2 ^ 32 := p1.len.hBounds
-            change (p1.len.val - base_node.len.val) % 2 ^ 32 = p1.len.val - base_node.len.val
-            exact Nat.mod_eq_of_lt (by omega)
+        have hbaseLen : base_node.len.val ≤ p1.len.val := by
+          rcases hbaseChoice with ⟨same, _⟩ | ⟨_, _, _, shorter, _⟩
+          · rw [same, hp1At] at hbnAt
+            exact Nat.le_of_eq (congrArg (fun n : Rd.EnvCore => n.len.val) (Option.some.inj hbnAt)).symm
+          · exact Nat.le_of_lt shorter
+        let run := p1.len.wrapping_sub base_node.len
+        have hrunVal : run.val = p1.len.val - base_node.len.val :=
+          uscalar_wrapping_sub_val p1.len base_node.len hbaseLen
+        have usizeRoom : 2 ^ 32 - 1 ≤ Usize.max := by
+          rcases System.Platform.numBits_eq with bits | bits <;>
+            simp only [Usize.max, UScalarTy.numBits, Usize.numBits, bits] <;> omega
         obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
         have hi3Val : i3.val = e.s.envs.val.length := (nbe_id_spec hi3).1
+        have hi3Live : i3 ≠ 0#u32 := by
+          intro eq
+          rw [eq] at hi3Val
+          change 0 = e.s.envs.val.length at hi3Val
+          have := (List.getElem?_eq_some_iff.mp hp1Get).1
+          omega
         split at h
         · rename_i hrunGe
           have hrun63 : 63 ≤ run.val := hrunGe
@@ -983,13 +1040,11 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
               split at hsum
               · cases Result.ok_injective hsum
               · -- `Sum.inr` cons branch!
-                obtain ⟨i4, hi4, hsum⟩ := bind_eq_ok hsum
-                obtain ⟨i5, hi5, hsum⟩ := bind_eq_ok hsum
                 obtain ⟨envs1, henvs1, hsum⟩ := bind_eq_ok hsum
                 obtain ⟨ei1, hei1, hsum⟩ := bind_eq_ok hsum
                 have hpair := Sum.inr.inj (Result.ok_injective hsum)
-                exact extend_cons_finish hp1Get hi3Val hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha
-                  (by rw [hi4, bind_ok, hi5, bind_ok, henvs1, bind_ok, hei1, bind_ok, hpair])
+                exact extend_cons_finish hp1Get hi3Val (nbe_id_spec hi3).2 lenVal hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha
+                  (by dsimp only; rw [henvs1, bind_ok, hei1, bind_ok, hpair])
           | inl _ =>
             have hbaseDenseOrZero : base_node.len = 0#u32 ∨ isDenseFrameWord base_node.frame_start = true := by
               split at hsum
@@ -999,13 +1054,13 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                 · rename_i hbt; exact .inr ((is_dense_frame_spec hbDense).symm.trans hbt)
                 · obtain ⟨_, _, hsum⟩ := bind_eq_ok hsum
                   obtain ⟨_, _, hsum⟩ := bind_eq_ok hsum
-                  obtain ⟨_, _, hsum⟩ := bind_eq_ok hsum
-                  obtain ⟨_, _, hsum⟩ := bind_eq_ok hsum
                   cases Result.ok_injective hsum
-            obtain ⟨i6, hi6, h⟩ := bind_eq_ok h
+            let i6 := Usize.wrapping_add (UScalar.cast .Usize p1.len) 1#usize
             have hi6Val : i6.val = p1.len.val + 1 := by
-              have := UScalar.add_equiv (UScalar.cast .Usize p1.len) 1#usize
-              rw [hi6] at this; simpa [cast_u32_usize_val] using this.2.1
+              have fit : len.val ≤ 2 ^ 32 - 1 := by scalar_tac
+              have inc := usize_wrapping_succ_val (UScalar.cast .Usize p1.len)
+                (len := len.val) (by rw [cast_u32_usize_val, lenVal]; omega) (by omega)
+              simpa only [i6, cast_u32_usize_val] using inc
             obtain ⟨i8, hi8, h⟩ := bind_eq_ok h
             rw [dense_frame_val] at hi8; cases Result.ok_injective hi8
             split at h
@@ -1028,7 +1083,9 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                   exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hle hltPow)
                 have hfits' : (core.num.Usize.saturating_add (alloc.vec.Vec.len e.s.frame_values) i6).val <
                     DENSE_FRAME_MASK.val := by
-                  simpa [cast_u32_usize_val] using hfits
+                  change (core.num.Usize.saturating_add (alloc.vec.Vec.len e.s.frame_values) i6).val <
+                    (UScalar.cast .Usize DENSE_FRAME_MASK).val at hfits
+                  rwa [cast_u32_usize_val] at hfits
                 rw [hsat, hi6Val] at hfits'
                 have hmax : DENSE_FRAME_MASK.val ≤ UScalar.max .Usize := by
                   have h1 : DENSE_FRAME_MASK.val = 2147483648 := rfl
@@ -1038,7 +1095,6 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
               obtain ⟨hstartVal, _⟩ := frame_id_spec hstart
               have hstartLen : start.val = e.s.frame_values.val.length := by
                 simpa [alloc.vec.Vec.len] using hstartVal
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
               have hv0Val : v0.val = e.s.frame_values.val := by
                 unfold alloc.vec.Vec.reserve at hv0
@@ -1071,25 +1127,40 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                   rcases hbaseDenseOrZero with h0 | hd
                   · rw [h0] at hbnGt0; cases hbnGt0
                   · exact hd
-                obtain ⟨i15, hi15, h⟩ := bind_eq_ok h
-                have hi15Val : i15.val = (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val + base_node.len.val := by
-                  have := UScalar.add_equiv
-                    (UScalar.cast .Usize (base_node.frame_start &&& ~~~DENSE_FRAME_MASK))
-                    (UScalar.cast .Usize base_node.len)
-                  rw [hi15] at this; simpa [cast_u32_usize_val] using this.2.1
+                let startIndex := base_node.frame_start &&& ~~~DENSE_FRAME_MASK
+                let i15 := Usize.wrapping_add (UScalar.cast .Usize startIndex) (UScalar.cast .Usize base_node.len)
+                have hi15Val : i15.val = startIndex.val + base_node.len.val := by
+                  have startSmall : startIndex.val < DENSE_FRAME_MASK.val := by
+                    dsimp only [startIndex]
+                    rw [dense_word_clear_mask (dense_word_ge_mask hbnDense)]
+                    have bound : base_node.frame_start.val < 2 ^ 32 := base_node.frame_start.hBounds
+                    have maskVal : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+                    omega
+                  have bound : (UScalar.cast .Usize startIndex).val +
+                      (UScalar.cast .Usize base_node.len).val ≤ Usize.max := by
+                    rw [cast_u32_usize_val, cast_u32_usize_val]
+                    have maskVal : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl
+                    omega
+                  simpa only [i15, cast_u32_usize_val] using usize_wrapping_add_val _ _ bound
+                change i15.val = (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val + base_node.len.val at hi15Val
                 obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
                 obtain ⟨_, hbound15, hv2Val⟩ := vec_extend_from_within_v hv2
-                obtain ⟨i16, hi16, h⟩ := bind_eq_ok h
-                have hi16Val : i16.val = p1.len.val + 1 := by
-                  have := UScalar.add_equiv p1.len 1#u32
-                  rw [hi16] at this; exact this.2.1
+                change i15.val ≤ s1.frame_values.val.length at hbound15
+                rw [cast_u32_usize_val] at hv2Val
+                change v2.val =
+                  s1.frame_values.val ++ (s1.frame_values.val.drop
+                    (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val).take
+                      (i15.val - (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val) at hv2Val
+                have denseFit : (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val + len.val <
+                    DENSE_FRAME_MASK.val := by
+                  rwa [hdenseWord.2.2.2, hstartLen, lenVal]
                 obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
                 have henvs1Val := vec_push_val henvs1
                 rw [hs1Envs] at henvs1Val
                 obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 rw [hs1Ext] at hei1
-                obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hei1
+                obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hi3Live hei1
                 have he'Eq : ({ e with s := { s1 with envs := envs1, frame_values := v2, extended := ei1 } } : nbe.Engine) =
                     { e with s := { e.s with envs := envs1, frame_values := v2, extended := ei1 } } := by
                   rw [hs1Eq]
@@ -1120,7 +1191,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     fun _ _ h => h, fun _ _ h => h, hfvExt,
                     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
                 have hnewAt : (EngineRd { e with s := { s1 with envs := envs1, frame_values := v2, extended := ei1 } }).envAt i3 =
-                    some ⟨parent, value, i16, p1.subst, start ||| DENSE_FRAME_MASK, i3, scope_backend.ALL_VARIABLES⟩ := by
+                    some ⟨parent, value, len, p1.subst, start ||| DENSE_FRAME_MASK, i3, scope_backend.ALL_VARIABLES⟩ := by
                   rw [he'Eq]; simp only [Rd.envAt]
                   rw [henvs1Val, hi3Val, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
                 have hpushAny : ∀ (R' : Rd), StoreExtends
@@ -1189,7 +1260,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                       exact congrArg some (Option.some.inj hR'At).symm
                     let vsAll : List nbe.V := (value :: vsMid) ++ vsBase
                     let valsAll : List CVal := (a' :: valsMid) ++ valsBase
-                    have hvsAllLen : vsAll.length = i16.val := by
+                    have hvsAllLen : vsAll.length = len.val := by
                       simp only [vsAll, List.length_append, List.length_cons, hvsMidLen, hvsBaseLen]; omega
                     have hvalsAllLen : vsAll.length = valsAll.length := by
                       simp only [vsAll, valsAll, List.length_append, List.length_cons, hvsMidLen, hvalsMidLen, hlenBase]
@@ -1200,7 +1271,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                       rw [hcellsEq, List.map_append, List.map_cons, List.cons_append]
                     rw [hσPushEq]
                     refine .dense (hx'.envs _ _ hnewAt) hdenseWord.1 hdenseWord.2.1 hdenseWord.2.2.1
-                      hsub hvsAllLen hvalsAllLen ?_ ?_
+                      hsub hvsAllLen hvalsAllLen ?_ ?_ denseFit
                     · intro j hj
                       apply hx'.frame_values
                       change v2.val[((start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val) + j]? = some (vsAll[j]'hj)
@@ -1301,7 +1372,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     have hd' := hdenseWord.2.1; rw [hd'] at hd; cases hd
                   | dense he0 _ _ hltJ hfvJ =>
                     rw [hnewAt] at he0; cases he0
-                    change j < i16.val at hltJ
+                    change j < len.val at hltJ
                     change v2.val[((start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val) + j]? = some v at hfvJ
                     rw [hdenseWord.2.2.2, hstartLen, hfvTotal, List.append_assoc,
                       List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left] at hfvJ
@@ -1363,7 +1434,10 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                           have hparCell := hmidLiftE (j - vsMid.length) v hbaseCell
                           have hjEq : j - vsMid.length + run.val = j := by omega
                           rwa [hjEq] at hparCell
-                exact ⟨hstExt, hready2, hch2, hext2,
+                have envsFit : envs1.val.length ≤ U32.max := by
+                  rw [henvs1Val, List.length_append, List.length_singleton, ← hi3Val]
+                  exact Nat.succ_le_of_lt (nbe_id_spec hi3).2
+                exact ⟨hstExt, hready2, envsFit, hch2, hext2,
                   hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
                   .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
                     fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
@@ -1386,17 +1460,16 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                   change ¬ (0 < base_node.len.val) at hbnZero
                   change base_node.len.val = 0
                   omega
-                obtain ⟨i13, hi13, h⟩ := bind_eq_ok h
-                have hi13Val : i13.val = p1.len.val + 1 := by
-                  have := UScalar.add_equiv p1.len 1#u32
-                  rw [hi13] at this; exact this.2.1
+                have denseFit : (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val + len.val <
+                    DENSE_FRAME_MASK.val := by
+                  rwa [hdenseWord.2.2.2, hstartLen, lenVal]
                 obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
                 have henvs1Val := vec_push_val henvs1
                 rw [hs1Envs] at henvs1Val
                 obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 rw [hs1Ext] at hei1
-                obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hei1
+                obtain ⟨hready2, hentries⟩ := env_index_insert_spec hready1 hres hi3Live hei1
                 have he'Eq : ({ e with s := { s1 with envs := envs1, extended := ei1 } } : nbe.Engine) =
                     { e with s := { e.s with envs := envs1, frame_values := s1.frame_values, extended := ei1 } } := by
                   rw [hs1Eq]
@@ -1423,7 +1496,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     fun _ _ h => h, fun _ _ h => h, hfvExt,
                     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
                 have hnewAt : (EngineRd { e with s := { s1 with envs := envs1, extended := ei1 } }).envAt i3 =
-                    some ⟨parent, value, i13, p1.subst, start ||| DENSE_FRAME_MASK, i3, scope_backend.ALL_VARIABLES⟩ := by
+                    some ⟨parent, value, len, p1.subst, start ||| DENSE_FRAME_MASK, i3, scope_backend.ALL_VARIABLES⟩ := by
                   rw [he'Eq]; simp only [Rd.envAt]
                   rw [henvs1Val, hi3Val, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
                 have hpushAny : ∀ (R' : Rd), StoreExtends
@@ -1457,7 +1530,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                   refine .dense (vs := value :: vsMid) (vals := a' :: valsMid)
                     (hx'.envs _ _ hnewAt) hdenseWord.1 hdenseWord.2.1 hdenseWord.2.2.1
                     hsub (by simp only [List.length_cons, hvsMidLen]; omega)
-                    (by simp only [List.length_cons, hvsMidLen, hvalsMidLen]) ?_ ?_
+                    (by simp only [List.length_cons, hvsMidLen, hvalsMidLen]) ?_ ?_ denseFit
                   · intro j hj
                     apply hx'.frame_values
                     change s1.frame_values.val[((start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val) + j]? =
@@ -1537,7 +1610,10 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     | succ j =>
                       simp only [List.getElem?_cons_succ] at hfvJ
                       exact .inr ⟨j, rfl, hmidCellE j v hfvJ⟩
-                exact ⟨hstExt, hready2, hch2, hext2,
+                have envsFit : envs1.val.length ≤ U32.max := by
+                  rw [henvs1Val, List.length_append, List.length_singleton, ← hi3Val]
+                  exact Nat.succ_le_of_lt (nbe_id_spec hi3).2
+                exact ⟨hstExt, hready2, envsFit, hch2, hext2,
                   hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
                   .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
                     fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
@@ -1555,9 +1631,9 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                         subst hraw; exact .inr ⟨rfl, rfl, .inr hdenseWord.2.1⟩,
                     hnewCell, _, hnewAt, rfl, rfl⟩⟩
             · -- `i7 >= DENSE_FRAME` cons branch!
-              exact extend_cons_finish hp1Get hi3Val hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha h
+              exact extend_cons_finish hp1Get hi3Val (nbe_id_spec hi3).2 lenVal hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha h
         · -- `run < 63` cons branch!
-          exact extend_cons_finish hp1Get hi3Val hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha h
+          exact extend_cons_finish hp1Get hi3Val (nbe_id_spec hi3).2 lenVal hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha h
 
 /-! ### 3. View helpers: `val`, `root_of`, `reducible`, `node`, `meta`, `has_free` -/
 
@@ -1673,7 +1749,7 @@ theorem charge_probe_spec {e e' : nbe.Engine} {r : core.result.Result Unit nbe.F
             (error_ast.Error.Unsupported d)
           ok (core.result.Result.Err f, { e1 with aborted := true })
         else do
-          let i ← left - 1#u32
+          let i ← lift (left.wrapping_sub 1#u32)
           ok (core.result.Result.Ok (), { e1 with probe := some i })) = ok (r, e') at h
     cases hp : e1.probe with
     | none =>
@@ -1697,7 +1773,7 @@ theorem guarded_spec {T T2 : Type}
     {e e' : nbe.Engine} {f : T2} {r : core.result.Result T nbe.Failure}
     (h : nbe.Engine.guarded inst e f = ok (r, e')) :
     (∃ fail, r = .Err fail ∧ e' = { e with depth := e'.depth }) ∨
-    (∃ i e1, e.depth + 1#u32 = ok i ∧
+    (∃ i e1, e.depth.wrapping_add 1#u32 = i ∧
       inst.call_once f { e with depth := i } = ok (r, e1) ∧
       e' = { e1 with depth := e'.depth }) := by
   unfold nbe.Engine.guarded at h
@@ -1711,7 +1787,7 @@ theorem guarded_spec {T T2 : Type}
   · obtain ⟨⟨r1, e1⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inr ⟨i, e1, hi, hcall, rfl⟩
+    exact .inr ⟨i, e1, Result.ok_injective hi, hcall, rfl⟩
 
 theorem can_reclaim_spec {e : nbe.Engine} {start : Usize}
     {res : core.result.Result nbe.V nbe.Failure} {b : Bool}

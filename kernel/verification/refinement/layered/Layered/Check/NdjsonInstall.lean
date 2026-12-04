@@ -173,7 +173,6 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hrows : EnvRows inp.env rows) (hdc : DepClosed inp)
     (hNoSub : inp.defer_submit = true ∨ inp.jobs.val.length + 1 < parse.BATCH.val)
-    (hjobs : inp.recording_deps = true → inp.jobs.val.length < 2 ^ 32 - 1)
     (hwa : InMemoryArenaWF a) (hx : ArenaExtends a inp.t.scope.nodes)
     (hty : ∃ raw, RawTermDenotes (arenaCell a) d.ty raw)
     (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell a) v raw)
@@ -265,18 +264,7 @@ theorem install_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
         obtain ⟨⟨r2, sA⟩, hd1, hs2⟩ := bind_eq_ok hs2
         cases r2
         case Err => cases Result.ok_injective hs2
-        have hji : job_idx ≠ core.num.U32.MAX := by
-          simp only [lift] at hj
-          cases Result.ok_injective hj
-          intro he
-          have hl : (alloc.vec.Vec.len inp.jobs).val = inp.jobs.val.length := by simp [alloc.vec.Vec.len]
-          have h1 : (UScalar.cast .U32 (alloc.vec.Vec.len inp.jobs)).val = inp.jobs.val.length := by
-            rw [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq, hl]
-            exact Nat.mod_eq_of_lt (by have := hjobs hrec; omega)
-          rw [he] at h1
-          have h2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
-          have := hjobs hrec
-          omega
+        have hji := next_job_index_not_max hj
         have K1 : InstallKeeps inp a
             ({ inp with dep_graph := { inp.dep_graph with stamp := sv, in_deg := iv, out_deg := ov } } : parse.Input) :=
           K0.tables ⟨rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩ (DepTablesEq.refl _)
@@ -433,7 +421,7 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp) (hdc : DepClosed inp)
-    (hdefer : inp.defer_submit = true) (hjobs : inp.jobs.val.length < 2 ^ 32 - 1)
+    (hdefer : inp.defer_submit = true)
     (h : ConstantArm inp inp' v) :
     DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) := by
   have dec : ∀ {w : json.Value} {e : U32}, parse.Input.expr inp w = Result.ok (.Ok e) →
@@ -451,14 +439,13 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
       · exact ⟨hty0, fun _ h => by cases h⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hwb⟩
       · exact ⟨hty0, fun y hy => by cases hy; exact dec hw'⟩
-    exact (install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) (fun _ => hjobs) hok.terms.nodesWF
+    exact (install_depClosed hbv hok hlw hinst hE.table hdc (.inl hdefer) hok.terms.nodesWF
       (ArenaExtends.refl _) hcore.1 hcore.2 hdecl).1
   · obtain ⟨defs, -, -, -, -, hcl⟩ := clique_member_ok hcm
     rcases hcl with ⟨cl, -, rfl⟩ | ⟨sf, -, hmb⟩
-    · exact ⟨hdc.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun hm u hu => hm u hu⟩
-    · have hdc0 : DepClosed { inp with clique := none } := hdc.tables ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-      have hfr := mutual_definition_block_frame (inp := { inp with clique := none }) hok hE hmb
-      refine ⟨mutual_definition_block_depClosed (inp := { inp with clique := none }) hok hE hdc0 hmb,
+    · exact ⟨hdc, fun hm u hu => hm u hu⟩
+    · have hfr := mutual_definition_block_frame (inp := { inp with clique := none }) hok hE hmb
+      refine ⟨mutual_definition_block_depClosed (inp := { inp with clique := none }) hok hE hdc hmb,
         fun hm u hu => hm u ?_⟩
       rw [hfr] at hu
       exact hu

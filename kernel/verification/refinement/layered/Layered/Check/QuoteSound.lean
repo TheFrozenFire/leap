@@ -265,8 +265,11 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
     obtain ⟨⟨r, en1⟩, hq, h⟩ := bind_eq_ok h
     have hi1v : i1.val = start.val := by
       simp only [lift] at hi1; cases Result.ok_injective hi1; exact cast_usize_val start
-    have hi2v : i2.val = start.val + iter.start.val := by rw [usize_add_val hi2, hi1v]
     obtain ⟨w0, a0, hw0, hr0, hb0, ha0⟩ := hargs iter.start.val (Nat.le_refl _) hlt
+    have hi2v : i2.val = start.val + iter.start.val := by
+      have hsum := usize_wrapping_add_index_val (slots := en.s.spine_args) hi2
+        (by simpa only [hi1v] using hw0)
+      simpa only [hi1v] using hsum
     have hww : w0 = w := by
       have := vec_index hw
       rw [hi2v] at this
@@ -494,12 +497,6 @@ def QuoteHeadMotive (E : nbe.Engine) (G1 : Ghost) (Δ : Ctx) (d : Nat) (ch : CHe
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
       ∀ h', CHeadRep W L Γ ρ ch h' → (∃ T', L.E[Γ] ⊢ h' : T') → ReadsBack L Γ Ξ φ sub e1 h'
 
-theorem u32_sub_ok {x y z : U32} (h : x - y = Result.ok z) : y.val ≤ x.val ∧ z.val = x.val - y.val := by
-  have hs := UScalar.sub_equiv x y
-  rw [h] at hs
-  simp only [Result.match.ok] at hs
-  exact ⟨hs.1, by omega⟩
-
 /-- The spine argument at position `j` of a read neutral reads as the `j`-th value of its spine. -/
 theorem spine_arg_index {G G1 : Ghost} {Δ : Ctx} {en e : nbe.Engine} {sp : U32} {es : List CVal}
     (hspr : Reads (EngineRd en) .spine sp es) (hp : QuotePost rows G Δ en e G1) {s1 : nbe.Spine}
@@ -581,7 +578,10 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
             have : ¬ (en.d.val ≤ level.val) := hlt
             omega
           have hiv : i.val = en.d.val - 1 := u32_sub_one_val hi (by omega)
-          have hi1v : i1.val = en.d.val - 1 - level.val := by have := u32_sub_ok hi1; omega
+          have hi1v : i1.val = en.d.val - 1 - level.val := by
+            rw [← Result.ok_injective hi1]
+            change (UScalar.wrapping_sub i level).val = _
+            rw [Leap.Refinement.Models.uscalar_wrapping_sub_val i level (by omega), hiv]
           obtain ⟨hp, hlt', hfd⟩ := QuotePost.node hF hinv ho (n := .Bound i1) (r := .bound i1.val) rfl
             (fun _ hv => by cases hv) hn
           refine .inl ⟨G, _, _, _, rfl, hp, rfl, hlt', fun g W T Δ' L hX _ _ hL _ _ _ k n Γ ρ Ξ φ sub hfr h' hh _ => ?_⟩
@@ -847,7 +847,10 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
         obtain ⟨⟨res, en4⟩, hqb, h⟩ := bind_eq_ok h
         obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
         have hd2 : en2.d = en.d := hp12.d
-        have hiv : i.val = en.d.val + 1 := by rw [u32_add_one_val hi, hp3.d, hd2]
+        have hiv : i.val = en.d.val + 1 := by
+          rw [← Result.ok_injective hi]
+          change (en3.d.wrapping_add 1#u32).val = _
+          rw [hp3.d, Leap.Refinement.Models.u32_wrapping_add_val _ _ (fresh_level_succ_fits hfr), hd2, show (1#u32).val = 1 from rfl]
         have hxb : (CVal.rigidVar en2.d.val D).Below i.val :=
           .neutral (.rigid (by rw [hd2]; omega) (hDsc _ (Physical.CVal.Below.mono (by omega) hb))) (fun _ hm => nomatch hm)
         have hva : (G3.handles.val v).Allows Δ := by rw [hp123.ghost.valOrigin hr]; exact ha

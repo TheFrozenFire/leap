@@ -56,6 +56,23 @@ structure StoreClearable (s : nbe.Store) : Prop where
   unequal1 : TableClearable s.unequal.val[1]
   incongruent0 : TableClearable s.incongruent.val[0]
   incongruent1 : TableClearable s.incongruent.val[1]
+  valsBound : s.vals.val.length ≤ U32.max
+  envsBound : s.envs.val.length ≤ U32.max
+  listsBound : s.lists.val.length ≤ U32.max
+  substsBound : s.substs.val.length ≤ U32.max
+  initialized : s.spines.val ≠ [] → s.vals.val ≠ [] ∧ s.envs.val ≠ []
+
+theorem StoreClearable.set_val {s : nbe.Store} {i : Usize} {slot : nbe.Slot}
+    (h : StoreClearable s) : StoreClearable { s with vals := s.vals.set i slot } :=
+  { h with
+    valsBound := by simpa [alloc.vec.Vec.set_val_eq] using h.valsBound
+    initialized := fun hs => by
+      obtain ⟨nonempty, envs⟩ := h.initialized hs
+      refine ⟨?_, envs⟩
+      intro empty
+      have size := congrArg List.length empty
+      simp [alloc.vec.Vec.set_val_eq] at size
+      exact nonempty size }
 
 /-- Every cache table, index, and clearable map in `s` is empty (leaving `signatures`,
 `native`, `generation`, and `list_ids` explicit). -/
@@ -191,11 +208,14 @@ theorem store_init_spec {s s' : nbe.Store}
   obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  refine ⟨⟨by cases hcl; constructor <;> assumption,
+  refine ⟨⟨?_,
     by cases hemp; constructor <;> assumption,
     vec_push_nil hvals hv, vec_push_nil hspines hv1, hsa,
     vec_push_nil henvs hv2, hfv, vec_push_nil hlists hv3, hnats, hsubsts, hlocals,
     hashmap_insert_empty_entries hlids hhm⟩, rfl, rfl, rfl⟩
+  cases hcl
+  constructor <;> first | assumption | simp [vec_push_nil hvals hv, vec_push_nil henvs hv2,
+    vec_push_nil hlists hv3, U32.max, U32.numBits]
 
 private theorem array2_default_tables {a : Array (table.Table Unit) 2#usize}
     (h : core.default.DefaultArray.default 2#usize
@@ -321,7 +341,9 @@ theorem store_default_spec {s : nbe.Store}
      TableClearable.default ht4, TableClearable.default ht4,
      TableClearable.default ht5, TableClearable.default ht3,
      TableClearable.default ht3, TableClearable.default ht6,
-     TableClearable.default ht4, ha0R, ha1R, ha0R, ha1R, ha0R, ha1R⟩
+     TableClearable.default ht4, ha0R, ha1R, ha0R, ha1R, ha0R, ha1R,
+     by simp [hdefVec hv], by simp [hdefVec hv3], by simp [hdefVec hv4],
+     by simp [hdefVec hv6], fun h => (h (hdefVec hv1)).elim⟩
     ⟨hdefHm hhm, table_default_empty ht, heiE, hdefHm hhm1, hdefHm hhm2,
      table_default_empty ht1, table_default_empty ht2, rfl,
      table_default_empty ht3, table_default_empty ht3, hdefHm hhm4, hniE,
@@ -437,7 +459,9 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
      hcl.eval.clear heval, hcl.consts.clear hconsts, hcl.const_infer.clear hconst_infer,
      hcl.const_lists.clear hconst_lists, hcl.const_subst_lists.clear hconst_subst_lists,
      hcl.infer.clear hinfer, hcl.checked.clear hchecked,
-     he0R, he1R, hu0R, hu1R, hi0R, hi1R⟩
+     he0R, he1R, hu0R, hu1R, hi0R, hi1R,
+     by simp [hclVec hvals], by simp [hclVec henvs], by simp [hclVec hlists],
+     by simp [hclVec hsubsts], fun h => (h (hclVec hspines)).elim⟩
     ⟨hclHm hlevel_eqs, table_clear_empty hcl.imported himported, hfiE,
      hclHm hexact_vars, hclHm hsparse_envs,
      table_clear_empty hcl.sparse_keys hsparse_keys,
@@ -510,17 +534,18 @@ theorem store_new_local_context_spec {s s' : nbe.Store} (hcl : StoreClearable s)
     (∀ env, StoreExtends ⟨s, env⟩ ⟨s', env⟩) ∧
     s'.signatures = s.signatures ∧ s'.native = s.native ∧ s'.generation = s.generation := by
   unfold nbe.Store.new_local_context at h
+  simp only [lift, bind_ok] at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨l, hl, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hlR, hlE⟩ := lossy_clear_empty _ _ hcl.insts hl
   have hadd : i.val = s.context.val + 1 := by
-    have hsp := UScalar.add_equiv s.context 1#u32
-    rw [hi] at hsp
-    exact hsp.2.1
+    simpa using Leap.Refinement.Models.uscalar_checked_add_expect_val hi
   refine ⟨{ hcl with insts := hlR }, hlE, hadd, fun env => ?_, rfl, rfl, rfl⟩
   exact ⟨fun _ _ hx => hx, fun _ _ hx => hx, fun _ _ hx => hx, fun _ _ hx => hx,
     fun _ _ hx => hx, fun _ _ hx => hx, fun _ _ hx => hx, fun _ _ hx => hx,
     fun _ _ hx => hx, fun _ _ hx => hx⟩
+
+#print axioms store_new_local_context_spec
 
 end Layered.Nbe

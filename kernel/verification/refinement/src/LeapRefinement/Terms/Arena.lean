@@ -33,11 +33,11 @@ namespace Leap.Refinement.Terms
 /-! ### Core arena well-formedness and extension -/
 
 /-- Well-formedness of an in-memory `verified_arena.Arena`: no packed flat base, stored base
-length equals `values.val.length`, and combined extent fits in `Usize.max + 1`. -/
+length equals `values.val.length`, and the combined extent fits in `usize`. -/
 structure InMemoryArenaWF {α : Type} (a : verified_arena.Arena α) : Prop where
   unpacked : a.base.flat = none
   baseLen : a.base.len.val = a.base.values.val.length
-  bounded : arenaLen a ≤ Usize.max + 1
+  bounded : arenaLen a ≤ Usize.max
 
 /-- `ArenaExtends a b` states that every occupied cell in `a` retains the exact same value in `b`. -/
 def ArenaExtends {α : Type} (a b : verified_arena.Arena α) : Prop :=
@@ -155,21 +155,27 @@ theorem arena_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
     cases h
     exact ho'.symm
 
-/-- Exact specification of `verified_arena.Arena.len` on an in-memory arena. -/
-theorem arena_len_spec {α : Type} {a : verified_arena.Arena α} {n : Usize}
+/-- The stored base length and tail length add exactly when their sum fits in a machine word. -/
+theorem arena_len_of_bounded {α : Type} {a : verified_arena.Arena α} {n : Usize}
+    (hb : arenaLen a ≤ Usize.max)
     (h : verified_arena.Arena.len a = ok n) :
     n.val = arenaLen a := by
   unfold verified_arena.Arena.len at h
   simp only [alloc.sync.Arc.deref, lift, bind_ok, storage.Base.impl.len] at h
-  have hs := UScalar.add_equiv a.base.len (alloc.vec.Vec.len a.tail)
-  rw [h] at hs
-  simp only [Result.match.ok] at hs
-  simpa [arenaLen] using hs.2.1
+  cases Result.ok_injective h
+  exact usize_wrapping_add_val a.base.len (alloc.vec.Vec.len a.tail) hb
+
+/-- Exact specification of `verified_arena.Arena.len` on an in-memory arena. -/
+theorem arena_len_spec {α : Type} {a : verified_arena.Arena α} {n : Usize}
+    (hwf : InMemoryArenaWF a)
+    (h : verified_arena.Arena.len a = ok n) :
+    n.val = arenaLen a :=
+  arena_len_of_bounded hwf.bounded h
 
 /-- Exact specification of `verified_arena.Arena.push`: preserves `InMemoryArenaWF`,
 extends the arena, increments length by 1, and writes `value` at index `arenaLen a`. -/
 theorem arena_push_spec {α : Type} {a a' : verified_arena.Arena α} {value : α}
-    (hwf : InMemoryArenaWF a) (hbound : arenaLen a + 1 ≤ Usize.max + 1)
+    (hwf : InMemoryArenaWF a) (hbound : arenaLen a < Usize.max)
     (h : verified_arena.Arena.push a value = ok a') :
     InMemoryArenaWF a' ∧
     ArenaExtends a a' ∧
@@ -261,21 +267,16 @@ theorem arena_fork_spec {α : Type} {a a' : verified_arena.Arena α}
 `base.values`, empties `tail`, and preserves `base.flat = none` and `base.len = base.values.length`. -/
 theorem storage_base_append_spec {α : Type}
     {b b' : storage.Base α} {tail tail' : alloc.vec.Vec α}
-    (hflat : b.flat = none) (_hlen : b.len.val = b.values.val.length)
+    (hflat : b.flat = none) (hbound : b.len.val + tail.val.length ≤ Usize.max)
     (h : storage.Base.append b tail = ok (b', tail')) :
     b'.flat = none ∧
     b'.len.val = b.len.val + tail.val.length ∧
     b'.values.val = b.values.val ++ tail.val ∧
     tail'.val = [] := by
   unfold storage.Base.append at h
-  obtain ⟨len', hadd, h1⟩ := bind_eq_ok h
-  have hlen' : len'.val = b.len.val + tail.val.length := by
-    have hs := UScalar.add_equiv b.len (alloc.vec.Vec.len tail)
-    rw [hadd] at hs
-    simp only [Result.match.ok] at hs
-    simpa [alloc.vec.Vec.len] using hs.2.1
-  simp only [hflat, bind_ok] at h1
-  obtain ⟨isEmp, hisEmp, h2⟩ := bind_eq_ok h1
+  have hlen' := usize_wrapping_add_val b.len (alloc.vec.Vec.len tail) hbound
+  simp only [hflat, lift, bind_ok] at h
+  obtain ⟨isEmp, hisEmp, h2⟩ := bind_eq_ok h
   have hisEmpEq : isEmp = b.values.val.isEmpty := by
     simp only [alloc.vec.Vec.is_empty] at hisEmp
     exact (Result.ok_injective hisEmp).symm
@@ -353,7 +354,7 @@ theorem arena_freeze_spec {α : Type} {a a' : verified_arena.Arena α} {froze : 
           rcases Prod.mk.inj (Result.ok_injective hexp) with ⟨rfl, rfl⟩
           rcases Prod.mk.inj (Result.ok_injective hex2) with ⟨rfl, rfl⟩
           obtain ⟨⟨b1, v1⟩, happ, hret⟩ := bind_eq_ok h2
-          have ⟨hf1, hl1, hv1, ht1⟩ := storage_base_append_spec hwf.unpacked hwf.baseLen happ
+          have ⟨hf1, hl1, hv1, ht1⟩ := storage_base_append_spec hwf.unpacked hwf.bounded happ
           change ok (true, { base := back (some b1), tail := v1, «private» := false, leases := a.leases }) = ok (froze, a') at hret
           rw [hback b1] at hret
           cases Result.ok_injective hret

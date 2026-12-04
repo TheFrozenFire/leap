@@ -12,6 +12,7 @@ Proves step preservation on `Proof.Core` for:
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -113,7 +114,7 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
     (hheadUs : UsableBy o (headOrigin G (EngineRd en) h))
     (hargUs : ∀ u ∈ vs, UsableBy o (G.handles.val u))
     (hcall : (do
-      let i1 ← i + 1#usize
+      let i1 ← lift (Usize.wrapping_add i 1#usize)
       let s7 ← alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice nbe.V)
         en.s.spine_args { start := start1, «end» := i1 }
       let prefix_args ← smallvec.SmallVec.from_slice (ArrayT8.Insts.SmallvecArray nbe.V)
@@ -127,11 +128,13 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
   obtain ⟨pa, hpa, hcall⟩ := bind_eq_ok hcall
   obtain ⟨s8, hs8, hnas⟩ := bind_eq_ok hcall
   have hi1Val : i1.val = i.val + 1 := by
-    have hadd : UScalar.add i 1#usize = ok i1 := hi1
-    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-    split at hadd
-    · cases Result.ok_injective hadd; rfl
-    · simp at hadd
+    obtain ⟨nd0, found, len, cells⟩ := hbvs
+    rw [hnd] at found
+    cases found
+    have hcell := (List.getElem?_eq_some_iff.mp (cells pos (by omega))).1
+    change nd.start.val + pos < en.s.spine_args.val.length at hcell
+    rw [← Result.ok_injective hi1]
+    apply usize_wrapping_succ_val i (by rw [hi, hstart]; exact hcell) en.s.spine_args.slice.property
   obtain ⟨_, _, hs7Val⟩ := vec_index_range_spec hs7
   have hs8Val : s8.val = vs.take (pos + 1) := by
     rw [smallvec_from_slice_v_val hpa hs8, hs7Val, hi1Val, hi, Nat.add_assoc, Nat.add_sub_cancel_left]
@@ -201,13 +204,14 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
     obtain ⟨a, ha, hcall⟩ := bind_eq_ok hcall
     obtain ⟨⟨r0, self1⟩, htypi, hcall⟩ := bind_eq_ok hcall
-    have hiVal : i.val = start1.val + iter.start.val := by
-      have hadd : UScalar.add start1 iter.start = ok i := hi
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; rfl
-      · simp at hadd
     have hposVs : iter.start.val < vs.length := by omega
+    have hiVal : i.val = start1.val + iter.start.val := by
+      rw [← Result.ok_injective hi]
+      apply usize_wrapping_add_val
+      have hentry := (List.getElem?_eq_some_iff.mp (hargsAt iter.start.val hposVs)).1
+      change nd.start.val + iter.start.val < en.s.spine_args.val.length at hentry
+      rw [hstart]
+      exact (Nat.le_of_lt hentry).trans en.s.spine_args.slice.property
     have hposArgs : iter.start.val < args.length := by omega
     have haEq : a = vs[iter.start.val]'hposVs := by
       have hget := vec_index_usize_eq ha
@@ -264,6 +268,8 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
           | true =>
             simp only [↓reduceIte] at hfail
             obtain ⟨i1, hi1, hfail⟩ := bind_eq_ok hfail
+            cases (Result.ok_injective hi1).symm.trans (Result.ok_injective hi)
+            obtain ⟨i2, hi2, hfail⟩ := bind_eq_ok hfail
             obtain ⟨s3, hs3, hfail⟩ := bind_eq_ok hfail
             obtain ⟨pa, hpa, hfail⟩ := bind_eq_ok hfail
             obtain ⟨s4, hs4, hfail⟩ := bind_eq_ok hfail
@@ -271,7 +277,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨_, _, hfail⟩ := bind_eq_ok hfail
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfail)
             exact spine_prefix_neutral_err (pref := pref) (en' := self3) hp1.inv hh1 hcls hsp1 hbvs1 hnd1 hstart
-              (by omega) hiVal hoA hheadUs1 hargUs1 (by simp only [hi1, hs3, hpa, hs4, hnas, bind_ok])
+              (by omega) hiVal hoA hheadUs1 hargUs1 (by simp only [hi2, hs3, hpa, hs4, hnas, bind_ok])
       obtain ⟨G2, hp2⟩ := hpErr
       exact ⟨G2, hp1.trans hp2, trivial⟩
     | Ok pi =>
@@ -383,6 +389,8 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte] at hs6
                   obtain ⟨i1, hi1, hs6⟩ := bind_eq_ok hs6
+                  cases (Result.ok_injective hi1).symm.trans (Result.ok_injective hi)
+                  obtain ⟨i2, hi2, hs6⟩ := bind_eq_ok hs6
                   obtain ⟨s7, hs7, hs6⟩ := bind_eq_ok hs6
                   obtain ⟨pa, hpa, hs6⟩ := bind_eq_ok hs6
                   obtain ⟨s8, hs8, hs6⟩ := bind_eq_ok hs6
@@ -409,7 +417,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨G5, hp5⟩ := spine_prefix_neutral_err (pref := pref) (en' := self5) hp4.inv
                     (hh.mono hp14.ext) hcls (hsp.mono hp14.ext) (spineHandles_mono hp14.ext hbvs)
                     (hp14.ext.spines _ _ hnd) hstart (by omega) hiVal hoA hheadUs4 hargUs4
-                    (by simp only [hi1, hs7, hpa, hs8, hnas, bind_ok])
+                    (by simp only [hi2, hs7, hpa, hs8, hnas, bind_ok])
                   exact .inr ⟨G5, .Err f0, self5, rfl, hp24.trans hp5, f0, rfl⟩
       rcases hs3Spec with ⟨G2, self2, rfl, hp2, hchkEv⟩ | ⟨G2, rErr, self2, rfl, hp2, err, rfl⟩
       · have hp12 := hp1.trans hp2

@@ -387,7 +387,6 @@ private theorem abstract_range_go_base_priv (p : U32 × U32) :
         dsimp only at h
         split at h
         · obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨⟨_, _⟩, hnode, h⟩ := bind_eq_ok h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h

@@ -1,6 +1,5 @@
 import Layered.Check.HasOcc
 import Layered.Check.Iter
-import Layered.Check.EnvOKSteps
 
 /-!
 # A Constructor's Written Result
@@ -79,7 +78,7 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
         slice_pops (fun x b p' hx => by
           simp only [inductive.ind_app.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut] at hx
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
-          exact ⟨rfl, fun hb => of_decide_eq_true hb⟩) _ _ _ _ _ hpos rfl
+          exact ⟨rfl, fun hb => of_decide_eq_true hb⟩) _ _ _ _ _ hpos rfl (by simp [sliceRest])
       exact ⟨x, by simpa [sliceRest] using hx, hQ⟩
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     have hs1v : s1.val = UniverseArgs.toList us := by
@@ -97,26 +96,24 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
     have hi4' : inds.val[val.val]? = some i4 := Leap.Refinement.Levels.slice_index_val hi4
     rw [hind] at hi4'
     cases hi4'
-    obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
     split at h
     · cases (Prod.mk.inj (Result.ok_injective h)).1
     rename_i hlen
-    have hi5v : i5.val = params.val.length + ind.indices.val := by
-      have hadd : UScalar.add params.len ind.indices = ok i5 := hi5
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; simp [Slice.len]
-      · simp at hadd
-    have hlenv : (argsVal args).length = params.val.length + ind.indices.val := by
-      have : s2.val.length = i5.val := by simpa [Slice.len] using hlen
-      rw [← hs2v, this, hi5v]
+    have hlen5 : s2.val.length = (params.len.wrapping_add ind.indices).val := by
+      simpa using hlen
     obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-    have hs3v : s3.val = s2.val.take params.val.length := by
+    have hs3Spec : s3.val = s2.val.take params.val.length ∧ params.val.length ≤ s2.val.length := by
       simp only [Slice.index_SliceIndexRangeToUsizeSliceInst,
         core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs3
       split at hs3
-      · cases Result.ok_injective hs3; simp [List.slice, Slice.len]
+      · rename_i hbound
+        cases Result.ok_injective hs3
+        exact ⟨by simp [List.slice, Slice.len], by simpa [Slice.len] using hbound⟩
       · simp at hs3
+    obtain ⟨hs3v, paramsFit⟩ := hs3Spec
+    have hlenv : (argsVal args).length = params.val.length + ind.indices.val := by
+      rw [← hs2v, hlen5]
+      exact Leap.Refinement.Models.usize_wrapping_add_val_of_le _ _ (hlen5 ▸ paramsFit)
     obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
     split at h
     · cases (Prod.mk.inj (Result.ok_injective h)).1

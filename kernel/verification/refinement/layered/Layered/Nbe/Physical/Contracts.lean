@@ -22,6 +22,12 @@ namespace Layered.Nbe.Physical
 
 /-! ### 1. Non-Mutual Helper Specifications -/
 
+theorem add_arity_val {a b c : Usize} (h : nbe.add_arity a b = ok c) :
+    c.val = a.val + b.val := by
+  unfold nbe.add_arity at h
+  simp only [lift, bind_ok] at h
+  exact Leap.Refinement.Models.uscalar_checked_add_expect_val h
+
 theorem guarded_spec {T T2 : Type}
     {inst : core.ops.function.FnOnce T2 nbe.Engine ((core.result.Result T nbe.Failure) × nbe.Engine)}
     {W G Δ} {en en' : nbe.Engine} {f : T2} {r : core.result.Result T nbe.Failure}
@@ -147,15 +153,7 @@ theorem view_args_spec {en : nbe.Engine} {vw : nbe.View} {sp : U32}
   rw [hnd0] at hget; cases hget
   obtain ⟨_, _, hslVal⟩ := vec_index_range_spec hargs
   have hstart : (UScalar.cast .Usize nd.start).val = nd.start.val := cast_u32_usize_val nd.start
-  have hend : (UScalar.cast .Usize i2).val = nd.start.val + nd.len.val := by
-    rw [cast_u32_usize_val]
-    have hadd : UScalar.add nd.start nd.len = ok i2 := hi2
-    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-    split at hadd
-    · rename_i hlt
-      cases Result.ok_injective hadd
-      rfl
-    · exact absurd hadd (by simp)
+  have hend := spine_end_val hi2
   rw [hslVal, hs, hstart, hend, Nat.add_sub_cancel_left]
   apply List.ext_getElem?
   intro k
@@ -2950,6 +2948,7 @@ def ConvLoop0Spec (W : World)
     fn en x y x1 y1 visited eager e c = ok out →
     (∀ en' xf yf visited' verdict, out = .inl (en', xf, yf, visited', verdict) →
       ∃ G', EnginePost W G Δ en en' G' ∧
+        (∀ key ∈ visited'.data.val, key ≠ core.num.U64.MAX) ∧
         (verdict = true →
           ConversionEvidence W G'.locals ((G.handles.val x1).join (G.handles.val y1)) ax1 ay1 ∧
           ∀ key ∈ visited'.data.val,

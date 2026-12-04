@@ -79,7 +79,7 @@ def positionLoop {I P T : Type _} (it : Iterator I T) (pred : core.ops.function.
     let (keep, p) ← pred.call_mut p x
     if keep then .ok (some index, self)
     else
-      let nextIndex ← index + 1#usize
+      let nextIndex := Usize.wrapping_add index 1#usize
       positionLoop it pred self p nextIndex
 partial_fixpoint
 
@@ -160,7 +160,7 @@ def sumLoop {I : Type _} (it : Iterator I Usize) (self : I) (acc : Usize) : Resu
   match item with
   | none => .ok acc
   | some x =>
-    let acc ← acc + x
+    let acc := Usize.wrapping_add acc x
     sumLoop it self acc
 partial_fixpoint
 
@@ -179,7 +179,7 @@ def jsonNext (self : json.Elements) : Result (Option json.Value × json.Elements
   if self.next = self.end then .ok (none, self)
   else
     let index ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) self.array.doc.links self.next
-    let next ← self.next + 1#usize
+    let next := Usize.wrapping_add self.next 1#usize
     .ok (some {self.array with index}, {self with next})
 
 def jsonIterator : Iterator json.Elements json.Value := {next := jsonNext}

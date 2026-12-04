@@ -231,7 +231,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
         · exact Or.inr ⟨j, by rw [hOm.1]; exact hj, hjn⟩
   -- the rewind
   have hdc2 : DepClosed inp' := by rw [hfr]; exact hdcO
-  have hn := checkpoint_nodes hck
+  have hn := checkpoint_nodes hok.terms.nodesWF hck
   have hmb2 : MarksBelow inp' (arenaLen pre.t.scope.nodes) := by
     rw [hfr]; exact hmkO (DepClosed.marksBelow hok.terms.nodesWF hdc)
   have hok2 : StoreOK inp'.t.u.levels inp'.t.scope := by rw [ht']; exact hokO

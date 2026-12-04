@@ -30,6 +30,7 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
     WorldMatches (engineWorld en) en where
   srcLevels := engineWorld_srcLevels hlw.mem
   node := engineWorld_node hok.terms.nodesWF hnb
+  nodeBound h := (arenaCell_some_lt hok.terms.nodesWF h).trans_le hok.terms.nodesBound
   decl := engineWorld_decl
   cls := engineWorld_cls hE.table
   known := rfl

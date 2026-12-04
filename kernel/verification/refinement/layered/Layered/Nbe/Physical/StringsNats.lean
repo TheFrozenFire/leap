@@ -89,7 +89,7 @@ private theorem named_empty_cls_eq {W G Δ} {en en' : nbe.Engine} {n : U32} {s :
     exact Prod.mk.inj (Result.ok_injective hl.symm)
   obtain ⟨rfl, rfl⟩ := hle
   obtain ⟨⟨c0, hslot, hcCls⟩, _, _, _, _, _, _, _⟩ :=
-    constant_spec hinv.clearable hinv.cache.heads hc
+    constant_spec hinv.clearable hinv.cache.heads (by simp [U32.max, U32.numBits]) hc
   have hvw0 : nbe.Engine.view e1 = ok (nbe.View.mk e1.t e1.s e1.nodes e1.«meta»
       e1.env e1.context e1.known) := rfl
   have hc0W : c0 = W.cls n := hinv.world.cls _ n c0 hvw0 (hcCls _ rfl)
@@ -841,13 +841,10 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
               obtain ⟨len1, hlen1, hcall⟩ := bind_eq_ok hcall
               split at hcall
               · rename_i hlenEq1
+                simp only [lift, bind_ok] at hcall
                 obtain ⟨succs1, hsuccs1, hcall⟩ := bind_eq_ok hcall
-                have hsuccs1Val : succs1.val = succs.val + 1 := by
-                  have hadd : UScalar.add succs 1#u64 = ok succs1 := hsuccs1
-                  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-                  split at hadd
-                  · cases Result.ok_injective hadd; rfl
-                  · simp at hadd
+                have hsuccs1Val : succs1.val = succs.val + 1 :=
+                  Leap.Refinement.Models.uscalar_checked_add_expect_val hsuccs1
                 obtain ⟨slArgs, hslArgs, hcall⟩ := bind_eq_ok hcall
                 obtain ⟨pred, hpred, hcall⟩ := bind_eq_ok hcall
                 have haShape : ∃ us aPred, a = .neutral (.const c us .Constructor) [aPred] ∧

@@ -224,15 +224,11 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
         obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
         obtain ⟨c, hc, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have hl := arena_len_spec hlen
-        have hb : arenaLen s.nodes + 1 ≤ Usize.max + 1 := by
-          have := len.hBounds
-          simp only [UScalarTy.numBits] at this
-          have hm' : Usize.max + 1 = 2 ^ System.Platform.numBits := by
-            simp [Usize.max, Usize.numBits]
-          omega
+        have hl := arena_len_spec hok.terms.nodesWF hlen
+        obtain ⟨hidx, hroom, _⟩ := next_index_some ho2
+        have hb : arenaLen s.nodes < Usize.max := hl ▸ hroom
         obtain ⟨_, _, _, hcnew, hother⟩ := arena_push_spec hok.terms.nodesWF hb ha
-        have hv1 : i.val = arenaLen s.nodes := by rw [next_index_some ho2, hl]
+        have hv1 : i.val = arenaLen s.nodes := hidx.trans hl
         refine ⟨⟨hterms, ⟨?_, ?_⟩, hok.abstracts.mono hx rfl, hok.substs.mono hx rfl, hok.blocks.mono hx rfl rfl,
           hok.values.mono hx rfl⟩, hx⟩
         · intro v idx hh
@@ -293,13 +289,8 @@ theorem storage_node_store_ok {L : verified_arena.Arena level_ast.Univ}
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, _, h⟩ := bind_eq_ok h
-            have hl := arena_len_spec hlen
-            have hb : arenaLen s.nodes + 1 ≤ Usize.max + 1 := by
-              have := len.hBounds
-              simp only [UScalarTy.numBits] at this
-              have hm' : Usize.max + 1 = 2 ^ System.Platform.numBits := by
-                simp [Usize.max, Usize.numBits]
-              omega
+            have hl := arena_len_spec hok.terms.nodesWF hlen
+            have hb : arenaLen s.nodes < Usize.max := hl ▸ (next_index_some ho).2.1
             obtain ⟨_, hxa, _, hcnew, hother⟩ := arena_push_spec hok.terms.nodesWF hb ha
             have hfn : ∀ (s'' : scope_backend.Storage), s''.nodes = a →
                 s''.free_names = s.free_names → s''.abstract_cache = s.abstract_cache →

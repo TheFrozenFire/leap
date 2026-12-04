@@ -76,13 +76,12 @@ private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x 
   rw [h, WP.spec_ok] at hsp
   rw [List.getElem?_eq_getElem hlt, ← hsp]
 
-private theorem usize_add_one_val {i i' : Usize} (h : i + 1#usize = ok i') :
+private theorem usize_add_one_val {α : Type} {args : Slice α} {i i' : Usize} {v : α}
+    (h : lift (Usize.wrapping_add i 1#usize) = ok i') (hentry : args.val[i.val]? = some v) :
     i'.val = i.val + 1 := by
-  have hadd : UScalar.add i 1#usize = ok i' := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
+  rw [← Result.ok_injective h]
+  exact Leap.Refinement.Models.usize_wrapping_succ_val i
+    (List.getElem?_eq_some_iff.mp hentry).1 args.property
 
 private theorem forall₂_getElem_some' {α β : Type} {P : α → β → Prop} :
     ∀ {xs : List α} {ys : List β} {k : Nat} {x : α},
@@ -213,8 +212,8 @@ theorem enter_lams_loop_spec {W : World} (args : Slice nbe.V) :
         have h5 : env3' = env3 := congrArg (fun x => x.2.2.2.2.1) htEq
         have h6 : v = v' := congrArg (fun x => x.2.2.2.2.2) htEq
         subst h1; subst h2; subst h3; subst h4; subst h5; subst h6
-        have hi2Val : i2'.val = i.val + 1 := usize_add_one_val hi2'
         have hgetV : args.val[i.val]? = some v2 := slice_index_usize_eq' hv2
+        have hi2Val := usize_add_one_val hi2' hgetV
         obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some' hargs hgetV
         have hv2Mem : v2 ∈ args.val.drop i.val := by
           rw [drop_eq_cons_of_getElem? hgetV]; exact List.mem_cons_self ..
@@ -279,8 +278,8 @@ theorem enter_lams_spec {W G Δ} {en en' : nbe.Engine}
   obtain ⟨⟨e', b', n', ev'⟩, hloop, h⟩ := bind_eq_ok h
   obtain ⟨htup, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   cases htup
-  have hi1Val : i1.val = i.val + 1 := usize_add_one_val hi1
   have hgetV : args.val[i.val]? = some v := slice_index_usize_eq' hv
+  have hi1Val := usize_add_one_val hi1 hgetV
   obtain ⟨a_i, hgetA, hvR⟩ := forall₂_getElem_some' hargs hgetV
   have hvMem : v ∈ args.val.drop i.val := by
     rw [drop_eq_cons_of_getElem? hgetV]; exact List.mem_cons_self ..
@@ -484,7 +483,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
                     obtain ⟨⟨f1, self1⟩, hnat, hs⟩ := bind_eq_ok hs
                     obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
                     cases Result.ok_injective hs
-                    have hi2Val : i2.val = i.val + 1 := usize_add_one_val hi2
+                    have hi2Val := usize_add_one_val hi2 hgetV3
                     cases o1 with
                     | none => exact absurd haEq (view_nat_value_none' hv2 hv3R ho1 bu0.val)
                     | some bu' =>
@@ -671,7 +670,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
       | Ok val =>
         obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
-        have hi2Val : i2.val = i.val + 1 := usize_add_one_val hi2
+        have hi2Val := usize_add_one_val hi2 hgetV2
         obtain ⟨vVal, hvalR, hscVal, huVal, happEv⟩ := happOut
         have hfaRef : ((G.handles.val f).join (G.handles.val v2)).Refines o :=
           origin_join_refines hoSplit.2.1 (hargUsO v2 hv2Mem)

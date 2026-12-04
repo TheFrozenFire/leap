@@ -12,6 +12,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms
+open Leap.Refinement.Models
 
 namespace Layered.Terms
 
@@ -222,10 +223,10 @@ private theorem range_finish {lo hi : U32} {t0 t t' : term.Terms} {cache cache' 
   rw [hraw.functional hraw0]
   exact hr
 
-private theorem succ_val {d d' : U32} (h : d + 1#u32 = ok d') : d'.val = d.val + 1 := by
-  have := UScalar.add_equiv d 1#u32
-  rw [h] at this
-  exact this.2.1
+private theorem succ_val {d d' : U32} {msg : Str}
+    (h : core.option.Option.expect (U32.checked_add d 1#u32) msg = ok d') :
+    d'.val = d.val + 1 := by
+  simpa using uscalar_checked_add_expect_val h
 
 /-- `abstract_range::go` (`term.rs:283-321`): keeps the store invariant and the memo, and the
 result denotes the range abstraction of its input at the current depth. -/
@@ -284,20 +285,13 @@ theorem abstract_range_go_ok (p : U32 × U32) :
         split at h
         · rename_i hle2
           have hle2' : i2.val ≤ hi.val := hle2
-          obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
           obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
           obtain ⟨⟨r, t1⟩, hnode, h⟩ := bind_eq_ok h
           obtain ⟨⟨old, cache1⟩, hins, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          have hv3 : i3.val = hi.val - i2.val := by
-            have := UScalar.sub_equiv hi i2
-            rw [hi3] at this
-            obtain ⟨_, h2, _⟩ := this
-            omega
-          have hv4 : i4.val = depth.val + i3.val := by
-            have := UScalar.add_equiv depth i3
-            rw [hi4] at this
-            exact this.2.1
+          have hv3 := uscalar_wrapping_sub_val hi i2 hle2'
+          change (hi.wrapping_sub i2).val = hi.val - i2.val at hv3
+          have hv4 := uscalar_checked_add_expect_val hi4
           have hnr : RawOfNode (arenaCell t.scope.nodes) (.Bound i4)
               ((RawTerm.free i2).absRange lo.val (hi.val + 1) depth.val) := by
             simp only [RawOfNode, RawTerm.absRange,

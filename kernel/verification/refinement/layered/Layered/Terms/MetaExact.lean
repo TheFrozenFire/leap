@@ -312,46 +312,27 @@ theorem meta_new_exact {l mk : U64} {f : U32} {p : Bool} {m : scope_backend.Meta
 
 theorem scope_join_val {a b z : U64} (h : verified_scope.scope_join a b = ok z) :
     z.val = max a.val b.val := by
-  unfold verified_scope.scope_join at h
-  split at h
-  · rename_i hab; cases Result.ok_injective h; have : b.val ≤ a.val := hab; omega
-  · rename_i hab; cases Result.ok_injective h; have : ¬ b.val ≤ a.val := hab; omega
+  obtain ⟨r, hr, hval⟩ := scope_join_spec a b
+  rw [Result.ok_injective (h.symm.trans hr)]
+  exact hval
 
 theorem binder_bound_val {d b z : U64} (h : verified_scope.binder_bound d b = ok z) :
     z.val = max d.val (b.val - 1) := by
-  unfold verified_scope.binder_bound at h
-  split at h
-  · rename_i hb
-    rw [scope_join_val h, hb]; rfl
-  · rename_i hb
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hbv : b.val ≠ 0 := fun h0 => hb (UScalar.eq_of_val_eq (by rw [h0]; rfl))
-    have hov : o.val = b.val - 1 := by
-      have h1v : (1#u64 : U64).val = 1 := rfl
-      have := UScalar.sub_equiv b 1#u64
-      rw [ho] at this
-      obtain ⟨_, h2, _⟩ := this
-      omega
-    rw [scope_join_val h, hov]
+  obtain ⟨r, hr, hval⟩ := binder_bound_spec d b
+  rw [Result.ok_injective (h.symm.trans hr)]
+  exact hval
 
 theorem let_bound_val {d v b z : U64} (h : verified_scope.let_bound d v b = ok z) :
     z.val = max d.val (max v.val (b.val - 1)) := by
-  unfold verified_scope.let_bound at h
-  obtain ⟨i, hi, h⟩ := bind_eq_ok h
-  rw [scope_join_val h, binder_bound_val hi]
+  obtain ⟨r, hr, hval⟩ := let_bound_spec d v b
+  rw [Result.ok_injective (h.symm.trans hr)]
+  exact hval
 
 theorem variable_bound_val {i : U32} {z : U64} (h : verified_scope.variable_bound i = ok z) :
     z.val = i.val + 1 := by
-  unfold verified_scope.variable_bound at h
-  simp only [lift, bind_ok] at h
-  have hc : (UScalar.cast .U64 i).val = i.val := by
-    change (BitVec.setWidth 64 i.bv).toNat = i.bv.toNat
-    rw [BitVec.toNat_setWidth]
-    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le i.bv.isLt (by norm_num))
-  have := UScalar.add_equiv (UScalar.cast .U64 i) 1#u64
-  rw [h] at this
-  rw [this.2.1, hc]
-  rfl
+  obtain ⟨r, hr, hval⟩ := variable_bound_spec i
+  rw [Result.ok_injective (h.symm.trans hr)]
+  exact hval
 
 /-! ### `Meta::combine` -/
 

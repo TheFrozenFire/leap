@@ -63,12 +63,9 @@ private theorem array_index_mut_prefix {data : Array U32 8#usize} {m : Usize} {s
     exact take_setSlice_zero _ _ (by rw [hs', array8_len]; exact hm)
   · simp at h
 
-theorem usize_add_one {i i' : Usize} (h : i + 1#usize = ok i') : i'.val = i.val + 1 := by
-  have hadd : UScalar.add i 1#usize = ok i' := h
-  unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-  split at hadd
-  · cases Result.ok_injective hadd; rfl
-  · simp at hadd
+private theorem inline_max : 8 ≤ Usize.max := by
+  change (8#usize).val ≤ Usize.max
+  scalar_tac
 
 theorem args_new {a : small_args.Arguments} (h : small_args.Arguments.new = ok a) :
     ArgsOK a ∧ argsVal a = [] := by
@@ -93,7 +90,10 @@ private theorem spilled_loop_val {data : Array U32 8#usize} :
       unfold Array.index_usize at hx
       split at hx <;> simp_all
     have hv' := Layered.Nbe.vec_push hv
-    have hi2' : i2.val = i.val + 1 := usize_add_one hi2
+    simp only [lift] at hi2
+    have hi2' : i2.val = i.val + 1 := by
+      rw [← Result.ok_injective hi2]
+      exact Leap.Refinement.Models.usize_wrapping_succ_val i hlt' inline_max
     rw [ih _ _ _ h (by rw [hi2']; omega), hv', hi2', List.append_assoc]
     congr 1
     rw [List.drop_eq_getElem_cons (i := i.val) (l := data.val) (by rw [array8_len]; omega)]
@@ -121,7 +121,10 @@ theorem args_push {a a' : small_args.Arguments} {v : U32} (hok : ArgsOK a)
       obtain ⟨data1, hd, h⟩ := bind_eq_ok h
       obtain ⟨length1, hl, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      have hl' : length1.val = length.val + 1 := usize_add_one hl
+      simp only [lift] at hl
+      have hl' : length1.val = length.val + 1 := by
+        rw [← Result.ok_injective hl]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val length hlt' inline_max
       have hd' : data1.val = data.val.set length.val v := by
         unfold Array.update at hd
         split at hd

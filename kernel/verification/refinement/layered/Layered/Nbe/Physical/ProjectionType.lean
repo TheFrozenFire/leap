@@ -13,6 +13,7 @@ Proves step preservation on `Proof.Core` for all 3 `projection_type` components:
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Leap.Refinement.Models
 
 namespace Layered.Nbe.Physical
 
@@ -476,13 +477,14 @@ theorem projection_type_loop0_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨ap, hap, hcall⟩ := bind_eq_ok hcall
     obtain ⟨⟨r0, self1⟩, htypi, hcall⟩ := bind_eq_ok hcall
     obtain ⟨s9, hs9, hcall⟩ := bind_eq_ok hcall
-    have hi5Val : i5.val = start.val + iter.start.val := by
-      have hadd : UScalar.add start iter.start = ok i5 := hi5
-      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
-      split at hadd
-      · cases Result.ok_injective hadd; rfl
-      · simp at hadd
     have hposVs : iter.start.val < vs.length := by rw [hvsLen, ← hparamsLen, ← hend]; exact hlt
+    have hi5Val : i5.val = start.val + iter.start.val := by
+      rw [← Result.ok_injective hi5]
+      apply usize_wrapping_add_val
+      have hentry := (List.getElem?_eq_some_iff.mp (hargsAt iter.start.val hposVs)).1
+      change nd.start.val + iter.start.val < en.s.spine_args.val.length at hentry
+      rw [hstart]
+      exact (Nat.le_of_lt hentry).trans en.s.spine_args.slice.property
     have hposArgs : iter.start.val < sargs.length := by rw [hsargsLen, ← hend]; exact hlt
     have hapEq : ap = vs[iter.start.val]'hposVs := by
       have hget := vec_index_usize_eq hap
