@@ -517,7 +517,7 @@ pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
 }
 
 /// The `Core.Context` `ctx` a Lean call lends.
-fn lent_core_context<'a>(ctx: O) -> Ref<'a, lean::CoreContext> {
+pub(super) fn lent_core_context<'a>(ctx: O) -> Ref<'a, lean::CoreContext> {
     // SAFETY: a `Core.Context` Lean code passed, alive for the call.
     unsafe { Ref::from_raw(ctx).cast() }
 }
@@ -1407,7 +1407,7 @@ pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef
     })
 }
 /// The environment of the Core state `csref` holds, borrowed while the state holds it.
-fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> O {
+pub(super) fn state_env(csref: Ref<'_, StRef<lean::CoreState>>) -> O {
     csref.get_owned().borrow().env().raw()
 }
 /// The state reference `cell` Lean code lends for a call, borrowed while it does.
@@ -1741,7 +1741,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     } else { None };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, tctx.recover());
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
-        super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), |e| {
+        super::options::with_core(rt, t.m.cctx, t.m.csref, |e| {
             let lctx = e.m.lctx();
             e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
         }))).and_then(|r| r);
@@ -2417,7 +2417,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     let let_recs0 = rt.elab().let_recs_to_lift.len();
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
         with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
-            super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
+            super::options::with_core(rt, t.m.cctx, t.m.csref, |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
@@ -2543,7 +2543,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Ex
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
-        super::options::with_core_rt(rt, t.m.cctx.raw(), t.m.csref.raw(), |rt| call(rt, expected))))).and_then(|r| r);
+        super::options::with_core_rt(rt, t.m.cctx, t.m.csref, |rt| call(rt, expected))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
@@ -2581,7 +2581,7 @@ fn synthesize_of<C: Core>(
     drop(out);
     let trees0 = info_mark(rt);
     let r = r.and_then(|()| super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
-        super::options::with_core(rt, t.m.cctx.raw(), t.m.csref.raw(), run)))).and_then(|r| r);
+        super::options::with_core(rt, t.m.cctx, t.m.csref, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
     let r = entered_try!(rt, old, r);
@@ -2600,7 +2600,7 @@ fn term_registry_of<C: Core, T>(
 ) -> R<crate::meta::R<T>> {
     let old = t.enter(rt)?;
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
-        super::options::with_core_rt(rt, t.m.cctx.raw(), t.m.csref.raw(), f)).and_then(|r| r);
+        super::options::with_core_rt(rt, t.m.cctx, t.m.csref, f)).and_then(|r| r);
     let r = entered_try!(rt, old, r);
     leave(rt, old, &[])?;
     Ok(r)
@@ -2709,7 +2709,7 @@ fn get_match_equations_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>,
     let old = enter_independent(rt, m)?;
     let n = super::syntax::native_name_ref(&mut rt.host, name);
     // `match_eqns` is the `realizeConst` keyed on the splitter.
-    let r = entered_try!(rt, old, super::reserved::realize(rt, m.cctx.raw(), m.csref.raw(), |e| e.match_eqns(n)));
+    let r = entered_try!(rt, old, super::reserved::realize(rt, m.cctx, m.csref, |e| e.match_eqns(n)));
     leave(rt, old, &[])?;
     let eqns = match r {
         Ok(x) => x,

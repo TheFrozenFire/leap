@@ -430,27 +430,28 @@ fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
 
 /// A native elaborator call made from CoreM retains the reader's options and takes up the declarations its
 /// nested Lean frames keep into the caller's Core state.
-pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    with_core_rt(rt, ctx, state, |rt| Ok(f(rt.elab())))
+pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+    with_core_rt(rt, ctx, csref, |rt| Ok(f(rt.elab())))
 }
 
-pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, lean_rt::view::StRef<lean::CoreState>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    let state = csref.raw();
     // The records of what Lean code dropped with an environment the caller went back from (`SavedState.restore`) leave
     // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let env = csref.with_value(rt, |st| st.env().raw());
     let engine = env::engine_environment(env);
     if engine {
         super::layers::select_environment(rt, env, super::layers::Selection::After(0)).map_err(lean_rt::interp::Trap)?;
         super::take_up_before_native(rt, state)?;
     }
-    let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
+    let opts = lean_rt::calls::core_options(rt, ctx)?.into_raw();
     let outer = rt.host.core_state.replace(Some(state));
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
-    super::boundary::decl_ngen_from_core(&mut rt.host, super::boundary::lent_cell(state))?;
+    super::boundary::decl_ngen_from_core(&mut rt.host, csref)?;
     super::frame::take_macro_scope(state)?;
     // In the environment of the caller's Core state.
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let env = csref.with_value(rt, |st| st.env().raw());
     if engine {
         env::select_constants_epoch(rt, env);
     }
@@ -459,8 +460,8 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
     let layer = engine.then(|| super::layers::enter(rt));
-    let depth = super::boundary::core_recursion_depth(ctx);
-    let budget = super::boundary::core_heartbeat_budget(ctx);
+    let depth = super::boundary::core_recursion_depth(ctx.raw());
+    let budget = super::boundary::core_heartbeat_budget(ctx.raw());
     let run = |rt: &mut Rt<MetaHost<C>>| with_native(rt, opts, |rt| {
         let elab = rt.elab();
         let outer_depth = elab.m.replace_recursion_depth(depth);
@@ -484,7 +485,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
-    let ngen = super::boundary::decl_ngen_to_core(rt, super::boundary::lent_cell(state));
+    let ngen = super::boundary::decl_ngen_to_core(rt, csref);
     let scope = ngen.and_then(|()| super::frame::give_macro_scope(rt, state));
     rt.host.core_state.set(outer);
     messages?;
@@ -616,7 +617,8 @@ mod tests {
             let state = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
             elab.m.replace_recursion_depth(default);
 
-            with_core(rt, ctx.0, state.0, |elab| {
+            let (core_ctx, core_ref) = (super::super::boundary::lent_core_context(ctx.0), super::super::boundary::lent_cell(state.0));
+            with_core(rt, core_ctx, core_ref, |elab| {
                 assert_eq!(elab.m.recursion_depth().current, 7);
                 assert_eq!(elab.m.recursion_depth().limit, Some(8));
                 assert_ne!(elab.m.opts().max_rec_depth, 8);
@@ -626,7 +628,7 @@ mod tests {
                 Ok(())
             }).unwrap().unwrap();
             let exhausted = env::State(boundary::core_at_depth(ctx.0, 8));
-            let result = with_core(rt, exhausted.0, state.0, |elab| elab.m.inc_rec_depth()).unwrap();
+            let result = with_core(rt, super::super::boundary::lent_core_context(exhausted.0), core_ref, |elab| elab.m.inc_rec_depth()).unwrap();
             assert!(result.is_err());
             assert_eq!(elab.m.recursion_depth().current, 0);
             assert_eq!(elab.m.recursion_depth().limit, None);

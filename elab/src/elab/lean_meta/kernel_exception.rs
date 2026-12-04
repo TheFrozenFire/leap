@@ -419,7 +419,7 @@ mod tests {
             let core_ref = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
             let references = unsafe { ref_count(core_ctx.0) };
             for _ in 0..3 {
-                super::super::options::with_core(rt, core_ctx.0, core_ref.0, |_| Ok(())).unwrap().unwrap();
+                super::super::options::with_core(rt, super::super::boundary::lent_core_context(core_ctx.0), super::super::boundary::lent_cell(core_ref.0), |_| Ok(())).unwrap().unwrap();
                 assert_eq!(unsafe { ref_count(core_ctx.0) }, references, "an option query must borrow its context");
             }
             let f = super::super::fun(rt, "Leap.FrameSpec.command");
