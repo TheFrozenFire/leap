@@ -134,7 +134,7 @@ struct SynthesisScope {
 pub(super) struct TermStates {
     /// Active root references `(r, owner, last_state_ptr)`. Tracking `last_state_ptr` per root ref
     /// prevents an untouched outer root from appearing restored after a nested root advances `owner`.
-    roots: Vec<(O, usize, usize)>,
+    roots: Vec<(Obj<StRef<lean::TermState>>, usize, usize)>,
     own: rustc_hash::FxHashMap<usize, TermStateSlot>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
@@ -146,27 +146,23 @@ impl TermStates {
     pub fn roots(&self) -> usize {
         self.roots.len()
     }
-    fn is_root(&self, r: O) -> bool {
-        self.roots.iter().any(|&(root, _, _)| root == r)
+    fn is_root(&self, r: Ref<'_, StRef<lean::TermState>>) -> bool {
+        self.roots.iter().any(|(root, _, _)| root.borrow().addr() == r.addr())
     }
-    fn root_owner(&self, r: O) -> Option<usize> {
-        self.roots.iter().rev().find_map(|&(root, owner, _)| (root == r).then_some(owner))
+    /// The owner of the term state reference `r`: the root's it was pushed with, else its own.
+    fn owner_of(&self, r: Ref<'_, StRef<lean::TermState>>) -> usize {
+        self.roots.iter().rev().find_map(|(root, owner, _)| (root.borrow().addr() == r.addr()).then_some(*owner)).unwrap_or(r.addr())
     }
-    fn last_of(&self, r: O, owner: usize) -> Option<usize> {
-        self.roots.iter().rev().find_map(|&(root, _, last)| (root == r).then_some(last))
+    fn last_of(&self, r: Ref<'_, StRef<lean::TermState>>, owner: usize) -> Option<usize> {
+        self.roots.iter().rev().find_map(|(root, _, last)| (root.borrow().addr() == r.addr()).then_some(*last))
             .or_else(|| self.own.get(&owner).and_then(|slot| slot.last))
     }
-    fn set_last_of(&mut self, r: O, owner: usize, key: usize) {
-        if let Some(entry) = self.roots.iter_mut().rev().find(|entry| entry.0 == r) {
+    fn set_last_of(&mut self, r: Ref<'_, StRef<lean::TermState>>, owner: usize, key: usize) {
+        if let Some(entry) = self.roots.iter_mut().rev().find(|entry| entry.0.borrow().addr() == r.addr()) {
             entry.2 = key;
         }
         if let Some(slot) = self.own.get_mut(&owner) {
             slot.last = Some(key);
-        }
-    }
-    fn drop_roots(&mut self, mark: usize) {
-        for (r, _, _) in self.roots.drain(mark..) {
-            dec(r);
         }
     }
     pub fn clear(&mut self) {
@@ -188,12 +184,6 @@ impl TermStates {
     }
 }
 
-impl Drop for TermStates {
-    fn drop(&mut self) {
-        self.drop_roots(0);
-    }
-}
-
 /// `Leap.termStateRoot r`: `r` is the term state of the `runTerm` or `runTactic` running.
 fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) -> R<Obj<Any>> {
     let owner = rt.host.term_states.current;
@@ -208,19 +198,18 @@ fn term_state_root_of<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermSta
     let key = st.borrow().addr();
     let captured = NativeTermState::capture(rt.elab());
     rt.host.term_states.own.entry(owner).or_default().record_version(key, st.erase(), captured);
-    rt.host.term_states.roots.push((r.erase().to_owned().into_raw(), owner, key));
+    rt.host.term_states.roots.push((r.to_owned(), owner, key));
     Ok(Obj::scalar(0))
 }
 
 /// Release the root term states pushed since `mark`, syncing any direct `Term.State` restore they left behind.
 pub(super) fn end_term_state_roots<C: Core>(rt: &mut Rt<H<C>>, mark: usize) {
-    let popped: Vec<(O, usize, usize)> = rt.host.term_states.roots.drain(mark..).collect();
+    let popped: Vec<_> = rt.host.term_states.roots.drain(mark..).collect();
     for (r, owner, last) in popped.into_iter().rev() {
-        let key = lent_cell::<lean::TermState>(r).with_value(rt, |st| st.addr());
+        let key = r.borrow().with_value(rt, |st| st.addr());
         if key != last {
-            sync_restored_term_state_from(rt, r, owner, key);
+            sync_restored_term_state_from(rt, r.borrow(), owner, key);
         }
-        dec(r);
     }
 }
 
@@ -246,8 +235,8 @@ fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTer
 
 /// If Lean restored `*r` (or a `Term.SavedState`'s `s.elab`) to an earlier recorded `Term.State` for `owner`,
 /// restore its native term state and bind the post-restore `*r` pointer (which `setInfoState` may have copied) to it.
-fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize, saved_key: usize) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>, owner: usize, saved_key: usize) {
+    let cell = r;
     let after_key = cell.with_value(rt, |st| st.addr());
     let restored = {
         let Some(slot) = rt.host.term_states.own.get(&owner) else { return };
@@ -272,8 +261,8 @@ fn sync_restored_term_state_from<C: Core>(rt: &mut Rt<H<C>>, r: O, owner: usize,
 }
 
 /// Sync the currently installed owner's native term state with `*r` on entry to a native `TermElabM` call.
-fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) {
+    let cell = r;
     let owner = rt.host.term_states.current;
     let key = cell.with_value(rt, |st| st.addr());
     if rt.host.term_states.last_of(r, owner) == Some(key) {
@@ -293,8 +282,8 @@ fn sync_in_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
 }
 
 /// Publish native term-state changes on `*r` so an earlier `Term.SavedState` keeps its own `Term.State` pointer.
-fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
-    let cell = lent_cell::<lean::TermState>(r);
+fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>) {
+    let cell = r;
     let owner = rt.host.term_states.current;
     let key = cell.with_value(rt, |st| st.addr());
     let existing_holds = {
@@ -322,14 +311,11 @@ fn sync_out_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) {
 }
 
 /// Keep the term state installed and synchronized with Lean's `Term.State` reference across a native call.
-fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let owner = rt.host.term_states.root_owner(r).unwrap_or(r as usize);
+fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: Ref<'_, StRef<lean::TermState>>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let owner = rt.host.term_states.owner_of(r);
     let switched = if rt.host.term_states.current != owner {
         if owner != 0 {
-            rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                inc(r);
-                TermStateSlot { _reference: Some(unsafe { Obj::from_raw(r) }), ..Default::default() }
-            });
+            rt.host.term_states.own.entry(owner).or_insert_with(|| TermStateSlot { _reference: Some(r.erase().to_owned()), ..Default::default() });
         } else {
             rt.host.term_states.own.entry(0).or_default();
         }
@@ -851,7 +837,7 @@ fn local_decl(context: O, id: O) -> R<Option<O>> {
 /// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` with the term state reference `tsref`: Lean's body
 /// (`lean`), whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the engine's pending list too,
 /// so that its synthesis sees only what `k` registered.
-fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, lean: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     with_term_state(rt, tsref, |rt| {
         let saved = std::mem::take(&mut rt.elab().pending);
         let owner = rt.host.term_states.current;
@@ -879,12 +865,12 @@ fn with_synthesis_scope<C: Core, T>(rt: &mut Rt<H<C>>, tsref: O, lean: impl FnOn
 /// `Lean.Elab.Term.saveState` (and `._redArg`), Lean's result `r` for the term state reference `tsref`: record the
 /// saved `Term.State` pointer with the owner's current native term state so a later `SavedState.restore` always finds
 /// it, even if Lean mutated `Term.State` between native calls before calling `saveState`.
-fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
+fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: Ref<'_, StRef<lean::TermState>>, r: Obj<IoResult<lean::TermSavedState>>) -> R<Obj<IoResult<lean::TermSavedState>>> {
     let (saved, key) = match r.borrow().view() {
         lean::EstOutView::Ok(v) => (v.field0().to_owned(), v.field0().elab().addr()),
         lean::EstOutView::Error(_) => return Ok(r),
     };
-    let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+    let owner = rt.host.term_states.owner_of(tsref);
     let is_current = owner == rt.host.term_states.current;
     // If Lean restored `*tsref` to an earlier recorded `Term.State` (e.g. `set s` in
     // `withoutModifyingElabMetaStateWithInfo`) before calling `saveState`, restore that snapshot
@@ -914,7 +900,7 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
             drop(r);
             let fresh = saved.borrow().elab().copy_ctor();
             let fresh_key = fresh.borrow().addr();
-            let cell = lent_cell::<lean::TermState>(tsref);
+            let cell = tsref;
             if cell.with_value(rt, |st| st.addr()) == key {
                 drop(cell.swap(rt, fresh.clone())?);
             }
@@ -934,7 +920,7 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
                 };
                 if !is_current && owner != 0 {
                     rt.host.term_states.own.entry(owner).or_insert_with(|| {
-                        TermStateSlot { _reference: Some(lent_cell::<lean::TermState>(tsref).erase().to_owned()), ..Default::default() }
+                        TermStateSlot { _reference: Some(tsref.erase().to_owned()), ..Default::default() }
                     });
                 }
                 let elab = saved.borrow().elab().to_owned();
@@ -950,11 +936,11 @@ fn term_save_state_of<C: Core>(rt: &mut Rt<H<C>>, tsref: O, r: Obj<IoResult<lean
 /// `s.meta`, writes `s.elab` into `tsref`, and (when `restoreInfo == false`) calls `setInfoState`, which allocates a
 /// fresh `Term.State` copy in `tsref`: look up `s.elab` to restore the native term state and record the post-restore
 /// `*tsref` pointer.
-fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: O, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
+fn term_saved_state_restore_of<C: Core>(rt: &mut Rt<H<C>>, s: Ref<'_, lean::TermSavedState>, tsref: Ref<'_, StRef<lean::TermState>>, lean: impl FnOnce(&mut Rt<H<C>>) -> R<Obj<IoResult<Any>>>) -> R<Obj<IoResult<Any>>> {
     let saved_key = s.elab().addr();
     let r = lean(rt)?;
     if r.borrow().tag() == 0 {
-        let owner = rt.host.term_states.root_owner(tsref).unwrap_or(tsref as usize);
+        let owner = rt.host.term_states.owner_of(tsref);
         sync_restored_term_state_from(rt, tsref, owner, saved_key);
     }
     Ok(r)
@@ -2435,7 +2421,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     }
     // The `let rec`s registered for a term state of Lean code's own are that term state's, as Lean's `elabLetRec`
     // registers them in the caller's; a root's is the native caller's, whose declaration lifts them.
-    let let_recs = if rt.host.term_states.is_root(t.tsref.raw()) {
+    let let_recs = if rt.host.term_states.is_root(t.tsref) {
         Vec::new()
     } else {
         let e = rt.elab();
@@ -2519,7 +2505,7 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
 fn term_callback_of<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
 ) -> R<Obj<IoResult<lean::Expr>>> {
-    with_term_state(rt, t.tsref.raw(), |rt| term_callback_body(rt, expected, t, call))
+    with_term_state(rt, t.tsref, |rt| term_callback_body(rt, expected, t, call))
 }
 
 fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, expected: Ref<'_, Opt<lean::Expr>>, t: TermRefs<'_>,
@@ -2608,7 +2594,7 @@ fn term_registry_of<C: Core, T>(
 /// A registration of Lean code (`registerMVarErrorInfo`, `registerMVarArgName`, `registerLevelMVarErrorInfo`, each
 /// variant of which passes the term state `ts_ref`) in that term state's registries.
 fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: Ref<'_>, make: impl FnOnce(&mut Rt<H<C>>) -> R<super::LeanRegistration>) -> R<Obj<IoResult<Any>>> {
-    with_term_state(rt, ts_ref.raw(), |rt| {
+    with_term_state(rt, io_ref::<lean::TermState>(ts_ref), |rt| {
         let registration = make(rt)?;
         rt.elab().push_lean_registration(registration);
         Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
@@ -3374,7 +3360,7 @@ lean_rt::prim! {
     fn eval_tactic[C: Core](rt: H<C>) for lean_rt::overrides::TacticEvalTactic => (stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((stx, tac, goals, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
+        with_term_state(rt, tsref, |rt| eval_tactic_of(rt, stx.borrow(), tac, goals, t))
     }
 }
 
@@ -3383,7 +3369,7 @@ lean_rt::prim! {
     fn elab_term[C: Core](rt: H<C>) for lean_rt::overrides::TermElabTerm => (stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((stx, expected, catch, implicit, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
+        with_term_state(rt, tsref, |rt| elab_term_of(rt, stx.borrow(), expected.borrow(), catch, implicit, t))
     }
 }
 
@@ -3438,7 +3424,7 @@ lean_rt::prim! {
     fn synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVars => (mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((mode, ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(postpone(mode), ignore).map(|()| 0)))
     }
 }
 
@@ -3447,7 +3433,7 @@ lean_rt::prim! {
     fn synthesize_no_postponing[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeSyntheticMVarsNoPostponing => (ignore, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((ignore, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_stuck_tc(crate::elab::Postpone::No, ignore).map(|()| 0)))
     }
 }
 
@@ -3456,7 +3442,7 @@ lean_rt::prim! {
     fn synthesize_using_default[C: Core](rt: H<C>) for lean_rt::overrides::TermSynthesizeUsingDefault => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
+        with_term_state(rt, tsref, |rt| synthesize_of(rt, t, |e| e.synthesize_using_default_pub().map(usize::from)))
     }
 }
 
@@ -3507,7 +3493,7 @@ lean_rt::prim! {
     fn log_unassigned_using_error_infos[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedUsingErrorInfos => (pending, extra, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((pending, extra, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
+        with_term_state(rt, tsref, |rt| log_unassigned_using_error_infos_of(rt, pending, extra.borrow(), t))
     }
 }
 
@@ -3516,7 +3502,7 @@ lean_rt::prim! {
     fn log_unassigned_levels[C: Core](rt: H<C>) for lean_rt::overrides::TermLogUnassignedLevelMVarsUsingErrorInfos => (pending, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let t = TermRefs { tctx, tsref, m: MetaRefs { ctx, sref, cctx, csref } };
         if !t.m.native(rt) { return rt.fallback_fn((pending, tctx, tsref, ctx, sref, cctx, csref, w)); }
-        with_term_state(rt, tsref.raw(), |rt| log_unassigned_levels_of(rt, pending, t))
+        with_term_state(rt, tsref, |rt| log_unassigned_levels_of(rt, pending, t))
     }
 }
 
@@ -3597,28 +3583,28 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `withSynthesizeImp (k) (postpone)` in `TermElabM`.
     fn with_synthesize[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImp => (ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((ty, k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeImp._redArg (k) (postpone)` in `TermElabM`.
     fn with_synthesize_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeImpRedArg => (k, postpone, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, postpone, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeLightImp (k)` in `TermElabM`.
     fn with_synthesize_light[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImp => (ty, k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, tsref, |rt| rt.fallback_fn((ty, k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
 lean_rt::prim! {
     /// `withSynthesizeLightImp._redArg (k)` in `TermElabM`.
     fn with_synthesize_light_red[C: Core](rt: H<C>) for lean_rt::overrides::TermWithSynthesizeLightImpRedArg => (k, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        with_synthesis_scope(rt, tsref.raw(), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
+        with_synthesis_scope(rt, io_ref::<lean::TermState>(tsref), |rt| rt.fallback_fn((k, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 
@@ -3626,7 +3612,7 @@ lean_rt::prim! {
     /// `Term.saveState` in `TermElabM`.
     fn save_state[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveState => (tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tctx, tsref, ctx, sref, cctx, csref, w))?;
-        term_save_state_of(rt, tsref.raw(), r)
+        term_save_state_of(rt, tsref, r)
     }
 }
 
@@ -3634,7 +3620,7 @@ lean_rt::prim! {
     /// `Term.saveState._redArg (tsref) (sref) (csref)`.
     fn save_state_red[C: Core](rt: H<C>) for lean_rt::overrides::TermSaveStateRedArg => (tsref, sref, csref, w) -> Obj<IoResult<lean::TermSavedState>> {
         let r = rt.fallback_fn((tsref, sref, csref, w))?;
-        term_save_state_of(rt, tsref.raw(), r)
+        term_save_state_of(rt, io_ref::<lean::TermState>(tsref), r)
     }
 }
 
@@ -3642,7 +3628,7 @@ lean_rt::prim! {
     /// `Term.SavedState.restore (s) (restoreInfo)` in `TermElabM`.
     fn saved_state_restore[C: Core](rt: H<C>) for lean_rt::overrides::TermSavedStateRestore => (s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
         let saved = s.clone();
-        term_saved_state_restore_of(rt, saved.borrow(), tsref.raw(), |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
+        term_saved_state_restore_of(rt, saved.borrow(), tsref, |rt| rt.fallback_fn((s, restore_info, tctx, tsref, ctx, sref, cctx, csref, w)))
     }
 }
 

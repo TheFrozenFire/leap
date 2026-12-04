@@ -702,10 +702,7 @@ impl LiveEnvironment {
 pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoint {
     let runtime = if !Meta::<C>::loaded() { None } else {
         let mut m = Meta::<C>::enter_alone().expect("a loaded meta layer");
-        let core_env = m.rt.host.core_state.get().map(|cell| {
-            let env = unsafe { ctor_get(*cell_val(cell), 0) };
-            (cell, env::State::retain(env))
-        });
+        let core_env = m.rt.host.core_state.get().map(|cell| (cell, env::State::retain(boundary::lent_cell::<lean_rt::views::CoreState>(cell).get(&m.rt).env().raw())));
         Some((env::checkpoint(&mut m.rt.host.exts), core_env))
     };
     EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
@@ -724,7 +721,7 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
                 env::checkpoint_is_current(&m.rt.host.exts, view) && match core_env {
                     None => true,
                     Some((cell, env)) => m.rt.host.core_state.get() != Some(*cell)
-                        || unsafe { ctor_get(*cell_val(*cell), 0) } == env.0,
+                        || boundary::lent_cell::<lean_rt::views::CoreState>(*cell).get(&m.rt).env().raw() == env.0,
                 }
             }
         };
@@ -748,15 +745,12 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
     {
-        unsafe {
-            let old = *cell_val(*cell);
-            let state = if is_exclusive(old) { old } else { copy_ctor(old) };
-            if state != old { dec(old); }
-            dec(ctor_get(state, 0));
-            inc(env.0);
-            ctor_set(state, 0, env.0);
-            *cell_val(*cell) = state;
-        }
+        let env = env.ref_handle().to_owned();
+        boundary::lent_cell::<lean_rt::views::CoreState>(*cell).modify(&mut m.rt, |st| {
+            let mut st = st.into_mut();
+            st.set_env(env);
+            (st.into_obj(), ())
+        }).expect("restoring the Core state's environment");
     }
 }
 
@@ -990,7 +984,7 @@ fn extra_mod_uses_environment<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::int
         _ => rt.host.core_state.get(),
     };
     if let Some(state) = caller {
-        return Ok(env::State::retain(unsafe { ctor_get(*cell_val(state), 0) }));
+        return Ok(env::State::retain(boundary::lent_cell::<lean_rt::views::CoreState>(state).get(rt).env().raw()));
     }
     let module = rt.elab().module;
     env::environment(rt, module)
@@ -2267,7 +2261,7 @@ impl<C: Core> Meta<C> {
 
     /// Run the term elaborator `f` on `stx` (consumed) with the expected type `expected`, in the engine's local
     /// context: the term, or the exception it threw.
-    fn run_term(&mut self, f: u32, stx: O, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
+    fn run_term(&mut self, f: u32, stx: Obj<lean_rt::views::Syntax>, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         // The metavariables of the expected type and of the local context's types and values, with their
@@ -2281,8 +2275,6 @@ impl<C: Core> Meta<C> {
                 roots.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| m.st_ref().ex.has_any_mvar(e)));
             }
         }
-        // SAFETY: the term's syntax, owned.
-        let stx: Obj<lean_rt::views::Syntax> = unsafe { Obj::from_raw(stx).cast() };
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx.clone(), command: false }).map_err(tr)?;
         let expected = match expected {
@@ -3232,16 +3224,15 @@ impl StockImages {
         let env = env::environment(rt, current).map_err(|t| t.0)?;
         let n = self.parts;
         let levels = [0, n.min(2) - 1, n - 1].map(|i| self.olean.root(i).downcast::<lean_rt::views::ModuleData>().expect("a part `stock::read` checked"));
-        stock_records(rt, env.0, levels, name).map_err(|t| format!("its records: {}", t.0))
+        stock_records(rt, env.ref_handle(), levels, name).map_err(|t| format!("its records: {}", t.0))
     }
 }
 
 /// The records `TermElab.exportMeta` writes for `module`, known from its stock `.olean` data `levels` (exported, server
 /// and private `ModuleData`, borrowed), made by LeapMeta's `stockModuleRecords` in the lane's environment `env`
 /// (borrowed), which has the module's imports, their initializers run, and the module's constants.
-pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [Ref<'_, lean_rt::views::ModuleData>; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
-    let f = fun(rt, "Leap.stockModuleRecords");
-    let levels = Obj::array(levels.into_iter().map(|l| l.to_owned().erase()));
+pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: Ref<'_>, levels: [Ref<'_, lean_rt::views::ModuleData>; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
+    let levels = Obj::array_of(levels.into_iter().map(|l| l.to_owned()));
     let name = syntax::lean_name_owned(&mut rt.host, module);
     // The simp keys of `no_index` theorems run Lean's `MetaM`, whose contexts extend a frame's base: one of its own,
     // which the engine leaves as it was. A stock module's conversion runs outside any frame.
@@ -3253,7 +3244,7 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [Ref<'_,
     let saved = rt.elab().m.save();
     let stamp = { let e = rt.elab(); (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
     let base = state::record_base(rt);
-    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels.borrow().raw() as u64, name.borrow().raw() as u64, bx(0) as u64]));
+    let out = base.and_then(|_| lean_rt::calls::stock_module_records(rt, env.to_owned(), levels.borrow(), name, lean_rt::typed::Erased));
     rt.host.sync.clear();
     let e = rt.elab();
     e.m.restore(saved);
@@ -3262,10 +3253,8 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [Ref<'_,
     if after != stamp {
         return lean_rt::interp::trap(format!("a stock module's records changed the environment: {stamp:?} to {after:?}"));
     }
-    let out = env::est_value(rt, out? as O, "a stock module's records")?;
-    let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
-    dec(out);
-    Ok(lines)
+    let out = io_value(rt, out?, "a stock module's records")?;
+    Ok(out.borrow().iter().map(|line| line.as_str().to_owned()).collect())
 }
 
 /// The objects reachable from `root` as a compacted region at `module`'s preferred address.
@@ -4219,7 +4208,7 @@ impl<C: Core> Meta<C> {
         let el = self.rt.elab();
         let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
         for &f in fs {
-            let lstx = syntax::to_lean(&mut self.rt.host, stx);
+            let lstx = syntax::to_lean_owned(&mut self.rt.host, stx);
             let r = self.run_term(f, lstx, expected);
             if !matches!(r, Ok(_) | Err(crate::meta::Ex::AbortTactic)) {
                 // Initializing the empty Lean context can fail before creating a version.
@@ -4554,8 +4543,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
-        let raw = syntax::to_lean(&mut meta.rt.host, stx);
-        Ok(unsafe { lean_rt::obj::Obj::from_raw(raw) })
+        Ok(syntax::to_lean_owned(&mut meta.rt.host, stx).erase())
     }
 
     pub(crate) fn lean_meta_lsp_mk_file_map(&mut self, src: &str) -> Result<lean_rt::obj::Obj, String> {
@@ -6400,11 +6388,10 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn lean_builtin_simproc(&mut self, n: crate::name::Name) -> bool {
         let Some(mut meta) = Meta::enter(self) else { return false };
         let rt = &mut meta.rt;
-        let ln = syntax::lean_name(&mut rt.host, n);
-        let f = fun(rt, "Leap.isBuiltinSimproc");
-        let r = env::call_io(rt, f, &[ln as u64, bx(0) as u64], "whether a simproc is builtin");
+        let ln = syntax::lean_name_owned(&mut rt.host, n);
+        let r = lean_rt::calls::is_builtin_simproc(rt, ln.borrow(), lean_rt::typed::Erased).and_then(|out| io_value(rt, out, "whether a simproc is builtin"));
         drop(meta);
-        unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: isBuiltinSimproc: {t}"))) != 0
+        r.unwrap_or_else(|Trap(t)| panic!("meta layer: isBuiltinSimproc: {t}")).borrow().unbox() != 0
     }
 
     /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a
