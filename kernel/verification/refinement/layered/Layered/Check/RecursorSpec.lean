@@ -321,19 +321,19 @@ theorem subst_wkN_comp {a b k : Nat} (σ : Subst ζ ℓ a b) (e : Expr ζ ℓ a)
   simp only [Subst.comp]
   rw [Expr.wkN_eq_subst]
 
-/-- The canonical field slots of a primary minor premise's case context, read through the parameters `ps`,
-hold the field telescope's slots over the parameter context. -/
-theorem caseTele_field_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n : Nat}
+/-- The canonical field slots of a context extended by a primary constructor's field telescope over the parameters
+`ps`, and then by any telescope `X`, hold the field telescope's slots over the parameter context. -/
+theorem fieldTele_ext_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n k : Nat}
     (Γ : Ctx ζ ℓ 0 n) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
-    (ms : ι.SortIdx → Expr ζ ℓ n) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (X : Ctx ζ ℓ (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)
+      (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + k))
     (o : Fin ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) :
-    (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + o.val, by
-      change n + o.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields; omega⟩ =
+    (Γ ++ ((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls ps ++ X).get ⟨n + o.val, by omega⟩ =
       (((E.get η).block.params{ls} ++ ((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).get
           ⟨ι.nparams + o.val, by
             change ι.nparams + o.val < ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega⟩).subst
-        fun v => ((((Subst.liftN ps (ι.ctors s₀ c).nfields).liftN (ι.ctors s₀ c).nrecFields) v).wkN
-          (ι.ctors s₀ c).nrecFields) := by
+        fun v => ((((Subst.liftN ps (ι.ctors s₀ c).nfields).liftN (ι.ctors s₀ c).nrecFields) v).wkN k) := by
   rw [subst_wkN_comp]
   have hO : ((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls ps =
       Ctx.substN ps (ι.ctors s₀ c).nfields (((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls .var) := by
@@ -352,11 +352,10 @@ theorem caseTele_field_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive 
     · funext i; rw [Expr.wkN_subst]; rfl
     · have h := Expr.boundVars_subst (σ := ps) (ι.ctors s₀ c).nfields 0
       simpa [Subst.liftN] using h.symm
-  simp only [Env.allCaseTele_inl, Inductive.caseTele, Ctor.fieldTele]
-  rw [hO, hR, ← Tele.append_assoc, ← Tele.append_assoc, ← Tele.append_assoc]
+  simp only [Ctor.fieldTele]
+  rw [hO, hR, ← Tele.append_assoc, ← Tele.append_assoc]
   by_cases ho : o.val < (ι.ctors s₀ c).nfields
-  · have h1 : (⟨n + o.val, by omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
-        (ι.ctors s₀ c).nrecFields)) =
+  · have h1 : (⟨n + o.val, by omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + k)) =
         Fin.castAdd _ (Fin.castAdd _ (Fin.natAdd n ⟨o.val, ho⟩)) := Fin.ext rfl
     have h2 : (⟨ι.nparams + o.val, by omega⟩ : Fin (ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) =
         Fin.castAdd _ (Fin.natAdd ι.nparams ⟨o.val, ho⟩) := Fin.ext rfl
@@ -364,8 +363,7 @@ theorem caseTele_field_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive 
       get_append_substN (E.get η).block.params{ls}]
     rw [Expr.wkN_subst]
   · have hr : o.val - (ι.ctors s₀ c).nfields < (ι.ctors s₀ c).nrecFields := by omega
-    have h1 : (⟨n + o.val, by omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields +
-        (ι.ctors s₀ c).nrecFields)) =
+    have h1 : (⟨n + o.val, by omega⟩ : Fin (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + k)) =
         Fin.castAdd _ (Fin.natAdd (n + (ι.ctors s₀ c).nfields) ⟨o.val - (ι.ctors s₀ c).nfields, hr⟩) :=
       Fin.ext (by simp; omega)
     have h2 : (⟨ι.nparams + o.val, by omega⟩ : Fin (ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) =
@@ -374,21 +372,20 @@ theorem caseTele_field_get (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive 
     rw [h1, h2, Ctx.get_append, get_append_substN ((E.get η).block.params{ls} ++
       ((E.get η).block.ctors s₀ c).ordinaryFieldTele η ls .var)]
 
-/-- The canonical field slots of a primary minor premise's case context hold the entries of the canonical field
-telescope with the parameters substituted (the canonical side of `teleMatch_entry_at_canonical`). -/
-theorem caseTele_field_get_entry (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n : Nat}
+/-- The canonical field slots of a context extended by a primary constructor's field telescope over the parameters
+`ps`, and then by any telescope, hold the entries of the canonical field telescope with the parameters substituted
+(the canonical side of `teleMatch_entry_at_canonical`). -/
+theorem fieldTele_ext_get_entry (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n k : Nat}
     (Γ : Ctx ζ ℓ 0 n) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
-    (ms : ι.SortIdx → Expr ζ ℓ n) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (X : Ctx ζ ℓ (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)
+      (n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + k))
     (o : Fin ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) :
-    (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + o.val, by
-      change n + o.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields; omega⟩ =
+    (Γ ++ ((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls ps ++ X).get ⟨n + o.val, by omega⟩ =
       ((Ctx.substN ps ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)
         ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))).entry
-          (p := n + o.val) (by omega) (by omega)).rename fun v => ⟨v.val, by
-            have := v.isLt
-            change v.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
-            omega⟩ := by
-  rw [caseTele_field_get, Ctx.get_eq_entry_rename _ _ (ι.nparams + o.val) (by
+          (p := n + o.val) (by omega) (by omega)).rename fun v => ⟨v.val, by have := v.isLt; omega⟩ := by
+  rw [fieldTele_ext_get, Ctx.get_eq_entry_rename _ _ (ι.nparams + o.val) (by
       change ι.nparams + o.val < ι.nparams + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields; omega) rfl,
     Ctx.entry_append_right _ _ (Nat.zero_le _) (Nat.le_add_right _ _),
     Ctx.entry_substN (hb' := Nat.le_add_right _ _) (hp' := by omega), ctx_entry_castEnd']
@@ -408,6 +405,24 @@ theorem caseTele_field_get_entry (E : Env ζ) {ι : IndSig} (η : Head ζ (.indu
       apply Fin.ext
       simp [Ren.wkN]
       omega
+
+/-- The canonical field slots of a primary minor premise's case context hold the entries of the canonical field
+telescope with the parameters substituted. -/
+theorem caseTele_field_get_entry (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) {n : Nat}
+    (Γ : Ctx ζ ℓ 0 n) (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
+    (ms : ι.SortIdx → Expr ζ ℓ n) (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀))
+    (o : Fin ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)) :
+    (Γ ++ E.allCaseTele η ls ps ms (.inl s₀) c).get ⟨n + o.val, by
+      change n + o.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields; omega⟩ =
+      ((Ctx.substN ps ((ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields)
+        ((((E.get η).block.ctors s₀ c).fieldTele (E.get η).block η ls .var).castEnd (Nat.add_assoc ..))).entry
+          (p := n + o.val) (by omega) (by omega)).rename fun v => ⟨v.val, by
+            have := v.isLt
+            change v.val < n + (ι.ctors s₀ c).nfields + (ι.ctors s₀ c).nrecFields + (ι.ctors s₀ c).nrecFields
+            omega⟩ := by
+  simp only [Env.allCaseTele_inl, Inductive.caseTele]
+  rw [← Tele.append_assoc]
+  exact fieldTele_ext_get_entry E η Γ ls ps s₀ c _ o
 
 /-- A context extended by any telescope types the variables of the context at their weakened types. -/
 theorem substWF_append_weaken {E : Env ζ} {n m : Nat} (Γ : Ctx ζ ℓ 0 n) (Δ : Ctx ζ ℓ n m)
