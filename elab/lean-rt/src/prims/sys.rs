@@ -6,7 +6,9 @@
 use super::num::mk_nat_u64;
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
+use crate::containers::{External, ExternalKind};
 use crate::typed::Erased;
+use crate::view::{Opt, Str};
 
 #[path = "sharecommon.rs"]
 mod sharecommon;
@@ -26,13 +28,7 @@ pub fn io_ok(v: O) -> O {
 }
 pub fn io_error_msg(msg: &str) -> O {
     // `IO.Error.userError (msg : String)` is constructor 18 of `IO.Error`.
-    unsafe {
-        let e = alloc_ctor(18, 1, 0);
-        ctor_set(e, 0, mk_string(msg));
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, e);
-        r
-    }
+    Obj::ctor(1, [Obj::ctor(18, [Obj::string(msg)], 0)], 0).into_raw()
 }
 
 /// Allocate a cell owned by this native invocation. Images and escaped cells have no owner.
@@ -306,7 +302,7 @@ crate::prim! {
 crate::prim! {
     /// `dbgTraceIfShared (s : @&) (a)`: `a`, after a message when it is shared.
     pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, s: Ref, a: Obj) -> Obj {
-        if !a.borrow().is_scalar() && !unsafe { is_exclusive(a.borrow().raw()) } {
+        if !a.borrow().is_scalar() && a.borrow().is_shared() {
             super::io::eprintln(rt, &format!("shared RC {}", s.str()))?;
         }
         Ok(a)
@@ -414,7 +410,7 @@ crate::prim! {
 crate::prim! {
     /// `isExclusiveUnsafe (a : @& α)`: whether `a` is an object with a single reference.
     pub(crate) fn is_exclusive_obj(rt, _t: Erased, a: Ref) -> bool {
-        Ok(!a.is_scalar() && unsafe { is_exclusive(a.raw()) })
+        Ok(!a.is_scalar() && !a.is_shared())
     }
 }
 crate::prim! {
@@ -571,36 +567,50 @@ konst!(
 // `Lean.Dynlib`: shared libraries, loaded with `RTLD_GLOBAL` as stock loads them.
 pub const K_DYNLIB: usize = 206;
 pub const K_DYNLIB_SYMBOL: usize = 207;
-unsafe fn close_dynlib(h: usize) {
-    unsafe { libc::dlclose(h as *mut libc::c_void) };
+/// A loaded library, closed when its object is released.
+pub(crate) struct Dynlib(*mut libc::c_void);
+impl Drop for Dynlib {
+    fn drop(&mut self) {
+        // SAFETY: the handle `dlopen` gave, closed once.
+        unsafe { libc::dlclose(self.0) };
+    }
 }
-unsafe fn forget_symbol(_: usize) {}
+impl ExternalKind for Dynlib {
+    const KIND: usize = K_DYNLIB;
+}
+/// A symbol's address in a loaded library.
+pub(crate) struct DynlibSymbol(#[allow(dead_code)] *mut libc::c_void);
+impl ExternalKind for DynlibSymbol {
+    const KIND: usize = K_DYNLIB_SYMBOL;
+}
 crate::prim! {
     /// `Dynlib.load (path : @&)`.
-    pub(crate) fn dynlib_load(rt, path: Ref, _w: Erased) -> Obj {
-        let p = std::ffi::CString::new(unsafe { str_bytes(path.raw()) }).unwrap_or_default();
+    pub(crate) fn dynlib_load(rt, path: Ref<Str>, _w: Erased) -> Obj {
+        let p = std::ffi::CString::new(path.as_str()).unwrap_or_default();
+        // SAFETY: a NUL-terminated path.
         let h = unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) };
         if h.is_null() {
+            // SAFETY: the message of the failed `dlopen`.
             let e = unsafe { std::ffi::CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
             return o(io_error_msg(&format!("error loading library, {e}")));
         }
-        o(io_ok(unsafe { alloc_external_owned(K_DYNLIB, h as usize, close_dynlib) }))
+        o(io_ok(Obj::<External<Dynlib>>::new(Dynlib(h)).into_raw()))
     }
 }
 crate::prim! {
     /// `Dynlib.get? (dynlib name : @&)`: the symbol, if the library has it.
-    pub(crate) fn dynlib_get(rt, lib: Ref, name: Ref) -> Obj {
-        let n = std::ffi::CString::new(unsafe { str_bytes(name.raw()) }).unwrap_or_default();
-        unsafe {
+    pub(crate) fn dynlib_get(rt, lib: Ref<External<Dynlib>>, name: Ref<Str>) -> Obj<Opt<Any>> {
+        let n = std::ffi::CString::new(name.as_str()).unwrap_or_default();
+        // SAFETY: an open library and a NUL-terminated name; `dlerror` tells a missing symbol from a null one.
+        let sym = unsafe {
             libc::dlerror();
-            let sym = libc::dlsym(external_data(lib.raw()) as *mut libc::c_void, n.as_ptr());
+            let sym = libc::dlsym(lib.get().0, n.as_ptr());
             if !libc::dlerror().is_null() {
-                return o(bx(0));
+                return Ok(Obj::none());
             }
-            let s = alloc_ctor(1, 1, 0);
-            ctor_set(s, 0, alloc_external_owned(K_DYNLIB_SYMBOL, sym as usize, forget_symbol));
-            o(s)
-        }
+            sym
+        };
+        Ok(Obj::some(Obj::<External<DynlibSymbol>>::new(DynlibSymbol(sym)).erase()))
     }
 }
 crate::prim! {

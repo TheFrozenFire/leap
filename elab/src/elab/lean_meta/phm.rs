@@ -173,11 +173,11 @@ fn entry_all<'a, K, V>(e: Ref<'a, Entry<K, V>>, out: &mut Vec<(Ref<'a, K>, Ref<'
 }
 
 /// A changed entry: its key, its new value and its old value, if it had one.
-pub type Change<'a, K, V> = (Ref<'a, K>, Ref<'a, V>, Option<Ref<'a, V>>);
+pub type Change<'a, 'b, K, V> = (Ref<'a, K>, Ref<'a, V>, Option<Ref<'b, V>>);
 
 /// The entries of node `new` that node `old` lacks or maps to another value, skipping subtrees the two share;
 /// `removed` when `old` has keys `new` lacks.
-pub fn phm_diff<'a, K, V>(old: Option<Ref<'a, PhmNode<K, V>>>, new: Ref<'a, PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, K, V>>, removed: &mut bool) {
+pub fn phm_diff<'a, 'b, K, V>(old: Option<Ref<'b, PhmNode<K, V>>>, new: Ref<'a, PhmNode<K, V>>, eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, 'b, K, V>>, removed: &mut bool) {
     if old.is_some_and(|o| o.same(new)) { return; }
     if let Some(o) = old
         && let (PhmNodeView::Entries(eo), PhmNodeView::Entries(en)) = (o.view(), new.view())
@@ -269,7 +269,7 @@ fn extension_lists<K, V>(a: &[(Ref<K>, Ref<V>)], b: &[(Ref<K>, Ref<V>)], eq: &im
     true
 }
 
-fn diff_lists<'a, K, V>(a: &[(Ref<'a, K>, Ref<'a, V>)], b: &[(Ref<'a, K>, Ref<'a, V>)], eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, K, V>>, removed: &mut bool) {
+fn diff_lists<'a, 'b, K, V>(a: &[(Ref<'b, K>, Ref<'b, V>)], b: &[(Ref<'a, K>, Ref<'a, V>)], eq: &impl Fn(Ref<K>, Ref<K>) -> bool, out: &mut Vec<Change<'a, 'b, K, V>>, removed: &mut bool) {
     for &(k, v) in b {
         match a.iter().find(|&&(k2, _)| eq(k2, k)) {
             Some(&(_, w)) if w.same(v) => {}

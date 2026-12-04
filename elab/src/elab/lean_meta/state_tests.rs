@@ -3,12 +3,28 @@ use crate::elab::Elab;
 use crate::env::{Env, Store};
 use crate::info::Info;
 
-fn declaration(m: O) -> O {
+/// The one declaration of context `m`.
+fn declaration(m: Ref<'_, lean::MetavarContext>) -> Ref<'_, lean::MetavarDecl> {
     let mut entries = Vec::new();
-    let mut removed = false;
-    unsafe { super::super::phm::phm_diff::<Any, Any>(None, Ref::from_raw(ctor_get(m, mctx::DECLS)).cast(), &|x, y| lean_rt::name::name_eq(x, y), &mut entries, &mut removed) };
+    super::super::phm::phm_all(m.decls(), &mut entries);
     assert_eq!(entries.len(), 1);
-    entries[0].1.raw()
+    entries[0].1
+}
+
+/// Synchronize the engine with context `m`.
+fn sync_to<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'_, lean::MetavarContext>) -> R<()> {
+    sync(rt, m.raw())
+}
+
+/// `m` with declaration `decl` under `name`, inserted by Lean's `PersistentHashMap.insert`.
+fn with_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'_, lean::MetavarContext>, name: O, decl: Obj<lean::MetavarDecl>) -> Obj<lean::MetavarContext> {
+    let f = rt.host.sync.f;
+    let (beq, hash) = (call(rt, f.beq_mvar, &[]).unwrap(), call(rt, f.hash_mvar, &[]).unwrap());
+    let map = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, m.decls().to_owned().into_raw() as u64, name as u64, decl.into_raw() as u64]).unwrap();
+    let mut m = m.to_owned().into_mut();
+    // SAFETY: `PersistentHashMap.insert`'s owned map.
+    m.set_decls(unsafe { Obj::from_raw(map).cast() });
+    m.into_obj()
 }
 
 #[test]
@@ -60,14 +76,15 @@ fn check_goal_tags() {
     mark_persistent(name);
     let tag = lean_rt::images::mk_name("branch.x");
     mark_persistent(tag);
-    let base = initial(rt, &[]).unwrap().into_raw();
+    let base = initial(rt, &[]).unwrap();
     let f = rt.host.sync.f;
     let lctx = lean_lctx(rt, elab.m.lctx()).unwrap().into_raw();
     let insts = lean_insts(rt, elab.m.lctx()).unwrap().into_raw();
-    inc(base);
     let ty_obj = expr(&mut rt.host, ty).into_raw();
-    let fresh = call(rt, f.add_mvar_decl, &[base as u64, name as u64, tag as u64, lctx as u64, insts as u64, ty_obj as u64, kind_byte(MKind::SyntheticOpaque), bx(0) as u64]).unwrap();
-    sync(rt, fresh).unwrap();
+    let fresh = call(rt, f.add_mvar_decl, &[base.clone().into_raw() as u64, name as u64, tag as u64, lctx as u64, insts as u64, ty_obj as u64, kind_byte(MKind::SyntheticOpaque), bx(0) as u64]).unwrap();
+    // SAFETY: `addExprMVarDecl`'s owned context.
+    let fresh: Obj<lean::MetavarContext> = unsafe { Obj::from_raw(fresh).cast() };
+    sync_to(rt, fresh.borrow()).unwrap();
     let first = rt.host.hs.mvar_bindings()[&NameKey(name)];
     let x = elab.n("branch.x");
     assert_eq!(elab.m.mdecl(first).user_name, x);
@@ -78,84 +95,48 @@ fn check_goal_tags() {
     let local_name = elab.n("p");
     let _local = elab.m.push_local_raw(local_name, ty, None, crate::expr::BI::Default);
     let extended = elab.m.lctx();
-    let lean_extended = lean_lctx(rt, extended).unwrap().into_raw();
-    let context_only = unsafe {
-        let changed = copy_ctor(fresh);
-        let decl = copy_ctor(declaration(fresh));
-        dec(ctor_get(decl, 1));
-        ctor_set(decl, 1, lean_extended);
-        assign_field(Obj::from_raw(changed).cast(), mctx::DECLS, name, decl).into_raw()
-    };
-    sync(rt, context_only).unwrap();
+    let mut decl = declaration(fresh.borrow()).to_owned().into_mut();
+    decl.set_lctx(lean_lctx(rt, extended).unwrap());
+    let context_only = assign_field(fresh.clone(), mctx::DECLS, name, decl.into_obj().into_raw());
+    sync_to(rt, context_only.borrow()).unwrap();
     assert_eq!(elab.m.mdecl(first).lctx, extended);
-    sync(rt, fresh).unwrap();
+    sync_to(rt, fresh.borrow()).unwrap();
     assert_eq!(elab.m.mdecl(first).lctx, Ctx(0));
-    dec(context_only);
+    drop(context_only);
 
     // Replace the type at the same Lean name and declaration index, as a restored context may do.
-    let changed = unsafe { copy_ctor(fresh) };
-    let decl = unsafe { copy_ctor(declaration(fresh)) };
-    let y_obj = lean_rt::images::mk_name("branch.y");
-    mark_persistent(y_obj);
-    let other_obj = expr(&mut rt.host, other_ty).into_raw();
-    unsafe {
-        dec(ctor_get(decl, 0));
-        ctor_set(decl, 0, y_obj);
-        dec(ctor_get(decl, 2));
-        ctor_set(decl, 2, other_obj);
-    }
-    let map = unsafe { ctor_get(changed, mctx::DECLS) };
-    inc(map);
-    let beq = call(rt, f.beq_mvar, &[]).unwrap();
-    let hash = call(rt, f.hash_mvar, &[]).unwrap();
-    let map2 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map as u64, name as u64, decl as u64]).unwrap();
-    unsafe {
-        dec(ctor_get(changed, mctx::DECLS));
-        ctor_set(changed, mctx::DECLS, map2);
-    }
+    let y = elab.n("branch.y");
+    let mut decl = declaration(fresh.borrow()).to_owned().into_mut();
+    decl.set_user_name(super::super::syntax::lean_name_owned(&mut rt.host, y));
+    decl.set_type(super::super::handles::term(&mut rt.host, other_ty));
+    let changed = with_decl(rt, fresh.borrow(), name, decl.into_obj());
     // The declaration keeps the index the engine metavariable was made for: the same metavariable, redeclared in place.
-    sync(rt, changed).unwrap();
+    sync_to(rt, changed.borrow()).unwrap();
     let second = rt.host.hs.mvar_bindings()[&NameKey(name)];
     assert_eq!(second, first);
-    let y = elab.n("branch.y");
     assert_eq!(elab.m.mdecl(second).user_name, y);
     assert_eq!(elab.m.mdecl(second).ty, other_ty);
 
     // Re-emit native declarations into a new Lean context, rather than reusing Lean's original records.
     let goal = elab.m.st.mvar(second);
-    let round_trip = initial(rt, &[goal]).unwrap().into_raw();
-    assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(declaration(round_trip), 0) }), "branch.y");
-    assert_eq!(unsafe { ctor_get(declaration(round_trip), 6) }, unsafe { ctor_get(declaration(fresh), 6) });
+    let round_trip = initial(rt, &[goal]).unwrap();
+    assert_eq!(declaration(round_trip.borrow()).user_name().to_string(), "branch.y");
+    assert!(declaration(round_trip.borrow()).index_().same(declaration(fresh.borrow()).index_()));
     restore_version(rt, first_version);
     assert_eq!(rt.host.hs.mvar_bindings()[&NameKey(name)], first);
     assert_eq!(elab.m.mdecl(first).user_name, x);
     assert_eq!(elab.m.mdecl(first).ty, ty);
 
     // Another index at the same name is another metavariable (a restarted name generator's): a new engine one.
-    let other = unsafe { copy_ctor(changed) };
-    let decl2 = unsafe { copy_ctor(declaration(changed)) };
-    unsafe {
-        let index = unbx(ctor_get(decl2, 6));
-        dec(ctor_get(decl2, 6));
-        ctor_set(decl2, 6, bx(index + 1000));
-    }
-    let map = unsafe { ctor_get(other, mctx::DECLS) };
-    inc(map);
-    let (beq, hash) = (call(rt, f.beq_mvar, &[]).unwrap(), call(rt, f.hash_mvar, &[]).unwrap());
-    let map3 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map as u64, name as u64, decl2 as u64]).unwrap();
-    unsafe {
-        dec(ctor_get(other, mctx::DECLS));
-        ctor_set(other, mctx::DECLS, map3);
-    }
-    sync(rt, other).unwrap();
+    let mut decl = declaration(changed.borrow()).to_owned().into_mut();
+    let index = decl.get().index_().small().expect("a small declaration index");
+    decl.set_index(Obj::<Nat>::small(index + 1000));
+    let other = with_decl(rt, changed.borrow(), name, decl.into_obj());
+    sync_to(rt, other.borrow()).unwrap();
     let third = rt.host.hs.mvar_bindings()[&NameKey(name)];
     assert_ne!(third, first);
     assert_eq!(elab.m.mdecl(third).user_name, y);
-    dec(other);
-    dec(round_trip);
-    dec(changed);
-    dec(fresh);
-    dec(base);
+    drop((other, round_trip, changed, fresh, base));
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
     rt.host.set_test_elab(std::ptr::null_mut());
@@ -225,8 +206,8 @@ fn check_binding_context() {
     let left_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     let right_ctx = to_ctx(rt, unsafe { Ref::from_raw(contexts[1]) }).unwrap();
     let moved = FxHashMap::default();
-    assert_eq!(to_expr_moved(rt, left_ctx, right.borrow().raw(), &moved).unwrap(), to_expr(&mut rt.host, left.borrow()).unwrap());
-    assert_eq!(to_expr_moved(rt, right_ctx, left.borrow().raw(), &moved).unwrap(), to_expr(&mut rt.host, right.borrow()).unwrap());
+    assert_eq!(to_expr_moved(rt, left_ctx, right.borrow(), &moved).unwrap(), to_expr(&mut rt.host, left.borrow()).unwrap());
+    assert_eq!(to_expr_moved(rt, right_ctx, left.borrow(), &moved).unwrap(), to_expr(&mut rt.host, right.borrow()).unwrap());
     // Each context names its own declaration.
     to_ctx(rt, unsafe { Ref::from_raw(contexts[0]) }).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
@@ -340,26 +321,27 @@ fn declaration_indices_survive_partial_and_nested_projections() {
         elab.m.restore(saved);
         elab.m.enter_depth();
         let holes = [outer_hole, hole(&mut elab.m)];
-        let outer = initial(rt, &[holes[1]]).unwrap().into_raw();
+        let outer = initial(rt, &[holes[1]]).unwrap();
         for (index, native_id) in [(1, 2), (0, 0), (1, 2)] {
             let caller = rt.host.sync.suspend();
-            let ctx = initial(rt, &[holes[index]]).unwrap().into_raw();
-            let expr_decl = declaration(ctx);
-            let id = rt.host.hs.lmvar_name[&native_id];
-            let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
-            unsafe {
-                assert_eq!(meta_depth(ctx, mctx::DEPTH).unwrap(), 1);
-                assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
-                assert_eq!(unbx(ctor_get(level_decl, 0)), index);
-                assert_eq!(unbx(ctor_get(expr_decl, 6)), index);
-                assert_eq!(unbx(ctor_get(level_decl, 1)), index);
-                assert_eq!(unbx(ctor_get(ctx, mctx::MVAR_COUNTER)), 2);
-                assert_eq!(unbx(ctor_get(ctx, mctx::LMVAR_COUNTER)), 2);
-            }
-            dec(ctx);
+            let ctx = initial(rt, &[holes[index]]).unwrap();
+            let c = ctx.borrow();
+            let expr_decl = declaration(c);
+            // SAFETY: the Lean name the engine keeps for its universe metavariable.
+            let id: Ref<'_, lean::Name> = unsafe { Ref::from_raw(rt.host.hs.lmvar_name[&native_id]).cast() };
+            let level_decl = super::super::phm::id_value(c.l_decls(), id).unwrap();
+            let small = |n: Ref<'_, Nat>| n.small().unwrap();
+            assert_eq!(meta_depth(c.depth()).unwrap(), 1);
+            assert_eq!(small(expr_decl.depth()), index);
+            assert_eq!(small(nat_field(level_decl, 0).unwrap()), index);
+            assert_eq!(small(expr_decl.index_()), index);
+            assert_eq!(small(nat_field(level_decl, 1).unwrap()), index);
+            assert_eq!(small(c.mvar_counter()), 2);
+            assert_eq!(small(c.lmvar_counter()), 2);
+            drop(ctx);
             rt.host.sync.resume(caller);
         }
-        dec(outer);
+        drop(outer);
         elab.m.exit_depth();
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
@@ -383,9 +365,9 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         let sort = elab.m.st.sort(universe);
         layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
-        let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id).borrow().raw();
+        let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id);
         let mut all = roots.clone(); all.push(sort);
-        let base = initial(rt, &all).unwrap().into_raw();
+        let base = initial(rt, &all).unwrap();
         let version = rt.host.sync.versions.len() - 1;
         let get_expr = super::super::fun(rt, "Lean.MetavarContext.getExprAssignmentCore?");
         let get_delayed = super::super::fun(rt, "Lean.MetavarContext.getDelayedMVarAssignmentCore?");
@@ -393,36 +375,31 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         for kind in [0, 1, 2, 2, 0, 1] {
             restore_version(rt, version);
             for _ in 0..3 {
-                inc(base);
-                let quiet = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
-                assert_eq!(quiet, base);
-                dec(quiet);
+                let quiet = write_back(rt, base.clone(), &[]).unwrap();
+                assert!(quiet.borrow().same(base.borrow()));
             }
             match kind {
                 0 => elab.m.assign(ids[0], prop),
                 1 => elab.m.assign_delayed(ids[1], Vec::new(), ids[2]),
                 _ => elab.m.lassign_set(universe_id, crate::level::Level(0)),
             }
-            inc(base);
-            let out = write_back(rt, unsafe { Obj::from_raw(base).cast() }, &[]).unwrap().into_raw();
+            let out = write_back(rt, base.clone(), &[]).unwrap();
             let (query, name) = match kind {
-                0 => (get_expr, mvar_name(&mut rt.host, ids[0]).borrow().raw()),
-                1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).borrow().raw()),
-                _ => (get_level, universe_name),
+                0 => (get_expr, mvar_name(&mut rt.host, ids[0]).erase()),
+                1 => (get_delayed, mvar_name(&mut rt.host, ids[1]).erase()),
+                _ => (get_level, universe_name.clone()),
             };
-            let value = rt.call_borrowing(query, &[out as u64, name as u64]).unwrap() as O;
-            assert!(!is_scalar(value));
-            unsafe {
-                let value = ctor_get(value, 0);
-                match kind {
-                    0 => assert_eq!(to_expr(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), prop),
-                    1 => assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(value, 1)), mvar_name(&mut rt.host, ids[2]).borrow().erase())),
-                    _ => assert_eq!(super::super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), crate::level::Level(0)),
-                }
+            let value = rt.call_borrowing(query, &[out.borrow().raw() as u64, name.borrow().raw() as u64]).unwrap() as O;
+            // SAFETY: the query's owned `Option`.
+            let value: Obj<Opt<Any>> = unsafe { Obj::from_raw(value).cast() };
+            let value = value.borrow().get().expect("an assignment");
+            match kind {
+                0 => assert_eq!(to_expr(&mut rt.host, value).unwrap(), prop),
+                1 => assert!(lean_rt::name::name_eq(value.field(1), mvar_name(&mut rt.host, ids[2]).borrow().erase())),
+                _ => assert_eq!(super::super::handles::to_level(&mut rt.host, value).unwrap(), crate::level::Level(0)),
             }
-            dec(value); dec(out);
         }
-        dec(base);
+        drop(base);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
