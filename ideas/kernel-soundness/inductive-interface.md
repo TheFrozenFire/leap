@@ -43,20 +43,64 @@ inductive FieldExit (H : Type) (p : Nat) (r : List DiscoverAuxEntry) where
   | recursive (target : Member p r) (indices : List (BlockRaw H))
 ```
 
-`TreeAt index cells e tree` is the structural cell derivation of `Terms/Arena.RawTermDenotes` on these constructors. A bound index or projection field is read at its natural value. A free node reads as the same local ID. For a dependent field the input to the walk is the tree **opened at the preceding field locals**. This makes its free-variable test a test of binding identity even when several locals share an annotation.
+For the following definitions fix `index : H → Nat`, `C : Cells H`, and `rows : H → Option (RowView H)`. Write `N e := C.node (index e)`. An implicit tree variable has type `BlockRaw H`, and an implicit handle has type H. The indices of `TreeAt` are the physical handle and its open tree. The same constructor name on the two sides refers to the corresponding `NodeView` and `BlockRaw` constructors.
 
-Use the following argument order. The pure copy of `Positive.PosWalk` reads projected nodes and levels in `cells` and resolves definition bodies in `rows`. Its reflexive constructor records `TreeAt` at the common endpoint. Its exposure constructor records both endpoint trees, a single `ExposeStep` and the walk from the contractum. Its peel constructor records the original Π node, its two child trees, the capture-avoiding substitution of the fresh free ID into the body, the two checks on the original domain and the `Unannotates` relation to the domain placed in `args`. Use the successful gadget checks to interpret that last relation. A walk alone does not classify the endpoint.
+```lean
+inductive TreeAt : H → BlockRaw H → Prop where
+  | bound : N e = some (.bound i) → TreeAt e (.bound i)
+  | free : N e = some (.free x) → TreeAt e (.free x)
+  | sort : N e = some (.sort l) → TreeAt e (.sort l)
+  | const : N e = some (.const n us) → TreeAt e (.const n us)
+  | app : N e = some (.app f x) → TreeAt f F → TreeAt x X → TreeAt e (.app F X)
+  | pi : N e = some (.pi a b) → TreeAt a A → TreeAt b B → TreeAt e (.pi A B)
+  | lam : N e = some (.lam a b) → TreeAt a A → TreeAt b B → TreeAt e (.lam A B)
+  | letE : N e = some (.letE a v b) → TreeAt a A → TreeAt v V → TreeAt b B →
+      TreeAt e (.letE A V B)
+  | proj : N e = some (.proj n i x) → TreeAt x X → TreeAt e (.proj n i X)
+  | natLit : N e = some (.natLit n) → TreeAt e (.natLit n)
+  | strLit : N e = some (.strLit s) → TreeAt e (.strLit s)
 
-```text
-FieldWalk index (cells : Cells H) (rows : H → Option (RowView H))
-    (Avoid Indep : BlockRaw H → Prop)
-    (start : H) (raw : BlockRaw H) (args : List (OpenBinder H))
-    (stop : H) (tail : BlockRaw H) : Prop
+def apps (f : BlockRaw H) (xs : List (BlockRaw H)) := xs.foldl .app f
+
+def spine : BlockRaw H → BlockRaw H × List (BlockRaw H)
+  | .app f x => let (h, xs) := spine f; (h, xs ++ [x])
+  | x => (x, [])
+
+def ExposeStep (x y : BlockRaw H) : Prop :=
+  (∃ A b v rest, spine x = (.lam A b, v :: rest) ∧ y = apps (substOne b v 0) rest) ∨
+  (∃ A v b rest, spine x = (.letE A v b, rest) ∧ y = apps (substOne b v 0) rest) ∨
+  (∃ n us rest d v hints V V', spine x = (.const n us, rest) ∧ rows n = some d ∧
+    d.kind = .definition v hints ∧ d.unsafeFlag = false ∧ d.partialFlag = false ∧
+    us.length = d.params.length ∧ TreeAt v V ∧ DeltaCopy C d.params us V V' ∧ y = apps V' rest)
+
+def gadgetArg (unary binary : H → Bool) : BlockRaw H → Option (BlockRaw H)
+  | .app (.const n _) a => if unary n then some a else none
+  | .app (.app (.const n _) a) _ => if binary n then some a else none
+  | _ => none
+
+inductive Unannotates (u b : H → Bool) : BlockRaw H → BlockRaw H → Prop where
+  | done : gadgetArg u b x = none → Unannotates u b x x
+  | strip : gadgetArg u b x = some y → Unannotates u b y z → Unannotates u b x z
+
+inductive FieldWalk (Avoid Indep : BlockRaw H → Prop) (u b : H → Bool) :
+    H → BlockRaw H → List (OpenBinder H) → H → BlockRaw H → Prop where
+  | done : TreeAt e x → FieldWalk Avoid Indep u b e x [] e x
+  | expose : ¬ (Avoid x ∧ Indep x) → TreeAt e x → TreeAt e' y → ExposeStep x y →
+      FieldWalk Avoid Indep u b e' y qs k z → FieldWalk Avoid Indep u b e x qs k z
+  | peel : ¬ (Avoid (.pi A B) ∧ Indep (.pi A B)) → N e = some (.pi a body) →
+      TreeAt a A → TreeAt body B → Avoid A → Indep A → Unannotates u b A A' →
+      TreeAt e' (substOne B (.free i) 0) →
+      FieldWalk Avoid Indep u b e' (substOne B (.free i) 0) qs k z →
+      FieldWalk Avoid Indep u b e (.pi A B) ((i,A') :: qs) k z
 ```
+
+All displayed relations carry the fixed arguments they use. `DeltaCopy` is the pointwise `RawLvlMap` of Instantiate.lean:189ff under the views, with the level relation `∃ vals, List.Forall₂ (LvlEval C.level) us vals ∧ LevelMapped C.level ps us vals l l'` at each pair of corresponding level handles. `LvlEval`, `LevelSubst` and `LevelInst` in that definition retain the parameter handles and operate on the views at `index l`. For an exact raw-level version of the signed source presentation further intersect this relation with the structural delta-copy equation in “Statement amendments”. `u` recognizes the two resolved slots for outParam and semiOutParam and `b` those for optParam and autoParam. Retain a slot only when its occupied safe total definition has one universe parameter p and its value is λ (Sort p), bound 0 for a unary gadget or λ (Sort p), λ A, bound 1 for a binary gadget. The domain A is unrestricted. A missing or rejected slot contributes nothing. Invert the return of `unannotated` to supply the negative guard of `done` at the final tree. The weaker reflexive constructor of the layered `Unannotates` alone cannot supply it.
+
+Use the checker’s fresh local at each peel. The list consisting of the parameter IDs, preceding field IDs and peeled argument IDs has no repeats, and each argument annotation refers only to the surrounding context and previous IDs. Carry these conditions on the chosen walk and quotient the closed output by renaming of its fresh IDs. The input field is already opened at the preceding field locals.
 
 For `.ordinary`, require `Avoid tail ∧ Indep tail`. The presentation is `bindRaw false args tail`. For `.recursive target indices`, require that the spine of `tail` is the constant at the expanded member `target`, at the shared level handles, applied to the parameter locals followed by exactly `indices`. Require the member's index arity, avoidance of the active family slots for each index, and independence from earlier recursive fields. Store the exit alongside this walk even when Rust returns `None` and drops its local list. Those locals still have witnesses in the returned loop derivation.
 
-Use the finite `PosWalk` relation from `Layered/Check/Positive.lean` over the cell and row views. A step at the head contracts a lambda applied to an argument, a let, or a safe predecessor definition with its supplied universe vector. A binder step opens a written Π with a fresh local and records the original domain, its unannotation and the opened body. Project the free locals of a field to positions in the public telescope. An independence test excludes the **earlier recursive positions**; it allows earlier ordinary positions and the field's own opened argument locals in its terminal indices.
+The physical witnesses are the occupied handles of `PosWalk` (Positive.lean:64–84), strengthened by inverting the loop guards, the gadget loop’s stopping test and the fresh-local equation. Set `Avoid` to absence of the expanded family slots in the occurrence test, including projection owners and resolved literal supports. Set `Indep` to absence of the free IDs of earlier recursive fields. Both tests inspect the entire tree.
 
 On an ordinary exit, retain the clean terminal tree and every domain already peeled. Closing the accumulated argument locals recreates a Π telescope over that tree. Use the definition equality from each exposure in reverse order, under the binders traversed. This gives the conversion between the written field domain and a presentation independent of all earlier recursive fields. On a recursive exit the remaining tree has exactly the active head, the shared universe parameters in order, the shared parameter locals in order, and the prescribed number of target indices. Every target index is active-free and independent of earlier recursive fields. The proof of the typed exchange must apply the stable partition to the *clean presentation*, then transport its relationship with the original field by these conversions. A cleanliness test on the last expression visited does not prove that the original expression was syntactically clean.
 
@@ -64,13 +108,34 @@ On an ordinary exit, retain the clean terminal tree and every domain already pee
 
 Use the following two graphs for the syntax shared by the refinement and theory. `P : List (OpenBinder H)` is the outer parameter telescope opened by `Nested::new`. At earlier positions its domains may mention the preceding parameter locals. `apps` folds to the left. `openPis` consumes one literal Π per supplied argument, substituting it capture-avoidantly in the remaining body at each step. An empty argument list returns the input tree.
 
-```text
-SpecializeMember P psC us ds stored specialized :=
-  ∃ levelCopy body,
-    CopyContainerLevels psC us stored levelCopy ∧
-    openPis levelCopy ds = some body ∧
-    specialized = bindRaw false P body
+For the scope operations below, `mapVars onBound onFree depth e` replaces each bound index i by `onBound depth i` and each free ID j by `onFree depth j`. Rebuild app, lam, pi, let and proj on their transformed children, incrementing depth by one only in a binder body. Sort, constant and literal nodes copy through. This traversal includes binder domains and a let’s value. The arithmetic on bound indices is natural-number arithmetic. `abstractOne` is used on trees opened at all enclosing binders, so the input has no unbound de Bruijn indices at its root.
+
+```lean
+def shift (v : BlockRaw H) (n : Nat) :=
+  mapVars (fun d i => .bound (if i < d then i else i + n)) (fun _ x => .free x) 0 v
+
+def substOne (body v : BlockRaw H) (depth : Nat) :=
+  mapVars (fun d i => if i < d then .bound i else if i = d then shift v d else .bound (i-1))
+    (fun _ x => .free x) depth body
+
+def abstractOne [DecidableEq H] (x : H) (body : BlockRaw H) :=
+  mapVars (fun _ i => .bound i) (fun d j => if j = x then .bound d else .free j) 0 body
+
+def bindRaw [DecidableEq H] (lambda : Bool) (xs : List (OpenBinder H)) (body : BlockRaw H) :=
+  xs.foldr (fun (x,A) e => (if lambda then BlockRaw.lam else BlockRaw.pi) A (abstractOne x e)) body
+
+def openPis : BlockRaw H → List (BlockRaw H) → Option (BlockRaw H)
+  | t, [] => some t
+  | .pi _ body, v :: vs => openPis (substOne body v 0) vs
+  | _, _ :: _ => none
+
+def SpecializeMember [DecidableEq H] (P : List (OpenBinder H)) (psC us : List H)
+    (ds : List (BlockRaw H)) (stored specialized : BlockRaw H) : Prop :=
+  ∃ levelCopy body, CopyContainerLevels psC us stored levelCopy ∧
+    openPis levelCopy ds = some body ∧ specialized = bindRaw false P body
 ```
+
+`CopyContainerLevels` traverses `BlockRaw` like `RawLvlMap`, comparing every output universe tree with the chosen copy function at that position after decoding through the level and name cells. The nested-copy choice and the two expression-level shortcuts of the current implementation are given in “Statement amendments”. This operation specializes the two container types in discovery. Ordinary δ exposure has its separate `DeltaCopy` relation.
 
 Here `stored` is the stored type of the member or of its constructor at the predecessor placement. Read it with that row's cells. `ds` are the registry key's parameter trees opened at the free IDs of `P`; their order is the container's parameter order. Substitute levels **before** introducing `ds`, which already use the outer block's universes. `CopyContainerLevels` is the graph of the chosen nested-copy operation and carries its substitution law in `Metalean.Level`. Use the formula once for the former and once for each constructor with its own stored type and universe parameter list. A successful `check_formers_and_domains` returns the typed type and the index telescope in the predecessor for **every** expanded former, including these auxiliary formers. Its specialized constructor body is the input to replacement. The old constructor's written field ordinal is preserved: consume the literal container parameter prefix, follow the remaining literal field Πs, and identify the final family-application spine. Universe and parameter substitution preserve those Π constructors and the constant at the head of the result. Replacement recurses into each Π domain and body while preserving each outer Π. This gives the written field bijection on each auxiliary member; the predecessor decoration separately gives its positional bijection.
 
@@ -94,7 +159,21 @@ For constructor and recursor generation retain the terms of the successful const
 
 For a primary member at level zero with one constructor and no indices, retain the following specialization of the expanded constructor evidence. For each written field g, let S contain the earlier field locals occurring in its opened domain and close S under the written annotations and let values of its members. Keep the parameters and the members of S in original order. In that context supply the chosen reading of the written domain at its inferred sort, its exposure conversion, the telescope typing of any peeled arguments, and the typed terminal ordinary or recursive presentation. Supply the same items for each member of S at its own earlier prefix in S. Weakening these items into the full context gives the chosen representatives used to build the block, up to renaming and the stated typed context conversions. Choose each field representative once in its least such prefix and reuse its weakening wherever its prefix is contained in another. This consistency is needed because `mentions` is a test of the chosen syntax. In a nested block relate the support used for an expanded primary field to that of its *public written* source. A replacement hit adds the shared parameters and retains the trailing arguments, and each argument in a registry template is taken from the original occurrence. No extra earlier constructor field is introduced by this operation.
 
-For a constructor placement o and written field f, `RawUses o f` means that the raw body of the Π for f mentions its immediately bound variable. Compute it from the stored constructor row at o, after its literal parameter prefix. Keep the per-constructor predicate and its written-to-positional permutation when transporting private projection evidence to another environment. The private form of `PropProjMotiveOKForHead` in the session coupling takes a certificate for every earlier ordinary field in this set when asked to type a field's canonical motive. In a target of an `EnvMap`, map the typed support telescope and its entries, then instantiate the mapped judgments with the target's given projections. This proves stability without reflecting target judgments. The raw-use data also accompanies earlier projections in checked and unchecked engine readings as described in the refinement. Selection of the originating constructor and reuse across a prefix follow from the former's ordered constructor placements, the old coordinate map and `coordInj`. These data are private to the coupling.
+For a qualifying constructor placement o, use the session interface’s `RawUses o f ↔ SrcFieldMentioned W f`. Here W is the chosen **written** telescope. In the sub-telescope on the support of g, including recursive members, retain the conversion between its written domain and the positional domain at the corresponding field variables. Use the distinct typing over the ordinary support after collapse to prove `PropProjMotiveOKStable`. At each target of an environment map, first map the positional typings and then substitute the target projections. The signed `TelescopeProjOK` supplies exactly the earlier raw uses to the query-boundary projection companion.
+
+Fix the indices of `SupportEv` as follows. Number fields by written position. Define `direct g j` by occurrence of the free ID of field j in the domain of g opened at the public constructor locals, before removing annotations. Include the value at a let-local if the opened scope has one. Define `S g` as the transitive closure of these edges starting at g, excluding g itself. Every edge goes to a smaller position. For `g : Fin nf` the elements of `S g` form an increasing list L of `Fin g.val`. For `a ≤ L.length` use the thinning `thin a : Fin (np+a) → Fin (np+g.val)` which fixes parameters and sends np+i to np+L[i].val. On the telescope entries use its prefix restriction at that element. Carry one telescope on the selected positions in each of the public and expanded family-axiom worlds, built from the same chosen representatives at their own support. Renaming each entry by the prefix thinning equals the designated full entry. For the domain of g the corresponding equation uses `thin L.length`. For a recursive exit extend that thinning by the identity on the subsequent argument variables before comparing domains and indices. For h in `S g`, `S h ⊆ S g` by transitivity, so its independent choice weakens to the prefix before h in L. Run S2 and the written-to-positional comparison on these two telescopes, retaining the conversion in the written prefix for the session constructor row.
+
+For elimination set `k := p + registry.length`, `C := constructors.flatten` of the expanded group in family-major order, `retIndices c` to the opened index suffix of its return spine, and `fieldId c g` to its g-th written field local. The syntactic fixed-field predicate and the elimination evidence are
+
+```lean
+def Fixed c g := BlockRaw.free (fieldId c g) ∈ retIndices c
+def EliminationEv := onlyProp = false →
+  (1 < k → Level.one ≤ fe.level) ∧
+  (k = 1 → Level.one ≤ fe.level ∨ C = [] ∨
+    ∃ c, C = [c] ∧ ∀ g, Fixed c g ∨ fieldLevel c g = .zero)
+```
+
+The check in `has_unfixed_data_field` searches the entire argument spine for the exact opened field handle. The parameter prefix contains only distinct parameter locals, so a match there with a field local is impossible. Success of `is_prop` on its unannotated annotation identifies its field level at the generic universe assignment.
 
 For each installed row at a reserved spelling record the successful validator's shape result. For a former this gives its safety and nonpartiality, universe arity, parameter and index counts, the singleton mutual list and the ordered constructor names. For a constructor it gives its parent spelling, safety, universe arity, parameter and field counts. The validator also compares the row type tree with the tree built by `expected_type` under that row's own universe parameters. The shared parameter placeholder for a one-universe signature is its own parameter handle. Transport the compared trees through the term-store frame; identify reserved unquoted component spellings using the name-table invariant. Use the complete list of checked rows when the new head supplies Nat, Bool or Eq. The absence of auxiliary motives follows from discovery on those canonical constructor trees. These are inputs from `validate` and the package checks to the theory's proof of `Reserved`.
 
@@ -150,7 +229,7 @@ For restricted type uniqueness, Π-injectivity and injectivity at a predecessor 
 
 ## Statement amendments
 
-**Discovery.** Raw equality on submitted specializations retains the order of operands in universe trees. A generated specialization is the output of level instantiation on a predecessor constructor followed by term parameter substitution. The signed `rawUnivSubst` and the kernel's `instantiate_levels` disagree about rebuilding maxima. For `PC.{w} α` and a container `D.{u,v} α` with field `PC.{max u v} α`, specialization at `u = v = 0` yields distinct raw trees `max 0 0` and `0`. That difference can change reuse of an already allocated auxiliary. The level-instantiation operation in the discovery interface requires a statement decision. The separate public-name issue in `DiscoverExprStep` concerns the three occurrence guards: the worklist scans public constructor bodies and their public specializations, and an ordinary submitted name such as `_aux_0` may denote a predecessor declaration.
+**Discovery.** Raw equality on submitted specializations retains the order of operands in universe trees. A generated specialization is the output of level instantiation on a predecessor constructor followed by term parameter substitution. The signed `rawUnivSubst` and the kernel's `instantiate_levels` disagree about rebuilding maxima. For `PC.{w} α` and a container `D.{u,v} α` with field `PC.{max u v} α`, specialization at `u = v = 0` yields distinct raw trees `max 0 0` and `0`. That difference can change reuse of an already allocated auxiliary. The level-instantiation operation in the discovery interface requires a statement decision. The separate public-name issue in `DiscoverExprStep` concerns the three occurrence guards: the worklist scans public constructor bodies and their public specializations, and an ordinary submitted name such as `_aux_0` may denote a predecessor declaration. Rust checks the reserved `_nested` root in `reject_block_nested_names` and creates each fresh private family slot under that root in `Nested::auxiliary_name` (inductive.rs:786–803,2630–2642).
 
 Three accepted specialization cases distinguish the choice of reconstruction. A copied `max 1 2` beside a submitted `2`, a copied constant with level vector `[max 0 0, u]` at `u := 0` beside the submitted `[max 0 0, 0]`, and a copied `max u u` under same-name substitution beside a submitted `u` each produce three auxiliaries in Leap and two in stock 4.35.0 using fresh stock parameter objects. A raw `max 0 0` on a constant with no parameter survives in both kernels. Leap checks the polymorphism of the expression and skips whole-expression identity substitutions. Stock preserves parameter-free level subtrees and otherwise uses its update and smart constructors. Its unchanged-child test uses object identity. A tree-only stock-targeted specification must state its choice on a structurally equal replacement parameter with distinct possible object identities. The choice applies to the two copies of prior family and constructor types. The submitted key and the final lookup still compare raw trees structurally.
 
