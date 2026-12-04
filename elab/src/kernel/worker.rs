@@ -2278,36 +2278,78 @@ impl ModuleTransaction {
     }
 }
 
-/// A fresh kernel's replay of the dependencies' bootstrap sections, written to `path` as their kernel image.
-/// When `base` names a valid prefix bootstrap image covering `sections[..prefix_len]`, replay starts from that mapped
-/// image and only imports the remaining suffix; section bytes are read in parallel batches with `pread` so cold disk
-/// I/O overlaps with replay without `MADV_RANDOM` fault storms.
+/// Encoded section bytes replayed between checkpoints, rounded up to a module boundary.
+const BOOTSTRAP_REPLAY_BYTES: u64 = 320 << 20;
+
+/// Replay the dependency sections in their canonical order and write their kernel image.
 fn write_bootstrap_image(
     path: &std::path::Path,
     sections: &[(NativeModule, SectionAt)],
     base: Option<(&std::path::Path, usize)>,
 ) -> Result<(), String> {
-    let (mut fresh, start) = match base {
-        Some((base_path, prefix_len)) if prefix_len > 0 && prefix_len < sections.len() => {
-            let prefix_order: Vec<(u32, crate::artifact::Hash)> =
-                sections[..prefix_len].iter().map(|(m, at)| (m.index, at.hash)).collect();
-            // Extending a prefix image streams its sections sequentially into the new image, so map it with
-            // `Advice::Sequential` rather than `Advice::Random` (which would turn copying a 700 MiB base into
-            // ~180k synchronous 4 KiB page faults).
-            match load_bootstrap_image_with(base_path, &prefix_order, memmap2::Advice::Sequential) {
-                Ok(input) => (Kernel { input, to: super::ToKernel::new() }, prefix_len),
-                Err(_) => (Kernel::empty(std::num::NonZeroUsize::MIN), 0),
-            }
-        }
-        _ => (Kernel::empty(std::num::NonZeroUsize::MIN), 0),
+    write_bootstrap_image_bounded(path, sections, base, BOOTSTRAP_REPLAY_BYTES)
+}
+
+fn write_bootstrap_image_bounded(
+    path: &std::path::Path,
+    sections: &[(NativeModule, SectionAt)],
+    base: Option<(&std::path::Path, usize)>,
+    replay_bytes: u64,
+) -> Result<(), String> {
+    let order: Vec<_> = sections.iter().map(|(module, at)| (module.index, at.hash)).collect();
+    // The encoder streams the mapped prefix into the next image.
+    let load = |path: &std::path::Path, order: &[(u32, crate::artifact::Hash)]| {
+        load_bootstrap_image_with(path, order, memmap2::Advice::Sequential)
+            .map(|input| Kernel { input, to: super::ToKernel::new() })
     };
-    for (m, _) in &sections[start..] {
-        fresh.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+    let (mut kernel, mut start) = base.filter(|&(_, len)| 0 < len && len < sections.len())
+        .and_then(|(path, len)| load(path, &order[..len]).ok().map(|kernel| (kernel, len)))
+        .unwrap_or_else(|| (Kernel::empty(std::num::NonZeroUsize::MIN), 0));
+    let save = |kernel: &Kernel, path: &std::path::Path, end| {
+        leap_kernel::snapshot::write_bootstrap(&kernel.input, path, &order[..end], crate::artifact::toolchain())
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let mut remaining = sections[start..].iter().map(|(_, at)| at.len).sum::<u64>();
+    let mut prefix = path.to_path_buf();
+    prefix.as_mut_os_string().push(format!(".replay-{}", std::process::id()));
+    loop {
+        for (module, _) in &sections[start..] {
+            kernel.input.name_native_module(module.index, &module.name).map_err(|e| e.to_string())?;
+        }
+        if remaining <= replay_bytes {
+            replay_bootstrap_sections(&mut kernel, &sections[start..])?;
+            return save(&kernel, path, sections.len());
+        }
+        // Fill the later batches so the first checkpoint copies the shortest prefix that fits the budget.
+        let first = (remaining - 1) % replay_bytes + 1;
+        let mut bytes = 0;
+        let end = (start..sections.len()).find_map(|k| {
+            bytes += sections[k].1.len;
+            (bytes >= first).then_some(k + 1)
+        }).expect("a replay batch has enough bytes");
+        replay_bootstrap_sections(&mut kernel, &sections[start..end])?;
+        if end == sections.len() {
+            return save(&kernel, path, end);
+        }
+        save(&kernel, &prefix, end)?;
+        drop(kernel);
+        collect_pages();
+        let mapped = load(&prefix, &order[..end]);
+        std::fs::remove_file(&prefix).map_err(|e| format!("{}: {e}", prefix.display()))?;
+        kernel = mapped?;
+        start = end;
+        remaining -= bytes;
+        if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+            eprintln!("  kernel.image: checkpointed {end}/{} modules", sections.len());
+        }
     }
-    let tail = &sections[start..];
+}
+
+/// Read section bytes in parallel batches with `pread` so cold disk I/O overlaps with replay.
+fn replay_bootstrap_sections(kernel: &mut Kernel, tail: &[(NativeModule, SectionAt)]) -> Result<(), String> {
     if tail.len() < 16 {
         for (m, at) in tail {
-            import_section(&mut fresh, m, at)?;
+            import_section(kernel, m, at)?;
         }
     } else {
         const BATCH: usize = 64;
@@ -2336,7 +2378,7 @@ fn write_bootstrap_image(
                         break;
                     }
                 };
-                if let Err(e) = import_section_bytes(&mut fresh, m, &bytes, at.hash) {
+                if let Err(e) = import_section_bytes(kernel, m, &bytes, at.hash) {
                     result = Err(e);
                     break;
                 }
@@ -2345,8 +2387,7 @@ fn write_bootstrap_image(
             result
         })?;
     }
-    let order: Vec<(u32, crate::artifact::Hash)> = sections.iter().map(|(m, at)| (m.index, at.hash)).collect();
-    leap_kernel::snapshot::write_bootstrap(&fresh.input, path, &order, crate::artifact::toolchain()).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(())
 }
 
 /// The dependencies' kernel image at `path`, mapped.
@@ -3390,18 +3431,24 @@ mod tests {
         let img_full = dir.join("full.image");
         write_bootstrap_image(&img_full, &all_sections, Some((&img_prefix, 1))).unwrap();
 
-        // Load the extended image and verify both A and b are declared.
+        // Replay with a checkpoint after every module, including the prefix holding A that b references.
+        let img_bounded = dir.join("bounded.image");
+        write_bootstrap_image_bounded(&img_bounded, &all_sections, None, 1).unwrap();
+
+        // Both images resolve declarations from the prefix and the later replay.
         let order: Vec<(u32, crate::artifact::Hash)> = all_sections.iter().map(|(m, a)| (m.index, a.hash)).collect();
-        let mut verify = Vec::new();
-        for request in [Request::LoadBootstrapImage(img_full.clone(), order.clone()),
-            Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
-            send(&mut verify, &request).unwrap();
+        for image in [img_full, img_bounded] {
+            let mut verify = Vec::new();
+            for request in [Request::LoadBootstrapImage(image, order.clone()),
+                Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
+                send(&mut verify, &request).unwrap();
+            }
+            let outv = run(verify);
+            let mut outv = outv.as_slice();
+            assert!(receive::<Response>(&mut outv).unwrap().result.unwrap().is_empty());
+            assert_eq!(receive::<Response>(&mut outv).unwrap().result.unwrap(), vec![1]);
+            assert_eq!(receive::<Response>(&mut outv).unwrap().result.unwrap(), vec![1]);
         }
-        let outv = run(verify);
-        let mut outv = outv.as_slice();
-        assert!(receive::<Response>(&mut outv).unwrap().result.unwrap().is_empty());
-        assert_eq!(receive::<Response>(&mut outv).unwrap().result.unwrap(), vec![1]);
-        assert_eq!(receive::<Response>(&mut outv).unwrap().result.unwrap(), vec![1]);
 
         // Also verify clean fallback when the base image path is missing.
         let img_fallback = dir.join("fallback.image");
