@@ -409,15 +409,42 @@ def stock_milestone(result):
     return {'peakCgroup': median('peakCgroup'), 'peakPss': median('peakPss'), 'wallSeconds': median('wallSeconds'), 'runs': len(runs)}
 
 
-def milestone(d):
-    """A memory milestone run (bench/memory-milestone/run.sh leap's result.json in D: a nightly's memory-milestone shard,
-    or an earlier baseline run under memory-milestone/runs), with stock's for its Mathlib pin."""
+def milestone(d, run):
+    """A memory milestone run RUN (bench/memory-milestone/run.sh leap's result.json in D), with stock's for its Mathlib pin.
+    Its method: the milestone's own (run.sh; the default), or an earlier cold all-Mathlib run of main from a worker's
+    harness (harness), or of main with a diagnostic probe or perf sampling (probe), with a note on what set it apart."""
     r = json.loads(text(d / 'result.json'))
     leap = {k: r[k] for k in ('exit', 'wallSeconds', 'peakCgroup', 'peakPss', 'peakCgroupPrivate', 'peakCgroupShmem',
                               'peakCgroupMapped') if k in r}
-    return {'source': 'milestone', 'run': d.parent.name if d.name == 'memory-milestone' else d.name,
-            'time': r.get('time') or iso(d / 'result.json'), 'revision': r['revision'], 'commitTime': commit_time(r['revision']),
-            'mathlib': r['mathlib'], 'leap': leap, 'stock': stock_milestone(r)}
+    main = r.get('main', r['revision'])
+    return {'source': 'milestone', 'run': run, 'time': r.get('time') or iso(d / 'result.json'), 'revision': r['revision'],
+            'main': main, 'commitTime': commit_time(main), 'mathlib': r['mathlib'], 'method': r.get('method', 'milestone'),
+            'note': r.get('note', ''), 'leap': leap, 'stock': stock_milestone(r)}
+
+
+def milestone_runs():
+    """Every cold all-Mathlib measurement of main, read afresh at each publish so that stock's median covers all of its
+    runs: the milestone's runs (memory-milestone/runs, a nightly's memory-milestone shard), and the dependency lane's
+    all-Mathlib part (method deps: its own lanes, with Mathlib's packages and over the toolchain's prebuilt Lean core;
+    total Pss sampled every 250 ms, no cgroup anon; its wall time is the part's, not comparable)."""
+    for d in sorted(MILESTONE.glob('runs/*')):
+        if (d / 'result.json').is_file():
+            yield milestone(d, d.name)
+    for d in sorted((SCRATCH / 'nightly').glob('main-*')):
+        if (d / 'memory-milestone/result.json').is_file():
+            yield milestone(d / 'memory-milestone', d.name)
+    # The dependency lane builds the projects' pinned Mathlib.
+    pin = subprocess.run(['git', '-C', str(SCRATCH / 'projects/CompPoly/.lake/packages/mathlib'), 'rev-parse', 'HEAD'],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    for d in sorted((SCRATCH / 'validate-deps').glob('*')):
+        memory = d / 'mathlib-all/memory.json'
+        if not RUN.match(d.name) or not (d / 'mathlib-all.done').exists() or not memory.is_file():
+            continue
+        revision = text(d / 'revision').strip()
+        yield {'source': 'milestone', 'run': d.name, 'time': iso(memory), 'revision': revision, 'main': revision,
+               'commitTime': commit_time(revision), 'mathlib': pin, 'method': 'deps',
+               'note': 'dependency lane, all of Mathlib with its packages', 'leap': {'exit': 0, 'peakPss': json.loads(text(memory))['peakPss']},
+               'stock': stock_milestone({'mathlib': pin})}
 
 
 def heartbeats(d):
@@ -444,13 +471,8 @@ def finished_runs():
     for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
         if RUN.match(d.name) and (d / 'finished').is_file():
             yield 'mathlib-check', d, mathlib_check
-    for d in sorted(MILESTONE.glob('runs/*')):
-        if (d / 'result.json').is_file():
-            yield 'milestone', d, milestone
-    # A nightly (its directory's name the record's run) with its milestone shard's result and its heartbeat report.
+    # A nightly's heartbeat report.
     for d in sorted((SCRATCH / 'nightly').glob('main-*')):
-        if (d / 'memory-milestone/result.json').is_file():
-            yield 'milestone', d, lambda d: milestone(d / 'memory-milestone')
         if (d / 'heartbeats/summary.json').is_file():
             yield 'heartbeats', d, lambda d: heartbeats(d / 'heartbeats')
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
@@ -533,7 +555,8 @@ def main():
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         data = {s: [r for r in records if r['source'] == s] for s in
                 ('validate', 'deps', 'lean-core', 'mathlib-check', 'tests', 'wall', 'e2e', 'arena', 'leaderboard', 'agents',
-                 'milestone', 'heartbeats')}
+                 'heartbeats')}
+        data['milestone'] = sorted(milestone_runs(), key=lambda r: r['time'])
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         data['spend'] = list(daily_spend())
