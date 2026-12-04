@@ -476,7 +476,7 @@ impl<C: Core> Elab<C> {
             let mut meta = super::Meta::enter(self).ok_or_else(|| Ex::error("simp configuration requires the Lean meta layer"))?;
             let rt = &mut meta.rt;
             let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
-                let stx = super::boundary::lean_syntax(&mut rt.host, stx);
+                let stx = super::syntax::to_lean_owned(&mut rt.host, stx);
                 let goals = super::lean_goals(&mut rt.host, goals);
                 lean_rt::calls::elab_simp_config(rt, spec, stx, goals, kind, recover, lean_rt::typed::Erased)
             });
@@ -1393,7 +1393,7 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let (v, failed) = (r.borrow().field(0).to_owned(), r.borrow().obj_tag() != 0);
     drop(r);
     if failed {
-        return Ok(Err(super::frame::exception(rt, v.borrow().raw())?));
+        return Ok(Err(super::frame::exception(rt, v.borrow())?));
     }
     Ok(Ok(v.into_raw()))
 }

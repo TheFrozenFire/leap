@@ -597,4 +597,12 @@ impl Input {
         self.checks = Store::default();
         self.context_reset = true;
     }
+
+    /// `clear_checking_stores` for a change of partial-axiom mask, which keeps the native verdicts: a mask swaps
+    /// partial definitions, which no check unfolds, for axioms of their types. A job's store of an earlier generation
+    /// gives the job a fresh store with its verdicts (`Store::for_context`).
+    pub(super) fn clear_checking_stores_for_mask(&mut self) {
+        self.checks.reset_keeping_verdicts();
+        self.context_reset = true;
+    }
 }

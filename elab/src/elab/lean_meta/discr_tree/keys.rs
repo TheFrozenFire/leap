@@ -1,7 +1,7 @@
 //! Discrimination-tree key construction after Lean's root-sensitive reduction.
-use super::super::metam::{MetaArgs, With};
+use super::super::metam::{MetaArgs, meta_call};
+use lean_rt::calls;
 use super::*;
-use lean_rt::typed::Fun;
 use lean_rt::view::{Array, IoResult};
 
 type KeyResult = Prod<lean::DiscrKey, Array<lean::Expr>>;
@@ -11,10 +11,7 @@ fn result(key: Obj<lean::DiscrKey>, args: Vec<Ref<'_, lean::Expr>>) -> Obj<IoRes
 }
 
 fn stuck<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<IoResult<KeyResult>>> {
-    let f: Fun<(Obj,), Obj> = rt.typed_fn(rt.host.fns.mk_stuck_exception);
-    Ok(Obj::<IoResult<KeyResult>>::error(
-        rt.call_fn(f, (Obj::scalar(0),))?,
-    ))
+    Ok(Obj::<IoResult<KeyResult>>::error(calls::mk_stuck_exception(rt, Obj::scalar(0))?))
 }
 
 lean_rt::prim! {
@@ -34,20 +31,12 @@ pub(super) fn key_args_in<C: Core>(
     root: bool,
     m: MetaArgs<'_>,
 ) -> R<Obj<IoResult<KeyResult>>> {
-    let Functions {
-        reduce,
-        numeral,
-        matcher,
-        recursor,
-        read_only,
-        ..
-    } = super::fns(rt);
-    let reduced = rt.call_fn(reduce, (e, root as u8).meta(m))?;
+    let reduced = meta_call!(rt, calls::reduce_dt, m, e, root)?;
     let Some(e) = reduced.borrow().ok() else {
         return Ok(reduced.rethrow());
     };
     if !root {
-        let literal = rt.call_fn(numeral, (e.to_owned(),))?;
+        let literal = calls::discr_to_nat_lit(rt, e.to_owned())?;
         if let Some(lit) = literal.borrow().get() {
             return Ok(result(Obj::<lean::DiscrKey>::lit(lit.to_owned()), Vec::new()));
         }
@@ -66,13 +55,10 @@ pub(super) fn key_args_in<C: Core>(
                 && (super::super::handles::expr_flags(rt, e.erase())? >> 41) & 1 != 0
             {
                 let env = m.core_state.get(rt).env().to_owned();
-                // `getReducibilityStatusCore (env) (declName)` takes both owned.
-                let reducible: Fun<(Obj<lean_rt::obj::Any>, Obj<lean::Name>), u8> =
-                    rt.typed_fn(rt.host.fns.unfold_queries[0]);
-                if rt.call_fn(reducible, (env.clone(), name.to_owned()))? == 0 {
+                if calls::get_reducibility_status_core(rt, env.clone(), name.to_owned())? == 0 {
                     return stuck(rt);
                 }
-                let info = rt.call_fn(matcher, (env.clone(), e))?;
+                let info = calls::is_matcher_app_core(rt, env.clone(), e)?;
                 if let Some(info) = info.borrow().get() {
                     let start = info
                         .num_params()
@@ -94,7 +80,7 @@ pub(super) fn key_args_in<C: Core>(
                         }
                     }
                 } else {
-                    if rt.call_fn(recursor, (env.clone(), name.to_owned()))? != 0 {
+                    if calls::is_rec_core(rt, env.clone(), name.to_owned())? {
                         return stuck(rt);
                     }
                 }
@@ -110,12 +96,12 @@ pub(super) fn key_args_in<C: Core>(
                 return Ok(result(Obj::star(), Vec::new()));
             }
             let mvar_id = v.mvar_id(rt)?.to_owned();
-            let answer = rt.call_fn(read_only, (mvar_id,).meta(m))?;
+            let answer = meta_call!(rt, calls::is_read_only_or_synthetic_opaque, m, mvar_id)?;
             let Some(value) = answer.borrow().ok() else {
                 return Ok(answer.rethrow());
             };
             return Ok(result(
-                if value.get() {
+                if value.obj_tag() != 0 {
                     Obj::<lean::DiscrKey>::other()
                 } else {
                     Obj::star()
