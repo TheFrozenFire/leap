@@ -364,4 +364,47 @@ theorem exprDenotes_peel {L : LogicalWorld} {n : Nat} (Γ : Metalean.Ctx L.ζ L.
 #print axioms InstPis.literal
 #print axioms exprDenotes_peel
 
+theorem ctxEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
+    ∀ {n : Nat} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → CtxEquiv E Γ₂ Γ₁
+  | _, _, _, .nil => .nil
+  | _, _, _, .snoc h hA => .snoc (ctxEquiv_symm h) (typeEq_ctxEquiv_toRight h hA.symm)
+
+theorem ctxEquiv_trans {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
+    ∀ {n : Nat} {Γ₁ Γ₂ Γ₃ : Metalean.Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → CtxEquiv E Γ₂ Γ₃ → CtxEquiv E Γ₁ Γ₃
+  | _, _, _, _, .nil, .nil => .nil
+  | _, _, _, _, .snoc h₁ hA, .snoc h₂ hB => .snoc (ctxEquiv_trans h₁ h₂) (hA.trans (typeEq_ctxEquiv_toLeft h₁ hB))
+
+/-- **A family's type past its parameters.** When a family's closed type, a literal Π chain over `k`
+binders, is convertible to `P.pi B`, its `k`-th tail reads over any telescope `Γ` entrywise convertible to `P`
+as an expression convertible to `B`. -/
+theorem family_tail_read {L : LogicalWorld} {k m : Nat} (hm : 0 + k = m) {ty : U32} {R : RawTerm}
+    {ty' : Expr L.ζ L.ps.length 0} {P Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {B : Expr L.ζ L.ps.length m}
+    (hR : RawTermDenotes L.nodes ty R)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
+    (hlit : ∀ j < k, ∃ a b, rawPiPeel R j = some (.pi a b))
+    (hEq : L.E[.nil] ⊢ ty' ≡ P.pi B typ) (hΓP : CtxEquiv L.E Γ P) :
+    ∃ (c' : U32) (R' : RawTerm) (T : Expr L.ζ L.ps.length m),
+      rawPiPeel R k = some R' ∧ RawTermDenotes L.nodes c' R' ∧
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) (fun _ => none) c' T ∧
+      ExprProjTeleOK L.E L.B L.nodes c' T ∧ (L.E[Γ] ⊢ T ≡ B typ) := by
+  subst hm
+  obtain ⟨Δ, c', R', t', hR', hc', hd', hpt', heq⟩ := exprDenotes_peel .nil ty R ty' hR hd hpt k hlit
+  rw [Tele.nil_append] at hd' heq
+  have heq' : ty' = Δ.pi t' := heq
+  obtain ⟨l, hl⟩ := hEq.left
+  rw [heq'] at hl
+  obtain ⟨hΔok, -⟩ := Ctx.pi_isType_inv (Γ := .nil) Δ .nil hl
+  rw [Tele.nil_append] at hΔok
+  obtain ⟨hΔP, htB⟩ := ctx_pi_inj L.hE hΔok (heq' ▸ hEq)
+  have hΓΔ := ctxEquiv_trans hΓP (ctxEquiv_symm hΔP)
+  obtain ⟨u, hu⟩ := htB.left
+  refine ⟨c', R', t', hR', hc', ?_, hpt', typeEq_ctxEquiv_toLeft hΓΔ htB⟩
+  refine exprDenotes_ctxEquiv_toLeft hd' (by rw [varTele_letSubst, varTele_letSubst])
+    (by rw [varTele_toCtx, varTele_toCtx]; exact hΓΔ) (by rw [varTele_toCtx]; exact hΔok) ⟨.sort u, ?_⟩
+  rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]
+  exact hu
+
+#print axioms family_tail_read
+
 end Layered.Check
