@@ -275,3 +275,10 @@ fn extra_mod_uses_of_a_lemma_lean_code_elaborates_in_decreasing_by() {
         ("CompPoly", include_str!("../fixtures/extra_mod_uses_eval_tactic_use.lean")),
     ]);
 }
+
+/// Mutual well-founded definitions whose `decreasing_by` uses simp lemmas behind `try`, and a `match _h :` one, record
+/// the extra module uses of those lemmas' modules (Strata's `EliminateExceptions`).
+#[test]
+fn extra_mod_uses_of_simp_lemmas_in_mutual_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_mutual_wf.lean"))]);
+}
