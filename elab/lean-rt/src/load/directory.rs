@@ -272,7 +272,7 @@ impl Cache {
 
     pub(super) fn save<H: Host>(
         &self, rt: &Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<FunctionIndex>, Error> {
         let regions = Regions::new(im);
         let mut packed = Vec::new();
         let prefix_fns = prefix.map_or(0, |p| p.fns);
@@ -296,7 +296,7 @@ impl Cache {
                 (p.row_sig_offsets[id], p.name_hashes[id])
             } else {
                 let sig = u32::try_from(packed.len()).expect("packed signatures below 4 GiB");
-                head.pack(&mut packed);
+                head.pack_uncached(&mut packed);
                 (sig, FxBuildHasher.hash_one(NameKey(f.name)))
             };
             let (Some(name), Some(declaration)) = (regions.locate(f.name), regions.locate(head.source())) else {
@@ -311,7 +311,7 @@ impl Cache {
             let tmp = signatures.with_extension(format!("{}.tmp", std::process::id()));
             match std::fs::write(&tmp, &packed).and_then(|()| std::fs::rename(&tmp, &signatures)) {
                 // A pruning process may have removed the directory meanwhile: the next process then links again.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(e) => { let _ = std::fs::remove_file(tmp); return Err(e.into()); }
                 Ok(()) => {}
             }
@@ -350,7 +350,7 @@ impl Cache {
             }
             Ok(()) => {}
         }
-        Ok(())
+        Ok(Some(dir.names))
     }
 }
 

@@ -1003,6 +1003,7 @@ impl Parsers {
             }
             if children[layer] != 0 { live.insert(layer, scope); }
         }
+        self.g.shrink_to_fit();
     }
     /// Completed dependency scopes live in `bases`; intermediate import layers and evaluated constants are
     /// rebuildable scratch, just as when the compiled parser environment is loaded from its cache.
@@ -1011,6 +1012,7 @@ impl Parsers {
         self.layers = Vec::new();
         self.base_layers = FxHashMap::default();
         self.memo = self.memo.fresh();
+        self.g.shrink_to_fit();
     }
     fn base(&mut self, src: &mut Src, export: &Export, prefix: &[String]) -> usize {
         if let Some(&layer) = self.base_layers.get(prefix) { return layer; }
