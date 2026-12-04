@@ -310,7 +310,6 @@ Leap.runHeaderChecks as run_header_checks
 Leap.simpLoopLinterEnabled as simp_loop_linter_enabled
 Leap.initRuntime as init_runtime
 Leap.doElemBuiltinTable as do_elem_builtin_table
-Leap.sourceText as source_text
 Leap.resetFrontendLinters as reset_frontend_linters
 Leap.infoNode as info_node
 Leap.infoContext as info_context
