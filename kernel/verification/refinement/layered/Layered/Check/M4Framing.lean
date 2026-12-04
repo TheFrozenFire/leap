@@ -1977,20 +1977,20 @@ theorem worldAgreesC_view_scoped {inp : parse.Input} {W : World} {g : GenContext
 
 /-- `names` records the exact `parse.views.Input.spelling inp` resolution for every entry of
 `synthetic.SPELLINGS` (`parse/views.rs:806-809`). -/
-def SpellingNames (inp : parse.Input) (names : Array (Option U32) 120#usize) : Prop :=
+def SpellingNames (inp : parse.Input) (names : Array (Option U32) spellingSlotCount) : Prop :=
   ∀ (i : Nat) (text : Str),
     synthetic.SPELLINGS.val[i]? = some text →
     ∃ o, names.val[i]? = some o ∧ parse.views.Input.spelling inp text = Result.ok o
 
-theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32) 120#usize}
+theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32) spellingSlotCount}
     (h₁ : SpellingNames inp n₁) (h₂ : SpellingNames inp n₂) : n₁ = n₂ := by
   apply Std.Array.ext
   apply List.ext_getElem
   · rw [n₁.property, n₂.property]
   · intro i hlt1 hlt2
-    have hSpLen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
+    have hSpLen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
     have hltSp : i < synthetic.SPELLINGS.val.length := by
-      have h1 : n₁.val.length = 120 := n₁.property
+      have h1 : n₁.val.length = spellingSlotCount.val := n₁.property
       omega
     obtain ⟨o₁, ho₁, hsp₁⟩ := h₁ i (synthetic.SPELLINGS.val[i]'hltSp) (List.getElem?_eq_getElem hltSp)
     obtain ⟨o₂, ho₂, hsp₂⟩ := h₂ i (synthetic.SPELLINGS.val[i]'hltSp) (List.getElem?_eq_getElem hltSp)
@@ -1999,7 +1999,7 @@ theorem spellingNames_unique {inp : parse.Input} {n₁ n₂ : Array (Option U32)
     have hg2 : n₂.val[i] = o₂ := Option.some.inj ((List.getElem?_eq_getElem hlt2).symm.trans ho₂)
     rw [hg1, hg2, hoeq]
 
-theorem spellingNames_congr {inp₁ inp₂ : parse.Input} {names : Array (Option U32) 120#usize}
+theorem spellingNames_congr {inp₁ inp₂ : parse.Input} {names : Array (Option U32) spellingSlotCount}
     (hEq : ∀ text, parse.views.Input.spelling inp₂ text = parse.views.Input.spelling inp₁ text)
     (h : SpellingNames inp₁ names) : SpellingNames inp₂ names := by
   intro i text ht
@@ -2008,7 +2008,7 @@ theorem spellingNames_congr {inp₁ inp₂ : parse.Input} {names : Array (Option
 
 /-- `synthetic.Context.new` produces `live = false`, `names = names`, and `known` determined purely
 by `names` (independent of `generation`). -/
-theorem context_new_fields_det {g₁ g₂ : U64} {names : Array (Option U32) 120#usize}
+theorem context_new_fields_det {g₁ g₂ : U64} {names : Array (Option U32) spellingSlotCount}
     {c₁ c₂ : synthetic.Context}
     (h₁ : synthetic.Context.new g₁ names = Result.ok c₁)
     (h₂ : synthetic.Context.new g₂ names = Result.ok c₂) :
@@ -2199,31 +2199,28 @@ theorem synthetic_position_some_framing {text : Str} {idx : Usize}
       · simp at hr
 
 theorem synthetic_position_total_framing (text : Str) :
-    ∃ o, synthetic.position text = Result.ok o ∧ ∀ idx, o = some idx → idx.val < 120 := by
+    ∃ o, synthetic.position text = Result.ok o ∧ ∀ idx, o = some idx → idx.val < spellingSlotCount.val := by
   unfold synthetic.position
   simp only [lift, bind_ok]
   unfold core.slice.Slice.binary_search
   have hStrTot : ∀ a b : Str, ∃ ord, (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp a b = Result.ok ord :=
     fun a b => ⟨StdModel.cmpByteList a.val b.val, rfl⟩
-  have hLen : (Array.to_slice synthetic.SPELLINGS).val.length = 120 := by
+  have hLen : (Array.to_slice synthetic.SPELLINGS).val.length = spellingSlotCount.val := by
     simp [Array.to_slice]
   obtain ⟨r0, hr0, hOk, hErr⟩ := binarySearchAux_total_framing hStrTot
     (Array.to_slice synthetic.SPELLINGS).val text _ 0 _ (Nat.zero_le _) (le_refl _)
   rw [hr0, bind_ok]
-  have hMax : 120 < 2 ^ UScalarTy.Usize.numBits := by
-    have h32 : 32 ≤ UScalarTy.Usize.numBits := by cases System.Platform.numBits_eq <;> simp_all [UScalarTy.numBits]
-    have hpow : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := Nat.pow_le_pow_right (by omega) h32
-    omega
+  have hMax : spellingSlotCount.val < 2 ^ UScalarTy.Usize.numBits := spellingSlotCount.hBounds
   cases r0 with
   | Ok k =>
-    have hlt : k < 120 := hLen ▸ hOk k rfl
+    have hlt : k < spellingSlotCount.val := hLen ▸ hOk k rfl
     have hltB : k < 2 ^ UScalarTy.Usize.numBits := Nat.lt_trans hlt hMax
     refine ⟨some (UScalar.ofNatCore k hltB), ?_, fun _ h => by cases Option.some.inj h; exact hlt⟩
     dsimp only
     rw [dite_eq_left hltB, bind_ok]
     rfl
   | Err k =>
-    have hle : k ≤ 120 := hLen ▸ hErr k rfl
+    have hle : k ≤ spellingSlotCount.val := hLen ▸ hErr k rfl
     have hltB : k < 2 ^ UScalarTy.Usize.numBits := Nat.lt_of_le_of_lt hle hMax
     refine ⟨none, ?_, fun _ h => by cases h⟩
     dsimp only
@@ -2231,7 +2228,7 @@ theorem synthetic_position_total_framing (text : Str) :
     rfl
 
 theorem synthetic_resolve_eq_context_new_call_framing {ev : env.Environment}
-    {gen : U64} {names : Array (Option U32) 120#usize} {k0 : nbe.Known} {text : Str} :
+    {gen : U64} {names : Array (Option U32) spellingSlotCount} {k0 : nbe.Known} {text : Str} :
     synthetic.resolve ev { generation := gen, names := names, known := k0, live := false } text =
     synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text := by
   unfold synthetic.resolve
@@ -2240,7 +2237,7 @@ theorem synthetic_resolve_eq_context_new_call_framing {ev : env.Environment}
   congr 1
 
 theorem knownOK_of_context_new_framing {ev : env.Environment} {gen : U64}
-    {names : Array (Option U32) 120#usize} {c : synthetic.Context}
+    {names : Array (Option U32) spellingSlotCount} {c : synthetic.Context}
     (hc : synthetic.Context.new gen names = Result.ok c) :
     c.live = false ∧ c.generation = gen ∧ c.names = names ∧ KnownOK ev c c.known := by
   unfold synthetic.Context.new at hc
@@ -2281,7 +2278,7 @@ theorem knownOK_of_context_new_framing {ev : env.Environment} {gen : U64}
   · exact ho10
   · exact ho11
 
-theorem synthetic_context_new_total (gen : U64) (names : Array (Option U32) 120#usize) :
+theorem synthetic_context_new_total (gen : U64) (names : Array (Option U32) spellingSlotCount) :
     ∃ c, synthetic.Context.new gen names = Result.ok c := by
   have hCall : ∀ text, ∃ o,
       synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text =
@@ -2330,20 +2327,19 @@ theorem exists_effectiveCtx_of_spelling_total {inp : parse.Input} {ctx₀ : synt
       ∃ o, parse.views.Input.spelling inp text = Result.ok o) :
     ∃ ctx, EffectiveCtx inp ctx ∧ EnvOK inp.t inp.env ctx rows ∧ KnownOK inp.env ctx ctx.known := by
   classical
-  have hLen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
-  let fn : Fin 120 → Option U32 := fun i =>
+  have hLen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
+  let fn : Fin spellingSlotCount.val → Option U32 := fun i =>
     let hlt : i.val < synthetic.SPELLINGS.val.length := hLen.symm ▸ i.isLt
     (hTot i.val (synthetic.SPELLINGS.val[i.val]'hlt) (List.getElem?_eq_getElem hlt)).choose
-  let names : Array (Option U32) 120#usize := Array.make 120#usize (List.ofFn fn) (by rw [List.length_ofFn]; rfl)
+  let names : Array (Option U32) spellingSlotCount := Array.make spellingSlotCount (List.ofFn fn) List.length_ofFn
   have hSp : SpellingNames inp names := by
     intro i text ht
     have hlt : i < synthetic.SPELLINGS.val.length := (List.getElem?_eq_some_iff.mp ht).1
-    have hlt120 : i < 120 := hLen ▸ hlt
+    have hltSlots : i < spellingSlotCount.val := hLen ▸ hlt
     have hteq : synthetic.SPELLINGS.val[i]'hlt = text := Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans ht)
-    refine ⟨fn ⟨i, hlt120⟩, ?_, ?_⟩
+    refine ⟨fn ⟨i, hltSlots⟩, ?_, ?_⟩
     · dsimp only [names]
-      rw [Array.make_val, List.getElem?_ofFn]
-      simp [hlt120]
+      rw [Array.make_val, List.getElem?_ofFn, dif_pos hltSlots]
     · have hspec := (hTot i (synthetic.SPELLINGS.val[i]'hlt) (List.getElem?_eq_getElem hlt)).choose_spec
       simpa [fn, hteq] using hspec
   obtain ⟨c, hc⟩ := synthetic_context_new_total 0#u64 names
@@ -3071,7 +3067,7 @@ theorem input_new_m4_coupled
       exact ⟨rfl, map_default_get_none hmDef, map_default_flat_none hmDef,
         fun n => ⟨none, map_default_get_none hmDef n⟩, BaseLenWF.default hbClo,
         map_default_len_zero hmDef, map_default_get_none hmDef⟩
-    have hcFields : c.generation = 0#u64 ∧ c.names = Array.repeat 120#usize none := by
+    have hcFields : c.generation = 0#u64 ∧ c.names = Array.repeat spellingSlotCount none := by
       unfold synthetic.Context.new at hc
       obtain ⟨_, _, hc⟩ := bind_eq_ok hc
       cases Result.ok_injective hc
@@ -3108,12 +3104,12 @@ theorem input_new_m4_coupled
       | some v => exact ⟨some v, rfl⟩
     have hSync : ContextSynced inp := by
       refine ⟨fun i text ht => ?_, by rw [hctxEq, hcFields.1, hcFields.2]; exact hc⟩
-      have hlt : i < 120 := by
-        have hlen : synthetic.SPELLINGS.val.length = 120 := synthetic.SPELLINGS.property
+      have hlt : i < spellingSlotCount.val := by
+        have hlen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
         cases hsp : synthetic.SPELLINGS.val[i]? with
         | none => rw [hsp] at ht; cases ht
         | some _ => have := (List.getElem?_eq_some_iff.mp hsp).1; omega
-      refine ⟨none, by rw [hctxEq, hcFields.2, Array.repeat_val, List.getElem?_replicate]; simp [hlt], ?_⟩
+      refine ⟨none, by rw [hctxEq, hcFields.2, Array.repeat_val, List.getElem?_replicate_of_lt hlt], ?_⟩
       unfold parse.views.Input.spelling env.Environment.impl.name_map
       simp only [alloc.sync.Arc.deref, bind_ok]
       obtain ⟨oNm, hoNm⟩ := hNameMapTot text

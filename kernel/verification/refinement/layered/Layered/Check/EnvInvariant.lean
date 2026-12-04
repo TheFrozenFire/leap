@@ -79,6 +79,10 @@ structure EnvOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context
   namesWF : InMemoryArenaWF ev.names
   quotKind : ∀ n d q, rows n = some d → d.kind = .Quot q → ∃ x, StdModel.strOfString q = ok x
 
+/-- The number of resolutions stored in a synthetic checking context. -/
+abbrev spellingSlotCount : Usize :=
+  (fun {n : Usize} (_ : Array Str n) => n) synthetic.SPELLINGS
+
 /-- Each known constant's slot with the name it resolves (`nbe::Known::resolved`). -/
 def knownSlots (k : nbe.Known) : List (Option U32 × Str) :=
   [(k.nat, toStr "Nat"), (k.nat_zero, toStr "Nat.zero"), (k.nat_succ, toStr "Nat.succ"),

@@ -304,7 +304,7 @@ private theorem array_repeat_index_usize {α : Type} {n idx : Usize} {x res : α
 /-- Every lookup in `synthetic.Context.new`'s initial all-`none` table returns `none`. -/
 private theorem synthetic_context_new_call_none {s : Str} {res : Option U32}
     (h : synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
-      (Array.repeat 120#usize (none : Option U32)) s = Result.ok res) :
+      (Array.repeat spellingSlotCount (none : Option U32)) s = Result.ok res) :
     res = none := by
   unfold synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call at h
   obtain ⟨o, _, h⟩ := bind_eq_ok h

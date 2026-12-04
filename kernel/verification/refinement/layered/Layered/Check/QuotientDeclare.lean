@@ -282,15 +282,11 @@ theorem position_ok (text : Str) : ∃ r, synthetic.position text = ok r := by
   obtain ⟨r, hr, h1, h2⟩ := bsa_ok (Shared0A.Insts.CoreCmpOrd.cmp Str.Insts.CoreCmpOrd) (fun a b => ⟨_, rfl⟩)
     (Array.to_slice synthetic.SPELLINGS).val text ((Array.to_slice synthetic.SPELLINGS).val.length + 1) 0
     (Array.to_slice synthetic.SPELLINGS).val.length (Nat.zero_le _)
-  have hlen : (Array.to_slice synthetic.SPELLINGS).val.length = 120 := by
-    simp [Array.val_to_slice, synthetic.SPELLINGS, Array.make]
+  have hlen : (Array.to_slice synthetic.SPELLINGS).val.length = spellingSlotCount.val := by
+    simpa only [Array.val_to_slice] using synthetic.SPELLINGS.property
   simp only [hr, bind_ok]
-  have hb : ∀ i, i ≤ 120 → i < 2 ^ UScalarTy.Usize.numBits := fun i hi => by
-    have : 128 ≤ 2 ^ UScalarTy.Usize.numBits := by
-      simp only [UScalarTy.Usize_numBits_eq]
-      have := System.Platform.numBits_eq
-      rcases this with h | h <;> rw [h] <;> norm_num
-    omega
+  have hb : ∀ i, i ≤ spellingSlotCount.val → i < 2 ^ UScalarTy.Usize.numBits := fun i hi => by
+    exact Nat.lt_of_le_of_lt hi spellingSlotCount.hBounds
   cases r with
   | Ok i =>
     have := hb i (by have := h1 i rfl; omega)

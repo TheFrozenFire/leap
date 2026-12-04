@@ -306,7 +306,7 @@ private theorem array_repeat_none_index {n idx : Usize} {res : Option U32}
   · cases hget
 
 private theorem synthetic_resolve_repeat_none {ev : env.Environment} {ctx : synthetic.Context}
-    (hlive : ctx.live = false) (hnames : ctx.names = Array.repeat 120#usize none)
+    (hlive : ctx.live = false) (hnames : ctx.names = Array.repeat spellingSlotCount none)
     {text : Str} {res : Option U32}
     (h : synthetic.resolve ev ctx text = Result.ok res) :
     res = none := by
@@ -327,7 +327,7 @@ private theorem synthetic_resolve_repeat_none {ev : env.Environment} {ctx : synt
     exact array_repeat_none_index h
 
 private theorem synthetic_resolve_eq_context_new_call {ev : env.Environment}
-    {gen : U64} {names : Array (Option U32) 120#usize} {k0 : nbe.Known} {text : Str} :
+    {gen : U64} {names : Array (Option U32) spellingSlotCount} {k0 : nbe.Known} {text : Str} :
     synthetic.resolve ev { generation := gen, names := names, known := k0, live := false } text =
     synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text := by
   unfold synthetic.resolve
@@ -336,7 +336,7 @@ private theorem synthetic_resolve_eq_context_new_call {ev : env.Environment}
   congr 1
 
 private theorem knownOK_of_context_new {ev : env.Environment} {gen : U64}
-    {names : Array (Option U32) 120#usize} {c : synthetic.Context}
+    {names : Array (Option U32) spellingSlotCount} {c : synthetic.Context}
     (hc : synthetic.Context.new gen names = Result.ok c) :
     c.live = false ∧ c.generation = gen ∧ c.names = names ∧ KnownOK ev c c.known ∧
     synthetic.resolve ev c nbe.EAGER_REDUCE_NAME = Result.ok c.known.eager_reduce ∧
@@ -4961,7 +4961,7 @@ private theorem views_context_loop_ok (self : parse.Input)
     (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash self.views.«local» = Result.ok 0#usize) :
     ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str))
-      (names names' : Array (Option U32) 120#usize),
+      (names names' : Array (Option U32) spellingSlotCount),
       (∀ (i : Nat) (n : U32), names.val[i]? = some (some n) →
         ∃ text, synthetic.SPELLINGS.val[i]? = some text ∧ nameGet self.env text = Result.ok (some n)) →
       (∀ (k : Nat) (t : Str), (sliceRest iter.iter)[k]? = some t →
@@ -5084,7 +5084,7 @@ theorem views_context_ok {self self' : parse.Input} {ctx : alloc.sync.Arc synthe
     obtain ⟨names1, hloop, h⟩ := bind_eq_ok h
     have hNames1 : ∀ (i : Nat) (n : U32), names1.val[i]? = some (some n) →
         ∃ text, synthetic.SPELLINGS.val[i]? = some text ∧ nameGet self.env text = Result.ok (some n) := by
-      refine views_context_loop_ok self hNoLoc iter (Array.repeat 120#usize none) names1 ?_ ?_ hloop
+      refine views_context_loop_ok self hNoLoc iter (Array.repeat spellingSlotCount none) names1 ?_ ?_ hloop
       · intro i n hi
         rw [Array.repeat_val, List.getElem?_replicate] at hi
         split at hi <;> cases hi
