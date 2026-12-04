@@ -201,6 +201,45 @@ No field uses anything about `Wp` beyond `hR`, `hNat`, `hStr`. In particular no 
 `StringAt` is the fifth clause of `reservedBuiltins` in its conditional form: if the physical string schema holds of `Wp` (the predicate the changed `Derives.stringIO` takes as premise), then for every `ofL` with `litC … `String.ofList [] = some ofL` there are `strT`, `A` with `litC … `String [] = some strT` and `ofL : A → strT`. Proof from the theory plan's `string_canon`: the schema's ten slots are fixed spellings, so by `known`, `spellName` and `footIn` their safe physical rows are rows of `h`, with the same row views by `rowAt` and the same cells (the check reads `c`); that is the pure schema of the cut at `c`.
 
 
+## Dependency closure behind `footIn`
+
+`Ready.footIn` for a worker's check is produced from a closure property of the cut's rows and four physical facts about the check. The closure property is pure.
+
+```lean
+/-- The name slots a row mentions, read in `c`: the constants and projection owners of its type; of its body when it is a definition; of each rule's right-hand side, and each rule's constructor, when it is a recursor; its parent, constructor list and block list when it is a former, constructor or recursor. -/
+def RowView.mentions (c : Cells H) (r : RowView H) (s : H) : Prop := …
+
+/-- Every node slot reachable from the row's type, body and rule slots is occupied in `c`. -/
+def RowView.treeIn (c : Cells H) (r : RowView H) : Prop := …
+
+/-- Every row's terms lie in its own cells and mention only names of rows of the cut. -/
+def RowsClosed (h : Cut H) : Prop :=
+  ∀ r ∈ h.rows index, r.row.treeIn index r.cells ∧
+    ∀ s, r.row.mentions index r.cells s → ∃ r' ∈ h.rows index, decodeName index r.cells s = some r'.name
+```
+
+`mentions` is `CRowEdge` (`layered/Layered/Nbe/CTermNames.lean:35-60`) with the physical row replaced by the row view and `W.node` by `c.node`, without the safety condition on a definition's body (a superset). `treeIn` is the closure of the three term slots under the children of `NodeView`.
+
+**Lemma (`footIn_of_closed`).** Assume `RowsClosed h`, `hR.cellsLe`, `hR.canon`, `hR.nodeEq` and:
+- (all rows) every row of `h`, safe or flagged, is the physical row at the slot naming it: `∀ r ∈ h.rows, ∀ s, decodeName c s = some r.name → ∃ d, Wp.decl s = some d ∧ viewRow d = r.row.toInfo`;
+- (keys) `∀ n, K n → (∃ d, Wp.decl n = some d) → ∃ r ∈ h.rows, decodeName c n = some r.name`;
+- (spellings) `∀ sp n, g.resolve sp = some n → (∃ d, Wp.decl n = some d) → ∃ r ∈ h.rows, decodeName c n = some r.name`.
+Then `footIn`. Proof: show by induction on `CFootprint Wp g K n` that a physical row at `n` is a row of `h`: `Wp.decl n = some d → ∃ r ∈ h.rows, decodeName c n = some r.name ∧ viewRow d = r.row.toInfo`. `ofKey` and `ofSpelling` are (keys) and (spellings) followed by (all rows) and functionality of `Wp.decl`. `step`: every constructor of `CRowEdge Wp n m` has a physical row `dₙ` at `n`; the induction hypothesis makes it the row `r` of `h`; the edge says `m` is mentioned by `dₙ` read in the check's cells, and since `r`'s terms lie in `r.cells` (`treeIn`) and `CellsLe r.cells c`, the same cells are read, so `m` is mentioned by `r.row` in `r.cells`; `RowsClosed` gives a row `r'` of `h` with `decodeName r.cells m = some r'.name`, the theory plan's T3 gives the same in `c`, and (all rows) identifies a physical row at `m`, if there is one, with `r'`. Finally, for a safe physical row the row of `h` it equals is safe, and a safe row belongs to a safe record (`RecordShape`'s flagged case), which is `footIn`.
+
+**Where the inputs come from.**
+- `RowsClosed` is maintained along the cut, one record at a time; a later row never invalidates an earlier one. Safe constant: `check_dependencies` on its type and body at install (`parse.rs:1319-1340`) succeeds only if every constant and projection owner named is declared (`dep_ok`, `layered/Layered/Check/NdjsonDeps.lean:1293`, under the memo invariant `DepClosed`, :1281; the memo is undone on rollback, `parse.rs:1883-1887`), and on an unpoisoned input the declared rows at that moment are the rows of the cut so far. Flagged constant or mutual block: `check_uninterpreted_expr` (`parse.rs:1530-1600`) requires every constant and projection owner to be a member of the block or a declared row (`get_dependency`). Quotient: its signature mentions only `Quot`, `Quot.mk`, `Eq`, each required to be a declared row before use (`quotient.rs:60-90`); the type row mentions none. Block rows (formers, constructors, generated recursors): from the inductive milestone, with `BlockArm`.
+- (all rows): the session invariant's catalogue on an unpoisoned input, carried to the dispatch snapshot (`EnvSnapshotCellsEq`).
+- (keys) for `K = DeclInputNames`: the job's own `check_dependencies`, as for `RowsClosed` of its row, at the cut before its row.
+- (spellings): the stored job context resolves a spelling only to a row installed before the job's row (`Input::spelling`, `parse/views.rs:797-801`: the name must be a declared, visible row).
+
+## Reserved names of constant records (`ConstNameOK`)
+
+`ConstNameOK` follows from the job's successful check, which begins with `builtins::validate` (`check_validated_ok`, `layered/Layered/Check/ParseSoundness.lean:497`).
+
+**Lemma (`validate_kind_of_name`).** If `builtins.validate t env ctx d = ok (.Ok (), t')` and the text of `d.name` is `nm`: (i) if `nm ∈ quotientNames` (`layered/Layered/Builtins/Validate.lean:25-27`) then `d.kind = .Quot _`; (ii) if `nm` is one of `Eq`, `Nat`, `Nat.zero`, `Nat.succ`, `Bool`, `Bool.false`, `Bool.true` then `d.kind` is an `Inductive` or a `Constructor`. Proof: unfold `builtins.validate` as in `validate_reserved_safe` (Validate.lean:83-140) down to the test on the shape. (i) A quotient name has no reserved shape (`reserved_shape` is a chain of string comparisons, none a quotient name), so the `else` branch at `builtins.rs:77-83` is taken, which returns `Ok` only for `Kind::Quot`. (ii) For these seven names `reserved_shape` returns an `Inductive` or `Constructor` shape (`builtins.rs:163-184`; by the comparison chain, as in `reserved_shape_axiom_name`, `layered/Layered/Check/InstallFrame.lean:345`), and the match at `builtins.rs:88-116` returns an error unless the kind is the shape's.
+
+A constant job has kind `Axiom`, `Definition` or `Opaque`, so its name's text is none of the eleven. The record's submitted name is the row's (`into_decl`), its text at the check is its text before the call (name cells only grow), and each of the eleven is a dotted spelling whose display text determines the structural name (`a_spelling_displays_one_structural_name`, `synthetic.rs:124-131`; `NameTablesOK`'s key display), which gives the statement on `NameDenotes q.before.key`.
+
 ## Outstanding proof checks before signature
 
 The complete reachable-invariant preservation argument, checker readiness for all safe constants including the four reserved axioms, quotient evidence, the source of the query judgments, and relocation of the full signed predicates are still under review. The dependency on the diagnostic equations includes a separate in-house proof about the imported error. The paper does not authorize implementation.
