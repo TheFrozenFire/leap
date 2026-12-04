@@ -1,6 +1,10 @@
 # Session theorem, theory side: worlds, coupling and settlement arms
 
-**Signed by the Fable reviewer and the Astra reviewer.** It is proved against `session-interface.md` and uses its names: slot type `H` with `index : H → Nat`, `Cells H`, `SignatureView H`, `KindView H`, `RowView H`, `DeclView H`, `RecordView H`, `Cut H`, `Placement`, `NamedPlacement`, `atName`, `resolveAt`, `supportAt`, `onCoordinates`. The definitions and per-kind evidence in sections 1 and 2 of the interface are shared by both papers.
+**Signed by the Fable reviewer and the Astra reviewer.**
+
+2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration.
+
+It is proved against `session-interface.md` and uses its names: slot type `H` with `index : H → Nat`, `Cells H`, `SignatureView H`, `KindView H`, `RowView H`, `DeclView H`, `RecordView H`, `Cut H`, `Placement`, `NamedPlacement`, `atName`, `resolveAt`, `supportAt`, `onCoordinates`. The definitions and per-kind evidence in sections 1 and 2 of the interface are shared by both papers.
 
 ## Scope
 
@@ -8,11 +12,11 @@ The theory library imports Metalean only. It defines the world at a cut, the two
 
 The arm for a safe inductive block, ordinary or nested, is a named statement `BlockArm` here; the inductive milestone delivers it. The native reductions are not carried by the coupling: the refinement derives them at each check from the coupling's row readings and the extraction milestone's native theorem.
 
-Where this page uses a name of the signed statement (`TypedRead`, `ExprDenotes`, `BindingTable`, `RoleCoord`, `IndBlockDecor`, `denoteCoord`, `litC`, `litN`, `BindingsExtend`, `PropProjMotiveOKStable`) it means the pure counterpart over `H` and `Cells H` that the interface defines by moving the definition verbatim under the views. Source lines are those of `kernel/verification/refinement` at `kernel-metatheory` `835d327e5a`: E = `src/LeapRefinement/EndStatement`, IB = `layered/Layered/Check/InductiveBridge.lean`, FR = `layered/Layered/Check/FootprintRestrict.lean`, MO = `layered/Layered/Nbe/Motives.lean`.
+Where this page uses a name of the signed statement (`TypedRead`, `ExprDenotes`, `BindingTable`, `RoleCoord`, `IndBlockDecor`, `denoteCoord`, `litC`, `litN`, `BindingsExtend`) it means the pure counterpart over `H` and `Cells H` that the interface defines by moving the definition verbatim under the views. Source lines are those of `kernel/verification/refinement` at `kernel-metatheory` `835d327e5a`: E = `src/LeapRefinement/EndStatement`, IB = `layered/Layered/Check/InductiveBridge.lean`, FR = `layered/Layered/Check/FootprintRestrict.lean`, MO = `layered/Layered/Nbe/Motives.lean`.
 
 ## 3. Lemmas ported from the layered library
 
-These are existing proofs whose statements mention only Metalean objects, tables, cell functions and row data. Each is restated over `H`, `Cells H`, `RowView H` and proved by the same script; the only edits are the view constructors in pattern matches.
+These are existing proofs whose statements mention only Metalean objects, tables, cell functions and row data. Restate these lemmas over `H`, `Cells H` and `RowView H`. For row lifting and the map-stable projection motive use the decorated constructor clauses of the session interface.
 
 | Pure lemma | Source | Used for |
 | --- | --- | --- |
@@ -111,7 +115,7 @@ The two proofs are those of `extendBindingSnocSingle` (FR:646-690) with the tabl
 3. (constructors) every pair of `added` with a `.ctor` coordinate belongs to a row of `q.placed index` of kind `ctor`;
 4. (quotient) every pair of `added` with a quotient coordinate belongs to a row of `q.placed index` named by that role's primitive (`` `Quot ``, `` `Quot.mk ``, `` `Quot.lift ``, `` `Quot.ind ``), `∀ η₁ η₂ : Head W₁.ζ .quot, η₁ = η₂`, and `quotEq` holds at `W₁`;
 5. (reserved) `∀ c, Reserved W₁ (W₁.chk index (h.snoc q) c)`;
-6. (projection motives) `PropProjMotiveOKStable W₁.E W₁.pre`.
+6. (projection motives) `PropProjMotiveOKStable W₁.E W₁.pre W₁.indDecor`.
 
 Then `CutSem index (h.snoc q) W₁`. Proof. Two facts about placements first. (i) A row `r` of `(h.snoc q).rows` whose placement has a coordinate in `W₀` is a row of `h`: `CatOK.dom` of `W₀` puts `r.occ` in `h.safeOccs`, so it is the placement of a row of `h`, and placements of `(h.snoc q).rows` are `Nodup`. (ii) A row of `h` is the placement of no added pair: by 0 an added placement is that of a row of `q.placed`, and placements are `Nodup`; so by the fifth conjunct of `BindingsExtendT` a `W₁` coordinate of a row of `h` is a mapped `W₀` one. `rows`: a row of `(h.snoc q).rows` is in `h.rows` or in `q.placed`. For the second use 1. For the first, `CutSem.rows` of `W₀` at the given `EnvWF W₀.E` gives the reading in `W₀.logical … h r.cells`; `rowReads_lift` with `stepPre := ext`, the table extension T4 at `a = b = r.cells` (`CellsLe` is reflexive), identity cell maps and hypothesis 2 gives it in `W₁.logical … (h.snoc q) r.cells`. `ctorKind`, for a row `r` with `W₁.coord r.occ = some (.ctor η s c)`: by the fifth conjunct the coordinate is a mapped old one or an added pair. If mapped, its preimage is a `.ctor` coordinate of `W₀` at `r.occ` (`RoleCoord.map` preserves the constructor of the coordinate), `r` is a row of `h` by (i), and `CutSem.ctorKind` of `W₀` applies. If added, 3 gives a row of `q.placed` of kind `ctor` with that placement, which is `r` by `Nodup`. `quotName`: the same split with 4. `quotOne`, `quotEq`, `reserved`, `propProj`: 4, 5, 6.
 
@@ -119,7 +123,9 @@ Then `CutSem index (h.snoc q) W₁`. Proof. Two facts about placements first. (i
 
 **T11 (`reserved_step`).** Assume `CutWF index (h.snoc q)`, `BindingsExtendT W₀ W₁ ext added`, `CutSem index h W₀`, hypothesis 0 of T10, and that no row of `q.placed index` is named one of `` `Nat ``, `` `Nat.zero ``, `` `Nat.succ ``, `` `Bool ``, `` `Bool.true ``, `` `Bool.false ``, `` `Eq ``. Then hypothesis 5 of T10 holds. The step may add a head (`ext` a one-step prefix) or none (`ext := .refl`, a role-only or flagged step). Proof: fix `c`. For each clause, `(W₁.chk … c).support sp = some occ'` with `sp` one of the seven names. By T1 on `(h.snoc q).named`, `occ'` is the placement of the row named `sp`; that row is not a new one by the name hypothesis, so it is a row of `h`, `supportAt (h.named) … sp = some occ'`, and its `W₀` coordinate is defined because its `W₁` coordinate is and is not an added pair (hypothesis 0 and `Nodup` of placements). So the clause's hypothesis holds for `W₀.chk index h c`, `CutSem.reserved` gives the conclusion there, and `reserved_lift` along T4 moves it to `W₁`. For `eq` the head `ηEq` moves to `ηEq.map ext.sigs` and `(W₁.E.get (ηEq.map ext.sigs)).block = (W₀.E.get ηEq).block.map ext` by `Env.get_map`; `Eq.block` is closed (it mentions no head), so its map is itself.
 
-**T12 (`propProj_step`).** If `sig` is not an inductive signature, `PropProjMotiveOKStable W₀.E W₀.pre → PropProjMotiveOKStable (W₀.E.snoc entry) (W₀.pre.step)`: this is `propProjStable_snoc_nonInd`. For a role-only step the environment is unchanged.
+**T12 (`propProj_step`).** At a noninductive entry use T10's decoration reflection to identify each decorated target inductive head and its decoration as images of the predecessor. Compose the target's seed-preserving environment map with the prefix map (FR:448). Apply the predecessor's decorated motive clause to this composite. Field permutations agree and mapping an expression along a head renaming preserves its local-variable mentions. At a role-only or flagged step the decorated heads and their motives agree directly. At the seed the decoration hypothesis is empty.
+
+In the old-row branch of T10, lift `RowFieldExchange` by mapping both context and substitution typings, both field conversions and the target-index judgments. The inverse variable equations and the IH order are equations of finite indices. Lift the exact written constructor reading by `reads_map` and its telescope by induction on the literal Π prefix. Its terminal conversion maps along the prefix just like the field conversions. The constructor placement gives the same stored root and installation cells on both sides. The chosen representatives keep their local supports under a head renaming, so both implications relating raw use and public-field mention persist.
 
 ### 4.4 Catalogue equation and ledger across a step
 
