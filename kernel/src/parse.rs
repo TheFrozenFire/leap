@@ -4270,7 +4270,20 @@ mod tests {
             let list = input.t.app(nil, char_);
             let of_list = input.t.constant(input.env.name("String.ofList"), &[]);
             let expansion = input.t.app(of_list, list);
-            let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
+            let literal = input.node(Node::Str(std::sync::Arc::new(String::new())));
+            let string = input.t.constant(input.env.name("String"), &[]);
+            let prop = input.node(Node::Sort(0));
+            let closed = input.node(Node::Let(string, literal, prop));
+            // Opening the binder or reducing the unused let would discard the literal.
+            for error in [
+                input.whnf_under(vec![], closed, 1).unwrap_err(),
+                input.infer_under(vec![], literal, 0).unwrap_err(),
+                input.is_def_eq_under(vec![], closed, prop, 0).unwrap_err(),
+                input.is_def_eq_under(vec![], prop, closed, 0).unwrap_err(),
+            ] {
+                assert!(error.to_string().contains("string literal requires the canonical String package"), "{error}");
+            }
+            assert_eq!(input.whnf_under(vec![], prop, 0).unwrap(), prop);
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );
