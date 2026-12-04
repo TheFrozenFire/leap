@@ -14,7 +14,7 @@ open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
-    denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes)
+    denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes listToFinFun)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -289,5 +289,91 @@ theorem major_canon_typeEq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ a : Nat}
     omega
 
 #print axioms major_canon_typeEq
+
+theorem typing_recast' {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (h : n = n') {Γ : Metalean.Ctx ζ ℓ 0 n}
+    {e T : Expr ζ ℓ n} (he : E[Γ] ⊢ e : T) : E[ctxRecast rfl h Γ] ⊢ exprRecast rfl h e : exprRecast rfl h T := by
+  subst h; exact he
+
+/-- **A family's motive over the parameters.** Over parameters `Γ` convertible to the public parameters `Pc`, the
+motive local a `MotiveCert` opens for a family — the Π over its index locals and its major premise into the
+elimination sort — reads as a type convertible to the public motive type `Π Idx, Π C, Sort u`. -/
+theorem familyMotive_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx}
+    {gs : Option inductive.Gadgets} (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
+    {ι : IndSig} {η : Head L.ζ (.inductive ι)} {t : Fin ι.nsorts} {ls : Fin ι.nlevels → Level L.ps.length}
+    {Pc : Metalean.Ctx L.ζ L.ps.length 0 ι.nparams}
+    {Idx : Metalean.Ctx L.ζ L.ps.length ι.nparams (ι.nparams + ι.nindices t)}
+    (hCanon : L.E[Pc ++ Idx.snoc (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
+      fun index => .var ⟨ι.nparams + index.val, by omega⟩)] ⊢ ok)
+    {lv : Level L.ps.length} {ty tyI eI : U32} {pqs qsI : List (U32 × RawTerm)} {R : RawTerm}
+    {ty' : Expr L.ζ L.ps.length 0} (hn : ι.nparams = 0 + ((pqs.map (·.1)).reverse).length)
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((pqs.map (·.1)).reverse).length)}
+    (hinst : InstPis W T Δ₀ L.nodes ty pqs tyI) (hpeel : PiPeel W T Δ₀ L.nodes gs tyI qsI eI)
+    (hR : RawTermDenotes L.nodes ty R)
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes ty ty')
+    (hlit : ∀ j < pqs.length + qsI.length, ∃ a b, rawPiPeel R j = some (.pi a b))
+    (hEq : L.E[.nil] ⊢ ty' ≡ (Pc ++ Idx).pi (.sort lv) typ) (hΓ : L.E[Γ] ⊢ ok)
+    (hΓP : CtxEquiv L.E Γ (ctxRecast rfl hn Pc)) {xM : U32} {nI : U32} {us : List U32}
+    (hpw : (pqs ++ qsI ++ [(xM, majorRaw nI us pqs qsI)]).Pairwise (fun a b => a.1.val < b.1.val))
+    (hloc : ∀ q ∈ qsI, ∃ a, RawTermDenotes L.nodes a q.2) (hlen : qsI.length = ι.nindices t)
+    {occ : Occurrence} {lsL : List (Level L.ps.length)} (hres : L.B.resolve nI = some occ)
+    (hco : L.B.coord occ = some (.ind η t)) (hus : List.Forall₂ (UnivDenotes L.srcLevels L.ps L.hnodup) us lsL)
+    (hlsF : listToFinFun lsL ι.nlevels = some ls) {tyM : U32}
+    (hMR : RawTermDenotes L.nodes tyM (majorRaw nI us pqs qsI))
+    {elim : U32} {u : Level L.ps.length} (hu : UnivDenotes L.srcLevels L.ps L.hnodup elim u) {aM : U32}
+    (haM : RawTermDenotes L.nodes aM (motiveRaw qsI xM (majorRaw nI us pqs qsI) elim)) :
+    ∃ A : Expr L.ζ L.ps.length (0 + ((pqs.map (·.1)).reverse).length),
+      ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ)
+        (extendFreeStack (k := 0) (fun _ => none) (pqs.map (·.1)).reverse) aM A ∧
+      ExprProjTeleOK L.E L.B L.nodes aM A ∧
+      (motiveRaw qsI xM (majorRaw nI us pqs qsI) elim).maxBound = 0 ∧
+      L.E[Γ] ⊢ A ≡ exprRecast rfl hn ((Idx.snoc (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
+        fun index => .var ⟨ι.nparams + index.val, by omega⟩)).pi (.sort u)) typ := by
+  have hpwPQ : (pqs ++ qsI).Pairwise (fun a b => a.1.val < b.1.val) :=
+    List.Pairwise.sublist (List.sublist_append_left _ _) hpw
+  obtain ⟨cI, ΔI, hb, hcI, hbind, hok, hmb, hctx⟩ :=
+    family_indices_canon hG hn hinst hpeel hR hd hpt hlit hEq hΓ hΓP hpwPQ hloc hlen
+  subst hcI
+  have hndAB : (pqs.map (·.1) ++ qsI.map (·.1)).Nodup := by
+    rw [← List.map_append]
+    exact List.pairwise_map.mpr (hpwPQ.imp fun {a b} h e => by rw [e] at h; exact Nat.lt_irrefl _ h)
+  have hden : denoteCoord L.E L.B (.ind η t) lsL = some (indHeadSpec L.E η t ls).term := by
+    simp [denoteCoord, hlsF]
+  have hMraw : majorRaw nI us pqs qsI =
+      ((pqs.map (·.1) ++ qsI.map (·.1)).map RawTerm.free).foldl .app (.const nI us) := by
+    unfold majorRaw
+    rw [List.map_append, List.foldl_append, List.map_map, List.map_map]
+    rfl
+  have hxv := extendFreeStack_two_runs (pqs.map (·.1)) (qsI.map (·.1)) hndAB
+  obtain ⟨hMD, hMP⟩ := major_read (Ξ := varTele (Γ ++ ΔI)) hres hco hus hden hxv (by rw [← hMraw]; exact hMR)
+  have hPI : CtxEquiv L.E (Γ ++ ΔI) (ctxRecast rfl hb (Pc ++ Idx)) := by
+    rw [ctxRecast_append hn hb]
+    have hokR : L.E[Γ ++ teleRecast hn hb Idx] ⊢ ok := ctxEquiv_wf_left (ctxEquiv_symm hctx) hok
+    exact ctxEquiv_trans hctx (ctxEquiv_append_right hΓP (teleWF_of_ok hokR))
+  obtain ⟨uC, hCty⟩ : ∃ uC, L.E[Pc ++ Idx] ⊢ (.ind η t ls (fun i => (Expr.var i).wkN (ι.nindices t))
+      fun index => .var ⟨ι.nparams + index.val, by omega⟩) : .sort uC := by
+    cases hCanon with
+    | snoc _ h => exact h
+  have hmaj := major_canon_typeEq L.hE hb hok (ctxEquiv_toLeft hPI (typing_recast' hb hCty))
+  have hlt := (List.pairwise_append.mp hpw).2.2
+  have hxS : xM ∉ (pqs.map (·.1)).reverse := by
+    simp only [List.mem_reverse, List.mem_map]
+    rintro ⟨q, hq, rfl⟩
+    exact Nat.lt_irrefl _ (hlt q (List.mem_append_left _ hq) (q.1, majorRaw nI us pqs qsI) (by simp))
+  have hxI : xM ∉ (qsI.map (·.1)).reverse := by
+    simp only [List.mem_reverse, List.mem_map]
+    rintro ⟨q, hq, rfl⟩
+    exact Nat.lt_irrefl _ (hlt q (List.mem_append_right _ hq) (q.1, majorRaw nI us pqs qsI) (by simp))
+  have hxφ : extendFreeStack (k := 0) (fun _ => none) (pqs.map (·.1)).reverse xM = none := by
+    rw [extendFreeStack_not_mem _ _ _ hxS]; rfl
+  obtain ⟨hAD, hAP⟩ := motive_read hbind hxφ hxI hMR hMD hMP hu haM
+  have hmbM : (majorRaw nI us pqs qsI).maxBound = 0 :=
+    rawTerm_foldl_app_maxBound _ _ (rawTerm_foldl_app_maxBound _ _ rfl (fun a ha => by
+      obtain ⟨q, _, rfl⟩ := List.mem_map.mp ha; rfl)) (fun a ha => by obtain ⟨q, _, rfl⟩ := List.mem_map.mp ha; rfl)
+  refine ⟨_, hAD, hAP, ?_, motive_base_typeEq L.hE hn hb hok hctx hmaj u⟩
+  exact maxBound_bindRaw false _ _ hmb (maxBound_bindRaw false _ _ (fun q hq => by
+    simp only [List.mem_singleton] at hq; subst hq; exact hmbM) rfl)
+
+#print axioms familyMotive_read
 
 end Layered.Check
