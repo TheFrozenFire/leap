@@ -167,7 +167,7 @@ Q says nothing about vacancy. A fresh quotient member needs `∀ p, Wt₀.coord 
 
 **The certified reading.** `ExprDenotesC E₀ I` is the inductive `ExprDenotes` (E/Syntax.lean:613–676) over `E₀.snoc (.inductive I)` with one more premise in its `proj` constructor: the owner is an older head `.there η₀`, and `GenericProjOK E₀ η₀ ηU₀ sSort c hi ls v fieldIdx` holds at the node's levels, certificate level and field, with `ηU₀` the seed head of `E₀`. Forgetting the premise gives `ExprDenotes`. `TypedReadC` is `TypedRead` with its first conjunct an `ExprDenotesC`; its universal conjunct still ranges over all plain readings. `StepBlockC` is `StepBlock` with every `TypedRead` at `stageFRules`, `stageCRules` or `stageR0Rules` inside `SubmittedIndCorresp` and `GeneratedRecCorresp` replaced by `TypedReadC`. N3 maps an `ExprDenotesC` to an `ExprDenotesC`: the added premise by `genericProjOK_mapHead`, the owner staying an older head because `liftSelf` sends `.there η₀` to `.there (ρ η₀)`.
 
-**The correspondences field by field.** Primes denote the target's data: `I' := inductiveMapHead m.ρ I`, `decor'` the mapped decoration, `ρ⁺ := m.ρ.liftSelf (.inductive ι)`, `ps' := ps.map ρc.name`, and `ν` the bijection between the structural names of the handles of the source trees and of their relocated handles (it is not the identity when the target installs a copy).
+**The correspondences field by field.** Primes denote the target's data: `I' := inductiveMapHead m.ρ I`, `decor'` the mapped decoration, `ρ⁺ := m.ρ.liftSelf (.inductive ι)`, `ps' := ps.map ρc.name`, and `ν` the bijection between the structural names of the declaration handles of the source trees and of their relocated handles. It is not the identity when the target installs a copy; it is well defined and injective because a referenced name is the name of one row of the source cut, `φ` is injective, and the names of a cut's rows are distinct. Universe parameter names are not moved. The tables are written with the signed argument names; in the session interface's pure copies the block argument is `(params, types)`, the installation delta is `(installed, after)`, `preArenas` and `postArenas` are the record's `before` and `after` cells read at their captures, and a `NameHandleEq` is equality of the two denoted names. No field is added or removed by that substitution except `exactRoles`, so the tables apply to the pure copies as they stand.
 
 `SubmittedIndCorresp` (E/Realizes.lean:1095–1129).
 
@@ -179,7 +179,7 @@ Q says nothing about vacancy. A fresh quotient member needs `∀ p, Wt₀.coord 
 | `AuxDiscoverySpec` (:1024–1065): `primaryNames`, `psNames` | the target's names, `ν` of the source's |
 | … `PriorContainerCatalogue` | rebuilt at `t₀` |
 | … seed queue, `DiscoverQueueRun` | N6 |
-| … per auxiliary: container coordinate, sort, raw levels | `m.coord` at the mapped container placement with `auxSortMapHead` (SE:226); equal numbers; `rawUnivToLevel` commutes with `ν` on parameter names |
+| … per auxiliary: container coordinate, sort, raw levels | `m.coord` at the mapped container placement with `auxSortMapHead` (SE:226); equal numbers; the raw levels are unchanged, parameter names not being moved |
 | … per auxiliary: `RawExprReadsIn … eParam ∧ HEq eParam (aux.params q)` | N1 for raw trees: the induction of N1 on a decoded tree instead of cells, names moved by `ν`; `auxSortMapHead` for the equation |
 | per former: parameter list, index count, constructor count | `DeclPlaced` |
 | per former: `TypedRead … A (.sort u)` at `.all`, `A ≡ (I.argTele s).pi (.sort I.level)` | N2; `defeqR_mapHead` with `inductiveMapHead` on `argTele` and `level` (SE:276) |
@@ -289,7 +289,6 @@ Two uses of the second clause. *A larger cut of the same input*: `y` is the home
 
 ## 9. Open points of this draft
 
-1. The field tables of X2 are written against the signed definitions; the session interface's pure copies replace the block and delta arguments, and the tables must be re-read against them.
-2. Vacancy of a quotient member's role (section 8, item 2).
-3. The inductive theory has to state that its block arm proves `StepBlockC` (section 5), and the inductive interface's stage coherence should take its certificates in the form of `ExprDenotesC`.
-4. `PlacedDelta` is described in the module interface by its fields in words; PD is stated against that description and has to be re-read when the structure is displayed.
+1. Vacancy of a quotient member's role (section 8, item 2).
+2. The inductive theory has to state that its block arm proves `StepBlockC` (section 5), and the inductive interface's stage coherence should take its certificates in the form of `ExprDenotesC`.
+3. `PlacedDelta` is described in the module interface by its fields in words; PD is stated against that description and has to be re-read when the structure is displayed.
