@@ -12,7 +12,8 @@
 # worktree ~/kp-wt/kernel-audit (a kernel checkout, so remote-run runs it on the audit VM, warm from tip to tip), with
 # OUT ~/code/leap-scratch/kernel-audit/SHA and PREV the last audited tip's OUT (or nothing for the first). A tip whose
 # audit inputs (the paths its kernel/verification/audit/inputs.txt lists, as git's tree entries) match an audited tip's
-# takes that audit's result instead of running again (OUT/meta.json's reusedFrom). OUT/meta.json records the tip, the
+# takes that audit's result instead of running again (OUT/meta.json's reusedFrom), with its contracts.diff and
+# premises.diff made again against this tip's own PREV (its contracts.tsv and premises.txt.gz). OUT/meta.json records the tip, the
 # previous audited tip, the input fingerprint, the VM, the start and end and the exit status (0 the audit passes, 1 it
 # fails, others the run failed), and index.tsv a line per tip. A tip without run.sh is recorded with exit `no-runner`.
 # Each tip's end is an event in the audit owner's thread (remote/kernel-audit/owner, a T3 thread id), and a failure
@@ -86,6 +87,21 @@ record() {
   [ "$exit" = 0 ] || [ "$exit" = no-runner ] || event "$(cat "$A/infra")" "kernel-audit-${sha:0:12}" "$json"
 }
 
+# rediff PREV OUT SHA: OUT's contracts.diff and premises.diff against PREV's inventories (none for an empty PREV), as
+# unified diffs of their sorted lines.
+rediff() {
+  local status before=/dev/null
+  [ -z "$1" ] || before=$1/contracts.tsv
+  diff -u --label "${1:+${1##*/}/}contracts.tsv" --label "$3/contracts.tsv" "$before" \
+    "$2/contracts.tsv" > "$2/contracts.diff"
+  status=$?
+  [ "$status" -le 1 ] || return 1
+  diff -u --label "${1:+${1##*/}/}premises.txt" --label "$3/premises.txt" <(if [ -n "$1" ]; then zcat "$1/premises.txt.gz"; fi) \
+    <(zcat "$2/premises.txt.gz") > "$2/premises.diff"
+  status=$?
+  [ "$status" -le 1 ]
+}
+
 audit() {
   local sha=$1 vm out prev print reuse start status meta
   vm=$(cat "$A/vm")
@@ -108,7 +124,15 @@ audit() {
   fi
   if [ -n "$reuse" ]; then
     cp -al "$results/$reuse/." "$out/"
-    rm -f "$out/meta.json"
+    # The change against this tip's own previous audit, not the reused one's: its two diffs made again from the inventories
+    # (sorted lines), as new files rather than through the hard links.
+    rm -f "$out/meta.json" "$out/contracts.diff" "$out/premises.diff"
+    rediff "$prev" "$out" "$sha" || {
+      jq -c --arg p "$print" --arg r "$reuse" '. + {fingerprint: $p, reusedFrom: $r, exit: "rediff-failed", end: (now | todate)}' \
+        <<< "$meta" > "$out/meta.json"
+      record "$sha" rediff-failed
+      return
+    }
     jq -c --arg p "$print" --arg r "$reuse" --argjson e "$(jq .exit "$results/$reuse/meta.json")" \
       '. + {fingerprint: $p, reusedFrom: $r, exit: $e, end: (now | todate)}' <<< "$meta" > "$out/meta.json"
     record "$sha" "$(jq -r .exit "$out/meta.json")"
