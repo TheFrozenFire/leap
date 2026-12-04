@@ -1,7 +1,4 @@
 # Fixture tests that fail on main for a known reason, each with its owner (WORKER-RULES' worker names) and why. The
 # validation board (validate-board.sh) names them instead of counting them as newly failing, and says when one passes;
 # the owner removes its line with the fix.
-elab::lean_meta::env::tests::grind_attributes_refuse_hidden_realizations meta fails on main (env_tests.rs:245)
-elab::lean_meta::handles::own::tests::lasting_roots_reuse_immutable_graphs_and_revisit_mutable_cells meta fails on main (own.rs:792)
-elab::lean_meta::records::tests::native_records_make_entries_of_decoded_extensions meta fails on main (records.rs:528)
-elab::lean_meta::kernel_exception::tests::boundary_helpers_release_the_callers_context_and_command_reference runtime-safety fails on main (kernel_exception.rs:468)
+elab::lean_meta::kernel_exception::tests::boundary_helpers_release_the_callers_context_and_command_reference meta a real leak, fixed on meta's branch env-retained (kernel_exception.rs:468)
