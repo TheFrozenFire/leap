@@ -82,6 +82,7 @@ def ExportIndAdmit (input out : parse.Input) (rows : U32 → Option env.Decl) (k
                 Inv (engineWorld ck1.en) G1 Δ1 ck1.en →
                 WorldExtends (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) (engineWorld ck1.en) →
                 EnvOK ck1.en.t ck1.en.env ck1.en.context rows →
+                (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) →
                 Δ1.params = i0.d.params.val → Δ1.unsafe_ = i0.d.unsafe_ → Δ1.partial_ = false →
                 LvlEval (arenaCell ck1.en.t.u.levels) res ul →
                 List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) →
@@ -487,8 +488,8 @@ theorem inductive_add_export_step
   obtain ⟨m0, A2⟩ := A1 nst1 b1
   obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, H3⟩ := H1 m0
   have A3 := A2 inp2 out4 decls recursive reflexive nested res ils c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16
-  obtain ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15, d16, d17, d18, d19, d20, d21, d22, d23, d24, d25, d26, d27, d28, d29, d30, d31, d32, d33, d34, d35, d36, d37, d38, d39, d40, H4⟩ := H3
-  have A4 := A3 ck1 G1 Δ1 ul params pqs names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31 d32 d33 d34 d35 d36 d37 d38 d39 d40
+  obtain ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15, d16, d17, d18, d19, d20, d21, d22, d23, d24, d25, d26, d27, d28, d29, d30, d31, d32, d33, d34, d35, d36, d37, d38, d39, d40, d41, H4⟩ := H3
+  have A4 := A3 ck1 G1 Δ1 ul params pqs names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31 d32 d33 d34 d35 d36 d37 d38 d39 d40 d41
   obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, H5⟩ := H4
   have A5 := A4 ck7 G7 Δ7 ck8 recps kLike elim selfRec Pv Mv Miv Rs Is e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13
   obtain ⟨dsSup, dsMeta, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, HFIN⟩ := H5

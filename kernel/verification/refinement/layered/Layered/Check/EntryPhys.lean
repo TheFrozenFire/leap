@@ -562,7 +562,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
       ⟨hi0At, hNodupB, hTakenB, hRecTakenB, hE3, hK3⟩ ht3Eq hchk3Eq hrrn hNstProv
     obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta2⟩ := hGenInner hAdmit1.1
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta7⟩ := hMeta2
+      -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hMeta7⟩ := hMeta2
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -,
       _, hDep, -, -, -, -, -, hxN1, hxL1, hxNm1, -⟩ := hMeta7
     obtain ⟨hdc1, hrec1, hown1⟩ := hDep hP.2.2.2

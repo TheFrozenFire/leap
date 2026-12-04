@@ -768,6 +768,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
       inds.val[0]? = some i0 ∧
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ WorldExtends W (engineWorld ck1.en) ∧
       EnvOK ck1.en.t ck1.en.env ck1.en.context rows ∧
+      (ck1.en.env = inp.env ∧ ck3.en.env.name_map = inp.env.name_map) ∧
       Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
       LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
       List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
@@ -1197,7 +1198,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono)
         (fun ht => by cases ht), fun _ => ⟨n, hfu', hlev⟩⟩
   obtain ⟨hok7, hlw7, hinst7, hsc7, hip7, hxL7, hE7, hnm7, hknE, hntE, hauth7, hbt, hbf, hbte, hbfe⟩ := hbranch
   refine ⟨i1, ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, val2, t7, hi0,
-    hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
+    hinv1, hX1, ho1.env, ⟨hev1, by rw [hev3, hmap1]⟩, hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
     ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hn1, hev1], hloc3⟩, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
     hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7, hnv,

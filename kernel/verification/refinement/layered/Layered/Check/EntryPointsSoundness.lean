@@ -7881,6 +7881,7 @@ theorem inductive_declare_entry_sound
                Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧
                WorldExtends (staticWorld inp2.t inp2.env synthetic.Context.LIVE kn) (engineWorld ck1.en) ∧
                EnvOK ck1.en.t ck1.en.env ck1.en.context rows ∧
+               (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) ∧
                Δ1.params = i0.d.params.val ∧ Δ1.unsafe_ = i0.d.unsafe_ ∧ Δ1.partial_ = false ∧
                LvlEval (arenaCell ck1.en.t.u.levels) res ul ∧
                List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) ∧
@@ -9895,7 +9896,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               inductive.Nested.replace_ctors nst inp1' = Result.ok (.Ok (), nst1, inp2)) →
             inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
               (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) →
-            inp2.env = input3.env →
+            (inp2.env = input3.env ∧ ArenaExtends inp.t.scope.nodes inp2.t.scope.nodes ∧
+              ArenaExtends inp.t.u.levels inp2.t.u.levels) →
             StoreOK inp2.t.u.levels inp2.t.scope → LevelArenaWF inp2.t.u.levels → InstOK inp2.t →
             ∀ (ck1 : check.Checker) (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (params : alloc.vec.Vec U32)
               (pqs : List (U32 × RawTerm)) (names levels : alloc.vec.Vec U32) (ds : List env.Decl)
@@ -9905,6 +9907,7 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               Inv (engineWorld ck1.en) G1 Δ1 ck1.en →
               WorldExtends (staticWorld inp2.t inp2.env synthetic.Context.LIVE knLive0) (engineWorld ck1.en) →
               EnvOK ck1.en.t ck1.en.env ck1.en.context rows →
+              (ck1.en.env = inp2.env ∧ ck3.en.env.name_map = inp2.env.name_map) →
               LvlEval (arenaCell ck1.en.t.u.levels) res ul →
               List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) →
               OpenedRun ck1.en.t.scope.nodes ck1.en.locals params.val pqs →
@@ -11578,13 +11581,13 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
         ⟨hi0At, hNodupB, hTakenB, hRecTakenB, hE3, hK3⟩ ht3Eq hchk3Eq hrrn hNstProv
       obtain ⟨inp2, out4, decls, recursive, reflexive, nested, res, ils, hnest0, hgn, hNstProv2, hgi,
         hEnv2Eq, hxN2, hxL2, _, hok2, hlw2, hinst2, _, _, _, _, _, hMeta2⟩ := hGenInner hAdmit1.1
-      have hAdmit2 := hAdmit1.2 inp2 out4 decls recursive reflexive res ils (hnest0 ▸ hgn) hNstProv2 hgi hEnv2Eq hok2 hlw2 hinst2
+      have hAdmit2 := hAdmit1.2 inp2 out4 decls recursive reflexive res ils (hnest0 ▸ hgn) hNstProv2 hgi ⟨hEnv2Eq, hxN2, hxL2⟩ hok2 hlw2 hinst2
       obtain ⟨ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes, ck5, G5, Δ5, b, t7,
-        hInv1, hWExt1, hECk1, _, _, _, hLvl1, hLvls1, _, _, _, _, hRun1, hPlen1, _, hDs1, hIlsLen1,
+        hInv1, hWExt1, hECk1, hEnvCk1, _, _, _, hLvl1, hLvls1, _, _, _, _, hRun1, hPlen1, _, hDs1, hIlsLen1,
         hInv3, hWExt3, _, _, _, _, _, _, _, hInv5, hWExt5, _, _, _, _, _, _, _, ht7Sc, ht7Ip, ht7Lv,
         hNamesMap, hGenProv, hMeta7⟩ := hMeta2
       have hAdmit3 := hAdmit2 ck1 G1 Δ1 ul params pqs names levels ds ck3 G3 Δ3 shapes ck5 G5 Δ5 b t7
-        hInv1 hWExt1 hECk1 hLvl1 hLvls1 hRun1 hPlen1 hDs1 hIlsLen1 hInv3 hWExt3 hInv5 hWExt5 ht7Sc ht7Ip ht7Lv
+        hInv1 hWExt1 hECk1 hEnvCk1 hLvl1 hLvls1 hRun1 hPlen1 hDs1 hIlsLen1 hInv3 hWExt3 hInv5 hWExt5 ht7Sc ht7Ip ht7Lv
         hNamesMap hGenProv
       obtain ⟨ck7, G7, Δ7, ck8, recps, kLike, elim, selfRec, Pv, Mv, Miv, Rs, Is,
         hInv7, hWExt7, hCk7T, hCk7Prov, hRecDecl, hSrNames, hSrUniv, hSrK, hCerts7, hDeclOut, hkEq, hbt, hbf,
