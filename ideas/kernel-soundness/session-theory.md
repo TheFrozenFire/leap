@@ -230,20 +230,11 @@ The refinement keeps a theory diagram next to the signed one and instantiates th
 
 ## 6. String literals
 
-The coupling carries no string clause. With `StringSchema` of the interface (section 3), the pure statement is:
-
-```lean
-theorem string_canon (hwf : CutWF index h) (hS : CutSem index h W) (hE : EnvWF W.E) (hC : CatOK index h W)
-    (c : Cells H) (hle : ∀ r ∈ h.rows index, CellsLe r.cells c) (hsch : StringSchema index h c) :
-    ∀ ofL : Expr W.ζ 0 0, litC W.E (W.chk index h c) `String.ofList [] = some ofL →
-      ∃ strT A : Expr W.ζ 0 0, litC W.E (W.chk index h c) `String [] = some strT ∧
-        (W.E[.nil] ⊢ ofL : .forallE A strT.wk)
-```
-
-Proof: the schema gives safe rows named `String`, `String.ofList`, `List`, `Char` in `h` with `String.ofList`'s type cell, in `c`, a `Pi` from `List.{0} Char` to `String`; `CutSem.rows` reads that type in the row's cells and `rowReads_lift` along T4′ in `c`, and the decoding lemmas of `sound_stringFullSchema` (`layered/Layered/Nbe/Sound/BuiltinAndConvRules.lean:246-570`: `known_row_litC`, `decode_schemaTypeOne`, `decode_schemaListType`) turn the reading of a schema-shaped cell into the stated type; the row's own clause of `RowReads` types the head at that reading. The engine-soundness change that consumes it is outside this milestone's theory library because it is about the engine's judgment rules: `WorldAgreesC.reservedBuiltins`' fifth clause (MO:906-910) becomes conditional on the physical schema predicate, `Derives.stringIO` (`layered/Layered/Nbe/Judgments.lean:494-495`) gains that predicate as a premise, and `sound_stringIO` (`layered/Layered/Nbe/Sound/StringNativeRules.lean:990-1053`) keeps its proof with the clause's hypothesis discharged by the new premise. The refinement supplies the premise where a literal is typed without checking: from the parser's package check for declared terms and from the queries' guard for query terms.
+The coupling and the theory library have no string content. An engine types a string literal only after its own schema test has succeeded: both string typing rules of the engine's judgment take the physical schema predicate as a premise (`Derives.stringFullSchema`, `layered/Layered/Nbe/Judgments.lean:496-497`, and `Derives.stringIO`, :494-495, which gains it), and their soundness reads the ten rows of the schema through the row readings of `WorldAgreesC.declSound` (`sound_stringFullSchema`, `layered/Layered/Nbe/Sound/BuiltinAndConvRules.lean:572ff`). The clause of `WorldAgreesC.reservedBuiltins` about `String.ofList` (MO:906-910) has no consumer left and is deleted, so `agrees_of_ready` has nothing to supply for strings. This rests on the kernel change that makes unchecked string typing test the schema (refinement plan).
 
 ## 7. Dependencies and open points
 
 - Inductive milestone: `BlockArm` for every safe block record, including the `Reserved` clauses `nat`, `zero`, `succ`, `bool`, `eq` when the reserved blocks settle (the exact `Eq.block` is that arm's choice of block).
-- Extraction milestone: the native theorem used inside `agrees_of_ready`; the query guard for string literals.
+- Extraction milestone: the native theorem used inside `agrees_of_ready`.
+- Kernel change: unchecked string typing tests the string schema in the engine (`Engine::string_type`), on which section 6 rests.
 - Settled with the co-reviewer and fixed in the interface: `Cut.named` lists plain rows and the record's `submittedSafe` is kept beside them (the theory uses `safeRecord`); the composition runs on theory diagrams by inclusion of visited cuts, with no injectivity of the view on cuts (refinement plan, "Signed diagram and pure diagram"); `ConstNameOK` excludes the eleven names the coupling's clauses mention.
