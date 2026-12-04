@@ -66,7 +66,7 @@ The diagram of this plan contains three kinds of cut: cuts of the inputs of the 
 
 `Reloc H` is a triple of maps `name node level : H → H` between two cells. For cells `a b`, a relocation `ρc` and a root `e`, `TreePlaced a b ρc e` is `NodePlaced` (SS:899–918) with `φ := ρc.name`, `nodeMap := ρc.node`, `levelMap := ρc.level`, restricted to the node cells reachable from `e` in `a`, together with: every level cell reachable from those nodes is mapped constructor for constructor, a parameter cell `param p` going to `param (ρc.name p)`. For rows `r` in cells `a` and `r'` in cells `b`, `RowPlaced ρc r r'` says: the universe parameter lists correspond (`r'.params = r.params.map ρc.name`), the kinds are the same constructor with handles mapped (a definition's value by `node`, a constructor's parent and an inductive's constructor and sibling lists by `name`, a recursor's rules by `name` on the constructor and `node` on the right-hand side, numbers and flags equal), the type roots correspond by `node`, the two safety flags are equal, and `TreePlaced a b ρc` holds at the type root and at every value and rule root. `ItemPlaced x y` gives, for each row index, such a relocation between the `i`-th rows; for two records it also gives `DeclPlaced`, the same correspondence between the two submitted declarations in their `before` cells, for those components of the submission that the format retains (everything except the value of a theorem and of an opaque whose retained identity is not its body).
 
-For cuts `s`, `t`, an origin embedding `φ` and placed rows `r`, `r'` with relocation `ρc`, `RefsPlaced s t φ ρc r r'` says: for every name handle `n` occurring in a cell reachable from a root of `r`, or in its kind, with `resolveAt (s.named index) (decodeName index r.cells) n = some o`, we have `resolveAt (t.named index) (decodeName index r'.cells) (ρc.name n) = some (φ o)`; and for every `k ∈ fixedSpellings` with `supportAt (s.named index) fixedSpellings k = some o`, `supportAt (t.named index) fixedSpellings k = some (φ o)`.
+For cuts `s`, `t`, an origin embedding `φ` and placed rows `r`, `r'` with relocation `ρc`, `RefsPlaced s t φ ρc r r'` says: for every name handle `n` occurring in a cell reachable from a root of `r`, in its kind, or (for a record) in the retained part of its submission, with `resolveAt (s.named index) (decodeName index r.cells) n = some o`, we have `resolveAt (t.named index) (decodeName index r'.cells) (ρc.name n) = some (φ o)`; and for every `k ∈ fixedSpellings` with `supportAt (s.named index) fixedSpellings k = some o`, `supportAt (t.named index) fixedSpellings k = some (φ o)`.
 
 ### 2.4 World morphisms
 
@@ -172,6 +172,58 @@ The two items X1 does not prove are T10's hypothesis 4, the quotient clauses, an
 
 **N6 (`discover_placed`).** `DiscoverQueueRun containers primaryNames params [] queue reg` depends on `containers` only at the names occurring in `queue`, and is preserved by a relocation of the raw trees that maps those names by `ρc.name`, with the registry's container placements mapped by `φ` and its raw levels and abstracted parameters mapped by `ρc`. *Proof.* Induction on the run (E/Realizes.lean:815–912): each `DiscoverExprStep` inspects one node of a tree of the queue, consults `containers` at the head name of an application spine in that tree, and compares registry keys structurally; `TreePlaced` maps the node, `RefsPlaced` maps the lookup, and structural equality of keys is preserved because `ρc` is applied to both sides and placements are mapped injectively.
 
+**The correspondences field by field.** Primes denote the target's data: `I' := inductiveMapHead m.ρ I`, `decor'` the mapped decoration, `ρ⁺ := m.ρ.liftSelf (.inductive ι)`, `ps' := ps.map ρc.name`, and `ν` the bijection between the structural names of the handles of the source trees and of their relocated handles (it is not the identity when the target installs a copy).
+
+`SubmittedIndCorresp` (E/Realizes.lean:1095–1129).
+
+| Field | Transport |
+| --- | --- |
+| `nsortsEq`, `nparamsEq` | counts, equal by `DeclPlaced` |
+| `levelsExist`: `ps`, `hnodup`, `hnl`, `B_F` | `ps'` with its `Nodup`; the stage table of the target |
+| `FamilyStageTable` (:519–554) | the stage-table row of the table above; `famOcc` is the placement of the target record's former rows |
+| `AuxDiscoverySpec` (:1024–1065): `primaryNames`, `psNames` | the target's names, `ν` of the source's |
+| … `PriorContainerCatalogue` | rebuilt at `t₀` |
+| … seed queue, `DiscoverQueueRun` | N6 |
+| … per auxiliary: container coordinate, sort, raw levels | `m.coord` at the mapped container placement with `auxSortMapHead` (SE:226); equal numbers; `rawUnivToLevel` commutes with `ν` on parameter names |
+| … per auxiliary: `RawExprReadsIn … eParam ∧ HEq eParam (aux.params q)` | N1 for raw trees: the induction of N1 on a decoded tree instead of cells, names moved by `ν`; `auxSortMapHead` for the equation |
+| per former: parameter list, index count, constructor count | `DeclPlaced` |
+| per former: `TypedRead … A (.sort u)` at `.all`, `A ≡ (I.argTele s).pi (.sort I.level)` | N2; `defeqR_mapHead` with `inductiveMapHead` on `argTele` and `level` (SE:276) |
+| per constructor: parameter list, arity | `DeclPlaced` |
+| per constructor: `TypedRead … C_ty (.sort uC)` at `stageFRules` through `B_F` | N3 |
+| per constructor: `TypeEqR … C_ty (ctorHeadSpec … decor …).type` | `typeEqR_mapHead` along `ρ⁺`; the head specification commutes with `mapHead` (SS:564–682) |
+| `fieldExchanges` | the `RowFieldExchange` paragraph of N4, at `stageFRules` |
+
+`GeneratedRecCorresp` (E/Realizes.lean:1231–1337); `exactRoles` is not a field of the pure copy.
+
+| Field | Transport |
+| --- | --- |
+| `roleCountEq`, `nsortsEq` | counts; the installed rows correspond index by index (`ItemPlaced`) |
+| `recNameFor` and the two row lookups | `ρc.name ∘ recNameFor`; the placed rows at the same ordinals |
+| the recursor row: safety, parameter list, kind, the four counts, rule count | `RowPlaced` |
+| the K-flag equivalence | unchanged: it mentions `ι` and `I.level`, and `inductiveMapHead` keeps the level |
+| owner name, primary (`NameHandleEq` of the submitted former name and the row's owner) | both handles resolve to the former's placement in the source's successor cut, hence by `RefsPlaced` to one placement in the target's, and a placement has one name |
+| owner name, auxiliary (`resolve` and coordinate of the container) | `RefsPlaced`, `m₁.coord`, `auxSortMapHead` |
+| `R_ty`: `TypedRead` at `stageCRules`, `TypeEqR` at `stageCRules` to the recursor head type, conversion at `.all` | N3; `typeEqR_mapHead`; `defeqR_mapHead`; the `.type` analogue of `recrHeadSpecWithPerm_term_mapHead` (FR:123), from `publicRecrTele_mapHead` (SS:717) |
+| per rule: field count; constructor label | `RowPlaced`; as for the owner name |
+| per rule: `ihSpecs`, its two length equations, `OrientedRuleRhs` | `ihSpecs` mapped by `ρc.node`; N7 |
+| per rule: `rhsExpr` with `TypedRead` at `stageR0Rules` and at `.all` at `redexPi` | N3 and N2 with `publicRuleRedexPiType_mapHead` (FR:202) |
+| per rule: `redexCtx ⊢ rhsExpr.wkClosed.apps allVars ≡ satRedex : redexRet` | `defeqR_mapHead` with `publicRuleRedexCtx_mapHead` (FR:110), `publicRuleRedexRet_mapHead` (FR:187), `publicRuleSaturatedRedex_mapHead` (FR:211), `expr_wkClosed_mapHead` |
+
+`PositionalIndCorresp` (E/Realizes.lean:1340–1402).
+
+| Field | Transport |
+| --- | --- |
+| `wf` | `inductiveBlockWF_mapHead` |
+| `nsortsEq`, `nparamsEq`, `roleCountEq` | counts |
+| `kIndDenotes` | N8, with the target's `kI` the renumbered one; the size equations are unchanged by renumbering |
+| `recursorRulesTyped`: row, safety, parameter list, kind, counts | `RowPlaced` |
+| … `TypedRead … recDecl.ty R_ty (.sort uR)` at `.all` | N2 |
+| … per rule: field count; `TypedRead … rule.rhs rhsExpr redexPi` at `.all` | `RowPlaced`; N2 with the `mapHead` equation of `posRuleRedexPiType`, proved as FR:202 with the positional head specification |
+
+**N7 (`orientedRuleRhs_placed`).** `OrientedRuleRhs decor post recNameFor psRec idx c ihSpecs rhs` (E/Realizes.lean:1150–1218) is preserved when the cells are relocated by `ρc` with `TreePlaced` at `rhs`, `recNameFor` composed with `ρc.name`, `psRec` and `ihSpecs` mapped, and the decoration replaced by its `mapHead`. *Proof.* The predicate inspects the raw tree of the right-hand side (its binders, application spines, bound indices and the recursor names at IH positions), the permutation of the decoration and `publicIhCoreIdx`; `TreePlaced` maps each inspected cell, the permutation and `publicIhCoreIdx` are those of the source because `indBlockDecorMapHead` keeps `ctorPerm`, and name comparisons are between relocated handles on both sides.
+
+**N8 (`kInductive_renumbered`).** For a head renaming `ρ`, let `ρ.pos` be the induced map on entry positions, and let `kI.renumber ρ.pos` replace every position in the K-syntax of `kI` (the `pos` and `punitPos` arguments of `KExpr`, `Metalean/Checker/Value/Syntax.lean:204–225`, and the head positions of `KHead`). If `EnvMap E₁ E₂ ρ` and `KInductive.Denotes E₁ η kI blk`, then `KInductive.Denotes E₂ (ρ.apply η) (kI.renumber ρ.pos) (inductiveMapHead ρ blk)` up to `EnvMap.get_block`. *Proof.* The proofs of `KExpr.Denotes.map` through `KInductive.Denotes.map` (`Metalean/Checker/Value/NoRec.lean:34–199`), which are the case of a prefix, where positions do not move: each constructor of the denotation relation looks up a head by position and relates arguments recursively; replace `Head.map pre.sigs` by `ρ.apply`, the position by `ρ.pos`, `Env.get_map` by the `EnvMap` equation, and `Expr.map` by `Expr.mapHead`. The `instSelf` rewriting at NoRec.lean:113–161 already goes through `mapHead` of a lifted renaming.
+
 **RC (`const_retyped`).** Let `y` be a theorem or opaque record at `(t₀, Wt₀)` with `ConstEvidence index t₀ y sig val isThm`, `CatOK` and `CutSem` at `(t₀, Wt₀)`, and let `A_c` satisfy `TypedRead Wt₀.E .all (Wt₀.pub index t₀ y.before) … sig.ty A_c (.sort u_c)`. Then the body conjunct of `StepConst` holds with the type `A_c`: there is `v'` with `TypedRead … v v' A_c` and `Wt₀.E ⊢ v' : A_c`. *Proof.* The evidence at `Wt₀` gives `A`, `u`, a typed reading of the type at `A`, and `v'` with `TypedRead … v v' A`. The universal conjunct of the reading at `A_c`, applied to the reading `A`, gives `A_c ≡ A` at `.sort u_c`; conversion retypes `v'` and every reading of `v` at `A_c`, which is the three conjuncts of `TypedRead … v v' A_c`. ∎
 
 So a record that takes its entry from an origin elsewhere keeps its own checker's evidence for exactly the part the format does not retain, and takes everything that enters the environment from the origin.
@@ -229,12 +281,12 @@ Two uses of the second clause. *A larger cut of the same input*: `y` is the home
 2. The form of the quotient clauses of `CutSem` in a view (per quotient group, by the occurrences the primitive captured). They mention placements and heads only, so they transport along `φ` and `m.ρ`; X1's item is written against that form once the interface fixes it. With the session's name-based form the transport needs a section to keep the four quotient names and `Eq` at their exact keys.
 3. `ItemPlaced`, `DeclPlaced` and `RefsPlaced` for every item away from home: identity relocations inside one input; the placement of a replay; the equality of two encodings for a second build. `DeclPlaced` covers exactly the components of a submission that the format retains.
 4. `RecordEvidence` at the home cut of every record at home, quantified over all coupled worlds of that cut (the interface's `HomeEvidence`); and `ConstEvidence` at its own cut for a theorem or erased opaque away from home.
-5. A settled safe block has at least one former, so that `0 < ι.nsorts` at its head.
+5. A settled safe block has at least one former, so that `0 < ι.nsorts` at its head (`block_header` refuses an empty block, `kernel/src/inductive.rs:494–497` at `3cedaf4a3f`).
 6. For a selected external leaf: its slice cuts, their worlds and `Inv` restricted to them, as hypotheses. This is more than the signed root predicate states (environment formation, encoded rows realized, catalogue and ledger): it contains `CutSem`, hence the written constructor telescope with its support-restricted conversions and the map-stable projection-motive condition, and it contains the step relations of the leaf's blocks, which X2 needs when a local build takes a leaf's entry. Whether the signed predicate implies these, and whether two leaves that the selection forces onto a common product agree exactly after renaming, is open and with the coordinator.
 
 ## 9. Open points of this draft
 
-1. X2's table classifies the clauses of the signed correspondences by kind; the enumeration field by field of `GeneratedRecCorresp` and `PositionalIndCorresp` (E/Realizes.lean:1231–1402) against that table is not written yet. `PositionalIndCorresp.kIndDenotes` needs a `mapHead` lemma for `KInductive.Denotes`, which is not in SE or SS.
+1. The field tables of X2 are written against the signed definitions; the session interface's pure copies replace the block and delta arguments, and the tables must be re-read against them. Two cited analogues are not in the sources and are to be proved as stated: the `.type` form of the recursor and constructor head specifications under `mapHead`, and `posRuleRedexPiType` under `mapHead`.
 2. X1's quotient item (section 8, item 2).
 3. X0 case (b) uses that a role unheld at the source is unheld at the target; this follows from `CatOK` at both ends and C0's argument and should be stated as its own lemma.
 4. C1 fixes the order of `addeds` at a home step; `Inv.home` should name the home step's list once instead of quantifying it.
