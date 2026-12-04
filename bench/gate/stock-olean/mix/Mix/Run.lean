@@ -14,4 +14,4 @@ import Mix.Hyg
 
 #eval (useBox ⟨[10, 20]⟩).val
 
-#eval s!"hyg {useHyg [1, 2, 3]}"
+#eval s!"hyg {useHyg [1, 2, 3]} {hygFns.map (· [1, 2])}"

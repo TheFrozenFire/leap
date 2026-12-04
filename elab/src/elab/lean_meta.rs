@@ -3349,7 +3349,10 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::n
 /// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
 /// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
 /// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
-/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused.
+/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused. The one host code on
+/// that path is the `Name.append` override `irVia` reaches (`terms::constructors`' `name_append_hygienic`), which reads
+/// the names structurally and keeps nothing of them: a host override added to that path must keep to the same, and the
+/// debug build's check below fails the process when one does not.
 pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
     -> Result<Vec<Option<(String, Option<String>)>>, String>
 {
