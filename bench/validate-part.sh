@@ -302,7 +302,9 @@ PY
         jq -r 'select(.executable != null and .profile.test) | (.manifest_path | rtrimstr("/Cargo.toml")) + " " + .executable') 2> /dev/null |
         while read -r dir exe; do
           "$exe" --list --ignored 2> /dev/null | sed -n 's/: test$//p' |
-            while read -r t; do [ -z "${1:-}" ] || printf '%s\n' "$@" | grep -qxF -- "$t" && echo "$dir $exe $t"; done
+            while read -r t; do
+              if [ -z "${1:-}" ] || printf '%s\n' "$@" | grep -qxF -- "$t"; then echo "$dir $exe $t"; fi
+            done
         done > "$d/ignored.txt"
       # A test whose process ended without its result line (a crash, the time limit) failed: its result and output are
       # written in libtest's form after the run's.
