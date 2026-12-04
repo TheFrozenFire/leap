@@ -2145,6 +2145,90 @@ pub fn info_state_default<H: Host>(rt: &mut Rt<H>) -> R<Obj<InfoState>> {
     rt.call_stub(355, ())
 }
 
+/// `Lean.Expr.fvar._override : Lean.FVarId → Lean.Expr`
+#[inline(always)]
+pub fn expr_fvar<H: Host>(rt: &mut Rt<H>, fvar_id: Obj<Name>) -> R<Obj<Expr>> {
+    rt.call_stub(356, (fvar_id, ))
+}
+
+/// `Lean.Expr.mvar._override : Lean.MVarId → Lean.Expr`
+#[inline(always)]
+pub fn expr_mvar<H: Host>(rt: &mut Rt<H>, mvar_id: Obj<Name>) -> R<Obj<Expr>> {
+    rt.call_stub(357, (mvar_id, ))
+}
+
+/// `Lean.Expr.sort._override : Lean.Level → Lean.Expr`
+#[inline(always)]
+pub fn expr_sort<H: Host>(rt: &mut Rt<H>, u: Obj<Level>) -> R<Obj<Expr>> {
+    rt.call_stub(358, (u, ))
+}
+
+/// `Lean.Expr.const._override : Lean.Name → List Lean.Level → Lean.Expr`
+#[inline(always)]
+pub fn expr_const<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, us: Obj<List<Level>>) -> R<Obj<Expr>> {
+    rt.call_stub(359, (decl_name, us, ))
+}
+
+/// `Lean.Expr.app._override : Lean.Expr → Lean.Expr → Lean.Expr`
+#[inline(always)]
+pub fn expr_app<H: Host>(rt: &mut Rt<H>, fn_: Obj<Expr>, arg: Obj<Expr>) -> R<Obj<Expr>> {
+    rt.call_stub(360, (fn_, arg, ))
+}
+
+/// `Lean.Expr.lam._override : Lean.Name → Lean.Expr → Lean.Expr → Lean.BinderInfo → Lean.Expr`
+#[inline(always)]
+pub fn expr_lam<H: Host>(rt: &mut Rt<H>, binder_name: Obj<Name>, binder_type: Obj<Expr>, body: Obj<Expr>, binder_info: u8) -> R<Obj<Expr>> {
+    rt.call_stub(361, (binder_name, binder_type, body, binder_info, ))
+}
+
+/// `Lean.Expr.forallE._override : Lean.Name → Lean.Expr → Lean.Expr → Lean.BinderInfo → Lean.Expr`
+#[inline(always)]
+pub fn expr_forall<H: Host>(rt: &mut Rt<H>, binder_name: Obj<Name>, binder_type: Obj<Expr>, body: Obj<Expr>, binder_info: u8) -> R<Obj<Expr>> {
+    rt.call_stub(362, (binder_name, binder_type, body, binder_info, ))
+}
+
+/// `Lean.Expr.letE._override : Lean.Name → Lean.Expr → Lean.Expr → Lean.Expr → Bool → Lean.Expr`
+#[inline(always)]
+pub fn expr_let<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, type_: Obj<Expr>, value: Obj<Expr>, body: Obj<Expr>, nondep: bool) -> R<Obj<Expr>> {
+    rt.call_stub(363, (decl_name, type_, value, body, nondep, ))
+}
+
+/// `Lean.Expr.lit._override : Lean.Literal → Lean.Expr`
+#[inline(always)]
+pub fn expr_lit<H: Host>(rt: &mut Rt<H>, field0: Obj<Literal>) -> R<Obj<Expr>> {
+    rt.call_stub(364, (field0, ))
+}
+
+/// `Lean.Level.succ._override : Lean.Level → Lean.Level`
+#[inline(always)]
+pub fn level_succ<H: Host>(rt: &mut Rt<H>, field0: Obj<Level>) -> R<Obj<Level>> {
+    rt.call_stub(365, (field0, ))
+}
+
+/// `Lean.Level.max._override : Lean.Level → Lean.Level → Lean.Level`
+#[inline(always)]
+pub fn level_max<H: Host>(rt: &mut Rt<H>, field0: Obj<Level>, field1: Obj<Level>) -> R<Obj<Level>> {
+    rt.call_stub(366, (field0, field1, ))
+}
+
+/// `Lean.Level.imax._override : Lean.Level → Lean.Level → Lean.Level`
+#[inline(always)]
+pub fn level_imax<H: Host>(rt: &mut Rt<H>, field0: Obj<Level>, field1: Obj<Level>) -> R<Obj<Level>> {
+    rt.call_stub(367, (field0, field1, ))
+}
+
+/// `Lean.Level.param._override : Lean.Name → Lean.Level`
+#[inline(always)]
+pub fn level_param<H: Host>(rt: &mut Rt<H>, field0: Obj<Name>) -> R<Obj<Level>> {
+    rt.call_stub(368, (field0, ))
+}
+
+/// `Lean.Level.mvar._override : Lean.LMVarId → Lean.Level`
+#[inline(always)]
+pub fn level_mvar<H: Host>(rt: &mut Rt<H>, field0: Obj<Name>) -> R<Obj<Level>> {
+    rt.call_stub(369, (field0, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2503,4 +2587,18 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.runDoAction", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
     ("Leap.runDoReturn", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Expr>>> as Param>::PASS }),
     ("Lean.Elab.instInhabitedInfoState", Sig { params: &[], result: <Obj<InfoState> as Param>::PASS }),
+    ("Lean.Expr.fvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.mvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.sort._override", Sig { params: &[<Obj<Level> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.const._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.app._override", Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.lam._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.forallE._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <u8 as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.letE._override", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Expr.lit._override", Sig { params: &[<Obj<Literal> as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.Level.succ._override", Sig { params: &[<Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.max._override", Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.imax._override", Sig { params: &[<Obj<Level> as Param>::PASS, <Obj<Level> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.param._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
+    ("Lean.Level.mvar._override", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Level> as Param>::PASS }),
 ];

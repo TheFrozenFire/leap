@@ -2,9 +2,9 @@
 
 **Signed by the Astra reviewer and the Fable reviewer.**
 
-2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration.
+2026-12-04 — The signatures cover the written constructor telescopes, the typed exchanges with positional fields, and the projection-motive invariant indexed by the block decoration. The stored verdict key is the full `nbe.Known` at each holder.
 
-Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
+Source references for Lean are relative to `kernel/verification/refinement` at `835d327e5a`. Rust references are relative to `kernel/src` at `55f09f3508` unless another pin is given. The Rust pin for the full verdict key is `3cedaf4a3f`. The query string guard, engine schema test for both string typing modes, validated-worker rewind, B5 owner map, checkpoint allocator seam, stateful native verifier with the full builtin resolution key, and diagnostic `map_err` linkage require the corresponding equations from the target extraction.
 
 ## Returned prefixes
 
@@ -308,9 +308,9 @@ structure BatchReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.In
   names : NamesPrefix b.post.env inp.env
   kept : MapKeeps b.post inp
   /-- The stores handed to the batch's workers, at the dispatch terms and snapshot. -/
-  verdicts : ∀ s ∈ b.pre.stores.val, HolderOK b.post.t b.pb.env s.verdict_heads s.native
+  verdicts : ∀ s ∈ b.pre.stores.val, HolderOK b.post.t b.pb.env s.verdict_known s.native
   /-- The stores still in the owner's pool, at the same dispatch terms and snapshot. -/
-  poolAtBatch : ∀ s ∈ inp.stores.val, HolderOK b.post.t b.pb.env s.verdict_heads s.native
+  poolAtBatch : ∀ s ∈ inp.stores.val, HolderOK b.post.t b.pb.env s.verdict_known s.native
 ```
 
 `poolAtBatch` is needed because a failed join rechecks a job with a store popped from the owner's pool, under the batch's environment and not the owner's present one (`87d700b16a:kernel/src/parse.rs:1847-1862`); `HolderOK` at the present environment does not go back across rows installed since the dispatch. A pooled store is either one the dispatch left in the pool, for which the clause is `verdicts`, or one a worker of this batch returned, for which the join appends the clause from the worker's contract at the fork's cells. A failed input can use the same historical witness at a later rollback. Newly appended physical jobs that were never dispatched are discarded by that rollback.
@@ -363,9 +363,9 @@ structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d
       QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKind kq)
   block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
       (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
-  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_heads s.native
+  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_known s.native
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_heads inp.checks.native ∧
+      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native ∧
       VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native
   base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
 
@@ -688,7 +688,7 @@ Replace `batchWorkerInv_step.hValEq` (EPS:3109–3110) at its use on the actual 
 
 ## Native verdict maps
 
-On the verifier image `87d700b16a` no engine calls `native::authorized`. An engine reads its store's verdict map (`nbe.rs:3383-3386`) and stops when the map has no entry; the owner of the check then calls `authorized` on the terms it took back and runs the check again (`check.rs:17-56`, `parse/query.rs:57-69`), and the package checks record every verdict before they start (`record_check_verdicts`, `parse.rs:1921-1927`, called at `inductive.rs:572` and `quotient.rs:21`). A verdict is computed once and kept: in the worker's store across jobs, in the pool across batches, and across contexts. At the cited pin the transfer compares the five result heads (`Store::for_context`, `nbe.rs:703-713`; `pooled_verdicts`, `parse.rs:1898-1913`). The target transfer compares the entire `Known` value, including absent slots, across every holder and copy site. Work stealing and cold replay can run a job captured before the preceding job’s context. Comparing only the five result heads would allow a cached verification that resolved a later `String` declaration to enter a cut that precedes it.
+On the verifier image `87d700b16a` no engine calls `native::authorized`. An engine reads its store's verdict map (`nbe.rs:3383-3386`) and stops when the map has no entry; the owner of the check then calls `authorized` on the terms it took back and runs the check again (`check.rs:17-56`, `parse/query.rs:57-69`), and the package checks record every verdict before they start (`record_check_verdicts`, `parse.rs:1921-1927`, called at `inductive.rs:572` and `quotient.rs:21`). A verdict is computed once and kept: in the worker's store across jobs, in the pool across batches, and across contexts. At `3cedaf4a3f`, `Store::keep_verdicts_for` compares the entire `Known` value, including absent slots. Both `for_context` and `Engine::new` apply it before a checker can use the map. Package recording applies it before seeding from a matching base, and `pooled_verdicts` selects base and pooled maps by the same equality. Work stealing and cold replay can run a job captured before the preceding job’s context. Comparing only the five result heads would allow a cached verification that resolved a later `String` declaration to enter a cut that precedes it.
 
 ```lean
 def knownTexts : List Str :=
@@ -821,9 +821,9 @@ def HolderOK (t : term.Terms) (ev : env.Environment) (hs : nbe.Known) (vs) : Pro
   ∀ ctx, HeadsAt ev ctx hs → VerdictsOK t ev ctx vs
 ```
 
-On a nonfailed input: `HolderOK inp.t inp.env s.verdict_heads s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_heads s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; for the package store both `HolderOK inp.t inp.env inp.checks.verdict_heads inp.checks.native`, which the entry test under its recorded key consumes, and `VerdictsOK inp.t inp.env Context.LIVE inp.checks.native`; and `inp.base_verdicts` holds no entry (an input of this milestone is never thawed). A failed input keeps dispatch-time verdicts through `FinishReady` for handles it may still join; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
+On a nonfailed input: `HolderOK inp.t inp.env s.verdict_known s.native` for every pooled store `s`; `HolderOK tb e₁ s.verdict_known s.native` for the store of every worker of the pending batch, at the dispatch terms `tb` and snapshot `e₁`; for the package store both `HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native`, which the entry test under its recorded key consumes, and `VerdictsOK inp.t inp.env Context.LIVE inp.checks.native`; and `inp.base_verdicts` holds no entry (an input of this milestone is never thawed). A failed input keeps dispatch-time verdicts through `FinishReady` for handles it may still join; its rollback empties the pool and the package store (`parse/transaction.rs:596-598`).
 
-Preservation, use the constructors of `NativeMatch` at the states specified below. Builders extend the term and name cells. A successful `declare` adds rows and interns names, so safe rows and resolved heads persist; under `LIVE` the name map only grows. Dispatch moves a pooled store to a worker at cells and rows equal to the input's. In a worker, `for_context` keeps a map only when the heads agree, which is `HeadsAt` for the new context; the contract's (ii) covers each retry; when a job ends its terms have the fork's cells (previous section). A joined store returns at the dispatch cells, which the input's terms extend, and at a snapshot every row of which the input still holds unchanged. An insertion into a map under context `ctx₀` whose heads are the store's recorded ones gives the holder form: for any `ctx` with `HeadsAt`, `HeadsKept ev ctx₀ ev ctx` holds because `KnownResolutions` makes the recorded options the resolutions of `ctx₀`. Release keeps each store's map and heads (`nbe.rs:654-664`). Rollback clears the stores. A failed call can forget current-owner verdicts while retaining the dispatch receipts in `FinishReady`.
+Preservation, use the constructors of `NativeMatch` at the states specified below. Builders extend the term and name cells. A successful `declare` adds rows and interns names, so safe rows and resolved heads persist; under `LIVE` the name map only grows. Dispatch moves a pooled store to a worker at cells and rows equal to the input's. In a worker, `for_context` retains the map when the stored `Known` equals the new context’s `Known`. This equality implies `HeadsAt` for that context. The contract’s (ii) covers each retry. When a job ends its terms have the fork’s cells (previous section). A joined store returns at the dispatch cells, which the input's terms extend, and at a snapshot every row of which the input still holds unchanged. An insertion under a context `ctx₀` whose `Known` equals the store’s key gives the holder property. For any `ctx` satisfying `HeadsAt`, `HeadsKept ev ctx₀ ev ctx` follows because `KnownResolutions` identifies the recorded options with the resolutions of `ctx₀`. Release keeps each store’s map and its `Known` key (`3cedaf4a3f`, `Store::release_values`). Rollback clears the stores. A failed call can forget current-owner verdicts while retaining the dispatch receipts in `FinishReady`.
 
 For transport to a different environment, fix an arbitrary target context witnessing `HeadsAt`. Build a source non-live context with the recorded fourteen options in the corresponding positions of the 25-entry array and none elsewhere. The fourteen spelling positions in `synthetic::resolve` are independent of the source environment. The old holder property at this source context gives a receipt at the old cells. The target's `HeadsAt` supplies exactly the positive resolutions in `HeadsKept`; use it together with the actual name, term and level extensions and `RowsKept` in `NativeMatch.grow`. At each package entry compare or reset the store under the actual live key before using its map. For a live store kept between entries use the inclusion of old name-map bindings: `env.rs:516–519` inserts a display only if absent. For a new name this preserves every previously successful LIVE resolution, including across arbitrary display collisions. The rollback branch drops both stores before names can be reused. `record_check_verdicts` is called before `reserve_names` or provisional row installation in the typed block, and before quotient insertion (87d700b16a, inductive.rs:518–579, quotient.rs:19–22). Its entry therefore has the preceding physical catalogue. Modified provisional worlds used later by inductive checking require their own frames in milestone 2.
 
@@ -959,7 +959,7 @@ def BlockCalls (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop) : Prop :
           CutWF index (old.snoc (qv q)) ∧ RowsClosed index (old.snoc (qv q)) ∧
           EnvOK inp'.t inp'.env synthetic.Context.LIVE rows' ∧ EntryPhys inp' ∧ LiteralAdmission inp' ∧ CachedContextOK inp' ∧
           (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-          HolderOK inp'.t inp'.env inp'.checks.verdict_heads inp'.checks.native ∧
+          HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native ∧
           VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native ∧
           ((qv q).submittedSafe = true → BlockArm index fullInd old (qv q))
 ```

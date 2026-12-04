@@ -230,8 +230,8 @@ pub struct Frozen {
     decls: Map<crate::term::Name, Arc<Decl>>,
     views: crate::parse::FrozenViews,
     count: usize,
-    /// The native verdicts of the operations declared, and the result heads they were checked with (`native`).
-    verdicts: ([Option<crate::term::Name>; 5], rustc_hash::FxHashMap<crate::term::Name, bool>),
+    /// The native verdicts of the operations declared, and the engine-known names they were checked with (`native`).
+    verdicts: (crate::nbe::Known, rustc_hash::FxHashMap<crate::term::Name, bool>),
 }
 
 /// Freeze `input`, which must be quiescent ([`Input::ensure_quiescent`]) and not an import root's, and which no fork
@@ -257,8 +257,8 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
     // The native verdicts of the operations declared, those the input's stores hold and the rest checked now, for
     // every input thawed from the base to start with.
     let context = input.context();
-    let heads = context.heads();
-    let mut verdicts = input.pooled_verdicts(heads);
+    let known = context.known();
+    let mut verdicts = input.pooled_verdicts(known);
     crate::native::record(&mut input.t, &input.env, &context, &mut verdicts);
     let held = || io::Error::other("freezing an input that a fork or a checking family holds");
     let Some(nodes) = input.t.scope.nodes.seal_shared() else { return Err((held(), input)) };
@@ -283,7 +283,7 @@ fn freeze_within(mut input: Input, budget: usize) -> Result<Arc<Frozen>, (io::Er
         decls,
         views,
         count: input.count,
-        verdicts: (heads, verdicts),
+        verdicts: (known, verdicts),
     };
     // The input's own handles are gone before the caches are weighed: only other inputs' readers count.
     drop(input);
@@ -395,9 +395,9 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         base(image.clone(), image.records(NAMES), decode_name_entry),
         crate::storage::packed::HashSlots::new(&image, NAME_TABLE),
     );
-    let decls = Map::from_dense(
+    let decls = Map::from_mapped_dense(
         base(image.clone(), image.records(DECLS), decode_decl_entry),
-        image.index(DECL_INDEX),
+        crate::storage::packed::DenseIndex::new(&image, DECL_INDEX),
     );
     let mut input = Input::new(threads);
     input.t = terms;
@@ -1953,9 +1953,9 @@ mod tests {
         input.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
         let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
         let thawed = thaw(&frozen, NonZeroUsize::new(2).unwrap());
-        let heads = frozen.verdicts.0;
-        assert!(heads.iter().all(Option::is_some));
-        let verdicts = thawed.pooled_verdicts(heads);
+        let known = frozen.verdicts.0;
+        assert!([known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false].iter().all(Option::is_some));
+        let verdicts = thawed.pooled_verdicts(known);
         assert_eq!(verdicts.len(), 14);
         assert!(verdicts.values().all(|&v| v));
         let refrozen = freeze(thawed).unwrap_or_else(|(e, _)| panic!("{e}"));

@@ -5587,12 +5587,12 @@ pub(super) fn checked_environment<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
 }
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
-/// neither the module's instructions nor the command's heartbeats.
+/// neither the module's instructions nor the command's count.
 pub(in crate::elab::lean_meta) fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, work: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let beats = lean_rt::obj::heartbeats();
+    let mark = rt.elab().m.import_work_begin();
     let (r, d) = crate::instr::excluding(|| work(rt));
     rt.host.exts.excluded += d;
-    lean_rt::obj::set_heartbeats(beats);
+    rt.elab().m.import_work_end(mark);
     r
 }
 
@@ -5943,6 +5943,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// module's own constant of the same name, which then has no epoch of its own.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)], loads: impl Fn(Name) -> bool) {
     rt.host.exts.epochs.begin_module();
+    // The overlays retain the previous module's environment and its callers'.
+    rt.host.overlays = Default::default();
     rt.host.exts.added_at.retain_modules(loads);
     rt.host.exts.preliminary_consts.clear();
     rt.host.exts.diagnostic_env = None;
@@ -5951,11 +5953,15 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     let same_order = rt.host.exts.order.len() == order.len() && rt.host.exts.order.iter().zip(order).all(|((id, private), (name, other))| {
         private == other && rt.host.exts.module_names.names[id.0 as usize].as_ref() == name
     });
-    // A module's own states start afresh, also after a module with the same view (a sibling with the same imports).
+    // A module's own states start afresh, also after a module with the same view (a sibling with the same imports). A
+    // file build's imported realization contexts are the module's, which a sibling does not use.
     if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && same_order {
         forget_states(rt);
         rt.host.exts.forget_terms();
-        if super::file_build() { rt.host.exts.realizations.end_module(); }
+        if super::file_build() {
+            rt.host.exts.realizations.forget_imported();
+            rt.host.exts.realizations.end_module();
+        }
         return;
     }
     let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();

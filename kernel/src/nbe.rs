@@ -454,8 +454,8 @@ pub struct Store {
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
-    /// The result heads its native verdicts were checked with (`synthetic::Context::heads`).
-    verdict_heads: [Option<Name>; 5],
+    /// The engine-known names its native verdicts were checked with (`synthetic::Context::known`).
+    verdict_known: Known,
 }
 
 impl Default for Store {
@@ -518,7 +518,7 @@ impl Default for Store {
             native: Default::default(),
             signatures: Default::default(),
             generation: None,
-            verdict_heads: [None; 5],
+            verdict_known: Known::NONE,
         };
         store.init();
         store
@@ -588,7 +588,7 @@ impl Store {
             native: _,
             signatures: _,
             generation: _,
-            verdict_heads: _,
+            verdict_known: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -658,7 +658,7 @@ impl Store {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
             generation: self.generation,
-            verdict_heads: self.verdict_heads,
+            verdict_known: self.verdict_known,
             ..Self::default()
         };
     }
@@ -666,16 +666,24 @@ impl Store {
     /// This store afresh, keeping its native verdicts, which depend only on declarations installed before them: for a
     /// store that serves the checks of the next package.
     pub(crate) fn reset_keeping_verdicts(&mut self) {
-        *self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
+        *self = Self { native: std::mem::take(&mut self.native), verdict_known: self.verdict_known, ..Self::default() };
     }
 
-    /// A fresh store holding `verdicts`, checked with the result heads `heads`.
-    pub(crate) fn with_verdicts(heads: [Option<Name>; 5], verdicts: FxHashMap<Name, bool>) -> Self {
-        Self { native: verdicts, verdict_heads: heads, ..Self::default() }
+    /// A fresh store holding `verdicts`, checked with the engine-known names `known`.
+    pub(crate) fn with_verdicts(known: Known, verdicts: FxHashMap<Name, bool>) -> Self {
+        Self { native: verdicts, verdict_known: known, ..Self::default() }
     }
-    /// The result heads its native verdicts were checked with.
-    pub(crate) fn verdict_heads(&self) -> [Option<Name>; 5] {
-        self.verdict_heads
+    /// The engine-known names its native verdicts were checked with.
+    pub(crate) fn verdict_known(&self) -> Known {
+        self.verdict_known
+    }
+    /// Keep its native verdicts for checks that resolve the engine-known names as `known`: only when they were
+    /// checked with the same resolution of every one of them, which a verdict's schema check read (`native`).
+    pub(crate) fn keep_verdicts_for(&mut self, known: Known) {
+        if self.verdict_known != known {
+            self.native.clear();
+            self.verdict_known = known;
+        }
     }
     /// The native verdicts it holds.
     pub(crate) fn recorded_verdicts(&self) -> &FxHashMap<Name, bool> {
@@ -697,19 +705,16 @@ impl Store {
         self.generation
     }
     /// This store for a job of `context`: a fresh store unless its values are of that context generation's jobs. A
-    /// fresh store keeps the native verdicts when `context` resolves the result heads alike: a verdict depends only on
-    /// the operations' definitions, which a later generation keeps (only a rollback, which drops every store, removes
-    /// declarations, and a mask swaps only partial definitions, which no check unfolds), and on those heads.
+    /// fresh store keeps the native verdicts when `context` resolves every engine-known name alike
+    /// ([`Store::keep_verdicts_for`]): a verdict depends only on the operations' definitions, which a later generation
+    /// keeps (only a rollback, which drops every store, removes declarations, and a mask swaps only partial
+    /// definitions, which no check unfolds), and on those names.
     pub(crate) fn for_context(mut self, context: &crate::synthetic::Context) -> Self {
-        let heads = context.heads();
         if self.generation.is_some_and(|g| g != context.generation) {
-            self = Self { native: std::mem::take(&mut self.native), verdict_heads: self.verdict_heads, ..Self::default() };
+            self = Self { native: std::mem::take(&mut self.native), verdict_known: self.verdict_known, ..Self::default() };
         }
-        if self.verdict_heads != heads {
-            self.native.clear();
-        }
+        self.keep_verdicts_for(context.known());
         self.generation = Some(context.generation);
-        self.verdict_heads = heads;
         self
     }
 
@@ -805,7 +810,7 @@ pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Know
 pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
 /// Names the engine treats specially, resolved once per engine or snapshot.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Known {
     pub(crate) nat: Option<Name>,
     pub(crate) nat_zero: Option<Name>,
@@ -1480,6 +1485,8 @@ impl<'a> Engine<'a> {
             scope
         };
         let known = Known::new(env, context);
+        // A native verdict holds only for the resolution of the engine-known names it was checked with.
+        s.keep_verdicts_for(known);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
