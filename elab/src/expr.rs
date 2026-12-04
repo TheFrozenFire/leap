@@ -803,6 +803,14 @@ pub struct Exprs {
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize, usize),
+    /// The persisted terms there were when the current module began: made by the zygote or by the modules a lane
+    /// elaborated before. The module's first use of each counts as making it, as if the module had made it itself, so
+    /// that what a module counts does not depend on which modules ran before it (ideas/heartbeats.md, rule 6).
+    module_mark: usize,
+    /// Which of those the current module has used.
+    used_before_mark: Vec<u64>,
+    /// The current module's first uses of them.
+    first_uses: usize,
 }
 
 impl Exprs {
@@ -841,6 +849,9 @@ impl Exprs {
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0, 0),
+            module_mark: 0,
+            used_before_mark: Vec::new(),
+            first_uses: 0,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1123,7 +1134,11 @@ impl Exprs {
         let h = hash_node(&n);
         let f = self.front[(h >> self.front_shift) as usize].get();
         if f != 0 && self.same_term(Expr(f - 1), &n) {
-            return Expr(f - 1);
+            let e = Expr(f - 1);
+            if e.0 >= self.persist_start() {
+                self.note_persisted_use((e.0 - self.persist_start()) as usize);
+            }
+            return e;
         }
         let e = self.intern_slow(lv, n, h);
         self.front_misses += 1;
@@ -1132,6 +1147,33 @@ impl Exprs {
         }
         self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
         e
+    }
+
+    /// A persisted term found by interning: the current module's first use of one made before it counts as making it.
+    #[inline(always)]
+    fn note_persisted_use(&mut self, idx: usize) {
+        if idx < self.module_mark {
+            let (word, bit) = (idx / 64, 1u64 << (idx % 64));
+            if self.used_before_mark[word] & bit == 0 {
+                self.used_before_mark[word] |= bit;
+                self.first_uses += 1;
+                crate::units::unit(crate::units::Path::Store);
+            }
+        }
+    }
+
+    /// A module begins: the persisted terms made so far are the ones whose first use it counts.
+    pub fn begin_module(&mut self) {
+        self.module_mark = self.nodes.plen.get();
+        self.used_before_mark.clear();
+        self.used_before_mark.resize(self.module_mark.div_ceil(64), 0);
+        self.first_uses = 0;
+    }
+
+    /// The nodes the current module made, for the count: the current declaration's new nodes and the module's first
+    /// uses of persisted ones made before it.
+    pub fn made_nodes(&self) -> usize {
+        self.local_len() + self.first_uses
     }
 
     #[inline(never)]
@@ -1150,6 +1192,7 @@ impl Exprs {
             return e;
         }
         if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
+            self.note_persisted_use(idx as usize);
             return Expr(self.persist_start() + idx);
         }
         let slot = match self.local.find(h, &n, self.nodes.local()) {

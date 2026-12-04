@@ -224,3 +224,28 @@ fn typeclass_units_grow_with_the_instances_the_search_resolves_through() {
         assert!(since(before, Path::Synth) >= n as u64, "{n}: {}", since(before, Path::Synth));
     }
 }
+
+/// A term persisted before the module began counts as made at the module's first use of it, once, whatever made it
+/// before (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_module_counts_its_first_use_of_an_earlier_persisted_term_once() {
+    let mut m = meta();
+    let one = m.st.nat_lit(1);
+    let two = m.st.nat_lit(2);
+    let app = m.st.app(one, two);
+    let persisted = m.st.persist(app).unwrap();
+    let (f, a) = match m.st.get(persisted) {
+        crate::expr::E::App(f, a) => (f, a),
+        _ => unreachable!(),
+    };
+    m.st.ex.begin_module();
+    let made = m.st.ex.made_nodes();
+    let before = by_path();
+    assert_eq!(m.st.app(f, a), persisted);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "the first use counts as made");
+    assert_eq!(since(before, Path::Store), 2, "a lookup and the make");
+    let before = by_path();
+    assert_eq!(m.st.app(f, a), persisted);
+    assert_eq!(m.st.ex.made_nodes(), made + 1, "a later use is a hit");
+    assert_eq!(since(before, Path::Store), 1, "a lookup");
+}

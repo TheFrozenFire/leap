@@ -473,6 +473,7 @@ impl Meta {
         self.import_rank = rank.into();
         self.xcache.clear_answers();
         self.xcands.clear();
+        self.st.ex.begin_module();
         // Each name more than one module defines: the constant this module sees, through its own module or a module
         // that adopted it (`Modules::seen_as`), never another module's. Lean's import adds the modules in import order
         // and a copy replaces an earlier one it subsumes: a copy seen whole replaces its axiom view (`subsumesInfo`),
