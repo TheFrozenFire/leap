@@ -875,7 +875,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for &o in &objs[4..] {
         inc(o);
     }
-    let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
+    let old = boundary::enter_words(rt, &a[4..8])?;
     let senv = Rc::new(SimpEnv { objs });
     let t0 = crate::instr::count();
     let mapped = map(rt, a, &senv, cfg);
@@ -1644,7 +1644,7 @@ fn active_run<C: Core>(rt: &Rt<H<C>>, methods: O) -> Option<*mut SimpCtx> {
 /// metavariable context synchronized in, and back with what the engine added (`roots` of the value).
 fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roots: impl Fn(&T) -> Vec<Expr>,
     f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
+    let old = boundary::enter_words(rt, &a[4..8])?;
     // The step's callbacks continue the caller's context: a run's callbacks through the run's callback context, a
     // native simp tactic's through its callback frames. The caller then goes on from what they left of it.
     enum Callers {
