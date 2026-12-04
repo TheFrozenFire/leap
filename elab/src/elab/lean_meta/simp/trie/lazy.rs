@@ -266,3 +266,105 @@ pub(in crate::elab::lean_meta) fn field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'
         _ => lean_rt::interp::trap(format!("Trie field {i}")),
     }
 }
+
+/// A lazy subtree that continues another root value under the same key: its base, its entries, and how many of them
+/// the other stands for (with the same base).
+struct Continuation {
+    base: Option<Ref<'static, Trie>>,
+    entries: Vec<Entry>,
+    old_len: usize,
+}
+
+/// How lazy subtree `new` continues `old`: `old` a lazy subtree of a prefix of its entries over its base, or its base
+/// itself. None when it does not (or `old` is absent: the whole subtree is new).
+fn continuation(old: Option<Ref<Trie>>, new: Ref<Trie>) -> Option<Continuation> {
+    let n = new.external::<LazyTrie>()?.get();
+    let pending = n.pending.borrow().clone();
+    let p = pending.borrow();
+    let new_len = n.len.get();
+    let same_base = |b: Option<Ref<'static, Trie>>| match (b, n.base) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same(b),
+        _ => false,
+    };
+    let old_len = match old?.external::<LazyTrie>() {
+        Some(o) => {
+            let o = o.get();
+            let len = o.len.get();
+            if !same_base(o.base) || len > new_len { return None; }
+            let op = o.pending.borrow().clone();
+            if !Rc::ptr_eq(&op, &pending) {
+                let q = op.borrow();
+                if !q.entries[..len].iter().zip(&p.entries[..len]).all(|(a, b)| a.0.same(b.0) && a.1.same(b.1)) { return None; }
+            }
+            len
+        }
+        None if n.base.is_some_and(|b| b.same(old?)) => 0,
+        None => return None,
+    };
+    Some(Continuation { base: n.base, entries: p.entries[..new_len].to_vec(), old_len })
+}
+
+/// A theorem's key path below the root key.
+fn path(keys: Ref<'static, Array<DiscrKey>>) -> Vec<Ref<'static, DiscrKey>> {
+    keys.iter().skip(1).collect()
+}
+
+fn same_path(a: &[Ref<DiscrKey>], b: &[Ref<DiscrKey>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| super::map::same_key(*x, *y))
+}
+
+/// The trie's order of nodes: by `Key.lt` at the first differing key, a node before the nodes below it.
+fn path_order(a: &[Ref<DiscrKey>], b: &[Ref<DiscrKey>]) -> std::cmp::Ordering {
+    for (x, y) in a.iter().zip(b) {
+        if super::key_lt_typed(*x, *y) { return std::cmp::Ordering::Less; }
+        if super::key_lt_typed(*y, *x) { return std::cmp::Ordering::Greater; }
+    }
+    a.len().cmp(&b.len())
+}
+
+/// The node at `path` below `t`, if it has one.
+fn descend(mut t: Ref<'static, Trie>, path: &[Ref<DiscrKey>]) -> Option<Ref<'static, Trie>> {
+    for k in path {
+        t = t.children().iter().find(|c| super::map::same_key(c.fst(), *k))?.snd();
+    }
+    Some(t)
+}
+
+/// The values of the node at `path` of the subtree `entries` make over `base`, as insertion leaves them: each entry
+/// whose keys below the root are `path` replaces the first equal value or is appended.
+fn node_values<C: Core>(rt: &mut Rt<H<C>>, base: Option<Ref<'static, Trie>>, entries: &[Entry], at: &[Ref<DiscrKey>]) -> R<Vec<Ref<'static, lean::MetaSimpTheorem>>> {
+    let mut vs: Vec<Ref<'static, lean::MetaSimpTheorem>> = base.and_then(|b| descend(b, at)).map(|n| n.vs().iter().collect()).unwrap_or_default();
+    for &(keys, value) in entries {
+        if !same_path(&path(keys), at) { continue; }
+        let mut found = None;
+        for (j, &old) in vs.iter().enumerate() {
+            if <SimpTheorem as super::Value>::eq(rt, value, old)? { found = Some(j); break; }
+        }
+        match found { Some(j) => vs[j] = value, None => vs.push(value) }
+    }
+    Ok(vs)
+}
+
+/// The theorems the root value `new` has that `old` lacks (by identity), in the tree's order, when `new` is a lazy
+/// subtree continuing `old` ([`continuation`]): only the nodes at the added entries' key paths differ, and their values
+/// follow from the entries with those paths, so neither subtree is built. None when `new` does not continue `old`.
+pub(in crate::elab::lean_meta) fn added_by<C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<Trie>>, new: Ref<Trie>) -> R<Option<Vec<Ref<'static, lean::MetaSimpTheorem>>>> {
+    let Some(c) = continuation(old, new) else { return Ok(None) };
+    let mut paths: Vec<Vec<Ref<'static, DiscrKey>>> = Vec::new();
+    for &(keys, _) in &c.entries[c.old_len..] {
+        let p = path(keys);
+        if !paths.iter().any(|q| same_path(q, &p)) { paths.push(p); }
+    }
+    paths.sort_by(|a, b| path_order(a, b));
+    let mut out = Vec::new();
+    for p in &paths {
+        let before = node_values(rt, c.base, &c.entries[..c.old_len], p)?;
+        let after = node_values(rt, c.base, &c.entries, p)?;
+        out.extend(after.into_iter().filter(|v| !before.iter().any(|w| w.same(*v))));
+    }
+    Ok(Some(out))
+}
+
+/// Whether check mode is on ([`LazyTries`]).
+pub(in crate::elab::lean_meta) fn check_mode<C: Core>(rt: &mut Rt<H<C>>) -> bool { checking(rt) }
