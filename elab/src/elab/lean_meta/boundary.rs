@@ -1395,13 +1395,13 @@ pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: Ref<'_, lean::DeclN
     Ok(())
 }
 /// The generator of the Core state `state` (an `ST.Ref`, borrowed) becomes the native elaborator's.
-pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: O) -> R<()> {
-    set_decl_ngen(h, lent_cell::<lean::CoreState>(state).get_owned().borrow().aux_decl_n_gen())
+pub(super) fn decl_ngen_from_core<C: Core>(h: &mut MetaHost<C>, state: Ref<'_, StRef<lean::CoreState>>) -> R<()> {
+    set_decl_ngen(h, state.get_owned().borrow().aux_decl_n_gen())
 }
 /// The native elaborator's generator becomes that of the Core state `state` (an `ST.Ref`, borrowed).
-pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: O) -> R<()> {
+pub(super) fn decl_ngen_to_core<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef<lean::CoreState>>) -> R<()> {
     let g = decl_ngen(&mut rt.host);
-    lent_cell::<lean::CoreState>(state).modify(rt, |st| {
+    state.modify(rt, |st| {
         let mut st = st.into_mut();
         st.set_aux_decl_n_gen(g);
         (st.into_obj(), ())
@@ -1999,37 +1999,33 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
             throw_action(rt, text, &crate::meta::Msg::Text)?
         }
     };
-    let f = super::fun(rt, "Leap.nativeHintSuggestion");
     let mut suggestions = Vec::with_capacity(hint.suggestions.len());
     for suggestion in &hint.suggestions {
-        let replacement = State(match &suggestion.replacement {
-            SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
-            SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
-                super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
-            ]),
-        });
-        let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
-            super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
-        }));
-        let preview = State(suggestion.preview.as_ref().map_or(bx(0), |s| super::env::some(super::syntax::to_lean(&mut rt.host, s))));
-        let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-        let label = State(suggestion.constant_label.map_or(bx(0), |n| super::env::some(super::syntax::lean_name(&mut rt.host, n))));
-        let pre_info = State(suggestion.pre_info.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-        suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, preview.0 as u64, title.0 as u64,
-            label.0 as u64, u64::from(suggestion.without_diff), pre_info.0 as u64])? as O));
+        let h = &mut rt.host;
+        // `TryThis.SuggestionText`: `tsyntax` of a syntax category's term, or `string`.
+        let replacement = match &suggestion.replacement {
+            SuggestionReplacement::Text(text) => Obj::ctor(1, [Obj::string_of(text).erase()], 0),
+            SuggestionReplacement::Syntax(cat, stx) =>
+                Obj::ctor(0, [super::syntax::lean_name_owned(h, *cat).erase(), super::syntax::to_lean_owned(h, stx).erase()], 0),
+        };
+        let span = suggestion.span.as_ref().map_or_else(Obj::none, |r| Obj::some(Obj::pair(Obj::<lean_rt::view::Nat>::small(r.start as usize), Obj::<lean_rt::view::Nat>::small(r.end as usize))));
+        let preview = suggestion.preview.as_ref().map_or_else(Obj::none, |s| Obj::some(super::syntax::to_lean_owned(h, s)));
+        let title = suggestion.title.as_ref().map_or_else(Obj::none, |t| Obj::some(Obj::string_of(t)));
+        let label = suggestion.constant_label.map_or_else(Obj::none, |n| Obj::some(super::syntax::lean_name_owned(h, n)));
+        let pre_info = suggestion.pre_info.as_ref().map_or_else(Obj::none, |t| Obj::some(Obj::string_of(t)));
+        suggestions.push(lean_rt::calls::native_hint_suggestion(rt, replacement, span, preview, title, label,
+            suggestion.without_diff, pre_info)?);
     }
-    let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
-    let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
-        State(native_msg(rt, &hint.text)?.into_raw()), State(lean_rt::prims::array::mk_array(&edits))];
+    let reference = super::syntax::to_lean_owned(&mut rt.host, &hint.reference).erase();
+    let mut args = vec![k, State(reference.into_raw()), State(native_msg(rt, &hint.text)?.into_raw()),
+        State(Obj::array_of(suggestions.into_iter()).into_raw())];
     meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 
 /// `Leap.NativeMsg` of `m` (owned).
 pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> R<Obj> {
     use crate::meta::msg_data::MsgData;
-    let name = |rt: &mut Rt<H<C>>, n| {
-        unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned()
-    };
+    let name = |rt: &mut Rt<H<C>>, n| super::syntax::lean_name_owned(&mut rt.host, n).erase();
     Ok(match m {
         MsgData::Text(s) => Obj::ctor(0, [Obj::string(s)], 0),
         MsgData::Expr(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
@@ -2051,10 +2047,10 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
             None => Obj::scalar(0),
         }))], 0),
         MsgData::Captured(msg) => match observed_structure(rt, msg)? {
-            Some(data) => Obj::ctor(16, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
+            Some(data) => Obj::ctor(16, [data.data(rt)?.into_obj()], 0),
             None => Obj::ctor(0, [Obj::string(super::messages::error_text(rt, msg))], 0),
         },
-        MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
+        MsgData::Syntax(stx) => Obj::ctor(17, [super::syntax::to_lean_owned(&mut rt.host, stx).erase()], 0),
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
         MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l).erase()], 0),
@@ -2064,8 +2060,8 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         ], 0),
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l).erase()))], 0),
         MsgData::UniverseConstraint { entry, stuck, .. } => {
-            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
-            unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
+            let mut message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
+            message.set_scalar_field::<u8>(1, 0, u8::from(*stuck));
             message
         }
     })
@@ -2076,15 +2072,10 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     let f = super::fun(rt, name);
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("MetaM function arity");
-    let nargs = arity - 5;
-    let erased = nargs.checked_sub(fixed.len()).expect("MetaM function arguments");
-    unsafe {
-        let c = alloc_closure(f as usize, arity as u16, nargs as u16);
-        for (i, o) in std::iter::repeat_n(bx(0), erased).chain(fixed.drain(..).map(super::env::State::into_object)).enumerate() {
-            *closure_args(c).add(i) = o;
-        }
-        Ok(super::env::State(c))
-    }
+    // The function's arguments before its five `MetaM` ones: its erased ones, then those `fixed` gives.
+    let erased = (arity - 5).checked_sub(fixed.len()).expect("MetaM function arguments");
+    let args = std::iter::repeat_with(|| Obj::scalar(0)).take(erased).chain(fixed.drain(..).map(super::env::State::into_obj)).collect();
+    Ok(super::env::State(super::closure_of(f, arity, args).into_raw()))
 }
 
 /// An exception crosses the boundary with the message data and source reference it acquired when raised.
@@ -2812,7 +2803,7 @@ fn set_computed_fields_of<C: Core>(rt: &mut Rt<H<C>>, computed: Ref<'_, Array<Pr
         blocks.push((ind, fields));
     }
     let before = rt.elab().effects.consts.len();
-    let r = entered_try!(rt, old, for_core_state(rt, m.csref.raw(), |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
+    let r = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
     super::env::added_constants(rt, &names, m.csref.raw());
     if let Err(e) = engine_err(rt, r) {
@@ -2837,10 +2828,10 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
             rt.elab().m.st_ref().names.display(n).to_string()
         }
     };
-    entered_try!(rt, old, decl_ngen_from_core(&mut rt.host, m.csref.raw()));
+    entered_try!(rt, old, decl_ngen_from_core(&mut rt.host, m.csref));
     let env = m.csref.get_owned().borrow().env().raw();
     // Marked in the caller's environment, after what it went back from left (`for_core_state`).
-    let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref.raw(), |rt| {
+    let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| {
         let e = rt.elab();
         let before = e.aux_decls.len();
         let exporting = e.replace_exporting(super::env::exporting(env));
@@ -2850,7 +2841,7 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
         (r, before)
     }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
-    decl_ngen_to_core(rt, m.csref.raw())?;
+    decl_ngen_to_core(rt, m.csref)?;
     super::env::added_constants(rt, &names, m.csref.raw());
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -3359,7 +3350,8 @@ lean_rt::prim! {
 /// `f` with the Lean caller's `Core.State` reference `state` as the one the native elaborator runs in, seeing the
 /// module's constants that environment sees (`enter_caller`): what it adds for Lean code is in that caller's
 /// environment, as Lean's `addDecl` puts it in the environment of the code calling it.
-pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
+pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: Ref<'_, StRef<lean::CoreState>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
+    let state = state.raw();
     let engine = super::layers::prepare_caller(rt, state)?;
     let view = super::enter_caller(rt, state);
     let records = engine.then(|| super::layers::enter(rt));

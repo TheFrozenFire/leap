@@ -245,9 +245,20 @@ fn discr_added<'a, C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<'a, DiscrTree<lea
     let mut removed = false;
     phm_diff(old, new, &key_eq, &mut ch, &mut removed);
     for (_, t, ot) in ch {
+        let fast = trie::lazy::added_by(rt, ot, t)?;
+        if let Some(added) = &fast && !trie::lazy::check_mode(rt) {
+            out.extend(added.iter().copied());
+            continue;
+        }
         let t = trie::lazy::resolved(rt, t)?;
         let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?), None => None };
+        let from = out.len();
         trie_added(ot, t, out);
+        if let Some(added) = fast
+            && (added.len() != out.len() - from || added.iter().zip(&out[from..]).any(|(a, b)| !a.same(*b)))
+        {
+            return trap(format!("the lazy subtree diff found {} theorems where the built subtrees give {}", added.len(), out.len() - from));
+        }
     }
     Ok(())
 }
