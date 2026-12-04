@@ -10,7 +10,9 @@ shared=$HOME/code/leap-scratch
 src=$shared/$1 targets=$(realpath "$2") out=$(realpath -m "$3")
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out/rows"
-work=$(mktemp -d)
+# On the home file system, where the packages' hard links can point.
+mkdir -p "$HOME/scratch"
+work=$(mktemp -d "$HOME/scratch/hb-stock.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 ws=$work/ws
 # The checkout without its own builds; its packages' (Mathlib's among them) as hard links, which stock's build reads.
