@@ -1724,18 +1724,18 @@ pub struct Info {
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
     pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
+    pub aux_recursors: crate::shared::LayeredSet<Name>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
-    pub no_confusion: crate::shared::Shared<FxHashSet<Name>>,
-    pub elab_as_elim: crate::shared::Shared<FxHashSet<Name>>,
-    pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
+    pub no_confusion: crate::shared::LayeredSet<Name>,
+    pub elab_as_elim: crate::shared::LayeredSet<Name>,
+    pub elab_without_expected_type: crate::shared::LayeredSet<Name>,
     pub coes: SharedMap<Name, CoeInfo>,
-    pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
+    pub coe_decls: crate::shared::LayeredSet<Name>,
     /// Lean's `aliasExtension`: each alias's targets with their modules, the latest loaded first; `Meta::alias_targets`
     /// orders them as the current module's import adds them.
     pub aliases: SharedMap<Name, Vec<(Name, u32)>>,
-    pub protected: crate::shared::Shared<FxHashSet<Name>>,
+    pub protected: crate::shared::LayeredSet<Name>,
     pub namespaces: crate::name::NameSet,
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
     pub recursive: crate::name::NameSet,
@@ -1773,17 +1773,17 @@ pub struct Info {
     /// environment export drops; one per theorem in `preprocess` order.
     pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
-    pub defeq: crate::shared::Shared<FxHashSet<Name>>,
+    pub defeq: crate::shared::LayeredSet<Name>,
     /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
     /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
-    pub backward_defeq: crate::shared::Shared<FxHashSet<Name>>,
+    pub backward_defeq: crate::shared::LayeredSet<Name>,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
-    pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
-    pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
+    pub wf_rec: crate::shared::LayeredSet<Name>,
+    pub partial_fixpoint: crate::shared::LayeredSet<Name>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
     /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
@@ -2118,6 +2118,16 @@ impl Info {
         self.no_index_keys.freeze_for_lane();
         self.extra_mod_uses.freeze_for_lane();
         self.indirect_mod_uses.freeze_for_lane();
+        self.aux_recursors.freeze_for_lane();
+        self.no_confusion.freeze_for_lane();
+        self.elab_as_elim.freeze_for_lane();
+        self.elab_without_expected_type.freeze_for_lane();
+        self.coe_decls.freeze_for_lane();
+        self.protected.freeze_for_lane();
+        self.defeq.freeze_for_lane();
+        self.backward_defeq.freeze_for_lane();
+        self.wf_rec.freeze_for_lane();
+        self.partial_fixpoint.freeze_for_lane();
     }
 
     /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).
