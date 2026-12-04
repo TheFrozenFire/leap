@@ -1,5 +1,6 @@
 import Layered.Check.CtorRecFields
 import Layered.Check.SuppliedRecs
+import Layered.Check.RecursorSpec
 
 /-!
 # Recursor Rows Read After Admission
@@ -516,5 +517,47 @@ theorem indices_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ct
   exact ⟨clos', Δ, t', T', hclos', hbind, hok, hpi, hTB⟩
 
 #print axioms indices_read
+
+/-- The renaming that inserts `x` binders between the first `n` variables and the `k` after them. -/
+def midRen (n x k : Nat) : Ren (n + k) (n + x + k) :=
+  fun v => if h : v.val < n then ⟨v.val, by omega⟩ else ⟨v.val + x, by omega⟩
+
+/-- **Weakening a reading in the middle.** A reading over `Γ ++ Δ` of a term without loose bound variables
+reads, after inserting the binders `X` between `Γ` and `Δ`, as its renaming past `X`. -/
+theorem exprDenotes_weaken_mid {L : LogicalWorld} {n x k : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {X : Metalean.Ctx L.ζ L.ps.length n (n + x)} {Δ : Metalean.Ctx L.ζ L.ps.length n (n + k)}
+    (hΓX : L.E[Γ ++ X] ⊢ ok) (hΔ : TeleWF L.E (fun _ => True) Γ Δ) (hΓΔ : L.E[Γ ++ Δ] ⊢ ok)
+    {φ : U32 → Option (Var (n + k))} {e : U32} {t : Expr L.ζ L.ps.length (n + k)} {r : RawTerm}
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) φ e t)
+    (hp : ExprProjTeleOK L.E L.B L.nodes e t) (hr : RawTermDenotes L.nodes e r) (hmb : r.maxBound = 0)
+    (hty : ∃ T, L.E[Γ ++ Δ] ⊢ t : T) :
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup
+      (varTele ((Γ ++ X) ++ Ctx.substN (fun v : Var n => (Expr.var ⟨v.val, by omega⟩ : Expr L.ζ L.ps.length (n + x)))
+        k Δ))
+      (fun fv => (φ fv).map (midRen n x k)) e (t.rename (midRen n x k)) ∧
+    ExprProjTeleOK L.E L.B L.nodes e (t.rename (midRen n x k)) := by
+  let σ0 : Subst L.ζ L.ps.length n (n + x) := fun v => .var ⟨v.val, by omega⟩
+  have hσ0 : L.E[Γ ++ X] ⊢ σ0 ⊣ Γ := substWF_append_weaken Γ X hΓX
+  have hσ : L.E[(Γ ++ X) ++ Ctx.substN σ0 k Δ] ⊢ σ0.liftN k ⊣ Γ ++ Δ := SubstWF.liftN hΔ hσ0
+  have hσeq : ∀ v, σ0.liftN k v = .var (midRen n x k v) := by
+    intro v
+    rw [subst_liftN_eq]
+    unfold midRen
+    split
+    · rfl
+    · congr 1
+      apply Fin.ext
+      simp only
+      omega
+  refine exprDenotes_rename_ctx hd hp _ _ (midRen n x k) (σ0.liftN k) 0 r hr (by omega) (Nat.zero_le _)
+    (Nat.zero_le _) (fun i hi => absurd hi (Nat.not_lt_zero _)) (fun fv v hv => by simp [hv]) (fun v => ?_)
+    ?_ ?_ ?_
+  · rw [varTele_letSubst, varTele_letSubst, Expr.subst_id]
+    exact (hσeq v).symm
+  · rw [varTele_toCtx, varTele_toCtx]; exact hσ
+  · rw [varTele_toCtx]; exact hΓΔ
+  · rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]; exact hty
+
+#print axioms exprDenotes_weaken_mid
 
 end Layered.Check

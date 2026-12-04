@@ -5813,7 +5813,7 @@ theorem foldl_app_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
 /-- General one-step or multi-step weakening of `ExprDenotes` + `ExprProjTeleOK` for terms with
 no loose bound variables (`r.maxBound = 0`), transported along any `SubstWF` witnessing `letSubst`
 commutation with `Ren.wkN` / `wk`. -/
-private theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
+theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} :
