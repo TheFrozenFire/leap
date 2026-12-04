@@ -329,4 +329,71 @@ theorem ownIndices_read {L : LogicalWorld} {c1 S3 : List U32} {Γ1 : Metalean.Ct
 
 #print axioms ownIndices_read
 
+/-- Binder lists over consecutive stacks concatenate. -/
+theorem BindRawDenotes.append {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Var k)} :
+    ∀ (xs ys : List (U32 × RawTerm)) (clos c' clos'' : List U32)
+      (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + clos.length))
+      (Δ1 : Metalean.Ctx L.ζ L.ps.length (k + clos.length) (k + c'.length))
+      (Δ2 : Metalean.Ctx L.ζ L.ps.length (k + c'.length) (k + clos''.length)) {m' m'' : Nat}
+      (Ξ1 : LocalTele L.ζ L.ps.length (k + c'.length) m') (Ξ'' : LocalTele L.ζ L.ps.length (k + clos''.length) m''),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) xs c' Δ1 Ξ1 →
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ c' (varTele (Γ ++ Δ1)) ys clos'' Δ2 Ξ'' →
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) (xs ++ ys) clos''
+        (Δ1 ++ Δ2) Ξ''
+  | [], ys, clos, c', clos'', Γ, Δ1, Δ2, _, _, Ξ1, Ξ'', h1, h2 => by
+    cases h1
+    rw [Tele.nil_append]
+    exact h2
+  | (xi, rT) :: rest, ys, clos, c', clos'', Γ, Δ1, Δ2, _, _, Ξ1, Ξ'', h1, h2 => by
+    cases h1 with
+    | @cons _ _ _ _ _ _ ty A _ _ Δ_rest _ hf hn hR hD hP hRest =>
+    have hassoc : Γ ++ ((Tele.nil.snoc A) ++ Δ_rest) = (Γ.snoc A) ++ Δ_rest := by
+      rw [← Tele.append_assoc]; rfl
+    rw [hassoc] at h2
+    have ih := BindRawDenotes.append rest ys (xi :: clos) c' clos'' (Γ.snoc A) Δ_rest Δ2 Ξ1 Ξ'' hRest h2
+    rw [Tele.append_assoc]
+    exact .cons hf hn hR hD hP ih
+
+#print axioms BindRawDenotes.append
+
+/-- A binder in the middle of a binder list reads over the binders before it. -/
+theorem BindRawDenotes.mid {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Var k)} (q : U32 × RawTerm)
+    (ys : List (U32 × RawTerm)) :
+    ∀ (xs : List (U32 × RawTerm)) (clos clos' : List U32) (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + clos.length))
+      (Δ : Metalean.Ctx L.ζ L.ps.length (k + clos.length) (k + clos'.length)) {m' : Nat}
+      (Ξ' : LocalTele L.ζ L.ps.length (k + clos'.length) m'),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) (xs ++ q :: ys) clos' Δ Ξ' →
+      ∃ (cA : List U32) (ΔA : Metalean.Ctx L.ζ L.ps.length (k + clos.length) (k + cA.length)) (ty : U32)
+        (A : Expr L.ζ L.ps.length (k + cA.length))
+        (ΔB : Metalean.Ctx L.ζ L.ps.length (k + cA.length + 1) (k + clos'.length)),
+        cA = (xs.map (·.1)).reverse ++ clos ∧
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) xs cA ΔA
+          (varTele (Γ ++ ΔA)) ∧
+        φ₀ q.1 = none ∧ q.1 ∉ cA ∧ RawTermDenotes L.nodes ty q.2 ∧
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ ΔA)) (extendFreeStack φ₀ cA)
+          ty A ∧ ExprProjTeleOK L.E L.B L.nodes ty A ∧
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ (q.1 :: cA) (varTele ((Γ ++ ΔA).snoc A))
+          ys clos' ΔB Ξ' ∧
+        Δ = Tele.append ΔA (Tele.append (Tele.nil.snoc A) ΔB)
+  | [], clos, clos', Γ, Δ, _, Ξ', h => by
+    cases h with
+    | @cons _ _ _ _ _ _ ty A _ _ Δ_rest _ hf hn hR hD hP hRest =>
+    exact ⟨clos, .nil, ty, A, Δ_rest, by simp, .nil, hf, hn, hR, hD, hP, hRest, (Tele.nil_append _).symm⟩
+  | (xi, rT) :: rest, clos, clos', Γ, Δ, _, Ξ', h => by
+    cases h with
+    | @cons _ _ _ _ _ _ ty0 A0 _ _ Δ_rest _ hf hn hR hD hP hRest =>
+    obtain ⟨cA, ΔA, ty, A, ΔB, hcA, hA, hq1, hq2, hq3, hq4, hq5, hB, hΔ⟩ :=
+      BindRawDenotes.mid q ys rest (xi :: clos) clos' (Γ.snoc A0) Δ_rest Ξ' hRest
+    have hassoc : Γ.snoc A0 ++ ΔA = Γ ++ Tele.append (Tele.nil.snoc A0) ΔA :=
+      Tele.append_assoc Γ (Tele.nil.snoc A0) ΔA
+    refine ⟨cA, Tele.append (Tele.nil.snoc A0) ΔA, ty, A, ΔB, by rw [hcA]; simp, ?_, hq1, hq2, hq3, ?_, hq5, ?_, ?_⟩
+    · rw [← hassoc]
+      exact .cons hf hn hR hD hP hA
+    · rw [← hassoc]; exact hq4
+    · rw [← hassoc]; exact hB
+    · rw [hΔ]
+      exact (Tele.append_assoc (Tele.nil.snoc A0) ΔA (Tele.append (Tele.nil.snoc A) ΔB)).symm
+
+#print axioms BindRawDenotes.mid
+
 end Layered.Check
