@@ -4489,7 +4489,7 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     let &(_, end, i) = regions.get(regions.partition_point(|r| r.0 <= declaration).checked_sub(1)?)?;
     if declaration >= end || super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules()[i].name)) { return None; }
     // The function's name is the image's, persistent: the record outlives the borrowed `n`.
-    rt.host.exts.extra_owners.insert(NameKey(name), i);
+    rt.host.exts.extra_owners.insert(NameKey(name.raw()), i);
     Some(i)
 }
 
@@ -8371,7 +8371,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
             // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
             let boxed = super::boxed_function(rt, f)?;
             if boxed != f {
-                load_reachable(rt, env, rt.fns[boxed as usize].name)?;
+                load_reachable(rt, env, rt.fns[boxed as usize].name.raw())?;
             }
             super::closure(rt, boxed)?.into_raw()
         }
@@ -8392,7 +8392,7 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts
     let f = super::fun(rt, "Leap.markModInitsRun");
     let out = rt.call_borrowing(f, &[names.0 as u64, bx(0) as u64])? as O;
     dec(est_value(rt, out, "the imported modules' initializers")?);
-    let decls: Vec<O> = inits.iter().map(|&f| { let n = rt.fns[f as usize].name; inc(n); n }).collect();
+    let decls: Vec<O> = inits.iter().map(|&f| rt.fns[f as usize].name.to_owned().into_raw()).collect();
     let decls = State(lean_rt::prims::array::mk_array(&decls));
     let g = super::fun(rt, "Leap.initsToRun");
     let runs = State(rt.call_borrowing(g, &[env as u64, opts as u64, import as u64, decls.0 as u64])? as O);
