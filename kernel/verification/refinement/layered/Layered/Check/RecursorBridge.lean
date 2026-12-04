@@ -900,12 +900,17 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
         clos' = ((pre ++ qs).map (·.1)).reverse ∧
         BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ clos (varTele Γ) qs clos'
           Δ (varTele (Γ ++ Δ)) ∧
-        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ ∀ q ∈ qs, q.2.maxBound = 0 := by
+        (L.E[Γ ++ Δ] ⊢ ok) ∧ (L.E[.nil] ⊢ (Γ ++ Δ).pi t' ≡ Γ.pi t typ) ∧ (∀ q ∈ qs, q.2.maxBound = 0) ∧
+        ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
+          ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ)) (liftFreeN clos'.length φ₀)
+            cEnd t' ∧ ExprProjTeleOK L.E L.B L.nodes cEnd t' := by
   induction hpeel with
   | nil =>
-    intro clos Γ c t hclos _ _ _ hΓ ht _ _ _ _
-    exact ⟨clos, .nil, t, by simp [hclos], .nil, hΓ,
-      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht), fun _ h => by cases h⟩
+    intro clos Γ c t hclos _ _ _ hΓ ht hcR _ hd hpt
+    refine ⟨clos, .nil, t, by simp [hclos], .nil, hΓ,
+      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht), ?_, c, hcR, hd, hpt⟩
+    intro _ h
+    cases h
   | @cons ra rb rbF pre qs q hun _ ih =>
     intro clos Γ c t hclos hpw hfr hloc hΓ ht hcR hmb hd hpt
     cases hcR with
@@ -959,7 +964,8 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
       have hlt := (List.pairwise_append.mp hpw).2.2 p hp q List.mem_cons_self
       rw [hpq] at hlt
       exact Nat.lt_irrefl _ hlt
-    obtain ⟨clos', Δr, t', hclos', hbind, hok, hEq, hmbR⟩ := ih (q.1 :: (pre.map (·.1)).reverse) (Γ.snoc A') cb b'
+    obtain ⟨clos', Δr, t', hclos', hbind, hok, hEq, hmbR, cEnd, hcE, hdE, hpE⟩ :=
+      ih (q.1 :: (pre.map (·.1)).reverse) (Γ.snoc A') cb b'
       (by simp) (by simpa using hpw) (fun q' hq' => hfr q' (by simpa using hq'))
       (fun q' hq' => hloc q' (List.mem_cons_of_mem _ hq')) hΓ' hbA hcb (by simp; omega) hdb'' hpb
     have hassoc : Γ ++ ((Tele.nil.snoc A') ++ Δr) = (Γ.snoc A') ++ Δr := by
@@ -969,7 +975,7 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
       rw [hq2]
       exact Nat.le_zero.mp h1
     refine ⟨clos', (Tele.nil.snoc A') ++ Δr, t', by rw [hclos']; simp, ?_, by rw [hassoc]; exact hok, ?_,
-      fun q' hq' => ?_⟩
+      fun q' hq' => ?_, cEnd, hcE, by rw [hassoc]; exact hdE, hpE⟩
     · rw [hassoc]
       exact .cons (hfr q (by simp)) hnot ha1q hA' hpA hbind
     · rw [hassoc]
