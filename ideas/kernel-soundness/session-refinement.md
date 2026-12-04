@@ -82,6 +82,279 @@ A fixed spelling has only nonempty ordinary components and no quote delimiters o
 
 **Queries, inspections, naming, release and flag retrieval.** A query's failing opening flush uses the poisoned case above. Once flush succeeds the journal settles Q on either query verdict. The guarded image can immediately refuse a literal after that flush. A returning checker attempt keeps the input's map, journal and queue state. Its returned term storage must extend the flushed state on the two error and success paths, including native retries. For a success use the pre/post reading argument on the last attempt. At each earlier attempt invert the returned call to `answer`, keep its cell extensions, then apply the verifier frame to that attempt’s actual output. Compose the extensions by induction on the returned retry-loop derivation. The final attempt starts from this grown storage and uses the original argument handles. Its store is local to the query (87d700b16a, parse/query.rs:57–69). A refusal after flush preserves the same physical cell extension. For an error after flush only the physical extension is required. An inspection has no mutable input. The two view-name calls are identity updates by the empty-map invariant. Release can run on a failed or busy input, in which case both refusal guards precede writes; on success retain the cache provenance for exactly the stores the image returns. The flag getter returns the old flag and clears it in either state. The individual returned-value equations follow in the next section.
 
+### The invariant as a structure
+
+The induction of this section proves `∀ p, Reachable b A p → SessionReach p`. `SessionReach` adds to the skeleton's `SessionInv` (`src/LeapRefinement/Session/Invariant.lean:94-97`), which already ties the journal's poison bit, arenas, key list, catalogue and frames to the host state (`InputCoupled`, :60-69; `FrameOK`, :48-58). Four captures of counts and cells occur and are kept apart: the live input's (`captureArenas inp`, the journal's `ij.arenas`); each record's own (`q.captured.preArenas` before its `declare`, `q.rows.postArenas` after it, the cells its rows are read in); each open frame's saved input (`fr.capturedArenas`); and the dispatch snapshot of a pending batch (the frozen terms and the snapshot environment's name cells). `v`, `qv` are the projections of histories and records, `av` the projection of captured arenas to `Cells U32`.
+
+**Cells and names of one input.**
+
+```lean
+def nodeNameRefs : expr_ast.Node → List U32
+  | .Const c _ => [c]
+  | .Proj s _ _ => [s]
+  | _ => []
+
+/-- Name and level references of term cells are live, and children precede parents. -/
+structure TermRefsLive (t : term.Terms) (ev : env.Environment) : Prop where
+  nodeNames : ∀ e nd, arenaCell t.scope.nodes e = some nd → ∀ n ∈ nodeNameRefs nd, n.val < arenaLen ev.name_keys
+  nodeLevels : ∀ e nd, arenaCell t.scope.nodes e = some nd → NodeLevelsOK (fun l => l.val < arenaLen t.u.levels) nd
+  nodeOrder : ∀ e nd, arenaCell t.scope.nodes e = some nd → ∀ c ∈ nodeChildren nd, c.val < e
+  univNames : ∀ l p, arenaCell t.u.levels l = some (.Param p) → p.val < arenaLen ev.name_keys
+  univOrder : ∀ l u, arenaCell t.u.levels l = some u → ∀ c ∈ univChildren u, c.val < l
+
+structure NameKeysOK (ev : env.Environment) : Prop where
+  tables : NameTablesOK ev
+  strParent : ∀ i p s, arenaCell ev.name_keys i = some (.Str p s) → p.val < i
+  numParent : ∀ i p k, arenaCell ev.name_keys i = some (.Num p k) → p.val < i
+  utf8 : ∀ i p s, arenaCell ev.name_keys i = some (.Str p s) → ∃ str, strToUTF8? s = some str
+  /-- The text of a slot whose key is a fixed spelling is mapped to that slot. -/
+  spelling : ∀ sp ∈ fixedSpellings, ∀ (n : U32) q, NameKeyDenotes (arenaCell ev.name_keys) n sp →
+    arenaCell ev.names n.val = some q → nameGet ev q = ok (some n)
+```
+
+`NodeLevelsOK`, `nodeChildren`, `univChildren` are `layered/Layered/Terms/Poly.lean:60`, `layered/Layered/Check/HasOcc.lean:46`, `layered/Layered/Check/NativeFrame.lean:356`. The unique root and "one slot per key" are not fields: both follow from the two inverse clauses of `NameTablesOK` (`layered/Layered/Check/InternName.lean:87-94`). `spelling` is new: `NameTablesOK` only gives the direction from the text map to the text.
+
+**Views of an input that never entered a module.** `k` is the number of open frames.
+
+```lean
+def MapIdle {V : Type} (m : storage.Map U32 V) (k : Nat) : Prop :=
+  mapLenU32 m = ok 0#usize ∧ (∀ n, lookupU32Key m n = ok none) ∧ Journaled m (List.replicate k (mapSnap m))
+
+structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
+  root : inp.root = false
+  current : inp.views.current = none
+  localMap : mapLenU32 inp.views.«local» = ok 0#usize ∧ ∀ n, lookupU32Key inp.views.«local» n = ok none
+  minted : mapLenU32 inp.views.minted = ok 0#usize ∧ ∀ n, lookupU32Key inp.views.minted n = ok none
+  copies : MapIdle inp.views.copies k
+  copyOf : MapIdle inp.views.copy_of k
+  owner : MapIdle inp.views.owner k
+  declRows : MapIdle inp.views.declaration_rows k
+```
+
+`mapLenU32`, `lookupU32Key`, `Journaled`, `mapSnap` are `layered/Layered/Check/M4Framing.lean:3346`, `src/LeapRefinement/EndStatement/Statement.lean:268`, `layered/Layered/Check/MapJournal.lean:448, 440`. On the image with the mapped owner table the last two fields are one, about `inp.views.owners : storage.packed.OwnerMap`: `owners.base = none`, `OwnerMap.get owners n = ok none` for every `n`, `OwnerMap.len owners = ok 0#usize`, and its undo journal is absent when `k = 0` and otherwise holds `k` checkpoints and no entry. It is not equality with the default value, because `OwnerMap::begin` allocates the journal.
+
+```lean
+structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
+  rows : EnvRows inp.env rows
+  keys : NameKeysOK inp.env
+  store : StoreOK inp.t.u.levels inp.t.scope
+  levels : LevelArenaWF inp.t.u.levels
+  inst : InstOK inp.t
+  unpacked : InputUnpacked inp
+  refs : TermRefsLive inp.t inp.env
+  views : ViewsIdle inp k
+  fingerprints : FingerprintCacheOK inp
+```
+
+`InputCore` holds after every returned call on either verdict, also on a failed input.
+
+**The cut of an input whose catalogue is exactly its rows.**
+
+```lean
+structure CutReach (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input) : Prop where
+  wf : CutWF index (v (H.appendSubmitted Q))
+  closed : RowsClosed (v (H.appendSubmitted Q))
+  /-- Every row's own cells are cells of the input. -/
+  cells : ∀ r ∈ (v (H.appendSubmitted Q)).rows index, CellsLe r.cells (av (captureArenas inp))
+  /-- A row with a string literal was installed over the canonical string package. -/
+  strings : ∀ pre q tail, Q = pre ++ q :: tail → ∀ kr ∈ (qv q).rows, kr.2.hasStr index (qv q).after →
+    StringSchema index (v (H.appendSubmitted pre)) (qv q).after
+  stringsH : StringsSettled (v H)
+```
+
+`CutWF` is inductive along the cut, so `wf` gives `CutWF` at `v ((H.appendSubmitted pre).snoc q)` for every decomposition `Q = pre ++ q :: tail` by inversion. `StringsSettled h` is the statement of `strings` for every record of a cut, by recursion on the cut: `StringsSettled (.fresh _) := True`, `StringsSettled (.snoc h q) := StringsSettled h ∧ ∀ kr ∈ q.rows, kr.2.hasStr index q.after → StringSchema index h q.after`. Its source is `check_string_literals` at the row's `declare` (`parse.rs:1920-1945`), which reads the package in the live context, that is, over the settled and queued rows before the record. For a block's rows it is an input from the inductive milestone, like their closure.
+
+**Open frames.** The frames are listed newest first, as `ij.frames`.
+
+```lean
+structure SavedFrame where
+  fr : FrameState
+  inpC : parse.Input                      -- the input the `checkpoint` call returned
+  cp : parse.transaction.Checkpoint       -- the checkpoint value that call returned
+  e0 : env.Environment                    -- the environment journal's snapshot
+  rowsC : U32 → Option env.Decl
+
+def TermsPrefix (a b : term.Terms) : Prop :=
+  arenaVals a.scope.nodes <+: arenaVals b.scope.nodes ∧ arenaVals a.scope.«meta» <+: arenaVals b.scope.«meta» ∧
+    arenaVals a.u.levels <+: arenaVals b.u.levels
+
+/-- `below` is the number of frames older than this one. -/
+structure FrameReach (p : RustPrefix) (iid : InputId) (below : Nat) (s : SavedFrame) : Prop where
+  event : ∃ spre spost sobs,
+    p[s.fr.eventIdx]? = some ⟨.checkpoint iid, spre, .Ok s.fr.tokenId, spost, sobs⟩ ∧
+    spost.inputs iid = some s.inpC ∧ spost.tokens s.fr.tokenId = some s.cp
+  core : InputCore s.inpC s.rowsC (below + 1)
+  cut : CutReach s.fr.cut [] s.inpC
+  live : EnvOK s.inpC.t s.inpC.env synthetic.Context.LIVE s.rowsC
+  idle : s.inpC.jobs.val = [] ∧ s.inpC.pending.val = [] ∧ s.inpC.pending_batch = none ∧
+    s.inpC.transaction_failed = false ∧ s.inpC.env.checking_cache = none
+  phys : EntryPhys s.inpC ∧ s.inpC.defer_submit = false
+  terms : term.Terms.checkpoint s.inpC.t = ok s.cp.terms
+  names : s.cp.names.val = arenaLen s.inpC.env.names
+  agrees : EnvAgrees s.inpC.env s.e0
+  memoLen : s.cp.dependencies.val = s.inpC.dependencies.len.val
+  strFlag : s.cp.string_package = s.inpC.string_package ∧
+    (s.inpC.string_package = true → StringSchema index (v s.fr.cut) (av (captureArenas s.inpC)))
+
+/-- Unmarking the nodes logged since the frame's checkpoint gives the dependency memo the frame saved. -/
+def DepUndoOK (inp : parse.Input) (s : SavedFrame) : Prop :=
+  s.cp.dependency_undo.val ≤ inp.dependency_undo.val.length ∧
+  ∀ j : Nat, memoFlag s.inpC.dependencies j =
+    (memoFlag inp.dependencies j &&
+      !(inp.dependency_undo.val.drop s.cp.dependency_undo.val).any (fun e => e.val == j))
+```
+
+The saved input is identified by its allocating event, so the frame survives the drop of its token. `terms`, `names`, `agrees` and the prefix chain below are the hypotheses `hcp`, `hn`, `hag0`, `hpN`, `hpM`, `hpL` of `input_rollback_world` (`layered/Layered/Check/Transaction.lean:989-1004`). `DepUndoOK` is what makes the rollback's memo loop (`parse/transaction.rs:575-581`) restore the saved memo, and with it `DepClosed` of the saved input: a mark set inside a transaction is logged (`mark_dependency`, `parse.rs:1883-1887`), a mark that was already set is not, and no call of this milestone clears the memo: `clear_dependencies` (`parse.rs:1889-1893`) is called by a commit that closes a module, by a base-module classification and on entering a module (`parse/transaction.rs:545`, `parse/views.rs:605, 670`). The package flag is set only after `canonical_string_package` succeeds on the rows the input's spellings name (`parse.rs:1908-1917`) and is restored from the checkpoint on rollback (`parse/transaction.rs:585`). `memoFlag` is `layered/Layered/Check/NodeMemo.lean:21`.
+
+**The queue of a ready input.** A record queues a checker job when it is a safe axiom, definition, theorem or opaque declaration.
+
+```lean
+def SubmittedRecord.isJob (q : SubmittedRecord) : Bool :=
+  q.captured.submittedSafe && match q.captured.decl with
+    | .Axiom _ _ | .Definition _ _ _ _ | .Theorem _ _ | .Opaque _ _ _ => true
+    | _ => false
+
+def jobBody : Kernel.declaration.Declaration → Option U32 × Bool
+  | .Definition _ v _ _ => (some v, false)
+  | .Theorem _ v => (some v, true)
+  | .Opaque _ v _ => (some v, false)
+  | _ => (none, false)
+
+structure JobSlot where
+  idx : Nat                -- position of the record in `ij.Q`
+  q : SubmittedRecord
+  job : parse.Job
+
+/-- `text` is an entry of the extracted `synthetic.SPELLINGS`. -/
+def SpellingText (text : Str) : Prop := ∃ i, synthetic.SPELLINGS.val[i]? = some text
+
+structure JobOf (H : HistoryCut) (Q : List SubmittedRecord) (inp : parse.Input)
+    (rows : U32 → Option env.Decl) (s : JobSlot) : Prop where
+  slot : Q[s.idx]? = some s.q
+  isJob : s.q.isJob = true
+  row : s.q.rows.rows = [(s.job.decl.name, s.job.decl)] ∧ rows s.job.decl.name = some s.job.decl
+  safe : s.job.decl.unsafe_ = false ∧ s.job.decl.«partial» = false
+  body : (s.job.value, s.job.theorem) = jobBody s.q.captured.decl
+  dead : s.job.context.live = false ∧ s.job.context.generation.val ≤ inp.generations.val
+  known : KnownOK inp.env s.job.context s.job.context.known
+  env : EnvOK inp.t inp.env s.job.context rows
+  /-- The stored context resolves a kernel spelling exactly to the row of that name installed before the job's row. -/
+  spell : ∀ text, SpellingText text → ∀ n,
+    synthetic.resolve inp.env s.job.context text = ok (some n) ↔
+      arenaCell inp.env.names n.val = some text ∧
+      ∃ r ∈ (v (H.appendSubmitted (Q.take s.idx))).rows index, decodeName index (av s.q.captured.preArenas) n = some r.name
+
+structure JoinedJob extends JobSlot where
+  Wp : Layered.Nbe.World
+  g : GenContextC
+  capture : CapturedArenas
+
+structure JoinedOK (H : HistoryCut) (Q : List SubmittedRecord) (j : JoinedJob) : Prop where
+  cert : DeclDerivesCert j.Wp j.job.decl j.job.value j.job.theorem
+  ready : Ready (v (H.appendSubmitted (Q.take j.idx))) j.capture j.Wp j.g
+    (DeclInputNames j.Wp j.job.decl j.job.value)
+
+/-- The returned dispatch that created the pending batch, kept as the call itself. -/
+structure DispatchGhost where
+  pre post : parse.Input
+  budget : Usize
+  pb : parse.PendingBatch
+
+structure BatchReach (inp : parse.Input) (rows : U32 → Option env.Decl) (b : DispatchGhost) (mid : List JobSlot) : Prop where
+  call : parse.Input.submit_jobs b.pre b.budget = ok (.Ok (), b.post)
+  batch : b.post.pending_batch = some b.pb ∧ inp.pending_batch = some b.pb ∧ inp.pending = b.post.pending
+  jobs : b.pb.jobs.val = mid.map (·.job)
+  preCore : ∃ rows₀ k₀, InputCore b.pre rows₀ k₀
+  /-- Since the dispatch the input only grew. -/
+  terms : TermsPrefix b.post.t inp.t
+  names : NamesPrefix b.post.env inp.env
+  kept : MapKeeps b.post inp
+  /-- The stores handed to the batch's workers, at the dispatch terms and snapshot. -/
+  verdicts : ∀ s ∈ b.pre.stores.val, HolderOK b.post.t b.pb.env s.verdict_heads s.native
+  /-- The stores still in the owner's pool, at the same dispatch terms and snapshot. -/
+  poolAtBatch : ∀ s ∈ inp.stores.val, HolderOK b.post.t b.pb.env s.verdict_heads s.native
+```
+
+`poolAtBatch` is needed because a failed join rechecks a job with a store popped from the owner's pool, under the batch's environment and not the owner's present one (`87d700b16a:kernel/src/parse.rs:1847-1862`); `HolderOK` at the present environment does not go back across rows installed since the dispatch. A pooled store is either one the dispatch left in the pool, for which the clause is `verdicts`, or one a worker of this batch returned, for which the join appends the clause from the worker's contract at the fork's cells. No entry is justified by running the verifier again.
+
+`DeclDerivesCert` is `layered/Layered/Check/FootprintRustBridge.lean:49`; `Ready` and `HolderOK` are defined below. Everything `submit_jobs_ok` (`layered/Layered/Check/EntryPointsSoundness.lean:2766-2833`) concludes about the snapshot, the frozen base and each worker's entry follows from `call` and `preCore`, so the invariant keeps the call and not a copy of those conclusions.
+
+```lean
+structure ReachData where
+  rows : U32 → Option env.Decl
+  frames : List SavedFrame
+  joined : List JoinedJob
+  mid : List JobSlot
+  last : List JobSlot
+  batch : Option DispatchGhost
+
+def jobRecords (Q : List SubmittedRecord) : List (Nat × SubmittedRecord) :=
+  (Q.zipIdx.filter fun (q, _) => q.isJob).map fun (q, i) => (i, q)
+
+/-- The cached context, when no refresh is due, resolves the kernel spellings as the input does now (`Input::context`, `parse/views.rs:804-818`). -/
+def CachedContextOK (inp : parse.Input) : Prop :=
+  inp.context.live = false ∧ inp.context.generation.val ≤ inp.generations.val ∧
+  (inp.context_reset = false →
+   inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
+   ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = ok o →
+     synthetic.resolve inp.env inp.context text = ok o)
+
+structure InputReady (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
+  cut : CutReach ij.H ij.Q inp
+  live : EnvOK inp.t inp.env synthetic.Context.LIVE d.rows
+  phys : EntryPhys inp
+  defer : inp.defer_submit = false
+  cached : CachedContextOK inp
+  /-- The job records of the queue, in order, are the joined jobs, then the pending batch's, then the waiting ones. -/
+  slots : (d.joined.map (·.toJobSlot) ++ d.mid ++ d.last).map (fun s => (s.idx, s.q)) = jobRecords ij.Q
+  jobOf : ∀ s ∈ d.joined.map (·.toJobSlot) ++ d.mid ++ d.last, JobOf ij.H ij.Q inp d.rows s
+  joined : ∀ j ∈ d.joined, JoinedOK ij.H ij.Q j
+  waiting : inp.jobs.val = d.last.map (·.job)
+  batch : match d.batch with
+    | none => inp.pending_batch = none ∧ inp.pending.val = [] ∧ d.mid = []
+    | some b => BatchReach inp d.rows b d.mid
+  /-- Contexts of one generation are one context, among the unjoined jobs and the cached context. -/
+  gens : ∀ s ∈ d.mid ++ d.last, ∀ s' ∈ d.mid ++ d.last,
+      s.job.context.generation = s'.job.context.generation → s.job.context = s'.job.context
+  gensCached : ∀ s ∈ d.mid ++ d.last,
+      s.job.context.generation = inp.context.generation → s.job.context = inp.context
+  /-- Inline receipts, each at its own record. -/
+  quot : ∀ pre q tail sig kq, ij.Q = pre ++ q :: tail → (qv q).submitted = .quotient sig kq →
+      QuotEvidence index (v (ij.H.appendSubmitted pre)) (qv q) sig (quotKindOf kq)
+  block : ∀ pre q tail params types, ij.Q = pre ++ q :: tail → (qv q).submitted = .block params types →
+      (qv q).submittedSafe = true → BlockReceipt (v (ij.H.appendSubmitted pre)) (qv q)
+  pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s ∧ HolderOK inp.t inp.env s.verdict_heads s.native
+  checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
+      VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.checks.native
+  base : ∀ m yes, (m, yes) ∉ inp.base_verdicts.2.contents.entries
+  /-- The cached package flag is true only over the canonical string package. -/
+  strFlag : inp.string_package = true →
+      StringSchema index (v (ij.H.appendSubmitted ij.Q)) (av (captureArenas inp))
+
+structure InputReach (p : RustPrefix) (ij : InputJournal) (inp : parse.Input) (d : ReachData) : Prop where
+  core : InputCore inp d.rows d.frames.length
+  frames : d.frames.map (·.fr) = ij.frames
+  frame : ∀ i s, d.frames[i]? = some s → FrameReach p ij.iid (d.frames.length - 1 - i) s
+  journaled : EnvJournaled inp.env (d.frames.reverse.map (·.e0))
+  chain : (d.frames.reverse.map (·.inpC.t) ++ [inp.t]).Pairwise TermsPrefix
+  depUndo : ∀ s ∈ d.frames, DepUndoOK inp s
+  ready : inp.transaction_failed = false → InputReady ij inp d
+  failed : inp.transaction_failed = true → d.joined = [] ∧ d.mid = [] ∧ d.last = [] ∧ d.batch = none
+
+structure SessionReach (p : RustPrefix) : Prop where
+  inv : SessionInv p
+  input : ∀ iid ij inp, (journal p).inputs iid = some ij → (endState p).inputs iid = some inp →
+    ∃ d, InputReach p ij inp d
+```
+
+Notes on the fields.
+- `InputReady` has no `EnvOK` at the cached `inp.context`: after a rollback the cached context can resolve a spelling to a name the rollback removed, and it is replaced at the next capture (`parse/transaction.rs:594-599`, `parse/views.rs:804-818`). `M1InputCoupled` (EPS:8305-8336) states `EnvOK` and `KnownOK` at `inp.context`; the layered entry-point lemmas that take it are used through their factored forms of the per-call cases above, with `JobOf.env` and `JobOf.known` at the context a job stores.
+- `JobOf.spell` is the stored-context fact behind `Ready.spellName` and `Ready.spellAll` on the kernel's spellings. At a `declare` it comes from `Input::context` returning either a context built from `Input::spelling` at that state or the cached one under `CachedContextOK`, read before the job's row is inserted (`parse.rs:1363-1364`); `Input::spelling` requires a declared row (`parse/views.rs:797-801`), and on a ready input the declared rows are the rows of the cut and the queue. `CachedContextOK` is kept because an insertion of a row named by a kernel spelling changes `synthetic_installs`.
+- A failed input keeps `InputCore`, its frames and the journal's catalogue inclusion (`InputCoupled.catalogue`); it carries no queue, certificate, verdict or string clause. Its debris rows are constrained by `EnvRows` only.
+- `quotKindOf` is the map from the pure quotient kind of a submitted declaration to `KQuotKind`. `BlockReceipt` is the inductive milestone's receipt for a safe block record; this milestone takes it as a parameter of the statement.
+- `pool` and `checks` are written for the verifier image. `StorePoolEntryOK` (EPS:4152-4165) is used as it is there: its fresh-store alternative and the first conjunct of `checks` must then take `NativeOK` as a hypothesis as shown, because a released store and the package store keep their verdict maps (`nbe.rs:654-670`). At the earlier pin, where no map is kept, both reduce to the statements of `M1InputCoupled`.
+- The string clause feeds a check as follows. A string value an engine holds was read from a literal below a term slot of the declaration or query being checked, below a term slot of a row in the check's footprint, or from a value cached in its store by an earlier check of the same kinds. For a row of the footprint, `CutReach.strings` gives the schema at the row's record and `StringSchema` is monotone along the cut and the cells; for the roots, `check_string_literals` at the `declare` or the query's guard gives it at the check. So whenever a literal is in play the schema holds at the check's cut and cells, which is the premise `Derives.stringIO` takes.
+
 ## Physical inspections, view names and memory
 
 For an input with `EnvRows inp.env rows`, `NameTablesOK inp.env`, in-memory term and level arenas, live view-free name keys, and empty view copy and local maps, the following arguments discharge the physical conclusions. They apply equally to a failed input. The structural premises here must be derived after every returned call, including an error return.
@@ -157,7 +430,7 @@ In this section MO is Layered/Nbe/Motives.lean, IB is Layered/Check/InductiveBri
 
 ### Setting
 
-A check is a run of the checker on a physical world `Wp : Layered.Nbe.World` (MO's `World`: `node`, `srcLevel`, `level`, `decl`, `known`, `natOp`, `authorized`) with a spelling map `g : GenContextC` and key names `K`, reading node, level and key cells `nodes`, `levels`, `keys`. Bundle these functions and their measured lengths in `a : CapturedArenas`, as in Journal:29–42. At a check use `a.nameCount := arenaLen ev.name_keys`, `a.levelCount := arenaLen t.u.levels`, `a.nodeCount := arenaLen t.scope.nodes`, and the corresponding three `arenaCell` functions. Write `c := viewArenas a` for the six projected fields. For an engine using a frozen base or overlay prove the pointwise equations at its actual read interface. Lengths come from the storage, independently of its cell functions. The check is for a cut `h : Cut U32` (the strict predecessor of the record being checked, or the settled cut of a query) and a theory world `W` at that cut. `viewRow d` is the view of a physical row's `DeclInfo` (parameters, type, kind, the two flags) and `RowView.toInfo` the same four fields of a row view, so `viewRow d = r.row.toInfo` says the physical row at a slot is the cut's row.
+A check is a run of the checker on a physical world `Wp : Layered.Nbe.World` (MO's `World`: `node`, `srcLevel`, `level`, `decl`, `known`, `natOp`, `authorized`) with a spelling map `g : GenContextC` and key names `K`, reading node, level and key cells `nodes`, `levels`, `keys`. Bundle these functions and their measured lengths in `a : CapturedArenas`, as in Journal:29–42. At a check use `a.nameCount := arenaLen ev.name_keys`, `a.levelCount := arenaLen t.u.levels`, `a.nodeCount := arenaLen t.scope.nodes`, and the corresponding three `arenaCell` functions. Write `c := av a` for the six projected fields. For an engine using a frozen base or overlay prove the pointwise equations at its actual read interface. Lengths come from the storage, independently of its cell functions. The check is for a cut `h : Cut U32` (the strict predecessor of the record being checked, or the settled cut of a query) and a theory world `W` at that cut. `viewRow d` is the view of a physical row's `DeclInfo` (parameters, type, kind, the two flags) and `RowView.toInfo` the same four fields of a row view, so `viewRow d = r.row.toInfo` says the physical row at a slot is the cut's row.
 
 The logical world the checker's theorems are applied to is the concrete counterpart of `W.logical index hE h c ps hnd` (interface, section 1.2): environment `W.E`, table `W.chk index h c`, cells `nodes`, `levels`, parameters `ps`, with any two flags. Call it `Lc W hE h a ps hnd u p`.
 
@@ -167,28 +440,28 @@ The logical world the checker's theorems are applied to is the concrete counterp
 structure Ready (h : Cut U32) (a : CapturedArenas)
     (Wp : Layered.Nbe.World) (g : GenContextC) (K : U32 → Prop) : Prop where
   /-- The check's cells extend the cells every row of the cut was installed in. -/
-  cellsLe : ∀ r ∈ h.rows index, CellsLe r.cells (viewArenas a)
+  cellsLe : ∀ r ∈ h.rows index, CellsLe r.cells (av a)
   /-- One slot per name. -/
-  canon : ∀ s s' nm, decodeName index (viewArenas a) s = some nm →
-    decodeName index (viewArenas a) s' = some nm → s = s'
+  canon : ∀ s s' nm, decodeName index (av a) s = some nm →
+    decodeName index (av a) s' = some nm → s = s'
   /-- The physical world reads these cells. -/
   nodeEq : ∀ e nd, Wp.node e = some nd ↔ a.nodes e.val = some nd
   srcLevel : ∀ l u, Wp.srcLevel l = some u → a.levels l.val = some u
   levelEval : ∀ l v, Wp.level l = some v → RawUnivEval a.levels l v
   /-- Every safe row of the cut is the physical row at the slot that names it. -/
   rowAt : ∀ r ∈ h.rows index, r.safeRecord = true →
-    ∀ s, decodeName index (viewArenas a) s = some r.name →
+    ∀ s, decodeName index (av a) s = some r.name →
       ∃ d, Wp.decl s = some d ∧ viewRow d = r.row.toInfo
   /-- Every safe physical row the check can reach is a safe row of the cut. -/
   footIn : ∀ n d, CFootprint Wp g K n → Wp.decl n = some d → d.Safe →
     ∃ r ∈ h.rows index, r.safeRecord = true ∧
-      decodeName index (viewArenas a) n = some r.name
+      decodeName index (av a) n = some r.name
   /-- A spelling the context resolves to a physical row is resolved at that spelling's own name. -/
   spellName : ∀ sp ∈ fixedSpellings, ∀ n, g.resolve sp = some n → (∃ d, Wp.decl n = some d) →
-    decodeName index (viewArenas a) n = some sp
+    decodeName index (av a) n = some sp
   /-- The context resolves the spelling of every safe row of the cut. -/
   spellAll : ∀ sp ∈ fixedSpellings, ∀ r ∈ h.rows index, r.name = sp → r.safeRecord = true →
-    ∃ n, g.resolve sp = some n ∧ decodeName index (viewArenas a) n = some sp
+    ∃ n, g.resolve sp = some n ∧ decodeName index (av a) n = some sp
   known : GenKnownMatch Wp g
 ```
 
@@ -267,36 +540,42 @@ Destructure the certificate as `Δ, τ, u, noLocals, safe, params, infer, whnf, 
 
 ```lean
 def NodeView.children : NodeView H → List H
-  | .app f a | .lam f a | .pi f a => [f, a]
+  | .app f a => [f, a]
+  | .lam d b => [d, b]
+  | .pi d b => [d, b]
   | .letE t v b => [t, v, b]
-  | .proj _ _ e => [e]
+  | .proj _ _ x => [x]
   | _ => []
 
-def RowView.roots (r : RowView H) : List H :=
-  r.ty :: (match r.kind with
+/-- Node slot `e` is `root` or lies below it in `c`. -/
+inductive Below (c : Cells H) (root : H) : H → Prop
+  | root : Below c root root
+  | child {e nd x} : Below c root e → c.node (index e) = some nd → x ∈ nd.children → Below c root x
+
+/-- The term slots of a row that a check can enter: its type; its body when it is a definition; each rule's right-hand side when it is a recursor. -/
+def RowView.termRoots (r : RowView H) : List H :=
+  r.ty :: match r.kind with
     | .definition v _ => [v]
-    | .recursor _ _ _ _ rules _ _ => rules.map RuleView.rhs
-    | _ => [])
+    | .recursor _ _ _ _ rules _ _ => rules.map (·.rhs)
+    | _ => []
 
-def RowView.metadataNames (r : RowView H) : List H :=
-  match r.kind with
-  | .ctor parent _ _ => [parent]
-  | .former _ _ ctors _ _ _ all _ _ => ctors ++ all
-  | .recursor _ _ _ _ rules _ parent => parent :: rules.map RuleView.ctor
-  | _ => []
+/-- The name slots a row mentions, read in `c`: the constants and projection owners below its term slots, and its block metadata. -/
+def RowView.mentions (c : Cells H) (r : RowView H) (s : H) : Prop :=
+  (∃ root ∈ r.termRoots, ∃ e, Below index c root e ∧
+    ((∃ ls, c.node (index e) = some (.const s ls)) ∨ (∃ i x, c.node (index e) = some (.proj s i x)))) ∨
+  (match r.kind with
+   | .former _ _ ctors _ _ _ all _ _ => s ∈ ctors ∨ s ∈ all
+   | .ctor parent _ _ => s = parent
+   | .recursor _ _ _ _ rules _ parent => s = parent ∨ ∃ ru ∈ rules, s = ru.ctor
+   | _ => False)
 
-inductive RowNode (index : H → Nat) (c : Cells H) (r : RowView H) : H → Prop
-  | root {e} : e ∈ r.roots → RowNode index c r e
-  | child {e k nd} : RowNode index c r e → c.node (index e) = some nd →
-      k ∈ nd.children → RowNode index c r k
+/-- Every node slot below the row's term slots is occupied in `c`. -/
+def RowView.treeIn (c : Cells H) (r : RowView H) : Prop :=
+  ∀ root ∈ r.termRoots, ∀ e, Below index c root e → ∃ nd, c.node (index e) = some nd
 
-def RowView.mentions (index : H → Nat) (c : Cells H) (r : RowView H) (s : H) : Prop :=
-  s ∈ r.metadataNames ∨ ∃ e, RowNode index c r e ∧
-    ((∃ us, c.node (index e) = some (.const s us)) ∨
-     (∃ i v, c.node (index e) = some (.proj s i v)))
-
-def RowView.treeIn (index : H → Nat) (c : Cells H) (r : RowView H) : Prop :=
-  ∀ e, RowNode index c r e → ∃ nd, c.node (index e) = some nd
+/-- A string literal lies below one of the row's term slots. -/
+def RowView.hasStr (c : Cells H) (r : RowView H) : Prop :=
+  ∃ root ∈ r.termRoots, ∃ e text, Below index c root e ∧ c.node (index e) = some (.strLit text)
 
 /-- Every row's terms lie in its own cells and mention only names of rows of the cut. -/
 def RowsClosed (h : Cut H) : Prop :=
@@ -304,7 +583,7 @@ def RowsClosed (h : Cut H) : Prop :=
     ∀ s, RowView.mentions index r.cells r.row s → ∃ r' ∈ h.rows index, decodeName index r.cells s = some r'.name
 ```
 
-`mentions` is `CRowEdge` (`layered/Layered/Nbe/CTermNames.lean:35-60`) with the physical row replaced by the row view and `W.node` by `c.node`, without the safety condition on a definition's body (a superset). `treeIn` is the closure of the three term slots under the children of `NodeView`.
+`mentions` is `CRowEdge` (`layered/Layered/Nbe/CTermNames.lean:35-60`) with the physical row replaced by the row view and `W.node` by `c.node`, without the safety condition on a definition's body (a superset): `Below` followed by a constant or projection-owner cell is `CTermNames` (:17-30), and the four metadata cases are `ctorInduct`, `recInduct`, `recRuleCtor`, `indCtor`, `indAll`.
 
 **Lemma (`footIn_of_closed`).** Assume `RowsClosed h`, `hR.cellsLe`, `hR.canon`, `hR.nodeEq` and:
 - (all rows) every row of `h`, safe or flagged, is the physical row at the slot naming it: `∀ r ∈ h.rows, ∀ s, decodeName c s = some r.name → ∃ d, Wp.decl s = some d ∧ viewRow d = r.row.toInfo`;
