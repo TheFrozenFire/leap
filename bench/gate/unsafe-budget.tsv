@@ -24,7 +24,7 @@ elab/lean-rt/src/prims/sharecommon.rs	17	36
 elab/lean-rt/src/prims/sys.rs	27	21
 elab/lean-rt/src/prims/uv/addr.rs	15	0
 elab/lean-rt/src/prims/uv/dns.rs	13	0
-elab/lean-rt/src/prims/uv/ffi.rs	1	0
+elab/lean-rt/src/prims/uv/ffi.rs	90	4
 elab/lean-rt/src/prims/uv/mod.rs	25	7
 elab/lean-rt/src/prims/uv/signal.rs	6	0
 elab/lean-rt/src/prims/uv/system.rs	46	2
