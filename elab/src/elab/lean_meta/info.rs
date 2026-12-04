@@ -53,7 +53,6 @@ pub struct Fns {
     auto_implicit_ctx: u32,
     elaborator_of: u32,
     empty_mctx: u32,
-    freeze_tree: u32,
 }
 
 impl Fns {
@@ -87,7 +86,6 @@ impl Fns {
             auto_implicit_ctx: f("Leap.autoImplicitCtx"),
             elaborator_of: f("Leap.elaboratorOf"),
             empty_mctx: f("Leap.emptyMCtx"),
-            freeze_tree: f("Leap.freezeInfoTree"),
         }
     }
 }
@@ -220,12 +218,13 @@ fn some(x: O) -> O {
     }
 }
 
-/// Call a helper with owned arguments, releasing those its declaration borrows.
 /// The Lean trees `ts`, as an array.
-fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<Any>> {
+pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::views::InfoTree>> {
     // SAFETY: each a Lean `InfoTree` that `ts` holds.
-    Obj::array_of(ts.iter().map(|t| unsafe { Ref::from_raw(t.0) }.to_owned()).collect::<Vec<_>>().into_iter())
+    Obj::array_of(ts.iter().map(|t| unsafe { Ref::from_raw(t.0).cast::<lean_rt::views::InfoTree>() }.to_owned()).collect::<Vec<_>>().into_iter())
 }
+
+/// Call a helper with owned arguments, releasing those its declaration borrows.
 
 fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
     debug_assert!(args.len() <= 64);
@@ -1221,36 +1220,31 @@ pub(super) fn preliminary_terms<C: Core>(rt: &mut Rt<H<C>>, ty: Expr, value: Opt
     Ok((ty, value))
 }
 
-/// The native holes of Lean's info tree `t` (borrowed), whose metavariable names are `prefix`'s (`Conv::var`).
-unsafe fn lean_holes(t: O, prefix: O, base: u64, out: &mut Vec<u32>) {
-    unsafe fn children(n: O, prefix: O, base: u64, out: &mut Vec<u32>) {
-        unsafe {
-            let a = ctor_get(n, 0);
-            for i in 0..array_size(a) {
-                let x = array_get(a, i);
-                if tag(n) == 0 { children(x, prefix, base, out) } else { lean_holes(x, prefix, base, out) }
-            }
+/// The native holes of Lean's info tree `t`, whose metavariable names are those under the name at address `prefix`
+/// (`Conv::var`).
+fn lean_holes(t: Ref<'_, lean_rt::views::InfoTree>, prefix: usize, base: u64, out: &mut Vec<u32>) {
+    use lean_rt::views::{InfoTreeView, NameView, PersistentArrayNode, PersistentArrayNodeView};
+    fn children(n: Ref<'_, PersistentArrayNode<lean_rt::views::InfoTree>>, prefix: usize, base: u64, out: &mut Vec<u32>) {
+        match n.view() {
+            PersistentArrayNodeView::Node(n) => for c in n.cs().iter() { children(c, prefix, base, out) },
+            PersistentArrayNodeView::Leaf(l) => for t in l.vs().iter() { lean_holes(t, prefix, base, out) },
         }
     }
-    unsafe {
-        match tag(t) {
-            0 => lean_holes(ctor_get(t, 1), prefix, base, out),
-            1 => {
-                let cs = ctor_get(t, 1);
-                children(ctor_get(cs, 0), prefix, base, out);
-                let tail = ctor_get(cs, 1);
-                for i in 0..array_size(tail) {
-                    lean_holes(array_get(tail, i), prefix, base, out);
-                }
+    match t.view() {
+        InfoTreeView::Context(c) => lean_holes(c.t(), prefix, base, out),
+        InfoTreeView::Node(n) => {
+            let cs = n.children();
+            children(cs.root(), prefix, base, out);
+            for t in cs.tail().iter() {
+                lean_holes(t, prefix, base, out);
             }
-            _ => {
-                let n = ctor_get(t, 0);
-                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix
-                    && let Ok(n) = super::nat::<u64>(ctor_get(n, 1), "hole index out of range")
-                    && let Some(index) = n.checked_sub(base).and_then(|i| u32::try_from(i).ok())
-                {
-                    out.push(index);
-                }
+        }
+        InfoTreeView::Hole(h) => {
+            if let NameView::Num(n) = h.mvar_id().view()
+                && n.pre().addr() == prefix
+                && let Some(index) = n.i().to_machine::<u64>().and_then(|n| n.checked_sub(base)).and_then(|i| u32::try_from(i).ok())
+            {
+                out.push(index);
             }
         }
     }
@@ -1341,16 +1335,17 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             call(rt, f.hole, &[m as u64])
         }
         Tree::Lean(t) => {
-            inc(t.0);
+            // SAFETY: a Lean `InfoTree` the native tree holds.
+            let t = unsafe { Ref::from_raw(t.0).cast::<lean_rt::views::InfoTree>() }.to_owned();
             if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
-                return Ok(t.0);
+                return Ok(t.into_raw());
             }
-            let frozen = call(rt, f.freeze_tree, &[t.0 as u64])?;
+            let frozen = lean_rt::calls::freeze_info_tree(rt, t)?;
             with_conv(rt, |cv, _| {
-                unsafe { lean_holes(frozen, cv.mvar_prefix, cv.var_bases[1], &mut cv.holes) };
+                lean_holes(frozen.borrow(), cv.mvar_prefix as usize, cv.var_bases[1], &mut cv.holes);
                 Ok(())
             })?;
-            Ok(frozen)
+            Ok(frozen.into_raw())
         }
         Tree::Frozen(t) => {
             inc(t.0);
@@ -1437,9 +1432,9 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
         vals.push(tree(rt, t)?);
     }
     if !ids.is_empty() {
-        let ts = Obj::array_of(out.into_iter().map(made::<Any>));
+        let ts = Obj::array_of(out.into_iter().map(made::<lean_rt::views::InfoTree>));
         let ids = Obj::array_of(ids.into_iter().map(made::<lean_rt::views::Name>));
-        let vals = Obj::array_of(vals.into_iter().map(made::<Any>));
+        let vals = Obj::array_of(vals.into_iter().map(made::<lean_rt::views::InfoTree>));
         let a = lean_rt::calls::substitute_info_trees(rt, ts, ids.borrow(), vals.borrow())?;
         out = a.borrow().iter().map(|t| t.to_owned().into_raw()).collect();
     }
@@ -1454,7 +1449,7 @@ pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tre
 }
 
 /// The trees of a Lean `Array InfoTree` (borrowed).
-pub(super) fn lean_trees(a: Ref<'_, lean_rt::view::Array<Any>>) -> Vec<LeanTree> {
+pub(super) fn lean_trees(a: Ref<'_, lean_rt::view::Array<lean_rt::views::InfoTree>>) -> Vec<LeanTree> {
     a.iter().map(|t| LeanTree(t.to_owned().into_raw())).collect()
 }
 
@@ -1599,9 +1594,8 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
     if ts.is_empty() && filled.is_empty() {
         return Ok(());
     }
-    // `InfoState.enabled`, after the assignment, lazy assignment, and tree fields.
     let enabled = super::boundary::lent_cell::<lean_rt::views::CoreState>(s_ref)
-        .with_value(rt, |core| core.info_state().scalar_field::<u8>(3, 0) != 0);
+        .with_value(rt, |core| core.info_state().enabled());
     if !enabled {
         return Ok(());
     }
