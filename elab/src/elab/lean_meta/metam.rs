@@ -69,6 +69,20 @@ with!(A0, A1);
 with!(A0, A1, A2);
 with!(A0, A1, A2, A3);
 
+/// The call stub `f` (`lean_rt::calls`) of a `MetaM` function on its own arguments, then the Meta and Core contexts and
+/// states of `m` and the world token: lent, or with `owned`, given (as `whnf` and `inferType` take them).
+macro_rules! meta_call {
+    ($rt:expr, $f:path, $m:expr $(, $a:expr)*) => {{
+        let m: $crate::elab::lean_meta::metam::MetaArgs<'_> = $m;
+        $f($rt, $($a,)* m.ctx, m.state, m.core_ctx, m.core_state, lean_rt::typed::Erased)
+    }};
+    (owned $rt:expr, $f:path, $m:expr $(, $a:expr)*) => {{
+        let m: $crate::elab::lean_meta::metam::MetaArgs<'_> = $m;
+        $f($rt, $($a,)* m.ctx.to_owned(), m.state.to_owned(), m.core_ctx.to_owned(), m.core_state.to_owned(), lean_rt::typed::Erased)
+    }};
+}
+pub(super) use meta_call;
+
 /// A `MetaM` function of arguments `A`, lending its contexts, of value `T`.
 pub(super) type MetaFn<A, T> = Fun<<A as With<'static>>::Meta, Obj<IoResult<T>>>;
 /// A `MetaM` function of arguments `A`, taking its contexts owned, of value `T`.
