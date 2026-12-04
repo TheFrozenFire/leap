@@ -1746,8 +1746,7 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     leave(rt, old, &roots)?;
     hand_realizations(rt, realized0, t.m.csref.raw());
     hand_info_trees(rt, trees0, t.m)?;
-    // SAFETY: the goals, owned.
-    let gl = unsafe { Obj::from_raw(super::lean_goals(&mut rt.host, &goals)).cast() };
+    let gl = super::lean_goals(&mut rt.host, &goals);
     drop(goals_ref.swap(rt, gl)?);
     match r {
         Ok(()) => Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0))),

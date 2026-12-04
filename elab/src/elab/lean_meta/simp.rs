@@ -475,7 +475,7 @@ impl<C: Core> Elab<C> {
             let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
                 let f = super::fun(rt, "Leap.elabSimpConfig");
                 let stx = env::State(super::syntax::to_lean(&mut rt.host, stx));
-                let goals = env::State(super::lean_goals(&mut rt.host, goals));
+                let goals = env::State(super::lean_goals(&mut rt.host, goals).into_raw());
                 rt.call_borrowing(f, &[spec.raw() as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64]).map(|o| unsafe { Obj::from_raw(o as O) })
             });
             drop(meta);
