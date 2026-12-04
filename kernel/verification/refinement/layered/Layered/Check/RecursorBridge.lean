@@ -1225,6 +1225,118 @@ theorem relPi_congr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : 
 
 #print axioms relPi_congr
 
+/-- A reading moves to another binder count. -/
+theorem exprDenotes_recast {L : LogicalWorld} {n n' : Nat} (hn : n = n') {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
+    {φ : U32 → Option (Var n)} {e : U32} {A : Expr L.ζ L.ps.length n}
+    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ e A) :
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (ctxRecast rfl hn Γ))
+      (fun fv => (φ fv).map (Fin.cast hn)) e (exprRecast rfl hn A) := by
+  subst hn
+  have hφ : (fun fv => (φ fv).map (Fin.cast rfl)) = φ := by
+    funext fv
+    cases φ fv <;> rfl
+  rw [hφ]
+  exact hd
+
+theorem ctxRecast_append_snoc {ζ : Sigs} {ℓ n n' : Nat} (hn : n = n') (hn1 : n + 1 = n' + 1)
+    (Γ : Metalean.Ctx ζ ℓ 0 n) (A : Expr ζ ℓ n) :
+    ctxRecast rfl hn1 (Γ.snoc A) = (ctxRecast rfl hn Γ).snoc (exprRecast rfl hn A) := by
+  subst hn; rfl
+
+theorem ctxEquiv_recast {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (hn : n = n') {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n}
+    (h : CtxEquiv E Γ₁ Γ₂) : CtxEquiv E (ctxRecast rfl hn Γ₁) (ctxRecast rfl hn Γ₂) := by
+  subst hn; exact h
+
+theorem ctxWF_recast {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} (hn : n = n') {Γ : Metalean.Ctx ζ ℓ 0 n}
+    (h : E[Γ] ⊢ ok) : E[ctxRecast rfl hn Γ] ⊢ ok := by
+  subst hn; exact h
+
+#print axioms exprDenotes_recast
+
+theorem exprProjTeleOK_recast {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {ℓ n n' : Nat} (hn : n = n') {e : U32} {A : Expr ζ ℓ n}
+    (h : ExprProjTeleOK E B nodes e A) : ExprProjTeleOK E B nodes e (exprRecast rfl hn A) := by
+  subst hn; exact h
+
+/-- Stacking locals over a base that already stacks `S` reads as stacking them over `S` at once. -/
+theorem extendFreeStack_append_cast {k : Nat} (φ₀ : U32 → Option (Var k)) (S : List U32) :
+    ∀ (clos : List U32) (h : k + S.length + clos.length = k + (clos ++ S).length) (fv : U32),
+      (extendFreeStack (extendFreeStack φ₀ S) clos fv).map (Fin.cast h) = extendFreeStack φ₀ (clos ++ S) fv
+  | [], _, fv => by
+    simp only [extendFreeStack, List.nil_append]
+    cases extendFreeStack φ₀ S fv <;> rfl
+  | x :: clos, h, fv => by
+    have ih := extendFreeStack_append_cast φ₀ S clos (by simp; omega) fv
+    simp only [extendFreeStack, extendFree, List.cons_append]
+    split
+    · simp only [Option.map_some]
+      congr 1
+      apply Fin.ext
+      simp
+      omega
+    · simp only [liftFree, Option.map_map]
+      rw [← ih, Option.map_map]
+      rfl
+
+/-- **Rebasing a binder list.** A binder list read over a base that stacks the locals `S` reads over the base
+below `S` with `S` added to its stacked locals: the contexts are the same up to the binder-count cast. -/
+theorem BindRawDenotes.rebase {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Option (Var k)} (S : List U32) :
+    ∀ (qs : List (U32 × RawTerm)) (clos clos' : List U32)
+      (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + S.length + clos.length))
+      (Δ : Metalean.Ctx L.ζ L.ps.length (k + S.length + clos.length) (k + S.length + clos'.length)) {m' : Nat}
+      (Ξ' : LocalTele L.ζ L.ps.length (k + S.length + clos'.length) m')
+      (h₁ : k + S.length + clos.length = k + (clos ++ S).length)
+      (h₂ : k + S.length + clos'.length = k + (clos' ++ S).length),
+      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (extendFreeStack φ₀ S) clos (varTele Γ) qs
+        clos' Δ Ξ' →
+      (∀ q ∈ qs, q.1 ∉ S) → (∀ x ∈ clos, x ∉ S) →
+      ∃ Δ' : Metalean.Ctx L.ζ L.ps.length (k + (clos ++ S).length) (k + (clos' ++ S).length),
+        BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ (clos ++ S)
+          (varTele (ctxRecast rfl h₁ Γ)) qs (clos' ++ S) Δ' (varTele (ctxRecast rfl h₂ (Γ ++ Δ))) ∧
+        ctxRecast rfl h₂ (Γ ++ Δ) = ctxRecast rfl h₁ Γ ++ Δ'
+  | [], clos, clos', Γ, Δ, _, Ξ', h₁, h₂, h, _, _ => by
+    cases h
+    exact ⟨.nil, .nil, rfl⟩
+  | (xi, rT) :: rest, clos, clos', Γ, Δ, _, Ξ', h₁, h₂, h, hqS, hcS => by
+    cases h with
+    | @cons _ _ _ _ _ _ ty A _ _ Δ_rest _ hxiFresh hxiNot hTyR hTyD hTyP hRest =>
+    have hxS : xi ∉ S := hqS _ List.mem_cons_self
+    have hφx : φ₀ xi = none := by
+      rw [extendFreeStack_not_mem φ₀ S xi hxS] at hxiFresh
+      cases hφ : φ₀ xi with
+      | none => rfl
+      | some v => rw [hφ] at hxiFresh; cases hxiFresh
+    have hxNot : xi ∉ clos ++ S := by
+      simp only [List.mem_append, not_or]; exact ⟨hxiNot, hxS⟩
+    have hA := exprDenotes_recast h₁ hTyD
+    have hfun : (fun fv => (extendFreeStack (extendFreeStack φ₀ S) clos fv).map (Fin.cast h₁)) =
+        extendFreeStack φ₀ (clos ++ S) := funext (extendFreeStack_append_cast φ₀ S clos h₁)
+    rw [hfun] at hA
+    have h₁' : k + S.length + (clos.length + 1) = k + (clos ++ S).length + 1 := by omega
+    obtain ⟨Δ'r, hbR, heqR⟩ := BindRawDenotes.rebase S rest (xi :: clos) clos' (Γ.snoc A) Δ_rest Ξ' h₁' h₂ hRest
+      (fun q hq => hqS q (List.mem_cons_of_mem _ hq))
+      (fun x hx => by
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact hxS
+        · exact hcS x hx)
+    have hsn : ctxRecast rfl h₁' (Γ.snoc A) = (ctxRecast rfl h₁ Γ).snoc (exprRecast rfl h₁ A) :=
+      ctxRecast_append_snoc h₁ h₁' Γ A
+    have hassoc : Γ ++ ((Tele.nil.snoc A) ++ Δ_rest) = (Γ.snoc A) ++ Δ_rest := by
+      rw [← Tele.append_assoc]; rfl
+    refine ⟨Tele.append (Tele.nil.snoc (exprRecast rfl h₁ A)) Δ'r, ?_, ?_⟩
+    · rw [hassoc]
+      have hb : BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₀ (xi :: (clos ++ S))
+          (varTele (ctxRecast rfl h₁' (Γ.snoc A))) rest (clos' ++ S) Δ'r
+          (varTele (ctxRecast rfl h₂ (Γ.snoc A ++ Δ_rest))) := hbR
+      rw [hsn] at hb
+      exact .cons hφx hxNot hTyR hA (exprProjTeleOK_recast h₁ hTyP) hb
+    · rw [hassoc]
+      have he : ctxRecast rfl h₂ (Γ.snoc A ++ Δ_rest) = Tele.append (ctxRecast rfl h₁' (Γ.snoc A)) Δ'r := heqR
+      rw [he, hsn]
+      exact Tele.append_assoc (ctxRecast rfl h₁ Γ) (Tele.nil.snoc (exprRecast rfl h₁ A)) Δ'r
+
+#print axioms BindRawDenotes.rebase
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
