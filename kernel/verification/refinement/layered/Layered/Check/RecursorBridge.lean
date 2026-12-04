@@ -981,6 +981,16 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
 
 #print axioms fieldPeel_read
 
+/-- Stripping gadget annotations twice strips them once. -/
+theorem Unannotates.trans {un bin : List (Option U32)} {a b c : RawTerm} (h₁ : Unannotates un bin a b)
+    (h₂ : Unannotates un bin b c) : Unannotates un bin a c := by
+  induction h₁ with
+  | refl => exact h₂
+  | unary hn _ ih => exact .unary hn (ih h₂)
+  | binary hn _ ih => exact .binary hn (ih h₂)
+
+#print axioms Unannotates.trans
+
 /-- Closed-form variant of `BindRawDenotes`: each binder's type is read at every handle of its raw type with
 the stacked locals closed, over the binders before it. -/
 inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
