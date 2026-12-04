@@ -181,4 +181,60 @@ theorem shape_tail_read {L : LogicalWorld} {q0 qsP : List (U32 × RawTerm)}
 
 #print axioms shape_tail_read
 
+/-- A peeled Π chain has a handle under any handle of the chain. -/
+theorem PeelRaw.handle {nodes : Nat → Option expr_ast.Node} {r r' : RawTerm} {n : Nat} (hp : PeelRaw r n r') :
+    ∀ {h : U32}, RawTermDenotes nodes h r → ∃ h', RawTermDenotes nodes h' r' := by
+  induction hp with
+  | zero => exact fun hr => ⟨_, hr⟩
+  | succ _ ih =>
+    intro h hr
+    cases hr with
+    | pi _ _ hb => exact ih hb
+
+/-- **A recorded shape's body.** A shape over the locals `q0` and the argument locals `qsP` has, past `q0`, the
+argument binder list with `q0` closed. -/
+theorem shape_tail_handle {nodes : Nat → Option expr_ast.Node} {q0 qsP : List (U32 × RawTerm)} {raw' : RawTerm}
+    {i3 : U32} (hi3 : RawTermDenotes nodes i3 (bindRaw false (q0 ++ qsP) raw')) :
+    PeelRaw (bindRaw false (q0 ++ qsP) raw') q0.length
+        (closeStack (bindRaw false qsP raw') ((q0.map (·.1)).reverse) 0) ∧
+      ∃ c', RawTermDenotes nodes c' (closeStack (bindRaw false qsP raw') ((q0.map (·.1)).reverse) 0) := by
+  have hp := peelRaw_bindRaw (bindRaw false qsP raw') q0 List.nil
+  simp only [closeStack, List.append_nil] at hp
+  rw [← bindRaw_append] at hp
+  exact ⟨hp, hp.handle hi3⟩
+
+/-- `freeMapOfList` over pairwise distinct locals is their stack map. -/
+theorem freeMapOfList_stack {qs : List (U32 × RawTerm)} {k : Nat} (hlen : qs.length = k)
+    (hpw : qs.Pairwise (fun a b => a.1.val < b.1.val)) (h : k = 0 + ((qs.map (·.1)).reverse).length) (fv : U32) :
+    (freeMapOfList qs hlen fv).map (Fin.cast h) = extendFreeStack (k := 0) (fun _ => none) ((qs.map (·.1)).reverse) fv := by
+  have hnd : ((qs.map (·.1)).reverse).Nodup := by
+    rw [List.nodup_reverse]
+    exact List.pairwise_map.mpr (hpw.imp fun hlt he => by rw [he] at hlt; exact Nat.lt_irrefl _ hlt)
+  by_cases hm : ∃ (j : Nat) (hj : j < qs.length), (qs[j]'hj).1 = fv
+  · obtain ⟨j, hj, rfl⟩ := hm
+    rw [freeMapOfList_getElem hlen hpw j (by omega)]
+    have hidx : ((qs.map (·.1)).reverse)[qs.length - 1 - j]'(by simp; omega) = (qs[j]'hj).1 := by
+      rw [List.getElem_reverse]
+      have hix : qs.length - 1 - (qs.length - 1 - j) = j := by omega
+      simp [hix]
+    rw [← hidx, extendFreeStack_getElem _ _ hnd _ (by simp; omega)]
+    simp only [Option.map_some, Option.some.injEq]
+    apply Fin.ext
+    simp only [Fin.val_cast, List.length_reverse, List.length_map]
+    omega
+  · have hnot : fv ∉ (qs.map (·.1)).reverse := by
+      intro hmem
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp hmem)
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hq
+      exact hm ⟨j, hj, rfl⟩
+    rw [extendFreeStack_not_mem _ _ _ hnot]
+    cases hf : freeMapOfList qs hlen fv with
+    | none => rfl
+    | some v =>
+      exact absurd ⟨v.val, by omega, freeMapOfList_spec hlen hf⟩ hm
+
+#print axioms PeelRaw.handle
+#print axioms shape_tail_handle
+#print axioms freeMapOfList_stack
+
 end Layered.Check
