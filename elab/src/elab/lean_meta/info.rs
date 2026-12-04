@@ -226,32 +226,31 @@ impl Conv {
         if let Some(o) = self.levels.get(&l.0) {
             return Ok(o.clone().into_raw());
         }
+        use lean_rt::calls::{level_imax, level_max, level_mvar, level_param, level_succ};
         let n = rt.elab().m.st_ref().lv.get(l);
-        let ctor = rt.host.hs.level_ctor;
-        let o = match n {
-            LNode::Zero => bx(0),
+        let o: Obj = match n {
+            LNode::Zero => Obj::scalar(0),
             LNode::Succ(u) => {
-                let u = self.level(rt, u)?;
-                call(rt, ctor[1], &[u as u64])?
+                let u = made(self.level(rt, u)?);
+                level_succ(rt, u)?.erase()
             }
             LNode::Max(u, v) | LNode::IMax(u, v) => {
-                let (u, v) = (self.level(rt, u)?, self.level(rt, v)?);
-                call(rt, ctor[if matches!(n, LNode::Max(..)) { 2 } else { 3 }], &[u as u64, v as u64])?
+                let (u, v) = (made(self.level(rt, u)?), made(self.level(rt, v)?));
+                if matches!(n, LNode::Max(..)) { level_max(rt, u, v)? } else { level_imax(rt, u, v)? }.erase()
             }
             LNode::Param(p) => {
-                let p = syntax::lean_name(&mut rt.host, p);
-                call(rt, ctor[4], &[p as u64])?
+                let p = syntax::lean_name_owned(&mut rt.host, p);
+                level_param(rt, p)?.erase()
             }
             LNode::MVar(m) => {
                 let name = if self.keep_var_names {
-                    handles::lmvar_name(&mut rt.host, m).into_raw()
+                    made(handles::lmvar_name(&mut rt.host, m).into_raw())
                 } else {
-                    Self::var(self.lmvar_prefix, self.var_bases[2], m)
+                    made(Self::var(self.lmvar_prefix, self.var_bases[2], m))
                 };
-                call(rt, ctor[5], &[name as u64])?
+                level_mvar(rt, name)?.erase()
             }
         };
-        let o: Obj = made(o);
         self.levels.insert(l.0, o.clone());
         Ok(o.into_raw())
     }
@@ -302,51 +301,51 @@ impl Conv {
                 }
                 continue;
             }
-            let ctor = rt.host.hs.expr_ctor;
-            let kid = |s: &Self, k: Expr| s.exprs[&k.0].clone().into_raw() as u64;
+            use lean_rt::calls::*;
+            let kid = |s: &Self, k: Expr| -> Obj<lean_rt::views::Expr> { made(s.exprs[&k.0].clone().into_raw()) };
+            let name = |rt: &mut Rt<H<C>>, n| syntax::lean_name_owned(&mut rt.host, n);
             let o = match n {
-                E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
+                E::BVar(j) => expr_bvar(rt, Obj::<lean_rt::view::Nat>::small(j as usize))?,
                 E::FVar(i) => {
-                    let name = self.fvar(rt, i);
-                    call(rt, ctor[tags::FVAR], &[name as u64])?
+                    let id = made(self.fvar(rt, i));
+                    expr_fvar(rt, id)?
                 }
                 E::MVar(m) => {
-                    let n = self.mvar(rt, m);
-                    call(rt, ctor[tags::MVAR], &[n as u64])?
+                    let id = made(self.mvar(rt, m));
+                    expr_mvar(rt, id)?
                 }
                 E::Sort(l) => {
-                    let l = self.level(rt, l)?;
-                    call(rt, ctor[tags::SORT], &[l as u64])?
+                    let l = made(self.level(rt, l)?);
+                    expr_sort(rt, l)?
                 }
                 E::Const(c, us) => {
-                    let (c, us) = (syntax::lean_name(&mut rt.host, c), self.levels(rt, us)?);
-                    call(rt, ctor[tags::CONST], &[c as u64, us as u64])?
+                    let (c, us) = (name(rt, c), made(self.levels(rt, us)?));
+                    expr_const(rt, c, us)?
                 }
-                E::App(f, a) => call(rt, ctor[tags::APP], &[kid(self, f), kid(self, a)])?,
+                E::App(f, a) => expr_app(rt, kid(self, f), kid(self, a))?,
                 E::Lam(y, bi, t, b) | E::Pi(y, bi, t, b) => {
-                    let c = ctor[if matches!(n, E::Lam(..)) { tags::LAM } else { tags::FORALL }];
-                    let y = syntax::lean_name(&mut rt.host, y);
-                    call(rt, c, &[y as u64, kid(self, t), kid(self, b), handles::bi_byte(bi)])?
+                    let (y, bi) = (name(rt, y), handles::bi_byte(bi) as u8);
+                    if matches!(n, E::Lam(..)) { expr_lam(rt, y, kid(self, t), kid(self, b), bi)? }
+                    else { expr_forall(rt, y, kid(self, t), kid(self, b), bi)? }
                 }
                 E::Let(y, t, v, b, nondep) => {
-                    let y = syntax::lean_name(&mut rt.host, y);
-                    call(rt, ctor[tags::LET], &[y as u64, kid(self, t), kid(self, v), kid(self, b), nondep as u64])?
+                    let y = name(rt, y);
+                    expr_let(rt, y, kid(self, t), kid(self, v), kid(self, b), nondep)?
                 }
                 E::Nat(_) | E::BigNat(_) | E::Str(_) => {
-                    let l = handles::literal(&mut rt.host, x, n).into_raw();
-                    call(rt, ctor[tags::LIT], &[l as u64])?
+                    let l = made(handles::literal(&mut rt.host, x, n).into_raw());
+                    expr_lit(rt, l)?
                 }
                 E::MData(kv, y) => {
-                    let kv = handles::kvmap(&mut rt.host, kv).into_raw();
-                    call(rt, ctor[tags::MDATA], &[kv as u64, kid(self, y)])?
+                    let kv = made(handles::kvmap(&mut rt.host, kv).into_raw());
+                    expr_mdata(rt, kv, kid(self, y))?
                 }
                 E::Proj(s, j, y) => {
-                    let s = syntax::lean_name(&mut rt.host, s);
+                    let s = name(rt, s);
                     let index = handles::projection_index(&mut rt.host, j);
-                    call(rt, ctor[tags::PROJ], &[s as u64, index.into_raw() as u64, kid(self, y)])?
+                    expr_proj(rt, s, made(index.into_raw()), kid(self, y))?
                 }
-            };
-            let o: Obj = made(o);
+            }.erase();
             if lasting {
                 rt.host.info_lasting_exprs.insert(x.0, o.clone());
             }
