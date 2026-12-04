@@ -108,7 +108,7 @@ pub(in crate::elab::lean_meta) fn defer(lazy: &mut LazyTries, child: Option<Obj<
         }
     };
     // SAFETY: a lazy subtree stands for a `Trie` of theorems.
-    unsafe { Obj::from_raw(made) }
+    unsafe { Obj::from_raw(made).cast() }
 }
 
 /// The entry list to append to for an object of `len` entries: its own when nothing else appended past it, else a
@@ -145,11 +145,11 @@ pub(in crate::elab::lean_meta) fn force<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O
         let mut node: Option<Obj<Trie>> = start.map(|b| {
             inc(b);
             // SAFETY: a subtree of theorems, owned by the count just taken.
-            unsafe { Obj::from_raw(b) }
+            unsafe { Obj::from_raw(b).cast() }
         });
         for (keys, value) in entries {
             // SAFETY: the persistent keys and theorem of an entry.
-            let (keys, value) = unsafe { (Ref::<Array<DiscrKey>>::from_raw(keys), Ref::<lean::MetaSimpTheorem>::from_raw(value)) };
+            let (keys, value) = unsafe { (Ref::from_raw(keys).cast::<Array<DiscrKey>>(), Ref::from_raw(value).cast::<lean::MetaSimpTheorem>()) };
             node = Some(match node {
                 None => create::<C, SimpTheorem>(rt, keys, value, 1),
                 Some(n) => insert::<C, SimpTheorem>(rt, keys, value, 1, n)?,
@@ -177,7 +177,7 @@ pub(in crate::elab::lean_meta) fn resolved<'a, C: Core, T>(rt: &mut Rt<H<C>>, t:
     if !is_lazy(t.raw()) { return Ok(t); }
     let built = force(rt, t.raw())?;
     // SAFETY: the built subtree is persistent, so it outlives the borrow of the object standing for it.
-    Ok(unsafe { Ref::from_raw(built) })
+    Ok(unsafe { Ref::from_raw(built).cast() })
 }
 
 /// [`resolved`] for an owned root value.
@@ -186,7 +186,7 @@ pub(in crate::elab::lean_meta) fn resolved_owned<C: Core, T>(rt: &mut Rt<H<C>>, 
     let built = force(rt, t.into_raw())?;
     inc(built);
     // SAFETY: the built subtree, owned by the count just taken.
-    Ok(unsafe { Obj::from_raw(built) })
+    Ok(unsafe { Obj::from_raw(built).cast() })
 }
 
 /// Field `i` of the `Trie.node` lazy subtree `o` stands for, borrowed from it.
