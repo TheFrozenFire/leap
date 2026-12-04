@@ -1803,6 +1803,54 @@ pub fn scope_parts<H: Host>(rt: &mut Rt<H>, base: Obj<Options>, s: Obj<CommandSc
     rt.call_stub(298, (base, s, field2, ))
 }
 
+/// `Lean.isMarkedMeta : Lean.Environment → Lean.Name → Bool`
+#[inline(always)]
+pub fn is_marked_meta<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
+    rt.call_stub(299, (env, decl_name, ))
+}
+
+/// `Leap.isNoncomputableDecl : Lean.Environment → Lean.Name → Bool`
+#[inline(always)]
+pub fn is_noncomputable_decl<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
+    rt.call_stub(300, (env, decl_name, ))
+}
+
+/// `Leap.equationOptions : Lean.Environment → Lean.Name → Array (Prod String String)`
+#[inline(always)]
+pub fn equation_options<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl: Obj<Name>) -> R<Obj<Array<Prod<Str, Str>>>> {
+    rt.call_stub(301, (env, decl, ))
+}
+
+/// `Leap.parserCategoryContains : Lean.Environment → Lean.Name → Lean.Name → Bool`
+#[inline(always)]
+pub fn parser_category_contains<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, category: Ref<'_, Name>, kind: Ref<'_, Name>) -> R<bool> {
+    rt.call_stub(302, (env, category, kind, ))
+}
+
+/// `Lean.isReservedName : Lean.Environment → Lean.Name → Bool`
+#[inline(always)]
+pub fn is_reserved_name<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Name>) -> R<bool> {
+    rt.call_stub(303, (env, name, ))
+}
+
+/// `Leap.errorExplanationVersion : Lean.Environment → Lean.Name → Option (Option String)`
+#[inline(always)]
+pub fn error_explanation_version<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Ref<'_, Name>) -> R<Obj<Opt<Opt<Str>>>> {
+    rt.call_stub(304, (env, name, ))
+}
+
+/// `Leap.regularAttributeRef : Lean.Environment → Lean.Name → Option Lean.Name`
+#[inline(always)]
+pub fn regular_attribute_ref<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>) -> R<Obj<Opt<Name>>> {
+    rt.call_stub(305, (env, n, ))
+}
+
+/// `Leap.attributeUseError : Lean.Environment → Lean.Name → Option String`
+#[inline(always)]
+pub fn attribute_use_error<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Name>) -> R<Obj<Opt<Str>>> {
+    rt.call_stub(306, (env, name, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2104,4 +2152,12 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.runCbvSimproc", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<Opt<Prod<Expr, Expr>>, Prod<Any, Any>>>>> as Param>::PASS }),
     ("Leap.mkScope", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<OpenDecl>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<CommandScope> as Param>::PASS }),
     ("Leap.scopeParts", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<CommandScope> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ScopeParts>> as Param>::PASS }),
+    ("Lean.isMarkedMeta", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Leap.isNoncomputableDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Leap.equationOptions", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Array<Prod<Str, Str>>> as Param>::PASS }),
+    ("Leap.parserCategoryContains", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Lean.isReservedName", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Leap.errorExplanationVersion", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Opt<Str>>> as Param>::PASS }),
+    ("Leap.regularAttributeRef", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
+    ("Leap.attributeUseError", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Str>> as Param>::PASS }),
 ];

@@ -6071,12 +6071,11 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let f = fun(rt, "Lean.isMarkedMeta");
-            let name = syntax::lean_name(&mut rt.host, n);
-            rt.call(f, &[env.argument(rt, f, 0), name as u64])
+            let name = syntax::lean_name_owned(&mut rt.host, n);
+            lean_rt::calls::is_marked_meta(rt, env.into_obj(), name)
         });
         drop(meta);
-        result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+        result.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// The enclosing declaration's noncomputable tag, including a Lean caller's environment.
@@ -6095,11 +6094,10 @@ impl<C: Core> Elab<C> {
             return Ok(self.effects.entries.contains(&tag));
         };
         let rt = &mut meta.rt;
-        let env = env::State::retain(unsafe { ctor_get(*cell_val(state), 0) });
-        let f = fun(rt, "Leap.isNoncomputableDecl");
-        let name = env::State(syntax::lean_name(&mut rt.host, name));
-        rt.call_borrowing(f, &[env.0 as u64, name.0 as u64])
-            .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+        let env = boundary::lent_cell::<lean_rt::views::CoreState>(state).with_value(rt, |s| s.env().to_owned());
+        let name = syntax::lean_name_owned(&mut rt.host, name);
+        lean_rt::calls::is_noncomputable_decl(rt, env, name)
+            .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// `eqnOptionsExt`'s entries for `decl` in the current module's Lean environment: the equation-affecting options
@@ -6110,13 +6108,9 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let entries = (|| {
             let environment = env::environment(rt, module)?;
-            let read = fun(rt, "Leap.equationOptions");
-            let name = env::State(syntax::lean_name(&mut rt.host, decl));
-            let out = env::State(rt.call_borrowing(read, &[environment.0 as u64, name.0 as u64])? as O);
-            Ok(unsafe { (0..array_size(out.0)).map(|i| {
-                let pair = array_get(out.0, i);
-                (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
-            }).collect::<Vec<_>>() })
+            let name = syntax::lean_name_owned(&mut rt.host, decl);
+            let out = lean_rt::calls::equation_options(rt, environment.into_obj(), name)?;
+            Ok(out.borrow().iter().map(|pair| (pair.fst().as_str().to_owned(), pair.snd().as_str().to_owned())).collect::<Vec<_>>())
         })();
         drop(meta);
         entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
@@ -6147,12 +6141,10 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let r = (|| {
             let env = env::environment(rt, module)?;
-            let f = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
-            let name = syntax::lean_name(&mut rt.host, n);
-            let out = owned(rt.call(f, &[env.argument(rt, f, 0), name as u64]))?;
-            let out = out.borrow();
-            if out.is_scalar() { return Ok(None); }
-            let kind = u8::try_from(out.field(0).obj_tag()).map_err(|_| Trap("inline attribute kind out of range".into()))?;
+            let name = syntax::lean_name_owned(&mut rt.host, n);
+            let out = lean_rt::calls::get_inline_attribute(rt, env.into_obj(), name)?;
+            let Some(kind) = out.borrow().get() else { return Ok(None) };
+            let kind = u8::try_from(kind.obj_tag()).map_err(|_| Trap("inline attribute kind out of range".into()))?;
             Ok(Some(kind))
         })();
         drop(meta);
@@ -6286,13 +6278,12 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let category = syntax::lean_name(&mut rt.host, category);
-            let kind = syntax::lean_name(&mut rt.host, kind);
-            let f = fun(rt, "Leap.parserCategoryContains");
-            rt.call_borrowing(f, &[env.0 as u64, category as u64, kind as u64])
+            let category = syntax::lean_name_owned(&mut rt.host, category);
+            let kind = syntax::lean_name_owned(&mut rt.host, kind);
+            lean_rt::calls::parser_category_contains(rt, env.into_obj(), category.borrow(), kind.borrow())
         });
         drop(meta);
-        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
+        result.map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
@@ -6484,12 +6475,11 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(self.reserved_name(name).is_some()) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let n = syntax::lean_name(&mut rt.host, name);
-            let f = fun(rt, "Lean.isReservedName");
-            rt.call_borrowing(f, &[env.0 as u64, n as u64])
+            let n = syntax::lean_name_owned(&mut rt.host, name);
+            lean_rt::calls::is_reserved_name(rt, env.into_obj(), n)
         });
         drop(meta);
-        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
+        result.map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Lean's `isBuiltinSimproc` of `n`: whether the builtin initializers registered it (`builtinSimprocDeclsRef`).
@@ -6529,14 +6519,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let name = syntax::lean_name(&mut rt.host, name);
-            let f = fun(rt, "Leap.errorExplanationVersion");
-            let out = env::State(rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O);
-            if out.0 == bx(0) {
-                return Ok(None);
-            }
-            let version = unsafe { ctor_get(out.0, 0) };
-            Ok(Some(if version == bx(0) { None } else { Some(unsafe { str_ref(ctor_get(version, 0)) }.to_owned()) }))
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let out = lean_rt::calls::error_explanation_version(rt, env.into_obj(), name.borrow())?;
+            Ok(out.borrow().get().map(|version| version.get().map(|v| v.as_str().to_owned())))
         });
         drop(meta);
         result.map_err(|Trap(t)| crate::meta::Ex::error(t))
@@ -6548,12 +6533,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let name = syntax::lean_name(&mut rt.host, name);
-            let f = fun(rt, "Leap.regularAttributeRef");
-            let out = rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O;
-            let r = if out == bx(0) { None } else { Some(syntax::native_name(&mut rt.host, unsafe { ctor_get(out, 0) })) };
-            dec(out);
-            Ok(r)
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let out = lean_rt::calls::regular_attribute_ref(rt, env.into_obj(), name)?;
+            Ok(out.borrow().get().map(|decl| syntax::native_name_ref(&mut rt.host, decl)))
         });
         drop(meta);
         match result {
@@ -6568,12 +6550,9 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let result = env::environment(rt, module).and_then(|env| {
-            let name = syntax::lean_name(&mut rt.host, name);
-            let f = fun(rt, "Leap.attributeUseError");
-            let out = rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O;
-            let error = if out == bx(0) { None } else { Some(unsafe { str_ref(ctor_get(out, 0)) }.to_owned()) };
-            dec(out);
-            Ok(error)
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let out = lean_rt::calls::attribute_use_error(rt, env.into_obj(), name)?;
+            Ok(out.borrow().get().map(|error| error.as_str().to_owned()))
         });
         drop(meta);
         match result {

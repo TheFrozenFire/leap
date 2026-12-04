@@ -297,3 +297,11 @@ Lean.Meta.Grind.Goal.getENode as grind_goal_get_enode
 Leap.runCbvSimproc as run_cbv_simproc
 Leap.mkScope as mk_scope
 Leap.scopeParts as scope_parts
+Lean.isMarkedMeta as is_marked_meta
+Leap.isNoncomputableDecl as is_noncomputable_decl
+Leap.equationOptions as equation_options
+Leap.parserCategoryContains as parser_category_contains
+Lean.isReservedName as is_reserved_name
+Leap.errorExplanationVersion as error_explanation_version
+Leap.regularAttributeRef as regular_attribute_ref
+Leap.attributeUseError as attribute_use_error
