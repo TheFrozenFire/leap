@@ -764,8 +764,8 @@ mod tests {
                 inc(immutable);
                 ctor_set(graph, 0, immutable);
                 ctor_set(graph, 1, cell);
+                // A graph with a mutable cell is not certified: a later copy revisits the cell.
                 let first = copy(&mut objects, rt, graph).unwrap();
-                mark_persistent(first);
                 objects.end_declaration();
                 assert!(!objects.persistent.contains(first as usize));
                 let ty = rt.elab().m.st().prop();

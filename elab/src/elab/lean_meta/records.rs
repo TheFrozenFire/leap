@@ -505,6 +505,8 @@ mod tests {
                 (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
                 (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
                 (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
+                // A reducibility status is made before its declaration exists: an instance's applies from its header on.
+                (json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}), 1),
             ];
             let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
             for (v, count) in cases {
@@ -519,8 +521,7 @@ mod tests {
                 dec(es);
             }
             // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
-            for v in [json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}),
-                json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
+            for v in [json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
                 json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}),
                 json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:RecordTest.C:0"]})] {
                 let r = record(rt, &v);
