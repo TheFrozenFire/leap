@@ -19,5 +19,5 @@ decreasing_by
   all_goals (try term_by_mem_fixture)
   all_goals (try (simp_all; omega))
 
-theorem evalTacticTree_leaf : EvalTacticTree.total (.node 3 []) = 3 := by
+private theorem evalTacticTree_leaf : EvalTacticTree.total (.node 3 []) = 3 := by
   simp [EvalTacticTree.total]
