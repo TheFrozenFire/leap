@@ -241,3 +241,157 @@ Take these occurrences from the actual successful prerequisite lookups. The type
 For each introduced type at placement \(o\), `QuotGroups W` requires `W.coord o = some (.quotTy ηQ)`, the captured Eq former and constructor roles of the same one-former canonical Eq block at \(ηE\), and `(W.E.get ηQ).eqHead = ηE`. For a member with captured family \(o\), require its row to have `quotRole kind ηQ` and its checked Eq to be that family's Eq. For each eliminator require the captured constructor to have `.quotMk ηQ`. These equations persist after head renaming. Q1–Q4 of the session theory apply with these explicit slots. To apply T9 at a fresh member, the target predecessor must also satisfy `∀ p, W.coord p ≠ some (quotRole kind ηQ)`. This is a global statement about the retained placements. A successful scoped lookup checks visibility only in its own module closure.
 
 Consider a section containing Eq and the quotient type and a dependent section containing its constructor. Both can occur in the history while a root view sees only the first. The copied constructor's signature uses the visible quotient type. The older hidden row and the copied row would then require the same constructor role in one catalogue. This is the outstanding role-vacancy case for X0(b) as well as for local admission. A ruling on the kernel admission and replay condition or on the global coordinate requirement is needed before using this arm in the module theorem.
+
+## Scoped lookup and the home step
+
+Use `cap r site` for the capture attached to an occurrence and read site. The sites of a local record include the submitted signature and value at entry, the particular package stage for each staged operand, and the installed fields at return. For an imported row use its source-field capture and the receiver placement. A standalone query uses its operand and answer captures. This indexing distinguishes two evaluations at the same completed cut with different active routes.
+
+The following equations specify the two graphs. Here `CapKey` has alternatives for an actual structural key and a qualified declaration address. `decodeOperand` follows the captured cells in the former case and the virtual declaration-slot map in the latter. `selectSpelling` at a physical capture requires the exact structural spelling and the signed scope's route condition, and at a qualified source follows the spelling designated by that source. `available c k o` is the conjunction of effective row lookup, visibility and the stage permission at that recorded site. Safety enters when the checker table filters the determined occurrence by its coordinate.
+
+~~~lean
+theorem resolveAt_graph (c : Capture H) (n : H) (o : Placement) :
+  resolveAt c n = some o ↔ ∃ k, decodeOperand c n = some k ∧ available c k o
+
+theorem supportAt_graph (c : Capture H) (s : Lean.Name) (o : Placement) :
+  supportAt c s = some o ↔ ∃ k, selectSpelling c s = some k ∧ available c k o
+
+theorem capture_keep {small large : ModuleCut H} (sub : Sub small large)
+    (r : PlacedRow H) (site : ReadSite) (hr : RetainedAt small r site)
+    (hs : SupportsKept small r site) :
+  let a := capAt small r site
+  let b := capAt large r site
+  (∀ n ∈ declOperands r site, resolveAt a n = resolveAt b n) ∧
+  (∀ s ∈ usedSpellings r site, supportAt a s = supportAt b s)
+~~~
+
+In `capAt`, take `cap r site` and restrict its row domain to that cut, keeping the introducing route and stage data. `SupportsKept` requires all successful edges of the unrestricted capture on the indicated operands and spellings to land in the smaller cut. Prove both equations of `capture_keep` by splitting the unrestricted lookup. On a hit, the same physical key or qualified address, same unique effective row, route and stage give that hit in both restrictions. On a miss, restriction only removes rows and preserves the designated route, so the two restrictions miss. A route recomputed after adding another module would not satisfy this proof.
+
+`StepM` on a submitted item is the constructor dispatch of the session interface's `StepT` at `ModuleCut`. In each reading use `W.pubAt (capAt h r site)` or its coordinate-filtered checker table at the indicated site. For an inductive this applies separately to the predecessor, expanded and rule-check stages and completed rows. Extend the captured bindings by exactly the temporary roles permitted at each stage. The certified variant `StepBlockC` in the theory retains selector certificates for the staged reads it will transport. On a quotient type instantiate `StepQuotType` with the Eq occurrence from its capture, at the routed Eq handle. On another kind instantiate `StepQuotMember` with the family occurrence and, on either eliminator, the constructor occurrence from that capture. Retain the successful routed-binding equations, Eq-block and family equations, raw signature reading, conversion, environment extension and list of newly bound roles. A replay item takes `ReplayStepT` with its earlier source and actual receiver placement.
+
+`HomeEvidence h q` is indexed by the predecessor and the actual submitted item. For a flagged record it carries its physical receipt and shape. For a safe constant it gives `ConstNameOK` on the effective physical key and the scoped `ConstEvidence` for exactly the submitted value option and theorem tag. For a safe block it gives the following instance of the inductive interface, with the captured tables and certified readings above. For a quotient it gives the captured prerequisite occurrences, the raw Q1–Q4 premises and the group facts at the predecessor needed by the arm. Role vacancy at the target is an additional condition for a fresh member. A safe mutual definition is excluded by the settlement and shape theorem.
+
+~~~lean
+structure HomeBlock (h : ModuleCut Nat) (q : RecordView Nat) where
+  np : Nat
+  ts : List (SubmittedFormer Nat)
+  submitted : q.submitted = .block np ts
+  safe : q.submittedSafe = true
+  inhabitedFamily : ts ≠ []
+  syntax : BlockSyntaxM h q np ts
+  checked : ∀ W, EnvWF W.E → CatOKM h W → CutSemM h W →
+    Nonempty (CheckedBlockC h q W syntax)
+~~~
+
+`BlockSyntaxM` is the inductive interface's `BlockSyntax` over the module record, predecessor and its stage captures. `CheckedBlockC` is its dependent telescope beginning with the one former witness, using the theory's certified reading where stage transport requires it. This is a refinement output. It includes the earlier field witnesses as parameters to later fields, including when a second writer builds the same section independently.
+
+## Call and return types
+
+Use the session call, inspection and naming types at the verification pin `835d327e5a`. Include their cases exactly once and use the following additional operation family. In the display, `KR α` is the inner Rust result carrying the actual kernel error. Input allocation, borrowed data, token moves and mutable receiver updates are part of the call graph. Represent a borrowed string identity by its captured text in the observation.
+
+~~~lean
+structure ModuleArg where
+  index : U32
+  name : String
+  toolchain : Digest
+  imports : List (U32 × Digest)
+  partialAxioms : List (U32 × U32)
+
+inductive IdentityNamespace where
+  | native (name : String)
+  | localIndex (index : U32)
+
+inductive ModuleOp : Type → Type where
+  | newRoot (threads : NonZeroUsize) : ModuleOp InputId
+  | nameNative (i : InputId) (m : U32) (s : String) : ModuleOp (KR Unit)
+  | declarationIdentity (i : InputId) (key : U32) :
+      ModuleOp (Option (IdentityNamespace × U32))
+  | baseModules (i : InputId) (ms : List (String × List U32)) : ModuleOp (KR Unit)
+  | baseOwner (i : InputId) (key m : U32) : ModuleOp (KR Unit)
+  | enterModule (i : InputId) (m : U32) (s : String) (parents : List U32) :
+      ModuleOp (KR Unit)
+  | enterRootView (i : InputId) (m : U32) (s : String) (parents : List U32)
+      (mask : List (U32 × U32)) : ModuleOp (KR Unit)
+  | beginArtifact (i : InputId) (m : ModuleArg) : ModuleOp (KR TokenId)
+  | commitArtifact (i : InputId) (pair : TokenId) (m : ModuleArg) (p : Provenance) :
+      ModuleOp (KR (WireBytes × Digest))
+  | rollbackArtifact (i : InputId) (pair : TokenId) : ModuleOp (KR Unit)
+  | importArtifact (i : InputId) (m : ModuleArg) (bs : WireBytes) (hash : Digest) :
+      ModuleOp (KR Provenance)
+~~~
+
+The artifact token ID denotes one caller-owned compound handle carrying the module and publication checkpoint and its toolchain. Internally identify the ordered mark slots by their common creation event. An unsuccessful use can consume the compound handle while leaving both marks live. Keep the handle store separate from the input's mark stack. In `StepPinned`, `newRoot` calls `Input::new_root` and inserts the returned allocation. For the six registry, identity and entry cases call respectively `name_native_module`, `declaration_identity`, `base_modules`, `base_owner`, `enter_module`, `enter_root_view`. For the last four call `begin_module_artifact`, `commit_module_artifact`, `rollback_module_artifact`, `import_module_artifact`. Resolve the receiver and any owned arguments at the pre-state. Record the exact outer normal return, its inner verdict where applicable, the successor receiver and the projected ABI value at that event. Frame the other live inputs. The wrappers of commit and import bind the supplied bytes or returned bytes to the actual section hash. The existing six view-sensitive inspection and naming cases now call their existing functions at arbitrary captures.
+
+Add to the host journal the native index/name bijection per input, the installed registry indexed by caller module index, current view and saved view marks, compound token ownership, and an event-indexed immutable section-product table. View entry under an ordinary mark changes the view on success. Its failure follows the physical cleanup of the attempted view. Registry calls and naming can change physical resolution and generations while preserving the ordered logical history. Ordinary checkpoint close/rollback handles view restoration using the actual saved mark. The immutable product table only gains a row on a returning successful artifact commit.
+
+For an event `e`, set `openingSettlement e := opens e ∧ (ok e.ret ∨ drained e.post)` for begin and import. The predicates are evaluated at the observed input and the actual module and byte arguments. `opens` is the preflight relation of §1.2 with the manifest-prefix parser above. On this settlement advance `H := promote H Q` and empty `Q` even if a later bind restores both temporary marks. On successful begin save outer then inner marks. On successful commit finalize the actual module suffix, pop both owned marks, record the installed registry row and emit the immutable product. On successful import append the imported-history node even for zero rows, record registry and byte acquisition, and retain the prior history as its predecessor. On errors read the surviving marks and owner IDs, applying the corresponding restoration in their actual order. A preflight refusal on an already drained receiver emits no opening settlement. The session fold continues to emit the boundary, current states and surviving saved-frame observations on each branch.
+
+## Evidence plans, external sources and replay
+
+Use `Acq p` and `Product p` for indices of a successful import and a successful commit in the prefix `p`, with their physical observations. Write `NeedsAt w` for the indexed acquisition occurrences in the producing section's retained delta and its direct dependency closure. Keep occurrences of the same acquisition shared at the physical layer. A plan may choose different eligible writer nodes on different paths. The index `w.event < a.event` is part of eligibility.
+
+~~~lean
+inductive SectionPlan (p : RustPrefix) : Acq p → Type where
+  | external (a : Acq p) (h : ∀ w : Product p, ¬ Eligible w a) :
+      SectionPlan p a
+  | writer (a : Acq p) (w : Product p) (h : Eligible w a)
+      (child : (n : NeedsAt w) → SectionPlan p n.acquisition) : SectionPlan p a
+
+def EvidencePlan (p : RustPrefix) (o : Obs p) :=
+  (n : AcquisitionSupporting o) → SectionPlan p n.acquisition
+
+def ExternalBytesEq (a : Acq p) (S : SourceWorld a) : Prop :=
+  ∃ recs, decodeSection a.bytes = some recs ∧ encRows S = recs ∧
+    S.localDomain = localDeclAddresses recs ∧
+    S.depDomain = directClosureDeclAddresses a ∧
+    projectedDependencyFields S = (recs.manifest.direct, recs.manifest.sparse) ∧
+    ∀ x ∈ S.localDomain, projectRow S x = declAt recs x ∧
+      (if rowSafe recs x then SourceRealizesRow S x else S.role x = none)
+
+def RootAssignment (L : Finset (Acq p)) := (a : {x // x ∈ L}) → SourceWorld a.val
+
+def RootPremises (L : Finset (Acq p)) (R : RootAssignment L) : Prop :=
+  (∀ a, ExternalBytesEq a.val (R a) ∧ EnvWF (R a).world.E ∧
+        CatalogueAndLedgerAtRoot (R a)) ∧ SharedDependenciesAgree R
+~~~
+
+`Eligible w a` compares exact byte buffers, the pinned format and checking identity, and corresponding qualified dependency addresses. `AcquisitionSupporting o` enumerates the observations' required acquisitions as specified in §4.1. For a boundary with no semantic cut and a fresh allocation it is empty. The plan recursion above is a finite tree. To construct one, inspect the finite list of eligible earlier publications. For the least such publication recurse at the acquisitions in its retained history, each strictly earlier than the current acquisition. Take the external constructor if the list is empty. Membership in `unionLeaves` uses acquisition events, so the same bytes entering at two times can receive two assignments.
+
+A `SourceWorld a` packages the public logical world over the private seed, its catalogue, source placements by qualified declaration address, captured bindings, the dependency/local partition, ordered source blocks, ledger and format projection. `SourceRealizesRow` uses the actual encoded fields at that row's source predecessor or permitted stage. For erased identity it requires the binding and the exposed signature. `CatalogueAndLedgerAtRoot` requires all public source roles above the seed to be covered and a two-way match of axiom heads with the safe axiom occurrences at their source types. `SharedDependenciesAgree` compares the bindings and operations of the fixed roots on common dependency coordinates under their specified embeddings. An implication from these signed source conditions to additional certified stage readings, or to literal entry equality on a forced overlap, must be proved or submitted as a statement amendment.
+
+For a fixed receiver witness `e` define `φ e : RowAddress → Option Placement` by table lookup in the actual replay directory for local declarations and the existing registry for declarations in its direct closure. Let `Placed S e V W` have the following fields. The dependent transport uses the one map on the dependency part and its extensions along the local sequence. Every occurrence in the comparison has one assigned physical receiver placement.
+
+~~~lean
+structure Placed (S : SectionSource) (e : ReceiverWitness)
+    (V W : TWorld) : Prop where
+  domain : dom (φ e) = S.localDomain ∪ S.depDomain
+  injective : ∀ {a b o}, φ e a = some o → φ e b = some o → a = b
+  installed : imageOn (φ e) S.localDomain = newOccurrences e
+  dependencies : ∀ a ∈ S.depDomain, φ e a = installedDependency e a
+  ordered : Nonempty (PlacedDelta S e V W)
+
+def ReplayEq (D : ModuleDiagram) (h : History) (a : Acquisition)
+    (hh : D.inDom (.imported h a)) : Prop :=
+  let V := D.atHistory h (D.parent hh)
+  let W := D.atHistory (.imported h a) hh
+  (D.nodes a).Nonempty ∧ SameSeed V W ∧
+    ∀ n ∈ D.nodes a, MatchesAcquisition n a ∧
+      Placed (nodeSource D n) (D.receiver a) V W ∧
+      AboveSeedExtendsByPlacedDelta V W (D.receiver a)
+~~~
+
+`PlacedDelta` contains the dependency head renaming into `V` with `EnvMap`, injectivity, private seed, roles and decoration, followed by the worlds, extensions and corresponding block judgments in directory block order ending at `W`. For every source address in either part its fields compare the relocated source row (including underlying definition and retained identity under a partial mask) with the effective installed row at `φ e`; its optional role is the transported role there. They include preservation and reflection of the permitted constructor, recursor, quotient and nested operations for the placed head, and the two directions of the ledger on the whole delta with the predecessor ledger preserved. `AboveSeedExtendsByPlacedDelta` equates the receiver's final arrow to the initial arrow composed with these precise extensions. For the empty delta it requires the identity extension. `nodeSource D` at a leaf returns its actual root assignment and at a writer projects that exact writer cut with its selected children. In particular `D.nodes a` retains *all* selected plan nodes of the acquisition.
+
+For a section product `w`, the additional observation clauses are the following. The exact clause refers to the producing event even when its registry entry has since been rolled back.
+
+~~~lean
+def PhysicalProductAt (w : Product p) : Prop :=
+  byteProductAt w.event = some w.section ∧ publishedAtReturn w ∧
+    w.producingCut = writerCutAt w.event
+
+def ExactProductAt (D : ModuleDiagram) (w : Product p) : Prop :=
+  CutOKMAt D w.producingCut ∧ ∀ n ∈ D.writerUses w,
+    let S := writerProjection D w (childrenOf n)
+    encodesProjectedSection S w.section ∧ CatalogueAndLedgerAtWriter D S w
+~~~
+
+The product's own selection is a writer use; it cannot discharge the quantifier with an empty list. `encodesProjectedSection` fixes the independently decoded record at the published bytes and hash, the full pool and directory projection, and the per-address binding and role correspondence. For an import the added acquisition data belongs to the physical boundary and imported-history node. Every selected settled, current, saved or producing cut containing that node uses `ReplayEq` in its history recursion. These clauses extend the session's existing compulsory observations and preserve the absence of semantic hypotheses in their physical part.
