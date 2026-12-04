@@ -1737,6 +1737,42 @@ pub fn alpha_share_inc<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, a: Ref<'_, AlphaSh
     rt.call_stub(287, (e, a, field2, ))
 }
 
+/// `_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs : Lean.Expr → Bool → Bool → Lean.Meta.MetaM (Prod Lean.Meta.DiscrTree.Key (Array Lean.Expr))`
+#[inline(always)]
+pub fn get_key_args<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>, is_match: bool, root: bool, a: Ref<'_, MetaContext>, a4: Ref<'_, StRef<MetaState>>, a5: Ref<'_, CoreContext>, a6: Ref<'_, StRef<CoreState>>, field7: Erased) -> R<Obj<EstOut<Any, Any, Prod<DiscrKey, Array<Expr>>>>> {
+    rt.call_stub(288, (e, is_match, root, a, a4, a5, a6, field7, ))
+}
+
+/// `_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit? : Lean.Expr → Option Lean.Literal`
+#[inline(always)]
+pub fn discr_to_nat_lit<H: Host>(rt: &mut Rt<H>, e: Obj<Expr>) -> R<Obj<Opt<Literal>>> {
+    rt.call_stub(289, (e, ))
+}
+
+/// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource : Lean.Meta.Grind.EMatch.Choice → Lean.Expr → Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
+#[inline(always)]
+pub fn ematch_save_source<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, e: Ref<'_, Expr>, a: Ref<'_, StRef<GrindGoal>>, a3: Ref<'_, Any>, a4: Ref<'_, Any>, a5: Ref<'_, StRef<Any>>, a6: Ref<'_, Any>, a7: Ref<'_, StRef<Any>>, a8: Ref<'_, MetaContext>, a9: Ref<'_, StRef<MetaState>>, a10: Ref<'_, CoreContext>, a11: Ref<'_, StRef<CoreState>>, field12: Erased) -> R<Obj<EstOut<Any, Any, GrindEMatchChoice>>> {
+    rt.call_stub(290, (c, e, a, a3, a4, a5, a6, a7, a8, a9, a10, a11, field12, ))
+}
+
+/// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign? : Lean.Meta.Grind.EMatch.Choice → Nat → Lean.Expr → OptionT Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
+#[inline(always)]
+pub fn ematch_assign<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, bidx: Ref<'_, Nat>, e: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a4: Ref<'_, Any>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, Any>, a8: Ref<'_, StRef<Any>>, a9: Ref<'_, MetaContext>, a10: Ref<'_, StRef<MetaState>>, a11: Ref<'_, CoreContext>, a12: Ref<'_, StRef<CoreState>>, field13: Erased) -> R<Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>>> {
+    rt.call_stub(291, (c, bidx, e, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
+}
+
+/// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern : Lean.Expr → Lean.Expr → Lean.Meta.Grind.GoalM Bool`
+#[inline(always)]
+pub fn ematch_match_ground_pattern<H: Host>(rt: &mut Rt<H>, p_arg: Obj<Expr>, e_arg: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a3: Ref<'_, Any>, a4: Ref<'_, Any>, a5: Ref<'_, StRef<Any>>, a6: Ref<'_, Any>, a7: Ref<'_, StRef<Any>>, a8: Ref<'_, MetaContext>, a9: Ref<'_, StRef<MetaState>>, a10: Ref<'_, CoreContext>, a11: Ref<'_, StRef<CoreState>>, field12: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(292, (p_arg, e_arg, a, a3, a4, a5, a6, a7, a8, a9, a10, a11, field12, ))
+}
+
+/// `_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg? : Lean.Meta.Grind.EMatch.Choice → Lean.Expr → Lean.Expr → OptionT Lean.Meta.Grind.GoalM Lean.Meta.Grind.EMatch.Choice`
+#[inline(always)]
+pub fn ematch_match_arg<H: Host>(rt: &mut Rt<H>, c: Obj<GrindEMatchChoice>, p_arg: Obj<Expr>, e_arg: Obj<Expr>, a: Ref<'_, StRef<GrindGoal>>, a4: Ref<'_, Any>, a5: Ref<'_, Any>, a6: Ref<'_, StRef<Any>>, a7: Ref<'_, Any>, a8: Ref<'_, StRef<Any>>, a9: Ref<'_, MetaContext>, a10: Ref<'_, StRef<MetaState>>, a11: Ref<'_, CoreContext>, a12: Ref<'_, StRef<CoreState>>, field13: Erased) -> R<Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>>> {
+    rt.call_stub(293, (c, p_arg, e_arg, a, a4, a5, a6, a7, a8, a9, a10, a11, a12, field13, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2027,4 +2063,10 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy", Sig { params: &[], result: <Obj<Expr> as Param>::PASS }),
     ("_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, AlphaShareContext> as Param>::PASS, <Obj<AlphaShareState> as Param>::PASS], result: <Obj<StateResult<Any, AlphaShareState, Expr>> as Param>::PASS }),
     ("_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.shareCommonAlphaInc.go", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, AlphaShareContext> as Param>::PASS, <Obj<PhmNode<Expr, Any>> as Param>::PASS], result: <Obj<StateResult<HashMapRaw<Expr, Any>, PhmNode<Expr, Any>, Expr>> as Param>::PASS }),
+    ("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", Sig { params: &[<Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<DiscrKey, Array<Expr>>>> as Param>::PASS }),
+    ("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", Sig { params: &[<Obj<Expr> as Param>::PASS], result: <Obj<Opt<Literal>> as Param>::PASS }),
+    ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource", Sig { params: &[<Obj<GrindEMatchChoice> as Param>::PASS, <Ref<'static, Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, GrindEMatchChoice>> as Param>::PASS }),
+    ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign?", Sig { params: &[<Obj<GrindEMatchChoice> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>> as Param>::PASS }),
+    ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern", Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", Sig { params: &[<Obj<GrindEMatchChoice> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, StRef<GrindGoal>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Ref<'static, StRef<Any>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<GrindEMatchChoice>>> as Param>::PASS }),
 ];

@@ -286,3 +286,9 @@ _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash as alpha_hash
 _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy as alpha_share_dummy
 _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go as alpha_share_go
 _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.shareCommonAlphaInc.go as alpha_share_inc
+_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs as get_key_args
+_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit? as discr_to_nat_lit
+_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.saveSource as ematch_save_source
+_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.assign? as ematch_assign
+_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchGroundPattern as ematch_match_ground_pattern
+_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg? as ematch_match_arg

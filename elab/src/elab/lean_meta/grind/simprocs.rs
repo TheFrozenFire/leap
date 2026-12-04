@@ -3,39 +3,6 @@ use super::*;
 use lean_rt::view::StRef;
 use lean_rt::views::{ConstantInfo, Name};
 
-type SimprocsFn = Fun<
-    (
-        Ref<'static, lean::CoreContext>,
-        Ref<'static, StRef<lean::CoreState>>,
-        Erased,
-    ),
-    Obj<IoResult<lean::MetaSimpSimprocs>>,
->;
-
-#[derive(Clone, Copy)]
-pub(in crate::elab::lean_meta) struct Functions {
-    seval: SimprocsFn,
-    decl_ext: Fun<(), Obj<Any>>,
-    builtin_ref: Fun<(), Obj<StRef<Any>>>,
-}
-
-impl Functions {
-    pub(in crate::elab::lean_meta) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Self {
-        fn typed<C: Core, A: lean_rt::typed::Args, T: lean_rt::typed::Param>(
-            rt: &mut Rt<H<C>>,
-            name: &str,
-        ) -> Fun<A, T> {
-            let f = super::super::fun(rt, name);
-            rt.typed_fn(f)
-        }
-        Self {
-            seval: typed(rt, "Lean.Meta.Simp.getSEvalSimprocs"),
-            decl_ext: typed(rt, "Lean.Meta.Simp.simprocDeclExt"),
-            builtin_ref: typed(rt, "Lean.Meta.Simp.builtinSimprocDeclsRef"),
-        }
-    }
-}
-
 /// The completed grind simproc table, keyed by its immutable environment inputs. Its keys and closed procedures
 /// contain no declaration-local expressions, so the table can be shared by declarations of the module.
 #[derive(Default)]
@@ -104,20 +71,19 @@ fn get_simprocs_in<C: Core>(
     ctx: Ref<lean::CoreContext>,
     core_ref: Ref<StRef<lean::CoreState>>,
 ) -> R<Obj<IoResult<lean::MetaSimpSimprocs>>> {
-    let helpers = rt.host.fns.grind_simprocs.expect("simproc helpers are initialized");
-    let seval = rt.call_fn(helpers.seval, (ctx, core_ref, Erased))?;
+    let seval = lean_rt::calls::get_seval_simprocs(rt, ctx, core_ref, Erased)?;
     let Some(seval_value) = seval.borrow().ok() else {
         return Ok(seval);
     };
     let state = core_ref.get_owned();
     let env = state.borrow().env();
-    let decl_ext = rt.call_fn(helpers.decl_ext, ())?;
-    let Some(declarations) = super::super::env::built_persistent_state_view(rt, decl_ext.borrow(), env)?
+    let decl_ext = lean_rt::calls::simproc_decl_ext(rt)?;
+    let Some(declarations) = super::super::env::built_persistent_state_view(rt, decl_ext.borrow().erase(), env)?
     else {
         return rt.fallback_fn((ctx, core_ref, Erased));
     };
-    let builtin_ref = rt.call_fn(helpers.builtin_ref, ())?;
-    let builtin = builtin_ref.borrow().get_owned();
+    let builtin_ref = lean_rt::calls::builtin_simproc_decls_ref(rt)?;
+    let builtin = builtin_ref.borrow().downcast::<StRef<Any>>().map_err(lean_rt::interp::Trap)?.get_owned();
     let options = ctx.to_cold().options();
     if let Some(table) = rt.host.grind_simprocs.last.take() {
         let mut same = table.matches(
