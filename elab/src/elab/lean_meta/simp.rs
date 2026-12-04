@@ -6,14 +6,13 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::{native_name, native_name_ref};
-use super::{MetaHost, boundary, env, owned, state};
+use super::{MetaHost, boundary, env, state};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::simp::{SRes, SimpCfg, SimpCtx, Step};
 use crate::meta::discr::Key;
 use crate::name::Name;
 use lean_rt::interp::{R, Rt, trap};
-use lean_rt::typed::Erased;
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
@@ -540,10 +539,9 @@ fn native_simproc(name: &str) -> bool {
     matches!(name, "reduceIte" | "reduceDIte" | "reduceCtorEq")
 }
 
-fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
-    // SAFETY: `mainCore`'s `Simp.Context` and `Simp.Methods`, borrowed for the call.
-    let (sctx, methods): (Ref<'_, lean::MetaSimpContext>, Ref<'_, lean::MetaSimpMethods>) = unsafe { (Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[3] as O).cast()) };
-    let env = unsafe { ctor_get(*cell_val(a[7] as O), 0) };
+fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
+    let (sctx, methods) = (args.ctx.borrow(), args.methods.borrow());
+    let env = args.m.csref.with_value(rt, |st| st.env().raw());
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     // `Simp.mkMethods`: the default procedures over one simprocs array, and a discharger.
     let procs = [methods.pre(), methods.post(), methods.dpre(), methods.dpost()];
@@ -818,11 +816,11 @@ fn trie_entries<'a, T>(root: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
     }
 }
 
-fn main_ir<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], why: String) -> R<u64> {
-    for i in 0..4 { inc(a[i] as O); }
+fn main_ir<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, why: String) -> R<u64> {
+    let a = args.given();
     let f = rt.current();
     let t = crate::instr::count();
-    let r = rt.call_ir(f, a);
+    let r = rt.call_ir(f, &a);
     let d = crate::instr::count() - t;
     if rt.trace_frames {
         eprintln!("[simp] IR {why}: {:.1} M", d as f64 / 1e6);
@@ -833,33 +831,46 @@ fn main_ir<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], why: String) -> R<u64> {
     r
 }
 
-lean_rt::prim! {
-    /// `mainCore (e) (ctx) (s) (methods)` in `MetaM`.
-    fn main_core[C: Core](rt: H<C>, e: Obj, ctx: Obj, s: Obj, methods: Obj, mctx: Ref, msref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let a = [e.borrow().raw(), ctx.borrow().raw(), s.borrow().raw(), methods.borrow().raw(), mctx.raw(), msref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
-        owned(main_core_in(rt, &a))
+/// `mainCore`'s arguments: the expression, the Simp context, state and methods it takes, and the `MetaM` references
+/// it borrows.
+struct MainCore<'a> {
+    e: Obj<lean::Expr>,
+    ctx: Obj<lean::MetaSimpContext>,
+    s: Obj<lean::MetaSimpState>,
+    methods: Obj<lean::MetaSimpMethods>,
+    m: boundary::MetaRefs<'a>,
+}
+
+impl MainCore<'_> {
+    /// The arguments as `mainCore`'s IR takes them, the owned ones given anew.
+    fn given(&self) -> [u64; 9] {
+        let m = self.m;
+        [self.e.clone().into_raw(), self.ctx.clone().erase().into_raw(), self.s.clone().erase().into_raw(), self.methods.clone().erase().into_raw(),
+            m.ctx.raw(), m.sref.raw(), m.cctx.raw(), m.csref.raw(), bx(0)].map(|x| x as u64)
     }
 }
 
-// `mainCore`'s arguments, which it borrows.
-fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let env = unsafe { ctor_get(*cell_val(a[7] as O), 0) };
-    if !env::elaborates_natively(rt, env) {
-        return main_ir(rt, a, "Lean frontend environment".into());
+lean_rt::prim! {
+    /// `mainCore (e) (ctx) (s) (methods)` in `MetaM`.
+    fn main_core[C: Core](rt: H<C>) for lean_rt::overrides::SimpMainCore => (e, ctx, s, methods, mctx, msref, cctx, csref, _w) -> Obj<lean_rt::views::EstOut<Any, Any, lean_rt::view::Prod<lean::MetaSimpResult, lean::MetaSimpState>>> {
+        let args = MainCore { e, ctx, s, methods, m: boundary::MetaRefs { ctx: mctx, sref: msref, cctx, csref } };
+        // SAFETY: `mainCore`'s owned `EST.Out` result.
+        main_core_in(rt, &args).map(|r| unsafe { Obj::from_raw(r as O).cast() })
+    }
+}
+
+fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<u64> {
+    if !args.m.native(rt) {
+        return main_ir(rt, args, "Lean frontend environment".into());
     }
     // Configuration checks need no native state. Unsupported runs enter their original IR directly.
-    // SAFETY: `mainCore`'s `Simp.Context`, `Simp.State` and `Meta.Context`, borrowed for the call.
-    let (context, simp_state, meta_ctx): (Ref<'_, lean::MetaSimpContext>, Ref<'_, lean::MetaSimpState>, Ref<'_, lean::MetaContext>) =
-        unsafe { (Ref::from_raw(a[1] as O).cast(), Ref::from_raw(a[2] as O).cast(), Ref::from_raw(a[4] as O).cast()) };
+    let (context, simp_state, meta_ctx) = (args.ctx.borrow(), args.s.borrow(), args.m.ctx);
     if context.in_d_simp() {
-        return main_ir(rt, a, "inDSimp".into());
+        return main_ir(rt, args, "inDSimp".into());
     }
     let cfg = SimpCfg { max_discharge_depth: context.max_discharge_depth(), ..read_config(context.config()) };
     // The context shared by the callbacks: `Simp.State` for them is a fresh reference to `s`.
-    let sref = unsafe {
-        inc(a[2] as O);
-        alloc_cell(REF, a[2] as O, bx(0))
-    };
+    let sref = unsafe { alloc_cell(REF, args.s.clone().erase().into_raw(), bx(0)) };
     // The callbacks run as `SimpM.run`'s `withSimpContext` runs them: at reducible transparency.
     let meta_ctx = {
         let f = rt.host.fns.config_set_transparency;
@@ -869,24 +880,20 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         m.set_keyed_config(unsafe { Obj::from_raw(cfg).cast() });
         m.into_obj().into_raw()
     };
-    let objs = [a[3] as O, a[1] as O, sref, meta_ctx, a[5] as O, a[6] as O, a[7] as O];
-    for &o in &objs[..2] {
-        inc(o);
-    }
-    for &o in &objs[4..] {
-        inc(o);
-    }
-    let old = boundary::enter_words(rt, &a[4..8])?;
+    let refs = args.m;
+    let objs = [args.methods.clone().erase().into_raw(), args.ctx.clone().erase().into_raw(), sref, meta_ctx,
+        refs.sref.to_owned().erase().into_raw(), refs.cctx.to_owned().erase().into_raw(), refs.csref.to_owned().erase().into_raw()];
+    let old = refs.enter(rt)?;
     let senv = Rc::new(SimpEnv { objs });
     let t0 = crate::instr::count();
-    let mapped = map(rt, a, &senv, cfg);
+    let mapped = map(rt, args, &senv, cfg);
     rt.host.simp_counts.mapping += crate::instr::count() - t0;
     let mut m = match mapped {
         Ok(m) => m,
         Err(why) => {
             drop(senv);
             boundary::exit_config(rt, old)?;
-            return main_ir(rt, a, why);
+            return main_ir(rt, args, why);
         }
     };
     let run = senv.id();
@@ -894,10 +901,10 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let t = crate::instr::count();
     m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
-    let outer_core = rt.host.core_state.replace(Some(a[7] as O));
+    let outer_core = rt.host.core_state.replace(Some(refs.csref.raw()));
     // In the caller's options (`diagnostics` decides what the run counts).
-    let r = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])
-        .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, a[0] as O)));
+    let r = rt.call_borrowing(rt.host.fns.core_options, &[refs.cctx.raw() as u64])
+        .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, args.e.borrow().raw())));
     rt.host.core_state.set(outer_core);
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
@@ -928,10 +935,9 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         Ok(res) => unsafe {
             let ro = lean_result(rt, res);
             // The state with what the run recorded (`recordSimpTheorem` and the diagnostic counters).
-            inc(a[2] as O);
             let [u, uc, tc, cc, bk, steps] = rec.expect("a successful run's records");
             let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
-            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64, bk as u64, steps as u64])? as O;
+            let state = rt.call(f, &[args.s.clone().erase().into_raw() as u64, u as u64, uc as u64, tc as u64, cc as u64, bk as u64, steps as u64])? as O;
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);
@@ -1640,12 +1646,12 @@ fn active_run<C: Core>(rt: &Rt<H<C>>, methods: O) -> Option<*mut SimpCtx> {
     rt.host.simp_runs.iter().rev().find(|r| r.methods == methods).map(|r| r.ctx)
 }
 
-/// Run `f` on the native run `ctx` with the `SimpM` arguments `a` (`e`, methods, `Simp.Context`, `Simp.State`
-/// reference, `Meta.Context`, `Meta.State` reference, …, borrowed) as `mainCore` runs the native simp: Lean's
-/// metavariable context synchronized in, and back with what the engine added (`roots` of the value).
-fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roots: impl Fn(&T) -> Vec<Expr>,
+/// Run `f` on the native run `ctx` with the step's expression `e` and its `MetaM` references `m` (borrowed) as
+/// `mainCore` runs the native simp: Lean's metavariable context synchronized in, and back with what the engine added
+/// (`roots` of the value).
+fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: boundary::MetaRefs<'_>, ctx: *mut SimpCtx, roots: impl Fn(&T) -> Vec<Expr>,
     f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let old = boundary::enter_words(rt, &a[4..8])?;
+    let old = m.enter(rt)?;
     // The step's callbacks continue the caller's context: a run's callbacks through the run's callback context, a
     // native simp tactic's through its callback frames. The caller then goes on from what they left of it.
     enum Callers {
@@ -1664,7 +1670,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
             Callers::Frames(n, v0, state::continue_caller_in_callbacks(rt))
         }
     };
-    let r = match to_expr(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }) {
+    let r = match to_expr(&mut rt.host, e.erase()) {
         Ok(e) => f(rt.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
@@ -1717,62 +1723,66 @@ fn step_roots(s: &Step) -> Vec<Expr> {
     }
 }
 
+/// A native step's `EIO` result.
+fn est<T>(r: R<u64>) -> R<Obj<lean_rt::views::EstOut<Any, Any, T>>> {
+    // SAFETY: `step_out`'s owned `EST.Out`.
+    r.map(|o| unsafe { Obj::from_raw(o as O).cast() })
+}
+
 lean_rt::prim! {
     /// `Simp.simp e` (`simpImpl`) in `SimpM`: the native run's simp when the methods are a native run's, else Lean's.
-    fn simp_impl[C: Core](rt: H<C>, e: Obj, methods: Obj, ctx: Obj, sref: Obj, mctx: Obj, msref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        let a = [e.borrow().raw(), methods.borrow().raw(), ctx.borrow().raw(), sref.borrow().raw(), mctx.borrow().raw(), msref.borrow().raw(), cctx.borrow().raw(), csref.borrow().raw(), bx(0)].map(|x| x as u64);
+    fn simp_impl[C: Core](rt: H<C>) for lean_rt::overrides::SimpImpl => (e, methods, ctx, sref, mctx, msref, cctx, csref, w) -> Obj<lean_rt::views::EstOut<Any, Any, lean::MetaSimpResult>> {
         let Some(run) = active_run(rt, methods.borrow().raw()) else {
-            return owned(rt.fallback(&a));
+            return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
-        let r = continue_run(rt, &a, run, res_roots, |m, ctx, e| m.simp(ctx, e))?;
-        owned(step_out(rt, r, lean_result))
+        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, res_roots, |m, ctx, e| m.simp(ctx, e))?;
+        est(step_out(rt, r, lean_result))
     }
 }
 
 lean_rt::prim! {
     /// `Simp.dsimp e` (`dsimpImpl`), as `simp_impl`.
-    fn dsimp_impl[C: Core](rt: H<C>, e: Obj, methods: Obj, ctx: Obj, sref: Obj, mctx: Obj, msref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        let a = [e.borrow().raw(), methods.borrow().raw(), ctx.borrow().raw(), sref.borrow().raw(), mctx.borrow().raw(), msref.borrow().raw(), cctx.borrow().raw(), csref.borrow().raw(), bx(0)].map(|x| x as u64);
+    fn dsimp_impl[C: Core](rt: H<C>) for lean_rt::overrides::DsimpImpl => (e, methods, ctx, sref, mctx, msref, cctx, csref, w) -> Obj<lean_rt::views::EstOut<Any, Any, lean::Expr>> {
         let Some(run) = active_run(rt, methods.borrow().raw()) else {
-            return owned(rt.fallback(&a));
+            return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
-        let r = continue_run(rt, &a, run, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
-        owned(step_out(rt, r, |rt, e| expr(&mut rt.host, e).into_raw()))
+        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
+        est(step_out(rt, r, |rt, e| expr(&mut rt.host, e).into_raw()))
     }
 }
 
 lean_rt::prim! {
     /// `Leap.nativeSimpStep kind e`: the native run's `pre` (`kind` 0) or `post` step.
-    fn native_simp_step[C: Core](rt: H<C>, kind: Ref, e: Obj, methods: Ref, ctx: Ref, sref: Ref, mctx: Ref, msref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let a = [kind.raw(), e.borrow().raw(), methods.raw(), ctx.raw(), sref.raw(), mctx.raw(), msref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+    fn native_simp_step[C: Core](rt: H<C>) for lean_rt::overrides::NativeSimpStep => (kind, e, methods, ctx, sref, mctx, msref, cctx, csref, w) -> Obj<lean_rt::views::EstOut<Any, Any, Any>> {
         let Some(run) = active_run(rt, methods.raw()) else {
-            return owned(rt.fallback(&a));
+            return rt.fallback_fn((kind, e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
-        let post = kind.unbox() != 0;
-        let r = continue_run(rt, &a[1..], run, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
-        owned(step_out(rt, r, lean_step))
+        let post = kind.small() != Some(0);
+        let m = boundary::MetaRefs { ctx: mctx, sref: msref, cctx, csref };
+        let r = continue_run(rt, e.borrow(), m, run, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
+        est(step_out(rt, r, lean_step))
     }
 }
 
 lean_rt::prim! {
     /// `Leap.nativeDischarge e`: the native run's discharger.
-    fn native_discharge[C: Core](rt: H<C>, e: Obj, methods: Ref, ctx: Ref, sref: Ref, mctx: Ref, msref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let a = [e.borrow().raw(), methods.raw(), ctx.raw(), sref.raw(), mctx.raw(), msref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+    fn native_discharge[C: Core](rt: H<C>) for lean_rt::overrides::NativeDischarge => (e, methods, ctx, sref, mctx, msref, cctx, csref, w) -> Obj<lean_rt::views::EstOut<Any, Any, lean_rt::view::Opt<lean::Expr>>> {
         let Some(run) = active_run(rt, methods.raw()) else {
-            return owned(rt.fallback(&a));
+            return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
-        let r = continue_run(rt, &a, run, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
-        owned(step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p).into_raw()))))
+        let m = boundary::MetaRefs { ctx: mctx, sref: msref, cctx, csref };
+        let r = continue_run(rt, e.borrow(), m, run, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
+        est(step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p).into_raw()))))
     }
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
-    rt.over_typed("Lean.Meta.Simp.mainCore", main_core::<C>());
-    rt.over_typed("Lean.Meta.Simp.simpImpl", simp_impl::<C>());
-    rt.over_typed("_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.dsimpImpl", dsimp_impl::<C>());
-    rt.over_typed("Leap.nativeSimpStep", native_simp_step::<C>());
-    rt.over_typed("Leap.nativeDischarge", native_discharge::<C>());
+    rt.over_sig::<lean_rt::overrides::SimpMainCore>(main_core::<C>);
+    rt.over_sig::<lean_rt::overrides::SimpImpl>(simp_impl::<C>);
+    rt.over_sig::<lean_rt::overrides::DsimpImpl>(dsimp_impl::<C>);
+    rt.over_sig::<lean_rt::overrides::NativeSimpStep>(native_simp_step::<C>);
+    rt.over_sig::<lean_rt::overrides::NativeDischarge>(native_discharge::<C>);
 }
 
 #[cfg(test)]

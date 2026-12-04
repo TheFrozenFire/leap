@@ -1983,7 +1983,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     for (key, v, _) in assigns {
         let k = key.raw();
         let Some(&j) = rt.host.hs.mvar_bindings().get(&NameKey(k)) else {
-            if super::info::is_fvar_only_mvar(k) {
+            if super::info::is_fvar_only_mvar(key) {
                 continue;
             }
             return trap(format!("assignment of unknown metavariable {}", key.to_string()));

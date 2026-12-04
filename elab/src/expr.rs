@@ -1119,6 +1119,7 @@ impl Exprs {
 
     #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
+        crate::units::unit(crate::units::Path::Store);
         let h = hash_node(&n);
         let f = self.front[(h >> self.front_shift) as usize].get();
         if f != 0 && self.same_term(Expr(f - 1), &n) {
@@ -1155,6 +1156,7 @@ impl Exprs {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
+        crate::units::unit(crate::units::Path::Store);
         let properties = self.compute_properties(lv, &n);
         let idx = self.nodes.len() as u32;
         self.nodes.push(StoredNode::pack(self.cache_spine(n)));
@@ -1345,6 +1347,8 @@ impl Exprs {
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
         self.local.rebuild(cap, self.nodes.local().iter().map(StoredNode::hash));
         for c in &mut *self.front { *c.get_mut() = 0; }
+        // It grows when one declaration's instantiations outnumber its slots.
+        self.inst1_puts = 0;
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
         if self.inst1_gen == 0 {
             self.inst1.fill([0; 4]);
@@ -1386,6 +1390,8 @@ const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
 const OPEN_RUN: usize = 1 << 18;
 const OPEN_BITS: u32 = 22;
+/// The open run's filter starts at these bits and grows fourfold, up to [`OPEN_BITS`], to keep sixteen bits a term.
+const OPEN_MIN_BITS: u32 = 12;
 /// The filter in front of all of an index's runs, in bits of the hash.
 const INDEX_BITS: u32 = 26;
 
@@ -1404,7 +1410,7 @@ struct PersistedIndex {
 
 impl PersistedIndex {
     fn new(from: usize) -> PersistedIndex {
-        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
+        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_MIN_BITS) }
     }
     /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
     #[inline]
@@ -1439,13 +1445,20 @@ impl PersistedIndex {
         let hashes = persisted[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
         self.open.table.insert(slot, h, idx - from as u32, hashes);
         self.open.note(h);
+        let filter_bits = 32 - self.open.shift;
+        if self.open.table.len * 16 > 1 << filter_bits && filter_bits < OPEN_BITS {
+            let mut grown = Run::new(from, (filter_bits + 2).min(OPEN_BITS));
+            for node in &persisted[from..] { grown.note(hash_node(&node.unpack().canonical())); }
+            self.open.bits = grown.bits;
+            self.open.shift = grown.shift;
+        }
         if self.open.table.len < OPEN_RUN { return; }
         if self.bits.is_empty() { self.bits = vec![0; (1 << INDEX_BITS) / 64].into_boxed_slice(); }
         for node in &persisted[from..] {
             let b = (hash_node(&node.unpack().canonical()) >> (32 - INDEX_BITS)) as usize;
             self.bits[b >> 6] |= 1 << (b & 63);
         }
-        let next = Run::new(persisted.len(), OPEN_BITS);
+        let next = Run::new(persisted.len(), OPEN_MIN_BITS);
         self.closed.push(std::mem::replace(&mut self.open, next));
         // As a binary counter: two runs of one size become one of twice it, so a run holds a power of two of
         // `OPEN_RUN` terms and there are at most as many runs as the bits of the count.
