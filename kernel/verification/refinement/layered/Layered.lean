@@ -110,9 +110,13 @@ import Layered.Nbe.Sound.DerivesSound
 import Layered.Nbe.Sound.NatOpEquations
 import Layered.Nbe.Sound.WorldAgreesWitness
 import Layered.Terms.Import
+import ReleaseAudit.Claims
+
 /-!
 # Layered Verification Root Target
 
 Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
 builds the entire layered kernel verification library in one target.
 -/
+
+#audit_library_axioms

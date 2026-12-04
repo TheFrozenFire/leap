@@ -64,6 +64,6 @@ def walkEnv (env : Environment) (closureIdx : Std.HashMap String (Array Name))
 def modNameOf (env : Environment) (n : Name) : Name :=
   match env.getModuleIdxFor? n with
   | some idx => env.allImportedModuleNames[idx.toNat]!
-  | none => .anonymous
+  | none => env.mainModule
 
 end ReleaseAudit
