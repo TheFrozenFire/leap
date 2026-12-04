@@ -282,7 +282,56 @@ def GenerateViews [DecidableEq H] (P : List (OpenBinder H)) (sorts : Fin k → G
       rules := s.ctors.map rule }
 ```
 
-`recNames` in this function are universe parameter names. `recLevels` are their corresponding level terms; recursor declaration names are the separate `GenSort.recName`. Each field vector comes from `ctor_fields` on that constructor with its generator parameter locals. Its entries are the unannotated **written** domains. Each element of `ihs` is selected by increasing written position from the nonempty shapes. Its reopened argument domains are unannotated, its target and index suffix come from the reopened terminal family spine. Define `GenInputWF` by these equations: the index list for j has the arity of its former, the result index list of every c has that same length, and each h.indices has the length of the index list of h.target. The argument list of h has the walk’s recorded arity. Concatenate the IDs of genP, then every member’s index, major and motive IDs, then each constructor’s field, recursive argument, IH and minor IDs, counting each binder at its introduction only. Require this list to be Nodup. In every component term require free IDs to come from its indicated prefix and loose bound count zero. Prove `GenerateViews_closed`: under `GenInputWF`, each output type and RHS has empty free-ID set and loose bound count zero. Induct on the variables closed by `bindRaw`; closing a fresh ID under d binders removes that ID and introduces a bound index at d. The generated Pi or lambda binds it. Each annotation’s free IDs are bound by the surrounding prefix. The length equations follow from `index_locals`, `ind_app` and reopening each selected shape, and distinct IDs from the append in `Engine::local` across the generator’s binder introductions in its fresh checker.
+`recNames` in this function are universe parameter names. `recLevels` are their corresponding level terms; recursor declaration names are the separate `GenSort.recName`. Each field vector comes from `ctor_fields` on that constructor with its generator parameter locals. Its entries are the unannotated **written** domains. Each element of `ihs` is selected by increasing written position from the nonempty shapes. Its reopened argument domains are unannotated, its target and index suffix come from the reopened terminal family spine. The following predicate relates the lengths to the former metadata and to the shape at each selected field. The latter is indexed by the member, constructor and written field, so two constructors with different argument counts at the same field ordinal are distinguished.
+
+```lean
+def Scoped (xs : List H) (d : Nat) : BlockRaw H → Prop
+  | .bound i => i < d
+  | .free x => x ∈ xs
+  | .app f a => Scoped xs d f ∧ Scoped xs d a
+  | .pi a b | .lam a b => Scoped xs d a ∧ Scoped xs (d+1) b
+  | .letE t v b => Scoped xs d t ∧ Scoped xs d v ∧ Scoped xs (d+1) b
+  | .proj _ _ b => Scoped xs d b
+  | .sort _ | .const _ _ | .natLit _ | .strLit _ => True
+
+def BinderScope (xs : List H) : List (OpenBinder H) → Prop
+  | [] => True
+  | (x,t) :: bs => Scoped xs 0 t ∧ BinderScope (x :: xs) bs
+
+def genBinderIds (P : List (OpenBinder H)) (s : Fin k → GenSort H k) : List H :=
+  P.map Prod.fst ++ (List.finRange k).flatMap fun j =>
+    (s j).indices.map Prod.fst ++ [(s j).majorId, (s j).motiveId] ++
+    (s j).ctors.flatMap fun c => c.fields.map Prod.fst ++
+      (c.ihs.flatMap fun h => h.args.map Prod.fst ++ [h.ihId]) ++ [c.minorId]
+
+def GenInputWF (P : List (OpenBinder H)) (s : Fin k → GenSort H k)
+    (arity : Fin k → Nat)
+    (shape : (j : Fin k) → (c : Fin (s j).ctors.length) →
+      Fin ((s j).ctors[c].fields.length) → Option Nat) : Prop :=
+  let ps := P.map Prod.fst
+  (genBinderIds P s).Nodup ∧ BinderScope [] P ∧ ∀ j,
+    (s j).indices.length = arity j ∧ BinderScope ps (s j).indices ∧
+    ∀ ci : Fin (s j).ctors.length,
+      let c := (s j).ctors[ci]
+      let fs := c.fields.map Prod.fst
+      BinderScope ps c.fields ∧ c.resultIndices.length = arity j ∧
+      (∀ e ∈ c.resultIndices, Scoped (ps ++ fs) 0 e) ∧
+      c.ihs.map GenIH.field = (List.finRange c.fields.length).filter
+        (fun f => (shape j ci f).isSome) ∧
+      ∀ h ∈ c.ihs,
+        let prefix := ps ++ fs.take h.field.val
+        shape j ci h.field = some h.args.length ∧ BinderScope prefix h.args ∧
+        h.indices.length = arity h.target ∧
+        ∀ e ∈ h.indices, Scoped (prefix ++ h.args.map Prod.fst) 0 e
+
+theorem GenerateViews_closed [DecidableEq H]
+    {P : List (OpenBinder H)} {s : Fin k → GenSort H k} {arity shape}
+    (h : GenInputWF P s arity shape) (us vs ns : List H) (u : H) (flag : Bool) :
+    ∀ m ∈ GenerateViews P s us vs ns u flag,
+      Scoped [] 0 m.type ∧ ∀ r ∈ m.rules, Scoped [] 0 r.2.2
+```
+
+Induct on the variables closed by `bindRaw`. Abstracting a fresh ID under d binders replaces exactly that ID by index d, and the enclosing Π or λ binds it. Apply this first to each recursive argument telescope, then to the minor or rule prefix, and finally to the member type. Each annotation is scoped before its binder. The length equations follow from `motive_info`, `ind_app` and the length test in `minor_premise`. Distinct introductions follow from `Checker::local` appending to the same generator checker's local table. Reusing an opened variable as a parameter or preceding field in `minor_premise` makes no new introduction.
 
 In the following equations a list in application position denotes left-associated application; a binder list in Π or λ position denotes `Bind.bindRaw` over the ordered pairs of local ID and annotation. For member `j`, write `Xj` for its index binders and let `zj` have annotation `Fj.{blockLevels} P Xj`. The motive binder `Mj` has annotation `Π Xj zj, Sort elim`. For constructor `c` of `j` with written fields `f` and return indices `is`, its minor binder has annotation `Π f ihBinders, Mj is (c.{blockLevels} P f)`. Take one IH binder at each selected field, with annotation `Π x, Mtarget indices (f[k] x)` in that field's argument context. Member `j`'s recursor has type `Π P M m Xj zj, Mj Xj zj`. Its metadata counts the lengths of those same lists; its universe names are the block's names prefixed by the fresh elimination parameter exactly when large elimination is selected. In the generated group `k` is the result of the singleton, zero-level, single nullary constructor test. Restoration maps this metadata's names, recursor type, rule labels and RHS trees by the same registry. Compare the public output with the installed rows by tree decoding in the return cells, including the actual rule order.
 
@@ -303,7 +352,29 @@ For a type or RHS, `restoreBinders P e` tests whether e starts with λ, opens ex
 
 ### The evidence passed to the arm
 
-At each stage use the session table from the predecessor extended at the participating former slots only: a public or expanded new family gets its axiom coordinate, previous coordinates and decorations map along the axiom extension, other slots have no new coordinate. The private family slots have fresh temporary placements. These tables refer only to predecessor and family-axiom environments. Write `Located C := Σ e : H, {t : BlockRaw H // TreeAt index C e t}`. Terms created during generation are located in q.after, including the private terms of a restored map. For a submitted or prior tree require its original decoding in q.before or in its own row cells, respectively, and transport that decoding to q.after by cell extension.
+Fix `occ n := ⟨q.epoch, q.eventIdx, n⟩`. A primary family s uses `occ s.val`. Private family a uses `occ (q.rows.length + a.val)`, past every row of this record and distinct from every prior event by `CutWF`. The latter placements exist only for the expanded check. A named entry has the actual decoded family name at the check, that placement and safe bit true. Decode primary names at q.before and private names at q.after. Name freshness on the temporary declaration map and injectivity of structural name decoding give distinct names throughout the active lists.
+
+```lean
+noncomputable def namedTable (index : H → Nat) (V : TWorld)
+    (rs : List NamedPlacement) (C : Cells H) : BindingTable H V.E V.pre where
+  resolve := resolveAt rs (decodeName index C)
+  support := supportAt rs fixedSpellings
+  coord := V.coord
+  indDecor := V.indDecor
+  coordInj := V.coordInj
+  seedPriv := V.seedPriv
+```
+
+Use the following recursion, with the same dependent result index as `axEnvAux` in the theory, §2. For `A : Fin n → Expr W.ζ ℓ 0` and `r : Fin n → NamedPlacement`, `axWorld 0 = W`. At step i set `V := axWorld i`, `e := Entry.axiom ((A i).map (famAxPrefix W.ζ ℓ i.val))`, and `axWorld (i.val+1) := V.snoc e (r i).occurrence (.const .axiom ℓ .here) rfl` (T7). Here i in a subscript ranges from 0 to n, and on the right is the corresponding element of Fin n. Induction gives `(axWorld i).E = axEnvAux W.E A i hi` at each index, and T8 gives the coordinate for the new row and the mapped coordinates and decorations for all old rows. Define `axiomTable W h C A r := namedTable index (axWorld n) (h.named index ++ List.ofFn r) C`. The checker version applies `onCoordinates` to resolve and support as in `TWorld.chk`; T5 gives the same readings. These definitions fix the following four tables.
+
+| Table | World and named entries |
+|---|---|
+| `publicAxTable C` | `axiomTable W h C` at the p primary entries with types fe.A restricted to those entries. Its environment is X₀. |
+| `expandedAxTable C` | The same recursion over all p+r entries in order at fe.A, with the private entries appended. Its environment is X. At r=0 it is the public table. |
+| `familyStageTable` | In `E₁ := W.E.snoc (.inductive I)` take the T7 world for the first primary family at `.ind .here 0` (p>0), with `indDecor .here := some decor`; the proofs of coordinate injectivity and seed privacy are identical to T7. Apply T9 to the remaining primary family coordinates in ordinal order. Use `namedTable` at q.before on the old named entries followed by exactly these p entries. This realizes the five clauses of `FamilyStageTable`: name lookup is the two disjoint cases of T1, structural decoding at q.before is the signed name-handle relation, and support uses fixedSpellings. |
+| `completedTable` | Extend that world by T9 for the constructor, primary recursor and public auxiliary recursor pairs of `StepBlock` in their displayed order. This is W₁. Take `W₁.pub index (h.snoc q) q.after`. G1 and G2 both use this table, with different typing rules. No private placement occurs in the named list or coordinate graph of W₁. |
+
+The initial former check reads through `W.pub index h C`. Use the public and expanded axiom tables at the cells of the actual check, then extend the cells to q.after by T4′. For a restored or submitted reading at q.before shrink only along the rooted-cell hypothesis of T4″. Write `Located C := Σ e : H, {t : BlockRaw H // TreeAt index C e t}`. Terms created during generation are located in q.after, including the private terms of a restored map. For a submitted or prior tree require its original decoding in q.before or in its own row cells, respectively, and transport that decoding to q.after by cell extension.
 
 Use the following dependent structure. Its constants and field predicates are specified below. Define `BlockSyntax` first, then `CheckedBlock`, then `BlockEvidence`; the display groups the external evidence before its components. In the structure `p = types.length`, `r = syntax.registry.length`, `k = p+r`, and `ℓ = syntax.universes.length`. Array notation `s,c,g` ranges over the corresponding finite indices, never over arbitrary natural indices.
 

@@ -14,16 +14,51 @@ The block does not dispatch jobs, join a batch or replace a pooled worker store.
 
 ### Statement at the physical boundary
 
-Define `BlockCallPostWith S` by taking the complete right-hand side of `BlockCalls` (session refinement, “Dependencies and composition”) from `∃ rows', InputCore …` through the match on res and replacing only the final `BlockArm index fullInd old (qv q)` by `S old (qv q)`. Its remaining parameters are exactly inp, inp', d, decl, res, delta and old with the lets of that definition. This preserves the difference between physical error, flagged success and safe success. Define `BlockCallsWith S` by the same replacement below every original quantifier, implication and let. Thus the following is a statement with all entry hypotheses of the session theorem and only the evidence at its output:
+Specialize the session view to U32 handles with `index := U32.val`. The output predicate S is the one parameter needed to state the physical theorem before applying the theory.
 
 ```lean
-theorem blockCalls_evidence (b : BuildIdentity) (A : Call → Prop) :
+def BlockCallsWith (S : Cut U32 → RecordView U32 → Prop) (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop) : Prop :=
+  ∀ p iid blk pre post obs res inp inp' ij d,
+    let decl := declaration.Declaration.Inductive blk
+    let event : CallEvent := ⟨.declare iid decl, pre, res, post, obs⟩
+    let delta : RowDelta := ⟨obs.installedDelta, obs.removedKeys, captureArenas inp'⟩
+    let q := blockRecord iid p.length blk inp inp' delta
+    let old := v (ij.H.appendSubmitted ij.Q)
+    Reachable b A (p ++ [event]) → pre.inputs iid = some inp → post.inputs iid = some inp' →
+    (journal p).inputs iid = some ij → InputCoupled p (pre.activeOwnerIds iid) ij inp →
+    InputReach fullInd p ij inp d → inp.transaction_failed = false →
+    declaration.Input.declare inp decl = ok (res, inp') →
+    declaration.identical.Input.identical_redeclaration inp decl = ok (.Ok false) →
+    (∃ temp, Kernel.«inductive».add_typed inp blk = ok (res, temp)) →
+    ∃ rows', InputCore inp' rows' d.frames.length ∧ TermsPrefix inp.t inp'.t ∧
+      NamesPrefix inp.env inp'.env ∧ MapKeeps inp inp' ∧
+      EnvJournaled inp'.env (d.frames.reverse.map (·.e0)) ∧
+      (∀ s ∈ d.frames, DepUndoOK inp' s) ∧ inp'.transaction = inp.transaction ∧
+      inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
+      inp'.stores = inp.stores ∧ inp'.base_verdicts = inp.base_verdicts ∧
+      inp'.generations = inp.generations ∧ inp'.context = inp.context ∧ inp'.defer_submit = inp.defer_submit ∧
+      match res with
+      | .Err _ => inp'.transaction_failed = true
+      | .Ok () => inp'.transaction_failed = false ∧
+          (∀ x ∈ delta.rows, lookupDeclInMap inp.env.decls x.1 = ok none) ∧
+          ExactFreshRows (captureArenas inp) (preInputFingerprint inp) decl delta ∧
+          CutWF index (old.snoc (qv q)) ∧ RowsClosed index (old.snoc (qv q)) ∧
+          EnvOK inp'.t inp'.env synthetic.Context.LIVE rows' ∧ EntryPhys inp' ∧ LiteralAdmission inp' ∧ CachedContextOK inp' ∧
+          (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
+          HolderOK inp'.t inp'.env inp'.checks.verdict_heads inp'.checks.native ∧
+          VerdictsOK inp'.t inp'.env synthetic.Context.LIVE inp'.checks.native ∧
+          ((qv q).submittedSafe = true → S old (qv q))
+
+theorem blockCalls_evidence (b : BuildIdentity) (A : Call → Prop)
+    (host : ExtractionAndHostPremises b) (vf : VerifierFrame) (native : NativeChecks) :
     BlockCallsWith (fun h q => Nonempty (BlockEvidence index h q)) true b A
 
-theorem blockCalls_full (b : BuildIdentity) (A : Call → Prop) : BlockCalls true b A
+theorem blockCalls_full (b : BuildIdentity) (A : Call → Prop)
+    (host : ExtractionAndHostPremises b) (vf : VerifierFrame) (native : NativeChecks) :
+    BlockCalls true b A
 ```
 
-For the second theorem instantiate the first at the given returning call and retain its rows' witness. On an error copy the flag and all common conjuncts. On success copy the physical certificate, specialize its final implication to the submitted safety proof and eliminate `Nonempty` into `BlockArm` by `blockArm_of_evidence`. The hypotheses on build identity and admissible external calls, including the native verifier contract and the session’s worker laws, are the surrounding section parameters wherever the session specification uses them.
+The event already supplies the returned extracted declaration equation and the journal observations. Use the host laws at primitive calls, vf at recording and native at the interpretation of a check. `InputReach.core.views` gives the idle-view fact at this call, for any alphabet A satisfying the displayed entry hypotheses. The restriction `∀ c, A c → SessionCall c` and the dispatch, join and checkpoint-owner premises enter the enclosing `session_returns`. There is no dispatch, join or checkpoint close in this block lemma. To prove `blockCalls_full`, specialize `blockCalls_evidence b A host vf native` to the same call and take its rows' witness. On refusal take its error branch. On success take its physical conjunctions and map the last implication through `Nonempty.elim` with `blockArm_of_evidence`.
 
 ## The verdicts read by a provisional checker
 
@@ -66,6 +101,10 @@ For the collapse's reading lemma, at a constant or projection owner invert the s
 
 `Nested::replace_ctors` advances an index through a growing constructor vector. At each iteration read the next constructor in its original form, instantiate the submitted parameter prefix, replace its body, and bind the saved parameters. The suffix appended by a key miss consists of the siblings' constructor lists in declared order. Relate the unread suffix to the pure FIFO queue. The measure for inversion is the returned loop derivation, so termination of a hypothetical worklist on arbitrary syntax is unnecessary. The replacement memo requires a second invariant. Replaying a cached hit from the current registry must return the same rewritten tree and append no new entries. Establish it by the monotone domain of the registry, stable existing keys, and the public origin of every scanned argument.
 
+**Discovery guards on reachable FIFO items.** For a parameter tree of a visited old-container application, `discovery_literal_guard` identifies `has_occ` at its actual input with `rawExprMentions` on its closed decoding at the submitted family names (subject to the private-name decision in the interface). Prove the node cases by induction on reachable nodes; the visited set only omits previously traversed subtrees. For a literal in a submitted constructor, `check_ctor_params` ran `uniform` on that whole constructor. Its Nat and string branches refuse precisely when a literal support resolves to an active family. Its only early success is a saturated primary family with the uniform parameter variables, whose omitted arguments are bound nodes. For a literal copied from a predecessor constructor, `RowsClosed` supplies all its support declarations in the predecessor, disjoint from the fresh primary names. Opening a Π, level copying, parameter substitution and rebinding neither invent literals nor change their values. Induction on the FIFO then covers literals in specialization arguments as well. A new private name has a fresh `_nested` spelling distinct from every literal-support name. Copying names preserves all successful support resolutions, and the primary names were already interned when `uniform` ran.
+
+**The recursion flag.** If the first replacement allocates a group, it arose in a primary constructor's scanned body. At that first allocation the ancestor traversal took only miss branches and rebuilds those ancestors. The hit writes a private family head, visible to `has_occ` in the resulting expanded tree; the memo preserves the same tree. A hit in a terminal index would make the expanded `ind_app` reject. The terminal head of a successfully checked original constructor is primary, and its parameter arguments are exactly the shared variables. Thus on a successful run the first hit lies in a written field domain. `has_recursive_binder` finds the new head there. With empty registry and `has_recursive_ctor = false`, every literal field domain avoids all member names; substituting the preceding parameter and field locals only introduces free IDs. Induct on the fields: with the recursive-local list empty the first guard of `positive` returns ordinary, keeping that list empty. This proves both conclusions associated with a false recursion bit in `BlockSyntax.metadata`.
+
 On empty mapping, invert `generate` on the original constructors, including its `generation_error` mapping on refusal, then use the frame of `generate_inner`. On a nonempty mapping use `group_order` for the admissible dependency order of ordinary groups. The public auxiliary ordinals are determined by insertion order in `mapping`. During the saved-map call, run the same staged generation over the expanded private families. `check_container_levels` compares the actual specialized level handles of each container with the private member's result and index levels. `restore_recursors` maps each private recursor, family and constructor back to its public expression, including its universe arguments and term substitutions. Preserve a positional list of pairs between generated and restored types and between their rule vectors. A constructor label in a restored auxiliary recursor denotes the predecessor container's constructor.
 
 Before that loop, `Nested::new` calls `param_locals` on the first former. Its `np` iterations each require a literal Π and call `checked_local` on its unannotated domain. Keep the saved local annotations for re-use by `check_occurrences`. Every auxiliary former is obtained by level-instantiating its predecessor member's stored type, consuming the container parameter binders with the actual arguments, and closing the block parameters. For its constructors perform the same operation on each predecessor constructor's own stored type. Record a tree comparison for a subterm on which replacement did no work, rather than identifying arbitrary term handles by equality of raw trees. These facts identify the *types* of the images of the private heads. The result- and index-level tests supply distinct universe conditions.
@@ -75,6 +114,41 @@ After a successful restore, the temporary declaration map is gone. The terms hol
 ### Lemmas on the returned binds
 
 The following statements use the generated `Kernel.inductive` functions. Each has the binders of the session’s `BlockCalls` up to and including `add_typed`'s evaluation. For the success lemmas specialize res to `.Ok ()` and the submitted block to safe. Invert that one evaluation, carrying the exact rows, prefix, holder, staged locals and private-save flag at each visited call. A displayed equation is the actual subcall in that inversion. Its arguments are fixed by the preceding binds: they cannot be supplied by an unrelated successful check. Formally, unfold through the call site and use `bind_eq_ok` on each enclosing bind; the site hypothesis is the conjunction of these prefix equations, its branch guards, and the displayed equation. At a loop iteration include its list/index prefix and all earlier successful iteration equations. In the statements returning semantic items quantify over W and the three premises of `BlockEvidence.checked`. Each stage extends the dependent tuple of previous items. On extension the earlier components are definitionally the same witnesses. Use the final validation of the enclosing successful call for reserved-package checks needed before installation.
+
+Here is the binder convention in full for the former check. Use a structure `BlockEntry b A` with data fields `p iid blk pre post obs res inp inp' ij d` of the types in `BlockCallsWith`, in that order, and proof fields the ten successive antecedents there (from `Reachable` through the inner run, counting the two input lookups separately). Its projections `old` and `q` are the two lets there, with `q` projected by qv. This is a sigma of the original site binders and their proofs. No assumption about a checker or a future block world enters it.
+
+For the private proof use `formerSite inp blk`, the prefix of `add_typed` ending at the call of `check_formers_and_domains`. Its result on reaching the site is the four actual arguments ck, inds, ctors, np. Define the prefix by cutting the generated bind sequence at this call: lift each preceding extracted bind to `ExceptT FormerArgs Result` by `liftM`, and at the call throw `⟨ck,inds,ctors,np⟩` without executing the suffix. Apply the cut inside the nested calls from `add_typed` through `check_block`, `generate_nested`, `generate`, `generate_inner`, including `with_saved_decls`/`guarded`/`generate_auxiliary` on the nonempty branch. The exception bypasses their return continuations; ordinary Rust results and Aeneas failures retain the original injections. All untouched calls run once at their original arguments. Thus the equation `.run = ok (.error args)` is a private spelling of the conjunction of the preceding returned binds, including the actual `Checker.with_safety`. The client graph still observes only the declaration call. Erasure and the prefix equation follow by repeated `bind_eq_ok` on the successful call in `BlockEntry`. This construction also fixes intermediate states when two different executions could otherwise return extensionally equal cells.
+
+Record the following log of physical values, solely to name the operands inside the two subcalls of this site. In `check_type_formers_loop` take, for each member j, its input type handle, the result of its whole sort inference, and every iteration of `type_former_telescope` in order. A binder entry is (domain handle of the WHNF Π, local annotation handle, free ID of its reused or created local, index-domain sort handle on an index iteration). Also record the terminal `ensure_sort` level. In `check_ctor_param_domains_loop` record each visited parameter domain and the annotation of the corresponding shared local. The log relation `FormerLog ck inds ctors np mid out resL idxLs ps tr` is the graph of these two generated loops with an append to each of those lists at the indicated bind; at a cache hit record the value actually returned. Erasure of each append is the identity on the kernel state. Its constructor telescope part records the visited comparisons only. The literal length np for a constructor is checked by the later successful constructor call.
+
+Write `FormerReads C W h psU resL idxLs tr fe` for the first row of `ChosenReadings`, with exactly these indices. In the following equations `psU` is the shared list of universe parameter names, `nd` its Nodup proof, `B := W.pub index h C`, and `read Γ ids e X` means `ExprDenotes W.E .all B C.node C.level psU nd (LocalTele.ofCtx Γ) (idMap ids) e X` together with its projection companion. `idMap` sends the i-th free ID to variable i in the context of length ids.length and all other IDs to none. For a member j let `T := fe.params ++ fe.indices j`; enumerate the saved binders by i, putting `Γ := T↾i` and taking ids from precisely those earlier binders. Require the following conjuncts:
+
+- `read .nil [] tr[j].ty (fe.A j)` and `UnivDenotes C.level psU nd tr[j].wholeSort (fe.uA j)`.
+- For each binder, `read Γ ids localAnnotation (T i)` and `∃ D, read Γ ids writtenDomain D ∧ TypeEq W.E Γ D (T i)`. At a reused parameter the annotation is that of the shared parameter. At an index require its checked sort handle to denote a u with `W.E[Γ] ⊢ D : .sort u`, for this same D.
+- For each j, its terminal level denotes fe.level, and the corresponding returned idxLs entry denotes the maximum of the logged index sort levels, starting at zero. The first terminal gives the returned resL. Each visited constructor parameter comparison gives the written-domain reading and conversion to its fe.params entry at the same shared prefix.
+
+```lean
+open Kernel.«inductive»
+
+theorem former_check_fields {b : BuildIdentity} {A : Call → Prop}
+    (host : ExtractionAndHostPremises b) (vf : VerifierFrame) (native : NativeChecks)
+    (e : BlockEntry b A) (success : e.res = .Ok ()) (safe : e.q.submittedSafe = true)
+    (ck mid out : check.Checker) (inds : Slice Kernel.«inductive».Ind) (ctors : Slice Kernel.«inductive».Ctor)
+    (np : Std.Usize) (resL : U32) (idxLs ps : alloc.vec.Vec U32)
+    (site : (formerSite e.inp e.blk).run = ok (.error ⟨ck, inds, ctors, np⟩))
+    (hf : check_type_formers ck inds np (alloc.vec.Vec.new U32) =
+      ok (.Ok (resL, idxLs), mid, ps))
+    (hc : check_ctor_param_domains mid ctors (alloc.vec.Vec.deref ps) np =
+      ok (.Ok (), out))
+    (W : TWorld) (wf : EnvWF W.E) (cat : CatOK index e.old W)
+    (sem : CutSem index e.old W) :
+    ∃ tr, FormerLog ck inds ctors np mid out resL idxLs ps tr ∧
+      ∃ fe : FormerEv W.E ck.en.params.val.length inds.val.length,
+        fe.np = np.val ∧ (∀ j, fe.nidx j = inds.val[j].indices.val) ∧
+        FormerReads e.q.after W e.old ck.en.params.val resL idxLs tr fe
+```
+
+Use `hf` and `hc` obtained by the two `bind_eq_ok` steps in the definition of `check_formers_and_domains`. Apply the physical prefix induction to e and site to obtain the retained package receipts, valid predecessor engine and empty local context at ck. Apply its check soundness at W, wf, cat, sem; the inferred whole sort and the returned WHNF Πs supply the first two conjuncts above. Extend the chosen parameter and index telescope at every returned local, converting a reused domain at the shared earlier variables. At the terminal use `ensure_sort`, the successful arity comparisons and `level_eq`. Reassemble the Π conversion of the whole type in reverse binder order and lift the readings to e.q.after by T4′. This yields the logged comparisons and `FormerEv` for the same values. Every subsequent row uses this binder convention: replace site by the cut at its named call, retain exactly the subcall equations of its row, and append its named outputs to the sigma of witnesses from earlier rows. Only rows with semantic output specialize at W, wf, cat, sem.
 
 | Lemma | Equation at site → conclusions |
 |---|---|
