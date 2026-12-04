@@ -112,17 +112,17 @@ pub struct Conv {
     /// The name generator's prefix of the trees' command contexts, which Lean code making metavariables in them
     /// (`ContextInfo.runMetaM`) uses: distinct from the names of the metavariables the context declares.
     ngen_prefix: O,
-    exprs: FxHashMap<u32, O>,
-    levels: FxHashMap<u32, O>,
-    lctxs: FxHashMap<u32, O>,
-    raw_lctxs: FxHashMap<u32, O>,
+    exprs: FxHashMap<u32, Obj>,
+    levels: FxHashMap<u32, Obj>,
+    lctxs: FxHashMap<u32, Obj>,
+    raw_lctxs: FxHashMap<u32, Obj>,
     tactic_history: History,
     tactic_contexts: FxHashMap<TacticVersion, usize>,
     pending_contexts: Vec<(TacticVersion, TacticRoots, Obj)>,
     last_projection: Option<Projection>,
     /// Children of a tactic use its after context, up to another tactic or command context.
     tactic_roots: Option<TacticRoots>,
-    stxs: FxHashMap<(usize, crate::syntax::Info), O>,
+    stxs: FxHashMap<(usize, crate::syntax::Info), Obj>,
     elaborators: FxHashMap<(u8, u32), O>,
     /// Lean objects (terms, levels, local contexts) of Lean code's trees, by address, as materialized; the keys
     /// are held too, so that their addresses are not reused while the conversion runs.
@@ -136,7 +136,7 @@ pub struct Conv {
     /// The holes of the trees made so far that the conversion's assignment can fill: native holes, and those of Lean
     /// code's trees it named.
     holes: Vec<u32>,
-    insts: FxHashMap<u32, O>,
+    insts: FxHashMap<u32, Obj>,
     env: O,
     /// The conversion's metavariable context, made empty and given its declarations once the trees are made; for a
     /// live conversion, the Lean caller's.
@@ -202,11 +202,8 @@ impl FrozenContexts {
 
 impl Drop for Conv {
     fn drop(&mut self) {
-        let maps = [&self.exprs, &self.levels, &self.lctxs, &self.raw_lctxs, &self.insts];
-        for o in maps.into_iter().flat_map(|m| m.values()).chain(self.stxs.values()).chain(self.lean.values()) {
-            dec(*o);
-        }
-        for &k in self.lean.keys() {
+        for (&k, &o) in &self.lean {
+            dec(o);
             dec(k as O);
         }
         for o in [self.fvar_prefix, self.mvar_prefix, self.lmvar_prefix, self.fvar_only_prefix, self.ngen_prefix, self.env, self.mctx] {
@@ -294,9 +291,8 @@ impl Conv {
     }
 
     fn level<C: Core>(&mut self, rt: &mut Rt<H<C>>, l: Level) -> R<O> {
-        if let Some(&o) = self.levels.get(&l.0) {
-            inc(o);
-            return Ok(o);
+        if let Some(o) = self.levels.get(&l.0) {
+            return Ok(o.clone().into_raw());
         }
         let n = rt.elab().m.st_ref().lv.get(l);
         let ctor = rt.host.hs.level_ctor;
@@ -323,9 +319,9 @@ impl Conv {
                 call(rt, ctor[5], &[name as u64])?
             }
         };
-        inc(o);
-        self.levels.insert(l.0, o);
-        Ok(o)
+        let o: Obj = made(o);
+        self.levels.insert(l.0, o.clone());
+        Ok(o.into_raw())
     }
 
     fn levels<C: Core>(&mut self, rt: &mut Rt<H<C>>, us: crate::level::Levels) -> R<O> {
@@ -349,9 +345,8 @@ impl Conv {
         if self.live {
             return Ok(handles::expr(&mut rt.host, e).into_raw());
         }
-        if let Some(&o) = self.exprs.get(&e.0) {
-            inc(o);
-            return Ok(o);
+        if let Some(o) = self.exprs.get(&e.0) {
+            return Ok(o.clone().into_raw());
         }
         let mut stack = vec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
@@ -359,9 +354,8 @@ impl Conv {
                 continue;
             }
             let lasting = rt.elab().m.st_ref().ex.is_lasting(x);
-            if lasting && let Some(&o) = rt.host.info_lasting_exprs.get(&x.0) {
-                inc(o);
-                self.exprs.insert(x.0, o);
+            if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&x.0) {
+                self.exprs.insert(x.0, o.clone());
                 continue;
             }
             let n = rt.elab().m.st_ref().get(x);
@@ -377,11 +371,7 @@ impl Conv {
                 continue;
             }
             let ctor = rt.host.hs.expr_ctor;
-            let kid = |s: &Self, k: Expr| {
-                let o = s.exprs[&k.0];
-                inc(o);
-                o as u64
-            };
+            let kid = |s: &Self, k: Expr| s.exprs[&k.0].clone().into_raw() as u64;
             let o = match n {
                 E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
                 E::FVar(i) => {
@@ -424,15 +414,13 @@ impl Conv {
                     call(rt, ctor[tags::PROJ], &[s as u64, index.into_raw() as u64, kid(self, y)])?
                 }
             };
-            self.exprs.insert(x.0, o);
+            let o: Obj = made(o);
             if lasting {
-                inc(o);
-                rt.host.info_lasting_exprs.insert(x.0, o);
+                rt.host.info_lasting_exprs.insert(x.0, o.clone());
             }
+            self.exprs.insert(x.0, o);
         }
-        let o = self.exprs[&e.0];
-        inc(o);
-        Ok(o)
+        Ok(self.exprs[&e.0].clone().into_raw())
     }
 
     /// `e` with its metavariables instantiated, as a Lean term.
@@ -493,10 +481,7 @@ impl Conv {
         }
         let f = rt.host.sync.f;
         let mut l = match lookup.get(&prefix.0) {
-            Some(&l) => {
-                inc(l);
-                l
-            }
+            Some(l) => l.clone().into_raw(),
             None => call(rt, f.lctx_empty, &[])?,
         };
         for (ctx, x) in suffix.into_iter().rev() {
@@ -515,9 +500,10 @@ impl Conv {
                     call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, kind.lean_index()])?
                 }
             };
-            inc(l);
+            let made_l: Obj = made(l);
             let cache = if raw { &mut self.raw_lctxs } else { &mut self.lctxs };
-            cache.insert(ctx.0, l);
+            cache.insert(ctx.0, made_l.clone());
+            l = made_l.into_raw();
         }
         Ok(l)
     }
@@ -526,9 +512,8 @@ impl Conv {
     fn syntax<C: Core>(&mut self, rt: &mut Rt<H<C>>, s: &Syntax) -> O {
         use crate::syntax::Node;
         let key = (std::rc::Rc::as_ptr(&s.0) as usize, s.1);
-        if let Some(&o) = self.stxs.get(&key) {
-            inc(o);
-            return o;
+        if let Some(o) = self.stxs.get(&key) {
+            return o.clone().into_raw();
         }
         let inp = rt.host.source;
         let o = unsafe {
@@ -562,9 +547,9 @@ impl Conv {
                 }
             }
         };
-        inc(o);
-        self.stxs.insert(key, o);
-        o
+        let o: Obj = made(o);
+        self.stxs.insert(key, o.clone());
+        o.into_raw()
     }
 
     fn elaborator<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Elaborator) -> R<O> {
@@ -775,9 +760,8 @@ impl Conv {
 
     /// The local instances of context `c` (`LocalInstances`), their variables the conversion's.
     fn insts<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<O> {
-        if let Some(&o) = self.insts.get(&c.0) {
-            inc(o);
-            return Ok(o);
+        if let Some(o) = self.insts.get(&c.0) {
+            return Ok(o.clone().into_raw());
         }
         let mut v = Vec::new();
         for x in rt.elab().m.ctx_insts(c) {
@@ -801,10 +785,9 @@ impl Conv {
             }
         }
         v.reverse();
-        let a = lean_rt::prims::array::mk_array(&v);
-        inc(a);
-        self.insts.insert(c.0, a);
-        Ok(a)
+        let a: Obj = made(lean_rt::prims::array::mk_array(&v));
+        self.insts.insert(c.0, a.clone());
+        Ok(a.into_raw())
     }
 
     fn tactic_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, point: &TacticState, extra_goals: &[u32], roots: TacticRoots) -> R<O> {

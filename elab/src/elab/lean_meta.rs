@@ -172,7 +172,7 @@ pub struct MetaHost<C: Core> {
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
     /// variables), each holding one reference, for the conversions of later commands.
-    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, O>,
+    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, Obj>,
     /// The module's linter step so far (`lean_meta_frontend_linters`): instructions converting its info trees, and
     /// running Lean's linters on them.
     pub(in crate::elab) linter_instructions: [u64; 2],
@@ -2950,9 +2950,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
-    for (_, o) in rt.host.info_lasting_exprs.drain() {
-        dec(o);
-    }
+    rt.host.info_lasting_exprs.clear();
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
