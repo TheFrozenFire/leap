@@ -565,10 +565,10 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
         view.order.retain(|(m, _)| Some(*m) != current_id);
         records.remove(&current);
         view.base.clear();
-        view.initial.clear();
-        view.replay_local.clear();
-        for (_, (p, _)) in view.applied.drain() { dec(p); }
-        view.carried.clear();
+        view.initial = Default::default();
+        view.replay_local = Default::default();
+        view.applied = Default::default();
+        view.carried = Default::default();
         view.layers_ready = false;
         view.dependency_layer = 0;
         view.entries_layer = 0;
@@ -631,10 +631,10 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     root_view.main_module = order.last().map(|&(m, _)| m);
     root_view.order = order.into();
     root_view.base.clear();
-    root_view.initial.clear();
-    root_view.replay_local.clear();
-    for (_, (p, _)) in root_view.applied.drain() { dec(p); }
-    root_view.carried.clear();
+    root_view.initial = Default::default();
+    root_view.replay_local = Default::default();
+    root_view.applied = Default::default();
+    root_view.carried = Default::default();
     root_view.scope_log = Default::default();
     root_view.scope_seen = Default::default();
     root_view.record_module = None;
@@ -833,7 +833,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     let keep = query && super::super::record_revision() == revision;
     if !keep {
         rt.host.exts.base.clear();
-        for (_, (p, _)) in rt.host.exts.applied.drain() { dec(p); }
+        // The context's view shares these states: dropping them releases the scope's own copy, if it made one.
+        rt.host.exts.applied = Default::default();
     }
     view.swap(&mut rt.host.exts);
     if keep { *ctx.query_view.borrow_mut() = Some(view); }
