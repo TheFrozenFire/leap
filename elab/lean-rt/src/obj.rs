@@ -427,7 +427,7 @@ pub const SMALL_BYTES: usize = SMALL;
 /// strings (`lean_alloc_object`) are not counted.
 #[inline(always)]
 pub fn count_object() {
-    FREE.with(|f| unsafe { (*f.get()).beats += 1 })
+    add_heartbeats(1)
 }
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
@@ -435,6 +435,7 @@ pub fn heartbeats() -> u64 {
     FREE.with(|f| unsafe { (*f.get()).beats })
 }
 /// Count `n` more heartbeats: the host's allocations Lean's would make.
+#[inline(always)]
 pub fn add_heartbeats(n: u64) {
     FREE.with(|f| unsafe { (*f.get()).beats += n })
 }
