@@ -645,6 +645,7 @@ impl Meta {
     fn defeq_binding_go(&mut self, a: Expr, b: Expr, base: super::Ctx, fvars: &mut Vec<Expr>, ds2: &mut Vec<Expr>) -> R<bool> {
         match (self.st.get(a), self.st.get(b)) {
             (E::Pi(n, _, d1, b1), E::Pi(_, _, d2, b2)) | (E::Lam(n, _, d1, b1), E::Lam(_, _, d2, b2)) => {
+                crate::units::unit(crate::units::Path::Defeq);
                 let d1 = self.st.instantiate_rev(d1, fvars);
                 let d2 = self.st.instantiate_rev(d2, fvars);
                 // Lean's `mkLocalDecl`: the default binder info, whatever the binder's.
@@ -1762,6 +1763,7 @@ impl Meta {
     }
 
     fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
+        crate::units::unit(crate::units::Path::Defeq);
         self.charge(super::DEFEQ_STEP_HEARTBEATS);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
