@@ -305,3 +305,10 @@ Lean.isReservedName as is_reserved_name
 Leap.errorExplanationVersion as error_explanation_version
 Leap.regularAttributeRef as regular_attribute_ref
 Leap.attributeUseError as attribute_use_error
+Leap.nativeTextMessage as native_text_message
+Leap.runHeaderChecks as run_header_checks
+Leap.simpLoopLinterEnabled as simp_loop_linter_enabled
+Leap.initRuntime as init_runtime
+Leap.doElemBuiltinTable as do_elem_builtin_table
+Leap.sourceText as source_text
+Leap.resetFrontendLinters as reset_frontend_linters

@@ -1851,6 +1851,48 @@ pub fn attribute_use_error<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Nam
     rt.call_stub(306, (env, name, ))
 }
 
+/// `Leap.nativeTextMessage : Nat → Option Nat → Nat → String → Lean.Options → BaseIO Lean.Message`
+#[inline(always)]
+pub fn native_text_message<H: Host>(rt: &mut Rt<H>, pos: Ref<'_, Nat>, stop: Obj<Opt<Nat>>, sev: Ref<'_, Nat>, text: Obj<Str>, opts: Ref<'_, Options>, field5: Erased) -> R<Obj<BaseMessage<MessageData>>> {
+    rt.call_stub(307, (pos, stop, sev, text, opts, field5, ))
+}
+
+/// `Leap.runHeaderChecks : Lean.Environment → Lean.Options → Lean.Syntax → IO Unit`
+#[inline(always)]
+pub fn run_header_checks<H: Host>(rt: &mut Rt<H>, env: Ref<'_, Any>, opts: Obj<Options>, header: Obj<Syntax>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(308, (env, opts, header, field3, ))
+}
+
+/// `Leap.simpLoopLinterEnabled : Lean.Environment → Lean.Options → IO Bool`
+#[inline(always)]
+pub fn simp_loop_linter_enabled<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, opts: Obj<Options>, field2: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(309, (env, opts, field2, ))
+}
+
+/// `Leap.initRuntime : Array Lean.Name → IO Unit`
+#[inline(always)]
+pub fn init_runtime<H: Host>(rt: &mut Rt<H>, initialized_modules: Ref<'_, Array<Name>>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(310, (initialized_modules, field1, ))
+}
+
+/// `Leap.doElemBuiltinTable : IO Leap.DoBuiltinTable`
+#[inline(always)]
+pub fn do_elem_builtin_table<H: Host>(rt: &mut Rt<H>, field0: Erased) -> R<Obj<EstOut<Any, Any, SMap<Name, List<KeyedAttributeEntry<Any>>>>>> {
+    rt.call_stub(311, (field0, ))
+}
+
+/// `Leap.sourceText : String`
+#[inline(always)]
+pub fn source_text<H: Host>(rt: &mut Rt<H>) -> R<Obj<Str>> {
+    rt.call_stub(312, ())
+}
+
+/// `Leap.resetFrontendLinters : Unit → IO Unit`
+#[inline(always)]
+pub fn reset_frontend_linters<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(313, (field0, field1, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -2160,4 +2202,11 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.errorExplanationVersion", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Opt<Str>>> as Param>::PASS }),
     ("Leap.regularAttributeRef", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
     ("Leap.attributeUseError", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Str>> as Param>::PASS }),
+    ("Leap.nativeTextMessage", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Opt<Nat>> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Str> as Param>::PASS, <Ref<'static, Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<BaseMessage<MessageData>> as Param>::PASS }),
+    ("Leap.runHeaderChecks", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.simpLoopLinterEnabled", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.initRuntime", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.doElemBuiltinTable", Sig { params: &[<Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, SMap<Name, List<KeyedAttributeEntry<Any>>>>> as Param>::PASS }),
+    ("Leap.sourceText", Sig { params: &[], result: <Obj<Str> as Param>::PASS }),
+    ("Leap.resetFrontendLinters", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
 ];
